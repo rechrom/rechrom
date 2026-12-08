@@ -2,10 +2,14 @@
 //! Navigation API (core/frame/local_dom_window.cc, core/loader/frame_loader.cc,
 //! core/frame/history.cc). Selection, event and interception state and
 //! promises stay in Interaction; URL and history commit stages stay in the
-//! DocumentLoader. The window reaches its Page only through the
-//! NavigationPageHost door the Page supplies.
+//! DocumentLoader. The Window reaches its frame's FrameLoader directly
+//! (`loader::FrameLoader`: the DocumentLoader, loading state and the frame's
+//! LocalFrameClient for history publication) and the frame's view and
+//! navigation entry through LocalDOMWindow::GetFrame (`DOMWindowFrame`).
 #![allow(non_snake_case)]
 
+use crate::local_dom_window::DOMWindowFrame;
+use crate::window_interaction::WindowInteraction;
 use document::DocumentEngine;
 use interaction::{
     embedder::{
@@ -42,72 +46,15 @@ use webapi::{
     web_api_engine::WebApiEngine,
 };
 
-/// The Page side of one Window's navigation: the session history, loading
-/// state, scroll and navigation requests its LocalFrame, FrameLoader and
-/// ChromeClient own. The navigation window reaches the Page only here.
-#[allow(non_snake_case)]
-pub trait NavigationPageHost {
-    /// LocalFrame::IsMainFrame.
-    fn IsRoot(&self) -> bool;
-    /// FrameLoader commit of `item`: the main frame publishes its history
-    /// state to the browser; a child frame publishes through its parent.
-    fn PublishHistory(&self, item: &Rc<HistoryItem>, load: FrameLoadType, offset: i32, length: i32);
-    /// The frame's DocumentLoader navigation state.
-    fn DocumentLoaderNavigation(&self) -> Rc<loader::document_loader::DocumentLoaderNavigationState>;
-    /// FrameLoader::SaveScrollState / HistoryItem freezing before a commit.
-    fn SaveHistoryState(&self);
-    /// AutoscrollController::StopAutoscroll for a main-frame hashchange.
-    fn StopAutoscroll(&self);
-    /// The committed Document URL changed (same-document navigation).
-    fn DidUpdateDocumentURL(&self, url: String);
-    /// The browser's session history offset and length, when known.
-    fn SessionHistoryState(&self) -> Option<navigation_history::SessionHistoryState>;
-    /// LocalFrameClient::DidCommitNavigation.
-    fn DidCommit(&self, url: &str);
-    /// A cross-document navigation the frame requests (FrameLoader::StartNavigation).
-    fn RequestNavigation(&self, frame_request: &Rc<FrameLoadRequest>, request: URLRequest, load: FrameLoadType);
-    /// History::go(delta) handed to the browser.
-    fn RequestHistoryNavigation(&self, delta: i32);
-    /// The Window's performance timing owner.
-    fn WindowPerformanceTiming(&self) -> Option<Rc<webapi::realm_global::WindowPerformanceTiming>>;
-    /// FrameLoader progress for a child frame (LocalFrame::SetIsLoading).
-    fn SetIsLoading(&self, loading: bool);
-    /// Frame::IsLoading.
-    fn FrameIsLoading(&self) -> bool;
-    /// A navigation finished; the Page renders its next frame.
-    fn DidFinishNavigation(&self);
-    /// ScrollableArea::SetScrollOffset of the document element (scroll restoration).
-    fn ScrollDocumentElementTo(&self, root: u64, offset: [f32; 2]);
-    /// Element::ScrollIntoView of a fragment anchor.
-    fn ScrollFragmentAnchorIntoView(&self, target: u64) -> bool;
-    /// The frame's FrameLoadRequest environment (its native anchor host).
-    fn FrameLoadRequestEnvironment(&self) -> Rc<dyn FrameLoadRequestEnvironment>;
-    /// The frame's HTMLAnchorElement navigation host.
-    fn AnchorNavigationHost(&self) -> Option<Rc<dyn interaction::embedder::navigation::AnchorNavigationHost>>;
-}
-
-/// The frame's Interaction as the navigation window uses it: the engine,
-/// its inputs, the script bindings of a document and the FormController's
-/// restore task runner.
-#[allow(non_snake_case)]
-pub trait NavigationInteraction {
-    fn Engine(&self) -> &interaction::Interaction<'static>;
-    fn Apply(
-        &self,
-        mutation: interaction::mutation::InteractionMutation<'_>,
-    ) -> Result<interaction::output::InteractionResult, interaction::output::InteractionError>;
-    fn BindingsForDocument(
-        &self,
-        document: &interaction::mutation::InteractionDocument,
-    ) -> Option<Rc<RefCell<DOMJavaScriptBindings>>>;
-    fn SetFormStateTaskRunner(&self, runner: interaction::embedder::forms::FormStateTaskRunner);
-    /// The document's interaction state (focused element, hover, ...).
-    fn State(&self) -> Rc<RefCell<dom::UserInteractionState>>;
-}
-
 pub struct NavigationWindowEnvironment {
     self_: Weak<Self>,
-    host: RefCell<Rc<dyn NavigationPageHost>>,
+    /// LocalDOMWindow::GetFrame (the frame's view and navigation entry).
+    frame: RefCell<Weak<dyn DOMWindowFrame>>,
+    /// LocalFrame::Loader (the frame's FrameLoader: DocumentLoader, loading
+    /// state and the frame's LocalFrameClient).
+    frame_loader: RefCell<Rc<loader::FrameLoader>>,
+    /// The Window's performance timeline (WindowPerformance's owner).
+    timing: Rc<webapi::realm_global::WindowPerformanceTiming>,
     document: RefCell<Weak<DocumentEngine>>,
     bindings: RefCell<Weak<RefCell<DOMJavaScriptBindings>>>,
     window: Weak<RefCell<WindowJavaScriptBindings>>,
@@ -115,7 +62,7 @@ pub struct NavigationWindowEnvironment {
     /// directly so a post from inside a script call that holds the Window
     /// bindings never borrows them.
     task_runner: webapi::realm_global::WindowTaskQueue,
-    interaction: RefCell<Weak<dyn NavigationInteraction>>,
+    interaction: RefCell<Weak<WindowInteraction>>,
     performance: RefCell<Weak<WindowPerformance>>,
     loader: RefCell<Option<Rc<loader::document_loader::DocumentLoaderNavigationState>>>,
     navigation: OnceCell<Weak<NavigationApi>>,
@@ -135,6 +82,15 @@ impl NavigationWindowEnvironment {
     pub fn SetSessionHistoryState(&self, state: navigation_history::SessionHistoryState) {
         self.history_index.set(state.offset.max(0) as usize);
         self.history_length.set(state.length.max(0) as usize);
+    }
+    /// The Window's position in the joint session history (History.length,
+    /// the current entry's index) as its last commit left it; the frame's
+    /// LocalFrameClient publishes it with the commit.
+    pub fn HistoryPosition(&self) -> navigation_history::SessionHistoryState {
+        navigation_history::SessionHistoryState {
+            offset: self.history_index.get() as i32,
+            length: self.history_length.get() as i32,
+        }
     }
     /// Browser traversal supplies the original frame item, including entries
     /// not exposed through this realm's Navigation API entry array.
@@ -183,20 +139,26 @@ impl NavigationWindowEnvironment {
         );
         true
     }
-    /// LocalDOMWindow's navigation owners for a new Window: `host` is the
-    /// Page side of the frame, `clock` the frame's event clock.
+    /// LocalDOMWindow's navigation owners for a new Window of `frame`, whose
+    /// FrameLoader is `frame_loader`; `clock` is the frame's event clock and
+    /// `timing` the Window's performance timeline.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
-        host: Rc<dyn NavigationPageHost>,
+        frame: Weak<dyn DOMWindowFrame>,
+        frame_loader: Rc<loader::FrameLoader>,
         clock: Rc<dyn EventClock>,
         document: &Rc<DocumentEngine>,
         web_api: &WebApiEngine,
-        interaction: &Rc<dyn NavigationInteraction>,
+        interaction: &Rc<WindowInteraction>,
+        timing: Rc<webapi::realm_global::WindowPerformanceTiming>,
         performance: Option<Rc<WindowPerformance>>,
     ) -> Rc<Self> {
         let target = web_api.DOMBindings().borrow().CreateNavigationEventTarget();
         let owner = Rc::new_cyclic(|self_| Self {
             self_: self_.clone(),
-            host: RefCell::new(host),
+            frame: RefCell::new(frame),
+            frame_loader: RefCell::new(frame_loader),
+            timing,
             document: RefCell::new(Rc::downgrade(document)),
             bindings: RefCell::new(Rc::downgrade(web_api.DOMBindings())),
             window: Rc::downgrade(web_api.WindowBindings()),
@@ -218,10 +180,8 @@ impl NavigationWindowEnvironment {
             focused_observers: RefCell::new(Vec::new()),
         });
         // The Window's frame (LocalFrame::DomWindow) holds this owner; the
-        // Page reaches it there for later session-history updates.
-        if let Some(state) = owner.Host().SessionHistoryState() {
-            owner.SetSessionHistoryState(state);
-        }
+        // frame's LocalFrameClient answers the joint session history.
+        owner.SetSessionHistoryState(owner.FrameLoader().Client().SessionHistoryState());
         // form_controller.cc:537-542: FormController::ScheduleRestore posts to
         // document_->GetTaskRunner(TaskType::kInternalLoading). The runner
         // holds the Window's task queue itself: the post can run inside a
@@ -237,11 +197,6 @@ impl NavigationWindowEnvironment {
         web_api.DOMBindings().borrow_mut().InstallHistory(
             interaction::navigation::History::new(owner.clone()),
         );
-        if let Some(anchor) = owner.Host().AnchorNavigationHost() {
-            interaction
-                .Engine()
-                .Bind(interaction::mutation::InteractionBinding::AnchorNavigationHost(Some(anchor)));
-        }
         document
             .borrow()
             .GetDocument()
@@ -274,10 +229,11 @@ impl NavigationWindowEnvironment {
     }
     pub fn Rebind(
         &self,
-        host: Rc<dyn NavigationPageHost>,
+        frame: Weak<dyn DOMWindowFrame>,
+        frame_loader: Rc<loader::FrameLoader>,
         document: &Rc<DocumentEngine>,
         web_api: &WebApiEngine,
-        interaction: &Rc<dyn NavigationInteraction>,
+        interaction: &Rc<WindowInteraction>,
         performance: Option<Rc<WindowPerformance>>,
     ) {
         assert!(
@@ -292,8 +248,10 @@ impl NavigationWindowEnvironment {
                 .GetDocument()
                 .ClearDocumentWindowNavigationApiAlias();
         }
-        // Only the root Window is reused across documents (ClearForReuse).
-        *self.host.borrow_mut() = host;
+        // The frame's initial empty Window is reused by its next Document
+        // (DocumentLoader::InitializeWindow's ClearForReuse).
+        *self.frame.borrow_mut() = frame;
+        *self.frame_loader.borrow_mut() = frame_loader;
         *self.document.borrow_mut() = Rc::downgrade(document);
         *self.bindings.borrow_mut() = Rc::downgrade(web_api.DOMBindings());
         *self.interaction.borrow_mut() = Rc::downgrade(interaction);
@@ -301,11 +259,6 @@ impl NavigationWindowEnvironment {
         self.loader.borrow_mut().take();
         self.loaded.set(false);
         self.focused_observers.borrow_mut().clear();
-        if let Some(anchor) = self.Host().AnchorNavigationHost() {
-            interaction
-                .Engine()
-                .Bind(interaction::mutation::InteractionBinding::AnchorNavigationHost(Some(anchor)));
-        }
         // form_controller.cc:537-542 (see Install): the runner holds the
         // Window's task queue, never the Window bindings.
         let task_runner = self.task_runner.clone();
@@ -344,10 +297,7 @@ impl NavigationWindowEnvironment {
         let Some(bindings) = self.bindings.borrow().upgrade() else {
             return;
         };
-        let performance = self
-            .Host()
-            .WindowPerformanceTiming()
-            .and_then(|timing| timing.ExistingEventTimingSource());
+        let performance = self.timing.ExistingEventTimingSource();
         if let Some(performance) = performance {
             *self.performance.borrow_mut() = Rc::downgrade(&performance);
             bindings
@@ -430,13 +380,14 @@ impl NavigationWindowEnvironment {
         });
         self.PublishHistory(&item, loader.LoadType().unwrap_or(FrameLoadType::Standard));
     }
+    /// LocalFrameClient::DidCommitSameDocumentNavigation / the committed
+    /// item's publication to the session history (RenderFrameImpl::
+    /// DidCommitNavigation): the frame's client reads the Window's history
+    /// position (`HistoryPosition`).
     fn PublishHistory(&self, item: &Rc<HistoryItem>, load: FrameLoadType) {
-        self.Host().PublishHistory(
-            item,
-            load,
-            self.history_index.get() as i32,
-            self.history_length.get() as i32,
-        );
+        self.FrameLoader()
+            .Client()
+            .DidCommitSameDocumentNavigation(item, load);
     }
     fn RestoreHistoryEntries<'a>(
         &self,
@@ -507,7 +458,15 @@ impl NavigationWindowEnvironment {
         self.loader
             .borrow()
             .clone()
-            .unwrap_or_else(|| self.Host().DocumentLoaderNavigation())
+            .unwrap_or_else(|| self.FrameLoader().GetDocumentLoader())
+    }
+    /// LocalFrame::Loader.
+    fn FrameLoader(&self) -> Rc<loader::FrameLoader> {
+        self.frame_loader.borrow().clone()
+    }
+    /// LocalDOMWindow::GetFrame, while the frame lives.
+    fn Frame(&self) -> Option<Rc<dyn DOMWindowFrame>> {
+        self.frame.borrow().upgrade()
     }
     /// The Window's task runner while its Window is alive (anchor
     /// navigation tasks post to it).
@@ -549,10 +508,7 @@ impl NavigationWindowEnvironment {
             .is_some_and(|interaction| interaction.Engine().Query().HasTransientUserActivation())
     }
     fn IsRoot(&self) -> bool {
-        self.Host().IsRoot()
-    }
-    fn Host(&self) -> Rc<dyn NavigationPageHost> {
-        self.host.borrow().clone()
+        self.Frame().is_some_and(|frame| frame.IsMainFrame())
     }
     fn SameOrigin(&self, url: &str) -> bool {
         let document = self.Document();
@@ -606,9 +562,10 @@ impl NavigationWindowEnvironment {
         };
         let document = self.Document();
         let loader = self.Loader();
-        // Freeze the outgoing entry before the loader changes its item. The
-        // new entry retains the same live FormController owner below.
-        self.Host().SaveHistoryState();
+        // Freeze the outgoing entry before the loader changes its item
+        // (LocalFrameClient::DidUpdateCurrentHistoryItem). The new entry
+        // retains the same live FormController owner below.
+        self.FrameLoader().Client().DidUpdateCurrentHistoryItem();
         let facts = {
             let owner = document.borrow();
             let doc = owner.GetDocument();
@@ -658,7 +615,9 @@ impl NavigationWindowEnvironment {
                     new_url,
                     involvement,
                 } => {
-                    self.Host().StopAutoscroll();
+                    if let Some(frame) = self.Frame() {
+                        frame.StopAutoscroll();
+                    }
                     self.EnqueueHashchange(old_url, new_url, involvement);
                 }
                 Stage::UpdateDocument { url } => {
@@ -667,13 +626,15 @@ impl NavigationWindowEnvironment {
                     if let Some(window) = self.window.upgrade() {
                         window.borrow_mut().SetURL(url.clone());
                     }
-                    self.Host().DidUpdateDocumentURL(url);
+                    if let Some(frame) = self.Frame() {
+                        frame.DidUpdateDocumentURL(url);
+                    }
                 }
                 Stage::UpdateNavigationApi { item, load_type } => {
                     if load_type.IsTraversal() && params.is_browser_initiated {
-                        if let Some(state) = self.Host().SessionHistoryState() {
-                            self.SetSessionHistoryState(state);
-                        }
+                        self.SetSessionHistoryState(
+                            self.FrameLoader().Client().SessionHistoryState(),
+                        );
                     } else {
                         self.UpdateHistoryPosition(&item, load_type);
                     }
@@ -704,7 +665,9 @@ impl NavigationWindowEnvironment {
                 // heuristics owner exists), the source's null-owner branch.
                 Stage::SoftNavigationCommitted { .. } => {}
                 Stage::DidCommitProvisionalLoad { .. } => {
-                    self.Host().DidCommit(&self.URL());
+                    if let Some(frame) = self.Frame() {
+                        frame.DidCommitSameDocumentURL(&self.URL());
+                    }
                 }
                 Stage::ProgressStarted => NavigationApiEnvironment::ProgressStarted(self),
                 Stage::ProgressCompleted => NavigationApiEnvironment::ProgressCompleted(self),
@@ -837,7 +800,9 @@ impl NavigationWindowEnvironment {
         if let Some(item) = &history_item {
             RestoreHistoryRequest(&mut request, &item.Snapshot());
         }
-        self.Host().RequestNavigation(&frame_request, request, load);
+        if let Some(frame) = self.Frame() {
+            frame.StartNavigation(Some(&frame_request), request, load);
+        }
     }
 }
 impl dom::persistent_document::WindowNavigationApiOwner for NavigationWindowEnvironment {
@@ -1137,21 +1102,10 @@ impl NavigationApiEnvironment for NavigationWindowEnvironment {
             }
         }
         let interaction = self.interaction.borrow().upgrade()?;
-        let listener_interaction = interaction.clone();
-        let listeners = Rc::new(
-            move |event: &interaction::events::EventListenerInvocation<'_>,
-                  source_document: &interaction::mutation::InteractionDocument,
-                  _: &interaction::output::InteractionDOMMutationEmitter| {
-                let Some(bindings) = listener_interaction.BindingsForDocument(source_document)
-                else {
-                    return Default::default();
-                };
-                DOMJavaScriptBindings::DispatchNavigationDOMListeners(&bindings, event, invocation)
-            },
-        );
+        // The formdata listeners run in this navigation's ScriptState.
         let result = interaction
             .Engine()
-            .WithScopedListeners(listeners)
+            .WithScriptInvocation(invocation)
             .ConstructFormEntryList(&document.Handle(), node, "UTF-8")
             .unwrap_or_else(|error| panic!("native FormData construction admission: {error:?}"));
         result
@@ -1303,7 +1257,7 @@ impl NavigationApiEnvironment for NavigationWindowEnvironment {
                 NavigationApiEnvironment::CreateFrameLoadRequest(self, invocation, &self.URL());
             NavigationApiEnvironment::Navigate(self, invocation, request, FrameLoadType::Reload);
         } else {
-            self.Host().RequestHistoryNavigation(delta);
+            self.FrameLoader().Client().NavigateBackForward(delta);
         }
     }
     fn URL(&self) -> String {
@@ -1452,14 +1406,17 @@ impl NavigationApiEnvironment for NavigationWindowEnvironment {
             identity,
         })
     }
+    // LocalFrame::SetIsLoading from the frame's ProgressTracker.
     fn ProgressStarted(&self) {
-        self.Host().SetIsLoading(true);
+        self.FrameLoader().SetIsLoading(true);
     }
     fn ProgressCompleted(&self) {
-        self.Host().SetIsLoading(false);
+        self.FrameLoader().SetIsLoading(false);
     }
+    // Frame::IsLoading: the frame's progress or its DocumentLoader still
+    // loading the committed Document.
     fn FrameIsLoading(&self) -> bool {
-        self.Host().FrameIsLoading()
+        self.FrameLoader().IsLoading()
     }
     fn DidFailAsyncSameDocumentCommit(&self) {}
     fn WillNavigateEventCommitNow(&self, interaction: Option<PerformanceTimelineEntryIdInfo>) {
@@ -1480,7 +1437,9 @@ impl NavigationApiEnvironment for NavigationWindowEnvironment {
     }
     fn DidNavigationApiIntercept(&self) {}
     fn DidFinishNavigation(&self, _success: bool) {
-        self.Host().DidFinishNavigation();
+        if let Some(frame) = self.Frame() {
+            frame.DidFinishNavigation();
+        }
     }
     fn AXHandleLoadStart(&self) {}
     fn AXHandleLoadComplete(&self) {}
@@ -1532,35 +1491,11 @@ impl NavigationWindowEnvironment {
         let Some(interaction) = self.interaction.borrow().upgrade() else {
             return;
         };
-        let listener_interaction = interaction.clone();
-        let listeners = Rc::new(
-            move |event: &interaction::events::EventListenerInvocation<'_>,
-                  source_document: &interaction::mutation::InteractionDocument,
-                  _: &interaction::output::InteractionDOMMutationEmitter| {
-                let Some(bindings) = listener_interaction.BindingsForDocument(source_document)
-                else {
-                    return Default::default();
-                };
-                DOMJavaScriptBindings::DispatchNavigationDOMListeners(&bindings, event, invocation)
-            },
-        );
+        // The focus listeners run in this navigation's ScriptState.
         interaction
             .Engine()
-            .WithScopedListeners(listeners)
-            .DispatchTargeted(
-                &interaction::input_events::InputEvent::Focus(
-                    interaction::input_events::FocusEvent {
-                        r#type: if focus {
-                            interaction::input_events::FocusEventType::kFocus
-                        } else {
-                            interaction::input_events::FocusEventType::kBlur
-                        },
-                        target_node_id: id,
-                        related_target_node_id: None,
-                    },
-                ),
-                &self.Document().Handle(),
-            );
+            .WithScriptInvocation(invocation)
+            .FocusElementFromScript(&self.Document().Handle(), id, focus);
     }
     fn ScrollTo(&self, offset: [f32; 2]) {
         let root = {
@@ -1572,7 +1507,9 @@ impl NavigationWindowEnvironment {
             };
             doc.Node(root).Id()
         };
-        self.Host().ScrollDocumentElementTo(root, offset);
+        if let Some(frame) = self.Frame() {
+            frame.ScrollDocumentElementTo(root, offset);
+        }
     }
     fn ScrollToFragment(&self, url: &str) -> bool {
         let Some(fragment) = url::Url::parse(url)
@@ -1596,30 +1533,42 @@ impl NavigationWindowEnvironment {
             self.ScrollTo([0., 0.]);
             return true;
         }
-        self.Host().ScrollFragmentAnchorIntoView(target)
+        self.Frame()
+            .is_some_and(|frame| frame.ScrollFragmentAnchorIntoView(target))
     }
 }
+/// The origin LocalDOMWindow's facts FrameLoadRequest reads
+/// (frame_load_request.cc:87-135): window.navigation and location
+/// navigations of this Window.
 impl FrameLoadRequestEnvironment for NavigationWindowEnvironment {
-    // One FrameLoadRequest environment per frame (frame_load_request.cc):
-    // window.navigation, location and anchor navigations of this frame share
-    // the frame's native anchor host.
+    /// base::TimeTicks::Now() on the frame's event clock.
     fn Now(&self) -> TimeTicks {
-        FrameLoadRequestEnvironment::Now(self.Host().FrameLoadRequestEnvironment().as_ref())
+        self.clock.Now()
     }
+    /// CurrentInputEvent::Get()'s start time.
     fn CurrentInputStartTime(&self) -> Option<TimeTicks> {
-        FrameLoadRequestEnvironment::CurrentInputStartTime(self.Host().FrameLoadRequestEnvironment().as_ref())
+        self.interaction
+            .borrow()
+            .upgrade()
+            .and_then(|interaction| interaction.Engine().CurrentInputStartTime())
     }
+    /// ExecutionContext::GetReferrerPolicy: the DocumentLoader's current
+    /// history item policy.
     fn DocumentReferrerPolicy(&self) -> ReferrerPolicy {
-        FrameLoadRequestEnvironment::DocumentReferrerPolicy(self.Host().FrameLoadRequestEnvironment().as_ref())
+        self.FrameLoader()
+            .GetDocumentLoader()
+            .CurrentHistoryItem()
+            .map_or(ReferrerPolicy::Default, |item| item.ReferrerPolicy())
     }
+    /// LocalFrame::HasTransientUserActivation.
     fn HasTransientUserActivation(&self) -> bool {
-        FrameLoadRequestEnvironment::HasTransientUserActivation(self.Host().FrameLoadRequestEnvironment().as_ref())
+        self.Active()
     }
+    /// AuditsIssue::ReportPartitioningBlobURLIssue (DevTools).
     fn ReportPartitioningBlobURLIssue(&self, url: &str) {
-        FrameLoadRequestEnvironment::ReportPartitioningBlobURLIssue(self.Host().FrameLoadRequestEnvironment().as_ref(), url)
+        browser_tracing::instant_with_text("navigation", "PartitioningBlobURLIssue", url, &[]);
     }
 }
-
 pub fn RequestorOriginFor(
     origin: &dom::persistent_document::SecurityOrigin,
 ) -> RequestorOrigin {

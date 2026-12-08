@@ -268,6 +268,11 @@ impl<'a> Interaction<'a> {
             .anchor_navigation
             .borrow_mut() = Some(anchor);
     }
+    /// CurrentInputEvent::Get()'s TimeStamp (frame_load_request.cc:129-131):
+    /// the start time of the input the widget is dispatching, if any.
+    pub fn CurrentInputStartTime(&self) -> Option<interaction_input::base::time::time::TimeTicks> {
+        WithCurrentInputPayload(|event| Some(event.Event().TimeStamp()))
+    }
     /// LocalFrame::Client(), once the frame is attached.
     pub(crate) fn LocalFrameClient(
         &self,

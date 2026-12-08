@@ -19,7 +19,7 @@ use crate::local_dom_window::{
     CreateChildWindowRealmInHost, CreateMainScriptController, DOMWindowFrame, LocalDOMWindow,
     PopupMutationError, WindowEnvironment, WindowRealm, WindowScriptFactory,
 };
-use crate::navigation_window::{NavigationInteraction, NavigationPageHost, NavigationWindowEnvironment};
+use crate::navigation_window::NavigationWindowEnvironment;
 use crate::script_scheduler::ScriptLoadClient;
 use crate::window_interaction::{HostRuntimeFocusTurn, WindowInteraction};
 use crate::window_proxy::WindowProxyManager;
@@ -72,13 +72,8 @@ pub struct WindowInit {
     pub proxy: Rc<WindowProxyManager>,
     /// The frame's script client for the Window's parser and dynamic scripts.
     pub script_client: Rc<RefCell<dyn ScriptLoadClient>>,
-    /// The frame-side navigation services of the Window (session history,
-    /// loading state, navigation requests). Until the frame's FrameLoader
-    /// lives in `loader` (R10 S1), the embedding supplies them here.
-    pub navigation_host: Rc<dyn NavigationPageHost>,
-    /// The frame client's Page-side Interaction bindings (kill ring, form
-    /// navigation preparation, file reader, Window performance, the
-    /// FormData / form submission lifecycle transactions), run once the
+    /// The frame client's Page-side Interaction bindings (the platform kill
+    /// ring and file reader, the Window's performance owner), run once the
     /// Window's interaction services exist and before its realm.
     pub bind_interaction: Option<Box<dyn FnOnce(&Rc<WindowInteraction>)>>,
     /// The frame's publication of its new Window (LocalDOMWindow::
@@ -99,7 +94,7 @@ struct PreparedWindow {
     credentialless: bool,
     proxy: Rc<WindowProxyManager>,
     script_client: Rc<RefCell<dyn ScriptLoadClient>>,
-    navigation_host: Rc<dyn NavigationPageHost>,
+    frame_loader: Rc<loader::FrameLoader>,
     did_create_window: Option<Box<dyn FnOnce(&Rc<LocalDOMWindow>)>>,
 }
 
@@ -196,16 +191,18 @@ impl WindowAgent {
     }
 
     /// DocumentLoader::InitializeWindow (document_loader.cc:2784-2868) for
-    /// `frame`'s committed `document`: reuse `previous` (the frame's initial
-    /// empty Window) when the Loader chose `ReuseInitialWindow`
-    /// (ShouldReuseDOMWindow), else retire it (LocalDOMWindow::Reset ->
-    /// FrameDestroyed) and create a new Window
-    /// (LocalDOMWindow::Create, LocalWindowProxy::Initialize). The Window is
-    /// bootstrapped and published before this returns; the parser has not
-    /// started.
+    /// `frame`'s committed `document`, `loader` being the frame's
+    /// FrameLoader: reuse `previous` (the frame's initial empty Window) when
+    /// the Loader chose `ReuseInitialWindow` (ShouldReuseDOMWindow), else
+    /// retire it (LocalDOMWindow::Reset -> FrameDestroyed) and create a new
+    /// Window (LocalDOMWindow::Create, LocalWindowProxy::Initialize). The
+    /// Window is bootstrapped and published before this returns; the parser
+    /// has not started.
+    #[allow(clippy::too_many_arguments)]
     pub fn InitializeWindow(
         &self,
         frame: Weak<dyn DOMWindowFrame>,
+        loader: Rc<loader::FrameLoader>,
         document: &Rc<DocumentEngine>,
         host: DOMBindingsHost,
         previous: Option<Rc<LocalDOMWindow>>,
@@ -233,7 +230,7 @@ impl WindowAgent {
             (None, Some(previous)) => previous.Retire(),
             (None, None) => {}
         }
-        let prepared = self.PrepareWindow(&frame, document, host, reuse.as_ref(), init);
+        let prepared = self.PrepareWindow(&frame, loader, document, host, reuse.as_ref(), init);
 
         // LocalWindowProxy::Initialize / the reuse branch's
         // ClearForReuse: the Window's realm.
@@ -333,6 +330,7 @@ impl WindowAgent {
     pub fn EnsureWindowInHost(
         &self,
         frame: Weak<dyn DOMWindowFrame>,
+        loader: Rc<loader::FrameLoader>,
         document: &Rc<DocumentEngine>,
         host: DOMBindingsHost,
         init: WindowInit,
@@ -350,7 +348,7 @@ impl WindowAgent {
             .get()
             .cloned()
             .ok_or_else(|| missing("LocalFrame ScriptController unavailable"))?;
-        let prepared = self.PrepareWindow(&frame, document, host, None, init);
+        let prepared = self.PrepareWindow(&frame, loader, document, host, None, init);
         let realm = CreateChildWindowRealmInHost(runtime, &prepared.web_api)?;
         Ok(self.FinishWindow(prepared, frame, document, &script, realm, false, None, None))
     }
@@ -360,6 +358,7 @@ impl WindowAgent {
     fn PrepareWindow(
         &self,
         frame: &Weak<dyn DOMWindowFrame>,
+        frame_loader: Rc<loader::FrameLoader>,
         document: &Rc<DocumentEngine>,
         host: DOMBindingsHost,
         reuse: Option<&Rc<LocalDOMWindow>>,
@@ -378,7 +377,6 @@ impl WindowAgent {
             credentialless,
             proxy,
             script_client,
-            navigation_host,
             bind_interaction,
             did_create_window,
         } = init;
@@ -413,14 +411,6 @@ impl WindowAgent {
             form_controller,
         ));
         interaction.BindAgent(self.self_.clone());
-        // Listener exceptions reach the frame's LocalFrameClient at their
-        // source callback boundary.
-        let reporter = frame.clone();
-        interaction.SetScriptErrorReporter(Rc::new(move |error: &JavaScriptException| {
-            if let Some(frame) = reporter.upgrade() {
-                frame.ReportScriptError(error);
-            }
-        }));
         if let Some(bind) = bind_interaction {
             bind(&interaction);
         }
@@ -434,7 +424,7 @@ impl WindowAgent {
             credentialless,
             proxy,
             script_client,
-            navigation_host,
+            frame_loader,
             did_create_window,
         }
     }
@@ -466,7 +456,7 @@ impl WindowAgent {
             credentialless,
             proxy,
             script_client,
-            navigation_host,
+            frame_loader,
             did_create_window,
         } = prepared;
         // One realm per Document executor: the main frame's Window binds
@@ -480,30 +470,31 @@ impl WindowAgent {
             WindowRealm::Held(realm.clone())
         };
         let executor: ScriptExecutorHandle = document_executor;
-        interaction.BindRealm(&realm);
 
         // LocalDOMWindow's navigation owners (Location, History, Navigation
-        // API).
+        // API) over the frame's FrameLoader.
         let performance = timing.ExistingEventTimingSource();
-        let navigation_interaction: Rc<dyn NavigationInteraction> = interaction.clone();
         let navigation = match reuse {
             Some(previous) => {
                 previous.navigation.Rebind(
-                    navigation_host,
+                    frame.clone(),
+                    frame_loader,
                     document,
                     &web_api,
-                    &navigation_interaction,
+                    &interaction,
                     performance,
                 );
                 previous.navigation.clone()
             }
             None => {
                 let navigation = NavigationWindowEnvironment::new(
-                    navigation_host,
+                    frame.clone(),
+                    frame_loader,
                     clock,
                     document,
                     &web_api,
-                    &navigation_interaction,
+                    &interaction,
+                    timing.clone(),
                     performance,
                 );
                 if let Some(previous) = previous {
