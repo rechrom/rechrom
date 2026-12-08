@@ -1499,7 +1499,6 @@ mod frame_selection_host;
 mod frame_view_host;
 pub(crate) mod local_frame;
 mod local_frame_focus;
-mod local_frame_history;
 mod local_frame_input;
 mod local_frame_client;
 mod local_frame_intersection;

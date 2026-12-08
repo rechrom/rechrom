@@ -27,9 +27,9 @@ use javascript::script_engine::ScriptExecutor;
 
 /// core/exported/local_frame_client_impl.h.
 pub(crate) struct LocalFrameClientImpl {
-    frame: Weak<LocalFrame>,
+    pub(super) frame: Weak<LocalFrame>,
     /// The frame's WebLocalFrameClient binding (WebLocalFrameImpl::Client).
-    web_client: Rc<RefCell<dyn WebLocalFrameClient>>,
+    pub(super) web_client: Rc<RefCell<dyn WebLocalFrameClient>>,
 }
 
 #[allow(non_snake_case)]
@@ -135,24 +135,16 @@ impl loader::LocalFrameClient for LocalFrameClientImpl {
         // (named by the frame's unique name) and the Window's Navigation
         // API, after the frame's history restore state.
         loader.EnsureHistoryItemForWindow(runtime.document.borrow().GetDocument());
-        frame.session_history.borrow_mut().pending_history_restore = None;
-        if let Some(item) = loader.CurrentHistoryItem() {
-            item.SetTarget(frame.unique_name.borrow().Value().to_owned());
-        }
-        frame.unique_name.borrow_mut().Freeze();
-        if let Some(tree) = frame.Tree() {
-            tree.InstallHistoryRestore(frame.state.Identity(), loader);
-        }
+        self.InstallHistoryRestore(loader);
         match &window {
             // The Window's Navigation API publishes the committed entry.
             Some(window) => window.InitializeNavigation(loader.clone()),
             // A Document without a Window publishes its item directly
             // (RenderFrameImpl::DidCommitNavigation).
             None => {
-                if let (Some(item), Some(tree)) = (loader.CurrentHistoryItem(), frame.Tree()) {
-                    let snapshot = tree.SnapshotHistoryItem(&item, frame.state.Identity());
-                    self.web_client.borrow_mut().DidCommitHistory(
-                        snapshot,
+                if let Some(item) = loader.CurrentHistoryItem() {
+                    self.PublishHistoryItem(
+                        &item,
                         loader.LoadType().unwrap_or(FrameLoadType::Standard),
                     );
                 }
@@ -237,26 +229,11 @@ impl loader::LocalFrameClient for LocalFrameClientImpl {
     /// browser's current joint entry is refreshed from the main frame's
     /// item tree.
     fn DidUpdateCurrentHistoryItem(&self) {
-        let Some(tree) = self.Frame().and_then(|frame| frame.Tree()) else {
-            return;
-        };
-        let main = tree.main_frame.clone();
-        let Some(item) = main.Loader().GetDocumentLoader().CurrentHistoryItem() else {
-            return;
-        };
-        let snapshot = tree.SnapshotHistoryItem(&item, tree.root);
-        self.web_client.borrow_mut().DidUpdateHistoryState(snapshot);
+        self.PublishCurrentJointEntry();
     }
 
     fn DidCommitSameDocumentNavigation(&self, item: &Rc<HistoryItemOwner>, load: FrameLoadType) {
-        let Some(frame) = self.Frame() else {
-            return;
-        };
-        let Some(tree) = frame.Tree() else {
-            return;
-        };
-        let snapshot = tree.SnapshotHistoryItem(item, frame.state.Identity());
-        self.web_client.borrow_mut().DidCommitHistory(snapshot, load);
+        self.PublishHistoryItem(item, load);
     }
 
     fn NavigateBackForward(&self, delta: i32) {
@@ -368,22 +345,8 @@ impl WebLocalFrameClient for SubframeWebClient {
         _item: Arc<navigation_history::HistoryItemSnapshot>,
         load_type: FrameLoadType,
     ) {
-        let Some(tree) = self.frame.upgrade().and_then(|frame| frame.Tree()) else {
-            return;
-        };
-        let main = tree.main_frame.clone();
-        let Some(item) = main.Loader().GetDocumentLoader().CurrentHistoryItem() else {
-            return;
-        };
-        let snapshot = tree.SnapshotHistoryItem(&item, tree.root);
-        if let Some(host) = self.Host() {
-            host.borrow_mut().DidCommitChildHistory(snapshot, load_type);
-        }
-        if load_type == FrameLoadType::Standard {
-            tree.session_entry_id.set(None);
-            let mut state = tree.session_history_state.get();
-            state.IncreaseHistoryListFromNavigation();
-            tree.SetMirrorHistoryState(state);
+        if let Some(tree) = self.frame.upgrade().and_then(|frame| frame.Tree()) {
+            tree.DidCommitSubframeHistory(load_type);
         }
     }
     fn DidCommitChildHistory(
@@ -860,9 +823,7 @@ impl LocalFrame {
                 ));
             }
         }
-        if let Some(tree) = self.Tree() {
-            tree.RestoreChildNavigation(self, &mut navigation);
-        }
+        self.RestoreChildNavigation(&mut navigation);
         let parent = parent.map_or_else(Weak::new, |parent| Rc::downgrade(&parent.Handle()));
         loader.StartNavigation(loader::ProvisionalNavigation::ForFrameOwner(navigation, parent));
         self.ScheduleVisualUpdate();

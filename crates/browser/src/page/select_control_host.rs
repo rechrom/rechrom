@@ -29,8 +29,11 @@ impl PageState {
             ChromeEffect::DidResetFormElement { document, form } => {
                 self.view_client.borrow_mut().DidResetFormElement(document, form);
             }
+            // LocalFrameClient::DidUpdateCurrentHistoryItem: the joint entry
+            // is the main frame's item tree.
             ChromeEffect::DidUpdateCurrentHistoryItem { .. } => {
-                self.SaveHistoryState();
+                use loader::LocalFrameClient as _;
+                self.MainFrame().Client().DidUpdateCurrentHistoryItem();
             }
             // ListedElement's report: ValidationMessageClientImpl::
             // ShowValidationMessage / HideValidationMessage on the Page's

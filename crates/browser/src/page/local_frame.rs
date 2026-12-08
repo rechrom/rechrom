@@ -39,14 +39,7 @@ pub(crate) struct FrameTree {
     /// created later takes it at FrameLoader::Init).
     pub(super) loading_wake: RefCell<Option<loader::network::URLWakeCallback>>,
 }
-/// A frame's session-history match state (content's FrameNavigationEntry
-/// for this frame): the history item a pending child navigation restores
-/// and the item tree its committed Document restored from.
-#[derive(Default)]
-pub(super) struct FrameSessionHistory {
-    pub(super) pending_history_restore: Option<Arc<navigation_history::HistoryItemSnapshot>>,
-    pub(super) committed_history_restore: Option<Arc<navigation_history::HistoryItemSnapshot>>,
-}
+pub(super) use super::session_history::FrameSessionHistory;
 /// core/frame/local_frame.h. The main frame and every child frame are this
 /// type with the same fields; the main frame differs only by having no
 /// parent and no owner element (its client's embedder binding is the
