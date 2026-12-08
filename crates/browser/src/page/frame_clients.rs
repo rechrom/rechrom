@@ -34,7 +34,7 @@ impl FrameClient {
             FrameTask::Popup(task) => {
                 let owners = self.BoundOwners().ok_or_else(detached)?;
                 let document = {
-                    let owner = owners.Doc().document.borrow();
+                    let owner = owners.document.document.borrow();
                     let document = owner.GetDocument();
                     document.IsActive().then(|| document.RootHandle())
                 };
@@ -97,16 +97,6 @@ impl FrameClient {
 
 #[allow(non_snake_case)]
 impl FrameClient {
-    /// `InteractionBinding::FrameClients` for this frame: the frame's client
-    /// is its ChromeClient (through the local root's widget, as Blink's
-    /// Page::GetChromeClient), LocalFrameClient and FrameScheduler.
-    pub(super) fn FrameClients(self: &Rc<Self>) -> interaction::mutation::FrameClients {
-        interaction::mutation::FrameClients {
-            chrome: self.clone(),
-            scheduler: self.clone(),
-        }
-    }
-
     /// ChromeClient::InteractionTextSettings: Page::GetSettings's editing
     /// behavior and the platform UI locale (Settings::GetEditingBehaviorType,
     /// Platform::DefaultLocale), as the embedder installed them
@@ -196,37 +186,17 @@ impl FrameClient {
             document.IsActive().then(|| document.RootHandle())
         }
         .ok_or_else(detached)?;
-        let handle = Rc::new(std::cell::Cell::new(0u64));
-        let task: Box<dyn FnOnce()> = {
-            let page = Rc::downgrade(&page);
-            let doc = Rc::downgrade(&doc);
-            let handle = handle.clone();
-            Box::new(move || {
-                let (Some(page), Some(doc)) = (page.upgrade(), doc.upgrade()) else {
-                    return;
-                };
-                let document = doc.document.Handle();
-                let result = page.interaction_engine.Apply(
-                    frame,
-                    interaction::mutation::InteractionMutation::RunTask(FrameTaskHandle(
-                        handle.get(),
-                    )),
-                    interaction::mutation::TurnScope::Document(&document).into(),
-                );
-                match result {
-                    // A detached frame's tasks run nothing.
-                    Ok(_) | Err(interaction::output::InteractionError::DetachedFrame) => {}
-                    Err(error) => panic!("frame task: {error}"),
-                }
-            })
-        };
-        let id = page.popup_tasks.Post(
+        // The handle is the Page task's own id; the body stays in the
+        // frame's Interaction under it.
+        let id = page.popup_tasks.Reserve();
+        let handle = FrameTaskHandle(id.0);
+        page.popup_tasks.PostReserved(
+            id,
             key,
             delay.as_secs_f64(),
-            PageInteractionTask::FormRestore(Rc::new(RefCell::new(Some(task)))),
+            PageInteractionTask::Interaction { frame, handle },
         );
-        handle.set(id.0);
-        Ok(FrameTaskHandle(id.0))
+        Ok(handle)
     }
 }
 
@@ -277,98 +247,3 @@ impl interaction::embedder::frame::doors::FrameScheduler for FrameClient {
     }
 }
 
-impl interaction::embedder::frame::doors::LocalFrameClient for FrameClient {
-    /// LocalFrame::Navigate(request, kStandard) of this frame: the request's
-    /// `_self` target resolves to this frame.
-    fn Navigate(
-        &self,
-        request: Rc<interaction::embedder::navigation::FrameLoadRequest>,
-        policy: interaction::embedder::navigation::NavigationPolicy,
-    ) {
-        use interaction::embedder::navigation::html_anchor_element::{
-            AnchorNavigationLookup, AnchorNavigationTarget,
-        };
-        request.navigation_policy.set(policy);
-        match interaction::embedder::navigation::AnchorNavigationHost::FindOrCreateFrameForNavigation(
-            self, &request, "_self",
-        ) {
-            AnchorNavigationLookup::Ready(target) => target.NavigateStandard(request),
-            AnchorNavigationLookup::Pending(pending) => pending.Resume(Box::new(
-                move |target: Option<Rc<dyn AnchorNavigationTarget>>| {
-                    if let Some(target) = target {
-                        target.NavigateStandard(request);
-                    }
-                },
-            )),
-            AnchorNavigationLookup::Denied => {}
-        }
-    }
-    fn FindOrCreateFrameForNavigation(
-        &self,
-        request: &Rc<interaction::embedder::navigation::FrameLoadRequest>,
-        target: &str,
-    ) -> interaction::embedder::navigation::html_anchor_element::AnchorNavigationLookup {
-        interaction::embedder::navigation::AnchorNavigationHost::FindOrCreateFrameForNavigation(
-            self, request, target,
-        )
-    }
-    fn DownloadURL(&self, request: Rc<interaction::embedder::navigation::ResourceRequest>) {
-        interaction::embedder::navigation::AnchorNavigationHost::DownloadURL(self, request)
-    }
-    fn FetchLinkAuditPing(
-        &self,
-        invocation: Option<&dyn interaction::embedder::navigation::ScriptInvocation>,
-        request: Rc<interaction::embedder::navigation::ResourceRequest>,
-    ) {
-        interaction::embedder::navigation::AnchorNavigationHost::FetchLinkAuditPing(
-            self, invocation, request,
-        )
-    }
-    fn DispatchNavigateEvent(
-        &self,
-        invocation: &dyn interaction::embedder::navigation::ScriptInvocation,
-        params: interaction::embedder::navigation::DownloadNavigateEventParams,
-    ) -> interaction::embedder::navigation::NavigateDispatchResult {
-        interaction::embedder::navigation::AnchorNavigationApi::DispatchNavigateEvent(
-            self, invocation, params,
-        )
-    }
-    fn InformAboutCanceledNavigationDropped(
-        &self,
-        invocation: &dyn interaction::embedder::navigation::ScriptInvocation,
-    ) {
-        interaction::embedder::navigation::AnchorNavigationApi::InformAboutCanceledNavigationDropped(
-            self, invocation,
-        )
-    }
-    fn PrepareFormNavigation(
-        &self,
-        target: &interaction::embedder::navigation::FrameNavigationTarget,
-        events: &dyn interaction::embedder::navigation::DefaultActionsHost,
-    ) -> bool {
-        interaction::output::FormNavigationPreparation::Prepare(self, target, events)
-    }
-    fn InitiatorStateToken(&self) -> [u64; 2] {
-        interaction::embedder::navigation::AnchorNavigationHost::InitiatorStateToken(self)
-    }
-    fn DocumentReferrerPolicy(&self) -> interaction::embedder::navigation::ReferrerPolicy {
-        interaction::embedder::navigation::FrameLoadRequestEnvironment::DocumentReferrerPolicy(self)
-    }
-    fn ReportPartitioningBlobURLIssue(&self, url: &str) {
-        interaction::embedder::navigation::FrameLoadRequestEnvironment::ReportPartitioningBlobURLIssue(
-            self, url,
-        )
-    }
-    fn DidChangeInitialScrollState(&self) {
-        interaction::embedder::editing::PageFrameSelectionHost::ApplyEffect(
-            self,
-            interaction::embedder::editing::FrameSelectionEffect::MarkInitialScrollWasScrolledByUser,
-        )
-    }
-    fn PrefetchDNS(&self, url: &str) {
-        interaction::embedder::event_handler::PageEventHandlerChromeClient::PrefetchDNSForMouseOver(
-            self,
-            Some(url),
-        )
-    }
-}

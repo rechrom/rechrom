@@ -3,6 +3,38 @@ use super::*;
 
 /// Host input dispatch, caret and cursor.
 impl Page {
+    /// The local root's Interaction (Page::MainFrame's EventHandler,
+    /// FrameSelection and Editor), held by its current FrameDocument as
+    /// every frame's is.
+    pub(super) fn Interaction(&self) -> interaction::Interaction<'static> {
+        self.state
+            .RootInteraction()
+            .expect("the main frame's Document is attached")
+    }
+    /// The main frame's LocalDOMWindow (LocalFrame::DomWindow); None for a
+    /// scriptless Page.
+    pub(super) fn MainWindow(&self) -> Option<Rc<LocalDOMWindow>> {
+        self.state.MainFrame().DomWindow()
+    }
+    /// One turn of the local root's Interaction started from outside script
+    /// (a widget task, a drag, a BeginFrame step) in the root Window's realm
+    /// (`PageState::WithFrameTurn`).
+    pub(super) fn RootFrameTurn(
+        &self,
+        mutation: interaction::mutation::InteractionMutation<'_>,
+    ) -> io::Result<interaction::output::InteractionResult> {
+        let root = self.state.FrameTree().root;
+        self.state
+            .WithFrameTurn(root, |engine, document, script| {
+                engine.Apply(
+                    root,
+                    mutation,
+                    interaction::mutation::TurnScope::Document(document).WithScript(script),
+                )
+            })
+            .ok_or_else(|| io::Error::other("the main frame has no Document"))?
+            .map_err(|error| io::Error::other(error.to_string()))
+    }
     // cpp: browser/browser.cc:894-903
     pub fn Dispatch(
         &mut self,
@@ -41,27 +73,39 @@ impl Page {
         self.DispatchInputWithoutLifecyclePacket(input, None)
     }
 
-    /// One root-frame engine turn for a Page without a script realm: the
-    /// frame's own listeners are in scope.
-    pub(super) fn AdvanceRootInteractionWithoutScript(
+    /// One input turn of the local root's Interaction (WebFrameWidgetImpl::
+    /// HandleInputEvent → EventHandler): the turn runs in the root Window's
+    /// realm (`WithFrameTurn`; a scriptless Page's turn reaches no author
+    /// listener), and the form submissions it prepared complete in the same
+    /// turn once the fragment borrow is released.
+    pub(super) fn RootFrameInputTurn(
         &self,
         mutation: interaction::mutation::InteractionMutation<'_>,
         fragments: PaintFragmentCursor<'_>,
     ) -> Result<interaction::output::InteractionResult, interaction::output::InteractionError>
     {
         let root = self.state.FrameTree().root;
-        self.state.interaction_engine.Apply(
-            root,
-            mutation,
-            interaction::mutation::TurnScope {
-                document: &self.state.MainDocument().document.Handle(),
-                fragments: Some(interaction::mutation::InteractionFragmentSource::new(
-                    fragments,
-                    &paint_skia::path_hit_test::SkiaPathHitTestFactory,
-                )),
-            }
-            .into(),
-        )
+        self.state
+            .WithFrameTurn(root, |engine, document, script| {
+                let result = engine.Apply(
+                    root,
+                    mutation,
+                    interaction::mutation::TurnScope {
+                        document,
+                        fragments: Some(interaction::mutation::InteractionFragmentSource::new(
+                            fragments,
+                            &paint_skia::path_hit_test::SkiaPathHitTestFactory,
+                        )),
+                        script,
+                    },
+                );
+                engine.CompleteFormSubmissions(
+                    root,
+                    interaction::mutation::TurnScope::Document(document).WithScript(script),
+                )?;
+                result
+            })
+            .unwrap_or(Err(interaction::output::InteractionError::DetachedFrame))
     }
     pub(super) fn RecomputeMouseHoverStateWithoutLifecycle(&mut self) -> io::Result<()> {
         self.EnsureInteractionScrollOwners();
@@ -70,21 +114,15 @@ impl Page {
             .as_ref()
             .ok_or_else(|| io::Error::other("cannot update hover before the first frame"))?;
         let fragments = PaintFragmentCursor::FromHandle(&frame.fragments);
-        if let Some(scripts) = &mut self.scripts {
-            scripts.RecomputeMouseHoverState(fragments)?;
-        } else {
-            self.AdvanceRootInteractionWithoutScript(
-                interaction::mutation::InteractionMutation::RecomputeMouseHoverState,
-                fragments,
-            )
-            .map_err(|error| io::Error::other(format!("native synthetic hover: {error:?}")))?;
-            self.state
-                .CompleteFormSubmissions(&self.interaction, &self.state.MainDocument().document.Handle());
-        }
+        self.RootFrameInputTurn(
+            interaction::mutation::InteractionMutation::RecomputeMouseHoverState,
+            fragments,
+        )
+        .map_err(|error| io::Error::other(format!("native synthetic hover: {error:?}")))?;
         self.state
             .FrameTree()
             .CompleteChildInputEffects();
-        if self.interaction.TakeUnbufferedInputRequest()
+        if self.Interaction().TakeUnbufferedInputRequest()
             || self
                 .state
                 .FrameTree()
@@ -114,7 +152,7 @@ impl Page {
                     .PostCompositorTask(CompositorThreadTask::Gesture(gesture.clone()));
                 return Ok(interaction::output::InteractionResult::default());
             }
-            if self.interaction.WillHandleCursorControlGesture(gesture) {
+            if self.Interaction().WillHandleCursorControlGesture(gesture) {
                 return Ok(interaction::output::InteractionResult { input_result: Some(interaction::output::WebInputEventResult::kHandledSuppressed), ..Default::default() });
             }
             if gesture.GetType() == interaction::input_events::web::Type::kGestureDoubleTap {
@@ -126,7 +164,7 @@ impl Page {
                 return Ok(interaction::output::InteractionResult::default());
             }
         }
-        self.interaction.ValidateInput(input).map_err(|error| {
+        self.Interaction().ValidateInput(input).map_err(|error| {
             io::Error::other(format!("required native interaction input port: {error:?}"))
         })?;
         if let ::interaction::input_events::InputEvent::Mouse(event) = input {
@@ -173,26 +211,19 @@ impl Page {
             .as_ref()
             .ok_or_else(|| io::Error::other("cannot dispatch input before the first frame"))?;
         let fragments = PaintFragmentCursor::FromHandle(&frame.fragments);
-        let result = if let Some(scripts) = &mut self.scripts {
-            scripts.Dispatch(&routed_input, fragments, packet)?
-        } else {
-            let result = self.AdvanceRootInteractionWithoutScript(
+        let result = self
+            .RootFrameInputTurn(
                 interaction::mutation::InteractionMutation::Input {
                     input: &routed_input,
                     packet,
                 },
                 fragments,
-            );
-            let result =
-                result.map_err(|error| io::Error::other(format!("native input: {error:?}")))?;
-            self.state
-                .CompleteFormSubmissions(&self.interaction, &self.state.MainDocument().document.Handle());
-            result
-        };
+            )
+            .map_err(|error| io::Error::other(format!("native input: {error:?}")))?;
         self.state
             .FrameTree()
             .CompleteChildInputEffects();
-        if self.interaction.TakeUnbufferedInputRequest()
+        if self.Interaction().TakeUnbufferedInputRequest()
             || self
                 .state
                 .FrameTree()
@@ -259,13 +290,13 @@ impl Page {
                 | ::interaction::input_events::InputEvent::Focus(_)
         ) || matches!(&routed_input, ::interaction::input_events::InputEvent::Mouse(event)
                 if event.r#type == ::interaction::input_events::MouseEventType::kDown);
-        self.UpdateCaret(restart);
+        self.UpdateFramesAppearance(restart);
         Ok(result)
     }
     /// Host view activation is independent of the DOM's focused element.
     pub(crate) fn SetActive(&mut self, active: bool) -> io::Result<()> {
         if !active {
-            self.interaction
+            self.Interaction()
                 .Apply(
                     interaction::mutation::InteractionMutation::CaptureMouseEventsToWidget(false),
                     interaction::mutation::TurnScope::Document(&self.state.MainDocument().document.Handle()),
@@ -277,16 +308,20 @@ impl Page {
             self.active_state_published = true;
             self.state.page_focused.set(active);
             let document = self.state.MainDocument().document.Handle();
-            self.interaction
+            self.Interaction()
                 .Apply(
                     interaction::mutation::InteractionMutation::SetPageActive(active),
                     interaction::mutation::TurnScope::Document(&document),
                 )
                 .unwrap_or_else(|error| panic!("{error}"));
             if !active {
-                self.state.HideValidationMessage();
+                self.state
+                    .interaction_engine
+                    .Focus()
+                    .ValidationMessageClient()
+                    .HideValidationMessageImmediately();
             }
-            self.UpdateCaret(true);
+            self.UpdateFramesAppearance(true);
             self.UpdateFrameAndStartVisibleDeferredImages()?;
         }
         Ok(())
@@ -296,18 +331,9 @@ impl Page {
             .and_then(|artifact| artifact.caret)
     }
     pub fn TextInputState(&self) -> Option<interaction::queries::TextInputState> {
-        self.interaction
+        self.Interaction()
             .Query()
             .TextInputState(&self.state.MainDocument().document.Handle())
-    }
-    /// FrameCaret::UpdateAppearance, DragCaret and LayoutSelection::Commit's
-    /// paint invalidation (frame_caret.cc, layout_selection.cc), run by the
-    /// frame's Interaction once per lifecycle and per input; `restart`
-    /// restarts the caret blink (FrameCaret::ResetBlinking).
-    pub(super) fn UpdateCaret(&mut self, restart: bool) {
-        self.state
-            .interaction_engine
-            .UpdateAppearance(self.state.FrameTree().root, restart);
     }
     pub fn Cursor(&self) -> Cursor {
         self.state.interaction_engine.HitTesting().CurrentCursor()
@@ -319,14 +345,13 @@ impl Page {
     /// history restoration. File bytes remain lazy and outside Interaction.
     pub(crate) fn SetNativeFileReader(&self, reader: Arc<dyn fileapi::NativeFileReader>) {
         *self.state.native_file_reader.borrow_mut() = Some(reader.clone());
-        if let Some(controller) = &self.form_controller {
-            controller.SetFileReader(reader.clone());
-        }
-        if let Some(interaction) = self.state.MainDocument().popup_interaction.borrow().upgrade() {
-            interaction.SetFormStateFileReader(reader.clone());
-        }
-        for frame in self.state.FrameTree().frames.borrow().values() {
+        // Every frame's FormController (Document::GetFormController), the
+        // main frame's included.
+        for frame in self.state.FrameTree().FramesInTreeOrder() {
             if let Some(runtime) = frame.runtime.borrow().as_ref() {
+                if let Some(controller) = runtime.form_controller.get() {
+                    controller.SetFileReader(reader.clone());
+                }
                 if let Some(controller) =
                     runtime.document.borrow().GetDocument().FormController()
                 {
@@ -340,7 +365,7 @@ impl Page {
         ring: Rc<dyn interaction::embedder::editing::KillRingPlatform>,
     ) {
         *self.state.kill_ring.borrow_mut() = Some(ring.clone());
-        self.interaction
+        self.Interaction()
             .Bind(interaction::mutation::InteractionBinding::KillRing(ring));
     }
     pub(crate) fn SetInteractionTextSettings(
@@ -363,7 +388,7 @@ impl Page {
         &mut self,
         locale: interaction::embedder::forms::TemporalInputLocaleData,
     ) {
-        self.interaction
+        self.Interaction()
             .FormControlState()
             .SetTemporalInputLocale(Rc::new(locale));
     }
@@ -452,5 +477,17 @@ impl Page {
                 );
             }
         }
+    }
+}
+
+#[allow(non_snake_case)]
+impl Page {
+    /// Page::MainFrame.
+    pub(super) fn MainFrame(&self) -> Rc<local_frame::LocalFrame> {
+        self.state.MainFrame().clone()
+    }
+    /// The main frame's FrameLoader (LocalFrame::Loader of Page::MainFrame).
+    pub(super) fn MainFrameLoader(&self) -> Rc<loader::FrameLoader> {
+        self.state.MainFrameLoader().clone()
     }
 }

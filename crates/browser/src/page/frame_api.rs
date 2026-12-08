@@ -60,6 +60,11 @@ impl LocalFrame {
             .get()
             .expect("the LocalFrameClient is bound when the LocalFrame is created")
     }
+    /// WebLocalFrameImpl::Client(): the frame's WebLocalFrameClient (the
+    /// host's for the main frame, SubframeWebClient for a child).
+    pub(crate) fn WebClient(&self) -> Rc<RefCell<dyn WebLocalFrameClient>> {
+        self.Client().WebClient()
+    }
     /// The frame's Window performance timeline (WindowPerformance's time
     /// origin); a reused Window keeps it across the Documents it serves.
     pub(crate) fn WindowPerformanceTiming(

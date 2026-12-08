@@ -76,7 +76,6 @@ impl Page {
                 None => domain.RunIntersectionTask(),
             }
         }
-        self.state.FrameTree().RunFormStateTask();
         self.RunGestureTimeouts()?;
         if self.begin_frame.source.is_none() {
             self.FlushFrameInputs()?;
@@ -124,7 +123,7 @@ impl Page {
                         let (scheduler, executor) = script_runner::DocumentPipeline::Of(pipeline)
                             .SchedulerMut()
                             .expect("RunScriptTaskTurn runs a script pipeline");
-                        window.PumpModuleTasks(scheduler, executor, limit)
+                        Ok(window.PumpModuleTasks(scheduler, executor, limit))
                     },
                 )?,
                 _ => false,
@@ -157,7 +156,7 @@ impl Page {
                 let _trace = browser_tracing::span("lifecycle", "Page.AdvanceNavigations");
                 self.state
                     .FrameTree()
-                    .AdvanceNavigations(milliseconds)?;
+                    .RunChildLoaderTaskTurns(milliseconds)?;
             }
             let tasks_done = started.map(|start| start.elapsed());
             self.UpdateFrameAndStartVisibleDeferredImages()?;

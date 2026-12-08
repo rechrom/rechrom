@@ -150,7 +150,7 @@ impl PageState {
             })?,
             self.raster_engine.clone(),
         );
-        let snapshots = self.SnapshotCanvasCustomData(|visitor| record.VisitCustomData(visitor));
+        let snapshots = self.MainDocument().SnapshotCanvasCustomData(|visitor| record.VisitCustomData(visitor));
         // Page's VisualViewport scale is currently 1; device scale is already
         // represented by its source Layout/Paint coordinate contract.
         raster

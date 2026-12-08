@@ -23,6 +23,7 @@
 //! (ScheduleFormSubmission preconditions).
 use super::local_frame::{FrameTree, LocalFrame};
 use super::*;
+use navigation_history::FrameLoadType;
 use interaction::embedder::navigation::{
     DownloadNavigateEventParams, FrameLoadRequest, NavigateDispatchResult, NavigationPolicy,
     ReferrerPolicy, ResourceRequest, ScriptInvocation, html_anchor_element::*,

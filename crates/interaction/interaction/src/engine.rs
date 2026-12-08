@@ -344,6 +344,13 @@ impl InteractionEngine {
         Ok(())
     }
 
+    /// Whether `frame` holds form submissions waiting for
+    /// [`InteractionEngine::CompleteFormSubmissions`].
+    pub fn HasPendingFormSubmissions(&self, frame: InteractionFrameId) -> bool {
+        self.Frame(&frame)
+            .is_some_and(|interaction| interaction.HasPendingFormSubmissions())
+    }
+
     fn CompleteFrameFormSubmissions(
         delegate: &Interaction<'static>,
         document: &InteractionDocument,

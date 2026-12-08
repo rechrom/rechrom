@@ -22,10 +22,6 @@ pub(crate) struct FrameTree {
     /// Document.
     pub(super) page: super::frame_api::WeakPage,
     pub root: u64,
-    pub(super) focus_identity: Rc<()>,
-    pub(super) form_state_tasks:
-        RefCell<std::collections::VecDeque<(Weak<FrameDocument>, Box<dyn FnOnce()>)>>,
-    pub(super) focus_frames: RefCell<HashMap<u64, Rc<super::local_frame_focus::NativeFocusFrame>>>,
     pub(super) frames: RefCell<HashMap<u64, Rc<LocalFrame>>>,
     /// The main frame: the root of the frame tree, a LocalFrame like its
     /// children (Page::MainFrame). It is not in `frames`.
@@ -84,9 +80,6 @@ pub(super) struct LocalFrame {
     pub(super) window_proxy: Rc<script_runner::window_proxy::WindowProxyManager>,
     /// The frame's session-history match state.
     pub(super) session_history: RefCell<FrameSessionHistory>,
-    pub(super) anchor_navigation: std::cell::OnceCell<
-        Rc<super::navigation_api::anchor_navigation::NativeAnchorNavigationHost>,
-    >,
     view: std::cell::OnceCell<Rc<LocalFrameView>>,
     pub(super) window_performance_timing:
         RefCell<Rc<webapi::realm_global::WindowPerformanceTiming>>,
@@ -416,9 +409,6 @@ impl FrameTree {
             ),
             page,
             root,
-            focus_identity: Rc::new(()),
-            focus_frames: Default::default(),
-            form_state_tasks: Default::default(),
             frames: Default::default(),
             session_entry_id: Cell::new(None),
             session_history_state: Default::default(),
@@ -636,9 +626,6 @@ impl FrameTree {
         frame.previous.set(None);
         frame.next.set(None);
         self.frames.borrow_mut().remove(&frame.state.Identity());
-        self.focus_frames
-            .borrow_mut()
-            .remove(&frame.state.Identity());
         if let Some(page) = self.main_frame.Page() {
             page.interaction_engine.DetachFrame(&frame.state.Identity());
         }
@@ -711,7 +698,6 @@ impl LocalFrame {
             client: Default::default(),
             window_proxy: script_runner::window_proxy::WindowProxyManager::new(),
             session_history: Default::default(),
-            anchor_navigation: Default::default(),
             view: Default::default(),
             window_performance_timing: RefCell::new(Rc::new(
                 webapi::realm_global::WindowPerformanceTiming::new(),
@@ -889,17 +875,6 @@ impl LocalFrame {
         }
         let timing = self.window_performance_timing.borrow().clone();
         self.BindWindowEventTiming(&runtime.document, &timing);
-        if let Some(page) = self.Page() {
-            page.ValidationMessageFrameDetached(self.state.Identity());
-            page.native_event_handler_host
-                .layout_shift_trackers
-                .borrow_mut()
-                .remove(&self.state.Identity());
-            page.native_event_handler_host
-                .accessibility_caches
-                .borrow_mut()
-                .remove(&self.state.Identity());
-        }
         let old = self.runtime.borrow_mut().take();
         if let Some(old) = old {
             // The replaced Document leaves its Window (the commit took it
@@ -960,10 +935,11 @@ impl LocalFrame {
     }
     /// LocalFrame::DidAttachDocument (local_frame.cc:1021-1030) and the
     /// LocalFrame constructor's per-Document services: the frame's
-    /// Interaction (EventHandler, FrameSelection, Editor, ...) is attached
-    /// to the Page's InteractionEngine for `runtime` (InteractionEngine::
-    /// Attach, the one attach for every frame), then the frame's
-    /// LocalFrameView, focus, form and EventHandler services bind over it.
+    /// Interaction (EventHandler, FrameSelection, Editor, FocusController
+    /// registration, ...) is attached to the Page's InteractionEngine for
+    /// `runtime` over the frame's upward doors (InteractionEngine::Attach,
+    /// the one attach for every frame), then the LocalFrameView serves the
+    /// Document's lifecycle and the Document's FormController is created.
     /// It runs before the Document's Window (WindowInit takes the frame's
     /// Interaction and FormController).
     pub(super) fn DidAttachDocument(self: &Rc<Self>, runtime: &Rc<FrameDocument>) {
@@ -972,32 +948,29 @@ impl LocalFrame {
         };
         let token = self.state.Identity();
         let document = runtime.document.Handle();
-        let client = FrameClient::For(self);
+        // LocalFrame::GetFrameScheduler (the frame's task runners and
+        // clocks).
+        let scheduler = FrameClient::For(self);
         let engine = page.interaction_engine.Attach(
             token,
             &document,
             interaction::embedder::frame::doors::FrameAttachment {
                 host: super::frame_view_host::FrameViewHost::For(&tree),
-                chrome: client.clone(),
-                client: client.clone(),
-                scheduler: client.clone(),
+                // Page::GetChromeClient.
+                chrome: page.ChromeClient(),
+                // LocalFrame::Client.
+                client: super::anchor_navigation::FrameNavigationClient::new(self, runtime),
+                scheduler: scheduler.clone(),
                 editing: runtime.editing.clone(),
                 // The Window's listener invoker binds when the Window exists.
                 listeners: None,
             },
         );
         *runtime.interaction.borrow_mut() = Some(engine.clone());
-        // SelectType's host and the frame's LocalFrameView services.
-        client.InstallSelectControlHost(&engine, runtime);
-        engine.Bind(interaction::mutation::InteractionBinding::MouseFrameGeometry(Some(
-            client.clone(),
-        )));
+        // The ScrollableArea scrollbar controls the pointer managers drive.
         engine.Bind(interaction::mutation::InteractionBinding::PointerInput {
-            controls: client.clone(),
+            controls: scheduler.clone(),
         });
-        engine.Bind(interaction::mutation::InteractionBinding::FormNavigationPreparation(Some(
-            client.clone(),
-        )));
         engine.Bind(interaction::mutation::InteractionBinding::WindowPerformance(
             self.window_performance_timing.borrow().EventTimingSource(),
         ));
@@ -1008,105 +981,11 @@ impl LocalFrame {
         // Document's lifecycle requests (Document::UpdateStyleAndLayout*).
         let lifecycle = runtime.document.borrow().GetDocument().Lifecycle().clone();
         super::lifecycle::FrameLifecycleHost::Install(Rc::downgrade(runtime), &lifecycle);
-        let focus_frame = Rc::downgrade(self);
-        assert!(engine.Bind(interaction::mutation::InteractionBinding::FocusNavigation {
-            host: client.clone(),
-            selection: client.clone(),
-            policy: interaction::embedder::focus::FocusNavigationPolicy {
-                tabs_to_links: true,
-                spatial_navigation_enabled: false,
-            },
-            // FocusController's emitted effect is active-state custom
-            // scrollbar invalidation: the frame repaints.
-            effects: Rc::new(move |_| {
-                if let Some(frame) = focus_frame.upgrade() {
-                    frame.ScheduleVisualUpdate();
-                }
-            }),
-        }));
         // The Document's FormController (Document::GetFormController); its
-        // restore tasks run on the frame tree's form-state task queue.
+        // restore tasks post to the Window's task runner once it exists.
         let controller =
             interaction::embedder::forms::PageFormController::Install(document.clone(), engine.clone());
-        let task_frame = Rc::downgrade(self);
-        let task_runtime = Rc::downgrade(runtime);
-        controller.SetTaskRunner(Rc::new(move |task| {
-            let Some(frame) = task_frame.upgrade() else {
-                return;
-            };
-            if let Some(domain) = frame.domain.upgrade() {
-                domain
-                    .form_state_tasks
-                    .borrow_mut()
-                    .push_back((task_runtime.clone(), task));
-            }
-        }));
-        if let Some(reader) = page.native_file_reader.borrow().clone() {
-            controller.SetFileReader(reader);
-        }
-        if let Some(ring) = page.kill_ring.borrow().clone() {
-            engine.Bind(interaction::mutation::InteractionBinding::KillRing(ring));
-        }
-        let _ = runtime
-            .frame_interaction
-            .set(super::local_frame_focus::FrameInteraction {
-                pending_submissions: Default::default(),
-                controller,
-            });
-        // The frame's EventHandler embedding and anchor navigation host.
-        engine.Bind(interaction::mutation::InteractionBinding::AnchorNavigationHost(
-            tree.AnchorNavigationHost(token)
-                .map(|host| host as Rc<dyn interaction::mutation::AnchorNavigationHost>),
-        ));
-        if engine.NativeFrameSource().is_none() {
-            engine.SetEventHandlerEmbedding(
-                &document,
-                super::native_event_handler_host::NativeEventHandlerEmbedding::new(&tree, token),
-            );
-        }
-        if self.IsLocalRoot() {
-            // Page::GetFocusController: the Page's FocusController is the
-            // local root's frame's, handed over at each of its commits.
-            page.interaction_engine
-                .Focus()
-                .SetController(engine.FocusControllerOwner());
-            if let Some(controller) = engine.FocusControllerOwner() {
-                controller.SetFocusedFrame(tree.FocusFrame(tree.root), false);
-            }
-        }
-    }
-    /// The frame's EventHandler / Editor outputs: InteractionEngine's Page
-    /// sink delivers each with the frame that produced it, the main frame's
-    /// as an iframe's. A Document the frame no longer shows takes none.
-    pub(super) fn DispatchInteractionOutput(
-        &self,
-        output: interaction::output::InteractionOutput,
-    ) {
-        let Some(runtime) = self.CurrentDocument() else {
-            return;
-        };
-        match output {
-            interaction::output::InteractionOutput::DocumentMutation(mutation) => {
-                runtime
-                    .document
-                    .ApplyDOMMutation(&mutation)
-                    .unwrap_or_else(|error| std::panic::panic_any(error));
-                self.ScheduleVisualUpdate();
-            }
-            interaction::output::InteractionOutput::StateMutation(mutation) => {
-                self.SetUserInteractionState(&runtime, mutation);
-            }
-            interaction::output::InteractionOutput::Effect(effect) => {
-                let Some(pending) = runtime
-                    .frame_interaction
-                    .get()
-                    .map(|owner| owner.pending_submissions.clone())
-                else {
-                    return;
-                };
-                self.ApplyFrameInteractionEffect(&runtime, &pending, effect);
-            }
-        }
+        let _ = runtime.form_controller.set(controller);
     }
     /// Document::SetFocusedElement / SetHoverElement / SetActiveElement for
     /// the frame's Document `runtime`: the Document records selector and
@@ -1225,17 +1104,6 @@ impl ContentFrameSource for LocalFrame {
         let Some(owner) = domain.Frame(self.state.Identity()) else {
             return;
         };
-        if let Some(page) = self.Page() {
-            page.ValidationMessageFrameDetached(self.state.Identity());
-            page.native_event_handler_host
-                .layout_shift_trackers
-                .borrow_mut()
-                .remove(&self.state.Identity());
-            page.native_event_handler_host
-                .accessibility_caches
-                .borrow_mut()
-                .remove(&self.state.Identity());
-        }
         self.state
             .Lifecycle()
             .AdvanceTo(FrameLifecycleState::Detaching);

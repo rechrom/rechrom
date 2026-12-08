@@ -299,10 +299,36 @@ impl PageState {
                 });
             }
             O::Effect(E::NotifyHistoryUserActivation(now)) => {
-                tree.NotifyHistoryUserActivation(frame, now);
+                self.interaction_engine
+                    .EventHandling()
+                    .Page()
+                    .NotifyHistoryUserActivation(frame, now);
             }
             O::Effect(E::ConsumeHistoryUserActivation) => {
-                tree.ConsumeHistoryUserActivation();
+                self.interaction_engine
+                    .EventHandling()
+                    .Page()
+                    .ConsumeHistoryUserActivation(frame);
+            }
+            // FrameSelection's selectionchange task on the frame's Document
+            // (Document::EnqueueSelectionchangeEvent).
+            O::Effect(E::ScheduleSelectionchange { target }) => {
+                doc.QueueSelectionchangeEvent(target);
+            }
+            // ChromeClientImpl::FocusedElementChanged → the local root's
+            // WebLocalFrameClient (chrome_client_impl.cc; the host hears the
+            // local root's focus only).
+            O::Effect(E::FocusedElementChanged {
+                old,
+                new,
+                focus_type,
+            }) => {
+                if local.IsLocalRoot() {
+                    local
+                        .WebClient()
+                        .borrow_mut()
+                        .DidChangeFocusedElement(old, new, focus_type);
+                }
             }
             // EventHandler::CaptureMouseEventsToWidget → the frame's
             // LocalFrameClient::SetMouseCapture.

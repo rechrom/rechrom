@@ -101,6 +101,11 @@ impl<'listener> Interaction<'listener> {
     pub fn NativeFrameSource(&self) -> Option<Rc<PageEventHandlerSource>> {
         self.source.borrow().clone()
     }
+    /// HTMLFormElement submissions this frame prepared that wait for the
+    /// lifecycle (`InteractionEngine::CompleteFormSubmissions`).
+    pub(crate) fn HasPendingFormSubmissions(&self) -> bool {
+        !self.stages.units.pending_form_submissions.borrow().is_empty()
+    }
     /// The frame's posted task bodies (`InteractionMutation::RunTask`).
     pub(crate) fn Tasks(&self) -> &Rc<crate::frame_tasks::FrameTaskQueue> {
         &self.tasks

@@ -23,7 +23,8 @@ impl Page {
         // wl_data_source does not disclose final local/global drop coordinates.
         // Preserve the live MouseEventManager's last observed positions when
         // the native host explicitly reports those values as unavailable.
-        let mouse = &self.interaction.SourceInputOwners().mouse;
+        let interaction = self.Interaction();
+        let mouse = &interaction.SourceInputOwners().mouse;
         let position = position
             .map(|(x, y)| PointF::new(x, y))
             .unwrap_or_else(|| mouse.LastKnownMousePositionInViewport());
@@ -43,22 +44,10 @@ impl Page {
             pointer_id,
         );
         event.SetFrameScale(1.);
-        if let Some(scripts) = &mut self.scripts {
-            scripts.RunInteractionTask(popup_tasks::PageInteractionTask::SystemDragEnd {
-                event: Arc::new(event),
-                operation,
-            })?;
-        } else {
-            self.interaction
-                .Apply(
-                    interaction::mutation::InteractionMutation::DragSourceEnded {
-                        event: &event,
-                        operation,
-                    },
-                    interaction::mutation::TurnScope::Document(&self.state.MainDocument().document.Handle()),
-                )
-                .map_err(|error| io::Error::other(error.to_string()))?;
-        }
+        self.RootFrameTurn(interaction::mutation::InteractionMutation::DragSourceEnded {
+            event: &event,
+            operation,
+        })?;
         self.UpdateFrameAndStartVisibleDeferredImages()?;
         self.UpdateCursor();
         Ok(())
@@ -79,28 +68,13 @@ impl Page {
         self.FlushFrameInputs()?;
         self.state.EnsureLayoutOutput();
         self.EnsureInteractionScrollOwners();
-        let result = if let Some(scripts) = &mut self.scripts {
-            let result = Rc::new(Cell::new(None));
-            scripts.RunInteractionTask(popup_tasks::PageInteractionTask::SystemDragTarget {
-                event: Arc::new(event),
-                action,
-                result: result.clone(),
-            })?;
-            result
-                .take()
-                .ok_or_else(|| io::Error::other("drag target task did not complete"))?
-        } else {
+        let result = {
             let result = Cell::new(None);
-            self.interaction
-                .Apply(
-                    interaction::mutation::InteractionMutation::DragTarget {
-                        event: &event,
-                        action: &action,
-                        result: &result,
-                    },
-                    interaction::mutation::TurnScope::Document(&self.state.MainDocument().document.Handle()),
-                )
-                .map_err(|error| io::Error::other(error.to_string()))?;
+            self.RootFrameTurn(interaction::mutation::InteractionMutation::DragTarget {
+                event: &event,
+                action: &action,
+                result: &result,
+            })?;
             result
                 .take()
                 .ok_or_else(|| io::Error::other("drag target did not complete"))?
@@ -122,7 +96,7 @@ impl Page {
     ) -> io::Result<interaction::mutation::DragTargetOperation> {
         let point = PointF::new(position.0, position.1);
         let screen = screen.map(|p| PointF::new(p.0, p.1)).unwrap_or_else(|| {
-            self.interaction
+            self.Interaction()
                 .SourceInputOwners()
                 .mouse
                 .LastKnownMouseScreenPosition()
@@ -191,21 +165,11 @@ impl Page {
                 })
                 .transpose()
                 .map_err(|error| io::Error::other(error.to_string()))?;
-        } else if let Some(scripts) = &mut self.scripts {
-            scripts.RunInteractionTask(popup_tasks::PageInteractionTask::DirectoryFilesChosen {
-                target: request.target,
+        } else {
+            self.RootFrameTurn(interaction::mutation::InteractionMutation::DirectoryFilesChosen {
+                node: request.target,
                 files: result.files,
             })?;
-        } else {
-            self.interaction
-                .Apply(
-                    interaction::mutation::InteractionMutation::DirectoryFilesChosen {
-                        node: request.target,
-                        files: result.files,
-                    },
-                    interaction::mutation::TurnScope::Document(&doc.document.Handle()),
-                )
-                .map_err(|error| io::Error::other(error.to_string()))?;
         }
         self.UpdateFrameAndStartVisibleDeferredImages()
     }

@@ -14,6 +14,7 @@
 //! core/editing/element_inner_text.cc.
 use super::local_frame::{FrameTree, LocalFrame};
 use super::*;
+use navigation_history::FrameLoadType;
 use javascript::javascript_runtime::{HostResult, HostValue, JavaScriptExceptionKind};
 use script_runner::local_dom_window::{DOMWindowFrame, LocalDOMWindow, WindowEnvironment};
 use script_runner::window_agent::{WindowAgent, WindowInit};
@@ -39,7 +40,7 @@ impl LocalFrame {
         };
         let window = agent.InitializeWindow(
             Rc::downgrade(self) as Weak<dyn DOMWindowFrame>,
-            self.Loader(),
+            self.Loader().clone(),
             &doc.document,
             self.WindowDOMHost(&agent, doc),
             previous,
@@ -72,7 +73,7 @@ impl LocalFrame {
             .ok_or_else(|| failure("LocalFrame Document unavailable"))?;
         let window = agent.EnsureWindowInHost(
             Rc::downgrade(self) as Weak<dyn DOMWindowFrame>,
-            self.Loader(),
+            self.Loader().clone(),
             &doc.document,
             self.WindowDOMHost(&agent, &doc),
             self.WindowInit(&doc),
@@ -131,20 +132,25 @@ impl LocalFrame {
         let file_reader = page.native_file_reader.borrow().clone();
         let event_doc = Rc::downgrade(doc);
         let canvas_frame = Rc::downgrade(self);
+        let begin_frame_source = page.begin_frame_source.borrow().clone();
         WindowInit {
             environment,
-            begin_frame_source: page.begin_frame_source.borrow().clone(),
+            begin_frame_source,
             performance_timing: None,
             clock: page.InteractionEventClock(),
             interaction_state: doc.interaction_state.clone(),
             engine: doc
                 .Interaction()
                 .expect("LocalFrame::DidAttachDocument precedes the Window"),
-            form_controller: doc.form_controller.clone(),
+            form_controller: doc
+                .form_controller
+                .get()
+                .cloned()
+                .expect("LocalFrame::DidAttachDocument precedes the Window"),
             connected: doc.connected_resources.clone(),
             resources: doc.Resources(),
             credentialless: FrameCredentialless(self),
-            proxy: self.WindowProxyManager(),
+            proxy: self.WindowProxy().clone(),
             script_client: self.ScriptLoadClient(),
             // The platform kill ring and file reader of the Page.
             bind_interaction: Some(Box::new(move |interaction| {
@@ -482,7 +488,7 @@ pub(super) fn FrameReader(
             );
         }
         // The proxy has stable Frame identity across Document commits.
-        frame.WindowProxyManager().GetWindowProxy(
+        frame.WindowProxy().GetWindowProxy(
             host,
             frame.clone() as Rc<dyn script_runner::window_proxy::WindowProxyTarget>,
             Rc::downgrade(&document),

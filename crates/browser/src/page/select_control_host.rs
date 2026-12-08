@@ -4,6 +4,7 @@
 //! Interaction. SelectType's frame services and lifecycle owner run in
 //! Interaction over each frame's doors.
 use super::*;
+use interaction::embedder::event_handler::AutoscrollHostEffect;
 use interaction::output::ChromeEffect;
 
 impl PageState {
@@ -49,6 +50,26 @@ impl PageState {
                 .Focus()
                 .ValidationMessageClient()
                 .HideValidationMessage(document, anchor),
+            // ChromeClientImpl::AutoscrollStart / AutoscrollFling /
+            // AutoscrollEnd and WebFrameWidgetImpl::
+            // NotifyAutoscrollForSelectionInMainFrame: the widget host runs
+            // the middle-click autoscroll UI.
+            ChromeEffect::AutoscrollStart { position, .. } => self
+                .view_client
+                .borrow_mut()
+                .DidAutoscroll(AutoscrollHostEffect::AutoscrollStart { position }),
+            ChromeEffect::AutoscrollFling { velocity, .. } => self
+                .view_client
+                .borrow_mut()
+                .DidAutoscroll(AutoscrollHostEffect::AutoscrollFling { velocity }),
+            ChromeEffect::AutoscrollEnd { .. } => self
+                .view_client
+                .borrow_mut()
+                .DidAutoscroll(AutoscrollHostEffect::AutoscrollEnd),
+            ChromeEffect::AutoscrollForSelectionInMainFrame { active, .. } => self
+                .view_client
+                .borrow_mut()
+                .DidAutoscroll(AutoscrollHostEffect::AutoscrollSelectionActive(active)),
             effect => self.view_client.borrow_mut().DidEventHandlerChromeEffect(effect),
         }
     }

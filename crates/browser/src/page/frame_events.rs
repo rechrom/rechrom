@@ -5,7 +5,6 @@
 //! posted on the Window's task runner when Blink posts it and dispatched with
 //! the frame's listeners in scope when the task runs.
 use super::*;
-use crate::interaction_services::PageInteraction;
 use webapi::realm_global::WindowTaskQueue;
 
 /// The Window a frame's Document posts its element event tasks to
@@ -15,8 +14,7 @@ struct FrameEventWindow {
     /// Held on its own so posting never borrows the Window bindings: a
     /// resource or DOM mutation can arrive from inside a host callback.
     task_runner: WindowTaskQueue,
-    interaction: Weak<PageInteraction>,
-    client: Rc<RefCell<dyn WebLocalFrameClient>>,
+    window: Weak<LocalDOMWindow>,
 }
 
 /// The Document's pending element event tasks. Blink keeps one TaskHandle
@@ -67,8 +65,7 @@ impl FrameEventTasks {
 /// and the runtime the Window lends the task.
 struct EventTaskTurn<'a> {
     doc: Rc<FrameDocument>,
-    interaction: Weak<PageInteraction>,
-    client: Rc<RefCell<dyn WebLocalFrameClient>>,
+    window: Weak<LocalDOMWindow>,
     runtime: &'a mut dyn JavaScriptRuntime,
     realm: &'a JavaScriptRealm,
 }
@@ -81,32 +78,21 @@ impl EventTaskTurn<'_> {
         id: u64,
         event: impl FnOnce(&::interaction::Interaction<'_>) -> ::interaction::events::EventRef,
     ) {
-        let Some(interaction) = self.interaction.upgrade() else {
+        let Some(window) = self.window.upgrade() else {
             return;
         };
-        let engine = interaction.Engine().clone();
-        let event = event(&engine);
-        let realm = self.realm;
-        let client = &self.client;
-        let runtime = RefCell::new(&mut *self.runtime);
-        let listeners = Rc::new(
-            |invocation: &EventListenerInvocation<'_>,
-             source_document: &::interaction::mutation::InteractionDocument,
-             _: &::interaction::output::InteractionDOMMutationEmitter| {
-                interaction.DispatchListeners(
-                    source_document,
-                    invocation,
-                    &mut **runtime.borrow_mut(),
-                    realm,
-                    &mut |error| client.borrow_mut().DidReportScriptError(error),
-                )
-            },
-        );
-        engine.WithScopedListeners(listeners).DispatchNativeDOMEvent(
-            event,
-            id,
-            &self.doc.document.Handle(),
-        );
+        let document = self.doc.document.Handle();
+        let interaction = window.interaction.clone();
+        let mut event = Some(event);
+        // The listeners run in this Window's ScriptState; an exception is
+        // reported by the Window's invocation scope.
+        let _ = self.runtime.WithHostRuntime(self.realm, &mut |host| {
+            interaction.WithScriptRuntime(host, |engine| {
+                if let Some(event) = event.take() {
+                    engine.DispatchNativeDOMEvent(event(engine), id, &document);
+                }
+            });
+        });
     }
 }
 
@@ -147,17 +133,11 @@ impl FrameDocument {
     /// Document's element event tasks post to, and the interaction owner
     /// whose listeners run them. A later Window for the same Document
     /// replaces it.
-    pub(crate) fn BindEventWindow(
-        &self,
-        web_api: &WebApiEngine,
-        interaction: &Rc<PageInteraction>,
-        client: Rc<RefCell<dyn WebLocalFrameClient>>,
-    ) {
-        let task_runner = web_api.WindowBindings().borrow().TaskRunner();
+    pub(crate) fn BindEventWindow(&self, window: &Rc<LocalDOMWindow>) {
+        let task_runner = window.web_api.WindowBindings().borrow().TaskRunner();
         *self.events.window.borrow_mut() = Some(FrameEventWindow {
             task_runner,
-            interaction: Rc::downgrade(interaction),
-            client,
+            window: Rc::downgrade(window),
         });
     }
     fn HasEventWindow(&self) -> bool {
@@ -171,8 +151,7 @@ impl FrameDocument {
             return;
         };
         let doc = Rc::downgrade(self);
-        let interaction = window.interaction.clone();
-        let client = window.client.clone();
+        let window_ref = window.window.clone();
         window.task_runner.EnqueueTaskWithRuntime(
             Box::new(move |runtime, realm| {
                 let Some(doc) = doc.upgrade() else {
@@ -180,8 +159,7 @@ impl FrameDocument {
                 };
                 task(&mut EventTaskTurn {
                     doc,
-                    interaction,
-                    client,
+                    window: window_ref,
                     runtime,
                     realm,
                 });
@@ -340,72 +318,6 @@ impl FrameDocument {
     }
 }
 
-// Source scroll_event_dispatch: the Document's scroll event is
-// Event::CreateBubble(kScroll), an element's Event::Create(kScroll).
-fn ScrollEvent(
-    engine: &::interaction::Interaction<'_>,
-    is_document: bool,
-) -> ::interaction::events::EventRef {
-    use ::interaction::events::{Event, EventRef};
-    let clock = engine.Query().EventClock();
-    EventRef::new(if is_document {
-        Event::CreateBubble("scroll", clock.as_ref())
-    } else {
-        Event::CreateWithType("scroll", clock.as_ref())
-    })
-}
-
-impl FrameDocument {
-    /// ScriptedAnimationController::DispatchEvents for this Document's
-    /// queued scroll events (Document::EnqueueScrollEventForNode,
-    /// core/dom/document.cc; scripted_animation_controller.cc): each
-    /// target still in the Document receives its scroll event, with the
-    /// frame's listeners (`interaction`) running in the frame's realm.
-    pub(super) fn DispatchScrollEvents(
-        &self,
-        targets: &[u64],
-        interaction: &PageInteraction,
-        runtime: &mut dyn JavaScriptRuntime,
-        realm: &JavaScriptRealm,
-        client: &Rc<RefCell<dyn WebLocalFrameClient>>,
-    ) {
-        let engine = interaction.Engine().clone();
-        let runtime = RefCell::new(runtime);
-        for &target in targets {
-            let (exists, is_document) = {
-                let owner = self.document.borrow();
-                let tree = owner.GetDocument();
-                (
-                    tree.FindNodeById(target).is_some(),
-                    tree.Node(tree.Root()).Id() == target,
-                )
-            };
-            if !exists {
-                continue;
-            }
-            let event = ScrollEvent(&engine, is_document);
-            let listeners = Rc::new(
-                |invocation: &EventListenerInvocation<'_>,
-                 source_document: &::interaction::mutation::InteractionDocument,
-                 _: &::interaction::output::InteractionDOMMutationEmitter| {
-                    interaction.DispatchListeners(
-                        source_document,
-                        invocation,
-                        &mut **runtime.borrow_mut(),
-                        realm,
-                        &mut |error| client.borrow_mut().DidReportScriptError(error),
-                    )
-                },
-            );
-            engine.WithScopedListeners(listeners).DispatchNativeDOMEvent(
-                event,
-                target,
-                &self.document.Handle(),
-            );
-        }
-    }
-}
-
 impl super::local_frame::FrameTree {
     /// The child frames in frame-tree order (FrameTree::TraverseNext from
     /// the main frame, which is not included).
@@ -434,9 +346,6 @@ impl super::local_frame::FrameTree {
     /// Document's events run in that child's Window and realm; a Document
     /// without a current Window has no listeners, and its queue empties.
     pub(super) fn DispatchChildFramesPendingScrollEvents(&self) {
-        let Some(page) = self.main_frame.Page() else {
-            return;
-        };
         for frame in self.ChildFramesInTreeOrder() {
             let Some(runtime) = frame.CurrentDocument() else {
                 continue;
@@ -444,25 +353,13 @@ impl super::local_frame::FrameTree {
             if !runtime.document.HasPendingScrollEvents() {
                 continue;
             }
-            let targets = runtime.document.TakePendingScrollEvents();
-            let window = runtime.Window();
-            let Some(window) = window else {
+            // A Document without a current Window has no listeners; its
+            // queue empties.
+            let Some(window) = runtime.Window() else {
+                runtime.document.TakePendingScrollEvents();
                 continue;
             };
-            let mut trace =
-                browser_tracing::span("lifecycle", "Page.DispatchChildFramePendingScrollEvents");
-            trace.set("targets", targets.len() as f64);
-            let client = page.client.clone();
-            window.executor.WithRuntimeAndRealm(&mut |script, realm| {
-                runtime.DispatchScrollEvents(
-                    &targets,
-                    &window.interaction,
-                    &mut *script,
-                    realm,
-                    &client,
-                );
-                script.PerformMicrotaskCheckpoint();
-            });
+            window.DispatchScrollEvents();
         }
     }
 }

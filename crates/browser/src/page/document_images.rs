@@ -92,7 +92,7 @@ impl Page {
             }
             let selection_changed = {
                 let _trace = browser_tracing::span("lifecycle", "Page.ReselectResponsiveImages");
-                self.resources.QueueReferencedImages()?
+                self.state.MainDocument().Resources().expect("main Document resources").QueueReferencedImages()?
             };
             if !selection_changed {
                 break;
@@ -192,12 +192,9 @@ impl Page {
             }
             requirements
         };
-        let resources = self.resources.clone();
+        let resources = self.state.MainDocument().Resources().expect("main Document resources").clone();
         let state = self.state.clone();
-        let mut client = ResourceClient {
-            state,
-            scripts: self.scripts.as_deref_mut(),
-        };
+        let mut client = self.state.MainDocument().ResourceClient();
         for (resource_id, requirements) in requirements {
             for container in requirements {
                 let already_published = self
@@ -284,12 +281,9 @@ impl Page {
             PreferredColorScheme::kDark => 1,
             _ => 0,
         };
-        let resources = self.resources.clone();
+        let resources = self.state.MainDocument().Resources().expect("main Document resources").clone();
         let state = self.state.clone();
-        let mut client = ResourceClient {
-            state,
-            scripts: self.scripts.as_deref_mut(),
-        };
+        let mut client = self.state.MainDocument().ResourceClient();
         let mut changed = false;
         for (resource_id, mut container) in requirements {
             if !container.preferred_color_scheme_is_explicit {

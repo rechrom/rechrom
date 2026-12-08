@@ -39,10 +39,10 @@ pub(crate) struct FrameDocument {
     /// DidAttachDocument): one `Interaction` per frame, the main frame's as
     /// an iframe's, attached to the Page's InteractionEngine.
     pub(crate) interaction: RefCell<Option<interaction::Interaction<'static>>>,
-    /// The Document's form owners (FormController and the prepared form
-    /// submissions), created with the frame's Interaction
-    /// (LocalFrame::DidAttachDocument).
-    pub(crate) frame_interaction: std::cell::OnceCell<super::local_frame_focus::FrameInteraction>,
+    /// Document::GetFormController: the Document's FormController, created
+    /// with the frame's Interaction (LocalFrame::DidAttachDocument).
+    pub(crate) form_controller:
+        std::cell::OnceCell<Rc<interaction::embedder::forms::PageFormController>>,
     pub(crate) pending_text_overflow_layout_invalidations: RefCell<Vec<u64>>,
     /// The element event tasks the Document posts to its Window (ImageLoader,
     /// HTMLLinkElement and selectionchange tasks; `frame_events`).
@@ -164,7 +164,7 @@ impl FrameDocument {
             interaction_scroll: Default::default(),
             compositor_scroll_pending: Default::default(),
             interaction: Default::default(),
-            frame_interaction: Default::default(),
+            form_controller: Default::default(),
             pending_text_overflow_layout_invalidations: Default::default(),
             events: Default::default(),
             bindings: RefCell::new(Weak::new()),

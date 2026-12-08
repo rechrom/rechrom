@@ -92,9 +92,9 @@ impl Page {
             self.state.ScheduleVisualUpdate();
         }
         let executing = std::mem::replace(&mut self.begin_frame.executing, true);
-        let completion_scope = self.loader_engine.BeginRenderingOpportunity();
+        let completion_scope = self.state.MainFrameLoader().BeginRenderingOpportunity();
         let result = self.UpdateFrameIfNeeded();
-        self.loader_engine.EndRenderingOpportunity(completion_scope);
+        self.state.MainFrameLoader().EndRenderingOpportunity(completion_scope);
         self.begin_frame.executing = executing;
         self.RequestBeginFrameIfNeeded();
         result
@@ -103,7 +103,7 @@ impl Page {
     pub(crate) fn SetBeginFrameSource(&mut self, source: Option<Arc<dyn BeginFrameSource>>) {
         *self.state.begin_frame_source.borrow_mut() = source.clone();
         self.state.has_begin_frame_source.set(source.is_some());
-        if let Some(scripts) = &self.scripts {
+        if let Some(scripts) = self.MainWindow() {
             scripts.SetBeginFrameSource(source.clone());
         }
         self.begin_frame.source = source;
@@ -156,8 +156,7 @@ impl Page {
         self.MainThreadEventQueue()
             .SetWidgetScale(self.state.constraints.borrow().layout_zoom_factor as f32);
         self.MainThreadEventQueue().SetHasPointerRawUpdateEventHandlers(
-            self.scripts
-                .as_ref()
+            self.MainWindow()
                 .is_some_and(|scripts| scripts.HasPointerRawUpdateEventHandlers()),
         );
         // The impl CursorControlHandler is the sole browser exception that
@@ -236,13 +235,12 @@ impl Page {
                 && (self.MainThreadEventQueue().NeedsBeginFrame()
                     || self.state.dirty.get()
                     || self.hover_state_dirty
-                    || (self.scripts.is_some()
+                    || (self.MainWindow().is_some()
                         && self.state.HasPendingScrollEvents())))
             || self.state.animation_begin_frame_requested.get()
-            || self.resources.HasAnimatedImages()
+            || self.state.MainDocument().Resources().expect("main Document resources").HasAnimatedImages()
             || self
-                .scripts
-                .as_ref()
+                .MainWindow()
                 .is_some_and(|scripts| scripts.HasPendingAnimationFrames());
         if demand {
             if let Some(source) = &self.begin_frame.source {
@@ -325,7 +323,7 @@ impl Page {
         let executing = std::mem::replace(&mut self.begin_frame.executing, true);
         // Image/font completions remain macro tasks. A rendering
         // opportunity must not add unrelated resource callbacks to input/rAF.
-        let completion_scope = self.loader_engine.BeginRenderingOpportunity();
+        let completion_scope = self.state.MainFrameLoader().BeginRenderingOpportunity();
         let result = (|| {
             let profile = browser_tracing::profile_input()
                 .then(Instant::now);
@@ -350,12 +348,9 @@ impl Page {
                 );
                 self.UpdateFrameAndStartVisibleDeferredImages()?;
             }
-            if self.resources.HasAnimatedImages() {
-                let mut client = ResourceClient {
-                    state: self.state.clone(),
-                    scripts: self.scripts.as_deref_mut(),
-                };
-                self.resources.SampleAnimatedImages(
+            if self.state.MainDocument().Resources().expect("main Document resources").HasAnimatedImages() {
+                let mut client = self.state.MainDocument().ResourceClient();
+                self.state.MainDocument().Resources().expect("main Document resources").SampleAnimatedImages(
                     args.frame_time,
                     args.sequence_number,
                     &mut client,
@@ -409,7 +404,7 @@ impl Page {
                 .AutoscrollController()
                 .is_some_and(|owner| {
                     owner.NeedsAnimationInFrame(
-                        Rc::as_ptr(&self.state.FrameTree().main_frame) as usize,
+                        self.state.FrameTree().root as usize,
                     )
                 });
             if autoscroll_active {
@@ -422,24 +417,11 @@ impl Page {
                     interaction::events::TimeTicks::FromInternalValue(
                         compositor_now.since_origin().InMicroseconds(),
                     );
-                if let Some(scripts) = &mut self.scripts {
-                    scripts.RunInteractionTask(
-                        super::popup_tasks::PageInteractionTask::SelectionAutoscroll(
-                            autoscroll_now,
-                        ),
-                    )?;
-                } else {
-                    self.interaction
-                        .Apply(
-                            interaction::mutation::InteractionMutation::SelectionAutoscroll(
-                                autoscroll_now,
-                            ),
-                            interaction::mutation::TurnScope::Document(
-                                &self.state.MainDocument().document.Handle(),
-                            ),
-                        )
-                        .map_err(|error| io::Error::other(error.to_string()))?;
-                }
+                self.RootFrameTurn(
+                    interaction::mutation::InteractionMutation::SelectionAutoscroll(
+                        autoscroll_now,
+                    ),
+                )?;
             }
             self.state
                 .FrameTree()
@@ -456,9 +438,9 @@ impl Page {
             // queue so page loading cannot delay scroll-driven lazy loading.
             scroll_trace.set("autoscroll", autoscroll_active as u8 as f64);
             drop(scroll_trace);
-            if let Some(scripts) = &mut self.scripts {
+            if let Some(scripts) = self.MainWindow() {
                 let _trace = browser_tracing::span("lifecycle", "Page.DispatchPendingScrollEvents");
-                scripts.DispatchPendingScrollEvents();
+                scripts.DispatchScrollEvents();
             }
             let input_done = profile.map(|start| start.elapsed());
             {
@@ -484,9 +466,9 @@ impl Page {
                     },
                 );
             }
-            if let Some(scripts) = &mut self.scripts {
+            if let Some(scripts) = self.MainWindow() {
                 let _trace = browser_tracing::span("lifecycle", "Page.RunAnimationFrameCallbacks");
-                scripts.RunAnimationFrameCallbacks(args.frame_time)?;
+                scripts.ServiceScriptedAnimations(args.frame_time);
             }
             {
                 // PendingAnimations::Update (pending_animations.cc:62-200):
@@ -504,10 +486,9 @@ impl Page {
                     .ScriptAnimations()
                     .HasNotifications();
                 let pending_raf = self
-                    .scripts
-                    .as_ref()
+                    .MainWindow()
                     .is_some_and(|scripts| scripts.HasPendingAnimationFrames());
-                if let Some(scripts) = &self.scripts {
+                if let Some(scripts) = self.MainWindow() {
                     if notified {
                         scripts.PostAnimationNotifications();
                     }
@@ -541,7 +522,7 @@ impl Page {
             }
             Ok(())
         })();
-        self.loader_engine.EndRenderingOpportunity(completion_scope);
+        self.state.MainFrameLoader().EndRenderingOpportunity(completion_scope);
         self.begin_frame.executing = executing;
         self.RequestBeginFrameIfNeeded();
         {
@@ -578,7 +559,7 @@ impl Page {
             return Ok(());
         }
         let executing = std::mem::replace(&mut self.begin_frame.executing, true);
-        let completion_scope = self.loader_engine.BeginRenderingOpportunity();
+        let completion_scope = self.state.MainFrameLoader().BeginRenderingOpportunity();
         let result = (|| {
             let frame_layout_current = self.PresentedFrameHasCurrentLayoutResult();
             if self.frame.is_none() || !frame_layout_current {
@@ -592,14 +573,14 @@ impl Page {
             if self.state.HasPendingScrollEvents() {
                 self.state.ApplyPendingScrollUpdates(self.frame.as_mut());
             }
-            if let Some(scripts) = &mut self.scripts {
-                scripts.DispatchPendingScrollEvents();
+            if let Some(scripts) = self.MainWindow() {
+                scripts.DispatchScrollEvents();
             }
             self.UpdateFrameAndStartVisibleDeferredImages()?;
             self.UpdateCursor();
             Ok(())
         })();
-        self.loader_engine.EndRenderingOpportunity(completion_scope);
+        self.state.MainFrameLoader().EndRenderingOpportunity(completion_scope);
         self.begin_frame.executing = executing;
         self.RequestBeginFrameIfNeeded();
         result
@@ -673,7 +654,7 @@ impl Page {
                     entry.browser_gesture_dispatch_id.is_some(),
                 );
                 if result.is_ok() && matches!(&entry.input, InputEvent::Touch(_)) {
-                    inputs.SetTouchAction(self.interaction.Query().CurrentTouchActionForGesture());
+                    inputs.SetTouchAction(self.Interaction().Query().CurrentTouchActionForGesture());
                 }
                 let consumed = result.as_ref().is_ok_and(|result| {
                 if matches!(&entry.input, InputEvent::Gesture(_)) {

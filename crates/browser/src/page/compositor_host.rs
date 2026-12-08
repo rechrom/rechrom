@@ -194,6 +194,7 @@ impl Page {
                 .state
                 .CompositorClock().InputTime(changed_at);
             self.state
+                .FrameTree()
                 .ForEachWindowPerformance(|performance| performance.PageHidden(time));
         }
     }

@@ -105,7 +105,7 @@ impl interaction::embedder::frame::doors::ChromeClient for ChromeClientImpl {
     /// hosts, when the Page knows one.
     fn PluginSupportsKeyboardFocus(&self, owner: dom::Node) -> Option<bool> {
         let page = self.Page()?;
-        match page.native_event_handler_host.plugins.LookupPlugin(owner) {
+        match page.plugins.LookupPlugin(owner) {
             crate::plugin_registry::PluginInstanceLookup::Unsupported => None,
         }
     }
@@ -159,5 +159,15 @@ impl interaction::embedder::frame::doors::ChromeClient for ChromeClientImpl {
         let page = self.Page()?;
         let settings = page.interaction_text_settings.borrow().clone();
         settings
+    }
+}
+
+#[allow(non_snake_case)]
+impl PageState {
+    /// Page::GetChromeClient: the Page's one ChromeClientImpl.
+    pub(crate) fn ChromeClient(self: &Rc<Self>) -> Rc<ChromeClientImpl> {
+        self.chrome_client
+            .get_or_init(|| ChromeClientImpl::new(Rc::downgrade(self)))
+            .clone()
     }
 }

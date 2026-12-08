@@ -1,7 +1,42 @@
 //! Frame-owned ScrollManager assembly. Layout queries borrow the original
 //! LocalFrameView/LayoutObject owners; input and animator state stays attached
 //! to the corresponding document runtime (scroll_manager.cc:201-342).
-use super::frame_api::FrameDocumentRef;
+/// One frame and the Document a scroll owner was bound for (Blink: the
+/// LocalFrame and Document a ScrollableArea belongs to); the main frame and
+/// an iframe alike.
+#[derive(Clone)]
+pub(super) struct FrameDocumentRef {
+    pub(crate) frame: Weak<LocalFrame>,
+    pub(crate) document: Weak<FrameDocument>,
+}
+
+#[allow(non_snake_case)]
+impl FrameDocumentRef {
+    pub(crate) fn new(frame: &Rc<LocalFrame>, document: &Rc<FrameDocument>) -> Self {
+        Self {
+            frame: Rc::downgrade(frame),
+            document: Rc::downgrade(document),
+        }
+    }
+    /// The Page's main frame bound to its current Document.
+    pub(crate) fn Main(page: &PageState) -> Self {
+        Self {
+            frame: Rc::downgrade(&page.FrameTree().main_frame),
+            document: Rc::downgrade(&page.MainDocument()),
+        }
+    }
+    pub(crate) fn Frame(&self) -> Option<Rc<LocalFrame>> {
+        self.frame.upgrade()
+    }
+    pub(crate) fn IsMainFrame(&self) -> bool {
+        self.Frame().is_some_and(|frame| frame.IsMainFrame())
+    }
+    /// The frame and its bound Document while that Document is current.
+    pub(crate) fn CurrentOwners(&self) -> Option<(Rc<LocalFrame>, Rc<FrameDocument>)> {
+        let document = self.document.upgrade()?;
+        Some((document.CurrentFrame()?, document))
+    }
+}
 use super::local_frame::{LocalFrame, FrameTree};
 use super::*;
 use interaction::embedder::scroll::LocalFrameScrollOwners;

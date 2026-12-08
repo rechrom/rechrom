@@ -86,7 +86,7 @@ impl FrameTree {
         &self,
         frame: u64,
     ) -> Option<Rc<loader::document_loader::DocumentLoaderNavigationState>> {
-        self.FrameDocument(frame)?.DocumentLoaderNavigation()
+        Some(self.FrameOrMain(frame)?.Loader().GetDocumentLoader())
     }
     fn MatchesItemTree(&self, frame: u64, expected: &HistoryItemSnapshot) -> bool {
         let current = self
@@ -103,7 +103,7 @@ impl FrameTree {
             else {
                 return false;
             };
-            if let Some(pending) = child.navigation.borrow().pending_history_restore.clone() {
+            if let Some(pending) = child.session_history.borrow().pending_history_restore.clone() {
                 pending.SameItemTree(&saved.item)
             } else {
                 self.MatchesItemTree(child.state.Identity(), &saved.item)
@@ -118,7 +118,7 @@ impl FrameTree {
         // DocumentLoader runs the commit; this Document has no script realm.
         loader.CommitHistoryTraversalWithoutScript(&mut document.borrow_mut(), snapshot);
         if let Some(child) = self.Frame(frame) {
-            child.navigation.borrow_mut().pending_history_restore = None;
+            child.session_history.borrow_mut().pending_history_restore = None;
             child.ScheduleVisualUpdate();
         }
         if let Some(page) = self.main_frame.Page() {
@@ -127,7 +127,8 @@ impl FrameTree {
                     &loader.CurrentHistoryItem().expect("committed history"),
                     self.root,
                 );
-                page.client
+                page.MainFrame()
+                    .WebClient()
                     .borrow_mut()
                     .DidCommitHistory(snapshot, FrameLoadType::BackForward);
             } else {
@@ -145,12 +146,9 @@ impl FrameTree {
             else {
                 continue;
             };
-            let current = frame.runtime.borrow().as_ref().and_then(|runtime| {
-                runtime
-                    .navigation_state
-                    .get()
-                    .and_then(|loader| loader.CurrentHistoryItem())
-            });
+            let current = frame
+                .CurrentDocument()
+                .and_then(|_| frame.Loader().GetDocumentLoader().CurrentHistoryItem());
             let Some(current) = current else {
                 continue;
             };
@@ -159,7 +157,7 @@ impl FrameTree {
                 continue;
             }
             changed = true;
-            frame.navigation.borrow_mut().pending_history_restore = Some(saved.item.clone());
+            frame.session_history.borrow_mut().pending_history_restore = Some(saved.item.clone());
             if current.DocumentSequenceNumber() == saved.item.document_sequence_number {
                 let window = frame.DomWindow();
                 if let Some(window) = window {
@@ -175,7 +173,7 @@ impl FrameTree {
                     navigation_history::WebNavigationType::BackForward,
                     saved.item.requestor_origin.clone(),
                 );
-                frame.RequestScriptNavigationRequest(request, FrameLoadType::BackForward);
+                frame.StartFrameOwnerNavigation(request, FrameLoadType::BackForward);
             }
         }
         changed
@@ -207,7 +205,7 @@ impl FrameTree {
         let data = Arc::get_mut(&mut snapshot).expect("new history snapshot");
         data.session_entry_id = self.session_entry_id.get();
         if let Some(document) = self.Document(frame) {
-            data.committed_origin = Some(super::navigation_api::RequestorOriginFor(
+            data.committed_origin = Some(script_runner::navigation_window::RequestorOriginFor(
                 document.borrow().GetDocument().SecurityContext().Origin(),
             ));
         }
@@ -215,14 +213,14 @@ impl FrameTree {
             .Children(frame)
             .iter()
             .filter_map(|child| {
-                if let Some(item) = child.navigation.borrow().pending_history_restore.clone() {
+                if let Some(item) = child.session_history.borrow().pending_history_restore.clone() {
                     return Some(ChildHistoryItemSnapshot {
                         unique_name: child.unique_name.borrow().Value().to_owned(),
                         item,
                     });
                 }
-                let runtime = child.runtime.borrow().clone()?;
-                let item = runtime.navigation_state.get()?.CurrentHistoryItem()?;
+                child.CurrentDocument()?;
+                let item = child.Loader().GetDocumentLoader().CurrentHistoryItem()?;
                 Some(ChildHistoryItemSnapshot {
                     unique_name: child.unique_name.borrow().Value().to_owned(),
                     item: self.SnapshotHistoryItem(&item, child.state.Identity()),
@@ -231,7 +229,7 @@ impl FrameTree {
             .collect();
         let restore = self
             .FrameOrMain(frame)
-            .and_then(|frame| frame.navigation.borrow().committed_history_restore.clone());
+            .and_then(|frame| frame.session_history.borrow().committed_history_restore.clone());
         if let Some(restore) = restore {
             for child in restore.children.iter() {
                 if !children
@@ -273,13 +271,13 @@ impl FrameTree {
         }
         // The committed item tree the frame's new children match against.
         if let Some(frame) = self.FrameOrMain(frame) {
-            frame.navigation.borrow_mut().committed_history_restore = snapshot;
+            frame.session_history.borrow_mut().committed_history_restore = snapshot;
         }
     }
     pub(super) fn MatchChildHistory(&self, frame: &LocalFrame) {
         let parent = self
             .FrameOrMain(frame.parent)
-            .and_then(|parent| parent.navigation.borrow().committed_history_restore.clone());
+            .and_then(|parent| parent.session_history.borrow().committed_history_restore.clone());
         let Some(parent) = parent else {
             return;
         };
@@ -288,7 +286,7 @@ impl FrameTree {
             .iter()
             .find(|child| child.unique_name == frame.unique_name.borrow().Value())
             .map(|child| child.item.clone());
-        frame.navigation.borrow_mut().pending_history_restore = item;
+        frame.session_history.borrow_mut().pending_history_restore = item;
     }
     pub(super) fn RestoreChildNavigation(
         &self,
@@ -300,7 +298,7 @@ impl FrameTree {
         {
             return;
         }
-        let Some(item) = frame.navigation.borrow().pending_history_restore.clone() else {
+        let Some(item) = frame.session_history.borrow().pending_history_restore.clone() else {
             return;
         };
         let document = self
@@ -310,7 +308,8 @@ impl FrameTree {
         loader::RestoreChildFrameNavigation(
             navigation,
             item,
-            self.LoadType(frame.parent),
+            self.FrameOrMain(frame.parent)
+                .and_then(|parent| parent.Loader().GetDocumentLoader().LoadType()),
             document.borrow().GetDocument(),
         );
     }
@@ -333,16 +332,17 @@ impl Page {
         self.state.SaveHistoryState();
         domain.session_entry_id.set(destination.session_entry_id);
         domain.SetMirrorHistoryState(state);
-        domain.main_frame.navigation.borrow_mut().committed_history_restore = Some(destination.clone());
+        domain.main_frame.session_history.borrow_mut().committed_history_restore = Some(destination.clone());
         let children_changed = domain.TraverseChildren(domain.root, &destination);
         if current.ItemSequenceNumber() != destination.item_sequence_number {
-            if let Some(scripts) = self.scripts.as_ref() {
-                return scripts.TraverseToHistoryItem(destination);
+            if let Some(window) = self.MainWindow() {
+                return window.navigation.TraverseToHistoryItem(destination);
             }
             domain.CommitSameDocumentWithoutScript(domain.root, &destination);
         } else if !children_changed {
             self.state
-                .client
+                .MainFrame()
+                .WebClient()
                 .borrow_mut()
                 .DidCommitHistory(destination, FrameLoadType::BackForward);
         }

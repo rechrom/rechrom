@@ -11,21 +11,16 @@ use interaction::{
     },
     mutation::PopupTask,
 };
-use interaction::{
-    embedder::event_handler::{EventHandlerTaskRunner, EventHandlerTimerKind},
-    mutation::EventHandlerTimerTask,
-};
 use std::time::{Duration, Instant};
 
 #[derive(Clone)]
 pub(super) enum PageInteractionTask {
-    // layout_shift_tracker.h:187: TimerFired is empty. Taking this ordinary
-    // task expires the one-shot retained by LayoutShiftInputTracker.
-    LayoutShiftInputTimer,
-    EventHandler {
+    /// A cancellable task `frame`'s Interaction posted on its FrameScheduler
+    /// (its body stays in the frame's Interaction): it runs back as
+    /// `InteractionMutation::RunTask(handle)` in the frame's Window.
+    Interaction {
         frame: u64,
-        document_generation: u64,
-        task: EventHandlerTimerTask,
+        handle: interaction::embedder::frame::FrameTaskHandle,
     },
     FormRestore(Rc<RefCell<Option<Box<dyn FnOnce()>>>>),
     FormNavigation(Rc<RefCell<Option<Box<dyn FnOnce()>>>>),
@@ -71,7 +66,6 @@ impl PageInteractionTask {
     ) -> Result<io::Result<()>, Self> {
         use interaction::mutation::InteractionMutation as M;
         let result = match self {
-            PageInteractionTask::EventHandler { task, .. } => advance(M::EventHandlerTimer(&task)),
             PageInteractionTask::SelectionAutoscroll(now) => advance(M::SelectionAutoscroll(now)),
             PageInteractionTask::DirectoryFilesChosen { target, files } => {
                 advance(M::DirectoryFilesChosen {
@@ -96,7 +90,7 @@ impl PageInteractionTask {
             }
             PageInteractionTask::Popup(task) => advance(M::PopupTask(task)),
             PageInteractionTask::Scrollbar(task) => advance(M::ScrollbarTimer(task)),
-            task @ (PageInteractionTask::LayoutShiftInputTimer
+            task @ (PageInteractionTask::Interaction { .. }
             | PageInteractionTask::FormRestore(_)
             | PageInteractionTask::FormNavigation(_)
             | PageInteractionTask::AnchorNavigation(_)
@@ -138,13 +132,31 @@ impl PagePopupTasks {
         delay_seconds: f64,
         task: PageInteractionTask,
     ) -> PopupTaskId {
-        assert!(delay_seconds.is_finite() && delay_seconds >= 0.0);
+        let id = self.Reserve();
+        self.PostReserved(id, document, delay_seconds, task);
+        id
+    }
+    /// A task id for a task whose body names its own handle
+    /// ([`PagePopupTasks::PostReserved`]).
+    pub(super) fn Reserve(&self) -> PopupTaskId {
         let id = self
             .next_id
             .get()
             .checked_add(1)
             .expect("popup task id exhausted");
         self.next_id.set(id);
+        PopupTaskId(id)
+    }
+    /// Posts `task` under the reserved `id`.
+    pub(super) fn PostReserved(
+        &self,
+        id: PopupTaskId,
+        document: dom::Node,
+        delay_seconds: f64,
+        task: PageInteractionTask,
+    ) {
+        assert!(delay_seconds.is_finite() && delay_seconds >= 0.0);
+        let id = id.0;
         // A CSS delay can exceed the host Instant range. Such a source task
         // remains cancellable but cannot become due in this clock domain.
         let deadline = Duration::try_from_secs_f64(delay_seconds)
@@ -161,7 +173,6 @@ impl PagePopupTasks {
         if let Some(deadline) = deadline {
             self.ready_order.borrow_mut().insert((deadline, id), ());
         }
-        PopupTaskId(id)
     }
     pub(super) fn Cancel(&self, id: PopupTaskId) {
         if let Some(task) = self.tasks.borrow_mut().remove(&id.0) {
@@ -197,109 +208,6 @@ impl PagePopupTasks {
             .collect();
         for id in expired {
             self.Cancel(id);
-        }
-    }
-}
-
-/// One retained task-runner connection per LocalFrame Document. The source
-/// EventHandlerState owns generations; Browser owns only cancellable tokens.
-pub(super) struct NativeEventHandlerTimerServices {
-    domain: Weak<super::local_frame::FrameTree>,
-    frame: u64,
-    document: dom::Node,
-    active: [Cell<Option<PopupTaskId>>; 3],
-}
-impl NativeEventHandlerTimerServices {
-    pub(super) fn new(domain: &Rc<super::local_frame::FrameTree>, frame: u64) -> Rc<Self> {
-        Rc::new(Self {
-            domain: Rc::downgrade(domain),
-            frame,
-            document: domain
-                .Document(frame)
-                .expect("timer Document")
-                .borrow()
-                .GetDocument()
-                .RootHandle(),
-            active: Default::default(),
-        })
-    }
-    fn Index(kind: EventHandlerTimerKind) -> usize {
-        match kind {
-            EventHandlerTimerKind::Hover => 0,
-            EventHandlerTimerKind::CursorUpdate => 1,
-            EventHandlerTimerKind::ActiveInterval => 2,
-        }
-    }
-}
-impl EventHandlerTaskRunner for NativeEventHandlerTimerServices {
-    fn Stop(&self, kind: EventHandlerTimerKind) {
-        if let Some(task) = self.active[Self::Index(kind)].take() {
-            if let Some(page) = self
-                .domain
-                .upgrade()
-                .and_then(|domain| domain.main_frame.Page())
-            {
-                page.popup_tasks.Cancel(task);
-            }
-        }
-    }
-    fn IsActive(&self, kind: EventHandlerTimerKind) -> bool {
-        self.active[Self::Index(kind)].get().is_some_and(|task| {
-            self.domain
-                .upgrade()
-                .and_then(|domain| domain.main_frame.Page())
-                .is_some_and(|page| page.popup_tasks.IsScheduled(task))
-        })
-    }
-    fn StartOneShot(&self, task: EventHandlerTimerTask, delay: Duration) {
-        self.Stop(task.kind);
-        let domain = self
-            .domain
-            .upgrade()
-            .expect("live EventHandler task runner");
-        let document = domain
-            .Document(self.frame)
-            .expect("attached timer Document");
-        assert_eq!(
-            document.borrow().GetDocument().RootHandle(),
-            self.document,
-            "timer owner belongs to current Document"
-        );
-        let page = domain
-            .main_frame
-            .Page()
-            .expect("live EventHandler Page task runner");
-        let generation = domain
-            .Frame(self.frame)
-            .map_or(0, |frame| frame.generation.get());
-        let index = Self::Index(task.kind);
-        // The Page's popup task queue is keyed by the main frame's Document.
-        let root_document = domain
-            .Document(domain.root)
-            .expect("live main Document")
-            .borrow()
-            .GetDocument()
-            .RootHandle();
-        let token = page.popup_tasks.Post(
-            root_document,
-            delay.as_secs_f64(),
-            PageInteractionTask::EventHandler {
-                frame: self.frame,
-                document_generation: generation,
-                task,
-            },
-        );
-        self.active[index].set(Some(token));
-    }
-}
-impl Drop for NativeEventHandlerTimerServices {
-    fn drop(&mut self) {
-        for kind in [
-            EventHandlerTimerKind::Hover,
-            EventHandlerTimerKind::CursorUpdate,
-            EventHandlerTimerKind::ActiveInterval,
-        ] {
-            self.Stop(kind);
         }
     }
 }
@@ -353,14 +261,6 @@ impl PageState {
                 .unwrap_or_else(|error| std::panic::panic_any(error));
         }
     }
-    pub(super) fn DrainPopupLifecycleWithRuntime(&self, runtime: &mut dyn JavaScriptHostRuntime) {
-        let interaction = self.MainDocument().popup_interaction.borrow().upgrade();
-        if let Some(interaction) = interaction {
-            interaction
-                .DrainPopupLifecycle(runtime)
-                .unwrap_or_else(|error| std::panic::panic_any(error));
-        }
-    }
     pub(super) fn InstallPopupTaskServices(self: &Rc<Self>) {
         let identity = self.MainDocument().document.borrow().GetDocument().RootHandle();
         self.popup_tasks.RetainDocument(identity);
@@ -403,6 +303,35 @@ impl Page {
             let Some(task) = self.state.popup_tasks.TakeDue(now) else {
                 return Ok(false);
             };
+            // A frame's FrameScheduler task runs in that frame while the
+            // Document that posted it is the frame's active one.
+            if let PageInteractionTask::Interaction { frame, handle } = task.task {
+                let current = self
+                    .state
+                    .FrameTree()
+                    .FrameOrMain(frame)
+                    .and_then(|local| local.CurrentDocument())
+                    .is_some_and(|doc| {
+                        let owner = doc.document.borrow();
+                        owner.GetDocument().RootHandle() == task.document
+                            && owner.GetDocument().IsActive()
+                    });
+                if current {
+                    let result = self.state.WithFrameTurn(frame, |engine, document, script| {
+                        engine.Apply(
+                            frame,
+                            interaction::mutation::InteractionMutation::RunTask(handle),
+                            interaction::mutation::TurnScope::Document(document).WithScript(script),
+                        )
+                    });
+                    match result {
+                        // A detached frame's tasks run nothing.
+                        None | Some(Ok(_)) | Some(Err(interaction::output::InteractionError::DetachedFrame)) => {}
+                        Some(Err(error)) => return Err(io::Error::other(error)),
+                    }
+                }
+                return Ok(true);
+            }
             let active = {
                 let current_main = self.state.MainDocument();
                 let owner = current_main.document.borrow();
@@ -410,36 +339,6 @@ impl Page {
             };
             if !active {
                 continue;
-            }
-            if matches!(&task.task, PageInteractionTask::LayoutShiftInputTimer) {
-                return Ok(true);
-            }
-            if let PageInteractionTask::EventHandler {
-                frame,
-                document_generation,
-                task: timer,
-            } = &task.task
-            {
-                let domain = self.state.FrameTree();
-                if *frame != domain.root {
-                    if domain
-                        .Frame(*frame)
-                        .is_some_and(|owner| owner.generation.get() == *document_generation)
-                    {
-                        match domain.AdvanceInteraction(
-                            *frame,
-                            interaction::mutation::InteractionMutation::EventHandlerTimer(timer),
-                        ) {
-                            // The frame's Window went away before the timer ran.
-                            Ok(_)
-                            | Err(
-                                interaction::output::InteractionError::DetachedFrame,
-                            ) => {}
-                            Err(error) => return Err(io::Error::other(error)),
-                        }
-                    }
-                    return Ok(true);
-                }
             }
             if let PageInteractionTask::ChildScrollbar {
                 frame,
@@ -466,36 +365,35 @@ impl Page {
                 }
                 return Ok(true);
             }
-            if let Some(scripts) = &mut self.scripts {
-                scripts.RunInteractionTask(task.task)?;
-            } else {
-                let root = self.state.FrameTree().root;
-                let document = self.state.MainDocument().document.Handle();
-                let engine = &self.state.interaction_engine;
-                let ran = task.task.AdvanceInteraction(&mut |mutation| {
-                    engine.Advance(
-                        &root,
-                        mutation,
-                        interaction::mutation::TurnScope {
-                            document: &document,
-                            fragments: None,
-                        },
-                        &mut interaction::mutation::NoScriptDispatchHost,
-                    )
-                });
-                match ran {
-                    Ok(result) => result?,
-                    Err(
-                        PageInteractionTask::FormRestore(task)
-                        | PageInteractionTask::FormNavigation(task)
-                        | PageInteractionTask::AnchorNavigation(task),
-                    ) => {
-                        if let Some(task) = task.borrow_mut().take() {
-                            task();
+            // The main frame's task runs in its Window's realm.
+            let root = self.state.FrameTree().root;
+            let ran = self
+                .state
+                .WithFrameTurn(root, |engine, document, script| {
+                    task.task.AdvanceInteraction(&mut |mutation| {
+                        engine.Apply(
+                            root,
+                            mutation,
+                            interaction::mutation::TurnScope::Document(document).WithScript(script),
+                        )
+                    })
+                })
+                .ok_or_else(|| io::Error::other("the main frame has no Document"))?;
+            match ran {
+                Ok(result) => result?,
+                Err(
+                    PageInteractionTask::FormRestore(task)
+                    | PageInteractionTask::FormNavigation(task)
+                    | PageInteractionTask::AnchorNavigation(task),
+                ) => {
+                    if let Some(task) = task.borrow_mut().take() {
+                        match self.state.FrameTree().main_frame.DomWindow() {
+                            Some(window) => window.RunInteractionClosureTask(task)?,
+                            None => task(),
                         }
                     }
-                    Err(_) => unreachable!("layout-shift and child tasks routed above"),
                 }
+                Err(_) => unreachable!("frame and child tasks routed above"),
             }
             return Ok(true);
         }

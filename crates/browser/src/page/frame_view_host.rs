@@ -7,10 +7,8 @@
 //! drag-image paint. Assembly only: every computation over a view runs in
 //! Interaction; this file resolves the frame's owners, borrows them and
 //! routes the doors to the Page lifecycle.
-use super::frame_client::FrameClient;
 use super::local_frame::{FrameTree, LocalFrame};
 use super::*;
-use interaction::embedder::event_handler::MouseFrameGeometry;
 use interaction::embedder::frame::{
     AssertNoFrameViewOpen, DragImageRequest, DragImageResult, EditingStyleAnswer,
     EditingStyleQuery, FrameHost, FrameRef, FrameView, FrameViewError, FrameViewProof,
@@ -57,9 +55,8 @@ impl FrameViewHost {
         }
         Ok((tree, local, doc))
     }
-
-    /// The frame's client bound to `doc`, for the LocalFrameView services
-    /// still served by the per-area embedder traits.
+    /// The frame's scheduler client bound to `doc`, for the scroll owners
+    /// it still serves.
     fn Client(frame: &Rc<LocalFrame>, doc: &Rc<FrameDocument>) -> FrameClient {
         FrameClient {
             frame: Rc::downgrade(frame),
@@ -371,7 +368,11 @@ impl FrameHost for FrameViewHost {
         };
         // Hit nodes hand the frame's editing positions on (PositionForPoint,
         // CaretPosition), served by the Document's Interaction.
-        let editing_positions = super::resident_editing_positions::EditingPositions(&doc);
+        let editing_positions: Rc<dyn interaction::embedder::editing::ResidentEditingPositionQueries> =
+            match doc.Interaction() {
+                Some(interaction) => interaction.EditingPositions(),
+                None => Rc::new(interaction::embedder::editing::DetachedEditingPositions),
+            };
         let scope = FrameViewScope::Enter();
         let view = FrameView {
             frame,
@@ -525,9 +526,8 @@ impl FrameHost for FrameViewHost {
         let Ok((_, local, doc)) = self.Owners(frame) else {
             return;
         };
-        if let Some(owners) = FrameViewHost::Client(&local, &doc).BoundOwners() {
-            owners.ApplyNativeScrollResult(result);
-        }
+        super::local_frame_scroll::InteractionScrollOwner::new(&local, &doc)
+            .ApplyNativeScrollResult(result);
     }
 
     /// ScrollableArea::SetScrollbarNeedsPaintInvalidation for a scrollbar of
@@ -604,25 +604,8 @@ impl FrameHost for FrameViewHost {
             .Owners(frame)
             .map_err(|error| io::Error::other(format!("drag image frame: {error:?}")))?;
         // LocalFrameView::PaintOutsideOfLifecycle through the frame's
-        // drag-image painters (main frame only; a child answers nothing).
-        let client = FrameViewHost::Client(&local, &doc);
-        Ok(match request {
-            DragImageRequest::Node(node) => {
-                DragImageResult::Image(MouseFrameGeometry::NodeDragImage(&client, node)?.map(Painted))
-            }
-            DragImageRequest::SelectionOverlay => {
-                let overlay = MouseFrameGeometry::SelectionDragOverlay(&client)?;
-                DragImageResult::Overlay {
-                    image: overlay.image.map(Painted),
-                    rect: overlay.rect,
-                }
-            }
-            DragImageRequest::Resource { node, size } => DragImageResult::Image(
-                MouseFrameGeometry::ResourceDragImage(&client, node, size)?.map(Painted),
-            ),
-            DragImageRequest::Link { url, label } => DragImageResult::Image(
-                MouseFrameGeometry::LinkDragImage(&client, &url, &label)?.map(Painted),
-            ),
-        })
+        // drag-image painters.
+        let page = local.Page().ok_or_else(|| io::Error::other("drag image frame detached"))?;
+        page.PaintDragImage(&local, &doc, request)
     }
 }

@@ -97,14 +97,8 @@ impl Page {
             wheel_scroll_active: false,
             external_compositor: false,
             processed_compositor_scroll_sequence: 0,
-            cursor_hit_test: None,
-            #[cfg(test)]
-            cursor_hit_test_queries: 0,
             active: true,
             active_state_published: false,
-            selection_revision: 0,
-            document_selection: None,
-            caret_focused_node: None,
             editing_paint_dirty: false,
             document_image_environment_dirty: false,
         }
@@ -199,7 +193,8 @@ impl PageState {
         });
         let state = Rc::new_cyclic(|page: &Weak<Self>| Self {
             web_view_zoom: Default::default(),
-            native_event_handler_host: Default::default(),
+            plugins: Default::default(),
+            system_cursor_size_dip: Cell::new(None),
             native_file_reader: RefCell::new(None),
             kill_ring: RefCell::new(None),
             context_menu_widget_geometry: Cell::new(None),
@@ -255,8 +250,6 @@ impl PageState {
             preferred_color_scheme: Rc::new(Cell::new(preferred_color_scheme)),
             forced_colors: Rc::new(Cell::new(ForcedColors::kNone)),
             page_focused: Cell::new(true),
-            validation_message: Default::default(),
-            validation_message_visibility: Default::default(),
             popup_tasks: Default::default(),
             interaction_engine,
             paint_engine: RefCell::new(paint_engine),
@@ -269,6 +262,7 @@ impl PageState {
             scroll_only: Cell::new(false),
             paint_resources_dirty: Cell::new(false),
             animation_begin_frame_requested: Cell::new(false),
+            chrome_client: Default::default(),
         });
         // WebFrameWidgetImpl::SetCursor: cursor changes reach the embedder.
         let cursor_state = Rc::downgrade(&state);
@@ -293,14 +287,18 @@ impl PageState {
             }));
         // The Page's one Interaction output sink: each frame's EventHandler
         // and Editor outputs reach the frame that produced them.
-        let output_tree = Rc::downgrade(state.FrameTree());
+        let output_state = Rc::downgrade(&state);
         state.interaction_engine.SetOutput(Rc::new(
             move |frame: u64, output: interaction::output::InteractionOutput| {
-                if let Some(frame) = output_tree.upgrade().and_then(|tree| tree.FrameOrMain(frame)) {
-                    frame.DispatchInteractionOutput(output);
+                if let Some(state) = output_state.upgrade() {
+                    state.ApplyInteractionOutput(frame, output);
                 }
             },
         ));
+        // The Page's ValidationMessageClient host and StyledMarkupSerializer,
+        // before the first frame attaches.
+        state.InstallValidationMessageSink();
+        state.InstallMarkupSerializer();
         // The main LocalFrame: FrameLoader::Init with the host binding, then
         // its initial empty Document installed as a child frame's is.
         let main_frame = state.MainFrame().clone();
@@ -478,12 +476,10 @@ impl PageState {
             .ForDocument(main.DocumentFontInputs().engine.clone());
         *self.system_fonts.borrow_mut() = session;
         self.PublishPreparedDocumentInputs();
-        self.HideValidationMessage();
-        *self.validation_message.borrow_mut() = None;
-        *self.validation_message_visibility.borrow_mut() = None;
-        // The FocusController is handed over by the new Document's frame
-        // Interaction (LocalFrame::DidAttachDocument).
-        self.interaction_engine.Focus().SetController(None);
+        self.interaction_engine
+            .Focus()
+            .ValidationMessageClient()
+            .HideValidationMessageImmediately();
         *self.paint_engine.borrow_mut() = paint::PaintEngine::new();
         self.scroll_finished_hover_dirty.set(false);
         self.dirty.set(true);

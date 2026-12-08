@@ -74,7 +74,12 @@ impl PageChromeState {
             | EventHandlerChromeEffect::DidResetFormElement { .. }
             | EventHandlerChromeEffect::DidUpdateCurrentHistoryItem { .. }
             | EventHandlerChromeEffect::ShowValidationMessage { .. }
-            | EventHandlerChromeEffect::HideValidationMessage { .. } => {}
+            | EventHandlerChromeEffect::HideValidationMessage { .. }
+            | EventHandlerChromeEffect::AutoscrollStart { .. }
+            | EventHandlerChromeEffect::AutoscrollFling { .. }
+            | EventHandlerChromeEffect::AutoscrollEnd { .. }
+            | EventHandlerChromeEffect::AutoscrollForSelectionInMainFrame { .. }
+            | EventHandlerChromeEffect::TouchAccessibilityHover { .. } => {}
         }
         self.last_effect = Some(effect);
     }

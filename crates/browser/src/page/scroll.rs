@@ -575,7 +575,7 @@ impl Page {
             offset,
             scroll_type: layout_style::style::scroll_enums::mojom::blink::ScrollType::kCompositor,
         });
-        if let Some(scripts) = &self.scripts {
+        if let Some(scripts) = self.MainWindow() {
             scripts.FinishInputTask();
         }
         self.processed_compositor_scroll_sequence = sequence;

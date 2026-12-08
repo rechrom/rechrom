@@ -282,44 +282,25 @@ impl local_frame::FrameTree {
             let Some(runtime) = frame.runtime.borrow().clone() else {
                 continue;
             };
-            let Some(engine) = self.FocusInteraction(frame.state.Identity()) else {
-                continue;
-            };
             // The Page's AutoscrollController animates in the frame of its
             // autoscrolling LayoutObject only.
             let active = page
                 .AutoscrollController()
-                .is_some_and(|owner| owner.NeedsAnimationInFrame(Rc::as_ptr(&frame) as usize));
+                .is_some_and(|owner| owner.NeedsAnimationInFrame(frame.state.Identity() as usize));
             if !active || !frame.IsCurrentRuntime(&runtime) {
                 continue;
             }
-            let window = runtime.Window();
-            if let Some(window) = window {
-                let mut result = Ok(());
-                window.executor.WithRuntimeAndRealm(&mut |script, realm| {
-                    let script = RefCell::new(script);
-                    let listeners = Rc::new(|invocation: &EventListenerInvocation<'_>, document: &interaction::mutation::InteractionDocument, _: &interaction::output::InteractionDOMMutationEmitter| {
-                        window.interaction.DispatchListeners(document, invocation, &mut **script.borrow_mut(), realm, &mut |error| page.client.borrow_mut().DidReportScriptError(error))
-                    });
-                    let scoped = engine.WithScopedListeners(listeners);
-                    result = scoped
-                        .Apply(
-                            interaction::mutation::InteractionMutation::SelectionAutoscroll(time),
-                            interaction::mutation::TurnScope::Document(&runtime.document.Handle()),
-                        )
-                        .map(|_| ())
-                        .map_err(|error| error.to_string());
-                    window.interaction.CompleteFormSubmissions(&scoped);
-                });
-                result.map_err(io::Error::other)?;
-            } else {
-                engine
-                    .Apply(
-                        interaction::mutation::InteractionMutation::SelectionAutoscroll(time),
-                        interaction::mutation::TurnScope::Document(&runtime.document.Handle()),
-                    )
-                    .map_err(|error| io::Error::other(error.to_string()))?;
-                runtime.CompleteNoScriptFormSubmissions(&frame, &engine);
+            // AutoscrollController::Animate in the frame Window's realm.
+            let token = frame.state.Identity();
+            let result = page.WithFrameTurn(token, |engine, document, script| {
+                engine.Apply(
+                    token,
+                    interaction::mutation::InteractionMutation::SelectionAutoscroll(time),
+                    interaction::mutation::TurnScope::Document(document).WithScript(script),
+                )
+            });
+            if let Some(Err(error)) = result {
+                return Err(io::Error::other(error.to_string()));
             }
         }
         Ok(())

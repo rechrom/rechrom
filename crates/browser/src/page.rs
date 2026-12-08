@@ -756,7 +756,10 @@ impl paint::PaintLifecycleObserver for PagePaintLifecycle {
 /// halves are shut down (`Drop for PageState`).
 struct PageState {
     web_view_zoom: RefCell<interaction::embedder::timing::WebViewZoom>,
-    native_event_handler_host: native_event_handler_host::NativeEventHandlerHostState,
+    /// The Page's plugin registry (WebPluginContainer lookups).
+    plugins: crate::plugin_registry::PagePluginRegistry,
+    /// The platform cursor size (WebFrameWidgetImpl cursor metrics).
+    system_cursor_size_dip: Cell<Option<interaction::output::SizeF>>,
     native_file_reader: RefCell<Option<Arc<dyn fileapi::NativeFileReader>>>,
     kill_ring: RefCell<Option<Rc<dyn interaction::embedder::editing::KillRingPlatform>>>,
     context_menu_widget_geometry: Cell<Option<interaction::embedder::event_handler::NativeContextMenuWidgetGeometry>>,
@@ -847,9 +850,6 @@ struct PageState {
     forced_colors: Rc<Cell<ForcedColors>>,
     /// Host view activation is independent of Document's focused element.
     page_focused: Cell<bool>,
-    /// ValidationMessageClient (ChromeClient): the visible validation bubble.
-    validation_message: RefCell<Option<validation_message::VisibleValidationMessage>>,
-    validation_message_visibility: RefCell<Option<ValidationMessageVisibility>>,
     popup_tasks: popup_tasks::PagePopupTasks,
     /// The Page's one interaction engine; frames attach as their documents
     /// install (crates/interaction/README.md, step B2) and detach as they
@@ -874,6 +874,9 @@ struct PageState {
     paint_resources_dirty: Cell<bool>,
     /// LayerTreeHost::SetNeedsAnimate for the next BeginFrame.
     animation_begin_frame_requested: Cell<bool>,
+    /// Page::GetChromeClient: the Page's one ChromeClientImpl, which every
+    /// frame's Interaction reaches.
+    chrome_client: std::cell::OnceCell<Rc<chrome_client::ChromeClientImpl>>,
 }
 #[derive(Clone, Copy)]
 struct CompositorAnimationInstallation {
@@ -1112,7 +1115,7 @@ impl PageState {
         Some(interaction::embedder::hit_test::CursorScreenInfo {
             host_metrics: interaction::embedder::hit_test::ResidentCursorHostMetrics {
                 device_scale_factor: self.constraints.borrow().device_pixel_ratio as f32,
-                system_cursor_size_dip: self.native_event_handler_host.system_cursor_size_dip.get()?,
+                system_cursor_size_dip: self.system_cursor_size_dip.get()?,
             },
             preferred_color_scheme: match self.preferred_color_scheme.get() {
                 PreferredColorScheme::kDark => {
@@ -1530,7 +1533,9 @@ mod drag_image;
 mod event_timing;
 mod frame_caret;
 mod frame_owner_loading;
+mod frame_client;
 mod frame_clients;
+pub(crate) use frame_client::FrameClient;
 mod frame_selection_host;
 mod frame_view_host;
 pub(crate) mod local_frame;
@@ -1551,6 +1556,7 @@ mod pointer_scroll_controls;
 mod popup_tasks;
 mod programmatic_scroll;
 mod scroll;
+mod session_history;
 mod web_animations;
 pub(crate) mod main_compositor;
 pub use main_compositor::{ImplToMainQueue, MainFrameResult, MainToImplQueue};
@@ -1638,25 +1644,9 @@ pub struct Page {
     processed_compositor_scroll_sequence: u64,
     /// ChromeClient screen-info input, supplied by the host independently of
     /// CSS/viewport size. Absence is an integration error, never a guessed size.
-    // HitTestCache's point/DOM version proof, restricted to one clean committed
-    // frame. No fragment Rc is retained; scroll/layout changes advance sequence.
-    cursor_hit_test: Option<(
-        u64,
-        Option<Offset>,
-        dom::Node,
-        u64,
-    )>,
-    #[cfg(test)]
-    cursor_hit_test_queries: usize,
 
     active: bool,
     active_state_published: bool,
-    selection_revision: u64,
-    document_selection: Option<DocumentSelection>,
-    // The focused element FrameCaret last resolved its appearance against.
-    // With `selection_revision`, it identifies a caret input change made by
-    // an ordinary task, which must schedule the caret's visual update.
-    caret_focused_node: Option<dom::Element>,
     editing_paint_dirty: bool,
     // ImageResourceObserver::ImageChanged can invalidate native display-item
     // clients without producing a DOM style impact. Keep that lifecycle proof
@@ -2440,7 +2430,11 @@ impl DocumentResourceFetcherClient for LayoutFontResourceClient<'_> {
 }
 impl Drop for Page {
     fn drop(&mut self) {
-        self.state.HideValidationMessage();
+        self.state
+            .interaction_engine
+            .Focus()
+            .ValidationMessageClient()
+            .HideValidationMessageImmediately();
         self.state.FrameTree().DetachChildren();
         // The main frame's loads stop (FrameLoader::StopAllLoaders) and its
         // Document shuts down (Document::Shutdown), as a detached child's.

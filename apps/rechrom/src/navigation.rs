@@ -28,8 +28,8 @@ pub fn link_request(page: &Page, target: u64) -> Option<NavigationRequest> {
                 (0..document.NodeCount()).find(|&i| document.Node(i).IsHTMLElement("base"));
             let base_href = base_node.and_then(|i| document.Node(i).FindAttribute("href"));
             let base = base_href
-                .and_then(|href| url::Url::parse(page.URL()).ok()?.join(&href.value).ok())
-                .or_else(|| url::Url::parse(page.URL()).ok())?;
+                .and_then(|href| url::Url::parse(&page.URL()).ok()?.join(&href.value).ok())
+                .or_else(|| url::Url::parse(&page.URL()).ok())?;
             let resolved = base.join(href).ok()?;
             if !matches!(resolved.scheme(), "http" | "https" | "file") {
                 return None;

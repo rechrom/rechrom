@@ -123,14 +123,8 @@ impl Page {
         if let Some(frame) = self.frame.take() {
             self.previous_document_frame_sequence = frame.sequence;
         }
-        self.cursor_hit_test = None;
         self.hover_state_dirty = self.cursor_position.is_some();
         self.wheel_scroll_active = false;
-        // The engine's units reset when the new Document bound
-        // (InteractionEngine::Attach -> DidBindDocument).
-        self.selection_revision = 0;
-        self.document_selection = None;
-        self.caret_focused_node = None;
         self.editing_paint_dirty = false;
         self.document_image_environment_dirty = false;
     }

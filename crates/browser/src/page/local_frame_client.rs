@@ -210,10 +210,15 @@ impl loader::LocalFrameClient for LocalFrameClientImpl {
         }
         // HTMLFrameOwnerElement::DispatchLoad: the owner element's load event
         // in the parent, releasing the parent's load-event delay after it.
-        if frame.state.Owner().is_some() {
+        if let Some(owner) = frame.state.Owner() {
             let delay = frame.Loader().TakeParentLoadEventDelay();
-            if let Some(tree) = frame.Tree() {
-                tree.QueueOwnerLoadEvent(&frame, delay);
+            // The parent's Window posts the owner's load event.
+            let parent_window = frame
+                .Tree()
+                .and_then(|tree| tree.FrameOrMain(frame.parent))
+                .and_then(|parent| parent.DomWindow());
+            if let Some(window) = parent_window {
+                window.DispatchOwnerLoadEvent(owner.Id(), delay);
             }
         }
         self.web_client.borrow_mut().DidFinishLoad();
@@ -466,9 +471,16 @@ impl ScriptLoadClient for FrameScriptLoadClient {
         realm: &JavaScriptRealm,
     ) {
         self.DidPumpParser();
-        if let Some(page) = self.0.upgrade().and_then(|frame| frame.Page()) {
+        // The frame Window's popover / dialog lifecycle facts the parser
+        // recorded run in its realm.
+        if let Some(window) = self.0.upgrade().and_then(|frame| frame.DomWindow()) {
             runtime
-                .WithHostRuntime(realm, &mut |runtime| page.DrainPopupLifecycleWithRuntime(runtime))
+                .WithHostRuntime(realm, &mut |runtime| {
+                    window
+                        .interaction
+                        .DrainPopupLifecycle(runtime)
+                        .unwrap_or_else(|error| std::panic::panic_any(error))
+                })
                 .unwrap_or_else(|error| std::panic::panic_any(error));
         }
     }
@@ -540,19 +552,6 @@ fn PrepareFormNavigation(
     lifecycle.ClearClientNavigation();
     true
 }
-impl interaction::output::FormNavigationPreparation for super::frame_client::FrameClient {
-    fn Prepare(
-        &self,
-        target: &super::NavigationTarget,
-        events: &dyn interaction::embedder::navigation::DefaultActionsHost,
-    ) -> bool {
-        let (Some(frame), Some(domain)) = (self.Frame(), self.Tree()) else {
-            return false;
-        };
-        PrepareFormNavigation(&domain, frame.state.Identity(), target, events)
-    }
-}
-
 /// HTMLFormElement::ScheduleFormSubmission's task runner: the target
 /// frame's LocalDOMWindow task runner (LocalDOMWindow::GetTaskRunner(
 /// kDOMManipulation)). A scriptless Page has no Window (r10 §5.7): the
@@ -1049,5 +1048,21 @@ impl FrameDocument {
         if let Some(resources) = self.Resources() {
             resources.SetDocumentURL(url.to_owned());
         }
+    }
+}
+
+#[allow(non_snake_case)]
+impl LocalFrame {
+    /// FrameLoader's form-submission preconditions for a submission this
+    /// frame's form targets (frame_loader.cc ScheduleFormSubmission).
+    pub(crate) fn PrepareFormNavigation(
+        &self,
+        target: &super::NavigationTarget,
+        events: &dyn interaction::embedder::navigation::DefaultActionsHost,
+    ) -> bool {
+        let Some(domain) = self.Tree() else {
+            return false;
+        };
+        PrepareFormNavigation(&domain, self.state.Identity(), target, events)
     }
 }

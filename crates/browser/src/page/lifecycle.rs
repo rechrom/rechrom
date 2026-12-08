@@ -5,7 +5,6 @@
 //! per-frame style and layout step, its ancestors first.
 
 use super::*;
-use super::frame_api::FrameDocumentRef;
 use super::local_frame::LocalFrame;
 use std::rc::Rc;
 
@@ -22,13 +21,19 @@ pub(crate) mod font_step;
 /// main frame's included. Every frame runs the same Document::
 /// UpdateStyleAndLayout* steps (`PageState::UpdateFrameStyle`,
 /// `PageState::UpdateStyleAndLayoutForFrame`), its ancestors first.
-pub(super) struct FrameLifecycleHost(FrameDocumentRef);
+pub(super) struct FrameLifecycleHost(Weak<FrameDocument>);
 
 impl FrameLifecycleHost {
+    /// The Document this view serves and its frame, while it is the
+    /// frame's current Document (Document::GetFrame).
+    fn CurrentOwners(&self) -> Option<(Rc<LocalFrame>, Rc<FrameDocument>)> {
+        let document = self.0.upgrade()?;
+        Some((document.CurrentFrame()?, document))
+    }
     /// LocalFrame::SetView for the Document `lifecycle` belongs to: the view
     /// of `frame` bound to that Document.
     pub(super) fn Install(
-        frame: FrameDocumentRef,
+        frame: Weak<FrameDocument>,
         lifecycle: &dom::document_lifecycle::DocumentLifecycle,
     ) {
         lifecycle.SetUpdateHost(Rc::new(Self(frame)));
@@ -48,7 +53,7 @@ impl dom::document_lifecycle::DocumentUpdateHost for FrameLifecycleHost {
         // Document::UpdateStyleAndLayoutTree is style and layout-tree only
         // (document.cc:2630-2670): it runs no layout, so it also serves a
         // display:none iframe. Only the frame's current Document updates.
-        let Some((frame, doc)) = self.0.CurrentOwners() else {
+        let Some((frame, doc)) = self.CurrentOwners() else {
             return;
         };
         if let Some(page) = frame.Page() {
@@ -56,7 +61,7 @@ impl dom::document_lifecycle::DocumentUpdateHost for FrameLifecycleHost {
         }
     }
     fn UpdateStyleAndLayout(&self) {
-        let Some((frame, _)) = self.0.CurrentOwners() else {
+        let Some((frame, _)) = self.CurrentOwners() else {
             return;
         };
         Self::UpdateStyleAndLayoutForFrame(&frame);
@@ -64,7 +69,7 @@ impl dom::document_lifecycle::DocumentUpdateHost for FrameLifecycleHost {
     // Document::UpdateStyleAndLayoutForNode (document.cc): a detached node
     // has no LayoutObject and must not flush its Document's lifecycle.
     fn UpdateStyleAndLayoutForNode(&self, node_id: u64) {
-        let Some((frame, doc)) = self.0.CurrentOwners() else {
+        let Some((frame, doc)) = self.CurrentOwners() else {
             return;
         };
         let connected = {
@@ -257,7 +262,7 @@ impl Page {
         self.RunResizeObserverSteps()?;
         // LocalFrameView::PerformPostLayoutTasks -> FontFaceSetDocument::
         // DidLayout (local_frame_view.cc:1894-1920): document.fonts.ready.
-        if let Some(scripts) = self.scripts.as_ref() {
+        if let Some(scripts) = self.MainWindow() {
             scripts.FontFaceSetDidLayout();
         }
         // LocalFrameView::RunPaintLifecyclePhase pushes the artifact of every
@@ -266,10 +271,6 @@ impl Page {
         if let Some(artifact) = artifact {
             let _trace = browser_tracing::span("lifecycle", "Page.PushPaintArtifactToCompositor");
             self.state.PushPaintArtifactAfterLifecycle(&artifact)?;
-        }
-        {
-            let _trace = browser_tracing::span("lifecycle", "Page.UpdateValidationMessage");
-            self.state.UpdateValidationMessage();
         }
         let _trace = browser_tracing::span("lifecycle", "Page.UpdateIntersections");
         self.state.FrameTree().UpdateIntersections()
@@ -285,12 +286,12 @@ impl Page {
     /// lifecycle also paints (Blink repeats style, layout and pre-paint
     /// only).
     fn RunResizeObserverSteps(&mut self) -> io::Result<()> {
-        if self.scripts.is_none() {
+        if self.MainWindow().is_none() {
             return Ok(());
         }
         let _trace = browser_tracing::span("lifecycle", "Page.NotifyResizeObservers");
         loop {
-            let steps = self.scripts.as_mut().unwrap().NotifyResizeObservers();
+            let steps = self.MainWindow().unwrap().NotifyResizeObservers();
             match steps {
                 webapi::dom_bindings::ResizeObserverSteps::Delivered => {
                     self.UpdateFrameIfNeededInternal()?;
@@ -306,7 +307,7 @@ impl Page {
                 webapi::dom_bindings::ResizeObserverSteps::Settled => break,
             }
         }
-        if let Some(scripts) = self.scripts.as_ref() {
+        if let Some(scripts) = self.MainWindow() {
             scripts.ClearResizeObserverLimit();
         }
         Ok(())
@@ -331,27 +332,6 @@ impl Page {
         self.RequestBeginFrameIfNeeded();
     }
 
-    /// FrameCaret's appearance inputs changed outside the rendering lifecycle:
-    /// caret_blink_timer_ fired (FrameCaret::CaretBlinkTimerFired), or the
-    /// selection, focused element or drag caret moved
-    /// (FrameSelection::DidSetSelectionDeprecated ->
-    /// ScheduleVisualUpdateForPaintInvalidationIfNeeded;
-    /// third_party/blink/renderer/core/editing/frame_caret.cc,
-    /// frame_selection.cc). Only then does a deferred task turn update the
-    /// caret; every other caret update belongs to the BeginMainFrame.
-    fn CaretAppearanceNeedsUpdate(&self) -> bool {
-        let current_main = self.state.MainDocument();
-        let editing = &current_main.editing;
-        editing
-            .caret
-            .borrow()
-            .NextBlinkDeadline()
-            .is_some_and(|deadline| deadline <= std::time::Instant::now())
-            || editing.selections.Revision() != self.selection_revision
-            || self.state.MainDocument().interaction_state.borrow().focused_element != self.caret_focused_node
-            || editing.drag_caret.borrow().paint_state().is_some()
-            || self.interaction.Query().DragCaretSelection().is_some()
-    }
 
     // Blink's CancelAnimationOnCompositor / restart of a changed compositor
     // animation, synchronously on the main AnimationHost in this lifecycle.
@@ -579,10 +559,15 @@ impl Page {
         // DidLayout). A task turn whose lifecycle is deferred only services
         // the caret's own blink timer and selection/focus scheduling.
         if !defer_caret_for_scroll
-            && (!self.LifecycleDeferredForBeginFrame() || self.CaretAppearanceNeedsUpdate())
+            && (!self.LifecycleDeferredForBeginFrame() || self.FramesNeedAppearanceUpdate())
         {
             let _trace = browser_tracing::span("lifecycle", "Page.UpdateCaret");
-            self.UpdateCaret(false);
+            self.UpdateFramesAppearance(false);
+            // ValidationMessageClientImpl::UpdatePrePaint: the bubble follows
+            // its anchor.
+            self.state
+                .interaction_engine
+                .DidUpdateLifecycle(self.state.FrameTree().root);
         }
         if self.DeferLifecycleForBeginFrame() {
             trace.set("deferred_for_begin_frame", 1.0);
@@ -601,7 +586,7 @@ impl Page {
         // presented Page neither evaluates nor traces them.
         let rendering_gate_needed = self.frame.is_none();
         let rendering_blocked = if rendering_gate_needed {
-            let document_committed = self.loader_engine.Query().HasCommittedDocument();
+            let document_committed = self.state.MainFrameLoader().Query().HasCommittedDocument();
             let render_blocking_resources = !self
                 .state
                 .MainDocument().document
@@ -701,7 +686,7 @@ impl Page {
         trace.set("scroll_records_reused", reused_recordings as u8 as f64);
         let scroll_done = profile.map(|start| start.elapsed());
         if defer_caret_for_scroll {
-            self.UpdateCaret(false);
+            self.UpdateFramesAppearance(false);
         }
         // A retained resource mutation may admit a document image after the
         // display list has already recorded its concrete use-site container.
@@ -879,7 +864,7 @@ impl Page {
             self.state.scroll_only.set(false);
             self.state.dirty.set(false);
             self.state.MainDocument().document.borrow_mut().DidCommitPaint();
-            if let Some(scripts) = &mut self.scripts {
+            if let Some(scripts) = self.state.MainFrame().DomWindow() {
                 scripts.DidPaint();
             }
             self.state.view_client.borrow_mut().DidPresentFrame(
@@ -1006,7 +991,7 @@ impl Page {
             self.state.dirty.set(false);
             self.state.MainDocument().document.borrow_mut().DidCommitPaint();
             self.state.paint_resources_dirty.set(false);
-            if let Some(scripts) = &mut self.scripts {
+            if let Some(scripts) = self.state.MainFrame().DomWindow() {
                 scripts.DidPaint();
             }
             self.state.view_client.borrow_mut().DidPresentFrame(
@@ -1303,7 +1288,7 @@ impl Page {
         // that output directly; no measurement holder retains the paint tree.
         self.state.MarkLayoutCurrent();
         self.frame = Some(frame);
-        self.loader_engine.Apply(loader::LoaderMutation::DidBeginRendering).expect("loader input cannot fail");
+        self.state.MainFrameLoader().DidBeginRendering();
         self.editing_paint_dirty = false;
         self.document_image_environment_dirty = false;
         // LocalFrameView::PerformPostLayoutTasks marks hover dirty. The
@@ -1318,7 +1303,7 @@ impl Page {
         self.state.scroll_only.set(false);
         self.state.dirty.set(false);
         drop(commit_trace);
-        if let Some(scripts) = &mut self.scripts {
+        if let Some(scripts) = self.MainWindow() {
             let _trace = browser_tracing::span("lifecycle", "Page.ScriptsDidPaint");
             scripts.DidPaint();
         }
@@ -1964,7 +1949,7 @@ impl PageState {
         match self.UpdateStyleAndLayoutForFrame(token) {
             Ok(()) => true,
             Err(error) => {
-                self.client.borrow_mut().DidFail(&error.to_string());
+                self.MainFrame().WebClient().borrow_mut().DidFail(&error.to_string());
                 false
             }
         }
