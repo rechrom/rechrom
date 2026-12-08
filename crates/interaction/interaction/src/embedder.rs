@@ -130,7 +130,7 @@ pub mod frame {
         FrameRef, FrameScheduler, FrameTask, FrameTaskHandle, FrameTaskType,
         FrameTreeChildFrames, FrameTreeView, FrameView, FrameViewError, FrameViewLifecycle,
         FrameViewProof, FrameViewScope, FrameViewState, InteractionFrameId, IsFrameViewOpen,
-        LifecycleTarget, LocalFrameClient, PageViewState, PaintedDragImage,
+        LifecycleTarget, PageViewState, PaintedDragImage,
         WidgetScreenGeometry,
     };
     pub use crate::hit_testing_unit::frame_hit_test::WithPreparedHitTest;

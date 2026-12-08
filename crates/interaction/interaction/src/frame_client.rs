@@ -8,29 +8,17 @@
 
 /// Blink LocalFrameView as Interaction reaches it.
 pub trait FrameViewServices:
-    crate::hit_testing_unit::pointer_hit_test::PagePointerGeometry
-    + interaction_event_handling::event_handling_unit::mouse_frame_geometry::MouseFrameGeometry
-    + interaction_hit_testing::resident::query_services::ResidentQueryViewport
+    interaction_event_handling::event_handling_unit::mouse_frame_geometry::MouseFrameGeometry
     + interaction_hit_testing::resident::editing_positions::ResidentEditingPositionQueries
     + crate::scrolling_unit::pointer_scroll_controls::PagePointerScrollControls
     + interaction_scrolling::core::frame::local_frame_scroll::LocalFrameScrollHost
-    + interaction_scrolling::core::frame::local_frame_scroll::ProgrammaticScrollFrameHost
-    + interaction_event_handling::core::frame::local_frame_view::LocalFrameViewScrollableAreas
-    + crate::event_handling_unit::event_handler_frame::PageEventHandlerHitTestLifecycle
-    + crate::event_handling_unit::event_handler_frame::PageEventHandlerCoordinates
 {
 }
 impl<T> FrameViewServices for T where
-    T: crate::hit_testing_unit::pointer_hit_test::PagePointerGeometry
-        + interaction_event_handling::event_handling_unit::mouse_frame_geometry::MouseFrameGeometry
-        + interaction_hit_testing::resident::query_services::ResidentQueryViewport
+    T: interaction_event_handling::event_handling_unit::mouse_frame_geometry::MouseFrameGeometry
         + interaction_hit_testing::resident::editing_positions::ResidentEditingPositionQueries
         + crate::scrolling_unit::pointer_scroll_controls::PagePointerScrollControls
         + interaction_scrolling::core::frame::local_frame_scroll::LocalFrameScrollHost
-        + interaction_scrolling::core::frame::local_frame_scroll::ProgrammaticScrollFrameHost
-        + interaction_event_handling::core::frame::local_frame_view::LocalFrameViewScrollableAreas
-        + crate::event_handling_unit::event_handler_frame::PageEventHandlerHitTestLifecycle
-        + crate::event_handling_unit::event_handler_frame::PageEventHandlerCoordinates
 {
 }
 
@@ -42,7 +30,6 @@ pub trait FrameServices:
     + interaction_default::default_actions_unit::select_control::SelectControlHost
     + crate::event_handling_unit::event_handler_frame::PageEventHandlerFrameDomain
     + crate::event_handling_unit::event_handler_frame::PageEventHandlerFrameInputClient
-    + interaction_event_dispatch::core::input::event_handling_util::FrameStability
     + interaction_default::default_actions_unit::FormNavigationPreparation
     + interaction_default::core::html::html_anchor_element::AnchorNavigationHost
     + interaction_default::core::loader::frame_load_request::FrameLoadRequestEnvironment
@@ -57,7 +44,6 @@ impl<T> FrameServices for T where
         + interaction_default::default_actions_unit::select_control::SelectControlHost
         + crate::event_handling_unit::event_handler_frame::PageEventHandlerFrameDomain
         + crate::event_handling_unit::event_handler_frame::PageEventHandlerFrameInputClient
-        + interaction_event_dispatch::core::input::event_handling_util::FrameStability
         + interaction_default::default_actions_unit::FormNavigationPreparation
         + interaction_default::core::html::html_anchor_element::AnchorNavigationHost
         + interaction_default::core::loader::frame_load_request::FrameLoadRequestEnvironment

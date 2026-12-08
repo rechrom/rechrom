@@ -1764,7 +1764,7 @@ mod begin_frame;
 mod drag_image;
 mod event_timing;
 mod frame_owner_loading;
-mod frame_clients_s3;
+mod frame_clients;
 mod frame_selection_host;
 mod frame_view_host;
 mod layout_shift_input;

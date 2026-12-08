@@ -1,9 +1,8 @@
-//! The FrameScheduler services (frame_scheduler.h: the frame's task runners
-//! and clocks, LocalFrameView::ScheduleAnimation, the compositor input
-//! queue) the scrolling, select and popup units reach through
-//! `interaction::embedder::frame::FrameScheduler`, served by the frame's
-//! `FrameClient`. These are the R7 S3 methods; `impl FrameScheduler for
-//! FrameClient` forwards to them once the slices are merged.
+//! The frame's outward clients Interaction reaches through
+//! `interaction::embedder::frame`: ChromeClient (chrome_client.h) and
+//! FrameScheduler (frame_scheduler.h: the frame's task runners and clocks,
+//! LocalFrameView::ScheduleAnimation, the compositor input queue), served by
+//! the frame's `FrameClient`.
 use super::popup_tasks::PageInteractionTask;
 use super::*;
 use dom_values::popup_types::PopupTaskId;
@@ -93,5 +92,66 @@ impl FrameClient {
             .Page()
             .ok_or_else(|| io::Error::other("scrollbar gesture: the frame left its Page"))?;
         page.InjectScrollbarGesture(request)
+    }
+}
+
+#[allow(non_snake_case)]
+impl FrameClient {
+    /// `InteractionBinding::FrameClients` for this frame: the frame's client
+    /// is its ChromeClient (through the local root's widget, as Blink's
+    /// Page::GetChromeClient), LocalFrameClient and FrameScheduler.
+    pub(super) fn FrameClients(self: &Rc<Self>) -> interaction::mutation::FrameClients {
+        interaction::mutation::FrameClients {
+            chrome: self.clone(),
+            scheduler: self.clone(),
+        }
+    }
+
+    /// ChromeClient::InteractionTextSettings: Page::GetSettings's editing
+    /// behavior and the platform UI locale (Settings::GetEditingBehaviorType,
+    /// Platform::DefaultLocale), as the embedder installed them
+    /// (`Page::SetInteractionTextSettings`). None while the frame has no
+    /// Page or the embedder installed none.
+    pub(super) fn PageInteractionTextSettings(
+        &self,
+    ) -> Option<interaction::embedder::hit_test::InteractionTextSettings> {
+        let page = self.Page()?;
+        let settings = page.interaction_text_settings.borrow().clone();
+        settings
+    }
+}
+
+impl interaction::embedder::frame::ChromeClient for FrameClient {
+    fn InteractionTextSettings(
+        &self,
+    ) -> Option<interaction::embedder::hit_test::InteractionTextSettings> {
+        FrameClient::PageInteractionTextSettings(self)
+    }
+}
+
+impl interaction::embedder::frame::FrameScheduler for FrameClient {
+    fn PostTask(
+        &self,
+        frame: InteractionFrameId,
+        task_type: FrameTaskType,
+        task: FrameTask,
+        delay: std::time::Duration,
+    ) -> io::Result<FrameTaskHandle> {
+        FrameClient::PostTask(self, frame, task_type, task, delay)
+    }
+    fn CancelTask(&self, frame: InteractionFrameId, handle: FrameTaskHandle) {
+        FrameClient::CancelTask(self, frame, handle)
+    }
+    fn MonotonicTimeMicros(&self) -> i64 {
+        FrameClient::MonotonicTimeMicros(self)
+    }
+    fn ScheduleVisualUpdate(&self, frame: InteractionFrameId) {
+        FrameClient::ScheduleVisualUpdate(self, frame)
+    }
+    fn PostInputToImpl(
+        &self,
+        request: interaction::embedder::scroll::ScrollbarGesture,
+    ) -> io::Result<()> {
+        FrameClient::PostInputToImpl(self, request)
     }
 }

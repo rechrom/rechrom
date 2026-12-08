@@ -146,9 +146,12 @@ pub(super) fn InstallRootDocumentInteraction(
         frame_client.clone(),
     )));
     interaction.Bind(interaction::mutation::InteractionBinding::PointerInput {
-        geometry: frame_client.clone(),
         controls: frame_client.clone(),
     });
+    // The main frame's outward clients (ChromeClient, FrameScheduler).
+    interaction.Bind(interaction::mutation::InteractionBinding::FrameClients(
+        frame_client.FrameClients(),
+    ));
     // The main frame's identity and its tree's FrameHost.
     if let Some(binding) =
         super::frame_view_host::FrameViewHost::Binding(&state.FrameTree().main_frame)
@@ -202,9 +205,6 @@ pub(super) fn InstallRootDocumentInteraction(
                 .map(|host| host as Rc<dyn interaction::mutation::AnchorNavigationHost>),
         ));
     }
-    interaction.Bind(interaction::mutation::InteractionBinding::FrameViewScrollableAreas(
-        frame_client,
-    ));
     (interaction, form_controller)
 }
 
