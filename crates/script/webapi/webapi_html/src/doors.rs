@@ -11,45 +11,16 @@ use std::rc::Rc;
 
 use dom_values::popup_types::CloseWatcherId;
 use interaction::close_watcher::NativeCloseWatcher;
-use interaction::forms::ValidationRequired;
 use interaction::events::EventTarget;
 use interaction::fileapi::{
     FormDataConstructionError, FormDataObject,
 };
 use javascript::javascript_runtime::{HostObjectId, JavaScriptHostRuntime};
 
-/// HTMLElement::focus / blur (core/html/html_element.cc,
-/// core/dom/element.cc Element::focus): the Page's FocusController moves
-/// focus to (`true`) or away from (`false`) the element.
-// Scoped ownership adapter for source DOMBindingsHost::change_focus.
-pub type FocusChangeHandler = Rc<dyn Fn(HostObjectId, bool, &mut dyn JavaScriptHostRuntime)>;
-
-/// HTMLElement::click (core/html/html_element.cc:3689-3695):
-/// DispatchSimulatedClick(nullptr, kFromScript) through the Page's
-/// Interaction event dispatcher, its listeners run in the runtime.
-pub type SimulatedClickHandler = Rc<dyn Fn(HostObjectId, &mut dyn JavaScriptHostRuntime)>;
-
 /// Element::innerText (core/editing/element_inner_text.cc:502-513): the
 /// Page's ElementInnerTextCollector over the resident layout tree for the
 /// element; `None` when the element is unknown.
 pub type ReadInnerText = Box<dyn FnMut(dom::Element) -> Option<Vec<u16>>>;
-
-/// ListedElement::checkValidity / reportValidity and
-/// HTMLFormElement::checkValidity / reportValidity
-/// (core/html/forms/listed_element.cc, html_form_element.cc): `true` to
-/// report (interactive validation).
-// Rust ownership adapter for the callbacks in DOMBindingsHost.
-// Page must supply real resolution and measurement; absent callbacks retain the
-// source's default behavior and do not imply that a Page has been implemented.
-pub type FormValidationHandler = Rc<
-    dyn Fn(HostObjectId, bool, &mut dyn JavaScriptHostRuntime) -> Result<bool, ValidationRequired>,
->;
-
-/// HTMLFormElement::submit / requestSubmit (html_form_element.cc): form,
-/// optional submitter, and whether the submit event is dispatched
-/// (`requestSubmit`).
-pub type SubmitFormHandler =
-    Rc<dyn Fn(HostObjectId, Option<HostObjectId>, bool, &mut dyn JavaScriptHostRuntime)>;
 
 /// FormData::Create(HTMLFormElement*, HTMLElement* submitter)
 /// (core/html/forms/form_data.cc): the Page constructs the entry list

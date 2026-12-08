@@ -119,17 +119,8 @@ const GLOBAL_NAMES: &[&str] = &[
     "onkeyup",
 ];
 
-// HTMLElement::focus / blur door (`webapi_html::doors`).
-pub use webapi_html::doors::FocusChangeHandler;
 // Element's pointer capture request (`webapi_dom::doors`).
 pub use webapi_dom::doors::PointerCaptureOperation;
-pub type PointerCaptureHandler = Rc<
-    dyn Fn(
-        PointerCaptureOperation,
-        interaction::pointer::PointerId,
-        HostObjectId,
-    ) -> Result<bool, interaction::pointer::PointerCaptureError>,
->;
 /// Canvas draw commands request a rendering opportunity without fabricating a
 /// DOM attribute/text mutation. Page supplies the scheduler-facing callback.
 pub type CanvasDirtyHandler = Rc<dyn Fn(HostObjectId)>;
@@ -173,10 +164,7 @@ pub struct DOMJavaScriptBindings {
     current_script: HostObjectId,
     focused_node: Option<u64>,
     write_document: RefCell<Option<Box<dyn FnMut(&str) -> bool>>>,
-    change_focus: Option<FocusChangeHandler>,
-    /// HTMLElement::click's simulated click (`webapi_html::doors`).
-    simulated_click: Option<webapi_html::doors::SimulatedClickHandler>,
-    pointer_capture: Option<PointerCaptureHandler>,
+
     collections: Rc<RefCell<HashMap<HostObjectId, NodeCollection>>>,
     // cpp: NodeListsNodeData / LiveNodeList collection caching. Index by the
     // actual owner and collection key, never scan every retained collection.
@@ -238,9 +226,7 @@ pub struct DOMHostMemoryDiagnostics {
     pub event_identities: usize,
 }
 impl DOMJavaScriptBindings {
-    pub fn SetCloseWatcherHost(&self, host: CloseWatcherHost) {
-        self.native_store.BindCloseWatcherHost(host);
-    }
+
     pub(crate) fn BindAbortTaskScheduler(&self, scheduler: window_store::AbortTaskScheduler) {
         self.native_store.BindScheduler(scheduler);
     }

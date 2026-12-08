@@ -5,10 +5,8 @@
 //! outward clients, after Blink's ChromeClient (chrome_client.h),
 //! LocalFrameClient (local_frame_client.h) and FrameScheduler
 //! (frame_scheduler.h). Everything Interaction can compute from a view is
-//! computed here, not asked for.
-//!
-//! The older per-area traits grouped in `frame_client.rs` stay until their
-//! callers move onto these doors.
+//! computed here, not asked for. The deprecated ChromeClient and
+//! FrameScheduler below stay until the units move onto the layer-1 doors.
 #![allow(non_snake_case)]
 
 use std::{io, rc::Rc, time::Duration};

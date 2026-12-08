@@ -105,11 +105,6 @@ pub mod events {
 
 /// FocusController and focus navigation services (core/page/
     /// focus_controller.cc, core/frame/local_frame focus host).
-/// The services one frame provides to Interaction (Blink LocalFrameView,
-/// LocalFrame, ChromeClient), implemented once per frame by the embedder.
-pub mod frame_client {
-    pub use crate::frame_client::{ChromeClient, FrameServices, FrameViewServices, LocalFrameClient};
-}
 
 /// The borrowed per-query LocalFrameView ([`frame::FrameView`]) the embedder
 /// builds under the Document lease, the frame tree it is reached through,
@@ -224,10 +219,8 @@ pub mod navigation {
     };
     pub use interaction_default::core::html::{anchor_element_utils, html_anchor_element};
     pub use interaction_default::core::html::anchor_element_utils::{
-        AnchorNavigationApi, DownloadNavigateEventParams,
-        NavigateDispatchResult,
+        DownloadNavigateEventParams, NavigateDispatchResult,
     };
-    pub use interaction_default::core::html::html_anchor_element::AnchorNavigationHost;
     pub use interaction_default::core::loader::frame_load_request::{
         ClientNavigationReason, FrameLoadRequest, FrameLoadRequestEnvironment, FrameNavigationTarget,
         NavigationInitiator, TriggeringEventInfo,

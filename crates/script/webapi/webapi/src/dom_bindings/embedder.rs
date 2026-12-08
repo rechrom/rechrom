@@ -219,9 +219,6 @@ impl DOMJavaScriptBindings {
             current_script: 0,
             focused_node: None,
             write_document: RefCell::new(None),
-            change_focus: None,
-            simulated_click: None,
-            pointer_capture: None,
             collections,
             live_collection_ids,
             records,
@@ -274,54 +271,92 @@ impl DOMJavaScriptBindings {
         }
     }
 
-    // cpp: webapi/dom_bindings.h:33
-    // scoped runtime is a Rust reborrow adapter.
-    pub fn BindFormValidationState(
-        &mut self,
-        state: Rc<interaction::forms::DefaultActionState>,
-    ) {
+    /// LocalDOMWindow::GetFrame()'s Interaction for this Window's Document,
+    /// bound once when WindowAgent::InitializeWindow creates the Window. The
+    /// areas call it directly (Element::focus / blur and click, form
+    /// validation, submission and FormData, DOMSelection and text-control
+    /// selection, execCommand, pointer capture, the CloseWatcher stack,
+    /// script-dispatched events), each call lending its own runtime as the
+    /// turn's script; ListedElement's constraint validation reads its
+    /// DefaultActionState.
+    pub fn BindInteraction(&mut self, engine: interaction::Interaction<'static>) {
+        let state = engine.FormControlState();
+        state.SetValidationPatternEngine(crate::form_validation::CreateValidationPatternEngine());
         self.form_validation_state = state;
-    }
-    pub fn SetFormValidationHandler(&mut self, handler: Option<doors::FormValidationHandler>) {
-        self.services.host.validate_form = handler;
-    }
-    pub fn SetDocumentEditorCommandHandler(
-        &mut self,
-        handler: Option<doors::DocumentEditorCommandHandler>,
-    ) {
-        self.services.host.document_editor_command = handler;
-    }
-    pub fn SetDocumentEditorCommandExecutor(
-        &mut self,
-        handler: Option<doors::DocumentEditorCommandExecutor>,
-    ) {
-        self.services.host.execute_document_editor_command = handler;
-    }
-    pub fn SetDOMSelectionHost(&mut self, host: Option<doors::DOMSelectionHost>) {
-        self.services.host.selection = host;
-    }
-    pub fn SetTextControlSelectionHost(
-        &mut self,
-        host: Option<doors::TextControlSelectionHost>,
-    ) {
-        self.services.host.text_control_selection = host;
-    }
-    pub fn SetFocusChangeHandler(&mut self, handler: Option<FocusChangeHandler>) {
-        self.change_focus = handler;
+        self.native_store.BindFrameInteraction(window_store::FrameInteraction {
+            engine,
+            document: self.document.clone(),
+        });
     }
 
-    /// HTMLElement::click's DispatchSimulatedClick door.
-    pub fn SetSimulatedClickHandler(&mut self, handler: Option<webapi_html::doors::SimulatedClickHandler>) {
-        self.simulated_click = handler;
-    }
-    pub fn SetDOMEventTargetResolver(&mut self, resolver: doors::DOMEventTargetResolver) {
-        self.services.host.resolve_event_target = Some(resolver);
+    /// The DOM area's DOMSelection door over the frame's FrameSelection.
+    pub(super) fn DOMSelectionHost(&self) -> Option<doors::DOMSelectionHost> {
+        let frame = self.native_store.FrameInteraction()?;
+        let (read, write, text) = (frame.clone(), frame.clone(), frame);
+        Some(doors::DOMSelectionHost {
+            read: Rc::new(move || read.engine.Query().DOMSelectionSnapshot(&read.document)),
+            write: Rc::new(move |range| write.engine.SetDOMSelectionFromRange(range)),
+            text: Rc::new(move || text.engine.Query().DOMSelectionText()),
+        })
     }
 
-    pub fn SetPointerCaptureHandler(&mut self, handler: Option<PointerCaptureHandler>) {
-        self.pointer_capture = handler;
+    /// TextControlElement's selection over Interaction's retained
+    /// SelectionState.
+    pub(super) fn TextControlSelectionHost(&self) -> Option<doors::TextControlSelectionHost> {
+        let frame = self.native_store.FrameInteraction()?;
+        let (read, write) = (frame.clone(), frame);
+        Some(doors::TextControlSelectionHost {
+            read: Rc::new(move |id| {
+                read.engine
+                    .Query()
+                    .TextControlSelectionSnapshot(&read.document, id)
+            }),
+            write: Rc::new(move |id, start, end, backward| {
+                write
+                    .engine
+                    .SetTextControlSelectionRange(&write.document, id, start, end, backward)
+            }),
+        })
     }
 
+    /// The frame's DOM event target of a wrapper id of this Document
+    /// (Interaction's EventTarget owners; WebAPI never constructs one).
+    pub(super) fn ResolveDOMEventTarget(
+        &self,
+        id: HostObjectId,
+    ) -> Option<interaction::events::EventTargetRef> {
+        let frame = self.native_store.FrameInteraction()?;
+        frame.engine.Query().ResolveDOMEventTarget(&frame.document, id)
+    }
+    /// `ResolveDOMEventTarget` as the events area's resolver door.
+    pub(super) fn DOMEventTargetResolver(&self) -> Option<doors::DOMEventTargetResolver> {
+        let frame = self.native_store.FrameInteraction()?;
+        Some(Rc::new(move |id| {
+            frame.engine.Query().ResolveDOMEventTarget(&frame.document, id)
+        }))
+    }
+
+    /// Document.queryCommand* / execCommand over the frame's Editor, run in
+    /// the calling ScriptState.
+    pub(super) fn DocumentEditorCommandDoors(
+        &self,
+    ) -> Option<(doors::DocumentEditorCommandHandler, doors::DocumentEditorCommandExecutor)> {
+        self.native_store.FrameInteraction()?;
+        let (query, execute) = (self.native_store.clone(), self.native_store.clone());
+        let handler: doors::DocumentEditorCommandHandler =
+            Rc::new(move |operation, name, value, runtime| {
+                query
+                    .WithFrameInteraction(runtime, None, |engine, document| {
+                        engine.DocumentEditorCommand(document, operation, name, value)
+                    })
+                    .unwrap_or(Err(interaction::editor::EditorCommandError::RequiredPort("the Window's frame Interaction")))
+            });
+        let executor: doors::DocumentEditorCommandExecutor =
+            Rc::new(move |name, check_value, runtime| {
+                execute.ExecuteEditorCommand(name, check_value, runtime)
+            });
+        Some((handler, executor))
+    }
     pub fn SetScopedMutationEmitter(&mut self, emitter: ScopedDOMMutationEmitter) {
         let document = Rc::downgrade(&self.document);
         self.scoped_emit_mutation = Some(Rc::new(move |mutation, runtime| {

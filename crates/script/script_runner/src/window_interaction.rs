@@ -1,12 +1,12 @@
 //! One Window's interaction services (Blink LocalDOMWindow's script-facing
 //! side of core/input, core/editing and core/html/forms): the frame's
-//! `Interaction` bound to its Window's DOM bindings, the listener routing
-//! that runs each listener in its original Window's realm, and the binding
-//! doors (focus, click, selection, close watchers, editing commands, form
-//! validation and submission) the WebAPI area calls into. Moved from the
-//! browser assembly (`interaction_services::PageInteraction`); the frame
-//! registry it resolves other Documents' Windows through is the Agent's
-//! `WindowAgent` (window_agent.cc), not the Page's frame tree.
+//! `Interaction` bound to its Window's DOM bindings, and the Window's
+//! JS-based listeners (`interaction::mutation::WindowEventListeners`, Blink
+//! JSBasedEventListener::Invoke), through which every turn lending a script
+//! runtime runs the listeners of this Window's Document and, through the
+//! Agent's Window registry (`WindowAgent`, window_agent.cc), of any other
+//! Document of the Agent. The WebAPI areas call the frame's Interaction
+//! directly (`DOMJavaScriptBindings::BindInteraction`).
 #![allow(non_snake_case)]
 
 use crate::window_agent::WindowAgent;
@@ -14,13 +14,9 @@ use dom::{InteractionStateMutation, UserInteractionState, DOM};
 use interaction::{
     Interaction,
     events::{EventListenerInvocation, EventListenerResult},
-    input_events::{FocusEvent, FocusEventType, InputEvent},
     output::InteractionOutput,
 };
-use javascript::javascript_runtime::{
-    JavaScriptException, JavaScriptHostRuntime, JavaScriptRealm, JavaScriptRuntime,
-    WeakJavaScriptRealm,
-};
+use javascript::javascript_runtime::JavaScriptHostRuntime;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -38,91 +34,33 @@ impl interaction::events::EventClock for MonotonicEventClock {
     }
 }
 
-/// Browser-owned interaction service on the parser's persistent DOM. Its
-/// shared state is also the input to layout/measurement, and dirty flags are
-/// available to a frame owner; this service does not own a cached frame.
-/// Page-owned continuation entry, invoked by the binding before returning to
-/// author script. It borrows this call's Interaction/listener scope only.
-pub type FormSubmissionTransaction =
-    Rc<dyn for<'scope> Fn(&Interaction<'scope>, &interaction::mutation::InteractionDocument)>;
-
-pub type FormDataTransaction = Rc<
-    dyn for<'scope> Fn(
-        &Interaction<'scope>,
-        &interaction::mutation::InteractionDocument,
-        interaction::output::FormSubmissionToken,
-    ) -> Result<
-        Rc<interaction::fileapi::FormDataObject>,
-        interaction::fileapi::FormDataConstructionError,
-    >,
->;
-
+/// The frame's Interaction as one Window binds it: its Document, DOM
+/// bindings, interaction state and FormController, and the dirty flags a
+/// standalone owner reads.
 pub struct WindowInteraction {
-    form_data_transaction: Rc<RefCell<Option<FormDataTransaction>>>,
     form_controller: Rc<interaction::embedder::forms::PageFormController>,
-    form_submission_transaction: Rc<RefCell<Option<FormSubmissionTransaction>>>,
     engine: Interaction<'static>,
     listeners: Rc<WindowListenerRouting>,
     document: Rc<RefCell<DOM>>,
     bindings: std::rc::Weak<RefCell<DOMJavaScriptBindings>>,
     state: Rc<RefCell<UserInteractionState>>,
-    errors: Rc<RefCell<Vec<JavaScriptException>>>,
-    error_reporter: Rc<RefCell<Option<Rc<dyn Fn(&JavaScriptException)>>>>,
     dirty: Rc<Cell<bool>>,
     styles_resolved: Rc<Cell<bool>>,
 }
 
-// The registry and realm identities are non-owning. Every listener invocation
-// resolves its original Document afresh and lends the current host runtime;
-// neither a callback nor an event path survives this dispatch scope.
+// The registry identities are non-owning. Every listener selection resolves
+// its original Document's bindings afresh and runs in the turn's lent
+// ScriptState; each listener enters its own realm (the events area's
+// JSBasedEventListener::Invoke). Neither a callback nor an event path
+// survives the dispatch.
 struct WindowListenerRouting {
     document: std::rc::Weak<RefCell<DOM>>,
     bindings: std::rc::Weak<RefCell<DOMJavaScriptBindings>>,
-    realm: RefCell<WeakJavaScriptRealm>,
     /// The Agent's Window registry (WindowAgent), through which a listener
     /// of another Document of this Agent resolves its own Window.
     agent: RefCell<std::rc::Weak<WindowAgent>>,
 }
 impl WindowListenerRouting {
-    /// Borrow the invocation once for the complete synchronous dispatch,
-    /// including default actions after author listeners have returned. The
-    /// native invoker already selects each listener's original Window/realm.
-    fn WithScriptRuntime<T>(
-        &self,
-        engine: &Interaction<'_>,
-        runtime: &mut dyn JavaScriptHostRuntime,
-        run: impl FnOnce(&Interaction<'_>) -> T,
-    ) -> T {
-        let Some(bindings) = self.bindings.upgrade() else {
-            return run(engine);
-        };
-        let mut run = Some(run);
-        let mut result = None;
-        DOMJavaScriptBindings::RunNavigationInvocation(&bindings, runtime, &mut |script| {
-            let listeners = Rc::new(
-                |event: &EventListenerInvocation<'_>,
-                 document: &interaction::mutation::InteractionDocument,
-                 _: &interaction::output::InteractionDOMMutationEmitter| {
-                    let Some(bindings) = self.Bindings(document) else {
-                        return EventListenerResult::default();
-                    };
-                    DOMJavaScriptBindings::DispatchNavigationDOMListeners(&bindings, event, script)
-                },
-            );
-            let scoped = engine.WithScopedListeners(listeners);
-            let scoped = scoped.WithScriptInvocation(script);
-            result = Some(run.take().expect("one native invocation scope")(&scoped));
-        });
-        result.expect("navigation invocation runs synchronously")
-    }
-
-    fn ForDocument(
-        &self,
-        document: &interaction::mutation::InteractionDocument,
-    ) -> Option<Rc<WindowInteraction>> {
-        let agent = self.agent.borrow().upgrade()?;
-        Some(agent.WindowForDocument(document)?.interaction.clone())
-    }
     fn Owns(&self, document: &interaction::mutation::InteractionDocument) -> bool {
         self.document
             .upgrade()
@@ -133,63 +71,33 @@ impl WindowListenerRouting {
         document: &interaction::mutation::InteractionDocument,
     ) -> Option<Rc<RefCell<DOMJavaScriptBindings>>> {
         if self.Owns(document) {
-            self.bindings.upgrade()
-        } else {
-            self.ForDocument(document)?.listeners.bindings.upgrade()
+            return self.bindings.upgrade();
         }
+        let agent = self.agent.borrow().upgrade()?;
+        agent
+            .WindowForDocument(document)?
+            .interaction
+            .listeners
+            .bindings
+            .upgrade()
     }
-    fn Dispatch(
+}
+
+impl interaction::mutation::WindowEventListeners for WindowListenerRouting {
+    fn Invoke(
         &self,
+        script: &dyn interaction::script::ScriptInvocation,
         document: &interaction::mutation::InteractionDocument,
         invocation: &EventListenerInvocation<'_>,
-        runtime: &mut dyn JavaScriptHostRuntime,
-        report_error: &mut dyn FnMut(&JavaScriptException),
     ) -> EventListenerResult {
-        if !self.Owns(document) {
-            return self
-                .ForDocument(document)
-                .map_or_else(EventListenerResult::default, |owner| {
-                    owner
-                        .listeners
-                        .Dispatch(document, invocation, runtime, report_error)
-                });
-        }
-        let Some(bindings) = self.bindings.upgrade() else {
+        let Some(bindings) = self.Bindings(document) else {
             return EventListenerResult::default();
         };
-        let realm = self.realm.borrow().Upgrade();
-        let Some(realm) = realm else {
-            if self.agent.borrow().upgrade().is_some() {
-                return EventListenerResult::default();
-            }
-            // Standalone parser services have no Frame/Window registry. Their
-            // only Document already runs in this call's originating realm.
-            return DOMJavaScriptBindings::DispatchEventListenersScoped(
-                &bindings,
-                invocation,
-                runtime,
-                report_error,
-            );
-        };
-        let mut result = EventListenerResult::default();
-        if let Err(error) = runtime.WithRealm(&realm, &mut |runtime| {
-            result = DOMJavaScriptBindings::DispatchEventListenersScoped(
-                &bindings,
-                invocation,
-                runtime,
-                report_error,
-            );
-        }) {
-            report_error(&error);
-        }
-        result
+        DOMJavaScriptBindings::DispatchNavigationDOMListeners(&bindings, invocation, script)
     }
 }
 
 impl WindowInteraction {
-    pub fn WindowRealm(&self) -> Option<JavaScriptRealm> {
-        self.listeners.realm.borrow().Upgrade()
-    }
     pub fn WindowView(
         &self,
     ) -> Option<interaction::events::AbstractViewRef> {
@@ -242,7 +150,7 @@ impl WindowInteraction {
 
     /// The Window's services over the frame's own Interaction and
     /// FormController (LocalFrame::DidAttachDocument created them before the
-    /// Window; the frame's InteractionEngine owns the engine's emitter and
+    /// Window; the Page's InteractionEngine owns the engine's emitter and
     /// its Document bind).
     pub fn InstallWithFrameOwner(
         document: Rc<RefCell<DOM>>,
@@ -277,7 +185,6 @@ impl WindowInteraction {
         let listeners = Rc::new(WindowListenerRouting {
             document: Rc::downgrade(&document),
             bindings: weak.clone(),
-            realm: Default::default(),
             agent: Default::default(),
         });
         let mutation_document = document.clone();
@@ -292,8 +199,7 @@ impl WindowInteraction {
                 (Some(engine), Some(controller))
             });
         // The Document bind is not done here: a Page frame's InteractionEngine
-        // fans it out (InteractionEngine::DidBindDocument, from
-        // InstallRootDocumentInteraction or InstallFrameInteraction), and the
+        // fans it out (InteractionEngine::Attach → DidBindDocument), and the
         // standalone `Install` binds its own. Binding again here would treat
         // the same Document as a replacement and drop its focus services.
         let engine = retained_engine.unwrap_or_else(|| {
@@ -334,370 +240,35 @@ impl WindowInteraction {
                 clock,
             )
         });
-        engine
-            .FormControlState()
-            .SetValidationPatternEngine(webapi::form_validation::CreateValidationPatternEngine());
-        bindings
-            .borrow_mut()
-            .BindFormValidationState(engine.FormControlState());
+        // The WebAPI areas call the frame's Interaction directly
+        // (focus, click, validation, submission, FormData, selection,
+        // execCommand, pointer capture, the CloseWatcher stack).
+        bindings.borrow_mut().BindInteraction(engine.clone());
         // EventTarget listener interest is a retained read-only owner, separate
-        // from the call-scoped JavaScript listener dispatcher. Boundary event
-        // phases re-query it after synchronous listener mutation.
+        // from the turn's listener invocation. Boundary event phases re-query
+        // it after synchronous listener mutation.
         engine.Bind(interaction::mutation::InteractionBinding::EventListenerInterest(Some(
             Rc::new(bindings.borrow().EventListenerInterest()),
         )));
-        let selection_read_engine = engine.clone();
-        let selection_read_document = document.clone();
-        let selection_write_engine = engine.clone();
-        let selection_text_engine = engine.clone();
-        bindings
-            .borrow_mut()
-            .SetDOMSelectionHost(Some(webapi::dom_bindings::DOMSelectionHost {
-                read: Rc::new(move || {
-                    selection_read_engine.Query().DOMSelectionSnapshot(&selection_read_document)
-                }),
-                write: Rc::new(move |range| selection_write_engine.SetDOMSelectionFromRange(range)),
-                text: Rc::new(move || selection_text_engine.Query().DOMSelectionText()),
-            }));
-        let text_selection_read_engine = engine.clone();
-        let text_selection_read_document = document.clone();
-        let text_selection_write_engine = engine.clone();
-        let text_selection_write_document = document.clone();
-        bindings.borrow_mut().SetTextControlSelectionHost(Some(
-            webapi::dom_bindings::TextControlSelectionHost {
-                read: Rc::new(move |id| {
-                    text_selection_read_engine
-                        .Query()
-                        .TextControlSelectionSnapshot(&text_selection_read_document, id)
-                }),
-                write: Rc::new(move |id, start, end, backward| {
-                    text_selection_write_engine.SetTextControlSelectionRange(
-                        &text_selection_write_document,
-                        id,
-                        start,
-                        end,
-                        backward,
-                    )
-                }),
-            },
-        ));
-        let target_engine = engine.clone();
-        let target_document = document.clone();
-        bindings
-            .borrow_mut()
-            .SetDOMEventTargetResolver(Rc::new(move |id| {
-                target_engine.Query().ResolveDOMEventTarget(&target_document, id)
-            }));
+        // The Window's JS-based listeners, bound once per Window.
+        let window_listeners: Rc<dyn interaction::mutation::WindowEventListeners> =
+            listeners.clone();
+        engine.Bind(interaction::mutation::InteractionBinding::WindowListeners(Some(
+            window_listeners,
+        )));
         let form_controller = retained_controller.unwrap_or_else(|| {
             interaction::embedder::forms::PageFormController::Install(
                 document.clone(),
                 engine.clone(),
             )
         });
-        let capture_engine = engine.clone();
-        let close_create_engine = engine.clone();
-        let close_create_document = document.clone();
-        let close_invoke_engine = engine.clone();
-        let close_invoke_document = document.clone();
-        let close_destroy_engine = engine.clone();
-        let close_destroy_document = document.clone();
-        let close_listeners = listeners.clone();
-        let errors = Rc::new(RefCell::new(Vec::new()));
-        let error_reporter: Rc<RefCell<Option<Rc<dyn Fn(&JavaScriptException)>>>> =
-            Rc::new(RefCell::new(None));
-        let close_errors = errors.clone();
-        let close_reporter = error_reporter.clone();
-        bindings.borrow().SetCloseWatcherHost(webapi::dom_bindings::CloseWatcherHost {
-            create: Rc::new(move |host_id, target, aborted| {
-                close_create_engine.CreateScriptCloseWatcher(&close_create_document, host_id, target, aborted).map_err(|error| error.to_string())
-            }),
-            invoke: Rc::new(move |watcher, request, runtime| {
-                let runtime = RefCell::new(runtime);
-                let shared_runtime = &runtime;
-                let listeners = close_listeners.clone();
-                let errors = close_errors.clone();
-                let reporter = close_reporter.clone();
-                let scoped_listeners = Rc::new(move |invocation: &EventListenerInvocation<'_>, source_document: &interaction::mutation::InteractionDocument, _: &interaction::output::InteractionDOMMutationEmitter| {
-                    listeners.Dispatch(source_document, invocation, &mut **shared_runtime.borrow_mut(), &mut |error| {
-                        if let Some(report) = reporter.borrow().clone() { report(error); }
-                        else { errors.borrow_mut().push(error.clone()); }
-                    })
-                });
-                let result = close_invoke_engine.WithScopedListeners(scoped_listeners).InvokeScriptCloseWatcher(&close_invoke_document, watcher, request).map_err(|error| error.to_string());
-                result
-            }),
-            destroy: Rc::new(move |watcher| close_destroy_engine.DestroyScriptCloseWatcher(&close_destroy_document, watcher)),
-        });
-        let capture_document = document.clone();
-        bindings.borrow_mut().SetPointerCaptureHandler(Some(Rc::new(
-            move |operation, pointer_id, target| match operation {
-                webapi::dom_bindings::PointerCaptureOperation::Set => {
-                    capture_engine.SetPointerCapture(&capture_document, pointer_id, target)?;
-                    Ok(false)
-                }
-                webapi::dom_bindings::PointerCaptureOperation::Release => {
-                    capture_engine.ReleasePointerCapture(&capture_document, pointer_id, target)?;
-                    Ok(false)
-                }
-                webapi::dom_bindings::PointerCaptureOperation::Has => {
-                    Ok(capture_engine.Query().HasPointerCapture(&capture_document, pointer_id, target))
-                }
-            },
-        )));
-        let command_engine = engine.clone();
-        let command_document = document.clone();
-        let command_listeners = listeners.clone();
-        let command_errors = errors.clone();
-        let command_reporter = error_reporter.clone();
-        bindings.borrow_mut().SetDocumentEditorCommandHandler(Some(Rc::new(move |operation, name, value, runtime| {
-            let scoped_runtime = RefCell::new(runtime);
-            let listeners = command_listeners.clone();
-            let reporter = command_reporter.clone();
-            let errors = command_errors.clone();
-            let scoped_listeners = Rc::new(move |invocation: &EventListenerInvocation<'_>, source_document: &interaction::mutation::InteractionDocument, _: &interaction::output::InteractionDOMMutationEmitter| {
-                listeners.Dispatch(source_document, invocation, &mut **scoped_runtime.borrow_mut(), &mut |error| {
-                    if let Some(report) = reporter.borrow().clone() { report(error); }
-                    else { errors.borrow_mut().push(error.clone()); }
-                })
-            });
-            let result = command_engine.WithScopedListeners(scoped_listeners).DocumentEditorCommand(&command_document, operation, name, value);
-            result
-        })));
-        let execute_engine = engine.clone();
-        let execute_document = document.clone();
-        let execute_listeners = listeners.clone();
-        let execute_errors = errors.clone();
-        let execute_reporter = error_reporter.clone();
-        bindings
-            .borrow_mut()
-            .SetDocumentEditorCommandExecutor(Some(Rc::new(move |name, check_value, runtime| {
-                use javascript::javascript_runtime::{
-                    HostResult, HostValue, JavaScriptExceptionKind,
-                };
-                let scoped_runtime = RefCell::new(runtime);
-                let shared_runtime = &scoped_runtime;
-                let listeners = execute_listeners.clone();
-                let errors = execute_errors.clone();
-                let reporter = execute_reporter.clone();
-                let scoped_listeners = Rc::new(
-                    move |invocation: &EventListenerInvocation<'_>,
-                          source_document: &interaction::mutation::InteractionDocument,
-                          _: &interaction::output::InteractionDOMMutationEmitter| {
-                        listeners.Dispatch(
-                            source_document,
-                            invocation,
-                            &mut **shared_runtime.borrow_mut(),
-                            &mut |error| {
-                                if let Some(report) = reporter.borrow().clone() {
-                                    report(error);
-                                } else {
-                                    errors.borrow_mut().push(error.clone());
-                                }
-                            },
-                        )
-                    },
-                );
-                let scoped = execute_engine.WithScopedListeners(scoped_listeners);
-                let prepared = match scoped.PrepareDocumentEditorCommand(&execute_document, name) {
-                    Ok(Some(prepared)) => prepared,
-                    Ok(None) => {
-                        return HostResult {
-                            value: HostValue::Boolean(false),
-                            ..Default::default()
-                        };
-                    }
-                    Err(error) => {
-                        return HostResult::Failure(
-                            JavaScriptExceptionKind::kTypeError,
-                            &format!("Editing command service required: {error:?}"),
-                        );
-                    }
-                };
-                let value = match check_value(
-                    prepared.IsValueInterpretedAsHtml(),
-                    &mut **scoped_runtime.borrow_mut(),
-                ) {
-                    Ok(value) => value,
-                    Err(error) => return error,
-                };
-                match prepared.Execute(&value) {
-                    Ok(value) => HostResult {
-                        value: HostValue::Boolean(value),
-                        ..Default::default()
-                    },
-                    Err(error) => HostResult::Failure(
-                        JavaScriptExceptionKind::kTypeError,
-                        &format!("Editing command service required: {error:?}"),
-                    ),
-                }
-            })));
-        let focus_engine = engine.clone();
-        let focus_document = document.clone();
-        let focus_bindings = weak.clone();
-        let focus_listeners = listeners.clone();
-        let focus_errors = errors.clone();
-        let focus_reporter = error_reporter.clone();
-        bindings
-            .borrow_mut()
-            .SetFocusChangeHandler(Some(Rc::new(move |id, focus, runtime| {
-                let Some(_bindings) = focus_bindings.upgrade() else {
-                    return;
-                };
-                let scoped_runtime = RefCell::new(runtime);
-                let listeners = Rc::new(|invocation: &EventListenerInvocation<'_>,
-                source_document: &interaction::mutation::InteractionDocument,
-                _: &interaction::output::InteractionDOMMutationEmitter| {
-                focus_listeners.Dispatch(source_document, invocation,
-                    &mut **scoped_runtime.borrow_mut(), &mut |error| {
-                        let reporter = focus_reporter.borrow().clone();
-                        if let Some(reporter) = reporter { reporter(error); }
-                        else { focus_errors.borrow_mut().push(error.clone()); }
-                    })
-            });
-                let scoped = focus_engine.WithScopedListeners(listeners);
-                scoped.DispatchTargeted(
-                    &InputEvent::Focus(FocusEvent {
-                        r#type: if focus {
-                            FocusEventType::kFocus
-                        } else {
-                            FocusEventType::kBlur
-                        },
-                        target_node_id: id,
-                        related_target_node_id: None,
-                    }),
-                    &focus_document,
-                );
-            })));
-        // HTMLElement::click (html_element.cc:3689-3695): the frame's
-        // simulated click from script, its listeners run in this runtime.
-        let click_engine = engine.clone();
-        let click_document = document.clone();
-        let click_bindings = weak.clone();
-        let click_listeners = listeners.clone();
-        let click_errors = errors.clone();
-        let click_reporter = error_reporter.clone();
-        bindings
-            .borrow_mut()
-            .SetSimulatedClickHandler(Some(Rc::new(move |id, runtime| {
-                let Some(_bindings) = click_bindings.upgrade() else {
-                    return;
-                };
-                let scoped_runtime = RefCell::new(runtime);
-                let listeners = Rc::new(|invocation: &EventListenerInvocation<'_>,
-                source_document: &interaction::mutation::InteractionDocument,
-                _: &interaction::output::InteractionDOMMutationEmitter| {
-                click_listeners.Dispatch(source_document, invocation,
-                    &mut **scoped_runtime.borrow_mut(), &mut |error| {
-                        let reporter = click_reporter.borrow().clone();
-                        if let Some(reporter) = reporter { reporter(error); }
-                        else { click_errors.borrow_mut().push(error.clone()); }
-                    })
-            });
-                let scoped = click_engine.WithScopedListeners(listeners);
-                scoped.DispatchSimulatedClickFromScript(id, &click_document);
-            })));
-        // cpp: browser/browser.cc:668-670
-        let form_data_transaction: Rc<RefCell<Option<FormDataTransaction>>> = Default::default();
-        let form_submission_transaction: Rc<RefCell<Option<FormSubmissionTransaction>>> =
-            Default::default();
-        let synthetic_transaction = form_submission_transaction.clone();
-        let synthetic_engine = engine.clone();
-        let synthetic_document = document.clone();
-        let synthetic_bindings = weak.clone();
-        let synthetic_listeners = listeners.clone();
-        bindings
-            .borrow_mut()
-            .SetSyntheticEventHandler(Some(Rc::new(move |event, id, runtime| {
-                let Some(_bindings) = synthetic_bindings.upgrade() else {
-                    return;
-                };
-                synthetic_listeners.WithScriptRuntime(&synthetic_engine, runtime, |scoped| {
-                    scoped.DispatchEventForBindings(event, id, &synthetic_document);
-                    let transaction = synthetic_transaction.borrow().clone();
-                    if let Some(transaction) = transaction {
-                        transaction(scoped, &synthetic_document);
-                    }
-                });
-            })));
-        let validation_engine = engine.clone();
-        let validation_document = document.clone();
-        let validation_bindings = weak.clone();
-        let validation_listeners = listeners.clone();
-        let validation_errors = errors.clone();
-        let validation_reporter = error_reporter.clone();
-        bindings.borrow_mut().SetFormValidationHandler(Some(Rc::new(move |id, report, runtime| {
-            let Some(_bindings) = validation_bindings.upgrade() else {return Err(interaction::forms::ValidationRequired::PatternEngine);};
-            let scoped_runtime = RefCell::new(runtime);
-            let scoped_listeners = validation_listeners.clone();
-            let scoped_reporter = validation_reporter.clone();
-            let scoped_errors = validation_errors.clone();
-            let listeners = Rc::new(move |invocation: &EventListenerInvocation<'_>, source_document: &interaction::mutation::InteractionDocument, _: &interaction::output::InteractionDOMMutationEmitter| {
-                scoped_listeners.Dispatch(source_document, invocation, &mut **scoped_runtime.borrow_mut(), &mut |error| {
-                    if let Some(reporter) = scoped_reporter.borrow().clone() {reporter(error);} else {scoped_errors.borrow_mut().push(error.clone());}
-                })
-            });
-            let result = validation_engine
-                .WithScopedListeners(listeners)
-                .CheckValidity(&validation_document, id, report);
-            result
-        })));
-        let submit_transaction = form_submission_transaction.clone();
-        let submit_engine = engine.clone();
-        let submit_document = document.clone();
-        let submit_bindings = weak.clone();
-        let submit_listeners = listeners.clone();
-        let submit_errors = errors.clone();
-        let submit_reporter = error_reporter.clone();
-        bindings.borrow_mut().SetFormSubmissionHandler(Some(Rc::new(move |id, submitter, dispatch_event, runtime| {
-            let Some(_bindings) = submit_bindings.upgrade() else { return; };
-            let scoped_runtime = RefCell::new(runtime);
-            let listeners = Rc::new(|invocation: &EventListenerInvocation<'_>, source_document: &interaction::mutation::InteractionDocument, _: &interaction::output::InteractionDOMMutationEmitter| {
-                submit_listeners.Dispatch(source_document, invocation, &mut **scoped_runtime.borrow_mut(), &mut |error| {
-                    if let Some(reporter) = submit_reporter.borrow().clone() { reporter(error); }
-                    else { submit_errors.borrow_mut().push(error.clone()); }
-                })
-            });
-            let scoped = submit_engine.WithScopedListeners(listeners);
-            let _ = scoped.SubmitForm(&submit_document, id, submitter, dispatch_event);
-            let transaction = submit_transaction.borrow().clone();
-            if let Some(transaction) = transaction { transaction(&scoped, &submit_document); }
-        })));
-        let construct_transaction = form_data_transaction.clone();
-        let construct_engine = engine.clone();
-        let construct_document = document.clone();
-        let construct_listeners = listeners.clone();
-        let construct_errors = errors.clone();
-        let construct_reporter = error_reporter.clone();
-        bindings.borrow_mut().SetFormDataConstructor(Some(Rc::new(move |form, submitter, runtime| {
-            let scoped_runtime = RefCell::new(runtime);
-            let listeners = Rc::new(|invocation: &EventListenerInvocation<'_>, source_document: &interaction::mutation::InteractionDocument, _: &interaction::output::InteractionDOMMutationEmitter| {
-                construct_listeners.Dispatch(source_document, invocation, &mut **scoped_runtime.borrow_mut(), &mut |error| {
-                    if let Some(reporter) = construct_reporter.borrow().clone() { reporter(error); }
-                    else { construct_errors.borrow_mut().push(error.clone()); }
-                })
-            });
-            let scoped = construct_engine.WithScopedListeners(listeners);
-            match scoped.CreateFormData(&construct_document, form, submitter)? {
-                interaction::output::FormDataCreation::Ready(data) => Ok(data),
-                interaction::output::FormDataCreation::NeedsLifecycle(token) => {
-                    let transaction = construct_transaction.borrow().clone().ok_or(
-                        interaction::fileapi::FormDataConstructionError::InvalidState("FormData lifecycle service is unavailable."),
-                    )?;
-                    transaction(&scoped, &construct_document, token)
-                }
-            }
-        })));
         Self {
             form_controller,
-            form_data_transaction,
-            form_submission_transaction,
             engine,
             listeners,
             document,
             bindings: weak,
             state,
-            errors,
-            error_reporter,
             dirty,
             styles_resolved,
         }
@@ -708,9 +279,6 @@ impl WindowInteraction {
     pub fn BindAgent(&self, agent: std::rc::Weak<WindowAgent>) {
         *self.listeners.agent.borrow_mut() = agent;
     }
-    pub fn BindRealm(&self, realm: &JavaScriptRealm) {
-        *self.listeners.realm.borrow_mut() = realm.Downgrade();
-    }
     pub fn OwnsDocument(&self, document: &interaction::mutation::InteractionDocument) -> bool {
         self.listeners.Owns(document)
     }
@@ -720,53 +288,9 @@ impl WindowInteraction {
     ) -> Option<Rc<RefCell<DOMJavaScriptBindings>>> {
         self.listeners.Bindings(document)
     }
-    pub fn DispatchListeners(
-        &self,
-        document: &interaction::mutation::InteractionDocument,
-        invocation: &EventListenerInvocation<'_>,
-        runtime: &mut dyn JavaScriptRuntime,
-        realm: &JavaScriptRealm,
-        report_error: &mut dyn FnMut(&JavaScriptException),
-    ) -> EventListenerResult {
-        let mut result = EventListenerResult::default();
-        if let Err(error) = runtime.WithHostRuntime(realm, &mut |runtime| {
-            result = self
-                .listeners
-                .Dispatch(document, invocation, runtime, report_error);
-        }) {
-            report_error(&error);
-        }
-        result
-    }
-
-    pub fn SetFormDataTransaction(&self, transaction: FormDataTransaction) {
-        *self.form_data_transaction.borrow_mut() = Some(transaction);
-    }
-    pub fn SetFormSubmissionTransaction(&self, transaction: FormSubmissionTransaction) {
-        *self.form_submission_transaction.borrow_mut() = Some(transaction);
-    }
-    pub fn CompleteFormSubmissions(&self, engine: &Interaction<'_>) {
-        let transaction = self.form_submission_transaction.borrow().clone();
-        if let Some(transaction) = transaction {
-            transaction(engine, &self.document);
-        }
-    }
 
     pub fn State(&self) -> Rc<RefCell<UserInteractionState>> {
         self.state.clone()
-    }
-    // cpp: browser/browser.cc:702-734
-    // Actual Page reports callback errors at the source callback boundary;
-    // standalone service users may still consume the retained error queue.
-    pub fn SetScriptErrorReporter(&self, reporter: Rc<dyn Fn(&JavaScriptException)>) {
-        *self.error_reporter.borrow_mut() = Some(reporter);
-    }
-    pub fn TakePendingExceptions(&self) -> Vec<JavaScriptException> {
-        std::mem::take(&mut *self.errors.borrow_mut())
-    }
-    pub fn ExceptionSource(&self) -> Rc<dyn Fn() -> Vec<JavaScriptException>> {
-        let errors = self.errors.clone();
-        Rc::new(move || std::mem::take(&mut *errors.borrow_mut()))
     }
     pub fn IsDirty(&self) -> bool {
         self.dirty.get()
@@ -794,6 +318,10 @@ impl WindowInteraction {
     pub fn Engine(&self) -> &Interaction<'static> {
         &self.engine
     }
+    /// The Window's Document (the frame's Interaction's Document).
+    pub fn Document(&self) -> &Rc<RefCell<DOM>> {
+        &self.document
+    }
     /// The engine's input door over this owner's Document, outside any
     /// script turn.
     pub fn Apply(
@@ -804,14 +332,27 @@ impl WindowInteraction {
             .Apply(mutation, interaction::mutation::TurnScope::Document(&self.document))
     }
 
-    /// Lend the current host invocation to popup lifecycle dispatch. This
-    /// scope can synchronously reenter DOM bindings and never retains runtime.
+    /// One turn of the frame's Interaction inside the host runtime the
+    /// caller already holds: this Window's ScriptState is lent as the turn's
+    /// script, so every listener runs in it (each entering its own realm),
+    /// and the form submissions the turn prepared complete before it ends.
     pub fn WithScriptRuntime<T>(
         &self,
         runtime: &mut dyn JavaScriptHostRuntime,
         run: impl FnOnce(&Interaction<'_>) -> T,
     ) -> T {
-        self.listeners.WithScriptRuntime(&self.engine, runtime, run)
+        let Some(bindings) = self.bindings.upgrade() else {
+            return run(&self.engine);
+        };
+        let mut run = Some(run);
+        let mut result = None;
+        DOMJavaScriptBindings::RunNavigationInvocation(&bindings, runtime, &mut |script| {
+            let scoped = self.engine.WithScriptInvocation(script);
+            let run = run.take().expect("one native invocation scope");
+            result = Some(run(&scoped));
+            scoped.CompleteFormSubmissions(&self.document);
+        });
+        result.expect("navigation invocation runs synchronously")
     }
 
     /// Document::RemoveFocusedElementOfSubtree (document.cc:5788-5822) for a
@@ -849,52 +390,6 @@ impl dom::node_removal_observer::MutationFocusTurn for HostRuntimeFocusTurn<'_, 
     fn RemoveFocusedElementOfSubtree(&mut self, node_id: u64, among_children_only: bool) {
         self.interaction
             .RemoveFocusedElementOfSubtree(&mut *self.runtime, node_id, among_children_only);
-    }
-}
-
-/// `DispatchHost` for one Window's interaction turn: the turn runs with this
-/// realm's DOM listeners in scope, and the form submissions it prepared
-/// complete before the invocation ends.
-pub struct WindowDispatchHost<'a, 'r> {
-    pub interaction: &'a WindowInteraction,
-    pub runtime: &'a mut (dyn JavaScriptHostRuntime + 'r),
-}
-
-impl interaction::mutation::DispatchHost for WindowDispatchHost<'_, '_> {
-    fn RunWithListeners(
-        &mut self,
-        _frame: &Interaction<'static>,
-        turn: &mut dyn FnMut(&Interaction<'_>),
-    ) {
-        let interaction = self.interaction;
-        interaction.WithScriptRuntime(&mut *self.runtime, |scoped| {
-            turn(scoped);
-            interaction.CompleteFormSubmissions(scoped);
-        });
-    }
-}
-
-impl crate::navigation_window::NavigationInteraction for WindowInteraction {
-    fn Engine(&self) -> &Interaction<'static> {
-        WindowInteraction::Engine(self)
-    }
-    fn Apply(
-        &self,
-        mutation: interaction::mutation::InteractionMutation<'_>,
-    ) -> Result<interaction::output::InteractionResult, interaction::output::InteractionError> {
-        WindowInteraction::Apply(self, mutation)
-    }
-    fn BindingsForDocument(
-        &self,
-        document: &interaction::mutation::InteractionDocument,
-    ) -> Option<Rc<RefCell<DOMJavaScriptBindings>>> {
-        WindowInteraction::BindingsForDocument(self, document)
-    }
-    fn SetFormStateTaskRunner(&self, runner: interaction::embedder::forms::FormStateTaskRunner) {
-        WindowInteraction::SetFormStateTaskRunner(self, runner)
-    }
-    fn State(&self) -> Rc<RefCell<UserInteractionState>> {
-        WindowInteraction::State(self)
     }
 }
 
@@ -979,6 +474,7 @@ fn ApplyInteractionStateMutation(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use javascript::javascript_runtime::JavaScriptException;
     use javascript::{
         javascript_runtime::JavaScriptRuntime, quickjs_javascript_runtime::QuickJsJavaScriptRuntime,
     };
@@ -1128,9 +624,12 @@ mod tests {
             if(document.activeElement!==b||b.getAttribute('data-blur')!=='yes')throw Error('focus failed after listener exception');
         "#,"focus-events");
         assert!(result.Succeeded(), "{:?}", result.exception);
-        let errors = service.TakePendingExceptions();
+        // The listener exception is reported through the runtime at the
+        // listener boundary (JSBasedEventListener::Invoke).
+        drop(service);
+        let errors = runtime.TakePendingExceptions(&realm);
         assert_eq!(errors.len(), 1);
         assert!(errors[0].message.contains("reported listener"));
-        assert!(service.TakePendingExceptions().is_empty());
+        assert!(runtime.TakePendingExceptions(&realm).is_empty());
     }
 }

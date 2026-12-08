@@ -7,25 +7,20 @@
 //! bindings/core/v8/local_window_proxy.cc Initialize). The Window reaches its
 //! LocalFrame only through `DOMWindowFrame` (LocalDOMWindow::GetFrame); the
 //! Agent (`crate::window_agent::WindowAgent`) creates every Window, the
-//! main frame's and each child frame's, through one InitializeWindow path.
-//!
-//! The free functions below are the realm and Window steps the embedding
-//! still calls directly until it moves onto `WindowAgent::InitializeWindow`.
+//! main frame's and each child frame's, through one InitializeWindow path;
+//! the realm steps below are its private steps.
 use crate::dynamic_scripts::DynamicScriptTasks;
 use crate::navigation_window::NavigationWindowEnvironment;
 use crate::script_scheduler::{LifecycleEventType, ScriptLoadClient, ScriptScheduler};
 use crate::window_agent::WindowAgent;
-use crate::window_interaction::{HostRuntimeFocusTurn, WindowDispatchHost, WindowInteraction};
+use crate::window_interaction::{HostRuntimeFocusTurn, WindowInteraction};
 use crate::window_proxy::WindowProxyManager;
 use document::DocumentEngine;
-use interaction::events::EventListenerInvocation;
 use javascript::javascript_runtime::{
     JavaScriptException, JavaScriptHostRuntime, JavaScriptRealm, JavaScriptResult,
     JavaScriptRuntime, WeakJavaScriptRealm,
 };
-use javascript::script_engine::{
-    DocumentScriptExecutor, ScriptEngine, ScriptExecutor, ScriptExecutorHandle,
-};
+use javascript::script_engine::{ScriptEngine, ScriptExecutor, ScriptExecutorHandle};
 use loader::fetch::xhr_transport::{SharedXMLHttpRequestTransport, XMLHttpRequestTransport};
 use loader::network::URLRequest;
 use navigation_history::FrameLoadType;
@@ -43,8 +38,9 @@ use webapi::web_api_engine::{WebApiEffect, WebApiEngine, WebApiMutation};
 // GetFrame); LocalFrame lives in the browser assembly, above this crate.
 /// The LocalFrame a Window belongs to, as the Window reaches it: the frame's
 /// navigation entry, its view (scroll, autoscroll, visual updates), the
-/// Document mutation and animation owners the frame routes, its anchor
-/// navigation client and its LocalFrameClient's error report.
+/// Document mutation and animation owners the frame routes, and its
+/// LocalFrameClient's commit notice and error report. The frame's
+/// FrameLoader is reached directly (`loader::FrameLoader`).
 pub trait DOMWindowFrame {
     /// LocalFrame::IsMainFrame (frame.h): the frame has no parent, so its
     /// Window gets the Agent's main realm.
@@ -86,11 +82,10 @@ pub trait DOMWindowFrame {
     fn DidUpdateDocumentURL(&self, url: String);
     /// LocalFrameClient::DidFinishSameDocumentNavigation.
     fn DidFinishNavigation(&self);
-    /// The frame's anchor navigation client (HTMLAnchorElement's
-    /// NavigateToHyperlink target), when the frame has one.
-    fn AnchorNavigationHost(
-        &self,
-    ) -> Option<Rc<dyn interaction::embedder::navigation::AnchorNavigationHost>>;
+    /// RenderFrameImpl::DidCommitNavigation's notice for a same-document
+    /// commit of `url` (DocumentLoader::CommitSameDocumentNavigation's
+    /// DidCommitProvisionalLoad stage), through the frame's LocalFrameClient.
+    fn DidCommitSameDocumentURL(&self, url: &str);
     /// LocalFrameClient's script error report (the console message of an
     /// uncaught exception, MainThreadDebugger::ExceptionThrown).
     fn ReportScriptError(&self, error: &JavaScriptException);
@@ -214,7 +209,9 @@ impl LocalDOMWindow {
     pub fn LoaderServices(&self) -> crate::LoaderScriptServices {
         crate::LoaderScriptServices {
             bindings: self.web_api.DOMBindings().clone(),
-            pending_host_errors: Some(self.interaction.ExceptionSource()),
+            // Listener exceptions are reported through the runtime at the
+            // listener boundary (JSBasedEventListener::Invoke).
+            pending_host_errors: None,
         }
     }
 
@@ -310,16 +307,6 @@ impl LocalDOMWindow {
         }
     }
 
-    fn ReportPendingInteractionExceptions(&self) {
-        let errors = self.interaction.TakePendingExceptions();
-        if errors.is_empty() {
-            return;
-        }
-        let client = self.ScriptLoadClient();
-        for error in errors {
-            client.borrow_mut().DidReportScriptError(&error);
-        }
-    }
 
     /// The end of a task's script: the microtask checkpoint
     /// (MicrotasksScope / EventLoop::PerformMicrotaskCheckpoint), its
@@ -337,7 +324,6 @@ impl LocalDOMWindow {
         for error in &errors {
             self.ReportScriptError(error);
         }
-        self.ReportPendingInteractionExceptions();
         self.FlushTasks();
     }
 
@@ -391,7 +377,6 @@ impl LocalDOMWindow {
         for error in &pending {
             self.ReportScriptError(error);
         }
-        self.ReportPendingInteractionExceptions();
         self.FlushTasks();
         Ok(result)
     }
@@ -409,7 +394,6 @@ impl LocalDOMWindow {
                 &mut |error| self.ReportScriptError(error),
             );
         }
-        self.ReportPendingInteractionExceptions();
         self.FlushTasks();
     }
 
@@ -450,74 +434,57 @@ impl LocalDOMWindow {
         }
         let mut trace = browser_tracing::span("lifecycle", "Page.DispatchPendingScrollEvents");
         trace.set("targets", targets.len() as f64);
-        let (Some(script), Some(realm)) = (self.Script(), self.Realm()) else {
-            return true;
-        };
-        {
-            let mut script = script.borrow_mut();
-            let runtime = RefCell::new(script.RuntimeMut());
-            let engine = self.interaction.Engine().clone();
-            let document = self.document.Handle();
-            for &target in &targets {
-                let (exists, is_document) = {
-                    let owner = self.document.borrow();
-                    let tree = owner.GetDocument();
-                    (
-                        tree.FindNodeById(target).is_some(),
-                        tree.Node(tree.Root()).Id() == target,
-                    )
-                };
-                if !exists {
-                    continue;
-                }
-                let event = ScrollEvent(&engine, is_document);
-                let listeners = Rc::new(
-                    |invocation: &EventListenerInvocation<'_>,
-                     source_document: &interaction::mutation::InteractionDocument,
-                     _: &interaction::output::InteractionDOMMutationEmitter| {
-                        self.interaction.DispatchListeners(
-                            source_document,
-                            invocation,
-                            &mut **runtime.borrow_mut(),
-                            &realm,
-                            &mut |error| self.ReportScriptError(error),
+        let document = self.document.Handle();
+        let _ = self.WithHostRuntime(&mut |runtime| {
+            // Each scroll event's listeners run in this Window's ScriptState.
+            self.interaction.WithScriptRuntime(runtime, |engine| {
+                for &target in &targets {
+                    let (exists, is_document) = {
+                        let owner = self.document.borrow();
+                        let tree = owner.GetDocument();
+                        (
+                            tree.FindNodeById(target).is_some(),
+                            tree.Node(tree.Root()).Id() == target,
                         )
-                    },
-                );
-                engine
-                    .WithScopedListeners(listeners)
-                    .DispatchNativeDOMEvent(event, target, &document);
-            }
-        }
+                    };
+                    if !exists {
+                        continue;
+                    }
+                    engine.DispatchNativeDOMEvent(ScrollEvent(engine, is_document), target, &document);
+                }
+            });
+        });
         self.PerformMicrotaskCheckpoint();
         true
     }
 
     /// One interaction turn of this Window's frame (an InteractionEngine
-    /// advance: input, hover recompute, a popup or form task) inside this
-    /// Window's invocation, with its listeners in scope, followed by the
-    /// task-end checkpoint. `turn` runs the frame's engine with the
-    /// `DispatchHost` it is lent.
+    /// turn: input, hover recompute, a frame task) opened from outside
+    /// script: this Window's realm is entered once and its ScriptState lent
+    /// to `turn` as the turn's script (`TurnScope::script`), then the
+    /// task-end checkpoint runs.
     pub fn RunInteractionTurn<R>(
         &self,
-        turn: impl FnOnce(&mut dyn interaction::mutation::DispatchHost) -> R,
+        turn: impl FnOnce(&dyn interaction::script::ScriptInvocation) -> R,
     ) -> io::Result<R> {
         self.ScheduleCustomElementBackupReactions();
         let mut turn = Some(turn);
         let mut result = None;
+        let bindings = self.web_api.DOMBindings().clone();
         let invocation = self.WithHostRuntime(&mut |runtime| {
-            let mut host = WindowDispatchHost {
-                interaction: &*self.interaction,
+            webapi::dom_bindings::DOMJavaScriptBindings::RunNavigationInvocation(
+                &bindings,
                 runtime,
-            };
-            let turn = turn.take().expect("one interaction turn");
-            result = Some(turn(&mut host));
+                &mut |script| {
+                    let turn = turn.take().expect("one interaction turn");
+                    result = Some(turn(script));
+                },
+            );
         });
         self.PerformMicrotaskCheckpoint();
         invocation?;
         result.ok_or_else(|| io::Error::other("interaction turn did not run"))
     }
-
     /// A frame closure task (form restore, form or anchor navigation) run in
     /// this Window's invocation with its listeners in scope; the form
     /// submissions it prepared complete before the task ends.
@@ -526,11 +493,11 @@ impl LocalDOMWindow {
         let mut task = Some(task);
         let interaction = self.interaction.clone();
         let invocation = self.WithHostRuntime(&mut |runtime| {
-            interaction.WithScriptRuntime(runtime, |scoped| {
+            // The turn completes the form submissions the task prepared.
+            interaction.WithScriptRuntime(runtime, |_| {
                 if let Some(task) = task.take() {
                     task();
                 }
-                interaction.CompleteFormSubmissions(scoped);
             });
         });
         self.PerformMicrotaskCheckpoint();
@@ -822,7 +789,7 @@ pub struct WindowEnvironment {
 }
 
 /// Apply the frame's environment to a new Window.
-pub fn ApplyWindowEnvironment(web_api: &WebApiEngine, environment: WindowEnvironment) {
+pub(crate) fn ApplyWindowEnvironment(web_api: &WebApiEngine, environment: WindowEnvironment) {
     web_api.ApplyMutation(WebApiMutation::SetViewport {
         width: environment.width,
         height: environment.height,
@@ -840,42 +807,16 @@ pub fn ApplyWindowEnvironment(web_api: &WebApiEngine, environment: WindowEnviron
 }
 
 /// LocalDOMWindow's URL: the Document's URL.
-pub fn ApplyDocumentURL(web_api: &WebApiEngine, document: &DocumentEngine) {
+pub(crate) fn ApplyDocumentURL(web_api: &WebApiEngine, document: &DocumentEngine) {
     web_api.ApplyMutation(WebApiMutation::SetURL(
         document.borrow().GetDocument().DocumentURL().to_owned(),
     ));
 }
 
-/// DocumentLoader::ShouldReuseDOMWindow (document_loader.cc): the Window of
-/// the initial empty Document is reused by the next Document of the same
-/// frame when the new Document may access the old one's origin and both
-/// have the same credentialless and cross-origin-isolation state. The
-/// current embedding admits only nonisolated AgentClusters; compare their
-/// actual Window ownership, not a caller default.
-pub fn ShouldReuseDOMWindow(
-    previous: &DocumentEngine,
-    previous_credentialless: bool,
-    next: &DocumentEngine,
-    credentialless: bool,
-) -> bool {
-    let old = previous.borrow();
-    let next = next.borrow();
-    let old = old.GetDocument();
-    let next = next.GetDocument();
-    old.IsInitialEmptyDocument()
-        && previous_credentialless == credentialless
-        && old
-            .SecurityContext()
-            .Origin()
-            .CanAccess(next.SecurityContext().Origin().as_ref())
-        && old.ExecutionContextIsolation().CrossOriginIsolatedCapability()
-            == next.ExecutionContextIsolation().CrossOriginIsolatedCapability()
-}
-
 /// LocalDOMWindow::Reset → FrameDestroyed (local_dom_window.cc): a Window
 /// that is not reused drops its execution context state and lets go of its
 /// Document.
-pub fn RetireWindow(previous: &WebApiEngine) {
+fn RetireWindow(previous: &WebApiEngine) {
     previous.WindowBindings().borrow_mut().ResetForNewWindow();
     previous.DOMBindings().borrow_mut().DisassociateWindowDocument();
 }
@@ -884,7 +825,7 @@ pub fn RetireWindow(previous: &WebApiEngine) {
 /// (ScriptController's child context): create the Window's realm as a child
 /// of the Agent's main realm and install the bootstrap WebIDL
 /// infrastructure in it. The first bootstrap exception fails the Window.
-pub fn CreateChildWindowRealm(
+pub(crate) fn CreateChildWindowRealm(
     script: &mut ScriptEngine,
     web_api: &WebApiEngine,
 ) -> io::Result<JavaScriptRealm> {
@@ -905,7 +846,7 @@ pub fn CreateChildWindowRealm(
 /// `CreateChildWindowRealm` from inside a running host callback (a
 /// WindowProxy access that creates the frame's Window lazily): the realm is
 /// created and bootstrapped with the host runtime the caller holds.
-pub fn CreateChildWindowRealmInHost(
+pub(crate) fn CreateChildWindowRealmInHost(
     host: &mut dyn JavaScriptHostRuntime,
     web_api: &WebApiEngine,
 ) -> Result<JavaScriptRealm, JavaScriptException> {
@@ -931,29 +872,10 @@ pub fn CreateChildWindowRealmInHost(
     Ok(realm)
 }
 
-/// DocumentLoader::InitializeWindow's reuse branch for a child frame: the
-/// new Document's bindings take over the previous Window's realm and
-/// global; the previous Window lets go of its Document. No WebIDL bootstrap
-/// runs.
-pub fn ReuseChildWindowRealm(
-    script: &mut ScriptEngine,
-    web_api: &WebApiEngine,
-    previous: &WebApiEngine,
-    realm: &JavaScriptRealm,
-) -> io::Result<()> {
-    web_api
-        .PrepareHostObjectNamespaceForReuse(script.RuntimeMut(), realm)
-        .map_err(|error| io::Error::other(error.message))?;
-    web_api.BindRuntime(realm);
-    previous.DOMBindings().borrow_mut().DisassociateWindowDocument();
-    web_api.PublishDocumentForReuse(script.RuntimeMut(), realm);
-    Ok(())
-}
-
 /// The Agent's ScriptController with the main frame's first Window: its
 /// main realm over the Window's global, bootstrapped with the WebIDL
 /// infrastructure. Returns the bootstrap exceptions in source order.
-pub fn CreateMainScriptController(
+pub(crate) fn CreateMainScriptController(
     runtime: Box<dyn JavaScriptRuntime>,
     web_api: &WebApiEngine,
 ) -> (ScriptEngine, Vec<JavaScriptException>) {
@@ -975,46 +897,6 @@ pub fn CreateMainScriptController(
         );
     }
     (script, bootstrap_errors)
-}
-
-/// DocumentLoader::InitializeWindow's new-Window branch for the main frame
-/// (document_loader.cc:2849-2867): retire the previous Window
-/// (LocalDOMWindow::Reset → FrameDestroyed; Document Shutdown already ran in
-/// FrameLoader), install the new Window's global as the Agent's main realm,
-/// bind the new Document's executor (and, through `bind_realm`, the
-/// Window's other realm users) to it and bootstrap it. Returns the replaced
-/// realm and the bootstrap exceptions.
-pub fn InstallNewMainWindowRealm(
-    script: &mut ScriptEngine,
-    previous: &WebApiEngine,
-    next: &WebApiEngine,
-    executor: &DocumentScriptExecutor,
-    bind_realm: &mut dyn FnMut(&JavaScriptRealm),
-) -> (JavaScriptRealm, Vec<JavaScriptException>) {
-    previous.WindowBindings().borrow_mut().ResetForNewWindow();
-    let old_realm = script.InstallNewWindow(next.RealmGlobalHost());
-    let realm = script.Realm().clone();
-    executor.BindWeak(&realm);
-    bind_realm(&realm);
-    let bootstrap_errors = next
-        .InstallWindowRealm(script.RuntimeMut(), &realm)
-        .unwrap_or_else(|error| std::panic::panic_any(error));
-    (old_realm, bootstrap_errors)
-}
-
-/// DocumentLoader::InitializeWindow's reuse branch for the main frame: the
-/// committed Document's bindings get a fresh host-object namespace in the
-/// Agent's main realm (same Context, global and Window identity); no WebIDL
-/// bootstrap runs. Returns that realm.
-pub fn PrepareMainWindowRealmForReuse(
-    script: &mut ScriptEngine,
-    web_api: &WebApiEngine,
-) -> JavaScriptRealm {
-    let realm = script.Realm().clone();
-    web_api
-        .PrepareHostObjectNamespaceForReuse(script.RuntimeMut(), &realm)
-        .unwrap_or_else(|error| std::panic::panic_any(error));
-    realm
 }
 
 /// A frame Window's DOM binding mutation (its bindings' scoped mutation

@@ -277,23 +277,35 @@ impl webapi_canvas::bindings::CanvasRenderingContextFactories for DOMJavaScriptB
 
 impl DOMJavaScriptBindings {
     /// Element::setPointerCapture / releasePointerCapture /
-    /// hasPointerCapture (core/dom/element.cc:10091-10131) through the
-    /// Page's pointer capture door (PointerEventManager), run once the
-    /// document borrow is released. Without a door nothing is captured.
+    /// hasPointerCapture (core/dom/element.cc:10091-10131) on the frame's
+    /// PointerEventManager (the Window's bound Interaction), run once the
+    /// document borrow is released. Without a frame nothing is captured.
     pub(super) fn RunPointerCapture(
         &self,
         operation: PointerCaptureOperation,
         pointer_id: i32,
         element: HostObjectId,
     ) -> HostResult {
-        let Some(handler) = self.pointer_capture.clone() else {
+        let Some(frame) = self.native_store.FrameInteraction() else {
             return if operation == PointerCaptureOperation::Has {
                 Self::value(HostValue::Boolean(false))
             } else {
                 HostResult::default()
             };
         };
-        match handler(operation, pointer_id, element) {
+        let (engine, document) = (&frame.engine, &frame.document);
+        let result = match operation {
+            PointerCaptureOperation::Set => engine
+                .SetPointerCapture(document, pointer_id, element)
+                .map(|()| false),
+            PointerCaptureOperation::Release => engine
+                .ReleasePointerCapture(document, pointer_id, element)
+                .map(|()| false),
+            PointerCaptureOperation::Has => {
+                Ok(engine.Query().HasPointerCapture(document, pointer_id, element))
+            }
+        };
+        match result {
             Ok(value) => Self::value(HostValue::Boolean(value)),
             Err(error) => {
                 let (name, message) = match error {

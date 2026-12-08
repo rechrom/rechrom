@@ -65,7 +65,11 @@ impl<'listener> Interaction<'listener> {
             tasks: Default::default(),
         }
     }
-    pub fn WithScopedListeners<'scope>(
+    /// This frame with an explicit listener dispatcher for one scope. Crate
+    /// internal: a caller inside script lends its runtime through
+    /// [`Interaction::WithScriptInvocation`] (or `TurnScope::script`), and
+    /// the Window's bound `WindowEventListeners` run the listeners.
+    pub(crate) fn WithScopedListeners<'scope>(
         &self,
         listeners: EventListenerDispatcher<'scope>,
     ) -> Interaction<'scope>
@@ -78,6 +82,9 @@ impl<'listener> Interaction<'listener> {
             tasks: self.tasks.clone(),
         }
     }
+    /// This frame inside the script runtime the caller lends (a WebAPI call,
+    /// a microtask, a Window task): its listeners run in that runtime
+    /// through the Window's `WindowEventListeners`.
     pub fn WithScriptInvocation<'scope>(
         &'scope self,
         invocation: &'scope dyn interaction_event_dispatch::bindings::script_invocation::ScriptInvocation,
@@ -99,8 +106,8 @@ impl<'listener> Interaction<'listener> {
         &self.tasks
     }
     /// The document bind of an `Interaction` that no `InteractionEngine`
-    /// owns (the standalone `browser::interaction_services::PageInteraction::
-    /// Install`): the same unit steps, in the same order, as
+    /// owns (the standalone `script_runner::window_interaction::
+    /// WindowInteraction::Install`): the same unit steps, in the same order, as
     /// `InteractionEngine::DidBindDocument`. A Page frame never calls this;
     /// its engine fans the bind out.
     pub fn BindDocumentInputLifecycle(&self, document: &InteractionDocument) {
@@ -148,7 +155,21 @@ impl<'listener> Interaction<'listener> {
         let TurnScope {
             document,
             fragments,
+            script,
         } = turn;
+        // A turn lending a script runtime runs its listeners in it (the
+        // frame's Window listeners enter each listener's own ScriptState).
+        if let Some(script) = script {
+            let scoped = self.WithScriptInvocation(script);
+            return scoped.Apply(
+                mutation,
+                TurnScope {
+                    document,
+                    fragments,
+                    script: None,
+                },
+            );
+        }
         let done = |()| InteractionResult::default();
         let source_error = |error: String| InteractionError::SourceInput(error);
         match mutation {
@@ -276,16 +297,13 @@ impl<'listener> Interaction<'listener> {
     pub fn Bind(&self, binding: InteractionBinding) -> bool {
         let stages = &self.stages;
         match binding {
-            InteractionBinding::AnchorNavigationHost(host) => stages.SetAnchorNavigationHost(host),
-            InteractionBinding::DelayedNavigationTaskHandle(handle) => {
-                stages.SetDelayedNavigationTaskHandle(handle)
-            }
             InteractionBinding::WindowPerformance(performance) => {
                 stages.BindWindowPerformance(performance)
             }
             InteractionBinding::EventListenerInterest(interest) => {
                 stages.SetEventListenerInterest(interest)
             }
+            InteractionBinding::WindowListeners(listeners) => stages.SetWindowListeners(listeners),
             InteractionBinding::MouseFrameGeometry(geometry) => stages.SetMouseFrameGeometry(geometry),
             InteractionBinding::PointerInput { controls } => stages.BindPointerInput(controls),
             InteractionBinding::FocusNavigation {
@@ -298,9 +316,7 @@ impl<'listener> Interaction<'listener> {
                 return stages.BindNativeWheelEventHandler(scroll, features)
             }
             InteractionBinding::KillRing(ring) => stages.SetKillRing(ring),
-            InteractionBinding::FormNavigationPreparation(preparation) => {
-                stages.SetFormNavigationPreparation(preparation)
-            }
+
             InteractionBinding::GestureSettings(settings) => stages.SetGestureSettings(settings),
             InteractionBinding::FrameHost(host) => stages.SetFrameHost(host),
             InteractionBinding::FrameClients(clients) => stages.SetFrameClients(clients),

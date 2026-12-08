@@ -121,37 +121,6 @@ impl FrameClient {
     }
 }
 
-impl interaction::embedder::frame::ChromeClient for FrameClient {
-    fn InteractionTextSettings(
-        &self,
-    ) -> Option<interaction::embedder::hit_test::InteractionTextSettings> {
-        FrameClient::PageInteractionTextSettings(self)
-    }
-    // --- Select controls (R7b-2): SelectType's ChromeClient leaves. ---
-    fn MultipleOptionsSelectedText(&self, count: usize) -> Rc<[u16]> {
-        FrameClient::SelectMultipleOptionsSelectedText(self, count)
-    }
-    fn HasExistingAXObjectCache(&self) -> bool {
-        FrameClient::SelectHasExistingAXObjectCache(self)
-    }
-}
-
-// --- Select controls (R7b-2): the ChromeClient leaves SelectType reaches. ---
-#[allow(non_snake_case)]
-impl FrameClient {
-    /// The WebView client's localized "%d selected" string.
-    fn SelectMultipleOptionsSelectedText(&self, count: usize) -> Rc<[u16]> {
-        let page = self.Page().expect("live select locale owner");
-        let text = page.view_client.borrow().MultipleOptionsSelectedText(count);
-        text
-    }
-    /// No embedder AXObjectCache is attached: Document::ExistingAXObjectCache()
-    /// is null.
-    fn SelectHasExistingAXObjectCache(&self) -> bool {
-        false
-    }
-}
-
 impl interaction::embedder::frame::FrameScheduler for FrameClient {
     fn PostTask(
         &self,
@@ -258,81 +227,6 @@ impl FrameClient {
         );
         handle.set(id.0);
         Ok(FrameTaskHandle(id.0))
-    }
-}
-
-impl interaction::embedder::frame::doors::ChromeClient for FrameClient {
-    fn StartDragging(
-        &self,
-        _frame: InteractionFrameId,
-        request: interaction::embedder::frame::doors::SystemDragRequest,
-    ) -> interaction::embedder::frame::doors::SystemDragSupport {
-        interaction::embedder::event_handler::MouseFrameGeometry::StartSystemDrag(self, request)
-    }
-    fn CanTakeFocus(&self, direction: interaction::embedder::frame::doors::FocusType) -> bool {
-        interaction::embedder::focus::LocalFrameFocusHost::CanTakeFocus(self, direction)
-    }
-    fn TakeFocus(&self, direction: interaction::embedder::frame::doors::FocusType) {
-        interaction::embedder::focus::LocalFrameFocusHost::TakeFocus(self, direction)
-    }
-    fn CurrentKeyboardModifiers(
-        &self,
-    ) -> Result<interaction::embedder::event_handler::NativeKeyboardModifiers, &'static str> {
-        interaction::embedder::editing::PageFrameSelectionHost::CurrentKeyboardModifiers(self)
-    }
-    fn ClipboardAccessPolicy(
-        &self,
-        _frame: InteractionFrameId,
-    ) -> interaction::embedder::frame::doors::ClipboardAccessPolicy {
-        interaction::embedder::editing::PageFrameSelectionHost::ClipboardAccessPolicy(self)
-    }
-    fn ReadClipboard(
-        &self,
-    ) -> Result<
-        interaction::embedder::frame::doors::PrimaryClipboardSnapshot,
-        interaction::embedder::frame::doors::ClipboardHostError,
-    > {
-        interaction::embedder::editing::PageFrameSelectionHost::ReadClipboard(self)
-    }
-    fn WriteClipboard(
-        &self,
-        snapshot: &interaction::embedder::frame::doors::PrimaryClipboardSnapshot,
-    ) -> Result<(), interaction::embedder::frame::doors::ClipboardHostError> {
-        interaction::embedder::editing::PageFrameSelectionHost::WriteClipboard(self, snapshot)
-    }
-    fn ReadPrimarySelection(
-        &self,
-    ) -> Result<
-        interaction::embedder::frame::doors::PrimaryClipboardSnapshot,
-        interaction::embedder::frame::doors::ClipboardHostError,
-    > {
-        interaction::embedder::editing::PageFrameSelectionHost::ReadPrimarySelection(self)
-    }
-    fn MultipleOptionsSelectedText(&self, count: usize) -> Rc<[u16]> {
-        FrameClient::SelectMultipleOptionsSelectedText(self, count)
-    }
-    fn HasExistingAXObjectCache(&self) -> bool {
-        FrameClient::SelectHasExistingAXObjectCache(self)
-    }
-    fn PluginSupportsKeyboardFocus(&self, owner: dom::Node) -> Option<bool> {
-        interaction::embedder::event_handler::InteractionHost::PluginSupportsKeyboardFocus(
-            self, owner,
-        )
-    }
-    fn EnumerateDroppedDirectory(
-        &self,
-        _frame: InteractionFrameId,
-        target: u64,
-        directory: std::sync::Arc<fileapi::File>,
-    ) -> bool {
-        interaction::embedder::event_handler::MouseFrameGeometry::EnumerateDroppedDirectory(
-            self, target, directory,
-        )
-    }
-    fn InteractionTextSettings(
-        &self,
-    ) -> Option<interaction::embedder::frame::doors::InteractionTextSettings> {
-        FrameClient::PageInteractionTextSettings(self)
     }
 }
 

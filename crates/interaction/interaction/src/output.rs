@@ -5,7 +5,7 @@
 //! or an [`InteractionError`]. Also the selected cursor, the ChromeClient
 //! outputs (crate `interaction_output`), the wheel DOM acknowledgements the
 //! compositor's input handler waits for, and the form-submission values a
-//! `PrepareFormSubmission` / `SubmitForm` effect carries.
+//! `SubmitForm` effect carries.
 //!
 //! Each item is listed by name; this topic never re-exports a whole crate.
 
@@ -15,7 +15,7 @@ pub use crate::default_actions_unit::input_type::{
 };
 pub use crate::frame::FormDataCreation;
 pub use crate::interaction_contract::{
-    FormNavigationPreparation, FormSubmissionParameters, FormSubmissionScheduling,
+    FormSubmissionParameters, FormSubmissionScheduling,
     InteractionDOMMutationEmitter, InteractionEffect, InteractionOutput, InteractionOutputEmitter,
     InteractionResult, InteractionStateMutation, PreparedFormSubmission,
 };

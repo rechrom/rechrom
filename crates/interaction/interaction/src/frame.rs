@@ -64,6 +64,20 @@ pub(crate) struct FrameUnits {
     /// The frame's ChromeClient, LocalFrameClient and FrameScheduler
     /// (`InteractionBinding::FrameClients`).
     pub(crate) frame_clients: RefCell<Option<crate::frame_host::FrameClients>>,
+    /// LocalFrame::Client(): the frame's LocalFrameClient
+    /// (`InteractionEngine::Attach`), which takes its navigations.
+    pub(crate) local_frame_client: RefCell<
+        Option<Rc<dyn interaction_default::core::frame::local_frame_client::LocalFrameClient>>,
+    >,
+    /// The frame Window's JS-based listeners
+    /// (`InteractionBinding::WindowListeners`); every turn lending a script
+    /// runtime dispatches to them.
+    pub(crate) window_listeners: RefCell<Option<Rc<dyn crate::mutation::WindowEventListeners>>>,
+    /// HTMLFormElement submissions whose entry list waits for
+    /// Document::UpdateStyleAndLayout; the turn that prepared them completes
+    /// them (`Interaction::CompleteFormSubmissions`).
+    pub(crate) pending_form_submissions:
+        RefCell<std::collections::VecDeque<crate::interaction_contract::PreparedFormSubmission>>,
 }
 
 
@@ -211,6 +225,9 @@ impl<'a> Interaction<'a> {
                 output: RefCell::new(None),
                 frame_host: RefCell::new(None),
                 frame_clients: RefCell::new(None),
+                local_frame_client: RefCell::new(None),
+                window_listeners: RefCell::new(None),
+                pending_form_submissions: RefCell::new(Default::default()),
             }),
             script_invocation: None,
             listeners: Rc::new(RefCell::new(listeners)),
@@ -231,28 +248,49 @@ impl<'a> Interaction<'a> {
             clock,
         )
     }
-    pub(crate) fn SetAnchorNavigationHost(
+    /// LocalFrame::Client(): the frame's LocalFrameClient, bound when the
+    /// frame is attached (`InteractionEngine::Attach`). HTMLAnchorElement
+    /// reaches it with the frame's own state (`AnchorFrame`), and form
+    /// submission prepares its navigation through it.
+    pub(crate) fn SetLocalFrameClient(
         &self,
-        host: Option<
-            Rc<dyn interaction_default::core::html::html_anchor_element::AnchorNavigationHost>,
-        >,
+        client: Rc<dyn interaction_default::core::frame::local_frame_client::LocalFrameClient>,
     ) {
+        *self.units.local_frame_client.borrow_mut() = Some(client.clone());
+        let anchor: Rc<dyn interaction_default::core::html::html_anchor_element::AnchorFrame> =
+            Rc::new(FrameAnchorNavigation {
+                units: Rc::downgrade(&self.units),
+                client,
+            });
         *self
             .units.event_handling.source_input
             .pointer_frame
             .anchor_navigation
-            .borrow_mut() = host;
+            .borrow_mut() = Some(anchor);
     }
-    pub(crate) fn SetDelayedNavigationTaskHandle(
+    /// CurrentInputEvent::Get()'s TimeStamp (frame_load_request.cc:129-131):
+    /// the start time of the input the widget is dispatching, if any.
+    pub fn CurrentInputStartTime(&self) -> Option<interaction_input::base::time::time::TimeTicks> {
+        WithCurrentInputPayload(|event| Some(event.Event().TimeStamp()))
+    }
+    /// LocalFrame::Client(), once the frame is attached.
+    pub(crate) fn LocalFrameClient(
         &self,
-        handle: Rc<
-            dyn interaction_default::core::html::html_anchor_element::AnchorNavigationTaskHandle,
-        >,
-    ) {
-        self.units.event_handling.source_input
-            .EventHandlerState()
-            .SetDelayedNavigationTaskHandle(handle);
+    ) -> Option<Rc<dyn interaction_default::core::frame::local_frame_client::LocalFrameClient>> {
+        self.units.local_frame_client.borrow().clone()
     }
+    /// The frame Window's JS-based listeners, bound once per Window.
+    pub(crate) fn SetWindowListeners(
+        &self,
+        listeners: Option<Rc<dyn crate::mutation::WindowEventListeners>>,
+    ) {
+        *self.units.window_listeners.borrow_mut() = listeners;
+    }
+    /// This frame inside the script runtime the caller lends: its listeners
+    /// run in it through the Window's `WindowEventListeners`
+    /// (JSBasedEventListener::Invoke enters each listener's own
+    /// ScriptState). A frame without a bound Window keeps the listener scope
+    /// it was given.
     pub fn WithScriptInvocation<'scope>(
         &'scope self,
         invocation: &'scope dyn interaction_event_dispatch::bindings::script_invocation::ScriptInvocation,
@@ -260,7 +298,18 @@ impl<'a> Interaction<'a> {
     where
         'a: 'scope,
     {
-        let mut scoped = self.WithOptionalScopedListeners(self.listeners.borrow().clone());
+        let window = self.units.window_listeners.borrow().clone();
+        let listeners: Option<EventListenerDispatcher<'scope>> = match window {
+            Some(window) => Some(Rc::new(
+                move |event: &crate::event::EventListenerInvocation<'_>,
+                      document: &InteractionDocument,
+                      _: &InteractionDOMMutationEmitter| {
+                    window.Invoke(invocation, document, event)
+                },
+            )),
+            None => self.listeners.borrow().clone(),
+        };
+        let mut scoped = self.WithOptionalScopedListeners(listeners);
         scoped.script_invocation = Some(invocation);
         scoped
     }
@@ -469,7 +518,7 @@ impl<'a> Interaction<'a> {
         )
     }
 
-    pub fn WithScopedListeners<'b>(&self, listeners: EventListenerDispatcher<'b>) -> Interaction<'b>
+    pub(crate) fn WithScopedListeners<'b>(&self, listeners: EventListenerDispatcher<'b>) -> Interaction<'b>
     where
         'a: 'b,
     {
@@ -1269,14 +1318,15 @@ impl<'a> Interaction<'a> {
                     submit_engine.FinishFormSubmission(&submit_document, pending, parameters);
                 }
                 PrepareFormEntryListResult::NeedsLifecycle(token) => {
-                    (submit_engine.units.emit)(InteractionOutput::Effect(
-                        InteractionEffect::PrepareFormSubmission(
-                            crate::interaction_contract::PreparedFormSubmission {
-                                token,
-                                parameters,
-                            },
-                        ),
-                    ));
+                    // The entry list needs Document::UpdateStyleAndLayout,
+                    // which cannot run inside this dispatch: the turn
+                    // completes it (`CompleteFormSubmissions`).
+                    submit_engine.units.pending_form_submissions.borrow_mut().push_back(
+                        crate::interaction_contract::PreparedFormSubmission {
+                            token,
+                            parameters,
+                        },
+                    );
                 }
             }
         });
@@ -1568,6 +1618,96 @@ impl<'a> Interaction<'a> {
             }
         }
     }
+    /// The FormData(form, submitter) constructor (form_data.cc FormData::
+    /// Create → HTMLFormElement::ConstructEntryList): when the entry list
+    /// needs the lifecycle, Document::UpdateStyleAndLayout runs through the
+    /// frame's FrameHost and the entry list resumes over the fresh layout,
+    /// in this call's listener scope.
+    pub fn ConstructFormData(
+        &self,
+        document: &InteractionDocument,
+        form: u64,
+        submitter: Option<u64>,
+    ) -> Result<
+        Rc<interaction_event_dispatch::core::fileapi::form_data_object::FormDataObject>,
+        interaction_event_dispatch::core::fileapi::form_data_object::FormDataConstructionError,
+    > {
+        use interaction_event_dispatch::core::fileapi::form_data_object::FormDataConstructionError as E;
+        match self.CreateFormData(document, form, submitter)? {
+            FormDataCreation::Ready(data) => Ok(data),
+            FormDataCreation::NeedsLifecycle(token) => {
+                match self
+                    .ResumeEntryListAfterLifecycle(document, token)
+                    .map_err(crate::input_type::FormDataConstructionErrorFor)?
+                {
+                    Some(crate::input_type::PrepareFormEntryListResult::Ready(pending)) => {
+                        self.FinishFormData(document, pending)
+                    }
+                    Some(crate::input_type::PrepareFormEntryListResult::NeedsLifecycle(_)) => Err(
+                        E::InvalidState("FormData layout preparation did not complete."),
+                    ),
+                    None => Err(E::InvalidState("The form is constructing entry list.")),
+                }
+            }
+        }
+    }
+    /// The form submissions this frame's turn prepared that wait for the
+    /// lifecycle (HTMLFormElement::PrepareForSubmission →
+    /// ConstructEntryList after Document::UpdateStyleAndLayout): each runs
+    /// the frame's lifecycle door, resumes its entry list over the fresh
+    /// layout (no layout borrow survives into script) and schedules its
+    /// navigation, in this scope's listener turn.
+    pub fn CompleteFormSubmissions(&self, document: &InteractionDocument) {
+        loop {
+            let Some(submission) = self.units.pending_form_submissions.borrow_mut().pop_front()
+            else {
+                break;
+            };
+            match self.ResumeEntryListAfterLifecycle(document, submission.token) {
+                Ok(Some(crate::input_type::PrepareFormEntryListResult::Ready(pending))) => {
+                    self.FinishFormSubmission(document, pending, submission.parameters)
+                }
+                Ok(Some(crate::input_type::PrepareFormEntryListResult::NeedsLifecycle(_)))
+                | Ok(None) => {}
+                Err(error) => self.EmitFormSubmissionError(error),
+            }
+        }
+    }
+    /// Document::UpdateStyleAndLayout through the frame's FrameHost, then
+    /// the entry list resumed over the frame's resident layout, read through
+    /// one view (no script runs inside it). None when the frame has no
+    /// FrameHost or no laid-out view.
+    fn ResumeEntryListAfterLifecycle(
+        &self,
+        document: &InteractionDocument,
+        token: crate::input_type::FormSubmissionToken,
+    ) -> Result<Option<crate::input_type::PrepareFormEntryListResult>, crate::input_type::FormDataAdmission>
+    {
+        let Some(host) = self.FrameHost() else {
+            return Ok(None);
+        };
+        if host
+            .UpdateLifecycle(interaction_hit_testing::frame::LifecycleTarget::StyleAndLayout)
+            .is_err()
+        {
+            return Ok(None);
+        }
+        let resumed = host.ReadView(|view| {
+            view.LayoutOutput().map(|output| {
+                self.ResumeFormSubmission(
+                    document,
+                    token,
+                    interaction_editing::core::editing::editing_position_context::PreparedEditingGeometry::new(
+                        output,
+                    ),
+                )
+            })
+        });
+        match resumed {
+            Ok(Some(result)) => result,
+            _ => Ok(None),
+        }
+    }
     /// The caller releases its resident Layout borrow before entering this
     /// synchronous formdata dispatch. The constructor result has a separate
     /// mutable data owner from the object exposed by the event.
@@ -1635,9 +1775,11 @@ impl<'a> Interaction<'a> {
                 {
                     return;
                 }
-                let preparation = self.units.default_actions.FormNavigationPreparation();
-                if preparation.as_ref().is_some_and(|preparation| {
-                    !preparation.Prepare(&parameters.target.clone().into(), &dispatcher)
+                // FrameLoader's ScheduleFormSubmission preconditions
+                // (frame_loader.cc) through LocalFrame::Client().
+                let client = self.LocalFrameClient();
+                if client.as_ref().is_some_and(|client| {
+                    !client.PrepareFormNavigation(&parameters.target.clone().into(), &dispatcher)
                 }) {
                     return;
                 }
@@ -1648,12 +1790,6 @@ impl<'a> Interaction<'a> {
             }
             Err(error) => self.EmitFormSubmissionError(error),
         }
-    }
-    pub(crate) fn SetFormNavigationPreparation(
-        &self,
-        preparation: Option<Rc<dyn crate::interaction_contract::FormNavigationPreparation>>,
-    ) {
-        self.units.default_actions.SetFormNavigationPreparation(preparation);
     }
 
     fn EmitFormSubmissionError(&self, error: crate::input_type::FormDataAdmission) {
@@ -1751,6 +1887,24 @@ impl<'a> Interaction<'a> {
     /// 6c1d401f): DispatchSimulatedClick(nullptr, kFromScript) on `target`
     /// through the frame's EventDispatcher (event_dispatcher.cc:95-157,
     /// which skips an element already dispatching a simulated click).
+    /// HTMLElement::focus() / blur() from script (element.cc Element::focus
+    /// → FocusController::SetFocusedElement, Element::blur): the frame's
+    /// focus and blur events, in this scope's listener turn.
+    pub fn FocusElementFromScript(&self, document: &InteractionDocument, node: u64, focus: bool) {
+        use crate::input_event::{FocusEvent, FocusEventType};
+        let _ = self.DispatchTargeted(
+            &InputEvent::Focus(FocusEvent {
+                r#type: if focus {
+                    FocusEventType::kFocus
+                } else {
+                    FocusEventType::kBlur
+                },
+                target_node_id: node,
+                related_target_node_id: None,
+            }),
+            document,
+        );
+    }
     pub fn DispatchSimulatedClickFromScript(&self, target: u64, document: &InteractionDocument) {
         use interaction_event_dispatch::core::dom::events::simulated_click_options::SimulatedClickCreationScope;
         let _emit_state = self.ExitGuard();
@@ -1799,6 +1953,133 @@ impl<'a> Interaction<'a> {
 
 // FormSubmission::Create copies form/submitter attributes before ConstructEntryList
 // dispatches formdata. Capture only navigation values; controls remain live.
+/// The anchor's LocalFrame as HTMLAnchorElement reaches it
+/// (html_anchor_element.cc HandleClick / NavigateToHyperlink): the frame's
+/// own event clock, CurrentInputEvent, transient activation and task runner,
+/// with LocalFrame::Client() behind it for every navigation, download and
+/// ping.
+struct FrameAnchorNavigation {
+    units: std::rc::Weak<FrameUnits>,
+    client: Rc<dyn interaction_default::core::frame::local_frame_client::LocalFrameClient>,
+}
+
+/// TaskHandle (post_cancellable_task.h) of the delayed anchor navigation
+/// EventHandler keeps (event_handler.cc:1555-1561): dropping it, when a
+/// later navigation task replaces it or EventHandler::Clear runs, cancels
+/// the task.
+struct DelayedNavigationTaskHandle {
+    scheduler: Rc<dyn crate::frame_host::FrameScheduler>,
+    frame: crate::frame_host::InteractionFrameId,
+    handle: crate::frame_host::FrameTaskHandle,
+}
+impl Drop for DelayedNavigationTaskHandle {
+    fn drop(&mut self) {
+        self.scheduler.CancelTask(self.frame, self.handle);
+    }
+}
+
+/// CurrentInputEvent::Get() (web_frame_widget_impl.cc) as a payload.
+fn WithCurrentInputPayload<T>(
+    read: impl FnOnce(&dyn interaction_input::public::common::input::web_input_event::WebInputEventPayload) -> Option<T>,
+) -> Option<T> {
+    use crate::input_event::ConvertedWebInputEvent as E;
+    crate::native_interaction::WithCurrentInputEvent(|event| match event? {
+        E::Mouse(event) => read(event),
+        E::Pointer(event) => read(event),
+        E::Touch(event) => read(event),
+        E::Gesture(event) => read(event),
+        E::Wheel(event) => read(event),
+        E::Keyboard(event) => read(event),
+    })
+}
+
+impl interaction_default::core::loader::frame_load_request::FrameLoadRequestEnvironment
+    for FrameAnchorNavigation
+{
+    /// base::TimeTicks::Now() on the frame's event clock.
+    fn Now(&self) -> interaction_input::base::time::time::TimeTicks {
+        self.units
+            .upgrade()
+            .map(|units| units.event_dispatch.clock.Now())
+            .unwrap_or_default()
+    }
+    /// CurrentInputEvent::Get()'s TimeStamp (frame_load_request.cc:129-131).
+    fn CurrentInputStartTime(&self) -> Option<interaction_input::base::time::time::TimeTicks> {
+        WithCurrentInputPayload(|event| Some(event.Event().TimeStamp()))
+    }
+    fn DocumentReferrerPolicy(
+        &self,
+    ) -> interaction_default::core::loader::resource_request::ReferrerPolicy {
+        self.client.DocumentReferrerPolicy()
+    }
+    /// LocalFrame::HasTransientUserActivation.
+    fn HasTransientUserActivation(&self) -> bool {
+        self.units.upgrade().is_some_and(|units| {
+            units
+                .event_handling
+                .source_input
+                .pointer_frame
+                .activation
+                .borrow()
+                .IsActive(units.event_dispatch.clock.Now())
+        })
+    }
+    fn ReportPartitioningBlobURLIssue(&self, url: &str) {
+        self.client.ReportPartitioningBlobURLIssue(url)
+    }
+}
+
+impl interaction_default::core::html::html_anchor_element::AnchorFrame for FrameAnchorNavigation {
+    fn CurrentInputNavigationModifiers(
+        &self,
+    ) -> Option<interaction_default::core::loader::navigation_policy::NavigationEventModifiers> {
+        WithCurrentInputPayload(|event| {
+            interaction_default::core::loader::navigation_policy::CurrentInputNavigationModifiers(
+                event,
+            )
+        })
+    }
+    /// html_anchor_element.cc:192-199: the download navigation task on the
+    /// frame's task runner, its TaskHandle kept by EventHandler
+    /// (SetDelayedNavigationTaskHandle replaces and cancels the previous).
+    fn PostDelayedNavigationTask(&self, task: Box<dyn FnOnce()>) {
+        let Some(units) = self.units.upgrade() else {
+            return;
+        };
+        let Some(frame) = units.frame_host.borrow().as_ref().map(|host| host.frame) else {
+            return;
+        };
+        let Some(scheduler) = units
+            .frame_clients
+            .borrow()
+            .as_ref()
+            .map(|clients| clients.scheduler.clone())
+        else {
+            return;
+        };
+        let Ok(handle) = scheduler.PostTask(
+            frame,
+            crate::frame_host::FrameTaskType::Navigation,
+            crate::frame_host::FrameTask::Closure(task),
+            std::time::Duration::ZERO,
+        ) else {
+            return;
+        };
+        units
+            .event_handling
+            .source_input
+            .EventHandlerState()
+            .SetDelayedNavigationTaskHandle(Rc::new(DelayedNavigationTaskHandle {
+                scheduler,
+                frame,
+                handle,
+            }));
+    }
+    fn Client(&self) -> Rc<dyn interaction_default::core::frame::local_frame_client::LocalFrameClient> {
+        self.client.clone()
+    }
+}
+
 fn FormSubmissionParametersFor(
     owner: &InteractionDocument,
     form: u64,

@@ -64,6 +64,18 @@ impl RealmEvents {
             .as_ref()
             .map(|dispatch| (dispatch.handle.clone(), dispatch.target))
     }
+    /// `ActiveSyntheticDispatch`, read when a binding call enters its
+    /// ScriptState after the realm's bindings borrow is released (the
+    /// script-dispatched Event's dispatch through the frame's Interaction).
+    pub fn SyntheticDispatchSource(&self) -> Rc<dyn Fn() -> Option<(HostValue, HostObjectId)>> {
+        let state = self.synthetic.clone();
+        Rc::new(move || {
+            state
+                .borrow()
+                .as_ref()
+                .map(|dispatch| (dispatch.handle.clone(), dispatch.target))
+        })
+    }
     fn AllocateId(&mut self) -> HostObjectId {
         let id = self.next_event_object_id;
         self.next_event_object_id += 1;

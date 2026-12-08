@@ -466,6 +466,12 @@ impl<'a, 'runtime, S: InvocationStore> ScriptStateInvocation<'a, 'runtime, S> {
     ) -> Self {
         Self(EventInvocation::new(owner, runtime, synthetic))
     }
+    /// The runtime this ScriptState lends, for a binding step that runs
+    /// script between two native steps of the same call (Document.execCommand's
+    /// Trusted Types check between preparing and executing the command).
+    pub fn WithRuntime<T>(&self, run: impl FnOnce(&mut dyn JavaScriptHostRuntime) -> T) -> T {
+        run(&mut **self.0.runtime.borrow_mut())
+    }
     fn Result(&self, result: HostResult) -> Result<Value, Value> {
         if let Some(thrown) = result.thrown {
             return Err(self.0.Value(thrown));

@@ -18,11 +18,7 @@ impl ScriptEventHost for DOMJavaScriptBindings {
         self.services.host.event_clock.as_deref()
     }
     fn ResolveEventTarget(&self, id: HostObjectId) -> Option<EventTargetRef> {
-        self.services
-            .host
-            .resolve_event_target
-            .as_ref()
-            .and_then(|resolve| resolve(id))
+        self.ResolveDOMEventTarget(id)
     }
     fn NativeEvent(&self, id: HostObjectId) -> Option<EventRef> {
         self.services.events.borrow().NativeEvent(id)
@@ -39,11 +35,7 @@ impl ScriptEventHost for DOMJavaScriptBindings {
         // (native_value_traits_impl.h:1417-1437 ToLocalDOMWindow).
         if self.LocalHostObject(value) == Some(0) {
             return Some(
-                self.services
-                    .host
-                    .resolve_event_target
-                    .as_ref()
-                    .and_then(|resolve| resolve(0))
+                self.ResolveDOMEventTarget(0)
                     .and_then(|target| target.AsAbstractView())
                     .unwrap_or_else(|| self.ListenerTarget(0) as _),
             );

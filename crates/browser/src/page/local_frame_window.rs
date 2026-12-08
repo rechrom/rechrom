@@ -1,383 +1,448 @@
-//! LocalDOMWindow, lazy ScriptController context and stable WindowProxy owners.
-//! The WindowProxy holds a weak native Frame identity; every access resolves
-//! the Frame's current Window and checks its current SecurityOrigin.
-use super::local_frame::{LocalFrame, FrameTree};
-use super::local_frame_navigation::LocalFrameScriptFactory;
+//! A LocalFrame as its LocalDOMWindow reaches it (LocalDOMWindow::GetFrame,
+//! `script_runner::local_dom_window::DOMWindowFrame`), the frame's Window
+//! created through the Agent (DocumentLoader::InitializeWindow →
+//! `WindowAgent::InitializeWindow`, LocalWindowProxy::Initialize for a
+//! frame whose Window a WindowProxy access needs first), the frame reader of
+//! HTMLFrameOwnerElement's contentWindow / contentDocument over the frame's
+//! WindowProxyManager, and Element::innerText's layout door. The main frame
+//! and every iframe take the same paths.
+//!
+//! Chromium 6c1d401fcca5e1b0030563a90c2f2bba168e0c15:
+//! core/frame/local_dom_window.cc (GetFrame), core/loader/document_loader.cc
+//! (InitializeWindow), bindings/core/v8/window_proxy_manager.cc,
+//! core/html/html_frame_owner_element.cc (contentWindow, contentDocument),
+//! core/editing/element_inner_text.cc.
+use super::local_frame::{FrameTree, LocalFrame};
 use super::*;
-use javascript::javascript_runtime::{
-    HostResult, HostValue, JavaScriptExceptionKind,
-};
-use javascript::script_engine::ScriptExecutorHandle;
+use javascript::javascript_runtime::{HostResult, HostValue, JavaScriptExceptionKind};
+use script_runner::local_dom_window::{DOMWindowFrame, LocalDOMWindow, WindowEnvironment};
+use script_runner::window_agent::{WindowAgent, WindowInit};
 use webapi::dom_bindings::{FrameProperty, FramePropertyGetter};
 
-/// One Document's LocalDOMWindow record (Blink LocalDOMWindow, reached as
-/// LocalFrame::DomWindow()): its WebAPI engine, script executor, realm,
-/// Document, interaction owner, navigation environment and
-/// connected-resource discovery. The main frame's Window and each child
-/// frame's Window are this record; it lives on its Document's
-/// `FrameDocument::window`.
-pub(super) struct FrameWindow {
-    pub(super) web_api: WebApiEngine,
-    pub(super) executor: ScriptExecutorHandle,
-    /// A child Window holds its realm (ScriptController's child context).
-    /// The main frame's realm is the Agent ScriptEngine's main realm, which
-    /// its Document executor binds weakly; the record does not own it.
-    pub(super) realm: Option<JavaScriptRealm>,
-    pub(super) document: Rc<DocumentEngine>,
-    pub(super) credentialless: bool,
-    pub(super) interaction: Rc<crate::interaction_services::PageInteraction>,
-    pub(super) navigation: Rc<super::navigation_api::NavigationWindowEnvironment>,
-    pub(super) connected: Rc<document_resources::ConnectedResourceDiscovery>,
-    /// The LocalFrame this Window belongs to (LocalDOMWindow::GetFrame); its
-    /// Page is reached through the frame API.
-    pub(super) frame: Weak<LocalFrame>,
-}
-impl FrameWindow {
-    /// The realm a child Window owns (every child Window has one).
-    pub(super) fn ChildRealm(&self) -> &JavaScriptRealm {
-        self.realm.as_ref().expect("a child Window owns its realm")
-    }
-}
 impl LocalFrame {
-    /// LocalFrame::DomWindow(): the Window of the frame's current Document.
-    pub(super) fn DomWindow(&self) -> Option<Rc<FrameWindow>> {
-        self.runtime.borrow().as_ref().and_then(|runtime| runtime.Window())
+    /// DocumentLoader::InitializeWindow (document_loader.cc:2784-2868) for
+    /// the frame's committed Document `doc`: the Agent creates the Window, or
+    /// reuses `previous` (the initial empty Document's Window) when the
+    /// Loader chose to, and publishes it before the parser runs. None on a
+    /// Page without script.
+    pub(super) fn InitializeWindow(
+        self: &Rc<Self>,
+        doc: &Rc<FrameDocument>,
+        previous: Option<Rc<LocalDOMWindow>>,
+        disposition: loader::document_loader::StaticDocumentWindowDisposition,
+    ) -> io::Result<Option<Rc<LocalDOMWindow>>> {
+        let page = self
+            .Page()
+            .ok_or_else(|| io::Error::other("InitializeWindow: the frame left its Page"))?;
+        let Some(agent) = page.WindowAgent() else {
+            return Ok(None);
+        };
+        let window = agent.InitializeWindow(
+            Rc::downgrade(self) as Weak<dyn DOMWindowFrame>,
+            self.Loader(),
+            &doc.document,
+            self.WindowDOMHost(&agent, doc),
+            previous,
+            disposition,
+            self.WindowInit(doc),
+        )?;
+        Ok(Some(window))
     }
-}
-impl LocalFrameScriptFactory {
-    fn PrepareWindow(
-        &self,
-        frame: &Rc<LocalFrame>,
-        runtime: &Rc<FrameDocument>,
-        previous: Option<&WebApiEngine>,
-    ) -> WebApiEngine {
-        let target = Rc::downgrade(frame);
-        let original = runtime.document.clone();
-        let effects: Rc<dyn Fn(WebApiEffect)> = Rc::new(move |effect| match effect {
-            WebApiEffect::DocumentMutation(mutation) => {
-                original
-                    .ApplyDOMMutation(&mutation)
-                    .unwrap_or_else(|error| std::panic::panic_any(error));
-                if let Some(frame) = target.upgrade() {
-                    frame.ScheduleVisualUpdate();
-                }
-            }
-            WebApiEffect::Navigate(navigation) => {
-                if let Some(frame) = target.upgrade() {
-                    frame.RequestScriptNavigation(navigation.url, navigation.replace_history);
-                }
-            }
-            WebApiEffect::AnimationTick { .. } => {
-                if let Some(frame) = target.upgrade() {
-                    frame.ScheduleVisualUpdate();
-                }
-            }
-        });
-        let invalidation_frame = Rc::downgrade(frame);
-        let host = super::frame_dom_host::FrameWindowDOMHost(
-            runtime.clone(),
-            frame.domain.clone(),
-            frame.state.Identity(),
-            runtime.constraints.clone(),
-            super::local_frame_scroll::InteractionScrollOwner::new(frame, runtime),
-            frame
-                .Page()
-                .expect("live Frame clock")
+
+    /// LocalWindowProxy::Initialize for a frame whose Window a WindowProxy
+    /// or contentDocument access needs before its commit created one: the
+    /// Agent creates and bootstraps it in the host runtime the caller holds.
+    fn EnsureWindowInHost(
+        self: &Rc<Self>,
+        host: &mut dyn JavaScriptHostRuntime,
+    ) -> Result<Rc<LocalDOMWindow>, JavaScriptException> {
+        let failure = |message: &str| JavaScriptException {
+            message: message.into(),
+            ..Default::default()
+        };
+        if let Some(window) = self.DomWindow() {
+            return Ok(window);
+        }
+        let page = self.Page().ok_or_else(|| failure("detached LocalFrame"))?;
+        let agent = page
+            .WindowAgent()
+            .ok_or_else(|| failure("LocalFrame ScriptController unavailable"))?;
+        let doc = self
+            .CurrentDocument()
+            .ok_or_else(|| failure("LocalFrame Document unavailable"))?;
+        let window = agent.EnsureWindowInHost(
+            Rc::downgrade(self) as Weak<dyn DOMWindowFrame>,
+            self.Loader(),
+            &doc.document,
+            self.WindowDOMHost(&agent, &doc),
+            self.WindowInit(&doc),
+            host,
+        )?;
+        doc.SetWindow(window.clone());
+        Ok(window)
+    }
+
+    /// The DOM bindings host of the Window of `doc` (frame_dom_host).
+    fn WindowDOMHost(
+        self: &Rc<Self>,
+        agent: &Rc<WindowAgent>,
+        doc: &Rc<FrameDocument>,
+    ) -> DOMBindingsHost {
+        let invalidation_frame = Rc::downgrade(self);
+        super::frame_dom_host::FrameWindowDOMHost(
+            doc.clone(),
+            agent,
+            self.domain.clone(),
+            self.state.Identity(),
+            doc.constraints.clone(),
+            super::local_frame_scroll::InteractionScrollOwner::new(self, doc),
+            self.Page()
+                .expect("live Window Page")
                 .InteractionEventClock(),
-            // FrameDocumentLoader's DocumentResourceHost::InvalidateLifecycle.
+            // The frame's DocumentResourceHost::InvalidateLifecycle.
             Rc::new(move |invalidation: LifecycleInvalidation| {
-                if !invalidation.needs_lifecycle() {
-                    return;
-                }
                 if let Some(frame) = invalidation_frame.upgrade() {
-                    frame.ScheduleVisualUpdate();
+                    frame.ApplyInvalidation(invalidation);
                 }
             }),
-        );
-        let web_api = if let Some(previous) = previous {
-            self.windows
-                .CreateWindowForReuse(&runtime.document, host, previous, effects)
-        } else {
-            self.windows.CreateWindow(
-                &runtime.document,
-                host,
-                effects,
-                frame
-                    .WindowPerformanceTiming()
-                    .expect("native LocalDOMWindow clock"),
-            )
-        };
-        script_runner::local_dom_window::ApplyDocumentURL(&web_api, &runtime.document);
-        let constraints = runtime.constraints.borrow();
-        script_runner::local_dom_window::ApplyWindowEnvironment(
-            &web_api,
-            script_runner::local_dom_window::WindowEnvironment {
+        )
+    }
+
+    /// What the frame hands DocumentLoader::InitializeWindow for `doc`'s
+    /// Window: its viewport and media preferences, the Page's BeginFrame
+    /// source and event clock, the Document's interaction owners, resource
+    /// discovery and fetcher, the owner's credentialless policy, the frame's
+    /// WindowProxyManager and script client, the Page-side Interaction
+    /// services and the Window's publication on the Document.
+    fn WindowInit(self: &Rc<Self>, doc: &Rc<FrameDocument>) -> WindowInit {
+        let page = self.Page().expect("live Window Page");
+        let environment = {
+            let constraints = doc.constraints.borrow();
+            WindowEnvironment {
                 width: constraints.available_size.width,
                 height: constraints.available_size.height,
                 scale: constraints.device_pixel_ratio,
-                preferred_color_scheme: None,
-                forced_colors: None,
+                preferred_color_scheme: Some(page.preferred_color_scheme.get()),
+                forced_colors: Some(page.forced_colors.get()),
                 prefers_reduced_motion: None,
-            },
-        );
-        web_api
-    }
-    fn FinishWindow(
-        &self,
-        frame: &Rc<LocalFrame>,
-        runtime: &Rc<FrameDocument>,
-        web_api: WebApiEngine,
-        realm: JavaScriptRealm,
-    ) -> Rc<FrameWindow> {
-        let executor: ScriptExecutorHandle =
-            javascript::script_engine::DocumentScriptExecutor::ForRealm(self.script.clone(), realm.clone());
-        let owner = runtime
-            .frame_interaction
-            .get()
-            .expect("Document input owner precedes Window realm");
-        let pending_submissions = owner.pending_submissions.clone();
-        let clock = frame
-            .Page()
-            .expect("live Window Page")
-            .InteractionEventClock();
-        let interaction = Rc::new(
-            crate::interaction_services::PageInteraction::InstallWithFrameOwner(
-                runtime.document.Handle(),
-                web_api.DOMBindings(),
-                runtime.interaction_state.clone(),
-                runtime.editing.selections.clone(),
-                clock,
-                runtime.Interaction().expect("Document input owner precedes Window realm"),
-                owner.controller.clone(),
-            ),
-        );
-        if frame.Tree().is_some() {
-            let client: Rc<dyn interaction::output::FormNavigationPreparation> =
-                super::frame_client::FrameClient::For(frame);
-            interaction.Engine().Bind(
-                interaction::mutation::InteractionBinding::FormNavigationPreparation(Some(client)),
-            );
-        }
-        interaction.BindFrameDomain(frame.domain.clone());
-        interaction.BindRealm(&realm);
-        runtime.ConnectDOMBindings(frame, web_api.DOMBindings());
-        if let Some(ring) = frame
-            .Page()
-            .and_then(|page| page.kill_ring.borrow().clone())
-        {
-            interaction
-                .Engine()
-                .Bind(interaction::mutation::InteractionBinding::KillRing(ring));
-        }
-        let form_data_frame = Rc::downgrade(frame);
-        let form_data_runtime = Rc::downgrade(runtime);
-        interaction.SetFormDataTransaction(Rc::new(move |engine, document, token| {
-            use interaction::{
-                fileapi::FormDataConstructionError as E, output::PrepareFormEntryListResult,
-            };
-            let frame = form_data_frame
-                .upgrade()
-                .ok_or(E::InvalidState("The form's Frame is no longer active."))?;
-            let runtime = form_data_runtime
-                .upgrade()
-                .ok_or(E::InvalidState("The form's Document is no longer active."))?;
-            if !Rc::ptr_eq(document, &runtime.document.Handle())
-                || !frame
-                    .runtime
-                    .borrow()
-                    .as_ref()
-                    .is_some_and(|current| Rc::ptr_eq(current, &runtime))
-            {
-                return Err(E::InvalidState("The form belongs to a retired Document."));
             }
-            let page = frame
-                .Page()
-                .ok_or(E::InvalidState("The form's Page is no longer active."))?;
-            // Document::UpdateStyleAndLayout for the form's Document, its
-            // ancestors' first.
-            page.UpdateStyleAndLayoutForFrame(frame.state.Identity())
-                .map_err(|_| E::InvalidState("FormData child layout preparation failed."))?;
-            let prepared = {
-                let layout = runtime.layout.borrow();
-                let output = layout
-                    .Query().Output()
-                    .ok_or(E::InvalidState("FormData requires current child layout."))?;
-                engine
-                    .ResumeFormSubmission(
-                        document,
-                        token,
-                        interaction::embedder::editing::PreparedEditingGeometry::new(
-                            output,
-                        ),
-                    )
-                    .map_err(interaction::output::FormDataConstructionErrorFor)?
-            };
-            match prepared {
-                Some(PrepareFormEntryListResult::Ready(pending)) => {
-                    engine.FinishFormData(document, pending)
+        };
+        let kill_ring = page.kill_ring.borrow().clone();
+        let file_reader = page.native_file_reader.borrow().clone();
+        let event_doc = Rc::downgrade(doc);
+        let canvas_frame = Rc::downgrade(self);
+        WindowInit {
+            environment,
+            begin_frame_source: page.begin_frame_source.borrow().clone(),
+            performance_timing: None,
+            clock: page.InteractionEventClock(),
+            interaction_state: doc.interaction_state.clone(),
+            engine: doc
+                .Interaction()
+                .expect("LocalFrame::DidAttachDocument precedes the Window"),
+            form_controller: doc.form_controller.clone(),
+            connected: doc.connected_resources.clone(),
+            resources: doc.Resources(),
+            credentialless: FrameCredentialless(self),
+            proxy: self.WindowProxyManager(),
+            script_client: self.ScriptLoadClient(),
+            // The platform kill ring and file reader of the Page.
+            bind_interaction: Some(Box::new(move |interaction| {
+                if let Some(ring) = kill_ring {
+                    interaction
+                        .Engine()
+                        .Bind(interaction::mutation::InteractionBinding::KillRing(ring));
                 }
-                Some(PrepareFormEntryListResult::NeedsLifecycle(_)) => Err(E::InvalidState(
-                    "FormData child layout preparation did not complete.",
-                )),
-                None => Err(E::InvalidState("The form is constructing entry list.")),
-            }
-        }));
-        let completion_frame = Rc::downgrade(frame);
-        let completion_runtime = Rc::downgrade(runtime);
-        interaction.SetFormSubmissionTransaction(Rc::new(move |engine, document| {
-            let (Some(frame), Some(runtime)) = (completion_frame.upgrade(), completion_runtime.upgrade()) else { return; };
-            let Some(page) = frame.Page() else { return; };
-            loop {
-                let Some(submission) = pending_submissions.borrow_mut().pop_front() else { break; };
-                // Document::UpdateStyleAndLayout for the form's Document, its
-                // ancestors' first.
-                if !page.UpdateStyleAndLayoutForFrameOrFail(frame.state.Identity()) {
-                    continue;
+                if let Some(reader) = file_reader {
+                    interaction.FormController().SetFileReader(reader);
                 }
-                let prepared = {
-                    let layout = runtime.layout.borrow();
-                    layout.Query().Output().map(|output| engine.ResumeFormSubmission(document, submission.token, interaction::embedder::editing::PreparedEditingGeometry::new(output)))
-                };
-                match prepared {
-                    Some(Ok(Some(interaction::output::PrepareFormEntryListResult::Ready(pending)))) => engine.FinishFormSubmission(document, pending, submission.parameters),
-                    Some(Ok(None)) => {},
-                    Some(Err(error)) => page.client.borrow_mut().DidFail(&format!("form submission: {error:?}")),
-                    _ => page.client.borrow_mut().DidFail("form submission has no prepared child layout output"),
+            })),
+            // LocalDOMWindow::InstallNewDocument: the Document's element
+            // event tasks post to this Window; a canvas draw needs the
+            // frame's paint-resource update.
+            did_create_window: Some(Box::new(move |window| {
+                if let Some(doc) = event_doc.upgrade() {
+                    doc.BindEventWindow(window);
                 }
-            }
-        }));
-        if let Some(reader) = frame
-            .Page()
-            .and_then(|page| page.native_file_reader.borrow().clone())
-        {
-            interaction.SetFormStateFileReader(reader);
+                window
+                    .web_api
+                    .DOMBindings()
+                    .borrow_mut()
+                    .SetCanvasDirtyHandler(Rc::new(move |_| {
+                        if let Some(frame) = canvas_frame.upgrade() {
+                            frame.ApplyInvalidation(LifecycleInvalidation::PAINT_RESOURCES);
+                        }
+                    }));
+            })),
         }
-        // The Document's connected resource discovery, as the main frame's
-        // Window binds its Document's.
-        let connected = runtime.connected_resources.clone();
-        connected.SetResources(runtime.Resources().expect("child frame ResourceFetcher"));
-        let navigation = super::navigation_api::InstallNavigationWindow(
-            frame
-                .domain
-                .upgrade()
-                .map_or_else(Weak::new, |domain| domain.page.Downgrade()),
-            super::frame_api::FrameDocumentRef::new(frame, runtime),
-            &runtime.document,
-            &web_api,
-            &interaction,
-            frame
-                .WindowPerformanceTiming()
-                .and_then(|timing| timing.ExistingEventTimingSource()),
-        );
-        let window = Rc::new(FrameWindow {
-            navigation,
-            web_api,
-            executor,
-            realm: Some(realm),
-            document: runtime.document.clone(),
-            credentialless: FrameCredentialless(frame),
-            interaction,
-            connected: connected.clone(),
-            frame: Rc::downgrade(frame),
-        });
-        // LocalDOMWindow::InstallNewDocument: the Document's element event
-        // tasks (frame_events) post to this Window.
-        if let Some(page) = frame.Page() {
-            runtime
-                
-                .BindEventWindow(&window.web_api, &window.interaction, page.client.clone());
-        }
-        let target = Rc::downgrade(frame);
-        let original = runtime.document.clone();
-        let discovery = connected.clone();
-        let resources = runtime.Resources().expect("child frame ResourceFetcher");
-        let event_document = Rc::downgrade(&runtime);
-        window.web_api.DOMBindings().borrow_mut().SetScopedMutationEmitter(Rc::new(move |mutation, _| {
-            script_runner::local_dom_window::ApplyWindowDOMMutation(
-                &original,
-                &discovery,
-                &resources,
-                mutation,
-                &mut |id| {
-                    if let Some(doc) = event_document.upgrade() { doc.QueueImageEvent(id); }
-                },
-            )?;
-            if let Some(frame) = target.upgrade() { frame.ScheduleVisualUpdate(); }
-            Ok(())
-        }));
-        window
-    }
-    pub(super) fn CreateWindow(
-        &self,
-        frame: &Rc<LocalFrame>,
-        runtime: Rc<FrameDocument>,
-    ) -> io::Result<Rc<FrameWindow>> {
-        let web_api = self.PrepareWindow(frame, &runtime, None);
-        let script = self
-            .script
-            .upgrade()
-            .ok_or_else(|| io::Error::other("Page Agent destroyed"))?;
-        let realm = script_runner::local_dom_window::CreateChildWindowRealm(
-            &mut script.borrow_mut(),
-            &web_api,
-        )?;
-        Ok(self.FinishWindow(frame, &runtime, web_api, realm))
-    }
-    pub(super) fn CreateNavigationWindow(
-        &self,
-        frame: &Rc<LocalFrame>,
-        runtime: Rc<FrameDocument>,
-        // The Window of the Document this commit replaces, taken from its
-        // FrameDocument before the new Document was installed.
-        previous: Option<Rc<FrameWindow>>,
-    ) -> io::Result<Rc<FrameWindow>> {
-        if let Some(previous) = &previous {
-            if script_runner::local_dom_window::ShouldReuseDOMWindow(
-                &previous.document,
-                previous.credentialless,
-                &runtime.document,
-                FrameCredentialless(frame),
-            ) {
-                let web_api = self.PrepareWindow(frame, &runtime, Some(&previous.web_api));
-                let script = self
-                    .script
-                    .upgrade()
-                    .ok_or_else(|| io::Error::other("Page Agent destroyed"))?;
-                script_runner::local_dom_window::ReuseChildWindowRealm(
-                    &mut script.borrow_mut(),
-                    &web_api,
-                    &previous.web_api,
-                    previous.ChildRealm(),
-                )?;
-                return Ok(self.FinishWindow(frame, &runtime, web_api, previous.ChildRealm().clone()));
-            }
-            script_runner::local_dom_window::RetireWindow(&previous.web_api);
-        }
-        self.CreateWindow(frame, runtime)
-    }
-    fn CreateWindowInHost(
-        &self,
-        frame: &Rc<LocalFrame>,
-        runtime: Rc<FrameDocument>,
-        host: &mut dyn JavaScriptHostRuntime,
-    ) -> Result<Rc<FrameWindow>, JavaScriptException> {
-        let web_api = self.PrepareWindow(frame, &runtime, None);
-        let realm = script_runner::local_dom_window::CreateChildWindowRealmInHost(host, &web_api)?;
-        Ok(self.FinishWindow(frame, &runtime, web_api, realm))
     }
 }
-/// Root and child bindings use the same FrameTree registry and resolve the
-/// original content Frame. No second DOM tree or numeric document projection.
+
+/// LocalDOMWindow::GetFrame(): the Window's frame, the same for the main
+/// frame and an iframe.
+// Kept: implements script_runner's LocalDOMWindow::GetFrame() facet; the
+// LocalFrame lives in this assembly.
+impl DOMWindowFrame for LocalFrame {
+    fn IsMainFrame(&self) -> bool {
+        LocalFrame::IsMainFrame(self)
+    }
+    /// LocalFrame::StartNavigation: Location, window.open on self, the
+    /// Navigation API and anchors of this frame, with the FrameLoadRequest's
+    /// host facts when there is one.
+    fn StartNavigation(
+        &self,
+        from: Option<&Rc<interaction::embedder::navigation::FrameLoadRequest>>,
+        request: URLRequest,
+        load: FrameLoadType,
+    ) {
+        LocalFrame::StartNavigation(
+            self,
+            NavigationRequest {
+                request,
+                target: "_self".into(),
+                replace_history: load != FrameLoadType::Standard,
+                host: from.map(|request| super::anchor_navigation::HostMetadata(request, None)),
+            },
+            load,
+        );
+    }
+    fn ScheduleVisualUpdate(&self) {
+        LocalFrame::ScheduleVisualUpdate(self);
+    }
+    /// A DOM mutation of the frame's Document through its resource clients
+    /// (Node::InsertedInto's ImageLoader update and connected-subtree
+    /// discovery, render-blocking processing), lending `turn` to a removal's
+    /// focus step (container_node.cc:982, document.cc:5788-5822).
+    fn ApplyDOMMutation(
+        &self,
+        mutation: &dom::dom_mutation::DOMMutation,
+        turn: Option<&mut dyn dom::node_removal_observer::MutationFocusTurn>,
+    ) -> Result<(), dom::error::DOMException> {
+        let Some(doc) = self.CurrentDocument() else {
+            return Ok(());
+        };
+        let mut trace = browser_tracing::span("dom", "Page.ApplyDOMMutation");
+        trace.set("mutation_type", mutation.mutation_type as u8 as f64);
+        trace.set("node_id", mutation.target_node_id as f64);
+        let result = doc.document.ApplyDOMMutationInTurn(mutation, turn);
+        doc.connected_resources.ProcessRenderBlockingMutations();
+        // Canonical CharacterData/Element removal supplements run even when
+        // a throwing compound mutation already changed part of the DOM.
+        let effect = result?;
+        dom::attribute_lifecycle::DrainAttributeLifecycle(&doc.document.Handle());
+        self.ApplyInvalidation(effect.invalidation);
+        let resources = doc.Resources();
+        // A changed image request cancels its queued event, even if src
+        // later changes back to the same URL before the event task runs.
+        for request in &effect.resource {
+            let Some(resources) = resources.as_ref() else {
+                continue;
+            };
+            if let ResourceRequest::LoadDeferredImage { node_id } = request {
+                resources.LoadDeferredHTMLImage(*node_id);
+                continue;
+            }
+            let node_id = match request {
+                ResourceRequest::ResetImage { node_id }
+                | ResourceRequest::ImageReferrerPolicyChanged { node_id, .. } => *node_id,
+                _ => continue,
+            };
+            let Some(index) = ({ doc.document.borrow().GetDocument().FindNodeById(node_id) })
+            else {
+                continue;
+            };
+            if let ResourceRequest::ImageReferrerPolicyChanged { previous, .. } = request {
+                if !resources.ImageReferrerPolicyChangeRequiresUpdate(index, previous.as_deref()) {
+                    continue;
+                }
+            }
+            doc.CancelImageEvent(node_id);
+            resources
+                .UpdateHTMLImageLoader(
+                    index,
+                    dom::persistent_document::ImageLoaderUpdate::IgnorePreviousError,
+                    false,
+                )
+                .expect("image attribute update");
+        }
+        let Some(connected) = effect
+            .resource
+            .into_iter()
+            .find_map(|request| match request {
+                ResourceRequest::DiscoverConnectedSubtree(request) => Some(request),
+                ResourceRequest::ResetImage { .. }
+                | ResourceRequest::ImageReferrerPolicyChanged { .. }
+                | ResourceRequest::LoadDeferredImage { .. } => None,
+            })
+        else {
+            return Ok(());
+        };
+        let node = doc
+            .document
+            .borrow()
+            .GetDocument()
+            .FindNodeById(connected.root_node_id);
+        if let Some(index) = node {
+            let queue = doc.clone();
+            let mut dispatch_image = move |id: u64, _: bool| queue.QueueImageEvent(id);
+            // Attribute parsing belongs to this element: HTMLImageElement::
+            // ParseAttribute only updates the image request for source /
+            // request attributes; insertion and content replacement prepare
+            // the connected subtree.
+            let result = if mutation.mutation_type == DOMMutationType::kSetAttribute {
+                doc.connected_resources.PrepareNode(
+                    index,
+                    connected.prepare_scripts,
+                    connected.image_request,
+                    &mut dispatch_image,
+                )
+            } else {
+                doc.connected_resources.PrepareSubtree(
+                    index,
+                    connected.prepare_scripts,
+                    &mut dispatch_image,
+                )
+            };
+            let resource_effects = result.unwrap_or_else(|error| std::panic::panic_any(error));
+            if resource_effects.style_sheet_changed {
+                self.ApplyInvalidation(LifecycleInvalidation::STYLE_AND_RESOURCES);
+            }
+        }
+        Ok(())
+    }
+    /// ScriptedAnimationController's animation tick of the frame's Document
+    /// (DocumentAnimations::UpdateAnimationTimingForAnimationFrame).
+    fn TickAnimations(&self, monotonic_time_ms: f64) {
+        let _trace = browser_tracing::span("animation", "Page.AnimationFrameTick");
+        let (Some(page), Some(doc)) = (self.Page(), self.CurrentDocument()) else {
+            return;
+        };
+        if !page.IsMainDocument(&doc) {
+            // An iframe's AnimationEngine ticks in its frame's lifecycle.
+            LocalFrame::ScheduleVisualUpdate(self);
+            return;
+        }
+        let last_time = doc.animation_engine.borrow().LastTime();
+        page.ApplyAnimationMutation(animation::AnimationMutation::Tick(animation::AnimationTick {
+            monotonic_time: (monotonic_time_ms / 1000.0).max(last_time),
+            ..Default::default()
+        }));
+    }
+    /// ScrollableArea::SetScrollOffset(kAbsoluteScroll) of the frame's
+    /// document element (scroll restoration), on the frame's own Document.
+    fn ScrollDocumentElementTo(&self, root: u64, offset: [f32; 2]) {
+        let offset = Offset {
+            x: offset[0] as f64,
+            y: offset[1] as f64,
+        };
+        let source = compositor_values::scroll_source_type::ScrollSourceType::kAbsoluteScroll;
+        if let Some(document) = self.CurrentDocument() {
+            self.SetProgrammaticScrollOffsetInDocument(
+                &document,
+                root,
+                offset,
+                ViewportScrollBehavior::Instant,
+                source,
+            );
+        }
+    }
+    /// FragmentAnchor::Invoke -> Element::ScrollIntoViewNoVisualUpdate,
+    /// after Document::UpdateStyleAndLayoutForNode, in the frame's own
+    /// Document.
+    fn ScrollFragmentAnchorIntoView(&self, target: u64) -> bool {
+        let Some(document) = self.CurrentDocument() else {
+            return false;
+        };
+        let Some(frame) = self.Tree().and_then(|tree| tree.FrameOrMain(self.state.Identity()))
+        else {
+            return false;
+        };
+        // The update borrows the Document mutably: no Document borrow is held.
+        let lifecycle = document.document.borrow().GetDocument().Lifecycle().clone();
+        lifecycle.UpdateStyleAndLayoutForNode(target);
+        let result = document
+            .layout
+            .borrow_mut()
+            .ScrollMut()
+            .NativeScrollSource(target)
+            .map(|mut source| source.ScrollFragmentAnchorIntoView());
+        let Some(result) = result else {
+            return false;
+        };
+        super::local_frame_scroll::InteractionScrollOwner::new(&frame, &document)
+            .ApplyNativeScrollResult(result);
+        true
+    }
+    /// DocumentLoader::CommitSameDocumentNavigationInternal
+    /// (document_loader.cc:1902-1911): a hashchange stops the Page's
+    /// AutoscrollController (EventHandler::StopAutoscroll).
+    fn StopAutoscroll(&self) {
+        let Some(page) = self.Page() else {
+            return;
+        };
+        let autoscroll = page
+            .interaction_engine
+            .EventHandling()
+            .Page()
+            .autoscroll_services
+            .borrow()
+            .clone();
+        if let Some(autoscroll) = autoscroll {
+            use interaction::embedder::scroll::ScrollAutoscrollController;
+            autoscroll.StopAutoscroll();
+        }
+    }
+    /// Document::SetURL: the Document's fetch context follows its URL and
+    /// the frame schedules its rendering update (:target, fragment anchor).
+    fn DidUpdateDocumentURL(&self, url: String) {
+        if let Some(resources) = self.CurrentDocument().and_then(|document| document.Resources()) {
+            resources.SetDocumentURL(url);
+        }
+        LocalFrame::ScheduleVisualUpdate(self);
+    }
+    /// LocalFrameClient::DidFinishSameDocumentNavigation: the Page renders
+    /// its next frame.
+    fn DidFinishNavigation(&self) {
+        if let Some(page) = self.Page() {
+            page.ScheduleFrame();
+        }
+    }
+    /// RenderFrameImpl::DidCommitNavigation's notice of a same-document
+    /// commit, through the frame's web client.
+    fn DidCommitSameDocumentURL(&self, url: &str) {
+        self.WebClient().borrow_mut().DidCommit(url);
+    }
+    /// LocalFrameClient's console report of an uncaught exception.
+    fn ReportScriptError(&self, error: &JavaScriptException) {
+        self.WebClient().borrow_mut().DidReportScriptError(error);
+    }
+}
+
+/// WindowProxy's target: the frame's current Window.
+impl script_runner::window_proxy::WindowProxyTarget for LocalFrame {
+    fn CurrentWindow(&self) -> Result<(Rc<DocumentEngine>, JavaScriptRealm), &'static str> {
+        let window = self.DomWindow().ok_or("WindowProxy has no current Window")?;
+        let realm = window.Realm().ok_or("WindowProxy's Window realm is gone")?;
+        Ok((window.document.clone(), realm))
+    }
+}
+
+/// HTMLFrameOwnerElement::contentWindow / contentDocument for the owners of
+/// `document`: the content frame resolved through the FrameTree registry,
+/// its Window (created in the caller's host runtime when the frame has none
+/// yet) and its stable WindowProxy (WindowProxyManager::GetWindowProxy). No
+/// second DOM tree or numeric document projection crosses into script.
 pub(super) fn FrameReader(
     domain: Weak<FrameTree>,
     document: Rc<DocumentEngine>,
 ) -> FramePropertyGetter {
     Rc::new(move |id, property, host| {
+        let null = || HostResult {
+            value: HostValue::Null(Default::default()),
+            ..Default::default()
+        };
         let Some(domain) = domain.upgrade() else {
-            return HostResult {
-                value: HostValue::Null(Default::default()),
-                ..Default::default()
-            };
+            return null();
         };
         let source = {
             let owner = document.borrow();
@@ -385,10 +450,7 @@ pub(super) fn FrameReader(
             doc.FindNodeById(id).and_then(|node| doc.ContentFrame(node))
         };
         let Some(source) = source else {
-            return HostResult {
-                value: HostValue::Null(Default::default()),
-                ..Default::default()
-            };
+            return null();
         };
         if source.IsRemoteFrame() {
             return HostResult::Failure(
@@ -399,311 +461,37 @@ pub(super) fn FrameReader(
         let Some(frame) = domain.Frame(source.State().Identity()) else {
             return HostResult::Failure(JavaScriptExceptionKind::kTypeError, "detached LocalFrame");
         };
-        let current_window = frame.DomWindow();
-        let window = match current_window {
-            Some(window) => window,
-            None => {
-                let Some(factory) = domain.script_factory.get() else {
-                    return HostResult::Failure(
-                        JavaScriptExceptionKind::kTypeError,
-                        "LocalFrame ScriptController unavailable",
-                    );
+        let window = match frame.EnsureWindowInHost(host) {
+            Ok(window) => window,
+            Err(error) => {
+                return HostResult {
+                    exception: Some(error),
+                    ..Default::default()
                 };
-                let Some(runtime) = frame.runtime.borrow().clone() else {
-                    return HostResult::Failure(
-                        JavaScriptExceptionKind::kTypeError,
-                        "LocalFrame Document unavailable",
-                    );
-                };
-                let window = match factory.CreateWindowInHost(&frame, runtime.clone(), host) {
-                    Ok(window) => window,
-                    Err(error) => {
-                        return HostResult {
-                            exception: Some(error),
-                            ..Default::default()
-                        };
-                    }
-                };
-                runtime.SetWindow(window.clone());
-                frame
-                    .domain
-                    .upgrade()
-                    .expect("live child input domain")
-                    .BindChildEventHandler(frame.state.Identity());
-                window
             }
         };
         if property == FrameProperty::ContentDocument {
+            let Some(realm) = window.Realm() else {
+                return null();
+            };
             return script_runner::window_proxy::ContentDocument(
                 host,
                 &document,
                 &window.document,
-                window.ChildRealm(),
+                &realm,
             );
         }
-        let existing = frame.navigation.borrow().proxy.clone();
-        if let Some(proxy) = existing {
-            return HostResult {
-                value: proxy,
-                ..Default::default()
-            };
-        }
-        // The proxy has stable Frame identity across Document commits; the
-        // frame keeps it (LocalFrame's WindowProxyManager).
-        let result = script_runner::window_proxy::CreateWindowProxy(
+        // The proxy has stable Frame identity across Document commits.
+        frame.WindowProxyManager().GetWindowProxy(
             host,
-            Rc::new(FrameWindowProxyTarget(Rc::downgrade(&frame))),
+            frame.clone() as Rc<dyn script_runner::window_proxy::WindowProxyTarget>,
             Rc::downgrade(&document),
-        );
-        if result.Succeeded() {
-            frame.navigation.borrow_mut().proxy = Some(result.value.clone());
-        }
-        result
+        )
     })
-}
-/// WebIDL Window conversion uses the existing Frame's Window/proxy identity,
-/// without reading author properties or creating another Window registry.
-pub(super) fn WindowViewConverter(
-    domain: Weak<FrameTree>,
-) -> webapi::dom_bindings::DOMWindowViewConverter {
-    Rc::new(move |value, host| {
-        let domain = domain.upgrade()?;
-        let factory = domain.script_factory.get()?;
-        if let Some(root) = factory.RootInteraction() {
-            if let Some(realm) = root.WindowRealm() {
-                let mut same = false;
-                host.WithRealm(&realm, &mut |host| {
-                    let global = host.GlobalObject();
-                    same = host.IsSameObject(value, &global);
-                })
-                .ok()?;
-                if same {
-                    return root.WindowView();
-                }
-            }
-        }
-        for frame in domain.frames.borrow().values() {
-            let Some(window) = frame.DomWindow() else {
-                continue;
-            };
-            let navigation = frame.navigation.borrow();
-            if navigation
-                .proxy
-                .as_ref()
-                .is_some_and(|proxy| host.IsSameObject(value, proxy))
-            {
-                return window.interaction.WindowView();
-            }
-            let mut same = false;
-            host.WithRealm(window.ChildRealm(), &mut |host| {
-                let global = host.GlobalObject();
-                same = host.IsSameObject(value, &global);
-            })
-            .ok()?;
-            if same {
-                return window.interaction.WindowView();
-            }
-        }
-        None
-    })
-}
-pub(super) fn WindowViewProjector(
-    domain: Weak<FrameTree>,
-) -> webapi::dom_bindings::DOMWindowViewProjector {
-    Rc::new(move |view| {
-        let domain = domain.upgrade()?;
-        let factory = domain.script_factory.get()?;
-        if let Some(root) = factory.RootInteraction() {
-            if root
-                .WindowView()
-                .is_some_and(|current| Rc::ptr_eq(view, &current))
-            {
-                return Some(
-                    factory
-                        .RootDOMBindings()?
-                        .borrow()
-                        .HostObjectNamespace()?
-                        .Wrap(HostValue::Object(
-                            javascript::javascript_runtime::HostObjectRef { id: 0 },
-                        )),
-                );
-            }
-        }
-        for frame in domain.frames.borrow().values() {
-            let Some(window) = frame.DomWindow() else {
-                continue;
-            };
-            let navigation = frame.navigation.borrow();
-            if window
-                .interaction
-                .WindowView()
-                .is_some_and(|current| Rc::ptr_eq(view, &current))
-            {
-                if let Some(proxy) = navigation.proxy.as_ref() {
-                    return Some(proxy.clone());
-                }
-                return Some(
-                    window
-                        .web_api
-                        .DOMBindings()
-                        .borrow()
-                        .HostObjectNamespace()?
-                        .Wrap(HostValue::Object(
-                            javascript::javascript_runtime::HostObjectRef { id: 0 },
-                        )),
-                );
-            }
-        }
-        // DOMWindow::Wrap (dom_window.cc:248-260) returns null when the native
-        // Window no longer has a Frame and no existing wrapper was retained.
-        Some(HostValue::Null(Default::default()))
-    })
-}
-/// The WindowProxy target of a frame: its current Window.
-struct FrameWindowProxyTarget(Weak<LocalFrame>);
-impl script_runner::window_proxy::WindowProxyTarget for FrameWindowProxyTarget {
-    fn CurrentWindow(&self) -> Result<(Rc<DocumentEngine>, JavaScriptRealm), &'static str> {
-        let frame = self.0.upgrade().ok_or("detached WindowProxy")?;
-        let window = frame
-            .DomWindow()
-            .ok_or("WindowProxy has no current Window")?;
-        Ok((window.document.clone(), window.ChildRealm().clone()))
-    }
 }
 
-impl FrameTree {
-    pub(super) fn QueueOwnerLoadEvent(
-        &self,
-        frame: &Rc<LocalFrame>,
-        delay: Option<dom::load_event_delay_count::LoadEventDelayLease>,
-    ) {
-        let Some(owner) = frame.state.Owner() else {
-            return;
-        };
-        let Some(document) = self.Document(frame.parent) else {
-            return;
-        };
-        let Some(factory) = self.script_factory.get() else {
-            return;
-        };
-        let (window, bindings, engine) = if frame.parent == self.root {
-            let (Some(window), Some(bindings), Some(interaction)) = (
-                factory.RootWindowBindings(),
-                factory.RootDOMBindings(),
-                factory.RootInteraction(),
-            ) else {
-                return;
-            };
-            (window, bindings, interaction.Engine().clone())
-        } else {
-            let Some(parent) = self.Frame(frame.parent) else {
-                return;
-            };
-            let Some(window) = parent.DomWindow() else {
-                return;
-            };
-            (
-                window.web_api.WindowBindings().clone(),
-                window.web_api.DOMBindings().clone(),
-                window.interaction.Engine().clone(),
-            )
-        };
-        let domain = frame.domain.clone();
-        window.borrow_mut().EnqueueTaskWithRuntime(
-            Box::new(move |runtime, realm| {
-                let _delay = delay;
-                let present = document
-                    .borrow()
-                    .GetDocument()
-                    .FindNodeById(owner.Id())
-                    .is_some();
-                if present {
-                    DispatchDOMEvent(
-                        &document,
-                        &bindings,
-                        &engine,
-                        &domain,
-                        owner.Id(),
-                        EventType::kLoad,
-                        runtime,
-                        realm,
-                    );
-                }
-            }),
-            None,
-        );
-    }
-}
-fn DispatchDOMEvent(
-    document: &DocumentEngine,
-    _bindings: &Rc<RefCell<DOMJavaScriptBindings>>,
-    engine: &interaction::Interaction<'static>,
-    domain: &Weak<FrameTree>,
-    id: u64,
-    kind: EventType,
-    runtime: &mut dyn JavaScriptRuntime,
-    realm: &JavaScriptRealm,
-) {
-    let owner = domain
-        .upgrade()
-        .and_then(|domain| domain.InteractionForDocument(&document.Handle()));
-    if let Some(owner) = owner {
-        runtime
-            .WithHostRuntime(realm, &mut |runtime| {
-                owner.WithScriptRuntime(runtime, |engine| {
-                    engine.DispatchNativeDOMEvent(
-                        LoadOrErrorEvent(engine, kind),
-                        id,
-                        &document.Handle(),
-                    );
-                });
-            })
-            .unwrap_or_else(|error| std::panic::panic_any(error));
-        return;
-    }
-    let runtime = RefCell::new(runtime);
-    let listeners = Rc::new(
-        |invocation: &EventListenerInvocation<'_>,
-         source_document: &interaction::mutation::InteractionDocument,
-         _: &interaction::output::InteractionDOMMutationEmitter| {
-            let Some(domain) = domain.upgrade() else {
-                return Default::default();
-            };
-            let Some(page) = domain.main_frame.Page() else {
-                return Default::default();
-            };
-            let Some(interaction) = domain.InteractionForDocument(source_document) else {
-                return Default::default();
-            };
-            interaction.DispatchListeners(
-                source_document,
-                invocation,
-                &mut **runtime.borrow_mut(),
-                realm,
-                &mut |error| page.client.borrow_mut().DidReportScriptError(error),
-            )
-        },
-    );
-    let event = LoadOrErrorEvent(engine, kind);
-    engine
-        .WithScopedListeners(listeners)
-        .DispatchNativeDOMEvent(event, id, &document.Handle());
-}
-// Source html_frame_owner_element.cc / html_script_element.cc callers:
-// DispatchEvent(*Event::Create(kLoad or kError)), a plain Event that neither
-// bubbles nor cancels. `kind` is kLoad, or kCustom for error.
-fn LoadOrErrorEvent(
-    engine: &interaction::Interaction<'_>,
-    kind: EventType,
-) -> interaction::events::EventRef {
-    use interaction::events::{Event, EventRef};
-    let clock = engine.Query().EventClock();
-    EventRef::new(Event::CreateWithType(
-        if kind == EventType::kLoad { "load" } else { "error" },
-        clock.as_ref(),
-    ))
-}
-
+/// FrameOwnerPolicy's credentialless attribute of the frame's owner element
+/// (html_iframe_element.cc), read from the parent Document.
 pub(super) fn FrameCredentialless(frame: &LocalFrame) -> bool {
     let Some(owner) = frame.state.Owner() else {
         return false;
@@ -716,71 +504,14 @@ pub(super) fn FrameCredentialless(frame: &LocalFrame) -> bool {
     doc.FindNodeById(owner.Id())
         .is_some_and(|node| doc.Node(node).FindAttribute("credentialless").is_some())
 }
-impl FrameWindow {
-    pub(super) fn RunTaskTurn(&self, milliseconds: f64) {
-        self.executor.WithRuntimeAndRealm(&mut |runtime, realm| {
-            self.web_api
-                .RunTaskTurn(runtime, realm, milliseconds, &mut |error| {
-                    if let Some(page) = self.frame.upgrade().and_then(|frame| frame.Page()) {
-                        page.client.borrow_mut().DidReportScriptError(error);
-                    }
-                });
-            runtime.PerformMicrotaskCheckpoint();
-        });
-    }
-}
-impl FrameTree {
-    pub(super) fn ChildTaskDeadline(&self, now: std::time::Instant) -> Option<std::time::Instant> {
-        if !self.form_state_tasks.borrow().is_empty() {
-            return Some(now);
-        }
-        if self
-            .frames
-            .borrow()
-            .values()
-            .any(|frame| frame.navigation.borrow().HasPendingNavigation())
-        {
-            return Some(now);
-        }
-        self.frames
-            .borrow()
-            .values()
-            .filter_map(|frame| {
-                frame
-                    .DomWindow()
-                    .and_then(|window| window.web_api.NextTaskDeadline(now))
-            })
-            .min()
-    }
-}
 
-impl FrameTree {
-    /// Resolve the actual Document's current Window through the original Frame
-    /// registry. No DOM/layout projection or borrowed registry entry crosses JS.
-    pub(crate) fn InteractionForDocument(
-        &self,
-        document: &interaction::mutation::InteractionDocument,
-    ) -> Option<Rc<crate::interaction_services::PageInteraction>> {
-        // The main frame's current Document: its interaction owner is
-        // published before its Window, so it is read from the Document.
-        if let Some(main) = self.main_frame.CurrentDocument() {
-            if Rc::ptr_eq(&main.document.Handle(), document) {
-                return main
-                    .popup_interaction
-                    .borrow()
-                    .upgrade()
-                    .filter(|owner| owner.OwnsDocument(document));
-            }
-        }
-        for frame in self.frames.borrow().values() {
-            // The Window of the frame's current Document.
-            if let Some(window) = frame.DomWindow() {
-                if window.interaction.OwnsDocument(document) {
-                    return Some(window.interaction.clone());
-                }
-            }
-        }
-        None
+impl Page {
+    /// Navigation.traverseTo(key) from the host: the main frame's Window's
+    /// Navigation API.
+    pub fn TraverseToHistoryEntry(&self, key: &str) -> bool {
+        self.MainFrame()
+            .DomWindow()
+            .is_some_and(|window| window.navigation.TraverseToHistoryEntry(key))
     }
 }
 

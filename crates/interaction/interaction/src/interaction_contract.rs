@@ -39,8 +39,6 @@ pub struct FormSubmissionParameters {
     pub enctype: String,
 }
 
-/// The DefaultActionsUnit's synchronous FrameLoader preparation (C6b).
-pub use interaction_default::default_actions_unit::FormNavigationPreparation;
 #[derive(Clone, Debug)]
 pub struct PreparedFormSubmission {
     pub token: crate::input_type::FormSubmissionToken,
@@ -56,7 +54,6 @@ pub enum InteractionEffect {
     NotifyHistoryUserActivation(interaction_input::base::time::time::TimeTicks),
     ConsumeHistoryUserActivation,
     CaptureMouseEventsToWidget(bool),
-    PrepareFormSubmission(PreparedFormSubmission),
     SubmitForm {
         parameters: FormSubmissionParameters,
         entries: Rc<interaction_event_dispatch::core::fileapi::form_data::FormData>,

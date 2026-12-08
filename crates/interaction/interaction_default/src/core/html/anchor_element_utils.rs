@@ -5,11 +5,11 @@ pub use dom_values::anchor_element_utils::ParseRelAttribute;
 
 // Source .cc:43-97,120-194,233-277; PingLoader.cc:132-169.
 // The helpers read the anchor's own Document (GetDocument() in the source:
-// URL completion, SecurityContext, ad and sandbox state) directly; only the
-// frame-tree, loader, network and NavigationApi leaves cross the
-// AnchorNavigationHost.
+// URL completion, SecurityContext, ad and sandbox state) directly; the
+// frame-tree, loader, network and NavigationApi leaves go to the anchor
+// frame's LocalFrameClient (`AnchorFrame::Client`).
 use crate::bindings::core::v8::script_promise::ScriptInvocation;
-use crate::core::html::html_anchor_element::AnchorNavigationHost;
+use crate::core::html::html_anchor_element::AnchorFrame;
 use crate::core::loader::resource_request::*;
 use dom::DOM;
 use interaction_event_dispatch::core::dom::events::event::EventTargetRef;
@@ -20,18 +20,10 @@ pub enum NavigateDispatchResult {
     Abort,
     Intercept,
 }
-/// Precise required NavigationApi entrypoints, never an automatic Continue.
-/// Owner translation: core/navigation_api/navigation_api.cc:715-1003,1043-1110
-/// DispatchNavigateEvent and InformAboutCanceledNavigation. Script event/promise
-/// and HistoryItem owners must be admitted together with this capability.
-pub trait AnchorNavigationApi {
-    fn DispatchNavigateEvent(
-        &self,
-        invocation: &dyn ScriptInvocation,
-        params: DownloadNavigateEventParams,
-    ) -> NavigateDispatchResult;
-    fn InformAboutCanceledNavigationDropped(&self, invocation: &dyn ScriptInvocation);
-}
+/// The download navigate event NavigationApi::DispatchNavigateEvent takes
+/// (anchor_element_utils.cc HandleDownloadAttribute; navigation_api.cc:
+/// 715-1003). The Window's NavigationApi answers precisely, never an
+/// automatic Continue, through LocalFrameClient::DispatchNavigateEvent.
 pub struct DownloadNavigateEventParams {
     pub url: String,
     pub source_element: EventTargetRef,
@@ -120,7 +112,7 @@ fn HasArchive() -> bool {
 }
 
 pub fn ShouldInterveneDownloadByFramePolicy(
-    e: &dyn AnchorNavigationHost,
+    e: &dyn AnchorFrame,
     document: &RefCell<DOM>,
 ) -> bool {
     CountUse("DownloadPrePolicyCheck");
@@ -149,7 +141,7 @@ pub fn ShouldInterveneDownloadByFramePolicy(
 }
 pub fn HandleDownloadAttribute(
     invocation: &dyn ScriptInvocation,
-    e: &dyn AnchorNavigationHost,
+    e: &dyn AnchorFrame,
     document: &RefCell<DOM>,
     source: EventTargetRef,
     download: &str,
@@ -170,7 +162,7 @@ pub fn HandleDownloadAttribute(
 }
 pub fn HandleDownloadAttributeWithInvocation(
     invocation: Option<&dyn ScriptInvocation>,
-    e: &dyn AnchorNavigationHost,
+    e: &dyn AnchorFrame,
     document: &RefCell<DOM>,
     source: EventTargetRef,
     download: &str,
@@ -187,7 +179,8 @@ pub fn HandleDownloadAttributeWithInvocation(
         return;
     }
     if let Some(invocation) = invocation {
-        if e.NavigationApi().DispatchNavigateEvent(
+        let client = e.Client();
+        if client.DispatchNavigateEvent(
             invocation,
             DownloadNavigateEventParams {
                 url: url.into(),
@@ -199,8 +192,7 @@ pub fn HandleDownloadAttributeWithInvocation(
         {
             return;
         }
-        e.NavigationApi()
-            .InformAboutCanceledNavigationDropped(invocation);
+        client.InformAboutCanceledNavigationDropped(invocation);
     }
     let mut policy = request.Read(|r| r.referrer_policy);
     if policy == ReferrerPolicy::Default {
@@ -218,7 +210,7 @@ pub fn HandleDownloadAttributeWithInvocation(
         r.referrer = referrer;
         r.referrer_policy = policy;
     });
-    e.DownloadURL(request);
+    e.Client().DownloadURL(request);
 }
 pub fn ReferrerPolicyFromStringLegacy(value: &str) -> Option<ReferrerPolicy> {
     // SecurityPolicy.cc:245-301: no whitespace trimming, legacy aliases admitted.
@@ -252,7 +244,7 @@ pub fn ReferrerPolicyForAttribute(value: &str, relations: u32) -> Option<Referre
     ReferrerPolicyFromStringLegacy(value)
 }
 pub fn SendPings(
-    e: &dyn AnchorNavigationHost,
+    e: &dyn AnchorFrame,
     document: &RefCell<DOM>,
     invocation: Option<&dyn ScriptInvocation>,
     destination: &str,
@@ -287,7 +279,7 @@ pub fn SendPings(
     }
 }
 pub fn SendLinkAuditPing(
-    e: &dyn AnchorNavigationHost,
+    e: &dyn AnchorFrame,
     document: &RefCell<DOM>,
     invocation: Option<&dyn ScriptInvocation>,
     ping: &str,
@@ -319,5 +311,5 @@ pub fn SendLinkAuditPing(
         r.referrer_policy = ReferrerPolicy::Never;
         r.context = RequestContext::Ping;
     });
-    e.FetchLinkAuditPing(invocation, request);
+    e.Client().FetchLinkAuditPing(invocation, request);
 }
