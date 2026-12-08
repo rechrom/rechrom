@@ -56,8 +56,9 @@ impl<'a> LayoutQuery<'a> {
         self.engine.Output()
     }
 
-    /// The constraint space (frame/viewport values) the last
-    /// `LayoutMutation::Constraints` installed.
+    /// Layout's own constraint space: the frame and viewport values its
+    /// typed environment doors (`SetLayoutSize`, `SetFrameEnvironment`,
+    /// `ImagesChanged`, `CanvasesChanged`, ...) installed.
     #[inline]
     pub fn GetConstraints(self) -> &'a ConstraintSpace {
         self.engine.GetConstraints()

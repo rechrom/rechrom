@@ -38,6 +38,11 @@ impl CSSFontSelector {
         }
     }
 
+    /// CSSFontSelector's FontCache: the handle this selector asks.
+    pub(crate) fn FontEngine(&self) -> &font_engine::FontEngineHandle {
+        &self.font_engine
+    }
+
     /// The pending flag for the caller's font-metrics retry, cleared.
     pub(crate) fn TakeMetricsPending(&self) -> bool {
         self.metrics_pending.replace(false)

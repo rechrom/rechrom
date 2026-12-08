@@ -11,7 +11,7 @@ use dom::{Document, DOM};
 use image_resource::{
     ContainerKey, DocumentImageMutation, DocumentPaintContent, PaintImageContent,
 };
-use layout::values::{ConstraintSpace, FontFace, PaintImage};
+use layout::values::{ConstraintSpace, FontFace, FrameEnvironment, PaintImage};
 use foundation::LifecycleInvalidation;
 pub use raw_resource_fetcher::RawResourceFetchOptions;
 use loader::fetch::{DecodedImageResource, ResourceFetcher};
@@ -188,7 +188,6 @@ pub struct ResponsiveImageInput {
 pub type PreloadImageSelector =
     dyn Fn(
         &ResponsiveImageInput,
-        &ConstraintSpace,
         &dyn Fn(&str) -> bool,
     ) -> Option<dom::persistent_document::ResponsiveImageSelection>;
 
@@ -196,7 +195,6 @@ pub type ResponsiveImageSelector =
     dyn Fn(
         &Document,
         usize,
-        &ConstraintSpace,
         &dyn Fn(&str) -> bool,
     ) -> Option<dom::persistent_document::ResponsiveImageSelection>;
 
@@ -215,6 +213,12 @@ pub struct DocumentResourceFetcher {
     engine: Rc<ResourceFetcher>,
     allow_stale_resources: std::cell::Cell<bool>,
     document: Rc<RefCell<DOM>>,
+    /// The Document's resource catalog and the FontCache it registers web
+    /// fonts with (ImageResourceContent's PaintImages, FontFaceCache's
+    /// faces, the device scale image decodes read). The fetcher's own state:
+    /// the frame hands Layout each catalog through its typed doors
+    /// (`LayoutMutation::ImagesChanged`, `FontCatalogChanged`), and the
+    /// Page's environment arrives through `SetFrameEnvironment`.
     constraints: Rc<RefCell<ConstraintSpace>>,
     base_url: RefCell<Rc<dom::document_base_url::DocumentURLValue>>,
     image_request_urls: RefCell<HashMap<String, Rc<ImageResourceRequestFacts>>>,
@@ -230,7 +234,7 @@ pub struct DocumentResourceFetcher {
     document_image_sources: RefCell<HashMap<u64, String>>,
     responsive_image_selector: RefCell<Option<Rc<ResponsiveImageSelector>>>,
     preload_image_selector: RefCell<Option<Rc<PreloadImageSelector>>>,
-    preload_media_matcher: RefCell<Option<Rc<dyn Fn(&str, &ConstraintSpace) -> bool>>>,
+    preload_media_matcher: RefCell<Option<Rc<dyn Fn(&str) -> bool>>>,
     pending_fonts: RefCell<Vec<PendingFontFace>>,
     font_loading: font_face_resources::FontFetchContext,
 }
@@ -259,11 +263,11 @@ impl DocumentResourceFetcher {
     pub fn ForChildDocument(
         &self,
         document: Rc<RefCell<DOM>>,
-        constraints: Rc<RefCell<ConstraintSpace>>,
+        environment: &FrameEnvironment,
         base_url: String,
     ) -> (Rc<Self>, Rc<ResourceFetcher>) {
         let engine = self.engine.ForDocument(base_url.clone());
-        let fetcher = self.ForChildDocumentWithFetcher(engine.clone(), document, constraints);
+        let fetcher = self.ForChildDocumentWithFetcher(engine.clone(), document, environment);
         (fetcher, engine)
     }
     /// The request context a child navigation uses before its Document
@@ -278,11 +282,11 @@ impl DocumentResourceFetcher {
         &self,
         engine: Rc<ResourceFetcher>,
         document: Rc<RefCell<DOM>>,
-        constraints: Rc<RefCell<ConstraintSpace>>,
+        environment: &FrameEnvironment,
     ) -> Rc<Self> {
-        let fetcher = Rc::new(Self::WithEngine(engine, document, constraints));
+        let fetcher = Rc::new(Self::WithEngine(engine, document, environment));
         // Share stateless selection services; each receiving FetchContext still
-        // reads its own Document, constraints, policy and pending requests.
+        // reads its own Document, catalog, policy and pending requests.
         *fetcher.responsive_image_selector.borrow_mut() =
             self.responsive_image_selector.borrow().clone();
         *fetcher.preload_image_selector.borrow_mut() = self.preload_image_selector.borrow().clone();
@@ -313,17 +317,38 @@ impl DocumentResourceFetcher {
     pub fn MemoryDiagnostics(&self) -> loader::fetch::ResourceMemoryDiagnostics {
         self.engine.MemoryDiagnostics()
     }
+    /// The Document's resource catalog after the Page's environment changed
+    /// (Page::SetDeviceScaleFactor / Settings, or a new outermost Document's
+    /// FontCache): the device scale its decodes read and the FontCache and
+    /// query outbox its font faces register with.
+    pub fn SetFrameEnvironment(&self, environment: &FrameEnvironment) {
+        let mut space = self.constraints.borrow_mut();
+        space.ApplyFrameEnvironment(environment);
+        if let Some(engine) = &environment.font_engine {
+            space.fonts = engine.with_mut(|engine| engine.ResolvedFaces());
+        }
+    }
+    /// ImageResourceContent's current catalog of this Document (shared by
+    /// reference count), for `LayoutMutation::ImagesChanged`.
+    pub fn Images(&self) -> Arc<[PaintImage]> {
+        Arc::clone(&self.constraints.borrow().images)
+    }
+    /// The system-font query outbox the Document's web fonts register with.
+    pub fn FontQueries(&self) -> Option<font_engine::system::FontQueryCollector> {
+        self.constraints.borrow().font_queries.clone()
+    }
     pub fn WithEngine(
         engine: Rc<ResourceFetcher>,
         document: Rc<RefCell<DOM>>,
-        constraints: Rc<RefCell<ConstraintSpace>>,
+        environment: &FrameEnvironment,
     ) -> Self {
+        let constraints = Rc::new(RefCell::new(ConstraintSpace::default()));
         let base_url = document.borrow().GetDocument().BaseURL();
         let raw_fetch = raw_resource_fetcher::RawFetchContext::new(
             document.borrow().GetDocument(),
             engine.FetchContextDetachedState(),
         );
-        Self {
+        let fetcher = Self {
             allow_stale_resources: std::cell::Cell::new(false),
             raw_fetch,
             html_images: Default::default(),
@@ -349,7 +374,9 @@ impl DocumentResourceFetcher {
             preload_media_matcher: RefCell::new(None),
             pending_fonts: RefCell::new(Vec::new()),
             font_loading: font_face_resources::FontFetchContext::default(),
-        }
+        };
+        fetcher.SetFrameEnvironment(environment);
+        fetcher
     }
     pub fn ImageResourceRequest(&self, source: &str) -> Option<Rc<ImageResourceRequestFacts>> {
         self.image_request_urls.borrow().get(source).cloned()
@@ -456,7 +483,7 @@ impl DocumentResourceFetcher {
     pub fn SetPreloadImageSelector(&self, selector: Rc<PreloadImageSelector>) {
         *self.preload_image_selector.borrow_mut() = Some(selector);
     }
-    pub fn SetPreloadMediaMatcher(&self, matcher: Rc<dyn Fn(&str, &ConstraintSpace) -> bool>) {
+    pub fn SetPreloadMediaMatcher(&self, matcher: Rc<dyn Fn(&str) -> bool>) {
         *self.preload_media_matcher.borrow_mut() = Some(matcher);
     }
     /// HTMLLinkElement's original media evaluation, using this loading owner's
@@ -477,7 +504,7 @@ impl DocumentResourceFetcher {
         self.preload_media_matcher
             .borrow()
             .as_ref()
-            .is_some_and(|matcher| matcher(query, &self.constraints.borrow()))
+            .is_some_and(|matcher| matcher(query))
     }
     /// Select using the scanner's predicted base without borrowing the DOM:
     /// the authoritative parser may currently own its arena. Cache reuse must
@@ -488,7 +515,6 @@ impl DocumentResourceFetcher {
         base_url_for_cache: &str,
     ) -> Option<dom::persistent_document::ResponsiveImageSelection> {
         let selector = self.preload_image_selector.borrow().clone()?;
-        let constraints = self.constraints.borrow();
         let is_loaded = |source: &str| {
             let Ok(url) = ResolveUrl(base_url_for_cache, source) else {
                 return false;
@@ -499,7 +525,7 @@ impl DocumentResourceFetcher {
                 ..Default::default()
             })
         };
-        selector(input, &constraints, &is_loaded)
+        selector(input, &is_loaded)
     }
     /// The parser lends its authoritative arena while handling the element;
     /// selection therefore must not borrow DocumentResourceFetcher's DOM facade.
@@ -523,11 +549,10 @@ impl DocumentResourceFetcher {
                     },
                 );
         };
-        let constraints = self.constraints.borrow();
         let is_loaded = |source: &str| {
             document.ImageResourceFor(source).is_some() || self.IsLoadedImageSource(source)
         };
-        selector(document, node, &constraints, &is_loaded)
+        selector(document, node, &is_loaded)
     }
     /// Run HTMLImageElement's responsive selector for one connected element.
     /// Parser/DOM mutation discovery calls this before starting the request so
@@ -1722,7 +1747,6 @@ impl DocumentResourceFetcher {
         fn image_node(
             d: &Document,
             i: usize,
-            constraints: &ConstraintSpace,
             selector: Option<&ResponsiveImageSelector>,
             is_loaded: &dyn Fn(&str) -> bool,
             _admitted: &HashSet<String>,
@@ -1739,7 +1763,7 @@ impl DocumentResourceFetcher {
                     || d.InputType(i) == Some(dom::persistent_document::DOMInputType::kImage)
             );
             let selection = if let Some(selector) = selector.filter(|_| n.IsHTMLElement("img")) {
-                selector(d, i, constraints, is_loaded)
+                selector(d, i, is_loaded)
             } else {
                 n.FindAttribute("src")
                     .filter(|attribute| !attribute.value.is_empty())
@@ -1756,7 +1780,6 @@ impl DocumentResourceFetcher {
             let owner = self.document.borrow();
             let d = owner.GetDocument();
             let admitted = self.loaded_image_sources.borrow();
-            let constraints = self.constraints.borrow();
             let mut seen = HashSet::new();
             let is_loaded = |source: &str| {
                 d.ImageResourceFor(source).is_some() || self.IsLoadedImageSource(source)
@@ -1840,7 +1863,6 @@ impl DocumentResourceFetcher {
                 image_node(
                     d,
                     node,
-                    &constraints,
                     selector.as_deref(),
                     &is_loaded,
                     &admitted,

@@ -113,25 +113,17 @@ fn PageView(frame: &LocalFrame) -> Option<PageViewState> {
         .is_ok_and(|client| client.AcceptsLoadDrops());
     // The outermost main frame's widget size (the Page's available size at
     // its layout zoom), as the non-located context menu reads it.
-    let widget_viewport_size = page
-        .constraints
-        .try_borrow()
-        .map(|constraints| {
-            gfx::Size::new(
-                (constraints.available_size.width * constraints.layout_zoom_factor).round() as i32,
-                (constraints.available_size.height * constraints.layout_zoom_factor).round() as i32,
-            )
-        })
-        .unwrap_or_default();
+    let widget_viewport_size = {
+        let size = page.MainFrame().View().layout_size.get();
+        let zoom = page.FrameEnvironment().layout_zoom_factor;
+        gfx::Size::new(
+            (size.width * zoom).round() as i32,
+            (size.height * zoom).round() as i32,
+        )
+    };
     // ChromeClient::GetScreenInfo and the preferred color scheme the cursor
     // reads; the native cursor size is part of it.
-    // (Not while the Page's constraints are being changed up the stack.)
-    let cursor_screen_info = page
-        .constraints
-        .try_borrow()
-        .is_ok()
-        .then(|| page.CursorScreenInfo())
-        .flatten();
+    let cursor_screen_info = page.CursorScreenInfo();
     // Page::GetSettings's editing behavior and the UI locale the embedder
     // installed.
     let text_settings = page
@@ -306,17 +298,16 @@ impl FrameHost for FrameViewHost {
         let page = local.Page().ok_or(FrameViewError::Detached)?;
         let page_view = PageView(&local).ok_or(FrameViewError::Detached)?;
         let (device_pixel_ratio, layout_zoom_factor) = {
-            let constraints = doc.constraints.try_borrow().map_err(|_| FrameViewError::Busy)?;
-            (constraints.device_pixel_ratio, constraints.layout_zoom_factor)
+            let environment = page.FrameEnvironment();
+            (environment.device_pixel_ratio, environment.layout_zoom_factor)
         };
         // LocalFrameView::Size: the local root's view is sized by the
-        // widget (the Page's available size); a child's view carries its own
-        // size.
+        // widget (its layout size); a child's view carries its own size.
         let physical_size = if local.IsLocalRoot() {
-            let constraints = page.constraints.try_borrow().map_err(|_| FrameViewError::Busy)?;
+            let size = doc.view.layout_size.get();
             foundation::PhysicalSize::new(
-                foundation::LayoutUnit::from_f64(constraints.available_size.width),
-                foundation::LayoutUnit::from_f64(constraints.available_size.height),
+                foundation::LayoutUnit::from_f64(size.width),
+                foundation::LayoutUnit::from_f64(size.height),
             )
         } else {
             let size = doc.view.size.get();

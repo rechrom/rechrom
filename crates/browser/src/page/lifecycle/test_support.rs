@@ -178,11 +178,27 @@ pub(crate) fn MediaValuesForLayout(
     preferred_color_scheme: style::PreferredColorScheme,
     forced_colors: style::media_queries::forced_colors::ForcedColors,
 ) -> MediaValuesCachedData {
-    MediaValuesCachedData::FromFrame(&super::FrameMediaFactsFor(
+    MediaValuesCachedData::FromFrame(&FixtureMediaFacts(
         constraints,
         preferred_color_scheme,
         forced_colors,
     ))
+}
+
+/// The fixture frame's media facts: its layout size and viewport under the
+/// environment half of `constraints`.
+fn FixtureMediaFacts(
+    constraints: &ConstraintSpace,
+    preferred_color_scheme: style::PreferredColorScheme,
+    forced_colors: style::media_queries::forced_colors::ForcedColors,
+) -> style::media_queries::FrameMediaFacts {
+    super::frame_environment::MediaFactsForLayoutSize(
+        constraints.available_size,
+        constraints.viewport,
+        &layout::values::FrameEnvironment::FromConstraintSpace(constraints),
+        preferred_color_scheme,
+        forced_colors,
+    )
 }
 
 // cpp: browser/browser.cc:1748-1758
@@ -192,7 +208,7 @@ pub(crate) fn MediaValuesForLayout(
 pub(crate) fn ResolveLayoutStyles(owner: &mut DOM, constraints: &ConstraintSpace) -> style::StyleEngine {
     let mut heap_scope = foundation::LayoutHeapScope::new();
     let mut engine = style::StyleEngine::WithFontEngine(owner, FixtureFontEngine(constraints));
-    let facts = super::FrameMediaFactsFor(
+    let facts = FixtureMediaFacts(
         constraints,
         style::PreferredColorScheme::kLight,
         style::media_queries::forced_colors::ForcedColors::kNone,

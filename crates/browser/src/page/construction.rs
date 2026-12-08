@@ -10,7 +10,7 @@ impl Page {
         loader: Rc<RefCell<dyn URLLoader>>,
         images: Rc<RefCell<dyn ImageDecoder>>,
         document_images: Rc<RefCell<dyn DocumentImageDecoder>>,
-        constraints: ConstraintSpace,
+        constraints: layout::values::ConstraintSpace,
         scripting: Option<ScriptEnvironment>,
         client: Option<Rc<RefCell<dyn PageClient>>>,
     ) -> Self {
@@ -29,7 +29,7 @@ impl Page {
         loader: Rc<RefCell<dyn URLLoader>>,
         images: Rc<RefCell<dyn ImageDecoder>>,
         document_images: Rc<RefCell<dyn DocumentImageDecoder>>,
-        constraints: ConstraintSpace,
+        constraints: layout::values::ConstraintSpace,
         mut scripting: Option<ScriptEnvironment>,
         client: Option<Rc<RefCell<dyn PageClient>>>,
         threads: PageThreads,
@@ -119,7 +119,7 @@ impl PageState {
         resource_engine: Rc<ResourceFetcher>,
         paint_engine: paint::PaintEngine,
         compositor_executors: (Arc<dyn executor::Executor>, Arc<dyn executor::Executor>),
-        constraints: ConstraintSpace,
+        constraints: layout::values::ConstraintSpace,
         client: Rc<RefCell<dyn PageClient>>,
         scripting: Option<ScriptEnvironment>,
     ) -> Rc<Self> {
@@ -136,7 +136,13 @@ impl PageState {
             compositor_executors.1.clone(),
         ));
         let raster_engine = compositor_input::NewPageRasterEngine();
-        let constraints = Rc::new(RefCell::new(constraints));
+        // The host's initial values: the Page's environment (one Arc every
+        // frame's Layout holds) and the main LocalFrameView's widget size.
+        let frame_environment =
+            Arc::new(layout::values::FrameEnvironment::FromConstraintSpace(&constraints));
+        let (main_layout_size, main_layout_viewport) =
+            (constraints.available_size, constraints.viewport);
+        drop(constraints);
         // The Page's one InteractionEngine, created with the Page as Blink's
         // Page-level controllers are (Page::Page: FocusController,
         // DragController, AutoscrollController; ChromeClient). Its
@@ -170,7 +176,7 @@ impl PageState {
             raster_engine,
             widget: widget::WebFrameWidget::new(),
             visual_viewport: visual_viewport::VisualViewport::new(),
-            constraints: constraints.clone(),
+            frame_environment: RefCell::new(frame_environment),
             platform_fonts,
             // The host's one object serves as the Page's ChromeClient and,
             // through the main frame's LocalFrameClientImpl, the main frame's
@@ -244,9 +250,13 @@ impl PageState {
         // The main LocalFrame: FrameLoader::Init with the host binding, then
         // its initial empty Document installed as a child frame's is.
         let main_frame = state.MainFrame().clone();
+        // WebFrameWidgetImpl::Resize: the widget sizes the local root's
+        // LocalFrameView before its first Document lays out.
+        main_frame.View().layout_size.set(main_layout_size);
+        main_frame.View().layout_viewport.set(main_layout_viewport);
         let web_client: Rc<RefCell<dyn WebLocalFrameClient>> = client;
         let main = main_frame
-            .InitMainFrame(resource_engine, constraints, web_client)
+            .InitMainFrame(resource_engine, web_client)
             .unwrap_or_else(|error| panic!("main LocalFrame initialization: {error:?}"));
         if state.window_agent.is_some() {
             let window = main_frame
@@ -270,7 +280,9 @@ impl PageState {
     /// the Page's validation bubble and frame flags, then every frame's
     /// StyleEngine binds the new main Document's CSSFontSelector.
     pub(super) fn DidCommitMainFrameDocument(self: &Rc<Self>) {
-        self.PublishPreparedDocumentInputs();
+        // The new outermost Document's FontCache becomes the Page
+        // environment's, which every frame's Layout reads.
+        self.SetFrameEnvironment(self.EnvironmentForDocument(&self.MainDocument()));
         self.interaction_engine
             .Focus()
             .ValidationMessageClient()
@@ -302,7 +314,7 @@ impl PageState {
     }
 
     #[cfg(test)]
-    pub(super) fn new(constraints: ConstraintSpace, client: Rc<RefCell<dyn PageClient>>) -> Rc<Self> {
+    pub(super) fn new(constraints: layout::values::ConstraintSpace, client: Rc<RefCell<dyn PageClient>>) -> Rc<Self> {
         struct NoNetwork;
         impl URLLoader for NoNetwork {
             fn Load(

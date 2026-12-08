@@ -120,7 +120,7 @@ impl Page {
         browser_gesture_dispatch_id: Option<u64>,
     ) -> io::Result<()> {
         self.MainThreadEventQueue()
-            .SetWidgetScale(self.state.constraints.borrow().layout_zoom_factor as f32);
+            .SetWidgetScale(self.state.FrameEnvironment().layout_zoom_factor as f32);
         self.MainThreadEventQueue().SetHasPointerRawUpdateEventHandlers(
             self.MainWindow()
                 .is_some_and(|scripts| scripts.HasPointerRawUpdateEventHandlers()),
@@ -456,8 +456,7 @@ impl Page {
             // frame span carries the headline counts for attribution.
             let fonts = self
                 .state
-                .constraints
-                .borrow()
+                .FrameEnvironment()
                 .font_engine
                 .clone()
                 .map(|engine| engine.with_mut(|engine| engine.TakeMetrics()))

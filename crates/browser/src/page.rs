@@ -59,7 +59,7 @@ use layout::result::LayoutResultHandle;
 use layout::lifecycle::LayoutUpdateKind;
 use layout::result::{LayoutPaintOutput, PaintFragmentCursor};
 use layout::{
-    values::{DocumentSelection, ConstraintSpace, Offset, Color},
+    values::{DocumentSelection, Offset, Color},
     result::{FragmentKind, PaintResources},
 };
 pub use loader::LoaderStatus;
@@ -682,29 +682,6 @@ impl ResourceReferenceDirty {
     }
 }
 
-/// CSSFontSelector inputs belong to one Document. ConstraintSpace also holds
-/// the surviving Frame viewport, so installation publishes only these small
-/// font aliases; preparing a replacement cannot mutate the old selector.
-pub(super) struct PageDocumentFontInputs {
-    engine: font_engine::FontEngineHandle,
-    queries: Option<font_engine::system::FontQueryCollector>,
-    faces: font_engine::description::FontFaceCatalog,
-    pending: Cell<bool>,
-}
-impl PageDocumentFontInputs {
-    pub(super) fn Initial(constraints: &ConstraintSpace) -> Self {
-        Self {
-            engine: constraints
-                .font_engine
-                .clone()
-                .expect("initial Document font owner"),
-            queries: constraints.font_queries.clone(),
-            faces: constraints.fonts.clone(),
-            pending: Cell::new(false),
-        }
-    }
-}
-
 struct PagePaintLifecycle(Rc<dom::document_lifecycle::DocumentLifecycle>);
 /// Lease `document` to Layout for a synchronous read outside the Layout and
 /// Paint doors (hit testing, geometry, scroll and selection queries over
@@ -769,7 +746,10 @@ struct PageState {
     widget: widget::WebFrameWidget,
     /// Page::GetVisualViewport.
     visual_viewport: visual_viewport::VisualViewport,
-    constraints: Rc<RefCell<ConstraintSpace>>,
+    /// The Page's FrameEnvironment (ChromeClient ScreenInfo, Settings and the
+    /// outermost Document's FontCache), one `Arc` every frame's Layout holds
+    /// (`PageState::SetFrameEnvironment`).
+    frame_environment: RefCell<Arc<layout::values::FrameEnvironment>>,
     platform_fonts: font_engine::description::FontFaceCatalog,
     /// The Page's ChromeClient (chrome_client.h, `Page::GetChromeClient`).
     view_client: Rc<RefCell<dyn WebViewClient>>,
@@ -1051,7 +1031,7 @@ impl PageState {
     fn CursorScreenInfo(&self) -> Option<interaction::embedder::hit_test::CursorScreenInfo> {
         Some(interaction::embedder::hit_test::CursorScreenInfo {
             host_metrics: interaction::embedder::hit_test::ResidentCursorHostMetrics {
-                device_scale_factor: self.constraints.borrow().device_pixel_ratio as f32,
+                device_scale_factor: self.FrameEnvironment().device_pixel_ratio as f32,
                 system_cursor_size_dip: self.system_cursor_size_dip.get()?,
             },
             preferred_color_scheme: match self.preferred_color_scheme.get() {
@@ -1084,19 +1064,6 @@ impl PageState {
         ))
     }
 
-    pub(super) fn PublishPreparedDocumentInputs(&self) {
-        let main = self.MainDocument();
-        let inputs = main.DocumentFontInputs();
-        if inputs.pending.replace(false) {
-            let mut constraints = self.constraints.borrow_mut();
-            constraints.images = Default::default();
-            constraints.canvases = Default::default();
-            constraints.fullscreen_element_blocks_layout_view_scroll = false;
-            constraints.font_engine = Some(inputs.engine.clone());
-            constraints.font_queries = inputs.queries.clone();
-            constraints.fonts = inputs.faces.clone();
-        }
-    }
     fn DocumentLifecycle(&self) -> Rc<dom::document_lifecycle::DocumentLifecycle> {
         self.MainDocument().document.borrow().GetDocument().Lifecycle().clone()
     }
@@ -1213,9 +1180,7 @@ impl PageState {
 
     fn ResizeLayoutViewport(&self, m: document::ViewportMutation) {
         self.EndAnimationPaintBatch();
-        let invalidation = self
-            .MainDocument().document
-            .ResizeViewport(&mut self.constraints.borrow_mut(), m.size);
+        let invalidation = self.MainDocument().ResizeLayoutViewport(m.size);
         // LocalFrameView::SetLayoutSizeInternal -> Document::
         // LayoutViewportWasResized / MediaQueryAffectingValueChanged(
         // kViewport) (core/frame/local_frame_view.cc:4075-4085;
@@ -1243,7 +1208,7 @@ impl PageState {
 
 // The frame environment's change points into each Document's StyleEngine
 // (StyleMutation::{FontMetricsChanged, ThemeChanged, MediaChanged}). Each
-// writer of an underlying fact (ConstraintSpace size, device scale and zoom,
+// writer of an underlying fact (LocalFrameView size, device scale and zoom,
 // preferred color scheme, forced colors) calls the matching method right
 // after its write, as Blink's writers call StyleEngine::
 // MediaQueryAffectingValueChanged / PlatformColorsChanged. A Page-wide fact
@@ -1289,11 +1254,7 @@ impl PageState {
             };
             // The frame's media facts carry LayoutTheme's platform inputs;
             // StyleEngine restyles only on a real change.
-            let facts = crate::page::lifecycle::FrameMediaFactsFor(
-                &doc.constraints.borrow(),
-                self.preferred_color_scheme.get(),
-                self.forced_colors.get(),
-            );
+            let facts = doc.MediaFacts(self);
             let invalidation = doc.style.borrow_mut().Apply(
                 &mut doc.document.borrow_mut(),
                 style::mutation::StyleMutation::FrameMediaChanged(&facts),
@@ -1565,10 +1526,12 @@ impl Page {
             .WindowAgent()
             .and_then(|agent| agent.MemoryDiagnostics())
             .map_or((None, None), |(js, host)| (js, Some(host)));
-        let constraints = self.state.constraints.borrow();
+        let images = main
+            .Resources()
+            .expect("the main frame's Document has its fetcher")
+            .Images();
         let mut seen = std::collections::HashSet::new();
-        let unique_bitmap_capacity = constraints
-            .images
+        let unique_bitmap_capacity = images
             .iter()
             .filter_map(|image| {
                 if let image_resource::PaintImageContent::Bitmap(pixels) = &image.content {
@@ -1602,7 +1565,7 @@ impl Page {
                 .Resources()
                 .expect("the main frame's Document has its fetcher")
                 .MemoryDiagnostics(),
-            catalog_images: constraints.images.len(),
+            catalog_images: images.len(),
             unique_bitmap_capacity,
         };
         diagnostics
@@ -1722,12 +1685,13 @@ impl Page {
     pub(crate) fn SetSystemFontProvider(&mut self, mut provider: Box<dyn font_engine::system::SystemFontProvider>) {
         // FontCache::Invalidate: the Document's FontEngine and the new
         // provider advance to the next context together.
-        let engine = self.state.constraints.borrow().font_engine.clone();
+        // Layout reads the new resolved faces at its next pass
+        // (LayoutMutation::FontCatalogChanged).
+        let engine = self.state.FrameEnvironment().font_engine.clone();
         if let Some(engine) = engine {
             engine
                 .with_mut(|engine| engine.SystemFontEnvironmentChanged(&mut *provider))
                 .expect("font environment mutation");
-            self.state.constraints.borrow_mut().fonts = engine.with_mut(|engine| engine.ResolvedFaces());
         }
         *self.state.system_fonts.borrow_mut() = provider;
         self.state.InvalidateLayoutOutput();
@@ -1743,14 +1707,13 @@ impl Page {
     pub fn SystemFontsChanged(&mut self) {
         // FontCache::Invalidate for the Document's FontEngine and the
         // Page's provider.
-        let engine = self.state.constraints.borrow().font_engine.clone();
+        let engine = self.state.FrameEnvironment().font_engine.clone();
         if let Some(engine) = engine {
             engine
                 .with_mut(|engine| {
                     engine.SystemFontEnvironmentChanged(&mut **self.state.system_fonts.borrow_mut())
                 })
                 .expect("font environment mutation");
-            self.state.constraints.borrow_mut().fonts = engine.with_mut(|engine| engine.ResolvedFaces());
         }
         self.state.InvalidateLayoutOutput();
         self.state.MainDocument().document.borrow_mut().InvalidateLayoutGeometry();
@@ -1776,17 +1739,22 @@ impl Page {
         }
         if self.state.preferred_color_scheme.replace(preference) != preference {
             {
-                let mut constraints = self.state.constraints.borrow_mut();
-                constraints.preferred_color_scheme =
-                    u8::from(preference == PreferredColorScheme::kDark);
-                let invalidated = self
-                    .state
-                    .MainDocument().layout
+                let main = self.state.MainDocument();
+                let images = main
+                    .Resources()
+                    .map(|resources| resources.Images())
+                    .unwrap_or_else(|| Arc::from(Vec::new()));
+                let invalidated = main
+                    .layout
                     .borrow_mut()
                     .Resources()
-                    .NotifyDocumentImageEnvironmentChanged(&constraints.images);
+                    .NotifyDocumentImageEnvironmentChanged(&images);
                 self.document_image_environment_dirty |= invalidated != 0;
             }
+            self.state.UpdateFrameEnvironment(|environment| {
+                environment.preferred_color_scheme =
+                    u8::from(preference == PreferredColorScheme::kDark);
+            });
             // Page::SetPreferredColorScheme -> LocalFrame::
             // MediaQueryAffectingValueChangedForLocalSubtree.
             self.state.MediaQueryAffectingValueChangedForLocalSubtree();
@@ -1869,21 +1837,17 @@ impl Page {
         // Source: WebViewImpl::SetZoomFactorForDeviceScaleFactor and
         // WebFrameWidgetImpl::SetZoomInternal. Preserve the browser/CSS zoom
         // component while replacing the hardware DSF component.
-        let (old_device_scale, old_layout_zoom) = {
-            let constraints = self.state.constraints.borrow();
-            (
-                constraints.device_pixel_ratio,
-                constraints.layout_zoom_factor,
-            )
-        };
+        let environment = self.state.FrameEnvironment();
+        let (old_device_scale, old_layout_zoom) =
+            (environment.device_pixel_ratio, environment.layout_zoom_factor);
         let page_zoom = old_layout_zoom / old_device_scale.max(f64::MIN_POSITIVE);
         let layout_zoom = device_scale * page_zoom;
         let unchanged = {
-            let constraints = self.state.constraints.borrow();
-            constraints.available_size.width.to_bits() == width.to_bits()
-                && constraints.available_size.height.to_bits() == height.to_bits()
-                && constraints.device_pixel_ratio.to_bits() == device_scale.to_bits()
-                && constraints.layout_zoom_factor.to_bits() == layout_zoom.to_bits()
+            let size = self.state.MainFrame().View().layout_size.get();
+            size.width.to_bits() == width.to_bits()
+                && size.height.to_bits() == height.to_bits()
+                && old_device_scale.to_bits() == device_scale.to_bits()
+                && old_layout_zoom.to_bits() == layout_zoom.to_bits()
         };
         if unchanged {
             return Ok(());
@@ -1892,17 +1856,14 @@ impl Page {
         let layout_zoom_changed = old_layout_zoom.to_bits() != layout_zoom.to_bits();
         if device_scale_changed || layout_zoom_changed {
             self.state.MainDocument().document.borrow_mut().InvalidateLayoutGeometry();
-        }
-        {
-            let mut constraints = self.state.constraints.borrow_mut();
-            constraints.device_pixel_ratio = device_scale;
-            constraints.layout_zoom_factor = layout_zoom;
-        }
-        if device_scale_changed || layout_zoom_changed {
-            let constraints = self.state.constraints.borrow();
-            let metric_scale = constraints.device_pixel_ratio
-                / constraints.layout_zoom_factor.max(f64::MIN_POSITIVE);
-            if let Some(engine) = &constraints.font_engine {
+            // Page::SetDeviceScaleFactor / LocalFrame::SetLayoutZoomFactor:
+            // every frame's Layout takes the Page's new environment.
+            self.state.UpdateFrameEnvironment(|environment| {
+                environment.device_pixel_ratio = device_scale;
+                environment.layout_zoom_factor = layout_zoom;
+            });
+            let metric_scale = device_scale / layout_zoom.max(f64::MIN_POSITIVE);
+            if let Some(engine) = &environment.font_engine {
                 engine.with_mut(|engine| {
                     engine
                         .Apply(font_engine::mutation::FontMutation::DeviceScaleFactorChanged(
@@ -1911,7 +1872,6 @@ impl Page {
                         .expect("device scale factor mutation")
                 });
             }
-            drop(constraints);
             // ChromeClientImpl::WindowToViewportScalar follows the device
             // scale: LayoutTheme's menu-list metrics change with it
             // (layout_theme_default.cc:91-121). The device-pixel-ratio and
@@ -2024,11 +1984,8 @@ impl Page {
             0.0
         };
         let (viewport_width, viewport_height) = {
-            let constraints = self.state.constraints.borrow();
-            (
-                constraints.available_size.width,
-                constraints.available_size.height,
-            )
+            let size = main.view.layout_size.get();
+            (size.width, size.height)
         };
         let Some(resources) = main.Resources() else {
             return Ok(0);

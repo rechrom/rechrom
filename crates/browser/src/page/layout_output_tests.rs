@@ -236,23 +236,20 @@ fn changed_scroll_animation_viewport_font_and_image_invalidate_layout() {
         });
         assert!(layout_invalidated(&state));
         let _ = geometry(&state, node);
-        let font = state.constraints.borrow().fonts[0].clone();
         // FontFaceCache::Add of a loaded face, as the fetcher applies it.
         {
-            let mut constraints = state.constraints.borrow_mut();
-            if let Some(engine) = constraints.font_engine.clone() {
-                constraints.fonts = engine.with_mut(|engine| {
-                    use font_engine::mutation::{FontFaceState, FontMutation, FontRule};
-                    engine
-                        .Apply(FontMutation::UpsertRule(FontRule {
-                            id: 1,
-                            family: font.family.clone(),
-                            state: FontFaceState::Ready(font),
-                        }))
-                        .expect("source FontFaceCache mutation");
-                    engine.ResolvedFaces()
-                });
-            }
+            let engine = state.MainDocument().FontEngine().expect("main Document FontCache");
+            let font = engine.with_mut(|engine| engine.ResolvedFaces())[0].clone();
+            engine.with_mut(|engine| {
+                use font_engine::mutation::{FontFaceState, FontMutation, FontRule};
+                engine
+                    .Apply(FontMutation::UpsertRule(FontRule {
+                        id: 1,
+                        family: font.family.clone(),
+                        state: FontFaceState::Ready(font),
+                    }))
+                    .expect("source FontFaceCache mutation");
+            });
         }
         let invalidation = state.MainDocument().document.borrow_mut().FontsNeedUpdate();
         state.ApplyInvalidation(invalidation);
@@ -275,7 +272,7 @@ fn changed_scroll_animation_viewport_font_and_image_invalidate_layout() {
         assert!(styles_resolved(&state));
         let invalidation = dom::image_resource::ImageNotifyFinished(
             &mut state.MainDocument().document.borrow_mut(),
-            &mut state.constraints.borrow_mut(),
+            &mut Default::default(),
             "fixture.png".into(),
             PaintImage {
                 id: 800,
@@ -384,13 +381,13 @@ fn style_write_geometry_and_frame_share_source_layout_and_match_fresh_pixels() {
         let mut owner = html_parser::html_parser::ParseHTML(
             "<html><body style='margin:0'><div id=b style='width:80px;height:20px;background:blue'></div></body></html>",
         );
-        crate::page::lifecycle::test_support::ResolveLayoutStyles(&mut owner, &page.state.constraints.borrow());
+        crate::page::lifecycle::test_support::ResolveLayoutStyles(&mut owner, &constraints());
         let mut layout_engine = crate::LayoutEngine::new(&crate::CreateLayoutRegistry());
         crate::page::lifecycle::test_support::LayoutPersistentDocument(
             &mut layout_engine,
             &mut owner,
             &dom::UserInteractionState::default(),
-            &page.state.constraints.borrow(),
+            &constraints(),
         );
         let expected = crate::page::lifecycle::test_support::RasterizeCurrentLayout(
             &layout_engine,
@@ -460,13 +457,13 @@ fn opacity_queries_retain_geometry_but_frame_exports_current_paint() {
         let mut owner = html_parser::html_parser::ParseHTML(
             "<html><body style='margin:0'><div id=b style='width:40px;height:20px;background:blue;opacity:.6'></div></body></html>",
         );
-        crate::page::lifecycle::test_support::ResolveLayoutStyles(&mut owner, &page.state.constraints.borrow());
+        crate::page::lifecycle::test_support::ResolveLayoutStyles(&mut owner, &constraints());
         let mut layout_engine = crate::LayoutEngine::new(&crate::CreateLayoutRegistry());
         crate::page::lifecycle::test_support::LayoutPersistentDocument(
             &mut layout_engine,
             &mut owner,
             &dom::UserInteractionState::default(),
-            &page.state.constraints.borrow(),
+            &constraints(),
         );
         assert_eq!(
             actual,

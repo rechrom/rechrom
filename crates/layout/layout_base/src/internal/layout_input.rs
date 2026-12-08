@@ -1079,7 +1079,7 @@ impl ConstraintSpace {
 
     /// Write the page-level environment `environment` carries into this
     /// space (the `LayoutMutation::SetFrameEnvironment` door).
-    pub(crate) fn ApplyFrameEnvironment(&mut self, environment: &FrameEnvironment) {
+    pub fn ApplyFrameEnvironment(&mut self, environment: &FrameEnvironment) {
         self.device_pixel_ratio = environment.device_pixel_ratio;
         self.layout_zoom_factor = environment.layout_zoom_factor;
         self.preferred_color_scheme = environment.preferred_color_scheme;

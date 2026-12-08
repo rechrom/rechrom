@@ -90,6 +90,11 @@ impl Drop for LocalFrame {
 /// local root alone owns PaintController/Compositor; children own native Layout.
 pub(super) struct LocalFrameView {
     pub size: Cell<gfx::Size>,
+    /// LocalFrameView::layout_size_ (SetLayoutSizeInternal): the local
+    /// root's is the widget size, a child's its owner's content box.
+    pub layout_size: Cell<layout::values::Size>,
+    /// The view's viewport geometry Layout reads with its layout size.
+    pub layout_viewport: Cell<Option<layout::values::ViewportGeometry>>,
     pub revision: Cell<u64>,
     pub should_throttle: Cell<bool>,
     // LocalFrameView::first_layout_ and lifecycle_updates_throttled_ are
@@ -106,6 +111,8 @@ impl LocalFrameView {
     pub(super) fn new() -> Self {
         Self {
             size: Cell::new(gfx::Size::default()),
+            layout_size: Cell::new(Default::default()),
+            layout_viewport: Cell::new(None),
             revision: Cell::new(1),
             should_throttle: Cell::new(false),
             first_layout: Cell::new(true),
@@ -260,7 +267,7 @@ impl FrameTree {
                 })?;
             drop(parent_document_lease);
             let rect = geometry.intersection_rect;
-            let scale = page.constraints.borrow().device_pixel_ratio as f32;
+            let scale = page.FrameEnvironment().device_pixel_ratio as f32;
             let rect =
                 foundation::PhysicalRect::FastAndLossyFromRectF(&gfx::RectF::new(
                     gfx::PointF::new(rect.x() / scale, rect.y() / scale),
@@ -577,9 +584,8 @@ impl FrameTree {
             .insert(frame.state.Identity(), frame.clone());
         self.AppendChild(&frame);
         self.MatchChildHistory(&frame);
-        let constraints = page.constraints.borrow().clone();
         drop(page);
-        if let Err(error) = frame.Init(constraints, &parent_document, &policy) {
+        if let Err(error) = frame.Init(&parent_document, &policy) {
             frame.DetachForRemove();
             return Err(error);
         }
@@ -726,10 +732,10 @@ impl LocalFrame {
     /// DocumentLoader (FrameLoader::Init), then its FrameLoader over it.
     fn Init(
         self: &Rc<Self>,
-        mut constraints: ConstraintSpace,
         parent: &FrameDocument,
         policy: &FrameOwnerPolicy,
     ) -> Result<(), FrameOwnerLoadError> {
+        let page = self.Page().ok_or(FrameOwnerLoadError::MissingClient)?;
         let parent_resources = parent
             .Resources()
             .ok_or(FrameOwnerLoadError::CreateLocalFrame)?;
@@ -739,18 +745,14 @@ impl LocalFrame {
             .GetDocumentMut()
             .InitializeInitialLocalFrameDocument(parent.document.borrow().GetDocument(), policy);
         // LocalFrameView's child constructor is unsized until its owning
-        // LayoutEmbeddedContent supplies the physical content-box dimensions.
-        constraints.available_size = layout::values::Size {
-            width: 0.0,
-            height: 0.0,
-        };
-        constraints.viewport = None;
-        let constraints = Rc::new(RefCell::new(constraints));
+        // LayoutEmbeddedContent supplies the physical content-box dimensions
+        // (the new view's layout size is empty).
         let (resources, fetcher) = parent_resources.ForChildDocument(
             document.Handle(),
-            constraints.clone(),
+            &page.FrameEnvironment(),
             document.borrow().GetDocument().BaseURL().AsStr().into(),
         );
+        drop(page);
         // FrameLoader::Init's initial DocumentLoader commits the empty
         // Document synchronously (DocumentLoader::CommitNavigation for the
         // initial empty document).
@@ -762,7 +764,7 @@ impl LocalFrame {
         let web_client: Rc<RefCell<dyn WebLocalFrameClient>> = Rc::new(RefCell::new(
             super::local_frame_client::SubframeWebClient::new(self),
         ));
-        self.InstallInitialDocument(document, fetcher, resources, constraints, web_client)?;
+        self.InstallInitialDocument(document, fetcher, resources, web_client)?;
         Ok(())
     }
     /// Frame::Init for the main frame (Page::Page creates it): its initial
@@ -772,7 +774,6 @@ impl LocalFrame {
     pub(super) fn InitMainFrame(
         self: &Rc<Self>,
         fetcher: Rc<ResourceFetcher>,
-        constraints: Rc<RefCell<ConstraintSpace>>,
         web_client: Rc<RefCell<dyn WebLocalFrameClient>>,
     ) -> Result<Rc<FrameDocument>, FrameOwnerLoadError> {
         let document = Rc::new(DocumentEngine::new());
@@ -784,9 +785,8 @@ impl LocalFrame {
             let origin = document.SecurityContext().Origin().clone();
             document.InitializeSecurityContextForNavigation(origin, false);
         }
-        let resources =
-            FrameDocument::CreateFetcher(self, &document, fetcher.clone(), constraints.clone());
-        self.InstallInitialDocument(document, fetcher, resources, constraints, web_client)
+        let resources = FrameDocument::CreateFetcher(self, &document, fetcher.clone());
+        self.InstallInitialDocument(document, fetcher, resources, web_client)
     }
     /// FrameLoader::Init's install of the frame's initial empty Document, one
     /// path for the main frame and every child frame: the frame's FrameLoader
@@ -798,11 +798,10 @@ impl LocalFrame {
         document: Rc<DocumentEngine>,
         fetcher: Rc<ResourceFetcher>,
         resources: Rc<DocumentResourceFetcher>,
-        constraints: Rc<RefCell<ConstraintSpace>>,
         web_client: Rc<RefCell<dyn WebLocalFrameClient>>,
     ) -> Result<Rc<FrameDocument>, FrameOwnerLoadError> {
         self.InitLoader(fetcher, &document, web_client);
-        let runtime = self.PrepareDocument(document, resources, constraints, false)?;
+        let runtime = self.PrepareDocument(document, resources, false)?;
         self.InstallPreparedDocument(runtime.clone(), true);
         self.DidAttachDocument(&runtime);
         Ok(runtime)
@@ -810,10 +809,11 @@ impl LocalFrame {
     /// The outermost Document's own font owners (StyleEngine::StyleEngine,
     /// style_engine.cc:251-286; WebViewImpl::
     /// UpdateFontRenderingFromRendererPrefs, web_view_impl.cc:3647-3668):
-    /// its FontEngine over the Page's surviving ConstraintSpace and FontCache
-    /// session, and the CSSFontSelector over it, which the Page publishes
-    /// into the ConstraintSpace when the Document is installed
-    /// (PageState::DidCommitMainFrameDocument). A navigation replaces the
+    /// its FontEngine in the Page's FontCache session (the previous
+    /// Document's context, the Page's platform faces and environment), and
+    /// the CSSFontSelector over it, which becomes the Page environment's
+    /// FontCache when the Document commits (PageState::
+    /// DidCommitMainFrameDocument). A navigation replaces the
     /// document-owned AnimationEngine while the Page's compositor survives:
     /// the previous Document's KeyframeModel identities reach the new
     /// Document's first transaction, so no animation keeps ticking against a
@@ -822,41 +822,38 @@ impl LocalFrame {
         &self,
         document: Rc<DocumentEngine>,
         view: Rc<LocalFrameView>,
-        constraints: Rc<RefCell<ConstraintSpace>>,
     ) -> Result<Rc<FrameDocument>, FrameOwnerLoadError> {
         let page = self.Page().ok_or(FrameOwnerLoadError::MissingClient)?;
-        let mut fonts = constraints.borrow().clone();
-        fonts.fonts = page.platform_fonts.clone();
-        fonts.font_queries = Some(font_engine::system::FontQueryCollector::default());
+        let environment = page.FrameEnvironment();
         document
             .borrow()
             .GetDocument()
             .InitializeCanvasRuntimeFeatures(
-                fonts.canvas_draw_element_enabled,
+                environment.canvas_draw_element_enabled,
                 foundation::RuntimeEnabledFeatures::ElementCanvasTransformEnabled(),
             );
         document.borrow_mut().GetDocumentMut().BindDOMWindow();
         document.borrow().GetDocument().SetLifecycleActive(true);
         // The platform provider's context (FontCache::Invalidate advances
         // both together); the replaced Document's FontEngine holds it.
-        let font_context = constraints
-            .borrow()
+        let font_context = environment
             .font_engine
             .as_ref()
             .map(|engine| engine.with_mut(|engine| engine.Query().ContextVersion()))
             .unwrap_or_default();
         let mut font_engine = font_engine::FontEngine::new(
             font_context,
-            fonts.font_backend_factory.clone(),
+            environment.font_backend_factory.clone(),
         );
         font_engine
             .Apply(font_engine::mutation::FontMutation::DeviceScaleFactorChanged(
-                (fonts.device_pixel_ratio / fonts.layout_zoom_factor.max(f64::MIN_POSITIVE)) as f32,
+                (environment.device_pixel_ratio
+                    / environment.layout_zoom_factor.max(f64::MIN_POSITIVE)) as f32,
             ))
             .expect("device scale factor mutation");
         font_engine
             .Apply(font_engine::mutation::FontMutation::SetFaces(
-                fonts.fonts.iter().cloned().collect(),
+                page.platform_fonts.iter().cloned().collect(),
             ))
             .expect("initial font catalog mutation");
         font_engine
@@ -865,17 +862,14 @@ impl LocalFrame {
             ))
             .expect("system font settings mutation");
         font_engine
-            .Apply(font_engine::mutation::FontMutation::BindQueryCollector(
-                fonts.font_queries.clone(),
-            ))
+            .Apply(font_engine::mutation::FontMutation::BindQueryCollector(Some(
+                font_engine::system::FontQueryCollector::default(),
+            )))
             .expect("query collector binding");
         let font_engine = font_engine::FontEngineHandle::new(font_engine);
-        fonts.font_engine = Some(font_engine.clone());
         // StyleEngine::StyleEngine creates the Document's CSSFontSelector
         // over the FontCache (style_engine.cc:251-286).
         let style_engine = style::StyleEngine::WithFontEngine(&document.borrow(), font_engine);
-        let document_font_inputs = super::PageDocumentFontInputs::Initial(&fonts);
-        document_font_inputs.pending.set(true);
         let mut removals = std::collections::BTreeSet::new();
         if let Some(previous) = self.CurrentDocument() {
             removals = previous.pending_property_animation_removals.borrow().clone();
@@ -890,26 +884,26 @@ impl LocalFrame {
             );
         }
         Ok(Rc::new(FrameDocument {
-            document_font_inputs: Some(document_font_inputs),
             pending_property_animation_removals: RefCell::new(removals),
             ..FrameDocument::new(
                 document,
                 style_engine,
                 layout::LayoutEngine::new(&crate::CreateLayoutRegistry()),
                 view,
-                constraints,
             )
         }))
     }
     /// DocumentLoader::CommitNavigation's new Document for this frame,
     /// built while the previous Document is still current: its StyleEngine
     /// and font owners, LocalFrameView, resource fetcher and the frame-owner
-    /// loading client.
+    /// loading client. The new Document's Layout and resource catalog take
+    /// the Page's environment (with the Document's own FontCache) and the
+    /// layout size of the view, which the LocalFrameView keeps across its
+    /// Documents.
     pub(super) fn PrepareDocument(
         self: &Rc<Self>,
         document: Rc<DocumentEngine>,
         resources: Rc<DocumentResourceFetcher>,
-        constraints: Rc<RefCell<ConstraintSpace>>,
         credentialless: bool,
     ) -> Result<Rc<FrameDocument>, FrameOwnerLoadError> {
         let page = self.Page().ok_or(FrameOwnerLoadError::MissingClient)?;
@@ -919,20 +913,21 @@ impl LocalFrame {
         // (StyleEngine::StyleEngine, style_engine.cc:251-286); every child
         // Document binds that one.
         let runtime = if self.IsMainFrame() {
-            self.PrepareOutermostDocument(document, view, constraints)?
+            self.PrepareOutermostDocument(document, view)?
         } else {
             // StyleEngine::StyleEngine: the child Document's StyleEngine
             // binds the Page's CSSFontSelector (over the outermost
             // Document's FontEngine) and reads this frame's MediaValues and
             // LayoutTheme. Later changes arrive at their writers.
-            let main_fonts = page.constraints.borrow().font_engine.clone();
-            let mut style = match main_fonts {
+            let environment = page.FrameEnvironment();
+            let mut style = match environment.font_engine.clone() {
                 Some(fonts) => style::StyleEngine::WithFontEngine(&document.borrow(), fonts),
                 None => style::StyleEngine::new(&document.borrow()),
             };
             {
                 let facts = crate::page::lifecycle::FrameMediaFactsFor(
-                    &constraints.borrow(),
+                    &view,
+                    &environment,
                     page.preferred_color_scheme.get(),
                     page.forced_colors.get(),
                 );
@@ -948,12 +943,14 @@ impl LocalFrame {
                     style,
                     layout::LayoutEngine::new(&crate::CreateLayoutRegistry()),
                     view,
-                    constraints,
                 )
             })
         };
-        drop(page);
         self.ConnectDocument(&runtime, resources);
+        // A new Document's Layout has nothing laid out yet; its first
+        // lifecycle runs layout regardless of this invalidation.
+        let _first_layout = runtime.ApplyFrameEnvironment(&page.EnvironmentForDocument(&runtime));
+        runtime.AdoptViewLayoutSize();
         Ok(runtime)
     }
     /// The frame's services a new Document binds before it is installed:

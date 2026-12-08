@@ -24,8 +24,6 @@ pub(crate) struct FrameDocument {
     pub(crate) resources: RefCell<Option<Rc<DocumentResourceFetcher>>>,
     /// The LocalFrame this is the current Document of (bound at install).
     pub(crate) frame: RefCell<Weak<super::local_frame::LocalFrame>>,
-    /// The frame's ConstraintSpace (the main frame shares the Page's).
-    pub(crate) constraints: Rc<RefCell<ConstraintSpace>>,
     /// Window credentialless (the owner's credentialless attribute the
     /// Loader read at commit, NavigationDocument::credentialless).
     pub(crate) window_credentialless: bool,
@@ -75,10 +73,6 @@ pub(crate) struct FrameDocument {
     /// The bindings (by address) whose blocking-wheel invalidation callback
     /// reaches this Document; 0 when none was bound.
     pub(super) blocking_wheel_invalidation_bindings: Cell<usize>,
-    /// The CSSFontSelector inputs the Page publishes into the surviving
-    /// ConstraintSpace once this Document is the main frame's. None for a
-    /// child frame.
-    pub(super) document_font_inputs: Option<super::PageDocumentFontInputs>,
     /// The Document's connected link/style/script resource discovery
     /// (Node::InsertedInto → HTMLLinkElement / HTMLStyleElement /
     /// ScriptLoader).
@@ -120,12 +114,10 @@ impl FrameDocument {
         style: style::StyleEngine,
         layout: layout::LayoutEngine,
         view: Rc<super::local_frame::LocalFrameView>,
-        constraints: Rc<RefCell<ConstraintSpace>>,
     ) -> Self {
         let connected_resources =
             Rc::new(document_resources::ConnectedResourceDiscovery::new(document.Handle()));
         Self {
-            document_font_inputs: None,
             connected_resources,
             resource_references_dirty: Cell::new(super::ResourceReferenceDirty::ALL),
             discovered_style_image_revision: Cell::new(0),
@@ -143,7 +135,6 @@ impl FrameDocument {
             view,
             resources: RefCell::new(None),
             frame: RefCell::new(Weak::new()),
-            constraints,
             window_credentialless: false,
             hit_test: Default::default(),
             compositor_scroll_pending: Default::default(),
@@ -160,12 +151,6 @@ impl FrameDocument {
             blocking_wheel_invalidation_bindings: Cell::new(0),
             window: Default::default(),
         }
-    }
-    /// The CSSFontSelector inputs of a main-frame Document.
-    pub(super) fn DocumentFontInputs(&self) -> &super::PageDocumentFontInputs {
-        self.document_font_inputs
-            .as_ref()
-            .expect("a main-frame Document's font inputs")
     }
     /// The frame's Interaction for this Document, once attached.
     pub(super) fn Interaction(&self) -> Option<interaction::Interaction<'static>> {

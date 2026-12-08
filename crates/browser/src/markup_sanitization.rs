@@ -5,36 +5,45 @@
 use dom::{DOMLayoutMutations, Document, DOM};
 use interaction::embedder::editing::{MarkupSanitizationHost, MarkupSanitizationLifecycle};
 use interaction::embedder::editing::{FragmentError, MarkupStyleQueries, SerializeMarkupBody};
-use layout::{LayoutEngine, values::ConstraintSpace};
+use layout::mutation::LayoutMutation;
+use layout::values::{FrameEnvironment, Size, ViewportGeometry};
+use layout::LayoutEngine;
 use std::cell::RefCell;
+use std::sync::Arc;
 
 pub(crate) struct BrowserMarkupSanitizationHost;
 impl MarkupSanitizationHost for BrowserMarkupSanitizationHost {
     fn CreateLifecycle(&self, document: &DOM) -> Box<dyn MarkupSanitizationLifecycle> {
         // Source LocalFrameView uses 800x600 to avoid exposing host viewport
         // dimensions to unsanitized selectors and viewport-dependent CSS.
-        let mut constraints = crate::CreateBrowserConstraints(800, 600);
+        let host = crate::CreateBrowserConstraints(800, 600);
         let mut fonts = font_engine::FontEngine::new(
             font_engine::mutation::FontContextVersion::default(),
-            constraints.font_backend_factory.clone(),
+            host.font_backend_factory.clone(),
         );
         fonts
             .Apply(font_engine::mutation::FontMutation::SetFaces(
-                constraints.fonts.iter().cloned().collect(),
+                host.fonts.iter().cloned().collect(),
             ))
             .expect("staging font catalog");
-        // This private document admits no URL/resource effects. Its already
-        // decoded emergency face supplies ordinary shaping without I/O.
-        constraints.font_queries = None;
         let fonts = font_engine::FontEngineHandle::new(fonts);
-        constraints.font_engine = Some(fonts.clone());
+        // This private document admits no URL/resource effects (no system
+        // font query outbox). Its already decoded emergency face supplies
+        // ordinary shaping without I/O.
+        let environment = Arc::new(FrameEnvironment {
+            font_queries: None,
+            font_engine: Some(fonts.clone()),
+            ..FrameEnvironment::FromConstraintSpace(&host)
+        });
         // StyleEngine::StyleEngine creates the Document's CSSFontSelector
         // over the staging FontCache.
         let style = style::StyleEngine::WithFontEngine(document, fonts);
         Box::new(StagingLifecycle {
             style: RefCell::new(style),
             layout: LayoutEngine::new(&crate::CreateLayoutRegistry()),
-            constraints,
+            environment,
+            layout_size: host.available_size,
+            viewport: host.viewport,
             environment_attached: false,
         })
     }
@@ -42,10 +51,13 @@ impl MarkupSanitizationHost for BrowserMarkupSanitizationHost {
 struct StagingLifecycle {
     style: RefCell<style::StyleEngine>,
     layout: LayoutEngine,
-    constraints: ConstraintSpace,
+    /// The staging frame's fixed environment and LocalFrameView size.
+    environment: Arc<FrameEnvironment>,
+    layout_size: Size,
+    viewport: Option<ViewportGeometry>,
     // The staging frame's environment is fixed: its media facts reach
-    // `style` once, at the first update that owns the Document mutably, and
-    // never change afterwards.
+    // `style` and its environment and size reach `layout` once, at the first
+    // update that owns the Document mutably, and never change afterwards.
     environment_attached: bool,
 }
 struct StagingStyleQueries<'a> {
@@ -75,8 +87,24 @@ impl MarkupSanitizationLifecycle for StagingLifecycle {
         heap.DeferCollection();
         document.GetDocumentMut().UpdateSVGUseInstances();
         if !std::mem::replace(&mut self.environment_attached, true) {
-            let facts = crate::page::lifecycle::FrameMediaFactsFor(
-                &self.constraints,
+            // LocalFrameView::SetLayoutSizeInternal and the frame's
+            // environment for the staging LayoutView.
+            self.layout.Apply(
+                document.GetDocument(),
+                LayoutMutation::SetFrameEnvironment(self.environment.clone()),
+            );
+            self.layout.Apply(document.GetDocument(), LayoutMutation::FontCatalogChanged);
+            self.layout.Apply(
+                document.GetDocument(),
+                LayoutMutation::SetLayoutSize {
+                    available_size: self.layout_size,
+                    viewport: self.viewport,
+                },
+            );
+            let facts = crate::page::lifecycle::frame_environment::MediaFactsForLayoutSize(
+                self.layout_size,
+                self.viewport,
+                &self.environment,
                 style::PreferredColorScheme::kLight,
                 style::media_queries::forced_colors::ForcedColors::kNone,
             );
@@ -102,10 +130,6 @@ impl MarkupSanitizationLifecycle for StagingLifecycle {
         {
             let mut heap = foundation::LayoutHeapScope::new();
             heap.DeferCollection();
-            let layout = &mut self.layout;
-            document.EmitConstraints(&self.constraints, |owner, mutation| {
-                layout.Apply(owner, mutation);
-            });
             document.UpdateLayoutTree(&mut self.layout, &dom::UserInteractionState::default());
             let _ = self.layout.Update(
                 document.GetDocument(),

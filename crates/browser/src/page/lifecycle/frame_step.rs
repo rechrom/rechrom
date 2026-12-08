@@ -14,48 +14,6 @@ use dom::DOMLayoutMutations;
 use layout::lifecycle::{ScrollLayoutUpdate, Until};
 use layout::mutation::LayoutMutation;
 
-/// MediaValues' frame facts (media_values.cc MediaValues::Calculate*) for a
-/// frame whose LocalFrameView size and Page settings `constraints` carries,
-/// with the Page's color-scheme and forced-colors settings. StyleEngine
-/// computes its MediaValuesCachedData and LayoutTheme metrics from them
-/// (`StyleMutation::FrameMediaChanged`, MediaValuesCachedData::FromFrame).
-/// Kept: the frame's facts still travel in its ConstraintSpace until the
-/// LocalFrameView holds them (R11 ConstraintSpace removal, unfinished).
-pub(crate) fn FrameMediaFactsFor(
-    constraints: &ConstraintSpace,
-    preferred_color_scheme: style::PreferredColorScheme,
-    forced_colors: style::media_queries::forced_colors::ForcedColors,
-) -> style::media_queries::FrameMediaFacts {
-    let scrollbar_theme = constraints.scrollbar_theme.as_ref();
-    let viewport = constraints.viewport.as_ref();
-    style::media_queries::FrameMediaFacts {
-        viewport_width: constraints.available_size.width,
-        viewport_height: constraints.available_size.height,
-        // LocalFrame::DevicePixelRatio multiplies the screen scale by
-        // LayoutZoomFactor; ConstraintSpace stores that product.
-        device_pixel_ratio: constraints.device_pixel_ratio as f32,
-        layout_zoom_factor: constraints.layout_zoom_factor as f32,
-        printing: constraints.printing,
-        preferred_color_scheme,
-        forced_colors,
-        prefers_reduced_motion: constraints.prefers_reduced_motion,
-        scrollbar_theme_auto_thickness: scrollbar_theme.map_or(0, |theme| theme.auto_thickness),
-        scrollbar_theme_thin_thickness: scrollbar_theme.map_or(0, |theme| theme.thin_thickness),
-        scrollbar_theme_uses_overlay_scrollbars: scrollbar_theme
-            .is_some_and(|theme| theme.uses_overlay_scrollbars),
-        visual_viewport_supplies_scrollbars: viewport
-            .is_some_and(|viewport| viewport.visual_viewport_supplies_scrollbars),
-        hide_scrollbars: viewport.is_some_and(|viewport| viewport.hide_scrollbars),
-        // LayoutThemeDefault::ClampedMenuListArrowPaddingSize
-        // (layout_theme_default.cc:91-121): the web theme's scrollbar
-        // up-arrow width; 0 when the theme has no such part.
-        scrollbar_up_arrow_width_dip: constraints
-            .control_theme
-            .scrollbar_up_arrow
-            .map_or(0, |size| size.width),
-    }
-}
-
 /// What the scroll step of a frame's layout did with the offsets its
 /// ScrollableAreas took since the last lifecycle.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -244,20 +202,16 @@ impl PageState {
 
     /// FontCache's platform lookups for the misses `doc`'s style and
     /// layout recorded (FontEngine::CompleteSystemQueries through the
-    /// Page's one platform provider). The frame's ConstraintSpace keeps
-    /// the canonical catalog Layout reads until Layout reads it only from
-    /// its FontEngineHandle.
+    /// Page's one platform provider), over the FontCache the Document's
+    /// CSSFontSelector asks. Layout reads the resolved catalog from the same
+    /// FontCache at its next pass (`LayoutMutation::FontCatalogChanged`).
     fn CompleteSystemFontQueries(&self, doc: &FrameDocument) -> font_engine::system::FontCompletion {
-        let Some(engine) = doc.constraints.borrow().font_engine.clone() else {
+        let Some(engine) = doc.FontEngine() else {
             return Default::default();
         };
-        let completion = engine
+        engine
             .with_mut(|engine| engine.CompleteSystemQueries(&mut **self.system_fonts.borrow_mut()))
-            .expect("host font response must match its pending request and version");
-        if completion.changed {
-            doc.constraints.borrow_mut().fonts = engine.with_mut(|engine| engine.ResolvedFaces());
-        }
-        completion
+            .expect("host font response must match its pending request and version")
     }
 
     /// LayoutEmbeddedContent::UpdateGeometry -> FrameView::SetFrameRect /
@@ -286,25 +240,20 @@ impl PageState {
         if !changed && doc.layout.borrow().Query().Output().is_some() {
             return Some(false);
         }
-        let media = {
-            let mut constraints = doc.constraints.borrow_mut();
-            constraints.available_size = layout::values::Size {
+        doc.SetLayoutSize(
+            layout::values::Size {
                 width: size.width() as f64,
                 height: size.height() as f64,
-            };
-            constraints.viewport = Some(layout::values::ViewportGeometry {
+            },
+            Some(layout::values::ViewportGeometry {
                 size: layout::values::IntSize {
                     width: size.width(),
                     height: size.height(),
                 },
                 ..Default::default()
-            });
-            FrameMediaFactsFor(
-                &constraints,
-                self.preferred_color_scheme.get(),
-                self.forced_colors.get(),
-            )
-        };
+            }),
+        );
+        let media = doc.MediaFacts(self);
         // LocalFrameView::SetLayoutSizeInternal -> Document::
         // MediaQueryAffectingValueChanged(kViewport): the frame's
         // StyleEngine takes the new MediaValues (and ignores an unchanged
@@ -497,9 +446,6 @@ impl PageState {
                 .FullscreenElement()
                 .is_some_and(|fullscreen| Some(fullscreen) != document_element)
         };
-        doc.constraints
-            .borrow_mut()
-            .fullscreen_element_blocks_layout_view_scroll = fullscreen_blocks_layout_view_scroll;
         let mut observed_container_sizes = HashSet::new();
         let mut updated = false;
         let lifecycle = doc.document.borrow().GetDocument().Lifecycle().clone();
@@ -518,12 +464,29 @@ impl PageState {
                     let _trace = browser_tracing::span("layout", "Page.SynchronizeLayoutTree");
                     let mut layout = doc.layout.borrow_mut();
                     let mut document = doc.document.borrow_mut();
-                    // Kept: the frame's ConstraintSpace still carries its
-                    // environment to Layout (R11 ConstraintSpace removal,
-                    // unfinished); Layout rejects an unchanged space.
-                    document.EmitConstraints(&doc.constraints.borrow(), |owner, mutation| {
-                        layout.Apply(owner, mutation);
-                    });
+                    // Fullscreen::FullscreenElementChanged and FontCache's
+                    // resolved faces (FontFaceCache and system-font
+                    // completions) reach the LayoutView; Layout rejects an
+                    // unchanged value.
+                    // Kept: the fullscreen fact is still read here rather
+                    // than sent by Fullscreen at its change (R11 gap).
+                    layout.Apply(
+                        document.GetDocument(),
+                        LayoutMutation::FullscreenElementChanged {
+                            blocks_layout_view_scroll: fullscreen_blocks_layout_view_scroll,
+                        },
+                    );
+                    layout.Apply(document.GetDocument(), LayoutMutation::FontCatalogChanged);
+                    // ImageResourceContent::NotifyObservers: the Document's
+                    // image catalog (rejected by identity when unchanged).
+                    // Kept: the fetcher does not yet notify Layout at the
+                    // completion itself (R11 gap).
+                    if let Some(resources) = doc.Resources() {
+                        layout.Apply(
+                            document.GetDocument(),
+                            LayoutMutation::ImagesChanged(resources.Images()),
+                        );
+                    }
                     document.UpdateLayoutTree(&mut layout, &doc.interaction_state.borrow());
                 }
                 dom::attribute_lifecycle::DrainAttributeLifecycle(&doc.document.Handle());
@@ -791,17 +754,3 @@ pub(super) fn CommitRetainedPaintLifecycle(lifecycle: &dom::document_lifecycle::
     }
 }
 
-/// MediaValuesCachedData for a frame (MediaValuesCachedData::FromFrame over
-/// the frame's FrameMediaFacts), for the resource selectors that evaluate
-/// media against a frame's ConstraintSpace.
-pub(crate) fn MediaValuesForLayout(
-    constraints: &ConstraintSpace,
-    preferred_color_scheme: style::PreferredColorScheme,
-    forced_colors: style::media_queries::forced_colors::ForcedColors,
-) -> style::media_queries::MediaValuesCachedData {
-    style::media_queries::MediaValuesCachedData::FromFrame(&FrameMediaFactsFor(
-        constraints,
-        preferred_color_scheme,
-        forced_colors,
-    ))
-}

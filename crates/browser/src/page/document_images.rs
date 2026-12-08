@@ -170,48 +170,33 @@ impl Page {
             PreferredColorScheme::kDark => 1,
             _ => 0,
         };
+        let main = self.state.MainDocument();
+        let resources = main.Resources().expect("main Document resources");
         let requirements = {
-            let constraints = self.state.constraints.borrow();
+            let images = resources.Images();
             let mut requirements = BTreeMap::new();
             // Only document (SVG) images have per-container variants
             // (SVGImageForContainer); without one the walk finds nothing.
-            if constraints.images.iter().any(|image| image.IsDocumentImage()) {
-                let lease_main = self.state.MainDocument();
-                let _document_lease = LeaseLayoutDocument(&lease_main.document);
-                let current_main = self.state.MainDocument();
-                let layout = current_main.layout.borrow();
+            if images.iter().any(|image| image.IsDocumentImage()) {
+                let _document_lease = LeaseLayoutDocument(&main.document);
+                let layout = main.layout.borrow();
                 let output = layout
                     .GetLayoutResult()
                     .expect("document image containers need the resident layout result");
                 collect(
                     output.PaintCursor(),
-                    &constraints.images,
-                    constraints.device_pixel_ratio,
+                    &images,
+                    self.state.FrameEnvironment().device_pixel_ratio,
                     preferred_color_scheme,
                     &mut requirements,
                 );
             }
             requirements
         };
-        let resources = self.state.MainDocument().Resources().expect("main Document resources").clone();
-        let state = self.state.clone();
-        let mut client = self.state.MainDocument().ResourceClient();
+        let mut client = main.ResourceClient();
         for (resource_id, requirements) in requirements {
             for container in requirements {
-                let already_published = self
-                    .state
-                    .constraints
-                    .borrow()
-                    .images
-                    .iter()
-                    .find(|image| image.id == resource_id)
-                    .is_some_and(|image| match &image.content {
-                        image_resource::PaintImageContent::Document(content) => {
-                            content.exact_record_for(&container).is_some()
-                        }
-                        image_resource::PaintImageContent::Bitmap(_) => false,
-                    });
-                if already_published {
+                if DocumentImageVariantPublished(&resources, resource_id, &container) {
                     continue;
                 }
                 resources.ConfigureDocumentImageContainer(
@@ -222,53 +207,10 @@ impl Page {
                 )?;
             }
         }
-        // Paint-only fragment data can retain an earlier resource catalog.
-        // Rebind the current immutable catalog even when every container was
-        // already published (or there are only background-image clients).
-        // Otherwise a resize back to a retained variant or a host preference
-        // change would record against stale resources despite exact fulfillment.
-        {
-            let constraints = self.state.constraints.borrow();
-            let resources = Arc::new(PaintResources {
-                fonts: constraints.fonts.clone(),
-                images: constraints.images.clone(),
-                canvases: constraints.canvases.clone(),
-                device_pixel_ratio: constraints.device_pixel_ratio,
-                preferred_color_scheme: constraints.preferred_color_scheme,
-                layout_zoom_factor: constraints.layout_zoom_factor,
-                base_background_color: self.state.base_background_color.get(),
-                paints_opaque_base_background: self.state.should_paint_base_background_color.get(),
-                should_clear_document_background: self.state.should_clear_document_background.get(),
-                viewport: constraints.viewport,
-            });
-            let mut trace = browser_tracing::span("resource", "Page.BindPaintResources");
-            // The document's catalog is held once by the Layout result, as
-            // ImageResourceContent/Font retain their identity when current.
-            let (previous, rebound) = {
-                let current_main = self.state.MainDocument();
-                let layout = current_main.layout.borrow();
-                let output = layout
-                    .GetLayoutResult()
-                    .expect("paint resources bind to the resident layout result");
-                let previous = output.DocumentResources().cloned();
-                (previous, output.SetDocumentResources(resources.clone()))
-            };
-            trace.set("rebound", rebound as u8 as f64);
-            drop(constraints);
-            // ImageResourceObserver::ImageChanged and the frame-view resource
-            // notifications reach their LayoutObjects, which the next
-            // PrePaint reads at each visit.
-            if let Some(previous) = previous.filter(|_| rebound) {
-                let clients = self
-                    .state
-                    .MainDocument().layout
-                    .borrow_mut()
-                    .Resources()
-                    .NotifyPaintResourcesChanged(&[previous], &resources);
-                trace.set("invalidated_clients", clients as f64);
-            }
-            return Ok(rebound);
-        }
+        // The configured variants reach the LayoutObjects that observe the
+        // images (ImageResourceObserver::ImageChanged); the resident result
+        // paints with the new catalog.
+        Ok(ImagesChangedOnLayout(&main, &resources))
     }
 
     pub(super) fn ConfigurePaintDocumentImageContainers(
@@ -282,29 +224,16 @@ impl Page {
             PreferredColorScheme::kDark => 1,
             _ => 0,
         };
-        let resources = self.state.MainDocument().Resources().expect("main Document resources").clone();
-        let state = self.state.clone();
-        let mut client = self.state.MainDocument().ResourceClient();
+        let main = self.state.MainDocument();
+        let resources = main.Resources().expect("main Document resources");
+        let mut client = main.ResourceClient();
         let mut changed = false;
         for (resource_id, mut container) in requirements {
             if !container.preferred_color_scheme_is_explicit {
                 container.preferred_color_scheme = preferred_color_scheme;
                 container.preferred_color_scheme_is_explicit = true;
             }
-            let already_published = self
-                .state
-                .constraints
-                .borrow()
-                .images
-                .iter()
-                .find(|image| image.id == resource_id)
-                .is_some_and(|image| match &image.content {
-                    image_resource::PaintImageContent::Document(content) => {
-                        content.exact_record_for(&container).is_some()
-                    }
-                    image_resource::PaintImageContent::Bitmap(_) => false,
-                });
-            if already_published {
+            if DocumentImageVariantPublished(&resources, resource_id, &container) {
                 continue;
             }
             changed |= resources.ConfigureDocumentImageContainer(
@@ -314,44 +243,45 @@ impl Page {
                 &mut client,
             )?;
         }
-        let constraints = self.state.constraints.borrow();
-        let resources = Arc::new(PaintResources {
-            fonts: constraints.fonts.clone(),
-            images: constraints.images.clone(),
-            canvases: constraints.canvases.clone(),
-            device_pixel_ratio: constraints.device_pixel_ratio,
-            preferred_color_scheme: constraints.preferred_color_scheme,
-            layout_zoom_factor: constraints.layout_zoom_factor,
-            base_background_color: self.state.base_background_color.get(),
-            paints_opaque_base_background: self.state.should_paint_base_background_color.get(),
-            should_clear_document_background: self.state.should_clear_document_background.get(),
-            viewport: constraints.viewport,
-        });
-        // Retained fragment-local Paint data can still point at the catalog
-        // from before an earlier container mutation. Even when the requested
-        // variant is already present in Page's current catalog, bind that
-        // catalog and re-record once so the immutable artifact publishes the
-        // exact record named by its display items.
-        let (previous, rebound) = {
-            let current_main = self.state.MainDocument();
-            let layout = current_main.layout.borrow();
-            let output = layout
-                .GetLayoutResult()
-                .expect("paint resources bind to the resident layout result");
-            let previous = output.DocumentResources().cloned();
-            (previous, output.SetDocumentResources(resources.clone()))
-        };
-        drop(constraints);
         // Deliver the catalog change to its LayoutObject clients before the
-        // re-recording PrePaint reads their dirty bits.
-        if let Some(previous) = previous.filter(|_| rebound) {
-            self.state
-                .MainDocument().layout
-                .borrow_mut()
-                .Resources()
-                .NotifyPaintResourcesChanged(&[previous], &resources);
-        }
+        // re-recording PrePaint reads their dirty bits, so the artifact
+        // publishes the exact record its display items name.
+        let rebound = ImagesChangedOnLayout(&main, &resources);
         Ok(changed || rebound)
     }
+}
 
+/// Whether the Document's catalog already holds the exact
+/// SVGImageForContainer record of `container` for image `resource_id`.
+fn DocumentImageVariantPublished(
+    resources: &DocumentResourceFetcher,
+    resource_id: image_resource::ImageId,
+    container: &image_resource::ContainerKey,
+) -> bool {
+    resources
+        .Images()
+        .iter()
+        .find(|image| image.id == resource_id)
+        .is_some_and(|image| match &image.content {
+            image_resource::PaintImageContent::Document(content) => {
+                content.exact_record_for(container).is_some()
+            }
+            image_resource::PaintImageContent::Bitmap(_) => false,
+        })
+}
+
+/// ImageResourceContent::NotifyObservers for the Document's catalog after
+/// its container variants changed: Layout takes the catalog
+/// (`LayoutMutation::ImagesChanged`, rejected by identity when unchanged) and
+/// invalidates its clients. Returns whether the clients changed.
+fn ImagesChangedOnLayout(main: &FrameDocument, resources: &DocumentResourceFetcher) -> bool {
+    let owner = main.document.borrow();
+    !main
+        .layout
+        .borrow_mut()
+        .Apply(
+            owner.GetDocument(),
+            layout::mutation::LayoutMutation::ImagesChanged(resources.Images()),
+        )
+        .is_empty()
 }

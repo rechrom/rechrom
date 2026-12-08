@@ -12,30 +12,28 @@ impl FrameDocument {
     /// `frame`, over the navigation's request context `fetcher`: the
     /// Document's security sources and the Page's responsive-image and
     /// preload media selection (MediaValues of the frame's view with the
-    /// Page's media preferences).
+    /// Page's media preferences, `LocalFrame::MediaValues`).
     pub(super) fn CreateFetcher(
         frame: &Rc<LocalFrame>,
         document: &Rc<DocumentEngine>,
         fetcher: Rc<ResourceFetcher>,
-        constraints: Rc<RefCell<ConstraintSpace>>,
     ) -> Rc<DocumentResourceFetcher> {
+        let environment = frame
+            .Page()
+            .map(|page| page.FrameEnvironment())
+            .unwrap_or_default();
         let resources = Rc::new(DocumentResourceFetcher::WithEngine(
             fetcher,
             document.Handle(),
-            constraints,
+            &environment,
         ));
         document_resources::frame_fetch_context::InstallFrameFetchSecurity(
             &resources,
             document.Handle(),
         );
         let media_frame = Rc::downgrade(frame);
-        resources.SetResponsiveImageSelector(Rc::new(move |document, node, constraints, is_loaded| {
-            let page = media_frame.upgrade()?.Page()?;
-            let media = crate::page::lifecycle::frame_step::MediaValuesForLayout(
-                constraints,
-                page.preferred_color_scheme.get(),
-                page.forced_colors.get(),
-            );
+        resources.SetResponsiveImageSelector(Rc::new(move |document, node, is_loaded| {
+            let media = media_frame.upgrade()?.MediaValues()?;
             document_resources::responsive_image::SelectResponsiveImage(
                 document,
                 node,
@@ -44,13 +42,8 @@ impl FrameDocument {
             )
         }));
         let media_frame = Rc::downgrade(frame);
-        resources.SetPreloadImageSelector(Rc::new(move |input, constraints, is_loaded| {
-            let page = media_frame.upgrade()?.Page()?;
-            let media = crate::page::lifecycle::frame_step::MediaValuesForLayout(
-                constraints,
-                page.preferred_color_scheme.get(),
-                page.forced_colors.get(),
-            );
+        resources.SetPreloadImageSelector(Rc::new(move |input, is_loaded| {
+            let media = media_frame.upgrade()?.MediaValues()?;
             document_resources::responsive_image::SelectResponsiveImageFromAttributes(
                 input,
                 &style::media_queries::MediaValuesCached::new(&media),
@@ -58,15 +51,10 @@ impl FrameDocument {
             )
         }));
         let media_frame = Rc::downgrade(frame);
-        resources.SetPreloadMediaMatcher(Rc::new(move |query, constraints| {
-            let Some(page) = media_frame.upgrade().and_then(|frame| frame.Page()) else {
+        resources.SetPreloadMediaMatcher(Rc::new(move |query| {
+            let Some(media) = media_frame.upgrade().and_then(|frame| frame.MediaValues()) else {
                 return false;
             };
-            let media = crate::page::lifecycle::frame_step::MediaValuesForLayout(
-                constraints,
-                page.preferred_color_scheme.get(),
-                page.forced_colors.get(),
-            );
             let values = style::media_queries::MediaValuesCached::new(&media);
             document_resources::responsive_image::ResponsiveMediaMatches(query, &values)
         }));

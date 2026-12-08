@@ -14,10 +14,13 @@ use std::rc::Rc;
 
 /// The per-frame step: Document::UpdateStyleAndLayout for one frame.
 pub(crate) mod frame_step;
+/// The frame inputs each Blink writer sends through the engines' doors
+/// (the Page's FrameEnvironment, LocalFrameView's layout size, MediaValues).
+pub(crate) mod frame_environment;
 /// Test fixtures over the engines' doors (no Page), and their tests.
 #[cfg(test)]
 pub(crate) mod test_support;
-pub(crate) use frame_step::FrameMediaFactsFor;
+pub(crate) use frame_environment::FrameMediaFactsFor;
 use frame_step::CommitRetainedPaintLifecycle;
 
 /// The frame view (Blink LocalFrameView) of one frame and its Document, the
@@ -954,8 +957,11 @@ impl PageState {
         };
         !artifact.HasExactDocumentImageContainerRecords()
             || self
-                .constraints
+                .MainDocument()
+                .layout
                 .borrow()
+                .Query()
+                .GetConstraints()
                 .canvases
                 .iter()
                 .any(|canvas| artifact.image_dependencies.dependencies(canvas.resource_id).is_empty())
@@ -968,9 +974,9 @@ impl PageState {
     /// frame's image catalog; LayoutImage::ImageChanged). Layout rejects an
     /// unchanged catalog by identity, invalidates the clients whose entry
     /// changed and reports whether layout or only Paint must run.
-    /// Kept: the frame's ConstraintSpace still holds the catalogs its
-    /// resource clients write (R11 ConstraintSpace removal, unfinished); the
-    /// writers will send these doors themselves.
+    /// Kept: the canvas and image owners do not yet send these doors at
+    /// HTMLCanvasElement::DidDraw / the resource completion themselves (R11
+    /// gap); Layout's catalogs are the only copies.
     fn SnapshotCanvasPaintResources(&self) {
         let _trace = browser_tracing::span("lifecycle", "Page.SnapshotCanvasPaintResources");
         for frame in self.FrameTree().FramesInTreeOrder() {
@@ -978,24 +984,23 @@ impl PageState {
                 continue;
             };
             let mut invalidation = foundation::LifecycleInvalidation::NONE;
-            let canvases = doc.document.borrow().GetDocument().SnapshotCanvasPaintResources();
-            if doc.constraints.borrow().canvases[..] != canvases[..] {
-                let canvases: Arc<[_]> = canvases.into();
-                doc.constraints.borrow_mut().canvases = canvases.clone();
-                let owner = doc.document.borrow();
-                invalidation |= doc.layout.borrow_mut().Apply(
+            let owner = doc.document.borrow();
+            let canvases = owner.GetDocument().SnapshotCanvasPaintResources();
+            let mut engine = doc.layout.borrow_mut();
+            if engine.Query().GetConstraints().canvases[..] != canvases[..] {
+                invalidation |= engine.Apply(
                     owner.GetDocument(),
-                    layout::mutation::LayoutMutation::CanvasesChanged(canvases),
+                    layout::mutation::LayoutMutation::CanvasesChanged(canvases.into()),
                 );
             }
-            {
-                let images = doc.constraints.borrow().images.clone();
-                let owner = doc.document.borrow();
-                invalidation |= doc.layout.borrow_mut().Apply(
+            if let Some(resources) = doc.Resources() {
+                invalidation |= engine.Apply(
                     owner.GetDocument(),
-                    layout::mutation::LayoutMutation::ImagesChanged(images),
+                    layout::mutation::LayoutMutation::ImagesChanged(resources.Images()),
                 );
             }
+            drop(engine);
+            drop(owner);
             if invalidation.layout {
                 doc.document.borrow().GetDocument().Lifecycle().ScheduleLayout();
             }

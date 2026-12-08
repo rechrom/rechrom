@@ -147,11 +147,10 @@ impl DocumentResourceFetcherClient for Client {
     }
 }
 fn fetcher(backend: Rc<RefCell<dyn URLLoader>>) -> DocumentResourceFetcher {
-    fetcher_with_constraints(backend, Rc::new(RefCell::new(Default::default())))
+    fetcher_with_constraints(backend)
 }
 fn fetcher_with_constraints(
     backend: Rc<RefCell<dyn URLLoader>>,
-    constraints: Rc<RefCell<layout::values::ConstraintSpace>>,
 ) -> DocumentResourceFetcher {
     let decode = Rc::new(loader::fetch::decode::DecodeEngine::WithDecoders(
         Rc::new(RefCell::new(Images)),
@@ -162,7 +161,11 @@ fn fetcher_with_constraints(
         decode,
         "https://page.test/root/entry".into(),
     ));
-    DocumentResourceFetcher::WithEngine(resources, Rc::new(RefCell::new(DOM::new())), constraints)
+    DocumentResourceFetcher::WithEngine(
+        resources,
+        Rc::new(RefCell::new(DOM::new())),
+        &layout::values::FrameEnvironment::default(),
+    )
 }
 
 fn fetcher_with_document(
@@ -182,7 +185,7 @@ fn fetcher_with_document(
         DocumentResourceFetcher::WithEngine(
             resources,
             document.clone(),
-            Rc::new(RefCell::new(Default::default())),
+            &layout::values::FrameEnvironment::default(),
         ),
         document,
     )
@@ -267,8 +270,7 @@ fn fetcher_deduplicates_image_requests_and_delivers_only_completed_mutations() {
         }),
         1,
     );
-    let constraints = Rc::new(RefCell::new(layout::values::ConstraintSpace::default()));
-    let fetcher = fetcher_with_constraints(backend.clone(), constraints.clone());
+    let fetcher = fetcher_with_constraints(backend.clone());
     let mut client = Client::default();
     fetcher.QueueImage("image.png", None).unwrap();
     fetcher.QueueImage("image.png", None).unwrap();
@@ -300,9 +302,9 @@ fn fetcher_deduplicates_image_requests_and_delivers_only_completed_mutations() {
         [LifecycleInvalidation::STYLE | LifecycleInvalidation::LAYOUT]
     );
     {
-        let constraints = constraints.borrow();
-        assert_eq!(constraints.images.len(), 1);
-        let image = &constraints.images[0];
+        let images = fetcher.Images();
+        assert_eq!(images.len(), 1);
+        let image = &images[0];
         assert_eq!(image.width, 1);
         assert!(image.is_cors_same_origin);
         assert_eq!(image.BitmapPixels().unwrap().as_slice(), [1, 2, 3, 255]);
@@ -322,8 +324,7 @@ fn redirected_cross_origin_image_retains_tainted_origin_provenance() {
         }),
         0,
     );
-    let constraints = Rc::new(RefCell::new(layout::values::ConstraintSpace::default()));
-    let fetcher = fetcher_with_constraints(backend, constraints.clone());
+    let fetcher = fetcher_with_constraints(backend);
     let mut client = Client::default();
     fetcher.QueueImage("image.png", None).unwrap();
     assert_eq!(fetcher.PollPendingImages(&mut client), 1);
@@ -333,7 +334,7 @@ fn redirected_cross_origin_image_retains_tainted_origin_provenance() {
         "unexpected image failure: {:?}",
         client.host.failures.borrow()
     );
-    assert!(!constraints.borrow().images[0].is_cors_same_origin);
+    assert!(!fetcher.Images()[0].is_cors_same_origin);
 }
 
 #[test]
@@ -448,12 +449,8 @@ impl URLLoader for FailingLoader {
 #[test]
 fn font_fallback_progresses_one_poll_pass_at_a_time_and_keeps_failure_callbacks() {
     let requests = Rc::new(RefCell::new(vec![]));
-    let constraints = Rc::new(RefCell::new(
-        layout::values::ConstraintSpace::default(),
-    ));
     let fetcher = fetcher_with_constraints(
         Rc::new(RefCell::new(FailingLoader(requests.clone()))),
-        constraints.clone(),
     );
     // Resource transport fixture; stylesheet acceptance belongs to Style.
     let sheet = style::ParseCSS("@font-face { font-family: X; src: url(a.ttf),url(b.ttf); }");
@@ -468,12 +465,7 @@ fn font_fallback_progresses_one_poll_pass_at_a_time_and_keeps_failure_callbacks(
         font_engine::description::FontFamilyType::kFamilyName,
         None,
     ));
-    constraints
-        .borrow()
-        .font_queries
-        .as_ref()
-        .unwrap()
-        .RequestWebFonts(&description, &[65], false);
+    fetcher.FontQueries().unwrap().RequestWebFonts(&description, &[65], false);
     fetcher.StartPendingFonts();
     let mut client = Client::default();
     assert!(fetcher.HasPendingFonts());

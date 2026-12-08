@@ -109,6 +109,16 @@ impl<'a> StyleQuery<'a> {
             .any(|rules| rules.Features().uses_window_inactive_selector)
     }
 
+    /// StyleEngine::GetFontSelector (style_engine.h): the FontCache the
+    /// Document's CSSFontSelector was created over (the Page's FontEngine,
+    /// css_font_selector.cc). None for an engine built without a selector.
+    pub fn FontEngine(self) -> Option<&'a font_engine::FontEngineHandle> {
+        self.engine
+            .font_selector
+            .as_ref()
+            .map(|selector| selector.FontEngine())
+    }
+
     /// Whether any active sheet carries an @container rule (the
     /// RuleFeatureSet container-query metadata StyleEngine consults before
     /// UpdateStyleAndLayoutTreeForContainer).

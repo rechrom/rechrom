@@ -219,6 +219,12 @@ impl<'a> FontEngineQuery<'a> {
     pub fn ContextVersion(&self) -> FontContextVersion {
         self.engine.ContextVersion()
     }
+    /// The system-font query outbox this FontCache records its misses into
+    /// (`FontMutation::BindQueryCollector`); the frame's resource clients
+    /// register their web fonts with the same collector.
+    pub fn QueryCollector(&self) -> Option<FontQueryCollector> {
+        self.engine.queries.clone()
+    }
     /// The exact opened face a completed discovery query selected.
     /// LocalFontFaceSource (core/css/local_font_face_source.cc) reads it
     /// after its unique-name request completed.
