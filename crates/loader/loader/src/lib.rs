@@ -13,8 +13,8 @@
 //! decides when it is pumped, polled and completed.
 
 pub mod document_loader;
-/// FrameLoader's drive of a frame's DocumentLoader through the engine's
-/// doors, and the frame client it answers to (LocalFrameClient).
+/// FrameLoader: one per LocalFrame, owning the frame's DocumentLoader
+/// (`LoaderEngine`) and talking up through its `LocalFrameClient`.
 pub mod frame_loader;
 
 /// platform/loader/fetch as the embedding and its resource clients name it:
@@ -46,7 +46,12 @@ pub use frame_navigation::{
     ChildFrameNavigation, HistoryItemRequest, HistoryReferrerPolicy, LoaderReferrerPolicy,
     RestoreChildFrameNavigation, RestoreHistoryRequest,
 };
-pub use navigation_document::{CreateChildFrameDocument, NavigationDocument};
+pub use navigation_document::{
+    ChildFrameOwner, CreateChildFrameDocument, FrameCredentialless, NavigationDocument,
+};
+pub use frame_loader::{
+    FrameLoader, FrameLoaderQuery, LocalFrameClient, ProvisionalFrameOwner, ProvisionalNavigation,
+};
 pub use static_document_commit::{
     LoaderDocumentOwners, PreparedStaticDocumentCommit, StaticDocumentCommitResult,
     StaticDocumentInstallation, StaticDocumentReplacementNotification,
@@ -247,6 +252,11 @@ pub enum LoaderMutation {
     /// The frame's current Document owner. The Loader creates the next
     /// Document from it at commit (blob registry, Window reuse).
     BindDocument(Rc<RefCell<DOM>>),
+    /// A child frame's owner facts (FrameLoader's `frame_->Owner()` and
+    /// parent Document): the Loader creates the child's next Document from
+    /// the parent and the owner policy at commit
+    /// (DocumentLoader::InitializeWindow, SecurityContextInit for a child).
+    BindFrameOwner(ChildFrameOwner),
     UpdateReadiness(LoaderReadiness),
     /// FrameLoader::StopAllLoaders.
     Stop,
@@ -300,7 +310,9 @@ enum AdvancePhase {
     Running,
     AwaitingCommit {
         url: String,
-        created: Option<Rc<RefCell<DOM>>>,
+        /// The Document this commit creates, with its Window's
+        /// credentialless state.
+        created: Option<(Rc<RefCell<DOM>>, bool)>,
     },
     Committed { url: String, services: LoaderDocumentServices },
     AwaitingResources { parser_finished: bool },
@@ -403,6 +415,11 @@ pub struct LoaderEngine {
     /// The frame's current Document owner, bound by the host and replaced by
     /// the Document this Loader creates at each commit.
     current_document: Option<Rc<RefCell<DOM>>>,
+    /// A child frame's owner facts; `None` for the outermost frame.
+    frame_owner: Option<ChildFrameOwner>,
+    /// The credentialless state of the current Document's Window, once this
+    /// Loader committed one (ShouldReuseDOMWindow's anonymous match).
+    current_window_credentialless: Option<bool>,
 }
 
 /// Opaque saved admission state while a rendering opportunity runs. Rendering
@@ -484,6 +501,8 @@ impl LoaderEngine {
             phase: AdvancePhase::Running,
             document: None,
             current_document: None,
+            frame_owner: None,
+            current_window_credentialless: None,
         }
     }
 
@@ -544,6 +563,10 @@ impl LoaderEngine {
             }
             LoaderMutation::DidBeginRendering => {
                 self.DidBeginRendering();
+                Ok(Vec::new())
+            }
+            LoaderMutation::BindFrameOwner(owner) => {
+                self.frame_owner = Some(owner);
                 Ok(Vec::new())
             }
             other => Ok(vec![self.ApplyOne(other)?]),
@@ -634,8 +657,9 @@ impl LoaderEngine {
                 }
                 self.document_initialized = true;
                 self.document = Some(committed.services.document.clone());
-                if let Some(created) = created {
+                if let Some((created, credentialless)) = created {
                     self.current_document = Some(created);
+                    self.current_window_credentialless = Some(credentialless);
                 }
                 self.phase = AdvancePhase::Committed {
                     url,
@@ -953,15 +977,13 @@ impl LoaderEngine {
         let document = initialize_document
             .then(|| self.current_document.as_ref())
             .flatten()
-            .map(|previous| {
-                Rc::new(navigation_document::CreateNavigationDocument(
-                    &previous.borrow(),
-                    &url,
-                ))
-            });
+            .and_then(|previous| self.CreateCommitDocument(previous, &url))
+            .map(Rc::new);
         self.phase = AdvancePhase::AwaitingCommit {
             url: url.clone(),
-            created: document.as_ref().map(|created| created.document.clone()),
+            created: document
+                .as_ref()
+                .map(|created| (created.document.clone(), created.credentialless)),
         };
         LoaderEffect::CommitNavigation(LoaderCommitRequest {
             url,
@@ -971,6 +993,32 @@ impl LoaderEngine {
             owners: self.DocumentOwners(),
             document,
         })
+    }
+
+    /// The Document a commit creates from the frame's current one
+    /// (DocumentLoader::CommitNavigation → InitializeWindow). A child frame's
+    /// Document is created from its parent and owner policy; a child whose
+    /// parent Document is gone (a detached frame) creates none.
+    fn CreateCommitDocument(
+        &self,
+        previous: &Rc<RefCell<DOM>>,
+        url: &str,
+    ) -> Option<NavigationDocument> {
+        let previous = previous.borrow();
+        let Some(owner) = &self.frame_owner else {
+            return Some(navigation_document::CreateNavigationDocument(&previous, None, url));
+        };
+        let parent = owner.parent.upgrade()?;
+        let parent = parent.borrow();
+        Some(navigation_document::CreateNavigationDocument(
+            &previous,
+            Some(navigation_document::ChildNavigationDocumentInputs {
+                parent: &parent,
+                owner,
+                previous_credentialless: self.current_window_credentialless,
+            }),
+            url,
+        ))
     }
 
     fn InstallCommittedParserState(

@@ -25,6 +25,10 @@
 mod css_url_reference;
 mod connected_resources;
 pub mod preload;
+/// FrameFetchContext's security inputs (core/loader/frame_fetch_context.cc).
+pub mod frame_fetch_context;
+/// PingLoader (core/loader/ping_loader.cc).
+pub mod ping_loader;
 mod module_resources;
 mod resource_fetcher;
 pub mod responsive_image;
