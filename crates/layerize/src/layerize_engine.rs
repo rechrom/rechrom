@@ -42,7 +42,12 @@ use crate::{
     },
 };
 use compositor_values::surface_id::SurfaceRange;
-use std::{ptr::NonNull, sync::Arc};
+use std::{collections::HashMap, ptr::NonNull, sync::Arc};
+
+/// LayerTreeHost::QueueImageDecode's base::OnceCallback<void(bool)>
+/// (layer_tree_host.cc:2068-2083): run on the main thread with whether the
+/// decode succeeded.
+pub type ImageDecodeCallback = Box<dyn FnOnce(bool)>;
 
 mod doors;
 #[cfg(test)]
@@ -127,6 +132,16 @@ pub struct LayerizeEngine {
     // impl side reads inside the protected sequence (MutatorHost::
     // PushPropertiesTo, layer_tree_impl.cc:814-817). S1b-5.
     mutator_host: AnimationHostOwner,
+    // LayerTreeHost::pending_image_decodes_ (layer_tree_host.h): request id
+    // -> (callback, speculative). Kept beside the host rather than in it:
+    // the host allocation is lent to the impl thread inside the protected
+    // sequence (it is Send), while these callbacks are main-thread closures
+    // the impl side never reads.
+    pending_image_decodes: HashMap<i32, (ImageDecodeCallback, bool)>,
+    // LayerTreeHost::did_complete_scale_animation_ (layer_tree_host.cc:
+    // 573-576,1007-1010), set by ProxyMain::DidCompletePageScaleAnimation
+    // and reported by the next CommitComplete.
+    did_complete_scale_animation: bool,
 }
 
 impl LayerizeEngine {
@@ -172,6 +187,8 @@ impl LayerizeEngine {
             main: MainHostOwner::new(main),
             endpoint,
             mutator_host,
+            pending_image_decodes: HashMap::new(),
+            did_complete_scale_animation: false,
         }
     }
     /// The shared cc/paint value capability the impl half's tile, raster and
@@ -382,6 +399,90 @@ impl LayerizeEngine {
         self.endpoint.CommitComplete();
     }
 
+    /// Source: cc/trees/layer_tree_host.cc:2068-2083
+    /// (LayerTreeHost::QueueImageDecode). kSendExplicitDecodeRequestsImmediately
+    /// is not taken: ProxyImpl has no QueueImageDecodeOnImpl task yet, so the
+    /// request travels in the pending CommitState's queued_image_decodes
+    /// (LayerTreeHostImpl::FinishCommit queues it on the impl side) and the
+    /// result comes back in the next BeginMainFrameAndCommitState's
+    /// completed_image_decode_requests.
+    pub(crate) fn QueueImageDecode(
+        &mut self,
+        image: crate::commit::paint::DrawImage,
+        callback: ImageDecodeCallback,
+        speculative: bool,
+    ) {
+        // base::AtomicSequenceNumber s_image_decode_sequence_number
+        // (layer_tree_host.cc), process-wide.
+        static IMAGE_DECODE_SEQUENCE_NUMBER: std::sync::atomic::AtomicI32 =
+            std::sync::atomic::AtomicI32::new(0);
+        let _trace = browser_tracing::span("layerize", "Layerize.LayerTreeHost.QueueImageDecode");
+        let id = IMAGE_DECODE_SEQUENCE_NUMBER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let main = self.main.GetMut(&self.endpoint);
+        main.pending_commit_state_mut()
+            .queued_image_decodes
+            .push((id, Box::new(image), speculative));
+        self.pending_image_decodes.insert(id, (callback, speculative));
+        self.main.GetMut(&self.endpoint).SetNeedsCommit();
+    }
+
+    /// LayerTreeHost::ImageDecodesFinished / NotifyImageDecodeFinished
+    /// (layer_tree_host.cc:413-418,579-587): the stored callbacks of the
+    /// finished requests, removed from the pending map. The caller runs them
+    /// after releasing its borrow of this engine.
+    pub(crate) fn TakeFinishedImageDecodes(
+        &mut self,
+        results: Vec<(i32, bool)>,
+    ) -> Vec<(ImageDecodeCallback, bool)> {
+        results
+            .into_iter()
+            .map(|(request_id, decode_succeeded)| {
+                // CHECK(it != pending_image_decodes_.end()).
+                let (callback, _speculative) = self
+                    .pending_image_decodes
+                    .remove(&request_id)
+                    .expect("image decode request was queued by this LayerTreeHost");
+                (callback, decode_succeeded)
+            })
+            .collect()
+    }
+
+    /// LayerTreeHost::DidCompletePageScaleAnimation (layer_tree_host.cc:
+    /// 1007-1010).
+    pub(crate) fn DidCompletePageScaleAnimation(&mut self) {
+        self.did_complete_scale_animation = true;
+    }
+    /// The flag LayerTreeHost::CommitComplete reports and clears
+    /// (layer_tree_host.cc:573-576).
+    pub(crate) fn TakeDidCompleteScaleAnimation(&mut self) -> bool {
+        std::mem::take(&mut self.did_complete_scale_animation)
+    }
+
+    /// LayerTreeHost::RequestPresentationTimeForNextFrame /
+    /// RequestSuccessfulPresentationTimeForNextFrame (layer_tree_host.cc:
+    /// 1372-1382): the callback travels with the next commit's CommitState
+    /// and runs when that frame's presentation feedback arrives.
+    pub(crate) fn RequestPresentationTimeForNextFrame(
+        &mut self,
+        callback: crate::commit::presentation_time_callback::PresentationCallback,
+    ) {
+        self.main
+            .GetMut(&self.endpoint)
+            .pending_commit_state_mut()
+            .pending_presentation_callbacks
+            .push(callback);
+    }
+    pub(crate) fn RequestSuccessfulPresentationTimeForNextFrame(
+        &mut self,
+        callback: crate::commit::presentation_time_callback::SuccessfulPresentationCallback,
+    ) {
+        self.main
+            .GetMut(&self.endpoint)
+            .pending_commit_state_mut()
+            .pending_successful_presentation_callbacks
+            .push(callback);
+    }
+
     /// Native child client finalization needs the current main tree; the
     /// main root is detached afterwards, before the host is dropped. Called
     /// after ProxyMain::Stop destroyed the impl half, so a commit it dropped
@@ -394,6 +495,11 @@ impl LayerizeEngine {
         }
         self.main.GetMut(&self.endpoint)
             .SetRootLayer(None, &**self.paint.CcServices());
+        // ~LayerTreeHost fails every pending image decode
+        // (layer_tree_host.cc:291-294).
+        for (_, (callback, _)) in std::mem::take(&mut self.pending_image_decodes) {
+            callback(false);
+        }
     }
 }
 

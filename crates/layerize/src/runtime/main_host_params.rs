@@ -109,3 +109,77 @@ fn DefaultPaintDiagnostics() -> SkiaPaintDiagnostics {
         histogram: false,
     }
 }
+
+/// The main half LayerTreeHost::CreateThreaded builds
+/// (cc/trees/layer_tree_host.cc:115-128): the main LayerTreeHost with its
+/// PaintArtifactCompositor (`LayerizeEngine`), its ProxyMain and the
+/// construction values the embedder keeps beside them, as Blink's
+/// LayerTreeView::Initialize holds `layer_tree_host_`
+/// (third_party/blink/renderer/platform/widget/compositing/
+/// layer_tree_view.cc). The impl half is not part of it: `init` is what
+/// ProxyMain::Start posts with Initialize (proxy_main.cc:80-89,898-914).
+pub struct ThreadedLayerTreeHost {
+    pub layerize: crate::LayerizeEngine,
+    pub proxy: super::proxy_main::ProxyMain,
+    /// The feature values LayerTreeHost::UpdateLayers reads
+    /// (`ProxyMain::BeginMainFrameWithClient`'s `features`).
+    pub property_tree_features: PropertyTreeFeatureValues,
+    /// The widget's first parent LocalSurfaceId
+    /// (ParentLocalSurfaceIdAllocator::GenerateId), which
+    /// LayerTreeHost::SetViewportRectAndScale carries.
+    pub local_surface_id: crate::commit::main_effects::LocalSurfaceId,
+    /// The ProxyImpl construction values for ProxyMain::Start.
+    pub init: Box<crate::commit::proxy::ProxyImplInit>,
+}
+
+/// LayerTreeHost::CreateThreaded (cc/trees/layer_tree_host.cc:115-128) with
+/// the settings Blink's LayerTreeView::Initialize supplies
+/// (`CreateMainHostParams`): the main LayerTreeHost on this thread with its
+/// ProxyMain posting to `to_impl`, and the ProxyImplInit for Start. An
+/// in-process `to_impl` queue (a single-sequence embedding) makes the
+/// protected-sequence waits return immediately (layer_tree_host.cc:
+/// 521-522). `main_task_runner` is the main thread's task runner
+/// (copy-output results, view-transition callbacks).
+pub fn CreateThreaded(
+    config: &CompositorConfig,
+    to_impl: crate::commit::proxy::ProxyTaskQueue<crate::commit::proxy::MainToImpl>,
+    main_task_runner: crate::commit::main_callbacks::TaskRunner,
+) -> std::io::Result<ThreadedLayerTreeHost> {
+    let params = CreateMainHostParams(config)?;
+    let in_process = to_impl.IsInProcess();
+    let endpoint = super::proxy_main::ProxyMainState::new(
+        to_impl,
+        main_task_runner,
+        params.commit_request_trace,
+    );
+    let layerize = crate::LayerizeEngine::new(
+        params.paint_features,
+        params.paint_diagnostics,
+        crate::commit::main_effects::MainHostInit {
+            id: params.id,
+            owner: crate::commit::property_tree_services::PropertyTreesOwnerId::FromOwnerValue(
+                params.id,
+            ),
+            mutator: params.animation_host.clone(),
+            settings: params.settings,
+            threaded: false,
+            background_color: params.background_color,
+            impl_on_owner_sequence: in_process,
+            sink: endpoint.clone(),
+        },
+    )
+    .map_err(|error| std::io::Error::other(error.to_string()))?;
+    let proxy = super::proxy_main::ProxyMain::new(endpoint, params.first_property_owner);
+    let init = Box::new(crate::commit::proxy::ProxyImplInit::new(
+        params.id,
+        &params.animation_host,
+        layerize.Query().PaintValues(),
+    ));
+    Ok(ThreadedLayerTreeHost {
+        layerize,
+        proxy,
+        property_tree_features: params.property_tree_features,
+        local_surface_id: crate::commit::main_effects::NewParentLocalSurfaceId(),
+        init,
+    })
+}

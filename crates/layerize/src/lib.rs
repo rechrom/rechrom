@@ -43,10 +43,15 @@ pub(crate) mod runtime;
 
 /// The ProxyMain host of the main half (boundary 6, cc
 /// LayerTreeHost::CreateThreaded): the construction values Blink's
-/// LayerTreeView::Initialize supplies, ProxyMain with its Send + Sync request
-/// state (ProxyMainState), and the LayerTreeHostClient traits ProxyMain calls.
+/// LayerTreeView::Initialize supplies, `CreateThreaded`, ProxyMain with its
+/// Send + Sync request state (ProxyMainState), and the cc::LayerTreeHostClient
+/// ProxyMain calls directly.
 pub mod host {
-    pub use crate::runtime::main_host_params::{CreateMainHostParams, MainHostParams};
+    pub use crate::runtime::layer_tree_host_client::LayerTreeHostClient;
+    pub use crate::runtime::main_host_params::{
+        CreateMainHostParams, CreateThreaded, MainHostParams, ThreadedLayerTreeHost,
+    };
+    // R11: `MainFrameClient` and `ProxyMainClient` are removed in wave 2.
     pub use crate::runtime::proxy_main::{
         MainFrameClient, MainFrameResult, ProxyMain, ProxyMainClient, ProxyMainState,
     };

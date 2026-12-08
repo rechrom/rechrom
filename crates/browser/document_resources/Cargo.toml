@@ -18,6 +18,12 @@ javascript = { path = "../../script/javascript" }
 layout = { path = "../../layout/layout" }
 style = { path = "../../style/style" }
 style_parser = { path = "../../style/style_parser" }
+# Document::ObserveForLazyLoadedAutoSizedImg's ResizeObserver delegate (the
+# native ResizeObserver dependency-root package).
+resize_observer = { path = "../../script/webapi/resize_observer" }
+# VideoFrameSubmitter: the video child Surface's CompositorFrame values.
+viz_common = { path = "../../viz/viz_common" }
+gfx = { path = "../../base/gfx" }
 url = "2"
 
 [dev-dependencies]

@@ -42,10 +42,6 @@ pub struct ProxyMainState {
     owner: std::thread::ThreadId,
     task_runner: TaskRunner,
     trace: Arc<dyn Fn(bool) + Send + Sync>,
-    // LayerTreeHostClient notifications the embedder drains after the call
-    // that produced them (SaveActiveEventMetrics,
-    // UpdateDeferMainFrameUpdate).
-    embedder_effects: Mutex<Vec<MainHostEffect>>,
 }
 
 impl ProxyMainState {
@@ -66,7 +62,6 @@ impl ProxyMainState {
             owner: std::thread::current().id(),
             task_runner,
             trace,
-            embedder_effects: Mutex::new(Vec::new()),
         })
     }
     pub fn pipeline(&self) -> MutexGuard<'_, PipelineState> {
@@ -154,14 +149,11 @@ impl ProxyMainState {
         pipeline.current != CommitPipelineStage::NO_PIPELINE_STAGE
             || pipeline.max_requested == CommitPipelineStage::COMMIT_PIPELINE_STAGE
     }
-    /// The LayerTreeHostClient notifications produced since the last call.
+    /// No LayerTreeHost -> Proxy call is buffered for the embedder any more
+    /// (see `PostEffect`); always empty.
+    // R11: removed in wave 2 with the Page's TakeMainCompositorEffects.
     pub fn TakeEmbedderEffects(&self) -> Vec<MainHostEffect> {
-        std::mem::take(
-            &mut *self
-                .embedder_effects
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-        )
+        Vec::new()
     }
 }
 
@@ -190,12 +182,27 @@ impl ProxyMainState {
             MainHostEffect::NewLocalSurfaceIdExpectedWhilePaused => {
                 self.Post(MainToImpl::NotifyNewLocalSurfaceIdExpectedWhilePaused)
             }
-            effect @ (MainHostEffect::SaveActiveEventMetrics
-            | MainHostEffect::UpdateDeferMainFrameUpdate) => self
-                .embedder_effects
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .push(effect),
+            // Source: cc/trees/layer_tree_host.cc:820-848: SetNeedsAnimate /
+            // SetNeedsUpdateLayers / SetNeedsCommit call the LayerTreeHost's
+            // own `events_metrics_manager_.SaveActiveEventMetrics()`, which
+            // moves the metrics of the active EventsMetricsManager::
+            // ScopedMonitor into the saved list. No embedder sees it. The
+            // main host opens no ScopedMonitor (Blink's
+            // WidgetInputHandlerManager monitors are not translated on the
+            // main side), so there is nothing to save.
+            MainHostEffect::SaveActiveEventMetrics => {}
+            // Source: cc/trees/layer_tree_host.cc:538-546
+            // (UpdateDeferMainFrameUpdateInternal) -> proxy_->
+            // SetDeferMainFrameUpdate(MainFrameUpdatesAreDeferred()). Its
+            // only caller, SetLocalSurfaceIdFromParent (layer_tree_host.cc:
+            // 1757-1776), has just stored a valid parent LocalSurfaceId,
+            // and the main host takes no ScopedDeferMainFrameUpdate
+            // (defer_main_frame_update_count_ stays 0): the recomputed value
+            // equals ProxyMain's current request, so
+            // ProxyMain::SetDeferMainFrameUpdate returns unchanged
+            // (proxy_main.cc:792-795). Embedder deferral goes through
+            // `ProxyMain::SetDeferMainFrameUpdate` directly.
+            MainHostEffect::UpdateDeferMainFrameUpdate => {}
         }
     }
     pub fn TraceCommitRequest(&self, urgent: bool) {

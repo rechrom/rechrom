@@ -214,10 +214,14 @@ impl EngineCore {
         };
         let commit_data = host.ProcessCompositorDeltasForPipeline(next_bmf, &mut context);
         let mutator_events = host.TakeMutatorEvents(&mut context);
+        // proxy_impl.cc:818-821: the explicit image decodes finished since
+        // the last BeginMainFrame (LayerTreeHost::ImageDecodesFinished on
+        // the main side runs their callbacks).
+        let completed_image_decode_requests = host.TakeCompletedImageDecodeRequests();
         let state = BeginMainFrameAndCommitState {
             begin_frame_args: args.clone(),
             commit_data,
-            completed_image_decode_requests: Vec::new(),
+            completed_image_decode_requests,
             mutator_events,
             active_sequence_trackers: 0,
             evicted_ui_resources: false,
