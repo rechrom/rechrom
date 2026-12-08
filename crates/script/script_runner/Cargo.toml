@@ -6,7 +6,10 @@ edition = "2021"
 # Assembly tier (tools/crate_ladder): the `loader::ScriptHost`
 # implementation. It compiles and runs scripts and parses style sheets for
 # the Loader's parser pipeline, so it names `javascript`, `webapi`, `style`
-# and the document-side resource clients.
+# and the document-side resource clients. It also owns each frame's
+# LocalDOMWindow and the Agent that creates them (WindowAgent: the
+# ScriptEngine, the Window registry, InitializeWindow), with the Window's
+# interaction services over `interaction`.
 [dependencies]
 foundation = { path = "../../base" }
 browser_tracing = { path = "../../base/tracing" }
