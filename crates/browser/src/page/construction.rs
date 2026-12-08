@@ -85,7 +85,7 @@ impl Page {
             client,
             scripting,
         );
-        let begin_frame = begin_frame::PageBeginFrame::default();
+        let begin_frame = widget::PageBeginFrame::default();
         Self {
             previous_document_frame_sequence: 0,
             begin_frame,

@@ -1513,6 +1513,7 @@ mod page_scale;
 mod popup_tasks;
 mod programmatic_scroll;
 mod scroll;
+mod widget;
 mod session_history;
 mod web_animations;
 pub(crate) mod main_compositor;
@@ -1571,7 +1572,7 @@ impl Default for PageThreads {
 /// One persistent Page lifecycle, independent of whether scripts are enabled.
 pub struct Page {
     previous_document_frame_sequence: u64,
-    begin_frame: begin_frame::PageBeginFrame,
+    begin_frame: widget::PageBeginFrame,
     state: Rc<PageState>,
     /// The main frame's FrameDocument as of the Page's last completed commit
     /// (`DidInstallNewDocument`), a cached handle on
