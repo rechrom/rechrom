@@ -768,7 +768,7 @@ struct PageState {
     /// leave. It lives for the Page, as Blink's Page-level FocusController,
     /// DragController, AutoscrollController and ChromeClient do; the main
     /// frame's current Document is `FrameTree().main_frame`'s
-    /// (`MainDocument`).
+    /// (`LocalFrame::CurrentDocument`).
     interaction_engine: interaction::InteractionEngine,
     /// The root LocalFrameView's PaintController and PaintArtifactCompositor
     /// inputs; a main-frame commit starts a new one.
@@ -1056,8 +1056,12 @@ impl PageState {
         ))
     }
 
+    /// The local root's DocumentLifecycle (Page::MainFrame()->GetDocument()->
+    /// Lifecycle()): the root LocalFrameView's lifecycle state.
     fn DocumentLifecycle(&self) -> Rc<dom::document_lifecycle::DocumentLifecycle> {
-        self.MainDocument().document.borrow().GetDocument().Lifecycle().clone()
+        let main = self.MainFrame().CurrentDocument().expect("the main frame has a current Document");
+        let lifecycle = main.document.borrow().GetDocument().Lifecycle().clone();
+        lifecycle
     }
     /// LayoutImage::Paint owns the observation point while UseCounter remains
     /// document state. Paint publishes the exact LayoutImage resource ids it
@@ -1066,7 +1070,10 @@ impl PageState {
     ///
     /// cpp: core/layout/layout_image.cc:302-314
     fn CountPaintUseCounters(&self, artifact: &paint::artifact::PaintArtifact) {
-        let current_main = self.MainDocument();
+        // The local root's artifact is the main frame's LayoutView paint.
+        let Some(current_main) = self.MainFrame().CurrentDocument() else {
+            return;
+        };
         let mut owner = current_main.document.borrow_mut();
         let document = owner.GetDocumentMut();
         for image_id in artifact.PaintedLayoutImageResourceIds() {
@@ -1098,15 +1105,22 @@ impl PageState {
     }
 
     fn ResizeLayoutViewport(&self, m: document::ViewportMutation) {
-        self.MainFrame().EndAnimationPaintBatch();
-        let invalidation = self.MainDocument().ResizeLayoutViewport(m.size);
+        let main = self.MainFrame();
+        main.EndAnimationPaintBatch();
+        let Some(doc) = main.CurrentDocument() else {
+            return;
+        };
+        let invalidation = doc.ResizeLayoutViewport(m.size);
         // LocalFrameView::SetLayoutSizeInternal -> Document::
         // LayoutViewportWasResized / MediaQueryAffectingValueChanged(
         // kViewport) (core/frame/local_frame_view.cc:4075-4085;
         // core/dom/document.cc:5717-5745, 1204-1211):
-        // the new size reaches StyleEngine's MediaValues now.
-        self.MediaQueryAffectingValueChanged();
-        self.ApplyInvalidation(invalidation);
+        // the new size reaches StyleEngine's MediaValues now, for the local
+        // root's Document: the host viewport is the main frame's size (an
+        // iframe's comes from its owner's layout, PageState::
+        // UpdateFrameViewSize).
+        doc.MediaQueryAffectingValueChanged(&self.FrameStyleEnvironment());
+        main.ApplyInvalidation(invalidation);
     }
 }
 
@@ -1119,14 +1133,6 @@ impl PageState {
 // reaches every local frame's Document, the main frame's included, in one
 // walk; each frame whose style changed schedules its own update.
 impl PageState {
-    /// LocalFrameView::SetLayoutSizeInternal -> Document::
-    /// MediaQueryAffectingValueChanged(kViewport) (core/dom/document.cc:
-    /// 1204-1211) for the local root's Document: the host viewport is the
-    /// main frame's size (an iframe's comes from its owner's layout,
-    /// PageState::UpdateFrameViewSize).
-    fn MediaQueryAffectingValueChanged(&self) {
-        self.MainDocument().MediaQueryAffectingValueChanged(&self.FrameStyleEnvironment());
-    }
     /// LocalFrame::MediaQueryAffectingValueChangedForLocalSubtree
     /// (core/frame/local_frame.cc:1824-1833): a Page-wide media fact (preferred color
     /// scheme, forced colors) reaches every local frame's Document.
@@ -1165,11 +1171,23 @@ impl PageState {
             }
         }
     }
+    /// A Page-wide text-measurement input changed (FontCache::Invalidate
+    /// notifies every Document's FontSelector, font_cache.cc
+    /// FontCache::Invalidate; Page::SetDeviceScaleFactor and the layout
+    /// zoom reach every local frame): each frame's layout geometry is
+    /// stale, its LayoutObject attachment is kept.
+    fn InvalidateLayoutGeometryForLocalSubtree(&self) {
+        for frame in self.FrameTree().FramesInTreeOrder() {
+            frame.InvalidateLayoutGeometry();
+            frame.ScheduleVisualUpdate();
+        }
+    }
 }
 
 // Lifecycle invalidation merge for the main frame's owners: the frame's
 // LocalFrame::ApplyInvalidation, as for every frame.
 impl PageState {
+    #[cfg(test)]
     fn ApplyInvalidation(&self, invalidation: foundation::LifecycleInvalidation) {
         self.MainFrame().ApplyInvalidation(invalidation);
     }
@@ -1193,9 +1211,6 @@ impl PageState {
     /// for every frame).
     pub(super) fn ApplyAnimationMutation(&self, mutation: animation::AnimationMutation) {
         self.MainFrame().ApplyAnimationMutation(mutation);
-    }
-    pub(super) fn ApplyAnimationOutput(&self, output: animation::AnimationOutput) {
-        self.MainFrame().ApplyAnimationOutput(output);
     }
     /// The Page's one InteractionOutput sink (`InteractionEngine::
     /// SetOutput`): each output reaches the frame that produced it.
@@ -1246,25 +1261,6 @@ impl PageState {
             .borrow_mut()
             .insert(node_id, resource);
         invalidation
-    }
-}
-
-/// The main frame Document's resource host, for the lifecycle's font pass
-/// (LayoutFontResourceClient); every fetcher's own host is its Document's
-/// FrameResourceHost (frame_resources.rs).
-impl document_resources::DocumentResourceHost for PageState {
-    fn InvalidateLifecycle(&self, invalidation: foundation::LifecycleInvalidation) {
-        frame_resources::FrameResourceHost::For(&self.MainDocument()).InvalidateLifecycle(invalidation);
-    }
-    fn PresentVideoFrame(&self, node_id: u64, resource: image_resource::VideoFrameResource) {
-        frame_resources::FrameResourceHost::For(&self.MainDocument())
-            .PresentVideoFrame(node_id, resource);
-    }
-    fn DocumentImageFrameChanged(&self, frame: Arc<image_resource::DocumentImageFrame>) {
-        frame_resources::FrameResourceHost::For(&self.MainDocument()).DocumentImageFrameChanged(frame);
-    }
-    fn DidFailResource(&self, url: &str, error: &str) {
-        frame_resources::FrameResourceHost::For(&self.MainDocument()).DidFailResource(url, error);
     }
 }
 
@@ -1365,7 +1361,7 @@ pub struct MainFrameRef<'a, T> {
 
 impl<'a, T> MainFrameRef<'a, T> {
     fn New(page: &'a Page, borrow: impl FnOnce(&'a FrameDocument) -> T) -> Self {
-        let document = page.state.MainDocument();
+        let document = page.MainDocument();
         // SAFETY: `borrow` reads the FrameDocument `document` keeps alive.
         // The guard owns that Rc, never exposes `value` by move, and drops
         // `value` first; moving the guard moves the Rc, not the
@@ -1453,7 +1449,7 @@ impl Page {
 
     /// Does not advance lifecycle, execute JS, load resources or collect heaps.
     pub fn MemoryDiagnostics(&self) -> PageMemoryDiagnostics {
-        let main = self.state.MainDocument();
+        let main = self.MainDocument();
         let (javascript, host) = self
             .state
             .WindowAgent()
@@ -1478,8 +1474,8 @@ impl Page {
         let diagnostics = PageMemoryDiagnostics {
             loading: self.IsLoading(),
             dirty: self.state.widget.NeedsBeginMainFrame(),
-            styles_resolved: self.state.FrameStyleAndImpactClean(&self.state.MainDocument()),
-            pending_scroll_updates: self.state.MainDocument().document.PendingScrollUpdateCount(),
+            styles_resolved: self.state.FrameStyleAndImpactClean(&main),
+            pending_scroll_updates: main.document.PendingScrollUpdateCount(),
             frame_sequence: self.painted_sequence,
             recording_revision: self
                 .CurrentPaintArtifact()
@@ -1551,21 +1547,23 @@ impl Page {
         // LocalFrameView::SetBaseBackgroundColor invalidates the complete
         // background and schedules a visual update. The root backdrop is a
         // display item, so this cannot be a resource-only retained update.
-        self.state.MainDocument().document.borrow_mut().InvalidatePaint();
+        // The base background belongs to the local root's LocalFrameView.
+        self.state.MainFrame().InvalidatePaint();
         self.state.paint_resources_dirty.set(true);
         self.state.ScheduleVisualUpdate();
         self.state
             .widget.InvalidatePreparedArtifact();
         self.RequestBeginFrameIfNeeded();
     }
-    /// Install the one-shot token backing a CropTarget and schedule the full
-    /// paint update required to publish its region-capture bounds.
-    pub fn SetRegionCaptureCropId(&mut self, node_id: u64, crop_id: [u64; 2]) -> bool {
-        let changed = self
-            .state
-            .MainDocument().document
-            .borrow_mut()
-            .SetRegionCaptureCropId(node_id, crop_id);
+    /// An embedder write of one main-frame element's compositor metadata
+    /// (region-capture crop id, tracked-element sub-rect): the element
+    /// changes in place on its Document and, when it changed, the next
+    /// update repaints and republishes the artifact.
+    fn SetMainFrameElementPaintMetadata(
+        &mut self,
+        write: impl FnOnce(&mut DOM) -> bool,
+    ) -> bool {
+        let changed = write(&mut self.MainDocument().document.borrow_mut());
         if changed {
             self.state.paint_resources_dirty.set(true);
             self.state.ScheduleVisualUpdate();
@@ -1574,6 +1572,13 @@ impl Page {
             self.RequestBeginFrameIfNeeded();
         }
         changed
+    }
+    /// Install the one-shot token backing a CropTarget and schedule the full
+    /// paint update required to publish its region-capture bounds.
+    pub fn SetRegionCaptureCropId(&mut self, node_id: u64, crop_id: [u64; 2]) -> bool {
+        self.SetMainFrameElementPaintMetadata(|document| {
+            document.SetRegionCaptureCropId(node_id, crop_id)
+        })
     }
     /// Install one embedding-owned tracked-element descriptor. Feature keys
     /// are unique per element, matching Element::SetTrackedElementSubRect.
@@ -1582,36 +1587,16 @@ impl Page {
         node_id: u64,
         tracked: layout::values::TrackedElementSubRect,
     ) -> bool {
-        let changed = self
-            .state
-            .MainDocument().document
-            .borrow_mut()
-            .SetTrackedElementSubRect(node_id, tracked);
-        if changed {
-            self.state.paint_resources_dirty.set(true);
-            self.state.ScheduleVisualUpdate();
-            self.state
-                .widget.InvalidatePreparedArtifact();
-            self.RequestBeginFrameIfNeeded();
-        }
-        changed
+        self.SetMainFrameElementPaintMetadata(|document| {
+            document.SetTrackedElementSubRect(node_id, tracked)
+        })
     }
     /// Remove one tracked-element feature and republish the fragment without
     /// its compositor metadata.
     pub fn ClearTrackedElementSubRect(&mut self, node_id: u64, feature: i32) -> bool {
-        let changed = self
-            .state
-            .MainDocument().document
-            .borrow_mut()
-            .ClearTrackedElementSubRect(node_id, feature);
-        if changed {
-            self.state.paint_resources_dirty.set(true);
-            self.state.ScheduleVisualUpdate();
-            self.state
-                .widget.InvalidatePreparedArtifact();
-            self.RequestBeginFrameIfNeeded();
-        }
-        changed
+        self.SetMainFrameElementPaintMetadata(|document| {
+            document.ClearTrackedElementSubRect(node_id, feature)
+        })
     }
     /// Inject an embedding-owned platform font service. Discovery/opening run
     /// at the host boundary, never inside FontEngine or Layout computation.
@@ -1629,8 +1614,8 @@ impl Page {
         *self.state.system_fonts.borrow_mut() = provider;
         self.state.InvalidateLayoutOutput();
         // A different platform font catalog invalidates text measurement, not
-        // the DOM-to-LayoutObject attachment tree.
-        self.state.MainDocument().document.borrow_mut().InvalidateLayoutGeometry();
+        // the DOM-to-LayoutObject attachment tree, in every frame.
+        self.state.InvalidateLayoutGeometryForLocalSubtree();
         self.state.ScheduleVisualUpdate();
         self.RequestBeginFrameIfNeeded();
     }
@@ -1649,7 +1634,7 @@ impl Page {
                 .expect("font environment mutation");
         }
         self.state.InvalidateLayoutOutput();
-        self.state.MainDocument().document.borrow_mut().InvalidateLayoutGeometry();
+        self.state.InvalidateLayoutGeometryForLocalSubtree();
         self.state.ScheduleVisualUpdate();
         self.RequestBeginFrameIfNeeded();
     }
@@ -1657,7 +1642,8 @@ impl Page {
     /// Paint for one new artifact. The active compositor tree remains valid
     /// until that replacement reaches raster.
     pub(crate) fn RecoverRetainedRaster(&mut self) {
-        self.state.MainDocument().document.borrow_mut().InvalidatePaint();
+        // The rejected recording is the local root's artifact.
+        self.state.MainFrame().InvalidatePaint();
         self.state.ScheduleVisualUpdate();
         self.state
             .widget.InvalidatePreparedArtifact();
@@ -1671,13 +1657,17 @@ impl Page {
             }
         }
         if self.state.settings.preferred_color_scheme.replace(preference) != preference {
-            {
-                let main = self.state.MainDocument();
-                let images = main
+            // Every local frame's SVG images follow the Page's preferred
+            // color scheme (SVGImage's Page settings mirror the embedder's).
+            for frame in self.state.FrameTree().FramesInTreeOrder() {
+                let Some(doc) = frame.CurrentDocument() else {
+                    continue;
+                };
+                let images = doc
                     .Resources()
                     .map(|resources| resources.Images())
                     .unwrap_or_else(|| Arc::from(Vec::new()));
-                let invalidated = main
+                let invalidated = doc
                     .layout
                     .borrow_mut()
                     .Resources()
@@ -1786,7 +1776,7 @@ impl Page {
         let device_scale_changed = old_device_scale.to_bits() != device_scale.to_bits();
         let layout_zoom_changed = old_layout_zoom.to_bits() != layout_zoom.to_bits();
         if device_scale_changed || layout_zoom_changed {
-            self.state.MainDocument().document.borrow_mut().InvalidateLayoutGeometry();
+            self.state.InvalidateLayoutGeometryForLocalSubtree();
             // Page::SetDeviceScaleFactor / LocalFrame::SetLayoutZoomFactor:
             // every frame's Layout takes the Page's new environment.
             self.state.UpdateFrameEnvironment(|environment| {
@@ -1819,6 +1809,15 @@ impl Page {
         });
         self.FinishInputTask()
     }
+    /// Page::MainFrame()->GetDocument(): the host doors' one read of the
+    /// outermost Document (WebViewImpl::MainFrameImpl()->GetDocument()).
+    /// The main frame always has one once the Page is constructed.
+    pub(crate) fn MainDocument(&self) -> Rc<FrameDocument> {
+        self.state
+            .MainFrame()
+            .CurrentDocument()
+            .expect("the main frame has a current Document")
+    }
     /// The main frame's current DocumentLoader URL.
     pub fn URL(&self) -> String {
         self.state.MainFrameLoader().Query().CurrentURL().to_owned()
@@ -1832,7 +1831,7 @@ impl Page {
     /// mojom::blink::kMaxTitleChars.
     pub fn Title(&self) -> String {
         const kMaxTitleChars: usize = 4 * 1024;
-        let title = self.state.MainDocument().document.borrow().GetDocument().Title();
+        let title = self.Document().GetDocument().Title();
         title.chars().take(kMaxTitleChars).collect()
     }
     #[cfg(test)]
@@ -1844,7 +1843,7 @@ impl Page {
         Rc<webapi::realm_global::WindowPerformanceTiming>,
     ) {
         (
-            self.state.MainDocument().document.clone(),
+            self.MainDocument().document.clone(),
             self.state
                 .MainFrame()
                 .DomWindow()
@@ -1892,9 +1891,24 @@ impl Page {
     /// without asking script to rediscover the same DOM state. CSS images are
     /// included with replaced images: a late mask/background in a long page
     /// must not remain behind earlier offscreen image transfers once its owner
-    /// becomes visible.
+    /// becomes visible. Each local frame's Document runs its own pass
+    /// (LazyLoadImageObserver is per Document), in its frame's viewport.
     fn StartVisibleDeferredImages(&self) -> io::Result<usize> {
-        let main = self.state.MainDocument();
+        let mut admitted = 0;
+        for frame in self.state.FrameTree().FramesInTreeOrder() {
+            let Some(doc) = frame.CurrentDocument() else {
+                continue;
+            };
+            admitted += Self::StartFrameVisibleDeferredImages(&frame, &doc)?;
+        }
+        Ok(admitted)
+    }
+    /// One frame's lazy-image admission against its LocalFrameView's
+    /// layout viewport.
+    fn StartFrameVisibleDeferredImages(
+        frame: &local_frame::LocalFrame,
+        main: &Rc<FrameDocument>,
+    ) -> io::Result<usize> {
         // Source: third_party/blink/renderer/core/frame/settings.json5 and
         // LazyLoadImageObserver. Before load, Chromium uses a zero margin so
         // near-viewport images do not compete with render-blocking resources;
@@ -1902,7 +1916,7 @@ impl Page {
         // Rechrom does not expose an ECT estimate yet, so use kUnknown.
         const LAZY_IMAGE_LOADING_MARGIN_PX_UNKNOWN: f64 = 3000.0;
         let lazy_image_margin = if matches!(
-            self.state.MainFrameLoader().Query().Status(),
+            frame.Loader().Query().Status(),
             LoaderStatus::Finished
         ) {
             LAZY_IMAGE_LOADING_MARGIN_PX_UNKNOWN
@@ -2018,13 +2032,13 @@ impl Page {
     }
     #[cfg(test)]
     pub(crate) fn FullLayoutLifecycleCount(&self) -> usize {
-        self.state.MainDocument().full_layout_lifecycles.get()
+        self.MainDocument().full_layout_lifecycles.get()
     }
 
     // Explicit complete-source mutation/fixture callers retain their synchronous
     // resource-completion contract. Network navigation never enters this adapter.
     fn FinishSuppliedDocumentResources(&mut self) -> io::Result<()> {
-        let main = self.state.MainDocument();
+        let main = self.MainDocument();
         let resources = main
             .Resources()
             .expect("the main frame's Document has its fetcher");
@@ -2046,8 +2060,10 @@ impl Page {
     /// The local root's resource pass at a rendering opportunity
     /// (FrameDocument::LoadResources with its style resolution).
     fn ResolveStylesAndLoadResources(&mut self, completion_allowance: usize) -> io::Result<()> {
-        self.state
-            .MainDocument()
+        let Some(local_root) = self.state.MainFrame().CurrentDocument() else {
+            return Ok(());
+        };
+        local_root
             .LoadResources(completion_allowance, true, false)
             .map(|_| ())
     }
@@ -2063,20 +2079,23 @@ impl Drop for Page {
         // The main frame's loads stop (FrameLoader::StopAllLoaders) and its
         // Document shuts down (Document::Shutdown), as a detached child's.
         self.state.MainFrameLoader().StopAllLoaders();
-        let main = self.state.MainDocument();
-        main.Shutdown();
-        main.document
-            .borrow()
-            .GetDocument()
-            .SetLifecycleActive(false);
-        main.connected_resources.SetScriptPreparer(None);
+        if let Some(main) = self.state.MainFrame().CurrentDocument() {
+            main.Shutdown();
+            main.document
+                .borrow()
+                .GetDocument()
+                .SetLifecycleActive(false);
+            main.connected_resources.SetScriptPreparer(None);
+        }
     }
 }
 impl Drop for PageState {
     fn drop(&mut self) {
         // The main Window's DOM host holds this FrameDocument; the Document
         // leaves its Window with the PageState that owns it.
-        self.MainDocument().TakeWindow();
+        if let Some(main) = self.MainFrame().CurrentDocument() {
+            main.TakeWindow();
+        }
         // The impl half is destroyed before the main half (ProxyMain::Stop,
         // proxy_main.cc:916-946).
         self.widget.Shutdown();

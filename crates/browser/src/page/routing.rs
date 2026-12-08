@@ -85,6 +85,22 @@ impl LocalFrame {
         }
         self.ScheduleAnimation();
     }
+    /// LocalFrameView::SetNeedsPaintPropertyUpdate / InvalidatePaint of the
+    /// frame's view (a base background or retained-raster change): the
+    /// frame's Document repaints at its next lifecycle.
+    pub(super) fn InvalidatePaint(&self) {
+        if let Some(doc) = self.CurrentDocument() {
+            doc.document.borrow_mut().InvalidatePaint();
+        }
+    }
+    /// A text-measurement input changed (FontCache::Invalidate, device
+    /// scale or layout zoom): the frame Document's layout geometry is no
+    /// longer current, while its DOM-to-LayoutObject attachment stays.
+    pub(super) fn InvalidateLayoutGeometry(&self) {
+        if let Some(doc) = self.CurrentDocument() {
+            doc.document.borrow_mut().InvalidateLayoutGeometry();
+        }
+    }
 }
 
 /// A frame's animation and interaction output routing, the same for the

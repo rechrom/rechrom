@@ -154,7 +154,8 @@ impl PageState {
     /// Page::MainFrame()->GetDocument(): the main frame's current Document.
     /// The main frame always has one once the Page is constructed (its
     /// initial empty Document); a commit swaps it in place
-    /// (LocalFrame::InstallPreparedDocument).
+    /// (LocalFrame::InstallPreparedDocument). Kept for the lifecycle files
+    /// only; the Page's host doors read `Page::MainDocument`.
     pub(crate) fn MainDocument(&self) -> Rc<FrameDocument> {
         self.local_frames
             .main_frame

@@ -285,7 +285,11 @@ impl PageState {
     pub(super) fn DidCommitMainFrameDocument(self: &Rc<Self>) {
         // The new outermost Document's FontCache becomes the Page
         // environment's, which every frame's Layout reads.
-        self.SetFrameEnvironment(self.EnvironmentForDocument(&self.MainDocument()));
+        let main = self
+            .MainFrame()
+            .CurrentDocument()
+            .expect("a committed main frame has its Document");
+        self.SetFrameEnvironment(self.EnvironmentForDocument(&main));
         self.interaction_engine
             .Focus()
             .ValidationMessageClient()
