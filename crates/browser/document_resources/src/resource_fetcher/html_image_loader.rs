@@ -45,6 +45,8 @@ pub(super) struct HTMLImageFetchContext {
         RefCell<Option<Rc<dyn Fn() -> Arc<loader::network::fetch_policy::RawFetchSecurityContext>>>>,
     runner: RefCell<Option<Rc<dyn Fn(HTMLImageLoaderTask)>>>,
     lazy_monitoring: RefCell<Option<Rc<dyn Fn(u64, bool)>>>,
+    // Document::EnsureLazyLoadImageObserver: this Document's one observer.
+    pub(super) lazy_load_observer: super::LazyLoadImageObserver,
     layout_update: RefCell<Option<Rc<dyn Fn(u64, image_resource::ImageResourceContentUpdate)>>>,
     finished: RefCell<Option<Rc<dyn Fn(Rc<dom::persistent_document::HTMLImageLoader>, bool)>>>,
 }
@@ -61,6 +63,17 @@ impl DocumentResourceFetcher {
         *self.html_images.lazy_monitoring.borrow_mut() = Some(route);
     }
     fn SetHTMLImageLazyMonitored(&self, node: u64, monitored: bool) {
+        // LazyImageHelper::StartMonitoring / StopMonitoring
+        // (core/html/lazy_load_image_observer.cc).
+        if monitored {
+            self.html_images
+                .lazy_load_observer
+                .StartMonitoringNearViewport(node);
+        } else {
+            self.html_images.lazy_load_observer.StopMonitoring(node);
+        }
+        // R11: the Page's route is removed in wave 2, once the frame runs
+        // `UpdateLazyLoadIntersections`.
         let route = self.html_images.lazy_monitoring.borrow().clone();
         if let Some(route) = route {
             route(node, monitored);

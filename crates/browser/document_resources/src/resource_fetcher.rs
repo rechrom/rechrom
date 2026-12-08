@@ -2271,6 +2271,40 @@ impl DocumentResourceFetcher {
         self.PrepareFontFaces();
         completed
     }
+    /// The ready font responses of this Document applied after its layout
+    /// (FontFaceSetDocument::DidLayout, core/css/font_face_set_document.cc,
+    /// and RemoteFontFaceSource::NotifyFinished for the responses that
+    /// arrived meanwhile). A font completion changes the FontFaceCache and
+    /// reports only to the frame's own resource host (Document::
+    /// ScheduleLayoutTreeUpdate); it dispatches no DOM listener, so one
+    /// client serves every frame. Returns the completed loads.
+    pub fn PollPendingFontsAfterLayout(&self, host: &dyn DocumentResourceHost) -> usize {
+        self.PollPendingFonts(&mut FontCompletionClient { host })
+    }
+}
+
+/// The fetcher client of a font-only completion pass: the frame's resource
+/// host, and no event delivery (FontFace load events are queued on the
+/// FontFaceSet by its owner, never dispatched from this pass).
+struct FontCompletionClient<'a> {
+    host: &'a dyn DocumentResourceHost,
+}
+impl DocumentResourceFetcherClient for FontCompletionClient<'_> {
+    fn Host(&self) -> &dyn DocumentResourceHost {
+        self.host
+    }
+    fn DispatchImageEvent(&mut self, _: u64, _: bool) {
+        unreachable!("font completion cannot dispatch an image event");
+    }
+    fn DispatchStyleSheetEvent(&mut self, _: u64, _: String, _: bool) {
+        unreachable!("font completion cannot dispatch a stylesheet event");
+    }
+    fn HasJavaScript(&self) -> bool {
+        false
+    }
+}
+
+impl DocumentResourceFetcher {
     // cpp: browser/browser.cc:1395-1407
     /// Existing synchronous adapter, used until Page's frame loop polls loads.
     pub fn LoadPendingImages(&self, client: &mut dyn DocumentResourceFetcherClient) {
@@ -2315,3 +2349,7 @@ fn ImageResultBoundary<T>(work: impl FnOnce() -> io::Result<T>) -> io::Result<T>
 }
 
 mod html_image_loader;
+mod lazy_load_image_observer;
+pub use lazy_load_image_observer::LazyLoadImageObserver;
+mod auto_sizes_resize_observer;
+pub use auto_sizes_resize_observer::LazyLoadedAutoSizedImgResizeObserverDelegate;

@@ -21,6 +21,14 @@ use crate::commit::{
 };
 use std::sync::Arc;
 
+/// The callback of `LayerizeMutation::QueueImageDecode`.
+pub use crate::layerize_engine::ImageDecodeCallback;
+/// The callbacks of `LayerizeMutation::RequestPresentationTimeForNextFrame`
+/// and `RequestSuccessfulPresentationTimeForNextFrame`.
+pub use crate::commit::presentation_time_callback::{
+    PresentationCallback, SuccessfulPresentationCallback,
+};
+
 /// An outside input of the main compositor half.
 pub enum LayerizeMutation<'a> {
     /// LayerTreeHost::SetViewportRectAndScale (cc/trees/layer_tree_host.cc:
@@ -86,6 +94,31 @@ pub enum LayerizeMutation<'a> {
         thumb_width: i32,
         needs_repaint: bool,
     },
+    /// LayerTreeView / WebFrameWidgetImpl::RequestDecode ->
+    /// LayerTreeHost::QueueImageDecode (cc/trees/layer_tree_host.cc:
+    /// 2068-2083; Blink's ImageLoader / HTMLImageElement::decode()). The
+    /// callback runs on the main thread when ProxyMain learns the result
+    /// (LayerTreeHost::NotifyImageDecodeFinished, layer_tree_host.cc:
+    /// 579-587), or with `false` at shutdown.
+    QueueImageDecode {
+        image: crate::commit::paint::DrawImage,
+        callback: crate::layerize_engine::ImageDecodeCallback,
+        speculative: bool,
+    },
+    /// LayerTreeView::AddPresentationCallback ->
+    /// LayerTreeHost::RequestPresentationTimeForNextFrame
+    /// (layer_tree_host.cc:1372-1376): the callback rides the next commit
+    /// and runs with the frame's gfx::PresentationFeedback.
+    RequestPresentationTimeForNextFrame(
+        crate::commit::presentation_time_callback::PresentationCallback,
+    ),
+    /// LayerTreeView::AddSuccessfulPresentationCallback ->
+    /// LayerTreeHost::RequestSuccessfulPresentationTimeForNextFrame
+    /// (layer_tree_host.cc:1378-1382), e.g. Blink's EventTiming and
+    /// paint-timing presentation callbacks.
+    RequestSuccessfulPresentationTimeForNextFrame(
+        crate::commit::presentation_time_callback::SuccessfulPresentationCallback,
+    ),
 }
 
 /// The input of `LayerizeEngine::Update`: Blink's

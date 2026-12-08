@@ -32,6 +32,8 @@ pub mod ping_loader;
 mod module_resources;
 mod resource_fetcher;
 pub mod responsive_image;
+/// VideoFrameSubmitter: the media elements' child Surfaces.
+pub mod video_frame_submitter;
 
 pub use css_url_reference::ResolveCSSStyleSheetURLs;
 pub use connected_resources::{
@@ -40,7 +42,7 @@ pub use connected_resources::{
 pub use module_resources::{ModuleLoadError, ModuleResources};
 pub use resource_fetcher::{
     DocumentResourceFetcher, DocumentResourceFetcherClient, DocumentResourceHost,
-    FontFaceSourceInput,
+    FontFaceSourceInput, LazyLoadImageObserver, LazyLoadedAutoSizedImgResizeObserverDelegate,
     ImageResourceRequestFacts, ImageResourceResponseFacts, RawResourceFetchOptions,
     ResourceCacheValidationSuppressor, ResponsiveImageInput, ResponsiveImageSourceInput,
     StyleSheetImportFailure, StyleSheetImportLoad, StyleSheetImportPoll,

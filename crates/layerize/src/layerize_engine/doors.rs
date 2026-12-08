@@ -95,6 +95,25 @@ impl LayerizeEngine {
                 thumb_width,
                 needs_repaint,
             )),
+            // layer_tree_host.cc:2068-2083.
+            LayerizeMutation::QueueImageDecode {
+                image,
+                callback,
+                speculative,
+            } => {
+                self.QueueImageDecode(image, callback, speculative);
+                LifecycleInvalidation::NONE
+            }
+            // layer_tree_host.cc:1372-1376.
+            LayerizeMutation::RequestPresentationTimeForNextFrame(callback) => {
+                self.RequestPresentationTimeForNextFrame(callback);
+                LifecycleInvalidation::NONE
+            }
+            // layer_tree_host.cc:1378-1382.
+            LayerizeMutation::RequestSuccessfulPresentationTimeForNextFrame(callback) => {
+                self.RequestSuccessfulPresentationTimeForNextFrame(callback);
+                LifecycleInvalidation::NONE
+            }
         }
     }
 
