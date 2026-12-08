@@ -81,6 +81,11 @@ fn check(page: &mut Page, expression: &str) {
 }
 
 fn wheel_down(page: &mut Page) {
+    // The wheel reaches the compositor's input handler first, so the page
+    // commits a frame to it before scrolling.
+    let mut pixels = vec![0; 300 * 200];
+    page.PaintInto(300, 200, 1.0, &mut pixels, renderer_skia::PixelFormat::Rgba8888, 300)
+        .unwrap();
     page.Dispatch(&interaction::input_events::InputEvent::Wheel(WheelEvent {
         phase: WheelPhase::kEnded,
         position: Offset { x: 20.0, y: 100.0 },
