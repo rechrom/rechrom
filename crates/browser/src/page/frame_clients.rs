@@ -127,6 +127,29 @@ impl interaction::embedder::frame::ChromeClient for FrameClient {
     ) -> Option<interaction::embedder::hit_test::InteractionTextSettings> {
         FrameClient::PageInteractionTextSettings(self)
     }
+    // --- Select controls (R7b-2): SelectType's ChromeClient leaves. ---
+    fn MultipleOptionsSelectedText(&self, count: usize) -> Rc<[u16]> {
+        FrameClient::SelectMultipleOptionsSelectedText(self, count)
+    }
+    fn HasExistingAXObjectCache(&self) -> bool {
+        FrameClient::SelectHasExistingAXObjectCache(self)
+    }
+}
+
+// --- Select controls (R7b-2): the ChromeClient leaves SelectType reaches. ---
+#[allow(non_snake_case)]
+impl FrameClient {
+    /// The WebView client's localized "%d selected" string.
+    fn SelectMultipleOptionsSelectedText(&self, count: usize) -> Rc<[u16]> {
+        let page = self.Page().expect("live select locale owner");
+        let text = page.view_client.borrow().MultipleOptionsSelectedText(count);
+        text
+    }
+    /// No embedder AXObjectCache is attached: Document::ExistingAXObjectCache()
+    /// is null.
+    fn SelectHasExistingAXObjectCache(&self) -> bool {
+        false
+    }
 }
 
 impl interaction::embedder::frame::FrameScheduler for FrameClient {
@@ -153,5 +176,24 @@ impl interaction::embedder::frame::FrameScheduler for FrameClient {
         request: interaction::embedder::scroll::ScrollbarGesture,
     ) -> io::Result<()> {
         FrameClient::PostInputToImpl(self, request)
+    }
+    fn AnimationTime(&self) -> Option<CompositorTimeTicks> {
+        FrameClient::AnimationTime(self)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// R7b-3 (scroll, popup and navigation slice): FrameScheduler clock and the
+// LocalFrameClient navigation calls this slice moved onto the frame clients.
+// ---------------------------------------------------------------------------
+
+#[allow(non_snake_case)]
+impl FrameClient {
+    /// base::TimeTicks::Now() in the Page's compositor clock domain (the
+    /// clock user ScrollAnimators tick in); None once the frame left its
+    /// Page.
+    pub(crate) fn AnimationTime(&self) -> Option<CompositorTimeTicks> {
+        let page = self.Page()?;
+        Some(page.compositor_executor.TimeTicks(std::time::Instant::now()))
     }
 }

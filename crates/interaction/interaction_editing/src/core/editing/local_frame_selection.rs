@@ -63,35 +63,47 @@ impl FrameSelectionSettings {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SelectionTextOverflowOwner(pub usize);
 
-/// Synchronous calls to the corresponding native source owners. The embedder
-/// routes these leaves; selection decisions and notification order stay here.
+/// FrameSelection's effects on owners Interaction does not hold: the
+/// frame's FrameCaret (the caret blink timer and enabled state, which Paint
+/// reads from the frame's editing state), DocumentLoader's initial scroll
+/// state, the Window's selectionchange task queue, ChromeClient's cursor
+/// and the frame's visual update. The Layout,
+/// Style and DOM parts of each source step run in Interaction first (over
+/// the frame's FrameHost and Document); only the outward remainder is
+/// routed here.
 pub enum FrameSelectionEffect {
-    InvalidateInputCapsLockIndicatorPaint(u64),
+    /// ChromeClient::SetCursor(PointerCursor()).
     SetPointerCursor,
-    InvalidateCompositionMarkerPaint(u64),
-    MarkSelectionEndpointPaintingLayerNeedsRepaint(u64),
     CloseTyping,
     ClearTypingStyle,
     ClearDocumentCachedRange,
-    SetContainsSelectionFocusFlag {
-        owner: SelectionTextOverflowOwner,
-        contains_focus: bool,
-    },
-    NotifyDisplayLock {
-        old: Option<DOMSelection>,
-        new: Option<DOMSelection>,
-    },
+    /// SelectionEditor updated LayoutObject::SetContainsSelectionFocus on the
+    /// frame's LayoutSelection (selection_editor.cc); the changed containing
+    /// block's text-overflow layout is invalidated at the frame's next
+    /// layout. None: no resident LayoutObject changed.
+    TextOverflowSelectionFocusChanged(Option<u64>),
+    /// FrameSelection::NotifyDisplayLockForSelectionChange ran on the
+    /// Document (frame_selection.cc:1184-1203); the frame repaints.
+    NotifyDisplayLock,
     ScheduleVisualUpdateForVisualOverflow,
     StopCaretBlinkTimer,
+    /// FrameCaret::SetCaretEnabled (frame_selection.cc:1229).
+    SetCaretEnabled(bool),
+    /// LocalFrame::ScheduleVisualUpdate after an in-place style or paint
+    /// invalidation of the frame's own owners.
+    ScheduleVisualUpdate,
     UpdateAppearance,
-    SelectFrameElementInParentIfFullySelected,
     NotifyTextControlOfSelectionChange(SetSelectionBy),
     NotifyAccessibilityForSelectionChange,
     NotifyCompositorForSelectionChange,
     NotifyEventHandlerForSelectionChange,
-    ScheduleTextControlSelectionchange,
-    ScheduleDocumentSelectionchange,
-    EnqueueLegacyDocumentSelectionchange,
+    /// FrameSelection / TextControlElement::ScheduleSelectionchangeEvent
+    /// (frame_selection.cc, text_control_element.cc): a selectionchange task
+    /// at `target` (the Document node or the enclosing text control) on the
+    /// frame's Window.
+    ScheduleSelectionchange {
+        target: u64,
+    },
     RespondToChangedSelection,
     DidChangeSelectionAfterCommand {
         is_caret: bool,
@@ -106,19 +118,18 @@ pub enum FrameSelectionEffect {
 }
 
 // Kept: upward facet. What FrameSelection asks of its frame that neither its
-// own owners nor a borrowed FrameView can answer: the platform (keyboard
-// modifiers, clipboard, markup sanitization, editor client), the frame's
-// focus/activation owners, the serializers' and LayoutSelection's mutable
-// Style / Layout owners, the selection effects routed to the frame's owners
-// and the selection scroll (frame_selection.cc, editor.cc). The R reads
-// (visible selection, caret bounds, composition geometry, editing style,
-// viewport conversion, caret hit) run in Interaction over the frame's
-// FrameHost (`frame_selection_view::FrameSelectionView`).
-// TODO(I2): merge SelectionFocusEffects and FrameOwnerSelectionSource into this
-// one browser-facing trait (all three are implemented in crates/browser).
-/// Required live frame/platform leaves. Missing native owners must be
-/// exposed by assembly; none of these operations has a successful default.
+// own owners nor the frame's FrameHost / FrameView can answer: the platform
+// (keyboard modifiers, clipboard, markup sanitization; WebViewClient /
+// ClipboardHost), Page::GetSettings, the EditorClient, the styled-markup
+// serializer (it resolves styles through the StyleEngine mutably during its
+// Layout walk, which no borrowed view lends) and the effects on owners
+// Interaction does not hold (`FrameSelectionEffect`). The reads (visible
+// selection, caret and selection bounds, composition geometry, editing
+// style, viewport conversion, caret hit, scroll-anchor scope), the selection
+// scroll, the LayoutSelection commit and the focus-state invalidations run in
+// Interaction over the frame's FrameHost.
 pub trait PageFrameSelectionHost {
+    /// WebViewClient's platform keyboard modifiers (caps lock).
     fn CurrentKeyboardModifiers(
         &self,
     ) -> Result<interaction_input::ui::events::keyboard_modifiers::NativeKeyboardModifiers, &'static str>;
@@ -128,18 +139,18 @@ pub trait PageFrameSelectionHost {
     {
         Default::default()
     }
-    fn FocusEffects(&self) -> Rc<dyn SelectionFocusEffects<FrameSelectionValue>>;
+    /// Page::GetSettings's editing behavior and the platform UI locale.
     fn InteractionTextSettings(
         &self,
     ) -> Option<crate::core::editing::editing_behavior::InteractionTextSettings>;
-    fn SuppressScrollAnchoringForNode(
+    /// StyledMarkupSerializer (CreateMarkup with `options`) over the frame's
+    /// Document, its updated LayoutView and StyleEngine.
+    fn SerializeEditingRange(
         &self,
-        node: Option<u64>,
-    ) -> layout::queries::SuppressScrollAnchorScope;
-    /// StyledMarkupSerializer over the frame's StyleEngine (its serialization
-    /// style queries take the engine mutably).
-    fn SelectedHtmlForClipboard(&self,selection:DOMSelection)->Result<Vec<u16>,crate::core::editing::serializers::styled_markup_serializer::SerializationError>;
-    fn SerializeParagraphForMove(&self, selection: DOMSelection, constraining_ancestor: Option<u64>) -> Result<Vec<u16>, crate::core::editing::serializers::styled_markup_serializer::SerializationError>;
+        selection: DOMSelection,
+        options: crate::core::editing::serializers::styled_markup_accumulator::CreateMarkupOptions,
+        constraining_ancestor: Option<u64>,
+    ) -> Result<Vec<u16>, crate::core::editing::serializers::styled_markup_serializer::SerializationError>;
     fn MarkupSanitizationHost(
         &self,
     ) -> Rc<dyn crate::core::editing::serializers::markup_sanitization::MarkupSanitizationHost>;
@@ -162,23 +173,9 @@ pub trait PageFrameSelectionHost {
         (),
         crate::core::editing::commands::clipboard_commands::ClipboardHostError,
     >;
-    /// FocusController's retained frame identity comparison, independent of
-    /// native widget/screen coordinate availability.
-    fn IsFocusedOrMainFrame(&self) -> bool;
     fn ApplyEffect(&self, effect: FrameSelectionEffect);
-    fn CurrentEventType(&self) -> Option<String>;
+    /// LocalFrameClient's EditorClient (editor.cc).
     fn EditorFrameClient(&self) -> Option<Rc<dyn EditorFrameClient>>;
-    /// LayoutSelection::AbsoluteSelectionBounds after committing the
-    /// selection to the frame's LayoutSelection (Layout taken mutably).
-    fn AbsoluteSelectionBounds(&self) -> gfx::Rect;
-    /// Native ScrollRectToVisible of the supplied selection rectangle, with
-    /// CreateScrollIntoViewParams(alignment, alignment) for both axes.
-    fn ScrollSelectionRectToVisible(
-        &self,
-        node_id: u64,
-        rect: gfx::Rect,
-        alignment: SelectionAlignment,
-    );
 }
 
 /// SelectionEditor: the canonical selection owner (selection_editor.cc).
@@ -239,21 +236,32 @@ impl CanonicalSelectionOwner {
                 .and_then(|node| self.ContainingBlockForTextOverflow(node));
             if old_style_owner != new_style_owner {
                 if let Some(owner) = old_style_owner {
-                    self.host
-                        .ApplyEffect(FrameSelectionEffect::SetContainsSelectionFocusFlag {
-                            owner,
-                            contains_focus: false,
-                        });
+                    self.SetContainsSelectionFocus(owner, false);
                 }
                 if let Some(owner) = new_style_owner {
-                    self.host
-                        .ApplyEffect(FrameSelectionEffect::SetContainsSelectionFocusFlag {
-                            owner,
-                            contains_focus: true,
-                        });
+                    self.SetContainsSelectionFocus(owner, true);
                 }
             }
         }
+    }
+    /// LayoutObject::SetContainsSelectionFocus on the frame's LayoutSelection
+    /// (selection_editor.cc), through the frame's Layout door; the frame
+    /// invalidates the changed block's text-overflow layout at its next
+    /// layout.
+    fn SetContainsSelectionFocus(&self, owner: SelectionTextOverflowOwner, contains_focus: bool) {
+        let node = self
+            .frame
+            .as_ref()
+            .and_then(|frame| {
+                frame.host.MutateLayout(|layout| {
+                    layout
+                        .SelectionMut()
+                        .SetContainsSelectionFocusByIdentity(owner.0, contains_focus)
+                })
+            })
+            .flatten();
+        self.host
+            .ApplyEffect(FrameSelectionEffect::TextOverflowSelectionFocusChanged(node));
     }
     pub(crate) fn EmptySelection(&self) -> FrameSelectionValue {
         FrameSelectionValue(None)
@@ -321,11 +329,19 @@ impl NativeSelectionEffects {
         }
         self.Emit(FrameSelectionEffect::ClearTypingStyle);
     }
+    /// FrameSelection::NotifyDisplayLockForSelectionChange
+    /// (frame_selection.cc:1184-1203) on the frame's Document; the frame
+    /// repaints.
     pub(crate) fn NotifyDisplayLock(&self, old: &FrameSelectionValue, new: &FrameSelectionValue) {
-        self.Emit(FrameSelectionEffect::NotifyDisplayLock {
-            old: old.0,
-            new: new.0,
-        });
+        if let Some(owner) = self.owner.upgrade() {
+            let mut document = owner.document.borrow_mut();
+            crate::core::editing::editing_position_context::NotifyDisplayLockForSelectionChangeForFocus(
+                document.GetDocumentMut(),
+                old.0,
+                new.0,
+            );
+        }
+        self.Emit(FrameSelectionEffect::NotifyDisplayLock);
     }
     pub(crate) fn ScheduleVisualUpdateForVisualOverflow(&self) {
         let owner = self.owner.upgrade().expect("live FrameSelection");
@@ -348,7 +364,9 @@ impl NativeSelectionEffects {
         self.Emit(FrameSelectionEffect::UpdateAppearance);
     }
     pub(crate) fn SelectFrameElementInParentIfFullySelected(&self) {
-        self.Emit(FrameSelectionEffect::SelectFrameElementInParentIfFullySelected);
+        if let Some(owner) = self.owner.upgrade() {
+            owner.frame.SelectFrameElementInParentIfFullySelectedFromFocus();
+        }
     }
     pub(crate) fn NotifyTextControlOfSelectionChange(&self, by: SetSelectionBy) {
         if let Some(owner) = self.owner.upgrade() {
@@ -387,14 +405,39 @@ impl NativeSelectionEffects {
         .and_then(|id| document.FindNodeById(id))
         .is_some_and(|node| !document.IsInShadowTree(node))
     }
+    /// TextControlElement::ScheduleSelectionchangeEvent
+    /// (text_control_element.cc): the selectionchange task targets the text
+    /// control enclosing the selection.
     pub(crate) fn ScheduleTextControlSelectionchange(&self) {
-        self.Emit(FrameSelectionEffect::ScheduleTextControlSelectionchange);
+        self.ScheduleSelectionchange(true);
     }
+    /// FrameSelection::ScheduleSelectionchangeEvent (frame_selection.cc):
+    /// the selectionchange task targets the Document.
     pub(crate) fn ScheduleDocumentSelectionchange(&self) {
-        self.Emit(FrameSelectionEffect::ScheduleDocumentSelectionchange);
+        self.ScheduleSelectionchange(false);
     }
     pub(crate) fn EnqueueLegacyDocumentSelectionchange(&self) {
-        self.Emit(FrameSelectionEffect::EnqueueLegacyDocumentSelectionchange);
+        self.ScheduleSelectionchange(false);
+    }
+    fn ScheduleSelectionchange(&self, text_control: bool) {
+        let Some(owner) = self.owner.upgrade() else {
+            return;
+        };
+        let selection = if text_control { owner.Current() } else { None };
+        let target = {
+            let document = owner.document.borrow();
+            let document = document.GetDocument();
+            if text_control {
+                crate::core::editing::editing_position_context::EnclosingTextControlForSelectionForFocus(
+                    document, selection,
+                )
+            } else {
+                Some(document.Node(document.Root()).Id())
+            }
+        };
+        if let Some(target) = target {
+            self.Emit(FrameSelectionEffect::ScheduleSelectionchange { target });
+        }
     }
     pub(crate) fn RespondToChangedSelection(&self) {
         self.Emit(FrameSelectionEffect::RespondToChangedSelection);
@@ -426,8 +469,12 @@ impl NativeSelectionEffects {
     pub(crate) fn FrameClientDidChangeContents(&self) {
         self.Emit(FrameSelectionEffect::FrameClientDidChangeContents);
     }
+    /// LocalDOMWindow::CurrentEvent()'s type (frame_selection.cc:269-290).
+    /// The frame's Window does not expose its current event to
+    /// FrameSelection, so no event type suppresses the unchanged-selection
+    /// notification.
     pub(crate) fn CurrentEventType(&self) -> Option<String> {
-        self.host.CurrentEventType()
+        None
     }
 }
 
@@ -579,24 +626,58 @@ impl PageFrameSelection {
     ) -> Option<crate::core::editing::editing_behavior::InteractionTextSettings> {
         self.host.InteractionTextSettings()
     }
+    /// SuppressScrollAnchorScope over the scroller of `node`
+    /// (scroll_anchor.cc:933-945; delete_selection_command.cc): the frame's
+    /// scroll anchor counts the suppression for as long as the scope lives.
+    /// A frame without a LayoutView suppresses nothing.
     pub fn SuppressScrollAnchoringForNode(
         &self,
         node: Option<u64>,
     ) -> layout::queries::SuppressScrollAnchorScope {
-        self.host.SuppressScrollAnchoringForNode(node)
+        self.frame_view
+            .as_ref()
+            .and_then(|frame| {
+                frame
+                    .host
+                    .MutateLayout(|layout| layout.Scroll().SuppressScrollAnchoringForNode(node))
+            })
+            .unwrap_or_else(|| layout::queries::SuppressScrollAnchorScope::new(None))
     }
     pub fn SelectionIsDirectional(&self) -> bool {
         self.frame.is_directional.get()
     }
+    /// FrameSelection::SelectedHTMLForClipboard (frame_selection.cc): the
+    /// selection's CreateMarkup with the clipboard options.
     pub fn SelectedHtmlForClipboard(&self)->Result<Vec<u16>,crate::core::editing::serializers::styled_markup_serializer::SerializationError>{
+        use crate::core::editing::serializers::markup_formatter::ResolveUrls;
+        use crate::core::editing::serializers::styled_markup_accumulator::CreateMarkupOptions;
         match self.Current() {
-            Some(selection) => self.host.SelectedHtmlForClipboard(selection),
+            Some(selection) => self.host.SerializeEditingRange(
+                selection,
+                CreateMarkupOptions {
+                    annotate_for_interchange: true,
+                    resolve_urls: ResolveUrls::NonLocal,
+                    ignore_css_text_transforms: true,
+                    skip_unselectable_content: true,
+                    ..Default::default()
+                },
+                None,
+            ),
             None => Ok(Vec::new()),
         }
     }
+    /// CompositeEditCommand::MoveParagraphs' CreateMarkup with blocks
+    /// converted to inlines (composite_edit_command.cc).
     pub fn SerializeParagraphForMove(&self, selection: DOMSelection, constraining_ancestor: Option<u64>) -> Result<Vec<u16>, crate::core::editing::serializers::styled_markup_serializer::SerializationError>{
-        self.host
-            .SerializeParagraphForMove(selection, constraining_ancestor)
+        use crate::core::editing::serializers::styled_markup_accumulator::CreateMarkupOptions;
+        self.host.SerializeEditingRange(
+            selection,
+            CreateMarkupOptions {
+                convert_blocks_to_inlines: true,
+                ..Default::default()
+            },
+            constraining_ancestor,
+        )
     }
     pub fn MarkupSanitizationHost(
         &self,
@@ -631,8 +712,21 @@ impl PageFrameSelection {
         self.host
             .ApplyEffect(FrameSelectionEffect::SetPointerCursor);
     }
+    /// LocalFrame::IsFocusedOrMainFrame (local_frame.cc), through the
+    /// FrameSelection's focus owner (FocusController::FocusedOrMainFrame).
     pub fn IsFocusedOrMainFrame(&self) -> bool {
-        self.host.IsFocusedOrMainFrame()
+        self.frame.IsFocusedOrMainFrame()
+    }
+    /// LocalFrame::View(): the frame's FrameHost; None for a frame without a
+    /// LocalFrameView.
+    pub fn FrameHost(&self) -> Option<crate::core::editing::frame_selection_view::FrameHostRef> {
+        Some(self.frame_view.as_ref()?.host.clone())
+    }
+    /// Layout's mutation door of the frame (no-op without a LocalFrameView).
+    fn ApplyLayout(&self, mutation: layout::mutation::LayoutMutation<'_>) {
+        if let Some(frame) = self.frame_view.as_ref() {
+            frame.host.ApplyLayout(mutation);
+        }
     }
     pub fn FrameIsFocused(&self) -> bool {
         self.frame.FrameIsFocused()
@@ -755,19 +849,27 @@ impl PageFrameSelection {
     ) -> Option<CompositionTextResult> {
         self.frame_view.as_ref()?.CompositionText(query)
     }
+    /// DocumentMarkerController's composition marker paint invalidation
+    /// (LayoutObject::SetShouldDoFullPaintInvalidation on the marked text),
+    /// through the frame's Layout door.
     pub fn InvalidateCompositionMarkerPaint(&self, node: u64) {
-        self.host
-            .ApplyEffect(FrameSelectionEffect::InvalidateCompositionMarkerPaint(node));
+        use layout::queries::selection::SelectionMutation;
+        self.ApplyLayout(layout::mutation::LayoutMutation::Selection(
+            SelectionMutation::InvalidateDocumentMarkerPaint { id: node },
+        ));
     }
     /// selection_controller.cc:145-160, invalidating the endpoint's original
     /// painting layer rather than rebuilding selection or layout geometry.
     pub fn MarkSelectionEndpointsForRepaint(&self, selection: Option<DOMSelection>) {
+        use layout::queries::selection::SelectionMutation;
         if let Some(selection) = selection {
             for endpoint in [selection.anchor, selection.focus] {
                 if let Some(node) = endpoint.node_id {
-                    self.host.ApplyEffect(
-                        FrameSelectionEffect::MarkSelectionEndpointPaintingLayerNeedsRepaint(node),
-                    );
+                    self.ApplyLayout(layout::mutation::LayoutMutation::Selection(
+                        SelectionMutation::MarkSelectionEndpointPaintingLayerNeedsRepaint {
+                            node_id: node,
+                        },
+                    ));
                 }
             }
         }
@@ -809,8 +911,8 @@ impl PageFrameSelection {
         editor: Rc<crate::core::editing::editing_owners::PageEditingOwners>,
         host: Rc<dyn PageFrameSelectionHost>,
         frame_view: Option<FrameSelectionView>,
+        focus_effects: Rc<dyn SelectionFocusEffects<FrameSelectionValue>>,
     ) -> Rc<Self> {
-        let focus_effects = host.FocusEffects();
         let owner = Rc::new_cyclic(|weak| Self {
             document: document.clone(),
             editor,
@@ -1116,17 +1218,81 @@ impl PageFrameSelection {
             .borrow_mut()
             .SetHasPendingSelection();
     }
-    pub(crate) fn AbsoluteSelectionBounds(&self) -> gfx::Rect {
-        self.host.AbsoluteSelectionBounds()
+    /// LayoutSelection::AbsoluteSelectionBounds (layout_selection.cc) after
+    /// Document::UpdateStyleAndLayout and the selection's commit to the
+    /// frame's LayoutSelection (FrameSelection::ComputeRectToScroll,
+    /// frame_selection.cc:1390-1402).
+    pub fn AbsoluteSelectionBounds(&self) -> gfx::Rect {
+        let Some(frame) = self.frame_view.as_ref() else {
+            return Default::default();
+        };
+        let _ = frame
+            .host
+            .UpdateLifecycle(interaction_hit_testing::frame::LifecycleTarget::StyleAndLayout);
+        let selection = self.Current();
+        frame
+            .host
+            .MutateLayout(|layout| {
+                {
+                    let owner = self.document.borrow();
+                    crate::core::editing::editing_position_context::CommitLayoutSelectionForFocus(
+                        owner.GetDocument(),
+                        layout,
+                        selection,
+                        false,
+                    );
+                }
+                layout.Query().AbsoluteLayoutSelectionBounds()
+            })
+            .unwrap_or_default()
     }
+    /// LayoutBox::ScrollRectToVisible of the selection rect through the
+    /// frame's scrollers with CreateScrollIntoViewParams(alignment,
+    /// alignment) (frame_selection.cc:1405-1442); the frame's scroll owner
+    /// routes the result.
     pub(crate) fn ScrollRectToVisible(
         &self,
         node: u64,
         rect: gfx::Rect,
         alignment: SelectionAlignment,
     ) {
-        self.host
-            .ScrollSelectionRectToVisible(node, rect, alignment);
+        use layout::values::{ScrollAlignment, ScrollAlignmentBehavior, ScrollIntoViewParams};
+        let Some(frame) = self.frame_view.as_ref() else {
+            return;
+        };
+        let alignment = match alignment {
+            SelectionAlignment::CenterAlways => ScrollAlignment::CenterAlways(),
+            SelectionAlignment::CenterIfNeeded => ScrollAlignment::CenterIfNeeded(),
+            SelectionAlignment::TopAlways => ScrollAlignment {
+                rect_visible: ScrollAlignmentBehavior::Top,
+                rect_hidden: ScrollAlignmentBehavior::Top,
+                rect_partial: ScrollAlignmentBehavior::Top,
+            },
+            SelectionAlignment::EdgeIfNeeded => ScrollAlignment::ToEdgeIfNeeded(),
+        };
+        let result = frame
+            .host
+            .MutateLayout(|layout| {
+                layout.ScrollMut().NativeScrollSource(node).map(|mut source| {
+                    source.ScrollRectToVisible(
+                        layout::result::LayoutRect {
+                            x: rect.x() as f64,
+                            y: rect.y() as f64,
+                            width: rect.width() as f64,
+                            height: rect.height() as f64,
+                        },
+                        ScrollIntoViewParams {
+                            align_x: alignment,
+                            align_y: alignment,
+                            ..Default::default()
+                        },
+                    )
+                })
+            })
+            .flatten();
+        if let Some(result) = result {
+            frame.host.DidScroll(result);
+        }
     }
 }
 

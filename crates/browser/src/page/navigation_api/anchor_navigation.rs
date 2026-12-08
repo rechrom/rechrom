@@ -1,8 +1,9 @@
-//! Native loader, FrameTree, network and task leaves for HTMLAnchorElement.
-//! Source hyperlink/download/ping policy, the anchor Document's facts
-//! (URL completion, security context, ad and sandbox state), runtime features
-//! and use counters stay in interaction (anchor_element_utils,
-//! frame_load_request). Browser routes the same FrameLoadRequest and resumes
+//! Native loader, FrameTree, network and task leaves for HTMLAnchorElement
+//! (LocalFrameClient-shaped). Source hyperlink/download/ping policy, the
+//! anchor Document's facts (URL completion, origin, base URL, outgoing
+//! referrer, blob-URL state, security context, ad and sandbox state),
+//! SecurityPolicy::GenerateReferrer, runtime features and use counters stay
+//! in interaction (anchor_element_utils, frame_load_request). Browser routes the same FrameLoadRequest and resumes
 //! target creation only after the embedding has admitted the actual auxiliary
 //! context.
 use super::*;
@@ -14,7 +15,6 @@ use interaction::embedder::navigation::{
     NavigateDispatchResult,
     NavigationEventModifiers,
     NavigationPolicy,
-    RequestContext,
     ResourceRequest,
     html_anchor_element::*,
 };
@@ -127,13 +127,6 @@ impl FrameClient {
     fn AnchorLive(&self) -> bool {
         self.Document()
             .is_some_and(|document| document.document.borrow().GetDocument().IsActive())
-    }
-    fn AnchorURL(&self) -> String {
-        self.AnchorDocument()
-            .borrow()
-            .GetDocument()
-            .DocumentURL()
-            .to_owned()
     }
     fn AnchorActive(&self) -> bool {
         self.AnchorEngine()
@@ -254,15 +247,9 @@ impl FrameTree {
         Some(state.Client(&frame))
     }
 }
+/// The origin frame's FrameLoadRequest leaves: its event clock, current
+/// input, DocumentLoader referrer policy, activation and DevTools issues.
 impl FrameLoadRequestEnvironment for FrameClient {
-    fn InitiatorSecurityOriginOwner(&self) -> Rc<dyn weborigin::security::SecurityOriginOwner> {
-        self.AnchorDocument()
-            .borrow()
-            .GetDocument()
-            .SecurityContext()
-            .Origin()
-            .clone()
-    }
     fn Now(&self) -> TimeTicks {
         self.Page()
             .expect("Frame clock")
@@ -272,65 +259,13 @@ impl FrameLoadRequestEnvironment for FrameClient {
     fn CurrentInputStartTime(&self) -> Option<TimeTicks> {
         super::super::native_event_handler_host::CurrentInputStartTime()
     }
-    fn BaseURL(&self) -> String {
-        self.AnchorDocument()
-            .borrow()
-            .GetDocument()
-            .BaseURL()
-            .AsStr()
-            .to_owned()
-    }
-    fn OutgoingReferrer(&self) -> String {
-        self.AnchorURL()
-    }
     fn DocumentReferrerPolicy(&self) -> ReferrerPolicy {
         self.AnchorLoader()
             .CurrentHistoryItem()
             .map_or(ReferrerPolicy::Default, |i| i.ReferrerPolicy())
     }
-    fn GenerateReferrer(&self, policy: ReferrerPolicy, url: &str, source: &str) -> String {
-        LoaderReferrerPolicy(policy).GenerateReferrer(source, url)
-    }
     fn HasTransientUserActivation(&self) -> bool {
         self.AnchorActive()
-    }
-    fn BlobURLSiteDiffersFromTopLevelSite(&self, url: &str) -> bool {
-        let document = self.AnchorDocument();
-        let document = document.borrow();
-        let manager = document.GetDocument().SecurityContext().PublicURLManager();
-        let Some(origin) = manager.OriginForURL(url) else {
-            return false;
-        };
-        let differs = &weborigin::security::SchemefulSite::FromOrigin(&origin)
-            != manager.StorageKey().TopLevelSite();
-        differs
-    }
-    fn BlobURLPartitioningDisabled(&self) -> bool {
-        self.AnchorDocument()
-            .borrow()
-            .GetDocument()
-            .SecurityContext()
-            .PublicURLManager()
-            .PartitioningDisabled()
-    }
-    fn ResolveBlobURLToken(
-        &self,
-        url: &str,
-        top_level: bool,
-    ) -> Arc<interaction::embedder::events::BlobURLToken> {
-        let document = self.AnchorDocument();
-        let document = document.borrow();
-        let manager = document.GetDocument().SecurityContext().PublicURLManager();
-        manager
-            .ResolveAsBlobURLToken(
-                url,
-                top_level,
-                true,
-                manager.PartitioningDisabled(),
-                manager.HasStorageAccess(),
-                dom::navigation_tokens::CreateNavigationToken(),
-            )
-            .0
     }
     fn ReportPartitioningBlobURLIssue(&self, url: &str) {
         browser_tracing::instant_with_text("navigation", "PartitioningBlobURLIssue", url, &[]);
@@ -504,30 +439,8 @@ impl AnchorNavigationHost for FrameClient {
             );
         }
     }
-    fn CreateHyperlinkFrameLoadRequest(
-        &self,
-        invocation: Option<&dyn ScriptInvocation>,
-        request: Rc<ResourceRequest>,
-    ) -> Option<Rc<FrameLoadRequest>> {
-        if !self.AnchorLive() {
-            return None;
-        }
-        request.Mutate(|r| r.context = RequestContext::Hyperlink);
-        let document = self.AnchorDocument();
-        let document = document.borrow();
-        let document = document.GetDocument();
-        Some(FrameLoadRequest::new(
-            &request,
-            self.AnchorRetain(),
-            NavigationInitiator {
-                origin: RequestorOriginFor(document.SecurityContext().Origin()),
-                state_token: self.AnchorLoader().InitiatorStateToken(),
-                document_token: Some(document.Token()),
-                world_id: invocation.map_or(0, |i| i.WorldId()),
-                source_location: invocation.and_then(|i| i.CaptureStackSourceLocation()),
-                script_tool_invocation_id: invocation.and_then(|i| i.ScriptToolInvocationId()),
-            },
-        ))
+    fn InitiatorStateToken(&self) -> [u64; 2] {
+        self.AnchorLoader().InitiatorStateToken()
     }
     fn FindOrCreateFrameForNavigation(
         &self,
@@ -595,24 +508,6 @@ impl AnchorNavigationHost for FrameClient {
             document: Rc::downgrade(&destination.AnchorDocument()),
             current: token == source,
         }))
-    }
-    fn HasTransientUserActivation(&self) -> bool {
-        self.AnchorActive()
-    }
-    fn RequestorOrigin(&self) -> RequestorOrigin {
-        RequestorOriginFor(
-            self.AnchorDocument()
-                .borrow()
-                .GetDocument()
-                .SecurityContext()
-                .Origin(),
-        )
-    }
-    fn DocumentReferrerPolicy(&self) -> ReferrerPolicy {
-        FrameLoadRequestEnvironment::DocumentReferrerPolicy(self)
-    }
-    fn GenerateReferrer(&self, policy: ReferrerPolicy, url: &str, source: &str) -> String {
-        FrameLoadRequestEnvironment::GenerateReferrer(self, policy, url, source)
     }
     fn NavigationApi(&self) -> &dyn AnchorNavigationApi {
         self

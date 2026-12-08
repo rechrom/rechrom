@@ -50,11 +50,14 @@ use blocking_wheel_event_regions::{BlockingWheelEventRegions, WheelEventRegionRe
 /// owners (LocalFrameView's ScrollableAreas reach the frame view's
 /// animators).
 type FrameAnimators = Rc<RefCell<HashMap<InteractionFrameId, Rc<ProgrammaticScrollAnimatorRegistry>>>>;
+/// Each frame's scroll owners (its EventHandler's ScrollManager), shared with
+/// the frames' scroll owners for LocalFrame::BubbleLogicalScrollInParentFrame.
+type FrameScrolls = Rc<RefCell<HashMap<InteractionFrameId, Rc<LocalFrameScrollOwners>>>>;
 
 #[derive(Default)]
 pub struct ScrollingUnit {
     frame_animators: FrameAnimators,
-    frame_scroll: RefCell<HashMap<InteractionFrameId, Rc<LocalFrameScrollOwners>>>,
+    frame_scroll: FrameScrolls,
     blocking_wheel_event_regions: RefCell<WheelEventRegionResolver>,
 }
 
@@ -113,6 +116,7 @@ impl ScrollingUnit {
             frame,
             units: Rc::downgrade(&interaction.units),
             animators: self.frame_animators.clone(),
+            scrolls: Rc::downgrade(&self.frame_scroll),
         });
         let owners = Rc::new(LocalFrameScrollOwners::new(host, scroll_frame, effects, animators));
         self.frame_scroll.borrow_mut().insert(frame, owners.clone());
@@ -183,9 +187,70 @@ struct FrameScrollFrame {
     frame: InteractionFrameId,
     units: Weak<crate::frame::FrameUnits>,
     animators: FrameAnimators,
+    /// Every frame's scroll owners (the unit owns them; held weakly).
+    scrolls: Weak<RefCell<HashMap<InteractionFrameId, Rc<LocalFrameScrollOwners>>>>,
+}
+
+impl FrameScrollFrame {
+    fn Host(&self) -> Option<FrameHostBinding> {
+        self.units.upgrade()?.frame_host.borrow().clone()
+    }
 }
 
 impl LocalFrameScrollFrame for FrameScrollFrame {
+    fn FrameHost(
+        &self,
+    ) -> Option<(InteractionFrameId, Rc<dyn interaction_hit_testing::frame::FrameHost>)> {
+        let host = self.Host()?;
+        Some((host.frame, host.host))
+    }
+
+    fn AnimationTime(
+        &self,
+    ) -> Option<interaction_scrolling::core::frame::local_frame_scroll::TimeTicks> {
+        // The frame's FrameScheduler clock in the compositor time domain.
+        let clients = self.units.upgrade()?.frame_clients.borrow().clone()?;
+        clients.scheduler.AnimationTime()
+    }
+
+    fn FocusedNodeId(&self) -> Option<u64> {
+        // Document::FocusedElement: the frame's interaction state, which
+        // this frame's FocusController owns.
+        let units = self.units.upgrade()?;
+        let state = units.state.try_borrow().ok()?;
+        state.focused_element.map(dom::Element::Id)
+    }
+
+    fn BubbleLogicalScrollInParentFrame(
+        &self,
+        direction: interaction_scrolling::core::input::scroll_manager::ScrollDirection,
+        granularity: interaction_scrolling::core::input::scroll_manager::ScrollGranularity,
+    ) -> bool {
+        // Frame::Parent: the main frame has none to bubble into.
+        let Some(host) = self.Host() else {
+            return false;
+        };
+        let Some(parent) = host.host.Parent(self.frame) else {
+            return false;
+        };
+        let Some(owners) = self
+            .scrolls
+            .upgrade()
+            .and_then(|scrolls| scrolls.borrow().get(&parent).cloned())
+        else {
+            return false;
+        };
+        // EventHandler::BubblingScroll starts in the owner element in the
+        // parent frame. The parent's ScrollManager owns further bubbling.
+        let starting_node = host
+            .host
+            .OwnerElement(self.frame)
+            .map(|owner| owners.KeyboardScrollNode(owner.Id()));
+        owners
+            .ScrollManager()
+            .BubblingScroll(direction, granularity, starting_node, None, false)
+    }
+
     fn ScrollAnimatorEnabled(&self) -> bool {
         // Settings::ScrollAnimatorEnabled in a composited frame: the frame's
         // widget has a BeginFrame source (ChromeClient can schedule).

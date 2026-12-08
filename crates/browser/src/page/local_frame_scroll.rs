@@ -5,9 +5,7 @@ use super::frame_api::FrameDocumentRef;
 use super::local_frame::{LocalFrame, FrameTree};
 use super::*;
 use interaction::embedder::scroll::LocalFrameScrollOwners;
-use interaction::embedder::scroll::{
-    ScrollDirection, ScrollEffect, ScrollEffectEmitter, ScrollGranularity,
-};
+use interaction::embedder::scroll::{ScrollEffect, ScrollEffectEmitter};
 
 /// The scroll owners of one frame and the Document they were bound for, the
 /// main frame's included (Blink: the frame's LocalFrameView
@@ -184,13 +182,6 @@ impl InteractionScrollOwner {
         let result = query(&mut doc.layout.borrow_mut(), owner.GetDocument());
         Some(result)
     }
-    pub(super) fn FocusedNodeId(&self) -> Option<u64> {
-        self.Doc()?
-            .interaction_state
-            .borrow()
-            .focused_element
-            .map(dom::Element::Id)
-    }
     pub(super) fn SetProgrammaticScrollOffset(
         &self,
         node: u64,
@@ -248,32 +239,6 @@ impl InteractionScrollOwner {
             doc.document.borrow_mut().InvalidatePaint();
             frame.ScheduleVisualUpdate();
         }
-    }
-    pub(super) fn BubbleLogicalScrollInParentFrame(
-        &self,
-        direction: ScrollDirection,
-        granularity: ScrollGranularity,
-    ) -> bool {
-        let Some((frame, _)) = self.CurrentOwners() else {
-            return false;
-        };
-        // Frame::Parent: the main frame has none to bubble into.
-        let Some(parent_frame) = frame.Parent() else {
-            return false;
-        };
-        let Some(domain) = frame.domain.upgrade() else {
-            return false;
-        };
-        let Some(parent) = domain.FocusInteraction(parent_frame.state.Identity()) else {
-            return false;
-        };
-        // EventHandler::BubblingScroll starts in the owner element in the
-        // parent frame. The parent's retained manager owns further bubbling.
-        parent.BubbleLogicalScroll(
-            direction,
-            granularity,
-            frame.state.Owner().map(|owner| owner.Id()),
-        )
     }
     /// EventHandler construction for the frame's current layout viewport:
     /// the ScrollingUnit assembles and keeps the frame's scroll owners; the
@@ -350,31 +315,13 @@ impl InteractionScrollOwner {
 }
 
 /// What a frame's scroll owners borrow from the frame that only the Page
-/// has: the frame's live LayoutEngine for one call (mutably), the compositor
-/// clock, the Document's focused element and the parent frame's EventHandler
-/// for bubbling. The EventHandler managers, the Page's AutoscrollController,
-/// the ProgrammaticScrollAnimators and the BeginFrame-source fact are
-/// Interaction's own (ScrollingUnit's `FrameScrollFrame`).
+/// has: the frame's live LayoutEngine for one call, mutably, for the scroll
+/// sources that change a ScrollableArea. Every read, the clock, the focused
+/// element and the parent frame's bubbling are Interaction's (FrameView,
+/// FrameScheduler, FrameTreeView).
 impl interaction::embedder::scroll::LocalFrameScrollHost for FrameClient {
-    fn WithLayout(&self, query: &mut dyn FnMut(&mut layout::LayoutEngine)) -> bool {
+    fn WithLayoutMut(&self, query: &mut dyn FnMut(&mut layout::LayoutEngine)) -> bool {
         ClientScrollOwner(self).WithLayout(|layout| query(layout)).is_some()
-    }
-
-    fn AnimationTime(&self) -> Option<CompositorTimeTicks> {
-        let state = ClientScrollOwner(self).Page()?;
-        Some(state.compositor_executor.TimeTicks(std::time::Instant::now()))
-    }
-
-    fn FocusedNodeId(&self) -> Option<u64> {
-        ClientScrollOwner(self).FocusedNodeId()
-    }
-
-    fn BubbleLogicalScrollInParentFrame(
-        &self,
-        direction: ScrollDirection,
-        granularity: ScrollGranularity,
-    ) -> bool {
-        ClientScrollOwner(self).BubbleLogicalScrollInParentFrame(direction, granularity)
     }
 }
 

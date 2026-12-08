@@ -60,6 +60,12 @@ pub trait ChromeClient {
     /// Page::GetSettings's editing behavior and the platform UI locale
     /// (Settings::GetEditingBehaviorType, Platform::DefaultLocale).
     fn InteractionTextSettings(&self) -> Option<InteractionTextSettings>;
+    /// Platform::QueryLocalizedString(IDS_FORM_SELECT_MENU_LIST_TEXT, count)
+    /// through the WebView's locale (menu_list_select_type.cc).
+    fn MultipleOptionsSelectedText(&self, count: usize) -> Rc<[u16]>;
+    /// Document::ExistingAXObjectCache() is not null: an accessibility
+    /// client is attached to the Page.
+    fn HasExistingAXObjectCache(&self) -> bool;
 }
 
 
@@ -116,6 +122,12 @@ pub trait FrameScheduler {
     /// InputHandlerProxy scrollbar gesture injection through the compositor
     /// input queue (WidgetInputHandlerManager, InputToImpl).
     fn PostInputToImpl(&self, request: ScrollbarGesture) -> io::Result<()>;
+    /// base::TimeTicks::Now() in the frame's compositor clock domain, the
+    /// clock user ScrollAnimators tick in (scroll_animator.cc); None once
+    /// the frame left its Page.
+    fn AnimationTime(
+        &self,
+    ) -> Option<interaction_scrolling::core::frame::local_frame_scroll::TimeTicks>;
 }
 
 /// What `InteractionBinding::FrameClients` hands a frame: the three

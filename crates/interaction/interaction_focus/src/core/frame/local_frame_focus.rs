@@ -12,12 +12,12 @@
 //! LocalFrame. The Layout reads, the snap-area / editing-fact updates, the
 //! Document's own leaves (GetFrame, clear-focused-element timer, the
 //! Navigation API notification) and the Page-paused fact are translated
-//! here over the live Document and the frame's LayoutEngine; only the real
-//! Page -> engine edges stay behind [`LocalFrameFocusHost`]: the borrow of
-//! the frame's LayoutEngine, the lifecycle barrier, the FrameTree, the view
-//! and Page focus facts, ChromeClient's focus traversal, the autoscroll
-//! owner and the embedder's focus notifications. One host implementation
-//! serves the root and every child LocalFrame.
+//! here over the live Document, the frame's FrameView (reads) and its
+//! FrameHost (Layout writes, scroll results); only the real Page -> engine
+//! edges stay behind [`LocalFrameFocusHost`]: the FrameTree's focus
+//! identities, ChromeClient's focus traversal, the autoscroll owner and the
+//! embedder's focus notifications. One host implementation serves the root
+//! and every child LocalFrame.
 
 use std::rc::Rc;
 
@@ -38,20 +38,17 @@ use crate::public::mojom::input::focus_type::FocusType;
 
 /// The Page -> engine edges of one LocalFrame's focus owners. Each call is
 /// answered at the time it is made; nothing is queued past a focus/blur
-/// listener, and none has a successful missing-owner default.
-// Kept: upward facet (LocalFrame focus owners -> the browser Page's Document
-// lifecycle and LayoutView).
+/// listener, and none has a successful missing-owner default. The Layout
+/// reads and writes (snap areas, scroll into view) go through the frame's
+/// FrameHost / FrameView, and the FocusController target is resolved here.
+// Kept: upward facet. The FrameTree's FocusFrame identities (shared with
+// EventHandler's frame domain in the embedder), ChromeClient's focus
+// traversal (CanTakeFocus / TakeFocus) and FocusedElementChanged, the
+// Page's AutoscrollController and InterestTargetController, and the
+// LocalFrame notifications of FocusController (FrameEffect).
 pub trait LocalFrameFocusHost {
-    /// LocalFrameView's LayoutView, lent for one Layout mutation (snap-area
-    /// and editing-fact updates). Reads go through the frame's FrameView.
-    fn WithLayoutMut(&self, write: &mut dyn FnMut(&mut LayoutEngine)) -> bool;
     /// The Page's FrameTree relations seen from this frame.
     fn FrameTree(&self) -> Option<Rc<dyn FocusNavigationFrameTree>>;
-    /// FocusController::FocusedOrMainFrame's controller, this frame and the
-    /// element `node` of its Document, for Document::SetFocusedElement's
-    /// FocusController notifications.
-    fn PageFocusTarget(&self, node: u64)
-        -> Option<(Rc<FocusController>, FocusFrameRef, dom::Element)>;
     /// ChromeClient::CanTakeFocus.
     fn CanTakeFocus(&self, direction: FocusType) -> bool;
     /// ChromeClient::TakeFocus.
@@ -64,9 +61,6 @@ pub trait LocalFrameFocusHost {
     fn StopAutoscroll(&self, scope: &FocusDispatchScope<'_>);
     /// InterestTargetController::HandleInterestForHoverOrFocus.
     fn HandleInterestForHoverOrFocus(&self, node_id: u64, focused: bool);
-    /// The frame view's result of a native ScrollIntoView (offsets and
-    /// programmatic scroll requests), applied by the frame's scroll owner.
-    fn ApplyNativeScrollResult(&self, result: layout::values::NativeScrollResult);
     /// ChromeClient::FocusedElementChanged and the frame's focus-dependent
     /// owners (validation message, repaint) after Document::SetFocusedElement.
     fn FocusedElementChanged(
@@ -130,15 +124,11 @@ impl LocalFrameFocus {
         self.ReadView(|view| read(view.layout))
     }
 
+    /// LocalFrameView's LayoutView lent mutably for one change, through the
+    /// frame's FrameHost Layout door.
     fn Write<T>(&self, write: impl FnOnce(&mut LayoutEngine) -> T) -> Option<T> {
-        let mut write = Some(write);
-        let mut result = None;
-        self.host.WithLayoutMut(&mut |engine: &mut LayoutEngine| {
-            if let Some(write) = write.take() {
-                result = Some(write(engine));
-            }
-        });
-        result
+        let (frame, host) = self.frame.as_ref()?;
+        (**host).MutateLayout(*frame, write)
     }
 
     // --- Layout reads at the synchronous focus lifecycle barrier. ---
@@ -184,11 +174,27 @@ impl LocalFrameFocus {
 
     // --- Document::SetFocusedElement's lifecycle and LayoutObject leaves. ---
 
+    /// FocusController::FocusedOrMainFrame's controller, this frame and the
+    /// element `node` of its Document, for Document::SetFocusedElement's
+    /// FocusController notifications (document.cc:6120-6157): the Page's
+    /// FocusController, this frame in the Page's FrameTree and the element
+    /// while the Document is its frame's active Document.
     pub fn PageFocusTarget(
         &self,
         node: u64,
     ) -> Option<(Rc<FocusController>, FocusFrameRef, dom::Element)> {
-        self.host.PageFocusTarget(node)
+        if !self.HasFrame() {
+            return None;
+        }
+        let tree = self.host.FrameTree()?;
+        let controller = tree.Controller()?;
+        let frame = tree.Frame()?;
+        let element = {
+            let owner = self.document.borrow();
+            let document = owner.GetDocument();
+            document.ElementHandle(document.FindNodeById(node)?)
+        }?;
+        Some((controller, frame, element))
     }
 
     /// Document::clear_focused_element_timer_.Stop(). The translated
@@ -242,8 +248,9 @@ impl LocalFrameFocus {
                     .map(|mut source| source.ScrollFocusIntoView(true))
             })
             .flatten();
-        if let Some(result) = result {
-            self.host.ApplyNativeScrollResult(result);
+        if let (Some(result), Some((frame, host))) = (result, self.frame.as_ref()) {
+            interaction_hit_testing::frame::AssertNoFrameViewOpen("FrameHost::DidScroll");
+            host.DidScroll(*frame, result);
         }
     }
 

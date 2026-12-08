@@ -212,9 +212,7 @@ impl Page {
                 paint: &paint,
             },
             native_paths: Arc::new(paint_skia::svg_shape_path::SkiaNativePathFactory),
-            editing_positions: Rc::new(resident_editing_positions::PageResidentEditingPositions(
-                Rc::downgrade(&self.state),
-            )),
+            editing_positions: resident_editing_positions::EditingPositions(&self.state.MainDocument()),
         };
         let document = self.state.MainDocument().document.Handle();
         match kind {

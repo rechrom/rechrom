@@ -9,14 +9,12 @@
 /// Blink LocalFrameView as Interaction reaches it.
 pub trait FrameViewServices:
     interaction_event_handling::event_handling_unit::mouse_frame_geometry::MouseFrameGeometry
-    + interaction_hit_testing::resident::editing_positions::ResidentEditingPositionQueries
     + crate::scrolling_unit::pointer_scroll_controls::PagePointerScrollControls
     + interaction_scrolling::core::frame::local_frame_scroll::LocalFrameScrollHost
 {
 }
 impl<T> FrameViewServices for T where
     T: interaction_event_handling::event_handling_unit::mouse_frame_geometry::MouseFrameGeometry
-        + interaction_hit_testing::resident::editing_positions::ResidentEditingPositionQueries
         + crate::scrolling_unit::pointer_scroll_controls::PagePointerScrollControls
         + interaction_scrolling::core::frame::local_frame_scroll::LocalFrameScrollHost
 {
@@ -25,30 +23,20 @@ impl<T> FrameViewServices for T where
 /// Blink LocalFrame as Interaction reaches it.
 pub trait FrameServices:
     interaction_focus::core::frame::local_frame_focus::LocalFrameFocusHost
-    + crate::focus_unit::FrameFocusEmbedder
     + interaction_editing::core::editing::local_frame_selection::PageFrameSelectionHost
-    + interaction_default::default_actions_unit::select_control::SelectControlHost
-    + crate::event_handling_unit::event_handler_frame::PageEventHandlerFrameDomain
-    + crate::event_handling_unit::event_handler_frame::PageEventHandlerFrameInputClient
     + interaction_default::default_actions_unit::FormNavigationPreparation
     + interaction_default::core::html::html_anchor_element::AnchorNavigationHost
     + interaction_default::core::loader::frame_load_request::FrameLoadRequestEnvironment
     + interaction_default::core::html::anchor_element_utils::AnchorNavigationApi
-    + interaction_default::default_actions_unit::popup_lifecycle::PopupLifecycleServices
 {
 }
 impl<T> FrameServices for T where
     T: interaction_focus::core::frame::local_frame_focus::LocalFrameFocusHost
-        + crate::focus_unit::FrameFocusEmbedder
         + interaction_editing::core::editing::local_frame_selection::PageFrameSelectionHost
-        + interaction_default::default_actions_unit::select_control::SelectControlHost
-        + crate::event_handling_unit::event_handler_frame::PageEventHandlerFrameDomain
-        + crate::event_handling_unit::event_handler_frame::PageEventHandlerFrameInputClient
         + interaction_default::default_actions_unit::FormNavigationPreparation
         + interaction_default::core::html::html_anchor_element::AnchorNavigationHost
         + interaction_default::core::loader::frame_load_request::FrameLoadRequestEnvironment
         + interaction_default::core::html::anchor_element_utils::AnchorNavigationApi
-        + interaction_default::default_actions_unit::popup_lifecycle::PopupLifecycleServices
 {
 }
 
@@ -56,15 +44,11 @@ impl<T> FrameServices for T where
 /// widget for InteractionHost).
 pub trait ChromeClient:
     crate::event_handling_unit::event_handler_frame::PageEventHandlerChromeClient
-    + crate::event_handling_unit::event_handler_frame::PageEventHandlerCursorClient
-    + interaction_default::core::page::autoscroll_controller::AutoscrollFrame
     + crate::native_interaction::InteractionHost
 {
 }
 impl<T> ChromeClient for T where
     T: crate::event_handling_unit::event_handler_frame::PageEventHandlerChromeClient
-        + crate::event_handling_unit::event_handler_frame::PageEventHandlerCursorClient
-        + interaction_default::core::page::autoscroll_controller::AutoscrollFrame
         + crate::native_interaction::InteractionHost
 {
 }

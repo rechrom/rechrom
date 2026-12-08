@@ -8,7 +8,7 @@
 //! MouseFrame}`.
 use std::rc::Rc;
 
-use interaction_hit_testing::frame::{FrameHost, FrameView, InteractionFrameId};
+use interaction_hit_testing::frame::{FrameHost, FrameView, InteractionFrameId, LifecycleTarget};
 use interaction_input::public::common::input::web_pointer_properties::PointF;
 
 use crate::core::frame::context_menu_coordinates::NativeContextMenuFrameCoordinates;
@@ -16,8 +16,11 @@ use crate::core::frame::context_menu_coordinates::NativeContextMenuFrameCoordina
 /// The embedder's LocalFrame / LocalFrameClient / ChromeClient services a
 /// frame's drop, drag and autoscroll still call: Page navigation and
 /// directory enumeration for drops, the platform drag session, the drag
-/// images painted outside the lifecycle, the autoscroll layout and its
-/// animation request, and pointer lock.
+/// images painted outside the lifecycle (LocalFrameView::
+/// PaintOutsideOfLifecycle), the autoscroll layout (Layout's scroll
+/// mutation through the frame's scroll owner) and its animation request
+/// (PageAnimator). The frame's layout read and pointer lock are computed in
+/// [`MouseFrame`].
 // Kept: embedder service (DragController's LocalFrameClient / ChromeClient
 // calls and LocalFrameView's autoscroll owners; implemented in browser).
 pub trait MouseFrameGeometry {
@@ -84,11 +87,6 @@ pub trait MouseFrameGeometry {
     ) -> interaction_default::core::page::drag_controller::SystemDragSupport {
         interaction_default::core::page::drag_controller::SystemDragSupport::Unsupported
     }
-    /// LocalFrameView's resident LayoutView lent for one call after the
-    /// frame's layout is brought up to date (core `LocalFrameView::
-    /// WithLayoutOutput`); false without a resident layout result.
-    fn WithLayoutOutput(&self, read: &mut dyn FnMut(layout::result::LayoutOutput<'_>)) -> bool;
-    fn PointerLockPosition(&self) -> Option<(PointF, PointF)>;
 }
 
 /// One frame's LocalFrameView for EventHandler's managers: the
@@ -327,11 +325,31 @@ impl MouseFrame {
     ) -> interaction_default::core::page::drag_controller::SystemDragSupport {
         self.embedder.StartSystemDrag(request)
     }
+    /// LocalFrameView's resident LayoutView lent for one call after
+    /// Document::UpdateStyleAndLayout of the frame (the frame's lifecycle
+    /// door, then one view read); false without a resident layout result.
     pub fn WithLayoutOutput(&self, read: &mut dyn FnMut(layout::result::LayoutOutput<'_>)) -> bool {
-        self.embedder.WithLayoutOutput(read)
+        if self
+            .host
+            .UpdateLifecycle(self.frame, LifecycleTarget::StyleAndLayout)
+            .is_err()
+        {
+            return false;
+        }
+        self.Read(|view| match view.LayoutOutput() {
+            Some(output) => {
+                read(output);
+                true
+            }
+            None => false,
+        })
+        .unwrap_or(false)
     }
+    /// PointerLockController::GetPointerLockPosition (pointer_lock_controller
+    /// .cc): the Page has no PointerLockController, so no element holds the
+    /// lock.
     pub fn PointerLockPosition(&self) -> Option<(PointF, PointF)> {
-        self.embedder.PointerLockPosition()
+        None
     }
 }
 

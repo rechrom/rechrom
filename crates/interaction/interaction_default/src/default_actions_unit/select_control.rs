@@ -14,9 +14,10 @@ pub use interaction_output::ControlAccessibilityNotification as SelectAccessibil
 /// (`DefaultActionState::SetSelectControlHost`). Their outputs (popup
 /// update, accessibility notifications, selection-changed, form reset and
 /// form-state notices) are OutputUnit effects.
-// Kept: embedder service (the Page's user-interaction task runner, Layout
-// mutations and locale catalog), implemented by the browser's resident host.
-pub trait SelectControlHost: dom::attribute_lifecycle::SelectControlLifecycle {
+// Kept: Blink-virtual facet below the facade (the frame's FrameScheduler,
+// FrameHost Layout doors and ChromeClient as SelectType reaches them);
+// implemented by the Interaction facade over those doors.
+pub trait SelectControlHost {
     fn PostUserInteractionTask(&self, task: Box<dyn FnOnce()>);
     fn ScrollOptionIntoView(&self, select: u64, option: u64);
     fn SetInnerModifiedStyleOutsideStyleRecalc(&self, inner: u64, style: Persistent<ComputedStyle>);

@@ -185,3 +185,41 @@ impl PageState {
         autoscroll
     }
 }
+
+/// The frame's page-level ChromeClient reach (Frame::GetPage()->
+/// GetChromeClient()): the Page's VisualViewport extent, the host's
+/// middle-click autoscroll effects (autoscroll_controller.cc:357-456,
+/// 539-613) and the Page and frame identity the EventHandler's chrome
+/// calls address.
+#[allow(non_snake_case)]
+impl FrameClient {
+    /// The frame's Page and frame-tree identity, while attached.
+    pub(super) fn PageAndToken(&self) -> Option<(Rc<PageState>, u64)> {
+        let frame = self.Frame()?;
+        Some((frame.Page()?, frame.state.Identity()))
+    }
+    /// Frame::GetPage, held weakly (the autoscroll stop services).
+    pub(super) fn PageWeak(&self) -> Weak<PageState> {
+        self.Page().as_ref().map_or_else(Weak::new, Rc::downgrade)
+    }
+    /// VisualViewport::MaximumScrollOffset of the Page's WebViewImpl.
+    pub(super) fn PageVisualViewportMaximumScrollOffset(&self) -> (f64, f64) {
+        let page = self.Page().expect("live middle-click Page");
+        let Some(facts) = page.PageScaleViewportFacts() else {
+            return (0.0, 0.0);
+        };
+        let maximum = page.web_view_zoom.borrow().MaximumScrollOffset(&facts);
+        (maximum.x() as f64, maximum.y() as f64)
+    }
+    /// ChromeClient::AutoscrollStart / AutoscrollFling.
+    pub(super) fn PageDidAutoscroll(
+        &self,
+        effect: interaction::embedder::event_handler::AutoscrollHostEffect,
+    ) {
+        self.Page()
+            .expect("live middle-click Page")
+            .view_client
+            .borrow_mut()
+            .DidAutoscroll(effect);
+    }
+}

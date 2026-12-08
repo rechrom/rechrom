@@ -31,7 +31,13 @@ impl AutoscrollStopServices for PageAutoscrollStop {
     }
     fn SetCursorOverridden(&self, overridden: bool) {
         if let Some(state) = self.0.upgrade() {
-            state.autoscroll_cursor_overridden.set(overridden);
+            // ChromeClient::SetCursorOverridden on the widget cursor
+            // Interaction owns.
+            state
+                .interaction_engine
+                .EventHandling()
+                .Page()
+                .SetCursorOverridden(overridden);
         }
     }
     fn UpdateCursor(&self) {

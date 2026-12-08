@@ -884,6 +884,7 @@ impl NavigationApiEnvironment for NavigationWindowEnvironment {
         let doc = owner.GetDocument();
         FrameLoadRequest::new(
             &ResourceRequest::new(url),
+            &document.Handle(),
             self.Retain(),
             NavigationInitiator {
                 origin: RequestorOriginFor(doc.SecurityContext().Origin()),
@@ -1602,42 +1603,17 @@ impl FrameLoadRequestEnvironment for NavigationWindowEnvironment {
     // One FrameLoadRequest environment per frame (frame_load_request.cc):
     // window.navigation, location and anchor navigations of this frame share
     // the frame's native anchor host.
-    fn InitiatorSecurityOriginOwner(&self) -> Rc<dyn weborigin::security::SecurityOriginOwner> {
-        FrameLoadRequestEnvironment::InitiatorSecurityOriginOwner(self.Host().FrameLoadRequestEnvironment().as_ref())
-    }
     fn Now(&self) -> TimeTicks {
         FrameLoadRequestEnvironment::Now(self.Host().FrameLoadRequestEnvironment().as_ref())
     }
     fn CurrentInputStartTime(&self) -> Option<TimeTicks> {
         FrameLoadRequestEnvironment::CurrentInputStartTime(self.Host().FrameLoadRequestEnvironment().as_ref())
     }
-    fn BaseURL(&self) -> String {
-        FrameLoadRequestEnvironment::BaseURL(self.Host().FrameLoadRequestEnvironment().as_ref())
-    }
-    fn OutgoingReferrer(&self) -> String {
-        FrameLoadRequestEnvironment::OutgoingReferrer(self.Host().FrameLoadRequestEnvironment().as_ref())
-    }
     fn DocumentReferrerPolicy(&self) -> ReferrerPolicy {
         FrameLoadRequestEnvironment::DocumentReferrerPolicy(self.Host().FrameLoadRequestEnvironment().as_ref())
     }
-    fn GenerateReferrer(&self, policy: ReferrerPolicy, url: &str, source: &str) -> String {
-        FrameLoadRequestEnvironment::GenerateReferrer(self.Host().FrameLoadRequestEnvironment().as_ref(), policy, url, source)
-    }
     fn HasTransientUserActivation(&self) -> bool {
         FrameLoadRequestEnvironment::HasTransientUserActivation(self.Host().FrameLoadRequestEnvironment().as_ref())
-    }
-    fn BlobURLSiteDiffersFromTopLevelSite(&self, url: &str) -> bool {
-        FrameLoadRequestEnvironment::BlobURLSiteDiffersFromTopLevelSite(self.Host().FrameLoadRequestEnvironment().as_ref(), url)
-    }
-    fn BlobURLPartitioningDisabled(&self) -> bool {
-        FrameLoadRequestEnvironment::BlobURLPartitioningDisabled(self.Host().FrameLoadRequestEnvironment().as_ref())
-    }
-    fn ResolveBlobURLToken(
-        &self,
-        url: &str,
-        top_level: bool,
-    ) -> Arc<interaction::embedder::events::BlobURLToken> {
-        FrameLoadRequestEnvironment::ResolveBlobURLToken(self.Host().FrameLoadRequestEnvironment().as_ref(), url, top_level)
     }
     fn ReportPartitioningBlobURLIssue(&self, url: &str) {
         FrameLoadRequestEnvironment::ReportPartitioningBlobURLIssue(self.Host().FrameLoadRequestEnvironment().as_ref(), url)

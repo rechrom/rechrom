@@ -57,6 +57,9 @@ pub struct DefaultActionState {
         >,
     >,
     select_host: RefCell<Option<Rc<dyn super::select_control::SelectControlHost>>>,
+    /// The Document's SelectType lifecycle owner (the attribute lifecycle
+    /// holds it weakly).
+    select_lifecycle: RefCell<Option<Rc<dyn dom::attribute_lifecycle::SelectControlLifecycle>>>,
     /// The select controls' Document's frame (its root node), read through
     /// the frame tree's FrameHost for the LayoutObject facts SelectType reads.
     select_frame: RefCell<Option<SelectFrame>>,
@@ -94,6 +97,7 @@ impl Default for DefaultActionState {
         Self {
             anchors: RefCell::new(HashMap::new()),
             select_host: RefCell::new(None),
+            select_lifecycle: RefCell::new(None),
             select_frame: RefCell::new(None),
             validation: Default::default(),
             numbers: HTMLNumberParser::FromDoubleConversion(Rc::new(
@@ -121,14 +125,17 @@ impl DefaultActionState {
             .or_insert_with(create)
             .clone()
     }
+    /// Binds the Document's select controls: their frame services, the
+    /// Document's SelectType lifecycle owner (kept here; the Document's
+    /// attribute lifecycle holds it weakly) and the frame view they read.
     pub fn SetSelectControlHost(
         &self,
         document: &InteractionDocument,
         host: Rc<dyn super::select_control::SelectControlHost>,
+        lifecycle: Rc<dyn dom::attribute_lifecycle::SelectControlLifecycle>,
         frame: interaction_hit_testing::frame::InteractionFrameId,
         frame_host: Rc<dyn interaction_hit_testing::frame::FrameHost>,
     ) {
-        let lifecycle: Rc<dyn dom::attribute_lifecycle::SelectControlLifecycle> = host.clone();
         let root = {
             let owner = document.borrow();
             owner
@@ -138,6 +145,7 @@ impl DefaultActionState {
             owner.GetDocument().RootHandle()
         };
         *self.select_host.borrow_mut() = Some(host);
+        *self.select_lifecycle.borrow_mut() = Some(lifecycle);
         *self.select_frame.borrow_mut() = Some(SelectFrame {
             frame,
             host: frame_host,

@@ -6,8 +6,8 @@ use crate::default_actions_unit::default_event_handler::anchor::{AnchorEnvironme
 // ResourceRequest/FrameLoadRequest remain with the loader owner. These narrow
 // host calls preserve their source order and identity, including delayed tasks.
 
-use crate::core::loader::frame_load_request::FrameLoadRequest;
-use crate::core::loader::resource_request::{ReferrerPolicy, RequestorOrigin, ResourceRequest};
+use crate::core::loader::frame_load_request::{FrameLoadRequest, FrameLoadRequestEnvironment};
+use crate::core::loader::resource_request::ResourceRequest;
 use crate::core::html::anchor_element_utils::AnchorNavigationApi;
 use crate::core::loader::navigation_policy::{
     NavigationEventModifiers, NavigationPolicy, NavigationPolicyFromEvent,
@@ -49,18 +49,21 @@ pub trait AnchorNavigationTarget {
     }
 }
 
-/// LocalFrame's retained loader/navigation services: the leaves of
-/// HTMLAnchorElement::NavigateToHyperlink and anchor_element_utils.cc that
-/// need the frame tree, the DocumentLoader, the network or the frame's task
-/// runner. Document facts (URL completion, security context, ad and sandbox
-/// state), runtime features and use counters are read by the source helpers
-/// from the anchor's own Document (anchor_element_utils); the server-side
-/// image map point is read from the frame's own LayoutView
-/// (`DefaultActions::ServerMapPoint`, over the FrameHost); the embedding
-/// supplies only these owners.
-// Kept: documented upward facet, the one anchor-navigation facet the browser
-// frame (FrameClient) implements.
-pub trait AnchorNavigationHost {
+/// LocalFrame's retained loader/navigation services: the LocalFrameClient
+/// leaves of HTMLAnchorElement::NavigateToHyperlink and anchor_element_utils.cc
+/// that need the frame tree, the DocumentLoader, the network or the frame's
+/// task runner, over the origin frame's FrameLoadRequest environment (clock,
+/// current input, referrer policy, activation). Document facts (URL
+/// completion, origin, outgoing referrer, security context, ad and sandbox
+/// state), SecurityPolicy::GenerateReferrer, runtime features and use
+/// counters are read by the source helpers from the anchor's own Document
+/// (anchor_element_utils); the server-side image map point is read from the
+/// frame's own LayoutView (`DefaultActions::ServerMapPoint`, over the
+/// FrameHost).
+// Kept: embedder service (LocalFrameClient / FrameLoader / FrameTree of the
+// anchor's frame; the one anchor-navigation facet the browser frame,
+// FrameClient, implements).
+pub trait AnchorNavigationHost: FrameLoadRequestEnvironment {
     /// CurrentInputEvent::Get()'s navigation modifiers (navigation_policy.cc).
     fn CurrentInputNavigationModifiers(&self) -> Option<NavigationEventModifiers>;
     /// The frame's task runner (html_anchor_element.cc:192-199 PostDelayedTask).
@@ -68,26 +71,18 @@ pub trait AnchorNavigationHost {
         &self,
         task: Box<dyn FnOnce()>,
     ) -> Rc<dyn AnchorNavigationTaskHandle>;
+    /// LocalFrame::GetEventHandler().SetDelayedNavigationTaskHandle: the
+    /// frame's EventHandler (above this package) keeps the task alive.
     fn SetDelayedNavigationTaskHandle(&self, handle: Rc<dyn AnchorNavigationTaskHandle>);
-    fn CreateHyperlinkFrameLoadRequest(
-        &self,
-        invocation: Option<&dyn ScriptInvocation>,
-        request: Rc<ResourceRequest>,
-    ) -> Option<Rc<FrameLoadRequest>>;
+    /// The FrameLoader's DocumentLoader initiator state token
+    /// (LocalDOMWindow::GetPolicyContainer / navigation initiator state).
+    fn InitiatorStateToken(&self) -> [u64; 2];
     /// FrameTree::FindOrCreateFrameForNavigation.
     fn FindOrCreateFrameForNavigation(
         &self,
         request: &Rc<FrameLoadRequest>,
         target: &str,
     ) -> AnchorNavigationLookup;
-    // anchor_element_utils.cc and PingLoader.
-    /// LocalFrame::HasTransientUserActivation.
-    fn HasTransientUserActivation(&self) -> bool;
-    fn RequestorOrigin(&self) -> RequestorOrigin;
-    /// The DocumentLoader's current history item referrer policy.
-    fn DocumentReferrerPolicy(&self) -> ReferrerPolicy;
-    /// SecurityPolicy::GenerateReferrer over the network referrer policy.
-    fn GenerateReferrer(&self, policy: ReferrerPolicy, url: &str, source: &str) -> String;
     fn NavigationApi(&self) -> &dyn AnchorNavigationApi;
     /// LocalFrameClient::DownloadURL.
     fn DownloadURL(&self, request: Rc<ResourceRequest>);

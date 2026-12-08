@@ -100,12 +100,20 @@ pub struct FrameSelectionFeatures {
 }
 
 // Kept: upward facet. Blink FrameSelection::FocusedOrActiveStateChanged
-// reaches Document, LayoutView, FrameCaret and Page above editing; the impl
-// is the browser's frame selection host.
+// reaches Document, LayoutView, FrameCaret, FocusController and Page above
+// editing; the impl is the Interaction facade's per-Document focus owner
+// (EditingUnit `FrameSelectionFocus`), over the frame's FrameHost.
 // Source: frame_selection.cc:1206-1248,1444-1470. These leaves refer to
 // existing Document/LayoutSelection/FrameCaret/EventHandler owners.
 pub trait SelectionFocusEffects<S: SelectionValue> {
     fn PageIsActive(&self) -> bool;
+    /// LocalFrame::IsFocusedOrMainFrame (local_frame.cc): this frame is
+    /// FocusController::FocusedOrMainFrame.
+    fn IsFocusedOrMainFrame(&self) -> bool;
+    /// FrameSelection::SelectFrameElementInParentIfFullySelected
+    /// (frame_selection.cc): the parent frame's FocusController and
+    /// FrameSelection, reached through the Page's FrameTree.
+    fn SelectFrameElementInParentIfFullySelected(&self);
     /// C++ SelectorChecker reads these live frame/page flags. Carry only the
     /// same values across the independent Style package's environment input.
     fn PublishFocusState(&self, frame_focused_and_active: bool, page_is_active: bool);
@@ -298,6 +306,15 @@ impl FrameSelection {
     }
     pub fn FrameIsFocusedAndActive(&self) -> bool {
         self.focused_.get() && self.FocusEffects().PageIsActive()
+    }
+    /// LocalFrame::IsFocusedOrMainFrame of this selection's frame.
+    pub fn IsFocusedOrMainFrame(&self) -> bool {
+        self.FocusEffects().IsFocusedOrMainFrame()
+    }
+    /// FrameSelection::SelectFrameElementInParentIfFullySelected through the
+    /// frame's focus owner.
+    pub fn SelectFrameElementInParentIfFullySelectedFromFocus(&self) {
+        self.FocusEffects().SelectFrameElementInParentIfFullySelected()
     }
     pub fn FrameIsFocused(&self) -> bool {
         self.focused_.get()

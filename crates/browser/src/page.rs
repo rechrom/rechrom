@@ -1777,7 +1777,6 @@ mod local_frame_intersection;
 mod local_frame_navigation;
 mod local_frame_scroll;
 mod local_frame_window;
-mod middle_click_autoscroll;
 mod mouse_autoscroll;
 mod native_drag;
 mod native_event_handler_host;

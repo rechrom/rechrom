@@ -43,38 +43,40 @@ pub enum ScrollbarTimerKind {
     Mac(animation::Timer),
     OverlayFade,
 }
-/// The scrollbar and resizer mutations whose routing the Page owns: the
-/// ScrollableArea's overlay-fade timer bookkeeping, the composited
-/// scrollbar layer's Mac animation values and the resize's inline-style DOM
-/// mutation. Every read (mouse-in-frame-rect, thumb and resize geometry,
-/// coordinate conversion) is computed here from the frame's FrameView, and
-/// the clock, timers, visual updates and gesture injection go through the
-/// frame's FrameScheduler.
-// Kept: embedder service (the Page's LocalFrameView ScrollableArea
-// scrollbar controls, core/scroll/scrollbar.cc; implemented in browser).
+/// The composited scrollbar layer values a Mac overlay-scrollbar animation
+/// step published (ScrollbarAnimatorMac -> Scrollbar::SetNeedsPaintInvalidation
+/// -> ScrollableArea::SetScrollbarNeedsPaintInvalidation, scrollable_area.cc),
+/// computed by Layout on the frame's view.
+#[derive(Clone, Copy, Debug)]
+pub struct ScrollbarPaintInvalidation {
+    /// The scrollbar's cc layer element.
+    pub compositor_element_id: foundation::CompositorElementId,
+    /// The scrollable area's node, repainted when visibility changed.
+    pub target_node_id: u64,
+    pub painted_opacity: f32,
+    pub painted_thumb_width: i32,
+    pub needs_repaint: bool,
+    pub hidden_changed: bool,
+}
+/// The scrollbar paint invalidation whose routing the Page owns: the
+/// composited scrollbar layer (cc PaintedScrollbarLayer, pushed through the
+/// Page's Layerize) takes the values, or the Page runs the targeted paint
+/// invalidation of the owning frame. Every read, the overlay-fade timers,
+/// the resize's inline-style mutation and Layout's mutations are this
+/// unit's (FrameView, FrameScheduler, FrameHost::ApplyLayout).
+// Kept: embedder service (the composited scrollbar layer lives in the Page's
+// Layerize / compositor, scrollable_area.cc SetScrollbarNeedsPaintInvalidation;
+// implemented in browser).
 pub trait PagePointerScrollControls {
-    fn ScrollbarInteraction(
-        &self,
-        scrollbar: &Persistent<Scrollbar>,
-        event: layout::values::NativeScrollbarInteraction,
-    ) -> io::Result<()>;
-    fn RunOverlayFadeTimer(&self, task: ScrollbarTimerTask);
-    fn PublishMacScrollbarAnimation(
-        &self,
-        scrollbar: &Persistent<Scrollbar>,
-        thumb: f32,
-        track: f32,
-        width: i32,
-        thumb_dirty: bool,
-        track_dirty: bool,
-        hidden: Option<bool>,
-    );
-    fn Resize(
-        &self,
-        area: &NativePointerResizeArea,
-        point: gfx::Point,
-        transform: &gfx::Transform,
-    ) -> io::Result<()>;
+    fn SetScrollbarNeedsPaintInvalidation(&self, update: ScrollbarPaintInvalidation);
+}
+
+/// ScrollableArea::fade_overlay_scrollbars_timer_: one pending overlay fade
+/// per scrollable area, keyed by the area's identity.
+struct OverlayFadeTimer {
+    generation: u64,
+    token: u64,
+    area: NativePointerResizeArea,
 }
 
 /// The frame's own side of its scrollbar and resizer controls: the reads
@@ -85,10 +87,17 @@ pub trait PagePointerScrollControls {
 /// injection). Holds the frame's units weakly: they own these controls.
 pub(crate) struct FrameScrollbarServices {
     units: Weak<crate::frame::FrameUnits>,
+    /// The pending overlay fades of the frame's scrollable areas.
+    overlay_timers: RefCell<HashMap<usize, OverlayFadeTimer>>,
+    overlay_generation: Cell<u64>,
 }
 impl FrameScrollbarServices {
     pub(crate) fn new(units: Weak<crate::frame::FrameUnits>) -> Rc<Self> {
-        Rc::new(Self { units })
+        Rc::new(Self {
+            units,
+            overlay_timers: Default::default(),
+            overlay_generation: Cell::new(0),
+        })
     }
     fn Host(&self) -> Option<FrameHostBinding> {
         self.units.upgrade()?.frame_host.borrow().clone()
@@ -237,6 +246,204 @@ impl FrameScrollbarServices {
         };
         clients.scheduler.PostInputToImpl(request)
     }
+    /// ScrollableArea::MouseEnteredScrollbar / MouseExitedScrollbar /
+    /// ShowNonMacOverlayScrollbars (scrollable_area.cc:682-715,961-1002):
+    /// Layout decides the overlay visibility on the live area; this frame
+    /// keeps its fade timer (FrameScheduler) and schedules the repaint.
+    fn ScrollbarInteraction(
+        &self,
+        owner: &Persistent<Scrollbar>,
+        event: layout::values::NativeScrollbarInteraction,
+    ) -> io::Result<()> {
+        // A Browser Page is an ordinary LocalFrame, including browser chrome.
+        // It is not Blink's separate PagePopup widget.
+        let update = self
+            .ReadView(|view| {
+                view.layout
+                    .Pointer()
+                    .PointerScrollbarInteraction(unsafe { &*owner.Get() }, event, false)
+            })
+            .flatten();
+        let Some((area, update)) = update else {
+            return Ok(());
+        };
+        let identity = area.Identity();
+        if update.stop_timer || update.schedule_after_us.is_some() {
+            let timer = self.overlay_timers.borrow_mut().remove(&identity);
+            if let Some(timer) = timer {
+                self.CancelScrollbarTimer(timer.token);
+            }
+        }
+        if let Some(delay) = update.schedule_after_us {
+            let generation = self
+                .overlay_generation
+                .get()
+                .checked_add(1)
+                .expect("overlay timer generation");
+            self.overlay_generation.set(generation);
+            let token = self.StartScrollbarTimer(
+                Duration::from_micros(delay),
+                ScrollbarTimerTask {
+                    scrollbar_identity: identity,
+                    generation,
+                    kind: ScrollbarTimerKind::OverlayFade,
+                },
+            )?;
+            self.overlay_timers.borrow_mut().insert(
+                identity,
+                OverlayFadeTimer {
+                    generation,
+                    token,
+                    area,
+                },
+            );
+        }
+        self.ScrollbarPaintArtifactCompositorNeedsUpdate();
+        Ok(())
+    }
+    /// ScrollableArea::FadeOverlayScrollbarsTimerFired, only for the fade
+    /// this task was posted for (a newer one replaced it), through Layout's
+    /// door.
+    fn RunOverlayFadeTimer(&self, task: ScrollbarTimerTask) {
+        let timer = {
+            let mut timers = self.overlay_timers.borrow_mut();
+            if !timers
+                .get(&task.scrollbar_identity)
+                .is_some_and(|timer| timer.generation == task.generation)
+            {
+                return;
+            }
+            timers
+                .remove(&task.scrollbar_identity)
+                .expect("live overlay task")
+        };
+        let Some(host) = self.Host() else {
+            return;
+        };
+        host.host.ApplyLayout(
+            host.frame,
+            layout::mutation::LayoutMutation::Pointer(
+                layout::mutation::PointerMutation::ScrollbarFadeTimerFired(&timer.area),
+            ),
+        );
+        self.ScrollbarPaintArtifactCompositorNeedsUpdate();
+    }
+    /// The frame's pending overlay fades end with its Document.
+    fn CancelOverlayTimers(&self) {
+        let timers: Vec<_> = self.overlay_timers.borrow_mut().drain().collect();
+        for (_, timer) in timers {
+            self.CancelScrollbarTimer(timer.token);
+        }
+    }
+    /// The Mac overlay-scrollbar animation step on the live scrollbar
+    /// (ScrollbarAnimatorMac): Layout stores the painted values; the
+    /// composited layer's update leaves through the Page.
+    fn PublishMacScrollbarAnimation(
+        &self,
+        controls: &dyn PagePointerScrollControls,
+        owner: &Persistent<Scrollbar>,
+        values: (f32, f32, i32, bool, bool, Option<bool>),
+    ) {
+        let (thumb, track, width, thumb_dirty, track_dirty, hidden) = values;
+        let update = self
+            .ReadView(|view| {
+                view.layout.Pointer().PublishPointerMacScrollbarAnimation(
+                    unsafe { &*owner.Get() },
+                    thumb,
+                    track,
+                    width,
+                    thumb_dirty,
+                    track_dirty,
+                    hidden,
+                )
+            })
+            .flatten();
+        if let Some(update) = update {
+            controls.SetScrollbarNeedsPaintInvalidation(ScrollbarPaintInvalidation {
+                compositor_element_id: update.compositor_element_id,
+                target_node_id: update.target_node_id,
+                painted_opacity: update.painted_opacity,
+                painted_thumb_width: update.painted_thumb_width,
+                needs_repaint: update.needs_repaint,
+                hidden_changed: update.hidden_changed,
+            });
+        }
+    }
+    /// PaintLayerScrollableArea::Resize (paint_layer_scrollable_area.cc
+    /// 2470-2515): Layout plans the new size; Element::SetInlineStyleProperty
+    /// writes each changed dimension on the frame's Document (one mutation at
+    /// a time, each over the declaration the previous one left), then
+    /// Document::UpdateStyleAndLayout(kSizeChange).
+    fn Resize(
+        &self,
+        area: &NativePointerResizeArea,
+        point: gfx::Point,
+        transform: &gfx::Transform,
+    ) -> io::Result<()> {
+        let detached = || io::Error::other("pointer resize: the frame has no view");
+        let host = self.Host().ok_or_else(detached)?;
+        let plan = host
+            .ReadView(|view| {
+                let point = Self::PointFromRoot(view, point);
+                view.layout.Pointer().PlanPointerResize(area, point, transform)
+            })
+            .map_err(|_| detached())?;
+        let Some(plan) = plan else {
+            return Ok(());
+        };
+        for (property, value) in [
+            (style_values::CSSPropertyID::kWidth, plan.width_px),
+            (style_values::CSSPropertyID::kHeight, plan.height_px),
+        ] {
+            let Some(value) = value else {
+                continue;
+            };
+            // Source Element::SetInlineStyleProperty owns the declaration
+            // mutation; Layout supplies only typed pixel values.
+            let result = host
+                .ReadView(|view| {
+                    let document = view.dom.GetDocument();
+                    let index = document.FindNodeById(plan.node_id).ok_or_else(|| {
+                        io::Error::new(io::ErrorKind::NotFound, "resize element detached")
+                    })?;
+                    let value = style::css_values::numeric(
+                        value as f64,
+                        style::css_primitive_value::UnitType::kPixels,
+                    );
+                    Ok::<_, io::Error>(style::SetInlineCSSPropertyValue(
+                        &document.Node(index).InlineStyle(),
+                        property,
+                        value,
+                        document.GetCompatibilityMode()
+                            == dom::persistent_document::CompatibilityMode::kNoQuirks,
+                    ))
+                })
+                .map_err(|_| detached())??;
+            let (inline_style, independent) = match result {
+                style::CSSInlineDeclarationMutation::Changed(value) => (value, false),
+                style::CSSInlineDeclarationMutation::ChangedIndependent(value) => (value, true),
+                style::CSSInlineDeclarationMutation::Unchanged => continue,
+            };
+            // The frame's DOM mutation leaves synchronously through its
+            // emitter (the Page's mutation path for the frame's Document).
+            let units = self.units.upgrade().ok_or_else(detached)?;
+            (units.emit)(crate::interaction_contract::InteractionOutput::DocumentMutation(
+                dom::dom_mutation::DOMMutation {
+                    mutation_type: dom::dom_mutation::DOMMutationType::kSetAttribute,
+                    target_node_id: plan.node_id,
+                    name: "style".into(),
+                    value: inline_style.SourceText().to_owned(),
+                    inline_style: Some(inline_style),
+                    inline_style_independent: independent,
+                    ..Default::default()
+                },
+            ));
+        }
+        // paint_layer_scrollable_area.cc:2513 Document::UpdateStyleAndLayout
+        // (kSizeChange), after every view above is closed.
+        host.UpdateLifecycle(LifecycleTarget::StyleAndLayout)
+            .map_err(|error| io::Error::other(format!("pointer resize lifecycle: {error:?}")))
+    }
     /// The enclosing PaintLayerScrollableArea of `node` after
     /// Document::UpdateStyleAndLayout.
     fn ResizeAreaForNode(&self, node: u64) -> Option<NativePointerResizeArea> {
@@ -313,6 +520,7 @@ impl PagePointerScrollControlOwners {
                 self.frame.CancelScrollbarTimer(token);
             }
         }
+        self.frame.CancelOverlayTimers();
         self.scrollbars.borrow_mut().clear();
         self.areas.borrow_mut().clear();
     }
@@ -424,7 +632,7 @@ impl PagePointerScrollControlOwners {
         match task.kind {
             ScrollbarTimerKind::Autoscroll => self.RunAutoscrollTimer(task),
             ScrollbarTimerKind::OverlayFade => {
-                self.controls.RunOverlayFadeTimer(task);
+                self.frame.RunOverlayFadeTimer(task);
                 Ok(())
             }
             ScrollbarTimerKind::Mac(timer) => {
@@ -515,7 +723,6 @@ impl PagePointerScrollControlOwners {
                 .or_insert_with(|| {
                     Rc::new(NativePointerResizeOwner {
                         area,
-                        controls: self.controls.clone(),
                         frame: self.frame.clone(),
                     })
                 })
@@ -551,7 +758,7 @@ impl NativePointerScrollbar {
         &self,
         event: layout::values::NativeScrollbarInteraction,
     ) {
-        if let Err(error) = self.controls.ScrollbarInteraction(&self.owner, event) {
+        if let Err(error) = self.frame.ScrollbarInteraction(&self.owner, event) {
             self.error.borrow_mut().get_or_insert(error);
         }
     }
@@ -590,14 +797,10 @@ impl NativePointerScrollbar {
                     thumb_dirty,
                     track_dirty,
                     hidden,
-                } => self.controls.PublishMacScrollbarAnimation(
+                } => self.frame.PublishMacScrollbarAnimation(
+                    self.controls.as_ref(),
                     &self.owner,
-                    thumb,
-                    track,
-                    width,
-                    thumb_dirty,
-                    track_dirty,
-                    hidden,
+                    (thumb, track, width, thumb_dirty, track_dirty, hidden),
                 ),
             }
         }
@@ -880,7 +1083,6 @@ impl PointerResizeTransform for ResizeTransform {
 }
 struct NativePointerResizeOwner {
     area: NativePointerResizeArea,
-    controls: Rc<dyn PagePointerScrollControls>,
     frame: Rc<FrameScrollbarServices>,
 }
 fn Point(point: gfx::PointF) -> gfx::Point {
@@ -907,7 +1109,7 @@ impl PointerResizeArea for NativePointerResizeOwner {
         ))
     }
     fn Resize(&self, point: gfx::PointF, transform: &dyn PointerResizeTransform) {
-        self.controls
+        self.frame
             .Resize(&self.area, Point(point), transform.Transform())
             .expect("pointer resize lifecycle");
     }

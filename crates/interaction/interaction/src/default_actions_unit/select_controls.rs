@@ -1,0 +1,198 @@
+//! SelectType's frame services (html_select_element.cc, select_type.cc,
+//! menu_list_select_type / list_box_select_type) for one Document, over the
+//! frame's own doors: the FrameScheduler's user-interaction task runner, the
+//! lifecycle and Layout doors of its FrameHost (Document::UpdateStyleAndLayout,
+//! LayoutBox::ScrollRectToVisible of the option, the inner element's style
+//! outside recalc) and ChromeClient (the locale string, the AXObjectCache
+//! gate). The Document's SelectType lifecycle callbacks re-enter the frame's
+//! Interaction.
+//!
+//! Chromium 6c1d401fcca5e1b0030563a90c2f2bba168e0c15:
+//! core/html/forms/select_type.cc, core/html/forms/html_select_element.cc.
+use std::rc::{Rc, Weak};
+use std::time::Duration;
+
+use foundation::Persistent;
+use interaction_default::default_actions_unit::select_control::SelectControlHost;
+use layout_style::style::computed_style::ComputedStyle;
+
+use crate::frame::FrameUnits;
+use crate::frame_host::{
+    AssertNoFrameViewOpen, FrameClients, FrameHost, FrameHostBinding, FrameTask, FrameTaskType,
+    LifecycleTarget,
+};
+use crate::ownership::InteractionDocument;
+
+/// The select controls of one Document and the frame that shows them.
+pub(crate) struct FrameSelectControls {
+    units: Weak<FrameUnits>,
+    document: InteractionDocument,
+    frame: FrameHostBinding,
+}
+
+impl FrameSelectControls {
+    pub(crate) fn new(
+        units: Weak<FrameUnits>,
+        document: InteractionDocument,
+        frame: FrameHostBinding,
+    ) -> Rc<Self> {
+        Rc::new(Self {
+            units,
+            document,
+            frame,
+        })
+    }
+    /// The frame's outward clients, once bound.
+    fn Clients(&self) -> Option<FrameClients> {
+        self.units.upgrade()?.frame_clients.borrow().clone()
+    }
+    /// LocalFrame::GetDocument() is still this Document.
+    fn IsActive(&self) -> bool {
+        self.document
+            .try_borrow()
+            .is_ok_and(|owner| owner.GetDocument().IsActive())
+    }
+}
+
+impl SelectControlHost for FrameSelectControls {
+    /// GetTaskRunner(TaskType::kUserInteraction)->PostTask (select_type.cc
+    /// restore of the selected option).
+    fn PostUserInteractionTask(&self, task: Box<dyn FnOnce()>) {
+        if !self.IsActive() {
+            return;
+        }
+        let Some(clients) = self.Clients() else {
+            return;
+        };
+        // A frame that left its Page runs no task.
+        let _ = clients.scheduler.PostTask(
+            self.frame.frame,
+            FrameTaskType::UserInteraction,
+            FrameTask::Closure(task),
+            Duration::ZERO,
+        );
+    }
+    /// ListBoxSelectType::ScrollToOption (select_type.cc): after
+    /// Document::UpdateStyleAndLayout, the list box (or the select itself)
+    /// scrolls the option into view; the frame's scroll owner routes the
+    /// result.
+    fn ScrollOptionIntoView(&self, select: u64, option: u64) {
+        let _ = self.frame.UpdateLifecycle(LifecycleTarget::StyleAndLayout);
+        if !self.IsActive() {
+            return;
+        }
+        let container = {
+            let owner = self.document.borrow();
+            let document = owner.GetDocument();
+            let Some(select) = document.FindNodeById(select) else {
+                return;
+            };
+            let Some(option) = document.FindNodeById(option) else {
+                return;
+            };
+            if !document.IsActive()
+                || !document.IsConnectedToDocument(select)
+                || document.OptionOwnerSelect(option) != Some(select)
+            {
+                return;
+            }
+            document
+                .Node(document.SelectListboxElement(select).unwrap_or(select))
+                .Id()
+        };
+        let result = (*self.frame.host).MutateLayout(self.frame.frame, |layout| {
+            layout.FormControl().ScrollSelectOptionIntoView(container, option)
+        });
+        if let Some(result) = result {
+            AssertNoFrameViewOpen("FrameHost::DidScroll");
+            self.frame.host.DidScroll(self.frame.frame, result);
+        }
+    }
+    /// Element::SetNeedsStyleRecalc's out-of-recalc inner style
+    /// (MenuListSelectType::UpdateTextStyleAndContent) on the inner
+    /// element's LayoutObject, through the frame's Layout door; the frame
+    /// then updates.
+    fn SetInnerModifiedStyleOutsideStyleRecalc(&self, inner: u64, style: Persistent<ComputedStyle>) {
+        if !self.IsActive() {
+            return;
+        }
+        AssertNoFrameViewOpen("FrameHost::ApplyLayout");
+        self.frame.host.ApplyLayout(
+            self.frame.frame,
+            layout::mutation::LayoutMutation::FormControl(
+                layout::queries::form_control::FormControlMutation::SetInputModifiedStyleOutsideStyleRecalc {
+                    node_id: inner,
+                    style,
+                },
+            ),
+        );
+        if let Some(clients) = self.Clients() {
+            clients.scheduler.ScheduleVisualUpdate(self.frame.frame);
+        }
+    }
+    /// Document::ExistingAXObjectCache() is not null.
+    fn HasExistingAXObjectCache(&self) -> bool {
+        self.Clients()
+            .is_some_and(|clients| clients.chrome.HasExistingAXObjectCache())
+    }
+    /// Locale's "%d selected" string (MenuListSelectType::UpdateTextStyle).
+    fn MultipleOptionsSelectedText(&self, count: usize) -> Rc<[u16]> {
+        self.Clients()
+            .expect("live select locale owner")
+            .chrome
+            .MultipleOptionsSelectedText(count)
+    }
+}
+
+/// SelectType's per-Document lifecycle owner (HTMLSelectElement's
+/// text-style and parsing callbacks), re-entering the frame's Interaction.
+pub(crate) struct FrameSelectControlLifecycle {
+    units: Weak<FrameUnits>,
+    document: InteractionDocument,
+}
+
+impl FrameSelectControlLifecycle {
+    pub(crate) fn new(units: Weak<FrameUnits>, document: InteractionDocument) -> Rc<Self> {
+        Rc::new(Self { units, document })
+    }
+    fn Frame(&self) -> Option<crate::frame::Interaction<'static>> {
+        AssertNoFrameViewOpen("Interaction::Apply");
+        Some(crate::frame::Interaction::ForFrameUnits(self.units.upgrade()?))
+    }
+}
+
+impl dom::attribute_lifecycle::SelectControlLifecycle for FrameSelectControlLifecycle {
+    /// HTMLSelectElement::UpdateTextStyleAndContent.
+    fn TextStyleAndContentChanged(&self, select: u64) {
+        if let Some(frame) = self.Frame() {
+            frame.RefreshSelectTextStyleAndContent(&self.document, select);
+        }
+    }
+    /// HTMLSelectElement::FinishParsingChildren.
+    fn FinishedParsingChildren(&self, select: u64) {
+        if let Some(frame) = self.Frame() {
+            frame.SelectFinishedParsingChildren(&self.document, select);
+        }
+    }
+}
+
+impl<'a> crate::frame::Interaction<'a> {
+    /// Binds the select controls of `document` to this frame (LocalFrame /
+    /// LocalFrameView of the Document): SelectType's frame services and the
+    /// Document's SelectType lifecycle owner.
+    pub fn BindSelectControls(&self, document: &InteractionDocument, frame: FrameHostBinding) {
+        let host = FrameSelectControls::new(
+            Rc::downgrade(&self.units),
+            document.clone(),
+            frame.clone(),
+        );
+        let lifecycle = FrameSelectControlLifecycle::new(Rc::downgrade(&self.units), document.clone());
+        self.units.default_actions.default_action_state.SetSelectControlHost(
+            document,
+            host,
+            lifecycle,
+            frame.frame,
+            frame.host,
+        );
+    }
+}

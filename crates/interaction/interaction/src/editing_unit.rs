@@ -34,6 +34,14 @@ pub mod editor_commands;
 /// The frame view's resident hit test FrameSelection and SelectionController
 /// read, over the frame's FrameHost.
 pub(crate) mod frame_selection_view;
+/// The frame editing owner hit nodes reach (Node::GetDocument().GetFrame():
+/// PositionForPoint, caret positions, FrameSelection::Contains, the cursor
+/// queries), answered by [`FrameEditing`] over the frame's FrameHost.
+pub(crate) mod frame_editing_positions;
+/// FrameSelection::FocusedOrActiveStateChanged's leaves above core/editing.
+pub(crate) mod frame_selection_focus;
+
+pub use frame_editing_positions::DetachedEditingPositions;
 
 /// One LocalFrame's editing owners.
 pub(crate) struct FrameEditing {
@@ -47,6 +55,11 @@ pub(crate) struct FrameEditing {
     /// FrameSelection of the current Document; bound when the Document's
     /// focus navigation binds, dropped when a new Document replaces it.
     frame_selection: RefCell<Option<Rc<PageFrameSelection>>>,
+    /// The frame's identity and FrameHost (LocalFrame::View()), once bound.
+    pub(crate) frame_host: RefCell<Option<crate::frame_host::FrameHostBinding>>,
+    /// The frame's ChromeClient (Page::GetSettings's editing behavior and
+    /// UI locale), once bound.
+    pub(crate) chrome: RefCell<Option<Rc<dyn crate::frame_host::ChromeClient>>>,
 }
 
 impl FrameEditing {
@@ -56,7 +69,19 @@ impl FrameEditing {
             selections,
             input_method_state: RefCell::new(Rc::new(Default::default())),
             frame_selection: RefCell::new(None),
+            frame_host: RefCell::new(None),
+            chrome: RefCell::new(None),
         }
+    }
+
+    /// `InteractionBinding::FrameHost`: the frame's LocalFrameView.
+    pub(crate) fn BindFrameHost(&self, host: crate::frame_host::FrameHostBinding) {
+        *self.frame_host.borrow_mut() = Some(host);
+    }
+
+    /// `InteractionBinding::FrameClients`: the frame's ChromeClient.
+    pub(crate) fn BindChromeClient(&self, chrome: Rc<dyn crate::frame_host::ChromeClient>) {
+        *self.chrome.borrow_mut() = Some(chrome);
     }
 
     /// FrameSelection, InputMethodController and the typing state belong to
@@ -108,5 +133,17 @@ impl EditingUnit {
     /// whether a point is inside it).
     pub fn FrameSelection(&self, frame: InteractionFrameId) -> Option<Rc<PageFrameSelection>> {
         self.frames.borrow().get(&frame)?.FrameSelection()
+    }
+}
+
+impl<'a> crate::frame::Interaction<'a> {
+    /// Node::GetDocument().GetFrame()'s editing owners as a hit node reaches
+    /// them (`FrameView::editing_positions`): this frame's EditingUnit
+    /// owners, over its FrameHost.
+    pub fn EditingPositions(
+        &self,
+    ) -> Rc<dyn interaction_hit_testing::resident::editing_positions::ResidentEditingPositionQueries>
+    {
+        self.units.editing.clone()
     }
 }

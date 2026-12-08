@@ -251,10 +251,10 @@ impl<'listener> Interaction<'listener> {
             InteractionBinding::PointerInput { controls } => stages.BindPointerInput(controls),
             InteractionBinding::FocusNavigation {
                 host,
-                embedder,
+                selection,
                 policy,
                 effects,
-            } => return stages.BindFocusNavigation(host, embedder, policy, effects),
+            } => return stages.BindFocusNavigation(host, selection, policy, effects),
             InteractionBinding::NativeWheelEventHandler { scroll, features } => {
                 return stages.BindNativeWheelEventHandler(scroll, features)
             }
@@ -280,21 +280,13 @@ impl<'listener> Interaction<'listener> {
             InteractionError::SourceInput("EventHandler frame embedding is not bound".into())
         })?;
         if matches!(input, InputEvent::Composition(_) | InputEvent::TextInput(_)) {
-            let identity = source
-                .embedding
-                .FrameDomain()
-                .FocusedLocalFrameInWidgetIdentity();
-            let Some(identity) = identity else {
+            let domain = source.Domain()?;
+            let Some(identity) = domain.FocusedLocalFrameInWidgetIdentity() else {
                 return Ok(Default::default());
             };
-            let focused = if Rc::ptr_eq(&identity, &source.embedding.FrameDomain().Identity()) {
-                source
-            } else {
-                source
-                    .embedding
-                    .NativeFrameSource(&identity)
-                    .ok_or(InteractionError::DetachedFrame)?
-            };
+            let focused = domain
+                .SourceOf(&identity)
+                .ok_or(InteractionError::DetachedFrame)?;
             let listeners = self.stages.listeners.borrow().clone();
             return crate::event_handling_unit::event_handler_binding::DispatchPageInput(
                 focused,
@@ -316,7 +308,9 @@ impl<'listener> Interaction<'listener> {
                 self.stages.ScriptInvocation(),
             );
         }
-        let scale = source.embedding.InputWidgetScale();
+        // The widget's input scale: the local root's layout zoom
+        // (WebFrameWidgetImpl / LocalFrameView::InputEventsScaleFactor's zoom).
+        let scale = source.Domain()?.InputWidgetScale();
         let packet = OwnedInputPacket::FromInput(
             input,
             source.embedding.Host().InputTimestamp(input)?,
@@ -479,10 +473,14 @@ impl Interaction<'static> {
             .units
             .event_handling
             .BindTimers(embedding.Timers());
-        *self.source.borrow_mut() = Some(Rc::new(PageEventHandlerSource {
+        let source = Rc::new(PageEventHandlerSource {
             interaction: self.stages.clone(),
             document: document.clone(),
             embedding,
-        }));
+        });
+        // The frame tree reaches the frame's EventHandler through its unit
+        // entry (`PageInputControllers::Source`).
+        self.stages.units.event_handling.SetSource(&source);
+        *self.source.borrow_mut() = Some(source);
     }
 }

@@ -242,11 +242,7 @@ impl LocalChildFrameHitTest for CurrentLocalFrameQuery<'_> {
         let nodes = interaction::embedder::hit_test::ResidentDOMNodes::new(
             runtime.document.Handle(),
             self.queries,
-            runtime
-                .positions
-                .get()
-                .expect("child Frame editing query owner")
-                .clone(),
+            super::resident_editing_positions::EditingPositions(&runtime),
             Arc::new(paint_skia::svg_shape_path::SkiaNativePathFactory),
         );
         let services = ResidentQueryServices::new(
@@ -281,66 +277,6 @@ impl ResidentQueryViewport for CurrentLocalFrameQuery<'_> {
 struct CurrentLocalFrameView<'a> {
     query: &'a CurrentLocalFrameQuery<'a>,
     runtime: &'a FrameDocument,
-}
-/// A child Document's editing positions as its FrameDocument holds them
-/// (`FrameDocument::positions`); every call is the frame's `FrameClient`
-/// bound to that Document.
-pub(super) struct ChildResidentEditingPositions {
-    frame: Weak<LocalFrame>,
-    runtime: Weak<FrameDocument>,
-}
-impl ChildResidentEditingPositions {
-    fn Client(&self) -> super::FrameClient {
-        super::FrameClient {
-            frame: self.frame.clone(),
-            document: self.runtime.clone(),
-        }
-    }
-}
-impl interaction::embedder::editing::ResidentEditingPositionQueries
-    for ChildResidentEditingPositions
-{
-    fn VisibleContentRectExcludingScrollbars(&self) -> gfx::RectF {
-        interaction::embedder::editing::ResidentEditingPositionQueries::VisibleContentRectExcludingScrollbars(&self.Client())
-    }
-    fn UpdateCursorStyleAndLayout(&self) {
-        interaction::embedder::editing::ResidentEditingPositionQueries::UpdateCursorStyleAndLayout(&self.Client())
-    }
-    fn PositionForPoint(
-        &self,
-        object: &foundation::Persistent<layout::object::LayoutObject>,
-        point: &foundation::PhysicalOffset,
-    ) -> Option<interaction::embedder::hit_test::HitTestPositionData> {
-        interaction::embedder::editing::ResidentEditingPositionQueries::PositionForPoint(&self.Client(), object, point)
-    }
-    fn CaretPosition(
-        &self,
-        node: u64,
-        query: interaction::embedder::hit_test::CaretPositionQuery,
-    ) -> Option<interaction::embedder::hit_test::HitTestPositionData> {
-        interaction::embedder::editing::ResidentEditingPositionQueries::CaretPosition(&self.Client(), node, query)
-    }
-    fn SelectionContains(&self, point: &foundation::PhysicalOffset) -> bool {
-        interaction::embedder::editing::ResidentEditingPositionQueries::SelectionContains(&self.Client(), point)
-    }
-    fn VisibleSelectionInDomTreeIsNone(&self) -> bool {
-        interaction::embedder::editing::ResidentEditingPositionQueries::VisibleSelectionInDomTreeIsNone(&self.Client())
-    }
-    fn UpdateSelectionStyleTree(&self, node: u64) {
-        interaction::embedder::editing::ResidentEditingPositionQueries::UpdateSelectionStyleTree(&self.Client(), node)
-    }
-    fn ContentLocalToRootAncestorPoint(
-        &self,
-        point: gfx::PointF,
-    ) -> gfx::PointF {
-        interaction::embedder::editing::ResidentEditingPositionQueries::ContentLocalToRootAncestorPoint(&self.Client(), point)
-    }
-    fn MapContentRectToRootAncestorSpace(
-        &self,
-        rect: gfx::RectF,
-    ) -> gfx::RectF {
-        interaction::embedder::editing::ResidentEditingPositionQueries::MapContentRectToRootAncestorSpace(&self.Client(), rect)
-    }
 }
 impl PreparedLayoutViewLifecycle for CurrentLocalFrameView<'_> {
     fn Identity(&self) -> LocalChildFrameIdentity {
@@ -1012,13 +948,6 @@ impl LocalFrame {
             .ok_or(FrameOwnerLoadError::UnexpectedCreatedFrame)?;
         *runtime.resources.borrow_mut() = Some(resources);
         runtime.InstallProgrammaticScroll(&frame);
-        assert!(runtime
-            .positions
-            .set(Rc::new(ChildResidentEditingPositions {
-                frame: Rc::downgrade(&frame),
-                runtime: Rc::downgrade(&runtime)
-            }))
-            .is_ok());
         runtime.InstallFrameInteraction(&frame);
         Ok(runtime)
     }

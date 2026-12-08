@@ -199,29 +199,6 @@ impl MouseFrameGeometry for FrameClient {
         let result = state.view_client.borrow().StartSystemDrag(request);
         result
     }
-    fn WithLayoutOutput(&self, read: &mut dyn FnMut(layout::result::LayoutOutput<'_>)) -> bool {
-        let Some((frame, doc, page)) = MouseOwners(self) else {
-            return false;
-        };
-        // Document::UpdateStyleAndLayout for the frame's Document.
-        page.UpdateStyleAndLayoutForFrameOrFail(frame.state.Identity());
-        let _document_lease = super::LeaseLayoutDocument(&doc.document);
-        let layout = doc.layout.borrow();
-        let Some(output) = layout.Query().Output() else {
-            return false;
-        };
-        read(output);
-        true
-    }
-    fn PointerLockPosition(
-        &self,
-    ) -> Option<(
-        interaction::input_events::web::PointF,
-        interaction::input_events::web::PointF,
-    )> {
-        // Browser has no pointer-lock controller owner yet.
-        None
-    }
 }
 
 impl FrameDocument {

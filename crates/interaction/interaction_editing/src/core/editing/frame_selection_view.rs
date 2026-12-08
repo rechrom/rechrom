@@ -71,6 +71,73 @@ impl FrameHostRef {
         AssertNoFrameViewOpen("FrameHost::ComputeEditingStyle");
         self.host.ComputeEditingStyle(self.frame, query)
     }
+    /// Layout's mutation door for the frame (LayoutObject paint
+    /// invalidations FrameSelection and the editing controls request).
+    pub fn ApplyLayout(
+        &self,
+        mutation: layout::mutation::LayoutMutation<'_>,
+    ) -> foundation::LifecycleInvalidation {
+        AssertNoFrameViewOpen("FrameHost::ApplyLayout");
+        self.host.ApplyLayout(self.frame, mutation)
+    }
+    /// The frame's LayoutView lent mutably for one change returning a value
+    /// (scroll into view, LayoutSelection commit, scroll-anchor scope).
+    pub fn MutateLayout<T>(&self, write: impl FnOnce(&mut layout::LayoutEngine) -> T) -> Option<T> {
+        (*self.host).MutateLayout(self.frame, write)
+    }
+    /// A native scroll result of the frame's Layout, routed by its scroll
+    /// owner (scroll events, programmatic scrolls, repaint).
+    pub fn DidScroll(&self, result: layout::values::NativeScrollResult) {
+        AssertNoFrameViewOpen("FrameHost::DidScroll");
+        self.host.DidScroll(self.frame, result)
+    }
+    /// StyleEngine's mutation door for the frame.
+    pub fn ApplyStyle(
+        &self,
+        mutation: style::mutation::StyleMutation<'_>,
+    ) -> foundation::LifecycleInvalidation {
+        AssertNoFrameViewOpen("FrameHost::ApplyStyle");
+        self.host.ApplyStyle(self.frame, mutation)
+    }
+    /// FrameSelection::FocusedOrActiveStateChanged's style step
+    /// (frame_selection.cc:1206-1231): the focused element's :focus /
+    /// :focus-visible match follows the frame and page activation; the
+    /// frame's StyleEngine records the invalidation.
+    pub fn PageFocusChanged(&self, focused_and_active: bool, page_active: bool) {
+        self.ApplyStyle(style::mutation::StyleMutation::PageFocusChanged {
+            focused_and_active,
+            page_active,
+        });
+    }
+    /// The LayoutObject presence of each node (Node::GetLayoutObject() is
+    /// not null), from one read of the frame's view.
+    pub fn HasLayoutObjects(&self, nodes: &[u64]) -> Vec<bool> {
+        self.Read(|view| {
+            nodes
+                .iter()
+                .map(|node| {
+                    view.layout
+                        .EventRegistry()
+                        .EventRegistryLayout(Some(*node))
+                        .is_some()
+                })
+                .collect()
+        })
+        .unwrap_or_else(|_| vec![false; nodes.len()])
+    }
+    /// LayoutSelection::InvalidateStyleAndPaintForSelection
+    /// (frame_selection.cc:1218-1220): the frame's LayoutSelection marks the
+    /// selected objects for paint invalidation and returns the nodes whose
+    /// ::selection style the Document invalidates.
+    pub fn InvalidateStyleAndPaintForSelection(&self) -> Vec<u64> {
+        self.MutateLayout(|layout| {
+            layout
+                .SelectionMut()
+                .InvalidateStyleAndPaintForSelection()
+                .selection_pseudo_elements
+        })
+        .unwrap_or_default()
+    }
 }
 
 /// The LocalFrame of one FrameSelection: its FrameHost and the frame view's

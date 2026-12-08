@@ -50,6 +50,8 @@ pub mod editing {
         SelectFrameElementInParentIfFullySelected, SelectionAlignment, SelectionFocusEffects,
     };
     pub use interaction_editing::core::editing::frame_selection_positions::ContainsPoint;
+    /// The editing owner of a Document no attached frame Interaction serves.
+    pub use crate::editing_unit::DetachedEditingPositions;
     pub use interaction_editing::core::editing::kill_ring::{KillRingPlatform, RequiredKillRingPlatform};
     pub use interaction_editing::core::editing::layout_selection_invalidation::SelectionPaintInvalidationNodes;
     pub use interaction_editing::core::editing::local_frame_selection::{
@@ -77,8 +79,7 @@ pub mod event_handler {
         PageEventHandlerEmbedding, PageEventHandlerSource,
     };
     pub use crate::event_handling_unit::event_handler_frame::{
-        PageEventHandlerChromeClient, PageEventHandlerCursorClient, PageEventHandlerFrameDomain,
-        PageEventHandlerFrameInputClient, PageEventHandlerSubframe,
+        PageEventHandlerChromeClient, PageEventHandlerSubframe,
     };
     pub use crate::event_handling_unit::event_handler_services::{
         EventHandlerTaskRunner, EventHandlerTimerKind,
@@ -137,7 +138,7 @@ pub mod frame {
 }
 
 pub mod focus {
-    pub use crate::focus_unit::{FocusDocumentEventTarget, FrameFocusEmbedder};
+    pub use crate::focus_unit::FocusDocumentEventTarget;
     pub use interaction_default::public::mojom::input::focus_type::FocusType;
     pub use interaction_focus::core::frame::local_frame_focus::LocalFrameFocusHost;
     pub use interaction_focus::core::page::focus_controller::{
@@ -241,13 +242,14 @@ pub mod popup {
     pub use interaction_default::default_actions_unit::popup_lifecycle::{
         InstallPopupLifecycleServices, PointerDomError, PopupLifecycleServices,
     };
+    pub use crate::default_actions_unit::FramePopupTaskRunner;
 }
 
 /// LocalFrame scroll owners, ScrollManager and scrollbar values
     /// (core/scroll, core/input/scroll_manager.cc).
 pub mod scroll {
     pub use crate::scrolling_unit::pointer_scroll_controls::{
-        PagePointerScrollControls, ScrollbarTimerKind,
+        PagePointerScrollControls, ScrollbarPaintInvalidation, ScrollbarTimerKind,
     };
     pub use interaction_scrolling::core::frame::local_frame_scroll::{
         LocalFrameScrollHost, LocalFrameScrollOwners,

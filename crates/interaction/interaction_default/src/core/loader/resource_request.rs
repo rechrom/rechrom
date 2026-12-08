@@ -105,3 +105,39 @@ impl ResourceRequest {
         f(&mut self.data.borrow_mut())
     }
 }
+
+/// SecurityPolicy::GenerateReferrer (security_policy.cc) for a frame-request
+/// policy: the network policy it names (`Default` is
+/// strict-origin-when-cross-origin) applied to `source` for `destination`.
+#[allow(non_snake_case)]
+pub fn GenerateReferrer(policy: ReferrerPolicy, destination: &str, source: &str) -> String {
+    use weborigin::referrer_policy::ReferrerPolicy as NetworkReferrerPolicy;
+    let policy = match policy {
+        ReferrerPolicy::Default | ReferrerPolicy::StrictOriginWhenCrossOrigin => {
+            NetworkReferrerPolicy::StrictOriginWhenCrossOrigin
+        }
+        ReferrerPolicy::Never => NetworkReferrerPolicy::NoReferrer,
+        ReferrerPolicy::NoReferrerWhenDowngrade => NetworkReferrerPolicy::NoReferrerWhenDowngrade,
+        ReferrerPolicy::Origin => NetworkReferrerPolicy::Origin,
+        ReferrerPolicy::OriginWhenCrossOrigin => NetworkReferrerPolicy::OriginWhenCrossOrigin,
+        ReferrerPolicy::SameOrigin => NetworkReferrerPolicy::SameOrigin,
+        ReferrerPolicy::StrictOrigin => NetworkReferrerPolicy::StrictOrigin,
+        ReferrerPolicy::Always => NetworkReferrerPolicy::UnsafeUrl,
+    };
+    policy.GenerateReferrer(source, destination)
+}
+
+/// The requestor origin of a SecurityOrigin (ResourceRequest::
+/// SetRequestorOrigin): its tuple, or its opaque nonce.
+#[allow(non_snake_case)]
+pub fn RequestorOriginFor(origin: &dom::persistent_document::SecurityOrigin) -> RequestorOrigin {
+    if let Some(tuple) = origin.Tuple() {
+        RequestorOrigin::Tuple {
+            scheme: tuple.scheme.clone(),
+            host: tuple.host.clone(),
+            port: tuple.port,
+        }
+    } else {
+        RequestorOrigin::Opaque(origin.OpaqueNonce().expect("opaque origin identity"))
+    }
+}

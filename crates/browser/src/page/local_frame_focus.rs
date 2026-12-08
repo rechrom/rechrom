@@ -8,7 +8,6 @@ use super::*;
 use interaction::embedder::focus::{
     LocalFrameFocusHost, FocusNavigationFrameEffect, FocusNavigationFrameTree,
 };
-use interaction::embedder::focus::{FocusDocumentEventTarget, FrameFocusEmbedder};
 use interaction::embedder::focus::{
     FocusController, FocusDispatchScope, FocusDocumentRef, FocusFrame, FocusFrameRef,
 };
@@ -209,24 +208,6 @@ impl FocusNavigationFrameTree for NativeFocusFrameTree {
         self.domain.upgrade()?.FocusControllerOwner()
     }
 }
-impl NativeFocusFrameTree {
-    /// The Page's Document with this identity as a focus event destination
-    /// (FrameFocusEmbedder::DocumentEvents).
-    fn DocumentEvents(&self, identity: u128) -> Option<Rc<FocusDocumentEventTarget>> {
-        let domain = self.domain.upgrade()?;
-        let tokens = std::iter::once(domain.root)
-            .chain(domain.frames.borrow().keys().copied().collect::<Vec<_>>());
-        for token in tokens {
-            let Some(document) = domain.Document(token) else {
-                continue;
-            };
-            if document.borrow().GetDocument().RootHandle().Identity() == identity {
-                return domain.FocusInteraction(token)?.FocusDocumentEventTarget();
-            }
-        }
-        None
-    }
-}
 impl FrameTree {
     /// The Interaction (EventHandler, FrameSelection, Editor) of frame
     /// `token`'s current Document, the main frame's as an iframe's.
@@ -283,15 +264,6 @@ impl FrameClient {
         let frame = self.Frame()?;
         Some((frame.Tree()?, frame.state.Identity()))
     }
-    /// Another handle on this frame's client, for a service handed out as a
-    /// shared owner from `&self` (FrameFocusEmbedder::FrameSelectionHost,
-    /// PageFrameSelectionHost::FocusEffects).
-    pub(super) fn SelectionHostClient(&self) -> Rc<Self> {
-        Rc::new(Self {
-            frame: self.frame.clone(),
-            document: self.document.clone(),
-        })
-    }
 }
 impl super::frame_client::LocalFrameOwners {
     /// The frame's Document and per-document engines.
@@ -326,36 +298,16 @@ impl super::frame_client::LocalFrameOwners {
     }
 }
 
-// One LocalFrame's focus host (`LocalFrameFocusHost`, `FrameFocusEmbedder`)
-// over the frame's own owners. Interaction reads Layout and the view / Page
-// facts from the frame's FrameView, updates snap areas and runs the Document
-// focus leaves itself; this assembly only lends the frame's LayoutEngine for
-// mutation and routes the Page / embedder effects.
+// One LocalFrame's focus host (`LocalFrameFocusHost`) over the frame's own
+// owners. Interaction reads Layout and the view / Page facts from the frame's
+// FrameView, writes Layout through its FrameHost, resolves the
+// FocusController target and runs the Document focus leaves itself; this
+// assembly only lends the FrameTree's focus identities and routes the
+// ChromeClient / Page effects.
 impl LocalFrameFocusHost for FrameClient {
-    fn WithLayoutMut(&self, write: &mut dyn FnMut(&mut layout::LayoutEngine)) -> bool {
-        let Some(owners) = self.BoundOwners() else {
-            return false;
-        };
-        let mut layout = owners.Doc().layout.borrow_mut();
-        write(&mut *layout);
-        true
-    }
     fn FrameTree(&self) -> Option<Rc<dyn FocusNavigationFrameTree>> {
         let (domain, token) = self.FocusDomain()?;
         Some(NativeFocusFrameTree::ForFrame(&domain, token))
-    }
-    fn PageFocusTarget(
-        &self,
-        node: u64,
-    ) -> Option<(Rc<FocusController>, FocusFrameRef, dom::Element)> {
-        self.BoundOwners()?;
-        let (domain, token) = self.FocusDomain()?;
-        let controller = domain.FocusControllerOwner()?;
-        Some((
-            controller,
-            domain.FocusFrame(token)?,
-            domain.FocusInteraction(token)?.FocusElementOwner(node)?,
-        ))
     }
     fn CanTakeFocus(&self, _: FocusType) -> bool {
         // Browser chrome does not participate in this Page's focus traversal.
@@ -403,11 +355,6 @@ impl LocalFrameFocusHost for FrameClient {
     fn HandleInterestForHoverOrFocus(&self, _: u64, _: bool) {
         // InterestTargetController is not enabled by this embedding.
     }
-    fn ApplyNativeScrollResult(&self, result: layout::values::NativeScrollResult) {
-        if let Some(owners) = self.BoundOwners() {
-            owners.ApplyNativeScrollResult(result);
-        }
-    }
     fn FocusedElementChanged(&self, old: Option<u64>, new: Option<u64>, focus_type: FocusType) {
         let Some(owners) = self.BoundOwners() else {
             return;
@@ -424,17 +371,6 @@ impl LocalFrameFocusHost for FrameClient {
                 .borrow_mut()
                 .DidChangeFocusedElement(old, new, focus_type);
         }
-    }
-}
-impl FrameFocusEmbedder for FrameClient {
-    fn FrameSelectionHost(
-        &self,
-    ) -> Rc<dyn interaction::embedder::editing::PageFrameSelectionHost> {
-        self.SelectionHostClient()
-    }
-    fn DocumentEvents(&self, identity: u128) -> Option<Rc<FocusDocumentEventTarget>> {
-        let (domain, token) = self.FocusDomain()?;
-        NativeFocusFrameTree::ForFrame(&domain, token).DocumentEvents(identity)
     }
 }
 impl LocalFrame {
@@ -494,169 +430,6 @@ impl LocalFrame {
             (controller, domain.FocusFrame(self.state.Identity()))
         {
             controller.FrameDetached(&frame);
-        }
-    }
-    pub(super) fn SelectOwnerInParentIfFullySelected(&self, runtime: &Rc<FrameDocument>) {
-        if !self.IsCurrentRuntime(runtime) {
-            return;
-        }
-        let Some(domain) = self.domain.upgrade() else {
-            return;
-        };
-        interaction::embedder::editing::SelectFrameElementInParentIfFullySelected(
-            &NativeFrameOwnerSelection { frame: self, runtime, domain },
-        );
-    }
-}
-
-/// Source FrameSelection's parent-selection leaves over original native
-/// owners. Only the selected owner's identity survives focus listener reentry.
-struct NativeFrameOwnerSelection<'a> {
-    frame: &'a LocalFrame,
-    runtime: &'a Rc<FrameDocument>,
-    domain: Rc<FrameTree>,
-}
-struct NativeParentSelectionOwner {
-    token: u64,
-    document: Rc<DocumentEngine>,
-    document_identity: dom::Node,
-    element: dom::Node,
-    parent: dom::Node,
-}
-impl interaction::embedder::editing::FrameOwnerSelectionSource
-    for NativeFrameOwnerSelection<'_>
-{
-    type Frame = u64;
-    type Owner = NativeParentSelectionOwner;
-    // Frame::Parent; the main frame has none.
-    fn Parent(&self) -> Option<u64> {
-        let parent = self.frame.Parent()?.state.Identity();
-        self.domain.FocusFrame(parent).map(|_| parent)
-    }
-    fn HasPage(&self) -> bool {
-        self.frame.Page().is_some()
-    }
-    fn SelectionIsRange(&self) -> bool {
-        let owner = self.runtime.document.borrow();
-        interaction::embedder::editing::CurrentDOMSelectionForFocus(
-            owner.GetDocument(),
-            &self.runtime.editing.selections,
-        )
-        .is_some_and(|selection| selection.anchor != selection.focus)
-    }
-    fn DocumentLifecycle(&self) -> Rc<dom::document_lifecycle::DocumentLifecycle> {
-        self.runtime.document.borrow().GetDocument().Lifecycle().clone()
-    }
-    fn VisibleSelectionCoversDocument(&self) -> bool {
-        if !self.frame.IsCurrentRuntime(self.runtime) {
-            return false;
-        }
-        let layout = self.runtime.layout.borrow();
-        let Some(output) = layout.Query().Output() else {
-            return false;
-        };
-        let owner = self.runtime.document.borrow();
-        let document = owner.GetDocument();
-        let _document_lease = layout::lifecycle::DocumentLease::new(document);
-        let selection = interaction::embedder::editing::CurrentDOMSelectionForFocus(
-            document,
-            &self.runtime.editing.selections,
-        );
-        interaction::embedder::editing::VisibleDOMSelectionCoversDocumentForFocus(
-            document, output, selection,
-        )
-    }
-    fn LocalParentOwner(&self, parent: &u64) -> Option<Self::Owner> {
-        if !self.domain.FocusFrame(*parent)?.IsLocalFrame() {
-            return None;
-        }
-        let document = self.domain.Document(*parent)?;
-        let element = self.frame.state.Owner()?;
-        let (document_identity, parent) = {
-            let owner = document.borrow();
-            let document = owner.GetDocument();
-            let element_index = document.FindNodeById(element.Id())?;
-            if document.NodeHandle(element_index) != element {
-                return None;
-            }
-            (
-                document.RootHandle(),
-                document.NodeHandle(document.Node(element_index).Parent()?),
-            )
-        };
-        Some(NativeParentSelectionOwner {
-            token: self.frame.parent,
-            document,
-            document_identity,
-            element,
-            parent,
-        })
-    }
-    fn UpdateOwnerDocumentStyleAndLayout(&self, owner: &Self::Owner) -> bool {
-        self.frame
-            .Page()
-            .is_some_and(|page| page.UpdateStyleAndLayoutForFrameOrFail(owner.token))
-    }
-    fn OwnerParentIsEditable(&self, owner: &Self::Owner) -> bool {
-        let document = owner.document.borrow();
-        let document = document.GetDocument();
-        document
-            .FindNodeById(owner.parent.Id())
-            .is_some_and(|parent| {
-                document.NodeHandle(parent) == owner.parent && document.IsEditableForEditing(parent)
-            })
-    }
-    fn FocusParent(&self, parent: &u64) -> bool {
-        let controller = self.domain.FocusControllerOwner();
-        let Some(controller) = controller else {
-            return false;
-        };
-        let Some(parent) = self.domain.FocusFrame(*parent) else {
-            return false;
-        };
-        let Some(events) = self
-            .domain
-            .FocusInteraction(self.frame.state.Identity())
-            .and_then(|engine| engine.FocusDocumentEventTarget())
-            .map(|owner| owner.FocusEvents())
-        else {
-            return false;
-        };
-        controller.SetFocusedFrameWithScope(
-            Some(parent),
-            true,
-            &FocusDispatchScope {
-                focus_events: Some(events.as_ref()),
-                ..Default::default()
-            },
-        );
-        true
-    }
-    fn OwnerIsConnectedToParentDocument(&self, owner: &Self::Owner, parent: &u64) -> bool {
-        let Some(current) = self.domain.Document(*parent) else {
-            return false;
-        };
-        if !Rc::ptr_eq(&current, &owner.document) {
-            return false;
-        }
-        let current = current.borrow();
-        let document = current.GetDocument();
-        document.RootHandle() == owner.document_identity
-            && document
-                .FindNodeById(owner.element.Id())
-                .is_some_and(|element| {
-                    document.NodeHandle(element) == owner.element
-                        && document.IsConnectedToDocument(element)
-                        && document.NodeDocumentHandle(element) == document.RootHandle()
-                })
-    }
-    fn SelectOwnerInParent(&self, owner: &Self::Owner, parent: &u64) {
-        if let Some(selection) = self
-            .domain
-            .FocusInteraction(*parent)
-            .and_then(|engine| engine.FrameSelectionOwner())
-        {
-            selection.SelectFrameOwnerElement(owner.element);
         }
     }
 }
@@ -812,7 +585,7 @@ impl FrameDocument {
         let focus_frame = Rc::downgrade(frame);
         assert!(engine.Bind(interaction::mutation::InteractionBinding::FocusNavigation {
             host: services.clone(),
-            embedder: services,
+            selection: services,
             policy: interaction::embedder::focus::FocusNavigationPolicy {
                 tabs_to_links: true,
                 spatial_navigation_enabled: false

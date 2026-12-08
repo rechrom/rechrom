@@ -9,8 +9,9 @@ use crate::core::{
         html_anchor_element::*,
     },
     loader::{
-        frame_load_request::FrameLoadRequest, navigation_policy::NavigationEventModifiers,
-        resource_request::ResourceRequest,
+        frame_load_request::{FrameLoadRequest, FrameLoadRequestEnvironment, NavigationInitiator},
+        navigation_policy::NavigationEventModifiers,
+        resource_request::{RequestContext, RequestorOriginFor, ResourceRequest},
     },
 };
 use interaction_event_dispatch::{
@@ -274,13 +275,39 @@ impl AnchorEnvironment {
     pub(crate) fn SetDelayedNavigationTaskHandle(&self, handle: Rc<dyn AnchorNavigationTaskHandle>) {
         self.host.SetDelayedNavigationTaskHandle(handle);
     }
+    /// The hyperlink FrameLoadRequest of HTMLAnchorElement::NavigateToHyperlink
+    /// (html_anchor_element.cc:500-531): `FrameLoadRequest(GetDocument().
+    /// domWindow(), request)` with the hyperlink request context, initiated
+    /// by the anchor's own (active) Document and the frame's DocumentLoader
+    /// state. None once the Document is no longer active.
     pub(crate) fn CreateHyperlinkFrameLoadRequest(
         &self,
         invocation: Option<&dyn ScriptInvocation>,
         request: Rc<ResourceRequest>,
     ) -> Option<Rc<FrameLoadRequest>> {
-        self.host
-            .CreateHyperlinkFrameLoadRequest(invocation, request)
+        let (origin, document_token) = {
+            let owner = self.document.borrow();
+            let document = owner.GetDocument();
+            if !document.IsActive() {
+                return None;
+            }
+            (RequestorOriginFor(document.SecurityContext().Origin()), document.Token())
+        };
+        request.Mutate(|r| r.context = RequestContext::Hyperlink);
+        let environment: Rc<dyn FrameLoadRequestEnvironment> = self.host.clone();
+        Some(FrameLoadRequest::new(
+            &request,
+            &self.document,
+            environment,
+            NavigationInitiator {
+                origin,
+                state_token: self.host.InitiatorStateToken(),
+                document_token: Some(document_token),
+                world_id: invocation.map_or(0, |i| i.WorldId()),
+                source_location: invocation.and_then(|i| i.CaptureStackSourceLocation()),
+                script_tool_invocation_id: invocation.and_then(|i| i.ScriptToolInvocationId()),
+            },
+        ))
     }
     pub(crate) fn EffectiveTarget(&self) -> String {
         self.Attribute("target").unwrap_or_else(|| {

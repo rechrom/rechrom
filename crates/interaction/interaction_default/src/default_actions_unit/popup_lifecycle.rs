@@ -90,10 +90,11 @@ pub enum PopupTask {
         triangle: MenuTriangleId,
     },
 }
-// Kept: documented upward facet, the one facet of the browser Page's popup task
-// runner (Element's kMiscPlatformAPI task runner, element.cc:12910-12977):
-// Blink's posted toggle / close / interest tasks. The dialog rect and
-// absolute quads are read here from the frame's FrameView.
+// Kept: documented upward facet, Element's kMiscPlatformAPI task runner
+// (element.cc:12910-12977): Blink's posted toggle / close / interest tasks.
+// This package cannot name the facade's FrameScheduler; the facade's
+// `FramePopupTaskRunner` implements it over the frame's FrameScheduler. The
+// dialog rect and absolute quads are read here from the frame's FrameView.
 pub trait PopupLifecycleServices {
     fn PostTask(&self, delay_seconds: f64, task: PopupTask) -> PopupTaskId;
     fn CancelTask(&self, task: PopupTaskId);

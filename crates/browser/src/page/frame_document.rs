@@ -27,11 +27,6 @@ pub(crate) struct FrameDocument {
     pub(crate) resources: RefCell<Option<Rc<DocumentResourceFetcher>>>,
     /// The LocalFrame this is the current Document of (bound at install).
     pub(crate) frame: RefCell<Weak<super::local_frame::LocalFrame>>,
-    /// ScrollableArea::fade_overlay_scrollbars_timer_ of this Document's
-    /// scrollable areas, keyed by area identity.
-    pub(crate) overlay_scrollbar_timers:
-        RefCell<HashMap<usize, super::pointer_scroll_controls::OverlayTimer>>,
-    pub(crate) overlay_scrollbar_generation: Cell<u64>,
     /// The frame's ConstraintSpace (the main frame shares the Page's).
     pub(crate) constraints: Rc<RefCell<ConstraintSpace>>,
     /// Window credentialless (iframe credentialless attribute).
@@ -53,7 +48,6 @@ pub(crate) struct FrameDocument {
     /// The Window-less form owners of an iframe Document.
     pub(crate) frame_interaction: std::cell::OnceCell<super::local_frame_focus::FrameInteraction>,
     pub(crate) pending_text_overflow_layout_invalidations: RefCell<Vec<u64>>,
-    pub(crate) positions: std::cell::OnceCell<Rc<super::local_frame::ChildResidentEditingPositions>>,
     /// The element event tasks the Document posts to its Window (ImageLoader,
     /// HTMLLinkElement and selectionchange tasks; `frame_events`).
     pub(crate) events: super::frame_events::FrameEventTasks,
@@ -170,8 +164,6 @@ impl FrameDocument {
             view,
             resources: RefCell::new(None),
             frame: RefCell::new(Weak::new()),
-            overlay_scrollbar_timers: RefCell::new(HashMap::new()),
-            overlay_scrollbar_generation: Cell::new(0),
             constraints,
             window_credentialless: false,
             loader: None,
@@ -182,7 +174,6 @@ impl FrameDocument {
             interaction: Default::default(),
             frame_interaction: Default::default(),
             pending_text_overflow_layout_invalidations: Default::default(),
-            positions: Default::default(),
             events: Default::default(),
             document_loader_owners: Default::default(),
             bindings: RefCell::new(Weak::new()),

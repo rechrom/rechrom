@@ -47,7 +47,7 @@ use interaction_focus::{
 use layout::values::DOMSelection;
 
 use crate::event_dispatch_unit::dispatcher::EventDispatcher;
-use crate::editing_unit::frame_selection::{PageFrameSelection, PageFrameSelectionHost};
+use crate::editing_unit::frame_selection::PageFrameSelection;
 use crate::editing_unit::editing_owners::{self, PageEditingOwners};
 use crate::ownership::InteractionDocument;
 
@@ -68,15 +68,33 @@ impl FocusUnit {
     }
 }
 
-/// The embedder leaves of one frame's focus owners that name facade types:
-/// the frame's FrameSelection host (bound with the Document's FrameSelection)
-/// and the Page's Documents as focus event destinations (FocusController
-/// dispatches focus/blur into another frame's Document).
-// Kept: embedder service (the Page's LocalFrame / FrameTree implements it).
-pub trait FrameFocusEmbedder {
-    fn FrameSelectionHost(&self) -> Rc<dyn PageFrameSelectionHost>;
-    /// The Page's Document with this dom::Node identity.
-    fn DocumentEvents(&self, document: u128) -> Option<Rc<FocusDocumentEventTarget>>;
+/// The Page's attached frame Interactions, as `InteractionEngine` keeps
+/// them (Page::MainFrame and its FrameTree, page.h): a frame reaches another
+/// frame's Document through them (FocusController dispatching focus or blur
+/// into another frame's Document).
+pub(crate) type PageFrames =
+    std::rc::Weak<RefCell<Vec<(crate::InteractionFrameId, crate::page_interaction::Interaction<'static>)>>>;
+
+/// The Page's Document with this dom::Node identity, as a focus event
+/// destination: the attached frame whose current Document it is.
+pub(crate) fn PageDocumentEvents(
+    frames: &PageFrames,
+    identity: u128,
+) -> Option<Rc<FocusDocumentEventTarget>> {
+    let frames = frames.upgrade()?;
+    let frames: Vec<_> = frames
+        .borrow()
+        .iter()
+        .map(|(_, interaction)| interaction.clone())
+        .collect();
+    frames.into_iter().find_map(|interaction| {
+        let target = interaction.FocusDocumentEventTarget()?;
+        let matches = target
+            .document
+            .try_borrow()
+            .is_ok_and(|owner| owner.GetDocument().RootHandle().Identity() == identity);
+        matches.then_some(target)
+    })
 }
 
 /// A narrow retained destination for a call-scoped focus event: the
@@ -136,8 +154,8 @@ pub(crate) struct FrameFocus {
     /// The Document's retained FocusController / ScopedFocusNavigation
     /// assembly (focus_controller.cc:2043-2274).
     pub(crate) focus_navigation: RefCell<Option<Rc<PageFocusNavigation>>>,
-    /// The frame's embedder leaves, bound with the Document's owners.
-    embedder: RefCell<Option<Rc<dyn FrameFocusEmbedder>>>,
+    /// The Page's attached frames (`InteractionEngine::AttachFrame`).
+    page_frames: RefCell<PageFrames>,
     /// FrameSelection's focus owner (the FrameSelection keeps it weakly).
     selection_focus: RefCell<Option<Rc<SelectionFocusActions>>>,
 }
@@ -153,17 +171,29 @@ impl FrameFocus {
         self.focus_navigation.borrow().clone()
     }
 
-    /// The Page's Document with this identity, as a focus event destination.
+    /// `InteractionEngine::AttachFrame`: the Page's frames this frame's
+    /// focus owners reach (LocalFrame::GetPage()->MainFrame()).
+    pub(crate) fn BindPageFrames(&self, frames: PageFrames) {
+        *self.page_frames.borrow_mut() = frames;
+    }
+
+    /// The Page's attached frames, once the frame is attached.
+    pub(crate) fn PageFrames(&self) -> PageFrames {
+        self.page_frames.borrow().clone()
+    }
+
+    /// The Page's Document with this identity, as a focus event destination,
+    /// once the frame's Document focus owners are bound.
     pub(crate) fn DocumentEvents(&self, document: u128) -> Option<Rc<FocusDocumentEventTarget>> {
-        let embedder = self.embedder.borrow().clone()?;
-        embedder.DocumentEvents(document)
+        self.focus_navigation.borrow().as_ref()?;
+        let frames = self.page_frames.borrow().clone();
+        PageDocumentEvents(&frames, document)
     }
 
     /// A new Document was bound: the previous Document's owners go.
     pub(crate) fn DidBindDocument(&self) {
         *self.document_focus.borrow_mut() = None;
         *self.focus_navigation.borrow_mut() = None;
-        *self.embedder.borrow_mut() = None;
         *self.selection_focus.borrow_mut() = None;
     }
 
@@ -172,11 +202,9 @@ impl FrameFocus {
         &self,
         document_focus: Rc<DocumentFocus>,
         navigation: Rc<PageFocusNavigation>,
-        embedder: Rc<dyn FrameFocusEmbedder>,
         selection_focus: Rc<SelectionFocusActions>,
     ) {
         *self.selection_focus.borrow_mut() = Some(selection_focus);
-        *self.embedder.borrow_mut() = Some(embedder);
         *self.focus_navigation.borrow_mut() = Some(navigation);
         *self.document_focus.borrow_mut() = Some(document_focus);
     }
@@ -316,19 +344,21 @@ impl interaction_default::core::dom::element::ElementSelectionOnFocus
 pub struct SelectionFocusActions {
     actions: Rc<PageFocusNavigationActions>,
     selection: Rc<PageFrameSelection>,
-    embedder: Rc<dyn FrameFocusEmbedder>,
+    /// The frame's units, for the Page's frames (the Document's focus event
+    /// owner).
+    units: std::rc::Weak<crate::frame::FrameUnits>,
 }
 
 impl SelectionFocusActions {
     pub(crate) fn new(
         actions: Rc<PageFocusNavigationActions>,
         selection: Rc<PageFrameSelection>,
-        embedder: Rc<dyn FrameFocusEmbedder>,
+        units: std::rc::Weak<crate::frame::FrameUnits>,
     ) -> Rc<Self> {
         let owner = Rc::new(Self {
             actions,
             selection,
-            embedder,
+            units,
         });
         owner.selection.BindFocusActions(&owner);
         owner
@@ -348,8 +378,12 @@ impl SelectionFocusActions {
             .GetDocument()
             .RootHandle()
             .Identity();
-        self.embedder
-            .DocumentEvents(identity)
+        let frames = self
+            .units
+            .upgrade()
+            .map(|units| units.focus.page_frames.borrow().clone())
+            .unwrap_or_default();
+        PageDocumentEvents(&frames, identity)
             .expect("native selection focus has its live Document event owner")
             .FocusEvents()
     }

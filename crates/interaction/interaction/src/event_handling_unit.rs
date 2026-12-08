@@ -84,6 +84,78 @@ pub struct PageInputControllers {
     /// embedding when the Page's first frame binds its scroll owners.
     pub autoscroll_services:
         RefCell<Option<Rc<crate::event_handling_unit::mouse_autoscroll::PageMouseAutoscroll>>>,
+    /// The Page's LocalFrames by frame-tree identity, as EventHandler reaches
+    /// other frames (FrameTree::Parent, HTMLFrameOwnerElement::ContentFrame,
+    /// Node::GetDocument().GetFrame()). Each entry is the frame's EventHandler
+    /// owners, held weakly: the frame's `Interaction` owns them.
+    frames: RefCell<HashMap<InteractionFrameId, std::rc::Weak<FrameEventHandling>>>,
+    /// WebFrameWidgetImpl's cursor (the HitTestingUnit): the widget's last
+    /// cursor and EventHandler's cursor selection, reached by every frame's
+    /// EventHandler through the local root's widget.
+    pub hit_testing: crate::hit_testing_unit::HitTestingUnit,
+    /// ChromeClient::SetCursorOverridden: the middle-click autoscroll's
+    /// panning cursor overrides EventHandler's cursor updates until it stops.
+    cursor_overridden: std::cell::Cell<bool>,
+}
+
+impl PageInputControllers {
+    /// The attached frame's EventHandler owners.
+    pub(crate) fn Frame(&self, frame: InteractionFrameId) -> Option<Rc<FrameEventHandling>> {
+        self.frames.borrow().get(&frame)?.upgrade()
+    }
+
+    /// The attached frames' identities.
+    pub(crate) fn FrameIds(&self) -> Vec<InteractionFrameId> {
+        self.frames.borrow().keys().copied().collect()
+    }
+
+    /// The EventHandler identity of `frame` (the identity its turn binds).
+    pub(crate) fn Identity(&self, frame: InteractionFrameId) -> Option<Rc<()>> {
+        Some(self.Frame(frame)?.source_input.pointer_frame.identity.clone())
+    }
+
+    /// The frame-tree identity of the frame whose EventHandler has
+    /// `identity`.
+    pub(crate) fn FrameOf(&self, identity: &Rc<()>) -> Option<InteractionFrameId> {
+        self.frames.borrow().iter().find_map(|(frame, handling)| {
+            handling
+                .upgrade()
+                .is_some_and(|handling| {
+                    Rc::ptr_eq(identity, &handling.source_input.pointer_frame.identity)
+                })
+                .then_some(*frame)
+        })
+    }
+
+    /// The frame's bound EventHandler source (its Interaction, Document and
+    /// embedding), once the embedding bound it.
+    pub(crate) fn Source(
+        &self,
+        frame: InteractionFrameId,
+    ) -> Option<Rc<event_handler_binding::PageEventHandlerSource>> {
+        self.Frame(frame)?.Source()
+    }
+
+    /// Node::GetDocument().GetFrame(): the attached frame whose current
+    /// Document holds `node`.
+    pub(crate) fn FrameOfNode(&self, node: &dom::Node) -> Option<InteractionFrameId> {
+        let arena = node.ArenaId();
+        self.FrameIds().into_iter().find(|frame| {
+            self.Source(*frame).is_some_and(|source| {
+                source.document.borrow().GetDocument().ArenaId() == arena
+            })
+        })
+    }
+
+    /// ChromeClient::SetCursorOverridden.
+    pub fn SetCursorOverridden(&self, overridden: bool) {
+        self.cursor_overridden.set(overridden);
+    }
+
+    /// Whether the middle-click autoscroll's cursor overrides EventHandler's.
+    pub fn CursorOverridden(&self) -> bool {
+        self.cursor_overridden.get()
+    }
 }
 
 /// One LocalFrame's EventHandler owners.
@@ -131,6 +203,9 @@ pub(crate) struct FrameEventHandling {
     /// `EventHandlerHitTest`), constructed once per frame Document and
     /// replaced only with one of its owners.
     local_frame: RefCell<Option<Rc<PageEventHandlerFrame>>>,
+    /// The frame's EventHandler source, once its embedding bound it
+    /// (`Interaction::SetEventHandlerEmbedding`, which owns it).
+    source: RefCell<std::rc::Weak<event_handler_binding::PageEventHandlerSource>>,
 }
 
 impl FrameEventHandling {
@@ -148,7 +223,18 @@ impl FrameEventHandling {
             managers: RefCell::new(None),
             operations: RefCell::new(None),
             local_frame: RefCell::new(None),
+            source: RefCell::new(std::rc::Weak::new()),
         }
+    }
+
+    /// The frame's EventHandler source, once bound.
+    pub(crate) fn Source(&self) -> Option<Rc<event_handler_binding::PageEventHandlerSource>> {
+        self.source.borrow().upgrade()
+    }
+
+    /// `Interaction::SetEventHandlerEmbedding` bound the frame's source.
+    pub(crate) fn SetSource(&self, source: &Rc<event_handler_binding::PageEventHandlerSource>) {
+        *self.source.borrow_mut() = Rc::downgrade(source);
     }
 
     /// LocalFrame::GetPage()'s input controllers.
@@ -323,6 +409,10 @@ impl EventHandlingUnit {
     /// the frame's GetPage() is this unit's Page.
     pub(crate) fn AttachFrame(&self, frame: InteractionFrameId, handling: Rc<FrameEventHandling>) {
         *handling.page.borrow_mut() = self.page.clone();
+        self.page
+            .frames
+            .borrow_mut()
+            .insert(frame, Rc::downgrade(&handling));
         self.frames.borrow_mut().insert(frame, handling);
     }
 
@@ -331,6 +421,7 @@ impl EventHandlingUnit {
     /// observes it (DragController::ContextDestroyed, drag_controller.cc).
     pub(crate) fn DetachFrame(&self, frame: InteractionFrameId) {
         let handling = self.frames.borrow_mut().remove(&frame);
+        self.page.frames.borrow_mut().remove(&frame);
         if let Some(handling) = handling {
             let drag = handling.DragController();
             if drag.ObservesExecutionContext(handling.ExecutionContextKey()) {

@@ -256,10 +256,12 @@ impl FrameClient {
         }
         PrepareDragLifecycle(self)?;
         let main = state.MainDocument();
-        let selection_host = FrameClient::For(&state.FrameTree().main_frame);
-        let bounds = interaction::embedder::editing::PageFrameSelectionHost::AbsoluteSelectionBounds(
-            selection_host.as_ref(),
-        );
+        // FrameSelection::AbsoluteSelectionBounds of the main frame's selection.
+        let bounds = main
+            .Interaction()
+            .and_then(|interaction| interaction.FrameSelectionOwner())
+            .map(|selection| selection.AbsoluteSelectionBounds())
+            .unwrap_or_default();
         let rect = DataTransfer::ClipByVisualViewport(
             gfx::RectF::from(bounds),
             &Viewport(&main),

@@ -132,6 +132,30 @@ pub trait FrameHost: FrameTreeView {
         frame: InteractionFrameId,
         mutation: layout::mutation::LayoutMutation<'_>,
     ) -> foundation::LifecycleInvalidation;
+    /// LocalFrameView's LayoutView lent mutably for one in-place change whose
+    /// result Layout's mutation enum does not carry: a
+    /// PaintLayerScrollableArea scroll into view (ScrollRectToVisible,
+    /// ScrollFocusIntoView, a select option), the snap containers' focus
+    /// data, the scroll-anchor suppression scope and the LayoutSelection
+    /// commit (frame_selection.cc, element.cc, html_select_element.cc). The
+    /// frame's Document is leased for the call (LayoutObject::GetNode); a
+    /// scroll result goes back through [`FrameHost::DidScroll`]. False when
+    /// the frame is gone.
+    fn WithLayoutMut(
+        &self,
+        frame: InteractionFrameId,
+        write: &mut dyn FnMut(&mut layout::LayoutEngine),
+    ) -> bool;
+    /// StyleEngine's mutation door for `frame` (StyleEngine::Apply: the page
+    /// focus and activation state SelectorChecker reads,
+    /// frame_selection.cc FocusedOrActiveStateChanged), routed so the Page
+    /// schedules from the returned invalidation. Empty when the frame is
+    /// gone.
+    fn ApplyStyle(
+        &self,
+        frame: InteractionFrameId,
+        mutation: style::mutation::StyleMutation<'_>,
+    ) -> foundation::LifecycleInvalidation;
     /// A native scroll result of `frame`'s Layout (ScrollRectToVisible,
     /// keyboard and autoscroll): its scroll events, programmatic scroll
     /// requests and the repaint, routed by the frame's scroll owner.
@@ -166,5 +190,22 @@ impl dyn FrameHost + '_ {
             }
         })?;
         value.ok_or(FrameViewError::Detached)
+    }
+    /// [`FrameHost::WithLayoutMut`] returning the closure's value; None when
+    /// the frame is gone.
+    pub fn MutateLayout<T>(
+        &self,
+        frame: InteractionFrameId,
+        write: impl FnOnce(&mut layout::LayoutEngine) -> T,
+    ) -> Option<T> {
+        super::AssertNoFrameViewOpen("FrameHost::WithLayoutMut");
+        let mut write = Some(write);
+        let mut value = None;
+        self.WithLayoutMut(frame, &mut |layout| {
+            if let Some(write) = write.take() {
+                value = Some(write(layout));
+            }
+        });
+        value
     }
 }

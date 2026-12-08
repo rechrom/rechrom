@@ -22,6 +22,9 @@ layout = { path = "../../layout/layout" }
 foundation = { path = "../../base" }
 dom = { path = "../../dom" }
 cssom = { path = "../../dom/cssom" }
+# PaintLayerScrollableArea::Resize's Element::SetInlineStyleProperty
+# (the inline declaration mutation, style::SetInlineCSSPropertyValue).
+style = { path = "../../style/style" }
 interaction_default = { path = "../interaction_default" }
 interaction_editing = { path = "../interaction_editing" }
 interaction_event_dispatch = { path = "../interaction_event_dispatch" }

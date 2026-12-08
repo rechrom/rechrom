@@ -599,7 +599,7 @@ impl Page {
                 interaction::mutation::TurnScope::Document(&self.state.MainDocument().document.Handle()),
             )
             .unwrap_or_else(|error| panic!("{error}"));
-        if self.state.autoscroll_cursor_overridden.get() {
+        if self.state.interaction_engine.EventHandling().Page().CursorOverridden() {
             return;
         }
         // Blink LayoutView::HitTestNoLifecycleUpdate consults HitTestCache for
@@ -705,8 +705,8 @@ impl Page {
                             native_paths: Arc::new(
                                 paint_skia::svg_shape_path::SkiaNativePathFactory,
                             ),
-                            editing_positions: FrameClient::For(
-                                &self.state.FrameTree().main_frame,
+                            editing_positions: resident_editing_positions::EditingPositions(
+                                &self.state.MainDocument(),
                             ),
                         },
                     )?

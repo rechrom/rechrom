@@ -7,31 +7,24 @@ mod manager_dispatch;
 
 use crate::event_handling_unit::event_handler_services::EventHandlerTaskRunner;
 use crate::event_handling_unit::event_handler_frame::{
-    PageEventHandlerFrameDomain, PageEventHandlerFrameInputClient,
+    PageEventHandlerChromeClient, PageEventHandlerFrameDomain,
 };
 use crate::native_interaction::{InteractionHost, WidgetInputView};
 
-/// Durable scalar connections to the embedding's live frame. The frame's
-/// LocalFrameView (lifecycle facts, coordinates, hit testing) is read from
-/// its `FrameView` through the frame's FrameHost. The per-call Domain view
-/// resolves only bindings in this input transaction; it must not keep a
-/// scoped EventHandler after the transaction returns.
+/// The upward services of one frame's EventHandler that no `FrameView` can
+/// give: the ChromeClient / LocalFrameClient calls, the widget host and the
+/// frame's task runner. The frame tree, the other frames' EventHandlers, the
+/// frame's LocalFrameView facts and the Page's activity are Interaction's
+/// (`PageEventHandlerFrameDomain` over the frame's FrameHost).
 // Kept: embedder service (the Page's LocalFrame / WebFrameWidget embedding
 // of EventHandler; implemented in browser).
 pub trait PageEventHandlerEmbedding {
-    fn FrameDomain(&self) -> Rc<dyn PageEventHandlerFrameDomain>;
-    fn FrameInputClient(&self) -> Rc<dyn PageEventHandlerFrameInputClient>;
-    fn ChromeClient(&self) -> Rc<dyn crate::event_handling_unit::event_handler_frame::PageEventHandlerChromeClient>;
-    fn CursorClient(&self) -> Rc<dyn crate::event_handling_unit::event_handler_frame::PageEventHandlerCursorClient>;
-    fn MiddleClickAutoscrollFrame(
-        &self,
-    ) -> Option<Rc<dyn interaction_default::core::page::autoscroll_controller::AutoscrollFrame>>;
+    /// ChromeClient / LocalFrameClient (chrome_client.h, local_frame_client.h).
+    fn ChromeClient(&self) -> Rc<dyn PageEventHandlerChromeClient>;
+    /// WebFrameWidgetImpl's widget host (popups, plugins, input timing, AX).
     fn Host(&self) -> Rc<dyn InteractionHost>;
+    /// LocalFrame::GetTaskRunner(TaskType::kUserInteraction).
     fn Timers(&self) -> Rc<dyn EventHandlerTaskRunner>;
-    fn InputWidgetScale(&self) -> f32;
-    fn PageActive(&self) -> bool;
-    fn CursorVisible(&self) -> Option<bool>;
-    fn NativeFrameSource(&self, identity: &Rc<()>) -> Option<Rc<PageEventHandlerSource>>;
 }
 
 /// An opaque retained source handle. It carries only the already existing
@@ -41,6 +34,30 @@ pub struct PageEventHandlerSource {
     pub(crate) interaction: crate::frame::Interaction<'static>,
     pub(crate) document: crate::InteractionDocument,
     pub(crate) embedding: Rc<dyn PageEventHandlerEmbedding>,
+}
+
+impl PageEventHandlerSource {
+    /// The frame's place in its Page's frame tree: its FrameHost and the
+    /// Page's attached frames.
+    pub(crate) fn Domain(&self) -> Result<PageEventHandlerFrameDomain, InteractionError> {
+        let host = self.interaction.units.frame_host.borrow().clone().ok_or_else(|| {
+            InteractionError::SourceInput("EventHandler FrameHost is not bound".into())
+        })?;
+        Ok(PageEventHandlerFrameDomain::new(
+            host,
+            self.interaction.units.event_handling.Page(),
+        ))
+    }
+    /// The frame's EventHandler identity.
+    pub(crate) fn Identity(&self) -> Rc<()> {
+        self.interaction
+            .units
+            .event_handling
+            .source_input
+            .pointer_frame
+            .identity
+            .clone()
+    }
 }
 
 use crate::frame_aligned_input_queue::BorrowedInputPacket;
@@ -77,7 +94,7 @@ use std::{cell::Cell, collections::HashMap, rc::Weak};
 /// (web_frame_widget_impl.cc), over the local root's keyboard state.
 pub(crate) struct WidgetKeyboardBinding<'scope> {
     registry: Weak<BindingRegistry<'scope>>,
-    domain: Rc<dyn PageEventHandlerFrameDomain>,
+    domain: PageEventHandlerFrameDomain,
     host: Rc<dyn InteractionHost>,
     widget: Rc<WidgetInputView>,
     state: Rc<WidgetKeyboardState>,
@@ -129,7 +146,7 @@ impl<'scope> WidgetKeyboardContext for WidgetKeyboardBinding<'scope> {
         frame.handler.HandleAccessKey(&*turn, event)
     }
     fn FocusedPluginKeyboardState(&self) -> Result<FocusedPluginKeyboardState, Self::Error> {
-        self.host.FocusedPluginKeyboardState()
+        self.domain.FocusedPluginKeyboardState(self.host.as_ref())
     }
     fn SendKeyboardContextMenu(&self) -> Result<(), Self::Error> {
         let Some(frame) = self.FocusedCoreFrame()? else {
@@ -268,14 +285,8 @@ impl<'scope> BindingRegistry<'scope> {
         if let Some(binding) = self.bindings.borrow().get(&key).cloned() {
             return Ok(binding);
         }
-        let source = if Rc::ptr_eq(identity, &self.root.embedding.FrameDomain().Identity()) {
-            self.root.clone()
-        } else {
-            self.root
-                .embedding
-                .NativeFrameSource(identity)
-                .ok_or(InteractionError::DetachedFrame)?
-        };
+        let source = self.Source(identity).ok_or(InteractionError::DetachedFrame)?;
+        let domain = source.Domain()?;
         let stage = source
             .interaction
             .WithOptionalScopedListeners(self.listeners.clone());
@@ -318,13 +329,12 @@ impl<'scope> BindingRegistry<'scope> {
         // EventHandler's managers, constructed once with the frame's
         // EventHandlingUnit entry; each call takes this turn.
         let managers = stage.units.event_handling.Managers(identity);
-        let local_root_identity = source.embedding.FrameDomain().LocalFrameRootIdentity();
+        let local_root_identity = domain.LocalFrameRootIdentity();
         let local_root_source = if Rc::ptr_eq(identity, &local_root_identity) {
             source.clone()
         } else {
-            source
-                .embedding
-                .NativeFrameSource(&local_root_identity)
+            domain
+                .SourceOf(&local_root_identity)
                 .ok_or(InteractionError::DetachedFrame)?
         };
         // Source: event_handler.cc:269-302, in member order. A child frame
@@ -354,6 +364,8 @@ impl<'scope> BindingRegistry<'scope> {
             handler: handler.clone(),
             autoscroll: stage.units.event_handling.AutoscrollController(),
             mouse: owners.mouse.clone(),
+            page: stage.units.event_handling.Page(),
+            output: stage.units.output.borrow().clone(),
         })?;
         // Node::DefaultEventHandler reaches this frame's EventHandler with
         // this input's turn (node.cc:3406-3437).
@@ -372,13 +384,14 @@ impl<'scope> BindingRegistry<'scope> {
             handler: handler.clone(),
             turn: self.self_.clone(),
             host: source.embedding.Host(),
+            domain: domain.clone(),
             widget: widget.clone(),
             dispatcher: dispatcher.clone(),
             output: stage.units.emit.clone(),
             completion: completion.clone(),
             keyboard: Rc::new(WidgetKeyboardBinding {
                 registry: self.self_.clone(),
-                domain: source.embedding.FrameDomain(),
+                domain,
                 host: source.embedding.Host(),
                 widget,
                 state: local_root_source
@@ -441,23 +454,28 @@ impl<'scope> BindingRegistry<'scope> {
             _ => None,
         }
     }
+    /// FocusController::IsActive's Page focus (page.cc), read from the
+    /// frame's view.
     pub(crate) fn PageActive(&self, identity: &Rc<()>) -> bool {
-        self.FrameSource(identity).embedding.PageActive()
+        self.FrameSource(identity)
+            .Domain()
+            .is_ok_and(|domain| domain.PageActive())
     }
-    pub(crate) fn CursorVisible(&self, identity: &Rc<()>) -> Option<bool> {
-        self.FrameSource(identity).embedding.CursorVisible()
-    }
-    pub(crate) fn FrameDomain(&self, identity: &Rc<()>) -> Rc<dyn PageEventHandlerFrameDomain> {
-        self.FrameSource(identity).embedding.FrameDomain()
+    /// The widget's cursor visibility: software widgets expose no OS cursor
+    /// hiding mode; the autoscroll controller's override is the canonical
+    /// cursor gate.
+    pub(crate) fn CursorVisible(&self, _identity: &Rc<()>) -> Option<bool> {
+        Some(true)
     }
 }
 impl BindingRegistry<'_> {
-    /// The frame's retained source handle, the root's or a child frame's.
+    /// The frame's retained source handle, the root's or another frame's of
+    /// the same Page.
     fn Source(&self, identity: &Rc<()>) -> Option<Rc<PageEventHandlerSource>> {
-        if Rc::ptr_eq(identity, &self.root.embedding.FrameDomain().Identity()) {
+        if Rc::ptr_eq(identity, &self.root.Identity()) {
             Some(self.root.clone())
         } else {
-            self.root.embedding.NativeFrameSource(identity)
+            self.root.Domain().ok()?.SourceOf(identity)
         }
     }
     /// The source of a frame this input already bound.
@@ -486,7 +504,7 @@ pub(crate) fn DispatchPageInput<'scope>(
         }
         _ => None,
     };
-    let identity = source.embedding.FrameDomain().Identity();
+    let identity = source.Identity();
     let registry = Rc::new_cyclic(|self_| BindingRegistry {
         script_invocation,
         root: source,
@@ -532,7 +550,7 @@ pub(crate) fn RecomputePageMouseHoverState<'scope>(
         &'scope dyn interaction_event_dispatch::bindings::script_invocation::ScriptInvocation,
     >,
 ) -> Result<(), InteractionError> {
-    let identity = source.embedding.FrameDomain().Identity();
+    let identity = source.Identity();
     let registry = Rc::new_cyclic(|self_| BindingRegistry {
         script_invocation,
         root: source,
@@ -558,13 +576,14 @@ pub(crate) fn RunPageEventHandlerTimer<'scope>(
     listeners: Option<EventListenerDispatcher<'scope>>,
     task: &EventHandlerTimerTask,
 ) -> Result<(), InteractionError> {
-    let source = if Rc::ptr_eq(
-        &task.frame_identity,
-        &source.embedding.FrameDomain().Identity(),
-    ) {
+    let source = if Rc::ptr_eq(&task.frame_identity, &source.Identity()) {
         source
     } else {
-        let Some(current) = source.embedding.NativeFrameSource(&task.frame_identity) else {
+        let Some(current) = source
+            .Domain()
+            .ok()
+            .and_then(|domain| domain.SourceOf(&task.frame_identity))
+        else {
             return Ok(());
         };
         current
@@ -607,7 +626,7 @@ fn RunWidgetTurn<'scope, T>(
     >,
     run: impl FnOnce(&dyn EventHandlerTurn<'scope>, &Rc<()>) -> T,
 ) -> Result<T, InteractionError> {
-    let local_root = source.embedding.FrameDomain().LocalFrameRootIdentity();
+    let local_root = source.Domain()?.LocalFrameRootIdentity();
     let registry = Rc::new_cyclic(|self_| BindingRegistry {
         script_invocation,
         root: source,
@@ -677,7 +696,7 @@ pub(crate) fn RunPageAutoscrollAnimation<'scope>(
     >,
     now: interaction_input::base::time::time::TimeTicks,
 ) -> Result<(), InteractionError> {
-    let identity = source.embedding.FrameDomain().Identity();
+    let identity = source.Identity();
     let registry = Rc::new_cyclic(|self_| BindingRegistry {
         script_invocation,
         root: source,

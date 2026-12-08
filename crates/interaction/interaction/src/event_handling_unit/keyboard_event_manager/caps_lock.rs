@@ -6,6 +6,9 @@ use interaction_default::core::html::forms::password_input_type::{self, Password
 struct Context<'scope> {
     document: &'scope InteractionDocument,
     host: &'scope dyn crate::editing_unit::frame_selection::PageFrameSelectionHost,
+    /// The frame's FrameHost (LocalFrame::View()); None for a frame without
+    /// a LocalFrameView.
+    frame: Option<&'scope interaction_editing::core::editing::frame_selection_view::FrameHostRef>,
     frame_focused_and_active: bool,
     node: u64,
 }
@@ -48,8 +51,15 @@ impl PasswordCapsLockContext for Context<'_> {
             document.SetInputShouldDrawCapsLockIndicator(node, value);
         }
     }
+    /// LayoutObject::SetShouldDoFullPaintInvalidation of the password
+    /// control (password_input_type.cc:144), through the frame's Layout door.
     fn SetShouldDoFullPaintInvalidation(&self) {
-        self.host.ApplyEffect(crate::editing_unit::frame_selection::FrameSelectionEffect::InvalidateInputCapsLockIndicatorPaint(self.node));
+        use layout::queries::form_control::FormControlMutation;
+        if let Some(frame) = self.frame {
+            frame.ApplyLayout(layout::mutation::LayoutMutation::FormControl(
+                FormControlMutation::InvalidateInputCapsLockIndicatorPaint { node_id: self.node },
+            ));
+        }
     }
 }
 
@@ -93,6 +103,7 @@ pub fn NotifyCapsLockStateMayHaveChanged(
         focused,
         frame.FrameIsFocusedAndActive(),
         frame.Host().as_ref(),
+        frame.FrameHost().as_ref(),
     )
 }
 
@@ -103,6 +114,7 @@ pub fn UpdatePasswordCapsLockIndicator(
     focused: Option<u64>,
     frame_focused_and_active: bool,
     host: &dyn crate::editing_unit::frame_selection::PageFrameSelectionHost,
+    frame: Option<&interaction_editing::core::editing::frame_selection_view::FrameHostRef>,
 ) -> Result<(), &'static str> {
     let Some(node) = focused else {
         return Ok(());
@@ -117,6 +129,7 @@ pub fn UpdatePasswordCapsLockIndicator(
     password_input_type::CapsLockStateMayHaveChanged(&Context {
         document,
         host,
+        frame,
         frame_focused_and_active,
         node,
     })

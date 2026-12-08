@@ -10,7 +10,9 @@ use crate::core::layout::hit_test_result::{CaretPositionQuery, HitTestPositionDa
 use ::layout::queries::hit_test::LayoutObject;
 use foundation::{Persistent, PhysicalOffset};
 
-// Kept: embedder service; the Page (browser) owns the frame view geometry.
+// Kept: upward facet (Node::GetDocument().GetFrame()'s editing owners sit
+// above hit testing); implemented by the Interaction facade's EditingUnit
+// over the frame's FrameHost.
 pub trait ResidentEditingPositionQueries {
     /// LocalFrameView::VisibleContentRect(kExcludeScrollbars).
     fn VisibleContentRectExcludingScrollbars(&self) -> gfx::RectF;

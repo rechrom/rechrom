@@ -1,166 +1,22 @@
-//! SelectType's host leaves over the same resident Document/Layout owners,
-//! served by the frame's `FrameClient`. Algorithms stay in
-//! Interaction/default; Page supplies lifecycle, task runner and
-//! ChromeClient/optional AXObjectCache notifications only.
+//! The select controls' binding and the Page's ChromeClient output routing.
+//! SelectType's frame services and lifecycle owner run in Interaction
+//! (`Interaction::BindSelectControls`) over the frame's FrameHost,
+//! FrameScheduler and ChromeClient; this assembly only binds the frame.
 use super::*;
-use interaction::embedder::forms::SelectControlHost;
 
 impl FrameClient {
-    /// Installs this client as the SelectControlHost of `doc`'s form
-    /// controls (`doc` is the Document the client serves).
+    /// Binds the select controls of `doc` (the Document the client serves)
+    /// to its frame's view, through its frame tree's FrameHost.
     pub(super) fn InstallSelectControlHost(
         self: &Rc<Self>,
         engine: &interaction::Interaction<'static>,
         doc: &FrameDocument,
     ) {
-        // The select controls read their LayoutObject facts from the frame's
-        // view, through its frame tree's FrameHost.
         let frame = self
             .Frame()
             .and_then(|frame| super::frame_view_host::FrameViewHost::Binding(&frame))
             .expect("select controls bind in their frame's tree");
-        engine.FormControlState().SetSelectControlHost(
-            &doc.document.Handle(),
-            self.clone(),
-            frame.frame,
-            frame.host,
-        );
-    }
-    /// The frame's Document while it is still the one this client serves.
-    fn SelectControlDocument(&self) -> Option<Rc<DocumentEngine>> {
-        Some(self.BoundOwners()?.document.document.clone())
-    }
-    // A child frame's owners resolve only while its runtime is current
-    // (`BoundOwners`).
-    fn SelectControlEngine(&self) -> Option<interaction::Interaction<'static>> {
-        let owners = self.BoundOwners()?;
-        let domain = owners.page.FrameTree();
-        domain.FocusInteraction(owners.Token())
-    }
-    /// Document::UpdateStyleAndLayout for this frame.
-    fn SelectControlEnsureLayout(&self) {
-        if let Some(owners) = self.BoundOwners() {
-            owners.EnsureLayoutOutput();
-        }
-    }
-    /// The frame's LayoutEngine for one read, with its Document leased
-    /// (ScrollableArea reads its LayoutBox's node, LayoutObject::GetNode).
-    fn SelectControlWithLayout<T>(
-        &self,
-        query: impl FnOnce(&mut layout::LayoutEngine) -> T,
-    ) -> Option<T> {
-        let owners = self.BoundOwners()?;
-        let doc = owners.Doc();
-        let _document_lease = super::LeaseLayoutDocument(&doc.document);
-        let result = query(&mut doc.layout.borrow_mut());
-        Some(result)
-    }
-}
-impl dom::attribute_lifecycle::SelectControlLifecycle for FrameClient {
-    fn TextStyleAndContentChanged(&self, select: u64) {
-        let (Some(engine), Some(document)) =
-            (self.SelectControlEngine(), self.SelectControlDocument())
-        else {
-            return;
-        };
-        engine
-            .Apply(
-                interaction::mutation::InteractionMutation::RefreshSelectTextStyleAndContent(select),
-                interaction::mutation::TurnScope::Document(&document.Handle()),
-            )
-            .unwrap_or_else(|error| panic!("{error}"));
-    }
-    fn FinishedParsingChildren(&self, select: u64) {
-        let (Some(engine), Some(document)) =
-            (self.SelectControlEngine(), self.SelectControlDocument())
-        else {
-            return;
-        };
-        engine
-            .Apply(
-                interaction::mutation::InteractionMutation::SelectFinishedParsingChildren(select),
-                interaction::mutation::TurnScope::Document(&document.Handle()),
-            )
-            .unwrap_or_else(|error| panic!("{error}"));
-    }
-}
-impl SelectControlHost for FrameClient {
-    fn PostUserInteractionTask(&self, task: Box<dyn FnOnce()>) {
-        let Some(owners) = self.BoundOwners() else {
-            return;
-        };
-        let page = owners.page;
-        // Kept: the task is keyed by the main frame's Document, as before.
-        let document = page.MainDocument().document.borrow().GetDocument().RootHandle();
-        page.popup_tasks.Post(
-            document,
-            0.0,
-            super::popup_tasks::PageInteractionTask::FormRestore(Rc::new(RefCell::new(Some(task)))),
-        );
-    }
-    fn ScrollOptionIntoView(&self, select: u64, option: u64) {
-        self.SelectControlEnsureLayout();
-        let Some(document) = self.SelectControlDocument() else {
-            return;
-        };
-        let container = {
-            let owner = document.borrow();
-            let document = owner.GetDocument();
-            let Some(select) = document.FindNodeById(select) else {
-                return;
-            };
-            let Some(option) = document.FindNodeById(option) else {
-                return;
-            };
-            if !document.IsActive()
-                || !document.IsConnectedToDocument(select)
-                || document.OptionOwnerSelect(option) != Some(select)
-            {
-                return;
-            }
-            document
-                .Node(document.SelectListboxElement(select).unwrap_or(select))
-                .Id()
-        };
-        if let Some(result) = self.SelectControlWithLayout(|layout| {
-            layout
-                .FormControl()
-                .ScrollSelectOptionIntoView(container, option)
-        }) {
-            if let Some(owners) = self.BoundOwners() {
-                owners.ApplyNativeScrollResult(result);
-            }
-        }
-    }
-    fn SetInnerModifiedStyleOutsideStyleRecalc(
-        &self,
-        inner: u64,
-        style: foundation::Persistent<layout_style::style::computed_style::ComputedStyle>,
-    ) {
-        let Some(owners) = self.BoundOwners() else {
-            return;
-        };
-        {
-            let doc = owners.Doc();
-            let owner = doc.document.borrow();
-            doc.layout.borrow_mut().Apply(owner.GetDocument(), layout::mutation::LayoutMutation::FormControl(
-                layout::queries::form_control::FormControlMutation::SetInputModifiedStyleOutsideStyleRecalc {
-                    node_id: inner,
-                    style,
-                },
-            ));
-        }
-        owners.frame.ScheduleVisualUpdate();
-    }
-    // No embedder AXObjectCache is attached: Document::ExistingAXObjectCache()
-    // is null.
-    fn HasExistingAXObjectCache(&self) -> bool {
-        false
-    }
-    fn MultipleOptionsSelectedText(&self, count: usize) -> Rc<[u16]> {
-        let page = self.BoundOwners().expect("live select locale owner").page;
-        let text = page.view_client.borrow().MultipleOptionsSelectedText(count);
-        text
+        engine.BindSelectControls(&doc.document.Handle(), frame);
     }
 }
 

@@ -3,9 +3,11 @@
 // frame's LayoutObjects and ScrollableAreas (each with its ScrollAnimator)
 // directly. Here one owner per LocalFrame holds those translated managers and
 // resolves their Node / LayoutBox / ScrollableArea members against the
-// frame's live LayoutEngine, lent per call by the embedding
-// (`LocalFrameScrollHost::WithLayout`). No containing-block tree, offset or
-// animator state is copied; each method enters the native Layout scope once.
+// frame's live LayoutEngine: read through the frame's borrowed FrameView, and
+// lent mutably by the embedding only for the scroll sources that change a
+// ScrollableArea (`LocalFrameScrollHost::WithLayoutMut`). No containing-block
+// tree, offset or animator state is copied; each method enters the native
+// Layout scope once.
 //
 // Everything the managers produce for the embedding leaves synchronously as a
 // `ScrollEffect` through the frame's one emitter, at the point Blink applies
@@ -34,7 +36,9 @@ use layout::{
 };
 use interaction_hit_testing::frame::{FrameHost, InteractionFrameId};
 use layout::LayoutEngine;
-use scroll_animation::TimeTicks;
+/// base::TimeTicks in the compositor clock domain the user ScrollAnimators
+/// tick in (scroll_animation::TimeTicks).
+pub use scroll_animation::TimeTicks;
 
 use crate::core::input::{
     event_handler::{EventHandlerMouseScrollState, EventHandlerScrollRouting},
@@ -59,39 +63,34 @@ use crate::core::scroll::scroll_animator::{
 };
 use crate::core::scroll::scroll_types::ScrollConsumption;
 
-/// What the LocalFrame lends its scroll owners that only the embedding has:
-/// the borrow of the frame's live LayoutEngine (ScrollableArea mutation needs
-/// it mutably), the compositor clock, the Document's focused element and the
-/// parent frame's EventHandler for bubbling. What Interaction owns itself (the
-/// frame's EventHandler managers, the Page's AutoscrollController, the frame
-/// view's ProgrammaticScrollAnimators) or reads from the frame's view is
-/// answered by [`LocalFrameScrollFrame`], which the facade implements.
-// Kept: embedder service; the Page (browser) lends the frame's LayoutEngine
-// mutably, the compositor clock and the parent frame's EventHandler.
+/// The one thing the LocalFrame lends its scroll owners that a borrowed
+/// FrameView cannot: the frame's live LayoutEngine, mutably, for the scroll
+/// sources that change a PaintLayerScrollableArea in place
+/// (ScrollableArea::UserScroll, the autoscroll source). Every read goes
+/// through the frame's FrameView; the clock, the focused element and the
+/// parent frame's EventHandler are answered by [`LocalFrameScrollFrame`].
+// Kept: embedder service; ScrollAnimator / AutoscrollController drive
+// ScrollableArea::SetScrollOffset on Layout's resident areas directly
+// (scroll_animator.cc UserScroll, autoscroll_controller.cc), and Layout's
+// Apply door lends no scroll source, so the Page lends the engine mutably.
 pub trait LocalFrameScrollHost {
-    /// LocalFrameView's LayoutView, lent for `query`. False when the frame no
-    /// longer has a live view (the query did not run).
-    fn WithLayout(&self, query: &mut dyn FnMut(&mut LayoutEngine)) -> bool;
-    /// base::TimeTicks::Now() in the frame's compositor clock domain; None
-    /// once the frame's widget is gone.
-    fn AnimationTime(&self) -> Option<TimeTicks>;
-    /// Document::FocusedElement (scroll_manager.cc:204).
-    fn FocusedNodeId(&self) -> Option<u64>;
-    /// LocalFrame::BubbleLogicalScrollInParentFrame (scroll_manager.cc:262-266).
-    fn BubbleLogicalScrollInParentFrame(
-        &self,
-        direction: ScrollDirection,
-        granularity: ScrollGranularity,
-    ) -> bool;
+    /// LocalFrameView's LayoutView, lent mutably for `query`. False when the
+    /// frame no longer has a live view (the query did not run).
+    fn WithLayoutMut(&self, query: &mut dyn FnMut(&mut LayoutEngine)) -> bool;
 }
 
 /// The frame facts and Interaction-owned owners ScrollManager reads through
-/// LocalFrame / Page (scroll_manager.cc:47-65,216,294-311; ScrollAnimatorBase
-/// enablement): computed by the Interaction facade from the frame's own units
-/// and its borrowed FrameView, never by the embedder.
-// Kept: upward facet; the frame's EventHandler managers and the Page's
-// AutoscrollController live in the facade, above this package.
+/// LocalFrame / Page (scroll_manager.cc:47-65,204,216,262-266,294-311;
+/// ScrollAnimatorBase enablement): computed by the Interaction facade from
+/// the frame's own units, its FrameView, its frame tree and its
+/// FrameScheduler, never by the embedder.
+// Kept: upward facet; the frame's EventHandler managers, the Page's
+// AutoscrollController and the other frames' scroll owners live in the
+// facade, above this package.
 pub trait LocalFrameScrollFrame {
+    /// The frame's identity and its frame tree's FrameHost, for the frame's
+    /// FrameView reads.
+    fn FrameHost(&self) -> Option<(InteractionFrameId, Rc<dyn FrameHost>)>;
     /// ScrollAnimatorBase is enabled when the frame's widget has a BeginFrame
     /// source (Settings::ScrollAnimatorEnabled in a composited frame).
     fn ScrollAnimatorEnabled(&self) -> bool;
@@ -103,6 +102,19 @@ pub trait LocalFrameScrollFrame {
     fn AutoscrollController(&self) -> Option<Rc<dyn ScrollAutoscrollController>>;
     /// EventHandler's KeyboardEventManager (scroll_manager.cc:294-311).
     fn KeyboardEventManager(&self) -> Option<Rc<dyn ScrollKeyboardEventManager>>;
+    /// base::TimeTicks::Now() in the frame's compositor clock domain
+    /// (FrameScheduler); None once the frame's widget is gone.
+    fn AnimationTime(&self) -> Option<TimeTicks>;
+    /// Document::FocusedElement (scroll_manager.cc:204).
+    fn FocusedNodeId(&self) -> Option<u64>;
+    /// LocalFrame::BubbleLogicalScrollInParentFrame (scroll_manager.cc:262-266,
+    /// local_frame.cc): the parent frame's EventHandler::BubblingScroll from
+    /// the frame's owner element. False for the main frame.
+    fn BubbleLogicalScrollInParentFrame(
+        &self,
+        direction: ScrollDirection,
+        granularity: ScrollGranularity,
+    ) -> bool;
 }
 
 /// One LocalFrame's scroll owners: the translated ScrollManager, the
@@ -125,10 +137,18 @@ struct FrameScrollOwner {
 }
 
 impl FrameScrollOwner {
-    fn Layout<T>(&self, query: impl FnOnce(&mut LayoutEngine) -> T) -> Option<T> {
+    /// A read of the frame's LayoutView through its FrameView. None while
+    /// the frame has no view to lend.
+    fn Layout<T>(&self, query: impl FnOnce(&LayoutEngine) -> T) -> Option<T> {
+        let (frame, host) = self.frame.FrameHost()?;
+        (*host).ReadFrameView(frame, |view| query(view.layout)).ok()
+    }
+
+    /// The frame's LayoutEngine lent mutably (scroll sources).
+    fn LayoutMut<T>(&self, query: impl FnOnce(&mut LayoutEngine) -> T) -> Option<T> {
         let mut query = Some(query);
         let mut result = None;
-        self.host.WithLayout(&mut |engine: &mut LayoutEngine| {
+        self.host.WithLayoutMut(&mut |engine: &mut LayoutEngine| {
             if let Some(query) = query.take() {
                 result = Some(query(engine));
             }
@@ -141,7 +161,7 @@ impl FrameScrollOwner {
         layout: &NativeAutoscrollLayout,
         query: impl FnOnce(&layout::queries::NativeAutoscrollSource<'_>) -> T,
     ) -> Option<T> {
-        self.Layout(|engine| {
+        self.LayoutMut(|engine| {
             let source = engine
                 .ScrollMut()
                 .NativeAutoscrollSource(layout, Default::default())?;
@@ -154,7 +174,7 @@ impl FrameScrollOwner {
         area: &NativeLogicalScrollArea,
         query: impl FnOnce(&mut layout::queries::NativeUserScrollSource<'_>) -> T,
     ) -> Option<T> {
-        self.Layout(|engine| {
+        self.LayoutMut(|engine| {
             let mut source = engine.ScrollMut().NativeUserScrollSource(area)?;
             Some(query(&mut source))
         })?
@@ -312,7 +332,7 @@ impl FrameScrollOwner {
             NativeUserScrollGranularity::Page => ScrollGranularity::kScrollByPage,
             NativeUserScrollGranularity::Document => ScrollGranularity::kScrollByDocument,
         };
-        let Some(now) = self.host.AnimationTime() else {
+        let Some(now) = self.frame.AnimationTime() else {
             return Err(completion);
         };
         animator
@@ -786,7 +806,7 @@ impl ScrollFrame {
         ScrollFrameFacts {
             focused_node: self
                 .owner
-                .host
+                .frame
                 .FocusedNodeId()
                 .and_then(|id| self.owner.LayoutForNode(id))
                 .map(|layout| self.owner.Node(layout)),
@@ -807,7 +827,7 @@ impl ScrollFrame {
         granularity: ScrollGranularity,
     ) -> bool {
         self.owner
-            .host
+            .frame
             .BubbleLogicalScrollInParentFrame(direction, granularity)
     }
 }
@@ -846,7 +866,7 @@ impl FrameScrollServices {
     // not a callback that can trigger rendering lifecycle from this package.
     pub fn AssertScrollLayoutPrepared(&self, node: Option<&ScrollNodeRef>) {
         let node_id = node.map(|node| node.Facts().dom_node_id);
-        self.owner
+        let read = self.owner
             .Layout(|engine| {
                 debug_assert!(engine.Query().Output().is_some());
                 if let Some(node_id) = node_id {
@@ -856,7 +876,9 @@ impl FrameScrollServices {
                         .is_some());
                 }
             })
-            .expect("logical-scroll Frame owner remains alive");
+            .is_some();
+        // The frame's view is lent while the logical-scroll owner lives.
+        debug_assert!(read, "logical-scroll Frame owner remains alive");
     }
 }
 

@@ -2221,6 +2221,7 @@ dependencies = [
  "paint",
  "paint_artifact",
  "paint_shape",
+ "style",
  "style_values",
  "text_break",
  "url",
@@ -2273,6 +2274,7 @@ dependencies = [
  "interaction_scrolling",
  "layout",
  "layout_style",
+ "style",
  "style_values",
  "text_break",
 ]
@@ -2322,6 +2324,7 @@ dependencies = [
  "dom_values",
  "foundation",
  "interaction_event_dispatch",
+ "interaction_hit_testing",
  "layout",
  "layout_style",
  "style_values",

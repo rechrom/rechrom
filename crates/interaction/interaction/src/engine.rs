@@ -19,11 +19,12 @@ pub use crate::mutation::{
 
 #[derive(Default)]
 pub struct InteractionEngine {
-    frames: RefCell<Vec<(InteractionFrameId, Interaction<'static>)>>,
+    /// The attached frames; each frame's focus owners hold it weakly to reach
+    /// another frame's Document (Page::MainFrame and its FrameTree).
+    frames: std::rc::Rc<RefCell<Vec<(InteractionFrameId, Interaction<'static>)>>>,
     output: interaction_output::OutputUnit,
     event_handling: crate::event_handling_unit::EventHandlingUnit,
     event_dispatch: crate::event_dispatch_unit::EventDispatchUnit,
-    hit_testing: crate::hit_testing_unit::HitTestingUnit,
     focus: crate::focus_unit::FocusUnit,
     editing: crate::editing_unit::EditingUnit,
     scrolling: crate::scrolling_unit::ScrollingUnit,
@@ -56,7 +57,6 @@ impl InteractionEngine {
             output: Default::default(),
             event_handling,
             event_dispatch: Default::default(),
-            hit_testing: Default::default(),
             focus: Default::default(),
             editing: Default::default(),
             scrolling: Default::default(),
@@ -91,7 +91,9 @@ impl InteractionEngine {
 
     /// ◆ HitTestingUnit: what is under the pointer, and the cursor it shows.
     pub fn HitTesting(&self) -> &crate::hit_testing_unit::HitTestingUnit {
-        &self.hit_testing
+        // The Page's widget cursor lives with its input controllers, where
+        // every frame's EventHandler reaches it.
+        &self.event_handling.Page().hit_testing
     }
 
     /// ◆ OutputUnit: everything that leaves the engine.
@@ -108,6 +110,12 @@ impl InteractionEngine {
             .AttachFrame(frame, interaction.FrameEventDispatch());
         self.editing.AttachFrame(frame, interaction.FrameEditing());
         interaction.SetOutput(self.output.Emitter());
+        // The frame's focus owners reach the Page's other frames' Documents
+        // (FocusController dispatching into another frame).
+        interaction
+            .units
+            .focus
+            .BindPageFrames(std::rc::Rc::downgrade(&self.frames));
         let mut frames = self.frames.borrow_mut();
         frames.retain(|(id, _)| *id != frame);
         frames.push((frame, interaction));

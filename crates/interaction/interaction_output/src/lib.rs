@@ -19,22 +19,40 @@ pub type ChromeEffectSink = Rc<dyn Fn(ChromeEffect)>;
 /// ◆ OutputUnit. One per Page, owned by `InteractionEngine`.
 #[derive(Default)]
 pub struct OutputUnit {
-    chrome: ChromeClient,
+    chrome: Rc<ChromeClient>,
     sink: Rc<RefCell<Option<ChromeEffectSink>>>,
 }
 
 /// A frame's handle on the OutputUnit: the frame's units emit their outputs
-/// through it, to the same embedder sink and in emission order. It holds no
-/// output across a call.
+/// through it, to the same embedder sink and in emission order, and reach
+/// the Page's one ChromeClient (its tooltip state). It holds no output
+/// across a call.
 #[derive(Clone)]
-pub struct OutputEmitter(Rc<RefCell<Option<ChromeEffectSink>>>);
+pub struct OutputEmitter {
+    sink: Rc<RefCell<Option<ChromeEffectSink>>>,
+    chrome: Rc<ChromeClient>,
+}
 
 impl OutputEmitter {
     pub fn Emit(&self, effect: ChromeEffect) {
-        let sink = self.0.borrow().clone();
+        let sink = self.sink.borrow().clone();
         if let Some(sink) = sink {
             sink(effect);
         }
+    }
+
+    /// ChromeClient::MouseDidMoveOverElement (chrome_client.cc:158-176)
+    /// from a frame's EventHandler.
+    pub fn MouseDidMoveOverElement(&self, frame: u64, facts: MouseOverFacts) {
+        for effect in self.chrome.MouseDidMoveOverElement(frame, facts) {
+            self.Emit(effect);
+        }
+    }
+
+    /// ChromeClient::ClearToolTip (chrome_client.cc:235-240) from a frame's
+    /// EventHandler.
+    pub fn ClearToolTip(&self, frame: u64) {
+        self.Emit(ChromeClient::ClearToolTip(frame));
     }
 }
 
@@ -59,7 +77,10 @@ impl OutputUnit {
     /// The handle a frame's units emit through (given to each frame as it
     /// attaches).
     pub fn Emitter(&self) -> OutputEmitter {
-        OutputEmitter(self.sink.clone())
+        OutputEmitter {
+            sink: self.sink.clone(),
+            chrome: self.chrome.clone(),
+        }
     }
 
     /// An effect the engine side forwards unchanged (pointer-down and

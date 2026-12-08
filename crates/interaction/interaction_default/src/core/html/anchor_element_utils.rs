@@ -206,11 +206,14 @@ pub fn HandleDownloadAttributeWithInvocation(
     if policy == ReferrerPolicy::Default {
         policy = e.DocumentReferrerPolicy();
     }
-    let referrer = e.GenerateReferrer(policy, url, &OutgoingReferrer(document));
+    let referrer = GenerateReferrer(policy, url, &OutgoingReferrer(document));
+    // ResourceRequest::SetRequestorOrigin(GetDocument().GetSecurityOrigin()).
+    let requestor_origin =
+        RequestorOriginFor(document.borrow().GetDocument().SecurityContext().Origin());
     request.Mutate(|r| {
         r.suggested_filename = Some(download.into());
         r.context = RequestContext::Download;
-        r.requestor_origin = Some(e.RequestorOrigin());
+        r.requestor_origin = Some(requestor_origin);
         r.has_user_gesture = e.HasTransientUserActivation();
         r.referrer = referrer;
         r.referrer_policy = policy;

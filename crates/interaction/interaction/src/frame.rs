@@ -656,15 +656,17 @@ impl<'a> Interaction<'a> {
     }
 
     /// Installs the retained FocusController/ScopedFocusNavigation owner for
-    /// this Document lifetime. The LocalFrame's host lends only its Layout
-    /// owner, lifecycle barrier, FrameTree and embedder edges; the Layout
-    /// reads, traversal, focusability and dispatch stay inside Interaction
-    /// (one `LocalFrameFocus` per Document). Source:
+    /// this Document lifetime. The LocalFrame's host lends only its FrameTree
+    /// focus identities and ChromeClient edges, and `selection_host` the
+    /// FrameSelection's platform leaves; the Layout reads and writes (over
+    /// the frame's FrameHost), traversal, focusability, FrameSelection's
+    /// focus-state effects and dispatch stay inside Interaction (one
+    /// `LocalFrameFocus` per Document). Source:
     /// focus_controller.cc:2043-2274.
     pub(crate) fn BindFocusNavigation(
         &self,
         host: Rc<dyn interaction_focus::core::frame::local_frame_focus::LocalFrameFocusHost>,
-        embedder: Rc<dyn crate::focus_unit::FrameFocusEmbedder>,
+        selection_host: Rc<dyn crate::editing_unit::frame_selection::PageFrameSelectionHost>,
         policy: interaction_focus::core::page::focus_navigation_owner::FocusNavigationPolicy,
         effects: interaction_focus::core::page::focus_controller::FocusEffectEmitter,
     ) -> bool {
@@ -690,7 +692,6 @@ impl<'a> Interaction<'a> {
             );
         // LocalFrame::Selection(): its platform host and, once the frame's
         // FrameHost is bound, its LocalFrameView reads and resident hit test.
-        let selection_host = embedder.FrameSelectionHost();
         let frame_view = self.units.frame_host.borrow().clone().map(|binding| {
             interaction_editing::core::editing::frame_selection_view::FrameSelectionView {
                 host: interaction_editing::core::editing::frame_selection_view::FrameHostRef {
@@ -703,12 +704,23 @@ impl<'a> Interaction<'a> {
                 ),
             }
         });
+        // FrameSelection::FocusedOrActiveStateChanged's leaves above editing
+        // (FocusController, focus-state style, LayoutSelection, caps lock).
+        let focus_effects = crate::editing_unit::frame_selection_focus::FrameSelectionFocus::new(
+            document.clone(),
+            self.units.state.clone(),
+            selection_host.clone(),
+            frame_view.as_ref().map(|frame| frame.host.clone()),
+            local_frame.clone(),
+            Rc::downgrade(&self.units),
+        );
         let selection = crate::editing_unit::frame_selection::PageFrameSelection::new(
             document.clone(),
             self.units.editing.selections.clone(),
             self.units.editing.editor.clone(),
             selection_host,
             frame_view,
+            focus_effects,
         );
         self.units.editing.BindFrameSelection(selection.clone());
         // The Editor / FrameSelection / control-state leaves of the
@@ -741,7 +753,11 @@ impl<'a> Interaction<'a> {
         // FrameSelection::SetFocusedNodeIfNeeded's focus owner, bound to the
         // Document's FrameSelection (which keeps it weakly).
         let selection_focus =
-            crate::focus_unit::SelectionFocusActions::new(actions.clone(), selection, embedder.clone());
+            crate::focus_unit::SelectionFocusActions::new(
+                actions.clone(),
+                selection,
+                Rc::downgrade(&self.units),
+            );
         let special = interaction_focus::core::page::focus_navigation_owner::PageFocusNavigationSpecialOwners::new(
             document.clone(),
             self.units.state.clone(),
@@ -760,7 +776,7 @@ impl<'a> Interaction<'a> {
             effects,
             frame_tree,
         ));
-        self.units.focus.Bind(document_focus, navigation, embedder, selection_focus);
+        self.units.focus.Bind(document_focus, navigation, selection_focus);
         true
     }
     pub fn FocusDocumentEventTarget(
@@ -1421,6 +1437,9 @@ impl<'a> Interaction<'a> {
     pub(crate) fn SetFrameHost(&self, host: crate::frame_host::FrameHostBinding) {
         let local_root =
             interaction_hit_testing::frame::FrameTreeView::Root(&*host.host) == host.frame;
+        // LocalFrame::View() for the frame's editing owners (the positions a
+        // hit node hands on).
+        self.units.editing.BindFrameHost(host.clone());
         *self.units.frame_host.borrow_mut() = Some(host);
         self.RebuildMouseFrame();
         if local_root {
@@ -1429,6 +1448,7 @@ impl<'a> Interaction<'a> {
     }
     /// The frame's ChromeClient, LocalFrameClient and FrameScheduler.
     pub(crate) fn SetFrameClients(&self, clients: crate::frame_host::FrameClients) {
+        self.units.editing.BindChromeClient(clients.chrome.clone());
         *self.units.frame_clients.borrow_mut() = Some(clients);
     }
     /// The frame's identity and FrameHost, once bound. Units read a view

@@ -175,7 +175,7 @@ pub(super) fn InstallRootDocumentInteraction(
     );
     assert!(interaction.Bind(interaction::mutation::InteractionBinding::FocusNavigation {
         host: frame_client.clone(),
-        embedder: frame_client.clone(),
+        selection: frame_client.clone(),
         policy: interaction::embedder::focus::FocusNavigationPolicy {
             tabs_to_links: true,
             spatial_navigation_enabled: false,

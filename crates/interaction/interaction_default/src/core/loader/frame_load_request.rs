@@ -54,19 +54,32 @@ pub struct NavigationInitiator {
 }
 pub use interaction_event_dispatch::bindings::script_invocation::ScriptSourceLocation as NavigationSourceLocation;
 pub use interaction_event_dispatch::core::fileapi::blob_url_registry::BlobURLToken;
+/// What FrameLoadRequest asks the origin LocalFrame / LocalDOMWindow that
+/// its Document cannot answer (frame_load_request.cc:87-135): the frame's
+/// clock and current input event, the ExecutionContext's referrer policy
+/// (the DocumentLoader's, held by the Page's loader), the frame's transient
+/// user activation and DevTools issue reporting. The origin, base URL,
+/// outgoing referrer and the blob-URL facts are read from the origin
+/// Document itself.
+// Kept: embedder service (LocalFrameClient / LocalDOMWindow of the origin
+// frame; implemented by browser and script_runner's Window navigation).
 pub trait FrameLoadRequestEnvironment {
-    fn InitiatorSecurityOriginOwner(&self) -> Rc<dyn weborigin::security::SecurityOriginOwner>;
+    /// base::TimeTicks::Now() on the frame's event clock.
     fn Now(&self) -> TimeTicks;
+    /// CurrentInputEvent::Get()'s start time (WebFrameWidget).
     fn CurrentInputStartTime(&self) -> Option<TimeTicks>;
-    fn BaseURL(&self) -> String;
-    fn OutgoingReferrer(&self) -> String;
+    /// ExecutionContext::GetReferrerPolicy: the DocumentLoader's current
+    /// history item policy.
     fn DocumentReferrerPolicy(&self) -> ReferrerPolicy;
-    fn GenerateReferrer(&self, policy: ReferrerPolicy, url: &str, source: &str) -> String;
+    /// LocalFrame::HasTransientUserActivation.
     fn HasTransientUserActivation(&self) -> bool;
-    fn BlobURLSiteDiffersFromTopLevelSite(&self, url: &str) -> bool;
-    fn BlobURLPartitioningDisabled(&self) -> bool;
-    fn ResolveBlobURLToken(&self, url: &str, top_level: bool) -> std::sync::Arc<BlobURLToken>;
+    /// AuditsIssue::ReportPartitioningBlobURLIssue (DevTools).
     fn ReportPartitioningBlobURLIssue(&self, url: &str);
+}
+/// The origin Document's facts FrameLoadRequest reads (Document::BaseURL,
+/// OutgoingReferrer, its SecurityContext and PublicURLManager).
+fn OriginDocument(document: &RefCell<dom::DOM>) -> std::cell::Ref<'_, dom::DOM> {
+    document.borrow()
 }
 // The features FrameLoadRequest reads (runtime_enabled_features.json5 and
 // base::Feature defaults at the pinned revision). They are Blink state, not
@@ -132,6 +145,9 @@ pub struct FrameLoadRequest {
     pub is_unfenced_top_navigation: Cell<bool>,
     pub blob_url_token: RefCell<Option<std::sync::Arc<BlobURLToken>>>,
     environment: Weak<dyn FrameLoadRequestEnvironment>,
+    /// The origin window's Document (its PublicURLManager answers the
+    /// blob-URL steps after construction).
+    document: Weak<RefCell<dom::DOM>>,
 }
 impl FrameLoadRequest {
     /// Source: core/page/frame_tree.cc:222-249. User navigation modifiers
@@ -150,10 +166,24 @@ impl FrameLoadRequest {
     }
     pub fn new(
         resource: &ResourceRequest,
+        document: &Rc<RefCell<dom::DOM>>,
         environment: Rc<dyn FrameLoadRequestEnvironment>,
         initiator: NavigationInitiator,
     ) -> Rc<Self> {
-        let initiator_security_origin_owner = environment.InitiatorSecurityOriginOwner();
+        // origin_window->GetSecurityOrigin(), BaseURL() and OutgoingReferrer()
+        // of the origin Document (frame_load_request.cc:87-135).
+        let (initiator_security_origin_owner, base_url, outgoing_referrer) = {
+            let owner = OriginDocument(document);
+            let origin_document = owner.GetDocument();
+            let origin: Rc<dyn weborigin::security::SecurityOriginOwner> =
+                origin_document.SecurityContext().Origin().clone();
+            (
+                origin,
+                origin_document.BaseURL().AsStr().to_owned(),
+                // Document::OutgoingReferrer: the committed document URL.
+                origin_document.DocumentURL().to_owned(),
+            )
+        };
         let resource = resource.CopyForFrameLoad();
         assert_ne!(
             initiator.state_token,
@@ -162,7 +192,7 @@ impl FrameLoadRequest {
         );
         let requestor_base_url = resource.Read(|r| {
             if r.url.is_empty() || r.url == "about:blank" || r.url == "about:srcdoc" {
-                environment.BaseURL()
+                base_url.clone()
             } else {
                 String::new()
             }
@@ -170,12 +200,12 @@ impl FrameLoadRequest {
         let (url, mut referrer, mut policy) =
             resource.Read(|r| (r.url.clone(), r.referrer.clone(), r.referrer_policy));
         if referrer == "about:client" {
-            referrer = environment.OutgoingReferrer();
+            referrer = outgoing_referrer;
         }
         if policy == ReferrerPolicy::Default {
             policy = environment.DocumentReferrerPolicy();
         }
-        let referrer = environment.GenerateReferrer(policy, &url, &referrer);
+        let referrer = GenerateReferrer(policy, &url, &referrer);
         resource.Mutate(|r| {
             assert!(r.requestor_origin.is_none());
             r.requestor_origin = Some(initiator.origin.clone());
@@ -208,6 +238,7 @@ impl FrameLoadRequest {
             is_unfenced_top_navigation: Cell::new(false),
             blob_url_token: RefCell::new(None),
             environment: Rc::downgrade(&environment),
+            document: Rc::downgrade(document),
         })
     }
     pub fn InitiatorSecurityOriginOwner(
@@ -220,12 +251,59 @@ impl FrameLoadRequest {
             .upgrade()
             .expect("originating Window lives through navigation continuation")
     }
+    /// The origin Document, which lives as long as its Window's navigation.
+    fn Document(&self) -> Rc<RefCell<dom::DOM>> {
+        self.document
+            .upgrade()
+            .expect("originating Document lives through navigation continuation")
+    }
     pub fn SetFrameType(&self, top_level: bool) {
         let url = self.resource.Read(|r| r.url.clone());
         if url.starts_with("blob:") {
-            *self.blob_url_token.borrow_mut() =
-                Some(self.Environment().ResolveBlobURLToken(&url, top_level));
+            *self.blob_url_token.borrow_mut() = Some(self.ResolveBlobURLToken(&url, top_level));
         }
+    }
+    /// PublicURLManager::ResolveAsBlobURLToken of the origin Document
+    /// (frame_load_request.cc:169-190).
+    fn ResolveBlobURLToken(&self, url: &str, top_level: bool) -> std::sync::Arc<BlobURLToken> {
+        let document = self.Document();
+        let owner = OriginDocument(&document);
+        let manager = owner.GetDocument().SecurityContext().PublicURLManager();
+        let token = manager
+            .ResolveAsBlobURLToken(
+                url,
+                top_level,
+                true,
+                manager.PartitioningDisabled(),
+                manager.HasStorageAccess(),
+                dom::navigation_tokens::CreateNavigationToken(),
+            )
+            .0;
+        token
+    }
+    /// BlobURLNullOriginMap / PublicURLManager: the blob URL's origin site
+    /// differs from the origin Document's top-level site.
+    fn BlobURLSiteDiffersFromTopLevelSite(&self, url: &str) -> bool {
+        let document = self.Document();
+        let owner = OriginDocument(&document);
+        let manager = owner.GetDocument().SecurityContext().PublicURLManager();
+        let Some(origin) = manager.OriginForURL(url) else {
+            return false;
+        };
+        let differs = &weborigin::security::SchemefulSite::FromOrigin(&origin)
+            != manager.StorageKey().TopLevelSite();
+        differs
+    }
+    /// PublicURLManager::PartitioningDisabled of the origin Document.
+    fn BlobURLPartitioningDisabled(&self) -> bool {
+        let document = self.Document();
+        let owner = OriginDocument(&document);
+        let disabled = owner
+            .GetDocument()
+            .SecurityContext()
+            .PublicURLManager()
+            .PartitioningDisabled();
+        disabled
     }
 }
 // The HTMLAnchorElement navigation steps (html_anchor_element.cc:441-531)
@@ -285,9 +363,9 @@ impl FrameLoadRequest {
         if !url.starts_with("blob:") {
             return;
         }
-        if self.Environment().BlobURLSiteDiffersFromTopLevelSite(url) {
+        if self.BlobURLSiteDiffersFromTopLevelSite(url) {
             if EnforceNoopenerOnBlobURLNavigation()
-                && !self.Environment().BlobURLPartitioningDisabled()
+                && !self.BlobURLPartitioningDisabled()
             {
                 self.noopener.set(true);
             }

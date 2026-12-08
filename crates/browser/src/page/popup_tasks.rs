@@ -6,7 +6,9 @@
 use super::*;
 use dom_values::popup_types::PopupTaskId;
 use interaction::{
-    embedder::popup::{InstallPopupLifecycleServices, PointerDomError, PopupLifecycleServices},
+    embedder::popup::{
+        FramePopupTaskRunner, InstallPopupLifecycleServices, PointerDomError, PopupLifecycleServices,
+    },
     mutation::PopupTask,
 };
 use interaction::{
@@ -302,41 +304,26 @@ impl Drop for NativeEventHandlerTimerServices {
     }
 }
 
-// The frame Document's popup lifecycle services (Element's popover and
-// dialog task runner and geometry queries), served by the frame's
-// `FrameClient`.
-impl FrameClient {
-    /// The frame's owners and its Document's identity, while that Document
-    /// is still the active one this client serves.
-    fn PopupOwners(
-        &self,
-    ) -> Result<(super::frame_client::LocalFrameOwners, dom::Node), PointerDomError> {
-        let detached = || PointerDomError::Lifecycle("popup Document is detached".into());
-        let owners = self.BoundOwners().ok_or_else(detached)?;
-        let document = {
-            let owner = owners.Doc().document.borrow();
-            let document = owner.GetDocument();
-            document.IsActive().then(|| document.RootHandle())
-        };
-        let document = document.ok_or_else(detached)?;
-        Ok((owners, document))
-    }
-}
-/// Element's popover / dialog task runner (kMiscPlatformAPI); the dialog
-/// rect and absolute quads are Interaction's reads of the frame's view.
+/// Element's popover / dialog task runner: Interaction's
+/// `FramePopupTaskRunner` over the frame's FrameScheduler is what each
+/// Document installs. This forward only keeps `FrameClient` a whole
+/// `FrameServices` group until that group drops PopupLifecycleServices.
 impl PopupLifecycleServices for FrameClient {
     fn PostTask(&self, delay_seconds: f64, task: PopupTask) -> PopupTaskId {
-        let (owners, document) = self.PopupOwners().expect("live popup task runner");
-        owners.page.popup_tasks.Post(
-            document,
-            delay_seconds,
-            PageInteractionTask::Popup(task),
+        let frame = self.Frame().map_or(0, |frame| frame.state.Identity());
+        let handle = FrameClient::PostTask(
+            self,
+            frame,
+            interaction::embedder::frame::FrameTaskType::UserInteraction,
+            interaction::embedder::frame::FrameTask::Popup(task),
+            Duration::from_secs_f64(delay_seconds.max(0.0)),
         )
+        .expect("live popup task runner");
+        PopupTaskId(handle.0)
     }
     fn CancelTask(&self, task: PopupTaskId) {
-        if let Some(page) = self.Page() {
-            page.popup_tasks.Cancel(task);
-        }
+        let frame = self.Frame().map_or(0, |frame| frame.state.Identity());
+        FrameClient::CancelTask(self, frame, interaction::embedder::frame::FrameTaskHandle(task.0))
     }
 }
 impl PageState {
@@ -390,9 +377,12 @@ impl PageState {
         let main = self.FrameTree().main_frame.clone();
         let frame = super::frame_view_host::FrameViewHost::Binding(&main)
             .expect("main frame's popup services bind in its frame tree");
+        // Element's popover / dialog task runner (kMiscPlatformAPI) is the
+        // frame's FrameScheduler.
+        let scheduler: Rc<dyn interaction::embedder::frame::FrameScheduler> = FrameClient::For(&main);
         InstallPopupLifecycleServices(
             &self.MainDocument().document.Handle(),
-            FrameClient::For(&main),
+            Rc::new(FramePopupTaskRunner::new(frame.frame, scheduler)),
             frame.frame,
             frame.host,
         );

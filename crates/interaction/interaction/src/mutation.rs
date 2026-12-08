@@ -170,10 +170,12 @@ pub enum InteractionBinding {
     },
     /// Page::GetFocusController and the Document's ScopedFocusNavigation
     /// owners (focus_controller.cc:2043-2274). `Bind` answers false when the
-    /// frame's Document is not bound yet.
+    /// frame's Document is not bound yet. `selection` is the platform and
+    /// embedder host of the Document's FrameSelection (clipboard, keyboard,
+    /// EditorClient, the FrameCaret effects).
     FocusNavigation {
         host: Rc<dyn interaction_focus::core::frame::local_frame_focus::LocalFrameFocusHost>,
-        embedder: Rc<dyn crate::focus_unit::FrameFocusEmbedder>,
+        selection: Rc<dyn crate::editing_unit::frame_selection::PageFrameSelectionHost>,
         policy: interaction_focus::core::page::focus_navigation_owner::FocusNavigationPolicy,
         effects: interaction_focus::core::page::focus_controller::FocusEffectEmitter,
     },

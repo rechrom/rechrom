@@ -309,9 +309,8 @@ impl FrameTreeView for FrameViewHost {
                 .get(),
         };
         // Hit nodes hand the frame's editing positions on (PositionForPoint,
-        // CaretPosition), served by the frame's client bound to `doc`.
-        let editing_positions: Rc<dyn interaction::embedder::editing::ResidentEditingPositionQueries> =
-            Rc::new(FrameViewHost::Client(&local, &doc));
+        // CaretPosition), served by the Document's Interaction.
+        let editing_positions = super::resident_editing_positions::EditingPositions(&doc);
         let scope = FrameViewScope::Enter();
         let view = FrameView {
             frame,
@@ -395,6 +394,47 @@ impl FrameHost for FrameViewHost {
                 page.ApplyInvalidation(invalidation);
             }
         } else if invalidation.needs_lifecycle() {
+            local.ScheduleVisualUpdate();
+        }
+        invalidation
+    }
+
+    /// The frame's LayoutEngine lent mutably under its Document's lease
+    /// (R7b-2: selection scroll and commit, focus snap areas and scroll into
+    /// view, select option scroll, scroll-anchor scope).
+    fn WithLayoutMut(
+        &self,
+        frame: InteractionFrameId,
+        write: &mut dyn FnMut(&mut layout::LayoutEngine),
+    ) -> bool {
+        AssertNoFrameViewOpen("FrameHost::WithLayoutMut");
+        let Ok((_, _, doc)) = self.Owners(frame) else {
+            return false;
+        };
+        // LayoutObject::GetNode reads the live node for the call, when the
+        // Document is not borrowed mutably up the stack.
+        let _document_lease = super::LeaseLayoutDocument(&doc.document);
+        let mut layout = doc.layout.borrow_mut();
+        write(&mut *layout);
+        true
+    }
+
+    /// StyleEngine::Apply for the frame's Document (R7b-2: the page focus
+    /// state FrameSelection publishes); the frame schedules its update.
+    fn ApplyStyle(
+        &self,
+        frame: InteractionFrameId,
+        mutation: style::mutation::StyleMutation<'_>,
+    ) -> foundation::LifecycleInvalidation {
+        AssertNoFrameViewOpen("FrameHost::ApplyStyle");
+        let Ok((_, local, doc)) = self.Owners(frame) else {
+            return foundation::LifecycleInvalidation::NONE;
+        };
+        let invalidation = doc
+            .style
+            .borrow_mut()
+            .Apply(&mut doc.document.borrow_mut(), mutation);
+        if invalidation.needs_lifecycle() {
             local.ScheduleVisualUpdate();
         }
         invalidation

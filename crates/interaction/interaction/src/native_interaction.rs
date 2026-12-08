@@ -28,7 +28,6 @@ use crate::event_dispatch_unit::event::EventProjection;
 use crate::frame_aligned_input_queue::BorrowedInputPacket;
 use crate::input_event::{ConvertedWebInputEvent, InputEvent, WebInputConversionError};
 use crate::interaction_contract::{InteractionOutputEmitter, InteractionResult};
-use crate::core::frame::web_frame_widget_impl::FocusedPluginKeyboardState;
 use crate::core::input::event_handler::{EventHandler, EventHandlerTurn};
 use interaction_input::public::common::input::web_keyboard_event::WebKeyboardEvent;
 
@@ -82,27 +81,39 @@ pub enum InteractionInputResult {
     DOM(InteractionResult),
 }
 
-/// Widget ingress services the Page's widget still provides: popup key
-/// forwarding, the focused plugin, input timestamps, the input notifications
-/// (LayoutShiftTracker, responsiveness) and accessibility hover. The root
-/// view's presence, the coordinate transforms and CurrentInputEvent are
-/// Interaction's (`WidgetInputView`). These methods must not run an
-/// alternative interaction/default-action implementation.
+/// Widget ingress services the Page's widget still provides, all outward:
+/// popup key forwarding (a co-located PagePopup), the plugin registry, the
+/// embedder's input clock, the input notifications (LayoutShiftTracker,
+/// responsiveness metrics) and the accessibility cache. The root view's
+/// presence, the coordinate transforms, CurrentInputEvent, the focused
+/// plugin's frame and element and the accessibility hit test are
+/// Interaction's (`WidgetInputView`, `PageEventHandlerFrameDomain`). These
+/// methods must not run an alternative interaction/default-action
+/// implementation.
 // Kept: embedder service (the WebFrameWidgetImpl / WidgetEventHandler facts
 // the Page's widget implements, web_frame_widget_impl.cc:3459-3640).
 pub trait InteractionHost {
+    /// WebFrameWidgetImpl::HandleKeyEvent's PagePopup forwarding.
     fn HandlePopupKeyEvent(
         &self,
         event: &WebKeyboardEvent,
     ) -> Result<Option<WebInputEventResult>, InteractionError>;
-    fn FocusedPluginKeyboardState(&self) -> Result<FocusedPluginKeyboardState, InteractionError>;
+    /// WebPluginContainerImpl::SupportsKeyboardFocus of the plugin `owner`
+    /// (the focused LayoutEmbeddedObject's element) hosts; None without a
+    /// plugin instance.
+    fn PluginSupportsKeyboardFocus(&self, owner: dom::Node) -> Option<bool>;
+    /// The embedder's clock for a host input's timestamp.
     fn InputTimestamp(&self, input: &InputEvent) -> Result<TimeTicks, InteractionError>;
     /// NotifyInput includes the source queued-timestamp bookkeeping.
     fn NotifyInput(&self, event: &dyn WebInputEventPayload) -> Result<(), InteractionError>;
-    /// WidgetEventHandler's accessibility hover precedes its input switch;
-    /// `event` is already transformed into the local root's frame
-    /// (TransformWebMouseEvent).
-    fn TouchAccessibilityHover(&self, event: &WebMouseEvent) -> Result<(), InteractionError>;
+    /// AXObjectCache::OnTouchAccessibilityHover of the hit frame's existing
+    /// cache at `point` in that frame (WidgetEventHandler's accessibility
+    /// hover, whose hit test Interaction ran).
+    fn TouchAccessibilityHover(
+        &self,
+        frame: crate::frame_host::InteractionFrameId,
+        point: gfx::Point,
+    ) -> Result<(), InteractionError>;
 }
 
 thread_local! {
@@ -303,6 +314,9 @@ pub(crate) struct InteractionAssembly<'scope> {
     /// The input's turn, which lends the frame's managers to the handler.
     pub turn: std::rc::Weak<dyn EventHandlerTurn<'scope> + 'scope>,
     pub host: Rc<dyn InteractionHost + 'scope>,
+    /// The frame's place in its Page's frame tree (the accessibility hover's
+    /// hit frame).
+    pub domain: crate::event_handling_unit::event_handler_frame::PageEventHandlerFrameDomain,
     /// The local root's view for the root-view checks and the input
     /// transforms.
     pub widget: Rc<WidgetInputView>,
@@ -419,9 +433,12 @@ impl<'scope> Interaction<'scope> {
                 if event.GetModifiers() & WebInputEvent::kIsTouchAccessibility != 0 {
                     // The hover hit-tests the local root at the event's
                     // root-frame position.
-                    owners
-                        .host
-                        .TouchAccessibilityHover(&owners.widget.TransformMouseEvent(&event)?)?;
+                    let transformed = owners.widget.TransformMouseEvent(&event)?;
+                    if let Some((frame, point)) =
+                        owners.domain.TouchAccessibilityHoverTarget(&transformed)?
+                    {
+                        owners.host.TouchAccessibilityHover(frame, point)?;
+                    }
                 }
                 // widget_event_handler.cc:57-143 has no mouse-enter branch.
                 if event.GetType() == Type::kMouseEnter {
