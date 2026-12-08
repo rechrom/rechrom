@@ -1,22 +1,756 @@
-//! LocalDOMWindow creation, reuse and retirement, and the ScriptController
-//! realm setup each Window gets (core/frame/local_dom_window.cc,
-//! core/loader/document_loader.cc InitializeWindow / ShouldReuseDOMWindow,
-//! bindings/core/v8/local_window_proxy.cc Initialize). The embedding keeps
-//! the frame tree and decides which frame's Window is installed where; the
-//! Window's WebAPI engine, its realm and the bootstrap that installs the
-//! WebIDL infrastructure in it are created here, the same way for the main
-//! frame and every child frame.
-use crate::script_scheduler::LifecycleEventType;
+//! LocalDOMWindow (core/frame/local_dom_window.cc): one Document's Window,
+//! its per-frame script services (task turns, microtask checkpoints,
+//! ScriptController::ExecuteScriptInMainWorld, scripted animations, resize
+//! and intersection observer delivery, scroll events, the owner element's
+//! load event) and the realm setup each Window gets
+//! (core/loader/document_loader.cc InitializeWindow / ShouldReuseDOMWindow,
+//! bindings/core/v8/local_window_proxy.cc Initialize). The Window reaches its
+//! LocalFrame only through `DOMWindowFrame` (LocalDOMWindow::GetFrame); the
+//! Agent (`crate::window_agent::WindowAgent`) creates every Window, the
+//! main frame's and each child frame's, through one InitializeWindow path.
+//!
+//! The free functions below are the realm and Window steps the embedding
+//! still calls directly until it moves onto `WindowAgent::InitializeWindow`.
+use crate::dynamic_scripts::DynamicScriptTasks;
+use crate::navigation_window::NavigationWindowEnvironment;
+use crate::script_scheduler::{LifecycleEventType, ScriptLoadClient, ScriptScheduler};
+use crate::window_agent::WindowAgent;
+use crate::window_interaction::{HostRuntimeFocusTurn, WindowDispatchHost, WindowInteraction};
+use crate::window_proxy::WindowProxyManager;
 use document::DocumentEngine;
+use interaction::events::EventListenerInvocation;
 use javascript::javascript_runtime::{
-    JavaScriptException, JavaScriptHostRuntime, JavaScriptRealm, JavaScriptRuntime,
+    JavaScriptException, JavaScriptHostRuntime, JavaScriptRealm, JavaScriptResult,
+    JavaScriptRuntime, WeakJavaScriptRealm,
 };
-use javascript::script_engine::{DocumentScriptExecutor, ScriptEngine};
+use javascript::script_engine::{
+    DocumentScriptExecutor, ScriptEngine, ScriptExecutor, ScriptExecutorHandle,
+};
 use loader::fetch::xhr_transport::{SharedXMLHttpRequestTransport, XMLHttpRequestTransport};
-use std::{cell::RefCell, io, rc::Rc};
+use loader::network::URLRequest;
+use navigation_history::FrameLoadType;
+use std::{
+    cell::{Cell, RefCell},
+    io,
+    rc::{Rc, Weak},
+    time::Instant,
+};
 use webapi::dom_bindings::DOMBindingsHost;
 use webapi::realm_global::WindowPerformanceTiming;
 use webapi::web_api_engine::{WebApiEffect, WebApiEngine, WebApiMutation};
+
+// Kept: LocalDOMWindow::GetFrame() upward facet (core/frame/local_dom_window.h
+// GetFrame); LocalFrame lives in the browser assembly, above this crate.
+/// The LocalFrame a Window belongs to, as the Window reaches it: the frame's
+/// navigation entry, its view (scroll, autoscroll, visual updates), the
+/// Document mutation and animation owners the frame routes, its anchor
+/// navigation client and its LocalFrameClient's error report.
+pub trait DOMWindowFrame {
+    /// LocalFrame::StartNavigation (FrameLoader::StartNavigation's head):
+    /// a navigation the Window's script, Location or Navigation API asked
+    /// for, with the FrameLoadRequest it came from when there is one.
+    fn StartNavigation(
+        &self,
+        from: Option<&Rc<interaction::embedder::navigation::FrameLoadRequest>>,
+        request: URLRequest,
+        load: FrameLoadType,
+    );
+    /// LocalFrame::ScheduleVisualUpdate (local_frame.cc): the Window changed
+    /// something the next lifecycle must see.
+    fn ScheduleVisualUpdate(&self);
+    /// A DOM mutation of the Window's Document through the frame's resource
+    /// clients (ImageLoader, connected-subtree discovery, render-blocking
+    /// processing; Node::InsertedInto), lending `turn` to a removal's focus
+    /// step (container_node.cc:982).
+    fn ApplyDOMMutation(
+        &self,
+        mutation: &dom::dom_mutation::DOMMutation,
+        turn: Option<&mut dyn dom::node_removal_observer::MutationFocusTurn>,
+    ) -> Result<(), dom::error::DOMException>;
+    /// DocumentAnimations::UpdateAnimationTimingForAnimationFrame for the
+    /// Window's Document (ScriptedAnimationController's animation tick).
+    fn TickAnimations(&self, monotonic_time_ms: f64);
+    /// LocalFrameView's layout viewport ScrollableArea::SetScrollOffset for
+    /// the Document element (history scroll restoration).
+    fn ScrollDocumentElementTo(&self, root: u64, offset: [f32; 2]);
+    /// FragmentAnchor::Invoke (core/page/scrolling/fragment_anchor.cc):
+    /// scroll the fragment target into view; false when it is not laid out.
+    fn ScrollFragmentAnchorIntoView(&self, target: u64) -> bool;
+    /// AutoscrollController::StopAutoscroll for a same-document navigation.
+    fn StopAutoscroll(&self);
+    /// LocalFrameClient::DidUpdateDocumentURL / the frame's URL facts after
+    /// a same-document URL change.
+    fn DidUpdateDocumentURL(&self, url: String);
+    /// LocalFrameClient::DidFinishSameDocumentNavigation.
+    fn DidFinishNavigation(&self);
+    /// The frame's anchor navigation client (HTMLAnchorElement's
+    /// NavigateToHyperlink target), when the frame has one.
+    fn AnchorNavigationHost(
+        &self,
+    ) -> Option<Rc<dyn interaction::embedder::navigation::AnchorNavigationHost>>;
+    /// LocalFrameClient's script error report (the console message of an
+    /// uncaught exception, MainThreadDebugger::ExceptionThrown).
+    fn ReportScriptError(&self, error: &JavaScriptException);
+}
+
+/// The realm handle a Window holds. A child frame's Window owns its child
+/// realm (ScriptController's child context); the main frame's Window's realm
+/// is the Agent ScriptEngine's main realm, which the Window only binds
+/// weakly so a retired Window never keeps its replaced global alive.
+pub(crate) enum WindowRealm {
+    Held(JavaScriptRealm),
+    Weak(WeakJavaScriptRealm),
+}
+
+impl WindowRealm {
+    fn Upgrade(&self) -> Option<JavaScriptRealm> {
+        match self {
+            Self::Held(realm) => Some(realm.clone()),
+            Self::Weak(realm) => realm.Upgrade(),
+        }
+    }
+}
+
+/// One Document's LocalDOMWindow (core/frame/local_dom_window.h), reached
+/// as LocalFrame::DomWindow(): its WebAPI engine, script executor and realm,
+/// Document, interaction services, navigation environment (Location,
+/// History, Navigation API), performance timeline and connected-resource
+/// discovery. The main frame's Window and every child frame's Window are
+/// this type, created only by `WindowAgent::InitializeWindow`.
+pub struct LocalDOMWindow {
+    pub(crate) self_: Weak<Self>,
+    pub web_api: WebApiEngine,
+    pub executor: ScriptExecutorHandle,
+    pub(crate) realm: WindowRealm,
+    pub document: Rc<DocumentEngine>,
+    pub credentialless: bool,
+    pub interaction: Rc<WindowInteraction>,
+    pub navigation: Rc<NavigationWindowEnvironment>,
+    /// The Window's performance timeline (WindowPerformance's time origin).
+    pub performance_timing: Rc<WindowPerformanceTiming>,
+    pub connected: Rc<document_resources::ConnectedResourceDiscovery>,
+    /// The frame's WindowProxyManager (stable across Document commits).
+    pub proxy: Rc<WindowProxyManager>,
+    pub(crate) dynamic: RefCell<Option<Rc<DynamicScriptTasks>>>,
+    pub(crate) script_client: RefCell<Rc<RefCell<dyn ScriptLoadClient>>>,
+    pub(crate) script: Weak<RefCell<ScriptEngine>>,
+    pub(crate) agent: Weak<WindowAgent>,
+    pub(crate) frame: Weak<dyn DOMWindowFrame>,
+    /// LocalDOMWindow::Reset / FrameDestroyed ran, or a successor Window of
+    /// the same frame took over this Window's global (the reuse branch).
+    pub(crate) retired: Cell<bool>,
+}
+
+impl LocalDOMWindow {
+    /// LocalDOMWindow::GetFrame: the frame while this Window is its current
+    /// Window.
+    pub fn Frame(&self) -> Option<Rc<dyn DOMWindowFrame>> {
+        if self.retired.get() {
+            return None;
+        }
+        self.frame.upgrade()
+    }
+
+    /// The Window is its frame's current Window (not reset or replaced).
+    pub fn IsCurrent(&self) -> bool {
+        !self.retired.get()
+    }
+
+    /// The Agent this Window belongs to.
+    pub fn Agent(&self) -> Option<Rc<WindowAgent>> {
+        self.agent.upgrade()
+    }
+
+    /// The Window's realm (its ScriptState's context), while it is alive.
+    pub fn Realm(&self) -> Option<JavaScriptRealm> {
+        self.realm.Upgrade()
+    }
+
+    fn Script(&self) -> Option<Rc<RefCell<ScriptEngine>>> {
+        self.script.upgrade()
+    }
+
+    /// The script client the Window's parser and dynamic scripts report to
+    /// (the frame's ScriptLoadClient).
+    pub fn ScriptLoadClient(&self) -> Rc<RefCell<dyn ScriptLoadClient>> {
+        self.script_client.borrow().clone()
+    }
+
+    pub fn SetScriptLoadClient(&self, client: Rc<RefCell<dyn ScriptLoadClient>>) {
+        *self.script_client.borrow_mut() = client;
+    }
+
+    /// LocalFrameClient's error report for an exception of this Window.
+    pub fn ReportScriptError(&self, error: &JavaScriptException) {
+        if let Some(frame) = self.frame.upgrade() {
+            frame.ReportScriptError(error);
+        }
+    }
+
+    /// Lend this Window's realm, inside the Agent's runtime, to `run`
+    /// (a native task's invocation scope).
+    pub fn WithHostRuntime(
+        &self,
+        run: &mut dyn FnMut(&mut dyn JavaScriptHostRuntime),
+    ) -> io::Result<()> {
+        let script = self
+            .Script()
+            .ok_or_else(|| io::Error::other("Window Agent destroyed"))?;
+        let realm = self
+            .Realm()
+            .ok_or_else(|| io::Error::other("Window realm destroyed"))?;
+        let mut script = script.borrow_mut();
+        script
+            .RuntimeMut()
+            .WithHostRuntime(&realm, run)
+            .map_err(|error| io::Error::other(error.message))
+    }
+
+    /// The parser services the Loader's script pipeline uses for this
+    /// Window's Document.
+    pub fn LoaderServices(&self) -> crate::LoaderScriptServices {
+        crate::LoaderScriptServices {
+            bindings: self.web_api.DOMBindings().clone(),
+            pending_host_errors: Some(self.interaction.ExceptionSource()),
+        }
+    }
+
+    /// DocumentLoader::InitializeWindow's navigation state for the committed
+    /// Document, run in this Window's realm.
+    pub fn InitializeNavigation(
+        &self,
+        loader: Rc<loader::document_loader::DocumentLoaderNavigationState>,
+    ) {
+        self.navigation
+            .InitializeCommittedInWindow(loader, &*self.executor);
+    }
+
+    // --- Media and environment (LocalDOMWindow / LocalFrame setters) ---
+
+    pub fn SetURL(&self, url: String) {
+        self.web_api.ApplyMutation(WebApiMutation::SetURL(url));
+    }
+    pub fn SetPreferredColorScheme(&self, preference: style::PreferredColorScheme) {
+        self.web_api
+            .ApplyMutation(WebApiMutation::SetPreferredColorScheme(preference));
+    }
+    pub fn SetForcedColors(
+        &self,
+        forced_colors: style::media_queries::forced_colors::ForcedColors,
+    ) {
+        self.web_api
+            .ApplyMutation(WebApiMutation::SetForcedColors(forced_colors));
+    }
+    /// The frame's viewport and device scale (LocalFrameView resize).
+    pub fn ResizeViewport(&self, width: f64, height: f64, effective_scale: f64) {
+        self.web_api.ApplyMutation(WebApiMutation::SetViewport {
+            width,
+            height,
+            scale: effective_scale,
+        });
+    }
+    pub fn SetBeginFrameSource(
+        &self,
+        source: Option<std::sync::Arc<dyn foundation::begin_frame::BeginFrameSource>>,
+    ) {
+        self.web_api
+            .ApplyMutation(WebApiMutation::SetBeginFrameSource(source));
+    }
+    pub fn HasPointerRawUpdateEventHandlers(&self) -> bool {
+        self.web_api
+            .EventListenerInterest()
+            .HasPointerRawUpdateEventHandlers()
+    }
+    pub fn HasPendingAnimationFrames(&self) -> bool {
+        self.web_api.HasPendingAnimationFrames()
+    }
+    /// PendingAnimations::Update's promise notifications settle in a posted
+    /// Window task.
+    pub fn PostAnimationNotifications(&self) {
+        self.web_api.PostAnimationNotifications();
+    }
+    pub fn NextTaskDeadline(&self, now: Instant) -> Option<Instant> {
+        self.web_api.NextTaskDeadline(now)
+    }
+    /// LocalFrameView::PerformPostLayoutTasks -> FontFaceSetDocument::
+    /// DidLayout (local_frame_view.cc:1894-1920) for this Window's Document.
+    pub fn FontFaceSetDidLayout(&self) {
+        self.web_api.FontFaceSetDidLayout();
+    }
+    /// LocalFrameView::ClearResizeObserverLimit for this Window.
+    pub fn ClearResizeObserverLimit(&self) {
+        self.web_api.ClearResizeObserverLimit();
+    }
+    /// The frame acknowledged a painted lifecycle.
+    pub fn DidPaint(&self) {
+        self.interaction.DidPaint();
+    }
+
+    // --- Tasks and microtasks ---
+
+    fn ScheduleCustomElementBackupReactions(&self) {
+        // CustomElementReactionStack::EnqueueToBackupQueue's microtask. A
+        // Window whose realm is gone has no microtask queue left to post to.
+        let _ = self
+            .web_api
+            .DOMBindings()
+            .borrow_mut()
+            .ScheduleCustomElementBackupReactions();
+    }
+
+    /// Script-inserted scripts' prepared tasks (ScriptRunner) post to this
+    /// Window's task queue.
+    pub fn FlushTasks(&self) {
+        let dynamic = self.dynamic.borrow().clone();
+        if let Some(dynamic) = dynamic {
+            dynamic.EnqueuePreparedTasks(self.web_api.WindowBindings(), self.ScriptLoadClient());
+        }
+    }
+
+    fn ReportPendingInteractionExceptions(&self) {
+        let errors = self.interaction.TakePendingExceptions();
+        if errors.is_empty() {
+            return;
+        }
+        let client = self.ScriptLoadClient();
+        for error in errors {
+            client.borrow_mut().DidReportScriptError(&error);
+        }
+    }
+
+    /// The end of a task's script: the microtask checkpoint
+    /// (MicrotasksScope / EventLoop::PerformMicrotaskCheckpoint), its
+    /// exceptions reported through the frame, then the tasks the turn
+    /// registered.
+    pub fn PerformMicrotaskCheckpoint(&self) {
+        self.ScheduleCustomElementBackupReactions();
+        let mut errors = Vec::new();
+        if let (Some(script), Some(realm)) = (self.Script(), self.Realm()) {
+            let mut script = script.borrow_mut();
+            let runtime = script.RuntimeMut();
+            runtime.PerformMicrotaskCheckpoint();
+            errors = runtime.TakePendingExceptions(&realm);
+        }
+        for error in &errors {
+            self.ReportScriptError(error);
+        }
+        self.ReportPendingInteractionExceptions();
+        self.FlushTasks();
+    }
+
+    /// One turn of this Window's task queue (timers, posted tasks, message
+    /// and idle tasks: EventLoop task selection for this Window's task
+    /// runners), followed by the task-end checkpoint.
+    pub fn RunTaskTurn(&self, milliseconds: f64) {
+        self.ScheduleCustomElementBackupReactions();
+        self.FlushTasks();
+        if let (Some(script), Some(realm)) = (self.Script(), self.Realm()) {
+            let mut script = script.borrow_mut();
+            self.web_api.RunTaskTurn(
+                script.RuntimeMut(),
+                &realm,
+                milliseconds,
+                &mut |error| self.ReportScriptError(error),
+            );
+        }
+        self.PerformMicrotaskCheckpoint();
+    }
+
+    /// ScriptController::ExecuteScriptInMainWorld (script_controller.cc) in
+    /// this Window's realm, followed by the microtask checkpoint. The
+    /// direct exception is reported through the frame when
+    /// `report_direct_exception` (a DevTools evaluation reports its own).
+    pub fn Evaluate(
+        &self,
+        source: &str,
+        source_name: &str,
+        report_direct_exception: bool,
+    ) -> io::Result<JavaScriptResult> {
+        self.ScheduleCustomElementBackupReactions();
+        let script = self
+            .Script()
+            .ok_or_else(|| io::Error::other("Window Agent destroyed"))?;
+        let realm = self
+            .Realm()
+            .ok_or_else(|| io::Error::other("Window realm destroyed"))?;
+        let (result, pending) = {
+            let mut script = script.borrow_mut();
+            let runtime = script.RuntimeMut();
+            let result = runtime.Evaluate(&realm, source, source_name);
+            runtime.PerformMicrotaskCheckpoint();
+            (result, runtime.TakePendingExceptions(&realm))
+        };
+        if report_direct_exception {
+            if let Some(error) = &result.exception {
+                self.ReportScriptError(error);
+            }
+        }
+        for error in &pending {
+            self.ReportScriptError(error);
+        }
+        self.ReportPendingInteractionExceptions();
+        self.FlushTasks();
+        Ok(result)
+    }
+
+    /// ScriptedAnimationController::ServiceScriptedAnimations
+    /// (scripted_animation_controller.cc) for this Window: animation-frame
+    /// events, then requestAnimationFrame callbacks.
+    pub fn ServiceScriptedAnimations(&self, frame_time: Instant) {
+        if let (Some(script), Some(realm)) = (self.Script(), self.Realm()) {
+            let mut script = script.borrow_mut();
+            self.web_api.RunAnimationFrameCallbacks(
+                script.RuntimeMut(),
+                &realm,
+                frame_time,
+                &mut |error| self.ReportScriptError(error),
+            );
+        }
+        self.ReportPendingInteractionExceptions();
+        self.FlushTasks();
+    }
+
+    /// LocalFrameView::RunResizeObserverSteps -> NotifyResizeObservers
+    /// (local_frame_view.cc:2242-2280, 2744-2763) for this Window: the
+    /// callbacks run in this Window's invocation, followed by the microtask
+    /// checkpoint.
+    pub fn NotifyResizeObservers(&self) -> webapi::dom_bindings::ResizeObserverSteps {
+        let mut steps = webapi::dom_bindings::ResizeObserverSteps::Settled;
+        let _ = self.WithHostRuntime(&mut |runtime| {
+            steps = self.web_api.NotifyResizeObservers(runtime);
+        });
+        if steps == webapi::dom_bindings::ResizeObserverSteps::Delivered {
+            self.PerformMicrotaskCheckpoint();
+        }
+        steps
+    }
+
+    /// One IntersectionObserverController task (kInternalIntersectionObserver)
+    /// delivering to this Window: `deliver` runs with this Window's
+    /// invocation lent to the observer callbacks, then the checkpoint.
+    pub fn RunIntersectionTask(&self, deliver: &mut dyn FnMut()) {
+        let _ = self.WithHostRuntime(&mut |runtime| {
+            self.web_api.WithObserverRuntime(runtime, || deliver());
+        });
+        self.PerformMicrotaskCheckpoint();
+    }
+
+    /// ScriptedAnimationController::DispatchEvents for this Window's
+    /// Document's queued scroll events (Document::EnqueueScrollEventForNode,
+    /// core/dom/document.cc; scripted_animation_controller.cc): each target
+    /// still in the Document receives its scroll event in this Window's
+    /// realm, then the checkpoint. Returns whether any event was queued.
+    pub fn DispatchScrollEvents(&self) -> bool {
+        let targets = self.document.TakePendingScrollEvents();
+        if targets.is_empty() {
+            return false;
+        }
+        let mut trace = browser_tracing::span("lifecycle", "Page.DispatchPendingScrollEvents");
+        trace.set("targets", targets.len() as f64);
+        let (Some(script), Some(realm)) = (self.Script(), self.Realm()) else {
+            return true;
+        };
+        {
+            let mut script = script.borrow_mut();
+            let runtime = RefCell::new(script.RuntimeMut());
+            let engine = self.interaction.Engine().clone();
+            let document = self.document.Handle();
+            for &target in &targets {
+                let (exists, is_document) = {
+                    let owner = self.document.borrow();
+                    let tree = owner.GetDocument();
+                    (
+                        tree.FindNodeById(target).is_some(),
+                        tree.Node(tree.Root()).Id() == target,
+                    )
+                };
+                if !exists {
+                    continue;
+                }
+                let event = ScrollEvent(&engine, is_document);
+                let listeners = Rc::new(
+                    |invocation: &EventListenerInvocation<'_>,
+                     source_document: &interaction::mutation::InteractionDocument,
+                     _: &interaction::output::InteractionDOMMutationEmitter| {
+                        self.interaction.DispatchListeners(
+                            source_document,
+                            invocation,
+                            &mut **runtime.borrow_mut(),
+                            &realm,
+                            &mut |error| self.ReportScriptError(error),
+                        )
+                    },
+                );
+                engine
+                    .WithScopedListeners(listeners)
+                    .DispatchNativeDOMEvent(event, target, &document);
+            }
+        }
+        self.PerformMicrotaskCheckpoint();
+        true
+    }
+
+    /// One interaction turn of this Window's frame (an InteractionEngine
+    /// advance: input, hover recompute, a popup or form task) inside this
+    /// Window's invocation, with its listeners in scope, followed by the
+    /// task-end checkpoint. `turn` runs the frame's engine with the
+    /// `DispatchHost` it is lent.
+    pub fn RunInteractionTurn<R>(
+        &self,
+        turn: impl FnOnce(&mut dyn interaction::mutation::DispatchHost) -> R,
+    ) -> io::Result<R> {
+        self.ScheduleCustomElementBackupReactions();
+        let mut turn = Some(turn);
+        let mut result = None;
+        let invocation = self.WithHostRuntime(&mut |runtime| {
+            let mut host = WindowDispatchHost {
+                interaction: &*self.interaction,
+                runtime,
+            };
+            let turn = turn.take().expect("one interaction turn");
+            result = Some(turn(&mut host));
+        });
+        self.PerformMicrotaskCheckpoint();
+        invocation?;
+        result.ok_or_else(|| io::Error::other("interaction turn did not run"))
+    }
+
+    /// A frame closure task (form restore, form or anchor navigation) run in
+    /// this Window's invocation with its listeners in scope; the form
+    /// submissions it prepared complete before the task ends.
+    pub fn RunInteractionClosureTask(&self, task: impl FnOnce()) -> io::Result<()> {
+        self.ScheduleCustomElementBackupReactions();
+        let mut task = Some(task);
+        let interaction = self.interaction.clone();
+        let invocation = self.WithHostRuntime(&mut |runtime| {
+            interaction.WithScriptRuntime(runtime, |scoped| {
+                if let Some(task) = task.take() {
+                    task();
+                }
+                interaction.CompleteFormSubmissions(scoped);
+            });
+        });
+        self.PerformMicrotaskCheckpoint();
+        invocation
+    }
+
+    /// A DOM mutation the embedder applies to this Window's Document as its
+    /// own script turn (DevTools DOM edits): popover and dialog methods run
+    /// their popup lifecycle, any other mutation goes through the frame with
+    /// this invocation lent to a removal's focus step.
+    pub fn ApplyDOMMutation(&self, mutation: &dom::dom_mutation::DOMMutation) -> io::Result<()> {
+        let frame = self
+            .Frame()
+            .ok_or_else(|| io::Error::other("Window has no frame"))?;
+        let mut result = Ok(());
+        self.WithHostRuntime(&mut |runtime| {
+            result = (|| {
+                if !self
+                    .interaction
+                    .ApplyPopupMutation(mutation, runtime)
+                    .map_err(|error| io::Error::other(error.to_string()))?
+                {
+                    let mut turn = HostRuntimeFocusTurn {
+                        interaction: &*self.interaction,
+                        runtime: &mut *runtime,
+                    };
+                    frame
+                        .ApplyDOMMutation(mutation, Some(&mut turn))
+                        .unwrap_or_else(|error| std::panic::panic_any(error));
+                }
+                self.interaction
+                    .DrainPopupLifecycle(runtime)
+                    .map_err(|error| io::Error::other(error.to_string()))
+            })();
+        })?;
+        result?;
+        self.FinishInputTask();
+        Ok(())
+    }
+
+    /// The end of an input task that ran outside a script turn:
+    /// custom-element backup reactions, then the tasks the input queued.
+    pub fn FinishInputTask(&self) {
+        self.ScheduleCustomElementBackupReactions();
+        self.FlushTasks();
+    }
+
+    /// ScriptRunner's module fetch/compile progress in this Window's realm.
+    /// A completed module step is a JavaScript task: its microtask
+    /// checkpoint resumes host-deferred import() promises.
+    pub fn PumpModuleTasks(
+        &self,
+        scheduler: &mut ScriptScheduler,
+        executor: &dyn ScriptExecutor,
+        limit: usize,
+    ) -> usize {
+        self.FlushTasks();
+        let mut progressed = 0;
+        executor.WithRuntimeAndRealm(&mut |runtime, realm| {
+            progressed = scheduler.PumpModules(runtime, realm, limit);
+        });
+        if progressed != 0 {
+            self.PerformMicrotaskCheckpoint();
+        }
+        progressed
+    }
+
+    /// Connect script-inserted `<script>` preparation to this Window
+    /// (ScriptLoader::PrepareScript for connected scripts; the prepared
+    /// tasks post to this Window's task queue).
+    pub fn InstallDynamicScriptHooks(&self, dynamic: &Rc<DynamicScriptTasks>) {
+        let prepare = Rc::downgrade(dynamic);
+        self.connected
+            .SetScriptPreparer(Some(Rc::new(move |document, node| {
+                if let Some(dynamic) = prepare.upgrade() {
+                    dynamic.PrepareConnectedScript(document, node, true)?;
+                }
+                Ok(())
+            })));
+        *self.dynamic.borrow_mut() = Some(dynamic.clone());
+        let window = self.self_.clone();
+        self.web_api.SetTaskRegistrationFlusher(Rc::new(move || {
+            let _trace = browser_tracing::span("task", "Page.FlushTaskRegistrations");
+            if let Some(window) = window.upgrade() {
+                window.FlushTasks();
+            }
+        }));
+    }
+
+    /// The Window load completion of this Window's Document, run from the
+    /// Loader's `ScriptHost::DispatchLoadEvent` (Document::ImplicitClose,
+    /// `DispatchWindowLoadEvent`), with this Window's microtask checkpoint
+    /// after each event, then the dynamic-script task flush. The owner
+    /// element's load event in the parent follows from the frame's
+    /// DispatchDidFinishLoad (`DispatchOwnerLoadEvent` on the parent Window).
+    pub fn DispatchLoadEvent(&self, scheduler: &mut ScriptScheduler, executor: &dyn ScriptExecutor) {
+        let client = self.ScriptLoadClient();
+        let dispatched =
+            DispatchWindowLoadEvent(&self.document, &self.web_api, &mut |event: LifecycleEventType| {
+                executor.WithRuntimeAndRealm(&mut |runtime, realm| {
+                    scheduler.DispatchLifecycleEvent(event, runtime, realm, &mut *client.borrow_mut());
+                });
+                self.PerformMicrotaskCheckpoint();
+            });
+        if dispatched {
+            self.FlushTasks();
+        }
+    }
+
+    /// HTMLFrameOwnerElement::DispatchLoad (html_frame_owner_element.cc) on
+    /// this, the parent's, Window: the owner element `owner` of a child
+    /// frame whose load finished receives its load event in a task of this
+    /// Window, while `delay` keeps this Document's load event waiting.
+    pub fn DispatchOwnerLoadEvent(
+        &self,
+        owner: u64,
+        delay: Option<dom::load_event_delay_count::LoadEventDelayLease>,
+    ) {
+        let window = self.self_.clone();
+        self.web_api.WindowBindings().borrow_mut().EnqueueTaskWithRuntime(
+            Box::new(move |runtime, realm| {
+                let _delay = delay;
+                let Some(window) = window.upgrade() else {
+                    return;
+                };
+                let present = window
+                    .document
+                    .borrow()
+                    .GetDocument()
+                    .FindNodeById(owner)
+                    .is_some();
+                if !present {
+                    return;
+                }
+                let document = window.document.Handle();
+                let interaction = window.interaction.clone();
+                runtime
+                    .WithHostRuntime(realm, &mut |runtime| {
+                        interaction.WithScriptRuntime(runtime, |engine| {
+                            engine.DispatchNativeDOMEvent(
+                                LoadOrErrorEvent(engine, true),
+                                owner,
+                                &document,
+                            );
+                        });
+                    })
+                    .unwrap_or_else(|error| std::panic::panic_any(error));
+            }),
+            None,
+        );
+    }
+
+    /// LocalDOMWindow::Reset -> FrameDestroyed (local_dom_window.cc
+    /// 1119-1168): the Window stops being its frame's Window; it drops its
+    /// execution-context state and lets go of its Document.
+    pub fn Retire(&self) {
+        if self.retired.replace(true) {
+            return;
+        }
+        RetireWindow(&self.web_api);
+    }
+}
+
+/// `ScriptLoadingHost` over a Window: the Loader's script pipeline for the
+/// Window's Document runs its client, dynamic-script hooks and load event
+/// here (the parser's HTMLParserScriptRunnerHost is the Document's Window).
+pub struct WindowScriptLoadingHost<'w>(pub &'w LocalDOMWindow);
+
+impl crate::document_pipeline::ScriptLoadingHost for WindowScriptLoadingHost<'_> {
+    fn WithScriptLoadClient(&mut self, callback: &mut dyn FnMut(&mut dyn ScriptLoadClient)) {
+        let client = self.0.ScriptLoadClient();
+        callback(&mut *client.borrow_mut());
+    }
+    fn InstallDynamicScriptHooks(&mut self, dynamic: &Rc<DynamicScriptTasks>) {
+        self.0.InstallDynamicScriptHooks(dynamic);
+    }
+    fn DispatchLoadEvent(&mut self, scheduler: &mut ScriptScheduler, executor: &dyn ScriptExecutor) {
+        self.0.DispatchLoadEvent(scheduler, executor);
+    }
+}
+
+// Source html_frame_owner_element.cc / html_script_element.cc callers:
+// DispatchEvent(*Event::Create(kLoad or kError)), a plain Event that neither
+// bubbles nor cancels.
+pub(crate) fn LoadOrErrorEvent(
+    engine: &interaction::Interaction<'_>,
+    load: bool,
+) -> interaction::events::EventRef {
+    use interaction::events::{Event, EventRef};
+    let clock = engine.Query().EventClock();
+    EventRef::new(Event::CreateWithType(
+        if load { "load" } else { "error" },
+        clock.as_ref(),
+    ))
+}
+
+// Document::EnqueueScrollEventForNode (document.cc): the Document's scroll
+// event bubbles (to the Window); an element's does not.
+fn ScrollEvent(
+    engine: &interaction::Interaction<'_>,
+    is_document: bool,
+) -> interaction::events::EventRef {
+    use interaction::events::{Event, EventRef};
+    let clock = engine.Query().EventClock();
+    EventRef::new(if is_document {
+        Event::CreateBubble("scroll", clock.as_ref())
+    } else {
+        Event::CreateWithType("scroll", clock.as_ref())
+    })
+}
+
+/// A popup lifecycle failure as the DOM mutation ABI reports it
+/// (HTMLElement::ShowPopoverInternal / HTMLDialogElement::showModal throw
+/// InvalidStateError).
+pub(crate) fn PopupMutationError(
+    error: interaction::embedder::popup::PointerDomError,
+) -> dom::error::DOMException {
+    eprintln!("rechrom-popup-error\t{error}");
+    dom::error::DOMException {
+        kind: dom::error::DOMExceptionKind::InvalidStateError,
+        message: "popup lifecycle mutation failed",
+    }
+}
 
 /// The Agent-scoped services every new Window's WebAPI engine shares: the
 /// XMLHttpRequest transport identity and the user agent. Requests and tasks

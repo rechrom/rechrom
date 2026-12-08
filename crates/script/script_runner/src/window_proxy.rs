@@ -133,6 +133,54 @@ pub fn CreateWindowProxy(
     host.CallValue(&factory.value, &HostValue::default(), &[native.value])
 }
 
+/// A frame's WindowProxyManager (core/frame/window_proxy_manager.h): the one
+/// WindowProxy of the frame's main world, created lazily on first access
+/// and kept across Document commits (LocalWindowProxy survives
+/// navigation; script_controller.cc WindowProxy(world)). The frame owns it;
+/// each of its Windows holds it so the Agent can recognise the proxy as the
+/// Window's view (DOMWindow::Wrap).
+#[derive(Default)]
+pub struct WindowProxyManager {
+    proxy: std::cell::RefCell<Option<HostValue>>,
+}
+
+impl WindowProxyManager {
+    pub fn new() -> Rc<Self> {
+        Rc::new(Self::default())
+    }
+
+    /// The frame's WindowProxy, once created.
+    pub fn Proxy(&self) -> Option<HostValue> {
+        self.proxy.borrow().clone()
+    }
+
+    /// WindowProxyManager::GetWindowProxy: the existing proxy, or a new one
+    /// over `target` (the frame's current Window) for `observer`.
+    pub fn GetWindowProxy(
+        &self,
+        host: &mut dyn JavaScriptHostRuntime,
+        target: Rc<dyn WindowProxyTarget>,
+        observer: Weak<DocumentEngine>,
+    ) -> HostResult {
+        if let Some(proxy) = self.Proxy() {
+            return HostResult {
+                value: proxy,
+                ..Default::default()
+            };
+        }
+        let result = CreateWindowProxy(host, target, observer);
+        if result.Succeeded() {
+            *self.proxy.borrow_mut() = Some(result.value.clone());
+        }
+        result
+    }
+
+    /// WindowProxyManager::ClearForClose: the frame was detached.
+    pub fn Clear(&self) {
+        self.proxy.borrow_mut().take();
+    }
+}
+
 /// HTMLFrameOwnerElement::contentDocument (html_frame_owner_element.cc
 /// getContentDocument): the frame's current Document when `observer` may
 /// access it (SecurityOrigin::CanAccess), read from the Window's realm;
