@@ -1377,6 +1377,9 @@ pub struct PersistentDocument {
     canvas_runtime_features: std::cell::Cell<(bool, bool)>,
     canvas_document_owner_state: HashMap<crate::Node, bool>,
     drag_js_file_objects: std::cell::Cell<bool>,
+    // Document::EnqueueScrollEventForNode (core/dom/document.cc): the
+    // scroll event targets pending for the next animation frame, each once.
+    scroll_event_targets: RefCell<Vec<u64>>,
     date_time_custom_styles: HashMap<u64, date_time_custom_style::DateTimeCustomStyleEntry>,
     canvas_child_records: RefCell<Option<std::sync::Arc<canvas::CanvasChildRecordPublication>>>,
     display_lock_document_state: RefCell<DisplayLockDocumentState>,
@@ -1690,6 +1693,7 @@ impl PersistentDocument {
             canvas_document_owner_state: HashMap::new(),
             // RuntimeEnabledFeatures.json5:2518-2523: test-only at fixed revision.
             drag_js_file_objects: std::cell::Cell::new(false),
+            scroll_event_targets: RefCell::new(Vec::new()),
             date_time_custom_styles: HashMap::new(),
             canvas_child_records: RefCell::new(None),
             display_lock_document_state: RefCell::new(DisplayLockDocumentState::default()),
@@ -1871,6 +1875,45 @@ impl PersistentDocument {
     }
     pub fn SetDragAndDropJSFileObjectsEnabled(&self, enabled: bool) {
         self.drag_js_file_objects.set(enabled);
+    }
+    /// Document::EnqueueScrollEventForNode (core/dom/document.cc): one
+    /// pending scroll event per target until the next animation frame runs
+    /// them (ScriptedAnimationController::DispatchEvents).
+    pub fn EnqueueScrollEventForNode(&self, node_id: u64) {
+        let mut targets = self.scroll_event_targets.borrow_mut();
+        if !targets.contains(&node_id) {
+            targets.push(node_id);
+        }
+    }
+    /// PaintLayerScrollableArea::EnqueueScrollEventIfNeeded
+    /// (core/paint/paint_layer_scrollable_area.cc) for the element whose
+    /// resident scrollable area moved: the LayoutView's scroller (the
+    /// document element or the body standing for the viewport) fires at the
+    /// Document, any other element at itself. Returns false for a node that
+    /// is not an element of this Document.
+    pub fn EnqueueScrollEventForScroller(&self, scroller_node_id: u64) -> bool {
+        let Some(index) = self.FindNodeById(scroller_node_id) else {
+            return false;
+        };
+        let node = self.Node(index);
+        if node.Type() != DOMNodeType::kElement {
+            return false;
+        }
+        let target = if node.IsHTMLElement("html") || node.IsHTMLElement("body") {
+            self.Node(self.Root()).Id()
+        } else {
+            scroller_node_id
+        };
+        self.EnqueueScrollEventForNode(target);
+        true
+    }
+    pub fn HasPendingScrollEvents(&self) -> bool {
+        !self.scroll_event_targets.borrow().is_empty()
+    }
+    /// The pending scroll event targets, in enqueue order, for the
+    /// animation frame that dispatches them.
+    pub fn TakePendingScrollEvents(&self) -> Vec<u64> {
+        std::mem::take(&mut *self.scroll_event_targets.borrow_mut())
     }
     pub fn IsActive(&self) -> bool {
         self.lifecycle.IsActive()
@@ -10645,6 +10688,17 @@ impl PersistentDocument {
     }
     pub fn StyleState(&self) -> &crate::style_state::StyleState {
         &self.style_state
+    }
+    /// Element state a LayoutObject reads from its node is pending for the
+    /// next layout-tree update: Element::AttributeChanged and the resource
+    /// observers notify the element's LayoutObject (LayoutObject::
+    /// UpdateFromElement -> SetNeedsLayoutAndIntrinsicWidthsRecalc), and
+    /// editing changes the text a LayoutText shapes. Until that update runs,
+    /// geometry read for script (Document::UpdateStyleAndLayoutForNode) is
+    /// not current even when no style changed.
+    pub fn HasPendingGeometryInputs(&self) -> bool {
+        !self.style_state.editing_input_nodes.is_empty()
+            || !self.style_state.geometry_input_nodes.is_empty()
     }
     pub fn StyleStateMut(&mut self) -> &mut crate::style_state::StyleState {
         &mut self.style_state

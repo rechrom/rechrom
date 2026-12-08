@@ -92,6 +92,65 @@ impl LayoutEngine {
             LayoutMutation::SVGResourceInvalidation(invalidation) => {
                 return apply_svg_resource_invalidation(self, invalidation);
             }
+            // The frame's environment inputs. Each typed door is sent once
+            // by its Blink writer and changes Layout's own ConstraintSpace
+            // through the same invalidation path.
+            LayoutMutation::Constraints(space) => return self.apply_constraint_space(space),
+            LayoutMutation::SetLayoutSize {
+                available_size,
+                viewport,
+            } => {
+                if self.constraints_.available_size == available_size
+                    && self.constraints_.viewport == viewport
+                {
+                    return false;
+                }
+                let mut next = self.constraints_.clone();
+                next.available_size = available_size;
+                next.viewport = viewport;
+                return self.install_constraint_space(next);
+            }
+            LayoutMutation::SetFrameEnvironment(environment) => {
+                return self.apply_frame_environment(environment);
+            }
+            LayoutMutation::CompatibilityModeChanged(mode) => {
+                if self.constraints_.compatibility_mode == mode {
+                    return false;
+                }
+                let mut next = self.constraints_.clone();
+                next.compatibility_mode = mode;
+                return self.install_constraint_space(next);
+            }
+            LayoutMutation::FullscreenElementChanged {
+                blocks_layout_view_scroll,
+            } => {
+                if self.constraints_.fullscreen_element_blocks_layout_view_scroll
+                    == blocks_layout_view_scroll
+                {
+                    return false;
+                }
+                let mut next = self.constraints_.clone();
+                next.fullscreen_element_blocks_layout_view_scroll = blocks_layout_view_scroll;
+                return self.install_constraint_space(next);
+            }
+            LayoutMutation::ImagesChanged(images) => return self.apply_images_changed(images),
+            LayoutMutation::CanvasesChanged(canvases) => {
+                return self.apply_canvases_changed(canvases);
+            }
+            LayoutMutation::FontCatalogChanged => {
+                let Some(handle) = self.constraints_.font_engine.clone() else {
+                    return false;
+                };
+                // FontEngine's canonical catalog order is the FontFaceId
+                // order shaped and paint output names.
+                let resolved = handle.with_mut(|engine| engine.ResolvedFaces());
+                if resolved == self.constraints_.fonts {
+                    return false;
+                }
+                let mut next = self.constraints_.clone();
+                next.fonts = resolved;
+                return self.install_constraint_space(next);
+            }
             mutation => mutation,
         };
         // A cancelled/restarted timer has no source mutation. Reject it before
@@ -107,43 +166,6 @@ impl LayoutEngine {
                 .unwrap_or(std::ptr::null_mut());
             if text.is_null() || !unsafe { &*text }.PasswordEchoTimerMatches(*token) {
                 return false;
-            }
-        }
-        // EmitConstraints is deliberately unconditional at the DOM boundary:
-        // compatibility mode is resolved there. Do not let an identical
-        // value erase a valid local-layout hint on every frame.
-        if let LayoutMutation::Constraints(space) = &mutation {
-            let same = SameConstraints(&self.constraints_, space);
-            let mut trace =
-                crate::layout_invalidation::trace_span(crate::layout_invalidation::TracePhase::Constraints);
-            trace.set("same", same as u8 as f64);
-            trace.set(
-                "scalars_same",
-                SameConstraintScalars(&self.constraints_, space) as u8 as f64,
-            );
-            trace.set(
-                "fonts_same",
-                (self.constraints_.fonts == space.fonts) as u8 as f64,
-            );
-            trace.set(
-                "font_queries_same",
-                (self.constraints_.font_queries == space.font_queries) as u8 as f64,
-            );
-            trace.set(
-                "image_geometry_same",
-                SameImageCatalogGeometry(&self.constraints_.images, &space.images) as u8 as f64,
-            );
-            trace.set(
-                "providers_same",
-                (SameOptionalArc(&self.constraints_.hyphenation, &space.hyphenation)
-                    && SameOptionalArc(&self.constraints_.phrase_break, &space.phrase_break)
-                    && SameOptionalArc(
-                        &self.constraints_.font_backend_factory,
-                        &space.font_backend_factory,
-                    )) as u8 as f64,
-            );
-            if same {
-                return true;
             }
         }
         // Invalidation follows the mutation result below. Compatible SetStyle
@@ -188,45 +210,6 @@ impl LayoutEngine {
             self.pending_subtree_layout_id_ = None;
         }
         match mutation {
-            LayoutMutation::Constraints(space) => {
-                let document_image_environment_changed = self.constraints_.preferred_color_scheme
-                    != space.preferred_color_scheme
-                    || self.constraints_.device_pixel_ratio != space.device_pixel_ratio;
-                if document_image_environment_changed {
-                    if let Some(tree) = self.tree_.as_mut() {
-                        let invalidated = tree.InvalidateDocumentImageClients(&space.images);
-                        let mut trace = crate::layout_invalidation::trace_span(
-                            crate::layout_invalidation::TracePhase::ImageInvalidation,
-                        );
-                        trace.set("document_image_clients", invalidated as f64);
-                    }
-                }
-                // Resource notifications (ImageResourceObserver::ImageChanged,
-                // canvas DidDraw, frame-view viewport/environment changes)
-                // reach their LayoutObjects before Layout and fragment-local
-                // Paint data population export PrePaint's dirty bits.
-                if let Some(tree) = self.tree_.as_mut() {
-                    let _scope = crate::internal::layout_pass_scope::LayoutPassScope::new(
-                        &self.algorithms_,
-                        &self.objects_,
-                    );
-                    tree.InvalidatePaintResourceClients(
-                        &crate::internal::layout_object_builder::PaintResourceFacts::FromConstraintSpace(
-                            &self.constraints_,
-                        ),
-                        &crate::internal::layout_object_builder::PaintResourceFacts::FromConstraintSpace(
-                            space,
-                        ),
-                    );
-                }
-                self.shape_image_inputs_dirty_ |=
-                    !SameShapeImageCatalog(&self.constraints_.images, &space.images);
-                self.document_image_container_dirty_ |=
-                    self.constraints_.document_image_container != space.document_image_container;
-                self.constraints_ = space.clone();
-                retain_invalidated_layout_result(self);
-                true
-            }
             LayoutMutation::FontFallbackChanged => {
                 retain_invalidated_layout_result(self);
                 let mut trace =
@@ -375,6 +358,7 @@ impl LayoutEngine {
                             return false;
                         }
                     }
+                    self.animated_paint_inputs_pending_ = true;
                 }
                 trace.set(
                     "cached_objects_after",
@@ -445,8 +429,17 @@ impl LayoutEngine {
                     false
                 }
             }
-            // Wave E command families (returned above).
-            LayoutMutation::FormControl(_)
+            // Wave E command families and the environment doors (returned
+            // above).
+            LayoutMutation::Constraints(_)
+            | LayoutMutation::SetLayoutSize { .. }
+            | LayoutMutation::SetFrameEnvironment(_)
+            | LayoutMutation::CompatibilityModeChanged(_)
+            | LayoutMutation::FullscreenElementChanged { .. }
+            | LayoutMutation::ImagesChanged(_)
+            | LayoutMutation::CanvasesChanged(_)
+            | LayoutMutation::FontCatalogChanged
+            | LayoutMutation::FormControl(_)
             | LayoutMutation::EventRegistry(_)
             | LayoutMutation::InvalidateLayoutForFontUpdates
             | LayoutMutation::Scroll(_)
@@ -456,6 +449,252 @@ impl LayoutEngine {
                 unreachable!("Wave E command mutations return before bookkeeping")
             }
         }
+    }
+}
+
+// The frame's environment inputs on Layout's own ConstraintSpace. Blink keeps
+// each on its owner (LocalFrameView layout size, Page device scale and
+// Settings, Document compatibility mode, Fullscreen, ImageResourceContent,
+// HTMLCanvasElement) and its writer notifies the LayoutObjects that read it;
+// here the typed `LayoutMutation` doors carry each fact once and invalidate
+// the clients whose input changed.
+impl LayoutEngine {
+    /// R11: removed in wave 2 with `LayoutMutation::Constraints`. The old
+    /// DOM boundary sent the host-assembled space before every layout pass,
+    /// so an identical value must not erase a valid local-layout hint.
+    fn apply_constraint_space(&mut self, space: &ConstraintSpace) -> bool {
+        let same = SameConstraints(&self.constraints_, space);
+        {
+            let mut trace = crate::layout_invalidation::trace_span(
+                crate::layout_invalidation::TracePhase::Constraints,
+            );
+            trace.set("same", same as u8 as f64);
+            trace.set(
+                "scalars_same",
+                SameConstraintScalars(&self.constraints_, space) as u8 as f64,
+            );
+            trace.set(
+                "fonts_same",
+                (self.constraints_.fonts == space.fonts) as u8 as f64,
+            );
+            trace.set(
+                "font_queries_same",
+                (self.constraints_.font_queries == space.font_queries) as u8 as f64,
+            );
+            trace.set(
+                "image_geometry_same",
+                SameImageCatalogGeometry(&self.constraints_.images, &space.images) as u8 as f64,
+            );
+            trace.set(
+                "providers_same",
+                (SameOptionalArc(&self.constraints_.hyphenation, &space.hyphenation)
+                    && SameOptionalArc(&self.constraints_.phrase_break, &space.phrase_break)
+                    && SameOptionalArc(
+                        &self.constraints_.font_backend_factory,
+                        &space.font_backend_factory,
+                    )) as u8 as f64,
+            );
+        }
+        if same {
+            return true;
+        }
+        self.install_constraint_space(space.clone())
+    }
+
+    /// Install `space` as Layout's ConstraintSpace after one of its inputs
+    /// changed: the resource clients whose facts changed are notified
+    /// (ImageResourceObserver::ImageChanged, LayoutHTMLCanvas::
+    /// InvalidatePaint, SVGImage container environment), and the resident
+    /// result stops being current, as LocalFrameView::SetLayoutSizeInternal
+    /// marks the LayoutView for layout.
+    fn install_constraint_space(&mut self, space: ConstraintSpace) -> bool {
+        // The bookkeeping every layout-affecting input clears.
+        self.pending_paint_ids_.clear();
+        self.pending_inline_ink_ids_.clear();
+        if let Some(index) = self.scroll_paint_index_.take() {
+            self.scroll_paint_index_spare_ = Some(index);
+        }
+        self.pending_scroll_ids_.clear();
+        self.scroll_paint_index_replay_pending_ = false;
+        self.pending_subtree_layout_id_ = None;
+        let document_image_environment_changed = self.constraints_.preferred_color_scheme
+            != space.preferred_color_scheme
+            || self.constraints_.device_pixel_ratio != space.device_pixel_ratio;
+        if document_image_environment_changed {
+            if let Some(tree) = self.tree_.as_mut() {
+                let invalidated = tree.InvalidateDocumentImageClients(&space.images);
+                let mut trace = crate::layout_invalidation::trace_span(
+                    crate::layout_invalidation::TracePhase::ImageInvalidation,
+                );
+                trace.set("document_image_clients", invalidated as f64);
+            }
+        }
+        // Resource notifications (ImageResourceObserver::ImageChanged,
+        // canvas DidDraw, frame-view viewport/environment changes) reach
+        // their LayoutObjects before Layout and fragment-local Paint data
+        // population export PrePaint's dirty bits.
+        if let Some(tree) = self.tree_.as_mut() {
+            let _scope = crate::internal::layout_pass_scope::LayoutPassScope::new(
+                &self.algorithms_,
+                &self.objects_,
+            );
+            tree.InvalidatePaintResourceClients(
+                &crate::internal::layout_object_builder::PaintResourceFacts::FromConstraintSpace(
+                    &self.constraints_,
+                ),
+                &crate::internal::layout_object_builder::PaintResourceFacts::FromConstraintSpace(
+                    &space,
+                ),
+            );
+        }
+        self.shape_image_inputs_dirty_ |=
+            !SameShapeImageCatalog(&self.constraints_.images, &space.images);
+        self.document_image_container_dirty_ |=
+            self.constraints_.document_image_container != space.document_image_container;
+        self.constraints_ = space;
+        retain_invalidated_layout_result(self);
+        true
+    }
+
+    /// `LayoutMutation::SetFrameEnvironment`: Page::SetDeviceScaleFactor and
+    /// the Settings changes, fanned out to every frame. The Page shares one
+    /// Arc, so the repeated fan-out is rejected by pointer identity; a new
+    /// environment whose values Layout already reads keeps the result.
+    fn apply_frame_environment(
+        &mut self,
+        environment: Arc<crate::internal::layout_input::FrameEnvironment>,
+    ) -> bool {
+        if self
+            .frame_environment_
+            .as_ref()
+            .is_some_and(|current| Arc::ptr_eq(current, &environment))
+        {
+            return false;
+        }
+        let mut next = self.constraints_.clone();
+        next.ApplyFrameEnvironment(&environment);
+        self.frame_environment_ = Some(environment);
+        let same_font_engine = match (&self.constraints_.font_engine, &next.font_engine) {
+            (Some(current), Some(next)) => current.ptr_eq(next),
+            (None, None) => true,
+            _ => false,
+        };
+        if same_font_engine && SameConstraints(&self.constraints_, &next) {
+            self.constraints_ = next;
+            return false;
+        }
+        self.install_constraint_space(next)
+    }
+
+    /// `LayoutMutation::ImagesChanged`: ImageResourceContent::NotifyObservers
+    /// -> LayoutObject::ImageChanged (layout_image.cc:139-196). A change of
+    /// an image's intrinsic geometry takes the full input path (the image's
+    /// LayoutObject needs layout). A content-only change (new pixels, a new
+    /// animation frame, the same geometry) invalidates only the clients'
+    /// paint and installs the new catalog on the resident result, which
+    /// keeps its geometry: Blink's LayoutImage::ImageChanged with an
+    /// unchanged intrinsic size only calls SetShouldDoFullPaintInvalidation.
+    fn apply_images_changed(&mut self, images: Arc<[crate::internal::layout_input::PaintImage]>) -> bool {
+        if Arc::ptr_eq(&self.constraints_.images, &images) {
+            return false;
+        }
+        if !SameImageCatalogGeometry(&self.constraints_.images, &images) {
+            self.last_images_change_needs_layout_ = true;
+            let mut next = self.constraints_.clone();
+            next.images = images;
+            return self.install_constraint_space(next);
+        }
+        self.last_images_change_needs_layout_ = false;
+        let previous = std::mem::replace(&mut self.constraints_.images, images);
+        if let Some(tree) = self.tree_.as_mut() {
+            let _scope = crate::internal::layout_pass_scope::LayoutPassScope::new(
+                &self.algorithms_,
+                &self.objects_,
+            );
+            let mut before =
+                crate::internal::layout_object_builder::PaintResourceFacts::FromConstraintSpace(
+                    &self.constraints_,
+                );
+            before.images = &previous[..];
+            let after =
+                crate::internal::layout_object_builder::PaintResourceFacts::FromConstraintSpace(
+                    &self.constraints_,
+                );
+            tree.InvalidatePaintResourceClients(&before, &after);
+        }
+        // The clients' dirty bits are read by the next PrePaint visit
+        // (pre_paint_tree_walk.cc:418-436).
+        PaintFragmentCursor::AdvancePrePaintInvalidationEpoch();
+        let images = Arc::clone(&self.constraints_.images);
+        self.refresh_resident_document_resources(|resources| resources.images = images);
+        true
+    }
+
+    /// `LayoutMutation::CanvasesChanged`: HTMLCanvasElement::DidDraw ->
+    /// LayoutHTMLCanvas::InvalidatePaint (layout_html_canvas.cc:99-112). A
+    /// new front buffer never changes layout: only the canvas clients'
+    /// paint is invalidated, and the resident result paints with the new
+    /// catalog.
+    fn apply_canvases_changed(
+        &mut self,
+        canvases: Arc<[paint_input_types::paint_resources::CanvasPaintResource]>,
+    ) -> bool {
+        if Arc::ptr_eq(&self.constraints_.canvases, &canvases) {
+            return false;
+        }
+        let previous = std::mem::replace(&mut self.constraints_.canvases, canvases);
+        if let Some(tree) = self.tree_.as_mut() {
+            let _scope = crate::internal::layout_pass_scope::LayoutPassScope::new(
+                &self.algorithms_,
+                &self.objects_,
+            );
+            let mut before =
+                crate::internal::layout_object_builder::PaintResourceFacts::FromConstraintSpace(
+                    &self.constraints_,
+                );
+            before.canvases = &previous[..];
+            let after =
+                crate::internal::layout_object_builder::PaintResourceFacts::FromConstraintSpace(
+                    &self.constraints_,
+                );
+            tree.InvalidatePaintResourceClients(&before, &after);
+        }
+        PaintFragmentCursor::AdvancePrePaintInvalidationEpoch();
+        let canvases = Arc::clone(&self.constraints_.canvases);
+        self.refresh_resident_document_resources(|resources| resources.canvases = canvases);
+        true
+    }
+
+    /// The resident Paint publication's document resources follow a
+    /// resource-only input change in place (the Document / LocalFrameView
+    /// facts Blink's painters read live); the result's geometry and
+    /// FragmentData stay. A layout-only publication carries no catalogs.
+    fn refresh_resident_document_resources(
+        &self,
+        update: impl FnOnce(&mut crate::fragment_tree::PaintResources),
+    ) {
+        if self.output_kind != LayoutUpdateKind::Paint {
+            return;
+        }
+        let Some(state) = self
+            .fragments
+            .as_ref()
+            .and_then(|fragments| fragments.PaintState::<LayoutPaintState>())
+        else {
+            return;
+        };
+        let Some(current) = state.DocumentResources() else {
+            return;
+        };
+        let mut next = (**current).clone();
+        update(&mut next);
+        state.SetDocumentResources(Arc::new(next));
+    }
+
+    /// Whether the last accepted `ImagesChanged` needed layout (the image
+    /// geometry changed) rather than only paint.
+    pub fn LastImagesChangeNeedsLayout(&self) -> bool {
+        self.last_images_change_needs_layout_
     }
 }
 

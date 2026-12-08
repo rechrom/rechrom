@@ -96,6 +96,24 @@ pub enum Until {
         offset_only: bool,
         refresh_cull_rect: bool,
     },
+    /// LocalFrameView::UpdateLayout up to `kind`'s target with Layout
+    /// choosing its own scope (layout_base `UpdateSettled`):
+    /// `LayoutUpdateKind::Layout` is kLayoutClean (Document::
+    /// UpdateStyleAndLayout), `LayoutUpdateKind::Paint` the layout step of
+    /// the rendering lifecycle (RunStyleAndLayoutLifecyclePhases). Layout
+    /// picks the targeted paint-only input refresh (pending paint-only
+    /// styles, animated paint styles), the clean early return, or a layout
+    /// that starts with the provisional font pass; the caller only loops
+    /// while [`LayoutUpdateResult::font_pending`] (completing the system
+    /// font queries and applying the font invalidation in between).
+    ///
+    /// R11 wave 1: this replaces `LayoutClean`, `PrePaint`, `Provisional`
+    /// and `FinishProvisional`, which are removed in wave 2
+    /// (`Settled(Layout)` / `Settled(Paint)` then take the `LayoutClean` /
+    /// `PrePaint` names). `PaintInputs` stays only behind
+    /// `dom::DOMLayoutMutations::{UpdatePaintInputs,
+    /// UpdateAnimatedPaintInputs}` until their callers rely on `Settled`.
+    Settled(layout_base::layout_boundary_support::LayoutUpdateKind),
 }
 
 /// What [`LayoutEngine::Update`] did.
@@ -111,6 +129,10 @@ pub struct LayoutUpdateResult {
     /// `Until::Scroll` only: retained geometry or a refreshed layout, and
     /// the fallback reason when the retained-geometry path was not taken.
     pub scroll: Option<ScrollLayoutResult>,
+    /// `Until::Settled` only: the provisional pass left system-font queries
+    /// for the embedding to complete; nothing was published, and the caller
+    /// calls `Update` again after completing them.
+    pub font_pending: bool,
 }
 
 impl LayoutUpdateResult {
@@ -119,6 +141,7 @@ impl LayoutUpdateResult {
         Self {
             updated,
             scroll: None,
+            font_pending: false,
         }
     }
 }
@@ -146,11 +169,33 @@ impl LayoutEngine {
     ) -> LifecycleInvalidation {
         let _lease = DocumentLease::new(document);
         let invalidation = MutationInvalidation(&mutation);
-        if self.engine.ApplyMutation(mutation) {
-            invalidation
-        } else {
-            LifecycleInvalidation::NONE
+        let images = matches!(mutation, LayoutMutation::ImagesChanged(_));
+        if !self.engine.ApplyMutation(mutation) {
+            return LifecycleInvalidation::NONE;
         }
+        // LayoutImage::ImageChanged (layout_image.cc:139-196): only an
+        // intrinsic-size change needs layout; new content repaints.
+        if images && !self.engine.LastImagesChangeNeedsLayout() {
+            return LifecycleInvalidation::PAINT;
+        }
+        invalidation
+    }
+
+    /// LocalFrameView::EnqueueScrollEvents (core/frame/local_frame_view.cc)
+    /// after a layout: every resident PaintLayerScrollableArea whose offset
+    /// a clamping or scroll-anchoring update changed
+    /// (PaintLayerScrollableArea::UpdateScrollOffset with kClamping /
+    /// kAnchoring, paint_layer_scrollable_area.cc:427-509) enqueues its
+    /// scroll event on `document` (EnqueueScrollEventIfNeeded ->
+    /// Document::EnqueueScrollEventForNode). This is not a new scroll
+    /// request and invalidates nothing. Returns the moved scrollers, whose
+    /// offsets the completed layout already published.
+    pub fn EnqueueScrollEvents(&self, document: &LayoutDocument) -> Vec<u64> {
+        let moved = self.engine.TakeScrollEventTargets();
+        moved
+            .into_iter()
+            .filter(|&node_id| document.EnqueueScrollEventForScroller(node_id))
+            .collect()
     }
 
     /// Elements whose layout subtree a document detach destroyed.
@@ -168,6 +213,30 @@ fn MutationInvalidation(mutation: &LayoutMutation<'_>) -> LifecycleInvalidation 
         // environment inputs -> LayoutView::SetNeedsLayout
         // (local_frame_view.cc).
         LayoutMutation::Constraints(_) => LifecycleInvalidation::LAYOUT,
+        // LocalFrameView::SetLayoutSizeInternal -> Document::
+        // LayoutViewportWasResized -> LayoutView::SetNeedsLayout
+        // (local_frame_view.cc:4075-4085).
+        LayoutMutation::SetLayoutSize { .. } => LifecycleInvalidation::LAYOUT,
+        // Page::SetDeviceScaleFactor / Settings change ->
+        // Page::SettingsChanged -> LayoutView::SetNeedsLayout for every frame
+        // (page.cc).
+        LayoutMutation::SetFrameEnvironment(_) => LifecycleInvalidation::LAYOUT,
+        // Document::SetCompatibilityMode: a mode change before the body is
+        // laid out changes quirks layout (document.cc).
+        LayoutMutation::CompatibilityModeChanged(_) => LifecycleInvalidation::LAYOUT,
+        // Fullscreen::FullscreenElementChanged -> LayoutView /
+        // PaintLayerScrollableArea user-scrollability (fullscreen.cc).
+        LayoutMutation::FullscreenElementChanged { .. } => LifecycleInvalidation::LAYOUT,
+        // ImageResourceContent::NotifyObservers -> LayoutImage::ImageChanged:
+        // LAYOUT for an intrinsic-size change, PAINT otherwise (refined in
+        // `Apply` after the engine compared the geometry).
+        LayoutMutation::ImagesChanged(_) => LifecycleInvalidation::LAYOUT,
+        // HTMLCanvasElement::DidDraw -> LayoutHTMLCanvas::InvalidatePaint
+        // (layout_html_canvas.cc:99-112).
+        LayoutMutation::CanvasesChanged(_) => LifecycleInvalidation::PAINT,
+        // CSSFontSelector::FontsNeedUpdate -> Document::FontsNeedUpdate ->
+        // LayoutView::InvalidateSubtreeLayoutForFontUpdates.
+        LayoutMutation::FontCatalogChanged => LifecycleInvalidation::LAYOUT,
         // FontFallbackList invalidation -> Document::FontsNeedUpdate ->
         // LayoutObject::SetNeedsLayoutAndIntrinsicWidthsRecalc on shaped text
         // (font_face_cache.cc, layout_text.cc InvalidateSubtreeLayoutForFontUpdates).
@@ -294,6 +363,15 @@ impl LayoutEngine {
                 LayoutUpdateResult {
                     updated: scroll.update.is_some(),
                     scroll: Some(scroll),
+                    font_pending: false,
+                }
+            }
+            Until::Settled(kind) => {
+                let settled = self.engine.UpdateSettled(kind);
+                LayoutUpdateResult {
+                    updated: settled.updated,
+                    scroll: None,
+                    font_pending: settled.font_pending,
                 }
             }
         }

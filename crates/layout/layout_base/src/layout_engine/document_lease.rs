@@ -39,6 +39,11 @@ use std::marker::PhantomData;
 
 /// The Document type the lifecycle doors lease (`dom_node::Document`).
 pub use dom_node::PersistentDocument as LayoutDocument;
+/// The leased Document's lifecycle (Document::Lifecycle()), which the
+/// lifecycle owners past Layout advance themselves: PrePaint and Paint move
+/// it through kInPrePaint .. kPaintClean (LocalFrameView::
+/// RunPrePaintLifecyclePhase / RunPaintLifecyclePhase).
+pub use dom_node::document_lifecycle::{DocumentLifecycle, LifecycleState};
 
 thread_local! {
     // The open leases on this sequence, innermost last. Usually one entry;

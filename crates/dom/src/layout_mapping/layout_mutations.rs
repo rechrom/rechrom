@@ -3,7 +3,9 @@
 use crate::{Document, UserInteractionState, DOM};
 use layout::values::LayoutEditingState;
 use layout::values::{CompatibilityMode as LayoutCompatibilityMode, ConstraintSpace, Offset};
+use layout::lifecycle::{PrePaintInputUpdate, Until};
 use layout::mutation::LayoutMutation;
+use layout::LayoutEngine;
 use std::rc::Rc;
 
 // DOM owns style/input state. Chromium tree ownership and application of these
@@ -54,7 +56,33 @@ pub trait DOMLayoutMutations {
         state: Rc<LayoutEditingState>,
         receive: impl FnMut(&Document, LayoutMutation<'_>),
     );
+    /// R11: removed in wave 2 with `LayoutMutation::Constraints`; the
+    /// compatibility mode reaches Layout through `UpdateLayoutTree`.
     fn EmitConstraints(&self, space: &ConstraintSpace, receive: impl FnMut(&Document, LayoutMutation<'_>));
+    /// Document::UpdateStyleAndLayoutTree's layout-tree stage on the frame's
+    /// LayoutEngine (document.cc:2625-2672 -> StyleEngine::RebuildLayoutTree,
+    /// Element::RebuildLayoutTree / AttachLayoutTree through
+    /// LayoutTreeBuilder): the document mode Layout reads, then the
+    /// element-local style inputs and attachment, then the detach effects.
+    fn UpdateLayoutTree(&mut self, engine: &mut LayoutEngine, interaction: &UserInteractionState);
+    /// Document::Shutdown -> Document::DetachLayoutTree on the frame's
+    /// LayoutEngine, with the detach effects recorded on the Document.
+    fn DetachLayoutTreeFromEngine(&self, engine: &mut LayoutEngine);
+    /// The paint-only style lifecycle (LocalFrameView::UpdateLifecyclePhases
+    /// without layout): Element::RecalcOwnStyle's paint-only
+    /// LayoutObject::SetStyle (diff.NeedsPaintInvalidationOnly ->
+    /// SetNeedsPaintPropertyUpdate) for the pending paint-style elements on
+    /// the resident result, or, when an input cannot be applied in place,
+    /// the layout-tree stage and the document-wide paint-input export.
+    /// Returns whether the resident result is current for PrePaint; false
+    /// means the caller must run layout.
+    fn UpdatePaintInputs(&mut self, engine: &mut LayoutEngine, interaction: &UserInteractionState) -> bool;
+    /// Compositor-friendly animated paint styles (`LayoutMutation::
+    /// PaintStyle`) for `nodes`, sampled this animation batch, on the
+    /// resident result. Any missing or geometry-dirty object rejects the
+    /// whole update. Returns whether the resident result is current for
+    /// PrePaint.
+    fn UpdateAnimatedPaintInputs(&self, engine: &mut LayoutEngine, nodes: &[u64]) -> bool;
 }
 
 impl DOMLayoutMutations for DOM {
@@ -361,6 +389,130 @@ impl DOMLayoutMutations for DOM {
             }
         };
         receive(self.GetDocument(), LayoutMutation::Constraints(&resolved));
+    }
+
+    fn UpdateLayoutTree(&mut self, engine: &mut LayoutEngine, interaction: &UserInteractionState) {
+        let _trace = browser_tracing::span("layout", "Document.UpdateLayoutTree");
+        // Attachment is part of the synchronous style/layout lifecycle,
+        // including forced layout from script. Its per-node LayoutHeapScopes
+        // must not run a stop-the-world collection at each exit: allocation
+        // pressure requests collection and the owner services it from a
+        // low-priority turn (cppgc's scheduled-GC boundary).
+        let mut heap_scope = foundation::LayoutHeapScope::new();
+        heap_scope.DeferCollection();
+        // Document::SetCompatibilityMode is parser-owned document state that
+        // LayoutView reads; Layout rejects an unchanged mode.
+        engine.Apply(
+            self.GetDocument(),
+            LayoutMutation::CompatibilityModeChanged(LayoutCompatibilityModeOf(self.GetDocument())),
+        );
+        self.EmitLayoutMutations(interaction, |document, mutation| {
+            !engine.Apply(document, mutation).is_empty()
+        });
+        RecordLayoutDetachEffects(engine, self);
+    }
+
+    fn DetachLayoutTreeFromEngine(&self, engine: &mut LayoutEngine) {
+        self.DetachLayoutTree(|document, mutation| {
+            engine.Apply(document, mutation);
+        });
+        RecordLayoutDetachEffects(engine, self);
+    }
+
+    fn UpdatePaintInputs(&mut self, engine: &mut LayoutEngine, interaction: &UserInteractionState) -> bool {
+        let mut trace = browser_tracing::span("layout", "Document.UpdatePaintInputs");
+        let mut heap_scope = foundation::LayoutHeapScope::new();
+        heap_scope.DeferCollection();
+        let state = self.GetDocument().StyleState();
+        let mut nodes = Vec::new();
+        let mut area_images = Vec::new();
+        // ImagePainter reads the focused HTMLAreaElement through its
+        // LayoutImage. A style/focus change on the display:none area
+        // therefore notifies the associated image's LayoutImage
+        // (LayoutImage::AreaElementFocusChanged), not an invented area box.
+        for id in state.paint_style_nodes.iter().copied() {
+            if let Some(image) = self.GetDocument().ImageMapImageForAreaId(id) {
+                if self.GetDocument().ImageMapAreaHasPotentialPath(id) && !area_images.contains(&image) {
+                    area_images.push(image);
+                }
+                continue;
+            }
+            if !nodes.contains(&id) {
+                nodes.push(id);
+            }
+        }
+        trace.set("requires_export", state.paint_style_requires_export as u8 as f64);
+        trace.set("input_nodes", nodes.len() as f64);
+        // Pending SVG resource invalidations (Document::
+        // InvalidatePendingSVGResources) are delivered by EmitLayoutMutations.
+        let targeted = !state.paint_style_requires_export
+            && !self.GetDocument().HasPendingSVGResourceInvalidations()
+            && area_images.is_empty()
+            && !nodes.is_empty()
+            && nodes.iter().all(|&id| {
+                self.EmitPaintInputs(id, interaction, |document, mutation| {
+                    !engine.Apply(document, mutation).is_empty()
+                })
+            })
+            && engine
+                .Update(self.GetDocument(), Until::PaintInputs(PrePaintInputUpdate::PendingNodes))
+                .updated;
+        if targeted {
+            return true;
+        }
+        for image in area_images {
+            self.EmitGeometryInput(image, interaction, |document, mutation| {
+                !engine.Apply(document, mutation).is_empty()
+            });
+        }
+        self.EmitLayoutMutations(interaction, |document, mutation| {
+            !engine.Apply(document, mutation).is_empty()
+        });
+        RecordLayoutDetachEffects(engine, self);
+        engine
+            .Update(self.GetDocument(), Until::PaintInputs(PrePaintInputUpdate::Document))
+            .updated
+    }
+
+    fn UpdateAnimatedPaintInputs(&self, engine: &mut LayoutEngine, nodes: &[u64]) -> bool {
+        let _trace = browser_tracing::span("layout", "Document.UpdateAnimatedPaintInputs");
+        if nodes.is_empty() {
+            return false;
+        }
+        for &node_id in nodes {
+            let mut applied = false;
+            if !self.EmitPaintStyle(node_id, |document, mutation| {
+                applied = !engine.Apply(document, mutation).is_empty();
+            }) || !applied
+            {
+                return false;
+            }
+        }
+        engine
+            .Update(self.GetDocument(), Until::PaintInputs(PrePaintInputUpdate::AnimatedNodes))
+            .updated
+    }
+}
+
+/// Document::SetCompatibilityMode's value as LayoutView reads it
+/// (Document::InQuirksMode / InLimitedQuirksMode).
+fn LayoutCompatibilityModeOf(document: &Document) -> LayoutCompatibilityMode {
+    match document.GetCompatibilityMode() {
+        crate::persistent_document::CompatibilityMode::kNoQuirks => LayoutCompatibilityMode::kStandards,
+        crate::persistent_document::CompatibilityMode::kLimitedQuirks => {
+            LayoutCompatibilityMode::kLimitedQuirks
+        }
+        crate::persistent_document::CompatibilityMode::kQuirks => LayoutCompatibilityMode::kQuirks,
+    }
+}
+
+/// The elements whose layout subtree a tree update or detach destroyed are
+/// recorded on the Document's attribute lifecycle
+/// (Element::DetachLayoutTree's effects).
+fn RecordLayoutDetachEffects(engine: &mut LayoutEngine, owner: &DOM) {
+    let queue = owner.GetDocument().AttributeLifecycle();
+    for id in engine.TakeDetachedElements() {
+        queue.RecordElementLayoutDetached(id);
     }
 }
 
