@@ -20,7 +20,6 @@ pub use crate::interaction_contract::{
     InteractionResult, InteractionStateMutation, PreparedFormSubmission,
 };
 pub use crate::native_interaction::InteractionError;
-pub use crate::scrolling_unit::blocking_wheel_event_regions::BlockingWheelEventRegions;
 pub use crate::scrolling_unit::wheel_dom_acknowledgement::{
     WheelDOMAcknowledgement, WheelDOMAcknowledgements,
 };

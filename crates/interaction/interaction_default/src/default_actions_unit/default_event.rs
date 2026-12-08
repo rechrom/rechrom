@@ -5,9 +5,7 @@
 //! make their one write (Event::SetDefaultHandled) on it directly; no copy of
 //! the event is taken or written back.
 
-use interaction_event_dispatch::core::dom::events::{
-    event::EventRef, node_event_targets::DomEventTargets,
-};
+use interaction_event_dispatch::core::dom::events::event::EventRef;
 
 /// The modifier keys of a UIEventWithKeyState (altKey, ctrlKey, metaKey,
 /// shiftKey).
@@ -22,12 +20,11 @@ pub struct EventModifiers {
 #[derive(Clone, Copy)]
 pub struct DefaultEvent<'e> {
     event: &'e EventRef,
-    targets: &'e DomEventTargets,
 }
 
 impl<'e> DefaultEvent<'e> {
-    pub fn new(event: &'e EventRef, targets: &'e DomEventTargets) -> Self {
-        Self { event, targets }
+    pub fn new(event: &'e EventRef) -> Self {
+        Self { event }
     }
 
     pub fn Native(&self) -> &'e EventRef {

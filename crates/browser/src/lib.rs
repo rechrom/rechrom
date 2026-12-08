@@ -635,5 +635,3 @@ mod viewport_font_tests;
 
 #[cfg(test)]
 mod location_navigation_tests;
-
-pub mod storage_partition;

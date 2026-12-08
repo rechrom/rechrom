@@ -24,7 +24,7 @@ use super::mouse_event::{
 };
 pub use super::pointer_event_init::PointerEventInit;
 use super::pointer_event_util::PointerEventUtil;
-use super::ui_event::{AbstractViewRef, UIEvent, UIEventInterface};
+use super::ui_event::{UIEvent, UIEventInterface};
 use super::ui_event_with_key_state::{UIEventWithKeyState, UIEventWithKeyStateInterface};
 
 // Source: pointer_event.h:135-137; pointer_event.cc:63-71,155-160

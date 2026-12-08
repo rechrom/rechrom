@@ -449,25 +449,8 @@ impl NativeSelectionEffects {
                 .SetStartNewKillRingSequence(true);
         }
     }
-    pub(crate) fn DidChangeSelectionAfterCommand(&self, is_caret: bool) {
-        self.Emit(FrameSelectionEffect::DidChangeSelectionAfterCommand { is_caret });
-    }
     pub(crate) fn GetEditorFrameClient(&self) -> Option<Rc<dyn EditorFrameClient>> {
         self.host.EditorFrameClient()
-    }
-    pub(crate) fn HandleAXEditableTextContentChanged(&self, anchor: Option<&FrameSelectionValue>) {
-        self.Emit(FrameSelectionEffect::HandleAXEditableTextContentChanged {
-            anchor: anchor.and_then(|v| v.0),
-        });
-    }
-    pub(crate) fn SpellCheckerRespondToChangedContents(&self) {
-        self.Emit(FrameSelectionEffect::SpellCheckerRespondToChangedContents);
-    }
-    pub(crate) fn SpellCheckerRespondToChangedSelection(&self) {
-        self.Emit(FrameSelectionEffect::SpellCheckerRespondToChangedSelection);
-    }
-    pub(crate) fn FrameClientDidChangeContents(&self) {
-        self.Emit(FrameSelectionEffect::FrameClientDidChangeContents);
     }
     /// LocalDOMWindow::CurrentEvent()'s type (frame_selection.cc:269-290).
     /// The frame's Window does not expose its current event to

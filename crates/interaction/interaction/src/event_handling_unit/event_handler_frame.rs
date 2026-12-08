@@ -130,10 +130,6 @@ impl PageEventHandlerFrameDomain {
     pub(crate) fn new(host: FrameHostBinding, page: Rc<PageInputControllers>) -> Self {
         Self { host, page }
     }
-    /// The frame's own identity in the frame tree.
-    pub(crate) fn Frame(&self) -> InteractionFrameId {
-        self.host.frame
-    }
     /// Page::MainFrame (the local root).
     fn Root(&self) -> InteractionFrameId {
         self.host.host.Root()
@@ -495,9 +491,6 @@ impl PageEventHandlerFrame {
     /// Whether this frame was constructed over these owners.
     pub fn IsConstructedWith(&self, owners: &PageEventHandlerFrameOwners) -> bool {
         self.owners.Same(owners)
-    }
-    pub fn Nodes(&self) -> &Rc<PageEventHandlerNodes> {
-        &self.nodes
     }
     /// The EventTarget of a node of any local frame, named by the node's
     /// own frame (binding it to the input first).
@@ -1032,17 +1025,6 @@ impl PageEventHandlerNodes {
     /// Whether the node belongs to this frame's Document.
     pub fn OwnsNode(&self, node: &dom::Node) -> bool {
         node.ArenaId() == self.targets.DocumentOwner().borrow().GetDocument().ArenaId()
-    }
-    pub fn NodeForId(&self, id: u64) -> Option<dom::Node> {
-            let owner = self.targets.DocumentOwner();
-            let owner = owner.borrow();
-            let document = owner.GetDocument();
-            document.FindNodeById(id).map(|index| document.NodeHandle(index))
-        }
-    pub fn NodeForTarget(&self, target: &EventTargetRef) -> Option<dom::Node> {
-        // EventTarget::ToNode; the hit-testing Node is still built from the
-        // node id (seam until round B2).
-        self.NodeForId(target.ToNode()?.Id())
     }
     pub fn EventTarget(&self, node: &dom::Node) -> Option<EventTargetRef> {
         if !self.OwnsNode(node) {

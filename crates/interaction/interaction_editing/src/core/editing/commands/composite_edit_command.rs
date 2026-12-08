@@ -1025,7 +1025,7 @@ use super::{
     insert_list_command::Ordered,
     paragraph_cloning::{self, AtEdge},
     replace_selection_command::{
-        ReplaceSelectionCommand, ReplaceSelectionOptions, ReplacementFragment,
+        ReplaceSelectionCommand, ReplaceSelectionOptions,
     },
 };
 

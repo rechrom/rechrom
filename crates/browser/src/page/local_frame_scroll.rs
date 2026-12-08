@@ -50,11 +50,6 @@ impl InteractionScrollOwner {
     pub(super) fn Main(page: &PageState) -> Self {
         Self(FrameDocumentRef::Main(page))
     }
-    /// The main frame's owners of the Page behind `page` (inert once the
-    /// Page is gone).
-    pub(super) fn MainFromWeak(page: &Weak<PageState>) -> Self {
-        Self(FrameDocumentRef::MainFromWeak(page))
-    }
     /// EventHandlerRegistry's blocking wheel targets of the frame's Window
     /// bindings, retained on its Document while the bindings' registry
     /// invalidation reaches that Document (`ConnectDOMBindings`).
@@ -123,7 +118,6 @@ impl InteractionScrollOwner {
             // The frame's own Document repaints its registry and asks its
             // frame for an update (PageAnimator::ScheduleVisualUpdate).
             if let (Some(frame), Some(doc)) = (owner.Frame(), owner.Doc()) {
-                doc.blocking_wheel_registry_dirty.set(true);
                 doc.document.borrow_mut().InvalidatePaint();
                 frame.ScheduleVisualUpdate();
             }
@@ -412,45 +406,6 @@ impl FrameDocument {
     }
 }
 impl FrameTree {
-    pub(super) fn HasBlockingWheelListener(&self) -> bool {
-        self.frames.borrow().values().any(|frame| {
-            let Some(runtime) = frame.runtime.borrow().clone() else {
-                return false;
-            };
-            runtime
-                .Window()
-                .is_some_and(|window| {
-                    window
-                        .web_api
-                        .DOMBindings()
-                        .borrow()
-                        .HasBlockingListener("wheel")
-                })
-        })
-    }
-    pub(super) fn BlockingWheelListenerTargets(&self) -> (Vec<(u64, Vec<u64>)>, bool) {
-        let mut selected = Vec::new();
-        let mut pending = false;
-        let frames = self.frames.borrow().values().cloned().collect::<Vec<_>>();
-        for frame in frames {
-            let Some(runtime) = frame.runtime.borrow().clone() else {
-                continue;
-            };
-            let window = runtime.Window();
-            let Some(window) = window else { continue };
-            let targets = window
-                .web_api
-                .DOMBindings()
-                .borrow()
-                .BlockingListenerTargets("wheel");
-            if targets.is_empty() {
-                continue;
-            }
-            pending |= runtime.blocking_wheel_registry_dirty.get();
-            selected.push((frame.state.Identity(), targets));
-        }
-        (selected, pending)
-    }
     pub(super) fn ReflectCompositorScrollElement(
         &self,
         element: foundation::CompositorElementId,

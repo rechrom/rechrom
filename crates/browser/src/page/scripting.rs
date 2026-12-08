@@ -10,14 +10,6 @@ use script_runner::{
 mod owners;
 pub(super) use owners::MainWindowEffects;
 
-/// Script-side values needed when installing a document's interaction facade.
-pub(super) struct PageScriptInteractionEnvironment {
-    pub executor: javascript::script_engine::ScriptExecutorHandle,
-    pub bindings: Rc<RefCell<DOMJavaScriptBindings>>,
-    pub script: Rc<RefCell<ScriptEngine>>,
-    pub window: Rc<RefCell<WindowJavaScriptBindings>>,
-}
-
 pub(super) struct PageScripts {
     script: Rc<RefCell<ScriptEngine>>,
     owners: Rc<owners::PageWindowScriptSnapshot>,
@@ -70,22 +62,6 @@ impl PageScripts {
                 .borrow()
                 .MemoryDiagnostics(),
         )
-    }
-    pub(super) fn HasBlockingWheelListener(&self) -> bool {
-        self.owners
-            .window
-            .web_api
-            .DOMBindings()
-            .borrow()
-            .HasBlockingListener("wheel")
-    }
-    pub(super) fn BlockingWheelListenerTargets(&self) -> Vec<u64> {
-        self.owners
-            .window
-            .web_api
-            .DOMBindings()
-            .borrow()
-            .BlockingListenerTargets("wheel")
     }
     // cpp: browser/browser.cc:610-737
     pub(super) fn new(
@@ -141,8 +117,9 @@ impl PageScripts {
             flush_dynamic_scripts: None,
         }
     }
-    pub(super) fn InteractionEnvironment(&self) -> PageScriptInteractionEnvironment {
-        self.owners.InteractionEnvironment()
+    #[cfg(test)]
+    pub(super) fn WindowBindingsForTesting(&self) -> Rc<RefCell<WindowJavaScriptBindings>> {
+        self.owners.window.web_api.WindowBindings().clone()
     }
     pub(super) fn Engine(&self) -> ::interaction::Interaction<'static> {
         self.owners.window.interaction.Engine().clone()
@@ -346,21 +323,6 @@ impl PageScripts {
                 let _trace = browser_tracing::span("task", "Page.FlushTaskRegistrations");
                 flush_dynamic_scripts();
             }));
-    }
-    #[cfg(test)]
-    pub(super) fn DrainImageEventTasks(&mut self) {
-        while self.owners.state.MainDocument().HasPendingImageEvents() {
-            self.FlushTasks();
-            let client = self.owners.state.client.clone();
-            let mut script = self.script.borrow_mut();
-            let (runtime, realm) = script.RuntimeAndRealm();
-            self.owners
-                .window
-                .web_api
-                .RunTaskTurn(runtime, realm, 0.0, &mut |error| {
-                    client.borrow_mut().DidReportScriptError(error)
-                });
-        }
     }
     pub(super) fn FlushTasks(&self) {
         if let Some(flush) = &self.flush_dynamic_scripts {

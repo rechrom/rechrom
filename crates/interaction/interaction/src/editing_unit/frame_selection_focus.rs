@@ -27,7 +27,7 @@ use interaction_editing::core::editing::{
 };
 use interaction_focus::core::frame::local_frame_focus::LocalFrameFocus;
 use interaction_focus::core::page::focus_controller::FocusDispatchScope;
-use interaction_hit_testing::frame::{FrameHost, FrameTreeView, LifecycleTarget};
+use interaction_hit_testing::frame::LifecycleTarget;
 
 use crate::frame::FrameUnits;
 use crate::ownership::InteractionDocument;

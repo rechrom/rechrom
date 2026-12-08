@@ -41,7 +41,7 @@ use super::{
 };
 
 use crate::core::editing::{
-    position::{Position, PositionDOM, PositionWithAffinity, TextAffinity},
+    position::{Position, PositionWithAffinity, TextAffinity},
     text_offset_mapping::{IsDescendantOf, NextSkippingChildren},
     visible_position::VisiblePosition,
 };

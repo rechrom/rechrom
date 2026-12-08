@@ -10,7 +10,7 @@ use super::{
         ResidentNativeHitTestSource,
     },
 };
-use foundation::{PhysicalOffset, PhysicalRect};
+use foundation::PhysicalOffset;
 
 /// These are the source LocalFrameView admission facts, read under its query
 /// lease. A remote frame has no LocalFrameView and follows NoLocalFrame.

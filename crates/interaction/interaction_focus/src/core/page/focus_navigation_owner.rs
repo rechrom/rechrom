@@ -235,7 +235,6 @@ impl PageFocusNavigationActions {
 pub struct PageFocusNavigationSpecialOwners {
     document: DOMOwner,
     state: Rc<RefCell<UserInteractionState>>,
-    targets: Rc<DomEventTargets>,
     layout: Rc<LocalFrameFocus>,
     policy: FocusNavigationPolicy,
     frame_tree: Option<Rc<dyn FocusNavigationFrameTree>>,
@@ -245,7 +244,6 @@ impl PageFocusNavigationSpecialOwners {
     pub fn new(
         document: DOMOwner,
         state: Rc<RefCell<UserInteractionState>>,
-        targets: Rc<DomEventTargets>,
         layout: Rc<LocalFrameFocus>,
         policy: FocusNavigationPolicy,
         frame_tree: Option<Rc<dyn FocusNavigationFrameTree>>,
@@ -253,7 +251,6 @@ impl PageFocusNavigationSpecialOwners {
         Rc::new(Self {
             document,
             state,
-            targets,
             layout,
             policy,
             frame_tree,

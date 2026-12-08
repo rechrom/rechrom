@@ -20,7 +20,7 @@ use dom::{DOMNodeType, Element, UserInteractionState};
 
 use super::element::{StoreElementFocusedState, StoreFocusWithinUpToAncestor};
 use super::focus_params::FocusParams;
-use crate::core::page::focus_controller::{FocusController, FocusDispatchScope, FocusFrameRef};
+use crate::core::page::focus_controller::{FocusDispatchScope, FocusFrameRef};
 use crate::core::page::focus_navigation::{FocusNavigationNode, FocusNavigationTree};
 use crate::public::mojom::input::focus_type::FocusType;
 

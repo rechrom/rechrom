@@ -18,7 +18,7 @@ use layout_style::style::computed_style::ComputedStyle;
 
 use crate::frame::FrameUnits;
 use crate::frame_host::{
-    AssertNoFrameViewOpen, FrameClients, FrameHost, FrameHostBinding, FrameTask, FrameTaskType,
+    AssertNoFrameViewOpen, FrameClients, FrameHostBinding, FrameTask, FrameTaskType,
     LifecycleTarget,
 };
 use crate::ownership::InteractionDocument;

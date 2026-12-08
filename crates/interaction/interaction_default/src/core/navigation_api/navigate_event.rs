@@ -14,11 +14,11 @@ use crate::{
     bindings::core::v8::{promise_all, script_promise::*},
     core::dom::{
         abort_controller::AbortController,
-        abort_signal::{AbortSignal, AbortSignalContext},
+        abort_signal::AbortSignal,
     },
 };
 use interaction_event_dispatch::core::dom::events::event::{
-    Event, EventClock, EventInit, EventInterface, EventRef,
+    Event, EventInit, EventInterface, EventRef,
 };
 use std::{
     cell::{Cell, RefCell},

@@ -33,7 +33,6 @@ use interaction_scrolling::core::input::scroll_manager::ScrollEffectEmitter;
 use interaction_scrolling::core::input::scroll_manager::{ScrollManager, ScrollNodeRef};
 
 use crate::{
-    event_dispatch_unit::dom_event::DomEventTargets,
     interaction_contract::{InteractionDocument, ReadNode},
     event_dispatch_unit::dispatcher::{DispatchEventResult as PageDispatchEventResult, EventDispatcher},
     scroll::core::frame::local_frame_scroll::LocalFrameScrollOwners,
@@ -137,13 +136,12 @@ impl KeyboardManagerKeycodeConverter for PageKeyboardKeycodeConverter {
 /// used by wheel and logical scroll. It retains neither DOM nodes nor layout
 /// cursors; each key transaction resolves the current target and LayoutObject.
 pub struct PageKeyboardScrollNodesForPage {
-    targets: Rc<DomEventTargets>,
     scroll: Rc<LocalFrameScrollOwners>,
 }
 
 impl PageKeyboardScrollNodesForPage {
-    pub fn new(targets: Rc<DomEventTargets>, scroll: Rc<LocalFrameScrollOwners>) -> Rc<Self> {
-        Rc::new(Self { targets, scroll })
+    pub fn new(scroll: Rc<LocalFrameScrollOwners>) -> Rc<Self> {
+        Rc::new(Self { scroll })
     }
 }
 
@@ -376,7 +374,7 @@ impl PageKeyboardEventManagerFrameOwner {
             last_result: Rc::new(RefCell::new(PageDispatchEventResult::default())),
             error: self.error.clone(),
         });
-        let scroll_nodes = PageKeyboardScrollNodesForPage::new(targets.clone(), scroll.clone());
+        let scroll_nodes = PageKeyboardScrollNodesForPage::new(scroll.clone());
         let document = KeyboardDocument::new(
             dispatcher.KeyboardState(),
             targets,

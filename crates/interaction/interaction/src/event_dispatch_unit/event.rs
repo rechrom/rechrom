@@ -10,7 +10,7 @@
 pub use crate::event_dispatch_unit::dispatcher::editor_target_ranges::StaticRangeForInputEvent;
 
 use interaction_event_dispatch::core::dom::events::{
-    event::{EventRef, EventTargetRef},
+    event::EventRef,
     event_dispatcher::EventDispatchHook,
 };
 use interaction_event_dispatch::core::events::mouse_event::MouseNestedDispatch;
@@ -74,49 +74,6 @@ pub fn NextEventIdentity() -> u64 {
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
-// cpp: interaction/event.cc:125-163
-pub fn EventTypeName(r#type: EventType) -> &'static str {
-    match r#type {
-        EventType::kMouseMove => "mousemove",
-        EventType::kMouseDown => "mousedown",
-        EventType::kMouseUp => "mouseup",
-        EventType::kClick => "click",
-        EventType::kDoubleClick => "dblclick",
-        EventType::kContextMenu => "contextmenu",
-        EventType::kMouseEnter => "mouseenter",
-        EventType::kMouseLeave => "mouseleave",
-        EventType::kMouseOver => "mouseover",
-        EventType::kMouseOut => "mouseout",
-        EventType::kPointerMove => "pointermove",
-        EventType::kPointerRawUpdate => "pointerrawupdate",
-        EventType::kPointerDown => "pointerdown",
-        EventType::kPointerUp => "pointerup",
-        EventType::kPointerCancel => "pointercancel",
-        EventType::kPointerEnter => "pointerenter",
-        EventType::kPointerLeave => "pointerleave",
-        EventType::kWheel => "wheel",
-        EventType::kKeyDown => "keydown",
-        EventType::kKeyPress => "keypress",
-        EventType::kKeyUp => "keyup",
-        EventType::kCompositionStart => "compositionstart",
-        EventType::kCompositionUpdate => "compositionupdate",
-        EventType::kCompositionEnd => "compositionend",
-        EventType::kTextInput => "textInput",
-        EventType::kBeforeInput => "beforeinput",
-        EventType::kInput => "input",
-        EventType::kChange => "change",
-        EventType::kFocus => "focus",
-        EventType::kFocusIn => "focusin",
-        EventType::kBlur => "blur",
-        EventType::kFocusOut => "focusout",
-        EventType::kSubmit => "submit",
-        EventType::kReset => "reset",
-        EventType::kDOMContentLoaded => "DOMContentLoaded",
-        EventType::kReadyStateChange => "readystatechange",
-        EventType::kLoad => "load",
-        EventType::kCustom => "",
-    }
-}
 // cpp: interaction/event.h:92-108
 /// One listener-invocation step of a dispatch: the dispatched Blink Event
 /// itself (its identity is `EventRef::Identity`) and the target, current

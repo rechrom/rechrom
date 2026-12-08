@@ -30,7 +30,6 @@ use std::rc::Rc;
 
 use interaction_input::base::time::time::TimeTicks;
 
-use super::event_dispatch_result::DispatchEventResult;
 pub use super::event_init::EventInit;
 
 // Source: event.h:41-50,397-404

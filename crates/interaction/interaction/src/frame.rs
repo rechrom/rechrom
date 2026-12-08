@@ -13,9 +13,6 @@ use crate::{
 };
 use dom::InteractionStateMutation;
 use interaction_scrolling::core::input::event_handler::EventHandlerScrollRouting;
-use layout::values::Offset;
-use layout::result::PaintFragmentCursor;
-use layout::values::SelectionState;
 use std::{cell::RefCell, ops::Range, rc::Rc};
 
 pub use interaction_hit_testing::resident::point_queries::ResidentFragmentSource as InteractionFragmentSource;
@@ -234,10 +231,6 @@ impl<'a> Interaction<'a> {
             clock,
         )
     }
-    // cpp: interaction/interaction_engine.h:47-51
-    pub(crate) fn SetEventListenerDispatcher(&self, dispatcher: Option<EventListenerDispatcher<'a>>) {
-        *self.listeners.borrow_mut() = dispatcher;
-    }
     pub(crate) fn SetAnchorNavigationHost(
         &self,
         host: Option<
@@ -417,13 +410,6 @@ impl<'a> Interaction<'a> {
                 ));
             });
     }
-    pub(crate) fn ConsumeTransientUserActivation(&self) -> bool {
-        self.units.event_handling.source_input
-            .pointer_frame
-            .activation
-            .borrow_mut()
-            .ConsumeIfActive(self.units.event_dispatch.clock.Now())
-    }
     /// Installs EventHandler's retained MouseWheelEventManager. The manager
     /// owns target latching across wheel phases and retains the exact same
     /// ScrollManager owner used by the remaining translated input managers.
@@ -451,16 +437,14 @@ impl<'a> Interaction<'a> {
         scroll: Rc<crate::scroll::core::frame::local_frame_scroll::LocalFrameScrollOwners>,
         features: interaction_scrolling::core::input::mouse_wheel_event_manager::MouseWheelFeatures,
     ) -> bool {
-        let Some(dispatch_state) = self.units.event_dispatch.dispatch_state.borrow().as_ref().cloned() else {
+        if self.units.event_dispatch.dispatch_state.borrow().is_none() {
             return false;
-        };
-        let targets = dispatch_state.WheelTargetIdentity();
+        }
         let mouse = crate::scrolling_unit::FrameMouseScrollState::new(
             scroll.clone(),
-            targets.clone(),
             self.units.event_handling.source_input.mouse.clone(),
         );
-        let handler = scroll.LocalRootWheelEventHandler(targets, mouse, features);
+        let handler = scroll.LocalRootWheelEventHandler(mouse, features);
         *self.units.scrolling.native_scroll.borrow_mut() = Some(scroll);
         self.SetNativeWheelEventHandler(Some(handler));
         true
@@ -761,7 +745,6 @@ impl<'a> Interaction<'a> {
         let special = interaction_focus::core::page::focus_navigation_owner::PageFocusNavigationSpecialOwners::new(
             document.clone(),
             self.units.state.clone(),
-            targets.clone(),
             local_frame.clone(),
             policy,
             frame_tree.clone(),
@@ -790,11 +773,6 @@ impl<'a> Interaction<'a> {
             engine: self.clone(),
             document: state.Targets().DocumentOwner(),
         }))
-    }
-    pub(crate) fn FocusFrameOwner(
-        &self,
-    ) -> Option<interaction_focus::core::page::focus_controller::FocusFrameRef> {
-        Some(self.units.focus.focus_navigation.borrow().as_ref()?.Frame())
     }
     pub fn FocusLocalFrameEvents(
         &self,
@@ -1180,21 +1158,6 @@ impl<'a> Interaction<'a> {
     ) {
         self.units.editing.editor.ime_typing.editor.SetKillRing(ring);
     }
-    /// Execute the source Yank/YankAndSelect command in a synchronous native
-    /// dispatch scope. The command dispatcher selects this typed entry.
-    pub(crate) fn ExecuteYank(
-        &self,
-        document: &InteractionDocument,
-        select_inserted: bool,
-    ) -> Result<bool, crate::event_dispatch_unit::dispatcher::EditorCommandError> {
-        use interaction_editing::core::editing::commands::editor_command_table::EditingCommandType;
-        self.Dispatcher(document, None)
-            .ExecuteEditorCommand(if select_inserted {
-                EditingCommandType::YankAndSelect
-            } else {
-                EditingCommandType::Yank
-            })
-    }
     /// Document command entry shares the retained Editor and synchronous
     /// listener scope with native key/menu commands.
     pub fn DocumentEditorCommand(
@@ -1482,29 +1445,6 @@ impl<'a> Interaction<'a> {
             return None;
         }
         caret.Selection()
-    }
-    pub(crate) fn SetPopoverOpen(
-        &self,
-        document: &InteractionDocument,
-        node: u64,
-        open: bool,
-        source: Option<u64>,
-    ) -> Result<(), interaction_default::default_actions_unit::popup_lifecycle::PointerDomError> {
-        self.Dispatcher(document, None).PopupLifecycle().SetPopoverOpen(
-            node,
-            open,
-            source,
-        )
-    }
-
-    pub(crate) fn RequestDialogClose(
-        &self,
-        document: &InteractionDocument,
-        node: u64,
-    ) -> Result<(), interaction_default::default_actions_unit::popup_lifecycle::PointerDomError> {
-        self.Dispatcher(document, None).PopupLifecycle().RequestDialogClose(
-            node,
-        )
     }
     pub fn CreateScriptCloseWatcher(
         &self,

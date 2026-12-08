@@ -72,7 +72,7 @@ pub(crate) use event_dispatch_unit::{dispatcher as event_dispatcher, event};
 
 pub(crate) mod ownership {
     pub(crate) use crate::interaction_contract::{
-        Attribute, HasAttribute, InteractionDOMMutationEmitter, InteractionDocument, IsElement,
+        HasAttribute, InteractionDOMMutationEmitter, InteractionDocument,
         ReadNode,
     };
 }
@@ -81,5 +81,5 @@ pub(crate) use interaction_scrolling as scroll;
 
 /// Canonical selected cursor values; native cursor construction belongs to the host.
 pub(crate) mod cursor {
-    pub(crate) use crate::core::input::event_handler_cursor::{Cursor, CursorBitmap, CursorType};
+    pub(crate) use crate::core::input::event_handler_cursor::Cursor;
 }

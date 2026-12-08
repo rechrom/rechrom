@@ -88,7 +88,6 @@ pub fn CachedImage(
 /// offset), in the frame's absolute coordinates.
 pub fn AbsoluteBoundingBoxIncludingDescendants(
     layout: LayoutOutput<'_>,
-    document: &Rc<DomEventTargets>,
     node: &EventTargetRef,
 ) -> Option<gfx::Rect> {
     let object = layout.MouseCoordinateLayout(interaction_event_dispatch::core::dom::events::node_event_targets::HostTargetId(node)?)?;

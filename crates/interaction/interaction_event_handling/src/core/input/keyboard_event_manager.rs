@@ -842,8 +842,8 @@ impl<'scope> KeyboardEventManager<'scope> {
                     self.DefaultTabEventHandlerWithFocusScope(event, focus_scope);
                 }
                 KeyAction::Escape => self.DefaultEscapeEventHandler(event),
-                KeyAction::Enter => self.DefaultEnterEventHandler(event),
-                KeyAction::ImeSubmit => self.DefaultImeSubmitHandler(event),
+                KeyAction::Enter => self.DefaultEnterEventHandler(),
+                KeyAction::ImeSubmit => self.DefaultImeSubmitHandler(),
                 KeyAction::Navigation => {
                     self.DefaultNavigationKeyEventHandler(event, possible_focused_node)
                 }
@@ -854,7 +854,7 @@ impl<'scope> KeyboardEventManager<'scope> {
                 return;
             }
             if event.borrow().key() == "Enter" {
-                self.DefaultEnterEventHandler(event);
+                self.DefaultEnterEventHandler();
             } else if event.borrow().charCode() == ' ' as i32 {
                 self.DefaultSpaceEventHandler(event, possible_focused_node);
             }
@@ -863,7 +863,7 @@ impl<'scope> KeyboardEventManager<'scope> {
                 return;
             }
             if event.borrow().key() == "Enter" {
-                self.DefaultEnterEventHandler(event);
+                self.DefaultEnterEventHandler();
             }
             if event.borrow().keyCode() == self.last_scrolling_keycode_.get() {
                 let area = self
@@ -1026,7 +1026,7 @@ impl<'scope> KeyboardEventManager<'scope> {
     }
 
     // Source: keyboard_event_manager.cc:633-642
-    fn DefaultEnterEventHandler(&self, event: &KeyboardEventRef) {
+    fn DefaultEnterEventHandler(&self) {
         let Some(_page) = self.frame_.GetPage() else {
             return;
         };
@@ -1037,7 +1037,7 @@ impl<'scope> KeyboardEventManager<'scope> {
     }
 
     // Source: keyboard_event_manager.cc:644-653
-    fn DefaultImeSubmitHandler(&self, event: &KeyboardEventRef) {
+    fn DefaultImeSubmitHandler(&self) {
         let Some(_page) = self.frame_.GetPage() else {
             return;
         };

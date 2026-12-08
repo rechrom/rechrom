@@ -3309,3 +3309,51 @@ fn browser_frame_code_page_access_only_goes_down() {
         "frame code gained PageState / page-upgrade uses; reach the Page through the frame API (page/frame_api.rs): {over:?}"
     );
 }
+
+/// The main frame is an ordinary LocalFrame (Blink): page code branches on
+/// `IsMainFrame()` only where Blink does (VisualViewport, outermost main
+/// frame, page scale, top-level navigation and session history). Each
+/// file's count may only go down; a new branch needs that Blink reason and
+/// a raised entry here.
+#[test]
+fn browser_main_frame_branches_only_go_down() {
+    const ALLOWED: &[(&str, usize)] = &[
+        ("page/frame_api.rs", 3),
+        ("page/frame_client.rs", 2),
+        ("page/frame_view_host.rs", 4),
+        ("page/local_frame_input.rs", 7),
+        ("page/local_frame_navigation.rs", 1),
+        ("page/local_frame_scroll.rs", 1),
+        ("page/mouse_autoscroll.rs", 2),
+        ("page/navigation_api.rs", 2),
+        ("page/navigation_api/anchor_navigation.rs", 2),
+        ("page/pointer_scroll_controls.rs", 1),
+    ];
+    let src = root().join("crates/browser/src");
+    let mut files = Vec::new();
+    rust_files(&src, &mut files);
+    let mut over = Vec::new();
+    for path in files {
+        let relative = path.strip_prefix(&src).unwrap().to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/");
+        if relative.contains("test") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).expect("read source");
+        let count: usize = text
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .map(|line| line.matches("IsMainFrame()").count())
+            .sum();
+        let allowed = ALLOWED
+            .iter()
+            .find(|(file, _)| *file == relative)
+            .map_or(0, |(_, n)| *n);
+        if count > allowed {
+            over.push(format!("{relative}: {count} (allowed {allowed})"));
+        }
+    }
+    assert!(
+        over.is_empty(),
+        "new main-frame branches in crates/browser/src; the main frame is an ordinary LocalFrame (branch only where Blink does): {over:?}"
+    );
+}

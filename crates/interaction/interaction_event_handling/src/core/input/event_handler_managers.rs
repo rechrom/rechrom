@@ -328,9 +328,6 @@ impl FrameGestureHit {
     pub(crate) fn new(result: Hit, frame: Rc<FrameGestureHitResolver>) -> Self {
         Self { result, frame }
     }
-    pub(crate) fn Frame(&self) -> &Rc<FrameGestureHitResolver> {
-        &self.frame
-    }
     pub fn InnerNode(&self) -> Option<EventTargetRef> {
         self.frame.EventTarget(self.result.InnerNode().copied())
     }

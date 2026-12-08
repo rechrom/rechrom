@@ -308,9 +308,8 @@ impl DragSourceContext for FrameMouseDrag<'_, '_> {
         self.WithLayout(|layout| mouse_drag_layout::CachedImage(layout, &document, node))
     }
     fn BoundingBoxIncludingDescendants(&self, n: &EventTargetRef) -> Option<gfx::Rect> {
-        let document = self.Document();
         let rect = self.WithLayout(|layout| {
-            mouse_drag_layout::AbsoluteBoundingBoxIncludingDescendants(layout, &document, n)
+            mouse_drag_layout::AbsoluteBoundingBoxIncludingDescendants(layout, n)
         })?;
         // LocalFrameView::ConvertToRootFrame.
         self.dispatcher.View()?.ConvertToRootFrame(rect)

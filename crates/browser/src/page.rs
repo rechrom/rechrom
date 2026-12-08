@@ -7,7 +7,6 @@
 pub(crate) mod canvas_2d;
 use paint::artifact::DocumentImageContainerRecords as _;
 use dom::DOMLayoutMutations as _;
-use crate::interaction_services::PageInteraction;
 mod main_compositor_effect;
 pub(crate) mod lifecycle;
 mod frame_document;
@@ -70,7 +69,6 @@ use layout::{
     result::{FragmentKind, PaintResources},
 };
 pub use loader::LoaderStatus;
-use loader::LoaderEffect;
 use loader::LoaderEngine;
 use script_runner::{script_scheduler::ScriptLoadClient, LoaderScriptHost};
 pub use paint::artifact::{CaretGeometry, PaintArtifact, PaintRect as CaretRect};
@@ -962,7 +960,6 @@ struct PageState {
     system_fonts: RefCell<crate::page::lifecycle::font_step::SystemFontSession>,
     interaction_text_settings:
         RefCell<Option<interaction::embedder::hit_test::InteractionTextSettings>>,
-    autoscroll_cursor_overridden: Cell<bool>,
     scroll_finished_hover_dirty: Cell<bool>,
     /// The widget needs a frame (ChromeClient::ScheduleAnimation).
     dirty: Cell<bool>,
@@ -1179,28 +1176,10 @@ impl MainDocumentPage {
             document: Rc::downgrade(&page.MainDocument()),
         }
     }
-    /// The Page for its current main Document, if the Page is alive.
-    pub(super) fn FromWeak(page: &Weak<PageState>) -> Self {
-        match page.upgrade() {
-            Some(page) => Self::new(&page),
-            None => Self {
-                page: page.clone(),
-                document: Weak::new(),
-            },
-        }
-    }
     pub(super) fn upgrade(&self) -> Option<Rc<PageState>> {
         let page = self.page.upgrade()?;
         let document = self.document.upgrade()?;
         page.IsMainDocument(&document).then_some(page)
-    }
-    /// 1 while the Document is still the Page's main Document, else 0.
-    pub(super) fn strong_count(&self) -> usize {
-        usize::from(self.upgrade().is_some())
-    }
-    /// The Page's address (the main frame's identity).
-    pub(super) fn as_ptr(&self) -> *const PageState {
-        self.page.as_ptr()
     }
 }
 
@@ -1338,10 +1317,6 @@ impl PageState {
             .borrow()
             .clone()
             .expect("Page installs its current DocumentLoader owners before interaction assembly")
-    }
-
-    pub(super) fn DocumentLoaderLifecycle(&self) -> Rc<loader::LoaderDocumentLifecycleState> {
-        self.DocumentLoaderOwners().lifecycle
     }
 
     pub(super) fn DocumentLoaderNavigation(
@@ -1803,7 +1778,7 @@ pub use compositor_input::{
     NewCompositorServices, PageCompositorFrame,
     ImplInput, PresentationFeedbackDetails, WheelCompositorInput,
 };
-use frame_loader::{AdvanceLoader, RecordLoadFailure, RouteLoaderEffects};
+use frame_loader::{AdvanceLoader, RecordLoadFailure};
 use opening::PageLoaderHost;
 use scripting::PageScripts;
 
@@ -1853,7 +1828,6 @@ impl Default for PageThreads {
 pub struct Page {
     previous_document_frame_sequence: u64,
     form_controller: Option<Rc<interaction::embedder::forms::PageFormController>>,
-    threads: PageThreads,
     begin_frame: begin_frame::PageBeginFrame,
     state: Rc<PageState>,
     /// The main frame's FrameDocument as of the Page's last completed commit
@@ -1991,42 +1965,6 @@ impl Page {
             catalog_images: constraints.images.len(),
             unique_bitmap_capacity,
         }
-    }
-    pub(crate) fn HasBlockingWheelListener(&self) -> bool {
-        self.scripts
-            .as_ref()
-            .is_some_and(|scripts| scripts.HasBlockingWheelListener())
-            || self
-                .state
-                .FrameTree()
-                .HasBlockingWheelListener()
-    }
-
-    /// Resolve cancelable wheel listener targets against the current immutable
-    /// Fragment tree. A document/window target covers the viewport; element
-    /// targets include painted descendants because wheel events bubble through
-    /// their DOM ancestors.
-    pub(crate) fn BlockingWheelEventRegions(&self) -> ::interaction::output::BlockingWheelEventRegions {
-        let frame_sequence = self.frame.as_ref().map_or(0, |frame| frame.sequence);
-        let (child_targets, child_pending) = self.state.FrameTree().BlockingWheelListenerTargets();
-        let registry_dirty = child_pending || self.state.MainDocument().blocking_wheel_registry_dirty.get();
-        let artifact = self.CurrentPaintArtifact();
-        let current_main = self.state.MainDocument();
-        let owner = current_main.document.borrow();
-        self.state.interaction_engine.Scrolling().BlockingWheelEventRegions(
-            frame_sequence,
-            self.scripts
-                .as_ref()
-                .map_or_else(Vec::new, |scripts| scripts.BlockingWheelListenerTargets()),
-            child_targets,
-            registry_dirty,
-            owner.GetDocument(),
-            artifact.as_deref().map(|artifact| &**artifact),
-        )
-    }
-
-    pub(crate) fn ResourceFetcher(&self) -> Rc<ResourceFetcher> {
-        self.loader_engine.Query().Resources()
     }
 
     /// EventHandler is created after the first prepared LayoutView, matching
@@ -2389,8 +2327,7 @@ impl Page {
             self.scripts
                 .as_ref()
                 .expect("scripted Window fixture")
-                .InteractionEnvironment()
-                .window,
+                .WindowBindingsForTesting(),
             self.state.MainWindowPerformanceTiming(),
         )
     }
@@ -2412,22 +2349,6 @@ impl Page {
     fn CommittedMain(&self) -> &FrameDocument {
         debug_assert!(self.state.IsMainDocument(&self.committed_main));
         &self.committed_main
-    }
-    /// Last semantic alert/visibility event, shared by native and headless hosts.
-    pub(crate) fn ValidationMessageVisibility(&self) -> Option<ValidationMessageVisibility> {
-        self.state.validation_message_visibility.borrow().clone()
-    }
-    /// Current browser-owned validation overlay state for headless diagnostics.
-    pub(crate) fn ValidationMessage(&self) -> Option<ValidationMessageUpdate> {
-        self.state
-            .validation_message
-            .borrow()
-            .as_ref()
-            .map(|visible| ValidationMessageUpdate::Show {
-                control: visible.control,
-                anchor: visible.anchor,
-                message: visible.message.clone(),
-            })
     }
     pub fn CurrentFrame(&self) -> Option<&PageFrame> {
         self.frame.as_ref()

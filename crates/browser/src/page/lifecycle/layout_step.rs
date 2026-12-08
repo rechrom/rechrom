@@ -711,7 +711,7 @@ mod tests {
                 let mut owner=html_parser::html_parser::ParseHTML(&format!("<html><body><div id=s style='height:40px;overflow:scroll'><div style='position:{position};top:0;height:20px'></div><div style='height:200px'></div></div></body></html>"));
                 resolve(&mut owner);
                 let cs = crate::CreateBrowserConstraints(320, 200);
-                let mut fragments = LayoutPersistentDocument(
+                LayoutPersistentDocument(
                     &mut engine,
                     &mut owner,
                     &UserInteractionState::default(),

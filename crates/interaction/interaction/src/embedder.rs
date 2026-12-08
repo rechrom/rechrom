@@ -55,7 +55,7 @@ pub mod editing {
     pub use interaction_editing::core::editing::kill_ring::{KillRingPlatform, RequiredKillRingPlatform};
     pub use interaction_editing::core::editing::layout_selection_invalidation::SelectionPaintInvalidationNodes;
     pub use interaction_editing::core::editing::local_frame_selection::{
-        CaretSelectionForContentsHit, CompositionTextQuery, CompositionTextResult,
+        CompositionTextQuery, CompositionTextResult,
         CurrentDOMSelectionForFocus, DragCaretForSelection, FrameSelectionEffect,
         FrameSelectionSettings, FrameSelectionValue, PageFrameSelectionHost, SelectionTextOverflowOwner,
     };
@@ -134,7 +134,6 @@ pub mod frame {
         LifecycleTarget, PageViewState, PaintedDragImage,
         WidgetScreenGeometry,
     };
-    pub use crate::hit_testing_unit::frame_hit_test::WithPreparedHitTest;
 }
 
 pub mod focus {
@@ -171,7 +170,7 @@ pub mod hit_test {
     };
     pub use crate::hit_testing_unit::pointer_hit_test::{
         FramePointerFrame, FramePointerGeometry, InteractionTextSettings, PointerGeometryError,
-        PointerGeometrySelectionView, PointerHit, PointerHitResult, PreparedPointerHitTest,
+        PointerGeometrySelectionView, PointerHit, PointerHitResult,
     };
     pub use interaction_hit_testing::core::layout::hit_test_location::HitTestLocation;
     pub use interaction_hit_testing::core::layout::hit_test_request::RequestType;

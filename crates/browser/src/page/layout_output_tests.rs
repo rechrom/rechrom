@@ -298,12 +298,7 @@ fn completed_frame_retains_layout_output_without_a_second_measurement_layout() {
         );
         page.loader_engine.Apply(loader::LoaderMutation::AdoptDocument).unwrap();
         page.UpdateFrameIfNeeded().unwrap();
-        let frame = page
-            .frame
-            .as_ref()
-            .expect("completed frame")
-            .fragments
-            .clone();
+        assert!(page.frame.is_some(), "completed frame");
         assert!(page.state.MainDocument().layout.borrow().Query().Output().is_some());
         let node = id(&page.state, "b");
         assert_eq!(geometry(&page.state, node)[0].width, 40.);

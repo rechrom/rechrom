@@ -1,7 +1,6 @@
 //! Chromium clipboard_commands.cc:226-663,819-900. Clipboard acquisition is
 //! an embedding service; event cancellation, frame reentry and editing gates
 //! remain in the command owner. A snapshot is scoped to one Paste invocation.
-use super::super::editing_behavior::EditingBehaviorType;
 
 #[derive(Clone, Default)]
 pub struct PrimaryClipboardSnapshot {

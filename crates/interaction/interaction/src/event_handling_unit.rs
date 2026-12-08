@@ -44,8 +44,6 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 pub use interaction_input::host::input_event;
 /// The embedding's monotonic clock for host input timestamps.
 pub use interaction_input::host::host_event_clock;
-/// The source-generated fling wheel's host routing sidecar.
-pub use interaction_input::host::generated_fling_input;
 /// The widget's MainThreadEventQueue admission and frame-aligned dispatch
 /// (main_thread_event_queue.{h,cc}, `interaction_input`); re-exported as
 /// `interaction::frame_aligned_input_queue`.
@@ -388,17 +386,6 @@ impl EventHandlingUnit {
         }
     }
 
-    /// A Document committed into the same widget: the widget keeps its
-    /// MainThreadEventQueue (the commit advances its document generation,
-    /// `ResetGestureDetectionForDocumentCommit`).
-    pub fn ForWidgetOf(previous: &EventHandlingUnit) -> Self {
-        Self {
-            frames: Default::default(),
-            page: Default::default(),
-            main_thread_event_queue: previous.main_thread_event_queue.clone(),
-        }
-    }
-
     /// The widget's MainThreadEventQueue (WidgetInputHandlerManager::
     /// input_event_queue_); host input is admitted and dispatched through it.
     pub fn MainThreadEventQueue(&self) -> &frame_aligned_input_queue::FrameAlignedInputQueue {
@@ -433,10 +420,5 @@ impl EventHandlingUnit {
     /// The Page's input controllers.
     pub fn Page(&self) -> &Rc<PageInputControllers> {
         &self.page
-    }
-
-    /// The attached frame's EventHandler owners.
-    pub(crate) fn Frame(&self, frame: InteractionFrameId) -> Option<Rc<FrameEventHandling>> {
-        self.frames.borrow().get(&frame).cloned()
     }
 }

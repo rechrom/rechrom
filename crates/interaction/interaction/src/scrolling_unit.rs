@@ -16,10 +16,8 @@
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
-use dom::Document;
 use interaction_scrolling::core::scroll::programmatic_scroll_animator::ProgrammaticScrollAnimatorRegistry;
 use interaction_event_dispatch::core::dom::events::event::EventTargetRef;
-use interaction_event_dispatch::core::dom::events::node_event_targets::DomEventTargets;
 use interaction_scrolling::core::frame::local_frame_scroll::{
     LocalFrameScrollFrame, LocalFrameScrollHost, LocalFrameScrollOwners,
 };
@@ -31,21 +29,13 @@ use std::rc::Weak;
 
 use crate::frame_host::FrameHostBinding;
 use interaction_scrolling::core::scroll::scroll_animator::UserScrollAnimatorRegistry;
-use paint::artifact::PaintArtifact;
 
 use crate::InteractionFrameId;
 
-pub mod blocking_wheel_event_regions;
-pub mod wheel_event_regions;
 pub mod wheel_dom_acknowledgement;
 /// The frame's native scrollbar and resizer pointer controls.
 pub mod pointer_scroll_controls;
 
-use blocking_wheel_event_regions::{BlockingWheelEventRegions, WheelEventRegionResolver};
-
-// Chromium retains wheel event regions in the committed layer tree; the unit
-// keeps the root-scroll equivalent until either listener identity or committed
-// fragment geometry changes.
 /// Each frame's ProgrammaticScrollAnimators, shared with the frames' scroll
 /// owners (LocalFrameView's ScrollableAreas reach the frame view's
 /// animators).
@@ -58,7 +48,6 @@ type FrameScrolls = Rc<RefCell<HashMap<InteractionFrameId, Rc<LocalFrameScrollOw
 pub struct ScrollingUnit {
     frame_animators: FrameAnimators,
     frame_scroll: FrameScrolls,
-    blocking_wheel_event_regions: RefCell<WheelEventRegionResolver>,
 }
 
 impl ScrollingUnit {
@@ -136,43 +125,11 @@ impl ScrollingUnit {
         self.FrameScroll(frame).map(|owners| owners.Animators().clone())
     }
 
-    /// The root frame's blocking wheel regions for the compositor's
-    /// main-thread wheel decision (LocalFrameView::UpdateAllLifecyclePhases →
-    /// PaintArtifactCompositor wheel hit-test regions). `listener_targets` and
-    /// `local_frame_targets` are the EventHandlerRegistry's blocking members of
-    /// the root and each child frame; `registry_dirty` says a registration
-    /// changed after `artifact` was painted, so the cached result is stale.
-    pub fn BlockingWheelEventRegions(
-        &self,
-        frame_sequence: u64,
-        listener_targets: Vec<u64>,
-        local_frame_targets: Vec<(u64, Vec<u64>)>,
-        registry_dirty: bool,
-        document: &Document,
-        artifact: Option<&PaintArtifact>,
-    ) -> BlockingWheelEventRegions {
-        let mut resolver = self.blocking_wheel_event_regions.borrow_mut();
-        if registry_dirty {
-            resolver.Invalidate();
-        }
-        resolver.ResolvePlatformWithLocalFrameTargets(
-            frame_sequence,
-            listener_targets,
-            local_frame_targets,
-            document,
-            artifact.filter(|_| !registry_dirty),
-        )
-    }
-
     /// ◇ DidBindDocument (InteractionEngine fan-out; EventHandler::Clear's
     /// scroll_manager_->Clear(), event_handler.cc:339): the frame's previous
     /// ScrollManager goes and the next input reassembles it for the new
-    /// Document's layout viewport. For the main frame the previous
-    /// Document's listener membership and committed wheel regions go too.
-    pub(crate) fn DidBindDocument(&self, frame: InteractionFrameId, main_frame: bool) {
-        if main_frame {
-            *self.blocking_wheel_event_regions.borrow_mut() = Default::default();
-        }
+    /// Document's layout viewport.
+    pub(crate) fn DidBindDocument(&self, frame: InteractionFrameId) {
         self.frame_scroll.borrow_mut().remove(&frame);
     }
 }
@@ -356,19 +313,16 @@ impl crate::core::input::gesture_manager::GestureScrollableArea for FrameGesture
 /// its live LayoutObject through the frame's scroll owners.
 pub(crate) struct FrameMouseScrollState {
     owners: Rc<LocalFrameScrollOwners>,
-    targets: Rc<DomEventTargets>,
     mouse: Rc<crate::core::input::mouse_event_manager::MouseEventManagerState>,
 }
 
 impl FrameMouseScrollState {
     pub(crate) fn new(
         owners: Rc<LocalFrameScrollOwners>,
-        targets: Rc<DomEventTargets>,
         mouse: Rc<crate::core::input::mouse_event_manager::MouseEventManagerState>,
     ) -> Rc<dyn EventHandlerMouseScrollState> {
         Rc::new(Self {
             owners,
-            targets,
             mouse,
         })
     }

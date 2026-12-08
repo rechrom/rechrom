@@ -7,7 +7,6 @@
 // Navigation retains only per-call owner/reading-flow maps. DOM identities,
 // slot assignment and layout reading order are read from their original owners.
 
-use super::focus_controller::FocusFrameRef;
 use dom::Element;
 use crate::public::mojom::input::focus_type::FocusType;
 use std::{collections::HashMap, rc::Rc};

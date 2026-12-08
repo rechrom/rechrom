@@ -121,13 +121,6 @@ fn After<C: PositionTree<Node = u64>>(c: &C, n: u64) -> Position<u64> {
 fn Less(c: &StructuralCommand, a: &Position<u64>, b: &Position<u64>) -> bool {
     c.Compare(a, b) == Some(Ordering::Less)
 }
-fn AttrName(name: &str) -> QualifiedName {
-    QualifiedName::new(
-        Default::default(),
-        foundation::AtomicString::from_str(name),
-        Default::default(),
-    )
-}
 fn Children<C: PositionTree<Node = u64>>(c: &C, n: u64) -> Vec<u64> {
     (0..c.ChildCount(&n))
         .filter_map(|i| c.ChildAt(&n, i))

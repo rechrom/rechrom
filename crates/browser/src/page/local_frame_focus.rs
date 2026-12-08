@@ -229,20 +229,6 @@ impl FrameTree {
             .clone();
         Some(frame)
     }
-    pub(super) fn RootPointToFrame(
-        &self,
-        token: u64,
-        point: gfx::Point,
-    ) -> Option<gfx::Point> {
-        let point = self.MapFromRootFrame(
-            token,
-            gfx::PointF::new(point.x() as f32, point.y() as f32),
-        )?;
-        Some(gfx::Point::new(
-            point.x().round() as i32,
-            point.y().round() as i32,
-        ))
-    }
 }
 
 impl FrameClient {

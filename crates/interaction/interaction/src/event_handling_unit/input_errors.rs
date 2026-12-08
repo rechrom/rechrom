@@ -8,16 +8,10 @@ use std::cell::{Cell, RefCell};
 #[derive(Debug)]
 pub enum PointerInputError {
     MissingGeometry,
-    MissingScrollControls,
     Geometry(crate::hit_testing_unit::pointer_hit_test::PointerGeometryError),
-    PointQuery(interaction_hit_testing::resident::ResidentCursorGeometryError),
     DOM(interaction_default::default_actions_unit::popup_lifecycle::PointerDomError),
-    Conversion(crate::input_event::WebInputConversionError),
-    DetachedTarget,
-    LocalFrameRouting,
     SourceLeaf(&'static str),
     GestureSelection(String),
-    DragImage(String),
 }
 impl std::fmt::Display for PointerInputError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

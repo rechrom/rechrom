@@ -10,7 +10,7 @@ use crate::core::{
 use interaction_event_dispatch::bindings::script_invocation::{
     ScriptInvocation, ScriptNativeObject, Value,
 };
-use navigation_history::{HistoryItemOwner, ScrollRestorationType, SerializedScriptValue};
+use navigation_history::{ScrollRestorationType, SerializedScriptValue};
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 struct CachedState {

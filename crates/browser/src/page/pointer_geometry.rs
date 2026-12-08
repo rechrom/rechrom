@@ -6,10 +6,9 @@
 //! lends its view.
 use super::local_frame::{FrameTree, LocalFrame};
 use super::*;
-use interaction::embedder::frame::{FrameViewError, WithPreparedHitTest};
+use interaction::embedder::frame::FrameViewError;
 use interaction::embedder::hit_test::{
     FramePointerGeometry, HitTestLocation, PointerGeometryError, PointerHit,
-    PreparedPointerHitTest,
 };
 
 /// The Document `client` was bound to, current or not.
@@ -32,15 +31,6 @@ pub(super) fn ClientOwners(
     Ok((frame, doc))
 }
 
-/// A shared handle on the same frame client, for the services a query hands
-/// on as `Rc<dyn …>` (the hit node's editing positions, selection views).
-pub(super) fn SharedClient(client: &FrameClient) -> Rc<FrameClient> {
-    Rc::new(FrameClient {
-        frame: client.frame.clone(),
-        document: client.document.clone(),
-    })
-}
-
 /// A FrameHost failure as the pointer geometry reports it.
 fn GeometryError(error: FrameViewError) -> PointerGeometryError {
     match error {
@@ -56,34 +46,6 @@ pub(super) fn PreparePointerLifecycle(client: &FrameClient) -> Result<(), Pointe
     // The FrameHost's PrePaintClean lifecycle door.
     let frame = client.Frame().ok_or(PointerGeometryError::Detached)?;
     super::frame_view_host::PreparePrePaintClean(&frame).map_err(GeometryError)
-}
-
-/// LayoutView::HitTest over the client's frame after the lifecycle barrier.
-pub(super) fn PointerQuery<T>(
-    client: &FrameClient,
-    read: impl FnOnce(&PreparedPointerHitTest<'_>) -> T,
-) -> Result<T, PointerGeometryError> {
-    ClientOwners(client)?;
-    // Prepare the original local-root/child PrePaint owners as one lifecycle
-    // barrier, then release all loans before a listener can run.
-    PreparePointerLifecycle(client)?;
-    PointerQueryNoLifecycleUpdate(client, read)
-}
-
-/// LayoutView::HitTestNoLifecycleUpdate over the client's frame: the
-/// frame's `FrameView` with the Page's text settings.
-pub(super) fn PointerQueryNoLifecycleUpdate<T>(
-    client: &FrameClient,
-    read: impl FnOnce(&PreparedPointerHitTest<'_>) -> T,
-) -> Result<T, PointerGeometryError> {
-    let (frame, _) = ClientOwners(client)?;
-    let page = frame.Page().ok_or(PointerGeometryError::Detached)?;
-    let text_settings = page.interaction_text_settings.borrow().clone();
-    let binding = super::frame_view_host::FrameViewHost::Binding(&frame)
-        .ok_or(PointerGeometryError::Detached)?;
-    binding
-        .ReadView(|view| WithPreparedHitTest(view, text_settings.as_ref(), read))
-        .map_err(GeometryError)?
 }
 
 /// The local root's EventHandler hit test into child frame content

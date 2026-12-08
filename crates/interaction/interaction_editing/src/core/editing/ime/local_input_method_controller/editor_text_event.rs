@@ -18,7 +18,7 @@ use crate::core::editing::{
 };
 use interaction_event_dispatch::core::{
     clipboard::data_transfer::DataTransfer,
-    dom::events::event::{EventInterface, EventRef},
+    dom::events::event::EventRef,
 };
 
 #[derive(Debug)]

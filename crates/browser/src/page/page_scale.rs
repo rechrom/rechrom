@@ -1,7 +1,7 @@
 //! Assembly for WebView's page scale owner; geometry and zoom policy remain in
 //! Layout/Interaction, while cc retains animation, delta and BeginFrame owners.
 use super::*;
-use interaction::embedder::timing::{PageScaleSettings, ViewportFacts};
+use interaction::embedder::timing::ViewportFacts;
 impl PageState {
     pub(super) fn PageScaleViewportFacts(&self) -> Option<ViewportFacts> {
         let current_main = self.MainDocument();

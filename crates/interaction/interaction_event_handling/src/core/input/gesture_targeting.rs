@@ -9,7 +9,6 @@ use interaction_hit_testing::core::{
     layout::{hit_test_location::HitTestLocation, hit_test_request::RequestType},
     page::touch_adjustment::TouchAdjustmentCandidateType,
 };
-use interaction_input::base::time::time::TimeTicks;
 use interaction_input::public::common::input::{
     web_gesture_event::WebGestureEvent, web_input_event::Type,
 };

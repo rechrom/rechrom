@@ -332,7 +332,7 @@ pub fn ShowPopoverInternal(
         return Ok(());
     }
     let kind = e.Kind(node);
-    let mut auto = kind == PopoverValueType::Auto;
+    let auto = kind == PopoverValueType::Auto;
     let mut stack_hint = None;
     if matches!(kind, PopoverValueType::Auto | PopoverValueType::Hint) {
         let focus = HidePopoverFocusBehavior::None;
@@ -359,9 +359,6 @@ pub fn ShowPopoverInternal(
         } else {
             let parent = e.FindAncestor(node, invoker, None);
             if parent.is_some_and(|parent| e.StackContains(true, parent)) {
-                if auto {
-                    auto = false;
-                }
                 HideAllPopoversUntil(e, parent, focus, transition, &mut Vec::new())?;
                 stack_hint = Some(true);
             } else {

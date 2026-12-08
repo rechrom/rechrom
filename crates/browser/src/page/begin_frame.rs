@@ -203,9 +203,6 @@ impl Page {
     pub(crate) fn HasPendingFrameInput(&self) -> bool {
         !self.MainThreadEventQueue().IsEmpty()
     }
-    pub(crate) fn HasPendingAnimationFrameRequest(&self) -> bool {
-        self.state.animation_begin_frame_requested.get()
-    }
     pub(crate) fn HasPendingWheelFrameInput(&self) -> bool {
         self.MainThreadEventQueue().HasWheel()
     }
@@ -568,61 +565,6 @@ impl Page {
             self.frame.as_ref().map_or(0, |frame| frame.sequence) as f64,
         );
         result
-    }
-    /// Receive real scroll input in an already-started native frame's late
-    /// scroll window (cc's WAIT_FOR_SCROLL). Animation callbacks ran at the
-    /// normal BeginFrame boundary and must not run again for this input.
-    pub(crate) fn OnLateScrollInput(&mut self, args: BeginFrameArgs) -> io::Result<bool> {
-        let mut trace = browser_tracing::span("lifecycle", "Page.OnLateScrollInput");
-        trace.set("sequence", args.sequence_number as f64);
-        if self.begin_frame.last_frame != Some((args.source_id, args.sequence_number))
-            || self.begin_frame.executing
-            || !self.MainThreadEventQueue().HasWheel()
-        {
-            return Ok(false);
-        }
-        // Match kWaitForLateScrollEventsDeadlineRatio (0.333); this does not
-        // extend the source's deadline or create a new rendering opportunity.
-        let Some(window) = args
-            .interval
-            .checked_mul(333)
-            .map(|interval| interval / 1000)
-        else {
-            return Ok(false);
-        };
-        let Some(deadline) = args.frame_time.checked_add(window) else {
-            return Ok(false);
-        };
-        // The sole late-input admission check, immediately after queueing.
-        // Once admitted, dispatch can cross this boundary without revocation.
-        let dispatch_time = Instant::now();
-        let deadline = deadline.min(args.deadline);
-        let admitted = dispatch_time < deadline;
-        trace.set(
-            "dispatch_age_ms",
-            dispatch_time
-                .saturating_duration_since(args.frame_time)
-                .as_secs_f64()
-                * 1000.0,
-        );
-        trace.set(
-            "deadline_age_ms",
-            deadline
-                .saturating_duration_since(args.frame_time)
-                .as_secs_f64()
-                * 1000.0,
-        );
-        trace.set("deadline_admitted", admitted as u8 as f64);
-        if !admitted {
-            return Ok(false);
-        }
-        let dispatched_before = self.begin_frame.dispatched.len();
-        self.FlushFrameInputs()?;
-        let handled = self.begin_frame.dispatched[dispatched_before..]
-            .iter()
-            .any(|entry| matches!(&entry.input, InputEvent::Wheel(_)));
-        trace.set("wheel_handled", handled as u8 as f64);
-        Ok(handled)
     }
     /// Preserve event order before an immediate event. This boundary performs
     /// lifecycle work, but animation callbacks still await their BeginFrame.

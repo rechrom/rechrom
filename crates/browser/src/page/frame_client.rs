@@ -40,13 +40,6 @@ impl FrameClient {
             document,
         })
     }
-    /// A client that serves no frame (its Page is gone).
-    pub(super) fn Detached() -> Rc<Self> {
-        Rc::new(Self {
-            frame: Weak::new(),
-            document: Weak::new(),
-        })
-    }
     pub(crate) fn Frame(&self) -> Option<Rc<LocalFrame>> {
         self.frame.upgrade()
     }
@@ -82,19 +75,6 @@ impl FrameClient {
         let bound = self.document.upgrade()?;
         Rc::ptr_eq(&bound, &current).then_some(bound)
     }
-    /// LocalFrameView::ConvertToRootFrame for this client's frame: each
-    /// parent view maps through its owner element until the root view,
-    /// which has no parent view (local_frame_view.cc).
-    pub(super) fn PointToRootFrame(&self, point: gfx::PointF) -> Option<gfx::PointF> {
-        let frame = self.Frame()?;
-        Some(frame.Tree()?.MapToRootFrame(frame.state.Identity(), point))
-    }
-    /// LocalFrameView::ConvertToRootFrame(gfx::RectF) for this client's
-    /// frame.
-    pub(super) fn RectToRootFrame(&self, rect: gfx::RectF) -> Option<gfx::RectF> {
-        let frame = self.Frame()?;
-        Some(frame.Tree()?.MapRectToRootFrame(frame.state.Identity(), rect))
-    }
 }
 
 /// LocalFrameView::ConvertToRootFrame / ConvertFromRootFrame
@@ -105,21 +85,6 @@ impl FrameClient {
 /// walk's end, not a separate case.
 #[allow(non_snake_case)]
 impl FrameTree {
-    pub(super) fn MapToRootFrame(&self, token: u64, point: gfx::PointF) -> gfx::PointF {
-        // FrameTree::Frame lists only frames with a parent frame view.
-        let Some(frame) = self.Frame(token) else {
-            return point;
-        };
-        let point = self.WithParentLayout(&frame, |layout| {
-            layout
-                .Query().Output()
-                .expect("prepared parent LayoutView")
-                .Node(frame.state.Owner().unwrap().Id())
-                .expect("native embedded owner")
-                .EmbeddedContentPointToDocument(point)
-        });
-        self.MapToRootFrame(frame.parent, point)
-    }
     pub(super) fn MapRectToRootFrame(&self, token: u64, rect: gfx::RectF) -> gfx::RectF {
         let Some(frame) = self.Frame(token) else {
             return rect;

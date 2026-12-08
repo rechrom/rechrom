@@ -25,7 +25,6 @@ use interaction_editing::core::editing::{
     frame_selection::{RevealExtentOption, SelectionAlignment},
     set_selection_options::SetSelectionOptions,
 };
-use interaction_event_dispatch::core::dom::events::event::EventTargetRef;
 use interaction_focus::{
     core::{
         dom::{
@@ -46,7 +45,6 @@ use interaction_focus::{
 };
 use layout::values::DOMSelection;
 
-use crate::event_dispatch_unit::dispatcher::EventDispatcher;
 use crate::editing_unit::frame_selection::PageFrameSelection;
 use crate::editing_unit::editing_owners::{self, PageEditingOwners};
 use crate::ownership::InteractionDocument;
@@ -362,12 +360,6 @@ impl SelectionFocusActions {
         });
         owner.selection.BindFocusActions(&owner);
         owner
-    }
-
-    /// Query the native visible selection and flat parent at each source call;
-    /// release all owner borrows before the synchronous focus transaction.
-    pub(crate) fn SetFocusedNodeForSelection(&self) {
-        interaction_editing::core::editing::selection_focus::SetFocusedNodeIfNeeded(self);
     }
 
     fn SelectionFocusEvents(&self) -> Rc<dyn FocusEventDispatch> {

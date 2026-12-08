@@ -182,7 +182,9 @@ impl TreeScopeEventContext {
 
     // Source: tree_scope_event_context.h:89,105-117
     fn CheckReachableNode(&self, target: &EventTargetRef) {
-        #[cfg(debug_assertions)]
+        if !cfg!(debug_assertions) {
+            return;
+        }
         if let Some(node) = self.snapshot_.NodeFacts(target) {
             if !node.is_svg_element {
                 debug_assert!(self

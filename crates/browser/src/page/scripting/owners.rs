@@ -112,9 +112,7 @@ pub(super) struct PageWindowScriptSnapshot {
     /// FrameDocument publishes as its Window once this owner bundle is
     /// published (PageScripts::new / PublishNewWindow).
     pub(super) window: Rc<super::super::local_frame_window::FrameWindow>,
-    pub(super) document_owners: Rc<PageWindowDocumentOwners>,
     document_executor: Rc<javascript::script_engine::DocumentScriptExecutor>,
-    script: Weak<RefCell<ScriptEngine>>,
 }
 impl PageWindowScriptSnapshot {
     pub(super) fn Create(
@@ -276,7 +274,7 @@ impl PageWindowScriptSnapshot {
         });
         bindings
             .borrow_mut()
-            .BindNativeDocumentOwner(document_owners.clone());
+            .BindNativeDocumentOwner(document_owners);
         let navigation = if let Some(navigation) = reuse_navigation {
             let navigation_interaction: Rc<dyn super::super::navigation_api::NavigationInteraction> =
                 interaction.clone();
@@ -316,18 +314,8 @@ impl PageWindowScriptSnapshot {
         Rc::new(Self {
             state: state.clone(),
             window,
-            document_owners,
             document_executor,
-            script: Rc::downgrade(script),
         })
-    }
-    pub(super) fn InteractionEnvironment(&self) -> PageScriptInteractionEnvironment {
-        PageScriptInteractionEnvironment {
-            bindings: self.window.web_api.DOMBindings().clone(),
-            script: self.script.upgrade().expect("live frame ScriptController"),
-            window: self.window.web_api.WindowBindings().clone(),
-            executor: self.window.executor.clone(),
-        }
     }
     pub(super) fn LoaderServices(&self) -> LoaderScriptServices {
         LoaderScriptServices {
@@ -347,28 +335,9 @@ pub(in crate::page) struct InstalledPageWindow {
     disposition: loader::document_loader::StaticDocumentWindowDisposition,
 }
 impl InstalledPageWindow {
-    pub(in crate::page) fn Engine(&self) -> ::interaction::Interaction<'static> {
-        self.prepared.next.window.interaction.Engine().clone()
-    }
-    pub(in crate::page) fn InteractionEnvironment(&self) -> PageScriptInteractionEnvironment {
-        self.prepared.next.InteractionEnvironment()
-    }
-    pub(in crate::page) fn Document(&self) -> Rc<document::DocumentEngine> {
-        self.prepared.next.window.document.clone()
-    }
-    pub(in crate::page) fn Executor(&self) -> javascript::script_engine::ScriptExecutorHandle {
-        self.prepared.next.window.executor.clone()
-    }
-    pub(in crate::page) fn LoaderServices(&self) -> LoaderScriptServices {
-        self.prepared.next.LoaderServices()
-    }
     pub(in crate::page) fn BootstrapErrors(&self) -> &[JavaScriptException] {
         &self.bootstrap_errors
     }
-}
-pub(in crate::page) struct RetiredPageWindow {
-    pub(super) realm: javascript::javascript_runtime::JavaScriptRealm,
-    pub(super) owners: Rc<PageWindowDocumentOwners>,
 }
 #[derive(Debug)]
 pub(in crate::page) enum PageWindowPublishError {
@@ -519,7 +488,7 @@ impl PageScripts {
     pub(in crate::page) fn PublishNewWindow(
         &mut self,
         installed: InstalledPageWindow,
-    ) -> Result<RetiredPageWindow, PageWindowPublishError> {
+    ) -> Result<(), PageWindowPublishError> {
         if !Rc::ptr_eq(&self.owners, &installed.prepared.expected) {
             return Err(PageWindowPublishError::StaleWindow);
         }
@@ -564,10 +533,10 @@ impl PageScripts {
             factory.RebindRootWindow(&next.window);
         }
         self.flush_dynamic_scripts = None;
-        let owners = std::mem::replace(&mut self.owners, next);
-        Ok(RetiredPageWindow {
-            realm: installed.old_realm,
-            owners: owners.document_owners.clone(),
-        })
+        self.owners = next;
+        // The retired Window's realm is released once the new Window is
+        // published.
+        drop(installed.old_realm);
+        Ok(())
     }
 }

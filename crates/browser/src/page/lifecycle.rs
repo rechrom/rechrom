@@ -1025,7 +1025,6 @@ impl Page {
         // set dirty bits on the resident LayoutObjects (through
         // LayoutMutation::EventRegistry and NotifyPaintResourcesChanged);
         // PrePaint reads them at each visit, so nothing is republished.
-        self.state.MainDocument().blocking_wheel_registry_dirty.set(false);
         let document_image_trace =
             browser_tracing::span("lifecycle", "Page.ConfigureDocumentImageContainers");
         self.ConfigureDocumentImageContainers()?;
@@ -1969,24 +1968,6 @@ impl PageState {
                 false
             }
         }
-    }
-
-    // cpp: Document::UpdateStyleAndLayoutForNode. Detached nodes have no
-    // layout object and must not flush the active document's lifecycle.
-    pub(super) fn EnsureLayoutOutputForNode(&self, id: u64) -> bool {
-        let connected = {
-            let current_main = self.MainDocument();
-            let owner = current_main.document.borrow();
-            let tree = owner.GetDocument();
-            tree.IsActive()
-                && tree
-                    .FindNodeById(id)
-                    .is_some_and(|index| tree.IsConnectedToDocument(index))
-        };
-        if connected {
-            self.EnsureLayoutOutput();
-        }
-        connected
     }
 
     // Document::UpdateStyleAndLayout for the main frame's Document. Updating

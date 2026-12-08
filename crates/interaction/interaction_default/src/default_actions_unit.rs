@@ -369,7 +369,7 @@ impl DefaultActions<'_> {
         node: &EventTargetRef,
         native: &EventRef,
     ) -> Option<EventDispatchHandlingStateRef> {
-        let event = DefaultEvent::new(native, &self.Context().event_targets);
+        let event = DefaultEvent::new(native);
         let state = self
             .handler
             .LegacyPreActivationBehavior(self.NodeId(node), &event);
@@ -387,7 +387,7 @@ impl DefaultActions<'_> {
         native: &EventRef,
         _: Option<&EventDispatchHandlingStateRef>,
     ) {
-        let event = DefaultEvent::new(native, &self.Context().event_targets);
+        let event = DefaultEvent::new(native);
         // Take the state out before default actions can reenter the dispatcher.
         let state = self.activation.borrow_mut().take();
         self.handler
@@ -401,7 +401,7 @@ impl DefaultActions<'_> {
         native: &EventRef,
         _: Option<&dyn ScriptInvocation>,
     ) {
-        let event = DefaultEvent::new(native, &self.Context().event_targets);
+        let event = DefaultEvent::new(native);
         let node_id = self.NodeId(node);
         self.handler.Handle(node_id, &event);
         if event.DefaultHandled() || event.DefaultPrevented() {

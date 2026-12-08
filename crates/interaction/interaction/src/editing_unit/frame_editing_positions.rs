@@ -20,7 +20,7 @@ use interaction_editing::core::editing::editing_position_context::resident_editi
 use interaction_hit_testing::core::layout::hit_test_result::{
     CaretPositionQuery, HitTestPositionData,
 };
-use interaction_hit_testing::frame::{FrameTreeView, FrameView, IsFrameViewOpen, LifecycleTarget};
+use interaction_hit_testing::frame::{FrameView, IsFrameViewOpen, LifecycleTarget};
 use layout::queries::hit_test::LayoutObject;
 
 use super::FrameEditing;

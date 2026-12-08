@@ -91,10 +91,6 @@ impl Page {
     pub fn LoaderStatus(&self) -> LoaderStatus {
         self.loader_engine.Query().Status()
     }
-    pub(crate) fn Threads(&self) -> &PageThreads {
-        &self.threads
-    }
-
     pub(crate) fn SetLoadingWakeCallback(&mut self, callback: URLWakeCallback) {
         *self
             .state

@@ -13,18 +13,17 @@
 #![allow(non_snake_case, non_camel_case_types, non_upper_case_globals)]
 
 use std::cell::{Cell, RefCell};
+use interaction_event_dispatch::core::input::boundary_event_dispatcher::BoundaryEventDOM;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::{Rc, Weak};
 
 use interaction_event_dispatch::core::dom::events::event::{EventRef, EventTargetKind, EventTargetRef};
-use interaction_event_dispatch::core::dom::events::event_dispatch_result::DispatchEventResult;
 use interaction_event_dispatch::core::events::pointer_event::PointerEventRef;
 use interaction_event_dispatch::core::events::pointer_event_factory::{
     PointerEventFactory, PointerPseudoElement, PointerTarget, PointerTargetRef,
 };
-use interaction_event_dispatch::core::events::ui_event::AbstractViewRef;
 use interaction_event_dispatch::core::input::boundary_event_dispatcher::{
-    BoundaryEventDOM, BoundaryEventDispatch, BoundaryEventDispatcher,
+    BoundaryEventDispatch, BoundaryEventDispatcher,
 };
 use interaction_event_dispatch::core::input::event_handling_util::{
     MergeEventResult, ToWebInputEventResult, WebInputEventResult,
@@ -37,7 +36,6 @@ use interaction_input::public::common::input::web_pointer_event::WebPointerEvent
 use interaction_input::public::common::input::web_pointer_properties::{PointF, PointerType};
 
 use super::event_handler::Scrollbar;
-use super::mouse_event_manager::{MouseEventManagerState, MouseFrameDispatch};
 use super::pointer_event_manager_frame::FramePointerFrame;
 use super::touch_event_manager::TouchEventManager;
 
@@ -137,39 +135,6 @@ impl PointerEventFeatures {
     }
 }
 
-
-// Source: pointer_event_manager.h:161-180; pointer_event_manager.cc:128-149
-struct MousePointerBoundaryEventDispatcher<'a> {
-    manager: &'a MousePointerEventManager,
-    dispatch: &'a dyn MouseFrameDispatch,
-    pointer_event: &'a PointerEventRef,
-}
-
-impl BoundaryEventDispatch for MousePointerBoundaryEventDispatcher<'_> {
-    fn Dispatch(
-        &self,
-        target: &EventTargetRef,
-        related_target: Option<&EventTargetRef>,
-        event_type: &str,
-        check_for_listener: bool,
-    ) {
-        let event = self
-            .manager
-            .factory
-            .borrow()
-            .as_ref()
-            .expect("pointer factory initialized")
-            .CreatePointerBoundaryEvent(
-                &self.pointer_event.borrow(),
-                event_type,
-                related_target.cloned(),
-            );
-        if !check_for_listener || self.dispatch.HasPointerEventListeners(target, event_type) {
-            self.dispatch.DispatchPointerEvent(target, &event);
-        }
-    }
-}
-
 /// The retained mouse portion of PointerEventManager used by production while
 /// touch/pen assembly is still pending. This is one owner for PointerEventFactory,
 /// mouse pointer boundary/position state, capture and compatibility-mouse
@@ -183,7 +148,6 @@ pub struct PointerEventManagerState {
     pointer_capture_target_: RefCell<HashMap<PointerId, EventTargetRef>>,
     pending_pointer_capture_target_: RefCell<HashMap<PointerId, EventTargetRef>>,
     prevent_mouse_event_for_pointer_type_: RefCell<[bool; PointerType::kMaxValue as usize + 1]>,
-    light_dismiss_from_click_: bool,
     resize_scrollable_area_: RefCell<Option<Weak<dyn PointerResizeArea>>>,
     resize_position_to_size_transform_: RefCell<Option<Rc<dyn PointerResizeTransform>>>,
     captured_scrollbar_: RefCell<Option<Weak<dyn Scrollbar>>>,
@@ -239,7 +203,7 @@ impl MousePointerEventManager {
     pub fn ElementUnderPointer(&self, id: PointerId) -> Option<EventTargetRef> {
         self.element_under_pointer_.borrow().get(&id).cloned()
     }
-    pub fn new(light_dismiss_from_click: bool) -> Self {
+    pub fn new() -> Self {
         Self {
             factory: RefCell::new(None),
             element_under_pointer_: RefCell::new(HashMap::new()),
@@ -249,7 +213,6 @@ impl MousePointerEventManager {
             prevent_mouse_event_for_pointer_type_: RefCell::new(
                 [false; PointerType::kMaxValue as usize + 1],
             ),
-            light_dismiss_from_click_: light_dismiss_from_click,
             resize_scrollable_area_: RefCell::new(None),
             resize_position_to_size_transform_: RefCell::new(None),
             captured_scrollbar_: RefCell::new(None),
@@ -285,10 +248,6 @@ impl MousePointerEventManager {
         self.source_features_initialized.set(false);
     }
 
-    fn EnsureFactory(&self, dispatch: &dyn MouseFrameDispatch) {
-        self.EnsureFactoryWithCoordinates(dispatch.CoordinateContext());
-    }
-
     fn EnsureFactoryWithCoordinates(
         &self,
         coordinates: interaction_event_dispatch::core::events::mouse_event::MouseCoordinateContext,
@@ -313,184 +272,6 @@ impl MousePointerEventManager {
                 .as_mut()
                 .expect("canonical pointer factory initialized")
         })
-    }
-
-    // Source: pointer_event_manager.cc:228-236
-    fn GetEffectiveTargetForPointerEvent(
-        &self,
-        target: Option<EventTargetRef>,
-        pointer_id: PointerId,
-    ) -> Option<EventTargetRef> {
-        self.pointer_capture_target_
-            .borrow()
-            .get(&pointer_id)
-            .cloned()
-            .or(target)
-    }
-
-    // Source: pointer_event_manager.cc:265-305
-    fn SetElementUnderPointer(
-        &self,
-        dispatch: &dyn MouseFrameDispatch,
-        dom: &dyn BoundaryEventDOM,
-        pointer_event: &PointerEventRef,
-        target: Option<EventTargetRef>,
-    ) {
-        let pointer_id = pointer_event.borrow().pointerId();
-        let exited = self
-            .element_under_pointer_
-            .borrow()
-            .get(&pointer_id)
-            .cloned();
-        let original_exited_target_removed = self
-            .original_element_under_pointer_removed_
-            .borrow_mut()
-            .remove(&pointer_id);
-        match target.as_ref() {
-            Some(target) if !same_target(exited.as_ref(), Some(target)) => {
-                self.element_under_pointer_
-                    .borrow_mut()
-                    .insert(pointer_id, target.clone());
-            }
-            None if exited.is_some() => {
-                self.element_under_pointer_.borrow_mut().remove(&pointer_id);
-            }
-            _ => {}
-        }
-        let sender = MousePointerBoundaryEventDispatcher {
-            manager: self,
-            dispatch,
-            pointer_event,
-        };
-        BoundaryEventDispatcher::new("pointerover", "pointerout", "pointerenter", "pointerleave")
-            .SendBoundaryEvents(
-                dom,
-                &sender,
-                exited.as_ref(),
-                original_exited_target_removed,
-                target.as_ref(),
-            );
-    }
-
-    // Source: pointer_event_manager.cc:1327-1347
-    fn GetPointerCaptureState(
-        &self,
-        id: PointerId,
-    ) -> (bool, Option<EventTargetRef>, Option<EventTargetRef>) {
-        let capture = self.pointer_capture_target_.borrow().get(&id).cloned();
-        let pending = self
-            .pending_pointer_capture_target_
-            .borrow()
-            .get(&id)
-            .cloned();
-        (
-            !same_target(capture.as_ref(), pending.as_ref()),
-            capture,
-            pending,
-        )
-    }
-
-    // Source: pointer_event_manager.cc:1365-1410
-    fn ProcessPendingPointerCapture(
-        &self,
-        dispatch: &dyn MouseFrameDispatch,
-        dom: &dyn BoundaryEventDOM,
-        pointer: &PointerEventRef,
-    ) {
-        let id = pointer.borrow().pointerId();
-        let (changed, capture, pending) = self.GetPointerCaptureState(id);
-        if !changed {
-            return;
-        }
-        if let Some(capture) = capture {
-            let target = if dispatch.IsInDocument(&capture) {
-                capture
-            } else {
-                dispatch.OwnerDocument(&capture)
-            };
-            self.pointer_capture_target_.borrow_mut().remove(&id);
-            let lost = self
-                .factory
-                .borrow()
-                .as_ref()
-                .expect("pointer factory initialized")
-                .CreatePointerCaptureEvent(&pointer.borrow(), "lostpointercapture");
-            dispatch.DispatchPointerEvent(&target, &lost);
-        }
-        if let Some(pending) = pending.filter(|target| dispatch.IsInDocument(target)) {
-            self.SetElementUnderPointer(dispatch, dom, pointer, Some(pending.clone()));
-            let got = self
-                .factory
-                .borrow()
-                .as_ref()
-                .expect("pointer factory initialized")
-                .CreatePointerCaptureEvent(&pointer.borrow(), "gotpointercapture");
-            dispatch.DispatchPointerEvent(&pending, &got);
-            if dispatch.IsInDocument(&pending) {
-                self.pointer_capture_target_
-                    .borrow_mut()
-                    .insert(id, pending);
-            } else {
-                let lost = self
-                    .factory
-                    .borrow()
-                    .as_ref()
-                    .expect("pointer factory initialized")
-                    .CreatePointerCaptureEvent(&pointer.borrow(), "lostpointercapture");
-                dispatch.DispatchPointerEvent(&dispatch.OwnerDocument(&pending), &lost);
-            }
-        }
-    }
-
-    // Source: pointer_event_manager.cc:1349-1363
-    fn ProcessCaptureAndPositionOfPointerEvent(
-        &self,
-        dispatch: &dyn MouseFrameDispatch,
-        dom: &dyn BoundaryEventDOM,
-        mouse: &Rc<MouseEventManagerState>,
-        pointer: &PointerEventRef,
-        hit_test_target: Option<EventTargetRef>,
-        mouse_event: &WebMouseEvent,
-    ) -> Option<EventTargetRef> {
-        self.ProcessPendingPointerCapture(dispatch, dom, pointer);
-        let id = pointer.borrow().pointerId();
-        let effective = self.GetEffectiveTargetForPointerEvent(hit_test_target, id);
-        self.SetElementUnderPointer(dispatch, dom, pointer, effective.clone());
-        dispatch.SetElementUnderMouse(mouse, effective.as_ref(), mouse_event);
-        effective
-    }
-
-    // Source: pointer_event_manager.cc:238-305
-    pub fn SendMousePointerBoundaryEvents(
-        &self,
-        dispatch: &dyn MouseFrameDispatch,
-        dom: &dyn BoundaryEventDOM,
-        entered_element: Option<EventTargetRef>,
-        mouse_event: &WebMouseEvent,
-    ) {
-        self.EnsureFactory(dispatch);
-        let web_pointer_event = WebPointerEvent::FromMouse(Type::kPointerMove, mouse_event);
-        let pointer = self
-            .factory
-            .borrow_mut()
-            .as_mut()
-            .expect("pointer factory initialized")
-            .Create(&web_pointer_event, &[], &[], dispatch.View())
-            .expect("mouse pointer event");
-        let (id, reset) = {
-            let pointer = pointer.borrow();
-            (
-                pointer.pointerId(),
-                pointer.buttons() == 0 && pointer.isPrimary(),
-            )
-        };
-        if reset {
-            self.prevent_mouse_event_for_pointer_type_.borrow_mut()
-                [ToPointerTypeIndex(mouse_event.pointer_properties.pointer_type)] = false;
-        }
-        self.ProcessPendingPointerCapture(dispatch, dom, &pointer);
-        let effective = self.GetEffectiveTargetForPointerEvent(entered_element, id);
-        self.SetElementUnderPointer(dispatch, dom, &pointer, effective);
     }
 
     // Source: pointer_event_manager.cc:307-369
@@ -534,145 +315,6 @@ impl MousePointerEventManager {
         self.pending_pointer_capture_target_
             .borrow_mut()
             .retain(|_, value| !Rc::ptr_eq(value, target));
-    }
-
-    /// Source-aligned mouse move/down/up path. Touch/pen input continues to use
-    /// the complete PointerEventManager once its TouchEventManager owner exists.
-    // Source: pointer_event_manager.cc:1103-1305
-    pub fn SendMousePointerEvent(
-        &self,
-        dispatch: &dyn MouseFrameDispatch,
-        dom: &dyn BoundaryEventDOM,
-        mouse: &Rc<MouseEventManagerState>,
-        target: EventTargetRef,
-        event_type: Type,
-        mouse_event: &WebMouseEvent,
-    ) -> WebInputEventResult {
-        debug_assert!(matches!(
-            event_type,
-            Type::kPointerDown | Type::kPointerMove | Type::kPointerUp
-        ));
-        self.EnsureFactory(dispatch);
-        let web_pointer = WebPointerEvent::FromMouse(event_type, mouse_event);
-        let pointer_type_index = ToPointerTypeIndex(mouse_event.pointer_properties.pointer_type);
-        let (pointer, last) = {
-            let mut factory = self.factory.borrow_mut();
-            let factory = factory.as_mut().expect("pointer factory initialized");
-            let pointer_id = factory.GetPointerEventId(&mouse_event.pointer_properties);
-            let last = factory.GetLastPointerPosition(
-                pointer_id,
-                &mouse_event.pointer_properties,
-                event_type,
-            );
-            let pointer = factory
-                .Create(&web_pointer, &[], &[], dispatch.View())
-                .expect("mouse pointer event");
-            (pointer, last)
-        };
-        let pointer_id = pointer.borrow().pointerId();
-        let is_primary = pointer.borrow().isPrimary();
-        if event_type == Type::kPointerMove && pointer.borrow().buttons() == 0 {
-            self.ReleasePointerCaptureById(pointer_id);
-            self.ProcessPendingPointerCapture(dispatch, dom, &pointer);
-            if is_primary {
-                self.prevent_mouse_event_for_pointer_type_.borrow_mut()[pointer_type_index] = false;
-            }
-        }
-        let effective_target = self
-            .ProcessCaptureAndPositionOfPointerEvent(
-                dispatch,
-                dom,
-                mouse,
-                &pointer,
-                Some(target.clone()),
-                mouse_event,
-            )
-            .unwrap_or_else(|| target.clone());
-        if self.light_dismiss_from_click_
-            && matches!(event_type, Type::kPointerDown | Type::kPointerUp)
-        {
-            let pointer = pointer.borrow();
-            let pointer_target = Rc::new(RefCell::new(PointerTarget::new(
-                Some(&effective_target),
-                pointer.clientX(),
-                pointer.clientY(),
-            )));
-            let mut factory = self.factory.borrow_mut();
-            let factory = factory.as_mut().expect("pointer factory initialized");
-            if event_type == Type::kPointerDown {
-                factory.SetPointerDownTarget(pointer_id, Some(pointer_target));
-            } else {
-                factory.SetPointerUpTarget(pointer_id, Some(pointer_target));
-            }
-        }
-
-        let mut result = dispatch.DispatchPointerEvent(&effective_target, &pointer);
-        if result != WebInputEventResult::kNotHandled
-            && pointer.borrow().r#type() == "pointerdown"
-            && is_primary
-        {
-            self.prevent_mouse_event_for_pointer_type_.borrow_mut()[pointer_type_index] = true;
-        }
-        let send_compat =
-            is_primary && !self.prevent_mouse_event_for_pointer_type_.borrow()[pointer_type_index];
-        if send_compat {
-            result = MergeEventResult(
-                result,
-                dispatch.DispatchMouseEvent(
-                    mouse,
-                    &effective_target,
-                    MouseEventNameForPointerEventInputType(event_type),
-                    mouse_event,
-                    last,
-                ),
-            );
-        }
-
-        if event_type == Type::kPointerUp && pointer.borrow().r#type() == "pointerup" {
-            let captured_click_target = self
-                .pointer_capture_target_
-                .borrow()
-                .get(&pointer_id)
-                .cloned();
-            self.ReleasePointerCaptureById(pointer_id);
-            self.prevent_mouse_event_for_pointer_type_.borrow_mut()[pointer_type_index] = false;
-            let (down_target, up_target) = {
-                let factory = self.factory.borrow();
-                let factory = factory.as_ref().expect("pointer factory initialized");
-                (
-                    factory.GetPointerDownTarget(pointer_id),
-                    factory.GetPointerUpTarget(pointer_id),
-                )
-            };
-            let pointer_type = pointer.borrow().pointerType().to_owned();
-            self.ProcessPendingPointerCapture(dispatch, dom, &pointer);
-            dispatch.DispatchMouseClickIfNeeded(
-                mouse,
-                Some(&effective_target),
-                captured_click_target.as_ref(),
-                mouse_event,
-                pointer_id,
-                &pointer_type,
-                down_target
-                    .as_ref(),
-                up_target
-                    .as_ref(),
-            );
-            self.factory
-                .borrow_mut()
-                .as_mut()
-                .expect("pointer factory initialized")
-                .RemovePointerTargets(pointer_id);
-            self.ProcessCaptureAndPositionOfPointerEvent(
-                dispatch,
-                dom,
-                mouse,
-                &pointer,
-                Some(target),
-                mouse_event,
-            );
-        }
-        result
     }
 
     // Source: pointer_event_manager.cc:1436-1443
@@ -733,7 +375,7 @@ impl MousePointerEventManager {
 
 impl Default for MousePointerEventManager {
     fn default() -> Self {
-        Self::new(false)
+        Self::new()
     }
 }
 

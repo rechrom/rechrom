@@ -29,7 +29,6 @@ use std::{
 
 use gfx::PointF;
 use interaction_event_dispatch::core::dom::events::event::EventTargetRef;
-use interaction_event_dispatch::core::dom::events::node_event_targets::DomEventTargets;
 use layout::{
     queries::{NativeAutoscrollLayout, NativeLogicalScrollArea, NativeLogicalScrollingArea, NativeWheelScrollableArea},
     values::{NativeLayoutSnapPlan, NativeLogicalScrollBoxFacts, NativeLogicalScrollNodeFacts, NativeScrollCompletionMode, NativeScrollFinishedPlan, NativeSnapAnimationState, NativeUserScrollAnimationRequest, NativeUserScrollAnimationState, NativeUserScrollAreaFacts, NativeUserScrollGranularity, NativeUserScrollPlan},
@@ -1004,13 +1003,9 @@ impl LocalFrameScrollOwners {
             .unwrap_or_else(|| Rc::new(NonLayoutScrollNode { node_id }))
     }
 
-    pub fn WheelScrollableTraversal(
-        &self,
-        targets: Rc<DomEventTargets>,
-    ) -> Rc<FrameWheelScrollableTraversal> {
+    pub fn WheelScrollableTraversal(&self) -> Rc<FrameWheelScrollableTraversal> {
         Rc::new(FrameWheelScrollableTraversal {
             owner: self.owner.clone(),
-            targets,
         })
     }
 
@@ -1019,12 +1014,11 @@ impl LocalFrameScrollOwners {
     /// phase latching and scrollbar fade state are retained.
     pub fn LocalRootWheelEventHandler(
         &self,
-        targets: Rc<DomEventTargets>,
         mouse: Rc<dyn EventHandlerMouseScrollState>,
         features: MouseWheelFeatures,
     ) -> Rc<EventHandlerScrollRouting> {
         let context =
-            MouseWheelEventManagerContext::new(self.WheelScrollableTraversal(targets), features);
+            MouseWheelEventManagerContext::new(self.WheelScrollableTraversal(), features);
         Rc::new(EventHandlerScrollRouting::new(
             self.ScrollManager(),
             LocalRootWheelFrame,
@@ -1089,7 +1083,6 @@ impl FrameWheelScrollableArea {
 /// materialized at the interaction boundary.
 pub struct FrameWheelScrollableTraversal {
     owner: Rc<FrameScrollOwner>,
-    targets: Rc<DomEventTargets>,
 }
 
 impl FrameWheelScrollableTraversal {

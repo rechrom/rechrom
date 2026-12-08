@@ -686,34 +686,6 @@ impl PagePointerScrollControlOwners {
         let error = owner.error.borrow_mut().take();
         error.map_or(Ok(()), Err)
     }
-    pub fn AutoscrollPressedPart(
-        &self,
-        owner: Persistent<Scrollbar>,
-        delay: Duration,
-    ) -> io::Result<()> {
-        let owner = self.NativeScrollbar(owner);
-        scrollbar::AutoscrollPressedPart(owner.as_ref(), delay);
-        let error = owner.error.borrow_mut().take();
-        error.map_or(Ok(()), Err)
-    }
-    pub fn AutoscrollPressedPartWithInitialDelay(
-        &self,
-        owner: Persistent<Scrollbar>,
-    ) -> io::Result<()> {
-        let native = unsafe { &*owner.Get() };
-        let delay = if !native.IsCustomScrollbar()
-            && native.ThemeMetrics().uses_macos_painted_scrollbars
-        {
-            foundation::scrollbar_theme_settings::ScrollbarThemeSettings::MacInitialAutoscrollTimerDelay()
-        } else {
-            Duration::from_millis(250)
-        };
-        self.AutoscrollPressedPart(owner, delay)
-    }
-    pub fn StopAutoscrollTimer(&self, owner: Persistent<Scrollbar>) {
-        let owner = self.NativeScrollbar(owner);
-        scrollbar::StopTimerIfNeeded(owner.as_ref());
-    }
     pub fn EnclosingLayerScrollableArea(&self, node: u64) -> Option<Rc<dyn PointerResizeArea>> {
         let area = self.frame.ResizeAreaForNode(node)?;
         Some(

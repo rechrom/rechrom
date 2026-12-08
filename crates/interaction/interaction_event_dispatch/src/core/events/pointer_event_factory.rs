@@ -72,9 +72,6 @@ impl IncomingId {
             _ => unreachable!("invalid pointer type"),
         }
     }
-    fn RawId(self) -> i32 {
-        self.1
-    }
 }
 
 // Source: pointer_event_factory.h:194-219

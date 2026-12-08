@@ -10,7 +10,7 @@ use crate::core::editing::{
 use super::editor_command_input_type::SelectionModifyDirection;
 use crate::core::editing::{
     backspace_state_machine::PreviousBackwardDeletionOffset,
-    position::{Position, PositionDOM, PositionTree, TextAffinity},
+    position::{Position, PositionTree, TextAffinity},
     selection_modifier::{
         NoXPosForVerticalArrowNavigation, SelectionModifier, SelectionModifyAlteration,
     },

@@ -9,7 +9,7 @@ pub use interaction_hit_testing::core::dom::node::{
     ResidentCursorCapability, ResidentCursorImageFailure,
 };
 pub use interaction_hit_testing::resident::child_frame_query::{
-    PreparedLocalChildFrameQueries, UnavailableLocalChildFrameQueries,
+    PreparedLocalChildFrameQueries,
 };
 pub use interaction_hit_testing::resident::dom_nodes::ResidentDOMNodes;
 

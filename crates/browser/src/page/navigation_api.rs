@@ -5,10 +5,10 @@ use super::*;
 use super::frame_api::FrameDocumentRef;
 use interaction::{
     embedder::navigation::{
-        FrameLoadRequest, FrameLoadRequestEnvironment, NavigationInitiator, ReferrerPolicy,
-        RequestorOrigin, ScriptInvocation, navigate_event_dispatch_params::*, navigation_api::*,
+        FrameLoadRequest, FrameLoadRequestEnvironment, ReferrerPolicy,
+        ScriptInvocation, navigate_event_dispatch_params::*, navigation_api::*,
     },
-    events::{EventTargetRef, TimeTicks},
+    events::TimeTicks,
     performance::WindowPerformance,
 };
 use std::time::Duration;

@@ -387,7 +387,6 @@ impl<'scope> BindingRegistry<'scope> {
             domain: domain.clone(),
             widget: widget.clone(),
             dispatcher: dispatcher.clone(),
-            output: stage.units.emit.clone(),
             completion: completion.clone(),
             keyboard: Rc::new(WidgetKeyboardBinding {
                 registry: self.self_.clone(),
@@ -438,9 +437,6 @@ impl Drop for RegistryCleanup<'_> {
     }
 }
 impl<'scope> BindingRegistry<'scope> {
-    pub(crate) fn Turn(&self) -> &dyn EventHandlerTurn<'scope> {
-        self
-    }
     pub(crate) fn InputDispatcher(&self, identity: &Rc<()>) -> EventDispatcher<'scope, 'scope> {
         self.Bound(identity).dispatcher.clone()
     }

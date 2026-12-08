@@ -4,7 +4,6 @@
 pub(crate) use crate::editing_unit::editor_commands::{
     editor_target_ranges,
 };
-pub use crate::event_handling_unit::input_errors::PointerInputError;
 pub(crate) use crate::{
     event_dispatch_unit::dom_event::{DomEventPaths, DomEventTargets, HostTargetId},
 };
@@ -938,12 +937,6 @@ impl PageDispatchState {
             units: Rc::downgrade(&units),
         })
     }
-
-    pub(crate) fn WheelTargetIdentity(
-        &self,
-    ) -> Rc<DomEventTargets> {
-        self.targets.clone()
-    }
 }
 /// ◆ EventDispatchUnit: the frame's event dispatcher for its current
 /// Document, constructed once per Document and kept by the frame's
@@ -1612,15 +1605,6 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         self.scoped_queue.ShouldQueueEvents()
     }
 
-    pub(crate) fn CompositionDispatchInput(
-        &self,
-        target: u64,
-        data: &[u16],
-        input_type: NativeInputType,
-        composing: bool,
-    ) -> DispatchEventResult {
-        self.CompositionDispatchInputWithTransfer(target, data, input_type, composing, None)
-    }
     pub(crate) fn CompositionDispatchInputWithTransfer(
         &self,
         target: u64,
@@ -1853,51 +1837,6 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             Ok(())
         }
     }
-    pub fn SetElementUnderMouseAndDispatchBoundaryEvents(
-        &self,
-        pointer: &crate::core::input::pointer_event_manager::MousePointerEventManager,
-        mouse: &Rc<crate::core::input::mouse_event_manager::MouseEventManagerState>,
-        event: &WebMouseEvent,
-        entered: Option<u64>,
-    ) {
-        let entered = entered.and_then(|id| self.targets.ResolveTarget(id));
-        let boundary_dom = PageBoundaryDOM {
-            document: &self.document,
-            targets: &self.targets,
-            listener_interest: &self.units.event_dispatch.listener_interest,
-        };
-        let dispatch = PageMouseBoundaryDispatch {
-            dispatcher: self,
-            coordinates: self.MouseCoordinateContext(),
-            result: Cell::new(None),
-        };
-        let document_owner = self.document.borrow().GetDocument().ArenaId();
-        pointer.SendMousePointerBoundaryEvents(&dispatch, &boundary_dom, entered.clone(), event);
-        crate::core::input::mouse_event_manager::MouseEventManager::WithState(mouse.clone())
-            .SetElementUnderMouseWithDispatch(
-                &boundary_dom,
-                &dispatch,
-                &|target| self.targets.DocumentArenaId(target) == Some(document_owner),
-                foundation::RuntimeEnabledFeatures::BoundaryEventDispatchTracksNodeRemovalEnabled(),
-                entered.as_ref(),
-                event,
-            );
-    }
-
-    /// Runs Chromium's retained wheel target/phase transaction against the
-    /// current resident fragment lease. The manager owns target latching;
-    /// this adapter owns no wheel target or copied hit-test tree.
-    pub(crate) fn DispatchNativeWheelEvent<M: ?Sized>(
-        &self,
-        manager: &MouseWheelEventManager<M>,
-        event: &WebMouseWheelEvent,
-        fragments: ResidentFragmentSource<'_>,
-    ) -> Result<DispatchEventResult, interaction_hit_testing::resident::ResidentCursorGeometryError>
-    {
-        self.DispatchNativeWheelEventWithResult(manager, event, fragments)
-            .map(|result| result.0)
-    }
-
     pub(crate) fn DispatchNativeWheelEventWithResult<M: ?Sized>(
         &self,
         manager: &MouseWheelEventManager<M>,
@@ -1927,94 +1866,6 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             return Err(error);
         }
         Ok((query.result.get().unwrap_or_default(), input_result))
-    }
-
-    pub fn DispatchNativeMouseEvent(
-        &self,
-        mouse: &Rc<crate::core::input::mouse_event_manager::MouseEventManagerState>,
-        target: u64,
-        event_type: &str,
-        event: &WebMouseEvent,
-    ) -> DispatchEventResult {
-        let Some(target_ref) = self.targets.ResolveTarget(target) else {
-            return DispatchEventResult::default();
-        };
-        let dispatch = PageMouseBoundaryDispatch {
-            dispatcher: self,
-            coordinates: self.MouseCoordinateContext(),
-            result: Cell::new(None),
-        };
-        let manager =
-            crate::core::input::mouse_event_manager::MouseEventManager::WithState(mouse.clone());
-        if event_type == "contextmenu" {
-            manager.DispatchContextMenuEventWithDispatch(
-                &dispatch,
-                Some(&target_ref),
-                event,
-                None,
-                event.pointer_properties.id,
-                crate::core::input::mouse_event_manager::PointerTypeName(
-                    event.pointer_properties.pointer_type,
-                ),
-            );
-        } else {
-            manager.DispatchMouseEventWithDispatch(
-                &dispatch,
-                Some(&target_ref),
-                event_type,
-                event,
-                None,
-                None,
-                false,
-            );
-        }
-        dispatch.result.get().unwrap_or(DispatchEventResult {
-            target_node_id: Some(target),
-            ..Default::default()
-        })
-    }
-
-    /// Runs Chromium's retained PointerEventManager mouse down/up transaction:
-    /// pointer event, compatibility mouse event, capture release, then click.
-    pub fn DispatchNativeMousePointerEvent(
-        &self,
-        pointer: &crate::core::input::pointer_event_manager::MousePointerEventManager,
-        mouse: &Rc<crate::core::input::mouse_event_manager::MouseEventManagerState>,
-        target: u64,
-        event_type: interaction_input::public::common::input::web_input_event::Type,
-        event: &WebMouseEvent,
-    ) -> DispatchEventResult {
-        let Some(target_ref) = self.targets.ResolveTarget(target) else {
-            return DispatchEventResult::default();
-        };
-        let dispatch = PageMouseBoundaryDispatch {
-            dispatcher: self,
-            coordinates: self.MouseCoordinateContext(),
-            result: Cell::new(None),
-        };
-        if event_type
-            == interaction_input::public::common::input::web_input_event::Type::kPointerDown
-        {
-            mouse.SetClickCount(event.click_count);
-            mouse.SetMouseDownElement(Some(&target_ref));
-        }
-        let boundary_dom = PageBoundaryDOM {
-            document: &self.document,
-            targets: &self.targets,
-            listener_interest: &self.units.event_dispatch.listener_interest,
-        };
-        pointer.SendMousePointerEvent(
-            &dispatch,
-            &boundary_dom,
-            mouse,
-            target_ref,
-            event_type,
-            event,
-        );
-        dispatch.result.get().unwrap_or(DispatchEventResult {
-            target_node_id: Some(target),
-            ..Default::default()
-        })
     }
 }
 
@@ -2119,20 +1970,5 @@ impl crate::core::input::event_handler::LocalFrameDOMDispatch for EventDispatche
         let mut state = self.units.state.borrow_mut();
         state.hover_element = update.hover_element;
         state.active_element = update.active_element;
-    }
-}
-
-impl EventDispatcher<'_, '_> {
-    /// The Document's node `id` as EventHandler names it: the one DOM handle.
-    pub(crate) fn EventHandlerNodeForId(
-        &self,
-        id: u64,
-    ) -> Option<dom::Node> {
-        {
-            let owner = self.targets.DocumentOwner();
-            let owner = owner.borrow();
-            let document = owner.GetDocument();
-            document.FindNodeById(id).map(|index| document.NodeHandle(index))
-        }
     }
 }

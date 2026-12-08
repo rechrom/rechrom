@@ -10,14 +10,8 @@
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use interaction_event_dispatch::core::{
-    dom::events::{
-        event::{EventRef, EventTargetRef},
-        event_dispatch_result::DispatchEventResult,
-    },
-    events::{
-        touch_event::{NativeTouchInputEvent, Touch, TouchEvent, TouchList},
-        ui_event::{AbstractViewRef, InputDeviceCapabilitiesRef},
-    },
+    dom::events::event::{EventRef, EventTargetRef},
+    events::touch_event::{NativeTouchInputEvent, Touch, TouchEvent, TouchList},
     input::event_handling_util::{MergeEventResult, ToWebInputEventResult, WebInputEventResult},
 };
 use interaction_input::public::common::input::{

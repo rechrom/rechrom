@@ -7,9 +7,7 @@ pub mod input_type;
 /// SelectType's frame services and lifecycle owner over the frame's doors.
 pub(crate) mod select_controls;
 
-pub use interaction_default::default_actions_unit::{
-    form_validation, select_control, temporal_input_locale,
-};
+pub use interaction_default::default_actions_unit::form_validation;
 
 /// Element's popover / dialog task runner (kMiscPlatformAPI,
 /// element.cc:12910-12977) over the frame's FrameScheduler: each posted

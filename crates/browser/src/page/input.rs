@@ -569,17 +569,6 @@ impl Page {
         }
         Ok(())
     }
-    /// Preserve the widget's native mouse position across document replacement.
-    /// The new document resolves its hover target after it has first produced
-    /// hit-test geometry, matching Blink's persistent MouseEventManager state.
-    pub(crate) fn SetLastMousePosition(&mut self, position: Option<Offset>) {
-        if self.cursor_position != position {
-            self.cursor_position = position;
-            self.hover_state_dirty = position.is_some();
-            self.cursor_hit_test = None;
-            self.RequestBeginFrameIfNeeded();
-        }
-    }
     pub fn FocusedNodeId(&self) -> Option<u64> {
         self.state.MainDocument().interaction_state.borrow().focused_element.map(dom::Element::Id)
     }

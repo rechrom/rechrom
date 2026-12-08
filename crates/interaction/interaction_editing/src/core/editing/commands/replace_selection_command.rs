@@ -13,7 +13,6 @@ use super::{
     paragraph_editing_context::{EditResult, EditingAborted},
     structural_editing_context::StructuralPositionQuery,
 };
-use std::rc::Rc;
 use crate::core::editing::position::{Position, PositionDOM, PositionTree};
 use interaction_event_dispatch::core::events::input_event::InputType;
 

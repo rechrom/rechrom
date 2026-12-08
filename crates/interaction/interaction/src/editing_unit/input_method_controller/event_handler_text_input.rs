@@ -3,7 +3,7 @@
 //! (Editor::HandleTextEvent, Editor::CanEdit) is `interaction_editing`'s
 //! `editor_text_event`; this transaction is its [`EditorTextInputHost`].
 use crate::core::input::event_handler::{self, EventHandlerTextInput};
-use crate::event_dispatch_unit::dispatcher::{DispatchEventResult, EventDispatcher};
+use crate::event_dispatch_unit::dispatcher::EventDispatcher;
 use interaction_editing::core::editing::ime::local_input_method_controller::editor_text_event::{
     self, EditorTextInputHost,
 };
@@ -24,7 +24,6 @@ pub struct PageEventHandlerTextInput<'listener, 'frame> {
     dispatcher: EventDispatcher<'listener, 'frame>,
     failed: Rc<Cell<bool>>,
     error: Rc<RefCell<Option<TextInputError>>>,
-    dispatched: Rc<Cell<DispatchEventResult>>,
 }
 impl<'listener: 'frame, 'frame> PageEventHandlerTextInput<'listener, 'frame> {
     pub fn new(dispatcher: &EventDispatcher<'listener, 'frame>) -> Rc<Self> {
@@ -32,7 +31,6 @@ impl<'listener: 'frame, 'frame> PageEventHandlerTextInput<'listener, 'frame> {
             dispatcher: dispatcher.clone(),
             failed: Rc::new(Cell::new(false)),
             error: Rc::new(RefCell::new(None)),
-            dispatched: Rc::new(Cell::new(DispatchEventResult::default())),
         })
     }
     fn Fault(&self, error: TextInputError) {
@@ -48,9 +46,6 @@ impl<'listener: 'frame, 'frame> PageEventHandlerTextInput<'listener, 'frame> {
             Some(error) => Err(error),
             None => Ok(()),
         }
-    }
-    pub fn TakeDispatchResult(&self) -> DispatchEventResult {
-        self.dispatched.take()
     }
     pub fn HandleTextInputEvent(
         &self,
@@ -115,10 +110,8 @@ impl<'listener: 'frame, 'frame> EventHandlerTextInput
             self.Fault(TextInputError::DetachedTarget);
             return;
         }
-        let (_, result) = self
-            .dispatcher
+        self.dispatcher
             .DispatchCanonicalKeyboardEvent(target, event.clone());
-        self.dispatched.set(result);
     }
     fn EditorHandleTextEvent(&self, event: &EventRef) -> bool {
         editor_text_event::EditorHandleTextEvent(&self.dispatcher, self, event)

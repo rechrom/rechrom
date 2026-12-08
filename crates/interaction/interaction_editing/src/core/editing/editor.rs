@@ -335,12 +335,6 @@ impl<'scope> Editor<'scope> {
     pub fn SetShouldStyleWithCss(&self, value: bool) {
         self.state.SetShouldStyleWithCss(value);
     }
-    pub(crate) fn new(
-        selection: Rc<TextSelection<'scope>>,
-        commands: Rc<TextCommands<'scope>>,
-    ) -> Self {
-        Self::WithState(selection, commands, Rc::new(EditorState::default()))
-    }
     pub(crate) fn WithState(
         selection: Rc<TextSelection<'scope>>,
         commands: Rc<TextCommands<'scope>>,

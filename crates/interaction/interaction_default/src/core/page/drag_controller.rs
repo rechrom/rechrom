@@ -684,7 +684,6 @@ impl DragController {
             DragSourceAction::Image => (|| {
                 let rect = hit.ImageRect();
                 let source = state.drag_src.borrow().clone();
-                let document = context.GetDocument();
                 let image = match source.as_ref().and_then(|source| interaction_event_dispatch::core::dom::events::node_event_targets::HostTargetId(source)) {
                     Some(id) => client.DragImageForImage(id, (rect.width(), rect.height()))?,
                     None => None,

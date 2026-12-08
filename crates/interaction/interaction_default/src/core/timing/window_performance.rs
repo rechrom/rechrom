@@ -495,10 +495,6 @@ impl WindowPerformance {
     pub fn CrossOriginIsolatedCapability(&self) -> bool {
         self.cross_origin_isolated
     }
-    pub(crate) fn ClampTimeResolutionMicroseconds(&self, time: i64) -> i64 {
-        self.time_clamper
-            .ClampTimeResolution(time, self.cross_origin_isolated)
-    }
     pub fn GetTimeOriginInternal(&self) -> TimeTicks {
         self.time_origin
     }

@@ -14,7 +14,7 @@ use crate::native_interaction::InteractionError;
 use crate::page_interaction::Interaction;
 
 pub use crate::mutation::{
-    DispatchHost, InteractionFrameId, InteractionMutation, NoScriptDispatchHost, TurnScope,
+    DispatchHost, InteractionFrameId, InteractionMutation, TurnScope,
 };
 
 #[derive(Default)]
@@ -41,14 +41,6 @@ impl InteractionEngine {
         input_clock: std::sync::Arc<dyn crate::host_event_clock::HostInputClock>,
     ) -> Self {
         Self::WithEventHandling(crate::event_handling_unit::EventHandlingUnit::new(input_clock))
-    }
-
-    /// The engine of a Document committed into the widget `previous` served:
-    /// the widget's MainThreadEventQueue carries over.
-    pub fn ForNextDocument(previous: &InteractionEngine) -> Self {
-        Self::WithEventHandling(crate::event_handling_unit::EventHandlingUnit::ForWidgetOf(
-            &previous.event_handling,
-        ))
     }
 
     fn WithEventHandling(event_handling: crate::event_handling_unit::EventHandlingUnit) -> Self {
@@ -128,9 +120,7 @@ impl InteractionEngine {
     /// previous Document, in the source's order, and the frame's observer
     /// registers with the new Document, so its removals reach the units
     /// (`NodeWillBeRemoved` / `ElementRemoved`, see
-    /// `page_event_dispatcher::FrameDocumentObserver`). `main_frame` is
-    /// LocalFrame::IsMainFrame: the ScrollingUnit keys the main frame's
-    /// scroll owners and committed wheel regions apart.
+    /// `page_event_dispatcher::FrameDocumentObserver`).
     ///
     /// Call it once per Document, after `AttachFrame` and before the
     /// Document's focus navigation, pointer input and EventHandler embedding
@@ -138,7 +128,6 @@ impl InteractionEngine {
     pub fn DidBindDocument(
         &self,
         frame: InteractionFrameId,
-        main_frame: bool,
         document: &InteractionDocument,
     ) {
         let Some(delegate) = self.Frame(&frame) else {
@@ -158,7 +147,7 @@ impl InteractionEngine {
         // ◆ ScrollingUnit drops the wheel latch and the previous Document's
         // scroll owners.
         delegate.ClearRetainedWheelTarget();
-        self.scrolling.DidBindDocument(frame, main_frame);
+        self.scrolling.DidBindDocument(frame);
         // ◆ FocusUnit: the previous Document's focus owner and navigation.
         delegate.DidBindDocumentFocus();
         // ◆ DefaultActionsUnit: input value sanitizing for the new Document.

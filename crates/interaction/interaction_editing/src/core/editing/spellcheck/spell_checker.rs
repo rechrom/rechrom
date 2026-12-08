@@ -8,7 +8,7 @@ use crate::core::editing::{
     position::{PositionDOM as _, PositionTree as _},
     position_conversion::PositionTreeScope as _,
 };
-use crate::core::editing::position::{Position, PositionDOM};
+use crate::core::editing::position::Position;
 
 pub fn IsSpellCheckingEnabledAt(
     ctx: &MouseSpellCheckingContext<'_>,

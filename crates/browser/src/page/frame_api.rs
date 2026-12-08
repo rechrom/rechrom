@@ -173,31 +173,12 @@ impl FrameDocumentRef {
             document: Rc::downgrade(&page.MainDocument()),
         }
     }
-    /// The main frame of the Page behind `page`, bound to its current main
-    /// Document; dangling once the Page is gone.
-    pub(crate) fn MainFromWeak(page: &Weak<PageState>) -> Self {
-        match page.upgrade() {
-            Some(page) => Self::Main(&page),
-            None => Self {
-                frame: Weak::new(),
-                document: Weak::new(),
-            },
-        }
-    }
     pub(crate) fn Frame(&self) -> Option<Rc<LocalFrame>> {
         self.frame.upgrade()
     }
     /// Frame::IsMainFrame of the live frame.
     pub(crate) fn IsMainFrame(&self) -> bool {
         self.Frame().is_some_and(|frame| frame.IsMainFrame())
-    }
-    /// The Page, while this is the main frame and its bound Document is
-    /// still the Page's main Document (the local root's Page-level owners).
-    pub(crate) fn MainDocumentPage(&self) -> Option<Rc<PageState>> {
-        let frame = self.Frame().filter(|frame| frame.IsMainFrame())?;
-        let page = frame.Page()?;
-        let document = self.document.upgrade()?;
-        page.IsMainDocument(&document).then_some(page)
     }
     /// The frame and its bound Document while that Document is the frame's
     /// current one. The main frame's current Document is the Page's main

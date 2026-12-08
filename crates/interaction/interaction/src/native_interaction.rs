@@ -27,7 +27,7 @@ use interaction_input::public::common::input::web_pointer_properties::PointerTyp
 use crate::event_dispatch_unit::event::EventProjection;
 use crate::frame_aligned_input_queue::BorrowedInputPacket;
 use crate::input_event::{ConvertedWebInputEvent, InputEvent, WebInputConversionError};
-use crate::interaction_contract::{InteractionOutputEmitter, InteractionResult};
+use crate::interaction_contract::InteractionResult;
 use crate::core::input::event_handler::{EventHandler, EventHandlerTurn};
 use interaction_input::public::common::input::web_keyboard_event::WebKeyboardEvent;
 
@@ -323,7 +323,6 @@ pub(crate) struct InteractionAssembly<'scope> {
     /// The frame's EventDispatcher lent to this input: focus and IME
     /// (InputMethodController / Editor) host inputs dispatch through it.
     pub dispatcher: crate::event_dispatch_unit::dispatcher::EventDispatcher<'scope, 'scope>,
-    pub output: InteractionOutputEmitter,
     pub completion: Rc<crate::event_handling_unit::event_handler_binding::Completion>,
     pub keyboard:
         Rc<crate::event_handling_unit::event_handler_binding::WidgetKeyboardBinding<'scope>>,

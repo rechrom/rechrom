@@ -483,9 +483,6 @@ impl PageCompositionSelection {
             }
         })
     }
-    pub(crate) fn HasRootEditableElement(&self) -> bool {
-        self.Root().is_some()
-    }
     pub(crate) fn RootEditableNodeId(&self) -> Option<u64> {
         self.Root()
     }

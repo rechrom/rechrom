@@ -238,7 +238,7 @@ impl LocalChildFrameHitTest for CurrentLocalFrameQuery<'_> {
             .Pointer()
             .ResidentLayoutView()
             .ok_or_else(|| self.Required())?;
-        let output = layout.Query().Output().ok_or_else(|| self.Required())?;
+        layout.Query().Output().ok_or_else(|| self.Required())?;
         let nodes = interaction::embedder::hit_test::ResidentDOMNodes::new(
             runtime.document.Handle(),
             self.queries,
@@ -533,7 +533,6 @@ impl FrameTree {
             {
                 performance.OnPaintFinished();
             }
-            child.runtime.blocking_wheel_registry_dirty.set(false);
         }
         self.dirty.set(false);
     }
@@ -1112,66 +1111,6 @@ impl ContentFrameSource for LocalFrame {
         }
         domain.Remove(self);
         domain.dirty.set(true);
-    }
-}
-
-impl LocalFrame {
-    pub(super) fn CaretSelectionForContentsPoint(
-        &self,
-        runtime: &Rc<FrameDocument>,
-        point: (i32, i32),
-    ) -> Option<layout::values::DOMSelection> {
-        use interaction::embedder::hit_test::RequestType;
-        let domain = self.domain.upgrade()?;
-        let frame = domain.Frame(self.state.Identity())?;
-        let page = self.Page()?;
-        let settings = page.interaction_text_settings.borrow().clone()?;
-        let paint = page.paint_engine.borrow();
-        let queries = LocalFrameQueries {
-            domain: &domain,
-            paint: &paint,
-        };
-        let query = CurrentLocalFrameQuery {
-            queries: &queries,
-            frame,
-            generation: self.generation.get(),
-        };
-        let location = HitTestLocation::FromPhysicalOffset(foundation::PhysicalOffset::new(
-            foundation::LayoutUnit::FromDoubleRound(f64::from(point.0)),
-            foundation::LayoutUnit::FromDoubleRound(f64::from(point.1)),
-        ));
-        let request = HitTestResultRequest::<()>::new(
-            RequestType::kMove as u32
-                | RequestType::kReadOnly as u32
-                | RequestType::kActive as u32
-                | RequestType::kIgnoreClipping as u32,
-            None,
-        );
-        let hit = query.HitTestNoLifecycleUpdate(&location, &request).ok()?;
-        let target = hit.Result().InnerNode()?.Id();
-        let position = hit.Result().GetPosition().map(|position| position.Value());
-        let layout = runtime.layout.borrow();
-        let owner = runtime.document.borrow();
-        let _document_lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
-        let selection = interaction::embedder::editing::CurrentDOMSelectionForFocus(
-            owner.GetDocument(),
-            &runtime.editing.selections,
-        )?;
-        interaction::embedder::editing::CaretSelectionForContentsHit(
-            owner.GetDocument(),
-            layout.Query().Output()?,
-            selection,
-            target,
-            position,
-            *hit.Result().LocalPoint(),
-            layout::values::EditingPositionOptions {
-                move_caret_to_horizontal_boundary_when_past_top_or_bottom: settings
-                    .editing_behavior
-                    .ShouldMoveCaretToHorizontalBoundaryWhenPastTopOrBottom(),
-                ..Default::default()
-            },
-            &settings.ui_locale,
-        )
     }
 }
 

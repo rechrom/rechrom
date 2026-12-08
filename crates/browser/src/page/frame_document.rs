@@ -17,8 +17,6 @@ pub(crate) struct FrameDocument {
     pub(crate) editing: Rc<layout::values::LayoutEditingState>,
     /// Document hover, active and focus state.
     pub(crate) interaction_state: Rc<RefCell<UserInteractionState>>,
-    /// The frame's blocking wheel-handler registry needs a rebuild.
-    pub(crate) blocking_wheel_registry_dirty: Cell<bool>,
     /// The frame's LocalFrameView (size, throttling, first layout, rect in
     /// parent).
     pub(crate) view: Rc<super::local_frame::LocalFrameView>,
@@ -160,7 +158,6 @@ impl FrameDocument {
             layout: RefCell::new(layout),
             editing: Rc::new(Default::default()),
             interaction_state: Default::default(),
-            blocking_wheel_registry_dirty: Cell::new(false),
             view,
             resources: RefCell::new(None),
             frame: RefCell::new(Weak::new()),
@@ -222,7 +219,7 @@ impl FrameDocument {
         *self.interaction.borrow_mut() = Some(interaction.clone());
         let engine = &page.interaction_engine;
         engine.AttachFrame(token, interaction);
-        engine.DidBindDocument(token, frame.IsMainFrame(), &self.document.Handle());
+        engine.DidBindDocument(token, &self.document.Handle());
     }
     /// The Document's Window, once installed.
     pub(super) fn Window(&self) -> Option<Rc<super::local_frame_window::FrameWindow>> {

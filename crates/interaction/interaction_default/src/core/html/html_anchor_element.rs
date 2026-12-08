@@ -17,7 +17,7 @@ use interaction_event_dispatch::core::{
     events::keyboard_event::KeyboardEvent,
 };
 use interaction_input::base::time::time::TimeTicks;
-use std::{cell::RefCell, rc::Rc};
+use std::rc::Rc;
 
 // Kept: embedder service, the handle of a task posted on the frame's task runner.
 pub trait AnchorNavigationTaskHandle {}

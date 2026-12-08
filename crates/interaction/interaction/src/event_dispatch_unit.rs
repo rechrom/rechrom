@@ -106,9 +106,4 @@ impl EventDispatchUnit {
     pub(crate) fn DetachFrame(&self, frame: InteractionFrameId) {
         self.frames.borrow_mut().remove(&frame);
     }
-
-    /// The attached frame's dispatch owners.
-    pub(crate) fn Frame(&self, frame: InteractionFrameId) -> Option<Rc<FrameEventDispatch>> {
-        self.frames.borrow().get(&frame).cloned()
-    }
 }

@@ -13,7 +13,7 @@ use super::{
     position::Position,
     position_iterator::{NextGraphemePosition, PreviousGraphemePosition},
 };
-use std::{cell::Cell, hash::Hash, rc::Rc};
+use std::{cell::Cell, rc::Rc};
 
 #[derive(Default)]
 pub struct TextSuggestionControllerState {

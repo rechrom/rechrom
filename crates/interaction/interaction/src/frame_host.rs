@@ -11,7 +11,7 @@
 //! callers move onto these doors.
 #![allow(non_snake_case)]
 
-use std::{io, rc::Rc, sync::Arc, time::Duration};
+use std::{io, rc::Rc, time::Duration};
 
 pub use interaction_hit_testing::frame::{
     AssertNoFrameViewOpen, DragImageRequest, DragImageResult, EditingStyleAnswer,
@@ -21,32 +21,7 @@ pub use interaction_hit_testing::frame::{
     WidgetScreenGeometry,
 };
 
-use crate::input_event::InputEvent;
-use crate::native_interaction::InteractionError;
-use interaction_default::bindings::core::v8::script_promise::ScriptInvocation;
-use interaction_default::core::html::anchor_element_utils::AnchorNavigationApi;
-use interaction_default::core::html::html_anchor_element::AnchorNavigationLookup;
-use interaction_default::core::loader::frame_load_request::{FrameLoadRequest, FrameNavigationTarget};
-use interaction_default::core::loader::resource_request::{ReferrerPolicy, ResourceRequest};
-use interaction_default::public::mojom::input::focus_type::FocusType;
-use interaction_editing::core::editing::commands::clipboard_commands::{
-    ClipboardAccessPolicy, ClipboardHostError, PrimaryClipboardSnapshot,
-};
 use interaction_editing::core::editing::editing_behavior::InteractionTextSettings;
-use interaction_editing::core::editing::editor::EditorFrameClient;
-use interaction_editing::core::editing::serializers::markup_sanitization::MarkupSanitizationHost;
-use interaction_event_dispatch::core::dom::events::event::EventTargetRef;
-use interaction_event_dispatch::core::fileapi::blob_url_registry::BlobURLToken;
-use interaction_event_dispatch::public::platform::web_input_event_result::WebInputEventResult;
-use interaction_event_handling::core::frame::web_frame_widget_impl::FocusedPluginKeyboardState;
-use interaction_event_handling::core::input::event_handler::HitTestResult;
-use interaction_hit_testing::core::layout::hit_test_location::HitTestLocation;
-use interaction_input::base::time::time::TimeTicks;
-use interaction_input::public::common::input::web_input_event::WebInputEventPayload;
-use interaction_input::public::common::input::web_keyboard_event::WebKeyboardEvent;
-use interaction_input::public::common::input::web_mouse_event::WebMouseEvent;
-use interaction_input::public::common::input::web_pointer_properties::PointF;
-use interaction_input::ui::events::keyboard_modifiers::NativeKeyboardModifiers;
 use interaction_scrolling::core::scroll::scrollbar::ScrollbarGesture;
 
 /// Blink ChromeClient (chrome_client.h) and the WebFrameWidget / WebView
