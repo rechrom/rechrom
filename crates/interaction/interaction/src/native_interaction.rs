@@ -29,7 +29,6 @@ use crate::frame_aligned_input_queue::BorrowedInputPacket;
 use crate::input_event::{ConvertedWebInputEvent, InputEvent, WebInputConversionError};
 use crate::interaction_contract::InteractionResult;
 use crate::core::input::event_handler::{EventHandler, EventHandlerTurn};
-use interaction_input::public::common::input::web_keyboard_event::WebKeyboardEvent;
 
 /// An absent source path is an integration error, never a successful no-op.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,40 +80,6 @@ pub enum InteractionInputResult {
     DOM(InteractionResult),
 }
 
-/// Widget ingress services the Page's widget still provides, all outward:
-/// popup key forwarding (a co-located PagePopup), the plugin registry, the
-/// embedder's input clock, the input notifications (LayoutShiftTracker,
-/// responsiveness metrics) and the accessibility cache. The root view's
-/// presence, the coordinate transforms, CurrentInputEvent, the focused
-/// plugin's frame and element and the accessibility hit test are
-/// Interaction's (`WidgetInputView`, `PageEventHandlerFrameDomain`). These
-/// methods must not run an alternative interaction/default-action
-/// implementation.
-// Kept: embedder service (the WebFrameWidgetImpl / WidgetEventHandler facts
-// the Page's widget implements, web_frame_widget_impl.cc:3459-3640).
-pub trait InteractionHost {
-    /// WebFrameWidgetImpl::HandleKeyEvent's PagePopup forwarding.
-    fn HandlePopupKeyEvent(
-        &self,
-        event: &WebKeyboardEvent,
-    ) -> Result<Option<WebInputEventResult>, InteractionError>;
-    /// WebPluginContainerImpl::SupportsKeyboardFocus of the plugin `owner`
-    /// (the focused LayoutEmbeddedObject's element) hosts; None without a
-    /// plugin instance.
-    fn PluginSupportsKeyboardFocus(&self, owner: dom::Node) -> Option<bool>;
-    /// The embedder's clock for a host input's timestamp.
-    fn InputTimestamp(&self, input: &InputEvent) -> Result<TimeTicks, InteractionError>;
-    /// NotifyInput includes the source queued-timestamp bookkeeping.
-    fn NotifyInput(&self, event: &dyn WebInputEventPayload) -> Result<(), InteractionError>;
-    /// AXObjectCache::OnTouchAccessibilityHover of the hit frame's existing
-    /// cache at `point` in that frame (WidgetEventHandler's accessibility
-    /// hover, whose hit test Interaction ran).
-    fn TouchAccessibilityHover(
-        &self,
-        frame: crate::frame_host::InteractionFrameId,
-        point: gfx::Point,
-    ) -> Result<(), InteractionError>;
-}
 
 thread_local! {
     /// WebFrameWidgetImpl's CurrentInputEvent: widget-thread state, scoped to
@@ -313,7 +278,10 @@ pub(crate) struct InteractionAssembly<'scope> {
     pub handler: Rc<EventHandler>,
     /// The input's turn, which lends the frame's managers to the handler.
     pub turn: std::rc::Weak<dyn EventHandlerTurn<'scope> + 'scope>,
-    pub host: Rc<dyn InteractionHost + 'scope>,
+    /// The local root's EventHandler source: the widget's input clock, its
+    /// input notifications and the Page's ChromeClient
+    /// (WebFrameWidgetImpl is the local root's).
+    pub widget_source: Rc<crate::event_handling_unit::event_handler_binding::PageEventHandlerSource>,
     /// The frame's place in its Page's frame tree (the accessibility hover's
     /// hit frame).
     pub domain: crate::event_handling_unit::event_handler_frame::PageEventHandlerFrameDomain,
@@ -412,13 +380,13 @@ impl<'scope> Interaction<'scope> {
         let converted = if let Some(packet) = packet {
             ConvertedPacket(input, packet)?
         } else {
-            input.ToWebEvent(owners.host.InputTimestamp(input)?)?
+            input.ToWebEvent(owners.widget_source.InputTimestamp(input)?)?
         };
         let timestamp = ConvertedTimestamp(&converted);
         let _current_input = EnterCurrentInputEvent(&converted);
         let result = match converted {
             ConvertedWebInputEvent::Gesture(event) => {
-                owners.host.NotifyInput(&event)?;
+                owners.widget_source.NotifyInput(&event);
                 let event = owners.widget.TransformGestureEvent(&event)?;
                 if event.IsScrollEvent() {
                     return Err(InteractionError::SourceInput(
@@ -428,15 +396,27 @@ impl<'scope> Interaction<'scope> {
                 owners.handler.HandleGestureEvent(&*turn, &event)
             }
             ConvertedWebInputEvent::Mouse(event) => {
-                owners.host.NotifyInput(&event)?;
-                if event.GetModifiers() & WebInputEvent::kIsTouchAccessibility != 0 {
+                owners.widget_source.NotifyInput(&event);
+                // WidgetEventHandler's touch-accessibility hover reaches the
+                // hit frame Document's ExistingAXObjectCache only when one
+                // exists (web_frame_widget_impl.cc HandleInputEvent).
+                if event.GetModifiers() & WebInputEvent::kIsTouchAccessibility != 0
+                    && owners.widget_source.chrome.HasExistingAXObjectCache()
+                {
                     // The hover hit-tests the local root at the event's
                     // root-frame position.
                     let transformed = owners.widget.TransformMouseEvent(&event)?;
                     if let Some((frame, point)) =
                         owners.domain.TouchAccessibilityHoverTarget(&transformed)?
                     {
-                        owners.host.TouchAccessibilityHover(frame, point)?;
+                        // AXObjectCache::OnTouchAccessibilityHover.
+                        let output = owners.widget_source.interaction.units.output.borrow().clone();
+                        if let Some(output) = output {
+                            output.Emit(interaction_output::ChromeEffect::TouchAccessibilityHover {
+                                frame,
+                                point: (point.x(), point.y()),
+                            });
+                        }
                     }
                 }
                 // widget_event_handler.cc:57-143 has no mouse-enter branch.
@@ -481,7 +461,7 @@ impl<'scope> Interaction<'scope> {
                 }
             }
             ConvertedWebInputEvent::Pointer(event) => {
-                owners.host.NotifyInput(&event)?;
+                owners.widget_source.NotifyInput(&event);
                 if !owners.widget.HasRootView() {
                     return Ok(InteractionInputResult::WebInput(
                         WebInputEventResult::kNotHandled,
@@ -525,7 +505,7 @@ impl<'scope> Interaction<'scope> {
                         event.TimeStamp(),
                     );
                     pointer.SetQueuedTimeStamp(event.QueuedTimeStamp());
-                    owners.host.NotifyInput(&pointer)?;
+                    owners.widget_source.NotifyInput(&pointer);
                     if !owners.widget.HasRootView() {
                         return Ok(InteractionInputResult::WebInput(
                             WebInputEventResult::kNotHandled,
@@ -593,7 +573,7 @@ impl<'scope> Interaction<'scope> {
                             .iter()
                             .map(convert_pointer)
                             .collect::<Result<Vec<_>, _>>()?;
-                        owners.host.NotifyInput(&pointer)?;
+                        owners.widget_source.NotifyInput(&pointer);
                         if !owners.widget.HasRootView() {
                             return Ok(InteractionInputResult::WebInput(
                                 WebInputEventResult::kNotHandled,
@@ -608,12 +588,12 @@ impl<'scope> Interaction<'scope> {
                 }
             }
             ConvertedWebInputEvent::Keyboard(event) => {
-                owners.host.NotifyInput(&event)?;
+                owners.widget_source.NotifyInput(&event);
                 owners.keyboard.HandleKeyboardEvent(&event)?
             }
             ConvertedWebInputEvent::Wheel(event) => {
                 let wheel = &owners.wheel;
-                owners.host.NotifyInput(&event)?;
+                owners.widget_source.NotifyInput(&event);
                 if !owners.widget.HasRootView() {
                     return Ok(InteractionInputResult::WebInput(
                         WebInputEventResult::kNotHandled,

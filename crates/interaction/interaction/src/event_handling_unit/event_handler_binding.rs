@@ -1,39 +1,30 @@
-//! Typed construction of a synchronous EventHandler binding. The embedding
-//! supplies frame/client leaves; the retained managers and their ordering stay
-//! inside Interaction. No borrowed dispatch scope is retained by the host.
+///! Typed construction of a synchronous EventHandler binding. The frame's
+//! upward doors (Page::GetChromeClient, LocalFrame::GetFrameScheduler, the
+//! frame tree's FrameHost) are bound once when the frame attaches
+//! (`AttachEventHandler`); the retained managers and their ordering stay
+//! inside Interaction. No borrowed dispatch scope is retained by the source.
 use std::{cell::RefCell, rc::Rc};
 
 mod manager_dispatch;
 
-use crate::event_handling_unit::event_handler_services::EventHandlerTaskRunner;
-use crate::event_handling_unit::event_handler_frame::{
-    PageEventHandlerChromeClient, PageEventHandlerFrameDomain,
-};
-use crate::native_interaction::{InteractionHost, WidgetInputView};
+use crate::event_handling_unit::event_handler_frame::PageEventHandlerFrameDomain;
+use crate::native_interaction::WidgetInputView;
+use interaction_hit_testing::frame::{ChromeClient, FrameScheduler};
+use interaction_input::base::time::time::TimeTicks;
+use interaction_input::public::common::input::web_input_event::WebInputEventPayload;
 
-/// The upward services of one frame's EventHandler that no `FrameView` can
-/// give: the ChromeClient / LocalFrameClient calls, the widget host and the
-/// frame's task runner. The frame tree, the other frames' EventHandlers, the
-/// frame's LocalFrameView facts and the Page's activity are Interaction's
-/// (`PageEventHandlerFrameDomain` over the frame's FrameHost).
-// Kept: embedder service (the Page's LocalFrame / WebFrameWidget embedding
-// of EventHandler; implemented in browser).
-pub trait PageEventHandlerEmbedding {
-    /// ChromeClient / LocalFrameClient (chrome_client.h, local_frame_client.h).
-    fn ChromeClient(&self) -> Rc<dyn PageEventHandlerChromeClient>;
-    /// WebFrameWidgetImpl's widget host (popups, plugins, input timing, AX).
-    fn Host(&self) -> Rc<dyn InteractionHost>;
-    /// LocalFrame::GetTaskRunner(TaskType::kUserInteraction).
-    fn Timers(&self) -> Rc<dyn EventHandlerTaskRunner>;
-}
-
-/// An opaque retained source handle. It carries only the already existing
-/// Interaction/Document owners and frame leaves; a binding lends the current
-/// listener scope rather than retaining a runtime or a Layout loan here.
+/// An opaque retained source handle: the frame's Interaction and Document
+/// owners and the frame's upward doors. A binding lends the current listener
+/// scope rather than retaining a runtime or a Layout loan here.
 pub struct PageEventHandlerSource {
     pub(crate) interaction: crate::frame::Interaction<'static>,
     pub(crate) document: crate::InteractionDocument,
-    pub(crate) embedding: Rc<dyn PageEventHandlerEmbedding>,
+    /// The LocalFrame's identity in its Page's frame tree.
+    pub(crate) frame: crate::InteractionFrameId,
+    /// Page::GetChromeClient().
+    pub(crate) chrome: Rc<dyn ChromeClient>,
+    /// LocalFrame::GetFrameScheduler(): its task runners and clocks.
+    pub(crate) scheduler: Rc<dyn FrameScheduler>,
 }
 
 impl PageEventHandlerSource {
@@ -57,6 +48,37 @@ impl PageEventHandlerSource {
             .pointer_frame
             .identity
             .clone()
+    }
+    /// WebInputEvent::TimeStamp of a host input in the widget's input clock
+    /// (WidgetInputHandlerManager stamps each event as it arrives; a gesture
+    /// already carries its event time).
+    pub(crate) fn InputTimestamp(&self, input: &InputEvent) -> Result<TimeTicks, InteractionError> {
+        let instant = match input {
+            InputEvent::Touch(event) => event.timestamp,
+            InputEvent::Key(event) => event.timestamp,
+            InputEvent::Wheel(event) => event.timestamp,
+            InputEvent::Gesture(event) => return Ok(event.TimeStamp()),
+            _ => None,
+        }
+        .unwrap_or_else(std::time::Instant::now);
+        Ok(self.scheduler.InputTime(instant))
+    }
+    /// WebFrameWidgetImpl::HandleInputEvent's input notifications of the
+    /// local root (web_frame_widget_impl.cc): LocalFrameView::
+    /// GetLayoutShiftTracker().NotifyInput, then the Window's
+    /// ResponsivenessMetrics queued timestamp (window_performance.cc
+    /// SetCurrentInteractionEventQueuedTimestamp).
+    pub(crate) fn NotifyInput(&self, event: &dyn WebInputEventPayload) {
+        if let Some(tracker) = self.interaction.units.event_handling.LayoutShiftTracker() {
+            tracker.NotifyInput(event);
+        }
+        let performance = self.interaction.units.event_dispatch.event_timing.borrow().clone();
+        if let Some(performance) = performance {
+            performance
+                .ResponsivenessMetrics()
+                .borrow_mut()
+                .SetCurrentInteractionEventQueuedTimestamp(event.Event().QueuedTimeStamp());
+        }
     }
 }
 
@@ -95,7 +117,8 @@ use std::{cell::Cell, collections::HashMap, rc::Weak};
 pub(crate) struct WidgetKeyboardBinding<'scope> {
     registry: Weak<BindingRegistry<'scope>>,
     domain: PageEventHandlerFrameDomain,
-    host: Rc<dyn InteractionHost>,
+    /// Page::GetChromeClient() (the focused plugin's keyboard support).
+    chrome: Rc<dyn ChromeClient>,
     widget: Rc<WidgetInputView>,
     state: Rc<WidgetKeyboardState>,
 }
@@ -114,11 +137,15 @@ impl WidgetKeyboardBinding<'_> {
 impl<'scope> WidgetKeyboardContext for WidgetKeyboardBinding<'scope> {
     type Frame = Rc<BoundFrame<'scope>>;
     type Error = InteractionError;
+    /// WebFrameWidgetImpl::HandleKeyEvent / HandleCharEvent forward to a
+    /// PagePopup the ChromeClient owns in this widget. Rechrom presents
+    /// popups as their own Pages: the host routes a key to the active popup
+    /// Page before this widget sees it, so no popup is co-located here.
     fn HandlePopupKeyEvent(
         &self,
-        event: &WebKeyboardEvent,
+        _event: &WebKeyboardEvent,
     ) -> Result<Option<WebInputEventResult>, Self::Error> {
-        self.host.HandlePopupKeyEvent(event)
+        Ok(None)
     }
     fn PagePopupCopyPasteEnabled(&self) -> bool {
         self.widget.PagePopupCopyPasteEnabled()
@@ -146,7 +173,7 @@ impl<'scope> WidgetKeyboardContext for WidgetKeyboardBinding<'scope> {
         frame.handler.HandleAccessKey(&*turn, event)
     }
     fn FocusedPluginKeyboardState(&self) -> Result<FocusedPluginKeyboardState, Self::Error> {
-        self.domain.FocusedPluginKeyboardState(self.host.as_ref())
+        self.domain.FocusedPluginKeyboardState(self.chrome.as_ref())
     }
     fn SendKeyboardContextMenu(&self) -> Result<(), Self::Error> {
         let Some(frame) = self.FocusedCoreFrame()? else {
@@ -356,7 +383,7 @@ impl<'scope> BindingRegistry<'scope> {
         // AutoscrollController (middle click included) belongs to Page, for
         // events entering a child Frame too.
         let frame = stage.units.event_handling.LocalFrame(PageEventHandlerFrameOwners {
-            embedding: source.embedding.clone(),
+            chrome: source.chrome.clone(),
             document: source.document.clone(),
             targets: dispatcher.KeyboardTargets(),
             host: frame_host.clone(),
@@ -383,7 +410,7 @@ impl<'scope> BindingRegistry<'scope> {
         let input = NativeInteraction::new(InteractionAssembly {
             handler: handler.clone(),
             turn: self.self_.clone(),
-            host: source.embedding.Host(),
+            widget_source: local_root_source.clone(),
             domain: domain.clone(),
             widget: widget.clone(),
             dispatcher: dispatcher.clone(),
@@ -391,7 +418,7 @@ impl<'scope> BindingRegistry<'scope> {
             keyboard: Rc::new(WidgetKeyboardBinding {
                 registry: self.self_.clone(),
                 domain,
-                host: source.embedding.Host(),
+                chrome: source.chrome.clone(),
                 widget,
                 state: local_root_source
                     .interaction

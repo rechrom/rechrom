@@ -146,21 +146,20 @@ pub struct DataTransfer {
     files_: Rc<FileList>,
     data_store_item_list_changed_: Cell<bool>,
 }
-/// LocalFrame/VisualViewport coordinate leaves of DataTransfer.cc442-449.
-/// The original active viewport supplies its VisibleRect, never a LayoutView
-/// or document-root scroll approximation.
-// Kept: embedder service; the Page (browser) owns the VisualViewport.
-pub trait DragVisualViewportClip {
-    fn VisibleRect(&self) -> gfx::RectF;
-    fn ConvertRectFromRootFrame(&self, rect: gfx::Rect) -> gfx::Rect;
-}
 impl DataTransfer {
+    /// DataTransfer::ClipByVisualViewport (data_transfer.cc:442-449): the
+    /// Page's VisualViewport::VisibleRect (`visible_rect`, in the root frame)
+    /// mapped into the frame by its LocalFrameView::ConvertFromRootFrame
+    /// (`convert_from_root_frame`), intersected with `absolute_rect`. The
+    /// active viewport supplies its VisibleRect, never a LayoutView or
+    /// document-root scroll approximation.
     pub fn ClipByVisualViewport(
         absolute_rect: gfx::RectF,
-        frame: &impl DragVisualViewportClip,
+        visible_rect: gfx::RectF,
+        convert_from_root_frame: impl FnOnce(gfx::Rect) -> gfx::Rect,
     ) -> gfx::RectF {
-        let viewport = gfx::ToEnclosingRect(frame.VisibleRect());
-        let mut viewport = gfx::RectF::from(frame.ConvertRectFromRootFrame(viewport));
+        let viewport = gfx::ToEnclosingRect(visible_rect);
+        let mut viewport = gfx::RectF::from(convert_from_root_frame(viewport));
         viewport.Intersect(absolute_rect);
         viewport
     }

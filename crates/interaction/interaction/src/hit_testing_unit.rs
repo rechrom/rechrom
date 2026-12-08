@@ -34,6 +34,52 @@ use crate::cursor::Cursor;
 /// The embedder side of WebFrameWidgetImpl::SetCursor.
 pub type CursorSink = Rc<dyn Fn(Cursor)>;
 
+/// A resident cursor query over one frame's view (LayoutView::
+/// HitTestNoLifecycleUpdate's owners: the Document, the LayoutView's output
+/// and fragments, the Page's PaintLayers, the path services and the frame
+/// tree for child frames); `PrePaintNotReady` when the view has no
+/// prepared fragments.
+fn WithResidentQuery<T>(
+    view: &interaction_hit_testing::frame::FrameView<'_>,
+    read: impl FnOnce(PreparedResidentCursorQuery<'_>) -> Result<T, ResidentCursorError>,
+) -> Result<T, ResidentCursorError> {
+    let output = view.LayoutOutput().ok_or(ResidentCursorError::PrePaintNotReady)?;
+    let retained = view.LayoutResult().ok_or(ResidentCursorError::PrePaintNotReady)?;
+    let fragments = layout::result::PaintFragmentCursor::TryFromHandle(retained.Handle())
+        .ok_or(ResidentCursorError::PrePaintNotReady)?;
+    let child_frames = interaction_hit_testing::frame::FrameTreeChildFrames { tree: view.tree };
+    read(PreparedResidentCursorQuery {
+        layout: output,
+        fragments,
+        paint: view.paint,
+        paths: view.paths,
+        lifecycle_clean: view.IsPrePaintClean(),
+        child_frames: &child_frames,
+        native_paths: view.native_paths.clone(),
+        editing_positions: view.editing_positions.clone(),
+    })
+}
+
+/// Node::GetDocument().GetFrame(): the frame of `root`'s tree whose current
+/// Document holds `node` (the frame tree walked from the local root).
+fn FrameOfNode(
+    root: &crate::frame_host::FrameHostBinding,
+    node: &dom::Node,
+) -> Option<crate::InteractionFrameId> {
+    let arena = node.ArenaId();
+    let mut pending = vec![root.host.Root()];
+    while let Some(frame) = pending.pop() {
+        let holds = (*root.host)
+            .ReadFrameView(frame, |view| view.dom.GetDocument().ArenaId() == arena)
+            .unwrap_or(false);
+        if holds {
+            return Some(frame);
+        }
+        pending.extend(root.host.Children(frame));
+    }
+    None
+}
+
 #[derive(Default)]
 pub struct HitTestingUnit {
     cursor: RefCell<Cursor>,
@@ -98,6 +144,59 @@ impl HitTestingUnit {
             self.SetCursor(cursor.clone());
         }
         Ok(selected)
+    }
+
+    /// WebFrameWidgetImpl::GetScrollableContainerIdAt (widget_input_handler_
+    /// manager.cc FindScrollTargetOnMainThread, the compositor's main-thread
+    /// hit test): the read-only hit of the local root `root` at `point` into
+    /// child frame content, then the first wheel-scrollable area of the hit
+    /// node's chain in the frame whose Document holds it (ScrollManager's
+    /// ScrollableAreaTraversal). The caller ran the PrePaintClean barrier;
+    /// each frame is read through one view.
+    pub fn ScrollableContainerAt(
+        &self,
+        root: &crate::frame_host::FrameHostBinding,
+        point: layout::values::Offset,
+    ) -> Result<Option<foundation::CompositorElementId>, ResidentCursorError> {
+        let node = root
+            .ReadView(|view| {
+                WithResidentQuery(view, |query| {
+                    cursor::QueryPreparedResidentHitNode(view.document, point, query)
+                })
+            })
+            .map_err(|_| ResidentCursorError::MissingFrameGeometry)??;
+        let Some(node) = node else {
+            return Ok(None);
+        };
+        let Some(frame) = FrameOfNode(root, &node) else {
+            return Ok(None);
+        };
+        let id = node.Id();
+        (*root.host)
+            .ReadFrameView(frame, |view| {
+                view.LayoutOutput().and_then(|output| {
+                    output
+                        .WheelScrollableAreaTraversal(id)
+                        .next()
+                        .map(|area| area.GetScrollElementId())
+                })
+            })
+            .map_err(|_| ResidentCursorError::MissingFrameGeometry)
+    }
+
+    /// WebFrameWidgetImpl::ComputeBlockBound (web_frame_widget_impl.cc:616-
+    /// 651) at `point` of the local root `root`, read through its view.
+    pub fn BlockBoundsAt(
+        &self,
+        root: &crate::frame_host::FrameHostBinding,
+        point: layout::values::Offset,
+    ) -> Result<gfx::Rect, ResidentCursorError> {
+        root.ReadView(|view| {
+            WithResidentQuery(view, |query| {
+                cursor::QueryPreparedResidentBlockBounds(view.document, point, query)
+            })
+        })
+        .map_err(|_| ResidentCursorError::MissingFrameGeometry)?
     }
 
     /// EventHandler::UpdateCursor's selection for the hit EventHandler already

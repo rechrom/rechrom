@@ -1,11 +1,14 @@
-//! Assembly of DataTransfer/DragController's existing native Layout, Paint,
-//! FontEngine, compositor conversion and Raster leaves. No page-artifact crop.
+//! LocalFrameView::PaintOutsideOfLifecycle for drag images (the
+//! `FrameHost::PaintDragImage` door, any frame of the Page): the native
+//! Layout, Paint, FontEngine, compositor-conversion and Raster leaves of
+//! DataTransfer::NodeImage, LocalFrame::DragImageForSelection and
+//! DragController's DragImageForImage / DragImageForLink. The drag source
+//! policy, overlay geometry and request assembly are DragController's
+//! (Interaction). No page-artifact crop.
 use super::*;
-use interaction::embedder::drag::{DragOverlay, DragLabelFontContext, drag_image::{self as source}};
-use interaction::{
-    clipboard::{DataTransfer, DragImageResource},
-    embedder::drag::{DragImageBitmap, DragVisualViewportClip},
-};
+use interaction::embedder::drag::{drag_image as source, DragImageBitmap};
+use interaction::embedder::frame::{DragImageRequest, DragImageResult, PaintedDragImage};
+use interaction::clipboard::{DataTransfer, DragImageResource};
 
 /// DataTransfer.cc:422-425,509-515. Retain CachedImage itself so completion and
 /// the current animation frame are read when DragController creates the image.
@@ -67,93 +70,66 @@ fn Packet(bitmap: image_resource::ImmutableImageBitmap) -> Arc<DragImageBitmap> 
         rgba8: bitmap.rgba8,
     })
 }
+/// DataTransfer::NodeImage's dragged marking (data_transfer.cc:94-104):
+/// `node` and its inclusive descendants in the frame's Document are styled
+/// `:-webkit-drag` while the image paints, and unmarked when dropped.
 struct DraggedNode {
-    /// The main frame; the dragged node is in its current Document.
     frame: Rc<local_frame::LocalFrame>,
+    doc: Rc<FrameDocument>,
     node: u64,
 }
 impl DraggedNode {
     fn Set(&self, dragged: bool) {
-        let Some(main) = self.frame.Tree().and_then(|tree| tree.FrameDocument(tree.root)) else {
-            return;
-        };
-        let mut owner = main.document.borrow_mut();
-        let tree = owner.GetDocumentMut();
-        let Some(root) = tree.FindNodeById(self.node) else {
-            return;
-        };
-        // NodeTraversal::InclusiveDescendantsOf, data_transfer.cc:94-104.
-        // This is a live DOM traversal and stores no duplicate document tree.
-        let mut current = Some(root);
-        let layout = main.layout.borrow();
-        while let Some(node) = current {
-            tree.SetNodeDragged(
-                node,
-                dragged,
-                layout.Pointer().MouseCoordinateLayout(tree.Node(node).Id()).is_some(),
-            );
-            current = if let Some(child) = tree.Node(node).Children().first() {
-                Some(*child)
-            } else {
-                let mut next = node;
-                loop {
-                    if next == root {
-                        break None;
-                    }
-                    let Some(parent) = tree.Node(next).Parent() else {
-                        break None;
-                    };
-                    let siblings = tree.Node(parent).Children();
-                    let offset = siblings
-                        .iter()
-                        .position(|n| *n == next)
-                        .expect("live child identity");
-                    if let Some(sibling) = siblings.get(offset + 1) {
-                        break Some(*sibling);
-                    }
-                    next = parent;
-                }
+        {
+            let mut owner = self.doc.document.borrow_mut();
+            let tree = owner.GetDocumentMut();
+            let Some(root) = tree.FindNodeById(self.node) else {
+                return;
             };
+            // NodeTraversal::InclusiveDescendantsOf, data_transfer.cc:94-104.
+            // This is a live DOM traversal and stores no duplicate document
+            // tree.
+            let mut current = Some(root);
+            let layout = self.doc.layout.borrow();
+            while let Some(node) = current {
+                tree.SetNodeDragged(
+                    node,
+                    dragged,
+                    layout.Pointer().MouseCoordinateLayout(tree.Node(node).Id()).is_some(),
+                );
+                current = if let Some(child) = tree.Node(node).Children().first() {
+                    Some(*child)
+                } else {
+                    let mut next = node;
+                    loop {
+                        if next == root {
+                            break None;
+                        }
+                        let Some(parent) = tree.Node(next).Parent() else {
+                            break None;
+                        };
+                        let siblings = tree.Node(parent).Children();
+                        let offset = siblings
+                            .iter()
+                            .position(|n| *n == next)
+                            .expect("live child identity");
+                        if let Some(sibling) = siblings.get(offset + 1) {
+                            break Some(*sibling);
+                        }
+                        next = parent;
+                    }
+                };
+            }
         }
-        drop(layout);
-        drop(owner);
-        if let Some(page) = self.frame.Page() {
-            page.InvalidateStylePreservingGeometry();
-        }
+        // The dragged style change recalculates the frame's style in its
+        // next lifecycle.
+        self.doc.styles_resolved.set(false);
+        self.frame.ScheduleVisualUpdate();
     }
 }
 impl Drop for DraggedNode {
     fn drop(&mut self) {
         self.Set(false);
-    }
-}
-/// The main frame's visual viewport (its Document shares the Page's
-/// ConstraintSpace).
-struct Viewport<'a>(&'a FrameDocument);
-impl DragVisualViewportClip for Viewport<'_> {
-    fn VisibleRect(&self) -> gfx::RectF {
-        let c = self.0.constraints.borrow();
-        gfx::RectF::new(
-            gfx::PointF::default(),
-            gfx::SizeF::new(
-                c.viewport
-                    .map_or(c.available_size.width as f32, |v| v.size.width as f32),
-                c.viewport
-                    .map_or(c.available_size.height as f32, |v| v.size.height as f32),
-            ),
-        )
-    }
-    fn ConvertRectFromRootFrame(&self, rect: gfx::Rect) -> gfx::Rect {
-        let scroll = self
-            .0
-            .layout
-            .borrow()
-            .Pointer().MouseLayoutViewportScrollOffsetInt()
-            .unwrap_or_default();
-        gfx::Rect::new(
-            gfx::Point::new(rect.x() + scroll.0, rect.y() + scroll.1),
-            rect.size(),
-        )
     }
 }
 impl PageState {
@@ -188,34 +164,59 @@ impl PageState {
             )
             .map(|image| image.map(Packet))
     }
-}
-/// The local root's PrePaintClean lifecycle barrier a drag image paints
-/// after (LocalFrameView::UpdateAllLifecyclePhasesExceptPaint), for the
-/// client's current Document.
-fn PrepareDragLifecycle(client: &FrameClient) -> io::Result<()> {
-    super::pointer_geometry::ClientOwners(client)
-        .and_then(|_| super::pointer_geometry::PreparePointerLifecycle(client))
-        .map_err(|error| io::Error::other(format!("{error:?}")))
-}
 
-/// The main frame's drag images: they paint through the local root's
-/// PaintController (LocalFrameView::PaintOutsideOfLifecycle).
-impl FrameClient {
-    pub(super) fn MainFrameNodeDragImage(&self, node: u64) -> io::Result<Option<Arc<DragImageBitmap>>> {
-        let state = self
-            .Page()
-            .ok_or_else(|| io::Error::other("detached drag document"))?;
+    /// LocalFrameView::PaintOutsideOfLifecycle for a drag image of `frame`
+    /// (`FrameHost::PaintDragImage`): DataTransfer::NodeImage, LocalFrame::
+    /// DragImageForSelection, DragController's DragImageForImage and
+    /// DragImageForLink (drag_controller.cc, local_frame.cc), for any frame
+    /// of the Page. The images paint through the local root's
+    /// PaintController after the PrePaintClean barrier.
+    pub(super) fn PaintDragImage(
+        &self,
+        frame: &Rc<local_frame::LocalFrame>,
+        doc: &Rc<FrameDocument>,
+        request: DragImageRequest,
+    ) -> io::Result<DragImageResult> {
+        Ok(match request {
+            DragImageRequest::Node(node) => {
+                DragImageResult::Image(self.NodeDragImage(frame, doc, node)?.map(Painted))
+            }
+            DragImageRequest::SelectionOverlay => {
+                let (image, rect) = self.SelectionDragImage(frame, doc)?;
+                DragImageResult::Overlay {
+                    image: image.map(Painted),
+                    rect,
+                }
+            }
+            DragImageRequest::Resource { node, size } => {
+                DragImageResult::Image(self.ResourceDragImage(doc, node, size)?.map(Painted))
+            }
+            DragImageRequest::Link { url, label } => {
+                DragImageResult::Image(self.LinkDragImage(doc, &url, &label)?.map(Painted))
+            }
+        })
+    }
+
+    /// DataTransfer::NodeImage (data_transfer.cc): the node painted on its own
+    /// with its subtree marked dragged.
+    fn NodeDragImage(
+        &self,
+        frame: &Rc<local_frame::LocalFrame>,
+        doc: &Rc<FrameDocument>,
+        node: u64,
+    ) -> io::Result<Option<Arc<DragImageBitmap>>> {
         let guard = DraggedNode {
-            frame: state.FrameTree().main_frame.clone(),
+            frame: frame.clone(),
+            doc: doc.clone(),
             node,
         };
         guard.Set(true);
-        PrepareDragLifecycle(self)?;
-        let main = state.MainDocument();
+        PrepareDragLifecycle(frame)?;
         let geometry = {
-            let layout = main.layout.borrow();
+            let layout = doc.layout.borrow();
             layout
-                .Pointer().MouseCoordinateLayout(node)
+                .Pointer()
+                .MouseCoordinateLayout(node)
                 .and_then(|source| layout.Pointer().DragNodeImageGeometry(&source))
         };
         let Some(geometry) = geometry else {
@@ -224,8 +225,8 @@ impl FrameClient {
         let b = geometry.bounding_box;
         // LocalFrameView::PaintOutsideOfLifecycle still paints on the
         // document's sequence (LayoutObject::GetNode).
-        let document_lease = super::LeaseLayoutDocument(&main.document);
-        let recording = state.paint_engine.borrow_mut().RecordNodeDragImage(
+        let document_lease = super::LeaseLayoutDocument(&doc.document);
+        let recording = self.paint_engine.borrow_mut().RecordNodeDragImage(
             geometry.layer_client_id,
             paint::artifact::PaintRect {
                 x: f64::from(b.x()),
@@ -233,80 +234,122 @@ impl FrameClient {
                 width: f64::from(b.width()),
                 height: f64::from(b.height()),
             },
-            main.editing.PaintState(),
-            &PagePaintLifecycle(state.DocumentLifecycle()),
+            doc.editing.PaintState(),
+            &PagePaintLifecycle(self.DocumentLifecycle()),
         );
         drop(document_lease);
         let result = recording
-            .map(|record| state.RasterDragRecording(record, 1.))
+            .map(|record| self.RasterDragRecording(record, 1.))
             .transpose()
             .map(Option::flatten);
         drop(guard);
         result
     }
-    pub(super) fn MainFrameSelectionDragOverlay(&self) -> io::Result<DragOverlay> {
-        let state = self
-            .Page()
-            .ok_or_else(|| io::Error::other("detached drag document"))?;
-        let Some(selection) = PageMouseFrameGeometry::CurrentSelection(&state) else {
-            return Ok(DragOverlay::default());
+
+    /// LocalFrame::DragImageForSelection (local_frame.cc): the selection's
+    /// bounds clipped by the visual viewport (DataTransfer::
+    /// ClipByVisualViewport), painted at 0.75 opacity, with its rect.
+    fn SelectionDragImage(
+        &self,
+        frame: &Rc<local_frame::LocalFrame>,
+        doc: &Rc<FrameDocument>,
+    ) -> io::Result<(Option<Arc<DragImageBitmap>>, gfx::Rect)> {
+        let selection = {
+            let owner = doc.document.borrow();
+            interaction::embedder::editing::CurrentDOMSelectionForFocus(
+                owner.GetDocument(),
+                &doc.editing.selections,
+            )
+        };
+        let Some(selection) = selection else {
+            return Ok((None, gfx::Rect::default()));
         };
         if selection.anchor == selection.focus {
-            return Ok(DragOverlay::default());
+            return Ok((None, gfx::Rect::default()));
         }
-        PrepareDragLifecycle(self)?;
-        let main = state.MainDocument();
-        // FrameSelection::AbsoluteSelectionBounds of the main frame's selection.
-        let bounds = main
+        PrepareDragLifecycle(frame)?;
+        // FrameSelection::AbsoluteSelectionBounds of the frame's selection.
+        let bounds = doc
             .Interaction()
             .and_then(|interaction| interaction.FrameSelectionOwner())
             .map(|selection| selection.AbsoluteSelectionBounds())
             .unwrap_or_default();
-        let rect = DataTransfer::ClipByVisualViewport(
-            gfx::RectF::from(bounds),
-            &Viewport(&main),
-        );
-        let document_lease = super::LeaseLayoutDocument(&main.document);
-        let recording = state.paint_engine.borrow_mut().RecordSelectionDragImage(
+        // VisualViewport::VisibleRect of the Page (the main frame's
+        // ConstraintSpace), into the frame by LocalFrameView::
+        // ConvertFromRootFrame and the frame's layout-viewport scroll.
+        let visible = {
+            let main = self.MainDocument();
+            let c = main.constraints.borrow();
+            gfx::RectF::new(
+                gfx::PointF::default(),
+                gfx::SizeF::new(
+                    c.viewport
+                        .map_or(c.available_size.width as f32, |v| v.size.width as f32),
+                    c.viewport
+                        .map_or(c.available_size.height as f32, |v| v.size.height as f32),
+                ),
+            )
+        };
+        let binding = super::frame_view_host::FrameViewHost::Binding(frame);
+        let scroll = doc
+            .layout
+            .borrow()
+            .Pointer()
+            .MouseLayoutViewportScrollOffsetInt()
+            .unwrap_or_default();
+        let rect = DataTransfer::ClipByVisualViewport(gfx::RectF::from(bounds), visible, |rect| {
+            let rect = binding
+                .as_ref()
+                .and_then(|binding| {
+                    binding
+                        .ReadView(|view| view.ConvertFromRootFrameIntRect(rect))
+                        .ok()
+                        .flatten()
+                })
+                .unwrap_or(rect);
+            gfx::Rect::new(
+                gfx::Point::new(rect.x() + scroll.0, rect.y() + scroll.1),
+                rect.size(),
+            )
+        });
+        let document_lease = super::LeaseLayoutDocument(&doc.document);
+        let recording = self.paint_engine.borrow_mut().RecordSelectionDragImage(
             paint::artifact::PaintRect {
                 x: f64::from(rect.x()),
                 y: f64::from(rect.y()),
                 width: f64::from(rect.width()),
                 height: f64::from(rect.height()),
             },
-            main.editing.PaintState(),
-            &PagePaintLifecycle(state.DocumentLifecycle()),
+            doc.editing.PaintState(),
+            &PagePaintLifecycle(self.DocumentLifecycle()),
         );
         drop(document_lease);
         let image = recording
-            .map(|record| state.RasterDragRecording(record, 0.75))
+            .map(|record| self.RasterDragRecording(record, 0.75))
             .transpose()?
             .flatten();
-        Ok(DragOverlay {
-            image,
-            rect: gfx::ToEnclosingRect(rect),
-        })
+        Ok((image, gfx::ToEnclosingRect(rect)))
     }
-    pub(super) fn MainFrameResourceDragImage(
+
+    /// DragController::DragImageForImage (drag_controller.cc): the image
+    /// element's resource, clamped and scaled to `size`, at 0.75 opacity.
+    fn ResourceDragImage(
         &self,
+        doc: &Rc<FrameDocument>,
         node: u64,
         size: (i32, i32),
     ) -> io::Result<Option<Arc<DragImageBitmap>>> {
-        let state = self
-            .Page()
-            .ok_or_else(|| io::Error::other("detached drag document"))?;
-        let main = state.MainDocument();
-        let Some(facts) = main
+        let Some(facts) = doc
             .layout
             .borrow()
-            .Pointer().MouseCoordinateLayout(node)
+            .Pointer()
+            .MouseCoordinateLayout(node)
             .and_then(|source| source.DragResourceImageFacts())
         else {
             return Ok(None);
         };
         let Some(content) = facts.resource_id.and_then(|id| {
-            main
-                .document
+            doc.document
                 .borrow()
                 .GetDocument()
                 .ImageResourceContentById(id)
@@ -327,7 +370,7 @@ impl FrameClient {
         let scale = source::ClampedImageScale(
             natural,
             size,
-            state.constraints.borrow().device_pixel_ratio as f32,
+            doc.constraints.borrow().device_pixel_ratio as f32,
         );
         let nearest = matches!(
             facts.image_rendering,
@@ -363,78 +406,53 @@ impl FrameClient {
         };
         Ok(bitmap.map(Packet))
     }
-    pub(super) fn MainFrameLinkDragImage(
+
+    /// DragController::DragImageForLink (drag_controller.cc; DragImage::
+    /// Create, drag_image.cc:129-269): the label laid out with the frame
+    /// Document's FontEngine, whose announced system-font lookups the Page's
+    /// system-font session completes before the layout runs again.
+    fn LinkDragImage(
         &self,
+        doc: &Rc<FrameDocument>,
         url: &str,
         label: &[u16],
     ) -> io::Result<Option<Arc<DragImageBitmap>>> {
-        let state = self
-            .Page()
-            .ok_or_else(|| io::Error::other("detached drag document"))?;
-        let scale = state.constraints.borrow().device_pixel_ratio as f32;
-        let main = state.MainDocument();
-        let fonts = DragFontContext {
-            document: &main,
-            system_fonts: &state.system_fonts,
-        };
-        let image = source::CreateLinkDragImage(&fonts, url, label, scale)?;
-        let result = state
-            .raster_engine
-            .RasterizeLinkDragImage(image.size, scale, &image.text)
-            .map(|image| image.map(Packet));
-        result
-    }
-}
-/// The main frame Document's FontEngine, completed through the Page's
-/// system-font session.
-struct DragFontContext<'a> {
-    document: &'a FrameDocument,
-    system_fonts: &'a RefCell<crate::page::lifecycle::font_step::SystemFontSession>,
-}
-impl DragFontContext<'_> {
-    fn Compute<T>(
-        &self,
-        mut compute: impl FnMut(&mut font_engine::FontEngine) -> font_engine::FontCompute<T>,
-    ) -> io::Result<T> {
-        loop {
-            let result = self.document.DocumentFontInputs().engine.with_mut(&mut compute);
+        let scale = doc.constraints.borrow().device_pixel_ratio as f32;
+        let image = loop {
+            let result = doc.DocumentFontInputs().engine.with_mut(|engine| {
+                source::CreateLinkDragImage(engine, url, label, scale)
+            });
             match result {
-                font_engine::FontCompute::Ready(value) => return Ok(value),
+                font_engine::FontCompute::Ready(image) => break image,
                 font_engine::FontCompute::Error(error) => {
                     return Err(io::Error::other(format!("drag label font: {error:?}")));
                 }
                 font_engine::FontCompute::Pending(pending) => self
                     .system_fonts
                     .borrow_mut()
-                    .CompletePending(pending, &mut self.document.constraints.borrow_mut())
+                    .CompletePending(pending, &mut doc.constraints.borrow_mut())
                     .map_err(|error| io::Error::other(format!("drag label font: {error:?}")))?,
             }
-        }
+        };
+        self.raster_engine
+            .RasterizeLinkDragImage(image.size, scale, &image.text)
+            .map(|image| image.map(Packet))
     }
 }
-impl DragLabelFontContext for DragFontContext<'_> {
-    type Error = io::Error;
-    fn Metrics(
-        &self,
-        description: &font_engine::description::FontDescription,
-    ) -> io::Result<font_engine::description::FontMetrics> {
-        self.Compute(|engine| engine.GetMetrics(description, engine.Query().ContextVersion()))
-    }
-    fn Shape(
-        &self,
-        text: &[u16],
-        description: &font_engine::description::FontDescription,
-        direction: foundation::TextDirection,
-        bidi: bool,
-    ) -> io::Result<font_engine::embedder::PlainTextPaint> {
-        self.Compute(|engine| {
-            font_engine::embedder::PlainTextPainter::Shape(
-                engine,
-                text,
-                description,
-                direction,
-                bidi,
-            )
-        })
+
+/// The PrePaintClean lifecycle barrier a drag image paints after
+/// (LocalFrameView::UpdateAllLifecyclePhasesExceptPaint).
+fn PrepareDragLifecycle(frame: &local_frame::LocalFrame) -> io::Result<()> {
+    super::frame_view_host::PreparePrePaintClean(frame)
+        .map_err(|error| io::Error::other(format!("drag image lifecycle: {error:?}")))
+}
+
+/// A drag image bitmap as the FrameHost door carries it.
+fn Painted(bitmap: Arc<DragImageBitmap>) -> PaintedDragImage {
+    PaintedDragImage {
+        width: bitmap.width,
+        height: bitmap.height,
+        row_bytes: bitmap.row_bytes,
+        rgba8: bitmap.rgba8.clone(),
     }
 }

@@ -3,6 +3,7 @@
 use font_engine::{
     description::{FontDescription, FontFamily, FontFamilyType, FontMetrics, FontSelectionValue},
     embedder::{PlainTextPaint, PlainTextPainter},
+    FontCompute, FontEngine, FontError, FontPending,
 };
 use foundation::TextDirection;
 
@@ -31,28 +32,65 @@ pub(super) fn ClampedImageScaleForSize(
         element.1 as f32 / image.1 as f32 * clamp,
     )
 }
-// Kept: embedder service, the font engine that measures and shapes the drag label.
-pub trait DragLabelFontContext {
-    type Error;
-    fn Metrics(&self, description: &FontDescription) -> Result<FontMetrics, Self::Error>;
-    fn Shape(
-        &self,
-        text: &[u16],
-        description: &FontDescription,
-        direction: TextDirection,
-        bidi: bool,
-    ) -> Result<PlainTextPaint, Self::Error>;
+//// A FontEngine compute that stopped before it was ready: the host completes
+/// the announced system-font lookup (or reports the error) and runs the whole
+/// layout again (FontEngine's compute contract).
+enum FontStop {
+    Pending(FontPending),
+    Error(FontError),
 }
+
+fn Ready<T>(compute: FontCompute<T>) -> Result<T, FontStop> {
+    match compute {
+        FontCompute::Ready(value) => Ok(value),
+        FontCompute::Pending(pending) => Err(FontStop::Pending(pending)),
+        FontCompute::Error(error) => Err(FontStop::Error(error)),
+    }
+}
+
+fn Metrics(engine: &mut FontEngine, description: &FontDescription) -> Result<FontMetrics, FontStop> {
+    let version = engine.Query().ContextVersion();
+    Ready(engine.GetMetrics(description, version))
+}
+
+fn Shape(
+    engine: &mut FontEngine,
+    text: &[u16],
+    description: &FontDescription,
+    direction: TextDirection,
+    bidi: bool,
+) -> Result<PlainTextPaint, FontStop> {
+    Ready(PlainTextPainter::Shape(engine, text, description, direction, bidi))
+}
+
 pub struct LinkDragImage {
     pub size: (i32, i32),
     pub text: Vec<((f32, f32), PlainTextPaint)>,
 }
-pub fn CreateLinkDragImage<C: DragLabelFontContext>(
-    context: &C,
+
+/// DragImage::Create(url, label, font_description, device_scale_factor)
+/// (drag_image.cc:129-269): the link drag image's size and its shaped label
+/// and URL lines, measured with the frame's FontEngine. A `Pending` result
+/// asks the host to complete the system-font lookup and call again.
+pub fn CreateLinkDragImage(
+    engine: &mut FontEngine,
     url: &str,
     label: &[u16],
     device_scale: f32,
-) -> Result<LinkDragImage, C::Error> {
+) -> FontCompute<LinkDragImage> {
+    match LayOutLinkDragImage(engine, url, label, device_scale) {
+        Ok(image) => FontCompute::Ready(image),
+        Err(FontStop::Pending(pending)) => FontCompute::Pending(pending),
+        Err(FontStop::Error(error)) => FontCompute::Error(error),
+    }
+}
+
+fn LayOutLinkDragImage(
+    engine: &mut FontEngine,
+    url: &str,
+    label: &[u16],
+    device_scale: f32,
+) -> Result<LinkDragImage, FontStop> {
     let description = |size, weight| {
         let mut d = FontDescription::default();
         d.SetFamily(&FontFamily::new(
@@ -71,8 +109,8 @@ pub fn CreateLinkDragImage<C: DragLabelFontContext>(
     };
     let label_font = description(11., 700.);
     let url_font = description(10., 400.);
-    let label_metrics = context.Metrics(&label_font)?;
-    let url_metrics = context.Metrics(&url_font)?;
+    let label_metrics = Metrics(engine, &label_font)?;
+    let url_metrics = Metrics(engine, &url_font)?;
     let start = label
         .iter()
         .position(|c| !foundation::unicode::IsSpaceOrNewline(*c))
@@ -88,9 +126,7 @@ pub fn CreateLinkDragImage<C: DragLabelFontContext>(
         label = url.clone();
     }
     let max = 292. / device_scale;
-    let label_width = context
-        .Shape(&label, &label_font, TextDirection::kLtr, true)?
-        .width as i32;
+    let label_width = Shape(engine, &label, &label_font, TextDirection::kLtr, true)?.width as i32;
     let clip_label = label_width as f32 > max;
     let label_width = if clip_label { max as i32 } else { label_width };
     let mut size = (
@@ -99,9 +135,7 @@ pub fn CreateLinkDragImage<C: DragLabelFontContext>(
     );
     let mut text = Vec::new();
     if draw_url {
-        let width = context
-            .Shape(&url, &url_font, TextDirection::kLtr, false)?
-            .width as i32;
+        let width = Shape(engine, &url, &url_font, TextDirection::kLtr, false)?.width as i32;
         size.1 += url_metrics.Ascent() + url_metrics.Descent();
         let clip = width as f32 > max;
         size.0 = if clip {
@@ -114,16 +148,12 @@ pub fn CreateLinkDragImage<C: DragLabelFontContext>(
                 &url,
                 size.0 as f32 - 8.,
                 font_engine::embedder::Truncation::Center,
-                |t| {
-                    context
-                        .Shape(t, &url_font, TextDirection::kLtr, true)
-                        .map(|p| p.width)
-                },
+                |t| Shape(engine, t, &url_font, TextDirection::kLtr, true).map(|p| p.width),
             )?;
         }
         text.push((
             (4., (size.1 - 2 - url_metrics.Descent()) as f32),
-            context.Shape(&url, &url_font, TextDirection::kLtr, false)?,
+            Shape(engine, &url, &url_font, TextDirection::kLtr, false)?,
         ));
     }
     if clip_label {
@@ -131,15 +161,11 @@ pub fn CreateLinkDragImage<C: DragLabelFontContext>(
             &label,
             size.0 as f32 - 8.,
             font_engine::embedder::Truncation::Right,
-            |t| {
-                context
-                    .Shape(t, &label_font, TextDirection::kLtr, true)
-                    .map(|p| p.width)
-            },
+            |t| Shape(engine, t, &label_font, TextDirection::kLtr, true).map(|p| p.width),
         )?;
     }
     let direction = PlainTextPainter::BaseDirection(&label);
-    let paint = context.Shape(&label, &label_font, direction, true)?;
+    let paint = Shape(engine, &label, &label_font, direction, true)?;
     let x = if direction == TextDirection::kRtl {
         (size.0 - 8) as f32 - paint.width.ceil()
     } else {

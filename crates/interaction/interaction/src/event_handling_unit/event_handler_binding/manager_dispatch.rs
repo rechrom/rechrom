@@ -626,11 +626,15 @@ impl LocalFramePage for PageLocalFramePage<'_, '_> {
     }
     fn GetChromeClient(
         &self,
-    ) -> Option<Rc<dyn interaction_default::core::page::chrome_client::ChromeClient + '_>> {
+    ) -> Option<Rc<interaction_default::core::page::chrome_client::DragSourceChromeClient<'_>>> {
+        // frame_->GetPage()->GetChromeClient() and the source LocalFrame.
         let errors = &self.bound.operations.frame.errors;
+        let frame = self.Frame()?;
         Some(Rc::new(
-            crate::event_handling_unit::page_chrome_client::PageChromeClient {
-                frame: self.Frame()?,
+            interaction_default::core::page::chrome_client::DragSourceChromeClient {
+                chrome: frame.chrome.clone(),
+                host: frame.host.clone(),
+                frame: frame.frame,
                 failed: Box::new(move || errors.Failed()),
             },
         ))

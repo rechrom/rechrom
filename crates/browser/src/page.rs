@@ -1531,9 +1531,7 @@ mod frame_owner_loading;
 mod frame_clients;
 mod frame_selection_host;
 mod frame_view_host;
-mod layout_shift_input;
 pub(crate) mod local_frame;
-mod local_frame_event_handler;
 mod local_frame_focus;
 mod local_frame_history;
 mod local_frame_input;
@@ -1543,13 +1541,11 @@ mod local_frame_scroll;
 mod local_frame_window;
 mod mouse_autoscroll;
 mod native_drag;
-mod native_event_handler_host;
-pub use native_event_handler_host::EventHandlerChromeEffect;
+pub use interaction::output::ChromeEffect as EventHandlerChromeEffect;
 mod navigation_api;
 mod select_control_host;
 pub use navigation_api::RestoreHistoryRequest;
 mod page_scale;
-mod pointer_geometry;
 mod pointer_scroll_controls;
 mod popup_tasks;
 mod programmatic_scroll;
@@ -2569,4 +2565,3 @@ impl Page {
     }
 }
 
-mod resident_editing_positions;

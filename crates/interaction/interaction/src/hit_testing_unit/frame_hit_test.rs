@@ -214,15 +214,14 @@ impl FramePointerGeometry {
 
 impl crate::frame::FrameUnits {
     /// The frame's hit-test entry points over its bound FrameHost, with the
-    /// Page's text settings from its ChromeClient; None until the FrameHost
-    /// is bound.
+    /// Page's Settings::GetEditingBehaviorType and UI locale its view lends
+    /// (`PageViewState::text_settings`); None until the FrameHost is bound.
     pub(crate) fn PointerGeometry(&self) -> Option<Rc<FramePointerGeometry>> {
         let host = self.frame_host.borrow().clone()?;
-        let text_settings = self
-            .frame_clients
-            .borrow()
-            .as_ref()
-            .and_then(|clients| clients.chrome.InteractionTextSettings());
+        let text_settings = host
+            .ReadView(|view| view.page.text_settings.clone())
+            .ok()
+            .flatten();
         Some(Rc::new(FramePointerGeometry::new(host, text_settings)))
     }
 }
