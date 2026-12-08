@@ -78,9 +78,11 @@ pub struct PageInputControllers {
     /// (`AutoscrollController::WithState`).
     pub autoscroll_controller:
         Rc<interaction_default::core::page::autoscroll_controller::AutoscrollControllerState>,
-    /// The embedding's AutoscrollController host (ChromeClient's autoscroll
-    /// and cursor notifications, ScrollManager's stop), set once by the
-    /// embedding when the Page's first frame binds its scroll owners.
+    /// The AutoscrollController with its host (the local root's
+    /// WebFrameWidget and ChromeClient autoscroll and cursor notifications,
+    /// ScrollManager's stop), created once by `InteractionEngine::
+    /// EnsureScrollOwners` when the Page's first frame assembles its scroll
+    /// owners.
     pub autoscroll_services:
         RefCell<Option<Rc<crate::event_handling_unit::mouse_autoscroll::PageMouseAutoscroll>>>,
     /// The Page's LocalFrames by frame-tree identity, as EventHandler reaches
