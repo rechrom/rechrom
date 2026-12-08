@@ -127,7 +127,7 @@ fn run_matrix(smoke: bool) {
             d.AppendChild(ids["g6"], ids["i6_0"]);
             attr(d, "g15", "style", "width:270px;gap:4px");
         }
-        crate::page::lifecycle::style_step::ResolveLayoutStyles(&mut owner, &space);
+        crate::page::lifecycle::test_support::ResolveLayoutStyles(&mut owner, &space);
         engine.Apply(owner.GetDocument(), layout::mutation::LayoutMutation::Constraints(&space));
         let root = crate::test_thread::BuildDOMProjection(
             &mut owner,

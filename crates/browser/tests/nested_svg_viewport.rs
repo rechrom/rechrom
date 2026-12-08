@@ -133,7 +133,7 @@ fn find_fragment(handle: &LayoutResultHandle, wanted: u64) -> Option<&FragmentPa
 }
 
 fn fragment<'a>(page: &'a Page, name: &str) -> &'a FragmentPaintData {
-    find_fragment(&page.CurrentFrame().unwrap().fragments, id(page, name))
+    find_fragment(&Box::leak(Box::new(page.CurrentFrame().unwrap())).fragments, id(page, name))
         .unwrap_or_else(|| panic!("missing published fragment {name}"))
 }
 

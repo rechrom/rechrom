@@ -164,12 +164,12 @@ fn root_scroll_hit_tests_visible_descendants() {
         </style><body><div id=spacer></div><a id=bottom href='https://target.test/'>Bottom</a>"#,
         );
         let bottom = id(&page, "bottom");
-        page.ScrollWheelDefault(&WheelEvent {
+        page.Dispatch(&interaction::input_events::InputEvent::Wheel(WheelEvent {
             phase: WheelPhase::kEnded,
             position: Offset { x: 20.0, y: 100.0 },
             delta: Offset { x: 0.0, y: 1000.0 },
             ..Default::default()
-        })
+        }))
         .unwrap();
         let result = page
             .DispatchPointerClick(&InputEvent::Mouse(MouseEvent {
@@ -197,12 +197,12 @@ fn root_scroll_hit_tests_fixed_descendants_in_viewport_space() {
         "#,
         );
         let fixed = id(&page, "fixed");
-        page.ScrollWheelDefault(&WheelEvent {
+        page.Dispatch(&interaction::input_events::InputEvent::Wheel(WheelEvent {
             phase: WheelPhase::kEnded,
             position: Offset { x: 250.0, y: 100.0 },
             delta: Offset { x: 0.0, y: 600.0 },
             ..Default::default()
-        })
+        }))
         .unwrap();
         let result = page
             .DispatchPointerClick(&InputEvent::Mouse(MouseEvent {
@@ -232,12 +232,12 @@ fn overflow_scroll_hit_tests_sticky_descendants_at_painted_offset() {
         );
         let scroller = id(&page, "scroller");
         let sticky = id(&page, "sticky");
-        page.ScrollWheelDefault(&WheelEvent {
+        page.Dispatch(&interaction::input_events::InputEvent::Wheel(WheelEvent {
             phase: WheelPhase::kEnded,
             position: Offset { x: 250.0, y: 100.0 },
             delta: Offset { x: 0.0, y: 600.0 },
             ..Default::default()
-        })
+        }))
         .unwrap();
         assert_eq!(scroll_offset_y(&page, scroller), 600.0);
         let result = page
@@ -268,12 +268,12 @@ fn overflow_scroll_hit_test_scales_css_position_for_the_compositor() {
             2.0,
         );
         let scroller = id(&page, "scroller");
-        page.ScrollWheelDefault(&WheelEvent {
+        page.Dispatch(&interaction::input_events::InputEvent::Wheel(WheelEvent {
             phase: WheelPhase::kEnded,
             position: Offset { x: 20.0, y: 150.0 },
             delta: Offset { x: 0.0, y: 100.0 },
             ..Default::default()
-        })
+        }))
         .unwrap();
         assert_eq!(scroll_offset_y(&page, scroller), 100.0);
     });

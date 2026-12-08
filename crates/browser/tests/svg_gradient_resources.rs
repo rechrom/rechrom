@@ -98,7 +98,8 @@ fn find_fragment(handle: &LayoutResultHandle, wanted: u64) -> Option<&FragmentPa
 fn server(page: &Page, name: &str, stroke: bool) -> Option<Arc<SvgPaintServer>> {
     let wanted = id(page, name);
     let _lease = page.LeaseLayoutDocument();
-    let resources = find_fragment(&page.CurrentFrame().unwrap().fragments, wanted)
+    let presented = page.CurrentFrame().unwrap();
+    let resources = find_fragment(&presented.fragments, wanted)
         .unwrap_or_else(|| panic!("missing published fragment {name}"))
         .SvgResources()?;
     let reference_box = gfx::RectF::new(

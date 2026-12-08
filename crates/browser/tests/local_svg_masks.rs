@@ -613,8 +613,9 @@ fn existing_pattern_mask_reads_canonical_override() {
         let has_mask = |page: &Page| {
             let wanted = id(page, "painted");
             let _lease = page.LeaseLayoutDocument();
+            let presented = page.CurrentFrame().unwrap();
             let fragment =
-                find_fragment(&page.CurrentFrame().unwrap().fragments, wanted).unwrap();
+                find_fragment(&presented.fragments, wanted).unwrap();
             let reference_box = gfx::RectF::new(
                 gfx::PointF::new(0.0, 0.0),
                 gfx::SizeF::new(40.0, 40.0),

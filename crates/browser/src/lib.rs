@@ -407,8 +407,9 @@ mod tests {
         let mut shapes = 0;
         {
             let _document_lease = page.LeaseLayoutDocument();
+            let presented = page.CurrentFrame().unwrap();
             let root =
-                layout::result::PaintFragmentCursor::FromHandle(&page.CurrentFrame().unwrap().fragments);
+                layout::result::PaintFragmentCursor::FromHandle(&presented.fragments);
             inspect(root, &mut shapes);
         }
         assert_eq!(shapes, 2);

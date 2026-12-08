@@ -152,7 +152,7 @@ fn column_fragments(page: &Page) -> PaintFragmentCursor<'_> {
         .unwrap();
     let id = doc.Node(i).Id();
     find_fragment(
-        PaintFragmentCursor::FromHandle(&page.CurrentFrame().unwrap().fragments),
+        PaintFragmentCursor::FromHandle(&Box::leak(Box::new(page.CurrentFrame().unwrap())).fragments),
         Offset::default(),
         &|f| f.ViewNodeId() == id,
     )

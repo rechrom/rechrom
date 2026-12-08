@@ -194,8 +194,9 @@ fn focused_area_records_clipped_image_area_focus_path() {
         assert!(area_source.HasOutline());
         assert!(area_source.OutlineStyleIsAuto());
         drop(owner);
+        let presented = page.CurrentFrame().unwrap();
         let image_fragment =
-            find_fragment(&page.CurrentFrame().unwrap().fragments, image).expect("image fragment");
+            find_fragment(&presented.fragments, image).expect("image fragment");
         assert!(
             image_fragment.paint.FocusedImageMapArea().is_some(),
             "focused area must reach LayoutImage fragment"

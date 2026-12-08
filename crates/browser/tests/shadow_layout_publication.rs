@@ -170,7 +170,7 @@ fn layout_object_count(page: &Page, id: u64) -> usize {
 }
 
 fn published<'a>(page: &'a Page, name: &str) -> PaintFragmentCursor<'a> {
-    find(&page.CurrentFrame().unwrap().fragments, id(page, name))
+    find(&Box::leak(Box::new(page.CurrentFrame().unwrap())).fragments, id(page, name))
         .unwrap_or_else(|| panic!("native DOM node {name} has no published layout fragment"))
 }
 
@@ -840,7 +840,8 @@ fn slot_first_letter_uses_the_active_assigned_or_fallback_text() {
             "inactive fallback is excluded"
         );
         evaluate(&mut page, "host.removeChild(assigned);");
-        let fallback = find(&page.CurrentFrame().unwrap().fragments, first_letter_id)
+        let presented = page.CurrentFrame().unwrap();
+        let fallback = find(&presented.fragments, first_letter_id)
             .expect("fallback first-letter is published");
         let fallback_glyphs = own_glyph_ids(fallback);
         assert_eq!(fallback_glyphs.len(), 1);

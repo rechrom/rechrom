@@ -1491,7 +1491,7 @@ mod style_tests {
             device_height: 768,
             em_size: 16.0,
             media_type: foundation::String::from("screen"),
-            scripting: Scripting::kEnabled,
+            scripting: style::media_queries::scripting::Scripting::kEnabled,
             ..Default::default()
         };
         let host = CreateStyleBindingsHost(document.clone(), environment);

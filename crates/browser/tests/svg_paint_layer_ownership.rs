@@ -130,7 +130,7 @@ fn find_fragment(node: PaintFragmentCursor<'_>, wanted: u64) -> Option<PaintFrag
 
 fn fragment<'a>(page: &'a Page, name: &str) -> &'a FragmentPaintData {
     find_fragment(
-        PaintFragmentCursor::FromHandle(&page.CurrentFrame().unwrap().fragments),
+        PaintFragmentCursor::FromHandle(&Box::leak(Box::new(page.CurrentFrame().unwrap())).fragments),
         id(page, name),
     )
     .map(PaintFragmentCursor::PaintData)

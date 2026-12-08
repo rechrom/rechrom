@@ -228,15 +228,15 @@ fn body() {
     scheduler
         .FinishStyleSheets(None, &mut runtime, &realm, &mut client)
         .unwrap();
-    crate::page::lifecycle::style_step::ResolveLayoutStyles(&mut document.borrow_mut(), &constraints.borrow());
+    crate::page::lifecycle::test_support::ResolveLayoutStyles(&mut document.borrow_mut(), &constraints.borrow());
     resources.QueueReferencedImages().unwrap();
     resources.PrepareFontFaces();
     resources.StartPendingFonts();
     resources.LoadPendingImages(&mut client);
     resources.LoadPendingFonts(&mut client);
-    crate::page::lifecycle::style_step::ResolveLayoutStyles(&mut document.borrow_mut(), &constraints.borrow());
+    crate::page::lifecycle::test_support::ResolveLayoutStyles(&mut document.borrow_mut(), &constraints.borrow());
     let mut layout_engine = crate::LayoutEngine::new(&crate::CreateLayoutRegistry());
-    crate::LayoutPersistentDocument(
+    crate::page::lifecycle::test_support::LayoutPersistentDocument(
         &mut layout_engine,
         &mut document.borrow_mut(),
         &dom::UserInteractionState::default(),

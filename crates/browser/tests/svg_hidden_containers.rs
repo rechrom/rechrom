@@ -129,7 +129,7 @@ fn find_fragment(node: PaintFragmentCursor<'_>, wanted: u64) -> Option<PaintFrag
 
 fn fragment_cursor<'a>(page: &'a Page, name: &str) -> PaintFragmentCursor<'a> {
     find_fragment(
-        PaintFragmentCursor::FromHandle(&page.CurrentFrame().unwrap().fragments),
+        PaintFragmentCursor::FromHandle(&Box::leak(Box::new(page.CurrentFrame().unwrap())).fragments),
         id(page, name),
     )
     .unwrap_or_else(|| panic!("missing published fragment {name}"))

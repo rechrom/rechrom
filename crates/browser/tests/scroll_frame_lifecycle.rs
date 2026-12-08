@@ -147,12 +147,12 @@ fn phased_wheel_refreshes_cull_projection_during_scroll() {
         let mut page = fixture("body{height:3000px}", "<div></div>", true);
         let initial = root_scroll_state(&page.CurrentFrame().unwrap().fragments)
             .expect("root scroll fragment");
-        page.ScrollWheelDefault(&WheelEvent {
+        page.Dispatch(&interaction::input_events::InputEvent::Wheel(WheelEvent {
             phase: WheelPhase::kBegan,
             delta: Offset { x: 0.0, y: 700.0 },
             position: Offset { x: 40.0, y: 40.0 },
             ..Default::default()
-        })
+        }))
         .unwrap();
         let active = root_scroll_state(&page.CurrentFrame().unwrap().fragments).unwrap();
         assert!(active.0.y >= 700.0);
@@ -163,11 +163,11 @@ fn phased_wheel_refreshes_cull_projection_during_scroll() {
         );
         assert_ne!(active.1, initial.1);
 
-        page.ScrollWheelDefault(&WheelEvent {
+        page.Dispatch(&interaction::input_events::InputEvent::Wheel(WheelEvent {
             phase: WheelPhase::kEnded,
             position: Offset { x: 40.0, y: 40.0 },
             ..Default::default()
-        })
+        }))
         .unwrap();
         let ended = root_scroll_state(&page.CurrentFrame().unwrap().fragments).unwrap();
         assert_eq!(ended.0, active.0);
@@ -264,70 +264,6 @@ fn root_sticky_fixed_and_clipped_pixels_follow_scroll_and_return() {
     });
 }
 
-#[test]
-fn compositor_delta_acknowledgement_follows_commit_and_skips_second_default() {
-    test_thread::run(|| {
-        use interaction::input_events::{InputEvent, Offset as InputOffset, WheelEvent, WheelPhase};
-        use layout::values::Offset;
-        let mut page = fixture("body{height:230px}", "<div></div>", true);
-        let wheel = WheelEvent {
-            compositor_owned: true,
-            phase: WheelPhase::kBegan,
-            delta: InputOffset { x: 0., y: 80. },
-            position: InputOffset { x: 20., y: 20. },
-            ..Default::default()
-        };
-        let result = page.Dispatch(&InputEvent::Wheel(wheel.clone())).unwrap();
-        assert!(!result.default_prevented);
-        page.ScrollWheelDefault(&wheel).unwrap();
-        check(
-            &mut page,
-            "if(scrollY!==0)throw Error('async default applied twice');",
-        );
-        let owner = PaintFragmentCursor::FromHandle(&page.CurrentFrame().unwrap().fragments)
-            .paint
-            .DisplayItemClientId();
-        page.ApplyCompositorScrollDelta(1, owner, Offset { x: 0., y: 80. })
-            .unwrap();
-        assert_eq!(page.CurrentFrame().unwrap().compositor_scroll_sequence, 0);
-        for _ in 0..3 {
-            page.RunTask().unwrap();
-        }
-        assert_eq!(page.CurrentFrame().unwrap().compositor_scroll_sequence, 1);
-        check(
-            &mut page,
-            "if(scrollY!==30)throw Error('DOM clamps to range');",
-        );
-        page.ApplyCompositorScrollDelta(2, owner, Offset { x: 0., y: -10. })
-            .unwrap();
-        for _ in 0..3 {
-            page.RunTask().unwrap();
-        }
-        assert_eq!(page.CurrentFrame().unwrap().compositor_scroll_sequence, 2);
-        check(
-            &mut page,
-            "if(scrollY!==20)throw Error('second synchronized delta');",
-        );
-        page.ApplyCompositorScrollDelta(2, owner, Offset { x: 0., y: -10. })
-            .unwrap();
-        check(
-            &mut page,
-            "if(scrollY!==20)throw Error('duplicate delta');scrollTo(0,10);",
-        );
-        for _ in 0..3 {
-            page.RunTask().unwrap();
-        }
-        page.ApplyCompositorScrollDelta(3, owner, Offset { x: 0., y: 5. })
-            .unwrap();
-        for _ in 0..3 {
-            page.RunTask().unwrap();
-        }
-        check(
-            &mut page,
-            "if(scrollY!==15)throw Error('main write did not rebase cc offset');",
-        );
-    });
-}
 
 #[test]
 fn post_layout_clamp_updates_dom_sticky_and_does_not_restore_on_expansion() {

@@ -81,12 +81,12 @@ fn check(page: &mut Page, expression: &str) {
 }
 
 fn wheel_down(page: &mut Page) {
-    page.ScrollWheelDefault(&WheelEvent {
+    page.Dispatch(&interaction::input_events::InputEvent::Wheel(WheelEvent {
         phase: WheelPhase::kEnded,
         position: Offset { x: 20.0, y: 100.0 },
         delta: Offset { x: 0.0, y: 120.0 },
         ..Default::default()
-    })
+    }))
     .unwrap();
 }
 

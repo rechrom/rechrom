@@ -599,7 +599,7 @@ fn canvas_scroll_and_fixed_layers_keep_clip_parity_after_scroll() {
                 )
                 .unwrap();
                 let retained = page.CurrentFrame().unwrap().fragments.clone();
-                page.ScrollWheelDefault(&interaction::input_events::WheelEvent {
+                page.Dispatch(&interaction::input_events::InputEvent::Wheel(interaction::input_events::WheelEvent {
                     phase: interaction::input_events::WheelPhase::kEnded,
                     position: interaction::input_events::Offset {
                         x: 100.0,
@@ -607,7 +607,7 @@ fn canvas_scroll_and_fixed_layers_keep_clip_parity_after_scroll() {
                     },
                     delta: interaction::input_events::Offset { x: 0.0, y: 80.0 },
                     ..Default::default()
-                })
+                }))
                 .unwrap();
                 assert!(retained.PtrEq(&page.CurrentFrame().unwrap().fragments));
                 assert_eq!(root_paint(&retained).paint.ScrollOffset().y, 80.0);
@@ -698,12 +698,12 @@ fn fixed_control_root_clip_tracks_scrollbar_mutation_resize_and_scroll() {
             false,
         );
         paint_fixed_control(&page, 300, 200, 239, 140);
-        page.ScrollWheelDefault(&interaction::input_events::WheelEvent {
+        page.Dispatch(&interaction::input_events::InputEvent::Wheel(interaction::input_events::WheelEvent {
             phase: interaction::input_events::WheelPhase::kEnded,
             position: interaction::input_events::Offset { x: 100.0, y: 100.0 },
             delta: interaction::input_events::Offset { x: 0.0, y: 80.0 },
             ..Default::default()
-        })
+        }))
         .unwrap();
         assert_eq!(
             root_paint(&page.CurrentFrame().unwrap().fragments)
