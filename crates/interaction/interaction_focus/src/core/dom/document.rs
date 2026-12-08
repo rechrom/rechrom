@@ -363,7 +363,7 @@ impl Document {
         self.dom.borrow().GetDocument().UnloadStarted()
     }
     pub fn HasView(&self) -> bool {
-        crate::core::page::focus_controller::FocusFrame::HasView(self.Host().as_ref())
+        self.Host().HasView()
     }
     pub fn IsPagePaused(&self) -> bool {
         self.Host().IsPagePaused()

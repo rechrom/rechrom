@@ -41,7 +41,6 @@ pub mod editing {
         QueryCaretPosition, QueryPositionForPoint, QuerySelectionContains,
         ResidentEditingPositionQueries,
     };
-    pub use interaction_editing::core::editing::editor::EditorFrameClient;
     pub use interaction_editing::core::editing::element_inner_text::{
         ElementInnerText, InnerTextFacts, InnerTextLayoutFns,
     };
@@ -57,7 +56,8 @@ pub mod editing {
     pub use interaction_editing::core::editing::local_frame_selection::{
         CompositionTextQuery, CompositionTextResult,
         CurrentDOMSelectionForFocus, DragCaretForSelection, FrameSelectionEffect,
-        FrameSelectionSettings, FrameSelectionValue, PageFrameSelectionHost, SelectionTextOverflowOwner,
+        EditingMarkupSerializer, FrameSelectionHost, FrameSelectionSettings, FrameSelectionValue,
+        SelectionTextOverflowOwner,
     };
     pub use interaction_editing::core::editing::serializers::markup_formatter::ResolveUrls;
     pub use interaction_editing::core::editing::serializers::markup_sanitization::{
@@ -161,13 +161,14 @@ pub mod frame {
 pub mod focus {
     pub use crate::focus_unit::FocusDocumentEventTarget;
     pub use interaction_default::public::mojom::input::focus_type::FocusType;
-    pub use interaction_focus::core::frame::local_frame_focus::LocalFrameFocusHost;
     pub use interaction_focus::core::page::focus_controller::{
-        FocusController, FocusDispatchScope, FocusDocumentRef, FocusEffectEmitter, FocusFrame,
-        FocusFrameRef,
+        FocusController, FocusDispatchScope, FocusDocumentRef, FocusFrameRef, FocusPage,
     };
-    pub use interaction_focus::core::page::focus_navigation_owner::{
-        FocusNavigationFrameEffect, FocusNavigationFrameTree, FocusNavigationPolicy,
+    /// ValidationMessageClientImpl's overlay values (Page::
+    /// GetValidationMessageClient, owned by the FocusUnit).
+    pub use interaction_default::core::page::validation_message_client::{
+        ValidationMessageClient, ValidationMessageOutput, ValidationMessageRect,
+        ValidationMessageSink, ValidationMessageUpdate, ValidationMessageVisibility,
     };
 }
 

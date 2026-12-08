@@ -40,6 +40,9 @@ pub(crate) mod frame_selection_view;
 pub(crate) mod frame_editing_positions;
 /// FrameSelection::FocusedOrActiveStateChanged's leaves above core/editing.
 pub(crate) mod frame_selection_focus;
+/// FrameCaret::UpdateAppearance, DragCaret and LayoutSelection::Commit's
+/// paint invalidation for the frame.
+pub(crate) mod frame_caret;
 
 pub use frame_editing_positions::DetachedEditingPositions;
 
@@ -60,6 +63,13 @@ pub(crate) struct FrameEditing {
     /// The frame's ChromeClient (Page::GetSettings's editing behavior and
     /// UI locale), once bound.
     pub(crate) chrome: RefCell<Option<Rc<dyn crate::frame_host::ChromeClient>>>,
+    /// LocalFrame's FrameCaret, DragCaret and SelectionState paint owner
+    /// (Paint reads it), bound when the frame attaches its Document.
+    editing_state: RefCell<Option<Rc<layout::values::LayoutEditingState>>>,
+    /// LocalFrame::GetFrameScheduler: FrameCaret's visual updates.
+    scheduler: RefCell<Option<Rc<dyn interaction_hit_testing::frame::FrameScheduler>>>,
+    /// What the last FrameCaret::UpdateAppearance saw.
+    appearance: std::cell::Cell<frame_caret::FrameCaretAppearance>,
 }
 
 impl FrameEditing {
@@ -71,6 +81,9 @@ impl FrameEditing {
             frame_selection: RefCell::new(None),
             frame_host: RefCell::new(None),
             chrome: RefCell::new(None),
+            editing_state: RefCell::new(None),
+            scheduler: RefCell::new(None),
+            appearance: Default::default(),
         }
     }
 
@@ -94,6 +107,38 @@ impl FrameEditing {
         *self.frame_selection.borrow_mut() = None;
     }
 
+    /// LocalFrame's LocalFrameView, FrameCaret paint owner and
+    /// FrameScheduler, bound when the frame attaches its Document.
+    pub(crate) fn BindFrameOwners(
+        &self,
+        host: crate::frame_host::FrameHostBinding,
+        state: Rc<layout::values::LayoutEditingState>,
+        scheduler: Rc<dyn interaction_hit_testing::frame::FrameScheduler>,
+    ) {
+        *self.frame_host.borrow_mut() = Some(host);
+        *self.editing_state.borrow_mut() = Some(state);
+        *self.scheduler.borrow_mut() = Some(scheduler);
+    }
+
+    /// The frame's FrameCaret / DragCaret / SelectionState paint owner.
+    pub(crate) fn EditingState(&self) -> Option<Rc<layout::values::LayoutEditingState>> {
+        self.editing_state.borrow().clone()
+    }
+
+    /// LocalFrame::GetFrameScheduler, once bound.
+    pub(crate) fn Scheduler(&self) -> Option<Rc<dyn interaction_hit_testing::frame::FrameScheduler>> {
+        self.scheduler.borrow().clone()
+    }
+
+    /// What the last FrameCaret::UpdateAppearance saw.
+    pub(crate) fn Appearance(&self) -> frame_caret::FrameCaretAppearance {
+        self.appearance.get()
+    }
+
+    pub(crate) fn SetAppearance(&self, appearance: frame_caret::FrameCaretAppearance) {
+        self.appearance.set(appearance);
+    }
+
     pub(crate) fn BindFrameSelection(&self, selection: Rc<PageFrameSelection>) {
         *self.frame_selection.borrow_mut() = Some(selection);
     }
@@ -106,9 +151,24 @@ impl FrameEditing {
 #[derive(Default)]
 pub struct EditingUnit {
     frames: RefCell<HashMap<InteractionFrameId, Rc<FrameEditing>>>,
+    /// The Page's StyledMarkupSerializer and markup-sanitization staging
+    /// owner, installed by the embedder with the Page.
+    markup_serializer: RefCell<Option<Rc<dyn frame_selection::EditingMarkupSerializer>>>,
 }
 
 impl EditingUnit {
+    /// The embedder's StyledMarkupSerializer over its frames' Style and
+    /// Layout owners (see `EditingMarkupSerializer`), installed once with
+    /// the Page, before its first frame attaches.
+    pub fn SetMarkupSerializer(&self, serializer: Rc<dyn frame_selection::EditingMarkupSerializer>) {
+        *self.markup_serializer.borrow_mut() = Some(serializer);
+    }
+
+    /// The Page's markup serializer, once installed.
+    pub(crate) fn MarkupSerializer(&self) -> Option<Rc<dyn frame_selection::EditingMarkupSerializer>> {
+        self.markup_serializer.borrow().clone()
+    }
+
     /// LocalFrame::Init: the frame's editing owners join the unit.
     pub(crate) fn AttachFrame(&self, frame: InteractionFrameId, editing: Rc<FrameEditing>) {
         self.frames.borrow_mut().insert(frame, editing);

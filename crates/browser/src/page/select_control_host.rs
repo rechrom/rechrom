@@ -1,34 +1,20 @@
-//! The select controls' binding and the Page's ChromeClient output routing.
-//! SelectType's frame services and lifecycle owner run in Interaction
-//! (`Interaction::BindSelectControls`) over the frame's FrameHost,
-//! FrameScheduler and ChromeClient; this assembly only binds the frame.
+//! The Page's ChromeClient output routing (ChromeClientImpl): the engine's
+//! ChromeClient effects reach the embedder's PageClient, and the form
+//! controls' validation requests reach the Page's ValidationMessageClient in
+//! Interaction. SelectType's frame services and lifecycle owner run in
+//! Interaction over each frame's doors.
 use super::*;
-
-impl FrameClient {
-    /// Binds the select controls of `doc` (the Document the client serves)
-    /// to its frame's view, through its frame tree's FrameHost.
-    pub(super) fn InstallSelectControlHost(
-        self: &Rc<Self>,
-        engine: &interaction::Interaction<'static>,
-        doc: &FrameDocument,
-    ) {
-        let frame = self
-            .Frame()
-            .and_then(|frame| super::frame_view_host::FrameViewHost::Binding(&frame))
-            .expect("select controls bind in their frame's tree");
-        engine.BindSelectControls(&doc.document.Handle(), frame);
-    }
-}
+use interaction::output::ChromeEffect;
 
 impl PageState {
     /// The embedder side of the OutputUnit (ChromeClientImpl,
     /// LocalFrameClientImpl and the AXObjectCache owner). The default
-    /// actions' outputs reach the host ChromeClient's form, popup and accessibility
-    /// clients; every other ChromeClient effect goes to the host ChromeClient as it
-    /// did before.
-    pub(super) fn ApplyChromeOutput(&self, effect: EventHandlerChromeEffect) {
+    /// actions' outputs reach the host ChromeClient's form, popup and
+    /// accessibility clients; every other ChromeClient effect goes to the
+    /// host ChromeClient as it is.
+    pub(super) fn ApplyChromeOutput(&self, effect: ChromeEffect) {
         match effect {
-            EventHandlerChromeEffect::DidChangeSelectionInSelectControl { document, select } => {
+            ChromeEffect::DidChangeSelectionInSelectControl { document, select } => {
                 self.view_client
                     .borrow_mut()
                     .DidChangeSelectionInSelectControl(document, select);
@@ -36,25 +22,60 @@ impl PageState {
             // No native popup menu, AXObjectCache or script form tool is
             // attached to this embedding, so these notifications have no
             // receiver (the source's null-client branches).
-            EventHandlerChromeEffect::UpdatePopupFromElement { .. }
-            | EventHandlerChromeEffect::ControlAccessibility { .. }
-            | EventHandlerChromeEffect::CancelActiveScriptTool { .. } => {}
-            EventHandlerChromeEffect::DidResetFormElement { document, form } => {
+            ChromeEffect::UpdatePopupFromElement { .. }
+            | ChromeEffect::ControlAccessibility { .. }
+            | ChromeEffect::CancelActiveScriptTool { .. } => {}
+            ChromeEffect::DidResetFormElement { document, form } => {
                 self.view_client.borrow_mut().DidResetFormElement(document, form);
             }
-            EventHandlerChromeEffect::DidUpdateCurrentHistoryItem { .. } => {
+            ChromeEffect::DidUpdateCurrentHistoryItem { .. } => {
                 self.SaveHistoryState();
             }
-            EventHandlerChromeEffect::ShowValidationMessage {
+            // ListedElement's report: ValidationMessageClientImpl::
+            // ShowValidationMessage / HideValidationMessage on the Page's
+            // client, for the control's frame (any frame of the Page).
+            ChromeEffect::ShowValidationMessage {
                 document,
                 anchor,
                 message,
                 sub_message,
-            } => self.ApplyValidationMessageOutput(document, anchor, Some((message, sub_message))),
-            EventHandlerChromeEffect::HideValidationMessage { document, anchor } => {
-                self.ApplyValidationMessageOutput(document, anchor, None)
-            }
+            } => self
+                .interaction_engine
+                .Focus()
+                .ValidationMessageClient()
+                .ShowValidationMessage(document, anchor, &message, &sub_message),
+            ChromeEffect::HideValidationMessage { document, anchor } => self
+                .interaction_engine
+                .Focus()
+                .ValidationMessageClient()
+                .HideValidationMessage(document, anchor),
             effect => self.view_client.borrow_mut().DidEventHandlerChromeEffect(effect),
         }
+    }
+
+    /// The Page's ValidationMessageClient overlay reaches the embedder's
+    /// validation bubble and AXObjectCache notification (ChromeClient's
+    /// validation-message popup).
+    pub(super) fn InstallValidationMessageSink(self: &Rc<Self>) {
+        let state = Rc::downgrade(self);
+        self.interaction_engine
+            .Focus()
+            .ValidationMessageClient()
+            .SetSink(Rc::new(move |output: interaction::embedder::focus::ValidationMessageOutput| {
+                let Some(state) = state.upgrade() else {
+                    return;
+                };
+                match output {
+                    interaction::embedder::focus::ValidationMessageOutput::Update(update) => {
+                        state.view_client.borrow_mut().DidChangeValidationMessage(update)
+                    }
+                    interaction::embedder::focus::ValidationMessageOutput::Visibility(event) => {
+                        state
+                            .view_client
+                            .borrow_mut()
+                            .DidChangeValidationMessageVisibility(event)
+                    }
+                }
+            }));
     }
 }

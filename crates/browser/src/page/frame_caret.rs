@@ -1,0 +1,51 @@
+//! The Page's call into each frame's FrameCaret::UpdateAppearance
+//! (frame_caret.cc, drag_caret.cc, layout_selection.cc Commit): the caret,
+//! drag caret and selection paint invalidation run in Interaction per
+//! LocalFrame, the main frame and every iframe alike; the Page only asks for
+//! the update once per lifecycle and per input, notes that editing paint is
+//! dirty and requests the BeginFrame that paints it.
+use super::*;
+
+impl Page {
+    /// FrameCaret::UpdateAppearance for every frame of the Page, in frame-
+    /// tree order; `restart` restarts the caret blink
+    /// (FrameCaret::ResetBlinking after a key, text, composition, focus or
+    /// mouse-down input).
+    pub(super) fn UpdateFramesAppearance(&mut self, restart: bool) {
+        let frames: Vec<u64> = self
+            .state
+            .FrameTree()
+            .FramesInTreeOrder()
+            .iter()
+            .map(|frame| frame.state.Identity())
+            .collect();
+        let mut changed = false;
+        for frame in frames {
+            changed |= self.state.interaction_engine.UpdateAppearance(frame, restart);
+        }
+        if changed {
+            // UpdateCursorFeedback runs after the immediate input
+            // lifecycle; a composition-only or caret-only change can be the
+            // first work for the next visual update, as FrameCaret and
+            // LayoutSelection schedule it in Blink.
+            self.editing_paint_dirty = true;
+            self.RequestBeginFrameIfNeeded();
+        }
+    }
+
+    /// Whether any frame's caret appearance inputs changed outside the
+    /// rendering lifecycle (the blink timer fired, or the selection, focused
+    /// element or drag caret moved): only then does a deferred task turn
+    /// update the carets; every other update belongs to the BeginMainFrame.
+    pub(super) fn FramesNeedAppearanceUpdate(&self) -> bool {
+        self.state
+            .FrameTree()
+            .FramesInTreeOrder()
+            .iter()
+            .any(|frame| {
+                self.state
+                    .interaction_engine
+                    .NeedsAppearanceUpdate(frame.state.Identity())
+            })
+    }
+}

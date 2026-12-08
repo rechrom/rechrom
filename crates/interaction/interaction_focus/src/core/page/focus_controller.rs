@@ -93,39 +93,13 @@ pub struct FocusDispatchScope<'a> {
 }
 
 // Source: focus_controller.h:39-49,153-154. Documents are the concrete DOM
-// view (core/dom/document.rs), elements the one `dom::Element` and the Page
-// the focus navigation owner; Frame stays an interface over the FrameTree.
-pub type FocusPageRef = Rc<super::focus_navigation_owner::PageFocusNavigationOwner>;
-pub type FocusFrameRef = Rc<dyn FocusFrame>;
+// view (core/dom/document.rs), elements the one `dom::Element`, the Page the
+// concrete `FocusPage` and each Frame the Page's concrete `FocusFrame` over
+// the embedder's frame tree (core/page/focus_page.rs).
+pub use super::focus_page::{FocusFrame, FocusPage};
+pub type FocusPageRef = Rc<FocusPage>;
+pub type FocusFrameRef = Rc<FocusFrame>;
 pub type FocusDocumentRef = crate::core::dom::document::DocumentRef;
-
-// Source: focus_controller.cc:1808-1852,1862-1908,1918-1950,1957-1972,2397-2405,2433-2443
-// The frame port is limited to focus ownership and the existing frame tree.
-pub trait FocusFrame {
-    fn PageIdentity(&self) -> Option<Rc<()>>;
-    fn IsLocalFrame(&self) -> bool;
-    fn IsAttached(&self) -> bool;
-    fn IsOutermostMainFrame(&self) -> bool;
-    fn HasView(&self) -> bool;
-    fn Owner(&self) -> Option<Element>;
-    fn Document(&self) -> Option<FocusDocumentRef>;
-    fn LocalFrameRootDocument(&self) -> FocusDocumentRef;
-    fn Parent(&self) -> Option<FocusFrameRef>;
-    fn Top(&self) -> FocusFrameRef;
-    fn LocalFrameRoot(&self) -> FocusFrameRef;
-    fn AdvanceFocusFromRemote(&self, direction: FocusType, from: &FocusFrameRef);
-    fn TraverseNext(&self) -> Option<FocusFrameRef>;
-    fn IsDescendantOf(&self, frame: Option<&FocusFrameRef>) -> bool;
-    fn SetSelectionFrameIsFocused(&self, focused: bool);
-    fn DispatchWindowEvent(&self, event_type: &'static str, scope: &FocusDispatchScope<'_>);
-    fn DidFocus(&self);
-    fn StopAutoscroll(&self);
-    fn StopAutoscrollWithScope(&self, _scope: &FocusDispatchScope<'_>) {
-        self.StopAutoscroll();
-    }
-    fn WillChangeInputMethodFocus(&self);
-    fn SelectionPageActivationChanged(&self);
-}
 
 // Source: focus_controller.cc:2441-2442. Page routes this synchronous typed
 // invalidation fact to its resident rendering owner at the source call point.
@@ -215,7 +189,9 @@ fn DispatchEventsOnWindowAndFocusedElement(
 // Interior mutability permits source synchronous callbacks to reenter this
 // same owner. Every borrow is released before invoking any external operation.
 pub struct FocusController {
-    page_: FocusPageRef,
+    // Page::GetFocusController: the Page owns its controller, which reaches
+    // the Page back weakly (focus_controller.h page_).
+    page_: std::rc::Weak<FocusPage>,
     focused_frame_: RefCell<Option<FocusFrameRef>>,
     is_active_: Cell<bool>,
     is_focused_: Cell<bool>,
@@ -226,7 +202,7 @@ pub struct FocusController {
 
 impl FocusController {
     // Source: focus_controller.h:56-58; focus_controller.cc:1755-1760
-    pub fn new(page: FocusPageRef, emit: FocusEffectEmitter) -> Self {
+    pub fn new(page: std::rc::Weak<FocusPage>, emit: FocusEffectEmitter) -> Self {
         Self {
             page_: page,
             focused_frame_: RefCell::new(None),
@@ -236,6 +212,11 @@ impl FocusController {
             is_emulating_focus_: Cell::new(false),
             emit_: emit,
         }
+    }
+
+    /// FocusController's Page (focus_controller.h page_).
+    fn Page(&self) -> FocusPageRef {
+        self.page_.upgrade().expect("FocusController lives with its Page")
     }
 
     // Source: focus_controller.h:69; focus_controller.cc:1784-1855
@@ -251,7 +232,7 @@ impl FocusController {
     ) {
         debug_assert!(frame.as_ref().is_none_or(|frame| frame
             .PageIdentity()
-            .is_some_and(|page| Rc::ptr_eq(&page, &self.page_.Identity()))));
+            .is_some_and(|page| Rc::ptr_eq(&page, &self.Page().Identity()))));
         if SameFrame(self.FocusedFrameIncludingRemote().as_ref(), frame.as_ref())
             || (self.is_changing_focused_frame_.get() && frame.is_some())
         {
@@ -323,7 +304,7 @@ impl FocusController {
     ) {
         debug_assert!(frame.as_ref().is_none_or(|frame| frame
             .PageIdentity()
-            .is_some_and(|page| Rc::ptr_eq(&page, &self.page_.Identity()))));
+            .is_some_and(|page| Rc::ptr_eq(&page, &self.Page().Identity()))));
         if SameFrame(self.FocusedFrameIncludingRemote().as_ref(), frame.as_ref()) {
             return;
         }
@@ -362,7 +343,7 @@ impl FocusController {
         if let Some(frame) = self.FocusedFrame() {
             return Some(frame);
         }
-        let main = self.page_.MainFrame()?;
+        let main = self.Page().MainFrame()?;
         let mut frame = Some(main.Top());
         while let Some(current) = frame {
             if current.IsLocalFrame() {
@@ -397,7 +378,7 @@ impl FocusController {
     /// arena owns `element`, found by the FrameTree's pre-order traversal
     /// (frame_tree.cc TraverseNext) from the main frame.
     pub fn DocumentOf(&self, element: Element) -> Option<FocusDocumentRef> {
-        let mut frame = self.page_.MainFrame().map(|main| main.Top());
+        let mut frame = self.Page().MainFrame().map(|main| main.Top());
         while let Some(current) = frame {
             if let Some(document) = current
                 .Document()
@@ -466,7 +447,7 @@ impl FocusController {
             }
         }
         if self.FocusedFrameIncludingRemote().is_none() && focused {
-            self.SetFocusedFrame(self.page_.MainFrame(), true);
+            self.SetFocusedFrame(self.Page().MainFrame(), true);
         }
         if let Some(frame) = self.FocusedFrame().filter(|frame| frame.HasView()) {
             frame.SetSelectionFrameIsFocused(focused);
@@ -491,7 +472,7 @@ impl FocusController {
         if !self.is_emulating_focus_.get() {
             self.FocusHasChanged(scope);
         }
-        if !self.is_focused_.get() && self.page_.IsMainFrameFencedFrameRoot() {
+        if !self.is_focused_.get() && self.Page().IsMainFrameFencedFrameRoot() {
             self.SetFocusedFrame(None, true);
         }
     }
@@ -508,7 +489,7 @@ impl FocusController {
         let focused = self.IsFocused();
         self.is_emulating_focus_.set(emulate_focus);
         if self
-            .page_
+            .Page()
             .MainFrame()
             .is_none_or(|frame| !frame.IsLocalFrame())
         {
@@ -780,16 +761,16 @@ impl FocusController {
                 }
                 return false;
             }
-            if (!initial_focus || self.page_.IsMainFrameFencedFrameRoot())
-                && self.page_.CanTakeFocus(direction)
+            if (!initial_focus || self.Page().IsMainFrameFencedFrameRoot())
+                && self.Page().CanTakeFocus(direction)
             {
                 document.ClearFocusedElement(scope);
                 document.ClearSequentialFocusNavigationStartingPoint();
                 self.SetFocusedFrameWithScope(None, true, scope);
-                self.page_.TakeFocus(direction);
+                self.Page().TakeFocus(direction);
                 return true;
             }
-            let Some(main) = self.page_.MainFrame().filter(|frame| frame.IsLocalFrame()) else {
+            let Some(main) = self.Page().MainFrame().filter(|frame| frame.IsLocalFrame()) else {
                 return false;
             };
             let Some(main_document) = main.Document() else {

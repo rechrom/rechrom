@@ -3,8 +3,8 @@
 //! FocusController and this frame's place in it, the Document's focus-state
 //! style and ::selection invalidations, the frame's StyleEngine and
 //! LayoutSelection (through its FrameHost) and the focused password
-//! control's caps-lock indicator. Only the FrameCaret and the visual update,
-//! whose owners Interaction does not hold, leave as `FrameSelectionEffect`s.
+//! control's caps-lock indicator. The FrameCaret and the visual
+//! update go through the frame's `FrameSelectionHost`.
 //!
 //! Chromium 6c1d401fcca5e1b0030563a90c2f2bba168e0c15:
 //! core/editing/frame_selection.cc, core/frame/local_frame.cc
@@ -21,8 +21,7 @@ use interaction_editing::core::editing::{
     frame_selection::{FrameOwnerSelectionSource, SelectionFocusEffects},
     frame_selection_view::FrameHostRef,
     local_frame_selection::{
-        CurrentDOMSelectionForFocus, FrameSelectionEffect, FrameSelectionValue,
-        PageFrameSelectionHost,
+        CurrentDOMSelectionForFocus, FrameSelectionEffect, FrameSelectionHost, FrameSelectionValue,
     },
 };
 use interaction_focus::core::frame::local_frame_focus::LocalFrameFocus;
@@ -38,7 +37,7 @@ use crate::InteractionState;
 pub(crate) struct FrameSelectionFocus {
     document: InteractionDocument,
     state: Rc<RefCell<InteractionState>>,
-    host: Rc<dyn PageFrameSelectionHost>,
+    host: Rc<FrameSelectionHost>,
     frame: Option<FrameHostRef>,
     /// LocalFrame's focus leaves: the Page's FrameTree and FocusController.
     local_frame: Rc<LocalFrameFocus>,
@@ -51,7 +50,7 @@ impl FrameSelectionFocus {
     pub(crate) fn new(
         document: InteractionDocument,
         state: Rc<RefCell<InteractionState>>,
-        host: Rc<dyn PageFrameSelectionHost>,
+        host: Rc<FrameSelectionHost>,
         frame: Option<FrameHostRef>,
         local_frame: Rc<LocalFrameFocus>,
         units: Weak<FrameUnits>,
@@ -87,26 +86,23 @@ impl SelectionFocusEffects<FrameSelectionValue> for FrameSelectionFocus {
         self.local_frame.HasFrame()
             && self
                 .local_frame
-                .FrameTree()
-                .and_then(|tree| tree.Controller())
-                .is_some_and(|controller| controller.IsActive())
+                .Frame()
+                .Page()
+                .is_some_and(|page| page.Controller().IsActive())
     }
     /// LocalFrame::IsFocusedOrMainFrame: FocusController::FocusedOrMainFrame
-    /// is this frame. A frame outside any frame tree is its Page's only,
-    /// main, frame.
+    /// is this frame.
     fn IsFocusedOrMainFrame(&self) -> bool {
-        let Some(tree) = self.local_frame.FrameTree() else {
-            return true;
+        let own = self.local_frame.Frame();
+        let Some(page) = own.Page() else {
+            return false;
         };
         if !self.local_frame.HasFrame() {
             return false;
         }
-        let (Some(controller), Some(own)) = (tree.Controller(), tree.Frame()) else {
-            return false;
-        };
-        controller
+        page.Controller()
             .FocusedOrMainFrame()
-            .is_some_and(|focused| Rc::ptr_eq(&focused, &own))
+            .is_some_and(|focused| Rc::ptr_eq(&focused, own))
     }
     /// FrameSelection::SelectFrameElementInParentIfFullySelected
     /// (frame_selection.cc) while this Document is its frame's; a frame
@@ -352,12 +348,11 @@ impl FrameOwnerSelectionSource for ParentFrameOwnerSelection<'_> {
     /// FocusController::SetFocusedFrame(parent), dispatching through this
     /// frame's Document.
     fn FocusParent(&self, _: &crate::InteractionFrameId) -> bool {
-        let Some(tree) = self.focus.local_frame.FrameTree() else {
+        let frame = self.focus.local_frame.Frame();
+        let (Some(page), Some(parent)) = (frame.Page(), frame.Parent()) else {
             return false;
         };
-        let (Some(controller), Some(parent)) = (tree.Controller(), tree.Parent()) else {
-            return false;
-        };
+        let controller = page.Controller();
         let Some(events) = self
             .focus
             .units

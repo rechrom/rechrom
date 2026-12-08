@@ -12,7 +12,7 @@ use interaction_editing::core::editing::editing_behavior::InteractionTextSetting
 use interaction_editing::core::editing::frame_selection_positions::{
     PointerHitResult, SelectionFrameView,
 };
-use interaction_editing::core::editing::local_frame_selection::PageFrameSelectionHost;
+use interaction_editing::core::editing::local_frame_selection::FrameSelectionHost;
 use interaction_hit_testing::core::layout::hit_test_location::HitTestLocation;
 
 use crate::frame_host::{FrameHostBinding, LifecycleTarget};
@@ -22,11 +22,11 @@ pub(crate) struct FrameViewSelection {
     frame: FrameHostBinding,
     /// Settings::GetEditingBehaviorType and the UI locale, through the
     /// frame's selection host.
-    settings: Rc<dyn PageFrameSelectionHost>,
+    settings: Rc<FrameSelectionHost>,
 }
 
 impl FrameViewSelection {
-    pub(crate) fn new(frame: FrameHostBinding, settings: Rc<dyn PageFrameSelectionHost>) -> Rc<Self> {
+    pub(crate) fn new(frame: FrameHostBinding, settings: Rc<FrameSelectionHost>) -> Rc<Self> {
         Rc::new(Self { frame, settings })
     }
 

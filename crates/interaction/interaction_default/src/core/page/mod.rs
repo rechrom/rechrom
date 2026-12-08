@@ -5,6 +5,7 @@ pub mod chrome_client;
 pub mod drag_actions;
 pub mod drag_controller;
 pub mod drag_state;
+pub mod validation_message_client;
 
 pub mod drag_image;
 

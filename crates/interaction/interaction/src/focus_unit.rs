@@ -1,28 +1,41 @@
 //! ◆ FocusUnit (`crates/interaction/README.md`, "Units"), steps C4a/C4b/D2:
-//! the Page's one FocusController (Blink keeps it on Page, not on a frame)
-//! and each frame's Document focus owners. The root frame's focus navigation
-//! creates the controller; every frame and the Page reach it here instead of
-//! through a Page-side slot.
+//! the Page's focus view of its frame tree with its one FocusController
+//! (Blink keeps it on Page, not on a frame), the Page's
+//! ValidationMessageClient, and each frame's Document focus owners.
 //!
-//! The Chromium classes live in `interaction_focus`: Document's focus
-//! transaction (`DocumentFocus`), the frame's retained focus navigation
-//! (`PageFocusNavigation`), focusgroups and Element focusability. Per frame,
-//! [`FrameFocus`] keeps the current Document's owners, constructed once per
-//! Document by `Interaction::BindFocusNavigation`. A call lends them the
-//! turn's focus event dispatcher; neither keeps one.
+//! The Chromium classes live in `interaction_focus`: the Page and its Frames
+//! (`FocusPage`, `FocusFrame`, over the embedder's FrameHost tree doors),
+//! Document's focus transaction (`DocumentFocus`), the frame's retained
+//! focus navigation (`PageFocusNavigation`), focusgroups and Element
+//! focusability. Per frame, [`FrameFocus`] keeps the current Document's
+//! owners, constructed once per Document by `Interaction::BindFrameFocus`
+//! when the frame attaches that Document. A call lends them the turn's focus
+//! event dispatcher; neither keeps one.
 //!
 //! The rest of this file is the unit's side of the edges `interaction_focus`
 //! may not cross itself, because their owners sit above it: the Editor,
 //! FrameSelection and control-state leaves of the Document transaction
-//! ([`FrameFocusClient`], ◇ `DocumentFocusClient`), FrameSelection's
-//! SetFocusedNodeIfNeeded ([`SelectionFocusActions`]), cross-Document focus
-//! event delivery ([`FocusDocumentEventTarget`]) and the keyboard turn of
-//! FocusgroupController (the turn's ◇ `FocusEventDispatch`).
+//! ([`FrameFocusClient`], ◇ `DocumentFocusClient`), the frame's EventHandler,
+//! AutoscrollController, ValidationMessageClient and ChromeClient
+//! notifications ([`FrameFocusLeaves`], ◇ `LocalFrameFocusClient`),
+//! FrameSelection's SetFocusedNodeIfNeeded ([`SelectionFocusActions`]),
+//! cross-Document focus event delivery ([`FocusDocumentEventTarget`]) and
+//! the keyboard turn of FocusgroupController (the turn's
+//! ◇ `FocusEventDispatch`).
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::RefCell,
+    rc::{Rc, Weak},
+};
 
+use interaction_default::core::page::validation_message_client::ValidationMessageClient;
 use interaction_editing::core::editing::{
     frame_selection::{RevealExtentOption, SelectionAlignment},
+    frame_selection_view::{FrameHostRef, FrameSelectionView},
+    local_frame_selection::{
+        EditingMarkupSerializer, FrameSelectionEffect, FrameSelectionEffectEmitter,
+        FrameSelectionHost,
+    },
     set_selection_options::SetSelectionOptions,
 };
 use interaction_focus::{
@@ -33,36 +46,362 @@ use interaction_focus::{
             element_focusability::ElementFocusLayout,
             focus_params::FocusParams,
         },
-        frame::local_frame_focus::LocalFrameFocus,
+        frame::local_frame_focus::{LocalFrameFocus, LocalFrameFocusClient},
         page::{
-            focus_controller::{FocusController, FocusDispatchScope, FocusEventDispatch},
+            focus_controller::{
+                FocusController, FocusDispatchScope, FocusEventDispatch, FocusFrameRef,
+                FocusPage,
+            },
             focus_navigation_owner::{
-                PageFocusNavigation, PageFocusNavigationActions,
+                FocusNavigationFrameEffect, FocusNavigationPolicy, PageFocusNavigation,
+                PageFocusNavigationActions, PageFocusNavigationSpecialOwners,
             },
         },
     },
     public::mojom::input::focus_type::FocusType,
 };
+use interaction_hit_testing::frame::FrameScheduler;
 use layout::values::DOMSelection;
 
 use crate::editing_unit::frame_selection::PageFrameSelection;
 use crate::editing_unit::editing_owners::{self, PageEditingOwners};
+use crate::frame_attachment::FrameAttachment;
+use crate::frame_host::FrameHostBinding;
+use crate::interaction_contract::{InteractionEffect, InteractionOutput};
 use crate::ownership::InteractionDocument;
+use crate::InteractionFrameId;
+
+/// Settings::GetTabsToLinks / IsSpatialNavigationEnabled of this embedding
+/// (the WebPreferences defaults the Page is created with).
+const FOCUS_NAVIGATION_POLICY: FocusNavigationPolicy = FocusNavigationPolicy {
+    tabs_to_links: true,
+    spatial_navigation_enabled: false,
+};
 
 #[derive(Default)]
 pub struct FocusUnit {
-    controller: RefCell<Option<Rc<FocusController>>>,
+    /// The Page as focus code reads it: its frame tree, ChromeClient and
+    /// FocusController (page.h focus_controller_), created when the Page's
+    /// first frame attaches.
+    page: RefCell<Option<Rc<FocusPage>>>,
+    /// Page::GetValidationMessageClient (validation_message_client_impl.cc).
+    validation: Rc<ValidationMessageClient>,
 }
 
 impl FocusUnit {
-    /// Page::Page constructs the FocusController; here the root document's
-    /// focus navigation hands over the one it built.
-    pub fn SetController(&self, controller: Option<Rc<FocusController>>) {
-        *self.controller.borrow_mut() = controller;
+    /// Page::GetFocusController, once the Page has a frame.
+    pub fn Controller(&self) -> Option<Rc<FocusController>> {
+        Some(self.page.borrow().as_ref()?.Controller())
     }
 
-    pub fn Controller(&self) -> Option<Rc<FocusController>> {
-        self.controller.borrow().clone()
+    /// The Page's focus view of its frame tree, once the Page has a frame.
+    pub fn Page(&self) -> Option<Rc<FocusPage>> {
+        self.page.borrow().clone()
+    }
+
+    /// Page::GetValidationMessageClient.
+    pub fn ValidationMessageClient(&self) -> &Rc<ValidationMessageClient> {
+        &self.validation
+    }
+
+    /// LocalFrame::DidAttachDocument's focus half for `frame`
+    /// (`InteractionEngine::Attach`): the frame joins its Page's focus view,
+    /// its new Document's focus, FrameSelection and FrameCaret owners bind
+    /// over the frame's doors, and its controls answer the Page's
+    /// ValidationMessageClient. The Page's main frame becomes the focused
+    /// frame when none is (WebViewImpl::DidAttachLocalMainFrame →
+    /// FocusController::SetFocusedFrame). False while the frame's Document
+    /// dispatch state is not bound yet.
+    pub(crate) fn AttachFrame(
+        &self,
+        frame: InteractionFrameId,
+        interaction: &crate::frame::Interaction<'static>,
+        attachment: &FrameAttachment,
+        serializer: Rc<dyn EditingMarkupSerializer>,
+    ) -> bool {
+        let page = self
+            .page
+            .borrow_mut()
+            .get_or_insert_with(|| {
+                FocusPage::new(
+                    attachment.host.clone(),
+                    attachment.chrome.clone(),
+                    attachment.scheduler.clone(),
+                )
+            })
+            .clone();
+        let Some(focus_frame) = page.Frame(frame) else {
+            return false;
+        };
+        self.validation
+            .AttachFrame(attachment.host.clone(), frame, interaction.FormControlState());
+        if !interaction.BindFrameFocus(
+            focus_frame.clone(),
+            attachment,
+            serializer,
+            self.validation.clone(),
+        ) {
+            return false;
+        }
+        if frame == attachment.host.Root() {
+            let controller = page.Controller();
+            if controller.FocusedFrameIncludingRemote().is_none() {
+                controller.SetFocusedFrame(Some(focus_frame), false);
+            }
+        }
+        true
+    }
+
+    /// LocalFrame::Detach: FocusController::FrameDetached and
+    /// ValidationMessageClient::DocumentDetached for the frame.
+    pub fn DetachFrame(&self, frame: InteractionFrameId) {
+        let page = self.page.borrow().clone();
+        if let Some(page) = page {
+            page.FrameDetached(frame);
+        }
+        self.validation.FrameDetached(frame);
+    }
+}
+
+/// The frame's LocalFrame owners above `interaction_focus` that its
+/// Document's focus code notifies (◇ `LocalFrameFocusClient`): the
+/// EventHandler / Page AutoscrollController, the Page's
+/// ValidationMessageClient and ChromeClient, and the frame's visual update.
+pub(crate) struct FrameFocusLeaves {
+    frame: InteractionFrameId,
+    units: Weak<crate::frame::FrameUnits>,
+    scheduler: Rc<dyn FrameScheduler>,
+    validation: Rc<ValidationMessageClient>,
+}
+
+impl FrameFocusLeaves {
+    /// EventHandler::StopAutoscroll → Page::GetAutoscrollController, the
+    /// same owner for every frame, releasing the autoscroll node.
+    fn StopPageAutoscroll(&self, release: &dyn Fn(u64)) {
+        let Some(units) = self.units.upgrade() else {
+            return;
+        };
+        let page = units.event_handling.Page();
+        let owner = page.autoscroll_services.borrow().clone();
+        if let Some(owner) = owner {
+            owner.StopAutoscrollWithNodeRelease(release);
+        }
+    }
+}
+
+impl LocalFrameFocusClient for FrameFocusLeaves {
+    fn FrameEffect(&self, effect: FocusNavigationFrameEffect) {
+        match effect {
+            FocusNavigationFrameEffect::StopAutoscroll => self.StopPageAutoscroll(&|_| {}),
+            // FrameSelection::PageActivationChanged repaints the selection
+            // and caret of the frame.
+            FocusNavigationFrameEffect::SelectionPageActivationChanged => {
+                self.scheduler.ScheduleVisualUpdate(self.frame)
+            }
+            // The FrameSelection and InputMethodController notifications ran
+            // on the frame's owners (PageFocusNavigationActions); the
+            // embedder's WebLocalFrameClient::DidFocus has no receiver.
+            FocusNavigationFrameEffect::SelectionFrameIsFocused(_)
+            | FocusNavigationFrameEffect::DidFocus
+            | FocusNavigationFrameEffect::WillChangeInputMethodFocus => {}
+        }
+    }
+    fn StopAutoscroll(&self, scope: &FocusDispatchScope<'_>) {
+        self.StopPageAutoscroll(&|node| {
+            if let Some(events) = scope.focus_events {
+                events.StopNodeAutoscroll(node);
+            }
+        });
+    }
+    fn HandleInterestForHoverOrFocus(&self, _: u64, _: bool) {
+        // InterestTargetController is not enabled by this embedding.
+    }
+    /// Document::NotifyFocusedElementChanged's Page half: the
+    /// ValidationMessageClient (DidChangeFocusTo), the frame's repaint and
+    /// ChromeClient::FocusedElementChanged with the frame it happened in.
+    fn FocusedElementChanged(
+        &self,
+        old_node_id: Option<u64>,
+        new_node_id: Option<u64>,
+        focus_type: FocusType,
+    ) {
+        self.validation.DidChangeFocusTo(self.frame, new_node_id);
+        self.scheduler.ScheduleVisualUpdate(self.frame);
+        if let Some(units) = self.units.upgrade() {
+            (units.emit)(InteractionOutput::Effect(InteractionEffect::FocusedElementChanged {
+                old: old_node_id,
+                new: new_node_id,
+                focus_type,
+            }));
+        }
+    }
+}
+
+impl<'a> crate::frame::Interaction<'a> {
+    /// Installs the retained FocusController/ScopedFocusNavigation owner and
+    /// the FrameSelection of this frame's current Document
+    /// (LocalFrame::DidAttachDocument: Selection().DidAttachDocument and the
+    /// focus owners; focus_controller.cc:2043-2274). The frame and its Page
+    /// are `frame`; the Layout reads and writes go over the Page's FrameHost,
+    /// the ChromeClient answers the platform leaves, the FrameScheduler
+    /// takes the visual updates and FrameCaret writes the frame's editing
+    /// state, for the main frame and every iframe alike.
+    pub(crate) fn BindFrameFocus(
+        &self,
+        frame: FocusFrameRef,
+        attachment: &FrameAttachment,
+        serializer: Rc<dyn EditingMarkupSerializer>,
+        validation: Rc<ValidationMessageClient>,
+    ) -> bool {
+        let Some(dispatch_state) = self.units.event_dispatch.dispatch_state.borrow().as_ref().cloned() else {
+            return false;
+        };
+        let targets = dispatch_state.Targets();
+        let document = targets.DocumentOwner();
+        let id = frame.Id();
+        // LocalFrame::View(), FrameCaret, DragCaret and the SelectionState
+        // Paint reads, and the frame's scheduler.
+        self.units.editing.BindFrameOwners(
+            FrameHostBinding {
+                frame: id,
+                host: attachment.host.clone(),
+            },
+            attachment.editing.clone(),
+            attachment.scheduler.clone(),
+        );
+        // The LocalFrame's Layout reads, lifecycle and frame leaves for this
+        // Document, shared by every focus owner below.
+        let leaves: Rc<dyn LocalFrameFocusClient> = Rc::new(FrameFocusLeaves {
+            frame: id,
+            units: Rc::downgrade(&self.units),
+            scheduler: attachment.scheduler.clone(),
+            validation,
+        });
+        let local_frame = LocalFrameFocus::new(document.clone(), frame.clone(), leaves);
+        // LocalFrame::Selection(): its Page / FrameCaret / scheduler leaves
+        // and its LocalFrameView reads and resident hit test.
+        let selection_host = FrameSelectionHost::new(
+            id,
+            attachment.host.clone(),
+            attachment.chrome.clone(),
+            attachment.scheduler.clone(),
+            attachment.editing.clone(),
+            serializer,
+            self.FrameSelectionEffects(attachment),
+        );
+        let frame_view = FrameSelectionView {
+            host: FrameHostRef {
+                frame: id,
+                host: attachment.host.clone(),
+            },
+            view: crate::editing_unit::frame_selection_view::FrameViewSelection::new(
+                FrameHostBinding {
+                    frame: id,
+                    host: attachment.host.clone(),
+                },
+                selection_host.clone(),
+            ),
+        };
+        // FrameSelection::FocusedOrActiveStateChanged's leaves above editing
+        // (FocusController, focus-state style, LayoutSelection, caps lock).
+        let focus_effects = crate::editing_unit::frame_selection_focus::FrameSelectionFocus::new(
+            document.clone(),
+            self.units.state.clone(),
+            selection_host.clone(),
+            Some(frame_view.host.clone()),
+            local_frame.clone(),
+            Rc::downgrade(&self.units),
+        );
+        let selection = PageFrameSelection::new(
+            document.clone(),
+            self.units.editing.selections.clone(),
+            self.units.editing.editor.clone(),
+            selection_host,
+            Some(frame_view),
+            focus_effects,
+        );
+        self.units.editing.BindFrameSelection(selection.clone());
+        // The Editor / FrameSelection / control-state leaves of the
+        // Document's focus transaction (◇ DocumentFocusClient).
+        let client = FrameFocusClient::new(
+            document.clone(),
+            self.units.editing.editor.clone(),
+            self.units.default_actions.default_action_state.clone(),
+            selection.clone(),
+            local_frame.clone(),
+            local_frame.clone(),
+        );
+        // ◆ FocusUnit: the Document's one focus transaction owner, built
+        // once for this Document; every focus entry lends it the turn's
+        // focus event dispatcher.
+        let document_focus = DocumentFocus::new(
+            document.clone(),
+            self.units.state.clone(),
+            client,
+            local_frame.clone(),
+            local_frame.clone(),
+        );
+        let actions = PageFocusNavigationActions::new(
+            document.clone(),
+            self.units.state.clone(),
+            local_frame.clone(),
+            document_focus.clone(),
+        );
+        // FrameSelection::SetFocusedNodeIfNeeded's focus owner, bound to the
+        // Document's FrameSelection (which keeps it weakly).
+        let selection_focus =
+            SelectionFocusActions::new(actions.clone(), selection, Rc::downgrade(&self.units));
+        let special = PageFocusNavigationSpecialOwners::new(
+            document.clone(),
+            self.units.state.clone(),
+            local_frame.clone(),
+            FOCUS_NAVIGATION_POLICY,
+            frame.clone(),
+        );
+        let navigation = Rc::new(PageFocusNavigation::new(
+            document,
+            self.units.state.clone(),
+            targets,
+            local_frame,
+            special,
+            actions,
+            frame,
+        ));
+        self.units.focus.Bind(document_focus, navigation, selection_focus);
+        true
+    }
+
+    /// The FrameSelection outputs whose owners sit above core/editing:
+    /// ChromeClient::SetCursor(PointerCursor()), the Window's selectionchange
+    /// task (Document / TextControlElement::ScheduleSelectionchangeEvent,
+    /// posted on the Window's user-interaction task runner, which the
+    /// embedder's script side owns) and LocalFrameClient::
+    /// DidChangeInitialScrollState.
+    fn FrameSelectionEffects(&self, attachment: &FrameAttachment) -> FrameSelectionEffectEmitter {
+        let units = Rc::downgrade(&self.units);
+        let client = attachment.client.clone();
+        Rc::new(move |effect: FrameSelectionEffect| match effect {
+            FrameSelectionEffect::MarkInitialScrollWasScrolledByUser => {
+                client.DidChangeInitialScrollState()
+            }
+            FrameSelectionEffect::ScheduleSelectionchange { target } => {
+                if let Some(units) = units.upgrade() {
+                    (units.emit)(InteractionOutput::Effect(
+                        InteractionEffect::ScheduleSelectionchange { target },
+                    ));
+                }
+            }
+            FrameSelectionEffect::SetPointerCursor => {
+                if let Some(units) = units.upgrade() {
+                    units
+                        .event_handling
+                        .Page()
+                        .hit_testing
+                        .SetCursor(crate::cursor::Cursor::default());
+                }
+            }
+            _ => {}
+        })
     }
 }
 
@@ -195,7 +534,7 @@ impl FrameFocus {
         *self.selection_focus.borrow_mut() = None;
     }
 
-    /// `BindFocusNavigation`: the new Document's owners, built once.
+    /// `BindFrameFocus`: the new Document's owners, built once.
     pub(crate) fn Bind(
         &self,
         document_focus: Rc<DocumentFocus>,
