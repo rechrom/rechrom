@@ -18,6 +18,7 @@ style_values = { path = "../../base/style_values" }
 dom = { path = "../../dom" }
 foundation = { path = "../../base" }
 interaction_event_dispatch = { path = "../interaction_event_dispatch" }
+interaction_hit_testing = { path = "../interaction_hit_testing" }
 # Focus navigation reads resident Layout facts and the grid focusgroup's
 # LayoutTable cursors through the `layout` facade only.
 layout = { path = "../../layout/layout" }

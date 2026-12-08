@@ -38,6 +38,14 @@ use std::{
     collections::HashMap,
     rc::Rc,
 };
+/// The select controls' frame: its identity, the frame tree's FrameHost and
+/// the Document (root node) the controls belong to.
+#[derive(Clone)]
+struct SelectFrame {
+    frame: interaction_hit_testing::frame::InteractionFrameId,
+    host: Rc<dyn interaction_hit_testing::frame::FrameHost>,
+    document: dom::Node,
+}
 /// Only native source default-action state and element owners are retained
 /// here, keyed by canonical identities. No DOM tree, control value, fragment
 /// geometry or selection is copied into these maps.
@@ -49,6 +57,9 @@ pub struct DefaultActionState {
         >,
     >,
     select_host: RefCell<Option<Rc<dyn super::select_control::SelectControlHost>>>,
+    /// The select controls' Document's frame (its root node), read through
+    /// the frame tree's FrameHost for the LayoutObject facts SelectType reads.
+    select_frame: RefCell<Option<SelectFrame>>,
     pub numbers: HTMLNumberParser,
     pub validation: super::form_validation::FormValidationState,
     form_resets: RefCell<HashMap<u64, Rc<FormResetState>>>,
@@ -83,6 +94,7 @@ impl Default for DefaultActionState {
         Self {
             anchors: RefCell::new(HashMap::new()),
             select_host: RefCell::new(None),
+            select_frame: RefCell::new(None),
             validation: Default::default(),
             numbers: HTMLNumberParser::FromDoubleConversion(Rc::new(
                 foundation::number_conversion::double_conversion::ChromiumDoubleConversion,
@@ -113,14 +125,38 @@ impl DefaultActionState {
         &self,
         document: &InteractionDocument,
         host: Rc<dyn super::select_control::SelectControlHost>,
+        frame: interaction_hit_testing::frame::InteractionFrameId,
+        frame_host: Rc<dyn interaction_hit_testing::frame::FrameHost>,
     ) {
         let lifecycle: Rc<dyn dom::attribute_lifecycle::SelectControlLifecycle> = host.clone();
-        document
-            .borrow()
-            .GetDocument()
-            .AttributeLifecycle()
-            .BindSelectControl(Rc::downgrade(&lifecycle));
+        let root = {
+            let owner = document.borrow();
+            owner
+                .GetDocument()
+                .AttributeLifecycle()
+                .BindSelectControl(Rc::downgrade(&lifecycle));
+            owner.GetDocument().RootHandle()
+        };
         *self.select_host.borrow_mut() = Some(host);
+        *self.select_frame.borrow_mut() = Some(SelectFrame {
+            frame,
+            host: frame_host,
+            document: root,
+        });
+    }
+    /// One read of the select controls' frame view while it still holds
+    /// their Document; None otherwise (LocalFrame::GetDocument changed).
+    fn ReadSelectFrameView<T>(
+        &self,
+        read: impl FnOnce(&interaction_hit_testing::frame::FrameView<'_>) -> T,
+    ) -> Option<T> {
+        let frame = self.select_frame.borrow().clone()?;
+        (*frame.host)
+            .ReadFrameView(frame.frame, |view| {
+                (view.dom.GetDocument().RootHandle() == frame.document).then(|| read(view))
+            })
+            .ok()
+            .flatten()
     }
     fn Select(&self, id: u64, menu: bool) -> (Rc<ListBoxSelectionState>, Rc<TypeAhead>) {
         let mut owners = self.selects.borrow_mut();
@@ -559,8 +595,17 @@ impl PageSelectOperations<'_, '_> {
             ..Default::default()
         });
     }
+    /// Node::GetLayoutObject() is not null, read from the frame's view.
     fn HasLayout(&self, id: u64) -> bool {
-        self.Host().HasLayoutObject(id)
+        self.c
+            .default_action_state
+            .ReadSelectFrameView(|view| {
+                view.layout
+                    .EventRegistry()
+                    .EventRegistryLayout(Some(id))
+                    .is_some()
+            })
+            .unwrap_or(false)
     }
 }
 impl PageSelectOperations<'_, '_> {
@@ -989,8 +1034,7 @@ impl PageSelectOperations<'_, '_> {
             .unwrap_or_default()
     }
     pub(crate) fn InnerHasLayoutObject(&self) -> bool {
-        self.Inner()
-            .is_some_and(|inner| self.Host().HasLayoutObject(inner))
+        self.Inner().is_some_and(|inner| self.HasLayout(inner))
     }
     pub(crate) fn SetInnerModifiedStyleOutsideStyleRecalc(
         &self,
@@ -1030,8 +1074,17 @@ impl PageSelectOperations<'_, '_> {
             });
         }
     }
+    /// Node::GetLayoutBox() is not null, read from the frame's view.
     pub(crate) fn HasLayoutBox(&self) -> bool {
-        self.Host().HasLayoutBox(self.node)
+        let node = self.node;
+        self.c
+            .default_action_state
+            .ReadSelectFrameView(|view| {
+                view.LayoutOutput()
+                    .and_then(|output| output.Node(node))
+                    .is_some_and(|node| node.HitTestFacts().box_)
+            })
+            .unwrap_or(false)
     }
     pub(crate) fn AccessibilityTextChanged(&self) {
         self.NotifyAccessibility(

@@ -43,6 +43,7 @@ use interaction_focus::core::dom::focus_delegate;
 use interaction_focus::core::page::focus_navigation_owner::PageFocusNavigation;
 use interaction_input::public::common::frame::history_user_activation_state::HistoryUserActivationState;
 use interaction_input::public::common::input::web_mouse_event::WebMouseEvent;
+use interaction_hit_testing::frame::{FrameHost, FrameView, InteractionFrameId, LifecycleTarget};
 use std::{cell::RefCell, rc::Rc};
 
 #[derive(Clone, Debug)]
@@ -90,21 +91,25 @@ pub enum PopupTask {
     },
 }
 // Kept: documented upward facet, the one facet of the browser Page's popup task
-// runner and layout reads (PagePopupLifecycleServices): Blink's posted toggle /
-// close / interest tasks and the dialog rect / absolute quads.
+// runner (Element's kMiscPlatformAPI task runner, element.cc:12910-12977):
+// Blink's posted toggle / close / interest tasks. The dialog rect and
+// absolute quads are read here from the frame's FrameView.
 pub trait PopupLifecycleServices {
     fn PostTask(&self, delay_seconds: f64, task: PopupTask) -> PopupTaskId;
     fn CancelTask(&self, task: PopupTaskId);
-    fn DialogRectContains(&self, node: u64, x: f64, y: f64) -> Result<bool, PointerDomError>;
-    fn AbsoluteQuads(
-        &self,
-        node: u64,
-    ) -> Result<Option<Vec<gfx::QuadF>>, PointerDomError>;
 }
-pub struct PopupLifecycleServicesHandle(pub Rc<dyn PopupLifecycleServices>);
+/// The Document's popup services: its task runner and its frame (the frame
+/// tree's FrameHost the layout reads go through).
+pub struct PopupLifecycleServicesHandle {
+    services: Rc<dyn PopupLifecycleServices>,
+    frame: InteractionFrameId,
+    host: Rc<dyn FrameHost>,
+}
 pub fn InstallPopupLifecycleServices(
     document: &InteractionDocument,
     services: Rc<dyn PopupLifecycleServices>,
+    frame: InteractionFrameId,
+    host: Rc<dyn FrameHost>,
 ) {
     let mut owner = document.borrow_mut();
     let state = owner.GetDocumentMut().PopupLifecycleStateMut();
@@ -112,7 +117,11 @@ pub fn InstallPopupLifecycleServices(
         state.pointer_dom_services.is_none(),
         "one popup lifecycle service per Document"
     );
-    state.pointer_dom_services = Some(Rc::new(PopupLifecycleServicesHandle(services)));
+    state.pointer_dom_services = Some(Rc::new(PopupLifecycleServicesHandle {
+        services,
+        frame,
+        host,
+    }));
 }
 
 /// One turn's view of the frame's popup lifecycle: the DefaultActionsUnit
@@ -597,11 +606,39 @@ impl PopupLifecycle<'_> {
         let mut owner = self.context.document.borrow_mut();
         write(owner.GetDocumentMut())
     }
-    fn Services(&self) -> Result<Rc<dyn PopupLifecycleServices>, PointerDomError> {
+    fn Handle(&self) -> Result<Rc<PopupLifecycleServicesHandle>, PointerDomError> {
         self.Read(|d| d.PopupLifecycleState().pointer_dom_services.clone())
             .and_then(|owner| owner.downcast::<PopupLifecycleServicesHandle>().ok())
-            .map(|owner| owner.0.clone())
             .ok_or(PointerDomError::MissingLifecycleService)
+    }
+    fn Services(&self) -> Result<Rc<dyn PopupLifecycleServices>, PointerDomError> {
+        Ok(self.Handle()?.services.clone())
+    }
+    /// Document::UpdateStyleAndLayoutForNode (html_dialog_element.cc:272-291,
+    /// element.cc GetBoundingClientRect / AbsoluteQuads), then one read of
+    /// this Document's frame view. The Document must still be its frame's
+    /// active one.
+    fn ReadLayoutForNode<T>(
+        &self,
+        node: u64,
+        read: impl FnOnce(&FrameView<'_>) -> Result<T, PointerDomError>,
+    ) -> Result<T, PointerDomError> {
+        let detached = || PointerDomError::Lifecycle("popup Document is detached".into());
+        let handle = self.Handle()?;
+        let document = self.Read(|d| d.IsActive().then(|| d.RootHandle()));
+        let document = document.ok_or_else(detached)?;
+        handle
+            .host
+            .UpdateLifecycle(handle.frame, LifecycleTarget::StyleAndLayoutForNode(node))
+            .map_err(|_| detached())?;
+        (*handle.host)
+            .ReadFrameView(handle.frame, |view| {
+                if view.dom.GetDocument().RootHandle() != document {
+                    return Err(detached());
+                }
+                read(view)
+            })
+            .map_err(|_| detached())?
     }
     fn Id(&self, node: &EventTargetRef) -> Option<u64> {
         interaction_event_dispatch::core::dom::events::node_event_targets::HostTargetId(node)
@@ -770,7 +807,14 @@ impl PopupLifecycle<'_> {
         &self,
         node: u64,
     ) -> Result<Option<Vec<gfx::QuadF>>, PointerDomError> {
-        self.Services()?.AbsoluteQuads(node)
+        // Element::AbsoluteQuads after UpdateStyleAndLayoutForNode; none
+        // without a LayoutObject.
+        self.ReadLayoutForNode(node, |view| {
+            let output = view
+                .LayoutOutput()
+                .ok_or(PointerDomError::MissingDialogGeometry(node))?;
+            Ok(output.Node(node).map(|node| node.AbsoluteQuads()))
+        })
     }
     pub(crate) fn Create(
         &self,
@@ -1872,8 +1916,26 @@ impl PopupLifecycle<'_> {
                 .is_some_and(|node| d.DialogIsModal(node))
         })
     }
+    /// HTMLDialogElement's light-dismiss point test (html_dialog_element.cc:
+    /// 272-291): the dialog's live bounding client rect contains (x, y).
     pub(crate) fn DialogRectContains(&self, node: u64, x: f64, y: f64) -> Result<bool, PointerDomError> {
-        self.Services()?.DialogRectContains(node, x, y)
+        self.ReadLayoutForNode(node, |view| {
+            let output = view
+                .LayoutOutput()
+                .ok_or(PointerDomError::MissingDialogGeometry(node))?;
+            let Some(object) = output.Node(node) else {
+                // Element::GetBoundingClientRect returns an empty DOMRect when
+                // the element has no associated layout object.
+                return Ok(false);
+            };
+            let standardized_zoom = view.dom.GetDocument().StandardizedBrowserZoomEnabled();
+            let rect =
+                object.HTMLBoundingClientRectForDocument(view.LayoutZoomFactor(), standardized_zoom);
+            Ok(x >= rect.x() as f64
+                && x < rect.right() as f64
+                && y >= rect.y() as f64
+                && y < rect.bottom() as f64)
+        })
     }
     pub(crate) fn DialogPointerdownTarget(&self) -> Option<u64> {
         self.Read(|d| d.PopupLifecycleState().dialog_pointerdown_target)

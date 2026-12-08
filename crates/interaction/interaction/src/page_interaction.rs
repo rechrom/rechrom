@@ -262,9 +262,6 @@ impl<'listener> Interaction<'listener> {
             InteractionBinding::FormNavigationPreparation(preparation) => {
                 stages.SetFormNavigationPreparation(preparation)
             }
-            InteractionBinding::FrameViewScrollableAreas(areas) => {
-                stages.SetFrameViewScrollableAreas(areas)
-            }
             InteractionBinding::GestureSettings(settings) => stages.SetGestureSettings(settings),
             InteractionBinding::FrameHost(host) => stages.SetFrameHost(host),
             InteractionBinding::FrameClients(clients) => stages.SetFrameClients(clients),

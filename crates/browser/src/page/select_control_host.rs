@@ -13,9 +13,18 @@ impl FrameClient {
         engine: &interaction::Interaction<'static>,
         doc: &FrameDocument,
     ) {
-        engine
-            .FormControlState()
-            .SetSelectControlHost(&doc.document.Handle(), self.clone());
+        // The select controls read their LayoutObject facts from the frame's
+        // view, through its frame tree's FrameHost.
+        let frame = self
+            .Frame()
+            .and_then(|frame| super::frame_view_host::FrameViewHost::Binding(&frame))
+            .expect("select controls bind in their frame's tree");
+        engine.FormControlState().SetSelectControlHost(
+            &doc.document.Handle(),
+            self.clone(),
+            frame.frame,
+            frame.host,
+        );
     }
     /// The frame's Document while it is still the one this client serves.
     fn SelectControlDocument(&self) -> Option<Rc<DocumentEngine>> {
@@ -123,15 +132,6 @@ impl SelectControlHost for FrameClient {
             }
         }
     }
-    fn HasLayoutObject(&self, node: u64) -> bool {
-        self.SelectControlWithLayout(|layout| {
-            layout
-                .EventRegistry()
-                .EventRegistryLayout(Some(node))
-                .is_some()
-        })
-        .unwrap_or(false)
-    }
     fn SetInnerModifiedStyleOutsideStyleRecalc(
         &self,
         inner: u64,
@@ -151,15 +151,6 @@ impl SelectControlHost for FrameClient {
             ));
         }
         owners.frame.ScheduleVisualUpdate();
-    }
-    fn HasLayoutBox(&self, node: u64) -> bool {
-        self.SelectControlWithLayout(|layout| {
-            layout
-                .Query().Output()
-                .and_then(|output| output.Node(node))
-                .is_some_and(|node| node.HitTestFacts().box_)
-        })
-        .unwrap_or(false)
     }
     // No embedder AXObjectCache is attached: Document::ExistingAXObjectCache()
     // is null.

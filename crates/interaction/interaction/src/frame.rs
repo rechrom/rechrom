@@ -318,7 +318,12 @@ impl<'a> Interaction<'a> {
         controls: Rc<dyn crate::scrolling_unit::pointer_scroll_controls::PagePointerScrollControls>,
     ) {
         let controls = Rc::new(
-            crate::scrolling_unit::pointer_scroll_controls::PagePointerScrollControlOwners::new(controls),
+            crate::scrolling_unit::pointer_scroll_controls::PagePointerScrollControlOwners::new(
+                controls,
+                crate::scrolling_unit::pointer_scroll_controls::FrameScrollbarServices::new(
+                    Rc::downgrade(&self.units),
+                ),
+            ),
         );
         *self.units.event_handling.pointer_binding.borrow_mut() = Some(PointerInputBinding { controls });
     }
@@ -670,10 +675,18 @@ impl<'a> Interaction<'a> {
         let document = targets.DocumentOwner();
         // The LocalFrame's Layout reads, lifecycle and frame leaves for this
         // Document, shared by every focus owner below.
+        // Its Layout reads and view facts come from the frame's FrameView.
+        let frame_view = self
+            .units
+            .frame_host
+            .borrow()
+            .as_ref()
+            .map(|binding| (binding.frame, binding.host.clone()));
         let local_frame =
             interaction_focus::core::frame::local_frame_focus::LocalFrameFocus::new(
                 document.clone(),
                 host,
+                frame_view,
             );
         let selection = crate::editing_unit::frame_selection::PageFrameSelection::new(
             document.clone(),
@@ -1371,11 +1384,14 @@ impl<'a> Interaction<'a> {
             task,
         )
     }
-    /// The embedding's LocalFrameView::ScrollableAreas owner.
-    pub(crate) fn SetFrameViewScrollableAreas(
-        &self,
-        areas: Rc<dyn crate::core::frame::local_frame_view::LocalFrameViewScrollableAreas>,
-    ) {
+    /// LocalFrameView::ScrollableAreas, read from the frame's view
+    /// (ScrollingUnit's `FrameViewScrollableAreas`). Installed for the local
+    /// root's view only, as the embedding bound it before.
+    fn SetFrameViewScrollableAreas(&self) {
+        let areas: Rc<dyn crate::core::frame::local_frame_view::LocalFrameViewScrollableAreas> =
+            Rc::new(crate::scrolling_unit::FrameViewScrollableAreas {
+                units: Rc::downgrade(&self.units),
+            });
         *self.units.event_handling.source_input.frame_view.scrollable_areas.borrow_mut() =
             Some(areas);
     }
@@ -1387,8 +1403,13 @@ impl<'a> Interaction<'a> {
     }
     /// The frame's identity and FrameHost (LocalFrame / LocalFrameView).
     pub(crate) fn SetFrameHost(&self, host: crate::frame_host::FrameHostBinding) {
+        let local_root =
+            interaction_hit_testing::frame::FrameTreeView::Root(&*host.host) == host.frame;
         *self.units.frame_host.borrow_mut() = Some(host);
         self.RebuildMouseFrame();
+        if local_root {
+            self.SetFrameViewScrollableAreas();
+        }
     }
     /// The frame's ChromeClient, LocalFrameClient and FrameScheduler.
     pub(crate) fn SetFrameClients(&self, clients: crate::frame_host::FrameClients) {

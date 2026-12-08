@@ -13,9 +13,15 @@ impl PageState {
     pub(super) fn InstallProgrammaticScroll(self: &Rc<Self>) {
         let owner = InteractionScrollOwner::Main(self);
         let effects = owner.ScrollEffects();
+        let main = self.FrameTree().main_frame.clone();
+        // ScheduleAnimation is accepted from the main frame's view while it
+        // holds this Document.
+        let host = super::frame_view_host::FrameViewHost::Binding(&main)
+            .expect("main frame installs its scroll animators in its frame tree");
+        let document = self.MainDocument().document.borrow().GetDocument().RootHandle();
         self.interaction_engine
             .Scrolling()
-            .InstallFrameAnimators(self.MainFrameIdentity(), owner.FrameClient(), effects);
+            .InstallFrameAnimators(host, document, effects);
     }
     pub(super) fn ProgrammaticAnimations(&self) -> Rc<ProgrammaticScrollAnimatorRegistry> {
         self.interaction_engine
@@ -54,13 +60,16 @@ impl FrameDocument {
             .Page()
             .expect("child Frame installs its scroll animators in a live Page");
         // The owner names this document's runtime: once the frame navigates,
-        // ScheduleAnimation refuses and offsets are dropped, as the previous
-        // document's ScrollableAreas no longer have a ChromeClient.
+        // ScheduleAnimation refuses (the frame's view holds another Document)
+        // and offsets are dropped, as the previous document's ScrollableAreas no
+        // longer have a ChromeClient.
         let owner = InteractionScrollOwner::new(frame, self);
         let effects = owner.ScrollEffects();
+        let host = super::frame_view_host::FrameViewHost::Binding(frame)
+            .expect("child Frame installs its scroll animators in its frame tree");
         page.interaction_engine.Scrolling().InstallFrameAnimators(
-            frame.state.Identity(),
-            owner.FrameClient(),
+            host,
+            self.document.borrow().GetDocument().RootHandle(),
             effects,
         );
     }

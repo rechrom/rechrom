@@ -23,8 +23,13 @@ use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
     io,
-    rc::Rc,
+    rc::{Rc, Weak},
     time::Duration,
+};
+
+use crate::frame_host::{
+    FrameClients, FrameHostBinding, FrameTask, FrameTaskHandle, FrameTaskType, FrameView,
+    LifecycleTarget,
 };
 #[derive(Clone, Copy)]
 pub struct ScrollbarTimerTask {
@@ -38,13 +43,16 @@ pub enum ScrollbarTimerKind {
     Mac(animation::Timer),
     OverlayFade,
 }
-/// Each method enters the existing native Layout scope or publishes an effect;
-/// no method owns an input algorithm or a projected layout/scroll tree.
+/// The scrollbar and resizer mutations whose routing the Page owns: the
+/// ScrollableArea's overlay-fade timer bookkeeping, the composited
+/// scrollbar layer's Mac animation values and the resize's inline-style DOM
+/// mutation. Every read (mouse-in-frame-rect, thumb and resize geometry,
+/// coordinate conversion) is computed here from the frame's FrameView, and
+/// the clock, timers, visual updates and gesture injection go through the
+/// frame's FrameScheduler.
 // Kept: embedder service (the Page's LocalFrameView ScrollableArea
 // scrollbar controls, core/scroll/scrollbar.cc; implemented in browser).
 pub trait PagePointerScrollControls {
-    fn MouseInScrollbarFrameRect(&self, scrollbar: &Persistent<Scrollbar>) -> bool;
-    fn MonotonicTimeMicros(&self) -> i64;
     fn ScrollbarInteraction(
         &self,
         scrollbar: &Persistent<Scrollbar>,
@@ -61,32 +69,6 @@ pub trait PagePointerScrollControls {
         track_dirty: bool,
         hidden: Option<bool>,
     );
-    fn ScrollbarPaintArtifactCompositorNeedsUpdate(&self);
-    fn TargetThumbGeometry(&self, scrollbar: &Persistent<Scrollbar>) -> (i32, i32);
-    fn StartScrollbarTimer(&self, delay: Duration, task: ScrollbarTimerTask) -> io::Result<u64>;
-    fn CancelScrollbarTimer(&self, token: u64);
-    fn ScrollbarPointFromRootFrame(
-        &self,
-        scrollbar: &Persistent<Scrollbar>,
-        point: gfx::Point,
-    ) -> gfx::Point;
-    fn InputEventsScaleFactor(&self) -> f32;
-    fn CountScrollbarUse(&self, feature: ScrollbarThumbUse);
-    fn InjectScrollbarGesture(&self, request: ScrollbarGesture) -> io::Result<()>;
-    fn ResizeAreaForNode(&self, node: u64) -> Option<NativePointerResizeArea>;
-    fn IsAbsolutePointInResizeControl(
-        &self,
-        area: &NativePointerResizeArea,
-        point: gfx::Point,
-    ) -> bool;
-    fn SetInResizeMode(&self, area: &NativePointerResizeArea, value: bool);
-    fn InResizeMode(&self, area: &NativePointerResizeArea) -> bool;
-    fn HasLayerAndLayoutBox(&self, area: &NativePointerResizeArea) -> bool;
-    fn InitializeResizeTransform(
-        &self,
-        area: &NativePointerResizeArea,
-        point: gfx::Point,
-    ) -> gfx::Transform;
     fn Resize(
         &self,
         area: &NativePointerResizeArea,
@@ -94,18 +76,232 @@ pub trait PagePointerScrollControls {
         transform: &gfx::Transform,
     ) -> io::Result<()>;
 }
+
+/// The frame's own side of its scrollbar and resizer controls: the reads
+/// Blink's Scrollbar / PaintLayerScrollableArea make on the frame's
+/// LocalFrameView and EventHandler (computed from the frame's FrameView and
+/// MouseEventManager), Layout's resize-mode door, and the frame's
+/// FrameScheduler (clock, timers, visual updates, scrollbar gesture
+/// injection). Holds the frame's units weakly: they own these controls.
+pub(crate) struct FrameScrollbarServices {
+    units: Weak<crate::frame::FrameUnits>,
+}
+impl FrameScrollbarServices {
+    pub(crate) fn new(units: Weak<crate::frame::FrameUnits>) -> Rc<Self> {
+        Rc::new(Self { units })
+    }
+    fn Host(&self) -> Option<FrameHostBinding> {
+        self.units.upgrade()?.frame_host.borrow().clone()
+    }
+    fn Clients(&self) -> Option<FrameClients> {
+        self.units.upgrade()?.frame_clients.borrow().clone()
+    }
+    /// The frame's view for one read; None while the frame has no view to
+    /// lend (detached, or an owner is borrowed up the stack).
+    fn ReadView<T>(&self, read: impl FnOnce(&FrameView<'_>) -> T) -> Option<T> {
+        self.Host()?.ReadView(read).ok()
+    }
+    /// LocalFrameView::ConvertFromRootFrame for the frame's view (identity
+    /// for the main frame), rounded to the nearest point.
+    fn PointFromRoot(view: &FrameView<'_>, point: gfx::Point) -> gfx::Point {
+        let point = view
+            .ConvertFromRootFrame(gfx::PointF::new(point.x() as f32, point.y() as f32))
+            .expect("prepared embedded owner coordinates");
+        gfx::Point::new(point.x().round() as i32, point.y().round() as i32)
+    }
+    /// Scrollbar::MouseInFrameRect / ScrollableArea::MouseIsOverScrollbar:
+    /// the frame's MouseEventManager's last root-frame position in the
+    /// scrollbar's frame rect.
+    fn MouseInScrollbarFrameRect(&self, owner: &Persistent<Scrollbar>) -> bool {
+        let Some(units) = self.units.upgrade() else {
+            return false;
+        };
+        let point = units
+            .event_handling
+            .source_input
+            .mouse
+            .LastKnownMousePositionInRootFrame();
+        let point = gfx::Point::new(point.x().floor() as i32, point.y().floor() as i32);
+        self.ReadView(|view| {
+            let point = Self::PointFromRoot(view, point);
+            let bar = unsafe { &*owner.Get() };
+            bar.IsConnectedToScrollableArea() && bar.FrameRect().ContainsPoint(point)
+        })
+        .unwrap_or(false)
+    }
+    /// The monotonic clock ScrollbarTheme animations read (FrameScheduler).
+    fn MonotonicTimeMicros(&self) -> i64 {
+        self.Clients()
+            .map_or(0, |clients| clients.scheduler.MonotonicTimeMicros())
+    }
+    /// Scrollbar::SetNeedsPaintInvalidation's
+    /// PaintArtifactCompositor::SetNeedsUpdate: LocalFrameView::
+    /// ScheduleAnimation (FrameScheduler::ScheduleVisualUpdate).
+    fn ScrollbarPaintArtifactCompositorNeedsUpdate(&self) {
+        if let (Some(host), Some(clients)) = (self.Host(), self.Clients()) {
+            clients.scheduler.ScheduleVisualUpdate(host.frame);
+        }
+    }
+    /// The thumb geometry at the ScrollAnimator's desired target offset
+    /// (scrollbar.cc), with the frame's user ScrollAnimators.
+    fn TargetThumbGeometry(&self, owner: &Persistent<Scrollbar>) -> (i32, i32) {
+        let scrollbar = unsafe { &*owner.Get() };
+        let input = scrollbar
+            .InputScrollState()
+            .expect("connected source scrollbar");
+        let animators = self.units.upgrade().and_then(|units| {
+            units
+                .scrolling
+                .native_scroll
+                .borrow()
+                .as_ref()
+                .map(|owners| owners.Animators().clone())
+        });
+        let target = animators
+            .and_then(|animators| animators.Get(input.area_identity))
+            .and_then(|animator| animator.Snapshot().desired_target_offset)
+            .unwrap_or(input.current_offset);
+        self.ReadView(|view| {
+            view.layout
+                .Pointer()
+                .PointerScrollbarTargetThumbGeometry(scrollbar, target)
+        })
+        .unwrap_or_else(|| {
+            let geometry = scrollbar.ThemeGeometryAt(scrollbar.CurrentPos());
+            (geometry.thumb_position, geometry.thumb_length)
+        })
+    }
+    /// One of the Scrollbar's timers, on the frame's task runner.
+    fn StartScrollbarTimer(&self, delay: Duration, task: ScrollbarTimerTask) -> io::Result<u64> {
+        let (Some(host), Some(clients)) = (self.Host(), self.Clients()) else {
+            return Err(io::Error::other("scrollbar timer: the frame has no FrameScheduler"));
+        };
+        clients
+            .scheduler
+            .PostTask(
+                host.frame,
+                FrameTaskType::InternalDefault,
+                FrameTask::ScrollbarTimer(task),
+                delay,
+            )
+            .map(|handle| handle.0)
+    }
+    fn CancelScrollbarTimer(&self, token: u64) {
+        if let (Some(host), Some(clients)) = (self.Host(), self.Clients()) {
+            clients.scheduler.CancelTask(host.frame, FrameTaskHandle(token));
+        }
+    }
+    /// Scrollbar::ConvertFromRootFrame: the frame view's conversion, then
+    /// the resident scrollbar's box-local conversion.
+    fn ScrollbarPointFromRootFrame(&self, owner: &Persistent<Scrollbar>, point: gfx::Point) -> gfx::Point {
+        self.ReadView(|view| {
+            let point = Self::PointFromRoot(view, point);
+            view.layout
+                .Pointer()
+                .PointerScrollbarPointFromRootFrame(unsafe { &*owner.Get() }, point)
+        })
+        .unwrap_or(point)
+    }
+    /// LocalFrameView::InputEventsScaleFactor (local_frame_view.cc:2082-2085):
+    /// the Page has an inactive VisualViewport (scale 1) and no device
+    /// emulation transform. CSS/layout zoom is deliberately not this scale.
+    fn InputEventsScaleFactor(&self) -> f32 {
+        1.0
+    }
+    /// Document::CountUse (UseCounter) on the frame's Document.
+    fn CountScrollbarUse(&self, feature: ScrollbarThumbUse) {
+        use dom::use_counter::WebFeature;
+        let feature = match feature {
+            ScrollbarThumbUse::VerticalMouse => WebFeature::kVerticalScrollbarThumbScrollingWithMouse,
+            ScrollbarThumbUse::VerticalTouch => WebFeature::kVerticalScrollbarThumbScrollingWithTouch,
+            ScrollbarThumbUse::HorizontalMouse => {
+                WebFeature::kHorizontalScrollbarThumbScrollingWithMouse
+            }
+            ScrollbarThumbUse::HorizontalTouch => {
+                WebFeature::kHorizontalScrollbarThumbScrollingWithTouch
+            }
+            ScrollbarThumbUse::ReversedButtonDirection => {
+                WebFeature::kScrollbarUseScrollbarButtonReversedDirection
+            }
+            ScrollbarThumbUse::VerticalButton => WebFeature::kScrollbarUseVerticalScrollbarButton,
+            ScrollbarThumbUse::HorizontalButton => WebFeature::kScrollbarUseHorizontalScrollbarButton,
+            ScrollbarThumbUse::VerticalTrack => WebFeature::kScrollbarUseVerticalScrollbarTrack,
+            ScrollbarThumbUse::HorizontalTrack => WebFeature::kScrollbarUseHorizontalScrollbarTrack,
+        };
+        self.ReadView(|view| view.dom.GetDocument().CountUse(feature));
+    }
+    /// InputHandlerProxy scrollbar gesture injection (WidgetInputHandlerManager).
+    fn InjectScrollbarGesture(&self, request: ScrollbarGesture) -> io::Result<()> {
+        let Some(clients) = self.Clients() else {
+            return Err(io::Error::other("scrollbar gesture: the frame has no FrameScheduler"));
+        };
+        clients.scheduler.PostInputToImpl(request)
+    }
+    /// The enclosing PaintLayerScrollableArea of `node` after
+    /// Document::UpdateStyleAndLayout.
+    fn ResizeAreaForNode(&self, node: u64) -> Option<NativePointerResizeArea> {
+        let host = self.Host()?;
+        let _ = host.UpdateLifecycle(LifecycleTarget::StyleAndLayout);
+        host.ReadView(|view| view.layout.Pointer().PointerResizeAreaForNode(node))
+            .ok()
+            .flatten()
+    }
+    fn IsAbsolutePointInResizeControl(&self, area: &NativePointerResizeArea, point: gfx::Point) -> bool {
+        self.ReadView(|view| {
+            let point = Self::PointFromRoot(view, point);
+            view.layout
+                .Pointer()
+                .PointerResizeAreaContainsTouchPoint(area, point)
+        })
+        .unwrap_or(false)
+    }
+    /// PaintLayerScrollableArea::SetInResizeMode, through Layout's door.
+    fn SetInResizeMode(&self, area: &NativePointerResizeArea, value: bool) {
+        if let Some(host) = self.Host() {
+            host.host.ApplyLayout(
+                host.frame,
+                layout::mutation::LayoutMutation::Pointer(
+                    layout::mutation::PointerMutation::SetResizeAreaInResizeMode { area, value },
+                ),
+            );
+        }
+    }
+    fn InResizeMode(&self, area: &NativePointerResizeArea) -> bool {
+        self.ReadView(|view| view.layout.Pointer().PointerResizeAreaInResizeMode(area))
+            .unwrap_or(false)
+    }
+    fn HasLayerAndLayoutBox(&self, area: &NativePointerResizeArea) -> bool {
+        self.ReadView(|view| view.layout.Pointer().PointerResizeAreaHasLayerAndLayoutBox(area))
+            .unwrap_or(false)
+    }
+    fn InitializeResizeTransform(&self, area: &NativePointerResizeArea, point: gfx::Point) -> gfx::Transform {
+        self.ReadView(|view| {
+            let point = Self::PointFromRoot(view, point);
+            view.layout
+                .Pointer()
+                .InitializePointerResizeTransform(area, point)
+        })
+        .unwrap_or_default()
+    }
+}
+
 /// Strong retention represents the original native object's wrapper identity.
 /// PointerManager's capture members are Weak; per-hit wrappers would otherwise
 /// expire between down and move. Clear this registry at source Clear/dispose.
 pub struct PagePointerScrollControlOwners {
     controls: Rc<dyn PagePointerScrollControls>,
+    frame: Rc<FrameScrollbarServices>,
     scrollbars: RefCell<HashMap<usize, Rc<NativePointerScrollbar>>>,
     areas: RefCell<HashMap<usize, Rc<NativePointerResizeOwner>>>,
 }
 impl PagePointerScrollControlOwners {
-    pub fn new(controls: Rc<dyn PagePointerScrollControls>) -> Self {
+    pub(crate) fn new(
+        controls: Rc<dyn PagePointerScrollControls>,
+        frame: Rc<FrameScrollbarServices>,
+    ) -> Self {
         Self {
             controls,
+            frame,
             scrollbars: Default::default(),
             areas: Default::default(),
         }
@@ -114,7 +310,7 @@ impl PagePointerScrollControlOwners {
         for scrollbar in self.scrollbars.borrow().values() {
             scrollbar::StopTimerIfNeeded(scrollbar.as_ref());
             for (_, (_, token)) in scrollbar.mac_tokens.borrow_mut().drain() {
-                self.controls.CancelScrollbarTimer(token);
+                self.frame.CancelScrollbarTimer(token);
             }
         }
         self.scrollbars.borrow_mut().clear();
@@ -131,6 +327,7 @@ impl PagePointerScrollControlOwners {
                 Rc::new(NativePointerScrollbar {
                     owner,
                     controls: self.controls.clone(),
+                    frame: self.frame.clone(),
                     error: RefCell::new(None),
                     timer_token: Cell::new(None),
                     mac_animation: RefCell::new(None),
@@ -184,7 +381,7 @@ impl PagePointerScrollControlOwners {
             let owner = self.NativeScrollbar(activity.scrollbar);
             if matches!(activity.kind, Kind::Removed) {
                 for (_, (_, token)) in owner.mac_tokens.borrow_mut().drain() {
-                    self.controls.CancelScrollbarTimer(token);
+                    self.frame.CancelScrollbarTimer(token);
                 }
                 owner.mac_animation.borrow_mut().take();
                 continue;
@@ -203,16 +400,16 @@ impl PagePointerScrollControlOwners {
             let activity = match activity.kind {
                 Kind::Added | Kind::Removed => continue,
                 Kind::Scrolled => animation::Activity::Scrolled(
-                    self.controls.MouseInScrollbarFrameRect(&owner.owner),
+                    self.frame.MouseInScrollbarFrameRect(&owner.owner),
                 ),
                 Kind::FadeInDeferred => animation::Activity::FadeInDeferred(
-                    self.controls.MouseInScrollbarFrameRect(&owner.owner),
+                    self.frame.MouseInScrollbarFrameRect(&owner.owner),
                 ),
                 Kind::FadeOutIfNeeded => animation::Activity::FadeOutIfNeeded,
                 Kind::MouseEntered => animation::Activity::Entered,
                 Kind::MouseExited => animation::Activity::Exited,
             };
-            let now = animation::TimeTicks::FromMicroseconds(self.controls.MonotonicTimeMicros());
+            let now = animation::TimeTicks::FromMicroseconds(self.frame.MonotonicTimeMicros());
             let effects = owner
                 .mac_animation
                 .borrow_mut()
@@ -249,7 +446,7 @@ impl PagePointerScrollControlOwners {
                 }
                 owner.mac_tokens.borrow_mut().remove(&timer);
                 let now =
-                    animation::TimeTicks::FromMicroseconds(self.controls.MonotonicTimeMicros());
+                    animation::TimeTicks::FromMicroseconds(self.frame.MonotonicTimeMicros());
                 let effects = owner
                     .mac_animation
                     .borrow_mut()
@@ -310,7 +507,7 @@ impl PagePointerScrollControlOwners {
         scrollbar::StopTimerIfNeeded(owner.as_ref());
     }
     pub fn EnclosingLayerScrollableArea(&self, node: u64) -> Option<Rc<dyn PointerResizeArea>> {
-        let area = self.controls.ResizeAreaForNode(node)?;
+        let area = self.frame.ResizeAreaForNode(node)?;
         Some(
             self.areas
                 .borrow_mut()
@@ -319,6 +516,7 @@ impl PagePointerScrollControlOwners {
                     Rc::new(NativePointerResizeOwner {
                         area,
                         controls: self.controls.clone(),
+                        frame: self.frame.clone(),
                     })
                 })
                 .clone(),
@@ -328,6 +526,7 @@ impl PagePointerScrollControlOwners {
 struct NativePointerScrollbar {
     owner: Persistent<Scrollbar>,
     controls: Rc<dyn PagePointerScrollControls>,
+    frame: Rc<FrameScrollbarServices>,
     error: RefCell<Option<io::Error>>,
     timer_token: Cell<Option<u64>>,
     mac_animation: RefCell<Option<animation::MacScrollbarAnimation>>,
@@ -364,7 +563,7 @@ impl NativePointerScrollbar {
             match effect {
                 animation::Effect::Cancel(timer) => {
                     if let Some((_, token)) = self.mac_tokens.borrow_mut().remove(&timer) {
-                        self.controls.CancelScrollbarTimer(token);
+                        self.frame.CancelScrollbarTimer(token);
                     }
                 }
                 animation::Effect::Schedule {
@@ -372,7 +571,7 @@ impl NativePointerScrollbar {
                     generation,
                     delay_us,
                 } => {
-                    let token = self.controls.StartScrollbarTimer(
+                    let token = self.frame.StartScrollbarTimer(
                         Duration::from_micros(delay_us),
                         ScrollbarTimerTask {
                             scrollbar_identity: self.owner.Get() as usize,
@@ -533,7 +732,7 @@ impl ScrollbarSource for NativePointerScrollbar {
         self.native().InvalidatePaintForInput();
     }
     fn SetPaintArtifactCompositorNeedsUpdate(&self) {
-        self.controls.ScrollbarPaintArtifactCompositorNeedsUpdate();
+        self.frame.ScrollbarPaintArtifactCompositorNeedsUpdate();
     }
     fn InputState(&self) -> &dom_values::scrollbar_input_state::ScrollbarInputState {
         self.native().InputState()
@@ -563,7 +762,7 @@ impl ScrollbarSource for NativePointerScrollbar {
             == ScrollbarPart::kThumbPart
     }
     fn ConvertFromRootFrame(&self, point: gfx::Point) -> gfx::Point {
-        self.controls
+        self.frame
             .ScrollbarPointFromRootFrame(&self.owner, point)
     }
     fn ThumbGeometry(&self) -> ThumbGeometry {
@@ -592,13 +791,13 @@ impl ScrollbarSource for NativePointerScrollbar {
             .scroll_element_id
     }
     fn InputEventsScaleFactor(&self) -> f32 {
-        self.controls.InputEventsScaleFactor()
+        self.frame.InputEventsScaleFactor()
     }
     fn InjectScrollbarGesture(&self, request: ScrollbarGesture) {
         if self.error.borrow().is_some() {
             return;
         }
-        if let Err(error) = self.controls.InjectScrollbarGesture(request) {
+        if let Err(error) = self.frame.InjectScrollbarGesture(request) {
             *self.error.borrow_mut() = Some(error);
         }
     }
@@ -611,11 +810,11 @@ impl ScrollbarSource for NativePointerScrollbar {
                 .into_iter()
                 .flatten()
             {
-                self.controls.CountScrollbarUse(feature);
+                self.frame.CountScrollbarUse(feature);
             }
         }
         if self.native().SetPressedPart(part) {
-            self.controls.ScrollbarPaintArtifactCompositorNeedsUpdate();
+            self.frame.ScrollbarPaintArtifactCompositorNeedsUpdate();
         }
     }
     fn HitTestRootFramePosition(&self, point: gfx::Point) -> ScrollbarPart {
@@ -623,11 +822,11 @@ impl ScrollbarSource for NativePointerScrollbar {
             .HitTestScrollbarPoint(self.ConvertFromRootFrame(point))
     }
     fn TargetThumbGeometry(&self) -> (i32, i32) {
-        self.controls.TargetThumbGeometry(&self.owner)
+        self.frame.TargetThumbGeometry(&self.owner)
     }
     fn SetHoveredPart(&self, part: ScrollbarPart) {
         if self.native().SetHoveredPart(part) {
-            self.controls.ScrollbarPaintArtifactCompositorNeedsUpdate();
+            self.frame.ScrollbarPaintArtifactCompositorNeedsUpdate();
         }
     }
     fn StartAutoscrollTimer(&self, delay: Duration) {
@@ -640,7 +839,7 @@ impl ScrollbarSource for NativePointerScrollbar {
             .expect("scrollbar timer generation exhausted");
         state.autoscroll_timer_generation.set(generation);
         state.autoscroll_timer_active.set(true);
-        match self.controls.StartScrollbarTimer(
+        match self.frame.StartScrollbarTimer(
             delay,
             ScrollbarTimerTask {
                 scrollbar_identity: self.owner.Get() as usize,
@@ -658,7 +857,7 @@ impl ScrollbarSource for NativePointerScrollbar {
     fn StopAutoscrollTimer(&self) {
         self.InputState().autoscroll_timer_active.set(false);
         if let Some(token) = self.timer_token.take() {
-            self.controls.CancelScrollbarTimer(token);
+            self.frame.CancelScrollbarTimer(token);
         }
     }
     fn AutoscrollTimerDelay(&self) -> Duration {
@@ -682,27 +881,28 @@ impl PointerResizeTransform for ResizeTransform {
 struct NativePointerResizeOwner {
     area: NativePointerResizeArea,
     controls: Rc<dyn PagePointerScrollControls>,
+    frame: Rc<FrameScrollbarServices>,
 }
 fn Point(point: gfx::PointF) -> gfx::Point {
     gfx::Point::new(point.x() as i32, point.y() as i32)
 }
 impl PointerResizeArea for NativePointerResizeOwner {
     fn IsAbsolutePointInResizeControl(&self, point: gfx::PointF) -> bool {
-        self.controls
+        self.frame
             .IsAbsolutePointInResizeControl(&self.area, Point(point))
     }
     fn SetInResizeMode(&self, value: bool) {
-        self.controls.SetInResizeMode(&self.area, value);
+        self.frame.SetInResizeMode(&self.area, value);
     }
     fn InResizeMode(&self) -> bool {
-        self.controls.InResizeMode(&self.area)
+        self.frame.InResizeMode(&self.area)
     }
     fn HasLayerAndLayoutBox(&self) -> bool {
-        self.controls.HasLayerAndLayoutBox(&self.area)
+        self.frame.HasLayerAndLayoutBox(&self.area)
     }
     fn InitializeResizeTransform(&self, point: gfx::PointF) -> Rc<dyn PointerResizeTransform> {
         Rc::new(ResizeTransform(
-            self.controls
+            self.frame
                 .InitializeResizeTransform(&self.area, Point(point)),
         ))
     }

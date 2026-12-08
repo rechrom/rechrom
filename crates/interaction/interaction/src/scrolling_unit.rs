@@ -21,10 +21,15 @@ use interaction_scrolling::core::scroll::programmatic_scroll_animator::Programma
 use interaction_event_dispatch::core::dom::events::event::EventTargetRef;
 use interaction_event_dispatch::core::dom::events::node_event_targets::DomEventTargets;
 use interaction_scrolling::core::frame::local_frame_scroll::{
-    LocalFrameScrollHost, LocalFrameScrollOwners, ProgrammaticScrollFrameHost,
+    LocalFrameScrollFrame, LocalFrameScrollHost, LocalFrameScrollOwners,
 };
 use interaction_scrolling::core::input::event_handler::EventHandlerMouseScrollState;
-use interaction_scrolling::core::input::scroll_manager::{ScrollEffectEmitter, ScrollNodeRef};
+use interaction_scrolling::core::input::scroll_manager::{
+    ScrollAutoscrollController, ScrollEffectEmitter, ScrollKeyboardEventManager, ScrollNodeRef,
+};
+use std::rc::Weak;
+
+use crate::frame_host::FrameHostBinding;
 use interaction_scrolling::core::scroll::scroll_animator::UserScrollAnimatorRegistry;
 use paint::artifact::PaintArtifact;
 
@@ -41,9 +46,14 @@ use blocking_wheel_event_regions::{BlockingWheelEventRegions, WheelEventRegionRe
 // Chromium retains wheel event regions in the committed layer tree; the unit
 // keeps the root-scroll equivalent until either listener identity or committed
 // fragment geometry changes.
+/// Each frame's ProgrammaticScrollAnimators, shared with the frames' scroll
+/// owners (LocalFrameView's ScrollableAreas reach the frame view's
+/// animators).
+type FrameAnimators = Rc<RefCell<HashMap<InteractionFrameId, Rc<ProgrammaticScrollAnimatorRegistry>>>>;
+
 #[derive(Default)]
 pub struct ScrollingUnit {
-    frame_animators: RefCell<HashMap<InteractionFrameId, Rc<ProgrammaticScrollAnimatorRegistry>>>,
+    frame_animators: FrameAnimators,
     frame_scroll: RefCell<HashMap<InteractionFrameId, Rc<LocalFrameScrollOwners>>>,
     blocking_wheel_event_regions: RefCell<WheelEventRegionResolver>,
 }
@@ -52,14 +62,19 @@ impl ScrollingUnit {
     /// A frame's new document (the main frame's included) installed its
     /// ProgrammaticScrollAnimators; the previous document's are dropped with
     /// it. Their offsets and frame requests leave through `effects` as the
-    /// frame's ScrollEffects; `host` answers ScheduleAnimation's acceptance.
+    /// frame's ScrollEffects; ScheduleAnimation is accepted from the frame's
+    /// view (through `host`) while the frame holds the Document of
+    /// `document`.
     pub fn InstallFrameAnimators(
         &self,
-        frame: InteractionFrameId,
-        host: Rc<dyn ProgrammaticScrollFrameHost>,
+        host: FrameHostBinding,
+        document: dom::Node,
         effects: ScrollEffectEmitter,
     ) {
-        let animators = LocalFrameScrollOwners::ProgrammaticScrollAnimators(host, effects);
+        let frame = host.frame;
+        let animators = LocalFrameScrollOwners::ProgrammaticScrollAnimators(
+            frame, host.host, document, effects,
+        );
         self.frame_animators
             .borrow_mut()
             .insert(frame, Rc::new(animators));
@@ -81,15 +96,25 @@ impl ScrollingUnit {
     /// (event_handler.cc:284): a new ScrollManager whose ScrollableAreas start
     /// with fresh ScrollAnimators, replacing the previous view's. Every
     /// frame, the main frame included, is keyed by its identity. Everything the owners produce leaves through
-    /// `effects`, synchronously.
+    /// `effects`, synchronously. `host` lends the frame's LayoutEngine;
+    /// the frame facts and Interaction's own owners the ScrollManager reads
+    /// (EventHandler managers, the Page's AutoscrollController, the frame
+    /// view's ProgrammaticScrollAnimators) come from `interaction`, the
+    /// frame's Interaction.
     pub fn AssembleFrameScroll(
         &self,
         frame: InteractionFrameId,
         host: Rc<dyn LocalFrameScrollHost>,
+        interaction: &crate::Interaction<'_>,
         effects: ScrollEffectEmitter,
     ) -> Rc<LocalFrameScrollOwners> {
         let animators = Rc::new(LocalFrameScrollOwners::UserScrollAnimators(effects.clone()));
-        let owners = Rc::new(LocalFrameScrollOwners::new(host, effects, animators));
+        let scroll_frame = Rc::new(FrameScrollFrame {
+            frame,
+            units: Rc::downgrade(&interaction.units),
+            animators: self.frame_animators.clone(),
+        });
+        let owners = Rc::new(LocalFrameScrollOwners::new(host, scroll_frame, effects, animators));
         self.frame_scroll.borrow_mut().insert(frame, owners.clone());
         owners
     }
@@ -145,6 +170,119 @@ impl ScrollingUnit {
             *self.blocking_wheel_event_regions.borrow_mut() = Default::default();
         }
         self.frame_scroll.borrow_mut().remove(&frame);
+    }
+}
+
+/// The frame facts and Interaction-owned owners a frame's ScrollManager reads
+/// through LocalFrame / Page (scroll_manager.cc:47-65,216,294-311): the
+/// frame's EventHandler managers, the Page's AutoscrollController, the frame
+/// view's ProgrammaticScrollAnimators and, from the borrowed FrameView, the
+/// widget's BeginFrame source. Holds the frame's units weakly: they own the
+/// scroll owners that hold this.
+struct FrameScrollFrame {
+    frame: InteractionFrameId,
+    units: Weak<crate::frame::FrameUnits>,
+    animators: FrameAnimators,
+}
+
+impl LocalFrameScrollFrame for FrameScrollFrame {
+    fn ScrollAnimatorEnabled(&self) -> bool {
+        // Settings::ScrollAnimatorEnabled in a composited frame: the frame's
+        // widget has a BeginFrame source (ChromeClient can schedule).
+        let Some(units) = self.units.upgrade() else {
+            return false;
+        };
+        let host = units.frame_host.borrow().clone();
+        host.and_then(|host| host.ReadView(|view| view.page.has_begin_frame_source).ok())
+            .unwrap_or(false)
+    }
+
+    fn ProgrammaticScrollAnimators(&self) -> Option<Rc<ProgrammaticScrollAnimatorRegistry>> {
+        self.animators.borrow().get(&self.frame).cloned()
+    }
+
+    fn MousePressed(&self) -> bool {
+        // EventHandler::MousePressed: the frame's MouseEventManager.
+        self.units
+            .upgrade()
+            .is_some_and(|units| units.event_handling.source_input.mouse.MousePressed())
+    }
+
+    fn AutoscrollController(&self) -> Option<Rc<dyn ScrollAutoscrollController>> {
+        // Page::GetAutoscrollController (middle click included), the same
+        // owner for every frame of the Page.
+        let units = self.units.upgrade()?;
+        let page = units.event_handling.Page();
+        let owner = page.autoscroll_services.borrow().clone()?;
+        Some(owner as Rc<dyn ScrollAutoscrollController>)
+    }
+
+    fn KeyboardEventManager(&self) -> Option<Rc<dyn ScrollKeyboardEventManager>> {
+        // EventHandler's KeyboardEventManager of the frame.
+        let units = self.units.upgrade()?;
+        let keyboard: Rc<dyn ScrollKeyboardEventManager> =
+            units.event_handling.source_input.keyboard.clone();
+        Some(keyboard)
+    }
+}
+
+/// LocalFrameView::ScrollableAreas (local_frame_view.h scrollable_areas_) for
+/// GestureManager's gesture-start animation cancellation
+/// (gesture_manager.cc:216-224): the frame view's registered areas, read from
+/// the frame's FrameView, with the frame's user ScrollAnimators.
+pub(crate) struct FrameViewScrollableAreas {
+    pub(crate) units: Weak<crate::frame::FrameUnits>,
+}
+
+impl crate::core::frame::local_frame_view::LocalFrameViewScrollableAreas
+    for FrameViewScrollableAreas
+{
+    fn ScrollableAreas(
+        &self,
+    ) -> Vec<Rc<dyn crate::core::input::gesture_manager::GestureScrollableArea>> {
+        let Some(units) = self.units.upgrade() else {
+            return Vec::new();
+        };
+        let Some(host) = units.frame_host.borrow().clone() else {
+            return Vec::new();
+        };
+        let animators = units
+            .scrolling
+            .native_scroll
+            .borrow()
+            .as_ref()
+            .map(|owners| owners.Animators().clone());
+        let areas = host
+            .ReadView(|view| view.layout.Pointer().RegisteredScrollableAreas())
+            .unwrap_or_default();
+        areas
+            .into_iter()
+            .map(|area| {
+                Rc::new(FrameGestureScrollableArea {
+                    area,
+                    animators: animators.clone(),
+                })
+                    as Rc<dyn crate::core::input::gesture_manager::GestureScrollableArea>
+            })
+            .collect()
+    }
+}
+
+struct FrameGestureScrollableArea {
+    area: layout::queries::NativeRegisteredScrollableArea,
+    animators: Option<Rc<UserScrollAnimatorRegistry>>,
+}
+
+impl crate::core::input::gesture_manager::GestureScrollableArea for FrameGestureScrollableArea {
+    fn ScrollsOverflow(&self) -> bool {
+        self.area.ScrollsOverflow()
+    }
+    fn CancelScrollAnimation(&self) {
+        // ScrollableArea::CancelScrollAnimation cancels the existing user
+        // animator only; programmatic animation has its separate source API.
+        if let Some(animators) = &self.animators {
+            animators.Cancel(self.area.Identity());
+        }
     }
 }
 
