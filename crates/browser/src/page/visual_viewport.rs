@@ -1,7 +1,45 @@
-//! Assembly for WebView's page scale owner; geometry and zoom policy remain in
-//! Layout/Interaction, while cc retains animation, delta and BeginFrame owners.
+//! The Page's VisualViewport (third_party/blink/renderer/core/frame/
+//! visual_viewport.cc at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15) and
+//! WebViewImpl's page zoom state. Geometry and zoom policy stay in Layout
+//! and Interaction (`WebViewZoom`); cc keeps the page-scale animation,
+//! delta and BeginFrame owners. The compositor's page-scale and inner
+//! viewport deltas reach it through the widget
+//! (WebViewImpl::ApplyViewportChanges).
 use super::*;
-use interaction::embedder::timing::ViewportFacts;
+use interaction::embedder::timing::{ViewportFacts, WebViewZoom};
+
+/// Blink's VisualViewport with WebViewImpl's zoom (scale, limits, visual
+/// offset, double-tap and page-scale animation state).
+pub(super) struct VisualViewport {
+    pub(super) zoom: RefCell<WebViewZoom>,
+    /// The visual viewport's paint-property identity
+    /// (VisualViewport::UniqueId).
+    pub(super) identity: u64,
+}
+
+impl VisualViewport {
+    pub(super) fn new() -> Self {
+        Self {
+            zoom: Default::default(),
+            identity: foundation::NewUniqueObjectId(),
+        }
+    }
+
+    /// WebViewImpl::ApplyViewportChanges (web_view_impl.cc): the page scale
+    /// delta and the inner viewport scroll of a commit
+    /// (VisualViewport::SetScaleAndLocation).
+    pub(super) fn ApplyCompositorChanges(&self, page_scale_delta: f32, inner_scroll_delta: gfx::Vector2dF) {
+        let mut zoom = self.zoom.borrow_mut();
+        zoom.ApplyScaleDelta(page_scale_delta);
+        zoom.ApplyVisualOffsetDelta(inner_scroll_delta);
+    }
+
+    /// WebViewImpl::DidCompletePageScaleAnimation.
+    pub(super) fn DidCompletePageScaleAnimation(&self) {
+        self.zoom.borrow_mut().DidCompletePageScaleAnimation();
+    }
+}
+
 impl PageState {
     pub(super) fn PageScaleViewportFacts(&self) -> Option<ViewportFacts> {
         let current_main = self.MainDocument();
@@ -26,7 +64,7 @@ impl PageState {
             // without advancing Window.scrollY.
             layout_viewport_size: frame_view_size,
             layout_scroll_offset: native.layout_scroll_offset,
-            visual_scroll_offset: self.web_view_zoom.borrow().VisualOffset(),
+            visual_scroll_offset: self.visual_viewport.zoom.borrow().VisualOffset(),
             minimum_layout_scroll_offset: native.minimum_scroll_offset,
             maximum_layout_scroll_offset: native.maximum_scroll_offset,
         })
@@ -45,7 +83,7 @@ impl PageState {
             };
             gfx::Size::new(viewport.size.width, viewport.size.height)
         };
-        let zoom = self.web_view_zoom.borrow();
+        let zoom = self.visual_viewport.zoom.borrow();
         let facts = ViewportFacts {
             size,
             document_size: size,
@@ -63,7 +101,7 @@ impl PageState {
         // consumes the property dirty bits Paint marks here.
         let _consumed_by_pre_paint = self.ApplyPaintMutation(paint::PaintMutation::VisualViewportChanged(
             paint::mutation::PaintVisualViewportState {
-                unique_id: self.visual_viewport_identity,
+                unique_id: self.visual_viewport.identity,
                 scale: zoom.Scale(),
                 offset: facts.visual_scroll_offset,
                 size: facts.size,
@@ -74,36 +112,34 @@ impl PageState {
     }
 }
 impl Page {
+    /// WebViewImpl::AnimateDoubleTapZoom for a double tap at the gesture's
+    /// position.
     pub(super) fn HandleDoubleTapZoom(
         &mut self,
         event: &interaction::input_events::WebGestureEvent,
     ) -> io::Result<()> {
-        if !self.state.web_view_zoom.borrow().DoubleTapEnabled() {
+        if !self.state.visual_viewport.zoom.borrow().DoubleTapEnabled() {
             return Ok(());
         }
         let point = self
             .state
-            .web_view_zoom
+            .visual_viewport
+            .zoom
             .borrow()
             .ViewportToRootFrame(event.PositionInRootFrame());
         let point = gfx::Point::new(point.x().floor() as i32, point.y().floor() as i32);
-        let scroll::WidgetPointResult::BlockBounds(bounds) = self.WidgetPointAt(
-            Offset {
-                x: point.x() as f64,
-                y: point.y() as f64,
-            },
-            scroll::WidgetPointQuery::BlockBounds,
-        )?
-        else {
-            unreachable!()
-        };
+        let bounds = self.BlockBoundsAt(Offset {
+            x: point.x() as f64,
+            y: point.y() as f64,
+        })?;
         let facts = self
             .state
             .PageScaleViewportFacts()
             .ok_or_else(|| io::Error::other("double tap zoom requires viewport geometry"))?;
         let animation = self
             .state
-            .web_view_zoom
+            .visual_viewport
+            .zoom
             .borrow_mut()
             .AnimateDoubleTapZoom(point, bounds, facts);
         // WebViewImpl::AnimateDoubleTapZoom -> WebFrameWidgetImpl::

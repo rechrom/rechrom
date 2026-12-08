@@ -15,7 +15,10 @@ use crate::{
     proxy::{CommitPipelineStage, MainToImpl, ProxyTaskQueue},
     runtime::layer_tree_host_proxy::ProxyMainSink,
 };
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex, MutexGuard,
+};
 
 /// Source: proxy_main.h:211-225 max_requested_pipeline_stage_,
 /// current_pipeline_stage_, final_pipeline_stage_,
@@ -39,6 +42,9 @@ pub struct PipelineState {
 pub struct ProxyMainState {
     to_impl: ProxyTaskQueue<MainToImpl>,
     pipeline: Mutex<PipelineState>,
+    // LayerTreeHost::visible_ (layer_tree_host.h:1109 `bool visible_ =
+    // false;`), set through ProxyMain::SetVisible.
+    visible: AtomicBool,
     owner: std::thread::ThreadId,
     task_runner: TaskRunner,
     trace: Arc<dyn Fn(bool) + Send + Sync>,
@@ -59,6 +65,10 @@ impl ProxyMainState {
                 deferred_final: CommitPipelineStage::NO_PIPELINE_STAGE,
                 has_sent_urgent_commit_request: false,
             }),
+            // The impl Scheduler also starts invisible; the widget's first
+            // SetVisible(true) (WidgetBase::WasShown) posts SetVisibleOnImpl,
+            // without which the Scheduler never sends a BeginMainFrame.
+            visible: AtomicBool::new(false),
             owner: std::thread::current().id(),
             task_runner,
             trace,
@@ -149,11 +159,19 @@ impl ProxyMainState {
         pipeline.current != CommitPipelineStage::NO_PIPELINE_STAGE
             || pipeline.max_requested == CommitPipelineStage::COMMIT_PIPELINE_STAGE
     }
-    /// No LayerTreeHost -> Proxy call is buffered for the embedder any more
-    /// (see `PostEffect`); always empty.
-    // R11: removed in wave 2 with the Page's TakeMainCompositorEffects.
-    pub fn TakeEmbedderEffects(&self) -> Vec<MainHostEffect> {
-        Vec::new()
+    /// Source: cc/trees/proxy_main.cc:701-706 (LayerTreeHost::SetVisible,
+    /// layer_tree_host.cc:920-932): an unchanged visibility posts nothing.
+    /// The widget may call it while ProxyMain runs BeginMainFrame; that
+    /// frame already read its visibility (proxy_main.cc:243-266).
+    pub fn SetVisible(&self, visible: bool) {
+        if self.visible.swap(visible, Ordering::Relaxed) == visible {
+            return;
+        }
+        self.Post(MainToImpl::SetVisible(visible));
+    }
+    /// LayerTreeHost::IsVisible.
+    pub fn IsVisible(&self) -> bool {
+        self.visible.load(Ordering::Relaxed)
     }
 }
 

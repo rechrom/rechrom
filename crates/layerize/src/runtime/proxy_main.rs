@@ -26,30 +26,19 @@ use crate::{
     commit::{
         commit_state::{CommitState, CommitTimestamps},
         completion_event::CompletionEvent,
-        compositor_commit_data::CompositorCommitData,
-        geometry::PointF,
-        input_types::ElementId,
-        main_effects::{CompositorScrollState, PacScrollEffect},
+        main_effects::PacScrollEffect,
         paint_holding::PaintHoldingReason,
-        presentation_time_callback::FrameTimingDetails,
         property_tree_services::{PropertyTreeFeatures, PropertyTreesOwnerId},
         proxy::{
             BeginMainFrameAndCommitState, CommitEarlyOutReason, CommitPipelineStage,
             CompletionSignal, CompositorEmbedderNotification, ImplToMain, MainToImpl,
             ProtectedCommitLease, ProxyImplInit,
         },
-        scroll_snap_data::TargetSnapAreaElementIds,
-        scroll_source_type::ScrollSourceType,
         swap_promise::SwapPromise,
     },
     layerize_engine::LayerizeEngine,
 };
-use compositor_values::{
-    begin_frame::{BeginFrameAck, BeginFrameArgs},
-    frame_sequence_metrics::CustomTrackerResults,
-    frame_skipped_reason::FrameSkippedReason,
-};
-use scroll_animation::{compositor_mutation::ScrollAnimationCompletion, TimeTicks};
+use scroll_animation::TimeTicks;
 use std::{cell::RefCell, sync::Arc};
 
 pub use super::layer_tree_host_client::LayerTreeHostClient;
@@ -57,53 +46,6 @@ pub use super::layer_tree_host_client::LayerTreeHostClient;
 /// The ProxyMain state LayerTreeHost::proxy_ reaches lives with
 /// the main host in the commit vocabulary.
 pub use layerize_commit::runtime::proxy_main_state::ProxyMainState;
-
-/// The LayerTreeHostClient (and AnimationDelegate) calls ProxyMain makes
-/// into the embedder, as coarse effect values.
-// R11: removed in wave 2. Replaced by `LayerTreeHostClient`; kept so the
-// Page's effect adapter compiles until the WebFrameWidget implements the
-// direct client (`ProxyMain::RunImplTaskWithClient` /
-// `BeginMainFrameWithClient`).
-// Kept: embedder service (LayerTreeHostClient), implemented by the Page.
-pub trait ProxyMainClient {
-    /// ProxyMain::StopDeferringCommits after the commit timeout
-    /// (proxy_main.cc:331-335, 867-879).
-    fn CommitDeferralChanged(&mut self, deferred: bool, reason: PaintHoldingReason);
-    /// LayerTreeHostClient::ApplyViewportChanges after
-    /// LayerTreeHost::ApplyCompositorChanges changed the page scale or the
-    /// inner viewport scroll (layer_tree_host.cc:1207-1244).
-    fn ApplyViewportChanges(&mut self, page_scale_factor: f32, data: &CompositorCommitData);
-    /// The cc::AnimationDelegate notifications of the source scroll
-    /// animations that LayerTreeHost::ApplyMutatorEvents finished
-    /// (layer_tree_host.cc:1254; animation_host.cc:795-822).
-    fn ScrollAnimationsFinished(
-        &mut self,
-        completions: Vec<scroll_animation::compositor_mutation::ScrollAnimationCompletion>,
-    );
-    /// LayerTreeHost::CommitComplete -> LayerTreeHostClient::DidCommit
-    /// (layer_tree_host.cc:552-575).
-    fn DidCommit(&mut self, source_frame_number: i32, timestamps: CommitTimestamps);
-    /// The ProxyImpl -> ProxyMain notifications that ProxyMain forwards to
-    /// LayerTreeHost(Client) unchanged.
-    fn ImplNotification(&mut self, task: ImplToMain);
-    /// cc::ScrollCallbacks (PAC's DidCompositorScroll,
-    /// DidChangeScrollbarsHidden) and LayerTreeHostClient::
-    /// UpdateCompositorScrollState from ApplyCompositorChanges.
-    fn DidCompositorScroll(&mut self, effect: crate::commit::main_effects::PacScrollEffect);
-}
-
-/// The embedder of a main frame (LayerTreeHostClient).
-// R11: removed in wave 2 (see `ProxyMainClient`).
-// Kept: embedder service (LayerTreeHostClient), implemented by the Page.
-pub trait MainFrameClient: ProxyMainClient {
-    /// base::TimeTicks::Now on the main thread.
-    fn Now(&self) -> TimeTicks;
-    /// LayerTreeHost::BeginMainFrame + RequestMainFrameUpdate
-    /// (proxy_main.cc:357-367): the embedder lifecycle. Its Paint pushes the
-    /// artifact with the LayerizeEngine::Update door
-    /// (LocalFrameView::PushPaintArtifactToCompositor).
-    fn UpdateRendering(&mut self, args: &BeginFrameArgs);
-}
 
 /// How ProxyMain::BeginMainFrame ended (its answer was posted to ProxyImpl).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -145,8 +87,6 @@ impl MainFrameAnswer {
 
 pub struct ProxyMain {
     endpoint: Arc<ProxyMainState>,
-    // LayerTreeHost::IsVisible (layer_tree_host.cc:920-932 SetVisible).
-    visible: bool,
     // proxy_main.h:240 block_on_next_commit_ (decision D5: stays false).
     block_on_next_commit: bool,
     started: bool,
@@ -160,11 +100,6 @@ impl ProxyMain {
     pub fn new(endpoint: Arc<ProxyMainState>, first_property_owner: u64) -> Self {
         Self {
             endpoint,
-            // Source: cc/trees/layer_tree_host.h:1109 `bool visible_ = false;`.
-            // The impl Scheduler also starts invisible; the widget's first
-            // SetVisible(true) (WidgetBase::WasShown) posts SetVisibleOnImpl,
-            // without which the Scheduler never sends a BeginMainFrame.
-            visible: false,
             block_on_next_commit: false,
             started: false,
             begin_frame_source_paused: false,
@@ -206,13 +141,11 @@ impl ProxyMain {
         completion.Wait();
     }
 
-    /// Source: cc/trees/proxy_main.cc:701-706.
-    pub fn SetVisible(&mut self, visible: bool) {
-        if self.visible == visible {
-            return;
-        }
-        self.visible = visible;
-        self.endpoint.Post(MainToImpl::SetVisible(visible));
+    /// Source: cc/trees/proxy_main.cc:701-706. LayerTreeHost::visible_ lives
+    /// with the Proxy request state (`ProxyMainState::SetVisible`), so the
+    /// widget can change it while ProxyMain runs its BeginMainFrame.
+    pub fn SetVisible(&self, visible: bool) {
+        self.endpoint.SetVisible(visible);
     }
 
     /// Source: cc/trees/proxy_main.cc:840-846.
@@ -274,28 +207,18 @@ impl ProxyMain {
         }
     }
 
-    /// Runs one ProxyImpl -> ProxyMain task other than BeginMainFrame.
-    // R11: removed in wave 2; the WebFrameWidget calls
-    // `RunImplTaskWithClient` with its LayerTreeHostClient.
+    /// Runs one ProxyImpl -> ProxyMain task other than BeginMainFrame, which
+    /// is the embedder's main-frame task (`BeginMainFrame`). Each
+    /// arm is the ProxyMain method of that posted task (proxy_main.cc:
+    /// 98-146,582-643).
     pub fn RunImplTask(
         &mut self,
         task: ImplToMain,
-        layerize: &mut LayerizeEngine,
-        client: &mut dyn ProxyMainClient,
-    ) {
-        self.RunImplTaskWithClient(task, layerize, &mut LegacyImplClient(client))
-    }
-
-    /// Runs one ProxyImpl -> ProxyMain task other than BeginMainFrame, which
-    /// is the embedder's main-frame task (`BeginMainFrameWithClient`). Each
-    /// arm is the ProxyMain method of that posted task (proxy_main.cc:
-    /// 98-146,582-643).
-    pub fn RunImplTaskWithClient(
-        &mut self,
-        task: ImplToMain,
-        layerize: &mut LayerizeEngine,
+        layerize: &RefCell<LayerizeEngine>,
         client: &mut dyn LayerTreeHostClient,
     ) {
+        // Each arm borrows the engine only for its LayerTreeHost call; the
+        // client call runs outside the borrow, as in `BeginMainFrame`.
         match task {
             ImplToMain::BeginMainFrame(_) => {
                 unreachable!("BeginMainFrame is the embedder's main-frame task")
@@ -306,8 +229,11 @@ impl ProxyMain {
                 source_frame_number,
                 timestamps,
             } => {
-                layerize.CommitComplete();
-                let page_scale_animation_completed = layerize.TakeDidCompleteScaleAnimation();
+                let page_scale_animation_completed = {
+                    let mut layerize = layerize.borrow_mut();
+                    layerize.CommitComplete();
+                    layerize.TakeDidCompleteScaleAnimation()
+                };
                 NotifyCommitComplete(
                     client,
                     source_frame_number,
@@ -343,12 +269,16 @@ impl ProxyMain {
             // Source: proxy_main.cc:639-643 NotifyTransitionRequestFinished ->
             // LayerTreeHost::NotifyTransitionRequestsFinished.
             ImplToMain::NotifyTransitionRequestFinished { sequence_id, rects } => {
-                layerize.NotifyTransitionRequestsFinished(sequence_id, &rects)
+                layerize
+                    .borrow_mut()
+                    .NotifyTransitionRequestsFinished(sequence_id, &rects)
             }
             // Source: proxy_main.cc:143-146 -> LayerTreeHost::
             // DidCompletePageScaleAnimation (layer_tree_host.cc:1007-1010):
             // a flag the next CommitComplete reports.
-            ImplToMain::DidCompletePageScaleAnimation => layerize.DidCompletePageScaleAnimation(),
+            ImplToMain::DidCompletePageScaleAnimation => {
+                layerize.borrow_mut().DidCompletePageScaleAnimation()
+            }
             // Source: proxy_main.cc:582-595: ProxyMain's own state and trace.
             ImplToMain::DidChangeBeginFrameSourcePaused(paused) => {
                 if self.begin_frame_source_paused != paused {
@@ -394,23 +324,10 @@ impl ProxyMain {
         }
     }
 
-    /// Source: cc/trees/proxy_main.cc:174-580.
-    // R11: removed in wave 2; the WebFrameWidget calls
-    // `BeginMainFrameWithClient` with its LayerTreeHostClient.
-    pub fn BeginMainFrame(
-        &mut self,
-        state: Box<BeginMainFrameAndCommitState>,
-        layerize: &RefCell<LayerizeEngine>,
-        features: &dyn PropertyTreeFeatures,
-        client: &mut dyn MainFrameClient,
-    ) -> MainFrameResult {
-        self.BeginMainFrameWithClient(state, layerize, features, &mut LegacyFrameClient(client))
-    }
-
     /// Source: cc/trees/proxy_main.cc:174-580. Translates `has_updates`
     /// (decision D3): UpdateLayers' result and the requested pipeline stage
     /// decide whether WillCommit produces a CommitState.
-    pub fn BeginMainFrameWithClient(
+    pub fn BeginMainFrame(
         &mut self,
         state: Box<BeginMainFrameAndCommitState>,
         layerize: &RefCell<LayerizeEngine>,
@@ -491,7 +408,7 @@ impl ProxyMain {
             }
         }
         // proxy_main.cc:243-266.
-        if !self.visible {
+        if !self.endpoint.IsVisible() {
             return MainFrameAnswer::Aborted(
                 CommitEarlyOutReason::kAbortedNotVisible,
                 main_thread_start_time,
@@ -711,146 +628,4 @@ fn DeliverScrollEffects(layerize: &RefCell<LayerizeEngine>, client: &mut dyn Lay
             }
         }
     }
-}
-
-// R11: removed in wave 2 with `ProxyMainClient` / `MainFrameClient`. The
-// direct client calls folded back into the coarse effect calls of the Page's
-// current effect adapter, unchanged in meaning.
-macro_rules! legacy_notifications {
-    () => {
-        fn BeginMainFrameNotExpectedSoon(&mut self) {
-            self.0
-                .ImplNotification(ImplToMain::BeginMainFrameNotExpectedSoon)
-        }
-        fn BeginMainFrameNotExpectedUntil(&mut self, time: TimeTicks) {
-            self.0
-                .ImplNotification(ImplToMain::BeginMainFrameNotExpectedUntil(time))
-        }
-        fn ApplyViewportChanges(&mut self, page_scale_factor: f32, data: &CompositorCommitData) {
-            self.0.ApplyViewportChanges(page_scale_factor, data)
-        }
-        fn UpdateCompositorScrollState(&mut self, state: CompositorScrollState) {
-            self.0
-                .DidCompositorScroll(PacScrollEffect::DidUpdateCompositorScrollState(state))
-        }
-        fn DidCompositorScroll(
-            &mut self,
-            sequence: u64,
-            element: ElementId,
-            offset: PointF,
-            source: ScrollSourceType,
-            snap: Option<TargetSnapAreaElementIds>,
-        ) {
-            self.0.DidCompositorScroll(PacScrollEffect::DidCompositorScroll {
-                sequence,
-                element,
-                offset,
-                source,
-                snap,
-            })
-        }
-        fn DidChangeScrollbarsHidden(&mut self, element: ElementId, hidden: bool) {
-            self.0
-                .DidCompositorScroll(PacScrollEffect::DidChangeScrollbarsHidden { element, hidden })
-        }
-        fn NotifyScrollAnimationFinished(&mut self, completion: ScrollAnimationCompletion) {
-            self.0.ScrollAnimationsFinished(vec![completion])
-        }
-        fn OnDeferMainFrameUpdatesChanged(&mut self, _deferred: bool) {}
-        fn OnDeferCommitsChanged(&mut self, deferred: bool, reason: PaintHoldingReason) {
-            self.0.CommitDeferralChanged(deferred, reason)
-        }
-        fn DidCommit(&mut self, source_frame_number: i32, timestamps: CommitTimestamps) {
-            self.0.DidCommit(source_frame_number, timestamps)
-        }
-        fn DidCompletePageScaleAnimation(&mut self, _source_frame_number: i32) {
-            self.0
-                .ImplNotification(ImplToMain::DidCompletePageScaleAnimation)
-        }
-        fn DidCommitAndDrawFrame(&mut self, source_frame_number: i32) {
-            self.0
-                .ImplNotification(ImplToMain::DidCommitAndDrawFrame(source_frame_number))
-        }
-        fn DidPresentCompositorFrame(&mut self, frame_token: u32, details: &FrameTimingDetails) {
-            self.0.ImplNotification(ImplToMain::DidPresentCompositorFrame {
-                frame_token,
-                feedback: details.clone(),
-            })
-        }
-        fn DidLoseLayerTreeFrameSink(&mut self) {
-            self.0.ImplNotification(ImplToMain::DidLoseLayerTreeFrameSink)
-        }
-        fn NotifyCompositorMetricsTrackerResults(&mut self, results: CustomTrackerResults) {
-            self.0.ImplNotification(ImplToMain::EmbedderNotification(
-                CompositorEmbedderNotification::CompositorMetrics { results },
-            ))
-        }
-        fn DidNotProduceFrame(&mut self, ack: BeginFrameAck, reason: FrameSkippedReason) {
-            self.0.ImplNotification(ImplToMain::EmbedderNotification(
-                CompositorEmbedderNotification::FrameNotProduced { ack, reason },
-            ))
-        }
-        fn PresentationPromiseSwapped(
-            &mut self,
-            request: u64,
-            frame_token: u32,
-            swap_time: TimeTicks,
-        ) {
-            self.0.ImplNotification(ImplToMain::EmbedderNotification(
-                CompositorEmbedderNotification::PresentationPromiseSwapped {
-                    request,
-                    frame_token,
-                    swap_time,
-                },
-            ))
-        }
-        fn PresentationPromiseDidNotSwap(&mut self, request: u64, failure_time: TimeTicks) {
-            self.0.ImplNotification(ImplToMain::EmbedderNotification(
-                CompositorEmbedderNotification::PresentationPromiseDidNotSwap {
-                    request,
-                    failure_time,
-                },
-            ))
-        }
-        fn VideoBeginFrame(&mut self, controller: u64, args: BeginFrameArgs) {
-            self.0.ImplNotification(ImplToMain::EmbedderNotification(
-                CompositorEmbedderNotification::VideoBeginFrame { controller, args },
-            ))
-        }
-        fn VideoNeedsBeginFrames(&mut self, needs: bool) {
-            self.0.ImplNotification(ImplToMain::EmbedderNotification(
-                CompositorEmbedderNotification::VideoNeedsBeginFrames { needs },
-            ))
-        }
-    };
-}
-
-// R11: removed in wave 2.
-struct LegacyImplClient<'a>(&'a mut dyn ProxyMainClient);
-impl LayerTreeHostClient for LegacyImplClient<'_> {
-    fn Now(&self) -> TimeTicks {
-        unreachable!("a ProxyImpl task other than BeginMainFrame reads no main clock")
-    }
-    fn BeginMainFrame(&mut self, _args: &BeginFrameArgs) {
-        unreachable!("BeginMainFrame is the embedder's main-frame task")
-    }
-    fn UpdateLayerTreeHost(&mut self) {
-        unreachable!("BeginMainFrame is the embedder's main-frame task")
-    }
-    legacy_notifications!();
-}
-
-// R11: removed in wave 2.
-struct LegacyFrameClient<'a>(&'a mut dyn MainFrameClient);
-impl LayerTreeHostClient for LegacyFrameClient<'_> {
-    fn Now(&self) -> TimeTicks {
-        self.0.Now()
-    }
-    // The Page's single lifecycle closure covers WidgetBase::BeginMainFrame
-    // and UpdateVisualState together.
-    fn BeginMainFrame(&mut self, args: &BeginFrameArgs) {
-        self.0.UpdateRendering(args)
-    }
-    fn UpdateLayerTreeHost(&mut self) {}
-    legacy_notifications!();
 }
