@@ -4,7 +4,7 @@
 // Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 // Source: third_party/blink/renderer/core/layout/layout_shift_tracker.h:237-268
 // Source: third_party/blink/renderer/core/layout/layout_shift_tracker.cc:47,708-837,900-909
-///! The retained input-notification portion of LocalFrameView's tracker.
+//! The retained input-notification portion of LocalFrameView's tracker.
 //! Layout-shift geometry, scoring and PerformanceEntry publication remain with
 //! the unimplemented prepaint observer; no shift values are synthesized here.
 //! Its kInternalDefault timer posts on the frame's FrameScheduler

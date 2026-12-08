@@ -95,6 +95,34 @@ pub enum ChromeEffect {
         document: u128,
         anchor: u64,
     },
+    /// ChromeClient::AutoscrollStart (chrome_client.h): a middle-click
+    /// autoscroll began at `position` (root-frame coordinates).
+    AutoscrollStart {
+        frame: u64,
+        position: (f32, f32),
+    },
+    /// ChromeClient::AutoscrollFling: the middle-click autoscroll velocity.
+    AutoscrollFling {
+        frame: u64,
+        velocity: (f32, f32),
+    },
+    /// ChromeClient::AutoscrollEnd.
+    AutoscrollEnd {
+        frame: u64,
+    },
+    /// WebFrameWidgetImpl::NotifyAutoscrollForSelectionInMainFrame
+    /// (web_frame_widget_impl.cc:4549-4566), through the local root's
+    /// widget.
+    AutoscrollForSelectionInMainFrame {
+        frame: u64,
+        active: bool,
+    },
+    /// AXObjectCache::OnTouchAccessibilityHover (event_handler.cc
+    /// HandleTouchAccessibilityHover's hit), at `point` in the frame.
+    TouchAccessibilityHover {
+        frame: u64,
+        point: (i32, i32),
+    },
 }
 
 /// The AXObjectCache notifications a form control's default actions emit.

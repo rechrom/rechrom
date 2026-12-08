@@ -246,6 +246,13 @@ impl interaction::embedder::frame::doors::LocalFrameClient for FrameNavigationCl
             AnchorNavigationLookup::Denied => {}
         }
     }
+    /// DragController::PerformDrag's navigation of the local root
+    /// (drag_controller.cc: FrameLoadRequest with no origin window).
+    fn NavigateDroppedURL(&self, url: &str, foreground: bool, user_activation: bool) {
+        if let Some(page) = self.Page() {
+            page.NavigateDroppedURL(url, foreground, user_activation);
+        }
+    }
     fn FindOrCreateFrameForNavigation(
         &self,
         request: &Rc<FrameLoadRequest>,

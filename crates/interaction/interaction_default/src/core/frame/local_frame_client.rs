@@ -41,6 +41,12 @@ pub trait LocalFrameClient {
     /// of this frame with `policy` (local_frame.cc Navigate): an anchor
     /// activation, a dropped URL, a form submission.
     fn Navigate(&self, request: Rc<FrameLoadRequest>, policy: NavigationPolicy);
+    /// DragController::PerformDrag's navigation of the local root to a
+    /// dropped URL (drag_controller.cc: a FrameLoadRequest with no origin
+    /// window, LocalFrame::Navigate): the first URL in the foreground, later
+    /// ones in the background; `user_activation` is the frame's transient
+    /// activation.
+    fn NavigateDroppedURL(&self, url: &str, foreground: bool, user_activation: bool);
     /// FrameTree::FindOrCreateFrameForNavigation (frame_tree.cc): the frame
     /// `target` names from this frame, or a new window once the embedder
     /// admits it.

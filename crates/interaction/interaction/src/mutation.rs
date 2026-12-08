@@ -19,7 +19,6 @@ pub use interaction_default::default_actions_unit::popup_lifecycle::PopupTask;
 pub use interaction_event_dispatch::core::clipboard::data_transfer::DragOperation;
 
 // The construction values `InteractionBinding` carries.
-pub use crate::event_dispatch_unit::dispatcher::MouseFrameGeometry;
 pub use crate::event_dispatch_unit::event::EventListenerInterestRef;
 pub use interaction_event_handling::core::input::gesture_manager::GestureSettings;
 
@@ -203,27 +202,11 @@ pub enum InteractionBinding {
     /// WindowAgent::InitializeWindow; None for a frame whose Document has
     /// no Window.
     WindowListeners(Option<Rc<dyn WindowEventListeners>>),
-    /// The embedder's drop, drag-image, system-drag, autoscroll and pointer
-    /// lock services of the frame (DragController's LocalFrameClient /
-    /// ChromeClient calls). The LocalFrameView geometry MouseEvent
-    /// construction reads comes from the frame's `FrameView`.
-    MouseFrameGeometry(Option<Rc<dyn MouseFrameGeometry>>),
     /// The ScrollableArea scrollbar controls the pointer managers drive
     /// (scrollbar.cc). Hit testing reads the frame's `FrameView`
     /// (event_handler.cc HitTestResult paths).
     PointerInput {
         controls: Rc<dyn crate::scrolling_unit::pointer_scroll_controls::PagePointerScrollControls>,
-    },
-    /// Page::GetFocusController and the Document's ScopedFocusNavigation
-    /// owners (focus_controller.cc:2043-2274). `Bind` answers false when the
-    /// frame's Document is not bound yet. `selection` is the platform and
-    /// embedder host of the Document's FrameSelection (clipboard, keyboard,
-    /// EditorClient, the FrameCaret effects).
-    FocusNavigation {
-        host: Rc<dyn interaction_focus::core::frame::local_frame_focus::LocalFrameFocusHost>,
-        selection: Rc<dyn crate::editing_unit::frame_selection::PageFrameSelectionHost>,
-        policy: interaction_focus::core::page::focus_navigation_owner::FocusNavigationPolicy,
-        effects: interaction_focus::core::page::focus_controller::FocusEffectEmitter,
     },
     /// EventHandler's ScrollManager and MouseWheelEventManager over the
     /// Page's LocalFrame scroll owners (event_handler.cc:269-302). `Bind`

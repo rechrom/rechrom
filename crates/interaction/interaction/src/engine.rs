@@ -197,6 +197,7 @@ impl InteractionEngine {
         }
         self.attachments.borrow_mut().retain(|(id, _)| id != frame);
         self.frames.borrow_mut().retain(|(id, _)| id != frame);
+        self.focus.DetachFrame(*frame);
         self.event_handling.DetachFrame(*frame);
         self.event_dispatch.DetachFrame(*frame);
         self.editing.DetachFrame(*frame);
@@ -269,6 +270,25 @@ impl InteractionEngine {
         // LocalFrame::Client(): anchors and form submission navigate through
         // the frame's LocalFrameClient.
         interaction.SetLocalFrameClient(attachment.client.clone());
+        // The frame's EventHandler (its timers on the FrameScheduler, the
+        // managers' LocalFrameView) over the new Document.
+        interaction.AttachEventHandler(frame, document, &attachment);
+        // SelectType's frame services (LocalFrame / LocalFrameView of the
+        // Document).
+        interaction.BindSelectControls(
+            document,
+            FrameHostBinding {
+                frame,
+                host: attachment.host.clone(),
+            },
+        );
+        // FocusController::FrameAttached, the frame's FrameSelection /
+        // FrameCaret and the Page's ValidationMessageClient.
+        let serializer = self
+            .editing
+            .MarkupSerializer()
+            .expect("InstallMarkupSerializer runs before the first frame attaches");
+        self.focus.AttachFrame(frame, &interaction, &attachment, serializer);
         let mut attachments = self.attachments.borrow_mut();
         attachments.retain(|(id, _)| *id != frame);
         attachments.push((frame, attachment));

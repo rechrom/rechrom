@@ -236,7 +236,7 @@ impl MouseFrame {
         node: u64,
     ) -> Option<Rc<dyn interaction_default::core::page::autoscroll_controller::AutoscrollLayout>>
     {
-        interaction_default::core::page::autoscroll_controller::AutoscrollBox::ForNode(
+        crate::event_handling_unit::autoscroll_box::AutoscrollBox::ForNode(
             self.host.clone(),
             self.frame,
             node,

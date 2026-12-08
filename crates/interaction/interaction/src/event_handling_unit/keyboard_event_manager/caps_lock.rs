@@ -5,7 +5,7 @@ use interaction_default::core::html::forms::password_input_type::{self, Password
 
 struct Context<'scope> {
     document: &'scope InteractionDocument,
-    host: &'scope dyn crate::editing_unit::frame_selection::PageFrameSelectionHost,
+    host: &'scope interaction_editing::core::editing::local_frame_selection::FrameSelectionHost,
     /// The frame's FrameHost (LocalFrame::View()); None for a frame without
     /// a LocalFrameView.
     frame: Option<&'scope interaction_editing::core::editing::frame_selection_view::FrameHostRef>,
@@ -24,7 +24,7 @@ impl PasswordCapsLockContext for Context<'_> {
         .unwrap_or(false)
     }
     fn CurrentCapsLockState(&self) -> Result<bool, Self::Error> {
-        struct Platform<'a>(&'a dyn crate::editing_unit::frame_selection::PageFrameSelectionHost);
+        struct Platform<'a>(&'a interaction_editing::core::editing::local_frame_selection::FrameSelectionHost);
         impl crate::core::input::keyboard_event_manager::KeyboardPlatformModifiers for Platform<'_> {
             fn GetCurrentKeyModifiers(
                 &self,
@@ -113,7 +113,7 @@ pub fn UpdatePasswordCapsLockIndicator(
     document: &InteractionDocument,
     focused: Option<u64>,
     frame_focused_and_active: bool,
-    host: &dyn crate::editing_unit::frame_selection::PageFrameSelectionHost,
+    host: &interaction_editing::core::editing::local_frame_selection::FrameSelectionHost,
     frame: Option<&interaction_editing::core::editing::frame_selection_view::FrameHostRef>,
 ) -> Result<(), &'static str> {
     let Some(node) = focused else {

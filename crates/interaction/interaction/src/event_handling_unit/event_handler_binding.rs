@@ -1,4 +1,4 @@
-///! Typed construction of a synchronous EventHandler binding. The frame's
+//! Typed construction of a synchronous EventHandler binding. The frame's
 //! upward doors (Page::GetChromeClient, LocalFrame::GetFrameScheduler, the
 //! frame tree's FrameHost) are bound once when the frame attaches
 //! (`AttachEventHandler`); the retained managers and their ordering stay

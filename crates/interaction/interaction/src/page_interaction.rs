@@ -15,7 +15,7 @@ use crate::{
         InteractionResult,
     },
 };
-use crate::event_handling_unit::event_handler_binding::{PageEventHandlerEmbedding, PageEventHandlerSource};
+use crate::event_handling_unit::event_handler_binding::PageEventHandlerSource;
 
 #[derive(Clone)]
 pub struct Interaction<'listener> {
@@ -125,18 +125,7 @@ impl<'listener> Interaction<'listener> {
     /// active-interval timers (event_handler.cc:328-330).
     pub(crate) fn ClearEventHandler(&self) {
         self.stages.ClearEventHandler();
-        let source = self.source.borrow().clone();
-        if let Some(source) = source {
-            let timers = source.embedding.Timers();
-            use crate::event_handling_unit::event_handler_services::EventHandlerTimerKind;
-            for kind in [
-                EventHandlerTimerKind::Hover,
-                EventHandlerTimerKind::CursorUpdate,
-                EventHandlerTimerKind::ActiveInterval,
-            ] {
-                timers.Stop(kind);
-            }
-        }
+        self.stages.units.event_handling.StopTimers();
     }
 
     /// The input door: one outside input of this frame (see
@@ -264,6 +253,12 @@ impl<'listener> Interaction<'listener> {
                 // once; a cancelled or already-run handle runs nothing
                 // (post_cancellable_task.h TaskHandle).
                 let Some(task) = self.tasks.Take(handle) else {
+                    // A TaskRunnerTimer of the frame's EventHandler (hover,
+                    // cursor update, active interval) or its
+                    // LayoutShiftTracker posted the task.
+                    if let Some(task) = self.stages.units.event_handling.TakeTimerTask(handle) {
+                        return self.RunEventHandlerTimer(&task).map(done);
+                    }
                     return Ok(InteractionResult::default());
                 };
                 match task {
@@ -304,14 +299,7 @@ impl<'listener> Interaction<'listener> {
                 stages.SetEventListenerInterest(interest)
             }
             InteractionBinding::WindowListeners(listeners) => stages.SetWindowListeners(listeners),
-            InteractionBinding::MouseFrameGeometry(geometry) => stages.SetMouseFrameGeometry(geometry),
             InteractionBinding::PointerInput { controls } => stages.BindPointerInput(controls),
-            InteractionBinding::FocusNavigation {
-                host,
-                selection,
-                policy,
-                effects,
-            } => return stages.BindFocusNavigation(host, selection, policy, effects),
             InteractionBinding::NativeWheelEventHandler { scroll, features } => {
                 return stages.BindNativeWheelEventHandler(scroll, features)
             }
@@ -368,7 +356,7 @@ impl<'listener> Interaction<'listener> {
         let scale = source.Domain()?.InputWidgetScale();
         let packet = OwnedInputPacket::FromInput(
             input,
-            source.embedding.Host().InputTimestamp(input)?,
+            source.InputTimestamp(input)?,
             scale,
         )?;
         self.TryDispatchPacket(input, document, fragments, packet.Borrow())
@@ -519,23 +507,21 @@ impl<'listener> Interaction<'listener> {
 }
 
 impl Interaction<'static> {
-    pub fn SetEventHandlerEmbedding(
+    /// LocalFrame::DidAttachDocument's EventHandler bind
+    /// (`event_handling_unit::AttachEventHandler`): the frame's EventHandler
+    /// over `document` and the frame's upward doors.
+    pub(crate) fn AttachEventHandler(
         &self,
+        frame: crate::InteractionFrameId,
         document: &InteractionDocument,
-        embedding: Rc<dyn PageEventHandlerEmbedding>,
+        attachment: &crate::frame_attachment::FrameAttachment,
     ) {
-        self.stages
-            .units
-            .event_handling
-            .BindTimers(embedding.Timers());
-        let source = Rc::new(PageEventHandlerSource {
-            interaction: self.stages.clone(),
-            document: document.clone(),
-            embedding,
-        });
-        // The frame tree reaches the frame's EventHandler through its unit
-        // entry (`PageInputControllers::Source`).
-        self.stages.units.event_handling.SetSource(&source);
+        let source = crate::event_handling_unit::AttachEventHandler(
+            &self.stages,
+            frame,
+            document,
+            attachment,
+        );
         *self.source.borrow_mut() = Some(source);
     }
 }

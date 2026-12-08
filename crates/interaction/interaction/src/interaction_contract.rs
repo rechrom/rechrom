@@ -59,6 +59,21 @@ pub enum InteractionEffect {
         entries: Rc<interaction_event_dispatch::core::fileapi::form_data::FormData>,
     },
     FormSubmissionError(crate::input_type::FormDataAdmission),
+    /// FrameSelection's selectionchange task (Document::
+    /// EnqueueSelectionchangeEvent / Element::ScheduleSelectionchangeEvent,
+    /// frame_selection.cc): the frame's Document queues the event for
+    /// `target`.
+    ScheduleSelectionchange {
+        target: u64,
+    },
+    /// ChromeClient::FocusedElementChanged (focus_controller.cc via
+    /// Document::SetFocusedElement → ChromeClientImpl →
+    /// WebLocalFrameClient::FocusedElementChanged).
+    FocusedElementChanged {
+        old: Option<u64>,
+        new: Option<u64>,
+        focus_type: interaction_focus::public::mojom::input::focus_type::FocusType,
+    },
 }
 
 #[derive(Clone)]
