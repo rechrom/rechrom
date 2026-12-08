@@ -1100,7 +1100,7 @@ impl PageMouseFrameGeometry {
         let owner = current_main.document.borrow();
         interaction::embedder::editing::CurrentDOMSelectionForFocus(
             owner.GetDocument(),
-            &state.MainDocument().editing.selections,
+            &current_main.editing.selections,
         )
     }
 }
@@ -1146,14 +1146,16 @@ impl PageState {
     }
 
     pub(super) fn PublishPreparedDocumentInputs(&self) {
-        if self.MainDocument().DocumentFontInputs().pending.replace(false) {
+        let main = self.MainDocument();
+        let inputs = main.DocumentFontInputs();
+        if inputs.pending.replace(false) {
             let mut constraints = self.constraints.borrow_mut();
             constraints.images = Default::default();
             constraints.canvases = Default::default();
             constraints.fullscreen_element_blocks_layout_view_scroll = false;
-            constraints.font_engine = Some(self.MainDocument().DocumentFontInputs().engine.clone());
-            constraints.font_queries = self.MainDocument().DocumentFontInputs().queries.clone();
-            constraints.fonts = self.MainDocument().DocumentFontInputs().faces.clone();
+            constraints.font_engine = Some(inputs.engine.clone());
+            constraints.font_queries = inputs.queries.clone();
+            constraints.fonts = inputs.faces.clone();
         }
     }
     fn DocumentLifecycle(&self) -> Rc<dom::document_lifecycle::DocumentLifecycle> {
@@ -1174,13 +1176,6 @@ impl PageState {
         }
         lifecycle.AdvanceTo(InPaint);
         lifecycle.AdvanceTo(PaintClean);
-    }
-    /// The main frame's current DocumentLoader navigation state
-    /// (Page::MainFrame()->Loader().GetDocumentLoader()).
-    pub(super) fn DocumentLoaderNavigation(
-        &self,
-    ) -> Rc<loader::document_loader::DocumentLoaderNavigationState> {
-        self.MainFrameLoader().GetDocumentLoader()
     }
 
     /// LayoutImage::Paint owns the observation point while UseCounter remains
@@ -1244,12 +1239,13 @@ impl PageState {
     /// the same identity/lifecycle here before a retained scroll or frame can
     /// observe the canonical Element style.
     fn SynchronizeNonVisualStyleOwners(&self) {
+        let main = self.MainDocument();
         let (geometry_can_remain_current, owner_updates, geometry_revision) = {
-            let current_main = self.MainDocument();
+            let current_main = main.clone();
             let owner = current_main.document.borrow();
             let state = owner.GetDocument().StyleState();
             (
-                self.MainDocument().styles_resolved.get()
+                main.styles_resolved.get()
                     && state.impact.IsEmpty()
                     && state.paint_style_nodes.is_empty()
                     && !state.layout_inputs_require_tree
@@ -1261,20 +1257,20 @@ impl PageState {
                 state.measurement_geometry_revision,
             )
         };
-        let revision_needs_certification = self.MainDocument().layout_revision.get() != Some(geometry_revision);
+        let revision_needs_certification = main.layout_revision.get() != Some(geometry_revision);
         if !geometry_can_remain_current || (!owner_updates && !revision_needs_certification) {
             return;
         }
         let mut trace = browser_tracing::span("lifecycle", "Page.SynchronizeNonVisualStyleOwners");
         if owner_updates {
             crate::page::lifecycle::layout_step::SynchronizeLayoutTreeWithEngine(
-                &mut self.MainDocument().layout.borrow_mut(),
-                &mut self.MainDocument().document.borrow_mut(),
-                &self.MainDocument().interaction_state.borrow(),
+                &mut main.layout.borrow_mut(),
+                &mut main.document.borrow_mut(),
+                &main.interaction_state.borrow(),
                 &self.constraints.borrow(),
             );
         }
-        let geometry_current = self.MainDocument().layout.borrow().Query().Output().is_some();
+        let geometry_current = main.layout.borrow().Query().Output().is_some();
         if geometry_current {
             // Style recalc may have conservatively revoked Page's revision
             // before the native SetStyle diff proved that no LayoutObject needs
@@ -1286,7 +1282,7 @@ impl PageState {
         trace.set("geometry_current", geometry_current as u8 as f64);
         trace.set(
             "remaining",
-            self.MainDocument().document
+            main.document
                 .borrow()
                 .GetDocument()
                 .StyleState()
@@ -1312,12 +1308,7 @@ impl PageState {
     /// (`LocalDOMWindow::ApplyDOMMutation`).
     fn ApplyDOMMutationWithoutScript(&self, m: &dom::dom_mutation::DOMMutation) {
         self.EndAnimationPaintBatch();
-        self.ApplyDOMMutation(m, &mut |_, _| {
-            assert!(
-                self.MainDocument().bindings.borrow().upgrade().is_none(),
-                "cached image event requires the Page runtime scope"
-            );
-        });
+        self.ApplyDOMMutation(m, &mut |_, _| {});
     }
 
     // Document::SetFocusedElement / SetHoverElement / SetActiveElement: the
@@ -1436,6 +1427,54 @@ impl PageState {
 impl PageState {
     fn ApplyInvalidation(&self, invalidation: foundation::LifecycleInvalidation) {
         self.MainFrame().ApplyInvalidation(invalidation);
+    }
+    /// A DOM mutation of the main frame's Document outside any script turn
+    /// (no-JS Page mutations, interaction control-value actions and test
+    /// fixtures), applied as every frame's is (DOMWindowFrame::
+    /// ApplyDOMMutation). Image events queue on the Document.
+    pub(super) fn ApplyDOMMutation(
+        &self,
+        m: &dom::dom_mutation::DOMMutation,
+        _dispatch_image: &mut dyn FnMut(u64, bool),
+    ) {
+        script_runner::local_dom_window::DOMWindowFrame::ApplyDOMMutation(
+            &**self.MainFrame(),
+            m,
+            None,
+        )
+        .unwrap_or_else(|error| std::panic::panic_any(error));
+    }
+    /// The main frame Document's DocumentAnimations (routing.rs, the same
+    /// for every frame).
+    pub(super) fn ApplyAnimationMutation(&self, mutation: animation::AnimationMutation) {
+        self.MainFrame().ApplyAnimationMutation(mutation);
+    }
+    pub(super) fn ApplyAnimationOutput(&self, output: animation::AnimationOutput) {
+        self.MainFrame().ApplyAnimationOutput(output);
+    }
+    /// The Page's one InteractionOutput sink (`InteractionEngine::
+    /// SetOutput`): each output reaches the frame that produced it.
+    pub(super) fn ApplyInteractionOutput(
+        &self,
+        frame: interaction::embedder::frame::InteractionFrameId,
+        output: interaction::output::InteractionOutput,
+    ) {
+        if let Some(local) = self.FrameTree().FrameOrMain(frame) {
+            local.ApplyInteractionOutput(output);
+        }
+    }
+    /// One turn of `frame`'s Interaction started from outside script
+    /// (LocalFrame::WithFrameTurn).
+    pub(super) fn WithFrameTurn<R>(
+        &self,
+        frame: interaction::embedder::frame::InteractionFrameId,
+        run: impl FnOnce(
+            &interaction::InteractionEngine,
+            &interaction::mutation::InteractionDocument,
+            Option<&dyn interaction::mutation::ScriptInvocation>,
+        ) -> R,
+    ) -> Option<R> {
+        self.FrameTree().FrameOrMain(frame)?.WithFrameTurn(run)
     }
     /// VideoFrameCompositor / WebMediaPlayerImpl for `document`'s video
     /// element `node_id`: the local root's compositor publishes the frame's
@@ -1642,6 +1681,7 @@ impl Page {
 
     /// Does not advance lifecycle, execute JS, load resources or collect heaps.
     pub fn MemoryDiagnostics(&self) -> PageMemoryDiagnostics {
+        let main = self.state.MainDocument();
         let (javascript, host) = self
             .state
             .WindowAgent()
@@ -1664,29 +1704,23 @@ impl Page {
         PageMemoryDiagnostics {
             loading: self.IsLoading(),
             dirty: self.state.dirty.get(),
-            styles_resolved: self.state.MainDocument().styles_resolved.get(),
-            pending_scroll_updates: self.state.MainDocument().document.PendingScrollUpdateCount(),
+            styles_resolved: main.styles_resolved.get(),
+            pending_scroll_updates: main.document.PendingScrollUpdateCount(),
             frame_sequence: self.frame.as_ref().map(|f| f.sequence),
             recording_revision: self
                 .CurrentPaintArtifact()
                 .map(|artifact| artifact.recording_revision),
-            dom: self
-                .state
-                .MainDocument().document
+            dom: main.document
                 .borrow()
                 .GetDocument()
                 .MemoryDiagnostics(),
-            custom_properties: self
-                .state
-                .MainDocument().style
+            custom_properties: main.style
                 .borrow()
                 .Query()
                 .CustomPropertyMemoryDiagnostics(),
             javascript,
             host,
-            resources: self
-                .state
-                .MainDocument()
+            resources: main
                 .Resources()
                 .expect("the main frame's Document has its fetcher")
                 .MemoryDiagnostics(),
@@ -2080,6 +2114,7 @@ impl Page {
     /// must not remain behind earlier offscreen image transfers once its owner
     /// becomes visible.
     fn StartVisibleDeferredImages(&self) -> io::Result<usize> {
+        let main = self.state.MainDocument();
         // Source: third_party/blink/renderer/core/frame/settings.json5 and
         // LazyLoadImageObserver. Before load, Chromium uses a zero margin so
         // near-viewport images do not compete with render-blocking resources;
@@ -2101,25 +2136,23 @@ impl Page {
                 constraints.available_size.height,
             )
         };
-        let Some(resources) = self.state.MainDocument().Resources() else {
+        let Some(resources) = main.Resources() else {
             return Ok(0);
         };
         if !resources.HasViewportImageWork() {
             return Ok(0);
         }
-        let lazy_image_nodes = self
-            .state
-            .MainDocument().lazy_image_nodes
+        let lazy_image_nodes = main.lazy_image_nodes
             .borrow()
             .iter()
             .copied()
             .collect::<Vec<_>>();
         let (sources, visible_images) = {
-            let current_main = self.state.MainDocument();
+            let current_main = main.clone();
             let owner = current_main.document.borrow();
             let document = owner.GetDocument();
             let _document_lease = layout::lifecycle::DocumentLease::new(document);
-            let current_main = self.state.MainDocument();
+            let current_main = main.clone();
             let layout = current_main.layout.borrow();
             let Some(output) = layout.Query().Output() else {
                 return Ok(0);

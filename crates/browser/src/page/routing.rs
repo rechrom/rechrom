@@ -1,35 +1,26 @@
-//! Page effect routing: DOM mutations, interaction outputs and animation
-//! outputs to their engines. Every frame's Interaction emits through the
-//! Page's one sink (`PageState::ApplyInteractionOutput`, the
-//! `InteractionEngine`'s output) with its frame id; a turn the embedder
-//! starts from outside script opens the frame Window's realm once
-//! (`PageState::WithFrameTurn`).
+//! A frame's effect routing: its interaction outputs and its Document's
+//! animation outputs to their engines. Every frame's Interaction emits
+//! through the Page's one sink (the `InteractionEngine`'s output), which
+//! hands each output to the frame that produced it
+//! (`LocalFrame::ApplyInteractionOutput`); a turn the embedder starts from
+//! outside script opens the frame Window's realm once
+//! (`LocalFrame::WithFrameTurn`).
+use super::local_frame::LocalFrame;
 use super::*;
 use interaction::embedder::frame::InteractionFrameId;
 
-/// DOM mutation, animation and interaction output routing.
-impl PageState {
-    /// A DOM mutation of the main frame's Document outside any script turn
-    /// (no-JS Page mutations, interaction control-value actions and test
-    /// fixtures): the main frame's LocalFrame applies it as it applies every
-    /// frame's (DOMWindowFrame::ApplyDOMMutation: the Document, its resource
-    /// clients and its popup steps). Image events queue on the Document.
-    pub(super) fn ApplyDOMMutation(
-        &self,
-        m: &dom::dom_mutation::DOMMutation,
-        _dispatch_image: &mut dyn FnMut(u64, bool),
-    ) {
-        script_runner::local_dom_window::DOMWindowFrame::ApplyDOMMutation(
-            &**self.MainFrame(),
-            m,
-            None,
-        )
-        .unwrap_or_else(|error| std::panic::panic_any(error));
-    }
-
+/// A frame's animation and interaction output routing, the same for the
+/// main frame and every child frame.
+impl LocalFrame {
+    /// The frame Document's AnimationEngine output: style samples on the
+    /// Document, deferred property updates on the local root's Paint and a
+    /// BeginFrame request through the frame.
     pub(super) fn ApplyAnimationOutput(&self, output: animation::AnimationOutput) {
+        let (Some(page), Some(doc)) = (self.Page(), self.CurrentDocument()) else {
+            return;
+        };
         for mutation in output.document {
-            let effects = self.MainDocument().document.ApplyAnimationMutation(mutation);
+            let effects = doc.document.ApplyAnimationMutation(mutation);
             self.ApplyInvalidation(effects.invalidation);
         }
         // LocalFrameView::SetNeedsUpdateDeferredPaintProperties /
@@ -43,7 +34,7 @@ impl PageState {
                 }
                 animation::PaintMutation::Commit => paint::PaintMutation::CancelDeferredPropertyUpdates,
             };
-            let invalidation = self.ApplyPaintMutation(mutation);
+            let invalidation = page.ApplyPaintMutation(mutation);
             self.ApplyInvalidation(invalidation);
         }
         for effect in output.effects {
@@ -54,11 +45,16 @@ impl PageState {
             }
         }
     }
+    /// DocumentAnimations of the frame's Document: one AnimationEngine
+    /// mutation and its output.
     pub(super) fn ApplyAnimationMutation(&self, mutation: animation::AnimationMutation) {
+        let Some(doc) = self.CurrentDocument() else {
+            return;
+        };
         let begin_frame_sample =
             matches!(&mutation, animation::AnimationMutation::BeginFrame { .. });
-        let output = self
-            .MainDocument().animation_engine
+        let output = doc
+            .animation_engine
             .borrow_mut()
             .ApplyMutation(mutation)
             .unwrap_or_else(|_| {
@@ -70,7 +66,7 @@ impl PageState {
             trace.set("paint_mutations", output.paint.len() as f64);
             trace.set("requested_begin_frame", output.effects.len() as f64);
             if browser_tracing::enabled() {
-                let current_main = self.MainDocument();
+                let current_main = doc.clone();
                 let compositor_driven = current_main.compositor_driven_animations.borrow();
                 for mutation in &output.document {
                     if let animation::DocumentMutation::ApplyStyleBatch(samples) = mutation {
@@ -119,18 +115,18 @@ impl PageState {
         }
         self.ApplyAnimationOutput(output);
     }
-    /// The Page's one InteractionOutput sink (`InteractionEngine::new`):
-    /// every frame's outputs, applied the same way for every frame.
+    /// The frame's InteractionOutput, which the Page's one sink
+    /// (`InteractionEngine::SetOutput`) hands to the frame that produced it.
     pub(super) fn ApplyInteractionOutput(
-        &self,
-        frame: InteractionFrameId,
+        self: &Rc<Self>,
         output: ::interaction::output::InteractionOutput,
     ) {
         use ::interaction::output::{InteractionEffect as E, InteractionOutput as O};
-        let tree = self.FrameTree().clone();
-        let Some(local) = tree.FrameOrMain(frame) else {
+        let (Some(page), Some(tree)) = (self.Page(), self.Tree()) else {
             return;
         };
+        let frame: InteractionFrameId = self.state.Identity();
+        let local = self;
         let Some(doc) = local.CurrentDocument() else {
             return;
         };
@@ -139,7 +135,7 @@ impl PageState {
             // (ImageLoader, connected-subtree discovery, render blocking).
             O::DocumentMutation(mutation) => {
                 script_runner::local_dom_window::DOMWindowFrame::ApplyDOMMutation(
-                    &*local, &mutation, None,
+                    &**local, &mutation, None,
                 )
                 .unwrap_or_else(|error| std::panic::panic_any(error));
             }
@@ -167,14 +163,14 @@ impl PageState {
             }
             O::Effect(E::MouseClickActivation { target_node_id }) => {
                 let document = doc.document.borrow().GetDocument().RootHandle().Identity();
-                self.view_client
+                page.view_client
                     .borrow_mut()
                     .DidDispatchClick(document, target_node_id);
             }
             // CloseWatcherManager::HandleCloseRequest of the frame, in the
             // frame Window's realm.
             O::Effect(E::SignalCloseWatchers) => {
-                self.WithFrameTurn(frame, |engine, document, script| {
+                self.WithFrameTurn(|engine, document, script| {
                     let Some(delegate) = engine.Frame(&frame) else {
                         return;
                     };
@@ -186,13 +182,13 @@ impl PageState {
                 });
             }
             O::Effect(E::NotifyHistoryUserActivation(now)) => {
-                self.interaction_engine
+                page.interaction_engine
                     .EventHandling()
                     .Page()
                     .NotifyHistoryUserActivation(frame, now);
             }
             O::Effect(E::ConsumeHistoryUserActivation) => {
-                self.interaction_engine
+                page.interaction_engine
                     .EventHandling()
                     .Page()
                     .ConsumeHistoryUserActivation(frame);
@@ -267,18 +263,17 @@ impl PageState {
     /// turn with no author listener. None when the frame has no Interaction.
     pub(super) fn WithFrameTurn<R>(
         &self,
-        frame: InteractionFrameId,
         run: impl FnOnce(
             &interaction::InteractionEngine,
             &interaction::mutation::InteractionDocument,
             Option<&dyn interaction::mutation::ScriptInvocation>,
         ) -> R,
     ) -> Option<R> {
-        let local = self.FrameTree().FrameOrMain(frame)?;
-        let doc = local.CurrentDocument()?;
+        let page = self.Page()?;
+        let doc = self.CurrentDocument()?;
         let document = doc.document.Handle();
-        let engine = &self.interaction_engine;
-        match local.DomWindow() {
+        let engine = &page.interaction_engine;
+        match self.DomWindow() {
             Some(window) => window
                 .RunInteractionTurn(|script| run(engine, &document, Some(script)))
                 .ok(),
