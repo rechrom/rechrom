@@ -47,29 +47,12 @@ pub(super) fn SharedClient(client: &FrameClient) -> Rc<FrameClient> {
 /// PrePaintClean before its resident layer query; a child frame's query
 /// prepares the same local-root lifecycle.
 pub(super) fn PreparePointerLifecycle(client: &FrameClient) -> Result<(), PointerGeometryError> {
-    let state = client.Page().ok_or(PointerGeometryError::Detached)?;
-    let has_layout = state
-        .FrameTree()
-        .main_frame
-        .CurrentDocument()
-        .ok_or(PointerGeometryError::Detached)?
-        .layout
-        .borrow()
-        .Query()
-        .HasCompletedLayoutForHitTest();
-    if !has_layout
-        || !state.DocumentLifecycle().IsActive()
-    {
-        return Err(PointerGeometryError::NoLayout);
-    }
-    // The same synchronous lifecycle barrier used by native geometry
-    // bindings completes before borrowing a source output or running JS.
-    state.EnsureLayoutOutput();
-    // LayoutView::HitTest updates the LocalFrameView lifecycle to
-    // PrePaintClean before its resident layer query.
-    super::lifecycle::UpdateLifecycleToPrePaintClean(&state)
-        .ok_or(PointerGeometryError::NoLayout)?;
-    Ok(())
+    // The FrameHost's PrePaintClean lifecycle door.
+    let frame = client.Frame().ok_or(PointerGeometryError::Detached)?;
+    super::frame_view_host::PreparePrePaintClean(&frame).map_err(|error| match error {
+        interaction::embedder::frame::FrameViewError::Detached => PointerGeometryError::Detached,
+        _ => PointerGeometryError::NoLayout,
+    })
 }
 
 /// LayoutView::HitTest over the client's frame after the lifecycle barrier.

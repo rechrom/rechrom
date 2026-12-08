@@ -99,53 +99,10 @@ impl ResidentEditingPositionQueries for FrameClient {
             .UpdateStyleAndLayoutForFrame(frame.state.Identity());
     }
     fn UpdateSelectionStyleTree(&self, node: u64) {
+        // The FrameHost's node-scoped forced style/tree lifecycle step
+        // (LifecycleTarget::StyleAndLayoutTreeForNode).
         let (frame, doc, _) = EditingOwners(self);
-        if !self.IsMainFrame() {
-            let document = doc.document.borrow();
-            assert!(
-                document.GetDocument().Lifecycle().GetState()
-                    >= dom::document_lifecycle::LifecycleState::PrePaintClean,
-                "child cursor admitted only after its own lifecycle preparation"
-            );
-            return;
-        }
-        // Source node.cc:2038-2044; document.cc:2933-2958. Force only the
-        // ancestor style/tree phase, then sync the existing attachment owner.
-        let state = frame.Page().expect("live selection document");
-        let scope = {
-            let mut owner = doc.document.borrow_mut();
-            let document = owner.GetDocumentMut();
-            let Some(index) = document
-                .FindNodeById(node)
-                .filter(|&index| document.IsActive() && document.IsConnectedToDocument(index))
-            else {
-                return;
-            };
-            document.BeginNodeDisplayLockForcedScope(
-                Some(index),
-                dom::persistent_document::DisplayLockForcedPhase::StyleAndLayoutTree,
-                false,
-                false,
-                true,
-                false,
-            )
-        };
-        state.ResolveStyles();
-        {
-            let mut layout = doc.layout.borrow_mut();
-            let mut document = doc.document.borrow_mut();
-            crate::page::lifecycle::layout_step::SynchronizeLayoutTreeWithEngine(
-                &mut layout,
-                &mut document,
-                &doc.interaction_state.borrow(),
-                &state.constraints.borrow(),
-            );
-        }
-        dom::attribute_lifecycle::DrainAttributeLifecycle(&doc.document.Handle());
-        doc.document
-            .borrow_mut()
-            .GetDocumentMut()
-            .EndDisplayLockForcedUpdate(scope);
+        super::frame_view_host::UpdateStyleAndLayoutTreeForNode(&frame, &doc, node);
     }
     fn ContentLocalToRootAncestorPoint(
         &self,

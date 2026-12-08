@@ -23,6 +23,7 @@ pub(crate) mod event_handling_unit;
 pub(crate) mod focus_unit;
 pub(crate) mod frame;
 pub(crate) mod frame_client;
+pub(crate) mod frame_host;
 pub(crate) mod hit_testing_unit;
 pub(crate) mod interaction_contract;
 pub(crate) mod native_interaction;

@@ -1765,6 +1765,7 @@ mod drag_image;
 mod event_timing;
 mod frame_owner_loading;
 mod frame_selection_host;
+mod frame_view_host;
 mod layout_shift_input;
 pub(crate) mod local_frame;
 mod local_frame_event_handler;

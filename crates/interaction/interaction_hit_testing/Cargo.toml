@@ -29,3 +29,9 @@ layout_style = { path = "../../layout/layout_style" }
 layout_style_paint = { path = "../../layout/layout_style_paint" }
 paint_input_types = { path = "../../layout/paint_input_types" }
 layout_geometry = { path = "../../layout/layout_geometry" }
+# FrameView lends the frame's StyleEngine read view (style::queries::StyleQuery:
+# Element::ChildrenOrSiblingsAffectedByHover, touch_adjustment.cc:112-114;
+# event_handler.cc) and FrameHost carries the editing-style values
+# (core/editing/editing_style.cc over cssom::editing_style).
+style = { path = "../../style/style" }
+cssom = { path = "../../dom/cssom" }

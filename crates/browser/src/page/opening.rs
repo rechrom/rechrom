@@ -148,6 +148,12 @@ pub(super) fn InstallRootDocumentInteraction(
         geometry: frame_client.clone(),
         controls: frame_client.clone(),
     });
+    // The main frame's identity and its tree's FrameHost.
+    if let Some(binding) =
+        super::frame_view_host::FrameViewHost::Binding(&state.FrameTree().main_frame)
+    {
+        interaction.Bind(interaction::mutation::InteractionBinding::FrameHost(binding));
+    }
     frame_client.InstallSelectControlHost(&interaction, &state.MainDocument());
     let focus_effect_state = Rc::downgrade(&state);
     let focus_effects: interaction::embedder::focus::FocusEffectEmitter =

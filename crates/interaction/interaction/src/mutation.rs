@@ -33,7 +33,10 @@ use interaction_input::base::time::time::TimeTicks;
 use interaction_input::public::common::input::web_mouse_event::WebMouseEvent;
 
 /// Identity of one LocalFrame: the Page frame tree's frame token.
-pub type InteractionFrameId = u64;
+pub use interaction_hit_testing::frame::InteractionFrameId;
+/// The construction values of `InteractionBinding::FrameHost` and
+/// `InteractionBinding::FrameClients`.
+pub use crate::frame_host::{FrameClients, FrameHostBinding};
 
 /// The input door: every outside input of one frame's Interaction, applied
 /// by `Interaction::Apply` in the order the Page receives it. Outputs leave
@@ -191,6 +194,15 @@ pub enum InteractionBinding {
     ),
     /// GestureManager's settings (gesture_manager.cc, from Settings).
     GestureSettings(GestureSettings),
+    /// The LocalFrame's identity and its frame tree's owner doors: the
+    /// lifecycle (Document::UpdateStyleAndLayout*, LocalFrameView::
+    /// UpdateLifecycleToPrePaintClean), the borrowed LocalFrameView, Layout
+    /// mutation, scroll routing, editing style and drag-image paint, and the
+    /// FrameTree (LocalFrame / LocalFrameView members in Blink).
+    FrameHost(FrameHostBinding),
+    /// The frame's ChromeClient (Page::GetChromeClient), LocalFrameClient
+    /// (LocalFrame::Client) and FrameScheduler (LocalFrame::GetFrameScheduler).
+    FrameClients(FrameClients),
 }
 
 /// The one injected service of `InteractionEngine::Advance`: what Blink runs
