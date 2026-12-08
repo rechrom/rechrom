@@ -95,7 +95,6 @@ impl LocalFrame {
             agent,
             self.domain.clone(),
             self.state.Identity(),
-            doc.constraints.clone(),
             super::local_frame_scroll::InteractionScrollOwner::new(self, doc),
             self.Page()
                 .expect("live Window Page")
@@ -118,11 +117,11 @@ impl LocalFrame {
     fn WindowInit(self: &Rc<Self>, doc: &Rc<FrameDocument>) -> WindowInit {
         let page = self.Page().expect("live Window Page");
         let environment = {
-            let constraints = doc.constraints.borrow();
+            let size = doc.view.layout_size.get();
             WindowEnvironment {
-                width: constraints.available_size.width,
-                height: constraints.available_size.height,
-                scale: constraints.device_pixel_ratio,
+                width: size.width,
+                height: size.height,
+                scale: page.FrameEnvironment().device_pixel_ratio,
                 preferred_color_scheme: Some(page.settings.preferred_color_scheme.get()),
                 forced_colors: Some(page.settings.forced_colors.get()),
                 prefers_reduced_motion: None,

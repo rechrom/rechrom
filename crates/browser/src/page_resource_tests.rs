@@ -191,7 +191,7 @@ fn body() {
     let resources = Rc::new(DocumentResourceFetcher::WithEngine(
         resource_engine,
         document.clone(),
-        constraints.clone(),
+        &layout::values::FrameEnvironment::FromConstraintSpace(&constraints.borrow()),
     ));
     let changed = document.clone();
     let bindings = Rc::new(RefCell::new(DOMJavaScriptBindings::new(
@@ -234,6 +234,9 @@ fn body() {
     resources.StartPendingFonts();
     resources.LoadPendingImages(&mut client);
     resources.LoadPendingFonts(&mut client);
+    // The fetcher keeps its own image catalog; the fixture Layout reads it
+    // through the constraint snapshot.
+    constraints.borrow_mut().images = resources.Images();
     crate::page::lifecycle::test_support::ResolveLayoutStyles(&mut document.borrow_mut(), &constraints.borrow());
     let mut layout_engine = crate::LayoutEngine::new(&crate::CreateLayoutRegistry());
     crate::page::lifecycle::test_support::LayoutPersistentDocument(

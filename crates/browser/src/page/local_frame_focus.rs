@@ -86,7 +86,8 @@ impl FrameDocument {
     /// own CSSFontSelector is kept (its StyleEngine created it).
     fn ApplyFrameMediaFacts(&self, environment: &super::frame_api::FrameStyleEnvironment) {
         let facts = crate::page::lifecycle::FrameMediaFactsFor(
-            &self.constraints.borrow(),
+            &self.view,
+            &environment.frame_environment,
             environment.preferred_color_scheme,
             environment.forced_colors,
         );

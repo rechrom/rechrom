@@ -127,6 +127,9 @@ pub(super) struct FrameStyleEnvironment {
     /// The main frame's current Document, whose CSSFontSelector every
     /// child Document shares.
     pub(super) main_document: Rc<FrameDocument>,
+    /// The Page's FrameEnvironment (Page::GetSettings and the device facts
+    /// every frame shares).
+    pub(super) frame_environment: std::sync::Arc<layout::values::FrameEnvironment>,
 }
 
 #[allow(non_snake_case)]
@@ -177,6 +180,7 @@ impl PageState {
         FrameStyleEnvironment {
             preferred_color_scheme: self.settings.preferred_color_scheme.get(),
             forced_colors: self.settings.forced_colors.get(),
+            frame_environment: self.FrameEnvironment(),
             main_document: self
                 .MainFrame()
                 .CurrentDocument()

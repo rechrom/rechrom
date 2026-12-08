@@ -46,15 +46,15 @@ impl VisualViewport {
     /// The visual viewport's geometry over the main frame's LayoutView and
     /// LocalFrameView size.
     pub(super) fn ViewportFacts(&self, main_frame: &local_frame::LocalFrame) -> Option<ViewportFacts> {
-        let page = main_frame.Page()?;
+        main_frame.Page()?;
         let main = main_frame.CurrentDocument()?;
         let layout = main.layout.borrow();
         let native = {
             let _document_lease = super::LeaseLayoutDocument(&main.document);
             layout.Query().PageScaleGeometry()?
         };
-        let constraints = page.constraints.borrow();
-        let viewport = constraints.viewport.as_ref()?;
+        // LocalFrameView::Size of the main frame.
+        let viewport = main_frame.View().layout_viewport.get()?;
         let frame_view_size = gfx::Size::new(viewport.size.width, viewport.size.height);
         Some(ViewportFacts {
             size: frame_view_size,
@@ -84,8 +84,7 @@ impl VisualViewport {
             return;
         };
         let size = {
-            let constraints = page.constraints.borrow();
-            let Some(viewport) = constraints.viewport.as_ref() else {
+            let Some(viewport) = main_frame.View().layout_viewport.get() else {
                 return;
             };
             gfx::Size::new(viewport.size.width, viewport.size.height)

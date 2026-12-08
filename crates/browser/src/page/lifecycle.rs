@@ -198,7 +198,7 @@ impl Page {
         let artifact = self.CurrentPaintArtifact().map(|artifact| Arc::clone(&artifact));
         if let Some(artifact) = artifact {
             let _trace = browser_tracing::span("lifecycle", "Page.PushPaintArtifactToCompositor");
-            self.state.PushPaintArtifactAfterLifecycle(&artifact)?;
+            self.state.widget.PushPaintArtifactAfterLifecycle(&artifact)?;
         }
         let _trace = browser_tracing::span("lifecycle", "Page.UpdateIntersections");
         self.state.FrameTree().UpdateIntersections()
@@ -492,7 +492,7 @@ impl Page {
         // when the object already needs a full paint-property update).
         let direct_compositor_ready = !self.state.paint_resources_dirty.get()
             && !self.state.paint_engine.borrow().AnimationTargetedNodes().is_empty()
-            && self.state.HasResidentPaintArtifact();
+            && self.state.widget.layer_tree.HasResidentPaintArtifact();
         trace.set("animation_direct_compositor_ready", direct_compositor_ready as u8 as f64);
         if !direct_compositor_ready {
             let _superseded = self
@@ -536,6 +536,8 @@ impl Page {
             // 2965-2975,3348).
             let directly_updated = self
                 .state
+                .widget
+                .layer_tree
                 .DirectlyUpdateCompositedAnimationProperties(&update);
             self.DidMutateMainCompositor()?;
             trace.set(
@@ -1014,7 +1016,7 @@ impl PageState {
     ) -> paint::PaintUpdateResult {
         let records = matches!(until, paint::Until::PaintRecorded);
         if !matches!(until, paint::Until::Paint) {
-            self.SyncVisualViewportPaintState();
+            self.visual_viewport.UpdatePaintPropertyNodesIfNeeded(self.MainFrame());
         }
         let main = self.MainDocument();
         let layout = main.layout.borrow();

@@ -282,7 +282,7 @@ impl Page {
                 .state
                 .interaction_engine
                 .HoverStateDirty(self.state.FrameTree().root);
-            if (std::mem::take(&mut self.hover_state_dirty) || scroll_hover_dirty) && self.active {
+            if (std::mem::take(&mut self.hover_state_dirty) || scroll_hover_dirty) && self.state.IsPageActive() {
                 if self.cursor_position.is_some() {
                     // This synthetic move deliberately bypasses the ordinary
                     // input lifecycle wrapper. A compositor scroll can retain

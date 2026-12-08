@@ -215,8 +215,8 @@ impl FrameDocument {
         FrameMediaFactsFor(
             &self.view,
             &page.FrameEnvironment(),
-            page.preferred_color_scheme.get(),
-            page.forced_colors.get(),
+            page.settings.preferred_color_scheme.get(),
+            page.settings.forced_colors.get(),
         )
     }
     /// The FontCache this Document's CSSFontSelector asks (its own for the
@@ -235,8 +235,8 @@ impl LocalFrame {
         Some(style::media_queries::MediaValuesCachedData::FromFrame(&FrameMediaFactsFor(
             &self.View(),
             &page.FrameEnvironment(),
-            page.preferred_color_scheme.get(),
-            page.forced_colors.get(),
+            page.settings.preferred_color_scheme.get(),
+            page.settings.forced_colors.get(),
         )))
     }
 }

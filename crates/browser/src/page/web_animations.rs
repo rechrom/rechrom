@@ -111,7 +111,7 @@ impl Page {
         );
         let mut mutated = false;
         for mutation in replacements.into_iter().chain(removals) {
-            mutated |= self.state.ApplySourcePropertyAnimation(mutation)?;
+            mutated |= self.state.widget.ApplySourcePropertyAnimation(mutation)?;
         }
         if mutated {
             self.DidMutateMainCompositor()?;
@@ -164,7 +164,7 @@ impl Page {
             mutation,
         } in starts
         {
-            if self.state.ApplySourcePropertyAnimation(mutation)? {
+            if self.state.widget.ApplySourcePropertyAnimation(mutation)? {
                 started.push((key, property, installation));
             }
         }

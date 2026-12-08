@@ -2052,24 +2052,6 @@ impl Page {
             .map(|_| ())
     }
 }
-// Font completion during a layout transaction cannot dispatch DOM listeners.
-struct LayoutFontResourceClient<'a> {
-    state: &'a PageState,
-}
-impl DocumentResourceFetcherClient for LayoutFontResourceClient<'_> {
-    fn HasJavaScript(&self) -> bool {
-        false
-    }
-    fn Host(&self) -> &dyn DocumentResourceHost {
-        &*self.state
-    }
-    fn DispatchImageEvent(&mut self, _: u64, _: bool) {
-        unreachable!("font completion cannot dispatch an image event");
-    }
-    fn DispatchStyleSheetEvent(&mut self, _: u64, _: String, _: bool) {
-        unreachable!("font completion cannot dispatch a stylesheet event");
-    }
-}
 impl Drop for Page {
     fn drop(&mut self) {
         self.state

@@ -280,15 +280,14 @@ impl local_frame::LocalFrame {
         // ConstraintSpace), into the frame by LocalFrameView::
         // ConvertFromRootFrame and the frame's layout-viewport scroll.
         let visible = {
-            let main = page.MainDocument();
-            let c = main.constraints.borrow();
+            let view = page.MainFrame().View();
+            let size = view.layout_size.get();
+            let viewport = view.layout_viewport.get();
             gfx::RectF::new(
                 gfx::PointF::default(),
                 gfx::SizeF::new(
-                    c.viewport
-                        .map_or(c.available_size.width as f32, |v| v.size.width as f32),
-                    c.viewport
-                        .map_or(c.available_size.height as f32, |v| v.size.height as f32),
+                    viewport.map_or(size.width as f32, |v| v.size.width as f32),
+                    viewport.map_or(size.height as f32, |v| v.size.height as f32),
                 ),
             )
         };
@@ -372,7 +371,7 @@ impl local_frame::LocalFrame {
         let scale = source::ClampedImageScale(
             natural,
             size,
-            doc.constraints.borrow().device_pixel_ratio as f32,
+            self.Page().map_or(1.0, |page| page.FrameEnvironment().device_pixel_ratio) as f32,
         );
         let nearest = matches!(
             facts.image_rendering,
@@ -420,9 +419,9 @@ impl local_frame::LocalFrame {
         label: &[u16],
     ) -> io::Result<Option<Arc<DragImageBitmap>>> {
         let page = self.Page().ok_or_else(|| io::Error::other("drag image of a detached frame"))?;
-        let scale = doc.constraints.borrow().device_pixel_ratio as f32;
+        let scale = page.FrameEnvironment().device_pixel_ratio as f32;
         let image = loop {
-            let result = doc.DocumentFontInputs().engine.with_mut(|engine| {
+            let result = doc.FontEngine().expect("Document FontCache").with_mut(|engine| {
                 source::CreateLinkDragImage(engine, url, label, scale)
             });
             match result {
@@ -433,8 +432,8 @@ impl local_frame::LocalFrame {
                 // FontCache's platform lookups complete through the Page's
                 // system-font provider (FontEngine::CompletePendingQueries).
                 font_engine::FontCompute::Pending(pending) => doc
-                    .DocumentFontInputs()
-                    .engine
+                    .FontEngine()
+                    .expect("Document FontCache")
                     .with_mut(|engine| {
                         engine.CompletePendingQueries(pending, &mut **page.system_fonts.borrow_mut())
                     })

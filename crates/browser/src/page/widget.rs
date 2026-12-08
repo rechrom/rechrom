@@ -531,6 +531,10 @@ impl LayerTreeView {
 
 /// WebFrameWidgetImpl / WidgetBase of the Page's local root.
 pub(super) struct WebFrameWidget {
+    /// WidgetBase::RequestAnimationAfterDelay / LayerTreeHost::
+    /// SetNeedsAnimate: an owner changed something the next main frame must
+    /// render (ChromeClient::ScheduleAnimation).
+    needs_begin_main_frame: Cell<bool>,
     /// WebFrameWidgetImpl::local_root_: the widget's local root LocalFrame
     /// (the main frame), bound when the Page creates it.
     local_root: RefCell<Weak<local_frame::LocalFrame>>,
@@ -579,6 +583,7 @@ impl WebFrameWidget {
         compositor_raster_executor: Arc<PageCompositorExecutor>,
     ) -> Self {
         Self {
+            needs_begin_main_frame: Cell::new(true),
             local_root: RefCell::new(Weak::new()),
             compositor_executor,
             compositor_raster_executor,
@@ -1607,7 +1612,7 @@ impl Page {
         let demand = compositor_demand
             || (self.IsRenderingReady()
                 && (self.MainThreadEventQueue().NeedsBeginFrame()
-                    || self.state.dirty.get()
+                    || self.state.widget.NeedsBeginMainFrame()
                     || self.hover_state_dirty
                     || (self.MainWindow().is_some()
                         && self.state.HasPendingScrollEvents())))
@@ -1857,5 +1862,23 @@ impl Page {
     /// immediately before the parent CompositorFrame that references them.
     pub fn TakeChildCompositorFrames(&self) -> Vec<PageChildCompositorFrame> {
         self.state.widget.TakeChildFrames()
+    }
+}
+
+#[allow(non_snake_case)]
+impl WebFrameWidget {
+    /// Whether the next main frame has work (WidgetBase's
+    /// SetNeedsAnimate / ScheduleAnimation request is pending).
+    pub(super) fn NeedsBeginMainFrame(&self) -> bool {
+        self.needs_begin_main_frame.get()
+    }
+    /// ChromeClient::ScheduleAnimation: the next main frame must run the
+    /// lifecycle.
+    pub(super) fn SetNeedsBeginMainFrame(&self) {
+        self.needs_begin_main_frame.set(true);
+    }
+    /// The main frame's lifecycle ran: the request is satisfied.
+    pub(super) fn ClearNeedsBeginMainFrame(&self) {
+        self.needs_begin_main_frame.set(false);
     }
 }

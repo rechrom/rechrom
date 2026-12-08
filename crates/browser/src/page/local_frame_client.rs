@@ -831,17 +831,9 @@ impl LocalFrame {
             ],
         );
         let document = Rc::new(DocumentEngine::FromHandle(created.document.clone()));
-        // The frame's LocalFrameView and its constraints survive its
-        // Documents.
-        let constraints = previous.constraints.clone();
-        let resources = FrameDocument::CreateFetcher(
-            self,
-            &document,
-            commit.resources.clone(),
-            constraints.clone(),
-        );
+        let resources = FrameDocument::CreateFetcher(self, &document, commit.resources.clone());
         let runtime = self
-            .PrepareDocument(document, resources, constraints, created.credentialless)
+            .PrepareDocument(document, resources, created.credentialless)
             .map_err(|error| io::Error::other(format!("{error:?}")))?;
         // The previous Document's EventHandler releases the widget's mouse
         // capture before it leaves.
@@ -904,7 +896,6 @@ impl LocalFrame {
             runtime.Resources().expect("a committed Document has its fetcher"),
             runtime.Window().map(|window| window.LoaderServices()),
             Rc::downgrade(self),
-            runtime.constraints.clone(),
         )
     }
 }
@@ -912,14 +903,13 @@ impl LocalFrame {
 /// The committed Document's parser services, for any frame: its
 /// ResourceFetcher, its Window's script services (none without scripting),
 /// and HTMLLinkElement's render-blocking media evaluation over the frame's
-/// ConstraintSpace with the Page's color-scheme and forced-colors state (the
+/// media values (LocalFrame::MediaValues) with the Page's color-scheme and forced-colors state (the
 /// same evaluator style resolution uses).
 fn FrameDocumentServices(
     document: Rc<RefCell<DOM>>,
     resources: Rc<DocumentResourceFetcher>,
     scripts: Option<LoaderScriptServices>,
     frame: Weak<LocalFrame>,
-    constraints: Rc<RefCell<ConstraintSpace>>,
 ) -> LoaderDocumentServices {
     LoaderDocumentServices {
         document,
@@ -927,15 +917,9 @@ fn FrameDocumentServices(
             resources,
             scripts,
             render_blocking_media_matches: Rc::new(move |condition| {
-                let Some(page) = frame.upgrade().and_then(|frame| frame.Page()) else {
+                let Some(values) = frame.upgrade().and_then(|frame| frame.MediaValues()) else {
                     return false;
                 };
-                let constraints = constraints.borrow();
-                let values = crate::page::lifecycle::frame_step::MediaValuesForLayout(
-                    &constraints,
-                    page.settings.preferred_color_scheme.get(),
-                    page.settings.forced_colors.get(),
-                );
                 let evaluator =
                     style::parsed_style_sheet::CachedMediaQueryEvaluator::FromCachedData(&values);
                 let queries = style::parser::media_query_parser::ParseMediaQuerySet(condition);

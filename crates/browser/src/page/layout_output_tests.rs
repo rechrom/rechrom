@@ -119,17 +119,17 @@ fn empty_animation_tick_same_scroll_same_interaction_and_failed_resource_keep_la
             &mut |_, _| panic!("unexpected image callback"),
         );
         assert_eq!(before, held(&state));
-        state.TickAnimations(AnimationTick {
+        state.MainFrame().ApplyAnimationTick(AnimationTick {
             monotonic_time: 1.,
             ..Default::default()
         });
-        state.SetScrollOffset(ScrollMutation {
+        state.MainFrame().SetScrollOffset(ScrollMutation {
             target_node_id: node,
             offset: Offset::default(),
             scroll_type:
                 layout_style::style::scroll_enums::mojom::blink::ScrollType::kProgrammatic,
         });
-        state.SetUserInteractionState(
+        state.MainFrame().ApplyUserInteractionState(
             InteractionStateMutation::default(),
         );
         document_resources::DocumentResourceHost::DidFailResource(&*state, "", "");
@@ -208,7 +208,7 @@ fn changed_scroll_animation_viewport_font_and_image_invalidate_layout() {
         let scroller = id(&state, "s");
         let node = id(&state, "b");
         let y = geometry(&state, node)[0].y;
-        state.SetScrollOffset(ScrollMutation {
+        state.MainFrame().SetScrollOffset(ScrollMutation {
             target_node_id: scroller,
             offset: Offset { x: 0., y: 10. },
             scroll_type:
@@ -216,7 +216,7 @@ fn changed_scroll_animation_viewport_font_and_image_invalidate_layout() {
         });
         assert!(layout_invalidated(&state));
         assert_eq!(geometry(&state, node)[0].y, y - 10.);
-        state.TickAnimations(AnimationTick {
+        state.MainFrame().ApplyAnimationTick(AnimationTick {
             monotonic_time: 1.,
             samples: vec![AnimationStyleSample {
                 node_id: node,
@@ -322,6 +322,7 @@ fn completed_frame_retains_layout_output_without_a_second_measurement_layout() {
         assert_eq!(geometry(&page.state, node)[0].width, 40.);
         // An effective CSSOM change must still invalidate the shared frame.
         page.state
+            .MainFrame()
             .AddParsedStyleSheet(document_resources::CSSOMMutation {
                 style_sheet: style::ParseCSS("#b {width:42px!important}"),
                 base_url: "https://fixture.test/".into(),

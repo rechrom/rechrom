@@ -361,7 +361,7 @@ impl URLLoader for NoNetwork {
 impl Page {
     /// A scriptless Page over `constraints` with no network and the null
     /// host client (unit fixtures of the Page's owners).
-    pub(super) fn ForTesting(constraints: ConstraintSpace) -> Self {
+    pub(super) fn ForTesting(constraints: layout::values::ConstraintSpace) -> Self {
         let registry = crate::CreateLayoutRegistry();
         Self::Create(
             Rc::new(RefCell::new(NoNetwork)),

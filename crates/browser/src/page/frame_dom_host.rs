@@ -35,7 +35,6 @@ fn UpdateStyleAndLayoutForNode(doc: &FrameDocument, id: u64) -> bool {
 /// `frame` of `domain`, in the Agent `agent` (whose Window registry converts
 /// and projects WebIDL Window values, V8Window::ToWrappable / DOMWindow::
 /// Wrap).
-/// - `constraints`: the frame's ConstraintSpace (LocalFrame::LayoutZoomFactor).
 /// - `scroll`: the frame's scroll owner (its ScrollableAreas'
 ///   ProgrammaticScrollAnimators).
 /// - `event_clock`: the Page's event time domain.
@@ -47,7 +46,6 @@ pub(super) fn FrameWindowDOMHost(
     agent: &Rc<script_runner::window_agent::WindowAgent>,
     domain: Weak<FrameTree>,
     frame: u64,
-    constraints: Rc<RefCell<ConstraintSpace>>,
     scroll: InteractionScrollOwner,
     event_clock: Rc<dyn interaction::events::EventClock>,
     invalidate: Rc<dyn Fn(LifecycleInvalidation)>,
@@ -60,8 +58,8 @@ pub(super) fn FrameWindowDOMHost(
         animation: Some(super::web_animations::CreateFrameAnimationHost(&doc)),
         project_window_view: Some(agent.WindowViewProjector()),
         read_layout_zoom: Some({
-            let constraints = constraints.clone();
-            Rc::new(move || constraints.borrow().layout_zoom_factor as f32)
+            let doc = Rc::downgrade(&doc);
+            Rc::new(move || doc.upgrade().map_or(1.0, |doc| FrameLayoutZoomFactor(&doc)) as f32)
         }),
         retain_drag_image: Some(Rc::new(drag_image::RetainImageResource)),
         read_document_focus: Some(Rc::new(move |identity| {
@@ -158,7 +156,6 @@ pub(super) fn FrameWindowDOMHost(
         }),
         read_viewport_scroll: Some({
             let doc = doc.clone();
-            let constraints = constraints.clone();
             Box::new(move || {
                 // Assembly only: Layout supplies its viewport range and the
                 // LayoutView's PaintLayerScrollableArea its offset (the
@@ -182,7 +179,7 @@ pub(super) fn FrameWindowDOMHost(
                         .unwrap_or_default(),
                     minimum: range.minimum,
                     maximum: range.maximum,
-                    layout_zoom_factor: constraints.borrow().layout_zoom_factor,
+                    layout_zoom_factor: FrameLayoutZoomFactor(&doc),
                     smooth_behavior: native.GetScrollBehavior().value() == 2,
                     snap: !native.GetScrollSnapType().is_none,
                 })
@@ -223,7 +220,7 @@ pub(super) fn FrameWindowDOMHost(
             if !UpdateStyleAndLayoutForNode(&doc, id) {
                 return Vec::new();
             }
-            let frame_layout_zoom = constraints.borrow().layout_zoom_factor as f32;
+            let frame_layout_zoom = FrameLayoutZoomFactor(&doc) as f32;
             let standardized_browser_zoom = doc
                 .document
                 .borrow()
@@ -251,4 +248,12 @@ pub(super) fn FrameWindowDOMHost(
         })),
         ..Default::default()
     }
+}
+
+/// LocalFrame::LayoutZoomFactor of `doc`'s frame: the Page's
+/// FrameEnvironment zoom (1 for a Document that left its Page).
+fn FrameLayoutZoomFactor(doc: &FrameDocument) -> f64 {
+    doc.Frame()
+        .and_then(|frame| frame.Page())
+        .map_or(1.0, |page| page.FrameEnvironment().layout_zoom_factor)
 }

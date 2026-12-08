@@ -178,7 +178,7 @@ impl Page {
                 );
             }
         }
-        let preferred_color_scheme = match self.state.preferred_color_scheme.get() {
+        let preferred_color_scheme = match self.state.settings.preferred_color_scheme.get() {
             PreferredColorScheme::kDark => 1,
             _ => 0,
         };
@@ -232,7 +232,7 @@ impl Page {
         if requirements.is_empty() {
             return Ok(false);
         }
-        let preferred_color_scheme = match self.state.preferred_color_scheme.get() {
+        let preferred_color_scheme = match self.state.settings.preferred_color_scheme.get() {
             PreferredColorScheme::kDark => 1,
             _ => 0,
         };
