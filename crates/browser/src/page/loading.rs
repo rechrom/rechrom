@@ -125,8 +125,6 @@ impl Page {
         }
         self.hover_state_dirty = self.cursor_position.is_some();
         self.state.widget.DidCommitNavigation();
-        self.editing_paint_dirty = false;
-        self.document_image_environment_dirty = false;
     }
     /// Each local frame Document's FontFaceSet effects (FontFaceSetDocument:
     /// its tasks, layout checks and face changes run against that frame's

@@ -1410,11 +1410,6 @@ pub struct Page {
     // Blink's MouseEventManager marks hover dirty after layout and resolves it
     // from the last native mouse position at the next BeginMainFrame.
     hover_state_dirty: bool,
-    editing_paint_dirty: bool,
-    // ImageResourceObserver::ImageChanged can invalidate native display-item
-    // clients without producing a DOM style impact. Keep that lifecycle proof
-    // separate from resource-catalog publication and editing invalidation.
-    document_image_environment_dirty: bool,
 }
 /// Read-only copied owner statistics. Requested capacities overlap across
 /// shared owners and cannot be summed into process RSS.
@@ -1672,7 +1667,9 @@ impl Page {
                     .borrow_mut()
                     .Resources()
                     .NotifyDocumentImageEnvironmentChanged(&images);
-                self.document_image_environment_dirty |= invalidated != 0;
+                if invalidated != 0 {
+                    frame.ApplyInvalidation(foundation::LifecycleInvalidation::PAINT);
+                }
             }
             self.state.UpdateFrameEnvironment(|environment| {
                 environment.preferred_color_scheme =

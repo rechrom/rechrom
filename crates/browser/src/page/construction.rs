@@ -94,8 +94,6 @@ impl Page {
             painted_sequence: None,
             cursor_position: None,
             hover_state_dirty: false,
-            editing_paint_dirty: false,
-            document_image_environment_dirty: false,
         }
     }
 }

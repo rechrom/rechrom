@@ -136,7 +136,11 @@ fn empty_animation_tick_same_scroll_same_interaction_and_failed_resource_keep_la
         state.MainFrame().ApplyUserInteractionState(
             InteractionStateMutation::default(),
         );
-        document_resources::DocumentResourceHost::DidFailResource(&*state, "", "");
+        document_resources::DocumentResourceHost::DidFailResource(
+            &super::frame_resources::FrameResourceHost::For(&state.MainFrame().CurrentDocument().unwrap()),
+            "",
+            "",
+        );
         assert_eq!(before, held(&state));
         assert_eq!(geometry(&state, node), expected);
     });
@@ -256,7 +260,7 @@ fn changed_scroll_animation_viewport_font_and_image_invalidate_layout() {
             });
         }
         let invalidation = main_document(&state).document.borrow_mut().FontsNeedUpdate();
-        state.ApplyInvalidation(invalidation);
+        state.MainFrame().ApplyInvalidation(invalidation);
         assert!(layout_invalidated(&state));
         assert!(
             !styles_resolved(&state),
@@ -288,7 +292,7 @@ fn changed_scroll_animation_viewport_font_and_image_invalidate_layout() {
             },
             None,
         );
-        state.ApplyInvalidation(invalidation);
+        state.MainFrame().ApplyInvalidation(invalidation);
         assert!(layout_invalidated(&state));
     });
 }

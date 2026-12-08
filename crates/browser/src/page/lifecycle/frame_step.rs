@@ -361,9 +361,12 @@ impl PageState {
                 doc.view.DidLayout();
                 // FontFaceSetDocument's ready font responses; an outstanding
                 // load never waits here.
-                let completed = doc
-                    .Resources()
-                    .map_or(0, |resources| resources.PollPendingFonts(&mut doc.LayoutResourceClient()));
+                let completed = match (doc.Resources(), frame.CurrentDocument()) {
+                    (Some(resources), Some(current)) => {
+                        resources.PollPendingFonts(&mut current.LayoutResourceClient())
+                    }
+                    _ => 0,
+                };
                 if completed == 0 {
                     break;
                 }

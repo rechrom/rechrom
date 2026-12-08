@@ -28,7 +28,7 @@ impl Page {
             // lifecycle; a composition-only or caret-only change can be the
             // first work for the next visual update, as FrameCaret and
             // LayoutSelection schedule it in Blink.
-            self.editing_paint_dirty = true;
+            self.state.paint_resources_dirty.set(true);
             self.RequestBeginFrameIfNeeded();
         }
     }

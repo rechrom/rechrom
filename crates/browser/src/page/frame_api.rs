@@ -151,17 +151,6 @@ impl PageState {
     pub(crate) fn WindowAgent(&self) -> Option<&Rc<script_runner::window_agent::WindowAgent>> {
         self.window_agent.as_ref()
     }
-    /// Page::MainFrame()->GetDocument(): the main frame's current Document.
-    /// The main frame always has one once the Page is constructed (its
-    /// initial empty Document); a commit swaps it in place
-    /// (LocalFrame::InstallPreparedDocument). Kept for the lifecycle files
-    /// only; the Page's host doors read `Page::MainDocument`.
-    pub(crate) fn MainDocument(&self) -> Rc<FrameDocument> {
-        self.local_frames
-            .main_frame
-            .CurrentDocument()
-            .expect("the main frame has a current Document")
-    }
     /// Whether `document` is the main frame's current Document.
     pub(crate) fn IsMainDocument(&self, document: &FrameDocument) -> bool {
         self.local_frames

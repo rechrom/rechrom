@@ -190,7 +190,7 @@ impl FrameTree {
     /// The non-throttled child LocalFrameViews the local-root Paint walks
     /// (ForAllNonThrottledLocalFrameViews), in tree order, after the
     /// lifecycle laid each one out (PageState::
-    /// UpdateChildFramesStyleAndLayout); this lays nothing out. Each view's
+    /// UpdateStyleAndLayoutRecursive); this lays nothing out. Each view's
     /// rect in its parent is updated on the way (FrameView::
     /// UpdateViewportIntersection, local_frame_view.cc:4220-4254). Only
     /// source owners travel to the Paint pass.
