@@ -1723,6 +1723,10 @@ impl FontEngine {
     }
 }
 
+/// FontCache's platform half: completion of recorded system-font misses
+/// through the embedding's provider (R11).
+mod system_completion;
+
 /// Trace category `font_engine` (AGENTS.md 1.3): the `FontEngine.*` spans and
 /// the per-frame counters behind `FontEngineMetrics`.
 ///

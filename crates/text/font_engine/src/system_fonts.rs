@@ -86,6 +86,17 @@ pub trait SystemFontProvider {
     fn SetContextVersion(&mut self, _version: FontContextVersion) {}
 }
 
+/// What `FontEngine::CompleteSystemQueries` changed. `changed`: the
+/// canonical face catalog or the collector's matching revision moved, so
+/// shaped text must be redone; `bindings_changed`: existing primary Font
+/// bindings must be rebuilt (StyleEngine::FontsNeedUpdate,
+/// core/css/style_engine.cc), not only reshaped.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FontCompletion {
+    pub changed: bool,
+    pub bindings_changed: bool,
+}
+
 /// Per-layout-pass outbox. This is a pure cache-miss channel, never an OS
 /// callback. The host drains it before publishing a provisional layout.
 #[derive(Clone, Default)]
