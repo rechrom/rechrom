@@ -1038,7 +1038,7 @@ impl LayerTreeHostClient for WidgetClient<'_> {
                 .is_empty()
         }) {
             self.page.InvalidateLayoutOutput();
-            self.page.ScheduleScrollOnlyUpdate();
+            self.page.ScheduleFrame();
             self.commit_scroll_offsets = true;
         }
     }
@@ -1572,7 +1572,7 @@ impl Page {
         // while its resident compositor reports NeedsBeginFrames().  Only the
         // in-Page compositor needs this document-side forwarding path.
         let compositor_demand = !self.state.widget.IsExternal()
-            && self.frame.is_some()
+            && self.HasPresentedFrame()
             && self.state.widget.PresenterNeedsBeginFrames();
         let demand = compositor_demand
             || (self.IsRenderingReady()

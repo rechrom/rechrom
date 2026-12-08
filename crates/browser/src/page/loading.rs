@@ -126,7 +126,7 @@ impl Page {
             self.previous_document_frame_sequence = sequence;
         }
         self.hover_state_dirty = self.cursor_position.is_some();
-        self.wheel_scroll_active = false;
+        self.state.widget.DidCommitNavigation();
         self.editing_paint_dirty = false;
         self.document_image_environment_dirty = false;
     }

@@ -110,8 +110,7 @@ impl Page {
     pub(super) fn RecomputeMouseHoverStateWithoutLifecycle(&mut self) -> io::Result<()> {
         self.EnsureInteractionScrollOwners();
         let frame = self
-            .frame
-            .as_ref()
+            .PresentedFrame()
             .ok_or_else(|| io::Error::other("cannot update hover before the first frame"))?;
         let fragments = PaintFragmentCursor::FromHandle(&frame.fragments);
         self.RootFrameInputTurn(
@@ -147,7 +146,7 @@ impl Page {
         browser_gesture_dispatched: bool,
     ) -> io::Result<::interaction::output::InteractionResult> {
         if let interaction::input_events::InputEvent::Gesture(gesture) = input {
-            if self.external_compositor && !browser_gesture_dispatched {
+            if self.state.widget.IsExternal() && !browser_gesture_dispatched {
                 self.state
                     .PostCompositorTask(CompositorThreadTask::Gesture(gesture.clone()));
                 return Ok(interaction::output::InteractionResult::default());
@@ -189,13 +188,11 @@ impl Page {
             // disposition.  DOM dispatch must observe that same event without
             // injecting its delta into cc a second time; the later typed
             // ScrollOffsetChanged acknowledgement reflects the actual result.
-            if !self.external_compositor
+            if !self.state.widget.IsExternal()
                 && !wheel.compositor_owned
                 && wheel.compositor_ack.is_empty()
             {
-                compositor_wheel = self.state.WithResidentSynchronousPresenter(
-                    |presenter, main| presenter.Wheel(main, wheel),
-                )?;
+                compositor_wheel = self.SynchronousCompositorWheel(wheel)?;
                 wheel.compositor_owned = compositor_wheel.compositor_owned;
                 wheel.compositor_nonblocking = compositor_wheel.dom_ack.is_none();
                 if let Some(request) = compositor_wheel.dom_ack {
@@ -207,8 +204,7 @@ impl Page {
 
         self.EnsureInteractionScrollOwners();
         let frame = self
-            .frame
-            .as_ref()
+            .PresentedFrame()
             .ok_or_else(|| io::Error::other("cannot dispatch input before the first frame"))?;
         let fragments = PaintFragmentCursor::FromHandle(&frame.fragments);
         let result = self
@@ -249,7 +245,7 @@ impl Page {
         if !result.default_prevented {
             if let ::interaction::input_events::InputEvent::Wheel(_) = &routed_input {
                 if compositor_wheel.compositor_owned {
-                    self.ApplyCompositorWheelEffects(compositor_wheel.effects)?;
+                    self.FindScrollTargetsOnMainThread(compositor_wheel.effects)?;
                     if compositor_wheel.submitted {
                         self.PresentCompositorOnlyFrame();
                     }
@@ -260,7 +256,7 @@ impl Page {
             // Production queued wheels ACK each original callback through
             // MainThreadEventQueue, including a detached/no-consumer packet.
             // Inline/direct ingress creates its cc request here instead.
-            if packet.is_none() || !self.external_compositor {
+            if packet.is_none() || !self.state.widget.IsExternal() {
                 for acknowledgement in
                     ::interaction::output::WheelDOMAcknowledgements(wheel, result.default_prevented)
                 {

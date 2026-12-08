@@ -79,41 +79,33 @@ impl LocalFrame {
 }
 
 impl FrameDocument {
-    /// This frame's MediaValues under the Page's color-scheme and
-    /// forced-colors preferences.
-    fn FrameMediaValues(
-        &self,
-        preferred_color_scheme: PreferredColorScheme,
-        forced_colors: ForcedColors,
-    ) -> style::media_queries::media_values_cached::MediaValuesCachedData {
-        crate::page::lifecycle::style_step::MediaValuesForLayout(
+    /// StyleEngine::MediaQueryAffectingValueChanged with this frame's media
+    /// facts (Document::MediaQueryAffectingValueChanged, core/dom/
+    /// document.cc:1204-1211): the frame's LayoutTheme and MediaValues under
+    /// the Page's color-scheme and forced-colors preferences. The Document's
+    /// own CSSFontSelector is kept (its StyleEngine created it).
+    fn ApplyFrameMediaFacts(&self, environment: &super::frame_api::FrameStyleEnvironment) {
+        let facts = crate::page::lifecycle::FrameMediaFactsFor(
             &self.constraints.borrow(),
-            preferred_color_scheme,
-            forced_colors,
-        )
+            environment.preferred_color_scheme,
+            environment.forced_colors,
+        );
+        let invalidation = self.style.borrow_mut().Apply(
+            &mut self.document.borrow_mut(),
+            style::mutation::StyleMutation::FrameMediaChanged(&facts),
+        );
+        // The frame's next style update recalcs.
+        if invalidation.style {
+            self.document.borrow().GetDocument().Lifecycle().ScheduleVisualUpdate();
+        }
     }
     /// StyleEngine::StyleEngine / the Document attaching to this frame: bind
-    /// the Page's CSSFontSelector and this frame's LayoutTheme and MediaValues
-    /// (crate::page::lifecycle::style_step::AttachStyleEnvironment).
+    /// this frame's LayoutTheme and MediaValues.
     pub(super) fn AttachStyleEnvironment(
         &self,
         environment: &super::frame_api::FrameStyleEnvironment,
     ) {
-        let media = self.FrameMediaValues(
-            environment.preferred_color_scheme,
-            environment.forced_colors,
-        );
-        let invalidation = crate::page::lifecycle::style_step::AttachStyleEnvironment(
-            &mut self.style.borrow_mut(),
-            &mut self.document.borrow_mut(),
-            &self.constraints.borrow(),
-            media,
-            environment.main_document.StyleFontMetrics(),
-        );
-        // The frame's next style update recalcs (PageState::UpdateFrameStyle).
-        if invalidation.style {
-            self.styles_resolved.set(false);
-        }
+        self.ApplyFrameMediaFacts(environment);
     }
     /// Document::MediaQueryAffectingValueChanged (core/dom/document.cc:1204-1211) for
     /// this frame's Document.
@@ -121,19 +113,7 @@ impl FrameDocument {
         &self,
         environment: &super::frame_api::FrameStyleEnvironment,
     ) {
-        let media = self.FrameMediaValues(
-            environment.preferred_color_scheme,
-            environment.forced_colors,
-        );
-        let invalidation = crate::page::lifecycle::style_step::MediaQueryAffectingValueChanged(
-            &mut self.style.borrow_mut(),
-            &mut self.document.borrow_mut(),
-            media,
-        );
-        // The frame's next style update recalcs (PageState::UpdateFrameStyle).
-        if invalidation.style {
-            self.styles_resolved.set(false);
-        }
+        self.ApplyFrameMediaFacts(environment);
     }
 }
 

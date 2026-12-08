@@ -31,7 +31,7 @@ impl FrameDocument {
         let media_frame = Rc::downgrade(frame);
         resources.SetResponsiveImageSelector(Rc::new(move |document, node, constraints, is_loaded| {
             let page = media_frame.upgrade()?.Page()?;
-            let media = crate::page::lifecycle::style_step::MediaValuesForLayout(
+            let media = crate::page::lifecycle::frame_step::MediaValuesForLayout(
                 constraints,
                 page.preferred_color_scheme.get(),
                 page.forced_colors.get(),
@@ -46,7 +46,7 @@ impl FrameDocument {
         let media_frame = Rc::downgrade(frame);
         resources.SetPreloadImageSelector(Rc::new(move |input, constraints, is_loaded| {
             let page = media_frame.upgrade()?.Page()?;
-            let media = crate::page::lifecycle::style_step::MediaValuesForLayout(
+            let media = crate::page::lifecycle::frame_step::MediaValuesForLayout(
                 constraints,
                 page.preferred_color_scheme.get(),
                 page.forced_colors.get(),
@@ -62,7 +62,7 @@ impl FrameDocument {
             let Some(page) = media_frame.upgrade().and_then(|frame| frame.Page()) else {
                 return false;
             };
-            let media = crate::page::lifecycle::style_step::MediaValuesForLayout(
+            let media = crate::page::lifecycle::frame_step::MediaValuesForLayout(
                 constraints,
                 page.preferred_color_scheme.get(),
                 page.forced_colors.get(),
@@ -192,8 +192,9 @@ impl FrameDocument {
             .unwrap_or_default();
         let resolve_styles = || {
             if rendering_opportunity {
-                if let Some(page) = &page {
-                    page.ResolveStyles();
+                if let (Some(page), Some(frame)) = (&page, &frame) {
+                    // Document::UpdateStyleAndLayoutTree for this frame.
+                    page.UpdateStyleAndLayoutTree(frame.state.Identity());
                 }
             }
         };

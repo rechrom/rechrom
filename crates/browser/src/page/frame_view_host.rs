@@ -90,7 +90,7 @@ fn InvalidateCompositedScrollbarPaint(frame: &LocalFrame, element: foundation::C
 fn PageView(frame: &LocalFrame) -> Option<PageViewState> {
     let page = frame.Page()?;
     let (page_scale, visual_viewport_offset, page_scalable) = {
-        let zoom = page.web_view_zoom.borrow();
+        let zoom = page.visual_viewport.zoom.borrow();
         let settings = zoom.Settings();
         (
             zoom.Scale(),
@@ -145,7 +145,7 @@ fn PageView(frame: &LocalFrame) -> Option<PageViewState> {
     let visual_viewport_max_scroll_offset = if page_scalable || page_scale != 1.0 {
         page.PageScaleViewportFacts()
             .and_then(|facts| {
-                page.web_view_zoom
+                page.visual_viewport.zoom
                     .try_borrow()
                     .ok()
                     .map(|zoom| zoom.MaximumScrollOffset(&facts))
@@ -195,7 +195,7 @@ pub(super) fn PreparePrePaintClean(frame: &LocalFrame) -> Result<(), FrameViewEr
     }
     // The same synchronous lifecycle barrier used by native geometry
     // bindings completes before borrowing a source output or running JS.
-    state.EnsureLayoutOutput();
+    let _ = state.UpdateStyleAndLayoutForFrame(state.FrameTree().root);
     // LayoutView::HitTest updates the LocalFrameView lifecycle to
     // PrePaintClean before its resident layer query.
     super::lifecycle::UpdateLifecycleToPrePaintClean(&state).ok_or(FrameViewError::NoLayout)?;
@@ -239,17 +239,8 @@ pub(super) fn UpdateStyleAndLayoutTreeForNode(frame: &LocalFrame, doc: &FrameDoc
             false,
         )
     };
-    state.ResolveStyles();
-    {
-        let mut layout = doc.layout.borrow_mut();
-        let mut document = doc.document.borrow_mut();
-        crate::page::lifecycle::layout_step::SynchronizeLayoutTreeWithEngine(
-            &mut layout,
-            &mut document,
-            &doc.interaction_state.borrow(),
-            &state.constraints.borrow(),
-        );
-    }
+    // Document::UpdateStyleAndLayoutTree for the selection's frame.
+    state.UpdateStyleAndLayoutTree(frame.state.Identity());
     dom::attribute_lifecycle::DrainAttributeLifecycle(&doc.document.Handle());
     doc.document
         .borrow_mut()
@@ -351,12 +342,11 @@ impl FrameHost for FrameViewHost {
             let dom_document = dom_ref.GetDocument();
             let style_state = dom_document.StyleState();
             let clean = !page.dirty.get()
-                && doc.styles_resolved.get()
-                && style_state.impact.IsEmpty()
                 && !style_state.all_dirty
                 && style_state.changes.is_empty()
                 && style_state.dirty_style_elements.is_empty()
-                && doc.layout_revision.get() == Some(dom_ref.GetMeasurementGeometryRevision());
+                && page.FrameStyleAndImpactClean(&doc)
+                && page.AllFramesPaintClean();
             if clean {
                 dom_document
                     .CollectionMembershipKey()

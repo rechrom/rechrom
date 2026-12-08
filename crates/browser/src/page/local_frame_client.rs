@@ -414,8 +414,6 @@ impl ScriptLoadClient for FrameScriptLoadClient {
         // borrow: the Document's style and layout are dirty, and its
         // allocation/attribute lifecycle effects complete before the
         // scheduler admits queued parser or async scripts.
-        runtime.layout_revision.set(None);
-        runtime.styles_resolved.set(false);
         runtime.MarkResourceReferencesDirty(super::ResourceReferenceDirty::ALL);
         if let Ok(owner) = runtime.document.Handle().try_borrow() {
             let lifecycle = owner.GetDocument().Lifecycle();
@@ -452,7 +450,6 @@ impl ScriptLoadClient for FrameScriptLoadClient {
         // A stylesheet first invalidates computed style. Whether it also
         // invalidates geometry is decided by the computed-style diff, as in
         // Blink's style/layout lifecycle split.
-        runtime.styles_resolved.set(false);
         runtime.MarkResourceReferencesDirty(super::ResourceReferenceDirty::ALL);
         if let Ok(owner) = runtime.document.Handle().try_borrow() {
             owner.GetDocument().Lifecycle().ScheduleVisualUpdate();
@@ -981,7 +978,7 @@ fn FrameDocumentServices(
                     return false;
                 };
                 let constraints = constraints.borrow();
-                let values = crate::page::lifecycle::style_step::MediaValuesForLayout(
+                let values = crate::page::lifecycle::frame_step::MediaValuesForLayout(
                     &constraints,
                     page.preferred_color_scheme.get(),
                     page.forced_colors.get(),

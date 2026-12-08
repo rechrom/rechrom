@@ -790,3 +790,18 @@ pub(super) fn CommitRetainedPaintLifecycle(lifecycle: &dom::document_lifecycle::
         lifecycle.AdvanceTo(PaintClean);
     }
 }
+
+/// MediaValuesCachedData for a frame (MediaValuesCachedData::FromFrame over
+/// the frame's FrameMediaFacts), for the resource selectors that evaluate
+/// media against a frame's ConstraintSpace.
+pub(crate) fn MediaValuesForLayout(
+    constraints: &ConstraintSpace,
+    preferred_color_scheme: style::PreferredColorScheme,
+    forced_colors: style::media_queries::forced_colors::ForcedColors,
+) -> style::media_queries::MediaValuesCachedData {
+    style::media_queries::MediaValuesCachedData::FromFrame(&FrameMediaFactsFor(
+        constraints,
+        preferred_color_scheme,
+        forced_colors,
+    ))
+}

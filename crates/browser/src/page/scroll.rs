@@ -103,18 +103,15 @@ impl Page {
     /// draw advances frame-token/submission state, not the source-frame
     /// number owned by the last main-thread commit.
     pub(super) fn PresentCompositorOnlyFrame(&mut self) {
-        let Some(frame) = self.frame.as_mut() else {
+        // The presented frame reflects the widget's processed compositor
+        // scroll generation (PresentedFrame reads it).
+        let Some(frame) = self.PresentedFrame() else {
             return;
         };
-        frame.compositor_scroll_sequence = self
-            .state
-            .widget
-            .processed_compositor_scroll_sequence
-            .get();
         let Some(artifact) = self.state.CurrentPaintArtifact() else {
             return;
         };
-        self.state.view_client.borrow_mut().DidPresentFrame(frame, &artifact);
+        self.state.view_client.borrow_mut().DidPresentFrame(&frame, &artifact);
     }
 
     /// The test presenter's InputHandlerProxy::HandleInputEventWithLatencyInfo

@@ -95,9 +95,6 @@ impl Page {
             painted_sequence: None,
             cursor_position: None,
             hover_state_dirty: false,
-            wheel_scroll_active: false,
-            external_compositor: false,
-            processed_compositor_scroll_sequence: 0,
             active: true,
             active_state_published: false,
             editing_paint_dirty: false,
@@ -132,7 +129,6 @@ impl PageState {
         } else {
             PreferredColorScheme::kLight
         };
-        let visual_viewport_identity = foundation::NewUniqueObjectId();
         let compositor_executor = Arc::new(PageCompositorExecutor::new(
             compositor_executors.0.clone(),
         ));
@@ -163,38 +159,17 @@ impl PageState {
             )
         });
         let state = Rc::new_cyclic(|page: &Weak<Self>| Self {
-            web_view_zoom: Default::default(),
             plugins: Default::default(),
             system_cursor_size_dip: Cell::new(None),
             // The Frame tree lives for the Page; navigations replace only a
             // frame's Document.
             local_frames: local_frame::FrameTree::new(page.clone()),
             window_agent,
-            visual_viewport_identity,
             compositor_executor,
             compositor_raster_executor,
             raster_engine,
-            external_presentation: Cell::new(false),
-            proxy_main: Default::default(),
-            proxy_main_state: Default::default(),
-            layerize: Default::default(),
-            main_property_tree_features: Default::default(),
-            main_compositor_shut_down: Cell::new(false),
-            pending_main_compositor_visible: Cell::new(None),
-            main_compositor_mutated_outside_lifecycle: Cell::new(false),
-            in_main_compositor_frame: Cell::new(false),
-            main_compositor_effects: RefCell::new(Vec::new()),
-            compositor_task_runner: RefCell::new(CompositorTaskRunner::default()),
-            compositor_input_blocking_task_runner: RefCell::new(None),
-            compositor_local_surface_id: Cell::new(None),
-            compositor_surface_parameters: Cell::new(None),
-            compositor_page_scale: Cell::new((1.0, 1.0, 1.0)),
-            pushed_paint_artifact: RefCell::new(None),
-            compositor_input_scale: Cell::new(1.0),
-            video_surfaces: RefCell::new(HashMap::new()),
-            video_frame_token: Cell::new(0),
-            outbound_child_frames: RefCell::new(Default::default()),
-            synchronous_presenter: RefCell::new(None),
+            widget: widget::WebFrameWidget::new(),
+            visual_viewport: visual_viewport::VisualViewport::new(),
             constraints: constraints.clone(),
             platform_fonts,
             // The host's one object serves as the Page's ChromeClient and,
@@ -210,7 +185,6 @@ impl PageState {
             })),
             should_clear_document_background: Rc::new(Cell::new(true)),
             event_timing_widget: Default::default(),
-            external_compositor_clock: RefCell::new(None),
             performance_visible: Cell::new(true),
             performance_visibility_changed_at: Cell::new(None),
             has_begin_frame_source: Rc::new(Cell::new(false)),
@@ -316,7 +290,7 @@ impl PageState {
         // Posted behind every earlier compositor-thread task of the old
         // document; the input router stamps the gestures it forwards with the
         // old generation, which the replacement document discards.
-        if self.external_presentation.get() {
+        if self.widget.IsExternal() {
             self.PostCompositorTask(CompositorThreadTask::DocumentDetached { generation });
         }
         self.FrameTree().AttachStyleEnvironment();

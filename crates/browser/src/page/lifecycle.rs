@@ -296,7 +296,7 @@ impl Page {
             .is_some_and(|artifact| artifact.HasExactDocumentImageContainerRecords());
         Some(PageFrame {
             sequence,
-            compositor_scroll_sequence: self.processed_compositor_scroll_sequence,
+            compositor_scroll_sequence: self.state.widget.processed_compositor_scroll_sequence.get(),
             fragments,
             document_image_records_complete,
         })
@@ -394,26 +394,7 @@ impl Page {
     }
 
     pub(super) fn UpdateFrameIfNeededInternal(&mut self) -> io::Result<()> {
-        if !self.external_compositor {
-            // Single-thread compositing: the tasks posted to the in-process
-            // compositor task runner run as main-thread tasks
-            // (widget_input_handler_manager.cc:1257-1258).
-            loop {
-                let task = self.state.compositor_task_runner.borrow().TakeTask();
-                match task {
-                    Some(CompositorThreadTask::ImplInput(input)) => self.RouteImplInput(input)?,
-                    Some(_) => unreachable!("only input-handler requests run in process"),
-                    None => break,
-                }
-            }
-        }
-        if self
-            .state
-            .main_compositor_mutated_outside_lifecycle
-            .replace(false)
-        {
-            self.DidMutateMainCompositor()?;
-        }
+        self.RunInProcessCompositorTasks()?;
         // Blink's lifecycle stays on the Oilpan-owning thread through
         // PrePaint and Paint; caret geometry can reshape a text slice while
         // paint records, so the allocation boundary spans the whole update.

@@ -456,7 +456,7 @@ impl AnchorNavigationPending for PendingAuxiliaryNavigation {
             .replace(continuation)
             .is_none());
         if let Some(source) = self.source.upgrade().filter(|source| source.Live()) {
-            if let Some(page) = source.Page() {
+            if let Some(page) = source.Frame().and_then(|frame| frame.Page()) {
                 page.view_client
                     .borrow_mut()
                     .DidRequestAuxiliaryNavigationTarget(&AuxiliaryNavigationTargetRequest {

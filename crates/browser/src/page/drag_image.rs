@@ -123,7 +123,7 @@ impl DraggedNode {
         }
         // The dragged style change recalculates the frame's style in its
         // next lifecycle.
-        self.doc.styles_resolved.set(false);
+        self.doc.document.borrow().GetDocument().Lifecycle().ScheduleVisualUpdate();
         self.frame.ScheduleVisualUpdate();
     }
 }
@@ -430,10 +430,14 @@ impl local_frame::LocalFrame {
                 font_engine::FontCompute::Error(error) => {
                     return Err(io::Error::other(format!("drag label font: {error:?}")));
                 }
-                font_engine::FontCompute::Pending(pending) => page
-                    .system_fonts
-                    .borrow_mut()
-                    .CompletePending(pending, &mut doc.constraints.borrow_mut())
+                // FontCache's platform lookups complete through the Page's
+                // system-font provider (FontEngine::CompletePendingQueries).
+                font_engine::FontCompute::Pending(pending) => doc
+                    .DocumentFontInputs()
+                    .engine
+                    .with_mut(|engine| {
+                        engine.CompletePendingQueries(pending, &mut **page.system_fonts.borrow_mut())
+                    })
                     .map_err(|error| io::Error::other(format!("drag label font: {error:?}")))?,
             }
         };

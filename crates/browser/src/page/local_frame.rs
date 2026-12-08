@@ -837,9 +837,16 @@ impl LocalFrame {
             );
         document.borrow_mut().GetDocumentMut().BindDOMWindow();
         document.borrow().GetDocument().SetLifecycleActive(true);
-        let style_engine = style::StyleEngine::new(&document.borrow());
+        // The platform provider's context (FontCache::Invalidate advances
+        // both together); the replaced Document's FontEngine holds it.
+        let font_context = constraints
+            .borrow()
+            .font_engine
+            .as_ref()
+            .map(|engine| engine.with_mut(|engine| engine.Query().ContextVersion()))
+            .unwrap_or_default();
         let mut font_engine = font_engine::FontEngine::new(
-            page.system_fonts.borrow().ContextVersion(),
+            font_context,
             fonts.font_backend_factory.clone(),
         );
         font_engine
@@ -862,24 +869,27 @@ impl LocalFrame {
                 fonts.font_queries.clone(),
             ))
             .expect("query collector binding");
-        fonts.font_engine = Some(font_engine::FontEngineHandle::new(font_engine));
-        let style_font_metrics =
-            Rc::new(crate::page::lifecycle::style_step::StyleFontMetricsResolver::new(&fonts));
+        let font_engine = font_engine::FontEngineHandle::new(font_engine);
+        fonts.font_engine = Some(font_engine.clone());
+        // StyleEngine::StyleEngine creates the Document's CSSFontSelector
+        // over the FontCache (style_engine.cc:251-286).
+        let style_engine = style::StyleEngine::WithFontEngine(&document.borrow(), font_engine);
         let document_font_inputs = super::PageDocumentFontInputs::Initial(&fonts);
         document_font_inputs.pending.set(true);
         let mut removals = std::collections::BTreeSet::new();
         if let Some(previous) = self.CurrentDocument() {
             removals = previous.pending_property_animation_removals.borrow().clone();
+            // A navigation replaces the document-owned AnimationEngine while
+            // the Page's compositor survives: the old KeyframeModels are
+            // cancelled in the replacement's first transaction.
             removals.extend(
                 previous
-                    .compositor_driven_animations
-                    .borrow()
-                    .values()
-                    .map(|installed| installed.identity),
+                    .animation_engine
+                    .borrow_mut()
+                    .CancelAllCompositorAnimations(),
             );
         }
         Ok(Rc::new(FrameDocument {
-            style_font_metrics: Some(style_font_metrics),
             document_font_inputs: Some(document_font_inputs),
             pending_property_animation_removals: RefCell::new(removals),
             ..FrameDocument::new(
@@ -911,23 +921,24 @@ impl LocalFrame {
         let runtime = if self.IsMainFrame() {
             self.PrepareOutermostDocument(document, view, constraints)?
         } else {
-            let mut style = style::StyleEngine::new(&document.borrow());
             // StyleEngine::StyleEngine: the child Document's StyleEngine
-            // binds the Page's CSSFontSelector and reads this frame's
-            // MediaValues and LayoutTheme (AttachStyleEnvironment). Later
-            // changes arrive at their writers.
+            // binds the Page's CSSFontSelector (over the outermost
+            // Document's FontEngine) and reads this frame's MediaValues and
+            // LayoutTheme. Later changes arrive at their writers.
+            let main_fonts = page.constraints.borrow().font_engine.clone();
+            let mut style = match main_fonts {
+                Some(fonts) => style::StyleEngine::WithFontEngine(&document.borrow(), fonts),
+                None => style::StyleEngine::new(&document.borrow()),
+            };
             {
-                let constraints = constraints.borrow();
-                let _ = crate::page::lifecycle::style_step::AttachStyleEnvironment(
-                    &mut style,
+                let facts = crate::page::lifecycle::FrameMediaFactsFor(
+                    &constraints.borrow(),
+                    page.preferred_color_scheme.get(),
+                    page.forced_colors.get(),
+                );
+                let _ = style.Apply(
                     &mut document.borrow_mut(),
-                    &constraints,
-                    crate::page::lifecycle::style_step::MediaValuesForLayout(
-                        &constraints,
-                        page.preferred_color_scheme.get(),
-                        page.forced_colors.get(),
-                    ),
-                    page.MainDocument().StyleFontMetrics(),
+                    style::mutation::StyleMutation::FrameMediaChanged(&facts),
                 );
             }
             Rc::new(FrameDocument {
@@ -1145,7 +1156,6 @@ impl LocalFrame {
         // geometry that depends on it (sticky offsets, anchoring) settles at
         // the next layout update, so it drops the published revision too.
         if invalidation.layout || invalidation.scroll_offset {
-            runtime.layout_revision.set(None);
             if let Some(lifecycle) = &lifecycle {
                 lifecycle.ScheduleLayout();
             }
@@ -1163,24 +1173,18 @@ impl LocalFrame {
             if let Some(lifecycle) = &lifecycle {
                 lifecycle.ScheduleVisualUpdate();
             }
-            runtime.styles_resolved.set(false);
         }
         if invalidation.style || !references.IsEmpty() {
             runtime.MarkResourceReferencesDirty(references);
         }
         // The local root's PaintController paints every local frame.
-        if invalidation.paint_resources {
+        // Paint has work an owner reported (the lifecycle's all-frames-clean
+        // early-out reads it).
+        if invalidation.paint_resources || invalidation.paint {
             page.paint_resources_dirty.set(true);
         }
         if invalidation.animation_frame {
             page.animation_begin_frame_requested.set(true);
-        }
-        if invalidation.invalidates_retained_paint() {
-            page.scroll_only.set(false);
-        } else if invalidation.scroll_offset && !page.dirty.get() {
-            // Keep the proof across coalesced offset writes, but never admit
-            // a scroll that follows another pending mutation.
-            page.scroll_only.set(true);
         }
         if invalidation.needs_lifecycle() {
             if !self.IsLocalRoot() {

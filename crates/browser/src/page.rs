@@ -7,7 +7,6 @@
 pub(crate) mod canvas_2d;
 use paint::artifact::DocumentImageContainerRecords as _;
 use dom::DOMLayoutMutations as _;
-mod main_compositor_effect;
 pub(crate) mod lifecycle;
 mod frame_document;
 mod frame_api;
@@ -20,13 +19,11 @@ pub(crate) use frame_document::{FrameDocument, LocalDOMWindow};
 mod document_images;
 mod tasks;
 mod loading;
-mod compositor_host;
 mod construction;
 mod routing;
 mod input;
 mod host;
 pub use host::PageHostInput;
-pub use main_compositor_effect::{CompositorMainThreadEffect, PresentationUnavailableReason};
 use viz_common::ResourceId;
 use compositor_tree::geometry::{
     PointF as CompositorPointF, Rect as CompositorRect, RectF as CompositorRectF,
@@ -231,11 +228,6 @@ pub struct PageFramePresentationFeedback {
     pub frame_token: u32,
     pub frame_id: BeginFrameId,
     pub outcome: PagePresentationOutcome,
-}
-struct VideoSurfaceEntry {
-    surface_id: viz::adapter::SurfaceId,
-    frame_size: (u32, u32),
-    layer: Arc<dyn paint::artifact::ForeignLayer>,
 }
 /// A task the document thread posts to the compositor thread (Blink's
 /// WidgetInputHandlerManager::InputThreadTaskRunner(), the compositor
@@ -754,7 +746,6 @@ impl paint::PaintLifecycleObserver for PagePaintLifecycle {
 /// before the per-Document owners below, after the impl and main compositor
 /// halves are shut down (`Drop for PageState`).
 struct PageState {
-    web_view_zoom: RefCell<interaction::embedder::timing::WebViewZoom>,
     /// The Page's plugin registry (WebPluginContainer lookups).
     plugins: crate::plugin_registry::PagePluginRegistry,
     /// The platform cursor size (WebFrameWidgetImpl cursor metrics).
@@ -773,71 +764,19 @@ struct PageState {
     compositor_executor: Arc<PageCompositorExecutor>,
     compositor_raster_executor: Arc<PageCompositorExecutor>,
     raster_engine: RasterEngine,
-    // The embedding presents this Page's CompositorFrames (the impl half
-    // runs on its compositor thread); otherwise the synchronous internal
-    // presenter owns the impl half (`synchronous_presenter`).
-    external_presentation: Cell<bool>,
-    // The cc main half on this thread (S1b-7, `main_compositor`): ProxyMain
-    // (stopped before the LayerTreeHost shuts down), its Send + Sync request
-    // endpoint, the LayerizeEngine and its PropertyTreeFeatures.
-    proxy_main: std::cell::OnceCell<RefCell<main_compositor::MainProxy>>,
-    proxy_main_state: std::cell::OnceCell<
-        Arc<layerize::host::ProxyMainState>,
-    >,
-    layerize: std::cell::OnceCell<RefCell<main_compositor::MainLayerize>>,
-    main_property_tree_features:
-        std::cell::OnceCell<layerize::commit::property_tree_services::PropertyTreeFeatureValues>,
-    main_compositor_shut_down: Cell<bool>,
-    // A visibility change made inside ProxyMain::BeginMainFrame (the Page
-    // lifecycle), applied when it returns.
-    pending_main_compositor_visible: Cell<Option<bool>>,
-    // A main-half call made outside the Page's own tasks (composited
-    // scrollbar layer updates from scrollbar animation callbacks) whose
-    // in-process Proxy tasks and effects the internal presenter runs at the
-    // next lifecycle.
-    main_compositor_mutated_outside_lifecycle: Cell<bool>,
-    // ProxyMain::BeginMainFrame is running (PaintArtifactCompositor::Update
-    // is only admitted inside it).
-    in_main_compositor_frame: Cell<bool>,
-    main_compositor_effects: RefCell<Vec<CompositorMainThreadEffect>>,
-    // The compositor thread's task runner (input-queue posts).
-    compositor_task_runner: RefCell<CompositorTaskRunner>,
-    // Its input-blocking runner. Absent (single-thread compositing), the
-    // hit-test reply runs in place where the main-thread runner would run it
-    // (InputThreadTaskRunner(kInputBlocking) falls back to the main-thread
-    // runner, widget_input_handler_manager.cc:1250-1258).
-    compositor_input_blocking_task_runner: RefCell<Option<CompositorInputBlockingTaskRunner>>,
-    // Blink's ParentLocalSurfaceIdAllocator: the parent sequence advances
-    // whenever the surface parameters change
-    // (components/viz/common/surfaces/parent_local_surface_id_allocator.cc:
-    // 74-96; cc/trees/unbounded_frame_sink_handler.cc:56-77).
-    compositor_local_surface_id: Cell<Option<compositor_values::surface_id::LocalSurfaceId>>,
-    compositor_surface_parameters: Cell<Option<(CompositorSize, u32)>>,
-    // LayerTreeHost page scale limits (WebViewImpl -> LayerTreeHost).
-    compositor_page_scale: Cell<(f32, f32, f32)>,
-    // The last artifact pushed to PAC and its viewport
-    // (LocalFrameView::PushPaintArtifactToCompositor), so an unchanged Page
-    // frame does not run PaintArtifactCompositor::Update again.
-    pushed_paint_artifact:
-        RefCell<Option<(std::sync::Weak<paint::artifact::PaintArtifact>, u64, (u32, u32, u64))>>,
-    // The layout zoom of the pushed artifact (InputRouter's widget scale).
-    compositor_input_scale: Cell<f64>,
-    // VideoFrameSubmitter state: the video SurfaceLayers, their frame
-    // tokens and the child frames queued for the external runtime.
-    video_surfaces: RefCell<HashMap<u64, VideoSurfaceEntry>>,
-    video_frame_token: Cell<u32>,
-    outbound_child_frames: RefCell<std::collections::VecDeque<PageChildCompositorFrame>>,
-    synchronous_presenter: RefCell<Option<synchronous_presenter::SynchronousPresenter>>,
+    /// The local root's WebFrameWidget (WebFrameWidgetImpl / WidgetBase) and
+    /// its LayerTreeView.
+    widget: widget::WebFrameWidget,
+    /// Page::GetVisualViewport.
+    visual_viewport: visual_viewport::VisualViewport,
     constraints: Rc<RefCell<ConstraintSpace>>,
     platform_fonts: font_engine::description::FontFaceCatalog,
-    visual_viewport_identity: u64,
     /// The Page's ChromeClient (chrome_client.h, `Page::GetChromeClient`).
     view_client: Rc<RefCell<dyn WebViewClient>>,
     should_paint_base_background_color: Rc<Cell<bool>>,
     base_background_color: Rc<Cell<Color>>,
     should_clear_document_background: Rc<Cell<bool>>,
     event_timing_widget: Rc<event_timing::PageEventTimingWidget>,
-    external_compositor_clock: RefCell<Option<PageCompositorClockMapping>>,
     performance_visible: Cell<bool>,
     performance_visibility_changed_at: Cell<Option<std::time::Instant>>,
     has_begin_frame_source: Rc<Cell<bool>>,
@@ -1493,22 +1432,21 @@ mod local_frame_window;
 mod native_drag;
 pub use interaction::output::ChromeEffect as EventHandlerChromeEffect;
 pub use script_runner::navigation_window::RestoreHistoryRequest;
-mod page_scale;
+mod visual_viewport;
 mod popup_tasks;
 mod programmatic_scroll;
 mod scroll;
 mod widget;
 mod session_history;
 mod web_animations;
-pub(crate) mod main_compositor;
-pub use main_compositor::{ImplToMainQueue, MainFrameResult, MainToImplQueue};
+pub use widget::{ImplToMainQueue, MainFrameResult, MainToImplQueue};
 pub(crate) mod synchronous_presenter;
 pub(crate) mod compositor_input;
 pub use compositor_input::{
     CanonicalFlingWheelInput, CompositorWheelResult, GestureCompositorInput,
     EmbedderCompositorConfig, GestureCompositorInputWithDispatchId, InputWidgetScale,
     NewCompositorServices, PageCompositorFrame,
-    ImplInput, PresentationFeedbackDetails, WheelCompositorInput,
+    ImplInput, PresentationFeedbackDetails, WheelCompositorInput, FindScrollTargetRequest,
 };
 
 /// Optional execution services. None disables scripting without constructing
@@ -1577,16 +1515,6 @@ pub struct Page {
     // Blink's MouseEventManager marks hover dirty after layout and resolves it
     // from the last native mouse position at the next BeginMainFrame.
     hover_state_dirty: bool,
-    // ScrollableArea::OnScrollFinished marks hover dirty once per completed
-    // gesture, after compositor scrolling has stopped moving content beneath
-    // a stationary pointer.
-    wheel_scroll_active: bool,
-    // Impl-thread offsets are reflected to DOM immediately for CSSOM/events,
-    // then folded into one main-thread property update when the gesture ends.
-    // Native Page runtimes place the compositor on their impl executor. Direct
-    // embedders keep the inline pipeline used by PaintInto.
-    external_compositor: bool,
-    processed_compositor_scroll_sequence: u64,
     /// ChromeClient screen-info input, supplied by the host independently of
     /// CSS/viewport size. Absence is an integration error, never a guessed size.
 
@@ -1651,7 +1579,7 @@ impl Page {
                 }
             })
             .sum();
-        PageMemoryDiagnostics {
+        let diagnostics = PageMemoryDiagnostics {
             loading: self.IsLoading(),
             dirty: self.state.dirty.get(),
             styles_resolved: self.state.FrameStyleAndImpactClean(&self.state.MainDocument()),
@@ -1676,7 +1604,8 @@ impl Page {
                 .MemoryDiagnostics(),
             catalog_images: constraints.images.len(),
             unique_bitmap_capacity,
-        }
+        };
+        diagnostics
     }
 
     /// EventHandler is created after the first prepared LayoutView, matching
@@ -2285,10 +2214,7 @@ impl Drop for PageState {
         self.MainDocument().TakeWindow();
         // The impl half is destroyed before the main half (ProxyMain::Stop,
         // proxy_main.cc:916-946).
-        if let Some(mut presenter) = self.synchronous_presenter.get_mut().take() {
-            presenter.Shutdown();
-        }
-        self.ShutdownMainCompositor();
+        self.widget.Shutdown();
     }
 }
 

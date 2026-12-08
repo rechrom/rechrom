@@ -19,7 +19,7 @@ impl Page {
         let mut heap_scope = foundation::LayoutHeapScope::new();
         heap_scope.DeferCollection();
         self.FlushFrameInputs()?;
-        self.state.EnsureLayoutOutput();
+        self.state.UpdateStyleAndLayoutForFrame(self.state.FrameTree().root)?;
         // wl_data_source does not disclose final local/global drop coordinates.
         // Preserve the live MouseEventManager's last observed positions when
         // the native host explicitly reports those values as unavailable.
@@ -66,7 +66,7 @@ impl Page {
         let mut heap_scope = foundation::LayoutHeapScope::new();
         heap_scope.DeferCollection();
         self.FlushFrameInputs()?;
-        self.state.EnsureLayoutOutput();
+        self.state.UpdateStyleAndLayoutForFrame(self.state.FrameTree().root)?;
         self.EnsureInteractionScrollOwners();
         let result = {
             let result = Cell::new(None);

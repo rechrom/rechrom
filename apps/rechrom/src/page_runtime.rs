@@ -12,7 +12,7 @@ use crate::{
     window_runtime,
 };
 use browser::page::{
-    CompositorMainThreadEffect, CompositorWheelResult, PageChildCompositorFrame,
+    FindScrollTargetRequest, CompositorWheelResult, PageChildCompositorFrame,
     PageReturnedResource,
 };
 use browser::page::{Page, WebViewClient, WebLocalFrameClient};
@@ -187,18 +187,18 @@ pub(crate) enum Command {
         wheel: WheelEvent,
         queued_at: Instant,
         samples: usize,
-        effects: Vec<CompositorMainThreadEffect>,
+        effects: Vec<FindScrollTargetRequest>,
     },
     ExternalCanonicalWheel {
         document_generation: u64,
         event: WebMouseWheelEvent,
         wheel: WheelEvent,
         queued_at: Instant,
-        effects: Vec<CompositorMainThreadEffect>,
+        effects: Vec<FindScrollTargetRequest>,
     },
     ExternalGesture { document_generation: u64, dispatch_id: u64, gesture: WebGestureEvent },
     CompositorEffects {
-        effects: Vec<CompositorMainThreadEffect>,
+        effects: Vec<FindScrollTargetRequest>,
     },
     Main(MainThreadEvent),
     /// A ProxyImpl -> ProxyMain task other than BeginMainFrame.
@@ -1120,13 +1120,8 @@ impl ImplPresentation {
     ) -> io::Result<CompositorWheelResult> {
         let (frame_token, details) =
             match browser::page::PresentationFeedbackDetails(feedback, self.clock) {
-                Ok(details) => details,
-                Err(effect) => {
-                    return Ok(CompositorWheelResult {
-                        effects: vec![effect],
-                        ..Default::default()
-                    })
-                }
+                Some(details) => details,
+                None => return Ok(CompositorWheelResult::default()),
             };
         let output = self
             .compositor
@@ -1194,7 +1189,7 @@ impl ImplPresentation {
 
     fn deliver_input_effects(
         &mut self,
-        effects: Vec<CompositorMainThreadEffect>,
+        effects: Vec<FindScrollTargetRequest>,
         main: &mpsc::Sender<Command>,
     ) {
         if !effects.is_empty() {
@@ -3132,7 +3127,7 @@ fn run_document(
                 if document_generation != page.InputDocumentGeneration() {
                     page.DiscardWheelForDetachedDocument(&wheel)?;
                 } else {
-                    page.ApplyCompositorWheelEffects(effects)?;
+                    page.FindScrollTargetsOnMainThread(effects)?;
                     page.QueueFrameInput(InputEvent::Wheel(wheel), queued_at, samples)?;
                 }
             }
@@ -3146,7 +3141,7 @@ fn run_document(
                 if document_generation != page.InputDocumentGeneration() {
                     page.DiscardWheelForDetachedDocument(&wheel)?;
                 } else {
-                    page.ApplyCompositorWheelEffects(effects)?;
+                    page.FindScrollTargetsOnMainThread(effects)?;
                     let packet =
                         interaction::input_events::OwnedInputPacket::FromCanonical(
                             ConvertedWebInputEvent::Wheel(event),
@@ -3169,7 +3164,7 @@ fn run_document(
                 }
             }
             Ok(Command::CompositorEffects { effects }) => {
-                page.ApplyCompositorWheelEffects(effects)?;
+                page.FindScrollTargetsOnMainThread(effects)?;
             }
             // ProxyImpl -> ProxyMain (DidCompleteCommit, view-transition
             // results, ...).

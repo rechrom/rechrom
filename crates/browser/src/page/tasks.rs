@@ -143,9 +143,6 @@ impl Page {
             // rendering opportunity. Native hosts dispatch the same queue in
             // Page::UpdateRendering before rAF.
             if self.begin_frame.source.is_none() {
-                if self.state.HasPendingScrollEvents() {
-                    self.state.ApplyPendingScrollUpdates(self.frame.as_mut());
-                }
                 for frame in self.state.FrameTree().FramesInTreeOrder() {
                     if let Some(window) = frame.DomWindow() {
                         window.DispatchScrollEvents();
