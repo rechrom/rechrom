@@ -560,7 +560,7 @@ impl interaction::embedder::navigation::FormSubmissionTaskRunner for FormTaskRun
             .and_then(|frame| Some((frame.Page()?, frame.CurrentDocument()?)))
         {
             let document = main.document.borrow().GetDocument().RootHandle();
-            page.popup_tasks.Post(
+            page.chrome_client.popup_tasks.Post(
                 document,
                 0.0,
                 super::popup_tasks::PageInteractionTask::FormNavigation(task.clone()),

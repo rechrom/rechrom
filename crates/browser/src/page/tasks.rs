@@ -214,7 +214,7 @@ impl Page {
             self.NextGestureDeadline(now),
             render_blocking_deadline,
             caret_deadline,
-            self.state.popup_tasks.NextDeadline(),
+            self.state.chrome_client.popup_tasks.NextDeadline(),
             self.state
                 .FrameTree()
                 .intersection_deadline

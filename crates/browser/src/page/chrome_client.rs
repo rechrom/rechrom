@@ -22,12 +22,32 @@ use interaction::output::ChromeEffect;
 /// The Page's ChromeClient (ChromeClientImpl over the WebView client).
 pub(crate) struct ChromeClientImpl {
     page: Weak<PageState>,
+    /// The Page's popup and host task queue behind each frame's
+    /// FrameScheduler (PagePopup / ChromeClient::ScheduleAnimation's task
+    /// side; `popup_tasks.rs`).
+    pub(super) popup_tasks: super::popup_tasks::PagePopupTasks,
+    /// The platform kill ring the embedder installs (WebViewImpl's
+    /// editing platform service).
+    pub(super) kill_ring: RefCell<Option<Rc<dyn interaction::embedder::editing::KillRingPlatform>>>,
+    /// The host file reader native File controls read through
+    /// (ChromeClient::OpenFileChooser's reader).
+    pub(super) native_file_reader: RefCell<Option<Arc<dyn fileapi::NativeFileReader>>>,
+    /// The widget's screen geometry for context menus
+    /// (ChromeClient::ShowContextMenu's screen info).
+    pub(super) context_menu_widget_geometry:
+        Cell<Option<interaction::embedder::event_handler::NativeContextMenuWidgetGeometry>>,
 }
 
 #[allow(non_snake_case)]
 impl ChromeClientImpl {
     pub(crate) fn new(page: Weak<PageState>) -> Rc<Self> {
-        Rc::new(Self { page })
+        Rc::new(Self {
+            page,
+            popup_tasks: Default::default(),
+            kill_ring: RefCell::new(None),
+            native_file_reader: RefCell::new(None),
+            context_menu_widget_geometry: Cell::new(None),
+        })
     }
     fn Page(&self) -> Option<Rc<PageState>> {
         self.page.upgrade()
@@ -69,8 +89,14 @@ impl interaction::embedder::frame::doors::ChromeClient for ChromeClientImpl {
         let result = page.view_client.borrow().CurrentKeyboardModifiers();
         result
     }
-    fn ClipboardAccessPolicy(&self, _frame: InteractionFrameId) -> ClipboardAccessPolicy {
-        let Some(client) = self.MainWebClient() else {
+    /// LocalFrame::GetContentSettingsClient of `frame`: its
+    /// WebLocalFrameClient (a child's SubframeWebClient asks the host).
+    fn ClipboardAccessPolicy(&self, frame: InteractionFrameId) -> ClipboardAccessPolicy {
+        let Some(client) = self
+            .Page()
+            .and_then(|page| page.FrameTree().FrameOrMain(frame))
+            .map(|frame| frame.WebClient())
+        else {
             return Default::default();
         };
         let policy = client.borrow().ClipboardAccessPolicy();
@@ -167,10 +193,8 @@ impl interaction::embedder::frame::doors::ChromeClient for ChromeClientImpl {
 #[allow(non_snake_case)]
 impl PageState {
     /// Page::GetChromeClient: the Page's one ChromeClientImpl.
-    pub(crate) fn ChromeClient(self: &Rc<Self>) -> Rc<ChromeClientImpl> {
-        self.chrome_client
-            .get_or_init(|| ChromeClientImpl::new(Rc::downgrade(self)))
-            .clone()
+    pub(crate) fn ChromeClient(&self) -> Rc<ChromeClientImpl> {
+        self.chrome_client.clone()
     }
 }
 

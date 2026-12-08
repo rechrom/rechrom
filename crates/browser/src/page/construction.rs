@@ -176,9 +176,6 @@ impl PageState {
             web_view_zoom: Default::default(),
             plugins: Default::default(),
             system_cursor_size_dip: Cell::new(None),
-            native_file_reader: RefCell::new(None),
-            kill_ring: RefCell::new(None),
-            context_menu_widget_geometry: Cell::new(None),
             // The Frame tree lives for the Page; navigations replace only a
             // frame's Document.
             local_frames: local_frame::FrameTree::new(page.clone()),
@@ -231,7 +228,6 @@ impl PageState {
             preferred_color_scheme: Rc::new(Cell::new(preferred_color_scheme)),
             forced_colors: Rc::new(Cell::new(ForcedColors::kNone)),
             page_focused: Cell::new(true),
-            popup_tasks: Default::default(),
             interaction_engine,
             paint_engine: RefCell::new(paint_engine),
             system_fonts: RefCell::new(system_fonts),
@@ -242,7 +238,8 @@ impl PageState {
             scroll_only: Cell::new(false),
             paint_resources_dirty: Cell::new(false),
             animation_begin_frame_requested: Cell::new(false),
-            chrome_client: Default::default(),
+            // Page::GetChromeClient: the Page's one ChromeClientImpl.
+            chrome_client: chrome_client::ChromeClientImpl::new(page.clone()),
         });
         // WebFrameWidgetImpl::SetCursor: cursor changes reach the embedder.
         let cursor_state = Rc::downgrade(&state);
@@ -343,7 +340,7 @@ impl PageState {
         // Document's popup task runner was installed when it attached
         // (InteractionEngine::Attach).
         let document = self.MainDocument().document.borrow().GetDocument().RootHandle();
-        self.popup_tasks.RetainDocument(document);
+        self.chrome_client.popup_tasks.RetainDocument(document);
     }
 
     #[cfg(test)]

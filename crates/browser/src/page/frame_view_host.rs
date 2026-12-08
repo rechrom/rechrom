@@ -162,7 +162,7 @@ fn PageView(frame: &LocalFrame) -> Option<PageViewState> {
         page_focused: page.page_focused.get(),
         has_begin_frame_source: page.has_begin_frame_source.get(),
         accepts_load_drops,
-        widget_screen: page.context_menu_widget_geometry.get().map(|widget| WidgetScreenGeometry {
+        widget_screen: page.chrome_client.context_menu_widget_geometry.get().map(|widget| WidgetScreenGeometry {
             screen_origin_dip: widget.screen_origin_dip,
             blink_to_dip_scale: widget.blink_to_dip_scale,
         }),

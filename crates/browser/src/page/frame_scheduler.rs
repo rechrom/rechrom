@@ -67,9 +67,9 @@ impl interaction::embedder::frame::doors::FrameScheduler for LocalFrameScheduler
             document.IsActive().then(|| document.RootHandle())
         }
         .ok_or_else(detached)?;
-        let id = page.popup_tasks.Reserve();
+        let id = page.chrome_client.popup_tasks.Reserve();
         let handle = FrameTaskHandle(id.0);
-        page.popup_tasks.PostReserved(
+        page.chrome_client.popup_tasks.PostReserved(
             id,
             key,
             delay.as_secs_f64(),
@@ -80,7 +80,7 @@ impl interaction::embedder::frame::doors::FrameScheduler for LocalFrameScheduler
     /// TaskHandle::Cancel.
     fn CancelTask(&self, _frame: InteractionFrameId, handle: FrameTaskHandle) {
         if let Some(page) = self.frame.upgrade().and_then(|frame| frame.Page()) {
-            page.popup_tasks.Cancel(PopupTaskId(handle.0));
+            page.chrome_client.popup_tasks.Cancel(PopupTaskId(handle.0));
         }
     }
     /// base::TimeTicks::Now() on the Page's event clock.

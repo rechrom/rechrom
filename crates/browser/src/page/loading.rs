@@ -105,9 +105,11 @@ impl Page {
         if !loading {
             return Ok(());
         }
-        let previous_document = self.state.MainDocument();
+        // LocalFrame::SetDocument advances the frame's generation when a
+        // commit replaces its Document.
+        let generation = self.state.MainFrame().generation.get();
         let result = loader.Advance();
-        if !Rc::ptr_eq(&previous_document, &self.state.MainDocument()) {
+        if self.state.MainFrame().generation.get() != generation {
             self.DidInstallNewDocument();
         }
         result
@@ -197,9 +199,11 @@ impl Page {
         token_budget: usize,
     ) -> io::Result<()> {
         let loader = self.state.MainFrameLoader().clone();
-        let previous_document = self.state.MainDocument();
+        // LocalFrame::SetDocument advances the frame's generation when a
+        // commit replaces its Document.
+        let generation = self.state.MainFrame().generation.get();
         let result = loader.ParseSuppliedDocument(source, chunk_size, token_budget);
-        if !Rc::ptr_eq(&previous_document, &self.state.MainDocument()) {
+        if self.state.MainFrame().generation.get() != generation {
             self.DidInstallNewDocument();
         }
         result

@@ -3117,6 +3117,10 @@ fn browser_frame_model_names_no_retired_concepts() {
         ("DispatchHost", "a frame turn lends its Window's ScriptState as TurnScope::script"),
         ("NativeEventHandlerHostState", "EventHandler timers post on the frame's FrameScheduler"),
         ("NativeFocusFrame", "focus frames are Interaction's FocusPage"),
+        ("FrameDocumentRef", "an owner bound to one Document holds Weak<FrameDocument> and reaches its frame through Document::GetFrame"),
+        ("PrepareMainDocument", "the main frame prepares its Documents through LocalFrame::PrepareDocument, as every frame does"),
+        ("CreateMainFrameDocument", "the main frame prepares its Documents through LocalFrame::PrepareDocument, as every frame does"),
+        ("PublishChildHistory", "a subframe commit is FrameTree::DidCommitSubframeHistory through its SubframeWebClient"),
     ];
     let mut offenders = Vec::new();
     for (relative, code) in browser_page_sources() {

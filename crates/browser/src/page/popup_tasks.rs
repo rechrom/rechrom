@@ -248,7 +248,7 @@ impl Page {
     }
     pub(super) fn RunDuePopupTask(&mut self, now: Instant) -> io::Result<bool> {
         loop {
-            let Some(task) = self.state.popup_tasks.TakeDue(now) else {
+            let Some(task) = self.state.chrome_client.popup_tasks.TakeDue(now) else {
                 return Ok(false);
             };
             // A frame's FrameScheduler task runs in that frame while the

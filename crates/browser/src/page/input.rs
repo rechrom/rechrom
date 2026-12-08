@@ -350,7 +350,7 @@ impl Page {
     /// Shared host file reader for native File controls, including session
     /// history restoration. File bytes remain lazy and outside Interaction.
     pub(crate) fn SetNativeFileReader(&self, reader: Arc<dyn fileapi::NativeFileReader>) {
-        *self.state.native_file_reader.borrow_mut() = Some(reader.clone());
+        *self.state.chrome_client.native_file_reader.borrow_mut() = Some(reader.clone());
         // Every frame's FormController (Document::GetFormController), the
         // main frame's included.
         for frame in self.state.FrameTree().FramesInTreeOrder() {
@@ -370,7 +370,7 @@ impl Page {
         &self,
         ring: Rc<dyn interaction::embedder::editing::KillRingPlatform>,
     ) {
-        *self.state.kill_ring.borrow_mut() = Some(ring.clone());
+        *self.state.chrome_client.kill_ring.borrow_mut() = Some(ring.clone());
         self.Interaction()
             .Bind(interaction::mutation::InteractionBinding::KillRing(ring));
     }
@@ -410,7 +410,7 @@ impl Page {
                 "invalid native widget scale",
             ));
         }
-        self.state.context_menu_widget_geometry.set(Some(geometry));
+        self.state.chrome_client.context_menu_widget_geometry.set(Some(geometry));
         Ok(())
     }
 

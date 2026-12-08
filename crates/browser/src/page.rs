@@ -760,9 +760,6 @@ struct PageState {
     plugins: crate::plugin_registry::PagePluginRegistry,
     /// The platform cursor size (WebFrameWidgetImpl cursor metrics).
     system_cursor_size_dip: Cell<Option<interaction::output::SizeF>>,
-    native_file_reader: RefCell<Option<Arc<dyn fileapi::NativeFileReader>>>,
-    kill_ring: RefCell<Option<Rc<dyn interaction::embedder::editing::KillRingPlatform>>>,
-    context_menu_widget_geometry: Cell<Option<interaction::embedder::event_handler::NativeContextMenuWidgetGeometry>>,
     /// Page::MainFrame and its descendants. Every frame, the main frame
     /// included, holds its own FrameLoader, LocalFrameClient, Document and
     /// Window.
@@ -850,7 +847,6 @@ struct PageState {
     forced_colors: Rc<Cell<ForcedColors>>,
     /// Host view activation is independent of Document's focused element.
     page_focused: Cell<bool>,
-    popup_tasks: popup_tasks::PagePopupTasks,
     /// The Page's one interaction engine; frames attach as their documents
     /// install (crates/interaction/README.md, step B2) and detach as they
     /// leave. It lives for the Page, as Blink's Page-level FocusController,
@@ -875,7 +871,7 @@ struct PageState {
     animation_begin_frame_requested: Cell<bool>,
     /// Page::GetChromeClient: the Page's one ChromeClientImpl, which every
     /// frame's Interaction reaches.
-    chrome_client: std::cell::OnceCell<Rc<chrome_client::ChromeClientImpl>>,
+    chrome_client: Rc<chrome_client::ChromeClientImpl>,
 }
 #[derive(Clone, Copy)]
 struct CompositorAnimationInstallation {

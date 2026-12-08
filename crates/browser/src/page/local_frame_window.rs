@@ -128,8 +128,8 @@ impl LocalFrame {
                 prefers_reduced_motion: None,
             }
         };
-        let kill_ring = page.kill_ring.borrow().clone();
-        let file_reader = page.native_file_reader.borrow().clone();
+        let kill_ring = page.chrome_client.kill_ring.borrow().clone();
+        let file_reader = page.chrome_client.native_file_reader.borrow().clone();
         let event_doc = Rc::downgrade(doc);
         let canvas_frame = Rc::downgrade(self);
         let begin_frame_source = page.begin_frame_source.borrow().clone();

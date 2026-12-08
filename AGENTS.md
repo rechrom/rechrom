@@ -86,27 +86,45 @@ code does. `tools/crate_ladder`
 (`browser_runs_rendering_updates_only_from_page_lifecycle`) enforces it.
 The Page has three state concepts, as Blink's Page / LocalFrame / Document:
 the Page's state (`PageState`, living for the Page: page-level engines,
-compositor routing, the `FrameTree`), each frame (`LocalFrame`: the main
-frame `FrameTree::main_frame` or an iframe; identity, tree links, owner
-element) and each frame's current Document state (`FrameDocument`: DOM,
-style, layout, loader, resources, Window, view). A navigation, in the main
-frame as in an iframe, replaces only that frame's `FrameDocument`.
-Frame code reaches upward through the frame (`page/frame_api.rs`:
-`LocalFrame::Page`, `Parent`, `CurrentDocument`, `ScheduleVisualUpdate`), not
-by holding the `PageState`. Interaction reaches each frame through one
-`page::FrameClient`, which implements its embedder traits (grouped as
-`interaction::embedder::frame_client::{FrameViewServices, FrameServices,
-ChromeClient}`, after Blink's LocalFrameView, LocalFrame and ChromeClient).
-Per-document owners are one type for the main frame and an iframe
-(`FrameDocumentRef`); an `IsMainFrame()` branch exists only where the Page
-owns the main frame's state (Rechrom's Page is the local root).
+the `ChromeClientImpl`, compositor routing, the `FrameTree`; it holds no
+loader, Window, script engine or frame client), each frame (`LocalFrame`:
+the main frame `FrameTree::main_frame` or an iframe; identity, tree links,
+owner element, its `FrameLoader`, its one `LocalFrameClientImpl` and its
+session-history match state) and each frame's current Document state
+(`FrameDocument`: DOM, style, layout, resources, Window, view). The main
+frame and an iframe install every Document through the same
+`LocalFrame::PrepareDocument` / `InstallPreparedDocument` path; a
+navigation, in the main frame as in an iframe, replaces only that frame's
+`FrameDocument`. Their `LocalFrameClientImpl` differs only by its
+`WebLocalFrameClient` binding (the host's for the main frame,
+`SubframeWebClient` for a child); joint session history (content's
+NavigationControllerImpl) is `page/session_history.rs` over the frame
+tree and each frame's client. Frame code reaches upward through the frame
+(`page/frame_api.rs`: `LocalFrame::Page`, `Parent`, `CurrentDocument`,
+`Client`, `ScheduleAnimation`, `ScheduleVisualUpdate`), not by holding the
+`PageState`. Interaction reaches each frame through its doors, attached
+per frame by `InteractionEngine::Attach`: `FrameHost` (Blink
+LocalFrameView, `page/frame_view_host.rs`), `ChromeClient` (the Page's
+`ChromeClientImpl`), `LocalFrameClient` (the frame's navigation client,
+`page/anchor_navigation.rs`) and `FrameScheduler`
+(`page/frame_scheduler.rs`); its outputs return through one Page sink to
+the frame that produced them (`LocalFrame::ApplyInteractionOutput`).
+Per-document owners are one type for the main frame and an iframe and hold
+the `FrameDocument` they serve (`Weak<FrameDocument>`, reaching the frame
+through Document::GetFrame); an `IsMainFrame()` branch exists only where
+Blink branches, each cited with a `// Blink:` comment (Rechrom's Page is
+the local root; local-root state branches on `IsLocalRoot()`).
 `tools/crate_ladder` (`browser_frame_model_names_no_retired_concepts`,
 `browser_adds_no_root_child_owner_split`,
 `browser_reaches_frame_tree_through_accessor`,
-`browser_frame_code_page_access_only_goes_down`) keeps retired frame names
-and Root/Child owner splits out, keeps the frame tree behind
-`PageState::FrameTree()` and ratchets frame code's direct `PageState` use
-down.
+`browser_frame_code_page_access_only_goes_down`,
+`browser_main_frame_branches_are_cited`,
+`browser_page_owns_no_loader_or_script`, `one_local_frame_client_impl`)
+keeps retired frame names and Root/Child owner splits out, keeps the frame
+tree behind `PageState::FrameTree()`, ratchets frame code's direct
+`PageState` use down, requires a Blink citation for each main-frame
+branch, keeps loader, script and frame-client owners off the Page and
+keeps one `loader::LocalFrameClient` implementation.
 The application embedding (`apps/rechrom`) supplies platform services,
 BeginFrame sources, thread placement, event pumping, render targets and
 presentation.
