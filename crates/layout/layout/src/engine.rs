@@ -231,6 +231,9 @@ fn MutationInvalidation(mutation: &LayoutMutation<'_>) -> LifecycleInvalidation 
         // LAYOUT for an intrinsic-size change, PAINT otherwise (refined in
         // `Apply` after the engine compared the geometry).
         LayoutMutation::ImagesChanged(_) => LifecycleInvalidation::LAYOUT,
+        // LocalFrameView::SetBaseBackgroundColor -> SetNeedsPaintPropertyUpdate /
+        // the root background repaints (local_frame_view.cc).
+        LayoutMutation::SetBaseBackgroundColor(_) => LifecycleInvalidation::PAINT,
         // HTMLCanvasElement::DidDraw -> LayoutHTMLCanvas::InvalidatePaint
         // (layout_html_canvas.cc:99-112).
         LayoutMutation::CanvasesChanged(_) => LifecycleInvalidation::PAINT,

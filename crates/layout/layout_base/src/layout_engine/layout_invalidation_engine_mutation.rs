@@ -134,6 +134,18 @@ impl LayoutEngine {
                 return self.install_constraint_space(next);
             }
             LayoutMutation::ImagesChanged(images) => return self.apply_images_changed(images),
+            LayoutMutation::SetBaseBackgroundColor(facts) => {
+                if self.constraints_.base_background == Some(facts) {
+                    return false;
+                }
+                self.constraints_.base_background = Some(facts);
+                self.refresh_resident_document_resources(|resources| {
+                    resources.base_background_color = facts.color;
+                    resources.paints_opaque_base_background = facts.paints_opaque;
+                    resources.should_clear_document_background = facts.clear;
+                });
+                return true;
+            }
             LayoutMutation::CanvasesChanged(canvases) => {
                 return self.apply_canvases_changed(canvases);
             }
@@ -437,6 +449,7 @@ impl LayoutEngine {
             | LayoutMutation::CompatibilityModeChanged(_)
             | LayoutMutation::FullscreenElementChanged { .. }
             | LayoutMutation::ImagesChanged(_)
+            | LayoutMutation::SetBaseBackgroundColor(_)
             | LayoutMutation::CanvasesChanged(_)
             | LayoutMutation::FontCatalogChanged
             | LayoutMutation::FormControl(_)

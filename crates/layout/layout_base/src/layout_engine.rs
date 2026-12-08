@@ -153,6 +153,11 @@ pub enum LayoutMutation<'a> {
     /// core/layout/layout_image.cc): the frame's image catalog took a new
     /// generation. The clients whose entry changed are invalidated.
     ImagesChanged(Arc<[crate::internal::layout_input::PaintImage]>),
+    /// LocalFrameView::SetBaseBackgroundColor (core/frame/local_frame_view.cc,
+    /// WebViewImpl::SetBaseBackgroundColor): the local root's backdrop the
+    /// painters read. The resident result takes it in place; only the root
+    /// background repaints.
+    SetBaseBackgroundColor(crate::internal::layout_input::BaseBackgroundFacts),
     /// HTMLCanvasElement::DidDraw -> LayoutHTMLCanvas::InvalidatePaint
     /// (core/html/canvas/html_canvas_element.cc, core/layout/
     /// layout_html_canvas.cc:99-112): the canvas front buffers took a new

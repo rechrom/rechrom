@@ -947,9 +947,22 @@ pub struct DocumentImageContainer {
     pub scale: [f32; 2],
 }
 
+/// LocalFrameView::SetBaseBackgroundColor / SetBaseBackgroundColorOverride
+/// Transparent facts (core/frame/local_frame_view.cc): the backdrop the
+/// painters read from the frame view (`LayoutMutation::SetBaseBackgroundColor`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BaseBackgroundFacts {
+    pub color: foundation::PaintColor,
+    pub paints_opaque: bool,
+    pub clear: bool,
+}
+
 // cpp: layoutng/internal/layout_input.h:1114-1145
 #[derive(Clone)]
 pub struct ConstraintSpace {
+    /// The local root LocalFrameView's base background, once the embedder
+    /// set it; None keeps the opaque white default.
+    pub base_background: Option<BaseBackgroundFacts>,
     pub available_size: Size,
     pub fragmentainer_block_size: Option<f64>,
     pub compatibility_mode: CompatibilityMode,
@@ -1006,6 +1019,7 @@ pub struct ConstraintSpace {
 impl Default for ConstraintSpace {
     fn default() -> Self {
         Self {
+            base_background: None,
             available_size: Size::default(),
             fragmentainer_block_size: None,
             compatibility_mode: CompatibilityMode::kStandards,

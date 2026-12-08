@@ -133,6 +133,21 @@ pub(super) fn install_layout_result_paint_state(
     // white base backdrop; the outer page supplies whatever is behind the
     // image when the record is replayed.
     let is_document_image = space.document_image_container.is_some();
+    // LocalFrameView::BaseBackgroundColor: the embedder's facts, or the
+    // opaque white default (transparent for an isolated image document).
+    let base_background = match space.base_background {
+        Some(facts) if !is_document_image => facts,
+        _ => crate::internal::layout_input::BaseBackgroundFacts {
+            color: foundation::PaintColor {
+                red: 1.0,
+                green: 1.0,
+                blue: 1.0,
+                alpha: if is_document_image { 0.0 } else { 1.0 },
+            },
+            paints_opaque: !is_document_image,
+            clear: !is_document_image,
+        },
+    };
     let resources_phase = crate::layout_commit::fragment_trace::span(
         crate::layout_commit::fragment_trace::TracePhase::BuildPaintResources,
     );
@@ -156,14 +171,9 @@ pub(super) fn install_layout_result_paint_state(
         device_pixel_ratio: space.device_pixel_ratio,
         preferred_color_scheme: space.preferred_color_scheme,
         layout_zoom_factor: space.layout_zoom_factor,
-        base_background_color: foundation::PaintColor {
-            red: 1.0,
-            green: 1.0,
-            blue: 1.0,
-            alpha: if is_document_image { 0.0 } else { 1.0 },
-        },
-        paints_opaque_base_background: !is_document_image,
-        should_clear_document_background: !is_document_image,
+        base_background_color: base_background.color,
+        paints_opaque_base_background: base_background.paints_opaque,
+        should_clear_document_background: base_background.clear,
         viewport: space.viewport,
     });
     drop(resources_phase);

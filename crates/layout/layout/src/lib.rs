@@ -218,7 +218,7 @@ pub mod values {
     // document_image, document_resources, dom, interaction, paint, prepaint,
     // the painter families, rechrom_app and tests.
     pub use layout_base::internal::layout_input::{
-        BoxDecorationBreak, CompatibilityMode, ConstraintSpace, ContentLockState,
+        BaseBackgroundFacts, BoxDecorationBreak, CompatibilityMode, ConstraintSpace, ContentLockState,
         Display, DocumentImageContainer, DocumentRole, EmbeddedContentKind,
         FloatSide, FocusedImageMapArea, FontFace, FontFallbackRole, FontUnicodeRange, FrameEnvironment,
         FontVariation, FrameDimension, FrameDimensionType, ImageMapAreaShape, ListStyleType,

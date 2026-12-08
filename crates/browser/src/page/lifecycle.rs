@@ -393,6 +393,25 @@ impl Page {
         if base_background.paint {
             self.state.paint_resources_dirty.set(true);
         }
+        // The painters read the backdrop from the local root's frame view
+        // (LocalFrameView::BaseBackgroundColor), which Layout publishes.
+        {
+            let main = self.state.MainDocument();
+            let owner = main.document.borrow();
+            let invalidation = main.layout.borrow_mut().Apply(
+                owner.GetDocument(),
+                layout::mutation::LayoutMutation::SetBaseBackgroundColor(
+                    layout::values::BaseBackgroundFacts {
+                        color: self.state.base_background_color.get(),
+                        paints_opaque: self.state.should_paint_base_background_color.get(),
+                        clear: self.state.should_clear_document_background.get(),
+                    },
+                ),
+            );
+            if invalidation.paint {
+                self.state.paint_resources_dirty.set(true);
+            }
+        }
         // Resource completions are separate Page tasks. A rendering update
         // whose Documents have no pending style work (an offset or a paint
         // resource changed) must not discover or decode resources before

@@ -282,17 +282,37 @@ fn DocumentImageVariantPublished(
 }
 
 /// ImageResourceContent::NotifyObservers for the Document's catalog after
-/// its container variants changed: Layout takes the catalog
-/// (`LayoutMutation::ImagesChanged`, rejected by identity when unchanged) and
-/// invalidates its clients. Returns whether the clients changed.
+/// its container variants changed during Paint: the resident LayoutView
+/// result paints with the new catalog in place and the clients whose entry
+/// changed are invalidated for the re-recording PrePaint
+/// (ImageResourceObserver::ImageChanged). Layout itself takes the catalog
+/// (`LayoutMutation::ImagesChanged`) at the next rendering update, so a
+/// variant that changes intrinsic geometry relays out then, not inside this
+/// Paint. Returns whether the resources changed.
 fn ImagesChangedOnLayout(main: &FrameDocument, resources: &DocumentResourceFetcher) -> bool {
-    let owner = main.document.borrow();
-    !main
-        .layout
+    let images = resources.Images();
+    let (previous, next) = {
+        let layout = main.layout.borrow();
+        let Some(output) = layout.GetLayoutResult() else {
+            return false;
+        };
+        let Some(previous) = output.DocumentResources().cloned() else {
+            return false;
+        };
+        if Arc::ptr_eq(&previous.images, &images) {
+            return false;
+        }
+        let mut next = PaintResources::clone(&previous);
+        next.images = images;
+        let next = Arc::new(next);
+        if !output.SetDocumentResources(next.clone()) {
+            return false;
+        }
+        (previous, next)
+    };
+    main.layout
         .borrow_mut()
-        .Apply(
-            owner.GetDocument(),
-            layout::mutation::LayoutMutation::ImagesChanged(resources.Images()),
-        )
-        .is_empty()
+        .Resources()
+        .NotifyPaintResourcesChanged(&[previous], &next);
+    true
 }
