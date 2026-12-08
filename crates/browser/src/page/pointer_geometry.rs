@@ -14,24 +14,20 @@ use interaction::embedder::hit_test::{
     touch_adjustment::{self},
 };
 
-/// The Document `client` serves, current or not: the main frame's current
-/// Document, or the iframe Document the client was bound to.
+/// The Document `client` was bound to, current or not.
 pub(super) fn ClientDocument(client: &FrameClient) -> Option<Rc<FrameDocument>> {
-    match &client.document {
-        None => client.Frame()?.CurrentDocument(),
-        Some(bound) => bound.upgrade(),
-    }
+    client.document.upgrade()
 }
 
 /// LocalFrameView's owners: the frame and the Document `client` serves while
-/// that Document is still the frame's current, attached one (an iframe's
-/// bound Document) and the frame has a Page (LocalFrame::GetPage).
+/// that Document is still the frame's current, attached one and the frame
+/// has a Page (LocalFrame::GetPage).
 pub(super) fn ClientOwners(
     client: &FrameClient,
 ) -> Result<(Rc<LocalFrame>, Rc<FrameDocument>), PointerGeometryError> {
     let frame = client.Frame().ok_or(PointerGeometryError::Detached)?;
     let doc = ClientDocument(client).ok_or(PointerGeometryError::Detached)?;
-    if client.document.is_some() && !frame.IsCurrentRuntime(&doc) {
+    if !frame.IsCurrentRuntime(&doc) {
         return Err(PointerGeometryError::Detached);
     }
     frame.Page().ok_or(PointerGeometryError::Detached)?;
@@ -157,21 +153,26 @@ impl ResidentQueryViewport for FrameClient {
     fn RootFrameToVisualViewport(&self, point: gfx::Point) -> gfx::Point {
         point
     }
+    // LocalFrameView::ConvertToRootFrame (FrameClient::PointToRootFrame).
     fn LocalFramePointToRootFrame(&self, point: gfx::Point) -> gfx::Point {
-        // LocalFrameView::ConvertToRootFrame: the root frame view
-        // (ParentFrameView() == nullptr) is the identity.
-        if self.IsMainFrame() {
+        let Some(result) =
+            self.PointToRootFrame(gfx::PointF::new(point.x() as f32, point.y() as f32))
+        else {
             return point;
-        }
-        interaction::embedder::event_handler::MouseFrameGeometry::NonLocatedPointToRootFrame(self, point)
-            .expect("prepared child FrameView")
+        };
+        gfx::Point::new(result.x().round() as i32, result.y().round() as i32)
     }
     fn LocalFrameRectToRootFrame(&self, rect: gfx::Rect) -> gfx::Rect {
-        if self.IsMainFrame() {
+        let Some(result) = self.RectToRootFrame(gfx::RectF::new(
+            gfx::PointF::new(rect.x() as f32, rect.y() as f32),
+            gfx::SizeF::new(rect.width() as f32, rect.height() as f32),
+        )) else {
             return rect;
-        }
-        interaction::embedder::event_handler::MouseFrameGeometry::NonLocatedRectToRootFrame(self, rect)
-            .expect("prepared child FrameView")
+        };
+        gfx::Rect::new(
+            gfx::Point::new(result.x().floor() as i32, result.y().floor() as i32),
+            gfx::Size::new(result.width().ceil() as i32, result.height().ceil() as i32),
+        )
     }
 }
 

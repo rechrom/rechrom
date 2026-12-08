@@ -411,9 +411,7 @@ impl Page {
             // Script listeners borrow this frame's runtime only for this call.
             let autoscroll_active = self
                 .state
-                .mouse_autoscroll
-                .borrow()
-                .upgrade()
+                .AutoscrollController()
                 .is_some_and(|owner| {
                     owner.NeedsAnimationInFrame(
                         Rc::as_ptr(&self.state.FrameTree().main_frame) as usize,

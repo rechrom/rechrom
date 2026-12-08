@@ -91,20 +91,10 @@ impl PageState {
     }
 
     pub(super) fn ConnectDOMBindings(&self, bindings: &Rc<RefCell<DOMJavaScriptBindings>>) {
-        *self.main.Current().bindings.borrow_mut() = Rc::downgrade(bindings);
-        self.main.Current().blocking_wheel_targets.borrow_mut().take();
-        self.main.Current().blocking_wheel_invalidation_bindings.set(0);
-        // The callback clears the cache of the main Document it was bound
-        // for; only that Document may retain targets for these bindings.
-        let page = self.FrameTree().page.Downgrade();
-        let reaches_self = MainDocumentPage::FromWeak(&page)
-            .upgrade()
-            .is_some_and(|page| std::ptr::eq(Rc::as_ptr(&page), self));
-        local_frame_scroll::InteractionScrollOwner::MainFromWeak(&page)
-            .BindBlockingWheelInvalidation(&bindings.borrow());
-        if reaches_self {
-            self.main.Current().blocking_wheel_invalidation_bindings
-                .set(Rc::as_ptr(bindings) as *const () as usize);
-        }
+        // The main frame's Document connects its Window bindings as an
+        // iframe's does (FrameDocument::ConnectDOMBindings).
+        self.main
+            .Current()
+            .ConnectDOMBindings(&self.FrameTree().main_frame, bindings);
     }
 }

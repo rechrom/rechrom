@@ -232,19 +232,13 @@ impl EventHandlerFrameAt {
             .FocusInteraction(domain.EventHandlerFrameToken(identity)?)?
             .NativeFrameSource()
     }
+    // LocalFrameView::ConvertToRootFrame / ConvertFromRootFrame.
     fn PointToRoot(&self, point: gfx::PointF) -> gfx::PointF {
-        let domain = &self.domain;
-        if self.IsMainFrame() {
-            return point;
-        }
-        domain.MapChildPoint(
-            &domain.Frame(self.token).expect("attached child Frame"),
-            point,
-        )
+        self.domain.MapToRootFrame(self.token, point)
     }
     fn PointFromRoot(&self, point: gfx::PointF) -> gfx::PointF {
         self.domain
-            .RootPointToFrameFloat(self.token, point)
+            .MapFromRootFrame(self.token, point)
             .expect("resident FrameView coordinate mapping")
     }
     // LocalFrameView::RectInParentIsStableForIOv2 (local_frame_view.cc):
@@ -502,16 +496,9 @@ impl PageEventHandlerCoordinates for FrameClient {
             ));
         }
         if location.IsRectBasedTest() {
-            let domain = &frame.domain;
-            let rect = gfx::RectF::from(*location.BoundingBox());
-            let rect = if frame.IsMainFrame() {
-                rect
-            } else {
-                domain.MapChildRect(
-                    &domain.Frame(frame.token).expect("attached child Frame"),
-                    rect,
-                )
-            };
+            let rect = frame
+                .domain
+                .MapRectToRootFrame(frame.token, gfx::RectF::from(*location.BoundingBox()));
             return HitTestLocation::FromPhysicalRect(PhysicalRect::EnclosingRect(&rect));
         }
         frame.MapLocation(location, |point| frame.PointToRoot(point))

@@ -177,10 +177,8 @@ impl LocalFrameOwners {
             E::SelectFrameElementInParentIfFullySelected => {
                 // FrameSelection::SelectFrameElementInParentIfFullySelected
                 // (frame_selection.cc) returns at once without a parent
-                // frame: the main frame has none.
-                if !self.is_main {
-                    self.frame.SelectOwnerInParentIfFullySelected(&self.document);
-                }
+                // frame (NativeFrameOwnerSelection::Parent).
+                self.frame.SelectOwnerInParentIfFullySelected(&self.document);
                 false
             }
             E::ScheduleVisualUpdateForVisualOverflow

@@ -406,18 +406,11 @@ impl NativeEventHandlerEmbedding {
                 );
         }
         let frame = domain.FrameOrMain(token).expect("attached native Frame");
-        let geometry: Rc<dyn PagePointerGeometry> = if frame.IsMainFrame() {
-            FrameClient::For(&frame)
-        } else {
-            let runtime = frame
-                .runtime
-                .borrow()
-                .clone()
-                .expect("native child Document");
-            super::local_frame_input::ChildInputGeometry::new(&frame, &runtime)
-        };
+        // The frame's client, bound to its current Document.
+        let client = FrameClient::For(&frame);
+        let geometry: Rc<dyn PagePointerGeometry> = client.clone();
         Rc::new(Self {
-            client: FrameClient::For(&frame),
+            client,
             geometry,
             timers: super::popup_tasks::NativeEventHandlerTimerServices::new(domain, token),
         })

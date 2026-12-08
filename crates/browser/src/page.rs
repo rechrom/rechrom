@@ -963,9 +963,6 @@ struct PageState {
     system_fonts: RefCell<crate::page::lifecycle::font_step::SystemFontSession>,
     interaction_text_settings:
         RefCell<Option<interaction::embedder::hit_test::InteractionTextSettings>>,
-    /// Page::GetAutoscrollController's mouse autoscroll.
-    mouse_autoscroll:
-        RefCell<Weak<interaction::embedder::event_handler::PageMouseAutoscroll>>,
     autoscroll_cursor_overridden: Cell<bool>,
     scroll_finished_hover_dirty: Cell<bool>,
     /// The widget needs a frame (ChromeClient::ScheduleAnimation).
@@ -1245,10 +1242,11 @@ impl PageState {
             },
         })
     }
-    /// The root frame's Interaction, as the engine's frame registry holds it.
+    /// The main frame's Interaction, held by its current FrameDocument as
+    /// every frame's is.
     fn RootInteraction(&self) -> Option<interaction::Interaction<'static>> {
-        let root = self.FrameTree().root;
-        self.interaction_engine.Current().Frame(&root)
+        let tree = self.FrameTree();
+        tree.FocusInteraction(tree.root)
     }
     /// The main frame's LocalDOMWindow WindowPerformance clock. The main
     /// LocalFrame holds it as each child LocalFrame holds its own; a reused
@@ -2068,28 +2066,15 @@ impl Page {
             return;
         }
         debug_assert!(self.state.main.Current().layout.borrow().Query().Output().is_some());
-        let input = self.interaction.PageInputControllers();
-        let autoscroll = {
-            let mut slot = input.autoscroll_services.borrow_mut();
-            slot.get_or_insert_with(|| {
-                interaction::embedder::event_handler::PageMouseAutoscroll::new(
-                    input.autoscroll_controller.clone(),
-                    Rc::new(mouse_autoscroll::PageAutoscrollStop(Rc::downgrade(
-                        &self.state,
-                    ))),
-                )
-            })
-            .clone()
-        };
+        let autoscroll = self.state.EnsureAutoscrollController();
         // Page::GetAutoscrollController() for LayoutObject::WillBeDestroyed
         // (layout_object.cc:4086-4091) on this frame's LayoutObjects.
         self.state.main.Current().layout.borrow_mut().Apply(
             self.state.main.Current().document.borrow().GetDocument(),
             layout::mutation::LayoutMutation::Scroll(
-                layout::mutation::ScrollMutation::SetAutoscrollController(autoscroll.clone()),
+                layout::mutation::ScrollMutation::SetAutoscrollController(autoscroll),
             ),
         );
-        *self.state.mouse_autoscroll.borrow_mut() = Rc::downgrade(&autoscroll);
         local_frame_scroll::InteractionScrollOwner::Main(&self.state)
             .Assemble(&self.interaction);
     }

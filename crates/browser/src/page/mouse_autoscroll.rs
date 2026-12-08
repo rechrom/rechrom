@@ -77,18 +77,15 @@ impl PageAutoscrollLayout {
         Some(self.owner.Doc()?.document.clone())
     }
     fn LocalFramePoint(&self, p: (f64, f64)) -> Option<(f64, f64)> {
-        match self.owner.CurrentOwners() {
-            // A child frame's point maps from the root frame; the main
-            // frame is the root frame.
-            Some((frame, _)) if !frame.IsMainFrame() => {
-                let point = frame.domain.upgrade()?.RootPointToFrameFloat(
-                    frame.state.Identity(),
-                    gfx::PointF::new(p.0 as f32, p.1 as f32),
-                )?;
-                Some((point.x() as f64, point.y() as f64))
-            }
-            _ => Some(p),
-        }
+        // LocalFrameView::ConvertFromRootFrame of the object's frame.
+        let Some((frame, _)) = self.owner.CurrentOwners() else {
+            return Some(p);
+        };
+        let point = frame.domain.upgrade()?.MapFromRootFrame(
+            frame.state.Identity(),
+            gfx::PointF::new(p.0 as f32, p.1 as f32),
+        )?;
+        Some((point.x() as f64, point.y() as f64))
     }
     fn OwnerLayoutInParentFrame(&self) -> Option<Rc<dyn AutoscrollLayout>> {
         // The main frame has no owner element (LocalFrame::DeprecatedLocalOwner).
@@ -194,36 +191,31 @@ impl AutoscrollLayout for PageAutoscrollLayout {
         // as a dispatcher callback on Page.
     }
     fn CalculateAutoscrollDirection(&self, p: PointF) -> (f64, f64) {
-        // A child frame's scrolling box maps into the root frame first; the
-        // main frame is the root frame.
-        if let Some((frame, runtime)) =
-            self.owner.CurrentOwners().filter(|(frame, _)| !frame.IsMainFrame())
-        {
-            let Some(mut rect) = self.Query(|source| source.ScrollingBoxRect()).flatten() else {
-                return (0.0, 0.0);
-            };
-            let scroll = runtime
-                .layout
-                .borrow()
-                .Pointer().MouseLayoutViewportScrollOffset()
-                .unwrap_or_default();
-            rect = gfx::RectF::new(
-                gfx::PointF::new(rect.x() - scroll.0, rect.y() - scroll.1),
-                rect.size(),
-            );
-            let Some(domain) = frame.domain.upgrade() else {
-                return (0.0, 0.0);
-            };
-            let rect = domain.MapChildRect(&frame, rect);
-            return self
-                .Query(|source| {
-                    source
-                        .CalculateAutoscrollDirectionForRootRect((p.x() as f64, p.y() as f64), rect)
-                })
-                .unwrap_or_default();
-        }
-        self.Query(|s| s.CalculateAutoscrollDirection((p.x() as f64, p.y() as f64)))
-            .unwrap_or_default()
+        // LayoutBox::CalculateAutoscrollDirection: the scrolling box maps
+        // into the root frame (LocalFrameView::ConvertToRootFrame) first.
+        let Some((frame, runtime)) = self.owner.CurrentOwners() else {
+            return (0.0, 0.0);
+        };
+        let Some(mut rect) = self.Query(|source| source.ScrollingBoxRect()).flatten() else {
+            return (0.0, 0.0);
+        };
+        let scroll = runtime
+            .layout
+            .borrow()
+            .Pointer().MouseLayoutViewportScrollOffset()
+            .unwrap_or_default();
+        rect = gfx::RectF::new(
+            gfx::PointF::new(rect.x() - scroll.0, rect.y() - scroll.1),
+            rect.size(),
+        );
+        let Some(domain) = frame.domain.upgrade() else {
+            return (0.0, 0.0);
+        };
+        let rect = domain.MapRectToRootFrame(frame.state.Identity(), rect);
+        self.Query(|source| {
+            source.CalculateAutoscrollDirectionForRootRect((p.x() as f64, p.y() as f64), rect)
+        })
+        .unwrap_or_default()
     }
     fn Autoscroll(&self, p: (f64, f64)) -> bool {
         let Some(p) = self.LocalFramePoint(p) else {
@@ -263,15 +255,11 @@ impl AutoscrollLayout for PageAutoscrollLayout {
 }
 
 impl local_frame::FrameTree {
-    /// The per-frame owner handle of frame `token`, the main frame included;
-    /// a child's names its current runtime.
+    /// The per-frame owner handle of frame `token`, the main frame included,
+    /// bound to the frame's current Document.
     pub(super) fn ScrollOwner(&self, token: u64) -> Option<InteractionScrollOwner> {
-        if token == self.root {
-            // The main frame's current Document is the Page's main Document.
-            return Some(InteractionScrollOwner::MainFromWeak(&self.page.Downgrade()));
-        }
-        let frame = self.Frame(token)?;
-        let runtime = frame.runtime.borrow().clone()?;
+        let frame = self.FrameOrMain(token)?;
+        let runtime = frame.CurrentDocument()?;
         Some(InteractionScrollOwner::new(&frame, &runtime))
     }
     pub(super) fn AnimateChildAutoscroll(&self, frame_time: std::time::Instant) -> io::Result<()> {
@@ -293,11 +281,8 @@ impl local_frame::FrameTree {
             };
             // The Page's AutoscrollController animates in the frame of its
             // autoscrolling LayoutObject only.
-            let active = engine
-                .PageInputControllers()
-                .autoscroll_services
-                .borrow()
-                .as_ref()
+            let active = page
+                .AutoscrollController()
                 .is_some_and(|owner| owner.NeedsAnimationInFrame(Rc::as_ptr(&frame) as usize));
             if !active || !frame.IsCurrentRuntime(&runtime) {
                 continue;

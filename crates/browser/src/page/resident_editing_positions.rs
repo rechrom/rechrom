@@ -56,31 +56,32 @@ impl ResidentEditingPositionQueries for FrameClient {
         result
     }
     fn SelectionContains(&self, point: &PhysicalOffset) -> bool {
-        let (frame, doc, domain) = EditingOwners(self);
+        let (frame, doc, _) = EditingOwners(self);
         let settings = EditingSettings(&frame);
-        // Rechrom: the main frame's FrameSelection is the EditingUnit's; a
-        // child frame's is its Document's selection owner.
-        if self.IsMainFrame() {
-            let state = frame.Page().expect("live hit document");
-            let selection = state
-                .interaction_engine.Current()
-                .Editing()
-                .FrameSelection(domain.root)
-                .expect("canonical frame selection");
-            let has_layout_view = doc.layout.borrow().Query().Output().is_some();
-            return interaction::embedder::editing::ContainsPoint(
-                    selection,
-                    doc.document.Handle(),
-                    &interaction::embedder::hit_test::PointerGeometrySelectionView(
-                        SharedClient(self),
-                    ),
-                    settings,
-                    *point,
-                    has_layout_view,
-                )
-                .expect("resident FrameSelection::Contains");
-        }
-        super::local_frame::ChildSelectionContains(&frame, &doc, &domain, &settings, point)
+        // LocalFrame::Selection().Contains: the frame's FrameSelection, owned
+        // by the EditingUnit for every attached frame, hit-tests the frame's
+        // LayoutView (frame_selection.cc FrameSelection::Contains).
+        let Some(selection) = frame
+            .Page()
+            .expect("live hit document")
+            .interaction_engine
+            .Current()
+            .Editing()
+            .FrameSelection(frame.state.Identity())
+        else {
+            return false;
+        };
+        let has_layout_view = doc.layout.borrow().Query().Output().is_some();
+        interaction::embedder::editing::ContainsPoint(
+            selection,
+            doc.document.Handle(),
+            &interaction::embedder::hit_test::PointerGeometrySelectionView(SharedClient(self)),
+            settings,
+            *point,
+            has_layout_view,
+        )
+        // A frame whose LayoutView cannot be hit-tested contains no point.
+        .unwrap_or(false)
     }
     fn VisibleSelectionInDomTreeIsNone(&self) -> bool {
         let (_, doc, _) = EditingOwners(self);
@@ -90,25 +91,13 @@ impl ResidentEditingPositionQueries for FrameClient {
             && selections.ActiveControl().is_none()
     }
     fn UpdateCursorStyleAndLayout(&self) {
-        let (frame, doc, _) = EditingOwners(self);
-        // Rechrom: the main frame's Document::UpdateStyleAndLayout is the
-        // Page lifecycle; a child frame's cursor query is admitted only after
-        // its own lifecycle preparation.
-        if self.IsMainFrame() {
-            frame.Page().expect("live cursor frame").EnsureLayoutOutput();
-            return;
-        }
-        assert!(
-            doc.layout.borrow().Query().Output().is_some()
-                && doc
-                    .document
-                    .borrow()
-                    .GetDocument()
-                    .Lifecycle()
-                    .GetState()
-                    >= dom::document_lifecycle::LifecycleState::PrePaintClean,
-            "child cursor requires its current prepared lifecycle"
-        );
+        let (frame, _, _) = EditingOwners(self);
+        // Document::UpdateStyleAndLayout for the frame's Document (its
+        // ancestors' first), the same lifecycle step for every frame.
+        let _ = frame
+            .Page()
+            .expect("live cursor frame")
+            .UpdateStyleAndLayoutForFrame(frame.state.Identity());
     }
     fn UpdateSelectionStyleTree(&self, node: u64) {
         let (frame, doc, _) = EditingOwners(self);
@@ -173,11 +162,7 @@ impl ResidentEditingPositionQueries for FrameClient {
                 .CursorContentLocalToRootAncestorPoint(point);
             point
         };
-        // The root frame view's content space is the root ancestor's.
-        if self.IsMainFrame() {
-            return point;
-        }
-        domain.MapChildPoint(&frame, point)
+        domain.MapToRootFrame(frame.state.Identity(), point)
     }
     fn MapContentRectToRootAncestorSpace(
         &self,
@@ -193,10 +178,7 @@ impl ResidentEditingPositionQueries for FrameClient {
                 .CursorMapContentRectToRootAncestorSpace(rect);
             rect
         };
-        if self.IsMainFrame() {
-            return rect;
-        }
-        domain.MapChildRect(&frame, rect)
+        domain.MapRectToRootFrame(frame.state.Identity(), rect)
     }
 
     fn PositionForPoint(
@@ -255,10 +237,7 @@ impl PageResidentEditingPositions {
     fn Client(&self) -> Rc<FrameClient> {
         match self.0.upgrade() {
             Some(page) => FrameClient::For(&page.FrameTree().main_frame),
-            None => Rc::new(FrameClient {
-                frame: Weak::new(),
-                document: None,
-            }),
+            None => FrameClient::Detached(),
         }
     }
 }

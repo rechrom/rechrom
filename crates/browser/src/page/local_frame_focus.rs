@@ -228,18 +228,13 @@ impl NativeFocusFrameTree {
     }
 }
 impl FrameTree {
+    /// The Interaction (EventHandler, FrameSelection, Editor) of frame
+    /// `token`'s current Document, the main frame's as an iframe's.
     pub(super) fn FocusInteraction(&self, token: u64) -> Option<interaction::Interaction<'static>> {
-        if token == self.root {
-            return self.main_frame.Page()?.RootInteraction();
-        }
-        let frame = self.Frame(token)?;
-        let runtime = frame.runtime.borrow().clone()?;
-        Some(runtime.frame_interaction.get()?.engine.clone())
+        self.FrameDocument(token)?.Interaction()
     }
     pub(super) fn FocusFrame(self: &Rc<Self>, token: u64) -> Option<FocusFrameRef> {
-        if token != self.root && self.Frame(token).is_none() {
-            return None;
-        }
+        self.FrameOrMain(token)?;
         let frame = self
             .focus_frames
             .borrow_mut()
@@ -258,7 +253,7 @@ impl FrameTree {
         token: u64,
         point: gfx::Point,
     ) -> Option<gfx::Point> {
-        let point = self.RootPointToFrameFloat(
+        let point = self.MapFromRootFrame(
             token,
             gfx::PointF::new(point.x() as f32, point.y() as f32),
         )?;
@@ -270,18 +265,17 @@ impl FrameTree {
 }
 
 impl FrameClient {
-    /// The client of `frame` bound to `document`, which an iframe may still
+    /// The client of `frame` bound to `document`, which the frame may still
     /// be preparing: LocalFrame::DidAttachDocument binds the frame services
     /// before the frame installs that Document (`InstallPreparedDocument`),
-    /// where `FrameClient::For` would bind the Document being replaced. The
-    /// main frame's client follows its current Document.
+    /// where `FrameClient::For` would bind the Document being replaced.
     pub(super) fn ForPreparedDocument(
         frame: &Rc<LocalFrame>,
         document: &Rc<FrameDocument>,
     ) -> Rc<Self> {
         Rc::new(Self {
             frame: Rc::downgrade(frame),
-            document: (!frame.IsMainFrame()).then(|| Rc::downgrade(document)),
+            document: Rc::downgrade(document),
         })
     }
     /// The native FrameTree and this frame's identity in it.
@@ -361,12 +355,10 @@ impl LocalFrameFocusHost for FrameClient {
     fn HasView(&self) -> bool {
         self.BoundOwners().is_some_and(|owners| {
             let doc = owners.Doc();
+            // The frame's view serves focus navigation once its Document is
+            // active and laid out (every frame's lifecycle is the same step).
             let active = doc.document.borrow().GetDocument().IsActive();
-            // Kept: the main frame alone also waits for its first layout
-            // output; a child frame's view exists once its Document is
-            // active.
-            active
-                && (!owners.is_main || doc.layout.borrow().Query().Output().is_some())
+            active && doc.layout.borrow().Query().Output().is_some()
         })
     }
     fn IsPageFocused(&self) -> bool {
@@ -411,14 +403,10 @@ impl LocalFrameFocusHost for FrameClient {
             }
             FocusNavigationFrameEffect::StopAutoscroll => {
                 // EventHandler::StopAutoscroll (event_handler.cc) stops the
-                // Page's AutoscrollController. Kept main-frame only: the
-                // native autoscroll producer runs over the main frame's
-                // Document.
-                if owners.is_main {
-                    if let Some(owner) = owners.page.mouse_autoscroll.borrow().upgrade() {
-                        use interaction::embedder::scroll::ScrollAutoscrollController;
-                        owner.StopAutoscroll();
-                    }
+                // Page's AutoscrollController, from any frame.
+                if let Some(owner) = owners.page.AutoscrollController() {
+                    use interaction::embedder::scroll::ScrollAutoscrollController;
+                    owner.StopAutoscroll();
                 }
             }
             FocusNavigationFrameEffect::SelectionPageActivationChanged => owners.MarkDirty(),
@@ -428,12 +416,8 @@ impl LocalFrameFocusHost for FrameClient {
         let Some(owners) = self.BoundOwners() else {
             return;
         };
-        if !owners.is_main {
-            // A child frame has no native autoscroll producer.
-            return;
-        }
-        let owner = owners.page.mouse_autoscroll.borrow().upgrade();
-        if let Some(owner) = owner {
+        // Page::GetAutoscrollController, the same owner for every frame.
+        if let Some(owner) = owners.page.AutoscrollController() {
             owner.StopAutoscrollWithNodeRelease(&|node| {
                 if let Some(events) = scope.focus_events {
                     events.StopNodeAutoscroll(node);
@@ -569,10 +553,10 @@ impl interaction::embedder::editing::FrameOwnerSelectionSource
 {
     type Frame = u64;
     type Owner = NativeParentSelectionOwner;
+    // Frame::Parent; the main frame has none.
     fn Parent(&self) -> Option<u64> {
-        self.domain
-            .FocusFrame(self.frame.parent)
-            .map(|_| self.frame.parent)
+        let parent = self.frame.Parent()?.state.Identity();
+        self.domain.FocusFrame(parent).map(|_| parent)
     }
     fn HasPage(&self) -> bool {
         self.frame.Page().is_some()
@@ -761,11 +745,11 @@ impl FrameDocument {
     }
 }
 
-/// LocalFrame's Document owns input and form state before a Window realm is
-/// materialized. Script bindings project these same owners; the realm never
-/// creates a second EventHandler, pointer, mouse or selection state.
+/// An iframe Document's form owners before a Window realm is materialized.
+/// The frame's Interaction itself is `FrameDocument::interaction`; script
+/// bindings project these same owners, and the realm never creates a second
+/// EventHandler, pointer, mouse or selection state.
 pub(super) struct FrameInteraction {
-    pub(super) engine: interaction::Interaction<'static>,
     pub(super) pending_submissions:
         Rc<RefCell<std::collections::VecDeque<interaction::output::PreparedFormSubmission>>>,
     pub(super) controller: Rc<interaction::embedder::forms::PageFormController>,
@@ -829,15 +813,10 @@ impl FrameDocument {
                 .expect("LocalFrame input clock")
                 .InteractionEventClock(),
         );
-        // LocalFrame::DidAttachDocument: the Page's engine fans the frame's
-        // Document out to every unit before anything binds over it.
         let page = frame
             .Page()
             .expect("LocalFrame interaction installs in a live Page");
-        page.interaction_engine.Current()
-            .AttachFrame(frame.state.Identity(), engine.clone());
-        page.interaction_engine.Current()
-            .DidBindDocument(frame.state.Identity(), false, &self.document.Handle());
+        self.AttachInteraction(frame, engine.clone());
         self.BindNativeInput(frame, &engine);
         if frame.Tree().is_some() {
             let client: Rc<dyn interaction::output::FormNavigationPreparation> =
@@ -895,7 +874,6 @@ impl FrameDocument {
         assert!(self
             .frame_interaction
             .set(FrameInteraction {
-                engine,
                 pending_submissions,
                 controller
             })

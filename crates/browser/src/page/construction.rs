@@ -321,7 +321,6 @@ impl PageState {
             // Editing behavior and the UI locale are Page/embedder settings,
             // not Document state; navigation keeps the live values.
             interaction_text_settings: RefCell::new(None),
-            mouse_autoscroll: RefCell::new(Weak::new()),
             autoscroll_cursor_overridden: Cell::new(false),
             scroll_finished_hover_dirty: Cell::new(false),
             dirty: Cell::new(true),
@@ -508,7 +507,6 @@ impl PageState {
         *self.paint_engine.borrow_mut() = paint::PaintEngine::new();
         *self.validation_message.borrow_mut() = None;
         *self.validation_message_visibility.borrow_mut() = None;
-        *self.mouse_autoscroll.borrow_mut() = Weak::new();
         self.autoscroll_cursor_overridden.set(false);
         self.scroll_finished_hover_dirty.set(false);
         self.dirty.set(true);
