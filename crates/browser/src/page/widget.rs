@@ -567,6 +567,10 @@ pub(super) struct WebFrameWidget {
     // local root's hover state dirty (EventHandler::MarkHoverStateDirty); the
     // Page recomputes it at its next BeginMainFrame.
     scroll_finished_hover_dirty: Cell<bool>,
+    // The host has applied the widget's activation at least once
+    // (WebFrameWidgetImpl::SetFocus -> WebViewImpl::SetPageFocus); until
+    // then the Page counts as active and focused.
+    focus_published: Cell<bool>,
 }
 
 impl WebFrameWidget {
@@ -589,7 +593,18 @@ impl WebFrameWidget {
             processed_compositor_scroll_sequence: Cell::new(0),
             wheel_scroll_active: Cell::new(false),
             scroll_finished_hover_dirty: Cell::new(false),
+            focus_published: Cell::new(false),
         }
+    }
+
+    /// Whether the host has applied the widget's activation yet.
+    pub(super) fn FocusPublished(&self) -> bool {
+        self.focus_published.get()
+    }
+
+    /// WebFrameWidgetImpl::SetFocus: the host applied the activation.
+    pub(super) fn DidPublishFocus(&self) {
+        self.focus_published.set(true);
     }
 
     /// WebFrameWidgetImpl's local root, bound once its LocalFrame exists
@@ -1597,7 +1612,12 @@ impl Page {
                     || (self.MainWindow().is_some()
                         && self.state.HasPendingScrollEvents())))
             || self.state.animation_begin_frame_requested.get()
-            || self.state.MainDocument().Resources().expect("main Document resources").HasAnimatedImages()
+            || self
+                .state
+                .MainFrame()
+                .CurrentDocument()
+                .and_then(|main| main.Resources())
+                .is_some_and(|resources| resources.HasAnimatedImages())
             || self
                 .MainWindow()
                 .is_some_and(|scripts| scripts.HasPendingAnimationFrames());

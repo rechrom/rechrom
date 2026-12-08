@@ -95,8 +95,6 @@ impl Page {
             painted_sequence: None,
             cursor_position: None,
             hover_state_dirty: false,
-            active: true,
-            active_state_published: false,
             editing_paint_dirty: false,
             document_image_environment_dirty: false,
         }
@@ -192,17 +190,19 @@ impl PageState {
             performance_visibility_changed_at: Cell::new(None),
             has_begin_frame_source: Rc::new(Cell::new(false)),
             begin_frame_source: RefCell::new(None),
-            preferred_color_scheme: Rc::new(Cell::new(preferred_color_scheme)),
-            forced_colors: Rc::new(Cell::new(ForcedColors::kNone)),
-            page_focused: Cell::new(true),
+            settings: PageSettings {
+                preferred_color_scheme: Cell::new(preferred_color_scheme),
+                forced_colors: Cell::new(ForcedColors::kNone),
+                // Editing behavior and the UI locale are Page/embedder
+                // settings, not Document state; navigation keeps the live
+                // values.
+                interaction_text_settings: RefCell::new(None),
+            },
             interaction_engine,
             paint_engine: RefCell::new(paint_engine),
             system_fonts: RefCell::new(Box::new(
                 platform::system_font_provider::BrowserSystemFontProvider::default(),
             )),
-            // Editing behavior and the UI locale are Page/embedder settings,
-            // not Document state; navigation keeps the live values.
-            interaction_text_settings: RefCell::new(None),
             dirty: Cell::new(true),
             paint_resources_dirty: Cell::new(false),
             animation_begin_frame_requested: Cell::new(false),
@@ -302,7 +302,10 @@ impl PageState {
         // The previous main Document's posted tasks run nothing; the new
         // Document's popup task runner was installed when it attached
         // (InteractionEngine::Attach).
-        let document = self.MainDocument().document.borrow().GetDocument().RootHandle();
+        let Some(main) = self.MainFrame().CurrentDocument() else {
+            return;
+        };
+        let document = main.document.borrow().GetDocument().RootHandle();
         self.chrome_client.popup_tasks.RetainDocument(document);
     }
 

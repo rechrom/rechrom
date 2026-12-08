@@ -175,9 +175,12 @@ impl PageState {
     /// The Page facts a frame's Document StyleEngine binds.
     pub(super) fn FrameStyleEnvironment(&self) -> FrameStyleEnvironment {
         FrameStyleEnvironment {
-            preferred_color_scheme: self.preferred_color_scheme.get(),
-            forced_colors: self.forced_colors.get(),
-            main_document: self.MainDocument(),
+            preferred_color_scheme: self.settings.preferred_color_scheme.get(),
+            forced_colors: self.settings.forced_colors.get(),
+            main_document: self
+                .MainFrame()
+                .CurrentDocument()
+                .expect("the main frame has a current Document"),
         }
     }
 }
@@ -210,6 +213,7 @@ impl FrameTree {
 impl super::local_frame_scroll::InteractionScrollOwner {
     /// The main frame's owners, bound to the Page's current main Document.
     pub(super) fn Main(page: &PageState) -> Self {
-        Self::new(page.MainFrame(), &page.MainDocument())
+        let main = page.MainFrame();
+        Self::new(main, &main.CurrentDocument().expect("the main frame has a current Document"))
     }
 }

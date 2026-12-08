@@ -123,8 +123,8 @@ impl LocalFrame {
                 width: constraints.available_size.width,
                 height: constraints.available_size.height,
                 scale: constraints.device_pixel_ratio,
-                preferred_color_scheme: Some(page.preferred_color_scheme.get()),
-                forced_colors: Some(page.forced_colors.get()),
+                preferred_color_scheme: Some(page.settings.preferred_color_scheme.get()),
+                forced_colors: Some(page.settings.forced_colors.get()),
                 prefers_reduced_motion: None,
             }
         };
@@ -327,7 +327,7 @@ impl DOMWindowFrame for LocalFrame {
     /// (DocumentAnimations::UpdateAnimationTimingForAnimationFrame).
     fn TickAnimations(&self, monotonic_time_ms: f64) {
         let _trace = browser_tracing::span("animation", "Page.AnimationFrameTick");
-        let (Some(page), Some(doc)) = (self.Page(), self.CurrentDocument()) else {
+        let (Some(_page), Some(doc)) = (self.Page(), self.CurrentDocument()) else {
             return;
         };
         if !self.IsLocalRoot() {
@@ -336,7 +336,7 @@ impl DOMWindowFrame for LocalFrame {
             return;
         }
         let last_time = doc.animation_engine.borrow().LastTime();
-        page.ApplyAnimationMutation(animation::AnimationMutation::Tick(animation::AnimationTick {
+        self.ApplyAnimationMutation(animation::AnimationMutation::Tick(animation::AnimationTick {
             monotonic_time: (monotonic_time_ms / 1000.0).max(last_time),
             ..Default::default()
         }));

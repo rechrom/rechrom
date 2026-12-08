@@ -9,6 +9,84 @@ use super::local_frame::LocalFrame;
 use super::*;
 use interaction::embedder::frame::InteractionFrameId;
 
+/// The outside inputs a host door applies to one frame's own Document (the
+/// Page's host doors apply them to the main frame, WebLocalFrameImpl's
+/// calls on WebViewImpl::MainFrameImpl()).
+impl LocalFrame {
+    /// Rechrom-only, no Blink counterpart: the animation engine's targeted
+    /// paint batch proves that only Element.animate() samples changed since
+    /// the frame's last committed lifecycle (one BeginFrame can deliver
+    /// several). Any other external input revokes that proof, so each input
+    /// below except `TickAnimations` ends the batch first, as do the
+    /// compositor scroll reflection and a local SVG resource change during
+    /// style resolution.
+    pub(super) fn EndAnimationPaintBatch(&self) {
+        self.ApplyAnimationMutation(animation::AnimationMutation::InvalidatePaintBatch);
+    }
+    /// A DOM mutation of the frame's Document outside any script turn
+    /// (no-JS Page mutations and interaction control-value actions);
+    /// JavaScript DOM mutations use the Window's runtime scope
+    /// (`LocalDOMWindow::ApplyDOMMutation`).
+    pub(super) fn ApplyDOMMutationWithoutScript(&self, m: &dom::dom_mutation::DOMMutation) {
+        self.EndAnimationPaintBatch();
+        script_runner::local_dom_window::DOMWindowFrame::ApplyDOMMutation(self, m, None)
+            .unwrap_or_else(|error| std::panic::panic_any(error));
+    }
+    /// Document::SetFocusedElement / SetHoverElement / SetActiveElement of
+    /// the frame's current Document.
+    pub(super) fn ApplyUserInteractionState(&self, m: dom::InteractionStateMutation) {
+        self.EndAnimationPaintBatch();
+        if let Some(doc) = self.CurrentDocument() {
+            self.SetUserInteractionState(&doc, m);
+        }
+    }
+    /// A parsed sheet added to the frame's Document
+    /// (Document.adoptedStyleSheets).
+    pub(super) fn AddParsedStyleSheet(&self, m: document_resources::CSSOMMutation) {
+        self.EndAnimationPaintBatch();
+        let Some(resources) = self.CurrentDocument().and_then(|doc| doc.Resources()) else {
+            panic!("stylesheet before navigation");
+        };
+        let invalidation = resources
+            .AddParsedStyleSheet(m.style_sheet, &m.base_url)
+            .unwrap_or_else(|e| std::panic::panic_any(e));
+        self.ApplyInvalidation(invalidation);
+    }
+    /// ScrollableArea::SetScrollOffset (core/scroll/scrollable_area.cc) in
+    /// the frame's Document: the resident PaintLayerScrollableArea, the
+    /// offset's only owner, takes the offset now, so the caller's next read
+    /// sees it; the Document enqueues the scroll event and keeps the
+    /// paint-property update for the next lifecycle.
+    pub(super) fn SetScrollOffset(&self, m: document::ScrollMutation) {
+        self.EndAnimationPaintBatch();
+        let Some(doc) = self.CurrentDocument() else {
+            return;
+        };
+        let invalidation = doc.SetScrollOffset(m);
+        self.ApplyInvalidation(invalidation);
+    }
+    /// One animation-clock tick of the frame Document's AnimationEngine.
+    pub(super) fn TickAnimations(&self, m: animation::AnimationTick) {
+        self.ApplyAnimationMutation(animation::AnimationMutation::Tick(m));
+    }
+    /// A Page-wide style input (preferred color scheme, forced colors,
+    /// device scale) restyles the frame's Document and rewalks its resource
+    /// references at the next resource pass (Rechrom: the Document's style
+    /// image and sheet references follow the new computed styles).
+    pub(super) fn InvalidateStyle(&self) {
+        if let Some(doc) = self.CurrentDocument() {
+            {
+                let owner = doc.document.borrow();
+                let lifecycle = owner.GetDocument().Lifecycle();
+                lifecycle.ScheduleLayout();
+                lifecycle.ScheduleVisualUpdate();
+            }
+            doc.MarkResourceReferencesDirty(ResourceReferenceDirty::ALL);
+        }
+        self.ScheduleAnimation();
+    }
+}
+
 /// A frame's animation and interaction output routing, the same for the
 /// main frame and every child frame.
 impl LocalFrame {

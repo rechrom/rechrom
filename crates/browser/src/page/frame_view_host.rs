@@ -65,8 +65,10 @@ fn InvalidateCompositedScrollbarPaint(frame: &LocalFrame, element: foundation::C
         return;
     };
     let frames = page.FrameTree();
-    let requested_main_frame = frames.InvalidateCompositorScrollbarElement(element) || {
-        let main = page.MainDocument();
+    // The child frames' scrollbars first, then the local root's own.
+    let local_root = frames.main_frame.CurrentDocument();
+    let requested_main_frame = frames.InvalidateCompositorScrollbarElement(element)
+        || local_root.is_some_and(|main| {
         let target = {
             let _document_lease = super::LeaseLayoutDocument(&main.document);
             let target = main.layout.borrow().Query().CompositorScrollbarOwner(element);
@@ -78,7 +80,7 @@ fn InvalidateCompositedScrollbarPaint(frame: &LocalFrame, element: foundation::C
             page.ScheduleFrame();
         }
         invalidated
-    };
+    });
     if requested_main_frame {
         frames.CommitCompositorScrollOffsets();
     }
@@ -135,6 +137,7 @@ fn PageView(frame: &LocalFrame) -> Option<PageViewState> {
     // Page::GetSettings's editing behavior and the UI locale the embedder
     // installed.
     let text_settings = page
+        .settings
         .interaction_text_settings
         .try_borrow()
         .ok()
@@ -159,7 +162,7 @@ fn PageView(frame: &LocalFrame) -> Option<PageViewState> {
         visual_viewport_offset,
         page_scalable,
         visual_viewport_size,
-        page_focused: page.page_focused.get(),
+        page_focused: page.IsPageFocused(),
         has_begin_frame_source: page.has_begin_frame_source.get(),
         accepts_load_drops,
         widget_screen: page.chrome_client.context_menu_widget_geometry.get().map(|widget| WidgetScreenGeometry {
@@ -543,9 +546,7 @@ impl FrameHost for FrameViewHost {
         }
         let target = mutation.target_node_id;
         if local.IsLocalRoot() {
-            if let Some(page) = local.Page() {
-                page.EndAnimationPaintBatch();
-            }
+            local.EndAnimationPaintBatch();
         }
         let invalidation = doc.SetScrollOffset(mutation);
         if local.IsLocalRoot() {

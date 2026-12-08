@@ -83,18 +83,26 @@ impl Page {
         main_loader.BeginTaskTurn(milliseconds);
         drop(prologue_trace);
         let result = (|| {
-            self.state
-                .MainDocument().document
-                .borrow()
-                .GetDocument()
-                .FireDueRenderBlockingTimers(std::time::Instant::now());
+            // The main frame's task turn (each child frame's runs in
+            // FrameTree::RunChildLoaderTaskTurns).
+            if let Some(main) = self.state.MainFrame().CurrentDocument() {
+                main.document
+                    .borrow()
+                    .GetDocument()
+                    .FireDueRenderBlockingTimers(std::time::Instant::now());
+            }
             let started = browser_tracing::profile_input()
                 .then(std::time::Instant::now);
             let was_loading = main_loader.IsLoading();
             self.PumpLoading()?;
             // A clean frame does not imply that late image/font requests have no
             // work. Continue their transport/completion lifecycle after window load.
-            let pending_resources = self.state.MainDocument().Resources().is_some_and(|resources| {
+            let pending_resources = self
+                .state
+                .MainFrame()
+                .CurrentDocument()
+                .and_then(|main| main.Resources())
+                .is_some_and(|resources| {
                 resources.HasPendingStyleSheets()
                     || resources.HasPendingImages()
                     || resources.HasPendingFonts()
@@ -199,13 +207,24 @@ impl Page {
             .iter()
             .filter_map(|frame| frame.DomWindow()?.NextTaskDeadline(now))
             .min();
-        let render_blocking_deadline = self
+        // The main frame's task turn fires its Document's render-blocking
+        // timers (`RunTaskTurn`).
+        let render_blocking_deadline = self.state.MainFrame().CurrentDocument().and_then(|doc| {
+            doc.document
+                .borrow()
+                .GetDocument()
+                .NextRenderBlockingTimerDeadline()
+        });
+        // Each frame's FrameCaret blink timer.
+        let caret_deadline = self
             .state
-            .MainDocument().document
-            .borrow()
-            .GetDocument()
-            .NextRenderBlockingTimerDeadline();
-        let caret_deadline = self.state.MainDocument().editing.caret.borrow().NextBlinkDeadline();
+            .FrameTree()
+            .FramesInTreeOrder()
+            .iter()
+            .filter_map(|frame| {
+                frame.CurrentDocument()?.editing.caret.borrow().NextBlinkDeadline()
+            })
+            .min();
         [
             script_deadline,
             self.NextGestureDeadline(now),

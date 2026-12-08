@@ -933,8 +933,8 @@ impl LocalFrame {
             {
                 let facts = crate::page::lifecycle::FrameMediaFactsFor(
                     &constraints.borrow(),
-                    page.preferred_color_scheme.get(),
-                    page.forced_colors.get(),
+                    page.settings.preferred_color_scheme.get(),
+                    page.settings.forced_colors.get(),
                 );
                 let _ = style.Apply(
                     &mut document.borrow_mut(),

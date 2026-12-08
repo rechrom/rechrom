@@ -933,8 +933,8 @@ fn FrameDocumentServices(
                 let constraints = constraints.borrow();
                 let values = crate::page::lifecycle::frame_step::MediaValuesForLayout(
                     &constraints,
-                    page.preferred_color_scheme.get(),
-                    page.forced_colors.get(),
+                    page.settings.preferred_color_scheme.get(),
+                    page.settings.forced_colors.get(),
                 );
                 let evaluator =
                     style::parsed_style_sheet::CachedMediaQueryEvaluator::FromCachedData(&values);

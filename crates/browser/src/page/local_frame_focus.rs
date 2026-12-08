@@ -133,7 +133,7 @@ impl FrameTree {
             active_element: engine.Query().DocumentActiveElementNode(),
             has_focus: engine
                 .Query()
-                .DocumentHasFocus(page.page_focused.get(), page.page_focused.get()),
+                .DocumentHasFocus(page.IsPageActive(), page.IsPageFocused()),
         })
     }
 }
