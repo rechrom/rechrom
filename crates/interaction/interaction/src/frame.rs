@@ -688,11 +688,27 @@ impl<'a> Interaction<'a> {
                 host,
                 frame_view,
             );
+        // LocalFrame::Selection(): its platform host and, once the frame's
+        // FrameHost is bound, its LocalFrameView reads and resident hit test.
+        let selection_host = embedder.FrameSelectionHost();
+        let frame_view = self.units.frame_host.borrow().clone().map(|binding| {
+            interaction_editing::core::editing::frame_selection_view::FrameSelectionView {
+                host: interaction_editing::core::editing::frame_selection_view::FrameHostRef {
+                    frame: binding.frame,
+                    host: binding.host.clone(),
+                },
+                view: crate::editing_unit::frame_selection_view::FrameViewSelection::new(
+                    binding,
+                    selection_host.clone(),
+                ),
+            }
+        });
         let selection = crate::editing_unit::frame_selection::PageFrameSelection::new(
             document.clone(),
             self.units.editing.selections.clone(),
             self.units.editing.editor.clone(),
-            embedder.FrameSelectionHost(),
+            selection_host,
+            frame_view,
         );
         self.units.editing.BindFrameSelection(selection.clone());
         // The Editor / FrameSelection / control-state leaves of the

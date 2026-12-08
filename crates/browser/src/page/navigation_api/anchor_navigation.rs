@@ -459,23 +459,6 @@ impl Drop for DelayedNavigationTask {
     }
 }
 impl AnchorNavigationHost for FrameClient {
-    fn ServerMapContentPoint(
-        &self,
-        target: u64,
-        absolute: &gfx::PointF,
-    ) -> Option<(f32, f32, f32)> {
-        // HTMLAnchorElement::HandleClick reads the image's LayoutObject after
-        // Document::UpdateStyleAndLayoutForNode, in the frame's own Document.
-        let runtime = self.Document()?;
-        let lifecycle = runtime.document.borrow().GetDocument().Lifecycle().clone();
-        lifecycle.UpdateStyleAndLayoutForNode(target);
-        let _document_lease = crate::page::LeaseLayoutDocument(&runtime.document);
-        let layout = runtime.layout.borrow();
-        layout
-            .Query().Output()?
-            .Node(target)?
-            .ServerMapContentPoint(absolute)
-    }
     fn CurrentInputNavigationModifiers(&self) -> Option<NavigationEventModifiers> {
         super::super::native_event_handler_host::CurrentInputNavigationModifiers()
     }

@@ -107,10 +107,17 @@ impl DefaultActions<'_, '_> {
         {
             return None;
         }
-        self.context
-            .anchor_navigation
-            .as_ref()?
-            .ServerMapContentPoint(target, &point)
+        // HTMLAnchorElement::HandleClick (html_anchor_element.cc) reads the
+        // image's LayoutObject after Document::UpdateStyleAndLayoutForNode,
+        // in the frame's own Document.
+        let frame = self.context.frame_host.as_ref()?;
+        let _ = frame.UpdateLifecycle(
+            interaction_hit_testing::frame::LifecycleTarget::StyleAndLayoutForNode(target),
+        );
+        frame
+            .Read(|view| view.LayoutOutput()?.Node(target)?.ServerMapContentPoint(&point))
+            .ok()
+            .flatten()
     }
 }
 

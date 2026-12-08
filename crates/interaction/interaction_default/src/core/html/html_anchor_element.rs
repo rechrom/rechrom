@@ -54,16 +54,13 @@ pub trait AnchorNavigationTarget {
 /// need the frame tree, the DocumentLoader, the network or the frame's task
 /// runner. Document facts (URL completion, security context, ad and sandbox
 /// state), runtime features and use counters are read by the source helpers
-/// from the anchor's own Document (anchor_element_utils); the embedding
+/// from the anchor's own Document (anchor_element_utils); the server-side
+/// image map point is read from the frame's own LayoutView
+/// (`DefaultActions::ServerMapPoint`, over the FrameHost); the embedding
 /// supplies only these owners.
 // Kept: documented upward facet, the one anchor-navigation facet the browser
 // frame (FrameClient) implements.
 pub trait AnchorNavigationHost {
-    fn ServerMapContentPoint(
-        &self,
-        target: u64,
-        absolute: &gfx::PointF,
-    ) -> Option<(f32, f32, f32)>;
     /// CurrentInputEvent::Get()'s navigation modifiers (navigation_policy.cc).
     fn CurrentInputNavigationModifiers(&self) -> Option<NavigationEventModifiers>;
     /// The frame's task runner (html_anchor_element.cc:192-199 PostDelayedTask).
