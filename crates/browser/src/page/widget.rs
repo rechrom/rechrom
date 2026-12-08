@@ -531,6 +531,13 @@ impl LayerTreeView {
 
 /// WebFrameWidgetImpl / WidgetBase of the Page's local root.
 pub(super) struct WebFrameWidget {
+    /// WebFrameWidgetImpl::local_root_: the widget's local root LocalFrame
+    /// (the main frame), bound when the Page creates it.
+    local_root: RefCell<Weak<local_frame::LocalFrame>>,
+    // The compositor clock and the raster workers WidgetBase hands cc
+    // (WidgetBase::InitializeCompositing's task runners).
+    compositor_executor: Arc<PageCompositorExecutor>,
+    compositor_raster_executor: Arc<PageCompositorExecutor>,
     pub(super) layer_tree: LayerTreeView,
     // The compositor thread's task runner (input-queue posts).
     task_runner: RefCell<CompositorTaskRunner>,
@@ -563,8 +570,14 @@ pub(super) struct WebFrameWidget {
 }
 
 impl WebFrameWidget {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(
+        compositor_executor: Arc<PageCompositorExecutor>,
+        compositor_raster_executor: Arc<PageCompositorExecutor>,
+    ) -> Self {
         Self {
+            local_root: RefCell::new(Weak::new()),
+            compositor_executor,
+            compositor_raster_executor,
             layer_tree: LayerTreeView::new(),
             task_runner: RefCell::new(CompositorTaskRunner::default()),
             input_blocking_task_runner: RefCell::new(None),
@@ -576,6 +589,24 @@ impl WebFrameWidget {
             processed_compositor_scroll_sequence: Cell::new(0),
             wheel_scroll_active: Cell::new(false),
             scroll_finished_hover_dirty: Cell::new(false),
+        }
+    }
+
+    /// WebFrameWidgetImpl's local root, bound once its LocalFrame exists
+    /// (WebFrameWidgetImpl::BindLocalRoot).
+    pub(super) fn BindLocalRoot(&self, local_root: &Rc<local_frame::LocalFrame>) {
+        *self.local_root.borrow_mut() = Rc::downgrade(local_root);
+    }
+
+    /// WebFrameWidgetImpl::LocalRootImpl()->GetFrame().
+    pub(super) fn LocalRoot(&self) -> Option<Rc<local_frame::LocalFrame>> {
+        self.local_root.borrow().upgrade()
+    }
+
+    /// The Page compositor clock (the injected executor's TimeTicks domain).
+    pub(super) fn CompositorClock(&self) -> PageCompositorClockMapping {
+        PageCompositorClockMapping {
+            origin: self.compositor_executor.origin,
         }
     }
 
@@ -699,7 +730,7 @@ impl VideoFrameSubmitterClient for WidgetVideoClient<'_> {
 /// of the Page for one ProxyMain call: every notification is handled in the
 /// task that produced it.
 pub(super) struct WidgetClient<'a> {
-    page: &'a PageState,
+    widget: &'a WebFrameWidget,
     // WidgetBase::BeginMainFrame + UpdateVisualState of the embedding's main
     // frame: the Page lifecycle, returning the artifact the frame painted,
     // and the viewport it is pushed with. None for the test presenter, which
@@ -719,11 +750,11 @@ pub(super) struct WidgetClient<'a> {
 }
 
 impl<'a> WidgetClient<'a> {
-    pub(super) fn new(page: &'a PageState) -> Self {
+    pub(super) fn new(widget: &'a WebFrameWidget) -> Self {
         Self {
-            page,
+            widget,
             update_rendering: None,
-            commit_clock: Some(page.CompositorClock()),
+            commit_clock: Some(widget.CompositorClock()),
             push: None,
             commit_scroll_offsets: false,
             failure: None,
@@ -748,7 +779,9 @@ impl<'a> WidgetClient<'a> {
 
     fn CommitCompositorScrollOffsets(&mut self) {
         if std::mem::take(&mut self.commit_scroll_offsets) {
-            self.page.FrameTree().CommitCompositorScrollOffsets();
+            if let Some(tree) = self.widget.LocalRoot().and_then(|frame| frame.Tree()) {
+                tree.CommitCompositorScrollOffsets();
+            }
         }
     }
 
@@ -762,7 +795,11 @@ impl<'a> WidgetClient<'a> {
         &self,
         element: compositor_values::input_types::ElementId,
     ) -> bool {
-        self.page.CurrentPaintArtifact().is_some_and(|artifact| {
+        let Some(page) = self.widget.Page() else {
+            return false;
+        };
+        let artifact = page.CurrentPaintArtifact();
+        artifact.is_some_and(|artifact| {
             artifact.compositor_viewport.as_ref().is_some_and(|viewport| {
                 paint::artifact::property_cell::with_access(|access| {
                     viewport
@@ -788,17 +825,25 @@ impl<'a> WidgetClient<'a> {
         offset: Offset,
         source_type: compositor_values::scroll_source_type::ScrollSourceType,
     ) -> io::Result<Option<u64>> {
-        let processed = &self.page.widget.processed_compositor_scroll_sequence;
+        let processed = &self.widget.processed_compositor_scroll_sequence;
         if sequence <= processed.get() {
             return Ok(None);
         }
         if !offset.x.is_finite() || !offset.y.is_finite() {
             return Err(io::Error::other("nonfinite compositor scroll offset"));
         }
-        if !self.page.MainDocument().document.HasRenderableRoot() {
+        let Some((local_root, root_document)) = self
+            .widget
+            .LocalRoot()
+            .and_then(|frame| {
+                let document = frame.CurrentDocument()?;
+                Some((frame, document))
+            })
+            .filter(|(_, document)| document.document.HasRenderableRoot())
+        else {
             processed.set(sequence);
             return Ok(None);
-        }
+        };
         // ScrollingCoordinator reflects an impl-thread offset against the
         // already committed layout state. It must not enter the document
         // lifecycle from input dispatch: a dirty style tree is serviced by
@@ -810,34 +855,30 @@ impl<'a> WidgetClient<'a> {
         // already the value ScrollingCoordinator must reflect. Multiplying it
         // again here made every main-thread commit reset the active tree to a
         // different offset, observed as a jump or rebound at DPR != 1.
-        let main = self
-            .page
-            .MainDocument()
+        let local = root_document
             .layout
             .borrow_mut()
             .ScrollMut()
             .DidCompositorScroll(native_element, offset, source_type);
-        let Some(update) = main else {
+        let Some(update) = local else {
             // The other frames' areas share the same cc scroll tree.
-            let target = self.page.FrameTree().ReflectCompositorScrollElement(
-                native_element,
-                offset,
-                source_type,
-            );
+            let target = local_root.Tree().and_then(|tree| {
+                tree.ReflectCompositorScrollElement(native_element, offset, source_type)
+            });
             processed.set(sequence);
             return Ok(target);
         };
-        self.page.EndAnimationPaintBatch();
+        local_root.ApplyAnimationMutation(animation::AnimationMutation::InvalidatePaintBatch);
         // DidCompositorScroll has already committed the resident native area,
         // the offset's only owner; the Document enqueues the scroll event and
         // queues the compositor acknowledgement for the retained
         // fragment/property state.
-        let invalidation = self.page.MainDocument().document.DidCompositorScroll(
+        let invalidation = root_document.document.DidCompositorScroll(
             update.target_node_id,
             update.before,
             update.offset,
         );
-        self.page.ApplyInvalidation(invalidation);
+        local_root.ApplyInvalidation(invalidation);
         processed.set(sequence);
         Ok(Some(update.target_node_id))
     }
@@ -845,7 +886,7 @@ impl<'a> WidgetClient<'a> {
 
 impl LayerTreeHostClient for WidgetClient<'_> {
     fn Now(&self) -> CompositorTimeTicks {
-        self.page.compositor_executor.Now()
+        self.widget.compositor_executor.Now()
     }
 
     /// WidgetBase::BeginMainFrame (widget_base.cc), run by
@@ -878,7 +919,7 @@ impl LayerTreeHostClient for WidgetClient<'_> {
             return;
         };
         let _trace = browser_tracing::span("lifecycle", "Page.PushPaintArtifactToCompositor");
-        if let Err(error) = self.page.PushPaintArtifactToCompositor(&artifact, width, height, scale) {
+        if let Err(error) = self.widget.PushPaintArtifactToCompositor(&artifact, width, height, scale) {
             self.Fail(error);
         }
     }
@@ -899,15 +940,18 @@ impl LayerTreeHostClient for WidgetClient<'_> {
         _page_scale_factor: f32,
         data: &layerize::commit::compositor_commit_data::CompositorCommitData,
     ) {
-        self.page.visual_viewport.ApplyCompositorChanges(
+        let Some((page, local_root)) = self.widget.Page().zip(self.widget.LocalRoot()) else {
+            return;
+        };
+        page.visual_viewport.ApplyCompositorChanges(
             data.page_scale_delta,
             gfx::Vector2dF::new(
                 data.inner_viewport_scroll.scroll_delta.x(),
                 data.inner_viewport_scroll.scroll_delta.y(),
             ),
         );
-        self.page.SyncVisualViewportPaintState();
-        self.page.ScheduleFrame();
+        page.visual_viewport.UpdatePaintPropertyNodesIfNeeded(&local_root);
+        page.ScheduleFrame();
         self.commit_scroll_offsets = true;
     }
 
@@ -918,13 +962,15 @@ impl LayerTreeHostClient for WidgetClient<'_> {
         &mut self,
         scroll: layerize::commit::main_effects::CompositorScrollState,
     ) {
-        let widget = &self.page.widget;
+        let widget = self.widget;
         let gesture_ended = widget.wheel_scroll_active.get() && !scroll.is_scroll_active;
         widget.wheel_scroll_active.set(scroll.is_scroll_active);
         if gesture_ended || !scroll.done_containers.is_empty() {
             // The final native offsets precede completion; active commits
             // keep their compositor-only route.
-            self.page.FrameTree().CommitCompositorScrollOffsets();
+            if let Some(tree) = widget.LocalRoot().and_then(|frame| frame.Tree()) {
+                tree.CommitCompositorScrollOffsets();
+            }
         }
         if gesture_ended {
             widget.scroll_finished_hover_dirty.set(true);
@@ -948,7 +994,7 @@ impl LayerTreeHostClient for WidgetClient<'_> {
         // has no DOM/Layout owner: acknowledge it without reflecting it
         // through ScrollingCoordinator's DOM path.
         if self.IsVisualViewportScrollElement(element) {
-            let processed = &self.page.widget.processed_compositor_scroll_sequence;
+            let processed = &self.widget.processed_compositor_scroll_sequence;
             processed.set(processed.get().max(sequence));
             browser_tracing::instant(
                 "input",
@@ -1007,15 +1053,19 @@ impl LayerTreeHostClient for WidgetClient<'_> {
         hidden: bool,
     ) {
         let native_element = foundation::CompositorElementId::new(element.GetInternalValue());
-        if self
-            .page
+        let Some(page) = self.widget.Page() else {
+            return;
+        };
+        if page
             .FrameTree()
             .UpdateCompositorScrollbarsHiddenElement(native_element, hidden)
         {
             self.commit_scroll_offsets = true;
             return;
         }
-        let main = self.page.MainDocument();
+        let Some(main) = self.widget.LocalRoot().and_then(|frame| frame.CurrentDocument()) else {
+            return;
+        };
         let target = main
             .layout
             .borrow()
@@ -1037,8 +1087,8 @@ impl LayerTreeHostClient for WidgetClient<'_> {
                 )
                 .is_empty()
         }) {
-            self.page.InvalidateLayoutOutput();
-            self.page.ScheduleFrame();
+            page.InvalidateLayoutOutput();
+            page.ScheduleFrame();
             self.commit_scroll_offsets = true;
         }
     }
@@ -1080,16 +1130,24 @@ impl LayerTreeHostClient for WidgetClient<'_> {
         else {
             return;
         };
-        let time = self.page.CompositorClock().InputTime(time);
-        self.page
-            .MainWindowPerformanceTiming()
-            .EventTimingSource()
-            .SetCommitFinishTimeStampForPendingEvents(time);
+        let time = self.widget.CompositorClock().InputTime(time);
+        // The local root's LocalDOMWindow WindowPerformance.
+        if let Some(timing) = self
+            .widget
+            .LocalRoot()
+            .and_then(|frame| frame.WindowPerformanceTiming())
+        {
+            timing
+                .EventTimingSource()
+                .SetCommitFinishTimeStampForPendingEvents(time);
+        }
     }
 
     /// WebViewImpl::DidCompletePageScaleAnimation.
     fn DidCompletePageScaleAnimation(&mut self, _source_frame_number: i32) {
-        self.page.visual_viewport.DidCompletePageScaleAnimation();
+        if let Some(page) = self.widget.Page() {
+            page.visual_viewport.DidCompletePageScaleAnimation();
+        }
     }
 
     fn DidCommitAndDrawFrame(&mut self, _source_frame_number: i32) {}
@@ -1128,18 +1186,14 @@ impl LayerTreeHostClient for WidgetClient<'_> {
 }
 
 // The widget entry points the Page's lifecycle, frames and resources reach
-// through the Page (Page::GetChromeClient / LocalFrameView ->
-// WebFrameWidgetImpl).
-impl PageState {
-    /// The Page compositor clock (the injected executor's TimeTicks domain).
-    pub(super) fn CompositorClock(&self) -> PageCompositorClockMapping {
-        PageCompositorClockMapping {
-            origin: self.compositor_executor.origin,
-        }
-    }
-
+// (LocalFrameView / ChromeClient -> WebFrameWidgetImpl / LayerTreeView).
+impl WebFrameWidget {
     fn CompositorConfig(&self, viewport: CompositorViewportState) -> CompositorConfig {
-        CompositorConfigWith(viewport, !self.should_paint_base_background_color.get())
+        // WebViewImpl::BackgroundColor of the local root's LocalFrameView.
+        let transparent = self
+            .Page()
+            .is_some_and(|page| !page.should_paint_base_background_color.get());
+        CompositorConfigWith(viewport, transparent)
     }
 
     fn MainTaskRunner(&self) -> layerize::commit::main_callbacks::TaskRunner {
@@ -1151,17 +1205,19 @@ impl PageState {
     /// its halves on their own threads (`Page::StartExternalCompositor` and
     /// the embedding's impl runner).
     pub(super) fn EnsureCompositor(&self) -> io::Result<()> {
-        let widget = &self.widget;
-        if widget.IsExternal() {
-            return if widget.layer_tree.HasHost() {
+        if self.IsExternal() {
+            return if self.layer_tree.HasHost() {
                 Ok(())
             } else {
                 Err(io::Error::other("external Page compositor is not started"))
             };
         }
-        if widget.presenter.borrow().is_some() {
+        if self.presenter.borrow().is_some() {
             return Ok(());
         }
+        let page = self
+            .Page()
+            .ok_or_else(|| io::Error::other("the widget's Page is gone"))?;
         let viewport = CompositorViewportState {
             size: CompositorSize::default(),
             device_scale_factor: 1.0,
@@ -1172,12 +1228,12 @@ impl PageState {
         };
         let to_impl = MainToImplQueue::default();
         let to_main = ImplToMainQueue::default();
-        let init = widget.layer_tree.Initialize(
+        let init = self.layer_tree.Initialize(
             &self.CompositorConfig(viewport),
             to_impl.clone(),
             self.MainTaskRunner(),
         )?;
-        widget.layer_tree.Start(None);
+        self.layer_tree.Start(None);
         let presenter = SynchronousPresenter::new(
             self.CompositorConfig(viewport),
             init,
@@ -1185,9 +1241,9 @@ impl PageState {
             to_main,
             self.compositor_executor.clone(),
             self.compositor_raster_executor.clone(),
-            &self.raster_engine,
+            &page.raster_engine,
         )?;
-        *widget.presenter.borrow_mut() = Some(presenter);
+        *self.presenter.borrow_mut() = Some(presenter);
         Ok(())
     }
 
@@ -1201,16 +1257,16 @@ impl PageState {
         if create {
             self.EnsureCompositor()?;
         }
-        let mut presenter = self.widget.presenter.borrow_mut();
+        let mut presenter = self.presenter.borrow_mut();
         let presenter = presenter.as_mut().ok_or_else(|| {
-            if self.widget.IsExternal() {
+            if self.IsExternal() {
                 io::Error::other("Page compositor is externally presented")
             } else {
                 io::Error::other("wheel input requires a committed resident compositor")
             }
         })?;
         let mut client = WidgetClient::new(self);
-        let result = f(presenter, &self.widget.layer_tree, &mut client);
+        let result = f(presenter, &self.layer_tree, &mut client);
         let finished = client.Finish();
         let value = result?;
         finished?;
@@ -1225,11 +1281,10 @@ impl PageState {
     pub(super) fn RunInProcessProxyTasks(&self) -> io::Result<()> {
         // A presenter call in progress drains the queues itself.
         let idle_presenter = self
-            .widget
             .presenter
             .try_borrow()
             .is_ok_and(|presenter| presenter.is_some());
-        if self.widget.IsExternal() || !idle_presenter {
+        if self.IsExternal() || !idle_presenter {
             return Ok(());
         }
         self.WithPresenter(false, |presenter, host, client| {
@@ -1238,8 +1293,8 @@ impl PageState {
     }
 
     /// LocalFrameView::PushPaintArtifactToCompositor of `artifact` at the
-    /// viewport; the canvas child records PAC published reach the Document
-    /// (HTMLCanvasElement's child paint records).
+    /// viewport; the canvas child records PAC published reach the local
+    /// root's Document (HTMLCanvasElement's child paint records).
     fn PushPaintArtifactToCompositor(
         &self,
         artifact: &Arc<paint::artifact::PaintArtifact>,
@@ -1248,15 +1303,16 @@ impl PageState {
         scale: f64,
     ) -> io::Result<()> {
         let records = self
-            .widget
             .layer_tree
             .UpdatePaintArtifact(artifact, width, height, scale)?;
         if let Some(records) = records {
-            self.MainDocument()
-                .document
-                .borrow()
-                .GetDocument()
-                .PublishCanvasChildRecords(records);
+            if let Some(document) = self.LocalRoot().and_then(|frame| frame.CurrentDocument()) {
+                document
+                    .document
+                    .borrow()
+                    .GetDocument()
+                    .PublishCanvasChildRecords(records);
+            }
         }
         Ok(())
     }
@@ -1277,7 +1333,7 @@ impl PageState {
         &self,
         artifact: &Arc<paint::artifact::PaintArtifact>,
     ) -> io::Result<()> {
-        let layer_tree = &self.widget.layer_tree;
+        let layer_tree = &self.layer_tree;
         if layer_tree.in_main_frame.get() || !layer_tree.HasHost() {
             return Ok(());
         }
@@ -1285,19 +1341,6 @@ impl PageState {
             return Ok(());
         };
         self.PushPaintArtifactToCompositor(artifact, width, height, scale)
-    }
-
-    pub(super) fn HasResidentPaintArtifact(&self) -> bool {
-        self.widget.layer_tree.HasResidentPaintArtifact()
-    }
-
-    pub(super) fn DirectlyUpdateCompositedAnimationProperties(
-        &self,
-        update: &paint::artifact::CompositedAnimationPropertyUpdate,
-    ) -> bool {
-        self.widget
-            .layer_tree
-            .DirectlyUpdateCompositedAnimationProperties(update)
     }
 
     /// A KeyframeModel change on the main AnimationHost (`LayerTreeView::
@@ -1308,40 +1351,15 @@ impl PageState {
         &self,
         mutation: layerize::commit::animation::PropertyAnimationMutation,
     ) -> io::Result<bool> {
-        if self.widget.IsExternal() {
-            if !self.widget.layer_tree.HasHost() {
+        if self.IsExternal() {
+            if !self.layer_tree.HasHost() {
                 return Ok(false);
             }
         } else {
             self.EnsureCompositor()?;
         }
-        self.widget.layer_tree.ApplyPropertyAnimation(mutation);
+        self.layer_tree.ApplyPropertyAnimation(mutation);
         Ok(true)
-    }
-
-    /// `LayerTreeView::ApplyScrollbarPaint`. The test presenter runs the
-    /// Proxy tasks the layer's commit request posted at the Page's next
-    /// lifecycle (`Page::RunInProcessCompositorTasks`).
-    pub(super) fn ApplyScrollbarPaint(
-        &self,
-        element: compositor_values::input_types::ElementId,
-        opacity: f32,
-        thumb_width: i32,
-        needs_repaint: bool,
-    ) -> bool {
-        self.widget
-            .layer_tree
-            .ApplyScrollbarPaint(element, opacity, thumb_width, needs_repaint)
-    }
-
-    pub(super) fn ConvertPaintArtifactSubsetToRecord(
-        &self,
-        artifact: Arc<paint::artifact::PaintArtifact>,
-        state: &paint::artifact::paint_property_tree::PropertyTreeState,
-    ) -> Option<cc_paint::CpuPaintRecord<cc_paint::skia_region::SkRegion>> {
-        self.widget
-            .layer_tree
-            .ConvertPaintArtifactSubsetToRecord(artifact, state)
     }
 
     /// WebMediaPlayerImpl -> VideoFrameCompositor -> VideoFrameSubmitter for
@@ -1353,12 +1371,15 @@ impl PageState {
         video: &image_resource::VideoFrameResource,
     ) -> io::Result<Arc<dyn paint::artifact::ForeignLayer>> {
         self.EnsureCompositor()?;
-        self.widget.videos.PublishVideoFrame(
+        let page = self
+            .Page()
+            .ok_or_else(|| io::Error::other("the widget's Page is gone"))?;
+        self.videos.PublishVideoFrame(
             node_id,
             video,
             &WidgetVideoClient {
-                widget: &self.widget,
-                raster: &self.raster_engine,
+                widget: self,
+                raster: &page.raster_engine,
             },
         )
     }
@@ -1368,15 +1389,11 @@ impl PageState {
     pub(super) fn InvalidatePreparedArtifact(&self) {
         // A presenter call in progress records its own presented artifact
         // when it finishes.
-        if let Ok(mut presenter) = self.widget.presenter.try_borrow_mut() {
+        if let Ok(mut presenter) = self.presenter.try_borrow_mut() {
             if let Some(presenter) = presenter.as_mut() {
                 presenter.InvalidatePresented();
             }
         }
-    }
-
-    pub(super) fn PostCompositorTask(&self, task: CompositorThreadTask) {
-        self.widget.PostCompositorTask(task);
     }
 
     /// ChromeClientImpl::InjectScrollbarGestureScroll, cc:442-449, and
@@ -1425,7 +1442,7 @@ impl PageState {
         // The external compositor supplies its own absolute clock domain.
         // Local pipelines use the identical mapping owned by their executor.
         let now = std::time::Instant::now();
-        let timestamp = self.widget.external_clock.borrow().map_or_else(
+        let timestamp = self.external_clock.borrow().map_or_else(
             || self.compositor_executor.TimeTicks(now),
             |mapping| mapping.TimeTicks(now),
         );
@@ -1457,14 +1474,13 @@ impl PageState {
             SourceGranularity::kScrollByPage => ScrollGranularity::kScrollByPage,
             SourceGranularity::kScrollByDocument => ScrollGranularity::kScrollByDocument,
         };
-        self.widget
-            .PostCompositorTask(CompositorThreadTask::ImplInput(InputToImpl::ScrollbarGesture {
-                scroll_element_id: ElementId::new(element),
-                delta,
-                granularity,
-                event_timestamp: timestamp,
-                phase,
-            }));
+        self.PostCompositorTask(CompositorThreadTask::ImplInput(InputToImpl::ScrollbarGesture {
+            scroll_element_id: ElementId::new(element),
+            delta,
+            granularity,
+            event_timestamp: timestamp,
+            phase,
+        }));
         Ok(())
     }
 
@@ -1485,13 +1501,12 @@ impl PageState {
         height: u32,
         scale: f64,
     ) -> io::Result<()> {
-        if self.widget.IsExternal() {
+        if self.IsExternal() {
             return Err(io::Error::other(
                 "external Page artifacts are pushed by ProxyMain::BeginMainFrame",
             ));
         }
         if self
-            .widget
             .presenter
             .borrow()
             .as_ref()
@@ -1500,8 +1515,8 @@ impl PageState {
             return Ok(());
         }
         self.EnsureCompositor()?;
-        let (viewport, _) = self.widget.layer_tree.ViewportFor(artifact, width, height, scale)?;
-        self.widget.layer_tree.SetViewport(viewport)?;
+        let (viewport, _) = self.layer_tree.ViewportFor(artifact, width, height, scale)?;
+        self.layer_tree.SetViewport(viewport)?;
         self.WithPresenter(false, |presenter, host, client| {
             presenter.CommitArtifact(host, client, artifact, width, height, scale)
         })
@@ -1523,7 +1538,7 @@ impl PageState {
         let profile_started = browser_tracing::profile_input().then(std::time::Instant::now);
         self.CommitArtifact(artifact, width, height, scale)?;
         let committed_at = profile_started.map(|_| std::time::Instant::now());
-        let mut presenter = self.widget.presenter.borrow_mut();
+        let mut presenter = self.presenter.borrow_mut();
         presenter
             .as_mut()
             .ok_or_else(|| io::Error::other("Page compositor is externally presented"))?
@@ -1655,7 +1670,7 @@ impl Page {
     /// presenter runs the in-process Proxy tasks they posted. The external
     /// runtime's ProxyMain posts to the compositor thread itself.
     pub(super) fn DidMutateMainCompositor(&mut self) -> io::Result<()> {
-        let result = self.state.RunInProcessProxyTasks();
+        let result = self.state.widget.RunInProcessProxyTasks();
         self.FinishWidgetCall(result)
     }
 
@@ -1712,9 +1727,9 @@ impl Page {
         }
         let viewport = InitialCompositorViewport(width, height, scale)?;
         let init = widget.layer_tree.Initialize(
-            &state.CompositorConfig(viewport),
+            &widget.CompositorConfig(viewport),
             to_impl,
-            state.MainTaskRunner(),
+            widget.MainTaskRunner(),
         )?;
         widget.layer_tree.Start(Some(init));
         widget.layer_tree.SetViewport(viewport)
@@ -1768,7 +1783,7 @@ impl Page {
         };
         let update_rendering: &mut dyn FnMut() -> io::Result<Option<Arc<paint::artifact::PaintArtifact>>> =
             &mut update_rendering;
-        let mut client = WidgetClient::new(&page);
+        let mut client = WidgetClient::new(&page.widget);
         client.update_rendering = Some((update_rendering, (width, height, scale)));
         let result = page.widget.layer_tree.BeginMainFrame(state, &mut client);
         let finished = client.Finish();
@@ -1789,7 +1804,7 @@ impl Page {
         if !page.widget.layer_tree.HasHost() {
             return Ok(());
         }
-        let mut client = WidgetClient::new(&page);
+        let mut client = WidgetClient::new(&page.widget);
         client.commit_clock = *page.widget.external_clock.borrow();
         page.widget.layer_tree.RunImplTask(task, &mut client);
         let finished = client.Finish();
@@ -1810,7 +1825,7 @@ impl Page {
             .performance_visibility_changed_at
             .set(Some(changed_at));
         if !visible {
-            let time = self.state.CompositorClock().InputTime(changed_at);
+            let time = self.state.widget.CompositorClock().InputTime(changed_at);
             self.state
                 .FrameTree()
                 .ForEachWindowPerformance(|performance| performance.PageHidden(time));

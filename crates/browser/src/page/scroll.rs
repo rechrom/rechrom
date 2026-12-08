@@ -123,6 +123,7 @@ impl Page {
     ) -> io::Result<CompositorWheelResult> {
         let result = self
             .state
+            .widget
             .WithPresenter(false, |presenter, host, client| presenter.Wheel(host, client, wheel));
         self.TakeScrollFinishedHoverDirty();
         result
@@ -135,10 +136,10 @@ impl Page {
     /// compositor task runner would.
     pub(super) fn RouteImplInput(&mut self, input: InputToImpl) -> io::Result<()> {
         if self.state.widget.IsExternal() {
-            self.state.PostCompositorTask(CompositorThreadTask::ImplInput(input));
+            self.state.widget.PostCompositorTask(CompositorThreadTask::ImplInput(input));
             return Ok(());
         }
-        let result = self.state.WithPresenter(true, |presenter, host, client| {
+        let result = self.state.widget.WithPresenter(true, |presenter, host, client| {
             presenter.ImplInput(host, client, input)
         });
         self.FinishSynchronousContinuation(result)
@@ -153,10 +154,10 @@ impl Page {
         compositor_input::ValidateGestureCompositorInput(gesture)?;
         if self.state.widget.IsExternal() {
             self.state
-                .PostCompositorTask(CompositorThreadTask::GestureScroll(gesture.clone()));
+                .widget.PostCompositorTask(CompositorThreadTask::GestureScroll(gesture.clone()));
             return Ok(());
         }
-        let result = self.state.WithPresenter(true, |presenter, host, client| {
+        let result = self.state.widget.WithPresenter(true, |presenter, host, client| {
             presenter.GestureScroll(host, client, gesture)
         });
         self.FinishSynchronousContinuation(result)
@@ -176,7 +177,7 @@ impl Page {
             }
             return self.state.widget.layer_tree.Mutate(mutation);
         }
-        self.state.EnsureCompositor()?;
+        self.state.widget.EnsureCompositor()?;
         self.state.widget.layer_tree.Mutate(mutation)?;
         self.DidMutateMainCompositor()
     }

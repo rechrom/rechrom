@@ -148,7 +148,7 @@ impl Page {
         if let interaction::input_events::InputEvent::Gesture(gesture) = input {
             if self.state.widget.IsExternal() && !browser_gesture_dispatched {
                 self.state
-                    .PostCompositorTask(CompositorThreadTask::Gesture(gesture.clone()));
+                    .widget.PostCompositorTask(CompositorThreadTask::Gesture(gesture.clone()));
                 return Ok(interaction::output::InteractionResult::default());
             }
             if self.Interaction().WillHandleCursorControlGesture(gesture) {

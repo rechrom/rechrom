@@ -40,16 +40,20 @@ impl VisualViewport {
     }
 }
 
-impl PageState {
-    pub(super) fn PageScaleViewportFacts(&self) -> Option<ViewportFacts> {
-        let current_main = self.MainDocument();
-        let layout = current_main.layout.borrow();
+// VisualViewport reads its main frame (VisualViewport::MainFrame, the
+// Page's main LocalFrame) for the layout viewport and LocalFrameView size.
+impl VisualViewport {
+    /// The visual viewport's geometry over the main frame's LayoutView and
+    /// LocalFrameView size.
+    pub(super) fn ViewportFacts(&self, main_frame: &local_frame::LocalFrame) -> Option<ViewportFacts> {
+        let page = main_frame.Page()?;
+        let main = main_frame.CurrentDocument()?;
+        let layout = main.layout.borrow();
         let native = {
-            let lease_main = self.MainDocument();
-            let _document_lease = super::LeaseLayoutDocument(&lease_main.document);
+            let _document_lease = super::LeaseLayoutDocument(&main.document);
             layout.Query().PageScaleGeometry()?
         };
-        let constraints = self.constraints.borrow();
+        let constraints = page.constraints.borrow();
         let viewport = constraints.viewport.as_ref()?;
         let frame_view_size = gfx::Size::new(viewport.size.width, viewport.size.height);
         Some(ViewportFacts {
@@ -64,7 +68,7 @@ impl PageState {
             // without advancing Window.scrollY.
             layout_viewport_size: frame_view_size,
             layout_scroll_offset: native.layout_scroll_offset,
-            visual_scroll_offset: self.visual_viewport.zoom.borrow().VisualOffset(),
+            visual_scroll_offset: self.zoom.borrow().VisualOffset(),
             minimum_layout_scroll_offset: native.minimum_scroll_offset,
             maximum_layout_scroll_offset: native.maximum_scroll_offset,
         })
@@ -75,15 +79,18 @@ impl PageState {
     /// offset and on LocalFrameView::Size() (VisualViewport::ContentsSize);
     /// none of them reads the layout viewport's scroll geometry, so this does
     /// not query the LayoutView's PaintLayerScrollableArea.
-    pub(super) fn SyncVisualViewportPaintState(&self) {
+    pub(super) fn UpdatePaintPropertyNodesIfNeeded(&self, main_frame: &local_frame::LocalFrame) {
+        let Some(page) = main_frame.Page() else {
+            return;
+        };
         let size = {
-            let constraints = self.constraints.borrow();
+            let constraints = page.constraints.borrow();
             let Some(viewport) = constraints.viewport.as_ref() else {
                 return;
             };
             gfx::Size::new(viewport.size.width, viewport.size.height)
         };
-        let zoom = self.visual_viewport.zoom.borrow();
+        let zoom = self.zoom.borrow();
         let facts = ViewportFacts {
             size,
             document_size: size,
@@ -99,9 +106,9 @@ impl PageState {
         // as VisualViewport::SetScaleAndLocation does through
         // MainFrameScrollOffsetChanged/ScheduleAnimation; the PrePaint
         // consumes the property dirty bits Paint marks here.
-        let _consumed_by_pre_paint = self.ApplyPaintMutation(paint::PaintMutation::VisualViewportChanged(
+        let _consumed_by_pre_paint = page.ApplyPaintMutation(paint::PaintMutation::VisualViewportChanged(
             paint::mutation::PaintVisualViewportState {
-                unique_id: self.visual_viewport.identity,
+                unique_id: self.identity,
                 scale: zoom.Scale(),
                 offset: facts.visual_scroll_offset,
                 size: facts.size,
@@ -134,7 +141,8 @@ impl Page {
         })?;
         let facts = self
             .state
-            .PageScaleViewportFacts()
+            .visual_viewport
+            .ViewportFacts(self.state.MainFrame())
             .ok_or_else(|| io::Error::other("double tap zoom requires viewport geometry"))?;
         let animation = self
             .state

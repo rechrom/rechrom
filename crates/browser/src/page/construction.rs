@@ -165,10 +165,13 @@ impl PageState {
             // frame's Document.
             local_frames: local_frame::FrameTree::new(page.clone()),
             window_agent,
+            widget: widget::WebFrameWidget::new(
+                compositor_executor.clone(),
+                compositor_raster_executor.clone(),
+            ),
             compositor_executor,
             compositor_raster_executor,
             raster_engine,
-            widget: widget::WebFrameWidget::new(),
             visual_viewport: visual_viewport::VisualViewport::new(),
             constraints: constraints.clone(),
             platform_fonts,
@@ -206,6 +209,8 @@ impl PageState {
             // Page::GetChromeClient: the Page's one ChromeClientImpl.
             chrome_client: chrome_client::ChromeClientImpl::new(page.clone()),
         });
+        // The local root's WebFrameWidget (WebFrameWidgetImpl::BindLocalRoot).
+        state.widget.BindLocalRoot(state.MainFrame());
         // WebFrameWidgetImpl::SetCursor: cursor changes reach the embedder.
         let cursor_state = Rc::downgrade(&state);
         state
@@ -291,7 +296,7 @@ impl PageState {
         // document; the input router stamps the gestures it forwards with the
         // old generation, which the replacement document discards.
         if self.widget.IsExternal() {
-            self.PostCompositorTask(CompositorThreadTask::DocumentDetached { generation });
+            self.widget.PostCompositorTask(CompositorThreadTask::DocumentDetached { generation });
         }
         self.FrameTree().AttachStyleEnvironment();
         // The previous main Document's posted tasks run nothing; the new
@@ -303,15 +308,6 @@ impl PageState {
 
     #[cfg(test)]
     pub(super) fn new(constraints: ConstraintSpace, client: Rc<RefCell<dyn PageClient>>) -> Rc<Self> {
-        struct NoNetwork;
-        impl URLLoader for NoNetwork {
-            fn Load(
-                &mut self,
-                _: &URLRequest,
-            ) -> io::Result<Box<dyn loader::network::URLLoadOperation>> {
-                Err(io::Error::other("unexpected fixture network request"))
-            }
-        }
         Self::WithEngines(
             Rc::new(ResourceFetcher::new(
                 Rc::new(RefCell::new(NoNetwork)),
@@ -321,6 +317,36 @@ impl PageState {
             (executor::inline(), executor::inline()),
             constraints,
             client,
+            None,
+        )
+    }
+}
+
+/// A fixture loader: unit tests make no network request.
+#[cfg(test)]
+struct NoNetwork;
+#[cfg(test)]
+impl URLLoader for NoNetwork {
+    fn Load(
+        &mut self,
+        _: &URLRequest,
+    ) -> io::Result<Box<dyn loader::network::URLLoadOperation>> {
+        Err(io::Error::other("unexpected fixture network request"))
+    }
+}
+
+#[cfg(test)]
+impl Page {
+    /// A scriptless Page over `constraints` with no network and the null
+    /// host client (unit fixtures of the Page's owners).
+    pub(super) fn ForTesting(constraints: ConstraintSpace) -> Self {
+        let registry = crate::CreateLayoutRegistry();
+        Self::Create(
+            Rc::new(RefCell::new(NoNetwork)),
+            Rc::new(RefCell::new(image_decoders::skia_image_decoder::SkiaImageDecoder)),
+            Rc::new(RefCell::new(crate::CreateSVGImageDecoder(&registry))),
+            constraints,
+            None,
             None,
         )
     }

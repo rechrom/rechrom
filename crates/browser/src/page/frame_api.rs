@@ -183,6 +183,15 @@ impl PageState {
 }
 
 #[allow(non_snake_case)]
+impl super::widget::WebFrameWidget {
+    /// WebFrameWidgetImpl::LocalRootImpl()->GetFrame()->GetPage(): the Page
+    /// of the widget's local root.
+    pub(super) fn Page(&self) -> Option<Rc<PageState>> {
+        self.LocalRoot()?.Page()
+    }
+}
+
+#[allow(non_snake_case)]
 impl FrameTree {
     /// Frame::GetPage for every frame of the tree.
     pub(crate) fn Page(&self) -> Option<Rc<PageState>> {

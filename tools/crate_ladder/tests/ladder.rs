@@ -3228,17 +3228,13 @@ fn browser_reaches_frame_tree_through_accessor() {
 }
 
 /// Frame code reaches the Page only through the frame API (page/frame_api.rs:
-/// LocalFrame::Page, ScheduleVisualUpdate, CurrentDocument, ...), not by
-/// naming PageState or upgrading a Page back-pointer. This ratchet holds each
-/// file's remaining count; it may only go down. Lower a file's entry when you
-/// remove uses; a file not listed must have none.
+/// LocalFrame::Page, ScheduleVisualUpdate, CurrentDocument, the widget's
+/// local root, ...), not by naming PageState or upgrading a Page
+/// back-pointer. A hard ban: only the Page core files below name PageState
+/// (the widget, VisualViewport and presenter reach it through their local
+/// root, `WebFrameWidget::Page` in frame_api.rs).
 #[test]
-fn browser_frame_code_page_access_only_goes_down() {
-    const ALLOWED: &[(&str, usize)] = &[
-        ("page/synchronous_presenter/present.rs", 1),
-        ("page/visual_viewport.rs", 1),
-        ("page/widget.rs", 3),
-    ];
+fn browser_frame_code_names_no_page_state() {
     // The Page core may name PageState freely: its lifecycle, construction
     // and frame API, and the Page-level owner Page::GetChromeClient's
     // ChromeClientImpl (with its ChromeClient output routing).
@@ -3289,17 +3285,13 @@ fn browser_frame_code_page_access_only_goes_down() {
                 n
             })
             .sum();
-        let allowed = ALLOWED
-            .iter()
-            .find(|(file, _)| *file == relative)
-            .map_or(0, |(_, n)| *n);
-        if count > allowed {
-            over.push(format!("{relative}: {count} (allowed {allowed})"));
+        if count > 0 {
+            over.push(format!("{relative}: {count}"));
         }
     }
     assert!(
         over.is_empty(),
-        "frame code gained PageState / page-upgrade uses; reach the Page through the frame API (page/frame_api.rs): {over:?}"
+        "frame code names PageState or upgrades a Page back-pointer; reach the Page through the frame API (page/frame_api.rs): {over:?}"
     );
 }
 

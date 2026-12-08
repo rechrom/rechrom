@@ -1076,6 +1076,12 @@ impl PageState {
     fn MainWindowPerformanceTiming(&self) -> Rc<webapi::realm_global::WindowPerformanceTiming> {
         self.FrameTree().main_frame.window_performance_timing.borrow().clone()
     }
+    /// The Page compositor clock (the injected executor's TimeTicks domain).
+    pub(super) fn CompositorClock(&self) -> PageCompositorClockMapping {
+        PageCompositorClockMapping {
+            origin: self.compositor_executor.origin,
+        }
+    }
     fn InteractionEventClock(
         &self,
     ) -> Rc<dyn interaction::events::EventClock> {
@@ -1375,6 +1381,7 @@ impl PageState {
         resource: image_resource::VideoFrameResource,
     ) -> foundation::LifecycleInvalidation {
         let foreign_layer = self
+            .widget
             .PublishVideoFrame(node_id, &resource)
             .unwrap_or_else(|error| panic!("video child Surface publication failed: {error}"));
         let invalidation = self.ApplyPaintMutation(paint::PaintMutation::SetCcLayer {
@@ -1659,7 +1666,7 @@ impl Page {
         self.state.paint_resources_dirty.set(true);
         self.state.ScheduleVisualUpdate();
         self.state
-            .InvalidatePreparedArtifact();
+            .widget.InvalidatePreparedArtifact();
         self.RequestBeginFrameIfNeeded();
     }
     /// Install the one-shot token backing a CropTarget and schedule the full
@@ -1674,7 +1681,7 @@ impl Page {
             self.state.paint_resources_dirty.set(true);
             self.state.ScheduleVisualUpdate();
             self.state
-                .InvalidatePreparedArtifact();
+                .widget.InvalidatePreparedArtifact();
             self.RequestBeginFrameIfNeeded();
         }
         changed
@@ -1695,7 +1702,7 @@ impl Page {
             self.state.paint_resources_dirty.set(true);
             self.state.ScheduleVisualUpdate();
             self.state
-                .InvalidatePreparedArtifact();
+                .widget.InvalidatePreparedArtifact();
             self.RequestBeginFrameIfNeeded();
         }
         changed
@@ -1712,7 +1719,7 @@ impl Page {
             self.state.paint_resources_dirty.set(true);
             self.state.ScheduleVisualUpdate();
             self.state
-                .InvalidatePreparedArtifact();
+                .widget.InvalidatePreparedArtifact();
             self.RequestBeginFrameIfNeeded();
         }
         changed
@@ -1764,7 +1771,7 @@ impl Page {
         self.state.MainDocument().document.borrow_mut().InvalidatePaint();
         self.state.ScheduleVisualUpdate();
         self.state
-            .InvalidatePreparedArtifact();
+            .widget.InvalidatePreparedArtifact();
         self.RequestBeginFrameIfNeeded();
     }
     pub(crate) fn SetPreferredColorScheme(&mut self, preference: PreferredColorScheme) {
@@ -2311,6 +2318,7 @@ impl Page {
         stride: usize,
     ) -> io::Result<RenderUpdate> {
         self.state
+            .widget
             .Render(artifact, width, height, scale, target, format, stride)
     }
 }

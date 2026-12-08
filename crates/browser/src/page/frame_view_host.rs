@@ -101,7 +101,7 @@ fn PageView(frame: &LocalFrame) -> Option<PageViewState> {
     // VisualViewport::Size is read only where the visible rect depends on it
     // (a scalable page), as the cursor's VisibleContentRect did.
     let visual_viewport_size = if page_scalable {
-        page.PageScaleViewportFacts()
+        page.visual_viewport.ViewportFacts(page.MainFrame())
             .map(|facts| facts.size)
             .unwrap_or_default()
     } else {
@@ -143,7 +143,7 @@ fn PageView(frame: &LocalFrame) -> Option<PageViewState> {
     // covers the layout viewport (an unscalable page at scale 1), which
     // keeps the main Document's layout unread then, as the visible rect is.
     let visual_viewport_max_scroll_offset = if page_scalable || page_scale != 1.0 {
-        page.PageScaleViewportFacts()
+        page.visual_viewport.ViewportFacts(page.MainFrame())
             .and_then(|facts| {
                 page.visual_viewport.zoom
                     .try_borrow()
@@ -593,7 +593,7 @@ impl FrameHost for FrameViewHost {
         let Some(page) = local.Page() else {
             return;
         };
-        if !page.ApplyScrollbarPaint(
+        if !page.widget.layer_tree.ApplyScrollbarPaint(
             compositor_values::input_types::ElementId::new(
                 update.compositor_element_id.GetInternalValue(),
             ),
