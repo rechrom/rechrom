@@ -149,11 +149,15 @@ pub fn CreateSVGImageDecoderWithEnvironment(
     registry: &LayoutRegistry,
     host: &PageHostEnvironment,
 ) -> document_image::SVGImageDecoder {
-    document_image::SVGImageDecoder::new_with_environment(
-        registry,
-        &host.environment,
-        host.fonts.clone(),
-    )
+    // The isolated image Page shares the host's FontCache when it has one;
+    // otherwise it builds one over the platform catalog.
+    let environment = if host.environment.font_engine.is_some() {
+        host.environment.clone()
+    } else {
+        let faces: Vec<_> = host.fonts.iter().cloned().collect();
+        host.environment.clone().WithFontFaces(&faces)
+    };
+    document_image::SVGImageDecoder::new(registry, &environment)
 }
 
 /// Browser-process platform-font backend service. Chromium's

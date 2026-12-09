@@ -725,7 +725,7 @@ fn image_completion_updates_intrinsic_size_and_keeps_unrelated_styles() {
         let cs = crate::CreatePageHostEnvironment(320, 200);
         // The frame's image catalog (ImageResourceContent), which reaches
         // Layout through LayoutMutation::ImagesChanged.
-        let mut images: Vec<layout::values::PaintImage> = Vec::new();
+        let mut images: std::sync::Arc<[layout::values::PaintImage]> = std::sync::Arc::from(Vec::new());
         let interaction = dom::UserInteractionState::default();
         let mut layout_engine = crate::LayoutEngine::new(&crate::CreateLayoutRegistry());
         let _initial =
@@ -749,7 +749,7 @@ fn image_completion_updates_intrinsic_size_and_keeps_unrelated_styles() {
         );
         layout_engine.Apply(
             owner.GetDocument(),
-            layout::mutation::LayoutMutation::ImagesChanged(images.clone().into()),
+            layout::mutation::LayoutMutation::ImagesChanged(images.clone()),
         );
         assert!(!owner.GetDocument().StyleState().layout_inputs_require_tree);
         assert!(owner

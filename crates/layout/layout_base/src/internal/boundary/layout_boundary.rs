@@ -62,7 +62,7 @@ use layout_style::style::gap_data_list::GapDataListIterator;
 use layout_style::style::grid_enums::GridTrackSizingDirection;
 
 use crate::internal::boundary::input::{CurrentFontResolver, FontResolverScope};
-use crate::internal::constraint_space::FrameLayoutState as LayoutConstraintSpace;
+use crate::internal::constraint_space::ConstraintSpace as LayoutConstraintSpace;
 use crate::internal::form_control_types::AutofillState;
 use crate::internal::fragmentation_utils::{
     FindPreviousBreakToken, IsBreakInside, OffsetInStitchedFragments,

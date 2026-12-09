@@ -88,7 +88,7 @@ fn new_engine(space: &PageHostEnvironment) -> LayoutEngine {
     let mut engine = LayoutEngine::new(&registry);
     ApplyFixtureEnvironment(&mut engine, dom::DOM::new().GetDocument(), space);
     // The tree over Layout's own frame state, which the doors installed.
-    let tree = LayoutObjectTree::new_with_factories(engine.Query().GetConstraints(), &registry.objects);
+    let tree = LayoutObjectTree::new_with_factories(engine.Query().FrameStateForTesting(), &registry.objects);
     layout::testing::ReplaceLayoutTree(&mut engine, tree);
     engine
 }

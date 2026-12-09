@@ -595,7 +595,7 @@ impl PageState {
         };
         let layout = main.layout.borrow();
         !artifact.HasExactDocumentImageContainerRecords()
-            || layout.Query().GetConstraints().canvases.iter().any(|canvas| {
+            || layout.Query().Canvases().iter().any(|canvas| {
                 artifact.image_dependencies.dependencies(canvas.resource_id).is_empty()
             })
     }
@@ -615,7 +615,7 @@ impl PageState {
                 let owner = doc.document.borrow();
                 let canvases = owner.GetDocument().SnapshotCanvasPaintResources();
                 let mut engine = doc.layout.borrow_mut();
-                if engine.Query().GetConstraints().canvases[..] != canvases[..] {
+                if engine.Query().Canvases()[..] != canvases[..] {
                     invalidation |= engine.Apply(
                         owner.GetDocument(),
                         layout::mutation::LayoutMutation::CanvasesChanged(canvases.into()),

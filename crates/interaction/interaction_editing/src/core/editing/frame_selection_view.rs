@@ -321,7 +321,7 @@ impl FrameSelectionView {
         self.host
             .ReadAfterLayout(|view| {
                 let output = view.LayoutOutput()?;
-                let device_pixel_ratio = view.layout.Query().GetConstraints().device_pixel_ratio;
+                let device_pixel_ratio = view.layout.Query().DevicePixelRatio();
                 Some(CaretBoundsForSelectionForFocus(
                     view.dom.GetDocument(),
                     output,

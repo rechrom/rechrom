@@ -564,12 +564,14 @@ impl SVGDocumentAnimation {
         // transferred to the document canvas.
         self.engine.Apply(
             document,
-            LayoutMutation::SetDocumentImageContainer(layout::values::DocumentImageContainer {
+            LayoutMutation::SetDocumentImageContainer(Some(layout::values::DocumentImageContainer {
                 root_node_id: self.root_node_id,
                 size: crate::svg_image_for_container::RootContainerSize(&self.container),
                 scale: crate::svg_image_for_container::ContainerScale(&self.container),
-            }),
+            })),
         );
+        self.engine
+            .Apply(document, LayoutMutation::SetRootBackgroundBehavior(false));
     }
 
     fn Sample(&self, elapsed: Duration) -> AnimationSampleBatch {

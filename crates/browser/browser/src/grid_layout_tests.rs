@@ -175,7 +175,7 @@ fn run_matrix(smoke: bool) {
                 };
                 let _heap = foundation::LayoutHeapScope::new();
                 // Layout's own frame state, which the typed doors installed.
-                let layout_state = engine.Query().GetConstraints();
+                let layout_state = engine.Query().FrameStateForTesting();
                 let mut environment = LayoutEnvironment::new(unsafe { &mut *root }, layout_state);
                 let parent_space = PrepareConstraints(
                     unsafe { &*root }.StyleRef(),

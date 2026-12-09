@@ -79,6 +79,14 @@ impl<'a> LayoutQuery<'a> {
         &self.engine.FrameState().canvases
     }
 
+    /// Layout's own frame state, as the typed doors installed it, for test
+    /// fixtures that build layout objects directly (`layout::testing`).
+    #[doc(hidden)]
+    #[inline]
+    pub fn FrameStateForTesting(self) -> &'a crate::testing::FrameLayoutState {
+        self.engine.FrameState()
+    }
+
     /// The image catalog the last `ImagesChanged` installed.
     #[inline]
     pub fn Images(self) -> &'a [PaintImage] {
