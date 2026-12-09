@@ -2964,21 +2964,6 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                 true,
             ))
         });
-        if group_effect.is_some() {
-            // The unowned wrapper is the flat PaintRecord counterpart of the
-            // retained isolation effect. LayerTile validates the two views and
-            // lowers the effect across the differently transformed chunks.
-            self.context.borrow_mut().Append(
-                DisplayItem {
-                    r#type: DisplayItemType::kSaveLayerBlend,
-                    phase,
-                    node_id: fragment.ViewNodeId(),
-                    blend_mode: PaintBlendMode::kNormal,
-                    ..Default::default()
-                },
-                self.node,
-            );
-        }
         let scrolling_rect = ViewBackgroundRectInState(
             self.node, self.fragment_data,
             *view_background_rect.get_or_init(|| ViewBackgroundRect(self.node, self.fragment_data, true)),
@@ -3011,9 +2996,6 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                     background_state.clone(),
                 )
             };
-            self.context
-                .borrow_mut()
-                .BeginEscapableGeometry(self.node, None);
             let _drawing = DrawingRecorder::with_client(
                 self.context,
                 self.node,
@@ -3043,7 +3025,6 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                 );
             }
             drop(_drawing);
-            self.context.borrow_mut().EndEscapableGeometry(self.node);
             drop(properties);
         }
         for (layer_index, layer) in background_images.iter().enumerate().rev() {
@@ -3091,16 +3072,6 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                 if layer.blend_mode == PaintBlendMode::kNormal {
                     group_effect.clone()
                 } else {
-                    self.context.borrow_mut().Append(
-                        DisplayItem {
-                            r#type: DisplayItemType::kSaveLayerBlend,
-                            phase,
-                            node_id: fragment.ViewNodeId(),
-                            blend_mode: layer.blend_mode,
-                            ..Default::default()
-                        },
-                        self.node,
-                    );
                     let id = self.context.borrow_mut().AllocatePropertyId();
                     Arc::new(CanvasBackgroundEffect(
                         id,
@@ -3124,11 +3095,6 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
             } else {
                 DisplayItemIdType::kDocumentBackground
             };
-            if !fixed {
-                self.context
-                    .borrow_mut()
-                    .BeginEscapableGeometry(self.node, None);
-            }
             let drawing = DrawingRecorder::with_client(
                 self.context,
                 self.node,
@@ -3154,32 +3120,7 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                 true,
             );
             drop(drawing);
-            if !fixed {
-                self.context.borrow_mut().EndEscapableGeometry(self.node);
-            }
             drop(properties);
-            if layer_effect.is_some() && layer.blend_mode != PaintBlendMode::kNormal {
-                self.context.borrow_mut().Append(
-                    DisplayItem {
-                        r#type: DisplayItemType::kRestore,
-                        phase,
-                        node_id: fragment.ViewNodeId(),
-                        ..Default::default()
-                    },
-                    self.node,
-                );
-            }
-        }
-        if group_effect.is_some() {
-            self.context.borrow_mut().Append(
-                DisplayItem {
-                    r#type: DisplayItemType::kRestore,
-                    phase,
-                    node_id: fragment.ViewNodeId(),
-                    ..Default::default()
-                },
-                self.node,
-            );
         }
     }
 
@@ -3439,28 +3380,15 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
         } else {
             DisplayItemIdType::kDocumentBackground
         };
-        // ViewPainter records a scrolling canvas in ContentsProperties.
-        // The layer's self-background is painted before its descendant clip,
-        // so enter the same source overflow clip in the flat record wrapper.
-        // Fixed canvas layers retain border-box properties and their clip.
-        if !fixed {
-            self.context
-                .borrow_mut()
-                .BeginEscapableGeometry(self.node, None);
-        }
         let id = CanvasBackgroundDisplayItemId(self.node, item_type, 0);
         let client = crate::paint_chunker::DisplayItemClientInfo::from_fragment(fragment);
         // Source: view_painter.cc:265-279 (PaintRootElementGroup). A valid
-        // LayoutView client reuses its previous document background record;
-        // the flat clip scope around it is still entered and left.
+        // LayoutView client reuses its previous document background record.
         if self
             .context
             .borrow_mut()
             .UseCachedDrawingWithClient(id, client, None)
         {
-            if !fixed {
-                self.context.borrow_mut().EndEscapableGeometry(self.node);
-            }
             return;
         }
         let _drawing = DrawingRecorder::with_client(self.context, self.node, id, client, rect);
@@ -3543,9 +3471,6 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
             );
         }
         drop(_drawing);
-        if !fixed {
-            self.context.borrow_mut().EndEscapableGeometry(self.node);
-        }
     }
 
     // box_painter_base.cc:1563-1605.  A text-clipped background is an
@@ -3733,17 +3658,15 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
 
     // box_fragment_painter.cc:2135-2175.  The special phase walks the
     // fragment descendants directly, including self-painting layers, because
-    // the layer-tree walk has no independent kTextClip pass.  Geometry and
-    // clips participate; opacity, blend, filters and masks deliberately do
-    // not, since the mask represents text shape rather than composited color.
+    // the layer-tree walk has no independent kTextClip pass.  The mask text
+    // is drawn into the background's own DrawingRecorder
+    // (box_painter_base.cc PaintFillLayerTextFillBox: BeginLayer(kDstIn),
+    // PaintTextClipMask, EndLayer); like Chromium's kTextClip PaintObject it
+    // opens no descendant property scopes of its own.
     fn PaintTextClipMask(&self) {
-        self.context
-            .borrow_mut()
-            .BeginEscapableGeometry(self.node, None);
         for child in self.node.Children() {
             self.PaintTextClipSubtree(child);
         }
-        self.context.borrow_mut().EndEscapableGeometry(self.node);
     }
 
     fn PaintTextClipSubtree(&self, node: PaintObject<'_, '_>) {
@@ -3759,12 +3682,6 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
         if fragment.paint.Floating() != FloatSide::kNone {
             return;
         }
-        {
-            let mut context = self.context.borrow_mut();
-            context.BeginGeometry(node);
-            context.BeginCssClip(node);
-            context.BeginEscapableGeometry(node, None);
-        }
         if fragment.paint.HasSource()
             && StyleIsVisible(FragmentStyle(fragment))
             && matches!(
@@ -3778,12 +3695,6 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
         }
         for child in node.Children() {
             self.PaintTextClipSubtree(child);
-        }
-        {
-            let mut context = self.context.borrow_mut();
-            context.EndEscapableGeometry(node);
-            context.EndCssClip(node);
-            context.EndGeometry(node);
         }
     }
 
@@ -3874,8 +3785,7 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                         // OverflowClip (fragment_data.cc:111-121 ContentsClip
                         // order). The slots hold the property-space rect
                         // (flat + paint_snap_offset); move it back into the
-                        // flat replay space this painter records in, as
-                        // PaintContext::FlatClipRect does.
+                        // flat replay space this painter records in.
                         match self.fragment_data {
                             Some(data) => data
                                 .PaintProperties()
@@ -11092,13 +11002,11 @@ mod background_attachment_tests {
         let mut node = PaintTreeNode::default();
         node.SetOwnedFragmentForTesting(&fragment);
         node.applies_transform = true;
-        node.local_transforms.push(TranslationTransform(3.0, 0.0));
 
         let mut recording = PaintRecording::default();
         let context = RefCell::new(PaintContext::new(&mut recording));
         context.borrow_mut().BindPainterRegistry(crate::TestPainters());
         let paint_info = PaintInfo::new(&context, PaintPhase::kForeground);
-        context.borrow_mut().BeginGeometry(crate::paint_object::PaintObject::Fixture(&node));
 
         let painter = BoxFragmentPainter::new(crate::paint_object::PaintObject::Fixture(&node), &context);
         painter.Paint(&paint_info);
@@ -11110,7 +11018,6 @@ mod background_attachment_tests {
             },
             crate::paint_object::PaintObject::Fixture(&node),
         );
-        context.borrow_mut().EndGeometry(crate::paint_object::PaintObject::Fixture(&node));
         painter.PaintAfterChildren(&paint_info);
         drop(context);
 
@@ -11118,10 +11025,7 @@ mod background_attachment_tests {
         assert_eq!(
             types,
             vec![
-                DisplayItemType::kSave,
-                DisplayItemType::kConcat,
                 DisplayItemType::kClipRect,
-                DisplayItemType::kRestore,
                 DisplayItemType::kDrawGlyphRun,
             ]
         );

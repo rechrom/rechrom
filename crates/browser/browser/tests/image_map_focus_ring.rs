@@ -13,14 +13,14 @@ use layout::{
 use paint::artifact::{DisplayItemType, PaintRect};
 use std::{cell::RefCell, io, rc::Rc};
 use loader::network::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
-/// The artifact's full op stream: a drawing reused from the PaintController
-/// cache keeps its ops in its record source (DisplayItemList::AppendByMoving),
-/// so `items` alone holds only the freshly recorded ops.
+/// Every display item's own ops in display item order: a drawing reused from
+/// the PaintController cache keeps its ops in its record source
+/// (DisplayItemList::AppendByMoving), so `items` alone holds only the freshly
+/// recorded ops.
 fn replay_ops(page: &Page) -> Vec<paint::artifact::DisplayItem> {
-    page.CurrentPaintArtifact()
-        .unwrap()
-        .ReplayOps(&paint::artifact::artifact_access())
-        .into_owned()
+    let artifact = page.CurrentPaintArtifact().unwrap();
+    let access = paint::artifact::artifact_access();
+    artifact.DisplayItemOps(&access).cloned().collect()
 }
 
 struct Response(Option<URLResponse>);

@@ -17,13 +17,42 @@ use crate::paint_object::PaintObject;
 
 use crate::display_item_id::DisplayItemIdType;
 use crate::paint_context::{
-    ContentsTransform, HasOwnPropertyRole, LocalBorderBoxProperties, ObjectReplayScopes,
-    ObjectPaintChunkProperties, PaintOffsetTranslation,
+    ContentsTransform, HasOwnPropertyRole, LocalBorderBoxProperties, ObjectPaintChunkProperties,
+    PaintOffsetTranslation,
 };
 use crate::paint_info::PaintInfo;
 use crate::paint_context::PaintContext;
 use paint_artifact::ScopedPaintChunkProperties;
+use prepaint::object_paint_properties::ObjectPaintProperties;
 use crate::{DisplayItem, DisplayItemType};
+
+/// The transform slots the builder creates for an object's own transform
+/// scope (UpdatePaintOffsetTranslation, UpdateStickyTranslation,
+/// UpdateElementCanvasTransform, UpdateTransform and its individual-transform
+/// siblings, and Rechrom's SVG local / text-combine slots).
+fn HasOwnTransformScope(properties: &ObjectPaintProperties) -> bool {
+    properties.PaintOffsetTranslation().is_some()
+        || properties.StickyTranslation().is_some()
+        || properties.ElementCanvasTransform().is_some()
+        || properties.TextCombineTransform().is_some()
+        || properties.HasCSSTransformPropertyNode()
+        || properties.SvgLocalTransform().is_some()
+}
+
+/// Source: scoped_paint_state.cc:42-111. Whether the object owns a
+/// transform-scope slot (HasOwnTransformScope), an Effect or a Filter:
+/// whether ScopedPaintState may install the object's own chunk properties
+/// (fixtures without FragmentData keep the PrePaint copies).
+pub fn OwnsTransformOrEffect(node: PaintObject<'_, '_>) -> bool {
+    match node.FragmentData() {
+        Some(data) => data.PaintProperties().is_some_and(|properties| {
+            HasOwnTransformScope(properties)
+                || properties.Effect().is_some()
+                || properties.Filter().is_some()
+        }),
+        None => node.applies_transform() || node.applies_effect(),
+    }
+}
 
 fn IsSvgLayoutChild(kind: NodeKind) -> bool {
     matches!(
@@ -208,7 +237,7 @@ impl<'n, 'f, 'c, 'o> ScopedPaintState<'n, 'f, 'c, 'o> {
                 node,
                 DisplayItemIdType::PaintPhaseToDrawingType(paint_info.phase),
             ))
-        } else if ObjectReplayScopes::OwnsTransformOrEffect(node) {
+        } else if OwnsTransformOrEffect(node) {
             Some(ScopedPaintChunkProperties::new(
                 paint_info.context,
                 node,
@@ -243,7 +272,7 @@ impl<'n, 'f, 'c, 'o> ScopedPaintState<'n, 'f, 'c, 'o> {
         {
             return true;
         }
-        let may_install = ObjectReplayScopes::OwnsTransformOrEffect(node)
+        let may_install = OwnsTransformOrEffect(node)
             || (PaintOffsetTranslation(node).is_some()
                 && paint_info.context.borrow().InDrawingRecorder());
         if !may_install && !fragment.IsPageBorderBox() {

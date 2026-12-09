@@ -432,6 +432,17 @@ impl<'o> GraphicsContext<'o> {
         self.drawing_recorder.is_some()
     }
 
+    /// Source: graphics_context.cc DrawRecord (canvas->drawPicture). Draws a
+    /// nested record (PaintRecordBuilder::EndRecording) into the open
+    /// DrawingRecorder: its ops become part of that drawing's own op range.
+    pub fn DrawRecord(&mut self, ops: Vec<DisplayItem>) {
+        assert!(
+            self.drawing_recorder.is_some(),
+            "a nested record is drawn inside a DrawingRecorder"
+        );
+        std::sync::Arc::make_mut(&mut self.output.items).extend(ops);
+    }
+
     pub fn BeginDrawingRecorder<C: DisplayItemClient>(
         &mut self,
         node: C,

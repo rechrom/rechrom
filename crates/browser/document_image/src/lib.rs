@@ -2,7 +2,7 @@
 
 pub mod svg_image;
 
-pub use svg_image::{DualRecordRasterizer, SVGImageDecoder};
+pub use svg_image::SVGImageDecoder;
 
 pub mod svg_image_for_container;
 

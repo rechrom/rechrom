@@ -229,6 +229,31 @@ impl ConversionResult for ArtifactRecordResult {
     }
 }
 
+/// PaintArtifact::GetPaintRecord(replay_state) (paint_artifact.cc): every
+/// chunk of `artifact` converted from its own property state into
+/// `replay_state`, with the shared value services a whole-artifact record
+/// needs (RasterInducingScroll only selects DisplayItemList scrolling
+/// contents, which a PaintRecord never records). Paint's
+/// PaintRecordForArtifact and core/paint's PaintRecordBuilder::EndRecording
+/// both build their ops here.
+pub fn GetPaintRecordOps(
+    artifact: &Arc<PaintArtifact>,
+    replay_state: &paint_artifact::paint_property_tree::PropertyTreeState,
+) -> Vec<ArtifactOp> {
+    use crate::paint_chunks_to_cc_layer::ConversionFeatures;
+    use crate::property_nodes::GeometryMapperContext;
+    let mapper = GeometryMapperContext::new(
+        foundation::RuntimeEnabledFeatures::GeometryMapperSingularTransformFixEnabled(),
+    );
+    let services = ConversionServices::WithoutPaintValues(&mapper, ConversionFeatures::default());
+    ConvertIntoArtifactOps(
+        &PaintChunkSubset::from_artifact(Arc::clone(artifact)),
+        &PropertyTreeState::from_source(replay_state),
+        None,
+        &services,
+    )
+}
+
 /// PaintArtifact::GetPaintRecord(replay_state, cull_rect): the artifact ops
 /// of `chunks` converted from their chunk states into `replay_state`.
 pub fn ConvertIntoArtifactOps(

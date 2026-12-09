@@ -381,7 +381,8 @@ culling, invalidation, retained-state proofs) → `paint_walk`
 the painter family crates (`paint_painter_box`, `_inline`, `_table`,
 `_svg`, `_forms`, `_replaced`, `_mathml`), over `paint_painter_base` (core/paint painter infrastructure: PaintInfo,
 `PaintObject`, the `PaintContext` around the platform `GraphicsContext`,
-ScopedPaintState, ObjectPainter helpers and the `PainterRegistry`) → records
+ScopedPaintState, ObjectPainter helpers, the `PaintRecordBuilder` and the
+`PainterRegistry`) → records
 into `paint_artifact`. `paint` is the facade and lifecycle orchestrator; it
 also completes and publishes the `PaintArtifact` (`paint_commit` module) and
 builds the cc::PaintRecord over it.
@@ -415,9 +416,10 @@ ConversionContext switching a PaintChunkSubset's chunk states into a target
 PropertyTreeState into a cc::PaintOpBuffer or DisplayItemList, with
 ChunkToLayerMapper and the live property node handles, PropertyTreeState,
 PaintChunkSubset and GeometryMapper context it runs on; Paint's
-PaintArtifact::GetPaintRecord (whole-artifact records for document images,
-written in the artifact's own op vocabulary by `artifact_record`) and
-Layerize's ConvertInto both call it, so
+PaintArtifact::GetPaintRecord (whole-artifact records for document images
+and PaintRecordBuilder's nested records such as SVG markers, written in
+the artifact's own op vocabulary by `artifact_record`) and Layerize's
+ConvertInto both call it, so
 it is a value root naming only `paint_artifact`, `cc_paint` and the cc / gfx
 value roots). core/paint code that reads Layout fragments
 (PaintLayer classification, fragment border edges and radii) lives in

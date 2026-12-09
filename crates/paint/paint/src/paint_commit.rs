@@ -36,22 +36,7 @@ pub fn PaintRecordForArtifact(
     artifact: &Arc<PaintRecording>,
     replay_state: &paint_artifact::paint_property_tree::PropertyTreeState,
 ) -> cc_paint::PaintRecord {
-    use paint_chunk_conversion::paint_chunks_to_cc_layer::{ConversionFeatures, ConversionServices};
-    use paint_chunk_conversion::property_nodes::{
-        GeometryMapperContext, PaintChunkSubset, PropertyTreeState,
-    };
-    let mapper = GeometryMapperContext::new(
-        foundation::RuntimeEnabledFeatures::GeometryMapperSingularTransformFixEnabled(),
-    );
-    // RasterInducingScroll only selects DisplayItemList scrolling contents,
-    // which a PaintRecord never records.
-    let services = ConversionServices::WithoutPaintValues(&mapper, ConversionFeatures::default());
-    let ops = paint_chunk_conversion::artifact_record::ConvertIntoArtifactOps(
-        &PaintChunkSubset::from_artifact(Arc::clone(artifact)),
-        &PropertyTreeState::from_source(replay_state),
-        None,
-        &services,
-    );
+    let ops = paint_chunk_conversion::artifact_record::GetPaintRecordOps(artifact, replay_state);
     let len = ops.len();
     cc_paint::PaintRecord::new(
         Arc::new(ops),

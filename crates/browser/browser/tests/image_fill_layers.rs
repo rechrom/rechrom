@@ -449,12 +449,12 @@ fn missing_image_records_placeholder_without_treating_canvas_as_image() {
                 .unwrap()
         };
         // A drawing reused from the PaintController cache keeps its ops in
-        // its record source; ReplayOps is the artifact's full op stream.
-        let items = page
-            .CurrentPaintArtifact()
-            .unwrap()
-            .ReplayOps(&paint::artifact::artifact_access())
-            .into_owned();
+        // its record source; DisplayItemOps walks every item's own ops.
+        let items: Vec<_> = {
+            let artifact = page.CurrentPaintArtifact().unwrap();
+            let access = paint::artifact::artifact_access();
+            artifact.DisplayItemOps(&access).cloned().collect()
+        };
         let placeholder = items
             .iter()
             .find(|item| {

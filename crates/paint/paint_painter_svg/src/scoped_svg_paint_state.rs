@@ -13,7 +13,6 @@ use crate::svg_object_painter::IsVisible;
 
 use crate::display_item_id::DisplayItemIdType;
 use crate::paint_context::PaintContext;
-use crate::paint_engine::{DisplayItem, DisplayItemType};
 use paint_artifact::ScopedPaintChunkProperties;
 #[allow(unused_imports)]
 use paint_painter_base::ObjectPaintChunkProperties;
@@ -144,63 +143,25 @@ impl ScopedSVGPaintState {
             && Self::HasReferenceFilter(node)
     }
 
+    /// Source: scoped_svg_paint_state.cc:84-100. The mask source paints after
+    /// the content, under the retained Mask effect node, whose kDstIn
+    /// composites it over the isolated content (svg_mask_painter.cc
+    /// ScopedPaintChunkProperties over ObjectPaintProperties::Mask;
+    /// PaintChunksToCcLayer::StartEffect turns that effect into a DstIn
+    /// saveLayer, as PaintArtifact::GetPaintRecord does for a whole-artifact
+    /// record).
     pub fn FinishEffectsAfterContents<'n, 'f, 'c, 'o>(
         node: PaintObject<'n, 'f>,
         context: &'c RefCell<PaintContext<'o>>,
     ) {
-        // The mask source is a sibling of the content effect's filter and
-        // MaskClip scopes. Close those flat recording scopes before selecting
-        // the retained Mask property state, exactly as the PaintLayer path
-        // does for CSS boxes.
-        {
-            let mut context = context.borrow_mut();
-            context.EndFilter(node);
-            context.EndCssClip(node);
-            context.EndMaskClip(node);
-        }
         if SVGHasMaskProperty(node) {
             let _mask_properties = ScopedPaintChunkProperties::mask_with_type(
                 context,
                 node,
                 DisplayItemIdType::kSVGMask,
             );
-            // The mask chunk paints under the Mask effect node, whose kDstIn
-            // composites it over the isolated content (svg_mask_painter.cc
-            // ScopedPaintChunkProperties over ObjectPaintProperties::Mask;
-            // PaintChunksToCcLayer::StartEffect turns that effect into a
-            // DstIn saveLayer). The flat replay stream carries the same
-            // effect boundary as a state-only scope outside the mask drawing,
-            // as BeginEffects does for the content Effect, so a recording
-            // replayed as one PaintRecord (an SVG image document,
-            // svg_image.cc PaintRecordForCurrentFrame) composites the mask
-            // instead of painting the mask plane over the content.
-            let wrap = !node.mask_layers().is_empty();
-            let node_id = node.Fragment().map_or(0, |fragment| fragment.ViewNodeId());
-            if wrap {
-                context.borrow_mut().Append(
-                    DisplayItem {
-                        r#type: DisplayItemType::kSaveLayerDstIn,
-                        phase: PaintPhase::kForeground,
-                        node_id,
-                        ..DisplayItem::default()
-                    },
-                    node,
-                );
-            }
             SVGMaskPainter::Paint(node, context);
-            if wrap {
-                context.borrow_mut().Append(
-                    DisplayItem {
-                        r#type: DisplayItemType::kRestore,
-                        phase: PaintPhase::kForeground,
-                        node_id,
-                        ..DisplayItem::default()
-                    },
-                    node,
-                );
-            }
         }
-        context.borrow_mut().EndEffectsAfterFilter(node);
     }
 }
 
@@ -269,11 +230,8 @@ mod tests {
         {
             let context = RefCell::new(PaintContext::new(&mut output));
             context.borrow_mut().BindPainterRegistry(crate::TestPainters());
-            context.borrow_mut().BeginNode(crate::paint_object::PaintObject::Fixture(&node));
-            context.borrow_mut().EndEscapableGeometry(crate::paint_object::PaintObject::Fixture(&node));
             ScopedSVGPaintState::FinishEffectsAfterContents(crate::paint_object::PaintObject::Fixture(&node), &context);
             crate::svg_model_object_painter::SVGModelObjectPainter::PaintOutline(crate::paint_object::PaintObject::Fixture(&node), &context);
-            context.borrow_mut().EndGeometry(crate::paint_object::PaintObject::Fixture(&node));
             context.borrow_mut().Finish();
         }
 

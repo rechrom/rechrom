@@ -24,6 +24,8 @@ use crate::paint_auto_dark_mode::{ElementRole, InvertColorIfNeededForStyle};
 use crate::paint_context::PaintContext;
 use crate::paint_engine::{DisplayItem, DisplayItemType, PaintPhase};
 use crate::paint_info::PaintInfo;
+use paint_artifact::paint_property_tree::PropertyTreeState;
+use paint_painter_base::paint_record_builder::{FinishContext, PaintRecordBuilder};
 use crate::paint_shader_resolver::{PrivacyPreservingPaintServer, ResolvePaintShaderForBounds};
 use crate::paint_object::PaintObject;
 use crate::svg_model_object_painter::{SVGDrawingRecorder, SVGModelObjectPainter, SVGPaintOffset};
@@ -723,9 +725,24 @@ fn PaintNativeMarkers(node: PaintObject<'_, '_>, info: &PaintInfo<'_, '_>) {
             info.GetSvgContextPaints(),
             transform,
         );
-        let mut resource_info = info.WithSvgContextPaints(&context_paints);
-        resource_info.SetSvgResourceRoot(marker.resource_client_id);
-        paint(resource, &resource_info);
+        // svg_shape_painter.cc:301-321: the marker's resource subtree paints
+        // into a PaintRecordBuilder, with the subtree's own independent
+        // property trees (rooted at PropertyTreeState::Root(), as PrePaint
+        // builds resource containers), and the builder's record is drawn
+        // under the marker transform and viewport clip above, inside the
+        // shape's DrawingRecorder.
+        let mut builder = PaintRecordBuilder::new(&info.context.borrow());
+        let builder_context = builder.Context();
+        {
+            let builder_info = info.WithContext(&builder_context);
+            let mut resource_info = builder_info.WithSvgContextPaints(&context_paints);
+            resource_info.SetSvgResourceRoot(marker.resource_client_id);
+            paint(resource, &resource_info);
+        }
+        let finished = FinishContext(builder_context);
+        PropertyTreeState::WithRoot(|root| {
+            builder.EndRecording(finished, info.context, root)
+        });
         info.context.borrow_mut().Append(
             command(
                 DisplayItemType::kRestore,

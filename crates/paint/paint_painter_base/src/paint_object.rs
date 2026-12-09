@@ -30,9 +30,9 @@ use layout::result::{FragmentPaintData, PaintFragmentCursor};
 use layout::queries::paint_layer::PaintLayer;
 use layout_style::style::computed_style::ComputedStyle;
 use paint_input_types::layout_input::{
-    Offset, PaintClipPathChild, PaintPathCommand, TransformMatrix,
+    Offset, TransformMatrix,
 };
-use paint_input_types::paint_input::{PaintBlendMode, PaintCornerRadii};
+use paint_input_types::paint_input::PaintCornerRadii;
 use paint_input_types::PaintResources;
 use paint_artifact::paint_property_tree::{
     ClipPaintPropertyNode, PaintPropertyRole, PropertyTreeState as PaintPropertyTreeState,
@@ -48,20 +48,7 @@ use prepaint::pre_paint_tree_walk::{
     PaintTreeNode, PixelSnappedRectInPropertySpace, SnapToPixel,
 };
 
-use crate::pre_paint_tree_walk::MaskAdjustedOpacityForStyle;
 use crate::PaintRect;
-
-/// The style opacity the object's Effect records (PrePaint's
-/// `MaskAdjustedOpacityForStyle`, paint_property_tree_builder.cc
-/// UpdateEffect), read from the painted fragment's live ComputedStyle: its
-/// mask layers' StyleImage load states are read in place, and a style
-/// without a mask image reads only `Opacity()`.
-pub fn StyleMaskAdjustedOpacity(style: &ComputedStyle) -> f32 {
-    if !style.MaskLayers().AnyLayerHasImage() {
-        return MaskAdjustedOpacityForStyle(style, &[]);
-    }
-    MaskAdjustedOpacityForStyle(style, &layout_style_paint::style_paint_values::Masks(style))
-}
 
 /// The SVG children ScopedSVGPaintState paints in place: LayoutSVGModelObject,
 /// LayoutSVGBlock (text) and LayoutSVGInline never require a PaintLayer
@@ -352,8 +339,7 @@ impl<'n, 'f> PaintObject<'n, 'f> {
 
     /// A clip slot's rect and radii in the flat replay space. The builder
     /// placed the flat rect into the node's property space by adding the
-    /// paint_snap_offset (PropertySpaceRect); remove it again, as
-    /// PaintContext's FlatClipRect does.
+    /// paint_snap_offset (PropertySpaceRect); remove it again.
     fn FlatSlotClip(self, clip: &ClipPaintPropertyNode) -> Option<(PaintRect, PaintCornerRadii)> {
         let delta = self.paint_snap_offset();
         with_access(|access| {
@@ -545,52 +531,6 @@ impl<'n, 'f> PaintObject<'n, 'f> {
         )
     }
 
-    /// ObjectPaintProperties::CssClip in the flat replay space.
-    pub fn local_css_clip(self) -> Option<PaintRect> {
-        self.FlatClipSlotOr(
-            |properties| properties.CssClip(),
-            |node| (node.local_css_clip, PaintCornerRadii::default()),
-        )
-        .0
-    }
-
-    /// ObjectPaintProperties::ClipPathClip in the flat replay space: its
-    /// PaintClipRect and radii (paint_property_tree_builder.cc:2863-2869,
-    /// the clip path's bounding box, or its rounded rect when the path was
-    /// replaced by one) and whether the node also carries a clip path.
-    /// A fixture without FragmentData has no slot: no rect, path only.
-    pub fn local_clip_path_clip(self) -> (Option<PaintRect>, PaintCornerRadii, bool) {
-        let Some(clip) = self
-            .data
-            .and_then(|data| data.PaintProperties())
-            .and_then(ObjectPaintProperties::ClipPathClip)
-        else {
-            return (None, PaintCornerRadii::default(), true);
-        };
-        let has_clip_path = with_access(|access| clip.ClipPath(access).is_some());
-        match self.FlatSlotClip(clip) {
-            Some((rect, radii)) => (Some(rect), radii, has_clip_path),
-            None => (None, PaintCornerRadii::default(), has_clip_path),
-        }
-    }
-
-    /// The fill rule of ClipPathClip's path: PaintClipPath::from_authored
-    /// builds the single authored path, or one path per reference child, with
-    /// the rule PrePaint resolved (the first child's for a reference graph).
-    pub fn clip_path_even_odd(self) -> bool {
-        self.SlotFlagOr(|node| node.clip_path_even_odd, |properties| {
-            properties
-                .and_then(ObjectPaintProperties::ClipPathClip)
-                .is_some_and(|clip| {
-                    with_access(|access| {
-                        clip.ClipPath(access)
-                            .and_then(|path| path.paths().first())
-                            .is_some_and(|path| path.is_even_odd())
-                    })
-                })
-        })
-    }
-
     /// (cull rect, contents cull rect) of this occurrence. A PaintLayer
     /// object reads its FragmentData's (FragmentData::GetCullRect /
     /// GetContentsCullRect, fragment_data.h:157-168, written by
@@ -723,18 +663,6 @@ impl<'n, 'f> PaintObject<'n, 'f> {
             properties.is_some_and(|properties| properties.OverflowClip().is_some())
         })
     }
-    /// ObjectPaintProperties::CssClip.
-    pub fn applies_css_clip(self) -> bool {
-        self.SlotFlagOr(|node| node.applies_css_clip, |properties| {
-            properties.is_some_and(|properties| properties.CssClip().is_some())
-        })
-    }
-    /// ObjectPaintProperties::ClipPathClip.
-    pub fn applies_clip_path(self) -> bool {
-        self.SlotFlagOr(|node| node.applies_clip_path, |properties| {
-            properties.is_some_and(|properties| properties.ClipPathClip().is_some())
-        })
-    }
     /// ObjectPaintProperties::Effect or Filter (the builder creates Effect for
     /// opacity, blending, backdrop filter, mask or an effect reason).
     pub fn applies_effect(self) -> bool {
@@ -743,44 +671,6 @@ impl<'n, 'f> PaintObject<'n, 'f> {
                 properties.Effect().is_some() || properties.Filter().is_some()
             })
         })
-    }
-    /// The Effect slot with a non-opaque style opacity (the value the
-    /// SaveLayerAlpha replays, as PaintContext's ObjectReplayScopes reads it).
-    pub fn applies_opacity(self) -> bool {
-        self.SlotFlagOr(|node| node.applies_opacity, |properties| {
-            properties.is_some_and(|properties| properties.Effect().is_some())
-                && self
-                    .fragment
-                    .and_then(|fragment| fragment.Style())
-                    .is_some_and(|style| StyleMaskAdjustedOpacity(style) != 1.0)
-        })
-    }
-    /// The Effect slot with a blend mode or isolating descendant blending
-    /// (NeedsCssBlendEffect).
-    pub fn applies_blend(self) -> bool {
-        self.SlotFlagOr(|node| node.applies_blend, |properties| {
-            properties
-                .and_then(ObjectPaintProperties::Effect)
-                .is_some_and(|effect| {
-                    with_access(|access| {
-                        let state = effect.state(access);
-                        state.blend_mode != PaintBlendMode::kNormal || state.isolates_blending
-                    })
-                })
-        })
-    }
-    /// ObjectPaintProperties::Filter.
-    pub fn applies_filter(self) -> bool {
-        self.SlotFlagOr(|node| node.applies_filter, |properties| {
-            properties.is_some_and(|properties| properties.Filter().is_some())
-        })
-    }
-    /// The BackdropFilterClip slot, created exactly for a backdrop filter.
-    pub fn applies_backdrop_filter(self) -> bool {
-        self.SlotFlagOr(
-            |node| node.applies_backdrop_filter,
-            |properties| properties.is_some_and(|properties| properties.BackdropFilterClip().is_some()),
-        )
     }
     /// ObjectPaintProperties::Mask.
     pub fn applies_mask(self) -> bool {
@@ -950,39 +840,6 @@ impl<'n, 'f> PaintObject<'n, 'f> {
             return self.fixture.map_or_else(Offset::default, |node| node.paint_snap_offset);
         };
         flat.paint_snap_offset
-    }
-    /// The walk root's inherited flat clip (the frame-view viewport clip of
-    /// the main frame, the owner's accumulated clip of a local frame). The
-    /// frame-level ViewportClip is not an ObjectPaintProperties slot
-    /// (ObjectPaintPropertySlot::FromRole).
-    pub fn root_clip(self) -> Option<PaintRect> {
-        if self.data.is_none() {
-            return self.fixture.and_then(|node| node.root_clip);
-        }
-        self.FlatRare().and_then(|rare| rare.root_clip)
-    }
-    pub fn applies_root_clip(self) -> bool {
-        let Some(flat) = self.Flat() else {
-            return self.fixture.is_some_and(|node| node.applies_root_clip);
-        };
-        flat.applies_root_clip
-    }
-    /// The builder's authored clip-path commands in the flat replay space; the
-    /// ClipPathClip node holds them translated into property space.
-    pub fn local_clip_path(self) -> &'n [PaintPathCommand] {
-        if self.data.is_none() {
-            return self.fixture.map_or(&[][..], |node| node.local_clip_path.as_slice());
-        }
-        self.FlatRare()
-            .and_then(|rare| rare.clip_path_commands.as_deref())
-            .unwrap_or(&[])
-    }
-    /// The reference children of a clip-path graph. Only the fixture replay
-    /// scopes read them (PaintContext ObjectReplayScopes::FromPrePaintCopies);
-    /// an occurrence with FragmentData reads the ClipPathClip slot.
-    pub fn local_clip_path_children(self) -> &'n [PaintClipPathChild] {
-        self.FixtureNode()
-            .map_or(&[][..], |node| node.local_clip_path_children.as_slice())
     }
     /// The accumulated flat transform list (root first).
     pub fn transforms(self) -> &'n [TransformMatrix] {

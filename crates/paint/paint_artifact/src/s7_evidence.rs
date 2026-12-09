@@ -13,7 +13,7 @@
 
 #![allow(non_snake_case)]
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::panic::Location;
 use std::sync::OnceLock;
@@ -32,19 +32,13 @@ pub fn Enabled() -> bool {
 #[derive(Clone, Debug, Default)]
 pub struct S7PaintEvidence {
     /// (2) Non-drawing DisplayItems (save/restore/clip/concat... ops, type
-    /// below kDrawRect) appended outside any DrawingRecorder while a
-    /// PaintContext replay scope fn was running.
-    pub non_drawing_appends_in_scope_fns: u32,
-    /// (2) The same, appended by any other caller (painters such as SVG
-    /// markers, design F5).
-    pub non_drawing_appends_elsewhere: u32,
+    /// below kDrawRect) appended outside any DrawingRecorder. The PaintContext
+    /// replay scope fns that appended them are gone (S7.B), so any count is a
+    /// painter appending state ops outside its drawing.
+    pub non_drawing_appends: u32,
     /// (2) Per call site (`file:line` of the `GraphicsContext::Append`
-    /// caller): (count, appended inside a replay scope fn).
-    pub non_drawing_append_sites: Vec<(&'static Location<'static>, u32, bool)>,
-    /// (3) Replay scope Begin* fns entered while InDrawingRecorder.
-    pub scope_begins_in_drawing_recorder: u32,
-    /// (3) Replay scope End* fns entered while InDrawingRecorder.
-    pub scope_ends_in_drawing_recorder: u32,
+    /// caller): count.
+    pub non_drawing_append_sites: Vec<(&'static Location<'static>, u32)>,
     /// (4) LogicalPaintChildren calls whose sort changed the cursor order.
     pub logical_children_reordered_lists: u32,
     /// (4) Children whose logical paint position differs from their cursor
@@ -61,11 +55,8 @@ pub struct S7PaintEvidence {
 
 #[derive(Default)]
 struct Counters {
-    in_scope_fns: u32,
-    elsewhere: u32,
-    sites: HashMap<(&'static str, u32, u32, bool), (&'static Location<'static>, u32)>,
-    scope_begins: u32,
-    scope_ends: u32,
+    non_drawing: u32,
+    sites: HashMap<(&'static str, u32, u32), (&'static Location<'static>, u32)>,
     reordered_lists: u32,
     moved: u32,
     shadow_checks: u32,
@@ -75,64 +66,20 @@ struct Counters {
 
 thread_local! {
     static COUNTERS: RefCell<Counters> = RefCell::new(Counters::default());
-    /// Depth of PaintContext replay scope fns running on this thread.
-    static SCOPE_FN_DEPTH: Cell<u32> = const { Cell::new(0) };
 }
 
 fn With(f: impl FnOnce(&mut Counters)) {
     COUNTERS.with(|counters| f(&mut counters.borrow_mut()));
 }
 
-/// Marks a PaintContext replay scope fn (BeginNode, BeginGeometry, ...,
-/// EndGeometry) for its lifetime: non-drawing appends made meanwhile count
-/// as scope-fn appends (counter 2), and the entry counts when the context is
-/// inside a DrawingRecorder (counter 3). Inert while the switch is off.
-pub struct ScopeFnGuard {
-    active: bool,
-}
-
-impl ScopeFnGuard {
-    #[inline]
-    pub fn new(is_begin: bool, in_drawing_recorder: bool) -> Self {
-        if !Enabled() {
-            return Self { active: false };
-        }
-        if in_drawing_recorder {
-            With(|counters| {
-                if is_begin {
-                    counters.scope_begins += 1;
-                } else {
-                    counters.scope_ends += 1;
-                }
-            });
-        }
-        SCOPE_FN_DEPTH.with(|depth| depth.set(depth.get() + 1));
-        Self { active: true }
-    }
-}
-
-impl Drop for ScopeFnGuard {
-    #[inline]
-    fn drop(&mut self) {
-        if self.active {
-            SCOPE_FN_DEPTH.with(|depth| depth.set(depth.get().saturating_sub(1)));
-        }
-    }
-}
-
 /// Counter 2: a non-drawing DisplayItem appended outside a DrawingRecorder
 /// by the `GraphicsContext::Append` caller at `site`.
 pub fn NoteNonDrawingAppend(site: &'static Location<'static>) {
-    let in_scope_fn = SCOPE_FN_DEPTH.with(Cell::get) != 0;
     With(|counters| {
-        if in_scope_fn {
-            counters.in_scope_fns += 1;
-        } else {
-            counters.elsewhere += 1;
-        }
+        counters.non_drawing += 1;
         counters
             .sites
-            .entry((site.file(), site.line(), site.column(), in_scope_fn))
+            .entry((site.file(), site.line(), site.column()))
             .or_insert((site, 0))
             .1 += 1;
     });
@@ -175,15 +122,12 @@ pub fn Take() -> Option<S7PaintEvidence> {
     let mut sites: Vec<_> = counters
         .sites
         .into_iter()
-        .map(|((_, _, _, in_scope_fn), (site, count))| (site, count, in_scope_fn))
+        .map(|(_, (site, count))| (site, count))
         .collect();
     sites.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| (a.0.file(), a.0.line()).cmp(&(b.0.file(), b.0.line()))));
     Some(S7PaintEvidence {
-        non_drawing_appends_in_scope_fns: counters.in_scope_fns,
-        non_drawing_appends_elsewhere: counters.elsewhere,
+        non_drawing_appends: counters.non_drawing,
         non_drawing_append_sites: sites,
-        scope_begins_in_drawing_recorder: counters.scope_begins,
-        scope_ends_in_drawing_recorder: counters.scope_ends,
         logical_children_reordered_lists: counters.reordered_lists,
         logical_children_moved: counters.moved,
         occurrence_shadow_checks: counters.shadow_checks,

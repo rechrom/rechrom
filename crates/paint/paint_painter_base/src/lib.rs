@@ -37,6 +37,7 @@ pub mod paint_auto_dark_mode;
 pub mod paint_context;
 pub mod paint_info;
 pub mod paint_object;
+pub mod paint_record_builder;
 pub mod painter_registry;
 pub mod scoped_paint_state;
 pub mod selection_bounds_recorder;

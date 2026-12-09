@@ -386,26 +386,20 @@ impl PartialEq for PaintRecording {
 }
 
 impl PaintRecording {
-    /// The recording's flat replay stream: its own ops with each drawing
-    /// moved in from the cache replayed from its record allocation at its
-    /// recorded position. Borrowed when no drawing was moved in.
-    pub fn ReplayOps<'a>(&'a self, access: &ArtifactAccess) -> std::borrow::Cow<'a, [DisplayItem]> {
-        let display_items = self.display_items.get(access);
-        if display_items.iter().all(|item| item.record_source.is_none()) {
-            return std::borrow::Cow::Borrowed(self.items.as_slice());
-        }
-        let mut ops = Vec::with_capacity(self.items.len());
-        let mut cursor = 0;
-        for item in display_items.iter() {
-            let Some(source) = &item.record_source else {
-                continue;
-            };
-            ops.extend_from_slice(&self.items[cursor..item.record_begin]);
-            ops.extend_from_slice(source.Ops());
-            cursor = item.record_begin;
-        }
-        ops.extend_from_slice(&self.items[cursor..]);
-        std::borrow::Cow::Owned(ops)
+    /// Every display item's own ops (DrawingDisplayItem::GetPaintRecord) in
+    /// display item order, wherever they were recorded: a drawing moved in
+    /// from the cache yields its record allocation's range. Each item's ops
+    /// are in its chunk's property state; the whole artifact in one replay
+    /// state is PaintArtifact::GetPaintRecord (`paint::artifact::
+    /// PaintRecordForArtifact`).
+    pub fn DisplayItemOps<'a>(
+        &'a self,
+        access: &'a ArtifactAccess,
+    ) -> impl Iterator<Item = &'a DisplayItem> + 'a {
+        self.display_items
+            .get(access)
+            .iter()
+            .flat_map(move |item| item.RecordOps(self))
     }
 
     /// Every op the recording replays, in no particular order.

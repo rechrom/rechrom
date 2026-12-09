@@ -12,9 +12,9 @@ use layout::{
 };
 use paint::{
     testing::geometry_mapper::{MapRectToRoot, MultiplyTransforms},
-    artifact::{DisplayItemType, PaintArtifact, PaintRect},
+    artifact::{DisplayItem, DisplayItemType, PaintArtifact, PaintRect},
 };
-use std::{cell::RefCell, io, rc::Rc};
+use std::{cell::RefCell, io, rc::Rc, sync::Arc};
 use loader::network::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
 
 struct Response(Option<URLResponse>);
@@ -143,18 +143,25 @@ struct ReplayState {
     clip: Option<PaintRect>,
 }
 
-/// Inspect the existing flat recording ABI, including save/restore scope, not
-/// only a shape's local bounds. Fixtures use axis-aligned rectangle clips and
-/// transforms, so mapping and intersecting these rectangles is exact.
-fn rectangle_draws(artifact: &PaintArtifact, wanted: u64, clipped: bool) -> Vec<PaintRect> {
+/// Inspect the whole artifact in the root state, including its save/restore
+/// scopes, not only a shape's local bounds: PaintArtifact::GetPaintRecord
+/// (PaintRecordForArtifact) converts every chunk's property state into
+/// Save/Concat/Clip ops around each item's own record (a drawing moved in
+/// from the PaintController cache included).
+fn rectangle_draws(artifact: &Arc<PaintArtifact>, wanted: u64, clipped: bool) -> Vec<PaintRect> {
+    let record = paint::artifact::paint_property_tree::PropertyTreeState::WithRoot(|root| {
+        paint::artifact::PaintRecordForArtifact(artifact, root)
+    });
+    rectangle_draws_in(record.ops(), wanted, clipped)
+}
+
+/// Fixtures use axis-aligned rectangle clips and transforms, so mapping and
+/// intersecting these rectangles is exact.
+fn rectangle_draws_in(ops: &[DisplayItem], wanted: u64, clipped: bool) -> Vec<PaintRect> {
     let mut state = ReplayState::default();
     let mut stack = Vec::new();
     let mut result = Vec::new();
-    // A drawing moved in from the PaintController cache keeps its ops in
-    // its record allocation (DisplayItemList::AppendByMoving); replay the
-    // recording's full stream rather than only its own ops.
-    let access = paint::artifact::artifact_access();
-    for item in artifact.ReplayOps(&access).iter() {
+    for item in ops {
         match item.r#type {
             DisplayItemType::kSave
             | DisplayItemType::kSaveLayer
@@ -461,7 +468,7 @@ fn fetched_svg_image_publishes_a_nested_viewport_record() {
                     && item.color.blue == 0.
             })
             .expect("nested red rectangle is recorded");
-        let draws = rectangle_draws(recording, shape.node_id, true);
+        let draws = rectangle_draws_in(record.record.ops(), shape.node_id, true);
         assert_eq!(draws.len(), 1);
         assert_rect(draws[0], rect(20., 10., 20., 10.));
     });

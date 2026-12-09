@@ -61,23 +61,3 @@ pub fn RasterizePaintArtifactTransparent(
     let record = RootPaintRecord(artifact);
     raster::RasterizePaintOpsTransparent(record.ops(), record.resources().map(|resources| &**resources), width, height)
 }
-
-/// S7 temporary dual check (RECHROM_S7_DUAL_RECORD): rasterizes one document
-/// image record's ops at its record size for document_image's comparison of
-/// the flat replay stream against PaintArtifact::GetPaintRecord.
-pub(crate) fn RasterizeDualRecordOps(
-    ops: &[paint::artifact::DisplayItem],
-    resources: Option<&paint::artifact::PaintResources>,
-    size: image_resource::IntrinsicSize,
-) -> std::io::Result<Vec<u8>> {
-    raster::RasterizeDocumentImageBitmap(
-        raster::DocumentPaintRecord {
-            ops,
-            resources,
-            record_size: size,
-        },
-        size.width,
-        size.height,
-    )
-    .map(|bitmap| Vec::clone(&bitmap.rgba8))
-}

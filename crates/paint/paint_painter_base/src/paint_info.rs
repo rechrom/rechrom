@@ -111,6 +111,27 @@ impl<'c, 'o> PaintInfo<'c, 'o> {
         info.svg_context_paints = Some(paints);
         info
     }
+    /// Source: paint_info.h `PaintInfo(GraphicsContext& new_context, const
+    /// PaintInfo& copy_other)`: this paint info over another context (a
+    /// PaintRecordBuilder's).
+    pub fn WithContext<'n, 'p>(&self, context: &'n RefCell<PaintContext<'p>>) -> PaintInfo<'n, 'p>
+    where
+        'c: 'n,
+    {
+        PaintInfo {
+            context,
+            phase: self.phase,
+            descendant_painting_blocked: self.descendant_painting_blocked,
+            cull_rect: self.cull_rect,
+            paint_flags: self.paint_flags,
+            is_painting_background_in_contents_space: self.is_painting_background_in_contents_space,
+            skips_background: self.skips_background,
+            skips_gap_decorations: self.skips_gap_decorations,
+            svg_context_paints: self.svg_context_paints,
+            svg_resource_root: self.svg_resource_root,
+            svg_resource_painter: self.svg_resource_painter,
+        }
+    }
     pub fn SetSvgResourceRoot(&mut self, client: u64) {
         self.svg_resource_root = client;
         self.paint_flags |= PaintFlag::kOmitCompositingInfo | PaintFlag::kPaintingResourceSubtree;

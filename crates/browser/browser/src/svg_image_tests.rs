@@ -41,9 +41,11 @@ fn document_image_svg_filter_uses_the_svg_visual_reference_box() {
             paint::artifact::DocumentPaintArtifactRecord,
         >(&created.initial_frame.record)
         .unwrap();
-        let filter = paint::artifact::DocumentRecordArtifact(record)
-            .expect("a document image record keeps its producing recording")
-            .items
+        // PaintArtifact::GetPaintRecord opens the Filter effect node as a
+        // filter layer around the chunks it applies to.
+        let filter = record
+            .record
+            .ops()
             .iter()
             .find(|item| item.r#type == paint::artifact::DisplayItemType::kSaveLayerFilter)
             .expect("the SVG reference filter produces a filter display item");

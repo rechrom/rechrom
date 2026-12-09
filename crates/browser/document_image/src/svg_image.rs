@@ -46,69 +46,6 @@ pub struct SVGImageDecoder {
     /// host's settings copied (svg_image.cc:CopySettingsFrom); the container
     /// supplies the scale and color scheme.
     host_environment_: Arc<layout::values::FrameEnvironment>,
-    /// S7 temporary dual check (RECHROM_S7_DUAL_RECORD), injected by the
-    /// embedding, which owns raster.
-    dual_record_rasterizer_: Option<DualRecordRasterizer>,
-}
-
-/// S7 temporary dual check: rasterizes a document image record's ops (with
-/// the resources they sample) at the record size into RGBA8. The embedding
-/// injects it only when RECHROM_S7_DUAL_RECORD is set; each rendered frame
-/// then rasters the flat replay stream (PaintRecording::ReplayOps) and the
-/// PaintArtifact::GetPaintRecord record it publishes and logs their
-/// `changed_pixels`. Removed with the flat replay stream (S7.B).
-pub type DualRecordRasterizer = fn(
-    &[paint::artifact::DisplayItem],
-    Option<&paint::artifact::PaintResources>,
-    IntrinsicSize,
-) -> io::Result<Vec<u8>>;
-
-/// The S7 dual check of one published frame (see [`DualRecordRasterizer`]).
-fn DualRecordCheck(
-    rasterize: DualRecordRasterizer,
-    resource_id: ImageId,
-    record: &paint::artifact::DocumentPaintArtifactRecord,
-) {
-    let size = record.record_size;
-    let Some(artifact) = paint::artifact::DocumentRecordArtifact(record) else {
-        return;
-    };
-    if size.width == 0 || size.height == 0 {
-        return;
-    }
-    let access = paint::artifact::artifact_access();
-    let flat = artifact.ReplayOps(&access);
-    let resources = artifact.resources.as_deref();
-    let converted = record.record.ops();
-    match (
-        rasterize(&*flat, resources, size),
-        rasterize(converted, resources, size),
-    ) {
-        (Ok(flat_pixels), Ok(converted_pixels)) => {
-            let changed_pixels = flat_pixels
-                .chunks_exact(4)
-                .zip(converted_pixels.chunks_exact(4))
-                .filter(|(a, b)| a != b)
-                .count()
-                + flat_pixels.len().abs_diff(converted_pixels.len()) / 4;
-            eprintln!(
-                "rechrom-s7-dual-record resource={resource_id:?} size={}x{} flat_ops={} converted_ops={} changed_pixels={changed_pixels}",
-                size.width,
-                size.height,
-                flat.len(),
-                converted.len(),
-            );
-        }
-        (flat_result, converted_result) => eprintln!(
-            "rechrom-s7-dual-record resource={resource_id:?} size={}x{} flat_ops={} converted_ops={} error flat={:?} converted={:?}",
-            size.width,
-            size.height,
-            flat.len(),
-            converted.len(),
-            flat_result.err(),
-            converted_result.err(),
-        ),
-    }
 }
 
 #[derive(Clone)]
@@ -156,8 +93,6 @@ struct SVGDocumentAnimation {
     animations: Vec<CSSImageAnimation>,
     last_sample: Option<AnimationSampleBatch>,
     load_state: IsolatedSVGLoadState,
-    /// S7 temporary dual check (see [`DualRecordRasterizer`]).
-    dual_record_rasterizer: Option<DualRecordRasterizer>,
 }
 
 // Source: core/svg/graphics/isolated_svg_document_host.h:93-102;
@@ -377,13 +312,7 @@ impl SVGImageDecoder {
         Self {
             registry_: *registry,
             host_environment_: Arc::new(environment.clone()),
-            dual_record_rasterizer_: None,
         }
-    }
-
-    /// Enables the S7 temporary dual check (see [`DualRecordRasterizer`]).
-    pub fn SetDualRecordRasterizer(&mut self, rasterizer: DualRecordRasterizer) {
-        self.dual_record_rasterizer_ = Some(rasterizer);
     }
 
     // cpp: image_decoder/svg_image_decoder.h:15-15
@@ -560,7 +489,6 @@ impl SVGImageDecoder {
             animations,
             last_sample: None,
             load_state,
-            dual_record_rasterizer: self.dual_record_rasterizer_,
         })
     }
 }
@@ -766,9 +694,6 @@ impl SVGDocumentAnimation {
             },
             self.container.clone(),
         ));
-        if let Some(rasterize) = self.dual_record_rasterizer {
-            DualRecordCheck(rasterize, self.resource_id, &record);
-        }
         let frame = Arc::new(DocumentImageFrame {
             resource_id: self.resource_id,
             revision: self.revision,

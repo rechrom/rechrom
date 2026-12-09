@@ -465,10 +465,7 @@ fn EmitS7PaintEvidence() {
         "paint_record",
         "Paint.S7.Evidence",
         &[
-            ("non_drawing_in_scope_fns", evidence.non_drawing_appends_in_scope_fns as f64),
-            ("non_drawing_elsewhere", evidence.non_drawing_appends_elsewhere as f64),
-            ("scope_begins_in_recorder", evidence.scope_begins_in_drawing_recorder as f64),
-            ("scope_ends_in_recorder", evidence.scope_ends_in_drawing_recorder as f64),
+            ("non_drawing_outside_recorder", evidence.non_drawing_appends as f64),
             ("logical_reordered_lists", evidence.logical_children_reordered_lists as f64),
             ("logical_moved_children", evidence.logical_children_moved as f64),
         ],
@@ -483,12 +480,12 @@ fn EmitS7PaintEvidence() {
         ],
     );
     // One instant per non-drawing Append call site; the text is `file:line`.
-    for (site, count, in_scope_fn) in &evidence.non_drawing_append_sites {
+    for (site, count) in &evidence.non_drawing_append_sites {
         browser_tracing::instant_with_text(
             "paint_record",
             "Paint.S7.NonDrawingAppendSite",
             &format!("{}:{}", site.file(), site.line()),
-            &[("count", *count as f64), ("in_scope_fn", *in_scope_fn as u8 as f64)],
+            &[("count", *count as f64)],
         );
     }
 }
