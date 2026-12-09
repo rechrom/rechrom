@@ -45,6 +45,7 @@ pub type EventListenerRef = Rc<dyn EventListener>;
 // Source: event_listener.h:34-50,87-94
 // A trait object supplies the virtual callback. Rc retains the GC member's
 // identity; listener objects themselves have no Clone/Copy implementation.
+// Kept: Blink EventListener virtual class (JSBasedEventListener), impl in webapi_events.
 pub trait EventListener: std::any::Any {
     /// Opaque binding identity of this source listener's traced native cell.
     /// Native callbacks without script storage have no binding cell.
