@@ -146,6 +146,11 @@ pub enum NodeRequest {
     /// text) -> Document::write(String)): the texts, in
     /// order, for the parser's insertion point.
     Write { text: Vec<HostValue>, newline: bool },
+    /// Document::open(isolate, type, replace) (document.cc:4247-4256): the
+    /// document open steps, returning the Document.
+    Open,
+    /// Document::close (document.cc:4274-4314).
+    Close,
 }
 
 /// The selector query a ParentNode / Element member runs.
@@ -1661,6 +1666,37 @@ impl DocumentImpl for NodeBinding<'_> {
             text: text.into_iter().map(IntoIDLValue::IntoIDLValue).collect(),
             newline: true,
         });
+        Ok(())
+    }
+    // Document::open(isolate, type, replace) (document.cc:4247-4256): `type`
+    // is ignored and `replace` only counted
+    // (kDocumentOpenTwoArgsWithReplace); the facade runs the open steps with
+    // the document borrow released and returns this Document.
+    fn open(&mut self, _type: DOMString, _replace: DOMString) -> IDLResult<HostObjectRef> {
+        self.node_request = Some(NodeRequest::Open);
+        Ok(HostObjectRef { id: self.receiver })
+    }
+    // Document::open(isolate, url, name, features) (document.cc:4258-4271):
+    // LocalDOMWindow::open, which Rechrom does not implement; without a
+    // Window Blink throws InvalidAccessError.
+    fn open_1(
+        &mut self,
+        _url: DOMString,
+        _name: DOMString,
+        _features: DOMString,
+    ) -> IDLResult<HostObjectRef> {
+        if !self.document.HasDOMWindow() || self.index != self.document.Root() {
+            return Err(IDLException::DOM(
+                "InvalidAccessError",
+                "The document has no window associated.",
+            ));
+        }
+        Err(IDLException::DOM("NotSupportedError", "window.open() is not supported."))
+    }
+    // Document::close (document.cc:4274-4314), run by the facade with the
+    // document borrow released.
+    fn close(&mut self) -> IDLResult<()> {
+        self.node_request = Some(NodeRequest::Close);
         Ok(())
     }
     fn readyState(&self) -> IDLResult<DocumentReadyState> {

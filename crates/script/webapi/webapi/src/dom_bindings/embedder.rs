@@ -217,7 +217,9 @@ impl DOMJavaScriptBindings {
             css_wrappers: Default::default(),
             current_script: 0,
             focused_node: None,
-            write_document: RefCell::new(None),
+            document_parser: Rc::new(RefCell::new(None)),
+            capture_document_parser_request: Cell::new(false),
+            document_parser_request: RefCell::new(None),
             collections,
             live_collection_ids,
             records,
@@ -601,8 +603,9 @@ impl DOMJavaScriptBindings {
         self.focused_node = id;
     }
 
-    // Rust callback adapter for DOMBindingsHost::write_document.
-    pub fn SetDocumentWriteHandler(&mut self, handler: Box<dyn FnMut(&str) -> bool>) {
-        *self.write_document.get_mut() = Some(handler);
+    /// The Document's parser_ door (Document::open / write / close reach
+    /// the script runner's parsers through it).
+    pub fn SetDocumentParser(&mut self, parser: Box<dyn DocumentParserDoor>) {
+        *self.document_parser.borrow_mut() = Some(parser);
     }
 }

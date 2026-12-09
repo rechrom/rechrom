@@ -153,13 +153,14 @@ fn main() {
                 // The cached live collections, the focused element, the
                 // executing script, the DOMImplementation and the
                 // DOMSelection through `NodeBindingHost`; createRange,
-                // the traversals and write / writeln as a
+                // the traversals and write / writeln / open / close as a
                 // `node_binding::NodeRequest` the facade runs with the
-                // document borrow released.
+                // document borrow released (open(url, name, features) is
+                // LocalDOMWindow::open, answered natively).
                 "children", "images", "embeds", "plugins", "links", "forms", "scripts",
                 "anchors", "activeElement", "currentScript", "implementation", "getSelection",
                 "createRange", "createTreeWalker", "createNodeIterator", "write", "writeln",
-                "createEvent",
+                "createEvent", "open", "close",
                 // DocumentFullscreen's attributes over the Document's
                 // fullscreen element stack (document_fullscreen.idl,
                 // DocumentOrShadowRoot.fullscreenElement).

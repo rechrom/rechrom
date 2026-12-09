@@ -67,6 +67,9 @@ pub use viewport_scroll::{ViewportScrollBehavior, ViewportScrollState};
 // The Page's observer targets door and the ResizeObserver step result
 // (`webapi_dom::observers`).
 pub use webapi_dom::doors::ObserverTargets;
+// The Document's parser door the script runner installs
+// (`DOMJavaScriptBindings::SetDocumentParser`).
+pub use webapi_dom::doors::DocumentParserDoor;
 pub use webapi_dom::observers::ResizeObserverSteps;
 // MutationObserverAgentData lives in the DOM area (Blink core/dom).
 pub use webapi_dom::mutation_observers::DOMNativeMutationObservers;
@@ -163,7 +166,13 @@ pub struct DOMJavaScriptBindings {
     native_mutation_observers: Rc<DOMNativeMutationObservers>,
     current_script: HostObjectId,
     focused_node: Option<u64>,
-    write_document: RefCell<Option<Box<dyn FnMut(&str) -> bool>>>,
+    /// The Document's parser_ door (Document::open / write / close),
+    /// installed by the script runner (`SetDocumentParser`).
+    document_parser: Rc<webapi_dom::document::DocumentParserSlot>,
+    /// `PrepareDocumentParserMember`'s capture of the Document.open /
+    /// close / write request its generated member asked for.
+    capture_document_parser_request: Cell<bool>,
+    document_parser_request: RefCell<Option<webapi_dom::node_binding::NodeRequest>>,
 
     collections: Rc<RefCell<HashMap<HostObjectId, NodeCollection>>>,
     // cpp: NodeListsNodeData / LiveNodeList collection caching. Index by the

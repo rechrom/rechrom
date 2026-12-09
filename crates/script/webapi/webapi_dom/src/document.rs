@@ -224,30 +224,56 @@ pub fn GetElementById(document: &Document, index: usize, arguments: &[HostValue]
     NodeReference(document, document.FindElementByIdInTreeScope(index, id)).into()
 }
 
+/// The Document's parser door slot (`doors::DocumentParserDoor`), installed
+/// by the script runner that owns the document's parsers.
+pub type DocumentParserSlot =
+    std::cell::RefCell<Option<Box<dyn crate::doors::DocumentParserDoor>>>;
+
+/// IsA<HTMLDocument>(this) (document.cc:3777,4277,4820), for the Document
+/// node `receiver`: an XML Document (including SVGDocument) is rejected.
+fn IsHTMLDocument(document: &Document, receiver: u64) -> bool {
+    document
+        .FindNodeById(receiver)
+        .is_some_and(|index| {
+            document.DocumentType(index) == dom::persistent_document::DOMDocumentType::kHTML
+        })
+}
+
+fn InvalidState(message: &'static str) -> HostResult {
+    crate::dom_exception::ThrowDOMException(&dom::error::DOMException {
+        kind: dom::error::DOMExceptionKind::InvalidStateError,
+        message,
+    })
+}
+
+/// Whether `receiver` is the Document whose parser the door drives: the
+/// frame's Document (the arena root). A Document created by
+/// DOMImplementation lives in the same arena without a parser host.
+fn IsParserHostDocument(document: &Document, receiver: u64) -> bool {
+    document.Node(document.Root()).Id() == receiver
+}
+
 /// Document.write / writeln (document.idl, DOMString... text) on the
-/// Document `document`: Document::write(isolate, text) concatenates the
-/// arguments, writeln appends a newline (document.cc), and the markup goes
-/// to the parser insertion point through `write` (the Page's
-/// document.write door), inside the document-write and script frame-owner
-/// creation scopes.
+/// Document `receiver`: Document::write(isolate, text) concatenates the
+/// arguments, writeln appends a newline (document.cc:4892-4931), and
+/// Document::write(text, entered_window) (document.cc:4814-4890) inserts
+/// the markup at the parser's insertion point, opening the Document first
+/// when it has none (a destructive write), inside the document-write and
+/// script frame-owner creation scopes.
+#[allow(clippy::too_many_arguments)]
 pub fn DocumentWrite(
     document: &std::cell::RefCell<dom::DOM>,
+    receiver: u64,
     member: &str,
     arguments: &[HostValue],
-    write: Option<&mut (dyn FnMut(&str) -> bool + '_)>,
+    parser: &DocumentParserSlot,
+    emit: &mut dyn FnMut(&DOMMutation),
+    remove_all_event_listeners: &mut dyn FnMut(),
 ) -> HostResult {
-    // Document::write cc:4820-4825 rejects XML before requesting a parser
+    // document.cc:4820-4825 rejects XML before requesting a parser
     // insertion point (including SVGDocument).
-    let html = {
-        let owner = document.borrow();
-        let d = owner.GetDocument();
-        d.DocumentType(d.Root()) == dom::persistent_document::DOMDocumentType::kHTML
-    };
-    if !html {
-        return crate::dom_exception::ThrowDOMException(&dom::error::DOMException {
-            kind: dom::error::DOMExceptionKind::InvalidStateError,
-            message: "Only HTML documents support write().",
-        });
+    if !IsHTMLDocument(document.borrow().GetDocument(), receiver) {
+        return InvalidState("Only HTML documents support write().");
     }
     let mut markup = String::new();
     for argument in arguments {
@@ -260,16 +286,172 @@ pub fn DocumentWrite(
     if member == "writeln" {
         markup.push('\n');
     }
-    if document.borrow().GetDocument().ShouldIgnoreOpensAndWrites() {
+    if !IsParserHostDocument(document.borrow().GetDocument(), receiver) {
+        // A Document without a frame or parser host (DOMImplementation's)
+        // would get its own script-created parser here; that parser is not
+        // hosted yet.
+        return crate::dom_exception::ThrowDOMException(&dom::error::DOMException {
+            kind: dom::error::DOMExceptionKind::NotSupportedError,
+            message: "write() on a Document without a browsing context is not supported.",
+        });
+    }
+    // document.cc:4844-4845.
+    if document.borrow().GetDocument().IgnoreOpensAndWritesForAbort() {
         return HostResult::default();
     }
+    // document.cc:4847-4856: NestingLevelIncrementer and the recursion guard.
     let _write_scope = document.borrow().GetDocument().EnterDocumentWrite();
+    if document.borrow().GetDocument().UpdateWriteRecursionIsTooDeep() {
+        return HostResult::default();
+    }
     let _frame_creation_context = document
         .borrow()
         .GetDocument()
         .EnterFrameOwnerCreationContext(dom::frame_owner_loading::FrameOwnerCreationContext::Script);
-    if write.is_some_and(|write| write(&markup)) {
-        return HostResult::default();
+    // document.cc:4858-4879.
+    let has_insertion_point = parser
+        .borrow()
+        .as_ref()
+        .is_some_and(|parser| parser.HasInsertionPoint());
+    if !has_insertion_point {
+        if document.borrow().GetDocument().IgnoreDestructiveWrite() {
+            // The console warning "It isn't possible to write into a
+            // document from an asynchronously-loaded external script unless
+            // it is explicitly opened." (document.cc:4862-4868) is not
+            // routed to the console yet.
+            return HostResult::default();
+        }
+        if document.borrow().GetDocument().IgnoreOpensDuringUnload() {
+            return HostResult::default();
+        }
+        // open(entered_window, ASSERT_NO_EXCEPTION) (document.cc:4878).
+        // The HTML check already passed; what open() can still raise here is
+        // the missing parser host, a DOMException record.
+        let opened = DocumentOpen(document, receiver, parser, emit, remove_all_event_listeners);
+        if opened.exception.is_some() || matches!(opened.value, HostValue::Record(_)) {
+            return opened;
+        }
     }
-    webapi_bindings::host_result::type_error("document.write requires an active parser insertion point")
+    // document.cc:4881-4889: parser_->insert(text). open() may have
+    // returned without a parser (an executing parser script, an unload
+    // or abort guard), where Blink's DCHECK(parser_) holds by construction.
+    let mut parser = parser.borrow_mut();
+    match parser.as_mut() {
+        Some(parser) if parser.HasInsertionPoint() => {
+            parser.Insert(&markup);
+            HostResult::default()
+        }
+        _ => HostResult::default(),
+    }
+}
+
+/// Document.open(optional type, optional replace) (document.idl;
+/// document.cc:4247-4256 -> Document::open(entered_window) ->
+/// Document::open(), document.cc:3773-4018), the document open steps on
+/// the frame's Document `receiver`. The entered window is this Document's
+/// Window (the bindings serve one realm), so the same-origin check and the
+/// URL / cookie-URL / sandbox inheritance of document.cc:3792-3933 are
+/// identity steps here.
+pub fn DocumentOpen(
+    document: &std::cell::RefCell<dom::DOM>,
+    receiver: u64,
+    parser: &DocumentParserSlot,
+    emit: &mut dyn FnMut(&DOMMutation),
+    remove_all_event_listeners: &mut dyn FnMut(),
+) -> HostResult {
+    {
+        let owner = document.borrow();
+        let d = owner.GetDocument();
+        // document.cc:3775-3781.
+        if !IsHTMLDocument(d, receiver) {
+            return InvalidState("Only HTML documents support open().");
+        }
+        // throw_on_dynamic_markup_insertion_count_ (document.cc:3783-3790)
+        // is raised by custom element constructors, which do not raise it
+        // yet.
+        if !IsParserHostDocument(d, receiver) || parser.borrow().is_none() {
+            return crate::dom_exception::ThrowDOMException(&dom::error::DOMException {
+                kind: dom::error::DOMExceptionKind::NotSupportedError,
+                message: "open() on a Document without a browsing context is not supported.",
+            });
+        }
+        // document.cc:3806-3811: an active parser whose script nesting
+        // level is greater than 0.
+        if d.GetScriptableDocumentParser()
+            .is_some_and(|parser| parser.IsParsing() && parser.IsExecutingScript())
+        {
+            return HostResult::default();
+        }
+        // document.cc:3813-3820.
+        if d.IgnoreOpensDuringUnload() || d.IgnoreOpensAndWritesForAbort() {
+            return HostResult::default();
+        }
+        // Document::open() (document.cc:3960-3964): stopping a provisional
+        // navigation (FrameLoader::StopAllLoaders) and the queued form
+        // submission (document.cc:3969-3970) are the frame's and are not
+        // reached from here yet; the pending javascript: URLs are the
+        // Document's.
+        d.CancelPendingJavaScriptUrls();
+    }
+    // The child frames' unload events (document.cc:3980-3993) are not
+    // dispatched yet. RemoveAllEventListenersRecursively (document.cc:4003):
+    // every shadow-including inclusive descendant and the Window.
+    remove_all_event_listeners();
+    // Document::ImplicitOpen (document.cc:4074-4100): RemoveChildren, as
+    // ContainerNode::RemoveChildren, through the Document's mutation path
+    // so frames, focus and layout detach with the removed nodes.
+    emit(&DOMMutation {
+        mutation_type: DOMMutationType::kInsertNodes,
+        target_node_id: receiver,
+        source_node_id: receiver,
+        nodes: Vec::new(),
+        insertion: dom::dom_mutation::DOMNodeInsertion::ReplaceChildren,
+        ..Default::default()
+    });
+    // The rest of ImplicitOpen and SetWasCreatedByScript(true).
+    if let Some(parser) = parser.borrow_mut().as_mut() {
+        parser.ImplicitOpen();
+    }
+    // is_initial_empty_document_ = false and FrameLoader::DidExplicitOpen
+    // (document.cc:4014-4017) belong to the frame and are not reached yet.
+    HostResult::default()
+}
+
+/// Document.close() (document.idl; document.cc:4274-4314) on the frame's
+/// Document `receiver`.
+pub fn DocumentClose(
+    document: &std::cell::RefCell<dom::DOM>,
+    receiver: u64,
+    parser: &DocumentParserSlot,
+) -> HostResult {
+    {
+        let owner = document.borrow();
+        let d = owner.GetDocument();
+        // document.cc:4277-4281.
+        if !IsHTMLDocument(d, receiver) {
+            return InvalidState("Only HTML documents support close().");
+        }
+        // document.cc:4299-4304: no script-created parser, return.
+        if !IsParserHostDocument(d, receiver)
+            || !d.GetScriptableDocumentParser().is_some_and(|parser| {
+                parser.WasCreatedByScript() && parser.IsParsing()
+            })
+        {
+            return HostResult::default();
+        }
+    }
+    // document.cc:4306-4308: the explicit EOF.
+    if let Some(parser) = parser.borrow_mut().as_mut() {
+        parser.Finish();
+    }
+    // document.cc:4310-4312.
+    let owner = document.borrow();
+    let d = owner.GetDocument();
+    if d.GetDocumentParser().map_or(true, |parser| !parser.IsParsing()) {
+        d.SetReadyState(dom::document_parser_lifecycle::DocumentReadyState::Complete);
+    }
+    // CheckCompleted (document.cc:4313: FrameLoader's load completion, the
+    // readystatechange and load events) is not run for a script-created
+    // parser yet.
+    HostResult::default()
 }

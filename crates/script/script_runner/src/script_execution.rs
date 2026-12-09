@@ -1,8 +1,11 @@
 #![allow(non_snake_case)]
 
+use dom::document_parser_lifecycle::{DocumentParsingState, DocumentReadyState};
 use dom::{Document, DOM};
 use html_parser::document_parser::DocumentParser;
-use html_parser::html_parser::{HTMLDocumentParser, ParserScript};
+use html_parser::html_parser::{
+    HTMLDocumentParserState, HTMLParserStatus, ParserScript, ParserSynchronizationPolicy,
+};
 use javascript::javascript_runtime::{
     JavaScriptException, JavaScriptModuleResolver, JavaScriptRealm, JavaScriptResult,
     JavaScriptRuntime,
@@ -21,20 +24,147 @@ pub struct ParserScriptTasks {
     pending_host_errors: Option<Rc<dyn Fn() -> Vec<JavaScriptException>>>,
 }
 
+/// The Document's `parser_` as Document::open / write / close reach it
+/// (`webapi::dom_bindings::DocumentParserDoor`): while a parser-blocking
+/// script runs, the Loader's parser's insertion point (its writes are
+/// inserted when the script returns, `ExecuteClassic`); otherwise the
+/// script-created HTMLDocumentParser Document::open made
+/// (document.cc:4005-4012), parsed with kForceSynchronousParsing.
+struct DocumentParserSlot {
+    document: Rc<RefCell<DOM>>,
+    running: Rc<Cell<bool>>,
+    written_markup: Rc<RefCell<String>>,
+    script_created: Option<HTMLDocumentParserState>,
+    /// Document::close inserted the explicit EOF (the insertion point is
+    /// undefined afterwards).
+    input_finished: bool,
+}
+
+/// The script-created parser's host. The parser-inserted element events
+/// (resource discovery, <script> preparation) of a script-created parser
+/// are not connected yet.
+struct ScriptCreatedParserHost;
+impl html_parser::HTMLParserHost for ScriptCreatedParserHost {
+    fn HandleParserElement(&mut self, _event: html_parser::ParserElementEvent<'_>) {}
+}
+
+impl DocumentParserSlot {
+    /// HTMLDocumentParser::PumpTokenizerIfPossible for a synchronous
+    /// script-created parser (html_document_parser.cc): parse everything
+    /// available; at EOF end the parse (HTMLDocumentParser::end ->
+    /// Document::FinishedParsing state).
+    fn Pump(&mut self) {
+        let Some(parser) = self.script_created.as_mut() else {
+            return;
+        };
+        let mut host = ScriptCreatedParserHost;
+        loop {
+            let result = {
+                let mut owner = self.document.borrow_mut();
+                parser.Pump(owner.GetDocumentMut(), &mut host, usize::MAX)
+            };
+            match result.status {
+                HTMLParserStatus::kYielded => continue,
+                HTMLParserStatus::kWaitingForScript => {
+                    // HTMLParserScriptRunner would execute the parser-blocking
+                    // script here; a script-created parser's scripts are not
+                    // executed yet, so parsing continues past it.
+                    parser.ResumeAfterScript();
+                }
+                HTMLParserStatus::kNeedMoreInput => return,
+                HTMLParserStatus::kFinished => {
+                    let lifecycle = parser.Lifecycle();
+                    if lifecycle.IsStopped() {
+                        return;
+                    }
+                    // HTMLDocumentParser::PrepareToStopParsing sets the
+                    // ready state interactive; end() -> Document::
+                    // FinishedParsing (kInDOMContentLoadedEventDispatch, the
+                    // DOMContentLoaded event, kFinishedParsing), as
+                    // ScriptScheduler does for the Loader's parser. The
+                    // readystatechange and DOMContentLoaded events are not
+                    // dispatched for a script-created parser yet.
+                    let owner = self.document.borrow();
+                    let document = owner.GetDocument();
+                    document.SetReadyState(DocumentReadyState::Interactive);
+                    document.SetParsingState(DocumentParsingState::InDOMContentLoaded);
+                    document.SetParsingState(DocumentParsingState::Finished);
+                    lifecycle.StopParsing();
+                    return;
+                }
+            }
+        }
+    }
+}
+
+impl webapi::dom_bindings::DocumentParserDoor for DocumentParserSlot {
+    fn HasInsertionPoint(&self) -> bool {
+        if self.running.get() {
+            return true;
+        }
+        !self.input_finished
+            && self
+                .script_created
+                .as_ref()
+                .is_some_and(|parser| parser.Lifecycle().IsParsing())
+    }
+    fn Insert(&mut self, text: &str) {
+        if self.running.get() {
+            self.written_markup.borrow_mut().push_str(text);
+            return;
+        }
+        // HTMLDocumentParser::insert (html_document_parser.cc): a
+        // script-created parser's insertion point is the end of its input,
+        // which the synchronous pump has consumed.
+        let Some(parser) = self.script_created.as_mut() else {
+            return;
+        };
+        parser.Append(text);
+        self.Pump();
+    }
+    fn ImplicitOpen(&mut self) {
+        // document.cc:4079-4099 after RemoveChildren.
+        let mut owner = self.document.borrow_mut();
+        let document = owner.GetDocumentMut();
+        document.SetCompatibilityMode(dom::persistent_document::CompatibilityMode::kNoQuirks);
+        // CreateParser: HTMLDocumentParser's construction installs it as
+        // the Document's parser (DetachParser of the previous one,
+        // SetParsingState(kParsing), SetReadyState(kLoading)).
+        let mut host = ScriptCreatedParserHost;
+        let mut parser = HTMLDocumentParserState::new(document, &mut host);
+        parser.SetSynchronizationPolicy(ParserSynchronizationPolicy::ForceSynchronousParsing);
+        // document.cc:4010-4012.
+        parser.Lifecycle().SetWasCreatedByScript(true);
+        self.script_created = Some(parser);
+        self.input_finished = false;
+    }
+    fn Finish(&mut self) {
+        // HTMLDocumentParser::Finish (html_document_parser.cc): mark the
+        // end of input, then AttemptToEnd.
+        if self.input_finished {
+            return;
+        }
+        let Some(parser) = self.script_created.as_mut() else {
+            return;
+        };
+        parser.FinishInput();
+        self.input_finished = true;
+        self.Pump();
+    }
+}
+
 impl ParserScriptTasks {
     pub fn new(document: Rc<RefCell<DOM>>, bindings: Rc<RefCell<DOMJavaScriptBindings>>) -> Self {
         let running = Rc::new(Cell::new(false));
         let written_markup = Rc::new(RefCell::new(String::new()));
-        let write_running = running.clone();
-        let write_buffer = written_markup.clone();
         bindings
             .borrow_mut()
-            .SetDocumentWriteHandler(Box::new(move |markup| {
-                if !write_running.get() {
-                    return false;
-                }
-                write_buffer.borrow_mut().push_str(markup);
-                true
+            .SetDocumentParser(Box::new(DocumentParserSlot {
+                document: document.clone(),
+                running: running.clone(),
+                written_markup: written_markup.clone(),
+                script_created: None,
+                input_finished: false,
             }));
         Self {
             document,
@@ -126,12 +256,16 @@ impl ParserScriptTasks {
 
     // cpp: browser/browser.cc:1615-1643
     // Async/deferred scripts do not have a parser-blocking insertion point.
+    // `external`: the script element has a src (its document.write is
+    // neutralized, below).
+    #[allow(clippy::too_many_arguments)]
     pub fn ExecuteNonBlocking(
         &mut self,
         parser: Option<&mut DocumentParser<'_, '_>>,
         script: ParserScript,
         source: &str,
         source_name: &str,
+        external: bool,
         runtime: &mut dyn JavaScriptRuntime,
         realm: &JavaScriptRealm,
         report_error: &mut dyn FnMut(&JavaScriptException),
@@ -142,12 +276,14 @@ impl ParserScriptTasks {
             source,
             source_name,
             None,
+            external,
             runtime,
             realm,
             report_error,
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn ExecuteModule(
         &mut self,
         parser: Option<&mut DocumentParser<'_, '_>>,
@@ -155,6 +291,7 @@ impl ParserScriptTasks {
         module: &javascript::javascript_runtime::JavaScriptValue,
         source_name: &str,
         loader: Rc<dyn JavaScriptModuleResolver>,
+        external: bool,
         runtime: &mut dyn JavaScriptRuntime,
         realm: &JavaScriptRealm,
         report_error: &mut dyn FnMut(&JavaScriptException),
@@ -165,12 +302,14 @@ impl ParserScriptTasks {
             "",
             source_name,
             Some((module, loader)),
+            external,
             runtime,
             realm,
             report_error,
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn ExecuteNonBlockingKind(
         &mut self,
         parser: Option<&mut DocumentParser<'_, '_>>,
@@ -181,13 +320,23 @@ impl ParserScriptTasks {
             &javascript::javascript_runtime::JavaScriptValue,
             Rc<dyn JavaScriptModuleResolver>,
         )>,
+        external: bool,
         runtime: &mut dyn JavaScriptRuntime,
         realm: &JavaScriptRealm,
         report_error: &mut dyn FnMut(&JavaScriptException),
     ) -> JavaScriptResult {
         assert!(!self.running.get(), "parser script task cannot be nested");
         let bindings = self.bindings.clone();
+        let document = self.document.clone();
         let run = || {
+            // PendingScript::ExecuteScriptBlockInternal, spec step 4: an
+            // external script increments its Document's ignore-destructive-
+            // writes counter while it runs (IgnoreDestructiveWriteCount-
+            // Incrementer), so its document.write cannot open the Document.
+            // Taken inside the run: the parser's Document is the shared
+            // owner's only while the task holds it.
+            let _ignore_destructive_writes = external
+                .then(|| document.borrow().GetDocument().EnterIgnoreDestructiveWrite());
             struct ClearScript(Rc<RefCell<DOMJavaScriptBindings>>);
             impl Drop for ClearScript {
                 fn drop(&mut self) {
@@ -240,7 +389,7 @@ fn AppendTextContent(tree: &Document, node: usize, output: &mut String) {
 mod tests {
     use super::*;
     use crate::dom_mutation::ApplyDOMTreeMutation;
-    use html_parser::html_parser::HTMLParserStatus;
+    use html_parser::html_parser::HTMLDocumentParser;
     use html_parser::{HTMLParserHost, ParserElementEvent};
     use javascript::quickjs_javascript_runtime::QuickJsJavaScriptRuntime;
 
@@ -331,12 +480,14 @@ mod tests {
         assert_eq!(scripts, 3);
         assert_eq!(errors.len(), 1);
         assert!(errors[0].message.contains("external failure"));
-        let outside_write = runtime.Evaluate(&realm, "document.write('<p>late</p>')", "late.js");
-        assert!(!outside_write.Succeeded());
-        assert!(outside_write
-            .exception
-            .unwrap()
-            .message
-            .contains("active parser insertion point"));
+        // Without an insertion point the write opens the Document first
+        // (document.cc:4858-4879): a destructive write into a new
+        // script-created parser.
+        let outside_write = runtime.Evaluate(
+            &realm,
+            "document.write('<p>late</p>'); document.getElementById('kw') === null && document.querySelector('p') !== null",
+            "late.js",
+        );
+        assert!(outside_write.Succeeded(), "{:?}", outside_write.exception);
     }
 }

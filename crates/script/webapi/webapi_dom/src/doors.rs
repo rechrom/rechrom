@@ -56,6 +56,32 @@ pub trait ObserverTargets {
     ) -> Option<std::rc::Rc<dyn resize_observer::ResizeObserverTarget>>;
 }
 
+/// The Document's `parser_` (document.h, a ScriptableDocumentParser) as
+/// Document::open / write / close reach it (document.cc:3939-4100,
+/// 4296-4314, 4814-4890). The HTMLDocumentParser lives above DOM
+/// (html_parser), and the parser-blocking script's insertion point belongs
+/// to the script runner that drives the Loader's parser, so the area
+/// reaches both through this door. The parser lifecycle state (IsParsing,
+/// WasCreatedByScript, IsExecutingScript) is read from the DOM's
+/// `DocumentParserLifecycle`, never through the door.
+// Kept: ScriptableDocumentParser (Document::parser_), impl in script_runner
+pub trait DocumentParserDoor {
+    /// `parser_ && parser_->HasInsertionPoint()` (document.cc:4858).
+    fn HasInsertionPoint(&self) -> bool;
+    /// `parser_->insert(text)` (document.cc:4889): input at the insertion
+    /// point, parsed synchronously by a script-created parser.
+    fn Insert(&mut self, text: &str);
+    /// Document::ImplicitOpen(kForceSynchronousParsing) after its
+    /// RemoveChildren (document.cc:4079-4099: SetCompatibilityMode,
+    /// DetachParser, CreateParser, SetParsingState(kParsing),
+    /// SetReadyState(kLoading)), then SetWasCreatedByScript(true)
+    /// (document.cc:4010-4012).
+    fn ImplicitOpen(&mut self);
+    /// Document::close's `parser_->Finish()` (document.cc:4306-4308):
+    /// insert the explicit EOF and run the parser to its end.
+    fn Finish(&mut self);
+}
+
 /// Element::setPointerCapture / releasePointerCapture / hasPointerCapture
 /// (core/dom/element.cc:10091-10131): the request the generated Element
 /// members hand to the Page's pointer capture door (PointerEventManager,

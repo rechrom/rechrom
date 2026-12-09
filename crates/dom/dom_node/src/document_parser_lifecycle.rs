@@ -23,6 +23,10 @@ pub struct DocumentParserLifecycle {
     source_line: RefCell<Option<dom_values::parser_source_line::ParserSourceLine>>,
     waiting_for_scripts: Cell<bool>,
     executing_script: Cell<u32>,
+    /// ScriptableDocumentParser::was_created_by_script_
+    /// (scriptable_document_parser.h:72), set by Document::open
+    /// (document.cc:4010-4012).
+    was_created_by_script: Cell<bool>,
 }
 impl DocumentParserLifecycle {
     pub fn new(document: crate::Node) -> Rc<Self> {
@@ -33,7 +37,21 @@ impl DocumentParserLifecycle {
             source_line: RefCell::new(None),
             waiting_for_scripts: Cell::new(false),
             executing_script: Cell::new(0),
+            was_created_by_script: Cell::new(false),
         })
+    }
+    /// ScriptableDocumentParser::IsExecutingScript: the parser's script
+    /// nesting level is greater than 0 (Document::open, document.cc:3806-3811).
+    pub fn IsExecutingScript(&self) -> bool {
+        self.executing_script.get() != 0
+    }
+    /// ScriptableDocumentParser::SetWasCreatedByScript /
+    /// WasCreatedByScript (scriptable_document_parser.h:47-48).
+    pub fn SetWasCreatedByScript(&self, was_created_by_script: bool) {
+        self.was_created_by_script.set(was_created_by_script);
+    }
+    pub fn WasCreatedByScript(&self) -> bool {
+        self.was_created_by_script.get()
     }
     pub fn Document(&self) -> Option<crate::Node> {
         self.document.get()
@@ -191,6 +209,11 @@ pub struct PendingJavaScriptURL {
 #[derive(Default)]
 pub(crate) struct DocumentNavigationLifecycle {
     write_recursion_depth: Cell<u32>,
+    /// Document::write_recursion_is_too_deep_ (document.h).
+    write_recursion_is_too_deep: Cell<bool>,
+    /// Document::ignore_destructive_write_count_ (document.h), raised while
+    /// an external script runs (IgnoreDestructiveWriteCountIncrementer).
+    ignore_destructive_write_count: Cell<u32>,
     frame_effects: RefCell<std::collections::VecDeque<DocumentFrameLifecycleEffect>>,
     parser: RefCell<Option<Rc<DocumentParserLifecycle>>>,
     ready: Cell<DocumentReadyState>,
@@ -300,6 +323,35 @@ impl PersistentDocument {
         let depth = &self.navigation_lifecycle.write_recursion_depth;
         depth.set(depth.get().checked_add(1).expect("Document write nesting"));
         DocumentWriteScope(self.navigation_lifecycle.clone())
+    }
+    /// Document::write's recursion guard, inside its NestingLevelIncrementer
+    /// (document.cc:4849-4856): true when this write must return.
+    pub fn UpdateWriteRecursionIsTooDeep(&self) -> bool {
+        // kCMaxWriteRecursionDepth (document.cc).
+        const K_C_MAX_WRITE_RECURSION_DEPTH: u32 = 21;
+        let lifecycle = &self.navigation_lifecycle;
+        let depth = lifecycle.write_recursion_depth.get();
+        let too_deep = (depth > 1) && lifecycle.write_recursion_is_too_deep.get();
+        let too_deep = (depth > K_C_MAX_WRITE_RECURSION_DEPTH) || too_deep;
+        lifecycle.write_recursion_is_too_deep.set(too_deep);
+        too_deep
+    }
+    /// Document::ignore_destructive_write_count_ > 0 (document.cc:4861).
+    pub fn IgnoreDestructiveWrite(&self) -> bool {
+        self.navigation_lifecycle.ignore_destructive_write_count.get() != 0
+    }
+    /// IgnoreDestructiveWriteCountIncrementer
+    /// (core/script/ignore_destructive_write_count_incrementer.h): held while
+    /// an external script runs (PendingScript::ExecuteScriptBlockInternal,
+    /// spec step 4 "increment the ignore-destructive-writes counter").
+    pub fn EnterIgnoreDestructiveWrite(&self) -> IgnoreDestructiveWriteScope {
+        let count = &self.navigation_lifecycle.ignore_destructive_write_count;
+        count.set(count.get().checked_add(1).expect("ignore-destructive-writes nesting"));
+        IgnoreDestructiveWriteScope(self.navigation_lifecycle.clone())
+    }
+    /// Document::ignore_opens_during_unload_count_ > 0 (document.cc:3815,4871).
+    pub fn IgnoreOpensDuringUnload(&self) -> bool {
+        self.navigation_lifecycle.ignore_opens_during_unload.get() != 0
     }
     pub fn InstallDocumentParser(&self, parser: Rc<DocumentParserLifecycle>) {
         assert_eq!(parser.Document(), Some(self.RootHandle()));
@@ -521,6 +573,13 @@ impl Drop for DocumentWriteScope {
     fn drop(&mut self) {
         let depth = &self.0.write_recursion_depth;
         depth.set(depth.get().checked_sub(1).expect("Document write nesting"));
+    }
+}
+pub struct IgnoreDestructiveWriteScope(Rc<DocumentNavigationLifecycle>);
+impl Drop for IgnoreDestructiveWriteScope {
+    fn drop(&mut self) {
+        let count = &self.0.ignore_destructive_write_count;
+        count.set(count.get().checked_sub(1).expect("ignore-destructive-writes nesting"));
     }
 }
 
