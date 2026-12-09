@@ -9,3 +9,5 @@ publish = false
 # //cc/base), by Viz and the display renderer.
 [dependencies]
 gfx = { path = "../../base/gfx" }
+# cc::Region holds an SkRegion (cc/base/region.h).
+skia = { path = "../../base/skia" }

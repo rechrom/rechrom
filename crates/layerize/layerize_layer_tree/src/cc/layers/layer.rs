@@ -242,9 +242,9 @@ pub use crate::push_properties::{Invalidation, LayerDebugInfo};
 struct RareInputs {
     capture_bounds: RegionCaptureBounds,
     tracked_element_rects: TrackedElementRects,
-    main_thread_scroll_hit_test_region: Region<SkRegion>,
+    main_thread_scroll_hit_test_region: Region,
     non_composited_scroll_hit_test_rects: Vec<ScrollHitTestRect>,
-    wheel_event_region: Region<SkRegion>,
+    wheel_event_region: Region,
     #[cfg(target_os = "android")]
     xr_hit_test_order: Vec<ElementId>,
     canvas_child_id: ElementId,
@@ -279,7 +279,7 @@ struct Inputs {
     // this revision (EffectNode::double_sided carries the value); it is not
     // translated.
     background_color: Color4f,
-    touch_action_region: TouchActionRegion<SkRegion>,
+    touch_action_region: TouchActionRegion,
     element_id: ElementId,
     rare_inputs: Option<Box<RareInputs>>,
 }
@@ -311,7 +311,7 @@ struct LayerTreeInputs {
     hide_layer_and_subtree: bool,
     scrollable: bool,
     position: PointF,
-    transform: Transform<SkRegion>,
+    transform: Transform,
     transform_origin: Point3F,
     subtree_capture_id: SubtreeCaptureId,
     safe_opaque_background_color: Color4f,
@@ -2427,7 +2427,7 @@ impl Layer {
         self.SetNeedsCommit(c);
     }
     // Source: cc/layers/layer.cc:971-1007.
-    pub fn SetTransform(&self, transform: &Transform<SkRegion>, c: &mut LayerContext<'_>) {
+    pub fn SetTransform(&self, transform: &Transform, c: &mut LayerContext<'_>) {
         debug_assert!(self.IsPropertyChangeAllowed(c));
         let inputs = self.EnsureLayerTreeInputsAccess(c);
         if inputs.Read().as_ref().unwrap().transform == *transform {
@@ -2644,7 +2644,7 @@ impl Layer {
     // Source: cc/layers/layer.cc:1160-1172.
     pub fn SetMainThreadScrollHitTestRegion(
         &self,
-        region: &Region<SkRegion>,
+        region: &Region,
         c: &mut LayerContext<'_>,
     ) {
         debug_assert!(self.IsPropertyChangeAllowed(c));
@@ -2692,7 +2692,7 @@ impl Layer {
     // Source: cc/layers/layer.cc:1189-1197.
     pub fn SetTouchActionRegion(
         &self,
-        region: TouchActionRegion<SkRegion>,
+        region: TouchActionRegion,
         c: &mut LayerContext<'_>,
     ) {
         debug_assert!(self.IsPropertyChangeAllowed(c));
@@ -2749,7 +2749,7 @@ impl Layer {
     // Source: cc/layers/layer.cc:1227-1236.
     pub fn SetWheelEventRegion(
         &self,
-        region: Region<SkRegion>,
+        region: Region,
         c: &mut LayerContext<'_>,
     ) {
         debug_assert!(self.IsPropertyChangeAllowed(c));
@@ -2893,7 +2893,7 @@ impl Layer {
         self.EnsureLayerTreeInputs(c).opacity = opacity;
     }
     // Source: cc/layers/layer.cc:1699-1701.
-    pub fn OnTransformAnimated(&self, transform: &Transform<SkRegion>, c: &LayerContext<'_>) {
+    pub fn OnTransformAnimated(&self, transform: &Transform, c: &LayerContext<'_>) {
         self.EnsureLayerTreeInputs(c).transform = transform.clone();
     }
     // Source: cc/layers/layer.cc:1703-1714.
@@ -3128,7 +3128,7 @@ impl Layer {
         self.SetNeedsCommit(c);
     }
     // Source: cc/layers/layer.cc:1773-1777.
-    pub fn ScreenSpaceTransform(&self, c: &LayerContext<'_>) -> Transform<SkRegion> {
+    pub fn ScreenSpaceTransform(&self, c: &LayerContext<'_>) -> Transform {
         debug_assert_ne!(
             *self.transform_tree_index_.Read(&self.sync(c)),
             kInvalidPropertyNodeId
@@ -3251,10 +3251,10 @@ impl Layer {
     pub fn transform(
         &self,
         c: &LayerContext<'_>,
-    ) -> impl std::ops::Deref<Target = Transform<SkRegion>> + '_ {
+    ) -> impl std::ops::Deref<Target = Transform> + '_ {
         match self.layer_tree_inputs(c) {
             Some(v) => ReadOrDefault::Read(LiveFieldRead::new(v, |v| &v.transform)),
-            None => ReadOrDefault::Default(Transform::<SkRegion>::default()),
+            None => ReadOrDefault::Default(Transform::default()),
         }
     }
     // Source: cc/layers/layer.h:453-456.
@@ -3271,7 +3271,7 @@ impl Layer {
     pub fn main_thread_scroll_hit_test_region(
         &self,
         c: &LayerContext<'_>,
-    ) -> impl std::ops::Deref<Target = Region<SkRegion>> + '_ {
+    ) -> impl std::ops::Deref<Target = Region> + '_ {
         let inputs = self.inputs_.Read(&self.sync(c));
         if inputs.rare_inputs.is_some() {
             ReadOrDefault::Read(LiveFieldRead::new(inputs, |v| {
@@ -3305,7 +3305,7 @@ impl Layer {
     pub fn touch_action_region(
         &self,
         c: &LayerContext<'_>,
-    ) -> impl std::ops::Deref<Target = TouchActionRegion<SkRegion>> + '_ {
+    ) -> impl std::ops::Deref<Target = TouchActionRegion> + '_ {
         LiveFieldRead::new(self.inputs_.Read(&self.sync(c)), |v| &v.touch_action_region)
     }
     // Source: cc/layers/layer.h:528-532.
@@ -3340,7 +3340,7 @@ impl Layer {
     pub fn wheel_event_region(
         &self,
         c: &LayerContext<'_>,
-    ) -> impl std::ops::Deref<Target = Region<SkRegion>> + '_ {
+    ) -> impl std::ops::Deref<Target = Region> + '_ {
         let inputs = self.inputs_.Read(&self.sync(c));
         if inputs.rare_inputs.is_some() {
             ReadOrDefault::Read(LiveFieldRead::new(inputs, |v| {

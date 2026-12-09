@@ -2,7 +2,6 @@
 //! Classification remains entirely in paint_artifact::cc::paint::solid_color_analyzer.
 #![allow(non_snake_case)]
 use super::{CpuPaintOp, CpuPaintOpBuffer, CpuPaintOpRef};
-use crate::skia_region::SkRegion;
 use paint_artifact::cc::paint::blend_mode::BlendMode;
 use paint_artifact::cc::paint::solid_color_analyzer::*;
 use skia::{
@@ -219,7 +218,7 @@ impl AnalysisShape for RRectShape {
         }
     }
 }
-pub struct Flags<'a>(CpuPaintOpRef<'a, SkRegion>);
+pub struct Flags<'a>(CpuPaintOpRef<'a>);
 fn blend(m: paint_artifact::paint_property_tree::PaintBlendMode) -> BlendMode {
     use paint_artifact::paint_property_tree::PaintBlendMode::*;
     match m {
@@ -370,7 +369,7 @@ impl AnalysisFlags for Flags<'_> {
         self.getColor4f()[3] == 0.
     }
 }
-impl SolidColorBackend<CpuPaintOpBuffer<SkRegion>> for CpuSolidColorBackend {
+impl SolidColorBackend<CpuPaintOpBuffer> for CpuSolidColorBackend {
     type Canvas = NoDrawCanvas;
     type Flags<'a> = Flags<'a>;
     type RectShape<'a> = RectShape;
@@ -379,10 +378,10 @@ impl SolidColorBackend<CpuPaintOpBuffer<SkRegion>> for CpuSolidColorBackend {
     fn MakeNoDrawCanvas(&self, w: i32, h: i32) -> NoDrawCanvas {
         NoDrawCanvas::with_size(w, h)
     }
-    fn Flags<'a>(&'a self, op: CpuPaintOpRef<'a, SkRegion>) -> Flags<'a> {
+    fn Flags<'a>(&'a self, op: CpuPaintOpRef<'a>) -> Flags<'a> {
         Flags(op)
     }
-    fn Rect<'a>(&'a self, op: CpuPaintOpRef<'a, SkRegion>) -> RectShape {
+    fn Rect<'a>(&'a self, op: CpuPaintOpRef<'a>) -> RectShape {
         match op {
             CpuPaintOpRef::PaintRecord { op, .. } => RectShape(AnalysisRect {
                 left: op.rect.x as f32,
@@ -399,7 +398,7 @@ impl SolidColorBackend<CpuPaintOpBuffer<SkRegion>> for CpuSolidColorBackend {
             _ => panic!("source DrawRect required"),
         }
     }
-    fn RRect<'a>(&'a self, op: CpuPaintOpRef<'a, SkRegion>) -> RRectShape {
+    fn RRect<'a>(&'a self, op: CpuPaintOpRef<'a>) -> RRectShape {
         use crate::geometry::{RRectF, RectF, Vector2dF};
         let value = match op {
             CpuPaintOpRef::PaintRecord { op, .. } => {
@@ -427,7 +426,7 @@ impl SolidColorBackend<CpuPaintOpBuffer<SkRegion>> for CpuSolidColorBackend {
         };
         RRectShape(crate::skia_region::MakeSkRoundedRect(&value))
     }
-    fn DrawColor(&self, op: CpuPaintOpRef<'_, SkRegion>) -> (Color, BlendMode) {
+    fn DrawColor(&self, op: CpuPaintOpRef<'_>) -> (Color, BlendMode) {
         match op {
             CpuPaintOpRef::Converted(CpuPaintOp::DrawColor { color, blend }) => {
                 ([color.red, color.green, color.blue, color.alpha], *blend)
@@ -438,7 +437,7 @@ impl SolidColorBackend<CpuPaintOpBuffer<SkRegion>> for CpuSolidColorBackend {
             _ => panic!("source DrawColor required"),
         }
     }
-    fn ClipIsDifference(&self, op: CpuPaintOpRef<'_, SkRegion>) -> bool {
+    fn ClipIsDifference(&self, op: CpuPaintOpRef<'_>) -> bool {
         match op {
             CpuPaintOpRef::PaintRecord { op, .. } => matches!(
                 op.r#type,
@@ -450,7 +449,7 @@ impl SolidColorBackend<CpuPaintOpBuffer<SkRegion>> for CpuSolidColorBackend {
     }
     fn RasterState(
         &self,
-        op: CpuPaintOpRef<'_, SkRegion>,
+        op: CpuPaintOpRef<'_>,
         canvas: &mut NoDrawCanvas,
         _original: &Matrix,
     ) {

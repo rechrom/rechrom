@@ -52,6 +52,32 @@ impl ImageLease {
             .images[self.catalog_index]
     }
 }
+// Source: cc/paint/paint_image.h (the reads cc/tiles makes on PaintImage).
+impl CpuPaintImage {
+    pub fn stable_id(&self) -> super::image_metadata::PaintImageId {
+        self.0.stable_id()
+    }
+    pub fn ShouldAnimate(&self) -> bool {
+        self.0.ShouldAnimate()
+    }
+    pub fn IsLazyGenerated(&self) -> bool {
+        self.0.IsLazyGenerated()
+    }
+    pub fn IsComplete(&self) -> bool {
+        self.0.IsComplete()
+    }
+    pub fn IsMultipart(&self) -> bool {
+        self.0.IsMultipart()
+    }
+    pub fn IsPaintWorklet(&self) -> bool {
+        self.0.WorkletInput().is_some()
+    }
+    pub fn GetPaintWorkletInput(&self) -> &super::CpuWorkletInput {
+        self.0
+            .WorkletInput()
+            .expect("source DCHECK(IsPaintWorklet())")
+    }
+}
 impl CpuPaintImage {
     pub fn WithDecodingMode(
         mut self,

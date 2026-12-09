@@ -13,7 +13,7 @@ use crate::{
     runtime::paint::RasterInvalidationTrackingServices,
 };
 /// cc::PaintRecord over the Skia backend.
-type PaintRecord = CpuPaintRecord<SkRegion>;
+type PaintRecord = CpuPaintRecord;
 use foundation::{
     graphics_types::graphics::paint::display_item_client_types::DisplayItemClientId,
     PaintInvalidationReason,
@@ -104,7 +104,7 @@ pub struct RasterInvalidationTracking {
     invalidations_: Vec<RasterInvalidationInfo>,
     last_painted_record_: Option<PaintRecord>,
     last_interest_rect_: Rect,
-    invalidation_region_since_last_paint_: Region<SkRegion>,
+    invalidation_region_since_last_paint_: Region,
     under_invalidations_: Vec<RasterUnderInvalidation>,
     under_invalidation_record_: PaintRecord,
     runtime_: Arc<dyn RasterInvalidationTrackingServices>,
@@ -283,7 +283,7 @@ impl RasterInvalidationTracking {
         new_interest_rect: Rect,
     ) {
         let old_interest_rect = self.last_interest_rect_;
-        let mut invalidation_region = Region::<SkRegion>::default();
+        let mut invalidation_region = Region::default();
         if !SIMULATE_RASTER_UNDER_INVALIDATIONS.load(Ordering::Relaxed) {
             invalidation_region.Assign(&self.invalidation_region_since_last_paint_);
         }

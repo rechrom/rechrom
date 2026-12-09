@@ -169,7 +169,7 @@ impl paint_artifact::geometry_mapper_source::traits::GeometryMapperContext for G
 // The GeometryMapper operations ChunkToLayerMapper uses
 // (chunk_to_layer_mapper.cc:14-129), over this one Paint mapper context.
 impl GeometryMapperContext {
-    pub fn MakeTranslation(&self, v: Vector2dF) -> Transform<SkRegion> {
+    pub fn MakeTranslation(&self, v: Vector2dF) -> Transform {
         let mut m = Transform::default();
         m.Translate(v.x(), v.y());
         m
@@ -209,7 +209,7 @@ impl GeometryMapperContext {
         &self,
         a: &PropertyTreeState,
         b: &PropertyTreeState,
-        out: &mut Transform<SkRegion>,
+        out: &mut Transform,
     ) -> bool {
         GeometryMapper::<Self>::SourceToDestinationProjectionTo(
             self,
@@ -218,16 +218,16 @@ impl GeometryMapperContext {
             out,
         )
     }
-    pub fn PostTranslate(&self, m: &mut Transform<SkRegion>, v: Vector2dF) {
+    pub fn PostTranslate(&self, m: &mut Transform, v: Vector2dF) {
         m.PostTranslate(v)
     }
-    pub fn MakeIdentity(&self, m: &mut Transform<SkRegion>) {
+    pub fn MakeIdentity(&self, m: &mut Transform) {
         *m = Transform::default()
     }
-    pub fn ScaleToZero(&self, m: &mut Transform<SkRegion>) {
+    pub fn ScaleToZero(&self, m: &mut Transform) {
         m.Scale(0., 0.)
     }
-    pub fn MapRect(&self, m: &Transform<SkRegion>, r: RectF) -> RectF {
+    pub fn MapRect(&self, m: &Transform, r: RectF) -> RectF {
         FloatClipRectTransform::MapRect(m, r)
     }
     pub fn LocalToAncestorClipRect(

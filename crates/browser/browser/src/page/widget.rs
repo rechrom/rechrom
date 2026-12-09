@@ -490,7 +490,7 @@ impl LayerTreeView {
         &self,
         artifact: Arc<paint::artifact::PaintArtifact>,
         state: &paint::artifact::paint_property_tree::PropertyTreeState,
-    ) -> Option<cc_paint::CpuPaintRecord<cc_paint::skia_region::SkRegion>> {
+    ) -> Option<cc_paint::CpuPaintRecord> {
         Some(
             self.host
                 .get()?

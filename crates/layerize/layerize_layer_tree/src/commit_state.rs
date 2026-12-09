@@ -61,7 +61,7 @@ use viz_common::{
 /// cc/trees/property_tree.cc:1716-1723); the impl LayerTreeImpl adds them to
 /// its own trees.
 pub type MainPropertyTrees =
-    PropertyTrees<Transform<SkRegion>, FilterOperations, SkPath, NoRenderSurface, CopyOutputRequest>;
+    PropertyTrees<Transform, FilterOperations, SkPath, NoRenderSurface, CopyOutputRequest>;
 
 // Source: cc/trees/commit_state.h:51.
 pub const kInvalidSourceFrameNumber: i32 = -1;

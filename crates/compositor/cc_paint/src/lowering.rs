@@ -7,7 +7,7 @@ use super::{
 use super::display_item_list_types::DisplayPaintOpBuffer;
 use crate::{
     geometry::{RRectF, RectF, Vector2dF},
-    skia_backend::RecordSkiaBackend,
+    skia_region::SkPath,
 };
 use paint_artifact::{
     cc::paint::{blend_mode::BlendMode, color::Color4f, tile_mode::TileMode},
@@ -36,7 +36,7 @@ impl PaintSource {
 /// Actual immutable shader input. The lease resolves the original native image
 /// or generated-image owner and its sampling/orientation/container properties.
 /// A mask index refers to that same record's resident mask layer, never a copy.
-pub enum CpuPaintShader<R: RecordSkiaBackend = crate::skia_region::SkRegion> {
+pub enum CpuPaintShader {
     ImagePattern {
         source: PaintSource,
         mask_layer: Option<usize>,
@@ -48,14 +48,14 @@ pub enum CpuPaintShader<R: RecordSkiaBackend = crate::skia_region::SkRegion> {
     /// Source: cc/paint/paint_shader.cc:210-224. The shader owns the actual
     /// immutable cc record; neither its commands nor Paint resources are copied.
     PaintRecord {
-        record: super::CpuPaintRecord<R>,
+        record: super::CpuPaintRecord,
         tile_rect: RectF,
         tile_mode_x: TileMode,
         tile_mode_y: TileMode,
-        local_matrix: Option<compositor_values::transform::Transform<R>>,
+        local_matrix: Option<compositor_values::transform::Transform>,
     },
 }
-impl<R: RecordSkiaBackend> CpuPaintShader<R> {
+impl CpuPaintShader {
     pub fn source(&self) -> Option<(&PaintSource, Option<usize>)> {
         match self {
             Self::ImagePattern { source, mask_layer }
@@ -83,13 +83,13 @@ fn rrect(r: PaintRect, radii: paint_input_types::paint_input::PaintCornerRadii) 
         .map(|r| Vector2dF::new(r.x as f32, r.y as f32)),
     }
 }
-fn clip_path<R: RecordSkiaBackend>(
+fn clip_path(
     path: Arc<paint_artifact::paint_clip_path::PaintPath>,
-) -> Arc<CpuClipPath<R>> {
+) -> Arc<CpuClipPath> {
     let authored = paint_artifact::paint_clip_path::PaintClipPath::from_path(path);
-    Arc::new(CpuClipPath::<R>::FromPaintPath(&authored))
+    Arc::new(CpuClipPath::FromPaintPath(&authored))
 }
-fn flags<R: RecordSkiaBackend>(op: &PaintOp) -> CpuPaintFlags<R> {
+fn flags(op: &PaintOp) -> CpuPaintFlags {
     let mut f = CpuPaintFlags::default();
     f.setColor(Color4f::new(
         op.color.red,
@@ -110,10 +110,10 @@ fn flags<R: RecordSkiaBackend>(op: &PaintOp) -> CpuPaintFlags<R> {
 /// Lower the actual source record once, when ContentDisplayItemList receives
 /// it. Native primitive leases preserve blobs, glyphs, paths and resources;
 /// compound commands below become an actual cc operation sequence.
-pub fn LowerPaintRecord<R: RecordSkiaBackend>(
+pub fn LowerPaintRecord(
     record: PaintRecord,
-    values: Arc<dyn super::CpuPaintValueServices<R>>,
-) -> Vec<CpuPaintOp<R>> {
+    values: Arc<dyn super::CpuPaintValueServices>,
+) -> Vec<CpuPaintOp> {
     let mut output = Vec::with_capacity(record.len());
     let mut wavy_cache = None;
     for (index, op) in record.ops().iter().enumerate() {
@@ -196,7 +196,7 @@ pub fn LowerPaintRecord<R: RecordSkiaBackend>(
 
 // Source: decoration_line_painter.cc:55-100.  SVG stroke PaintFlags apply to
 // the filled outline produced by the decoration's own StyledStrokeData.
-fn LowerSvgDecoratedLine<R: RecordSkiaBackend>(source: PaintSource, out: &mut Vec<CpuPaintOp<R>>) {
+fn LowerSvgDecoratedLine(source: PaintSource, out: &mut Vec<CpuPaintOp>) {
     use paint_artifact::{
         cc::paint::paint_flags::{Cap, Join},
         paint_clip_path::{Offset, PaintPath, PaintPathCommand, PaintPathFillType, PaintPathVerb},
@@ -228,7 +228,7 @@ fn LowerSvgDecoratedLine<R: RecordSkiaBackend>(source: PaintSource, out: &mut Ve
         .iter()
         .map(|value| *value as f32)
         .collect();
-    let Some(mut outline) = R::StrokePath(
+    let Some(mut outline) = crate::skia_backend::StrokePath(
         &centerline,
         op.decoration_thickness as f32,
         if op.decoration_round_cap {
@@ -250,7 +250,7 @@ fn LowerSvgDecoratedLine<R: RecordSkiaBackend>(source: PaintSource, out: &mut Ve
             .iter()
             .map(|value| *value as f32)
             .collect();
-        let Some(stroked) = R::StrokeBackendPath(
+        let Some(stroked) = crate::skia_backend::StrokeBackendPath(
             &outline,
             op.stroke_width as f32,
             svg_cap(op.svg_line_cap),
@@ -311,24 +311,24 @@ struct WavyParams {
     thickness: f32,
 }
 
-struct WavyGeometry<R: RecordSkiaBackend> {
+struct WavyGeometry {
     params: WavyParams,
     path: paint_artifact::paint_clip_path::PaintPath,
     bounds: [f32; 4],
     tile_record_color: Option<Color4f>,
-    tile_record: CpuPaintRecord<R>,
+    tile_record: CpuPaintRecord,
 }
 
-fn GetWavyGeometry<R: RecordSkiaBackend>(
-    cache: &mut Option<WavyGeometry<R>>,
+fn GetWavyGeometry(
+    cache: &mut Option<WavyGeometry>,
     params: WavyParams,
-) -> Option<&mut WavyGeometry<R>> {
+) -> Option<&mut WavyGeometry> {
     if cache
         .as_ref()
         .is_none_or(|geometry| geometry.params != params)
     {
         let path = paint_artifact::wavy_geometry::WavyPath(&params.wave);
-        let stroke_bounds = R::StrokeBounds(&path, params.thickness, 0.3)?;
+        let stroke_bounds = crate::skia_backend::StrokeBounds(&path, params.thickness, 0.3)?;
         *cache = Some(WavyGeometry {
             params,
             path,
@@ -348,15 +348,15 @@ fn GetWavyGeometry<R: RecordSkiaBackend>(
     cache.as_mut()
 }
 
-impl<R: RecordSkiaBackend> WavyGeometry<R> {
+impl WavyGeometry {
     fn TileRecord(
         &mut self,
         color: Color4f,
-        values: Arc<dyn super::CpuPaintValueServices<R>>,
-    ) -> CpuPaintRecord<R> {
+        values: Arc<dyn super::CpuPaintValueServices>,
+    ) -> CpuPaintRecord {
         if self.tile_record_color != Some(color) || self.tile_record.is_empty() {
             let [left, top, _, _] = self.bounds;
-            let mut tile = super::CpuPaintOpBuffer::<R>::new(values);
+            let mut tile = super::CpuPaintOpBuffer::new(values);
             tile.push(CpuPaintOp::Translate(-left, -top));
             let mut stroke = CpuPaintFlags::default();
             stroke.setAntiAlias(true);
@@ -364,7 +364,7 @@ impl<R: RecordSkiaBackend> WavyGeometry<R> {
             stroke.setStyle(paint_artifact::cc::paint::paint_flags::Style::kStroke_Style);
             stroke.setStrokeWidth(self.params.thickness);
             tile.push(CpuPaintOp::DrawPath {
-                path: Arc::new(R::FromPaintPath(&self.path)),
+                path: Arc::new(crate::skia_backend::FromPaintPath(&self.path)),
                 flags: stroke,
             });
             self.tile_record = CpuPaintRecord::Buffer(Arc::new(tile));
@@ -382,11 +382,11 @@ fn IsSimpleSolidFillPaint(op: &PaintOp) -> bool {
         && blend(op.blend_mode) == BlendMode::kSrcOver
 }
 
-fn LowerWavy<R: RecordSkiaBackend>(
+fn LowerWavy(
     source: PaintSource,
-    values: Arc<dyn super::CpuPaintValueServices<R>>,
-    cache: &mut Option<WavyGeometry<R>>,
-    out: &mut Vec<CpuPaintOp<R>>,
+    values: Arc<dyn super::CpuPaintValueServices>,
+    cache: &mut Option<WavyGeometry>,
+    out: &mut Vec<CpuPaintOp>,
 ) {
     let op = source.op();
     let thickness = if op.decoration_thickness > 0.0 {
@@ -487,12 +487,12 @@ fn LowerWavy<R: RecordSkiaBackend>(
 // The first stroke creates the wavy ribbon outline.  An SVG stroke pass then
 // strokes that outline a second time with the SVG paint's geometry and dash
 // effect; an SVG fill pass draws the first outline directly.
-fn LowerSvgWavy<R: RecordSkiaBackend>(
+fn LowerSvgWavy(
     source: PaintSource,
     wave: &paint_artifact::wavy_geometry::WaveDefinition,
     thickness: f32,
     bounds: [f32; 4],
-    out: &mut Vec<CpuPaintOp<R>>,
+    out: &mut Vec<CpuPaintOp>,
 ) {
     use paint_artifact::cc::paint::paint_flags::{Cap, Join};
     let op = source.op();
@@ -510,7 +510,7 @@ fn LowerSvgWavy<R: RecordSkiaBackend>(
             y: op.wavy_offset + 0.5,
         },
     );
-    let Some(mut outline) = R::StrokePath(
+    let Some(mut outline) = crate::skia_backend::StrokePath(
         &centerline,
         thickness,
         Cap::kButt_Cap,
@@ -528,7 +528,7 @@ fn LowerSvgWavy<R: RecordSkiaBackend>(
             .iter()
             .map(|value| *value as f32)
             .collect();
-        let Some(stroked) = R::StrokeBackendPath(
+        let Some(stroked) = crate::skia_backend::StrokeBackendPath(
             &outline,
             op.stroke_width as f32,
             svg_cap(op.svg_line_cap),
@@ -692,10 +692,10 @@ mod wavy_tests {
 /// one PaintRecord in the PaintShader: the raster record-shader cache is keyed
 /// by buffer identity, so a fresh lowering of identical content on every
 /// commit re-rasterized the whole pattern tile.
-fn LoweredDocumentImageRecord<R: RecordSkiaBackend>(
+fn LoweredDocumentImageRecord(
     source: PaintRecord,
-    values: Arc<dyn super::CpuPaintValueServices<R>>,
-) -> CpuPaintRecord<R> {
+    values: Arc<dyn super::CpuPaintValueServices>,
+) -> CpuPaintRecord {
     struct Memo {
         // Holding the source keeps its artifact allocation from being reused.
         source: PaintRecord,
@@ -713,7 +713,7 @@ fn LoweredDocumentImageRecord<R: RecordSkiaBackend>(
             .iter()
             .position(|entry| entry.values == values_id && entry.source.SameSource(&source))
         {
-            if let Some(lowered) = memo[index].lowered.downcast_ref::<CpuPaintRecord<R>>() {
+            if let Some(lowered) = memo[index].lowered.downcast_ref::<CpuPaintRecord>() {
                 let lowered = lowered.clone();
                 let entry = memo.remove(index);
                 memo.insert(0, entry);
@@ -734,7 +734,7 @@ fn LoweredDocumentImageRecord<R: RecordSkiaBackend>(
     })
 }
 
-fn DocumentImagePattern<R: RecordSkiaBackend>(
+fn DocumentImagePattern(
     source: &PaintSource,
     resource_id: u64,
     container: Option<&image_resource::ContainerKey>,
@@ -744,8 +744,8 @@ fn DocumentImagePattern<R: RecordSkiaBackend>(
     repeat_y: bool,
     spacing_width: f64,
     spacing_height: f64,
-    values: Arc<dyn super::CpuPaintValueServices<R>>,
-) -> Option<CpuPaintShader<R>> {
+    values: Arc<dyn super::CpuPaintValueServices>,
+) -> Option<CpuPaintShader> {
     // Page may publish a provisional artifact while a document image's exact
     // per-use container recording is still being produced. The frame marks
     // that state and schedules a normal repaint when the resource arrives.
@@ -814,10 +814,10 @@ fn DocumentImagePattern<R: RecordSkiaBackend>(
     })
 }
 
-fn LowerMask<R: RecordSkiaBackend>(
+fn LowerMask(
     source: PaintSource,
-    values: Arc<dyn super::CpuPaintValueServices<R>>,
-    out: &mut Vec<CpuPaintOp<R>>,
+    values: Arc<dyn super::CpuPaintValueServices>,
+    out: &mut Vec<CpuPaintOp>,
 ) {
     use paint_input_types::paint_input::{PaintMaskComposite as Composite, PaintMaskMode as Mode};
     let op = source.op();
@@ -852,7 +852,7 @@ fn LowerMask<R: RecordSkiaBackend>(
         });
         if layer.clip_radii.HasRadius() {
             out.push(CpuPaintOp::ClipPath {
-                path: clip_path::<R>(paint_artifact::paint_clip_path::rounded_bounds(
+                path: clip_path(paint_artifact::paint_clip_path::rounded_bounds(
                     layer.clip_rect,
                     layer.clip_radii,
                 )),
@@ -899,7 +899,7 @@ fn LowerMask<R: RecordSkiaBackend>(
     }
     out.push(CpuPaintOp::Restore);
 }
-fn LowerBoxShadow<R: RecordSkiaBackend>(source: PaintSource, out: &mut Vec<CpuPaintOp<R>>) {
+fn LowerBoxShadow(source: PaintSource, out: &mut Vec<CpuPaintOp>) {
     use paint_artifact::cc::paint::draw_looper::{kOverrideAlphaFlag, DrawLooperBuilder, Point};
     let op = source.op();
     // Source: third_party/blink/renderer/core/paint/box_painter_base.cc:276-377,502-578.
@@ -933,7 +933,7 @@ fn LowerBoxShadow<R: RecordSkiaBackend>(source: PaintSource, out: &mut Vec<CpuPa
             out.push(CpuPaintOp::DrawRRect(inner, f));
         } else {
             out.push(CpuPaintOp::ClipPath {
-                path: clip_path::<R>(paint_artifact::paint_clip_path::rounded_bounds(
+                path: clip_path(paint_artifact::paint_clip_path::rounded_bounds(
                     op.rect,
                     op.corner_radii,
                 )),
@@ -991,7 +991,7 @@ fn LowerBoxShadow<R: RecordSkiaBackend>(source: PaintSource, out: &mut Vec<CpuPa
         }
         if hole.width > 0. && hole.height > 0. {
             out.push(CpuPaintOp::ClipPath {
-                path: clip_path::<R>(paint_artifact::paint_clip_path::rounded_bounds(hole, radii)),
+                path: clip_path(paint_artifact::paint_clip_path::rounded_bounds(hole, radii)),
                 difference: true,
                 antialias: true,
             });

@@ -37,14 +37,14 @@ pub use crate::runtime::main_paint_config::{PaintFeatureValues, SkiaPaintDiagnos
 ///   cc/trees/tree_synchronizer.cc:77,111,141,159.
 pub struct MainLayerServices {
     pub features: PaintFeatureValues,
-    values: Arc<dyn paint::CpuPaintValueServices<SkRegion>>,
+    values: Arc<dyn paint::CpuPaintValueServices>,
     /// Native diagnostics and the external SkPicture recording target.
     platform: Arc<SkiaPaintPlatform>,
 }
 impl MainLayerServices {
     pub fn new(
         features: PaintFeatureValues,
-        values: Arc<dyn paint::CpuPaintValueServices<SkRegion>>,
+        values: Arc<dyn paint::CpuPaintValueServices>,
         platform: Arc<SkiaPaintPlatform>,
     ) -> Self {
         Self {
@@ -53,19 +53,19 @@ impl MainLayerServices {
             platform,
         }
     }
-    pub fn CreatePaintOpBuffer(&self) -> paint::CpuPaintOpBuffer<SkRegion> {
+    pub fn CreatePaintOpBuffer(&self) -> paint::CpuPaintOpBuffer {
         paint::CpuPaintOpBuffer::new(self.values.clone())
     }
     /// The shared cc/paint value capability; the impl half leases it as
     /// `CpuImplPaintServices`.
-    pub fn PaintValues(&self) -> Arc<dyn paint::CpuPaintValueServices<SkRegion>> {
+    pub fn PaintValues(&self) -> Arc<dyn paint::CpuPaintValueServices> {
         self.values.clone()
     }
     /// The embedding's diagnostics/recording platform.
     pub fn Platform(&self) -> &Arc<SkiaPaintPlatform> {
         &self.platform
     }
-    pub fn CreateDisplayItemList(&self) -> paint::ContentDisplayItemList<SkRegion> {
+    pub fn CreateDisplayItemList(&self) -> paint::ContentDisplayItemList {
         paint::ContentDisplayItemList::new_with_buffer(self.CreatePaintOpBuffer())
     }
 }

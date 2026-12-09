@@ -8,13 +8,13 @@ use super::{
 };
 use crate::{
     geometry::{Rect, RectF, SizeF, Vector2dF},
-    skia_backend::RecordSkiaBackend,
+    skia_region::SkPath,
 };
 use compositor_values::{input_types::ElementId, transform::Transform};
 use compositor_values::surface_id::ContentColorUsage;
 use compositor_values::prioritized_tile::ScrollOffsetMap;
 use compositor_values::color4f::Color4f;
-use std::{collections::BTreeMap, marker::PhantomData, sync::Arc};
+use std::{collections::BTreeMap, sync::Arc};
 // Source: cc/paint/paint_flags.h:75-82. This is the full native cc quality
 // vocabulary; layout InterpolationQuality is a distinct producer enum.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -92,6 +92,48 @@ pub fn LimitTargetDynamicRange(
 impl CpuDrawImage {
     pub fn LimitTargetDynamicRange(&self, mut target: TargetColorParams) -> TargetColorParams {
         LimitTargetDynamicRange(self.dynamic_range_limit, target)
+    }
+    // Source: cc/paint/draw_image.h paint_image().
+    pub fn paint_image(&self) -> &CpuPaintImage {
+        &self.image
+    }
+    // Source: cc/tiles/checker_image_tracker.cc:80-92. Overflow vetoes
+    // checkering as the largest possible decode; negative dimensions cannot
+    // convert to size_t and take the same checked-numeric failure branch.
+    pub fn EstimatedDecodedBytes(&self) -> usize {
+        usize::try_from(self.source_rect.width())
+            .ok()
+            .and_then(|w| {
+                usize::try_from(self.source_rect.height())
+                    .ok()
+                    .and_then(|h| 4usize.checked_mul(w)?.checked_mul(h))
+            })
+            .unwrap_or(usize::MAX)
+    }
+    // Source: cc/paint/draw_image.cc:74-87. The external image owner has
+    // already decomposed its original matrix; this constructor scales that value.
+    pub fn WithRasterParameters(
+        &self,
+        scale: f32,
+        frame_index: usize,
+        target: &TargetColorParams,
+    ) -> Self {
+        let mut target = self.LimitTargetDynamicRange(target.clone());
+        // Source: cc/paint/draw_image.cc:105-113.
+        if self.image.0.GetReinterpretAsSRGB() {
+            target.color_space = Default::default();
+        }
+        Self {
+            image: self.image.clone(),
+            source_rect: self.source_rect,
+            filter_quality: self.filter_quality,
+            use_dark_mode: self.use_dark_mode,
+            dynamic_range_limit: self.dynamic_range_limit,
+            scale: Vector2dF::new(self.scale.x() * scale, self.scale.y() * scale),
+            matrix_is_decomposable: self.matrix_is_decomposable,
+            frame_index,
+            target: Some(target),
+        }
     }
 }
 /// Immutable native image-map allocation supplied by true Paint image analysis.
@@ -173,14 +215,14 @@ impl paint_artifact::cc::paint::filter_operation::PaintFilter for CpuOperationsF
 /// Runtime Paint flags retain the complete canonical scalar state. Image-filter
 /// values remain the actual immutable external Paint graph; this owner never
 /// projects a layer/tree or stores a raster execution capability.
-pub struct CpuPaintFlags<R: RecordSkiaBackend = crate::skia_region::SkRegion> {
+pub struct CpuPaintFlags {
     core: paint_artifact::cc::paint::paint_flags::CorePaintFlags,
     pub image_filter: Option<CpuPaintFilter>,
-    pub shader: Option<Arc<super::CpuPaintShader<R>>>,
+    pub shader: Option<Arc<super::CpuPaintShader>>,
     pub color_filter: Option<super::CpuPaintColorFilter>,
     pub looper: Option<Arc<paint_artifact::cc::paint::draw_looper::DrawLooper>>,
 }
-impl<R: RecordSkiaBackend> Default for CpuPaintFlags<R> {
+impl Default for CpuPaintFlags {
     fn default() -> Self {
         Self {
             core: Default::default(),
@@ -191,7 +233,7 @@ impl<R: RecordSkiaBackend> Default for CpuPaintFlags<R> {
         }
     }
 }
-impl<R: RecordSkiaBackend> Clone for CpuPaintFlags<R> {
+impl Clone for CpuPaintFlags {
     fn clone(&self) -> Self {
         Self {
             core: self.core.clone(),
@@ -202,34 +244,34 @@ impl<R: RecordSkiaBackend> Clone for CpuPaintFlags<R> {
         }
     }
 }
-impl<R: RecordSkiaBackend> std::ops::Deref for CpuPaintFlags<R> {
+impl std::ops::Deref for CpuPaintFlags {
     type Target = paint_artifact::cc::paint::paint_flags::CorePaintFlags;
     fn deref(&self) -> &Self::Target {
         &self.core
     }
 }
-impl<R: RecordSkiaBackend> std::ops::DerefMut for CpuPaintFlags<R> {
+impl std::ops::DerefMut for CpuPaintFlags {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.core
     }
 }
 /// Pure value/image metadata and true Paint solid analysis only. Each query
 /// borrows the actual buffer. No tile/layerization/invalidation policy lives here.
-pub trait CpuPaintValueServices<R: RecordSkiaBackend>: Send + Sync {
-    fn Metadata(&self, buffer: &CpuPaintOpBuffer<R>) -> CpuBufferMetadata;
+pub trait CpuPaintValueServices: Send + Sync {
+    fn Metadata(&self, buffer: &CpuPaintOpBuffer) -> CpuBufferMetadata;
     fn AnalyzeAddedOp(
         &self,
-        op: CpuPaintOpRef<'_, R>,
+        op: CpuPaintOpRef<'_>,
         metadata: &mut paint_artifact::cc::paint::paint_op_buffer::PaintOpBufferMetadata<ContentColorUsage>,
     );
     fn NeedsAdditionalInvalidationForLCDText(
         &self,
-        new: &CpuPaintOpBuffer<R>,
-        old: &CpuPaintOpBuffer<R>,
+        new: &CpuPaintOpBuffer,
+        old: &CpuPaintOpBuffer,
     ) -> bool;
     fn GenerateDiscardableImageMap(
         &self,
-        buffer: &CpuPaintOpBuffer<R>,
+        buffer: &CpuPaintOpBuffer,
         bounds: Rect,
         scrolls: &ScrollOffsetMap,
         decoding: Option<
@@ -239,21 +281,21 @@ pub trait CpuPaintValueServices<R: RecordSkiaBackend>: Send + Sync {
     ) -> CpuDiscardableImageMap;
     fn DetermineIfSolidColor(
         &self,
-        buffer: &CpuPaintOpBuffer<R>,
+        buffer: &CpuPaintOpBuffer,
         rect: Rect,
         max_ops: i32,
         offsets: Option<&[usize]>,
     ) -> Option<Color4f>;
     fn TraceSnapshot(
         &self,
-        buffer: &CpuPaintOpBuffer<R>,
+        buffer: &CpuPaintOpBuffer,
         bounds: Option<Rect>,
         all_bounds: &BTreeMap<usize, Rect>,
         scrolls: &BTreeMap<ElementId, RasterInducingScrollInfo>,
     );
     fn ToTraceString(
         &self,
-        buffer: &CpuPaintOpBuffer<R>,
+        buffer: &CpuPaintOpBuffer,
         bounds: Option<Rect>,
         all_bounds: &BTreeMap<usize, Rect>,
         scrolls: &BTreeMap<ElementId, RasterInducingScrollInfo>,
@@ -263,11 +305,11 @@ pub trait CpuPaintValueServices<R: RecordSkiaBackend>: Send + Sync {
 }
 /// Raster consumes this stream directly. PaintRecord variants borrow the original
 /// Paint replay ABI; converted variants retain the canonical cc paint commands.
-pub trait CpuPaintCanvas<R: RecordSkiaBackend>: DisplayCanvas {
+pub trait CpuPaintCanvas: DisplayCanvas {
     fn Playback(
         &mut self,
-        buffer: &CpuPaintOpBuffer<R>,
-        params: &mut RasterPlaybackParams<'_, R>,
+        buffer: &CpuPaintOpBuffer,
+        params: &mut RasterPlaybackParams<'_>,
         local_ctm: bool,
         offsets: Option<&[usize]>,
     );
@@ -275,11 +317,11 @@ pub trait CpuPaintCanvas<R: RecordSkiaBackend>: DisplayCanvas {
 /// Source PlaybackParams owns no provider: the raw mutable pointee is an
 /// exclusive, call-scoped Rust borrow. Mutable envelope propagation preserves
 /// synchronous nested-record access without RefCell or a retained callback.
-pub struct RasterPlaybackParams<'a, R: RecordSkiaBackend> {
+pub struct RasterPlaybackParams<'a> {
     pub raster_inducing_scroll_offsets: Option<&'a ScrollOffsetMap>,
-    pub image_provider: Option<&'a mut dyn super::CpuImageProvider<R>>,
+    pub image_provider: Option<&'a mut dyn super::CpuImageProvider>,
 }
-impl<R: RecordSkiaBackend> Default for RasterPlaybackParams<'_, R> {
+impl Default for RasterPlaybackParams<'_> {
     fn default() -> Self {
         Self {
             raster_inducing_scroll_offsets: None,
@@ -291,28 +333,28 @@ impl<R: RecordSkiaBackend> Default for RasterPlaybackParams<'_, R> {
 /// Backend-selected clip paths retained by the converted cc paint stream.
 /// Each authored child stays independent because SVG clip-path union semantics
 /// cannot be reproduced by concatenating verbs with different fill rules.
-pub struct CpuClipPath<R: RecordSkiaBackend> {
-    paths: Arc<[Arc<R::Path>]>,
+pub struct CpuClipPath {
+    paths: Arc<[Arc<SkPath>]>,
 }
-impl<R: RecordSkiaBackend> CpuClipPath<R> {
+impl CpuClipPath {
     pub fn FromPaintPath(path: &paint_artifact::paint_clip_path::PaintClipPath) -> Self {
         Self {
             paths: path
                 .paths()
                 .iter()
-                .map(|path| Arc::new(R::FromPaintPath(path)))
+                .map(|path| Arc::new(crate::skia_backend::FromPaintPath(path)))
                 .collect::<Vec<_>>()
                 .into(),
         }
     }
-    pub fn paths(&self) -> &[Arc<R::Path>] {
+    pub fn paths(&self) -> &[Arc<SkPath>] {
         &self.paths
     }
-    pub fn single_path(&self) -> Option<&Arc<R::Path>> {
+    pub fn single_path(&self) -> Option<&Arc<SkPath>> {
         (self.paths.len() == 1).then(|| &self.paths[0])
     }
 }
-impl<R: RecordSkiaBackend> Clone for CpuClipPath<R> {
+impl Clone for CpuClipPath {
     fn clone(&self) -> Self {
         Self {
             paths: Arc::clone(&self.paths),
@@ -320,23 +362,23 @@ impl<R: RecordSkiaBackend> Clone for CpuClipPath<R> {
     }
 }
 
-pub enum CpuPaintOp<R: RecordSkiaBackend> {
+pub enum CpuPaintOp {
     Atom(super::PaintSource),
-    DrawRect(RectF, CpuPaintFlags<R>),
+    DrawRect(RectF, CpuPaintFlags),
     DrawPath {
-        path: Arc<R::Path>,
-        flags: CpuPaintFlags<R>,
+        path: Arc<SkPath>,
+        flags: CpuPaintFlags,
     },
     DrawDRRect {
         outer: crate::geometry::RRectF,
         inner: crate::geometry::RRectF,
-        flags: CpuPaintFlags<R>,
+        flags: CpuPaintFlags,
     },
-    DrawRRect(crate::geometry::RRectF, CpuPaintFlags<R>),
+    DrawRRect(crate::geometry::RRectF, CpuPaintFlags),
     Save,
     Restore,
     Translate(f32, f32),
-    Concat(Transform<R>),
+    Concat(Transform),
     ClipRect {
         rect: RectF,
         difference: bool,
@@ -344,13 +386,13 @@ pub enum CpuPaintOp<R: RecordSkiaBackend> {
     },
     ClipRRect(crate::geometry::RRectF, bool),
     ClipPath {
-        path: Arc<CpuClipPath<R>>,
+        path: Arc<CpuClipPath>,
         difference: bool,
         antialias: bool,
     },
     SaveLayer {
         bounds: Option<RectF>,
-        flags: CpuPaintFlags<R>,
+        flags: CpuPaintFlags,
     },
     SaveLayerAlpha {
         bounds: Option<RectF>,
@@ -360,34 +402,34 @@ pub enum CpuPaintOp<R: RecordSkiaBackend> {
         bounds: Option<RectF>,
         filters: Vec<CpuPaintFilter>,
         backdrop_filter: CpuPaintFilter,
-        flags: CpuPaintFlags<R>,
+        flags: CpuPaintFlags,
     },
     DrawTransparentColorSrc,
     DrawColor {
         color: Color4f,
         blend: paint_artifact::cc::paint::blend_mode::BlendMode,
     },
-    DrawRecord(CpuPaintRecord<R>),
+    DrawRecord(CpuPaintRecord),
     DrawScrollingContents {
         element: ElementId,
-        list: Arc<DisplayItemList<CpuPaintTypes<R>>>,
+        list: Arc<DisplayItemList<CpuPaintTypes>>,
     },
     /// Source CustomDataOp payload. PaintArtifactCompositor substitutes the
     /// matching nested canvas snapshot before the record reaches raster.
     CustomData(u32),
     Noop,
 }
-pub enum CpuPaintStorage<R: RecordSkiaBackend> {
+pub enum CpuPaintStorage {
     PaintRecord(PaintRecord),
-    Converted(Vec<CpuPaintOp<R>>),
+    Converted(Vec<CpuPaintOp>),
 }
-pub struct CpuPaintOpBuffer<R: RecordSkiaBackend> {
-    storage: CpuPaintStorage<R>,
-    values: Arc<dyn CpuPaintValueServices<R>>,
+pub struct CpuPaintOpBuffer {
+    storage: CpuPaintStorage,
+    values: Arc<dyn CpuPaintValueServices>,
     metadata: paint_artifact::cc::paint::paint_op_buffer::PaintOpBufferMetadata<ContentColorUsage>,
 }
-impl<R: RecordSkiaBackend> CpuPaintOpBuffer<R> {
-    pub fn new(values: Arc<dyn CpuPaintValueServices<R>>) -> Self {
+impl CpuPaintOpBuffer {
+    pub fn new(values: Arc<dyn CpuPaintValueServices>) -> Self {
         Self {
             storage: CpuPaintStorage::Converted(Vec::new()),
             metadata: paint_artifact::cc::paint::paint_op_buffer::PaintOpBufferMetadata::new(
@@ -396,7 +438,7 @@ impl<R: RecordSkiaBackend> CpuPaintOpBuffer<R> {
             values,
         }
     }
-    pub fn from_source(record: PaintRecord, values: Arc<dyn CpuPaintValueServices<R>>) -> Self {
+    pub fn from_source(record: PaintRecord, values: Arc<dyn CpuPaintValueServices>) -> Self {
         let mut result = Self::new(values);
         for op in super::lowering::LowerPaintRecord(record, result.values.clone()) {
             result.push(op);
@@ -410,17 +452,17 @@ impl<R: RecordSkiaBackend> CpuPaintOpBuffer<R> {
     }
     pub fn allocation_capacity(&self) -> usize {
         match &self.storage {
-            CpuPaintStorage::Converted(v) => v.capacity() * std::mem::size_of::<CpuPaintOp<R>>(),
+            CpuPaintStorage::Converted(v) => v.capacity() * std::mem::size_of::<CpuPaintOp>(),
             CpuPaintStorage::PaintRecord(_) => 0,
         }
     }
-    pub fn storage(&self) -> &CpuPaintStorage<R> {
+    pub fn storage(&self) -> &CpuPaintStorage {
         &self.storage
     }
-    pub fn values(&self) -> &Arc<dyn CpuPaintValueServices<R>> {
+    pub fn values(&self) -> &Arc<dyn CpuPaintValueServices> {
         &self.values
     }
-    fn converted_mut(&mut self) -> &mut Vec<CpuPaintOp<R>> {
+    fn converted_mut(&mut self) -> &mut Vec<CpuPaintOp> {
         match &mut self.storage {
             CpuPaintStorage::Converted(ops) => ops,
             CpuPaintStorage::PaintRecord(_) => panic!("immutable native record cannot be edited"),
@@ -429,11 +471,11 @@ impl<R: RecordSkiaBackend> CpuPaintOpBuffer<R> {
 }
 /// An empty default is source PaintRecord's actual empty value. Other variants
 /// retain their real buffer allocation; cloning never copies replay operations.
-pub enum CpuPaintRecord<R: RecordSkiaBackend> {
+pub enum CpuPaintRecord {
     Empty,
-    Buffer(Arc<CpuPaintOpBuffer<R>>),
+    Buffer(Arc<CpuPaintOpBuffer>),
 }
-impl<R: RecordSkiaBackend> Clone for CpuPaintRecord<R> {
+impl Clone for CpuPaintRecord {
     fn clone(&self) -> Self {
         match self {
             Self::Empty => Self::Empty,
@@ -441,12 +483,12 @@ impl<R: RecordSkiaBackend> Clone for CpuPaintRecord<R> {
         }
     }
 }
-impl<R: RecordSkiaBackend> Default for CpuPaintRecord<R> {
+impl Default for CpuPaintRecord {
     fn default() -> Self {
         Self::Empty
     }
 }
-impl<R: RecordSkiaBackend> CpuPaintOpBuffer<R> {
+impl CpuPaintOpBuffer {
     pub fn VisitCustomData(&self, visitor: &mut dyn FnMut(u32)) {
         for op in self.iter() {
             match op {
@@ -472,11 +514,11 @@ impl<R: RecordSkiaBackend> CpuPaintOpBuffer<R> {
         }
     }
 }
-impl<R: RecordSkiaBackend> CpuPaintRecord<R> {
-    pub fn from_source(record: PaintRecord, values: Arc<dyn CpuPaintValueServices<R>>) -> Self {
+impl CpuPaintRecord {
+    pub fn from_source(record: PaintRecord, values: Arc<dyn CpuPaintValueServices>) -> Self {
         Self::Buffer(Arc::new(CpuPaintOpBuffer::from_source(record, values)))
     }
-    pub fn buffer(&self) -> Option<&CpuPaintOpBuffer<R>> {
+    pub fn buffer(&self) -> Option<&CpuPaintOpBuffer> {
         match self {
             Self::Empty => None,
             Self::Buffer(b) => Some(b),
@@ -491,21 +533,21 @@ impl<R: RecordSkiaBackend> CpuPaintRecord<R> {
         }
     }
 }
-pub struct CpuPaintTypes<R: RecordSkiaBackend>(PhantomData<fn() -> R>);
-pub enum CpuPaintOpRef<'a, R: RecordSkiaBackend> {
+pub struct CpuPaintTypes;
+pub enum CpuPaintOpRef<'a> {
     PaintRecord {
         op: &'a PaintOp,
         record: &'a PaintRecord,
     },
-    Converted(&'a CpuPaintOp<R>),
+    Converted(&'a CpuPaintOp),
 }
-pub struct CpuPaintIter<'a, R: RecordSkiaBackend> {
-    buffer: &'a CpuPaintOpBuffer<R>,
+pub struct CpuPaintIter<'a> {
+    buffer: &'a CpuPaintOpBuffer,
     offsets: Option<&'a [usize]>,
     index: usize,
 }
-impl<'a, R: RecordSkiaBackend> Iterator for CpuPaintIter<'a, R> {
-    type Item = CpuPaintOpRef<'a, R>;
+impl<'a> Iterator for CpuPaintIter<'a> {
+    type Item = CpuPaintOpRef<'a>;
     fn next(&mut self) -> Option<Self::Item> {
         let index = match self.offsets {
             Some(offsets) => *offsets.get(self.index)?,
@@ -523,19 +565,19 @@ impl<'a, R: RecordSkiaBackend> Iterator for CpuPaintIter<'a, R> {
     }
 }
 
-impl<R: RecordSkiaBackend> DisplayItemListTypes for CpuPaintTypes<R> {
-    type PaintOp = CpuPaintOp<R>;
-    type PaintOpBuffer = CpuPaintOpBuffer<R>;
-    type Canvas<'canvas> = dyn CpuPaintCanvas<R> + 'canvas;
-    type PlaybackParams<'a> = RasterPlaybackParams<'a, R>;
-    type PaintRecord = CpuPaintRecord<R>;
+impl DisplayItemListTypes for CpuPaintTypes {
+    type PaintOp = CpuPaintOp;
+    type PaintOpBuffer = CpuPaintOpBuffer;
+    type Canvas<'canvas> = dyn CpuPaintCanvas + 'canvas;
+    type PlaybackParams<'a> = RasterPlaybackParams<'a>;
+    type PaintRecord = CpuPaintRecord;
     type SaveLayerBounds = RectF;
     type NodeInfo = super::node_info::NodeInfo;
     type DiscardableImageMap = CpuDiscardableImageMap;
     type DecodingModeMap =
         BTreeMap<super::image_metadata::PaintImageId, ImageDecodingMode>;
     type PaintWorkletInputs = CpuPaintWorkletInputs;
-    fn PlaybackParams<'a>(scrolls: Option<&'a ScrollOffsetMap>) -> RasterPlaybackParams<'a, R> {
+    fn PlaybackParams<'a>(scrolls: Option<&'a ScrollOffsetMap>) -> RasterPlaybackParams<'a> {
         RasterPlaybackParams {
             raster_inducing_scroll_offsets: scrolls,
             image_provider: None,
@@ -544,11 +586,11 @@ impl<R: RecordSkiaBackend> DisplayItemListTypes for CpuPaintTypes<R> {
     fn MakeDrawScrollingContentsOp(
         element: ElementId,
         list: Arc<DisplayItemList<Self>>,
-    ) -> CpuPaintOp<R> {
+    ) -> CpuPaintOp {
         CpuPaintOp::DrawScrollingContents { element, list }
     }
 }
-impl<R: RecordSkiaBackend> DisplayPaintOp<CpuPaintTypes<R>> for CpuPaintOpRef<'_, R> {
+impl DisplayPaintOp<CpuPaintTypes> for CpuPaintOpRef<'_> {
     fn GetType(&self) -> DisplayPaintOpType {
         use paint_artifact::paint_op::PaintOpType as T;
         use DisplayPaintOpType as D;
@@ -604,7 +646,7 @@ impl<R: RecordSkiaBackend> DisplayPaintOp<CpuPaintTypes<R>> for CpuPaintOpRef<'_
             _ => None,
         }
     }
-    fn RecordBuffer(&self) -> Option<&CpuPaintOpBuffer<R>> {
+    fn RecordBuffer(&self) -> Option<&CpuPaintOpBuffer> {
         match self {
             Self::Converted(CpuPaintOp::DrawRecord(record)) => record.buffer(),
             _ => None,
@@ -613,7 +655,7 @@ impl<R: RecordSkiaBackend> DisplayPaintOp<CpuPaintTypes<R>> for CpuPaintOpRef<'_
     fn ConcatPreserves2DAxisAlignment(&self) -> bool {
         match self {
             Self::PaintRecord { op, .. } => {
-                let m = Transform::<R>::FromColMajor(&op.transform.values);
+                let m = Transform::FromColMajor(&op.transform.values);
                 compositor_tree::math_util::MathUtil::SkM44Preserves2DAxisAlignment(&Matrix44Ref(
                     &m,
                 ))
@@ -656,7 +698,7 @@ impl<R: RecordSkiaBackend> DisplayPaintOp<CpuPaintTypes<R>> for CpuPaintOpRef<'_
         }
     }
 }
-impl<R: RecordSkiaBackend> DisplayPaintOp<CpuPaintTypes<R>> for CpuPaintOp<R> {
+impl DisplayPaintOp<CpuPaintTypes> for CpuPaintOp {
     fn GetType(&self) -> DisplayPaintOpType {
         CpuPaintOpRef::Converted(self).GetType()
     }
@@ -669,7 +711,7 @@ impl<R: RecordSkiaBackend> DisplayPaintOp<CpuPaintTypes<R>> for CpuPaintOp<R> {
     fn TextNodeId(&self) -> Option<u64> {
         CpuPaintOpRef::Converted(self).TextNodeId()
     }
-    fn RecordBuffer(&self) -> Option<&CpuPaintOpBuffer<R>> {
+    fn RecordBuffer(&self) -> Option<&CpuPaintOpBuffer> {
         match self {
             Self::DrawRecord(r) => r.buffer(),
             _ => None,
@@ -688,12 +730,12 @@ impl<R: RecordSkiaBackend> DisplayPaintOp<CpuPaintTypes<R>> for CpuPaintOp<R> {
         CpuPaintOpRef::Converted(self).DrawImageUsesNearestNeighbor()
     }
 }
-impl<R: RecordSkiaBackend> DisplayPaintOpBuffer<CpuPaintTypes<R>> for CpuPaintOpBuffer<R> {
-    type OpRef<'a> = CpuPaintOpRef<'a, R>;
-    type Iter<'a> = CpuPaintIter<'a, R>;
-    type OffsetIter<'a> = CpuPaintIter<'a, R>;
+impl DisplayPaintOpBuffer<CpuPaintTypes> for CpuPaintOpBuffer {
+    type OpRef<'a> = CpuPaintOpRef<'a>;
+    type Iter<'a> = CpuPaintIter<'a>;
+    type OffsetIter<'a> = CpuPaintIter<'a>;
     type PlaybackItem<'a> =
-        paint_artifact::cc::paint::paint_op_buffer_iterator::PlaybackItem<CpuPaintOpRef<'a, R>>;
+        paint_artifact::cc::paint::paint_op_buffer_iterator::PlaybackItem<CpuPaintOpRef<'a>>;
     type PlaybackFoldingIter<'a> =
         paint_artifact::cc::paint::paint_op_buffer_iterator::PlaybackFoldingIterator<'a, Self>;
     fn iter(&self) -> Self::Iter<'_> {
@@ -725,10 +767,10 @@ impl<R: RecordSkiaBackend> DisplayPaintOpBuffer<CpuPaintTypes<R>> for CpuPaintOp
     fn next_op_offset(&self) -> usize {
         self.size()
     }
-    fn push(&mut self, op: CpuPaintOp<R>) -> usize {
+    fn push(&mut self, op: CpuPaintOp) -> usize {
         // Source paint_op_buffer.h:285-310,370-371: account once at insertion.
         self.metadata
-            .DidAllocatePaintOp(std::mem::size_of::<CpuPaintOp<R>>());
+            .DidAllocatePaintOp(std::mem::size_of::<CpuPaintOp>());
         self.values.AnalyzeAddedOp(op.AsRef(), &mut self.metadata);
         let ops = self.converted_mut();
         let offset = ops.len();
@@ -745,14 +787,14 @@ impl<R: RecordSkiaBackend> DisplayPaintOpBuffer<CpuPaintTypes<R>> for CpuPaintOp
     }
     fn Playback<'canvas>(
         &self,
-        canvas: &mut (dyn CpuPaintCanvas<R> + 'canvas),
-        params: &mut RasterPlaybackParams<'_, R>,
+        canvas: &mut (dyn CpuPaintCanvas + 'canvas),
+        params: &mut RasterPlaybackParams<'_>,
         local_ctm: bool,
         offsets: Option<&[usize]>,
     ) {
         canvas.Playback(self, params, local_ctm, offsets)
     }
-    fn ReleaseAsRecord(&mut self) -> CpuPaintRecord<R> {
+    fn ReleaseAsRecord(&mut self) -> CpuPaintRecord {
         let ops = std::mem::take(self.converted_mut());
         let metadata = std::mem::replace(
             &mut self.metadata,
@@ -853,15 +895,15 @@ impl<R: RecordSkiaBackend> DisplayPaintOpBuffer<CpuPaintTypes<R>> for CpuPaintOp
     }
 }
 
-struct Matrix44Ref<'a, R: RecordSkiaBackend>(&'a Transform<R>);
-impl<R: RecordSkiaBackend> crate::geometry::Matrix44 for Matrix44Ref<'_, R> {
+struct Matrix44Ref<'a>(&'a Transform);
+impl crate::geometry::Matrix44 for Matrix44Ref<'_> {
     fn rc(&self, row: usize, col: usize) -> f32 {
         self.0.as_source().rc(row, col) as f32
     }
 }
 
 
-impl<R: RecordSkiaBackend> Clone for CpuPaintOp<R> {
+impl Clone for CpuPaintOp {
     fn clone(&self) -> Self {
         match self {
             Self::Atom(source) => Self::Atom(source.clone()),
@@ -937,11 +979,11 @@ impl<R: RecordSkiaBackend> Clone for CpuPaintOp<R> {
         }
     }
 }
-impl<R: RecordSkiaBackend> CpuPaintOpBuffer<R> {
+impl CpuPaintOpBuffer {
     /// Source PaintOpBuffer::DeepCopyAsRecord explicitly creates a new converted
     /// operation owner. PaintRecord record leases keep their original producer Arc;
     /// this does not clone a PaintArtifact, source item or property tree.
-    pub fn DeepCopyAsRecord(&self) -> CpuPaintRecord<R> {
+    pub fn DeepCopyAsRecord(&self) -> CpuPaintRecord {
         let storage = match &self.storage {
             CpuPaintStorage::PaintRecord(r) => CpuPaintStorage::PaintRecord(r.clone()),
             CpuPaintStorage::Converted(ops) => CpuPaintStorage::Converted(ops.clone()),
@@ -952,7 +994,7 @@ impl<R: RecordSkiaBackend> CpuPaintOpBuffer<R> {
             values: self.values.clone(),
         }))
     }
-    pub fn RetainOpAt(&self, index: usize) -> CpuPaintOp<R> {
+    pub fn RetainOpAt(&self, index: usize) -> CpuPaintOp {
         match &self.storage {
             CpuPaintStorage::Converted(ops) => ops[index].clone(),
             CpuPaintStorage::PaintRecord(record) => {
@@ -974,16 +1016,16 @@ impl<R: RecordSkiaBackend> CpuPaintOpBuffer<R> {
     }
 }
 
-impl<R: RecordSkiaBackend> Copy for CpuPaintOpRef<'_, R> {}
-impl<R: RecordSkiaBackend> Clone for CpuPaintOpRef<'_, R> {
+impl Copy for CpuPaintOpRef<'_> {}
+impl Clone for CpuPaintOpRef<'_> {
     fn clone(&self) -> Self {
         *self
     }
 }
-impl<R: RecordSkiaBackend> paint_artifact::cc::paint::paint_op_buffer_iterator::PaintOpBufferView
-    for CpuPaintOpBuffer<R>
+impl paint_artifact::cc::paint::paint_op_buffer_iterator::PaintOpBufferView
+    for CpuPaintOpBuffer
 {
-    type Op<'a> = CpuPaintOpRef<'a, R>;
+    type Op<'a> = CpuPaintOpRef<'a>;
     fn Used(&self) -> usize {
         self.size()
     }
@@ -1001,10 +1043,10 @@ impl<R: RecordSkiaBackend> paint_artifact::cc::paint::paint_op_buffer_iterator::
         offset + 1
     }
 }
-impl<'a, R: RecordSkiaBackend> paint_artifact::cc::paint::paint_op_buffer_iterator::PaintOpView<'a>
-    for CpuPaintOpRef<'a, R>
+impl<'a> paint_artifact::cc::paint::paint_op_buffer_iterator::PaintOpView<'a>
+    for CpuPaintOpRef<'a>
 {
-    type Buffer = CpuPaintOpBuffer<R>;
+    type Buffer = CpuPaintOpBuffer;
     fn GetType(self) -> paint_artifact::cc::paint::paint_op_buffer_iterator::PaintOpType {
         use paint_artifact::cc::paint::paint_op_buffer_iterator::PaintOpType as T;
         use paint_artifact::paint_op::PaintOpType as N;
@@ -1163,8 +1205,8 @@ impl<'a, R: RecordSkiaBackend> paint_artifact::cc::paint::paint_op_buffer_iterat
         }
     }
 }
-impl<R: RecordSkiaBackend> DisplayPlaybackItem
-    for paint_artifact::cc::paint::paint_op_buffer_iterator::PlaybackItem<CpuPaintOpRef<'_, R>>
+impl DisplayPlaybackItem
+    for paint_artifact::cc::paint::paint_op_buffer_iterator::PlaybackItem<CpuPaintOpRef<'_>>
 {
     fn AdditionalOpCount(&self) -> usize {
         match self.op {
@@ -1176,8 +1218,8 @@ impl<R: RecordSkiaBackend> DisplayPlaybackItem
     }
 }
 
-impl<R: RecordSkiaBackend> CpuPaintOp<R> {
-    pub fn AsRef(&self) -> CpuPaintOpRef<'_, R> {
+impl CpuPaintOp {
+    pub fn AsRef(&self) -> CpuPaintOpRef<'_> {
         match self {
             Self::Atom(source) => CpuPaintOpRef::PaintRecord {
                 op: source.op(),

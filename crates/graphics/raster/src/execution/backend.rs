@@ -10,13 +10,7 @@
 
 use super::*;
 
-pub(super) type PlatformRasterPlayback<'request, 'image> = RasterPlayback<
-    'request,
-    RasterSourceStorage<SkRegion>,
-    RasterTransform,
-    RasterImageProviderRef<'image, SkRegion>,
-    ScrollOffsetMap,
->;
+pub(super) type PlatformRasterPlayback<'request, 'image> = RasterPlayback<'request, 'image>;
 
 /// Engine-owned storage admitted for one raster invocation. The bytes have no
 /// immutable readers while this value exists; a backend receives only an
@@ -96,7 +90,7 @@ pub(super) trait RasterBackend: Send + Sync {
     ) -> io::Result<Option<image_resource::ImmutableImageBitmap>>;
     fn RasterDragImage(
         &self,
-        record: &cc_paint::CpuPaintRecord<cc_paint::skia_region::SkRegion>,
+        record: &cc_paint::CpuPaintRecord,
         layout_size: (f64, f64),
         paint_offset: (f64, f64),
         scale: f32,

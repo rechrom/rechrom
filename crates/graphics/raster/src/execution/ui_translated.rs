@@ -41,7 +41,7 @@ struct Source<'a> {
     pixels: Option<&'a [u8]>,
     row_bytes: usize,
 }
-impl<'a> HostUISourceBitmap<'a, UIImageInfo, UIImage> for Source<'a> {
+impl<'a> HostUISourceBitmap<'a> for Source<'a> {
     fn setInfo(&mut self, info: UIImageInfo, row_bytes: usize) {
         self.info = Some(info);
         self.row_bytes = row_bytes;
@@ -114,7 +114,7 @@ impl Canvas<'_> {
         value
     }
 }
-impl HostUICanvas<UIImageInfo, UIImage> for Canvas<'_> {
+impl HostUICanvas for Canvas<'_> {
     fn writePixels(&mut self, info: &UIImageInfo, pixels: &[u8], row_bytes: usize, x: i32, y: i32) {
         let source_info = image_info(info.size);
         self.with_target(|target| unsafe {
@@ -152,7 +152,7 @@ impl HostUICanvas<UIImageInfo, UIImage> for Canvas<'_> {
 struct Surface<'a> {
     canvas: UICanvas<'a>,
 }
-impl<'a> HostUISurface<UIImageInfo, UIImage> for Surface<'a> {
+impl<'a> HostUISurface for Surface<'a> {
     type Canvas = UICanvas<'a>;
     fn getCanvas(&mut self) -> &mut Self::Canvas {
         &mut self.canvas

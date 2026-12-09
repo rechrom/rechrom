@@ -126,10 +126,10 @@ impl CpuDecodedImageLease for ImageLease {
 pub(super) struct CanvasImageProvider<'a> {
     pub(super) frames: Option<&'a BTreeMap<i32, usize>>,
     pub(super) error: Option<io::Error>,
-    pub(super) values: Arc<dyn cc_paint::CpuPaintValueServices<SkRegion>>,
+    pub(super) values: Arc<dyn cc_paint::CpuPaintValueServices>,
 }
-impl CpuImageProvider<SkRegion> for CanvasImageProvider<'_> {
-    fn GetRasterContent(&mut self, image: &CpuDrawImage) -> CpuScopedRasterResult<SkRegion> {
+impl CpuImageProvider for CanvasImageProvider<'_> {
+    fn GetRasterContent(&mut self, image: &CpuDrawImage) -> CpuScopedRasterResult {
         if let Some(record) = image.image.0.GetPaintRecord() {
             return CpuScopedRasterResult::Record(CpuPaintRecord::from_source(
                 record.record,

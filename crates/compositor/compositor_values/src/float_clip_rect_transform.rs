@@ -1,10 +1,10 @@
 //! Thin native gfx value operations for the source FloatClipRect owner.
 //! Moved from compositor/src/runtime/paint/geometry_values.rs with the
 //! Transform value it implements (coherence: the trait is Paint's).
-use crate::transform::{RoundedRectTransformBackend, Transform};
+use crate::transform::Transform;
 use compositor_tree::geometry::{RectF, Vector2dF};
 use paint_artifact::geometry_mapper_source::traits::FloatClipRectTransform;
-impl<R: RoundedRectTransformBackend> FloatClipRectTransform for Transform<R> {
+impl FloatClipRectTransform for Transform {
     fn IsIdentityOr2dTranslation(&self) -> bool {
         // Same predicate as the compositor's ConversionTransform impl.
         self.as_source().IsIdentityOrTranslation() && self.as_source().rc(2, 3) == 0.

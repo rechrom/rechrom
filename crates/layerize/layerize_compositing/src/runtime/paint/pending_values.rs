@@ -23,7 +23,7 @@ fn metadata(chunk: &PaintChunk) -> &paint::artifact::PaintChunkCompositorData {
 #[derive(Clone)]
 pub struct CanvasChildPaintRecord {
     pub state: Arc<paint_property_tree::PaintCanvasChildState>,
-    pub record: CpuPaintRecord<SkRegion>,
+    pub record: CpuPaintRecord,
 }
 /// PaintChunk::background_color (paint_chunk.h:159-160).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

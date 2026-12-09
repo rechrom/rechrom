@@ -50,8 +50,8 @@ pub trait PictureLayerImplTarget: MainLayerImpl {
     fn SetIsBackdropFilterMask(&mut self, value: bool, tree: &mut Self::ImplContext<'_>);
     fn StageNewRasterSourceForCommit(
         &mut self,
-        source: Arc<RasterSourceStorage<SkRegion>>,
-        invalidation: Region<SkRegion>,
+        source: Arc<RasterSourceStorage>,
+        invalidation: Region,
     );
     fn set_should_batch_updated_tiles(&mut self);
 }
@@ -73,7 +73,7 @@ pub struct PictureLayer {
     recording_source_: ProtectedSequenceWritable<Option<RecordingSource>>,
     instrumentation_object_tracker_: ProtectedSequenceForbidden<Option<ObjectTracker>>,
     last_updated_invalidation_:
-        ProtectedSequenceWritable<Option<Region<SkRegion>>>,
+        ProtectedSequenceWritable<Option<Region>>,
     update_source_frame_number_: ProtectedSequenceReadable<i32>,
 }
 impl PictureLayer {
@@ -144,7 +144,7 @@ impl PictureLayer {
     }
     // Source: cc/layers/picture_layer.h:71;
     //         cc/layers/picture_layer.cc:76-78.
-    fn CreateRasterSource(&self, c: &mut LayerContext<'_>) -> Arc<RasterSourceStorage<SkRegion>> {
+    fn CreateRasterSource(&self, c: &mut LayerContext<'_>) -> Arc<RasterSourceStorage> {
         let source = {
             let recording = self.GetRecordingSourceForTesting(c);
             recording.CreateRasterSource()
@@ -433,7 +433,7 @@ impl LayerObject for PictureLayer {
         if self.base_.transform_tree_index(c) == kInvalidPropertyNodeId {
             return;
         }
-        let mut inverse = Transform::<SkRegion>::default();
+        let mut inverse = Transform::default();
         if !PropertyTreeTransform::GetInverse(&self.base_.ScreenSpaceTransform(c), &mut inverse) {
             return;
         }
@@ -454,7 +454,7 @@ impl LayerObject for PictureLayer {
             {
                 return;
             }
-            let mut inverse_outer = Transform::<SkRegion>::default();
+            let mut inverse_outer = Transform::default();
             if !PropertyTreeTransform::GetInverse(
                 &outer.WithSourceRef(c, |object, c| object.base().ScreenSpaceTransform(c)),
                 &mut inverse_outer,

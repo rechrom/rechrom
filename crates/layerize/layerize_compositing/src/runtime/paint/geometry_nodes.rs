@@ -18,7 +18,7 @@ fn rect(value: paint_artifact::PaintRect) -> Rect {
     ))
 }
 impl TransformCacheNode for TransformNode {
-    type Matrix = Transform<SkRegion>;
+    type Matrix = Transform;
     fn NodeArc(&self) -> Arc<paint_property_tree::TransformPaintPropertyNode> {
         self.as_arc().clone()
     }
@@ -118,7 +118,7 @@ impl GeometryMapperNode for TransformNode {
             self.node().Origin(a) == [0.; 3]
         })
     }
-    fn Matrix(&self) -> Transform<SkRegion> {
+    fn Matrix(&self) -> Transform {
         read(|a| {
             Transform::FromColMajor(&self.node().Matrix(a).values)
         })

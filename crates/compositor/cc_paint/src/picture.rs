@@ -4,7 +4,7 @@
 //! (commit/paint/picture.rs).
 use super::{display_item_list::DisplayItemList, CpuPaintTypes};
 
-pub type ContentDisplayItemList<R> = DisplayItemList<CpuPaintTypes<R>>;
+pub type ContentDisplayItemList = DisplayItemList<CpuPaintTypes>;
 pub use super::CpuDrawImage as DrawImage;
 pub use super::CpuFilterQuality as FilterQuality;
 pub use super::node_info::NodeInfo;

@@ -22,7 +22,7 @@ pub use cc_raster::raster_source::{PartialRasterFullReplay, RasterSourceStorage}
 use std::sync::{Arc, RwLock};
 
 /// The recorded cc::DisplayItemList (cc/paint/display_item_list.h:44-287).
-pub type DisplayItemList = ContentDisplayItemList<SkRegion>;
+pub type DisplayItemList = ContentDisplayItemList;
 
 // Source: cc/layers/recording_source.cc:18-24.
 const kMaxOpsToAnalyzeForLayer: usize = 10;
@@ -60,7 +60,7 @@ pub struct RecordingSource {
     display_list_: Option<Arc<DisplayItemList>>,
     recording_scale_factor_: f32,
     directly_composited_image_info_: Option<DirectlyCompositedImageInfo>,
-    invalidation_: InvalidationRegion<SkRegion>,
+    invalidation_: InvalidationRegion,
     full_replays_for_partial_raster_: Vec<PartialRasterFullReplay>,
 }
 
@@ -99,7 +99,7 @@ impl RecordingSource {
         layer_size: Size,
         recording_scale_factor: f32,
         client: &mut dyn ContentLayerClient<DisplayItemList, LayerContext<'c>>,
-        invalidation: &mut Region<SkRegion>,
+        invalidation: &mut Region,
         context: &mut LayerContext<'c>,
     ) -> bool {
         self.invalidation_.Swap(invalidation);
@@ -225,7 +225,7 @@ impl RecordingSource {
     // its friend constructor RasterSource(const RecordingSource*)
     // (cc/raster/raster_source.cc:26-40): the immutable metadata values the
     // recording owns; the display-list lease stays shared.
-    pub fn CreateRasterSource(&self) -> Arc<RasterSourceStorage<SkRegion>> {
+    pub fn CreateRasterSource(&self) -> Arc<RasterSourceStorage> {
         if { static ENV_SWITCH: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *ENV_SWITCH.get_or_init(|| std::env::var_os("RECHROM_TRACE_PARTIAL_RASTER").is_some()) } {
             eprintln!(
                 "partial-full-replay-source count={} requires_clear={}",
@@ -272,7 +272,7 @@ impl RecordingSource {
         &self,
         old_recorded_bounds: Rect,
         new_recorded_bounds: Rect,
-        invalidation: &mut Region<SkRegion>,
+        invalidation: &mut Region,
     ) {
         let mut newly_exposed_region = Region::new(new_recorded_bounds);
         newly_exposed_region.Subtract(&old_recorded_bounds);

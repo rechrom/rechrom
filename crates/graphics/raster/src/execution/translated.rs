@@ -127,7 +127,7 @@ enum RecordShaderCacheValue {
 }
 
 struct RecordShaderCacheEntry {
-    record: CpuPaintRecord<SkRegion>,
+    record: CpuPaintRecord,
     key: RecordShaderCacheKey,
     value: RecordShaderCacheValue,
     bytes: usize,
@@ -165,7 +165,7 @@ impl RecordShaderCache {
         }
     }
 
-    fn same_record(a: &CpuPaintRecord<SkRegion>, b: &CpuPaintRecord<SkRegion>) -> bool {
+    fn same_record(a: &CpuPaintRecord, b: &CpuPaintRecord) -> bool {
         match (a.buffer(), b.buffer()) {
             (Some(a), Some(b)) => std::ptr::eq(a, b),
             _ => false,
@@ -174,7 +174,7 @@ impl RecordShaderCache {
 
     fn acquire(
         &self,
-        record: &CpuPaintRecord<SkRegion>,
+        record: &CpuPaintRecord,
         key: RecordShaderCacheKey,
         bytes: usize,
     ) -> io::Result<RecordShaderCacheAcquire> {
@@ -226,7 +226,7 @@ impl RecordShaderCache {
 
     fn complete(
         &self,
-        record: &CpuPaintRecord<SkRegion>,
+        record: &CpuPaintRecord,
         key: RecordShaderCacheKey,
         value: Arc<CachedRecordShaderPixels>,
     ) -> io::Result<()> {
@@ -264,7 +264,7 @@ impl RecordShaderCache {
         Ok(())
     }
 
-    fn fail(&self, record: &CpuPaintRecord<SkRegion>, key: RecordShaderCacheKey) -> io::Result<()> {
+    fn fail(&self, record: &CpuPaintRecord, key: RecordShaderCacheKey) -> io::Result<()> {
         let mut state = self
             .state
             .lock()
@@ -1832,7 +1832,7 @@ fn gradient_shader(
     result.ok_or_else(|| io::Error::other("translated Skia rejected gradient shader"))
 }
 
-fn generated_shader_paint(flags: &CpuPaintFlags<SkRegion>, alpha: f32) -> io::Result<SkPaint> {
+fn generated_shader_paint(flags: &CpuPaintFlags, alpha: f32) -> io::Result<SkPaint> {
     let Some(shader) = &flags.shader else {
         return converted_paint(flags, alpha);
     };
@@ -1864,7 +1864,7 @@ fn generated_shader_paint(flags: &CpuPaintFlags<SkRegion>, alpha: f32) -> io::Re
     Ok(paint)
 }
 
-fn converted_paint_core(flags: &CpuPaintFlags<SkRegion>, alpha: f32) -> SkPaint {
+fn converted_paint_core(flags: &CpuPaintFlags, alpha: f32) -> SkPaint {
     let mut paint = SkPaint::default();
     let source = flags.getColor4f();
     paint.setColor4f(
@@ -1898,7 +1898,7 @@ fn converted_paint_core(flags: &CpuPaintFlags<SkRegion>, alpha: f32) -> SkPaint 
     paint
 }
 
-fn converted_paint(flags: &CpuPaintFlags<SkRegion>, alpha: f32) -> io::Result<SkPaint> {
+fn converted_paint(flags: &CpuPaintFlags, alpha: f32) -> io::Result<SkPaint> {
     if flags.shader.is_some()
         || flags.image_filter.is_some()
         || flags.color_filter.is_some()
@@ -1912,7 +1912,7 @@ fn converted_paint(flags: &CpuPaintFlags<SkRegion>, alpha: f32) -> io::Result<Sk
     Ok(converted_paint_core(flags, alpha))
 }
 
-fn converted_restore_paint(flags: &CpuPaintFlags<SkRegion>, alpha: f32) -> io::Result<SkPaint> {
+fn converted_restore_paint(flags: &CpuPaintFlags, alpha: f32) -> io::Result<SkPaint> {
     if flags.shader.is_some() || flags.looper.is_some() {
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,
@@ -4303,7 +4303,7 @@ impl<'target, 'pixels> TranslatedCanvas<'target, 'pixels> {
         &mut self,
         command: &DrawCommand,
         record: &PaintRecord,
-        provider: &mut dyn cc_paint::CpuImageProvider<SkRegion>,
+        provider: &mut dyn cc_paint::CpuImageProvider,
     ) -> io::Result<bool> {
         let Some(draw_image) = provider_draw_image(command, record, &self.target.local_to_device())
         else {
@@ -4444,7 +4444,7 @@ impl<'target, 'pixels> TranslatedCanvas<'target, 'pixels> {
         &mut self,
         command: &DrawCommand,
         record: &PaintRecord,
-        provider: &mut dyn cc_paint::CpuImageProvider<SkRegion>,
+        provider: &mut dyn cc_paint::CpuImageProvider,
     ) -> io::Result<bool> {
         let tile_rect = if command.tile_rect.width > 0. && command.tile_rect.height > 0. {
             command.tile_rect
@@ -4575,7 +4575,7 @@ impl<'target, 'pixels> TranslatedCanvas<'target, 'pixels> {
         resources: &ResourceContext<'_>,
         alpha: f32,
         record: Option<&PaintRecord>,
-        params: Option<&mut RasterPlaybackParams<'_, SkRegion>>,
+        params: Option<&mut RasterPlaybackParams<'_>>,
     ) {
         if item.r#type == paint_artifact::paint_op::PaintOpType::kCustomData {
             if let Err(error) = self.replay_canvas_custom_data(item.custom_data_id) {
@@ -4716,7 +4716,7 @@ impl<'target, 'pixels> TranslatedCanvas<'target, 'pixels> {
         &mut self,
         outer: &gfx::geometry::RRectF,
         inner: Option<&gfx::geometry::RRectF>,
-        flags: &CpuPaintFlags<SkRegion>,
+        flags: &CpuPaintFlags,
         alpha: f32,
     ) {
         if flags.shader.is_some() || flags.image_filter.is_some() || flags.color_filter.is_some() {
@@ -5236,14 +5236,14 @@ impl<'target, 'pixels> TranslatedCanvas<'target, 'pixels> {
     fn draw_record_shader_rect(
         &mut self,
         destination: &gfx::geometry::RectF,
-        flags: &CpuPaintFlags<SkRegion>,
+        flags: &CpuPaintFlags,
         folded_alpha: f32,
-        record: &CpuPaintRecord<SkRegion>,
+        record: &CpuPaintRecord,
         tile_rect: &gfx::geometry::RectF,
         tile_mode_x: paint_artifact::cc::paint::tile_mode::TileMode,
         tile_mode_y: paint_artifact::cc::paint::tile_mode::TileMode,
         local_matrix: Option<&viz_common::FrameTransform>,
-        params: &mut RasterPlaybackParams<'_, SkRegion>,
+        params: &mut RasterPlaybackParams<'_>,
     ) -> io::Result<()> {
         if flags.image_filter.is_some() || flags.color_filter.is_some() || flags.looper.is_some() {
             return Err(io::Error::new(
@@ -6405,8 +6405,8 @@ impl<'target, 'pixels> TranslatedCanvas<'target, 'pixels> {
 
     fn record(
         &mut self,
-        record: &CpuPaintRecord<SkRegion>,
-        params: &mut RasterPlaybackParams<'_, SkRegion>,
+        record: &CpuPaintRecord,
+        params: &mut RasterPlaybackParams<'_>,
     ) {
         if let Some(buffer) = record.buffer() {
             self.Playback(buffer, params, true, None);
@@ -6481,11 +6481,11 @@ impl paint_artifact::cc::paint::draw_looper::LooperCanvas for TranslatedCanvas<'
     }
 }
 
-impl CpuPaintCanvas<SkRegion> for TranslatedCanvas<'_, '_> {
+impl CpuPaintCanvas for TranslatedCanvas<'_, '_> {
     fn Playback(
         &mut self,
-        buffer: &CpuPaintOpBuffer<SkRegion>,
-        params: &mut RasterPlaybackParams<'_, SkRegion>,
+        buffer: &CpuPaintOpBuffer,
+        params: &mut RasterPlaybackParams<'_>,
         local_ctm: bool,
         offsets: Option<&[usize]>,
     ) {
@@ -7112,7 +7112,7 @@ impl CpuPaintCanvas<SkRegion> for TranslatedCanvas<'_, '_> {
 /// independent of [`RasterEngine`] and does not allocate, publish or retain a
 /// tile resource.
 pub fn ReplayDisplayItemListIntoTranslatedTarget(
-    list: &ContentDisplayItemList<SkRegion>,
+    list: &ContentDisplayItemList,
     nearest: bool,
     scrolls: &ScrollOffsetMap,
     opacity: f32,
@@ -7296,7 +7296,7 @@ impl RasterBackend for TranslatedSkiaBackend {
 
     fn RasterDragImage(
         &self,
-        record: &cc_paint::CpuPaintRecord<cc_paint::skia_region::SkRegion>,
+        record: &cc_paint::CpuPaintRecord,
         layout_size: (f64, f64),
         paint_offset: (f64, f64),
         scale: f32,

@@ -7,7 +7,7 @@ use super::image_metadata::*;
 use crate::{
     geometry::{Path as _, Rect, RectF, ToEnclosingRect, Vector2dF},
     rtree::RTree,
-    skia_region::SkRegion,
+
 };
 use compositor_values::prioritized_tile::ScrollOffsetMap;
 
@@ -448,7 +448,7 @@ impl MapCanvas {
     }
     fn clip_path(
         &mut self,
-        path: &<SkRegion as crate::skia_backend::RecordSkiaBackend>::Path,
+        path: &crate::skia_region::SkPath,
         difference: bool,
         aa: bool,
     ) {
@@ -520,20 +520,20 @@ fn actual_shader_images(s: MapShader<'_>, visit: &mut dyn FnMut(&PaintRecord, u6
         }
     }
 }
-impl DiscardableImageBackend<CpuPaintOpBuffer<SkRegion>> for CpuDiscardableBackend {
+impl DiscardableImageBackend<CpuPaintOpBuffer> for CpuDiscardableBackend {
     type TraceScope = PaintTraceScope;
     type Canvas = MapCanvas;
-    type Flags<'a> = CpuPaintOpRef<'a, SkRegion>;
+    type Flags<'a> = CpuPaintOpRef<'a>;
     type Shader<'a> = MapShader<'a>;
     type Filter<'a> = &'a dyn paint_artifact::cc::paint::filter_operation::PaintFilter;
     type SkottieImages<'a> = std::iter::Empty<(CpuPaintImage, CpuFilterQuality)>;
     fn MakeNoDrawCanvas(&self, r: ImageRectValue) -> MapCanvas {
         make_canvas(r.0)
     }
-    fn HasDiscardableImages(&self, b: &CpuPaintOpBuffer<SkRegion>) -> bool {
+    fn HasDiscardableImages(&self, b: &CpuPaintOpBuffer) -> bool {
         b.canonical_metadata().has_discardable_images()
     }
-    fn OpHasDiscardableImages(&self, op: CpuPaintOpRef<'_, SkRegion>) -> bool {
+    fn OpHasDiscardableImages(&self, op: CpuPaintOpRef<'_>) -> bool {
         match op {
             CpuPaintOpRef::Converted(CpuPaintOp::DrawRecord(r)) => {
                 r.buffer().is_some_and(|b| self.HasDiscardableImages(b))
@@ -558,7 +558,7 @@ impl DiscardableImageBackend<CpuPaintOpBuffer<SkRegion>> for CpuDiscardableBacke
     }
     fn RasterState(
         &self,
-        op: CpuPaintOpRef<'_, SkRegion>,
+        op: CpuPaintOpRef<'_>,
         c: &mut MapCanvas,
         original: &ImageMapMatrix,
     ) {
@@ -566,7 +566,7 @@ impl DiscardableImageBackend<CpuPaintOpBuffer<SkRegion>> for CpuDiscardableBacke
     }
     fn ComputePaintRect(
         &self,
-        op: CpuPaintOpRef<'_, SkRegion>,
+        op: CpuPaintOpRef<'_>,
         clip: ImageRectValue,
         ctm: &ImageMapMatrix,
     ) -> ImageRectValue {
@@ -578,7 +578,7 @@ impl DiscardableImageBackend<CpuPaintOpBuffer<SkRegion>> for CpuDiscardableBacke
             },
         ))
     }
-    fn Flags<'a>(&'a self, op: CpuPaintOpRef<'a, SkRegion>) -> Self::Flags<'a> {
+    fn Flags<'a>(&'a self, op: CpuPaintOpRef<'a>) -> Self::Flags<'a> {
         op
     }
     fn FlagShader<'a>(&'a self, op: Self::Flags<'a>) -> Option<MapShader<'a>> {
@@ -616,7 +616,7 @@ impl DiscardableImageBackend<CpuPaintOpBuffer<SkRegion>> for CpuDiscardableBacke
     fn PreserveDiscardableImageMapQuality(&self) -> bool {
         true
     }
-    fn Image<'a>(&'a self, op: CpuPaintOpRef<'a, SkRegion>) -> CpuPaintImage {
+    fn Image<'a>(&'a self, op: CpuPaintOpRef<'a>) -> CpuPaintImage {
         match op {
             CpuPaintOpRef::PaintRecord { op, record } => {
                 CpuPaintImage::FromPaintResource(record, op.resource_id)
@@ -626,7 +626,7 @@ impl DiscardableImageBackend<CpuPaintOpBuffer<SkRegion>> for CpuDiscardableBacke
             _ => unreachable!("source image subtype"),
         }
     }
-    fn ImageQuality(&self, op: CpuPaintOpRef<'_, SkRegion>) -> CpuFilterQuality {
+    fn ImageQuality(&self, op: CpuPaintOpRef<'_>) -> CpuFilterQuality {
         if let Some(f) = super::metadata::flags(op) {
             return match f.getFilterQuality() {
                 paint_artifact::cc::paint::paint_flags::FilterQuality::kNone => CpuFilterQuality::kNone,
@@ -648,7 +648,7 @@ impl DiscardableImageBackend<CpuPaintOpBuffer<SkRegion>> for CpuDiscardableBacke
             _ => unreachable!("source flags subtype"),
         }
     }
-    fn ImageSourceRect(&self, op: CpuPaintOpRef<'_, SkRegion>) -> ImageFloatRectValue {
+    fn ImageSourceRect(&self, op: CpuPaintOpRef<'_>) -> ImageFloatRectValue {
         ImageFloatRectValue(match op {
             CpuPaintOpRef::PaintRecord { op, .. } => RectF::FromXYWH(
                 op.source_rect.x as f32,
@@ -659,7 +659,7 @@ impl DiscardableImageBackend<CpuPaintOpBuffer<SkRegion>> for CpuDiscardableBacke
             _ => unreachable!("source image subtype"),
         })
     }
-    fn ImageDestinationRect(&self, op: CpuPaintOpRef<'_, SkRegion>) -> ImageFloatRectValue {
+    fn ImageDestinationRect(&self, op: CpuPaintOpRef<'_>) -> ImageFloatRectValue {
         ImageFloatRectValue(match op {
             CpuPaintOpRef::PaintRecord { op, .. } => RectF::FromXYWH(
                 op.rect.x as f32,
@@ -670,16 +670,16 @@ impl DiscardableImageBackend<CpuPaintOpBuffer<SkRegion>> for CpuDiscardableBacke
             _ => unreachable!("source image subtype"),
         })
     }
-    fn SkottieImages<'a>(&'a self, _: CpuPaintOpRef<'a, SkRegion>) -> Self::SkottieImages<'a> {
+    fn SkottieImages<'a>(&'a self, _: CpuPaintOpRef<'a>) -> Self::SkottieImages<'a> {
         unreachable!("this CPU family has no Skottie op")
     }
-    fn SkottieSize(&self, _: CpuPaintOpRef<'_, SkRegion>) -> ImageFloatRectValue {
+    fn SkottieSize(&self, _: CpuPaintOpRef<'_>) -> ImageFloatRectValue {
         unreachable!("no Skottie subtype")
     }
     fn ScrollingBuffer<'a>(
         &'a self,
-        op: CpuPaintOpRef<'a, SkRegion>,
-    ) -> &'a CpuPaintOpBuffer<SkRegion> {
+        op: CpuPaintOpRef<'a>,
+    ) -> &'a CpuPaintOpBuffer {
         match op {
             CpuPaintOpRef::Converted(CpuPaintOp::DrawScrollingContents { list, .. }) => {
                 list.paint_op_buffer()
@@ -689,7 +689,7 @@ impl DiscardableImageBackend<CpuPaintOpBuffer<SkRegion>> for CpuDiscardableBacke
     }
     fn ScrollingOffset(
         &self,
-        op: CpuPaintOpRef<'_, SkRegion>,
+        op: CpuPaintOpRef<'_>,
         offsets: &ScrollOffsetMap,
     ) -> (f32, f32) {
         match op {
@@ -792,7 +792,7 @@ impl DiscardableImageBackend<CpuPaintOpBuffer<SkRegion>> for CpuDiscardableBacke
             "animated pattern records require their actual timeline/record owner and are rejected before PAC"
         )
     }
-    fn ShaderRecord<'a>(&'a self, _: MapShader<'a>) -> &'a CpuPaintOpBuffer<SkRegion> {
+    fn ShaderRecord<'a>(&'a self, _: MapShader<'a>) -> &'a CpuPaintOpBuffer {
         unreachable!("no accepted animated pattern owner")
     }
     fn ShaderSetHasAnimatedImages(&self, _: MapShader<'_>, _: bool) {
@@ -846,7 +846,7 @@ pub struct CpuDiscardableImageMapOwner {
 }
 
 struct PaintRectProjection<'a> {
-    op: CpuPaintOpRef<'a, SkRegion>,
+    op: CpuPaintOpRef<'a>,
     clip: Rect,
     ctm: &'a ImageMapMatrix,
 }
@@ -994,7 +994,7 @@ impl paint_artifact::cc::paint::paint_op::PaintRectBackend for PaintRectProjecti
 }
 impl CpuDiscardableImageMapOwner {
     pub fn Generate(
-        buffer: &CpuPaintOpBuffer<SkRegion>,
+        buffer: &CpuPaintOpBuffer,
         bounds: Rect,
         offsets: &ScrollOffsetMap,
         decoding: Option<&mut BTreeMap<PaintImageId, ImageDecodingMode>>,
@@ -1052,7 +1052,7 @@ impl CpuDiscardableImageMapValue for CpuDiscardableImageMapOwner {
 
 /// Actual SkNoDrawCanvas state operations shared by analysis and recording.
 pub fn raster_state(
-    op: CpuPaintOpRef<'_, SkRegion>,
+    op: CpuPaintOpRef<'_>,
     c: &mut MapCanvas,
     _original: &ImageMapMatrix,
 ) {
@@ -1098,7 +1098,7 @@ pub fn raster_state(
                     op.even_odd,
                     Default::default(),
                 );
-                let mut p = <SkRegion as crate::skia_backend::RecordSkiaBackend>::FromPaintPath(
+                let mut p = crate::skia_backend::FromPaintPath(
                     p.single_path().unwrap(),
                 );
                 if p.is_inverse_fill_type() != op.inverse_winding {

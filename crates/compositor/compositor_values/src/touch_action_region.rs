@@ -2,67 +2,37 @@
 
 use crate::touch_action::TouchAction;
 use compositor_tree::geometry::Rect;
+use compositor_tree::region::Region;
 use std::collections::BTreeMap;
 
-pub trait TouchRegion: Clone + Default {
-    fn Empty() -> &'static Self;
-    fn UnionRect(&mut self, rect: &Rect);
-    fn UnionRegion(&mut self, other: &Self);
-    fn Intersects(&self, rect: &Rect) -> bool;
-    fn Equals(&self, other: &Self) -> bool;
-}
-
-impl<B: compositor_tree::region_backend::SkRegionBackend> TouchRegion
-    for compositor_tree::region::Region<B>
-{
-    fn Empty() -> &'static Self {
-        compositor_tree::region::Region::Empty()
-    }
-
-    fn UnionRect(&mut self, rect: &Rect) {
-        self.Union(rect);
-    }
-
-    fn UnionRegion(&mut self, other: &Self) {
-        self.Union(other);
-    }
-
-    fn Intersects(&self, rect: &Rect) -> bool {
-        self.Intersects(rect)
-    }
-
-    fn Equals(&self, other: &Self) -> bool {
-        self.Equals(other)
-    }
-}
-
 #[derive(Clone, Default)]
-pub struct TouchActionRegion<R: TouchRegion> {
-    map_: BTreeMap<TouchAction, R>,
+// Source: cc/layers/touch_action_region.h
+pub struct TouchActionRegion {
+    map_: BTreeMap<TouchAction, Region>,
 }
 
-impl<R: TouchRegion + 'static> TouchActionRegion<R> {
+impl TouchActionRegion {
     pub fn new() -> Self {
         Self::default()
     }
 
     pub fn Union(&mut self, touch_action: TouchAction, rect: &Rect) {
-        self.map_.entry(touch_action).or_default().UnionRect(rect);
+        self.map_.entry(touch_action).or_default().Union(rect);
     }
 
-    pub fn GetAllRegions(&self) -> R {
-        let mut all_regions = R::default();
+    pub fn GetAllRegions(&self) -> Region {
+        let mut all_regions = Region::default();
         for region in self.map_.values() {
-            all_regions.UnionRegion(region);
+            all_regions.Union(region);
         }
         all_regions
     }
 
-    pub fn GetRegionForTouchAction(&self, touch_action: TouchAction) -> &R {
-        self.map_.get(&touch_action).unwrap_or_else(|| R::Empty())
+    pub fn GetRegionForTouchAction(&self, touch_action: TouchAction) -> &Region {
+        self.map_.get(&touch_action).unwrap_or_else(|| Region::Empty())
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = (&TouchAction, &R)> {
+    pub fn iter(&self) -> impl Iterator<Item = (&TouchAction, &Region)> {
         self.map_.iter()
     }
 
@@ -87,7 +57,7 @@ impl<R: TouchRegion + 'static> TouchActionRegion<R> {
     }
 }
 
-impl<R: TouchRegion + 'static> PartialEq for TouchActionRegion<R> {
+impl PartialEq for TouchActionRegion {
     fn eq(&self, other: &Self) -> bool {
         self.map_.len() == other.map_.len()
             && self.map_.iter().all(|(action, region)| {
@@ -99,4 +69,4 @@ impl<R: TouchRegion + 'static> PartialEq for TouchActionRegion<R> {
     }
 }
 
-impl<R: TouchRegion + 'static> Eq for TouchActionRegion<R> {}
+impl Eq for TouchActionRegion {}

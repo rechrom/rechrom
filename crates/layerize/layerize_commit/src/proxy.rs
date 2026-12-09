@@ -137,7 +137,7 @@ pub struct ProxyImplInit {
     pub owner: u64,
     pub impl_animations: crate::animation_host::AnimationHostOwner,
     pub paint_values:
-        Arc<dyn crate::paint::CpuPaintValueServices<crate::skia_region::SkRegion>>,
+        Arc<dyn crate::paint::CpuPaintValueServices>,
 }
 
 impl ProxyImplInit {
@@ -148,7 +148,7 @@ impl ProxyImplInit {
         id: u64,
         main_animation_host: &crate::animation_host::AnimationHostOwner,
         paint_values: Arc<
-            dyn crate::paint::CpuPaintValueServices<crate::skia_region::SkRegion>,
+            dyn crate::paint::CpuPaintValueServices,
         >,
     ) -> Self {
         Self {

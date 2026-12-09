@@ -95,7 +95,7 @@ pub trait MainLayerImpl: Sized {
     fn NoteLayerPropertyChanged(&mut self, impl_tree: &mut Self::ImplContext<'_>);
     fn SetTouchActionRegion(
         &mut self,
-        value: &TouchActionRegion<Region<SkRegion>>,
+        value: &TouchActionRegion<Region>,
         impl_tree: &mut Self::ImplContext<'_>,
     );
     fn SetContentsOpaque(&mut self, value: bool, impl_tree: &mut Self::ImplContext<'_>);
@@ -116,7 +116,7 @@ pub trait MainLayerImpl: Sized {
     );
     fn SetMainThreadScrollHitTestRegion(
         &mut self,
-        value: &Region<SkRegion>,
+        value: &Region,
         impl_tree: &mut Self::ImplContext<'_>,
     );
     fn SetNonCompositedScrollHitTestRects(
@@ -136,7 +136,7 @@ pub trait MainLayerImpl: Sized {
     );
     fn SetWheelEventHandlerRegion(
         &mut self,
-        value: &Region<SkRegion>,
+        value: &Region,
         impl_tree: &mut Self::ImplContext<'_>,
     );
     fn SetCanvasChildId(&mut self, value: ElementId, impl_tree: &mut Self::ImplContext<'_>);

@@ -26,25 +26,28 @@ impl std::ops::BitOrAssign for HostUISharedImageUsage {
         self.0 |= rhs.0;
     }
 }
-pub trait HostUISourceBitmap<'a, Info, Image> {
-    fn setInfo(&mut self, info: Info, row_bytes: usize);
+// Kept: SkBitmap (ui_resource_bitmap.cc), impl in raster
+pub trait HostUISourceBitmap<'a> {
+    fn setInfo(&mut self, info: UIImageInfo, row_bytes: usize);
     fn setPixels(&mut self, pixels: &'a [u8]);
-    fn asImage(&self) -> Image;
+    fn asImage(&self) -> UIImage;
 }
-pub trait HostUICanvas<Info, Image> {
+// Kept: SkCanvas, impl in raster
+pub trait HostUICanvas {
     // Source dependency: third_party/skia/include/core/SkCanvas.h:384-396.
     fn peekPixels(&self) -> HostUIPixmap<'_>;
-    fn writePixels(&mut self, info: &Info, pixels: &[u8], row_bytes: usize, x: i32, y: i32);
+    fn writePixels(&mut self, info: &UIImageInfo, pixels: &[u8], row_bytes: usize, x: i32, y: i32);
     fn scale(&mut self, x: f32, y: f32);
     fn clearTransparent(&mut self);
-    fn drawImage(&mut self, image: &Image, x: f32, y: f32);
+    fn drawImage(&mut self, image: &UIImage, x: f32, y: f32);
 }
 /// Borrowed native SkPixmap-to-span result. The surface owns its pixels.
 pub struct HostUIPixmap<'a> {
     pub pixels: &'a [u8],
 }
-pub trait HostUISurface<Info, Image> {
-    type Canvas: HostUICanvas<Info, Image>;
+// Kept: SkSurface, impl in raster
+pub trait HostUISurface {
+    type Canvas: HostUICanvas;
     fn getCanvas(&mut self) -> &mut Self::Canvas;
     fn peekPixels(&self) -> HostUIPixmap<'_>;
 }
@@ -60,12 +63,13 @@ pub struct UIImageInfo {
 /// Opaque image owner produced and consumed by the injected raster service.
 /// Compositor retains identity and lifetime only; concrete Skia image types stay
 /// inside the raster package.
+// Kept: sk_sp<SkImage> owned by the raster service, impl in raster
 pub trait UiImage: Any {
     fn as_any(&self) -> &dyn Any;
 }
 pub type UIImage = Arc<dyn UiImage>;
-pub struct SourceBitmap<'a>(pub Box<dyn HostUISourceBitmap<'a, UIImageInfo, UIImage> + 'a>);
-impl<'a> HostUISourceBitmap<'a, UIImageInfo, UIImage> for SourceBitmap<'a> {
+pub struct SourceBitmap<'a>(pub Box<dyn HostUISourceBitmap<'a> + 'a>);
+impl<'a> HostUISourceBitmap<'a> for SourceBitmap<'a> {
     fn setInfo(&mut self, info: UIImageInfo, row_bytes: usize) {
         self.0.setInfo(info, row_bytes)
     }
@@ -76,8 +80,8 @@ impl<'a> HostUISourceBitmap<'a, UIImageInfo, UIImage> for SourceBitmap<'a> {
         self.0.asImage()
     }
 }
-pub struct UICanvas<'a>(pub Box<dyn HostUICanvas<UIImageInfo, UIImage> + 'a>);
-impl HostUICanvas<UIImageInfo, UIImage> for UICanvas<'_> {
+pub struct UICanvas<'a>(pub Box<dyn HostUICanvas + 'a>);
+impl HostUICanvas for UICanvas<'_> {
     fn peekPixels(&self) -> HostUIPixmap<'_> {
         self.0.peekPixels()
     }
@@ -95,9 +99,9 @@ impl HostUICanvas<UIImageInfo, UIImage> for UICanvas<'_> {
     }
 }
 pub struct UISurface<'a>(
-    pub Box<dyn HostUISurface<UIImageInfo, UIImage, Canvas = UICanvas<'a>> + 'a>,
+    pub Box<dyn HostUISurface<Canvas = UICanvas<'a>> + 'a>,
 );
-impl<'a> HostUISurface<UIImageInfo, UIImage> for UISurface<'a> {
+impl<'a> HostUISurface for UISurface<'a> {
     type Canvas = UICanvas<'a>;
     fn getCanvas(&mut self) -> &mut Self::Canvas {
         self.0.getCanvas()
@@ -110,6 +114,7 @@ impl<'a> HostUISurface<UIImageInfo, UIImage> for UISurface<'a> {
 /// The raster allocation owner implements this capability. Borrowed
 /// surfaces must retain the exact caller pixel slice and its stride; the trait
 /// does not permit a compositor-side pixel copy or fabricated image/surface.
+// Kept: the UI-resource raster service LayerTreeHostImpl::CreateUIResource drives, impl in raster
 pub trait UiRasterServices: Send + Sync {
     fn MakeN32Premul(&self, size: Size) -> UIImageInfo;
     fn NewSourceBitmap<'a>(&self) -> SourceBitmap<'a>;

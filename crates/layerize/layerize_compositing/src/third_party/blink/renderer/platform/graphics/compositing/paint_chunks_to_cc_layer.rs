@@ -46,20 +46,20 @@ const K_NOT_FOUND: usize = usize::MAX;
 
 // The live Paint values the conversion reads and the cc values it writes.
 type TransformNode = paint_values::TransformNode;
-type GfxTransform = crate::commit::transform::Transform<SkRegion>;
+type GfxTransform = crate::commit::transform::Transform;
 type ClipNode = paint_values::ClipNode;
 type EffectNode = paint_values::EffectNode;
 type ScrollNode = paint_values::ScrollNode;
 type PropertyTreeState = paint_values::PropertyTreeState;
 type Mapper = GeometryMapperContext;
 type PaintServices = MainPaintServices;
-type PaintRecord = paint_values::CpuPaintRecord<SkRegion>;
-type PaintOpBuffer = paint_values::CpuPaintOpBuffer<SkRegion>;
-type PaintOp = paint_values::CpuPaintOp<SkRegion>;
-type PaintFlags = paint_values::CpuPaintFlags<SkRegion>;
+type PaintRecord = paint_values::CpuPaintRecord;
+type PaintOpBuffer = paint_values::CpuPaintOpBuffer;
+type PaintOp = paint_values::CpuPaintOp;
+type PaintFlags = paint_values::CpuPaintFlags;
 // The SkPath(s) of cc::ClipPathOp.
-type ClipPath = paint_values::CpuClipPath<SkRegion>;
-type DisplayItemList = paint_values::ContentDisplayItemList<SkRegion>;
+type ClipPath = paint_values::CpuClipPath;
+type DisplayItemList = paint_values::ContentDisplayItemList;
 type FilterOperations = ::paint::artifact::cc::paint::filter_operations::FilterOperations;
 type RegionCaptureData = Vec<([u64; 2], PaintRect)>;
 type TrackedData = Vec<PaintTrackedElementRect>;
@@ -1394,13 +1394,13 @@ struct LayerPropertiesUpdater<'a, 'c> {
     layer_selection_: &'a mut LayerSelection,
     selection_only_: bool,
     layer_scroll_translation_: TransformNode,
-    touch_action_region_: TouchActionRegion<SkRegion>,
+    touch_action_region_: TouchActionRegion,
     last_disable_cursor_control_: TouchAction,
     last_disable_cursor_control_scroll_: Option<ScrollNode>,
-    wheel_event_region_: Region<SkRegion>,
+    wheel_event_region_: Region,
     #[cfg(target_os = "android")]
     xr_hit_test_order_: Vec<ElementId>,
-    main_thread_scroll_hit_test_region_: Region<SkRegion>,
+    main_thread_scroll_hit_test_region_: Region,
     capture_bounds_: metadata::RegionCaptureBounds,
     tracked_element_rects_: metadata::TrackedElementRects,
     top_non_composited_scrolls_: Vec<NonCompositedScroll>,

@@ -33,14 +33,14 @@ impl<'a> LayerizeQuery<'a> {
         &self,
         artifact: Arc<::paint::artifact::PaintArtifact>,
         state: &::paint::artifact::paint_property_tree::PropertyTreeState,
-    ) -> CpuPaintRecord<SkRegion> {
+    ) -> CpuPaintRecord {
         self.engine.ConvertPaintArtifactSubsetToRecord(artifact, state)
     }
 
     /// The shared cc/paint value capability the impl half's tile, raster and
     /// image-decode owners replay committed records with (carried by
     /// `commit::proxy::ProxyImplInit`).
-    pub fn PaintValues(&self) -> Arc<dyn CpuPaintValueServices<SkRegion>> {
+    pub fn PaintValues(&self) -> Arc<dyn CpuPaintValueServices> {
         self.engine.PaintValues()
     }
 }

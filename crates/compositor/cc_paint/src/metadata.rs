@@ -2,7 +2,7 @@
 //! No traversal summary is rebuilt when a getter is called: analysis happens
 //! once at insertion, and nested queries borrow their resident buffer metadata.
 use super::*;
-use crate::{geometry::Path as _, skia_backend::RecordSkiaBackend};
+use crate::{geometry::Path as _, skia_region::SkPath};
 use compositor_values::surface_id::ContentColorUsage;
 use paint_artifact::cc::paint::{
     paint_flags::{Cap, Style},
@@ -60,8 +60,8 @@ fn visit_pattern_images(
         }
     }
 }
-pub fn shader_image_id<R: RecordSkiaBackend>(
-    shader: &CpuPaintShader<R>,
+pub fn shader_image_id(
+    shader: &CpuPaintShader,
 ) -> Option<(&PaintRecord, u64)> {
     let (source, mask) = shader.source()?;
     let resource = mask.map_or(source.op().resource_id, |i| {
@@ -72,7 +72,7 @@ pub fn shader_image_id<R: RecordSkiaBackend>(
         _ => None,
     }
 }
-pub fn shader_has_images<R: RecordSkiaBackend>(shader: &CpuPaintShader<R>) -> bool {
+pub fn shader_has_images(shader: &CpuPaintShader) -> bool {
     if shader_image_id(shader).is_some() {
         return true;
     }
@@ -91,7 +91,7 @@ pub fn shader_has_images<R: RecordSkiaBackend>(shader: &CpuPaintShader<R>) -> bo
     }
     result
 }
-pub fn flags<R: RecordSkiaBackend>(op: CpuPaintOpRef<'_, R>) -> Option<&CpuPaintFlags<R>> {
+pub fn flags(op: CpuPaintOpRef<'_>) -> Option<&CpuPaintFlags> {
     match op {
         CpuPaintOpRef::Converted(
             CpuPaintOp::DrawPath { flags: f, .. }
@@ -130,8 +130,8 @@ pub fn image_usage(
     // eager bitmap too; lazy generation controls decoding hints, not this bit.
     true
 }
-pub fn flag_images<R: RecordSkiaBackend>(
-    op: CpuPaintOpRef<'_, R>,
+pub fn flag_images(
+    op: CpuPaintOpRef<'_>,
     usage: &mut ContentColorUsage,
 ) -> bool {
     if let Some(f) = flags(op) {
@@ -180,9 +180,9 @@ pub fn filter_has_images(
             .any(|layer| layer.image.is_some()),
     }
 }
-pub struct MetadataFields<'a, R: RecordSkiaBackend> {
-    op: CpuPaintOpRef<'a, R>,
-    path: R::Path,
+pub struct MetadataFields<'a> {
+    op: CpuPaintOpRef<'a>,
+    path: SkPath,
 }
 
 #[cfg(test)]
@@ -251,8 +251,8 @@ mod tests {
         assert_eq!(usage, ContentColorUsage::kSRGB);
     }
 }
-impl<'a, R: RecordSkiaBackend> MetadataFields<'a, R> {
-    pub fn new(op: CpuPaintOpRef<'a, R>) -> Self {
+impl<'a> MetadataFields<'a> {
+    pub fn new(op: CpuPaintOpRef<'a>) -> Self {
         let path = match op {
             CpuPaintOpRef::PaintRecord { op, .. } if !op.path.is_empty() => {
                 let authored = paint_artifact::paint_clip_path::PaintClipPath::from_authored(
@@ -262,7 +262,7 @@ impl<'a, R: RecordSkiaBackend> MetadataFields<'a, R> {
                     Default::default(),
                 );
                 let path = authored.single_path().expect("one native path").as_ref();
-                R::FromPaintPath(path)
+                crate::skia_backend::FromPaintPath(path)
             }
             CpuPaintOpRef::Converted(CpuPaintOp::DrawPath { path, .. }) => path.as_ref().clone(),
             CpuPaintOpRef::Converted(CpuPaintOp::ClipPath { path, .. }) => path
@@ -270,13 +270,13 @@ impl<'a, R: RecordSkiaBackend> MetadataFields<'a, R> {
                 .expect("PaintInput validates native union path capability")
                 .as_ref()
                 .clone(),
-            _ => R::Path::default(),
+            _ => SkPath::default(),
         };
         Self { op, path }
     }
 }
-pub struct MetadataFlagView<'a, R: RecordSkiaBackend>(CpuPaintOpRef<'a, R>);
-impl<R: RecordSkiaBackend> MetadataFlags<ContentColorUsage> for MetadataFlagView<'_, R> {
+pub struct MetadataFlagView<'a>(CpuPaintOpRef<'a>);
+impl MetadataFlags<ContentColorUsage> for MetadataFlagView<'_> {
     fn IsValid(&self) -> bool {
         flags(self.0).is_none_or(|f| f.IsValid())
     }
@@ -324,9 +324,9 @@ impl<R: RecordSkiaBackend> MetadataFlags<ContentColorUsage> for MetadataFlagView
         flag_images(self.0, usage)
     }
 }
-impl<R: RecordSkiaBackend> PaintOpMetadataFields<ContentColorUsage> for MetadataFields<'_, R> {
+impl PaintOpMetadataFields<ContentColorUsage> for MetadataFields<'_> {
     type Flags<'a>
-        = MetadataFlagView<'a, R>
+        = MetadataFlagView<'a>
     where
         Self: 'a;
     fn GetType(&self) -> PaintOpType {
@@ -405,13 +405,13 @@ impl<R: RecordSkiaBackend> PaintOpMetadataFields<ContentColorUsage> for Metadata
         }
     }
 }
-pub fn analyze<R: RecordSkiaBackend>(
-    op: CpuPaintOpRef<'_, R>,
+pub fn analyze(
+    op: CpuPaintOpRef<'_>,
     metadata: &mut PaintOpBufferMetadata<ContentColorUsage>,
 ) {
     metadata.AnalyzeAddedOp(&PaintOpMetadata(&MetadataFields::new(op)));
 }
-pub fn project<R: RecordSkiaBackend>(buffer: &CpuPaintOpBuffer<R>) -> CpuBufferMetadata {
+pub fn project(buffer: &CpuPaintOpBuffer) -> CpuBufferMetadata {
     let m = buffer.canonical_metadata();
     CpuBufferMetadata {
         num_slow_paths_up_to_min_for_MSAA: m.num_slow_paths_up_to_min_for_MSAA(),

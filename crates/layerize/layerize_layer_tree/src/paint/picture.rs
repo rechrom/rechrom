@@ -11,7 +11,7 @@ use crate::{
 
 /// The finished SkPicture of a PictureLayer / SolidColorLayer recording.
 pub struct Picture {
-    pub record: CpuPaintRecord<SkRegion>,
+    pub record: CpuPaintRecord,
     pub bounds: Rect,
 }
 // cc::RasterSource is a cc/raster value (cc_raster), read by the impl tilings

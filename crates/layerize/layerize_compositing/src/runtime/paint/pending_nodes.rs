@@ -262,7 +262,7 @@ impl TransformNode {
             Vector2dF::new(translation[0], translation[1])
         })
     }
-    pub fn Matrix(&self) -> crate::commit::transform::Transform<SkRegion> {
+    pub fn Matrix(&self) -> crate::commit::transform::Transform {
         ::paint_artifact::geometry_mapper_source::traits::GeometryMapperNode::Matrix(self)
     }
     pub fn Origin(&self) -> crate::commit::geometry::Point3F {
@@ -418,12 +418,12 @@ impl EffectNode {
             })
         })
     }
-    pub fn PropertyTreeBackdropFilterBounds(&self) -> Option<<SkRegion as cc_paint::skia_backend::RecordSkiaBackend>::Path> {
+    pub fn PropertyTreeBackdropFilterBounds(&self) -> Option<cc_paint::skia_region::SkPath> {
         read(|a| {
             self.node().state(a)
                 .backdrop_filter_bounds
                 .as_ref()
-                .map(|path| <SkRegion as cc_paint::skia_backend::RecordSkiaBackend>::FromPaintPath(path.as_ref()))
+                .map(|path| cc_paint::skia_backend::FromPaintPath(path.as_ref()))
         })
     }
     pub fn BackdropMaskElementId(&self) -> ElementId {

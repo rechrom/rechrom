@@ -193,7 +193,7 @@ impl LayerizeEngine {
     }
     /// The shared cc/paint value capability the impl half's tile, raster and
     /// image-decode owners replay committed records with.
-    pub(crate) fn PaintValues(&self) -> Arc<dyn CpuPaintValueServices<SkRegion>> {
+    pub(crate) fn PaintValues(&self) -> Arc<dyn CpuPaintValueServices> {
         self.paint.PaintValues()
     }
     /// The main LayerTreeHost, for its plain LayerTreeHost setters/getters.
@@ -232,7 +232,7 @@ impl LayerizeEngine {
         &self,
         artifact: Arc<PaintArtifact>,
         state: &::paint::artifact::paint_property_tree::PropertyTreeState,
-    ) -> CpuPaintRecord<SkRegion> {
+    ) -> CpuPaintRecord {
         let chunks = PaintChunkSubset::from_artifact(artifact);
         let state = PropertyTreeState::from_source(state);
         paint_chunks_to_cc_layer::Convert(&chunks, &state, None, self.paint.as_ref())

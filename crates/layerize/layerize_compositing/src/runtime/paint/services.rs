@@ -10,7 +10,7 @@ use crate::{
 use layerize_commit::runtime::paint_services::MainLayerServices;
 use std::sync::Arc;
 /// cc::PaintRecord over the Skia backend.
-type PaintRecord = CpuPaintRecord<SkRegion>;
+type PaintRecord = CpuPaintRecord;
 
 /// The platform side of Blink's RasterInvalidationTracking over the Skia
 /// paint platform: RuntimeEnabledFeatures::

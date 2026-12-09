@@ -6,18 +6,18 @@
 // Source: cc/base/invalidation_region.cc:1-58
 
 use compositor_tree::region::Region;
-use super::{geometry::Rect, region_backend::SkRegionBackend};
+use super::{geometry::Rect};
 
 // Source: cc/base/invalidation_region.cc:9-13
 const kMaxInvalidationRectCount: usize = 256;
 
 // Source: cc/base/invalidation_region.h:15-34
-pub struct InvalidationRegion<B: SkRegionBackend> {
-    region_: Region<B>,
+pub struct InvalidationRegion {
+    region_: Region,
     pending_rects_: Vec<Rect>,
 }
 
-impl<B: SkRegionBackend> Default for InvalidationRegion<B> {
+impl Default for InvalidationRegion {
     // Source: cc/base/invalidation_region.cc:17-19
     fn default() -> Self {
         Self {
@@ -27,14 +27,14 @@ impl<B: SkRegionBackend> Default for InvalidationRegion<B> {
     }
 }
 
-impl<B: SkRegionBackend> InvalidationRegion<B> {
+impl InvalidationRegion {
     // Source: cc/base/invalidation_region.h:19-21
     pub fn new() -> Self {
         Self::default()
     }
 
     // Source: cc/base/invalidation_region.cc:21-24
-    pub fn Swap(&mut self, region: &mut Region<B>) {
+    pub fn Swap(&mut self, region: &mut Region) {
         self.FinalizePendingRects();
         self.region_.Swap(region);
     }

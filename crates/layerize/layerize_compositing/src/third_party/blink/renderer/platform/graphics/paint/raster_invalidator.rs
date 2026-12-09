@@ -11,7 +11,7 @@ use super::{
     raster_invalidation_tracking::RasterInvalidationTracking,
 };
 use crate::{
-    commit::{geometry::{Rect, RectF, Size, ToEnclosingRect, Vector2dF}, region_backend::{SkIRect, SkRegionBackend, SkRegionOp}},
+    commit::{geometry::{Rect, RectF, Size, ToEnclosingRect, Vector2dF}, region_backend::{SkIRect, SkRegionOp}},
     commit::skia_region::SkRegion,
     runtime::{
         
@@ -110,7 +110,7 @@ struct PaintChunkInfo {
     // shared rather than reallocated per frame; `None` when there are none.
     opaque_backing_rects_in_layer: Option<Arc<[Rect]>>,
     chunk_to_layer_clip: FloatClipRect,
-    chunk_to_layer_transform: Transform<SkRegion>,
+    chunk_to_layer_transform: Transform,
 }
 impl PaintChunkInfo {
     fn new(
@@ -932,7 +932,7 @@ impl RasterInvalidatorSink<'_> {
 mod tests {
     use super::*;
     use crate::runtime::paint::{CpuPaintRecord, RasterInvalidationTrackingServices, TrackingBitmap};
-    type PaintRecord = CpuPaintRecord<SkRegion>;
+    type PaintRecord = CpuPaintRecord;
     use paint::artifact::{
         display_item_id::{DisplayItemId, DisplayItemIdType},
         PaintRect,

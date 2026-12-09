@@ -34,7 +34,7 @@ use compositor_values::color4f::Color4f;
 use paint_artifact::paint_property_tree::PaintCanvasChildState;
 use std::sync::{Arc, RwLock, Weak};
 
-type DisplayItemList = ContentDisplayItemList<SkRegion>;
+type DisplayItemList = ContentDisplayItemList;
 type PaintServices = MainPaintServices;
 /// CanvasChildPaintState (canvas_child_paint_state.h:22-39), shared with the
 /// effect node that carries it.

@@ -23,7 +23,6 @@ pub mod render_surface_lifecycle;
 pub mod scroll_delta_collection;
 pub mod snap_geometry;
 pub mod sticky_position_constraint;
-pub use cc_base::subnormal_float;
 pub mod synced_property;
 pub mod target_property;
 pub mod transform;

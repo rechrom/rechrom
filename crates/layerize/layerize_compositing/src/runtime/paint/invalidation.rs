@@ -5,7 +5,7 @@ use super::{GeometryMapperContext, CpuPaintRecord};
 use crate::{commit::geometry::Rect, commit::skia_region::SkRegion};
 use std::sync::Arc;
 /// cc::PaintRecord over the Skia backend.
-type PaintRecord = CpuPaintRecord<SkRegion>;
+type PaintRecord = CpuPaintRecord;
 
 pub use crate::third_party::blink::renderer::platform::graphics::paint::raster_invalidation_tracking::TrackingBitmap;
 

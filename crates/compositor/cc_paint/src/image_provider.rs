@@ -1,7 +1,6 @@
 //! cc/paint image provider values (ImageProvider::ScopedResult,
 //! DecodedDrawImage) through which raster playback reaches decoded images.
 use super::{CpuDrawImage, CpuFilterQuality, CpuPaintRecord, CpuWorkletInput};
-use crate::skia_backend::RecordSkiaBackend;
 use compositor_values::shared_image_format::SharedImageFormat;
 
 pub trait CpuDecodedImageLease: Send {
@@ -17,22 +16,22 @@ pub trait CpuDecodedImageLease: Send {
     fn src_rect_offset(&self) -> crate::geometry::Vector2dF;
     fn filter_quality(&self) -> CpuFilterQuality;
 }
-pub enum CpuScopedRasterResult<R: RecordSkiaBackend> {
+pub enum CpuScopedRasterResult {
     Decoded(Box<dyn CpuDecodedImageLease>),
-    Record(CpuPaintRecord<R>),
+    Record(CpuPaintRecord),
     Unavailable,
 }
-pub trait CpuImageProvider<R: RecordSkiaBackend> {
-    fn GetRasterContent(&mut self, image: &CpuDrawImage) -> CpuScopedRasterResult<R>;
+pub trait CpuImageProvider {
+    fn GetRasterContent(&mut self, image: &CpuDrawImage) -> CpuScopedRasterResult;
 }
-pub trait CpuWorkletImageProvider<R: RecordSkiaBackend> {
-    fn GetPaintRecordResult(&mut self, input: &CpuWorkletInput) -> CpuScopedRasterResult<R>;
+pub trait CpuWorkletImageProvider {
+    fn GetPaintRecordResult(&mut self, input: &CpuWorkletInput) -> CpuScopedRasterResult;
 }
-pub struct CpuPlaybackImageProvider<R: RecordSkiaBackend>(pub Box<dyn CpuImageProvider<R> + Send>);
-pub struct CpuWorkletProvider<R: RecordSkiaBackend>(pub Box<dyn CpuWorkletImageProvider<R> + Send>);
-pub struct RasterImageProviderRef<'a, R: RecordSkiaBackend>(pub &'a mut dyn CpuImageProvider<R>);
-impl<R: RecordSkiaBackend> CpuImageProvider<R> for RasterImageProviderRef<'_, R> {
-    fn GetRasterContent(&mut self, image: &CpuDrawImage) -> CpuScopedRasterResult<R> {
+pub struct CpuPlaybackImageProvider(pub Box<dyn CpuImageProvider + Send>);
+pub struct CpuWorkletProvider(pub Box<dyn CpuWorkletImageProvider + Send>);
+pub struct RasterImageProviderRef<'a>(pub &'a mut dyn CpuImageProvider);
+impl CpuImageProvider for RasterImageProviderRef<'_> {
+    fn GetRasterContent(&mut self, image: &CpuDrawImage) -> CpuScopedRasterResult {
         self.0.GetRasterContent(image)
     }
 }

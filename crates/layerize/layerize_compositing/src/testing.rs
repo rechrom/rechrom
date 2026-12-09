@@ -33,7 +33,7 @@ use paint_input_types::{
 };
 use std::sync::Arc;
 /// cc::PaintRecord over the Skia backend.
-type PaintRecord = CpuPaintRecord<SkRegion>;
+type PaintRecord = CpuPaintRecord;
 
 /// The raster-tracking service with under-invalidation checking and tracing
 /// disabled (RuntimeEnabledFeatures off, as in Blink's unit tests).

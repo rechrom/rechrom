@@ -1,62 +1,77 @@
 //! Concrete external gfx value mapping (ui/gfx/geometry/transform.h).
-//! Foundation owns matrix arithmetic; the injected Skia backend owns SkRRect
-//! operations. No trees are stored here. the commit vocabulary names this
+//! Foundation owns matrix arithmetic; Skia owns the SkRRect operations. No trees are stored here. the commit vocabulary names this
 //! type in both halves, so it lives in the shared root with the impls of the
 //! shared gfx, property-tree and geometry-mapper facets. The impl packages
 //! implement their own facets (occlusion, damage, scrollbar) for it;
 //! `layerize_commit::transform` re-exports it.
 use compositor_tree::geometry::{self, PointF, RRectF, RectF, Vector2dF};
-use std::marker::PhantomData;
-/// Native SkRRect value operations used by gfx::MaskFilterInfo. This capability
-/// is separate from SkRegionBackend and has no fallback/approximation. A single
-/// public Skia backend type can implement both external abilities.
-pub trait RoundedRectTransformBackend {
-    /// Exactly SkRRect(source).transform(SkMatrix::MakeAll(matrix), &output).
-    fn TransformRoundedRect(matrix: [f32; 9], source: &RRectF, output: &mut RRectF) -> bool;
-    /// Exactly SkRRect(value).isValid().
-    fn IsRoundedRectValid(value: &RRectF) -> bool;
+use skia::src::core::{SkMatrix::SkMatrix, SkPoint::SkPoint, SkRRect::SkRRect, SkRect::SkRect};
+// Source: ui/gfx/geometry/mask_filter_info.cc:15-47 delegates the rounded
+// rect to SkRRect: exactly SkRRect(source).transform(SkMatrix::MakeAll(matrix),
+// &output).
+fn TransformRoundedRect(matrix: [f32; 9], source: &RRectF, output: &mut RRectF) -> bool {
+    let matrix = SkMatrix::MakeAll(
+        matrix[0], matrix[1], matrix[2], matrix[3], matrix[4], matrix[5], matrix[6], matrix[7],
+        matrix[8],
+    );
+    let Some(result) = sk_rrect(source).transform(&matrix) else {
+        return false;
+    };
+    let rect = result.getBounds();
+    *output = RRectF {
+        rect: RectF::FromXYWH(rect.fLeft, rect.fTop, rect.fRight - rect.fLeft, rect.fBottom - rect.fTop),
+        corner_radii: std::array::from_fn(|i| {
+            let radius = result.all_radii()[i];
+            Vector2dF::new(radius.fX, radius.fY)
+        }),
+    };
+    true
 }
-pub struct Transform<R: RoundedRectTransformBackend> {
+// Exactly SkRRect(value).isValid().
+fn IsRoundedRectValid(value: &RRectF) -> bool {
+    sk_rrect(value).isValid()
+}
+fn sk_rrect(value: &RRectF) -> SkRRect {
+    let rect = SkRect::MakeLTRB(value.rect.x(), value.rect.y(), value.rect.right(), value.rect.bottom());
+    let radii = value.corner_radii.map(|r| SkPoint { fX: r.x(), fY: r.y() });
+    SkRRect::MakeRectRadii(&rect, &radii)
+}
+pub struct Transform {
     source: gfx::Transform,
-    backend: PhantomData<fn() -> R>,
 }
-impl<R: RoundedRectTransformBackend> Clone for Transform<R> {
+impl Clone for Transform {
     fn clone(&self) -> Self {
         Self {
             source: self.source.clone(),
-            backend: PhantomData,
         }
     }
 }
-impl<R: RoundedRectTransformBackend> Default for Transform<R> {
+impl Default for Transform {
     fn default() -> Self {
         Self {
             source: Default::default(),
-            backend: PhantomData,
         }
     }
 }
-impl<R: RoundedRectTransformBackend> PartialEq for Transform<R> {
+impl PartialEq for Transform {
     fn eq(&self, rhs: &Self) -> bool {
         self.source == rhs.source
     }
 }
-impl<R: RoundedRectTransformBackend> std::fmt::Debug for Transform<R> {
+impl std::fmt::Debug for Transform {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         self.source.fmt(f)
     }
 }
-impl<R: RoundedRectTransformBackend> Transform<R> {
+impl Transform {
     pub fn FromColMajor(matrix: &[f64; 16]) -> Self {
         Self {
             source: gfx::Transform::ColMajor(matrix),
-            backend: PhantomData,
         }
     }
     pub fn FromSource(source: gfx::Transform) -> Self {
         Self {
             source,
-            backend: PhantomData,
         }
     }
     pub fn as_source(&self) -> &gfx::Transform {
@@ -138,8 +153,8 @@ impl<R: RoundedRectTransformBackend> Transform<R> {
             }
         }
         let mut new_rect = RRectF::default();
-        if !R::TransformRoundedRect(rounded, &info.rounded_corner_bounds, &mut new_rect)
-            || !R::IsRoundedRectValid(&new_rect)
+        if !TransformRoundedRect(rounded, &info.rounded_corner_bounds, &mut new_rect)
+            || !IsRoundedRectValid(&new_rect)
         {
             info.rounded_corner_bounds = RRectF::default();
             return;
@@ -162,7 +177,7 @@ impl<R: RoundedRectTransformBackend> Transform<R> {
         }
     }
 }
-impl<R: RoundedRectTransformBackend> geometry::Transform for Transform<R> {
+impl geometry::Transform for Transform {
     fn FromColMajor(matrix: &[f64; 16]) -> Self {
         Self::FromColMajor(matrix)
     }
@@ -193,7 +208,6 @@ impl<R: RoundedRectTransformBackend> geometry::Transform for Transform<R> {
     fn GetCheckedInverse(&self) -> Self {
         Self {
             source: self.source.GetCheckedInverse(),
-            backend: PhantomData,
         }
     }
     fn To2dTranslation(&self) -> Vector2dF {
@@ -205,15 +219,15 @@ impl<R: RoundedRectTransformBackend> geometry::Transform for Transform<R> {
         Vector2dF::new(v.x(), v.y())
     }
 }
-impl<R: RoundedRectTransformBackend> compositor_tree::property_types::PropertyTransform
-    for Transform<R>
+impl compositor_tree::property_types::PropertyTransform
+    for Transform
 {
     fn IsInvertible(&self) -> bool {
         self.source.IsInvertible()
     }
 }
-impl<R: RoundedRectTransformBackend> compositor_tree::transform::PropertyTreeTransform
-    for Transform<R>
+impl compositor_tree::transform::PropertyTreeTransform
+    for Transform
 {
     fn PostConcat(&mut self, other: &Self) {
         self.source.PostConcat(&other.source);
@@ -279,8 +293,7 @@ impl<R: RoundedRectTransformBackend> compositor_tree::transform::PropertyTreeTra
         self.source.PostScale(x, y);
     }
 }
-impl<R: RoundedRectTransformBackend>
-    paint_artifact::geometry_mapper_source::matrix::GeometryMapperMatrix for Transform<R>
+impl paint_artifact::geometry_mapper_source::matrix::GeometryMapperMatrix for Transform
 {
     fn ToGeometryMapperMatrix(
         &self,
@@ -294,7 +307,6 @@ impl<R: RoundedRectTransformBackend>
     ) -> Self {
         Self {
             source: value.into_source(),
-            backend: PhantomData,
         }
     }
 }

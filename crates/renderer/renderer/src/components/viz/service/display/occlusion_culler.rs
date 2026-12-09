@@ -9,10 +9,9 @@
 #![allow(non_snake_case)]
 
 use crate::components::viz::common::display::renderer_settings::OcclusionCullerSettings;
-use viz_common::SkRegion;
 // Source: components/viz/service/display/occlusion_culler.cc includes
 // cc/base/math_util.h and cc/base/region.h.
-use cc_base::{math_util::MathUtil, region::Region as GenericRegion};
+use cc_base::{math_util::MathUtil, region::Region};
 use gfx::{
     geometry::{Rect, Transform as _},
     transform::PropertyTransform as _,
@@ -24,7 +23,6 @@ use viz::{
     common::quads::aggregated_render_pass::{DrawQuad, SharedQuadState, Transform},
 };
 
-type Region = GenericRegion<SkRegion>;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct OcclusionCullStats {

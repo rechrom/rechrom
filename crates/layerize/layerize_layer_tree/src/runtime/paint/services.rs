@@ -122,28 +122,28 @@ impl CpuPaintAnalysisTrace for AnalysisTrace {
 pub struct SkiaPaintValueServices {
     diagnostics: Arc<Diagnostics>,
 }
-impl CpuPaintValueServices<SkRegion> for SkiaPaintValueServices {
-    fn Metadata(&self, b: &CpuPaintOpBuffer<SkRegion>) -> CpuBufferMetadata {
+impl CpuPaintValueServices for SkiaPaintValueServices {
+    fn Metadata(&self, b: &CpuPaintOpBuffer) -> CpuBufferMetadata {
         super::metadata::project(b)
     }
     fn AnalyzeAddedOp(
         &self,
-        op: CpuPaintOpRef<'_, SkRegion>,
+        op: CpuPaintOpRef<'_>,
         m: &mut PaintOpBufferMetadata<crate::ContentColorUsage>,
     ) {
         super::metadata::analyze(op, m)
     }
     fn NeedsAdditionalInvalidationForLCDText(
         &self,
-        new: &CpuPaintOpBuffer<SkRegion>,
-        old: &CpuPaintOpBuffer<SkRegion>,
+        new: &CpuPaintOpBuffer,
+        old: &CpuPaintOpBuffer,
     ) -> bool {
         new.canonical_metadata()
             .NeedsAdditionalInvalidationForLCDText(old.canonical_metadata())
     }
     fn GenerateDiscardableImageMap(
         &self,
-        b: &CpuPaintOpBuffer<SkRegion>,
+        b: &CpuPaintOpBuffer,
         bounds: Rect,
         offsets: &ScrollOffsetMap,
         decoding: Option<
@@ -162,7 +162,7 @@ impl CpuPaintValueServices<SkRegion> for SkiaPaintValueServices {
     }
     fn DetermineIfSolidColor(
         &self,
-        b: &CpuPaintOpBuffer<SkRegion>,
+        b: &CpuPaintOpBuffer,
         r: Rect,
         max: i32,
         offsets: Option<&[usize]>,
@@ -186,7 +186,7 @@ impl CpuPaintValueServices<SkRegion> for SkiaPaintValueServices {
     }
     fn TraceSnapshot(
         &self,
-        b: &CpuPaintOpBuffer<SkRegion>,
+        b: &CpuPaintOpBuffer,
         bounds: Option<Rect>,
         all: &BTreeMap<usize, Rect>,
         scrolls: &BTreeMap<
@@ -200,7 +200,7 @@ impl CpuPaintValueServices<SkRegion> for SkiaPaintValueServices {
     }
     fn ToTraceString(
         &self,
-        b: &CpuPaintOpBuffer<SkRegion>,
+        b: &CpuPaintOpBuffer,
         bounds: Option<Rect>,
         all: &BTreeMap<usize, Rect>,
         scrolls: &BTreeMap<
@@ -232,7 +232,7 @@ impl CpuPaintValueServices<SkRegion> for SkiaPaintValueServices {
 fn rect_json(r: Rect) -> serde_json::Value {
     serde_json::json!([r.x(), r.y(), r.width(), r.height()])
 }
-fn log_op(op: CpuPaintOpRef<'_, SkRegion>, offset: usize) -> serde_json::Value {
+fn log_op(op: CpuPaintOpRef<'_>, offset: usize) -> serde_json::Value {
     let mut value = serde_json::json!({"offset":offset,"type":format!("{:?}",op.GetType())});
     match op {
         CpuPaintOpRef::PaintRecord { op, .. } => {
@@ -263,13 +263,13 @@ fn log_op(op: CpuPaintOpRef<'_, SkRegion>, offset: usize) -> serde_json::Value {
 /// (beginRecording / finishRecordingAsPicture), also serving as Blink's
 /// LoggingCanvas.
 pub struct SkPictureRecorder {
-    buffer: CpuPaintOpBuffer<SkRegion>,
+    buffer: CpuPaintOpBuffer,
     bounds: Rect,
     clips: super::discardable_image_map::MapCanvas,
     log: Vec<serde_json::Value>,
 }
 impl SkPictureRecorder {
-    pub fn new(values: Arc<dyn CpuPaintValueServices<SkRegion>>) -> Self {
+    pub fn new(values: Arc<dyn CpuPaintValueServices>) -> Self {
         Self {
             buffer: CpuPaintOpBuffer::new(values),
             bounds: Rect::default(),
@@ -277,14 +277,14 @@ impl SkPictureRecorder {
             log: Vec::new(),
         }
     }
-    fn emit(&mut self, op: CpuPaintOp<SkRegion>) {
+    fn emit(&mut self, op: CpuPaintOp) {
         self.log.push(log_op(op.AsRef(), self.buffer.Used()));
         self.buffer.push(op);
     }
     fn record(
         &mut self,
-        b: &CpuPaintOpBuffer<SkRegion>,
-        p: &mut RasterPlaybackParams<'_, SkRegion>,
+        b: &CpuPaintOpBuffer,
+        p: &mut RasterPlaybackParams<'_>,
         offsets: Option<&[usize]>,
     ) {
         use paint_artifact::cc::paint::discardable_image_map::{
@@ -330,11 +330,11 @@ impl DisplayCanvas for SkPictureRecorder {
         self.clips.LocalClipBounds()
     }
 }
-impl CpuPaintCanvas<SkRegion> for SkPictureRecorder {
+impl CpuPaintCanvas for SkPictureRecorder {
     fn Playback(
         &mut self,
-        b: &CpuPaintOpBuffer<SkRegion>,
-        p: &mut RasterPlaybackParams<'_, SkRegion>,
+        b: &CpuPaintOpBuffer,
+        p: &mut RasterPlaybackParams<'_>,
         _: bool,
         offsets: Option<&[usize]>,
     ) {

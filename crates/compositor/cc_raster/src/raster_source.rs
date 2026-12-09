@@ -4,13 +4,9 @@
 //! inherent here; the TileManager facets are implemented by the compositor,
 //! which owns those traits.
 use cc_paint::display_item_list_types::DirectlyCompositedImageInfo;
-use cc_paint::skia_backend::RecordSkiaBackend;
 use cc_paint::ContentDisplayItemList;
 use compositor_tree::geometry::{Rect, Size};
 use compositor_values::color4f::Color4f;
-// cc/raster/raster_source.h metadata facet, re-exported for the raster
-// service that implements this interface.
-pub use compositor_values::raster_source::TilingRasterSource;
 use std::{
     ops::Deref,
     sync::{Arc, RwLock, RwLockReadGuard},
@@ -27,8 +23,8 @@ pub struct PartialRasterFullReplay {
 
 /// Source: cc/raster/raster_source.cc:26-40. These are precisely the immutable
 /// metadata values owned by RasterSource; its recording lease remains shared.
-pub struct RasterSourceStorage<R: RecordSkiaBackend> {
-    pub display_list: Option<Arc<ContentDisplayItemList<R>>>,
+pub struct RasterSourceStorage {
+    pub display_list: Option<Arc<ContentDisplayItemList>>,
     pub background_color: Color4f,
     pub requires_clear: bool,
     pub is_solid_color: bool,
@@ -41,12 +37,12 @@ pub struct RasterSourceStorage<R: RecordSkiaBackend> {
     pub full_replays_for_partial_raster: Vec<PartialRasterFullReplay>,
     pub debug_name: RwLock<String>,
 }
-impl<R: RecordSkiaBackend> RasterSourceStorage<R> {
-    pub fn display_list(&self) -> &Option<Arc<ContentDisplayItemList<R>>> {
+impl RasterSourceStorage {
+    pub fn display_list(&self) -> &Option<Arc<ContentDisplayItemList>> {
         &self.display_list
     }
     // Source: cc/raster/raster_source.h GetDisplayItemList.
-    pub fn GetDisplayItemList(&self) -> &Option<Arc<ContentDisplayItemList<R>>> {
+    pub fn GetDisplayItemList(&self) -> &Option<Arc<ContentDisplayItemList>> {
         &self.display_list
     }
     // Source: cc/raster/raster_source.cc:166-168.
@@ -101,23 +97,43 @@ impl Deref for RasterDebugName<'_> {
         self.0.as_str()
     }
 }
-impl<R: RecordSkiaBackend> TilingRasterSource for RasterSourceStorage<R> {
-    fn IsSolidColor(&self) -> bool {
+// Source: cc/raster/raster_source.h (the reads tilings and TileManager make).
+impl RasterSourceStorage {
+    pub fn IsSolidColor(&self) -> bool {
         self.is_solid_color
     }
-    fn size(&self) -> Size {
+    pub fn size(&self) -> Size {
         self.size
     }
     // Source: cc/raster/raster_source.h:118-122. Direct image rasterization uses
     // full size; the stored recorded rectangle itself is never rewritten.
-    fn recorded_bounds(&self) -> Rect {
+    pub fn recorded_bounds(&self) -> Rect {
         if self.directly_composited_image_info.is_some() {
             Rect::FromXYWH(0, 0, self.size.width(), self.size.height())
         } else {
             self.recorded_bounds
         }
     }
-    fn IntersectsRect(&self, rect: Rect) -> bool {
+    pub fn IntersectsRect(&self, rect: Rect) -> bool {
         self.recorded_bounds().Intersects(rect)
+    }
+    pub fn debug_name(&self) -> RasterDebugName<'_> {
+        self.DebugName()
+    }
+    pub fn content_color_usage(&self) -> compositor_values::surface_id::ContentColorUsage {
+        self.display_list
+            .as_ref()
+            .expect("source CHECK(display_list_)")
+            .content_color_usage()
+    }
+    // Source: cc/raster/raster_source.cc:137-145.
+    pub fn PerformSolidColorAnalysis(&self, rect: &Rect, color: &mut Color4f, max_ops: i32) -> bool {
+        let mut rect = *rect;
+        rect.Intersect(Rect::FromXYWH(0, 0, self.size.width(), self.size.height()));
+        rect = compositor_tree::geometry::ScaleToRoundedRect(rect, self.recording_scale_factor);
+        self.display_list
+            .as_ref()
+            .expect("source CHECK(display_list_)")
+            .GetColorIfSolidInRect(rect, color, max_ops)
     }
 }

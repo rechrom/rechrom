@@ -18,13 +18,12 @@ pub use translated::{
 };
 mod ui_translated;
 use backend::{RasterBackend, RasterBackendTarget};
-use cc_paint::{skia_region::SkRegion, RasterImageProviderRef};
+use cc_paint::RasterImageProviderRef;
 use cc_raster::{
-    raster_buffer_provider::{RasterBuffer, RasterBufferProviderBackend, RasterPlayback},
+    raster_buffer_provider::{RasterBuffer, RasterPlayback},
     raster_source::RasterSourceStorage,
 };
 use gfx::geometry::{AxisTransform2d, Rect, Size};
-use cc_raster::raster_source::TilingRasterSource;
 use gfx::{
     axis_transform2d::RasterTransform,
     color_space::{ColorMatrixId, ColorPrimaryId, ColorRangeId, ColorTransferId, RasterColorSpace},
@@ -497,7 +496,7 @@ impl RasterEngine {
     }
     pub fn RasterizeDragImageRecord(
         &self,
-        record: &cc_paint::CpuPaintRecord<cc_paint::skia_region::SkRegion>,
+        record: &cc_paint::CpuPaintRecord,
         layout_size: (f64, f64),
         paint_offset: (f64, f64),
         scale: f32,
@@ -848,26 +847,13 @@ fn CopyPlaybackRect(
     Ok(())
 }
 
-impl<'image>
-    RasterBuffer<
-        RasterSourceStorage<SkRegion>,
-        RasterTransform,
-        RasterImageProviderRef<'image, SkRegion>,
-        ScrollOffsetMap,
-    > for RasterBufferSession
-{
+impl RasterBuffer for RasterBufferSession {
     fn SupportsBackgroundThreadPriority(&self) -> bool {
         false
     }
     fn Playback(
         &mut self,
-        request: RasterPlayback<
-            '_,
-            RasterSourceStorage<SkRegion>,
-            RasterTransform,
-            RasterImageProviderRef<'image, SkRegion>,
-            ScrollOffsetMap,
-        >,
+        request: RasterPlayback<'_, '_>,
     ) -> io::Result<()> {
         if self.finished {
             return Err(io::Error::other(
@@ -1104,16 +1090,11 @@ impl<'image>
         Ok(())
     }
 }
-impl<'image>
-    RasterBufferProviderBackend<
-        RasterSourceStorage<SkRegion>,
-        RasterTransform,
-        RasterImageProviderRef<'image, SkRegion>,
-        ScrollOffsetMap,
-    > for RasterEngine
-{
-    type Buffer = RasterBufferSession;
-    fn AcquireBufferForRaster(
+// The cc::RasterBufferProvider operations of the software raster engine
+// (cc/raster/zero_copy_raster_buffer_provider.cc); CompositorRasterProvider
+// below is the interface cc calls.
+impl RasterEngine {
+    pub fn AcquireBufferForRaster(
         &mut self,
         id: ResourceId,
         size: Size,
@@ -1236,7 +1217,7 @@ impl<'image>
             finished: false,
         })
     }
-    fn IsResourceReadyToDraw(&self, id: ResourceId) -> bool {
+    pub fn IsResourceReadyToDraw(&self, id: ResourceId) -> bool {
         self.allocation(id).is_ok_and(|allocation| {
             let state = allocation
                 .state
@@ -1245,11 +1226,11 @@ impl<'image>
             !state.rasterizing && state.pixels.is_some()
         })
     }
-    fn CanPartialRasterIntoProvidedResource(&self) -> bool {
+    pub fn CanPartialRasterIntoProvidedResource(&self) -> bool {
         true
     }
-    fn NotifyWorkSubmitted(&mut self) {}
-    fn Shutdown(&mut self) -> io::Result<()> {
+    pub fn NotifyWorkSubmitted(&mut self) {}
+    pub fn Shutdown(&mut self) -> io::Result<()> {
         let mut allocations = self
             .0
             .allocations
@@ -1296,12 +1277,7 @@ impl cc_raster::raster_buffer_provider::CompositorRasterProvider for RasterEngin
         resource_content_id: u64,
         previous_content_id: u64,
     ) -> io::Result<Box<cc_raster::raster_buffer_provider::TileRasterBufferValue>> {
-        let buffer = <Self as RasterBufferProviderBackend<
-            RasterSourceStorage<SkRegion>,
-            RasterTransform,
-            RasterImageProviderRef<'_, SkRegion>,
-            ScrollOffsetMap,
-        >>::AcquireBufferForRaster(
+        let buffer = RasterEngine::AcquireBufferForRaster(
             &mut self.clone(),
             resource,
             size,
@@ -1312,28 +1288,13 @@ impl cc_raster::raster_buffer_provider::CompositorRasterProvider for RasterEngin
         Ok(Box::new(buffer))
     }
     fn CanPartialRasterIntoProvidedResource(&self) -> bool {
-        <Self as RasterBufferProviderBackend<
-            RasterSourceStorage<SkRegion>,
-            RasterTransform,
-            RasterImageProviderRef<'_, SkRegion>,
-            ScrollOffsetMap,
-        >>::CanPartialRasterIntoProvidedResource(self)
+        RasterEngine::CanPartialRasterIntoProvidedResource(self)
     }
     fn NotifyWorkSubmitted(&self) {
-        <Self as RasterBufferProviderBackend<
-            RasterSourceStorage<SkRegion>,
-            RasterTransform,
-            RasterImageProviderRef<'_, SkRegion>,
-            ScrollOffsetMap,
-        >>::NotifyWorkSubmitted(&mut self.clone());
+        RasterEngine::NotifyWorkSubmitted(&mut self.clone());
     }
     fn Shutdown(&self) -> io::Result<()> {
-        <Self as RasterBufferProviderBackend<
-            RasterSourceStorage<SkRegion>,
-            RasterTransform,
-            RasterImageProviderRef<'_, SkRegion>,
-            ScrollOffsetMap,
-        >>::Shutdown(&mut self.clone())
+        RasterEngine::Shutdown(&mut self.clone())
     }
 }
 

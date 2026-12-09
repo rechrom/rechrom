@@ -38,24 +38,24 @@ pub type DisplayItem = rp::DisplayItem;
 pub type PaintChunkSubset = rp::PaintChunkSubset;
 pub type PaintPropertyChange = rp::PaintPropertyChange;
 pub type DomNodeId = crate::commit::paint::NodeId;
-pub type GfxTransform = crate::commit::transform::Transform<SkRegion>;
+pub type GfxTransform = crate::commit::transform::Transform;
 pub use crate::runtime::paint_services::MainPaintServices;
 pub use rp::GeometryMapperContext;
-pub type PaintRecord = rp::CpuPaintRecord<SkRegion>;
+pub type PaintRecord = rp::CpuPaintRecord;
 // cc::PaintOp, cc::PaintOpBuffer and cc::PaintFlags over the Skia backend;
 // PaintOpRef is the `const cc::PaintOp&` a PaintOpBuffer iterator yields,
 // and ClipPath the SkPath(s) of cc::ClipPathOp.
-type PaintOp = rp::CpuPaintOp<SkRegion>;
-type PaintOpRef<'a> = rp::CpuPaintOpRef<'a, SkRegion>;
-type PaintOpBuffer = rp::CpuPaintOpBuffer<SkRegion>;
-type PaintFlags = rp::CpuPaintFlags<SkRegion>;
-type ClipPath = rp::CpuClipPath<SkRegion>;
+type PaintOp = rp::CpuPaintOp;
+type PaintOpRef<'a> = rp::CpuPaintOpRef<'a>;
+type PaintOpBuffer = rp::CpuPaintOpBuffer;
+type PaintFlags = rp::CpuPaintFlags;
+type ClipPath = rp::CpuClipPath;
 pub type CanvasChildPaintRecord = rp::CanvasChildPaintRecord;
 // Source: paint_artifact_compositor.h:224-225 GetCanvasSnapshotCallback, a
 // base::RepeatingCallback<std::optional<cc::PaintRecord>(uint32_t)>.
 pub type CanvasSnapshotCallback = Arc<dyn Fn(DomNodeId) -> Option<PaintRecord>>;
 pub type CompositingReasons = rp::CompositingReasons;
-pub type ContentDisplayItemList = rp::ContentDisplayItemList<SkRegion>;
+pub type ContentDisplayItemList = rp::ContentDisplayItemList;
 pub type SkRoundedRect = crate::commit::skia_region::SkRoundedRect;
 pub type PaintPath = Arc<::paint::artifact::paint_clip_path::PaintClipPath>;
 pub type ViewTransitionRequest = crate::commit::view_transition_request::ViewTransitionRequest;

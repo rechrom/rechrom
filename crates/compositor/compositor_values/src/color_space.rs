@@ -21,6 +21,10 @@ impl<C: HostColorSpace> Default for HostTargetColorParams<C> {
     }
 }
 impl<C> HostTargetColorParams<C> {
+    // Source: cc/paint/target_color_params.h color_space.
+    pub fn color_space(&self) -> &C {
+        &self.color_space
+    }
     pub fn GetHdrHeadroom(&self) -> f32 {
         self.hdr_headroom.unwrap_or(0.)
     }

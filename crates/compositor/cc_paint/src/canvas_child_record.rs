@@ -3,11 +3,10 @@
 //! Nested CustomData must be substituted from actual canvas snapshots when a
 //! Canvas2D receiver consumes this input; it is not a pre-flattened record.
 use super::ContentDisplayItemList;
-use crate::skia_region::SkRegion;
 use compositor_tree::geometry::Vector2dF;
 use std::sync::Arc;
 pub struct CanvasChildRecordReplay {
-    pub list: Arc<ContentDisplayItemList<SkRegion>>,
+    pub list: Arc<ContentDisplayItemList>,
     pub offset: Vector2dF,
 }
 impl canvas_record::CanvasRecordReadLease for CanvasChildRecordReplay {

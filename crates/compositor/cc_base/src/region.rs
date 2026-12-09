@@ -6,18 +6,18 @@
 // Source: cc/base/region.cc:1-176
 use crate::{
     geometry::{Point, Rect, TracedValue, Vector2d},
-    region_backend::{SkIRect, SkRegionBackend, SkRegionOp},
+    region_backend::{RegionRectIterator, SkIRect, SkPath, SkRegion, SkRegionOp},
 };
 
 // Source: cc/base/region.h:33-40,118-120
 // Source: cc/base/region.cc:19-33
 #[derive(Clone, Default)]
-pub struct Region<B: SkRegionBackend> {
-    skregion_: B,
+pub struct Region {
+    skregion_: SkRegion,
 }
-impl<B: SkRegionBackend> Region<B> {
+impl Region {
     // Source: cc/base/region.cc:21
-    pub fn FromSkRegion(region: &B) -> Self {
+    pub fn FromSkRegion(region: &SkRegion) -> Self {
         Self {
             skregion_: region.clone(),
         }
@@ -31,12 +31,12 @@ impl<B: SkRegionBackend> Region<B> {
     // Source: cc/base/region.cc:29-31
     pub fn new(rect: Rect) -> Self {
         Self {
-            skregion_: B::from_rect(SkIRect::FromRect(rect)),
+            skregion_: SkRegion::from_rect(SkIRect::FromRect(rect)),
         }
     }
     // Source: cc/base/region.cc:35-38
     pub fn AssignRect(&mut self, rect: Rect) -> &Self {
-        self.skregion_ = B::from_rect(SkIRect::FromRect(rect));
+        self.skregion_ = SkRegion::from_rect(SkIRect::FromRect(rect));
         self
     }
     // Source: cc/base/region.cc:40-43
@@ -59,7 +59,7 @@ impl<B: SkRegionBackend> Region<B> {
     pub fn Empty() -> &'static Self {
         // The backend provides the immutable NoDestructor-equivalent singleton;
         // this preserves one empty Region per backend without a global registry.
-        B::shared_empty_region()
+        SkRegion::shared_empty_region()
     }
     // Source: cc/base/region.cc:61-63
     pub fn Swap(&mut self, region: &mut Self) {
@@ -78,27 +78,27 @@ impl<B: SkRegionBackend> Region<B> {
         self.skregion_.computeRegionComplexity()
     }
     // Source: cc/base/region.cc:77-79
-    pub fn GetBoundaryPath(&self, path: &mut B::BoundaryPath) {
+    pub fn GetBoundaryPath(&self, path: &mut SkPath) {
         *path = self.skregion_.getBoundaryPath();
     }
     // Source: cc/base/region.h:58-60
-    pub fn Contains<O: RegionContains<B> + ?Sized>(&self, operand: &O) -> bool {
+    pub fn Contains<O: RegionContains + ?Sized>(&self, operand: &O) -> bool {
         operand.ContainsIn(self)
     }
     // Source: cc/base/region.h:62-63
-    pub fn Intersects<O: RegionIntersects<B> + ?Sized>(&self, operand: &O) -> bool {
+    pub fn Intersects<O: RegionIntersects + ?Sized>(&self, operand: &O) -> bool {
         operand.IntersectsWith(self)
     }
     // Source: cc/base/region.h:65-67
-    pub fn Subtract<O: RegionSubtract<B> + ?Sized>(&mut self, operand: &O) {
+    pub fn Subtract<O: RegionSubtract + ?Sized>(&mut self, operand: &O) {
         operand.SubtractFrom(self);
     }
     // Source: cc/base/region.h:68-70
-    pub fn Union<O: RegionUnion<B> + ?Sized>(&mut self, operand: &O) {
+    pub fn Union<O: RegionUnion + ?Sized>(&mut self, operand: &O) {
         operand.UnionInto(self);
     }
     // Source: cc/base/region.h:71-72
-    pub fn Intersect<O: RegionIntersect<B> + ?Sized>(&mut self, operand: &O) {
+    pub fn Intersect<O: RegionIntersect + ?Sized>(&mut self, operand: &O) {
         operand.IntersectWith(self);
     }
     // Source: cc/base/region.h:74-76
@@ -134,121 +134,126 @@ impl<B: SkRegionBackend> Region<B> {
     }
     // Source: cc/base/region.h:115
     // Source: cc/base/region.cc:168-170
-    pub fn begin(&self) -> RegionIterator<'_, B> {
+    pub fn begin(&self) -> RegionIterator<'_> {
         RegionIterator::new(self)
     }
     // Source: cc/base/region.h:116
-    pub fn end(&self) -> RegionIterator<'_, B> {
+    pub fn end(&self) -> RegionIterator<'_> {
         RegionIterator::default()
     }
 }
 
 // Rust's trait-based overload dispatch keeps each C++ overload's own body.
-pub trait RegionContains<B: SkRegionBackend> {
-    fn ContainsIn(&self, region: &Region<B>) -> bool;
+// Kept: cc::Region Contains overload set (cc/base/region.h), impl in cc_base
+pub trait RegionContains {
+    fn ContainsIn(&self, region: &Region) -> bool;
 }
-impl<B: SkRegionBackend> RegionContains<B> for Point {
+impl RegionContains for Point {
     // Source: cc/base/region.cc:81-83
-    fn ContainsIn(&self, region: &Region<B>) -> bool {
+    fn ContainsIn(&self, region: &Region) -> bool {
         region.skregion_.contains_point(self.x(), self.y())
     }
 }
-impl<B: SkRegionBackend> RegionContains<B> for Rect {
+impl RegionContains for Rect {
     // Source: cc/base/region.cc:85-89
-    fn ContainsIn(&self, region: &Region<B>) -> bool {
+    fn ContainsIn(&self, region: &Region) -> bool {
         if self.IsEmpty() {
             return true;
         }
         region.skregion_.contains_rect(SkIRect::FromRect(*self))
     }
 }
-impl<B: SkRegionBackend> RegionContains<B> for Region<B> {
+impl RegionContains for Region {
     // Source: cc/base/region.cc:91-95
-    fn ContainsIn(&self, region: &Region<B>) -> bool {
+    fn ContainsIn(&self, region: &Region) -> bool {
         if self.IsEmpty() {
             return true;
         }
         region.skregion_.contains_region(&self.skregion_)
     }
 }
-pub trait RegionIntersects<B: SkRegionBackend> {
-    fn IntersectsWith(&self, region: &Region<B>) -> bool;
+// Kept: cc::Region Intersects overload set (cc/base/region.h), impl in cc_base
+pub trait RegionIntersects {
+    fn IntersectsWith(&self, region: &Region) -> bool;
 }
-impl<B: SkRegionBackend> RegionIntersects<B> for Rect {
+impl RegionIntersects for Rect {
     // Source: cc/base/region.cc:97-99
-    fn IntersectsWith(&self, region: &Region<B>) -> bool {
+    fn IntersectsWith(&self, region: &Region) -> bool {
         region.skregion_.intersects_rect(SkIRect::FromRect(*self))
     }
 }
-impl<B: SkRegionBackend> RegionIntersects<B> for Region<B> {
+impl RegionIntersects for Region {
     // Source: cc/base/region.cc:101-103
-    fn IntersectsWith(&self, region: &Region<B>) -> bool {
+    fn IntersectsWith(&self, region: &Region) -> bool {
         region.skregion_.intersects_region(&self.skregion_)
     }
 }
-pub trait RegionSubtract<B: SkRegionBackend> {
-    fn SubtractFrom(&self, region: &mut Region<B>);
+// Kept: cc::Region Subtract overload set (cc/base/region.h), impl in cc_base
+pub trait RegionSubtract {
+    fn SubtractFrom(&self, region: &mut Region);
 }
-impl<B: SkRegionBackend> RegionSubtract<B> for Rect {
+impl RegionSubtract for Rect {
     // Source: cc/base/region.cc:105-107
-    fn SubtractFrom(&self, region: &mut Region<B>) {
+    fn SubtractFrom(&self, region: &mut Region) {
         region
             .skregion_
             .op_rect(SkIRect::FromRect(*self), SkRegionOp::Difference);
     }
 }
-impl<B: SkRegionBackend> RegionSubtract<B> for Region<B> {
+impl RegionSubtract for Region {
     // Source: cc/base/region.cc:109-111
-    fn SubtractFrom(&self, region: &mut Region<B>) {
+    fn SubtractFrom(&self, region: &mut Region) {
         region
             .skregion_
             .op_region(&self.skregion_, SkRegionOp::Difference);
     }
 }
-pub trait RegionUnion<B: SkRegionBackend> {
-    fn UnionInto(&self, region: &mut Region<B>);
+// Kept: cc::Region Union overload set (cc/base/region.h), impl in cc_base
+pub trait RegionUnion {
+    fn UnionInto(&self, region: &mut Region);
 }
-impl<B: SkRegionBackend> RegionUnion<B> for Rect {
+impl RegionUnion for Rect {
     // Source: cc/base/region.cc:120-122
-    fn UnionInto(&self, region: &mut Region<B>) {
+    fn UnionInto(&self, region: &mut Region) {
         region
             .skregion_
             .op_rect(SkIRect::FromRect(*self), SkRegionOp::Union);
     }
 }
-impl<B: SkRegionBackend> RegionUnion<B> for Region<B> {
+impl RegionUnion for Region {
     // Source: cc/base/region.cc:124-126
-    fn UnionInto(&self, region: &mut Region<B>) {
+    fn UnionInto(&self, region: &mut Region) {
         region
             .skregion_
             .op_region(&self.skregion_, SkRegionOp::Union);
     }
 }
-impl<B: SkRegionBackend> RegionUnion<B> for [SkIRect] {
+impl RegionUnion for [SkIRect] {
     // Source: cc/base/region.cc:128-136
-    fn UnionInto(&self, region: &mut Region<B>) {
+    fn UnionInto(&self, region: &mut Region) {
         if self.is_empty() {
             return;
         }
-        let mut batch_region = B::default();
+        let mut batch_region = SkRegion::default();
         batch_region.setRects(self);
         region.skregion_.op_region(&batch_region, SkRegionOp::Union);
     }
 }
-pub trait RegionIntersect<B: SkRegionBackend> {
-    fn IntersectWith(&self, region: &mut Region<B>);
+// Kept: cc::Region Intersect overload set (cc/base/region.h), impl in cc_base
+pub trait RegionIntersect {
+    fn IntersectWith(&self, region: &mut Region);
 }
-impl<B: SkRegionBackend> RegionIntersect<B> for Rect {
+impl RegionIntersect for Rect {
     // Source: cc/base/region.cc:138-140
-    fn IntersectWith(&self, region: &mut Region<B>) {
+    fn IntersectWith(&self, region: &mut Region) {
         region
             .skregion_
             .op_rect(SkIRect::FromRect(*self), SkRegionOp::Intersect);
     }
 }
-impl<B: SkRegionBackend> RegionIntersect<B> for Region<B> {
+impl RegionIntersect for Region {
     // Source: cc/base/region.cc:142-144
-    fn IntersectWith(&self, region: &mut Region<B>) {
+    fn IntersectWith(&self, region: &mut Region) {
         region
             .skregion_
             .op_region(&self.skregion_, SkRegionOp::Intersect);
@@ -256,11 +261,11 @@ impl<B: SkRegionBackend> RegionIntersect<B> for Region<B> {
 }
 
 // Source: cc/base/region.h:85-113
-pub struct RegionIterator<'a, B: SkRegionBackend> {
-    iterator_: Option<B::RectIterator<'a>>,
+pub struct RegionIterator<'a> {
+    iterator_: Option<RegionRectIterator<'a>>,
     current_: Option<Rect>,
 }
-impl<B: SkRegionBackend> Default for RegionIterator<'_, B> {
+impl Default for RegionIterator<'_> {
     // Source: cc/base/region.h:90-91
     fn default() -> Self {
         Self {
@@ -269,9 +274,9 @@ impl<B: SkRegionBackend> Default for RegionIterator<'_, B> {
         }
     }
 }
-impl<'a, B: SkRegionBackend> RegionIterator<'a, B> {
+impl<'a> RegionIterator<'a> {
     // Source: cc/base/region.cc:172-174
-    fn new(region: &'a Region<B>) -> Self {
+    fn new(region: &'a Region) -> Self {
         let mut iterator = region.skregion_.rects();
         let current = iterator.next().map(SkIRect::ToRect);
         Self {
@@ -289,14 +294,14 @@ impl<'a, B: SkRegionBackend> RegionIterator<'a, B> {
         self
     }
 }
-impl<B: SkRegionBackend> std::ops::Deref for RegionIterator<'_, B> {
+impl std::ops::Deref for RegionIterator<'_> {
     type Target = Rect;
     // Source: cc/base/region.h:93
     fn deref(&self) -> &Rect {
         self.current_.as_ref().expect("region iterator is at end")
     }
 }
-impl<B: SkRegionBackend> PartialEq for RegionIterator<'_, B> {
+impl PartialEq for RegionIterator<'_> {
     // Source: cc/base/region.h:100-104
     fn eq(&self, other: &Self) -> bool {
         debug_assert!(other.current_.is_none());
@@ -307,7 +312,7 @@ impl<B: SkRegionBackend> PartialEq for RegionIterator<'_, B> {
         !self.eq(other)
     }
 }
-impl<B: SkRegionBackend> std::iter::Iterator for RegionIterator<'_, B> {
+impl std::iter::Iterator for RegionIterator<'_> {
     type Item = Rect;
     // Source: cc/base/region.h:93-98
     fn next(&mut self) -> Option<Rect> {
@@ -316,14 +321,14 @@ impl<B: SkRegionBackend> std::iter::Iterator for RegionIterator<'_, B> {
         Some(current)
     }
 }
-impl<'a, B: SkRegionBackend> IntoIterator for &'a Region<B> {
+impl<'a> IntoIterator for &'a Region {
     type Item = Rect;
-    type IntoIter = RegionIterator<'a, B>;
+    type IntoIter = RegionIterator<'a>;
     fn into_iter(self) -> Self::IntoIter {
         self.begin()
     }
 }
-impl<B: SkRegionBackend> PartialEq for Region<B> {
+impl PartialEq for Region {
     // Source: cc/base/region.h:122-124
     fn eq(&self, other: &Self) -> bool {
         self.Equals(other)
@@ -333,14 +338,14 @@ impl<B: SkRegionBackend> PartialEq for Region<B> {
         !self.eq(other)
     }
 }
-impl<B: SkRegionBackend> std::ops::AddAssign<Vector2d> for Region<B> {
+impl std::ops::AddAssign<Vector2d> for Region {
     // Source: cc/base/region.cc:50-53
     fn add_assign(&mut self, offset: Vector2d) {
         self.Offset(offset);
     }
 }
-impl<B: SkRegionBackend> std::ops::Add<Vector2d> for &Region<B> {
-    type Output = Region<B>;
+impl std::ops::Add<Vector2d> for &Region {
+    type Output = Region;
     // Source: cc/base/region.h:130-134
     fn add(self, offset: Vector2d) -> Self::Output {
         let mut result = self.clone();
@@ -349,28 +354,28 @@ impl<B: SkRegionBackend> std::ops::Add<Vector2d> for &Region<B> {
     }
 }
 // Source: cc/base/region.h:136-146
-pub fn SubtractRegions<B: SkRegionBackend, O: RegionSubtract<B> + ?Sized>(
-    a: &Region<B>,
+pub fn SubtractRegions<O: RegionSubtract + ?Sized>(
+    a: &Region,
     b: &O,
-) -> Region<B> {
+) -> Region {
     let mut result = a.clone();
     result.Subtract(b);
     result
 }
 // Source: cc/base/region.h:148-158
-pub fn IntersectRegions<B: SkRegionBackend, O: RegionIntersect<B> + ?Sized>(
-    a: &Region<B>,
+pub fn IntersectRegions<O: RegionIntersect + ?Sized>(
+    a: &Region,
     b: &O,
-) -> Region<B> {
+) -> Region {
     let mut result = a.clone();
     result.Intersect(b);
     result
 }
 // Source: cc/base/region.h:160-170
-pub fn UnionRegions<B: SkRegionBackend, O: RegionUnion<B> + ?Sized>(
-    a: &Region<B>,
+pub fn UnionRegions<O: RegionUnion + ?Sized>(
+    a: &Region,
     b: &O,
-) -> Region<B> {
+) -> Region {
     let mut result = a.clone();
     result.Union(b);
     result

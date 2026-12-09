@@ -68,6 +68,7 @@ impl HomogeneousCoordinate {
 
 // Rust equivalents of std::integral template constraints. Wrapping operations
 // implement unchecked integer arithmetic without adding debug-only panics.
+// Kept: std::integral template parameter of MathUtil::RoundUp/RoundDown (cc/base/math_util.h:108-150), impl in cc_base
 pub trait RoundInteger: Copy + PartialOrd + std::ops::Rem<Output = Self> {
     const ZERO: Self;
     const MIN: Self;
@@ -83,6 +84,7 @@ macro_rules! round_integers {
     })* };
 }
 round_integers!(u8, u16, u32, u64, u128, usize, i8, i16, i32, i64, i128, isize);
+// Kept: floating-point template parameter of MathUtil::IsWithinEpsilon (cc/base/math_util.h), impl in cc_base
 pub trait EpsilonFloat: Copy + std::ops::Sub<Output = Self> + PartialOrd {
     const EPSILON: Self;
     fn abs(self) -> Self;
@@ -915,6 +917,7 @@ impl MathUtil {
 
 // The trait implements Rust's equivalent of the C++ AddToTracedValue overload
 // set. Every implementation retains its own source region and statement order.
+// Kept: MathUtil::AddToTracedValue overload set (cc/base/math_util.h), impl in cc_base
 pub trait MathTraceGeometry {
     fn AddToTracedValue(&self, name: &str, res: &mut impl TracedValue);
 }
@@ -1139,36 +1142,6 @@ impl MathUtil {
     }
 }
 
-// Source: cc/base/math_util.h:354-366.
-// Reading and writing the CPU control register is an embedding operation. The
-// translated type owns the source RAII lifetime and restores through the same
-// live capability on drop.
-pub struct ScopedSubnormalFloatDisabler<'a, C: crate::subnormal_float::SubnormalFloatControl> {
-    control_: &'a mut C,
-    orig_state_: Option<C::State>,
-    _same_thread: std::marker::PhantomData<std::rc::Rc<()>>,
-}
-impl<'a, C: crate::subnormal_float::SubnormalFloatControl> ScopedSubnormalFloatDisabler<'a, C> {
-    // Source: cc/base/math_util.cc:1065-1071.
-    pub fn new(control: &'a mut C) -> Self {
-        let orig_state_ = Some(control.DisableSubnormalFloats());
-        Self {
-            control_: control,
-            orig_state_,
-            _same_thread: std::marker::PhantomData,
-        }
-    }
-}
-impl<'a, C: crate::subnormal_float::SubnormalFloatControl> Drop
-    for ScopedSubnormalFloatDisabler<'a, C>
-{
-    // Source: cc/base/math_util.cc:1073-1077.
-    fn drop(&mut self) {
-        if let Some(state) = self.orig_state_.take() {
-            self.control_.RestoreSubnormalFloatState(state);
-        }
-    }
-}
 impl MathUtil {
     // Source: cc/base/math_util.h:322-322
     // Source: cc/base/math_util.cc:1079-1081

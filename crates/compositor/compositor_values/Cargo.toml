@@ -25,3 +25,5 @@ compositor_animation = { path = "../compositor_animation" }
 # and FloatClipRect facets gfx::Transform implements.
 foundation = { path = "../../base/foundation" }
 paint_artifact = { path = "../../paint/paint_artifact" }
+# SkRRect for gfx::MaskFilterInfo::ApplyTransform.
+skia = { path = "../../base/skia" }
