@@ -118,7 +118,7 @@ pub mod frame {
         AssertNoFrameViewOpen, ChromeClient, DragImageRequest, DragImageResult,
         EditingStyleAnswer, EditingStyleQuery, FrameClients, FrameHost, FrameHostBinding,
         FrameRef, FrameScheduler, FrameTask, FrameTaskHandle, FrameTaskType,
-        FrameTreeChildFrames, FrameTreeView, FrameView, FrameViewError, FrameViewLifecycle,
+        FrameTreeChildFrames, FrameView, FrameViewError, FrameViewLifecycle,
         FrameViewProof, FrameViewScope, FrameViewState, InteractionFrameId, IsFrameViewOpen,
         LifecycleTarget, PageViewState, PaintedDragImage, ScrollOffsetMutation,
         ScrollbarPaintInvalidation, WidgetScreenGeometry,
@@ -136,7 +136,6 @@ pub mod frame {
     pub mod doors {
         pub use crate::frame_attachment::{FrameAttachment, PageOutputSink};
         pub use interaction_default::core::frame::local_frame_client::LocalFrameClient;
-        pub use interaction_event_dispatch::core::dom::events::event_target::EventListenerInvoker;
         pub use interaction_hit_testing::frame::{
             ChromeClient, ClipboardAccessPolicy, ClipboardHostError, ClipboardHtml,
             CursorScreenInfo, EditingBehaviorType, FocusType, FrameHost, FrameScheduler,

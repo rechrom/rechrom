@@ -204,10 +204,7 @@ impl<'scope> LocalFrameEventDispatch<'scope> for BoundFrameDispatch<'scope> {
             self.dispatcher.units.event_handling.source_input.selection.clone(),
             self.GetPage().GetTextSettings(),
         );
-        interaction_editing::core::editing::gesture_selection::GestureSelectionGeometry::CanStartSelection(
-            &positions,
-            node,
-        )
+        positions.CanStartSelection(node)
     }
     fn HasContentLayoutObject(&self) -> bool {
         self.FrameGeometry().is_some_and(|frame| frame.HasContentLayout())

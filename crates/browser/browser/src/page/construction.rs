@@ -92,8 +92,6 @@ impl Page {
             begin_frame,
             state,
             painted_sequence: None,
-            cursor_position: None,
-            hover_state_dirty: false,
         }
     }
 }

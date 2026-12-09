@@ -784,7 +784,7 @@ impl PageState {
                 layout: &layout_output,
                 dom: dom.GetDocument(),
                 frames: Some(views.as_slice()),
-                editing: if records { main.editing.PaintState() } else { Default::default() },
+                editing: if records { main.editing.PaintState(dom.GetDocument()) } else { Default::default() },
                 lifecycle: None,
                 document,
             },

@@ -121,34 +121,6 @@ pub(crate) struct WidgetInputView {
     pub(crate) host: crate::frame_host::FrameHostBinding,
 }
 
-/// LocalFrameView's input conversion facts of the local root: its
-/// InputEventsScaleFactor; it has no active VisualViewport offset or elastic
-/// overscroll.
-struct InputConversionView {
-    scale: f32,
-}
-impl interaction_event_handling::core::events::web_input_event_conversion::LocalFrameView
-    for InputConversionView
-{
-    fn LocalFrameRootView(
-        &self,
-    ) -> Option<&dyn interaction_event_handling::core::events::web_input_event_conversion::LocalFrameView>
-    {
-        Some(self)
-    }
-    fn InputEventsScaleFactor(&self) -> f32 {
-        self.scale
-    }
-    fn VisualViewportVisibleRectOrigin(&self) -> gfx::PointF {
-        Default::default()
-    }
-    fn ElasticOverscroll(
-        &self,
-    ) -> interaction_event_handling::core::events::web_input_event_conversion::Vector2dF {
-        Default::default()
-    }
-}
-
 impl WidgetInputView {
     pub(crate) fn new(host: crate::frame_host::FrameHostBinding) -> Self {
         Self { host }
@@ -175,11 +147,25 @@ impl WidgetInputView {
     pub(crate) fn PagePopupCopyPasteEnabled(&self) -> bool {
         foundation::RuntimeEnabledFeatures::PagePopupCopyPasteEnabled()
     }
-    fn RootConversionView(&self) -> Result<InputConversionView, InteractionError> {
+    /// LocalFrameView's input conversion facts of the local root: its
+    /// InputEventsScaleFactor; it has no active VisualViewport offset or
+    /// elastic overscroll.
+    fn RootConversionView(
+        &self,
+    ) -> Result<
+        interaction_event_handling::core::events::web_input_event_conversion::LocalFrameRootView,
+        InteractionError,
+    > {
         let scale = self
             .RootView(|view| view.InputEventsScaleFactor())
             .ok_or(InteractionError::DetachedFrame)?;
-        Ok(InputConversionView { scale })
+        Ok(
+            interaction_event_handling::core::events::web_input_event_conversion::LocalFrameRootView {
+                input_events_scale_factor: scale,
+                visual_viewport_visible_rect_origin: Default::default(),
+                elastic_overscroll: Default::default(),
+            },
+        )
     }
     pub(crate) fn TransformMouseEvent(
         &self,
@@ -215,12 +201,11 @@ impl WidgetInputView {
         &self,
         event: &crate::input_event::WebGestureEvent,
     ) -> Result<crate::input_event::WebGestureEvent, InteractionError> {
-        use interaction_event_handling::core::events::web_input_event_conversion::LocalFrameView;
         let view = self.RootConversionView()?;
         let mut event = event.clone();
-        event.SetFrameScale(view.InputEventsScaleFactor());
+        event.SetFrameScale(view.input_events_scale_factor);
         event.SetFrameTranslate(
-            view.VisualViewportVisibleRectOrigin().OffsetFromOrigin() + view.ElasticOverscroll(),
+            view.visual_viewport_visible_rect_origin.OffsetFromOrigin() + view.elastic_overscroll,
         );
         Ok(event)
     }

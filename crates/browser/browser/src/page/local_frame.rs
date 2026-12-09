@@ -1080,8 +1080,6 @@ impl LocalFrame {
                 client: super::anchor_navigation::FrameNavigationClient::new(self, runtime),
                 scheduler,
                 editing: runtime.editing.clone(),
-                // The Window's listener invoker binds when the Window exists.
-                listeners: None,
             },
         );
         *runtime.interaction.borrow_mut() = Some(engine.clone());

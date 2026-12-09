@@ -602,7 +602,7 @@ impl<'listener, 'frame> DefaultActionsHost for PageEventDispatcher<'listener, 'f
     }
     fn BeginEventQueueScope(
         &self,
-    ) -> Box<dyn interaction_default::core::html::forms::input_type::EventQueueScope + '_> {
+    ) -> interaction_event_dispatch::core::dom::events::scoped_event_queue::EventQueueScope<'_> {
         self.FormStateEventQueueScope()
     }
     fn CloseDialog(&self, dialog: u64, result: Rc<[u16]>) {
@@ -671,7 +671,7 @@ impl<'listener, 'frame> DefaultActionsHost for PageEventDispatcher<'listener, 'f
         self.DefaultActionsFocus().ValidationAnchorIsFocusable(node)
     }
     fn DocumentSelectionIsRange(&self) -> bool {
-        self.units.editing.editor.DocumentSelectionIsRange()
+        self.units.editing.editor.DocumentSelectionIsRange(&self.document)
     }
     fn DidResetControlValue(&self, node: u64) {
         self.units.editing.editor.DidResetControlValue(&self.document, node);

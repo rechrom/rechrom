@@ -1613,7 +1613,7 @@ impl Page {
             || (self.IsRenderingReady()
                 && (self.MainThreadEventQueue().NeedsBeginFrame()
                     || self.state.widget.NeedsBeginMainFrame()
-                    || self.hover_state_dirty
+                    || self.HoverUpdatePending()
                     || (self.MainWindow().is_some()
                         && self.state.HasPendingScrollEvents())))
             || self.state.animation_begin_frame_requested.get()
@@ -1659,8 +1659,18 @@ impl Page {
     /// (MouseEventManager::MarkHoverStateDirty).
     pub(super) fn TakeScrollFinishedHoverDirty(&mut self) {
         if self.state.widget.scroll_finished_hover_dirty.take() {
-            self.hover_state_dirty = self.cursor_position.is_some();
+            self.state
+                .interaction_engine
+                .MayUpdateHoverWhenContentUnderMouseChanged(self.state.FrameTree().root);
         }
+    }
+
+    /// The local root's MouseEventManager has a dirty hover state and a
+    /// known mouse position: the next BeginMainFrame recomputes hover.
+    fn HoverUpdatePending(&self) -> bool {
+        let root = self.state.FrameTree().root;
+        let engine = &self.state.interaction_engine;
+        engine.HoverStateDirty(root) && engine.LastKnownMousePosition(root).is_some()
     }
 
     /// Ends a widget call made with `&mut Page`.

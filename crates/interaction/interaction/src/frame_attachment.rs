@@ -24,7 +24,6 @@ use crate::frame_host::{FrameTask, FrameTaskHandle, FrameTaskType};
 use crate::frame_tasks::FrameTaskQueue;
 use crate::interaction_contract::InteractionOutput;
 use interaction_default::core::frame::local_frame_client::LocalFrameClient;
-use interaction_event_dispatch::core::dom::events::event_target::EventListenerInvoker;
 use interaction_hit_testing::frame::{
     ChromeClient as FrameChromeClient, FrameHost, FrameScheduler as FrameTaskScheduler,
     InteractionFrameId, InteractionTextSettings, ScrollbarGesture,
@@ -52,9 +51,6 @@ pub struct FrameAttachment {
     /// The frame's FrameSelection / FrameCaret / DragCaret paint state
     /// Paint reads (only Interaction writes it).
     pub editing: Rc<layout::values::LayoutEditingState>,
-    /// The frame Window's JS-based EventListener invoker (bound once per
-    /// LocalDOMWindow); None for a frame without script.
-    pub listeners: Option<Rc<dyn EventListenerInvoker>>,
 }
 
 /// The facade's older per-frame ChromeClient and FrameScheduler of a frame

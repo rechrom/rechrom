@@ -227,12 +227,12 @@ impl TextSelection<'_> {
         let Some(control) = self.Target(event) else {
             return EmptySelection();
         };
-        let Some(saved) = self.dispatcher.EditingSelectionState().Get(control) else {
-            return EmptySelection();
-        };
         let document = self.dispatcher.KeyboardTargets().DocumentOwner();
         let owner = document.borrow();
         let document = owner.GetDocument();
+        let Some(saved) = self.dispatcher.EditingSelectionState().Get(document, control) else {
+            return EmptySelection();
+        };
         let Some(index) = document.FindNodeById(control) else {
             return EmptySelection();
         };

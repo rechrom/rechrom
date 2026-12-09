@@ -39,7 +39,7 @@ use interaction_event_dispatch::core::events::keyboard_event::KeycodeConverter;
 use super::mouse_event_manager::{MouseEventManager, MouseEventManagerState, PointerTypeName};
 use super::mouse_selection_frame::FrameMouseDefaults;
 use interaction_editing::core::editing::selection_controller::{
-    MouseEventWithSelectionHit, PreparedSelectionGeometry, SelectionControllerEntry,
+    MouseEventWithSelectionHit, PreparedSelectionGeometry, SelectionController,
 };
 use interaction_event_dispatch::core::dom::events::event::EventTargetRef;
 use interaction_event_dispatch::core::dom::events::node_event_targets::DomEventTargets;
@@ -805,7 +805,7 @@ impl FrameSelectionController {
     fn With<'scope>(
         &self,
         turn: &dyn EventHandlerTurn<'scope>,
-        run: &mut dyn FnMut(&dyn SelectionControllerEntry<Hit>, &dyn PreparedSelectionGeometry),
+        run: &mut dyn FnMut(&SelectionController<'_>, &dyn PreparedSelectionGeometry),
     ) {
         let dispatcher = turn.Dispatcher(&self.frame_);
         super::mouse_selection_frame::WithMouseSelection(turn, &self.frame_, &*dispatcher, |selection| {

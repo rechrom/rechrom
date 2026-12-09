@@ -123,7 +123,9 @@ impl Page {
         if let Some(sequence) = self.painted_sequence.take() {
             self.previous_document_frame_sequence = sequence;
         }
-        self.hover_state_dirty = self.cursor_position.is_some();
+        self.state
+            .interaction_engine
+            .MayUpdateHoverWhenContentUnderMouseChanged(self.state.FrameTree().root);
         self.state.widget.DidCommitNavigation();
     }
     /// Each local frame Document's FontFaceSet effects (FontFaceSetDocument:

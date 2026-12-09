@@ -203,11 +203,3 @@ impl FrameTree {
     }
 }
 
-#[allow(non_snake_case)]
-impl super::local_frame_scroll::InteractionScrollOwner {
-    /// The main frame's owners, bound to the Page's current main Document.
-    pub(super) fn Main(page: &PageState) -> Self {
-        let main = page.MainFrame();
-        Self::new(main, &main.CurrentDocument().expect("the main frame has a current Document"))
-    }
-}

@@ -1436,7 +1436,7 @@ impl<'a> Interaction<'a> {
     pub(crate) fn BeginFormStateEventQueueScope(
         &self,
         document: &InteractionDocument,
-    ) -> Box<dyn interaction_default::core::html::forms::input_type::EventQueueScope + 'a> {
+    ) -> interaction_event_dispatch::core::dom::events::scoped_event_queue::EventQueueScope<'a> {
         self.Dispatcher(document, None).FormStateEventQueueScope()
     }
 

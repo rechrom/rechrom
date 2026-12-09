@@ -187,7 +187,7 @@ fn edit_selection(page: &Page, id: u64) -> layout::values::Selection {
         .unwrap()
         .EditingState()
         .selections
-        .Get(id)
+        .Get(page.Document().GetDocument(), id)
         .unwrap()
 }
 fn edit_insert(page: &mut Page, text: &str) {

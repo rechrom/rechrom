@@ -1743,12 +1743,12 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
     }
     pub(crate) fn FormStateEventQueueScope<'scope>(
         &self,
-    ) -> Box<dyn interaction_default::core::html::forms::input_type::EventQueueScope + 'scope>
+    ) -> interaction_event_dispatch::core::dom::events::scoped_event_queue::EventQueueScope<'scope>
     where
         'listener: 'scope,
         'frame: 'scope,
     {
-        Box::new(self.ScopedQueueBinding().Scope())
+        self.ScopedQueueBinding().Scope()
     }
     fn ScopedQueueBinding<'scope>(&self) -> Rc<ScopedEventQueueBinding<'scope>>
     where

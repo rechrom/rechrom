@@ -235,7 +235,7 @@ impl local_frame::LocalFrame {
                 width: f64::from(b.width()),
                 height: f64::from(b.height()),
             },
-            doc.editing.PaintState(),
+            { let dom = doc.document.borrow(); doc.editing.PaintState(dom.GetDocument()) },
             &PagePaintLifecycle(page.DocumentLifecycle()),
         );
         drop(document_lease);
@@ -321,7 +321,7 @@ impl local_frame::LocalFrame {
                 width: f64::from(rect.width()),
                 height: f64::from(rect.height()),
             },
-            doc.editing.PaintState(),
+            { let dom = doc.document.borrow(); doc.editing.PaintState(dom.GetDocument()) },
             &PagePaintLifecycle(page.DocumentLifecycle()),
         );
         drop(document_lease);

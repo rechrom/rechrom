@@ -96,7 +96,7 @@ impl<'a> FrameMouseFocus<'a> {
     }
     // frame_->Selection() IsRange() / Clear() (mouse_event_manager.cc:541-639).
     pub fn IsRange(&self) -> bool {
-        self.editor.DocumentSelectionIsRange()
+        self.editor.DocumentSelectionIsRange(&self.document.DocumentOwner())
     }
     pub fn Clear(&self) {
         self.selections.Clear()

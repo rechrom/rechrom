@@ -723,19 +723,4 @@ impl crate::engine::InteractionEngine {
         (!mouse.IsMousePositionUnknown()).then(|| mouse.LastKnownMousePositionInViewport())
     }
 
-    /// EventHandler::MayUpdateHoverWhenContentUnderMouseChanged of the local
-    /// root `local_root` (event_handler.cc; LocalFrameView::
-    /// PerformPostLayoutTasks after layout, a committed navigation, a cursor
-    /// that could not be resolved yet, a compositor scroll that ended):
-    /// MouseEventManager::MarkHoverStateDirty (mouse_event_manager.cc:
-    /// 432-435), outside an input turn. The next BeginMainFrame recomputes
-    /// hover from the last known mouse position
-    /// (`InteractionMutation::RecomputeMouseHoverState`, EventHandler::
-    /// RecomputeMouseHoverStateIfNeeded); the embedder reads
-    /// `HoverStateDirty` for its BeginFrame demand.
-    pub fn MayUpdateHoverWhenContentUnderMouseChanged(&self, local_root: InteractionFrameId) {
-        if let Some(handling) = self.EventHandling().Page().Frame(local_root) {
-            handling.source_input.mouse.MarkHoverStateDirty();
-        }
-    }
 }

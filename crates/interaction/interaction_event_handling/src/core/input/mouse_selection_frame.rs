@@ -25,7 +25,7 @@ use interaction_editing::core::editing::frame_mouse_selection::{
 };
 use interaction_editing::core::editing::frame_selection_positions::SelectionFrameView;
 use interaction_editing::core::editing::selection_controller::{
-    MouseEventWithSelectionHit, SelectionContextMenu, SelectionGeometry,
+    MouseEventWithSelectionHit, SelectionContextMenu,
 };
 use interaction_event_dispatch::core::dom::events::{
     event::EventTargetRef, node_event_targets::DomEventTargets,
@@ -180,7 +180,7 @@ pub fn AnnotationAtHit<'scope>(
     result: &Hit,
 ) -> Option<interaction_editing::core::editing::selection_hit_test::MarkerAnnotationType> {
     WithMouseSelection(turn, frame, dispatcher, |selection| {
-        SelectionGeometry::AnnotationAtHit(selection.as_ref(), result)
+        selection.AnnotationAtHit(result)
     })
 }
 

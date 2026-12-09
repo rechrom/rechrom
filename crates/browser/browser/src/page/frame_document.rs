@@ -43,9 +43,7 @@ pub(crate) struct FrameDocument {
     /// The element event tasks the Document posts to its Window (ImageLoader,
     /// HTMLLinkElement and selectionchange tasks; `frame_events`).
     pub(crate) events: super::frame_events::FrameEventTasks,
-    /// The Window's DOM bindings (LocalDOMWindow's script wrappers), whose
-    /// EventHandlerRegistry the blocking-wheel cache follows
-    /// (FrameDocument::ConnectDOMBindings).
+    /// The Window's DOM bindings (LocalDOMWindow's script wrappers).
     pub(super) bindings: RefCell<Weak<RefCell<DOMJavaScriptBindings>>>,
     /// FrameLoader's form submissions prepared by this Document. They carry
     /// form identity/attributes only, never Interaction or borrowed
@@ -63,16 +61,10 @@ pub(crate) struct FrameDocument {
     /// Paint consume the separate PaintImage fallback; Browser retains this
     /// producer value for VideoFrameSubmitter/compositor publication.
     pub(super) video_frame_resources: RefCell<HashMap<u64, image_resource::VideoFrameResource>>,
-    /// The frame's blocking wheel target identities, as Blink's
-    /// EventHandlerRegistry holds them between listener changes
-    /// (event_handler_registry.cc:128-170 updates only on add/remove).
-    /// Valid only for the bindings whose registry invalidation this
-    /// Document bound; the invalidation callback clears it.
-    pub(super) blocking_wheel_targets:
-        RefCell<Option<super::local_frame_scroll::BlockingWheelTargetsCache>>,
-    /// The bindings (by address) whose blocking-wheel invalidation callback
-    /// reaches this Document; 0 when none was bound.
-    pub(super) blocking_wheel_invalidation_bindings: Cell<usize>,
+    /// The frame's EventHandlerRegistry (event_handler_registry.cc): the
+    /// Window's listener add/remove update it, and it owns the blocking
+    /// wheel target identities Paint reads.
+    pub(super) event_handler_registry: Rc<interaction::events::EventHandlerRegistryTargets>,
     /// The Document's connected link/style/script resource discovery
     /// (Node::InsertedInto → HTMLLinkElement / HTMLStyleElement /
     /// ScriptLoader).
@@ -147,8 +139,7 @@ impl FrameDocument {
             directory_drop_requests: Default::default(),
             lazy_image_nodes: Default::default(),
             video_frame_resources: Default::default(),
-            blocking_wheel_targets: RefCell::new(None),
-            blocking_wheel_invalidation_bindings: Cell::new(0),
+            event_handler_registry: Default::default(),
             window: Default::default(),
         }
     }
