@@ -1365,6 +1365,7 @@ impl ScriptScheduler {
                 module_source.as_ref().unwrap().module.as_ref().unwrap(),
                 &source_name,
                 modules.ResolverForScript(script.node_id),
+                !current.src.is_empty(),
                 runtime,
                 realm,
                 &mut |error| client.DidReportScriptError(error),
@@ -1387,6 +1388,7 @@ impl ScriptScheduler {
                 script,
                 &source,
                 &source_name,
+                !current.src.is_empty(),
                 runtime,
                 realm,
                 &mut |error| client.DidReportScriptError(error),
@@ -2278,7 +2280,7 @@ mod tests {
             } else if request.url.ends_with("async.js") {
                 (
                     1,
-                    "log.push('async'); if(!document.currentScript)throw Error('async currentScript'); try{document.write('bad');throw Error('write succeeded')}catch(e){if(!(e instanceof TypeError))throw e}",
+                    "log.push('async'); if(!document.currentScript)throw Error('async currentScript'); document.write('<b id=bad>bad</b>');if(document.getElementById('bad'))throw Error('write succeeded')",
                     "https://cdn.test/async-final.js",
                     "text/javascript",
                 )

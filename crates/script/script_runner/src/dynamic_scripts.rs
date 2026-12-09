@@ -390,11 +390,14 @@ impl DynamicScriptTasks {
         self.started.borrow_mut().insert(id);
         self.pending_modules.borrow_mut().remove(&id);
         self.render_blocking_scripts.borrow_mut().remove(&id);
-        let kind = {
+        let (kind, external) = {
             let owner = self.document.borrow();
             let tree = owner.GetDocument();
-            tree.FindNodeById(id)
-                .map_or(Kind::Skip, |i| KindFor(tree, i, runtime.SupportsModules()))
+            let index = tree.FindNodeById(id);
+            (
+                index.map_or(Kind::Skip, |i| KindFor(tree, i, runtime.SupportsModules())),
+                index.is_some_and(|i| tree.Node(i).FindAttribute("src").is_some()),
+            )
         };
         let module_source = if kind == Kind::Module {
             match self.modules.borrow().ScriptModule(id) {
@@ -444,6 +447,12 @@ impl DynamicScriptTasks {
             .SetCurrentScript(if kind == Kind::Classic { id } else { 0 });
         let started = browser_tracing::profile_input()
             .then(std::time::Instant::now);
+        // PendingScript::ExecuteScriptBlockInternal, spec step 4: an
+        // external script neutralizes its Document's destructive
+        // document.write while it runs (IgnoreDestructiveWriteCount-
+        // Incrementer).
+        let ignore_destructive_writes = external
+            .then(|| self.document.borrow().GetDocument().EnterIgnoreDestructiveWrite());
         let result = match kind {
             Kind::Classic => runtime.Evaluate(realm, &source, &name),
             Kind::Skip => Default::default(),
@@ -457,6 +466,7 @@ impl DynamicScriptTasks {
                 )
             }
         };
+        drop(ignore_destructive_writes);
         if let Some(started) = started {
             eprintln!(
                 "dynamic-script-profile id={id} source={name:?} bytes={} ms={:.3} exception={:?}",

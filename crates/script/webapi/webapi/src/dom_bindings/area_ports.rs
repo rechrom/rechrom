@@ -242,16 +242,129 @@ impl DOMJavaScriptBindings {
             NodeRequest::CreateEvent { .. } | NodeRequest::ClientRects { .. } => {
                 Self::type_error("Illegal invocation")
             }
-            NodeRequest::Write { text, newline } => {
-                let mut write = self.write_document.borrow_mut();
-                webapi_dom::document::DocumentWrite(
+            request @ (NodeRequest::Write { .. } | NodeRequest::Open | NodeRequest::Close) => {
+                // `PrepareDocumentParserMember` captures the request to run
+                // it after every host borrow is released; a call that was
+                // not prepared runs it here.
+                if self.capture_document_parser_request.get() {
+                    *self.document_parser_request.borrow_mut() = Some(request);
+                    return HostResult::default();
+                }
+                RunDocumentParserRequest(
                     &self.document,
-                    if newline { "writeln" } else { "write" },
-                    &text,
-                    write.as_deref_mut(),
+                    &self.document_parser,
+                    &self.emit_mutation,
+                    &self.listeners,
+                    document,
+                    request,
                 )
             }
         }
+    }
+
+    /// Document.open / close / write / writeln (document.cc:3773-4314) on
+    /// the Document `document`: the generated member's argument
+    /// conversion and overload selection run now; its request runs in the
+    /// continuation, once every host and document borrow is released,
+    /// because Document::open replaces the Document's children through the
+    /// Page's mutation path (frames, focus and layout detach with them) and
+    /// the script-created parser builds into the Document. Each step is
+    /// applied before the next starts, as in Blink.
+    pub(super) fn PrepareDocumentParserMember(
+        &mut self,
+        call: &HostCall<'_>,
+        document: HostObjectId,
+    ) -> HostContinuation {
+        self.capture_document_parser_request.set(true);
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.Invoke(call)));
+        self.capture_document_parser_request.set(false);
+        let request = self.document_parser_request.borrow_mut().take();
+        let result = result.unwrap_or_else(|error| std::panic::resume_unwind(error));
+        let Some(request) = request else {
+            // A conversion error, a native answer (open(url, name,
+            // features)) or an unhandled call.
+            return Box::new(move |_| result);
+        };
+        let (owner, parser, emit, listeners) = (
+            self.document.clone(),
+            self.document_parser.clone(),
+            self.emit_mutation.clone(),
+            self.listeners.clone(),
+        );
+        Box::new(move |_| {
+            RunDocumentParserRequest(&owner, &parser, &emit, &listeners, document, request)
+        })
+    }
+}
+
+/// Run a Document.open / close / write / writeln request
+/// (`webapi_dom::document`) on the Document `document`.
+fn RunDocumentParserRequest(
+    owner: &Rc<RefCell<DOM>>,
+    parser: &webapi_dom::document::DocumentParserSlot,
+    emitter: &Rc<RefCell<DOMMutationEmitter>>,
+    listeners: &ListenerTargets,
+    document: HostObjectId,
+    request: webapi_dom::node_binding::NodeRequest,
+) -> HostResult {
+    use webapi_dom::node_binding::NodeRequest;
+    let mut emit = |mutation: &DOMMutation| (emitter.borrow_mut())(mutation);
+    let mut remove_listeners = || RemoveAllEventListenersRecursively(owner, listeners);
+    match request {
+        NodeRequest::Write { text, newline } => webapi_dom::document::DocumentWrite(
+            owner,
+            document,
+            if newline { "writeln" } else { "write" },
+            &text,
+            parser,
+            &mut emit,
+            &mut remove_listeners,
+        ),
+        NodeRequest::Open => {
+            let result = webapi_dom::document::DocumentOpen(
+                owner,
+                document,
+                parser,
+                &mut emit,
+                &mut remove_listeners,
+            );
+            // Document::open(isolate, type, replace) returns this Document
+            // (document.cc:4255).
+            if result.exception.is_some() || matches!(result.value, HostValue::Record(_)) {
+                result
+            } else {
+                webapi_bindings::host_result::object(document)
+            }
+        }
+        NodeRequest::Close => webapi_dom::document::DocumentClose(owner, document, parser),
+        _ => unreachable!("not a Document parser request"),
+    }
+}
+
+/// Document::RemoveAllEventListenersRecursively (document.cc, called by
+/// Document::open at document.cc:3995-4003): Node::RemoveAllEventListeners
+/// on every shadow-including inclusive descendant of the Document, then on
+/// its LocalDOMWindow. A node without a listener target has no listeners,
+/// so the walk visits the retained targets of connected nodes.
+fn RemoveAllEventListenersRecursively(owner: &Rc<RefCell<DOM>>, listeners: &ListenerTargets) {
+    let targets: Vec<_> = {
+        let owner = owner.borrow();
+        let d = owner.GetDocument();
+        let listeners = listeners.borrow();
+        let mut nodes: Vec<_> = listeners
+            .iter()
+            .filter(|entry| {
+                let id = *entry.0;
+                id != 0 && d.FindNodeById(id).is_some_and(|index| d.IsConnectedToDocument(index))
+            })
+            .map(|(_, target)| target.clone())
+            .collect();
+        // The Window's listeners after the Document's (document.cc:4000-4002).
+        nodes.extend(listeners.get(&0).cloned());
+        nodes
+    };
+    for target in targets {
+        target.RemoveAllEventListeners();
     }
 }
 

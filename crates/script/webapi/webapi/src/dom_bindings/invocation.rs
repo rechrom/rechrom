@@ -579,6 +579,18 @@ impl DOMJavaScriptBindings {
                 HostResult::default()
             }));
         }
+        // Document.open / close / write / writeln (document.idl): the open
+        // steps and the script-created parser run after every host and
+        // document borrow is released (`PrepareDocumentParserMember`).
+        if call.operation == HostOperation::kCall
+            && binding.is_some()
+            && matches!(member, "open" | "close" | "write" | "writeln")
+            && self.node(id).is_some_and(|index| {
+                self.document.borrow().GetDocument().Node(index).Type() == DOMNodeType::kDocument
+            })
+        {
+            return Some(self.PrepareDocumentParserMember(call, id));
+        }
         self.PrepareScopedMutation(call, member)
     }
 
