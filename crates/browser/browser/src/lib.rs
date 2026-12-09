@@ -1,6 +1,7 @@
 #![allow(non_snake_case, non_upper_case_globals)]
 
-use layout::values::{ConstraintSpace, OverscrollType, Size, ViewportGeometry};
+use font_engine::description::FontFaceCatalog;
+use layout::values::{FrameEnvironment, OverscrollType, Size, ViewportGeometry};
 use layout::values::{ControlThemeMetrics, IntSize, ScrollbarThemeMetrics};
 use layout::LayoutRegistry;
 pub use layout::LayoutEngine;
@@ -135,18 +136,24 @@ fn installed_layout_algorithms_keep_their_performance_owner() {
 /// Assemble an isolated SVG document with the browser's retained UA rules.
 pub fn CreateSVGImageDecoder(registry: &LayoutRegistry) -> document_image::SVGImageDecoder {
     // The image container replaces this placeholder viewport before Layout.
-    // Reuse the existing immutable browser font/theme inputs rather than the
-    // empty generic ConstraintSpace, which is not a complete browser host.
-    CreateSVGImageDecoderWithConstraints(registry, &CreateBrowserConstraints(0, 0))
+    // Reuse the existing immutable browser font/theme inputs rather than an
+    // empty generic environment, which is not a complete browser host.
+    CreateSVGImageDecoderWithEnvironment(registry, &CreatePageHostEnvironment(0, 0))
 }
 
-/// SVG image documents share the embedding's platform constraints and UA rules,
-/// while retaining their own container, style, layout and paint lifecycle.
-pub fn CreateSVGImageDecoderWithConstraints(
+/// SVG image documents share the embedding's environment, platform faces and
+/// UA rules, while retaining their own container, style, layout and paint
+/// lifecycle (IsolatedSVGDocumentHost: the image's own Page and
+/// LocalFrameView, svg_image.cc).
+pub fn CreateSVGImageDecoderWithEnvironment(
     registry: &LayoutRegistry,
-    constraints: &ConstraintSpace,
+    host: &PageHostEnvironment,
 ) -> document_image::SVGImageDecoder {
-    document_image::SVGImageDecoder::new_with_constraints(registry, constraints)
+    document_image::SVGImageDecoder::new_with_environment(
+        registry,
+        &host.environment,
+        host.fonts.clone(),
+    )
 }
 
 /// Browser-process platform-font backend service. Chromium's
@@ -187,10 +194,10 @@ pub fn CreateBrowserFontBackendFactory() -> BrowserFontBackendFactory {
 ///   NativeThemeFluent (native_theme.cc:75-84), whose button is always
 ///   kScrollbarThickness x kScrollbarButtonSideLength = 15x18
 ///   (native_theme_fluent.cc:75-77, native_theme_fluent.h:35-39).
-pub fn UpdateWebNativeThemeScrollbarPartSizes(space: &mut ConstraintSpace) {
+pub fn UpdateWebNativeThemeScrollbarPartSizes(environment: &mut FrameEnvironment) {
     #[cfg(target_os = "macos")]
     let up_arrow = {
-        let overlay = space
+        let overlay = environment
             .scrollbar_theme
             .as_ref()
             .is_some_and(|theme| theme.uses_overlay_scrollbars);
@@ -211,32 +218,82 @@ pub fn UpdateWebNativeThemeScrollbarPartSizes(space: &mut ConstraintSpace) {
         width: 15,
         height: 18,
     };
-    space.control_theme.scrollbar_up_arrow = Some(up_arrow);
+    environment.control_theme.scrollbar_up_arrow = Some(up_arrow);
 }
 
-/// Host viewport, system fonts and theme inputs shared by Page and isolated-document layout.
-pub fn CreateBrowserConstraints(width: u32, height: u32) -> ConstraintSpace {
-    CreateBrowserConstraintsWithFontBackendFactory(width, height, CreateBrowserFontBackendFactory())
+/// The embedder's inputs at Page creation (WebViewImpl::Create with its
+/// WebPreferences, WebFrameWidgetImpl::Resize, and the FontCache's platform
+/// faces): the page-level environment every frame's Layout shares
+/// (`LayoutMutation::SetFrameEnvironment`), the local root widget's initial
+/// size (`LayoutMutation::SetLayoutSize` through the main LocalFrameView) and
+/// the platform face catalog each Document's FontCache starts from.
+#[derive(Clone)]
+pub struct PageHostEnvironment {
+    pub environment: FrameEnvironment,
+    /// LocalFrameView::SetLayoutSize: the initial containing block size.
+    pub layout_size: Size,
+    /// The widget's viewport facts at that size (none for a bare fixture
+    /// frame, whose viewport is its layout size).
+    pub viewport: Option<ViewportGeometry>,
+    /// FontCache's platform faces (the emergency last-resort face until the
+    /// host resolves platform matches).
+    pub fonts: FontFaceCatalog,
 }
 
-pub fn CreateBrowserConstraintsWithFontBackendFactory(
+/// Host viewport, system fonts and theme inputs shared by Page and
+/// isolated-document layout.
+pub fn CreatePageHostEnvironment(width: u32, height: u32) -> PageHostEnvironment {
+    CreatePageHostEnvironmentWithFontBackendFactory(width, height, CreateBrowserFontBackendFactory())
+}
+
+pub fn CreatePageHostEnvironmentWithFontBackendFactory(
     width: u32,
     height: u32,
     font_backend_factory: BrowserFontBackendFactory,
-) -> ConstraintSpace {
+) -> PageHostEnvironment {
+    PageHostEnvironment {
+        environment: CreateFrameEnvironmentWithFontBackendFactory(font_backend_factory),
+        layout_size: Size {
+            width: f64::from(width),
+            height: f64::from(height),
+        },
+        viewport: Some(CreateViewportGeometry(width, height)),
+        fonts: CreatePlatformFontCatalog(),
+    }
+}
+
+/// The widget's viewport facts for a `width` x `height` DIP widget
+/// (VisualViewport / LocalFrameView geometry with transform overscroll).
+pub fn CreateViewportGeometry(width: u32, height: u32) -> ViewportGeometry {
+    ViewportGeometry {
+        size: IntSize {
+            width: width.try_into().expect("viewport width exceeds i32"),
+            height: height.try_into().expect("viewport height exceeds i32"),
+        },
+        overscroll_type: OverscrollType::kTransform,
+        ..ViewportGeometry::default()
+    }
+}
+
+/// The page-level environment (WebPreferences / Settings, the web
+/// NativeTheme's metrics and the platform font backend) every frame's Layout
+/// shares through `LayoutMutation::SetFrameEnvironment`.
+pub fn CreateFrameEnvironment() -> FrameEnvironment {
+    CreateFrameEnvironmentWithFontBackendFactory(CreateBrowserFontBackendFactory())
+}
+
+pub fn CreateFrameEnvironmentWithFontBackendFactory(
+    font_backend_factory: BrowserFontBackendFactory,
+) -> FrameEnvironment {
     let started = browser_tracing::profile_input()
         .then(std::time::Instant::now);
-    let mut space = ConstraintSpace::default();
+    let mut environment = FrameEnvironment::default();
     // Blink's SimpleFontData and HarfBuzzFace take metrics and advances from
     // the same SkFont strike used by paint. Keep that host service behind the
     // existing FontBackendFactory package boundary, but do not recreate its
     // platform-data cache for every Document navigation.
-    space.font_backend_factory = font_backend_factory;
-    space.available_size = Size {
-        width: f64::from(width),
-        height: f64::from(height),
-    };
-    space.scrollbar_theme = Some(ScrollbarThemeMetrics {
+    environment.font_backend_factory = font_backend_factory;
+    environment.scrollbar_theme = Some(ScrollbarThemeMetrics {
         auto_thickness: 16,
         thin_thickness: 14,
         minimum_thumb_length: 26,
@@ -246,7 +303,7 @@ pub fn CreateBrowserConstraintsWithFontBackendFactory(
         uses_macos_painted_scrollbars: true,
         ..ScrollbarThemeMetrics::default()
     });
-    space.control_theme = ControlThemeMetrics {
+    environment.control_theme = ControlThemeMetrics {
         checkbox: Some(IntSize {
             width: 13,
             height: 13,
@@ -257,19 +314,21 @@ pub fn CreateBrowserConstraintsWithFontBackendFactory(
         }),
         scrollbar_up_arrow: None,
     };
-    UpdateWebNativeThemeScrollbarPartSizes(&mut space);
-    space.viewport = Some(ViewportGeometry {
-        size: IntSize {
-            width: width.try_into().expect("viewport width exceeds i32"),
-            height: height.try_into().expect("viewport height exceeds i32"),
-        },
-        overscroll_type: OverscrollType::kTransform,
-        ..ViewportGeometry::default()
-    });
-    // A small immutable emergency face permits speculative layout while the
-    // host resolves actual CSS/platform matches. No installed font catalog is
-    // opened or parsed here; query completion happens before publication.
-    space.fonts = vec![font_engine::description::FontFace {
+    UpdateWebNativeThemeScrollbarPartSizes(&mut environment);
+    environment.font_queries = Some(font_engine::system::FontQueryCollector::default());
+    if let Some(started) = started {
+        eprintln!(
+            "browser-environment-profile ms={:.3}",
+            started.elapsed().as_secs_f64() * 1000.0
+        );
+    }
+    environment
+}
+
+thread_local! {
+    /// One catalog snapshot per thread, so every default host shares the
+    /// FontCache's platform faces by identity.
+    static PLATFORM_FONT_CATALOG: FontFaceCatalog = vec![font_engine::description::FontFace {
         family: "Rechrom Emergency".into(),
         bytes: font_engine::embedder::SharedFontBytes::from_static(include_bytes!(
             "../../../../assets/fonts/Roboto-Regular.ttf"
@@ -278,14 +337,14 @@ pub fn CreateBrowserConstraintsWithFontBackendFactory(
         ..Default::default()
     }]
     .into();
-    space.font_queries = Some(font_engine::system::FontQueryCollector::default());
-    if let Some(started) = started {
-        eprintln!(
-            "browser-constraints-profile width={width} height={height} ms={:.3}",
-            started.elapsed().as_secs_f64() * 1000.0
-        );
-    }
-    space
+}
+
+/// The FontCache's platform faces before any host lookup: a small immutable
+/// emergency face that permits speculative layout while the host resolves
+/// actual CSS/platform matches. No installed font catalog is opened or parsed
+/// here; query completion happens before publication.
+pub fn CreatePlatformFontCatalog() -> FontFaceCatalog {
+    PLATFORM_FONT_CATALOG.with(Clone::clone)
 }
 
 #[cfg(any(test, feature = "synchronous_presenter"))]

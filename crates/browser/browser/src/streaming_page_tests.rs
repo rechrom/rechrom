@@ -80,7 +80,7 @@ fn create(scripting: bool) -> (Page, Events, Responses, Rc<Cell<usize>>) {
             image_decoders::skia_image_decoder::SkiaImageDecoder,
         )),
         Rc::new(RefCell::new(crate::CreateSVGImageDecoder(&registry))),
-        crate::CreateBrowserConstraints(320, 200),
+        crate::CreatePageHostEnvironment(320, 200),
         scripts,
         Some(Rc::new(RefCell::new(Client(
             finished.clone(),
@@ -830,7 +830,7 @@ fn real_http() {
             image_decoders::skia_image_decoder::SkiaImageDecoder,
         )),
         Rc::new(RefCell::new(crate::CreateSVGImageDecoder(&registry))),
-        crate::CreateBrowserConstraints(320, 200),
+        crate::CreatePageHostEnvironment(320, 200),
         None,
         None,
     );
@@ -924,7 +924,7 @@ fn real_http_module_dependency_wait_keeps_page_frames_and_tasks_running() {
                 image_decoders::skia_image_decoder::SkiaImageDecoder,
             )),
             Rc::new(RefCell::new(crate::CreateSVGImageDecoder(&registry))),
-            crate::CreateBrowserConstraints(320, 200),
+            crate::CreatePageHostEnvironment(320, 200),
             Some(ScriptEnvironment {
                 runtime: Box::new(
                     javascript::quickjs_javascript_runtime::QuickJsJavaScriptRuntime::new(),

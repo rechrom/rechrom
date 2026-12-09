@@ -2,7 +2,7 @@
 //! Document and Window bindings call on their core objects), built once for
 //! the main frame and every child frame over the frame's `FrameDocument`.
 //! What differs between frames is passed in: the frame's place in the frame
-//! tree, its ConstraintSpace, its scroll owner, the Page's event clock and
+//! tree, its layout size and environment, its scroll owner, the Page's event clock and
 //! where the frame's lifecycle invalidations go.
 use super::local_frame::FrameTree;
 use super::local_frame_scroll::InteractionScrollOwner;

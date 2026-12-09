@@ -566,7 +566,7 @@ impl SynchronousPresenter {
 #[cfg(test)]
 #[test]
 fn compositor_work_pending_posts_an_owner_turn_until_pump_consumes_it() {
-    let page = Page::ForTesting(crate::CreateBrowserConstraints(320, 200));
+    let page = Page::ForTesting(crate::CreatePageHostEnvironment(320, 200));
     page.state.widget.WithPresenter(true, |presenter, host, client| {
         presenter.AcceptOutput(
             host,

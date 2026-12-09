@@ -178,7 +178,7 @@ fn body() {
     let current_url = response.final_url.clone();
     resource_engine.SetDocumentURL(current_url.clone());
     let document = Rc::new(RefCell::new(DOM::new()));
-    let mut constraints = crate::CreateBrowserConstraints(160, 96);
+    let mut constraints = crate::CreatePageHostEnvironment(160, 96);
     constraints.fonts = vec![FontFace {
         family: "sans-serif".into(),
         bytes: include_bytes!("../../../../assets/fonts/Roboto-Regular.ttf")
@@ -191,7 +191,7 @@ fn body() {
     let resources = Rc::new(DocumentResourceFetcher::WithEngine(
         resource_engine,
         document.clone(),
-        &layout::values::FrameEnvironment::FromConstraintSpace(&constraints.borrow()),
+        &constraints.borrow().environment,
     ));
     let changed = document.clone();
     let bindings = Rc::new(RefCell::new(DOMJavaScriptBindings::new(
@@ -234,35 +234,23 @@ fn body() {
     resources.StartPendingFonts();
     resources.LoadPendingImages(&mut client);
     resources.LoadPendingFonts(&mut client);
-    // The fetcher keeps its own image catalog; the fixture Layout reads it
-    // through the constraint snapshot.
-    constraints.borrow_mut().images = resources.Images();
     crate::page::lifecycle::test_support::ResolveLayoutStyles(&mut document.borrow_mut(), &constraints.borrow());
     let mut layout_engine = crate::LayoutEngine::new(&crate::CreateLayoutRegistry());
+    // The fetcher keeps its own image catalog; it reaches the fixture Layout
+    // as ImageResourceContent::NotifyObservers reaches the Page's.
+    layout_engine.Apply(
+        document.borrow().GetDocument(),
+        layout::mutation::LayoutMutation::ImagesChanged(resources.Images()),
+    );
     crate::page::lifecycle::test_support::LayoutPersistentDocument(
         &mut layout_engine,
         &mut document.borrow_mut(),
         &dom::UserInteractionState::default(),
         &constraints.borrow(),
     );
-    // Page::PublishPaintResources then PaintEngine::Update(Until::Paint), as
-    // the Page frame lifecycle paints the laid-out document.
+    // PaintEngine::Update(Until::Paint), as the Page frame lifecycle paints
+    // the laid-out document.
     let mut paint_engine = paint::PaintEngine::new();
-    {
-        let constraints = constraints.borrow();
-        let _ = paint_engine.Apply(paint::PaintMutation::ResourcesChanged(
-            std::sync::Arc::new(paint::artifact::PaintResources {
-                fonts: constraints.fonts.clone(),
-                images: constraints.images.clone(),
-                canvases: constraints.canvases.clone(),
-                device_pixel_ratio: constraints.device_pixel_ratio,
-                preferred_color_scheme: constraints.preferred_color_scheme,
-                layout_zoom_factor: constraints.layout_zoom_factor,
-                viewport: constraints.viewport,
-                ..Default::default()
-            }),
-        ));
-    }
     let items = {
         let layout_output = layout_engine
             .GetLayoutResult()

@@ -58,10 +58,10 @@ fn document_image_svg_filter_uses_the_svg_visual_reference_box() {
 fn document_image_timeline_publishes_immutable_changed_records_only() {
     crate::test_thread::run(|| {
         let registry = crate::CreateLayoutRegistry();
-        let mut host = crate::CreateBrowserConstraints(64, 32);
-        host.device_pixel_ratio = 2.0;
-        host.layout_zoom_factor = 2.0;
-        let mut decoder = crate::CreateSVGImageDecoderWithConstraints(&registry, &host);
+        let mut host = crate::CreatePageHostEnvironment(64, 32);
+        host.environment.device_pixel_ratio = 2.0;
+        host.environment.layout_zoom_factor = 2.0;
+        let mut decoder = crate::CreateSVGImageDecoderWithEnvironment(&registry, &host);
         let container = ContainerKey::new(64, 32, 1.0, 2.0);
         let mut created = decoder
             .create(17, Arc::from(ANIMATED_SVG), "image/svg+xml", &container)

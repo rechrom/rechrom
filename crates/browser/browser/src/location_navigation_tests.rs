@@ -38,7 +38,7 @@ fn profile_full_page_creation_and_bootstrap_isolation() {
                     image_decoders::skia_image_decoder::SkiaImageDecoder,
                 )),
                 Rc::new(RefCell::new(crate::CreateSVGImageDecoder(&registry))),
-                crate::CreateBrowserConstraints(1280, 720),
+                crate::CreatePageHostEnvironment(1280, 720),
                 Some(crate::page::ScriptEnvironment {
                     runtime: Box::new(QuickJsJavaScriptRuntime::with_max_stack_size(
                         8 * 1024 * 1024,
@@ -149,7 +149,7 @@ fn native_history_retains_window_state_and_restores_host_entry_owners() {
                     image_decoders::skia_image_decoder::SkiaImageDecoder,
                 )),
                 Rc::new(RefCell::new(crate::CreateSVGImageDecoder(&registry))),
-                crate::CreateBrowserConstraints(160, 96),
+                crate::CreatePageHostEnvironment(160, 96),
                 Some(crate::page::ScriptEnvironment {
                     runtime: Box::new(QuickJsJavaScriptRuntime::with_max_stack_size(
                         8 * 1024 * 1024,

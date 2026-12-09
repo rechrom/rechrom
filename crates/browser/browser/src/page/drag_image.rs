@@ -277,7 +277,7 @@ impl local_frame::LocalFrame {
             .map(|selection| selection.AbsoluteSelectionBounds())
             .unwrap_or_default();
         // VisualViewport::VisibleRect of the Page (the main frame's
-        // ConstraintSpace), into the frame by LocalFrameView::
+        // LocalFrameView layout size), into the frame by LocalFrameView::
         // ConvertFromRootFrame and the frame's layout-viewport scroll.
         let visible = {
             let view = page.MainFrame().View();

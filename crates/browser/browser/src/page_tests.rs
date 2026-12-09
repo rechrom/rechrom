@@ -251,7 +251,7 @@ fn create_page(
     frames: &Rc<RefCell<Vec<Vec<u8>>>>,
 ) -> Page {
     let registry = crate::CreateLayoutRegistry();
-    let mut space = crate::CreateBrowserConstraints(160, 96);
+    let mut space = crate::CreatePageHostEnvironment(160, 96);
     space.fonts = vec![FontFace {
         family: "sans-serif".into(),
         bytes: include_bytes!("../../../../assets/fonts/Roboto-Regular.ttf")
@@ -400,7 +400,7 @@ fn injected_page_color_scheme_controls_javascript_css_and_pixels() {
             Rc::new(RefCell::new(Loader(root.clone(), trace.clone()))),
             Rc::new(RefCell::new(SkiaImageDecoder)),
             Rc::new(RefCell::new(crate::CreateSVGImageDecoder(&registry))),
-            crate::CreateBrowserConstraints(160, 96),
+            crate::CreatePageHostEnvironment(160, 96),
             None,
             Some(Rc::new(RefCell::new(Client {
                 chrome: Default::default(),
@@ -436,7 +436,7 @@ fn css_semibold_font_selection_matches_repository_chromium() {
             Rc::new(RefCell::new(Loader(root.clone(), trace.clone()))),
             Rc::new(RefCell::new(SkiaImageDecoder)),
             Rc::new(RefCell::new(crate::CreateSVGImageDecoder(&registry))),
-            crate::CreateBrowserConstraints(160, 96),
+            crate::CreatePageHostEnvironment(160, 96),
             Some(crate::page::ScriptEnvironment {
                 runtime: Box::new(QuickJsJavaScriptRuntime::with_max_stack_size(
                     4 * 1024 * 1024,
@@ -1141,7 +1141,7 @@ fn without_javascript(mode: &str) {
     let trace = Rc::new(RefCell::new(Vec::new()));
     let frames = Rc::new(RefCell::new(Vec::new()));
     let registry = crate::CreateLayoutRegistry();
-    let mut space = crate::CreateBrowserConstraints(160, 96);
+    let mut space = crate::CreatePageHostEnvironment(160, 96);
     space.fonts = vec![FontFace {
         family: "sans-serif".into(),
         bytes: include_bytes!("../../../../assets/fonts/Roboto-Regular.ttf")
@@ -1299,7 +1299,7 @@ fn without_javascript(mode: &str) {
         Rc::new(RefCell::new(Loader(root, trace))),
         Rc::new(RefCell::new(SkiaImageDecoder)),
         Rc::new(RefCell::new(crate::CreateSVGImageDecoder(&registry))),
-        crate::CreateBrowserConstraints(160, 96),
+        crate::CreatePageHostEnvironment(160, 96),
         None,
         None,
     );
@@ -1451,7 +1451,7 @@ fn create_image_fixture_page(
     frames: &Rc<RefCell<Vec<Vec<u8>>>>,
     javascript: bool,
 ) -> Page {
-    let mut space = crate::CreateBrowserConstraints(160, 96);
+    let mut space = crate::CreatePageHostEnvironment(160, 96);
     space.fonts = vec![FontFace {
         family: "sans-serif".into(),
         bytes: include_bytes!("../../../../assets/fonts/Roboto-Regular.ttf")
@@ -1846,7 +1846,7 @@ fn profile_qq_loading_stall() {
             loader,
             Rc::new(RefCell::new(SkiaImageDecoder)),
             Rc::new(RefCell::new(crate::CreateSVGImageDecoder(&registry))),
-            crate::CreateBrowserConstraints(1216, 704),
+            crate::CreatePageHostEnvironment(1216, 704),
             Some(crate::page::ScriptEnvironment {
                 runtime: Box::new(QuickJsJavaScriptRuntime::with_max_stack_size(
                     8 * 1024 * 1024,

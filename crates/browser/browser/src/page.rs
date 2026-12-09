@@ -1125,7 +1125,7 @@ impl PageState {
 }
 
 // The frame environment's change points into each Document's StyleEngine
-// (StyleMutation::{FontMetricsChanged, ThemeChanged, MediaChanged}). Each
+// (StyleMutation::{ThemeChanged, MediaChanged}). Each
 // writer of an underlying fact (LocalFrameView size, device scale and zoom,
 // preferred color scheme, forced colors) calls the matching method right
 // after its write, as Blink's writers call StyleEngine::
@@ -2131,7 +2131,7 @@ pub(crate) fn OpenUrlWithDefaultLoader(
             image_decoders::skia_image_decoder::SkiaImageDecoder,
         )),
         Rc::new(RefCell::new(crate::CreateSVGImageDecoder(&registry))),
-        crate::CreateBrowserConstraints(width, height),
+        crate::CreatePageHostEnvironment(width, height),
         Some(ScriptEnvironment {
             runtime: Box::new(
                 javascript::quickjs_javascript_runtime::QuickJsJavaScriptRuntime::new(),
