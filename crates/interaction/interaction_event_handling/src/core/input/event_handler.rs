@@ -440,7 +440,6 @@ pub struct EventHandlerTimerTask {
 pub struct EventHandlerMembers {
     pub frame_identity: Rc<()>,
     pub timers: Rc<EventHandlerTimers>,
-    pub event_handler_registry: Rc<dyn std::any::Any>,
     pub scroll_manager: Rc<ScrollManager>,
     /// EventHandler's scroll slice (interaction_scrolling), which owns
     /// mouse_wheel_event_manager_ over the same ScrollManager.
@@ -455,9 +454,9 @@ pub use super::event_handler_managers::{
     FrameSelectionController,
 };
 
-// frame_->GetEventHandlerRegistry() is held by identity only: the frame's
-// listener registry owner (the facade's PageDispatchState); listener and path
-// state stay there.
+// EventHandler holds no EventHandlerRegistry: it reaches the frame's through
+// frame_->GetEventHandlerRegistry() (`EventHandlerFrame::
+// GetEventHandlerRegistry`), as event_handler.cc does.
 // ScrollManager::SetResizeScrollableArea takes the PaintLayer's
 // ScrollableArea (scroll_manager.cc:366-372); the hit node's enclosing layer
 // resizer (PointerResizeArea, the LayoutBox's PaintLayerScrollableArea).
@@ -607,6 +606,11 @@ pub trait EventHandlerFrame<'scope> {
         turn: &dyn EventHandlerTurn<'scope>,
     ) -> Rc<dyn EventHandlerFrame<'scope> + 'scope>;
     fn Handler(&self) -> Rc<EventHandler>;
+    /// LocalFrame::GetEventHandlerRegistry (local_frame.h): the registry
+    /// the frame's owner constructed with it.
+    fn GetEventHandlerRegistry(
+        &self,
+    ) -> &Rc<crate::core::frame::event_handler_registry::EventHandlerRegistryTargets>;
     fn HitTesting(&self) -> &dyn EventHandlerHitTest;
     /// frame->GetDocument(): the live DOM owner its nodes are read from.
     fn Document(&self) -> NodeDocument;
@@ -944,7 +948,6 @@ pub struct EventHandler {
     selection_controller_: Rc<FrameSelectionController>,
     hover_timer_: Rc<EventHandlerTimer>,
     cursor_update_timer_: Rc<EventHandlerTimer>,
-    event_handler_registry_: Rc<dyn std::any::Any>,
     scroll_manager_: Rc<ScrollManager>,
     mouse_event_manager_: Rc<FrameMouseEventManager>,
     scroll_routing_: Rc<EventHandlerScrollRouting>,
@@ -1237,7 +1240,6 @@ impl EventHandler {
         Rc::ptr_eq(&self.hover_timer_, &members.timers.hover)
             && Rc::ptr_eq(&self.scroll_manager_, &members.scroll_manager)
             && Rc::ptr_eq(&self.scroll_routing_, &members.scroll_routing)
-            && Rc::ptr_eq(&self.event_handler_registry_, &members.event_handler_registry)
             && Rc::ptr_eq(&self.mouse_event_manager_, &members.managers.mouse_event_manager)
     }
 }
@@ -1384,11 +1386,6 @@ impl<'scope> EventHandler {
         &self.selection_controller_
     }
 
-    // Source: event_handler.h:268-270.
-    pub fn GetEventHandlerRegistry(&self) -> &Rc<dyn std::any::Any> {
-        &self.event_handler_registry_
-    }
-
     // Source: event_handler.h:272.
     pub fn GetGestureManager(&self) -> &Rc<FrameGestureManager> {
         &self.gesture_manager_
@@ -1408,7 +1405,6 @@ impl<'scope> EventHandler {
         let EventHandlerMembers {
             frame_identity,
             timers,
-            event_handler_registry,
             scroll_manager,
             scroll_routing,
             managers,
@@ -1419,7 +1415,6 @@ impl<'scope> EventHandler {
             selection_controller_: managers.selection_controller,
             hover_timer_: timers.hover.clone(),
             cursor_update_timer_: timers.cursor_update.clone(),
-            event_handler_registry_: event_handler_registry,
             scroll_manager_: scroll_manager,
             mouse_event_manager_: managers.mouse_event_manager,
             scroll_routing_: scroll_routing,

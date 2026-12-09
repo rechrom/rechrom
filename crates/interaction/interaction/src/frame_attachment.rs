@@ -51,6 +51,11 @@ pub struct FrameAttachment {
     /// The frame's FrameSelection / FrameCaret / DragCaret paint state
     /// Paint reads (only Interaction writes it).
     pub editing: Rc<layout::values::LayoutEditingState>,
+    /// LocalFrame::GetEventHandlerRegistry (local_frame.cc LocalFrame::
+    /// LocalFrame creates event_handler_registry_): the frame's registry,
+    /// owned by the frame's owner, which EventTarget listener changes update
+    /// and EventHandler reaches through its LocalFrame.
+    pub event_handler_registry: Rc<crate::events::EventHandlerRegistryTargets>,
 }
 
 /// The facade's older per-frame ChromeClient and FrameScheduler of a frame

@@ -391,7 +391,7 @@ pub(crate) struct FrameEventHandling {
     timers: RefCell<Option<Rc<EventHandlerTimers>>>,
     /// LocalFrame's EventHandler (local_frame.h event_handler_), constructed
     /// once over the frame's owners and replaced only with one of them (a
-    /// new Document's timers, ScrollManager or EventHandlerRegistry).
+    /// new Document's timers or ScrollManager).
     handler: RefCell<Option<Rc<EventHandler>>>,
     /// EventHandler's managers (selection, mouse, keyboard, pointer with
     /// touch, gesture, gesture targeting), constructed once for the frame
@@ -704,6 +704,7 @@ pub(crate) fn AttachEventHandler(
         frame,
         chrome: attachment.chrome.clone(),
         scheduler: attachment.scheduler.clone(),
+        event_handler_registry: attachment.event_handler_registry.clone(),
     });
     // The frame tree reaches the frame's EventHandler through its unit entry
     // (`PageInputControllers::Source`).

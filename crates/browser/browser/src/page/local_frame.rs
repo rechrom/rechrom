@@ -1080,6 +1080,8 @@ impl LocalFrame {
                 client: super::anchor_navigation::FrameNavigationClient::new(self, runtime),
                 scheduler,
                 editing: runtime.editing.clone(),
+                // LocalFrame::GetEventHandlerRegistry.
+                event_handler_registry: runtime.event_handler_registry.clone(),
             },
         );
         *runtime.interaction.borrow_mut() = Some(engine.clone());

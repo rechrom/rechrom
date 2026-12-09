@@ -128,13 +128,10 @@ impl<'a> FrameMouseSelection<'a> {
         else {
             return Err("TextSuggestionController marker geometry");
         };
-        if found {
-            // Text suggestion menus are an Android embedder capability. The
-            // retained host is optional on other platforms, as in Blink.
-            if let Some(host) = editor.ime_typing.text_suggestion_host.borrow().as_ref() {
-                host.StartSuggestionMenuTimer()?;
-            }
-        }
+        // A found marker calls text_suggestion_host_->
+        // StartSuggestionMenuTimer(), whose receiver the browser binds only
+        // on Android; on the supported desktop platforms it reaches no host.
+        let _ = found;
         Ok(())
     }
     fn Effect(&self, result: Result<(), &'static str>) {

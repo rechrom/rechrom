@@ -19,10 +19,10 @@ use std::{cell::Cell, rc::Rc};
 pub struct TextSuggestionControllerState {
     pub is_suggestion_menu_open: Cell<bool>,
 }
-// Kept: embedder service, mojom::blink::TextSuggestionHost (text_suggestion_controller.cc); Android-only in Chromium, no impl on the supported desktop platforms.
-pub trait TextSuggestionHost {
-    fn StartSuggestionMenuTimer(&self) -> Result<(), &'static str>;
-}
+// TextSuggestionController::text_suggestion_host_ (mojom::blink::
+// TextSuggestionHost) is not translated: the browser binds its receiver only
+// on Android (content/browser/browser_interface_binders.cc), so on the
+// supported desktop platforms StartSuggestionMenuTimer reaches no host.
 pub fn ComputeRangeSurroundingCaret(
     context: &EditingPositionContext<'_>,
     caret: &Position<u64>,
