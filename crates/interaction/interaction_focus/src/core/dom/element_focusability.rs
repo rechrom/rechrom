@@ -13,6 +13,7 @@ use layout_style::style::computed_style_constants::PseudoId;
 
 /// Scalar queries over the current resident LayoutObject. A missing object is
 /// distinct from an object which is not scrollable or is not a canvas.
+// Kept: Element::GetLayoutObject reads, two impls in interaction_focus (the resident LayoutOutput, LocalFrameFocus).
 pub trait ElementFocusLayout {
     fn HasLayoutObject(&self, node_id: u64) -> bool;
     fn IsUserScrollable(&self, node_id: u64) -> bool;

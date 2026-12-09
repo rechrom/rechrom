@@ -4,6 +4,7 @@ use crate::base::time::time::TimeTicks;
 use std::{sync::OnceLock, time::Instant};
 
 pub struct HostEventClock;
+// Kept: embedder service (base::TickClock), impls HostEventClock here and the Page's compositor executor in browser.
 pub trait HostInputClock: Send + Sync {
     fn TimeForInstant(&self, instant: Instant) -> TimeTicks;
 }

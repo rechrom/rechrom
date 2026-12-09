@@ -40,25 +40,8 @@ pub enum ItemKind {
     kStringKind,
     kFileKind,
 }
-/// The original SystemClipboard data owner. These are native data reads, not
-/// command/event/DOM callbacks. Item reads validate its actual sequence token.
-// Kept: embedder service (Blink SystemClipboard over the platform
-// ClipboardHost); the embedder's clipboard implements it, none is bound yet.
-pub trait ClipboardDataSource {
-    fn SequenceNumber(&self) -> u64;
-    fn ReadPlainText(&self) -> foundation::String;
-    fn ReadRTF(&self) -> foundation::String;
-    fn ReadHTML(&self) -> foundation::String;
-    fn ReadCustomData(&self, kind: &str) -> foundation::String;
-    fn ReadPNG(&self) -> Arc<[u8]>;
-}
 enum ItemData {
     String(foundation::String),
-    Clipboard {
-        source: Rc<dyn ClipboardDataSource>,
-        sequence: u64,
-        kind: ItemKind,
-    },
     File(Arc<File>),
     SharedBuffer(Arc<DragDataFile>),
 }
@@ -70,29 +53,6 @@ pub struct DataObjectItem {
     file_system_id_: String,
 }
 impl DataObjectItem {
-    // data_object_item.cc:114-144. The item retains SystemClipboard itself;
-    // listener reentry must not freeze a copied string/file at construction.
-    pub fn CreateFromClipboard(
-        source: Rc<dyn ClipboardDataSource>,
-        content_type: &str,
-        sequence: u64,
-    ) -> Rc<Self> {
-        Rc::new(Self {
-            type_: content_type.into(),
-            data_: ItemData::Clipboard {
-                source,
-                sequence,
-                kind: if content_type == "image/png" {
-                    ItemKind::kFileKind
-                } else {
-                    ItemKind::kStringKind
-                },
-            },
-            title_: None,
-            base_url_: None,
-            file_system_id_: String::new(),
-        })
-    }
     pub fn CreateFromString(content_type: &str, data: &str) -> Rc<Self> {
         Rc::new(Self {
             type_: content_type.into(),
@@ -181,7 +141,6 @@ impl DataObjectItem {
     pub fn Kind(&self) -> ItemKind {
         match &self.data_ {
             ItemData::String(_) => ItemKind::kStringKind,
-            ItemData::Clipboard { kind, .. } => *kind,
             _ => ItemKind::kFileKind,
         }
     }
@@ -191,49 +150,12 @@ impl DataObjectItem {
     pub fn GetAsString(&self) -> foundation::String {
         match &self.data_ {
             ItemData::String(data) => data.clone(),
-            ItemData::Clipboard {
-                source,
-                sequence,
-                kind,
-            } => {
-                assert!(*kind == ItemKind::kStringKind);
-                let data = match self.type_.as_str() {
-                    "text/plain" => source.ReadPlainText(),
-                    "text/rtf" => source.ReadRTF(),
-                    "text/html" => source.ReadHTML(),
-                    kind => source.ReadCustomData(kind),
-                };
-                if source.SequenceNumber() == *sequence {
-                    data
-                } else {
-                    foundation::String::default()
-                }
-            }
             _ => unreachable!("GetAsString requires a string item"),
         }
     }
     pub fn GetAsFile(&self) -> Option<Arc<File>> {
         match &self.data_ {
             ItemData::String(_) => None,
-            ItemData::Clipboard {
-                source,
-                sequence,
-                kind,
-            } => {
-                if *kind != ItemKind::kFileKind || source.SequenceNumber() != *sequence {
-                    return None;
-                }
-                if self.type_ == "image/png" {
-                    Some(File::Create(
-                        "image.png".into(),
-                        "image/png".into(),
-                        File::NowMilliseconds(),
-                        source.ReadPNG(),
-                    ))
-                } else {
-                    None
-                }
-            }
             ItemData::File(file) => Some(file.clone()),
             ItemData::SharedBuffer(file) => {
                 if !file.is_image_accessible {

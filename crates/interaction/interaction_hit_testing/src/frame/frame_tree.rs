@@ -37,12 +37,6 @@ pub enum FrameRef {
     None,
 }
 
-/// Deprecated name of the frame-tree half of [`FrameHost`] (R9 folded the
-/// FrameTree methods into the one upward trait). Every `FrameHost` is one;
-/// the coordinator removes the alias once nothing names it.
-pub trait FrameTreeView: FrameHost {}
-impl<T: FrameHost + ?Sized> FrameTreeView for T {}
-
 /// LayoutEmbeddedContent's same-local-root child-frame queries over the
 /// frame tree: each child is re-validated by its Document generation and
 /// read through a nested [`FrameView`] (no retained frame index).

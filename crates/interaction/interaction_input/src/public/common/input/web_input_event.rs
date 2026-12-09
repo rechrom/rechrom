@@ -407,6 +407,7 @@ impl WebInputEvent {
 // Source: third_party/blink/public/common/input/web_input_event.h:378-387
 // Rust representation of the virtual base interface. Event/EventMut/AsAny
 // express base access and checked downcasts for translated derived classes.
+// Kept: Blink WebInputEvent virtual base (WebKeyboardEvent, WebMouseEvent, WebGestureEvent, ...), impl in interaction_input.
 pub trait WebInputEventPayload: Any + Send + Sync {
     fn Event(&self) -> &WebInputEvent;
     fn EventMut(&mut self) -> &mut WebInputEvent;

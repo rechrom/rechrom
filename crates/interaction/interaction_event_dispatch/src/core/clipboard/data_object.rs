@@ -209,21 +209,6 @@ impl DragDataObject {
         self.ClearData("text/html");
         assert!(self.InternalAddStringItem(DataObjectItem::CreateFromHTML(html, base_url)));
     }
-    // data_object.cc:62-103. MIME discovery belongs to SystemClipboard; each
-    // retained item performs the source sequence check when its data is read.
-    pub fn AddFromClipboard(
-        &self,
-        source: Rc<dyn super::data_object_item::ClipboardDataSource>,
-        kind: &str,
-        sequence: u64,
-    ) {
-        let item = DataObjectItem::CreateFromClipboard(source, kind, sequence);
-        if item.Kind() == ItemKind::kFileKind {
-            self.InternalAddFileItem(item);
-        } else {
-            assert!(self.InternalAddStringItem(item));
-        }
-    }
     pub fn AddFileSharedBuffer(&self, file: Arc<DragDataFile>) {
         self.InternalAddFileItem(DataObjectItem::CreateFromFileSharedBuffer(file));
     }

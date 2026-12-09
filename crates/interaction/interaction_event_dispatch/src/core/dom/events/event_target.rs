@@ -32,9 +32,7 @@
 use std::cell::{Ref, RefCell, RefMut};
 use std::rc::{Rc, Weak};
 
-use super::add_event_listener_options_resolved::{
-    AbortSignalRef, AddEventListenerOptionsResolved,
-};
+use super::add_event_listener_options_resolved::AddEventListenerOptionsResolved;
 use super::event::{Event, EventRef, EventTargetKind, EventTargetRef, PassiveMode, PhaseType};
 use super::event_dispatch_forbidden_scope::EventDispatchForbiddenScope;
 use super::event_dispatch_result::DispatchEventResult;
@@ -259,99 +257,8 @@ fn IsScrollBlockingEvent(event_type: &str) -> bool {
 // TODO: blocked-event PerformanceMonitor/UseCounter instrumentation. These
 // source helpers do not select listeners or change event cancellation.
 
-// Source: event_target.cc:221-244
-/// Blink's Subscriber (core/dom/observable.h) and the ScriptState it was
-/// subscribed in, as ObservableEventListener reads them.
-// Kept: upward facet; Subscriber and ScriptState are script objects of the
-// binding above this crate (EventTarget.when is not bound yet).
-pub trait ObservableSubscriber {
-    fn active(&self) -> bool;
-    fn signal(&self) -> AbortSignalRef;
-    // The binding converts the same EventRef to its ScriptValue projection.
-    fn next(&self, event: &EventRef);
-    /// ScriptState::ContextIsValid.
-    fn ContextIsValid(&self) -> bool;
-    /// ScriptState::Scope, held while the subscriber's next() runs.
-    fn EnterScope(&self) -> Box<dyn std::any::Any>;
-}
-#[derive(Clone, Default)]
-pub struct ObservableEventListenerOptions {
-    pub capture: Option<bool>,
-    pub passive: Option<bool>,
-}
-struct ObservableEventListener {
-    // Blink keeps subscriber_ and script_state_; the facet carries both.
-    subscriber_: Rc<dyn ObservableSubscriber>,
-}
-impl ObservableEventListener {
-    // Source: event_target.cc:246-276
-    fn Create(
-        subscriber: Rc<dyn ObservableSubscriber>,
-        event_type: &str,
-        target: &EventTarget,
-        options: &ObservableEventListenerOptions,
-    ) {
-        assert!(subscriber.active());
-        let mut resolved = AddEventListenerOptionsResolved::default();
-        if let Some(capture) = options.capture {
-            resolved.setCapture(capture);
-        }
-        if let Some(passive) = options.passive {
-            resolved.setPassive(passive);
-        }
-        resolved.setSignal(subscriber.signal());
-        let listener: EventListenerRef = Rc::new(Self {
-            subscriber_: subscriber,
-        });
-        target.addEventListenerWithOptions(event_type, Some(listener), resolved);
-    }
-}
-impl EventListener for ObservableEventListener {
-    // Source: event_target.cc:278-288
-    fn Invoke(&self, _context: Option<&dyn ExecutionContext>, event: &EventRef) {
-        debug_assert!(self.subscriber_.ContextIsValid());
-        let _scope = self.subscriber_.EnterScope();
-        self.subscriber_.next(event);
-    }
-    fn Matches(&self, other: &dyn EventListener) -> bool {
-        self.Identity() == other.Identity()
-    }
-    fn IsNativeEventListener(&self) -> bool {
-        true
-    }
-}
-// Source: event_target.cc:290-295
-// Rc owners provide the GC tracing edges for subscriber and script state.
-
-// Source: event_target.cc:297-336
-pub struct ObservableSubscribeDelegate {
-    event_target_: Weak<EventTarget>,
-    event_type_: String,
-    options_: ObservableEventListenerOptions,
-}
-impl ObservableSubscribeDelegate {
-    // Source: event_target.cc:338-371
-    pub fn OnSubscribe(
-        &self,
-        subscriber: Rc<dyn ObservableSubscriber>,
-    ) {
-        assert!(subscriber.ContextIsValid());
-        let Some(target) = self.event_target_.upgrade() else {
-            return;
-        };
-        if subscriber.signal().aborted() {
-            return;
-        }
-        ObservableEventListener::Create(
-            subscriber,
-            &self.event_type_,
-            &target,
-            &self.options_,
-        );
-    }
-}
-// Source: event_target.cc:373-378
-// Weak/Rc retain exactly the source weak target and strong options owners.
+// TODO: event_target.cc:221-378,520-525 EventTarget.when (Observable
+// subscribe delegate); untranslated until the Observable API is bound.
 
 // Source: event_target.h:102-113; event_target.cc:382-388
 #[derive(Default)]
@@ -452,18 +359,6 @@ impl EventTarget {
             options.setPassive(false);
         }
         // TODO: event_target.cc:507-517 discouraged non-passive API warning.
-    }
-    // Source: event_target.cc:520-525
-    pub fn when(
-        &self,
-        event_type: &str,
-        options: ObservableEventListenerOptions,
-    ) -> ObservableSubscribeDelegate {
-        ObservableSubscribeDelegate {
-            event_target_: self.self_.clone(),
-            event_type_: event_type.into(),
-            options_: options,
-        }
     }
     // Source: event_target.cc:527-564
     // Binding callback conversion supplies the same EventListener owner.

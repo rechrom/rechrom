@@ -14,7 +14,7 @@ use std::{io, rc::Rc, time::Duration};
 pub use interaction_hit_testing::frame::{
     AssertNoFrameViewOpen, DragImageRequest, DragImageResult, EditingStyleAnswer,
     EditingStyleQuery, FrameHost, FrameRef, FrameTaskHandle, FrameTaskType,
-    FrameTreeChildFrames, FrameTreeView, FrameView, FrameViewError, FrameViewLifecycle,
+    FrameTreeChildFrames, FrameView, FrameViewError, FrameViewLifecycle,
     FrameViewProof, FrameViewScope, FrameViewState, InteractionFrameId, IsFrameViewOpen,
     LifecycleTarget, PageViewState, PaintedDragImage, ScrollOffsetMutation,
     ScrollbarPaintInvalidation, WidgetScreenGeometry,

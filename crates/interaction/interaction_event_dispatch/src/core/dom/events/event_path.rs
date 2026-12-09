@@ -71,15 +71,13 @@ pub struct EventPathNodeFacts {
 // Source: node_event_context.cc:62; window_event_context.cc:71
 // Listener invocation receives the same Event owner with no borrow held by
 // these contexts, preserving synchronous nested dispatch and script reentry.
-// Kept: upward facet (the one frame-side facet of EventDispatcher, merging
-// the former DispatchDocument, NodeDefaultActions, EventDispatchObserver and
-// LocalEventDispatch);
-// the Document, its Window, its frame and the element default-action
-// classes live above this crate, and the interaction facade's per-dispatch
-// FrameDispatch is the only impl. It carries the individual Document facts
-// of event_dispatcher.cc:76,84,161,300-301,433-434,474; the frame view
-// (macOS keypress SyncSelectionForced, cc:464-470) and the AXObjectCache
+// The one frame-side facet of EventDispatcher: the Document, its Window,
+// its frame and the element default-action classes live above this crate.
+// It carries the individual Document facts of
+// event_dispatcher.cc:76,84,161,300-301,433-434,474; the frame view (macOS
+// keypress SyncSelectionForced, cc:464-470) and the AXObjectCache
 // (HandleClicked, cc:401-402) are absent in this embedding.
+// Kept: Blink Node virtual default actions + Document/LocalDOMWindow, impl in interaction (FrameDispatch).
 pub trait LocalEventDispatch {
     /// EventDispatcher.cc:195-198. The returned stack scope performs source
     /// processing-end bookkeeping after listener/default action reentry.
