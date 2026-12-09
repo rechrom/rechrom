@@ -204,19 +204,11 @@ pub struct ScrollbarLayerHandle {
 pub type ScrollbarSet = std::collections::BTreeSet<ScrollbarLayerHandle>;
 pub use crate::cc::layers::scroll_hit_test_rect::ScrollHitTestRect;
 
-/// Explicit receiver of a source LayerImpl -> owning-tree synchronous callback.
-/// The receiver stays in its original resident slot; the remaining-storage view
-/// cannot resolve that slot without this live argument.
-// C6 (not folded yet): one impl, LayerImplCurrentReceiver in layer_impl.rs.
-// compositor_trees stores it as dyn in CurrentScrollStore; the concrete type
-// needs a second lifetime there (&mut is invariant).
-pub trait LayerTreeCurrentReceiver {
-    fn id(&self) -> i32;
-    fn WithScrollbarGeometry(
-        &mut self,
-        callback: &mut dyn FnMut(&mut dyn LayerTreeScrollbarGeometry),
-    );
-}
+/// Explicit receiver of a source LayerImpl -> owning-tree synchronous callback
+/// (the concrete crate::cc::layers::layer_impl::LayerImplCurrentReceiver).
+/// The receiver stays in its original resident slot; the remaining-storage
+/// view cannot resolve that slot without this live argument.
+pub use crate::cc::layers::layer_impl::LayerImplCurrentReceiver;
 
 // Source: cc/trees/layer_tree_impl.h:966-969.
 #[derive(Clone, Copy, Debug)]

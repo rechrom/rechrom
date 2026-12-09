@@ -2115,17 +2115,18 @@ impl LayerImplTileClient<'_> {
     }
 }
 
-struct LayerImplCurrentReceiver<'a, 'g> {
+/// The source `this` of a LayerImpl calling back into its LayerTreeImpl's
+/// ScrollTree (LayerImpl::SetCurrentScrollOffset and friends): the resident
+/// LayerImpl, plus its scrollbar fields when it is a ScrollbarLayerImplBase.
+pub struct LayerImplCurrentReceiver<'a, 'g> {
     base: &'a mut LayerImpl,
     geometry: Option<&'a mut super::scrollbar_layer_impl_base::ScrollbarGeometryFields<'g>>,
 }
-impl crate::cc::layers::layer_impl::layer_tree_impl::LayerTreeCurrentReceiver
-    for LayerImplCurrentReceiver<'_, '_>
-{
-    fn id(&self) -> i32 {
+impl LayerImplCurrentReceiver<'_, '_> {
+    pub fn id(&self) -> i32 {
         self.base.id()
     }
-    fn WithScrollbarGeometry(
+    pub fn WithScrollbarGeometry(
         &mut self,
         callback: &mut dyn FnMut(
             &mut dyn crate::cc::layers::layer_impl::layer_tree_impl::LayerTreeScrollbarGeometry,

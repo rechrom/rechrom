@@ -874,12 +874,12 @@ pub fn WithLayerImplContext<Output>(
 /// The native raw current pointer resolves to the explicit receiver; every
 /// other id resolves to its original disjoint vector slot. Tracking remains a
 /// separate leaf of the one native LayerList owner.
-struct CurrentScrollStore<'a, 's> {
-    current: &'a mut dyn LayerTreeCurrentReceiver,
+struct CurrentScrollStore<'a, 's, 'c, 'g> {
+    current: &'a mut LayerImplCurrentReceiver<'c, 'g>,
     remaining: &'a mut crate::cc::layers::layer_collections::LayerStorageRemaining<'s>,
     push: &'a mut BTreeSet<i32>,
 }
-impl LayerTreeScrollStore for CurrentScrollStore<'_, '_> {
+impl LayerTreeScrollStore for CurrentScrollStore<'_, '_, '_, '_> {
     fn WithScrollbarGeometry(
         &mut self,
         id: i32,
@@ -969,7 +969,7 @@ impl LayerImplScrollTree
 {
     fn ScrollTreeScrollBy(
         &mut self,
-        current: &mut dyn LayerTreeCurrentReceiver,
+        current: &mut LayerImplCurrentReceiver<'_, '_>,
         node: i32,
         scroll: Vector2dF,
     ) -> Vector2dF {
@@ -983,7 +983,7 @@ impl LayerImplScrollTree
     }
     fn DidUpdateScrollOffset(
         &mut self,
-        current: &mut dyn LayerTreeCurrentReceiver,
+        current: &mut LayerImplCurrentReceiver<'_, '_>,
         element: ElementId,
         pushed: bool,
     ) {
