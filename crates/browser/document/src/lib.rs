@@ -11,7 +11,7 @@ use dom::{
     Document, DOM,
 };
 use html_parser::markup_fragment::ParseInnerHTMLFragment;
-use layout::values::{ConstraintSpace, Offset, Size};
+use layout::values::{Offset, Size};
 use layout_style::style::scroll_enums::mojom::blink::ScrollType;
 use std::{
     cell::{Cell, Ref, RefCell, RefMut},
@@ -351,14 +351,15 @@ impl DocumentEngine {
 
     /// LocalFrameView::Resize reaches LocalFrameView::SetLayoutSizeInternal
     /// (core/frame/local_frame_view.cc:4075-4085): the frame's layout size
-    /// takes the new value (`ConstraintSpace::SetLayoutSize`) and, when it
-    /// changed, Document::LayoutViewportWasResized (core/dom/document.cc)
+    /// takes the new value (`layout_size`, the LocalFrameView's `layout_size_`,
+    /// which the caller then sends to Layout as `LayoutMutation::SetLayoutSize`)
+    /// and, when it changed, Document::LayoutViewportWasResized (core/dom/document.cc)
     /// marks the LayoutView for layout and re-evaluates size media queries.
     /// Rechrom keeps its former unconditional style and layout pass for an
     /// unchanged size; only the image-source discovery depends on the change.
     pub fn ResizeViewport(
         &self,
-        constraints: &mut ConstraintSpace,
+        layout_size: &mut Size,
         size: Size,
     ) -> LifecycleInvalidation {
         if !size.width.is_finite()
@@ -368,7 +369,9 @@ impl DocumentEngine {
         {
             dom::error::invalid_argument("viewport size must be positive");
         }
-        let viewport_changed = constraints.SetLayoutSize(size);
+        // local_frame_view.cc:4078: `if (layout_size_ == size) return;`
+        let viewport_changed = *layout_size != size;
+        *layout_size = size;
         // A changed initial containing block requires layout even when no
         // viewport-dependent computed style changes.
         if viewport_changed {

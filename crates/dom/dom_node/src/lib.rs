@@ -67,7 +67,7 @@ pub use persistent_document::{
 pub use ::image_resource::ImageResourceMetadata;
 
 /// Immutable current-frame metadata retained by HTMLVideoElement. Pixel
-/// storage remains in ConstraintSpace's PaintImage catalog.
+/// storage remains in the Document's PaintImage catalog.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VideoFrameMetadata {
     pub resource_id: ::image_resource::ImageId,

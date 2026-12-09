@@ -567,11 +567,11 @@ impl DocumentResourceFetcher {
         font: Option<FontFace>,
         client: &mut dyn DocumentResourceFetcherClient,
     ) {
-        let mut constraints = self.constraints.borrow_mut();
-        if let Some(engine) = constraints.font_engine.clone() {
+        let handle = self.font_engine.borrow().clone();
+        if let Some(engine) = handle {
             // FontFaceCache::Add / Remove (core/css/font_face_cache.cc:46-65,
             // 96-131): a loaded face replaces its owner's rule, None removes it.
-            constraints.fonts = engine.with_mut(|engine| {
+            engine.with_mut(|engine| {
                 use font_engine::mutation::{FontFaceState, FontMutation, FontRule};
                 let mutation = match font {
                     Some(font) => FontMutation::UpsertRule(FontRule {
@@ -582,10 +582,8 @@ impl DocumentResourceFetcher {
                     None => FontMutation::RemoveRule(owner),
                 };
                 engine.Apply(mutation).expect("source FontFaceCache mutation");
-                engine.ResolvedFaces()
             });
         }
-        drop(constraints);
         let invalidation = self.document.borrow_mut().FontsNeedUpdate();
         client.Host().InvalidateLifecycle(invalidation);
     }

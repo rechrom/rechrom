@@ -10,7 +10,7 @@ owner), typed DOM mutation, event paths, ranges, mutation observers and the
 | Package | Sits | Holds |
 |---|---|---|
 | `dom_node` (`crates/dom/dom_node`) | below Layout and Style | the node tree: Document arena, `Node` / `Element` handles, DOM mutation, event paths, ranges, mutation observers, the DOM-owned SVG resource graphs (`layout_mapping::{svg_clip_path_graph, svg_filter_graph, svg_shape_data}`) and the node facts a LayoutObject reads (`node_layout_facts`: `ContentLockState`, `VideoLayoutState`, `MediaChildKind`, `EditingNodeFacts`). Names no Layout package. |
-| `dom` (`crates/dom`) | above Layout | `pub use dom_node::*`, so every `dom::...` path names the same item; Blink's `LayoutTreeBuilder` (`layout_mapping`: `AttachLayoutTree`, the element metadata projection, and the `DOMLayoutMutations` methods `EmitLayoutMutations`, `EmitConstraints`, `DetachLayoutTree`, ... that hand `LayoutMutation`s to the `LayoutEngine`); the image completions that write Layout's ConstraintSpace image catalog (`image_resource`). |
+| `dom` (`crates/dom`) | above Layout | `pub use dom_node::*`, so every `dom::...` path names the same item; Blink's `LayoutTreeBuilder` (`layout_mapping`: `AttachLayoutTree`, the element metadata projection, and the `DOMLayoutMutations` methods `EmitLayoutMutations`, `DetachLayoutTree`, ... that hand `LayoutMutation`s to the `LayoutEngine`); the image completions that write the Document's PaintImage catalog Layout receives through `LayoutMutation::ImagesChanged` (`image_resource`). |
 
 Style depends on `dom_node` (renamed `dom` in its manifests), so it no
 longer sits above Layout through `dom`. `layout_base` depends on

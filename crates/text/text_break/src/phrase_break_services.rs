@@ -47,7 +47,7 @@ impl PhraseBreakResolver {
         range_end: u32,
     ) -> u32 {
         let Some(provider) = self.provider_.as_deref() else {
-            panic!("word-break:auto-phrase requires ConstraintSpace.phrase_break");
+            panic!("word-break:auto-phrase requires FrameEnvironment.phrase_break");
         };
         let text: Vec<u16> = text.Span16().unwrap_or_default().to_vec();
         if from_index > range_end || range_end as usize > text.len() {

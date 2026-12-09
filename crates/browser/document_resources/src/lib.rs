@@ -11,8 +11,8 @@
 //! - module scripts: ModuleScriptLoader / ModuleMap
 //!   (core/loader/modulescript/module_script_loader.cc).
 //!
-//! These clients need the CSS parser, the Layout resource catalog
-//! (`ConstraintSpace` fonts and images) and the JavaScript module compiler,
+//! These clients need the CSS parser, the Document resource catalogs
+//! (FontFaceCache faces and PaintImages) and the JavaScript module compiler,
 //! so they sit on the assembly side. They drive the Loader's request side
 //! (`loader::fetch::ResourceFetcher`, `loader::document_loader::ResourceLoader` and
 //! `loader::document_loader::font_resource::FontResource`). A finished resource

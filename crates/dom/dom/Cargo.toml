@@ -5,7 +5,7 @@ edition = "2021"
 
 # Blink core/dom above Layout: re-exports the `dom_node` node tree and hosts
 # LayoutTreeBuilder (`layout_mapping`) and the image completions that write
-# Layout's ConstraintSpace image catalog.
+# the Document's PaintImage catalog that Layout receives (ImagesChanged).
 [dependencies]
 style_values = { path = "../../base/style_values" }
 dom_node = { path = "../dom_node" }

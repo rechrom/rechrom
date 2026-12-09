@@ -1,7 +1,8 @@
 #![allow(non_snake_case)]
 
 use foundation::LifecycleInvalidation;
-use layout::values::{ConstraintSpace, PaintImage};
+use layout::values::PaintImage;
+use std::sync::Arc;
 
 use crate::error::invalid_argument;
 use crate::{persistent_document::DOM, ImageResourceMetadata};
@@ -10,15 +11,15 @@ use crate::{persistent_document::DOM, ImageResourceMetadata};
 // cpp: dom/image_resource.cc:14-39
 pub fn AddImageResource(
     owner: &mut DOM,
-    constraints: &mut ConstraintSpace,
+    images: &mut Arc<[PaintImage]>,
     source: String,
     image: PaintImage,
 ) {
-    AddImageResourceWithContent(owner, constraints, source, image, None);
+    AddImageResourceWithContent(owner, images, source, image, None);
 }
 pub fn AddImageResourceWithContent(
     owner: &mut DOM,
-    constraints: &mut ConstraintSpace,
+    images: &mut Arc<[PaintImage]>,
     source: String,
     image: PaintImage,
     content: Option<std::rc::Rc<crate::persistent_document::DOMImageResourceContent>>,
@@ -43,8 +44,7 @@ pub fn AddImageResourceWithContent(
     {
         invalid_argument("image resource requires an id, dimensions, scale and RGBA pixels");
     }
-    let duplicate_id = constraints
-        .images
+    let duplicate_id = images
         .iter()
         .any(|existing| existing.id == image.id);
     if duplicate_id {
@@ -87,7 +87,7 @@ pub fn AddImageResourceWithContent(
         },
         Some(content),
     );
-    constraints.PushImage(image);
+    PushImage(images, image);
 }
 
 // Resource completion owner methods. The fetcher that owns the request calls
@@ -106,12 +106,12 @@ pub fn AddImageResourceWithContent(
 /// geometry is stale; pending DOM/sheet discovery is left as it is.
 pub fn ImageNotifyFinished(
     owner: &mut DOM,
-    constraints: &mut ConstraintSpace,
+    images: &mut Arc<[PaintImage]>,
     source: String,
     image: PaintImage,
     content: Option<std::rc::Rc<crate::persistent_document::DOMImageResourceContent>>,
 ) -> LifecycleInvalidation {
-    AddImageResourceWithContent(owner, constraints, source, image, content);
+    AddImageResourceWithContent(owner, images, source, image, content);
     LifecycleInvalidation::STYLE | LifecycleInvalidation::LAYOUT
 }
 
@@ -127,11 +127,11 @@ pub use dom_node::image_resource::ImageNotifyFailed;
 /// consumes the frame as an image-resource change.
 pub fn UpdateImageFrame(
     owner: &DOM,
-    constraints: &mut ConstraintSpace,
+    images: &mut Arc<[PaintImage]>,
     source: &str,
     frame: &image_resource::DocumentImageFrame,
 ) -> LifecycleInvalidation {
-    let images = constraints.ImagesMut();
+    let images = Arc::make_mut(images);
     let image = images
         .iter_mut()
         .find(|image| image.id == frame.resource_id)
@@ -168,13 +168,13 @@ pub fn UpdateImageFrame(
 /// StyleImage payload.
 pub fn ImageSizeChanged(
     owner: &mut DOM,
-    constraints: &mut ConstraintSpace,
+    images: &mut Arc<[PaintImage]>,
     source: &str,
     resource_id: image_resource::ImageId,
     revision: u64,
     size: image_resource::IntrinsicSize,
 ) -> LifecycleInvalidation {
-    let images = constraints.ImagesMut();
+    let images = Arc::make_mut(images);
     let image = images
         .iter_mut()
         .find(|image| image.id == resource_id)
@@ -215,7 +215,7 @@ pub fn ImageSizeChanged(
 /// change, so the retained scroll-only update is revoked as well (`paint`).
 pub fn SetCurrentVideoFrame(
     owner: &mut DOM,
-    constraints: &mut ConstraintSpace,
+    images: &mut Arc<[PaintImage]>,
     node_id: u64,
     frame: PaintImage,
     resource: &image_resource::VideoFrameResource,
@@ -265,18 +265,24 @@ pub fn SetCurrentVideoFrame(
     {
         invalid_argument("video frame resource must match the software fallback");
     }
-    if let Some(existing) = constraints
-        .ImagesMut()
-        .iter_mut()
-        .find(|image| image.id == frame.id)
-    {
-        *existing = frame;
-    } else {
-        constraints.PushImage(frame);
+    match images.iter().position(|image| image.id == frame.id) {
+        Some(index) => Arc::make_mut(images)[index] = frame,
+        None => PushImage(images, frame),
     }
     let mut invalidation = LifecycleInvalidation::PAINT_RESOURCES | LifecycleInvalidation::PAINT;
     if geometry_changed {
         invalidation |= LifecycleInvalidation::LAYOUT;
     }
     invalidation
+}
+
+/// ImageResourceContent catalog append: the Document's PaintImage catalog
+/// is shared by reference count with Layout (`LayoutMutation::
+/// ImagesChanged`) and published paint resources, so a new entry builds a
+/// new catalog instead of writing the shared one.
+fn PushImage(images: &mut Arc<[PaintImage]>, image: PaintImage) {
+    let mut next = Vec::with_capacity(images.len() + 1);
+    next.extend_from_slice(images);
+    next.push(image);
+    *images = next.into();
 }

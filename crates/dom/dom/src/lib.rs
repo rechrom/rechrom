@@ -2,7 +2,7 @@
 //! (below Layout and Style) and is re-exported here unchanged, so every
 //! `dom::...` path names the same items. This crate adds what needs Layout:
 //! the `LayoutTreeBuilder` transaction (`layout_mapping`) and the image
-//! completions that write Layout's ConstraintSpace image catalog
+//! completions that write the Document's PaintImage catalog Layout receives
 //! (`image_resource`). See AGENTS.md 1.3 "DOM".
 
 // Identifiers keep Chromium's C++ names (methods, enum constants) for source alignment.

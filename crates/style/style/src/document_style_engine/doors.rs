@@ -36,13 +36,6 @@ impl DocumentStyleEngine {
                 self.media_values = Rc::new(media);
                 LifecycleInvalidation::STYLE_AND_RESOURCES
             }
-            // The metrics owner is live: the font owner reports metric changes
-            // through its own invalidation, as CSSFontSelector::FontsNeedUpdate
-            // does. Installing the owner dirties nothing.
-            StyleMutation::FontMetricsChanged(resolver) => {
-                self.SetFontMetricsResolver(resolver);
-                LifecycleInvalidation::NONE
-            }
             // cpp: style_engine.cc:1388-1402 StyleEngine::PlatformColorsChanged ->
             // MarkAllElementsForStyleRecalc (4714-4724): a theme change restyles everything.
             StyleMutation::ThemeChanged(metrics) => {
@@ -342,16 +335,6 @@ impl DocumentStyleEngine {
         } else {
             Ok(())
         }
-    }
-
-    pub(crate) fn SetFontMetricsResolver(
-        &mut self,
-        resolver: Rc<dyn style_builder::FontMetricsResolver>,
-    ) {
-        // R11: removed in wave 2 with `StyleMutation::FontMetricsChanged`; an
-        // embedder-installed resolver replaces the engine's own selector.
-        self.font_selector = None;
-        self.font_metrics = Some(resolver);
     }
 
     pub(crate) fn SetMenuListNativeThemeMetrics(

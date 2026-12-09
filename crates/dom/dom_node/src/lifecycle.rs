@@ -23,7 +23,7 @@ impl DOM {
     }
 
     /// Mark source geometry stale while retaining the resident LayoutObject
-    /// tree. ConstraintSpace changes invalidate the root LayoutResult by
+    /// tree. Layout's environment doors invalidate the root LayoutResult by
     /// themselves; rebuilding every DOM input is unnecessary when topology is
     /// unchanged.
     pub fn InvalidateLayoutGeometry(&mut self) {

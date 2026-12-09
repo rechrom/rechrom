@@ -6,9 +6,7 @@
 #![allow(non_snake_case)]
 
 use crate::media_queries::MediaValuesCachedData;
-use crate::resolver::style_builder::FontMetricsResolver;
 use layout_style::style::menu_list_inner_style::MenuListNativeThemeMetrics;
-use std::rc::Rc;
 
 use dom::UserInteractionState;
 
@@ -20,10 +18,6 @@ pub enum StyleMutation<'a> {
     /// are compared against the RuleSets' media results at the next Update
     /// (StyleEngine::UpdateActiveStyle / MediaQueryEvaluator::DidResultsChange).
     MediaChanged(MediaValuesCachedData),
-    /// The font metrics owner used for font-relative units (ex, ch, ic, cap,
-    /// rex, ...). cpp: CSSFontSelector / FontSizeFunctions reached through
-    /// StyleResolverState::FontBuilder (font_builder.cc:656-684 FontBuilder::CreateFont).
-    FontMetricsChanged(Rc<dyn FontMetricsResolver>),
     /// The web theme's menu-list metrics. cpp: layout_theme_default.cc:91-121
     /// LayoutThemeDefault::ClampedMenuListArrowPaddingSize; a theme change
     /// reaches style through StyleEngine::PlatformColorsChanged
