@@ -150,7 +150,11 @@ fn rectangle_draws(artifact: &PaintArtifact, wanted: u64, clipped: bool) -> Vec<
     let mut state = ReplayState::default();
     let mut stack = Vec::new();
     let mut result = Vec::new();
-    for item in artifact.items.iter() {
+    // A drawing moved in from the PaintController cache keeps its ops in
+    // its record allocation (DisplayItemList::AppendByMoving); replay the
+    // recording's full stream rather than only its own ops.
+    let access = paint::artifact::artifact_access();
+    for item in artifact.ReplayOps(&access).iter() {
         match item.r#type {
             DisplayItemType::kSave
             | DisplayItemType::kSaveLayer
