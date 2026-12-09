@@ -82,7 +82,7 @@ fn id(page: &Page, name: &str) -> u64 {
 
 fn find_fragment(handle: &LayoutResultHandle, wanted: u64) -> Option<&FragmentPaintData> {
     fn find(node: PaintFragmentCursor<'_>, wanted: u64) -> Option<PaintFragmentCursor<'_>> {
-        if node.PaintData().node_id == wanted {
+        if node.ViewNodeId() == wanted {
             Some(node)
         } else {
             node.Children()

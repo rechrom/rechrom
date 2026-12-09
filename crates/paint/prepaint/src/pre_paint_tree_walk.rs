@@ -3391,20 +3391,33 @@ fn ClipPathReferenceRect(
     let paint = &fragment.paint;
     let source_object = fragment.GetLayoutObject();
     if IsSvgEffectChild(paint.SourceKind()) {
-        let fill = source_object.and_then(LayoutObject::PaintSvgShape).map_or(
-            PaintRect {
-                x: paint_offset.x,
-                y: paint_offset.y,
-                width: fragment.ViewSize().width,
-                height: fragment.ViewSize().height,
-            },
-            |shape| PaintRect {
+        // SVGResources::ReferenceBoxForEffects: the object bounding box of
+        // the SVG child (a shape's path bounds, a container's union of its
+        // children), in its local user space.
+        let fill = match source_object.and_then(LayoutObject::PaintSvgShape) {
+            Some(shape) => PaintRect {
                 x: paint_offset.x + shape.bounds_offset.x,
                 y: paint_offset.y + shape.bounds_offset.y,
                 width: shape.bounds_width,
                 height: shape.bounds_height,
             },
-        );
+            None => source_object
+                .and_then(LayoutObject::PaintSvgObjectBoundingBox)
+                .map_or(
+                    PaintRect {
+                        x: paint_offset.x,
+                        y: paint_offset.y,
+                        width: fragment.ViewSize().width,
+                        height: fragment.ViewSize().height,
+                    },
+                    |bounds| PaintRect {
+                        x: paint_offset.x + f64::from(bounds.x()),
+                        y: paint_offset.y + f64::from(bounds.y()),
+                        width: f64::from(bounds.width()),
+                        height: f64::from(bounds.height()),
+                    },
+                ),
+        };
         return match reference_box {
             // LayoutSVGShape::StrokeBoundingBox owns this geometry. Callers
             // reject stroke-box until that exact Layout result crosses the
@@ -3656,8 +3669,9 @@ fn SvgMaskReferenceBox(
     if matches!(
         reference_box,
         ClipPathReferenceBox::kFillBox | ClipPathReferenceBox::kStrokeBox
-    ) && fragment.GetLayoutObject().and_then(LayoutObject::PaintSvgShape).is_none()
-    {
+    ) && fragment.GetLayoutObject().is_none_or(|object| {
+        object.PaintSvgShape().is_none() && object.PaintSvgObjectBoundingBox().is_none()
+    }) {
         return Err("SVG container mask reference-box geometry");
     }
     if reference_box == ClipPathReferenceBox::kStrokeBox {

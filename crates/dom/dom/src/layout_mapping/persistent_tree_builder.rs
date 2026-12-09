@@ -1128,6 +1128,18 @@ fn AppendSelectedChildren<'a>(
         {
             continue;
         }
+        // LayoutTreeBuilderForElement::CreateLayoutObject
+        // (layout_tree_builder.cc): the new object is destroyed when its
+        // parent's IsChildAllowed rejects it. Every SVG layout parent except
+        // LayoutSVGForeignObject (LayoutSVGRoot, LayoutSVGContainer and its
+        // resource/hidden subclasses, LayoutSVGText, LayoutSVGInline) admits
+        // only SVG layout objects, which only SVG-namespace elements create.
+        if node.Namespace() != DOMNamespace::kSVG {
+            let parent_object = unsafe { &*parent };
+            if parent_object.IsSVG() && !parent_object.IsSVGForeignObject() {
+                continue;
+            }
+        }
         let Some(resolved) = document.ResolvedStyleFor(child) else {
             continue;
         };

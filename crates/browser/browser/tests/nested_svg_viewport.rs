@@ -123,7 +123,7 @@ fn native<'a>(page: &'a Page, name: &str) -> &'a LayoutObject {
 
 fn find_fragment(handle: &LayoutResultHandle, wanted: u64) -> Option<&FragmentPaintData> {
     fn find(node: PaintFragmentCursor<'_>, wanted: u64) -> Option<PaintFragmentCursor<'_>> {
-        if node.PaintData().node_id == wanted {
+        if node.ViewNodeId() == wanted {
             Some(node)
         } else {
             node.Children().find_map(|child| find(child, wanted))
@@ -244,8 +244,8 @@ fn nested_svg_loads_through_production_page() {
         assert!(native(&page, "inner").IsSVGContainer());
         assert!(native(&page, "inner").IsSVGViewportContainer());
         let viewport = fragment(&page, "inner");
-        assert_eq!(viewport.size.width, 80.);
-        assert_eq!(viewport.size.height, 40.);
+        assert_eq!(viewport.ViewSize().width, 80.);
+        assert_eq!(viewport.ViewSize().height, 40.);
         assert_draw(&page, "shape", rect(20., 10., 30., 15.), true);
     });
 }
@@ -290,10 +290,10 @@ fn nested_percentages_use_the_nearest_viewport_user_space() {
         );
         assert!(native(&page, "middle").IsSVGViewportContainer());
         assert!(native(&page, "inner").IsSVGViewportContainer());
-        assert_eq!(fragment(&page, "middle").size.width, 50.);
-        assert_eq!(fragment(&page, "middle").size.height, 25.);
-        assert_eq!(fragment(&page, "inner").size.width, 25.);
-        assert_eq!(fragment(&page, "inner").size.height, 12.5);
+        assert_eq!(fragment(&page, "middle").ViewSize().width, 50.);
+        assert_eq!(fragment(&page, "middle").ViewSize().height, 25.);
+        assert_eq!(fragment(&page, "inner").ViewSize().width, 25.);
+        assert_eq!(fragment(&page, "inner").ViewSize().height, 12.5);
         assert_draw(&page, "shape", rect(70., 45., 50., 25.), false);
         assert_draw(&page, "shape", rect(70., 45., 50., 25.), true);
     });
@@ -324,7 +324,7 @@ fn nested_overflow_clip_is_local_and_does_not_leak_to_siblings() {
                 r#"<svg width="200" height="120"><svg id="inner" x="20" y="10" width="80" height="40" style="overflow:{overflow}"><rect id="shape" x="-10" y="-5" width="100" height="60"/></svg><rect id="sibling" x="130" y="80" width="20" height="10"/></svg>"#
             ));
             assert!(
-                fragment(&page, "inner").paint.scroll_container.is_none(),
+                fragment(&page, "inner").ViewScrollContainer().is_none(),
                 "overflow:{overflow} must not establish CSS scroll state"
             );
             assert_draw(&page, "shape", rect(10., 5., 100., 60.), false);
@@ -544,7 +544,7 @@ fn retained_overflow_mutation_refreshes_only_the_nested_clip_scope() {
             assert_draw(&page, "shape", expected, true);
             assert_draw(&page, "sibling", rect(130., 80., 20., 10.), true);
             assert!(
-                fragment(&page, "inner").paint.scroll_container.is_none(),
+                fragment(&page, "inner").ViewScrollContainer().is_none(),
                 "overflow:{overflow} must not establish CSS scroll state"
             );
         }
@@ -584,10 +584,11 @@ fn retained_css_transforms_update_svg_group_and_nested_viewport_geometry() {
 fn unsupported_nested_geometry_reports_explicit_layout_errors() {
     test_thread::run(|| {
         let _heap = foundation::LayoutHeapScope::new();
+        // Motion-path and fill-box/stroke-box transforms are translated
+        // (svg_viewport::LocalTransform, transform_helper.cc:102-167), so
+        // only the untranslated length resolution remains an explicit gap.
         for (attributes, expected) in [
             ("width='2em' height='40'", "SVG viewport contextual/calculated or invalid length"),
-            ("width='80' height='40' style=\"offset-path:path('M0 0 L10 0');offset-distance:5px\"", "SVG viewport motion-path transform"),
-            ("width='80' height='40' style='transform-box:fill-box;transform:scale(2)'", "SVG container fill-box/stroke-box transform bounds"),
         ] {
             let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let _page = fixture(&format!(r#"<svg width="200" height="120"><svg {attributes}><rect width="10" height="5"/></svg></svg>"#));

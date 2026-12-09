@@ -315,7 +315,27 @@ impl ResourceFetcher {
             && request.encoded_body.is_none()
         {
             let key = ResourceRequestKey::from(&request);
-            if let Some(shared) = self.loads.borrow().get(&key).cloned() {
+            // ResourceFetcher::MatchPreload / MemoryCache lookup
+            // (resource_fetcher.cc, Resource::CanReuse): a speculative
+            // preload (HTMLResourcePreloader) carries no typed fetch
+            // parameters but was issued for this document with the default
+            // no-cors / include-credentials request, so a typed no-cors
+            // consumer of the same URL reuses it instead of fetching again.
+            let preload_key = request
+                .fetch
+                .as_ref()
+                .filter(|fetch| {
+                    fetch.mode == loader_network::FetchMode::NoCors
+                        && fetch.credentials == loader_network::FetchCredentialsMode::Include
+                })
+                .map(|_| ResourceRequestKey {
+                    fetch_identity: None,
+                    ..key.clone()
+                });
+            let reused = self.loads.borrow().get(&key).cloned().or_else(|| {
+                preload_key.and_then(|preload_key| self.loads.borrow().get(&preload_key).cloned())
+            });
+            if let Some(shared) = reused {
                 let mut resource = ResourceLoader::FromShared(shared);
                 resource.SetScheduling(&request);
                 if policy.BlocksLoad(&request) {

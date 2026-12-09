@@ -359,7 +359,7 @@ fn find_fragment(
 ) -> Option<&layout::result::FragmentPaintData> {
     use layout::result::PaintFragmentCursor;
     fn find(node: PaintFragmentCursor<'_>, wanted: u64) -> Option<PaintFragmentCursor<'_>> {
-        if node.PaintData().node_id == wanted {
+        if node.ViewNodeId() == wanted {
             Some(node)
         } else {
             node.Children()
