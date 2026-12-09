@@ -354,7 +354,8 @@ fn focused_area_records_clipped_image_area_focus_path() {
             .iter()
             .any(|item| item.node_id == image && item.r#type == DisplayItemType::kStrokePath));
 
-        focus(&mut page, id(&page, "empty-area"), FocusEventType::kFocus);
+        let empty_area = id(&page, "empty-area");
+        focus(&mut page, empty_area, FocusEventType::kFocus);
         assert!(!page
             .CurrentPaintArtifact()
             .unwrap()
