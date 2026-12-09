@@ -97,10 +97,11 @@ impl<H: ScrollbarHost + ?Sized> ScrollbarRegistrationHost for H {
 }
 /// Every layer/node access resolves and validates its resident tree ID. There
 /// are no node/layer/tree handles with implicit owner backpointers.
-// Kept: documented upward facet: ScrollbarController's LayerTreeHostImpl*
-// (cc/input/scrollbar_controller.h), implemented by LayerTreeHostImpl's
-// input borrow split in compositor_trees. Reported: Chromium calls it
-// concretely; ScrollbarController belongs with LayerTreeHostImpl.
+// ScrollbarController's LayerTreeHostImpl* (cc/input/scrollbar_controller.h),
+// implemented by LayerTreeHostImpl's input borrow split in compositor_trees.
+// Reported: Chromium calls it concretely; ScrollbarController belongs with
+// LayerTreeHostImpl.
+// Kept: ScrollbarController's LayerTreeHostImpl* upward facet, impl in compositor_trees
 pub trait ScrollbarHost: ScrollbarLayerAccess {
     fn ScrollbarsFor(&mut self, element: ElementId) -> Vec<InputLayerId>;
     fn IsScrollbarLayer(&mut self, layer: &InputLayerId) -> bool;

@@ -10,7 +10,7 @@ use crate::{
     browser_controls_state::BrowserControlsState,
     compositor_commit_data::CompositorCommitData,
     compositor_input_interfaces::CompositorDelegateForInput,
-    elastic_overscroll_controller::{ElasticOverscrollContext, ElasticOverscrollController},
+    elastic_overscroll_controller::{ElasticContext, ElasticOverscrollController},
     input_handler_types::{InputFeature, ScrollInputType, ScrollTrackingType, ScrollingThread},
     input_types::{ElementId, InputLayerId, InputScrollNodeId},
     offset_tag::BrowserControlsOffsetTagModifications,
@@ -318,39 +318,6 @@ struct ScrollHitTestResult<N> {
     main_thread_hit_test_reasons: MainThreadHitTestReasons,
 }
 
-struct ElasticContext<'a, D: CompositorDelegateForInput> {
-    host: &'a mut D,
-    helper: &'a mut Box<ScrollElasticityHelperImpl>,
-}
-
-impl<D: CompositorDelegateForInput> ElasticOverscrollContext
-    for ElasticContext<'_, D>
-{
-    fn constrain_overscroll_delta(&mut self, id: ElementId, delta: Vector2dF) -> Vector2dF {
-        self.host.ConstrainOverscrollDelta(self.helper, id, &delta)
-    }
-    fn is_user_overscrollable(&mut self, id: ElementId) -> bool {
-        self.host.IsUserOverscrollable(self.helper, id)
-    }
-    fn stretch_amount(&mut self, id: ElementId) -> Vector2dF {
-        self.host.StretchAmount(self.helper, id)
-    }
-    fn set_stretch_amount(&mut self, id: ElementId, amount: Vector2dF) {
-        self.host.SetStretchAmount(self.helper, id, &amount)
-    }
-    fn scroll_offset(&mut self, id: ElementId) -> PointF {
-        self.host.ElasticScrollOffset(self.helper, id)
-    }
-    fn max_scroll_offset(&mut self, id: ElementId) -> PointF {
-        self.host.ElasticMaxScrollOffset(self.helper, id)
-    }
-    fn scroll_by(&mut self, id: ElementId, delta: Vector2dF) {
-        self.host.ElasticScrollBy(self.helper, id, &delta)
-    }
-    fn request_one_begin_frame(&mut self) {
-        self.host.ElasticRequestOneBeginFrame(self.helper)
-    }
-}
 // Source: cc/input/input_handler.h:786-937
 pub struct InputHandler {
     owner_id_: u64,

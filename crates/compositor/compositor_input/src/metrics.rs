@@ -77,13 +77,15 @@ pub type EventMetricsDoneCallback = Box<dyn FnOnce(bool) -> Option<EventMetrics>
 /// cc/trees/latency_info_swap_promise_monitor.h. LayerTreeHostImpl keys each
 /// live monitor by its own HostLatencyInfoSwapPromiseMonitor identity (the
 /// facade's monitor implements both); InputHandler only holds the scope.
-// Kept: cc::LatencyInfoSwapPromiseMonitor, a virtual class
-// (cc/trees/latency_info_swap_promise_monitor.h:37-55) LayerTreeHostImpl
-// creates and keys above this crate; InputHandler only holds the scope.
+// cc::LatencyInfoSwapPromiseMonitor (cc/trees/latency_info_swap_promise_monitor.h:37-55)
+// is a virtual class LayerTreeHostImpl creates and keys above this crate;
+// InputHandler only holds the scope.
+// Kept: cc::LatencyInfoSwapPromiseMonitor virtual, impl in compositor
 pub trait LatencyInfoSwapPromiseMonitor {}
-// Kept: cc::EventsMetricsManager::ScopedMonitor, an abstract class
-// (cc/metrics/events_metrics_manager.h:30-44, implemented by
-// ScopedMonitorImpl) owned by LayerTreeHostImpl's EventsMetricsManager.
+// cc::EventsMetricsManager::ScopedMonitor (cc/metrics/events_metrics_manager.h:30-44)
+// is abstract, implemented by ScopedMonitorImpl, owned by LayerTreeHostImpl's
+// EventsMetricsManager.
+// Kept: cc::EventsMetricsManager::ScopedMonitor virtual, impl in compositor_trees
 pub trait EventMetricsScopedMonitor {
     fn SetSaveMetrics(&mut self);
 }

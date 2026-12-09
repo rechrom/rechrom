@@ -5,7 +5,9 @@
 //! third_party/blink/renderer/platform/widget/input/elastic_overscroll_controller_exponential.cc
 
 use crate::{
+    compositor_input_interfaces::CompositorDelegateForInput,
     input_handler_types::InputHandlerScrollResult, overscroll_behavior::OverscrollBehavior,
+    scroll_elasticity_helper::ScrollElasticityHelperImpl,
 };
 use scroll_animation::{TimeDelta, TimeTicks};
 use compositor_tree::{geometry::Vector2dF, ElementId};
@@ -17,18 +19,40 @@ const RUBBERBAND_STIFFNESS: f32 = 20.0;
 const RUBBERBAND_AMPLITUDE: f32 = 0.31;
 const RUBBERBAND_PERIOD: f32 = 1.6;
 
-// Kept: cc::ScrollElasticityHelper (cc/input/scroll_elasticity_helper.h:50-85),
-// the virtual helper Blink ElasticOverscrollController calls; InputHandler's
-// ElasticContext lends its ScrollElasticityHelperImpl with the delegate.
-pub trait ElasticOverscrollContext {
-    fn constrain_overscroll_delta(&mut self, id: ElementId, delta: Vector2dF) -> Vector2dF;
-    fn is_user_overscrollable(&mut self, id: ElementId) -> bool;
-    fn stretch_amount(&mut self, id: ElementId) -> Vector2dF;
-    fn set_stretch_amount(&mut self, id: ElementId, amount: Vector2dF);
-    fn scroll_offset(&mut self, id: ElementId) -> compositor_tree::geometry::PointF;
-    fn max_scroll_offset(&mut self, id: ElementId) -> compositor_tree::geometry::PointF;
-    fn scroll_by(&mut self, id: ElementId, delta: Vector2dF);
-    fn request_one_begin_frame(&mut self);
+// The cc::ScrollElasticityHelper (cc/input/scroll_elasticity_helper.h:50-85)
+// Blink ElasticOverscrollController calls: InputHandler lends its one
+// ScrollElasticityHelperImpl with the delegate that owns the trees, for the
+// synchronous call only.
+pub struct ElasticContext<'a, D: CompositorDelegateForInput> {
+    pub host: &'a mut D,
+    pub helper: &'a mut Box<ScrollElasticityHelperImpl>,
+}
+
+impl<D: CompositorDelegateForInput> ElasticContext<'_, D> {
+    fn constrain_overscroll_delta(&mut self, id: ElementId, delta: Vector2dF) -> Vector2dF {
+        self.host.ConstrainOverscrollDelta(self.helper, id, &delta)
+    }
+    fn is_user_overscrollable(&mut self, id: ElementId) -> bool {
+        self.host.IsUserOverscrollable(self.helper, id)
+    }
+    fn stretch_amount(&mut self, id: ElementId) -> Vector2dF {
+        self.host.StretchAmount(self.helper, id)
+    }
+    fn set_stretch_amount(&mut self, id: ElementId, amount: Vector2dF) {
+        self.host.SetStretchAmount(self.helper, id, &amount)
+    }
+    fn scroll_offset(&mut self, id: ElementId) -> compositor_tree::geometry::PointF {
+        self.host.ElasticScrollOffset(self.helper, id)
+    }
+    fn max_scroll_offset(&mut self, id: ElementId) -> compositor_tree::geometry::PointF {
+        self.host.ElasticMaxScrollOffset(self.helper, id)
+    }
+    fn scroll_by(&mut self, id: ElementId, delta: Vector2dF) {
+        self.host.ElasticScrollBy(self.helper, id, &delta)
+    }
+    fn request_one_begin_frame(&mut self) {
+        self.host.ElasticRequestOneBeginFrame(self.helper)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -81,17 +105,17 @@ pub struct ElasticOverscrollController {
 }
 
 impl ElasticOverscrollController {
-    pub fn can_overscroll<C: ElasticOverscrollContext>(
+    pub fn can_overscroll<D: CompositorDelegateForInput>(
         &self,
-        context: &mut C,
+        context: &mut ElasticContext<'_, D>,
         id: ElementId,
     ) -> bool {
         id.IsValid() && context.is_user_overscrollable(id)
     }
 
-    pub fn observe_scroll_begin<C: ElasticOverscrollContext>(
+    pub fn observe_scroll_begin<D: CompositorDelegateForInput>(
         &mut self,
-        context: &mut C,
+        context: &mut ElasticContext<'_, D>,
         id: ElementId,
         enter_momentum: bool,
         leave_momentum: bool,
@@ -117,9 +141,9 @@ impl ElasticOverscrollController {
         }
     }
 
-    pub fn observe_scroll_update<C: ElasticOverscrollContext>(
+    pub fn observe_scroll_update<D: CompositorDelegateForInput>(
         &mut self,
-        context: &mut C,
+        context: &mut ElasticContext<'_, D>,
         id: ElementId,
         event_delta: Vector2dF,
         result: &InputHandlerScrollResult,
@@ -155,9 +179,9 @@ impl ElasticOverscrollController {
         }
     }
 
-    pub fn observe_scroll_end<C: ElasticOverscrollContext>(
+    pub fn observe_scroll_end<D: CompositorDelegateForInput>(
         &mut self,
-        context: &mut C,
+        context: &mut ElasticContext<'_, D>,
         id: ElementId,
         event_timestamp: TimeTicks,
     ) {
@@ -177,9 +201,9 @@ impl ElasticOverscrollController {
         }
     }
 
-    pub fn animate<C: ElasticOverscrollContext>(
+    pub fn animate<D: CompositorDelegateForInput>(
         &mut self,
-        context: &mut C,
+        context: &mut ElasticContext<'_, D>,
         time: TimeTicks,
     ) -> Vec<ElementId> {
         let mut is_animating = false;
@@ -213,7 +237,10 @@ impl ElasticOverscrollController {
         finished
     }
 
-    pub fn reconcile_stretch_and_scroll<C: ElasticOverscrollContext>(&mut self, context: &mut C) {
+    pub fn reconcile_stretch_and_scroll<D: CompositorDelegateForInput>(
+        &mut self,
+        context: &mut ElasticContext<'_, D>,
+    ) {
         for (&id, entry) in &mut self.entries {
             let stretch = context.stretch_amount(id);
             if stretch.IsZero() {
@@ -246,8 +273,8 @@ impl ElasticOverscrollController {
         }
     }
 
-    fn update_velocity<C: ElasticOverscrollContext>(
-        context: &mut C,
+    fn update_velocity<D: CompositorDelegateForInput>(
+        context: &mut ElasticContext<'_, D>,
         entry: &mut OverscrollEntry,
         event_delta: Vector2dF,
         timestamp: TimeTicks,
@@ -263,8 +290,8 @@ impl ElasticOverscrollController {
         entry.last_scroll_event_timestamp = timestamp;
     }
 
-    fn overscroll<C: ElasticOverscrollContext>(
-        context: &mut C,
+    fn overscroll<D: CompositorDelegateForInput>(
+        context: &mut ElasticContext<'_, D>,
         entry: &mut OverscrollEntry,
         overscroll_delta: Vector2dF,
         event_delta: Vector2dF,
@@ -325,8 +352,8 @@ impl ElasticOverscrollController {
         entry.stretch_scroll_force = Vector2dF::default();
     }
 
-    fn enter_momentum_animated<C: ElasticOverscrollContext>(
-        context: &mut C,
+    fn enter_momentum_animated<D: CompositorDelegateForInput>(
+        context: &mut ElasticContext<'_, D>,
         entry: &mut OverscrollEntry,
         timestamp: TimeTicks,
     ) {

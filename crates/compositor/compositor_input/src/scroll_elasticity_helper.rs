@@ -88,7 +88,7 @@ impl ScrollElasticityHelperImpl {
     pub fn owner_id(&self) -> compositor_tree::LayerTreeHostId {
         self.host_impl_
     }
-    fn ValidateHost<C: ElasticityOwner>(&self, host: &C) {
+    fn ValidateHost<C: ElasticityQueries>(&self, host: &C) {
         assert_eq!(self.host_impl_, host.identity());
     }
     // Source: cc/input/scroll_elasticity_helper.cc:103-108.
@@ -405,6 +405,6 @@ impl ScrollElasticityHelperImpl {
     }
 }
 // Source: cc/input/scroll_elasticity_helper.h:52-53; cc/input/scroll_elasticity_helper.cc:333-336.
-pub fn CreateForLayerTreeHostImpl<C: ElasticityOwner>(host: &C) -> Box<ScrollElasticityHelperImpl> {
+pub fn CreateForLayerTreeHostImpl<C: ElasticityQueries>(host: &C) -> Box<ScrollElasticityHelperImpl> {
     Box::new(ScrollElasticityHelperImpl::new(host.identity()))
 }
