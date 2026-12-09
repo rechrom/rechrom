@@ -1406,10 +1406,6 @@ pub struct Page {
     /// main Document: the sequence of the last presented frame, None before
     /// the Document's first (Document::RenderingHasBegun).
     painted_sequence: Option<u64>,
-    cursor_position: Option<Offset>,
-    // Blink's MouseEventManager marks hover dirty after layout and resolves it
-    // from the last native mouse position at the next BeginMainFrame.
-    hover_state_dirty: bool,
 }
 /// Read-only copied owner statistics. Requested capacities overlap across
 /// shared owners and cannot be summed into process RSS.

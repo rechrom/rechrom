@@ -562,9 +562,12 @@ pub(crate) fn DispatchPageInput<'scope>(
 }
 
 /// Re-enter EventHandler's retained MouseEventManager for Blink's synthetic
-/// hover update. The source manager owns the current pressed-button state and
-/// constructs the WebMouseEvent; the embedding only supplies the current
-/// resident fragment lease used by hit testing.
+/// hover update (EventHandler::RecomputeMouseHoverStateIfNeeded). The source
+/// manager owns the hover-dirty bit (MarkHoverStateDirty, set by the input
+/// managers, ScrollableArea::OnScrollFinished or the embedder's
+/// `InteractionEngine::MayUpdateHoverWhenContentUnderMouseChanged`), the
+/// current pressed-button state and the WebMouseEvent; the embedding only
+/// supplies the current resident fragment lease used by hit testing.
 pub(crate) fn RecomputePageMouseHoverState<'scope>(
     source: Rc<PageEventHandlerSource>,
     listeners: Option<EventListenerDispatcher<'scope>>,
@@ -589,7 +592,6 @@ pub(crate) fn RecomputePageMouseHoverState<'scope>(
     });
     let _cleanup = RegistryCleanup(registry.clone());
     let binding = registry.Bind(&identity)?;
-    binding.handler.MarkHoverStateDirty(&*registry);
     binding.handler.RecomputeMouseHoverStateIfNeeded(&*registry);
     registry.Finish()
 }
