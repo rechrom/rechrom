@@ -762,9 +762,12 @@ impl DocumentResourceFetcher {
                 .CompleteHTMLImageResource(&content, Some(metadata), false);
             content.SetIsBroken();
             variants.push(content as Rc<dyn image_resource::ImageResourceContentLease>);
-            let mut constraints = self.constraints.borrow_mut();
-            if !constraints.images.iter().any(|existing| existing.id == image.id) {
-                constraints.PushImage(image.clone());
+            let mut images = self.images.borrow_mut();
+            if !images.iter().any(|existing| existing.id == image.id) {
+                let mut next = Vec::with_capacity(images.len() + 1);
+                next.extend_from_slice(&images);
+                next.push(image.clone());
+                *images = next.into();
             }
         }
         let high = variants.pop().unwrap();

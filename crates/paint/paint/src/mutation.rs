@@ -20,14 +20,6 @@ pub enum PaintMutation {
         revision: u64,
         frame: Arc<image_resource::DocumentImageFrame>,
     },
-    /// Rechrom gap: frame paint resources that Blink keeps on LocalFrameView/Document and
-    /// reads live (device scale, color scheme, base background...). Page owns one Arc and
-    /// passes it when it changes; same logic as today's UpdatePaintResources.
-    ///
-    /// R11: removed in wave 2. Paint publishes Layout's document resources
-    /// (kept current by Layout's typed environment doors) with the base
-    /// background facts of `SetBaseBackgroundColor`.
-    ResourcesChanged(Arc<PaintResources>),
     /// LocalFrameView::SetBaseBackgroundColor and
     /// UpdateBaseBackgroundColorRecursively (core/frame/local_frame_view.cc),
     /// with Settings::GetShouldClearDocumentBackground: the embedder's base

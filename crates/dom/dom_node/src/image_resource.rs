@@ -1,7 +1,7 @@
 #![allow(non_snake_case)]
 
 //! The image-resource completion owner methods that do not write Layout's
-//! image catalog. The completions that also push into ConstraintSpace live in
+//! image catalog. The completions that also write the PaintImage catalog live in
 //! `dom::image_resource`, above Layout, and re-export this one.
 
 use foundation::LifecycleInvalidation;

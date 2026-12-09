@@ -8,7 +8,7 @@
 use document::DocumentEngine;
 use dom::persistent_document::DOMNamespace;
 use foundation::LifecycleInvalidation;
-use layout::values::{ConstraintSpace, Offset, Size};
+use layout::values::{Offset, Size};
 use layout_style::style::scroll_enums::mojom::blink::ScrollType;
 
 fn connected_div(engine: &DocumentEngine) -> u64 {
@@ -67,14 +67,14 @@ fn compositor_scroll_is_always_queued_as_compositor_owned() {
 #[test]
 fn resize_viewport_sets_layout_size_and_invalidates_style_and_layout() {
     let engine = DocumentEngine::new();
-    let mut constraints = ConstraintSpace::default();
+    let mut layout_size = Size::default();
     let size = Size {
         width: 800.0,
         height: 600.0,
     };
 
-    let changed = engine.ResizeViewport(&mut constraints, size);
-    assert_eq!(constraints.available_size, size);
+    let changed = engine.ResizeViewport(&mut layout_size, size);
+    assert_eq!(layout_size, size);
     assert!(engine.borrow().GetStyleImpact().layout);
     assert_eq!(
         changed,
@@ -89,7 +89,7 @@ fn resize_viewport_sets_layout_size_and_invalidates_style_and_layout() {
     // An unchanged size keeps the style and layout pass but discovers no
     // new image sources.
     assert_eq!(
-        engine.ResizeViewport(&mut constraints, size),
+        engine.ResizeViewport(&mut layout_size, size),
         LifecycleInvalidation::STYLE | LifecycleInvalidation::LAYOUT
     );
 }

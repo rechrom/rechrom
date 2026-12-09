@@ -137,7 +137,7 @@ impl Default for FontFace {
 // cpp: layoutng/internal/layout_font_resolver.h:18-31
 pub struct FontRequest<'a> {
     /// The immutable computed description produced by Style. Layout only
-    /// rebinds it to the ConstraintSpace's resolved faces; it must not rebuild
+    /// rebinds it to the FontCache's resolved faces; it must not rebuild
     /// the description from the smaller face-selection key.
     pub base_description: Option<&'a FontDescription>,
     pub size: f64,

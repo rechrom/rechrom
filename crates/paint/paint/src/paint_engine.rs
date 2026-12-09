@@ -1934,7 +1934,6 @@ impl PaintEngine {
                     LifecycleInvalidation::PAINT_RESOURCES
                 }
             }
-            PaintMutation::ResourcesChanged(resources) => self.UpdatePaintResources(resources),
             PaintMutation::SetBaseBackgroundColor {
                 color,
                 paints_opaque,
@@ -2022,31 +2021,6 @@ impl PaintEngine {
                 }
             }
         }
-    }
-
-    /// Publish a new immutable resource catalog while retaining the recorded
-    /// display items and paint properties. This is the document-image analogue
-    /// of ImageResourceContent invalidation: stable resource ids let the
-    /// compositor damage only records that sample changed pixels.
-    fn UpdatePaintResources(
-        &mut self,
-        resources: Arc<PaintResources>,
-    ) -> foundation::LifecycleInvalidation {
-        ValidateReplayResources(Some(&resources));
-        let Some(artifact) = self.persistent_data.GetPaintArtifactMut() else {
-            // No artifact holds a catalog yet: the next Paint records with it.
-            return foundation::LifecycleInvalidation::PAINT;
-        };
-        if artifact
-            .resources
-            .as_ref()
-            .is_some_and(|current| Arc::ptr_eq(current, &resources))
-        {
-            return foundation::LifecycleInvalidation::NONE;
-        }
-        let artifact = Arc::make_mut(artifact);
-        artifact.ReplaceResources(resources);
-        foundation::LifecycleInvalidation::PAINT_RESOURCES
     }
 
     fn ApplyResourceMutation(

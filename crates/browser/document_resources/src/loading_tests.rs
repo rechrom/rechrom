@@ -147,9 +147,9 @@ impl DocumentResourceFetcherClient for Client {
     }
 }
 fn fetcher(backend: Rc<RefCell<dyn URLLoader>>) -> DocumentResourceFetcher {
-    fetcher_with_constraints(backend)
+    fetcher_with_environment(backend)
 }
-fn fetcher_with_constraints(
+fn fetcher_with_environment(
     backend: Rc<RefCell<dyn URLLoader>>,
 ) -> DocumentResourceFetcher {
     let decode = Rc::new(loader::fetch::decode::DecodeEngine::WithDecoders(
@@ -270,7 +270,7 @@ fn fetcher_deduplicates_image_requests_and_delivers_only_completed_mutations() {
         }),
         1,
     );
-    let fetcher = fetcher_with_constraints(backend.clone());
+    let fetcher = fetcher_with_environment(backend.clone());
     let mut client = Client::default();
     fetcher.QueueImage("image.png", None).unwrap();
     fetcher.QueueImage("image.png", None).unwrap();
@@ -324,7 +324,7 @@ fn redirected_cross_origin_image_retains_tainted_origin_provenance() {
         }),
         0,
     );
-    let fetcher = fetcher_with_constraints(backend);
+    let fetcher = fetcher_with_environment(backend);
     let mut client = Client::default();
     fetcher.QueueImage("image.png", None).unwrap();
     assert_eq!(fetcher.PollPendingImages(&mut client), 1);
@@ -449,7 +449,7 @@ impl URLLoader for FailingLoader {
 #[test]
 fn font_fallback_progresses_one_poll_pass_at_a_time_and_keeps_failure_callbacks() {
     let requests = Rc::new(RefCell::new(vec![]));
-    let fetcher = fetcher_with_constraints(
+    let fetcher = fetcher_with_environment(
         Rc::new(RefCell::new(FailingLoader(requests.clone()))),
     );
     // Resource transport fixture; stylesheet acceptance belongs to Style.

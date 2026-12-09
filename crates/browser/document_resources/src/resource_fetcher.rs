@@ -11,12 +11,12 @@ use dom::{Document, DOM};
 use image_resource::{
     ContainerKey, DocumentImageMutation, DocumentPaintContent, PaintImageContent,
 };
-use layout::values::{ConstraintSpace, FontFace, FrameEnvironment, PaintImage};
+use layout::values::{FontFace, FrameEnvironment, PaintImage};
 use foundation::LifecycleInvalidation;
 pub use raw_resource_fetcher::RawResourceFetchOptions;
 use loader::fetch::{DecodedImageResource, ResourceFetcher};
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     io,
     rc::Rc,
@@ -213,13 +213,21 @@ pub struct DocumentResourceFetcher {
     engine: Rc<ResourceFetcher>,
     allow_stale_resources: std::cell::Cell<bool>,
     document: Rc<RefCell<DOM>>,
-    /// The Document's resource catalog and the FontCache it registers web
-    /// fonts with (ImageResourceContent's PaintImages, FontFaceCache's
-    /// faces, the device scale image decodes read). The fetcher's own state:
-    /// the frame hands Layout each catalog through its typed doors
-    /// (`LayoutMutation::ImagesChanged`, `FontCatalogChanged`), and the
-    /// Page's environment arrives through `SetFrameEnvironment`.
-    constraints: Rc<RefCell<ConstraintSpace>>,
+    /// The Document's ImageResourceContent catalog (its PaintImages, shared
+    /// by reference count). The fetcher's own state: the frame hands Layout
+    /// the catalog through `LayoutMutation::ImagesChanged`.
+    images: RefCell<Arc<[PaintImage]>>,
+    /// The environment facts the Document's resource clients read, from
+    /// the Page's `FrameEnvironment` (`SetFrameEnvironment`): the device
+    /// scale image decodes read, and the FontCache (FontCache::Get) whose
+    /// FontFaceCache the Document's web fonts register with; Layout reads
+    /// the resolved faces from the same engine (`FontCatalogChanged`).
+    device_pixel_ratio: Cell<f64>,
+    font_engine: RefCell<Option<font_engine::FontEngineHandle>>,
+    /// The system-font query outbox the Document's web fonts register with
+    /// (the environment's collector, or the Document's own until one is
+    /// supplied).
+    font_queries: RefCell<Option<font_engine::system::FontQueryCollector>>,
     base_url: RefCell<Rc<dom::document_base_url::DocumentURLValue>>,
     image_request_urls: RefCell<HashMap<String, Rc<ImageResourceRequestFacts>>>,
     style_sheet_signatures: RefCell<HashMap<u64, String>>,
@@ -322,27 +330,24 @@ impl DocumentResourceFetcher {
     /// FontCache): the device scale its decodes read and the FontCache and
     /// query outbox its font faces register with.
     pub fn SetFrameEnvironment(&self, environment: &FrameEnvironment) {
-        let mut space = self.constraints.borrow_mut();
-        space.ApplyFrameEnvironment(environment);
-        if let Some(engine) = &environment.font_engine {
-            space.fonts = engine.with_mut(|engine| engine.ResolvedFaces());
-        }
+        self.device_pixel_ratio.set(environment.device_pixel_ratio);
+        *self.font_engine.borrow_mut() = environment.font_engine.clone();
+        *self.font_queries.borrow_mut() = environment.font_queries.clone();
     }
     /// ImageResourceContent's current catalog of this Document (shared by
     /// reference count), for `LayoutMutation::ImagesChanged`.
     pub fn Images(&self) -> Arc<[PaintImage]> {
-        Arc::clone(&self.constraints.borrow().images)
+        Arc::clone(&self.images.borrow())
     }
     /// The system-font query outbox the Document's web fonts register with.
     pub fn FontQueries(&self) -> Option<font_engine::system::FontQueryCollector> {
-        self.constraints.borrow().font_queries.clone()
+        self.font_queries.borrow().clone()
     }
     pub fn WithEngine(
         engine: Rc<ResourceFetcher>,
         document: Rc<RefCell<DOM>>,
         environment: &FrameEnvironment,
     ) -> Self {
-        let constraints = Rc::new(RefCell::new(ConstraintSpace::default()));
         let base_url = document.borrow().GetDocument().BaseURL();
         let raw_fetch = raw_resource_fetcher::RawFetchContext::new(
             document.borrow().GetDocument(),
@@ -356,7 +361,10 @@ impl DocumentResourceFetcher {
             style_sheet_receiver: RefCell::new(None),
             engine,
             document,
-            constraints,
+            images: RefCell::new(Arc::from(Vec::<PaintImage>::new())),
+            device_pixel_ratio: Cell::new(1.0),
+            font_engine: RefCell::new(None),
+            font_queries: RefCell::new(None),
             base_url: RefCell::new(base_url),
             image_request_urls: RefCell::new(HashMap::new()),
             style_sheet_signatures: RefCell::new(HashMap::new()),
@@ -652,7 +660,7 @@ impl DocumentResourceFetcher {
         self.engine.ObserveImageId(image.id);
         let invalidation = dom::image_resource::ImageNotifyFinished(
             &mut self.document.borrow_mut(),
-            &mut self.constraints.borrow_mut(),
+            &mut self.images.borrow_mut(),
             source,
             image,
             content,
@@ -670,7 +678,7 @@ impl DocumentResourceFetcher {
     ) {
         let invalidation = dom::image_resource::UpdateImageFrame(
             &self.document.borrow(),
-            &mut self.constraints.borrow_mut(),
+            &mut self.images.borrow_mut(),
             source,
             &frame,
         );
@@ -689,7 +697,7 @@ impl DocumentResourceFetcher {
     ) {
         let invalidation = dom::image_resource::ImageSizeChanged(
             &mut self.document.borrow_mut(),
-            &mut self.constraints.borrow_mut(),
+            &mut self.images.borrow_mut(),
             source,
             resource_id,
             revision,
@@ -1172,16 +1180,15 @@ impl DocumentResourceFetcher {
                 failed: face.owner.LoadStatus() == dom::font_loading::FontFaceLoadStatus::Error,
             })
             .collect();
-        self.constraints
+        self.font_queries
             .borrow_mut()
-            .font_queries
             .get_or_insert_with(Default::default)
             .RegisterWebFonts(metadata);
     }
     // cpp: browser/browser.cc:1198-1208
     pub fn StartPendingFonts(&self) {
         self.PrepareFontFaces();
-        if let Some(queries) = &self.constraints.borrow().font_queries {
+        if let Some(queries) = &*self.font_queries.borrow() {
             let requested = queries.DrainWebFontRequests();
             if std::env::var_os("RECHROM_TRACE_FONT_BINDING").is_some() && !requested.is_empty() {
                 eprintln!("FONT_FACE_DEMAND ids={requested:?}");
@@ -1442,7 +1449,7 @@ impl DocumentResourceFetcher {
         image.content_dpr = response.content_dpr;
         ImageResultBoundary(|| {
             let mut container =
-                ContainerKey::new(0, 0, 1.0, self.constraints.borrow().device_pixel_ratio);
+                ContainerKey::new(0, 0, 1.0, self.device_pixel_ratio.get());
             container.view_specification = SVGImageViewSpecification(&image.source).to_owned();
             self.engine
                 .BeginImageDecode(encoded_data, &response.mime_type, &container)
@@ -1679,7 +1686,7 @@ impl DocumentResourceFetcher {
                 };
                 let invalidation = dom::image_resource::SetCurrentVideoFrame(
                     &mut self.document.borrow_mut(),
-                    &mut self.constraints.borrow_mut(),
+                    &mut self.images.borrow_mut(),
                     video.node_id,
                     frame,
                     &decoded.resource,

@@ -2,7 +2,7 @@
 
 use crate::{Document, UserInteractionState, DOM};
 use layout::values::LayoutEditingState;
-use layout::values::{CompatibilityMode as LayoutCompatibilityMode, ConstraintSpace, Offset};
+use layout::values::{CompatibilityMode as LayoutCompatibilityMode, Offset};
 use layout::lifecycle::{PrePaintInputUpdate, Until};
 use layout::mutation::LayoutMutation;
 use layout::LayoutEngine;
@@ -56,9 +56,6 @@ pub trait DOMLayoutMutations {
         state: Rc<LayoutEditingState>,
         receive: impl FnMut(&Document, LayoutMutation<'_>),
     );
-    /// R11: removed in wave 2 with `LayoutMutation::Constraints`; the
-    /// compatibility mode reaches Layout through `UpdateLayoutTree`.
-    fn EmitConstraints(&self, space: &ConstraintSpace, receive: impl FnMut(&Document, LayoutMutation<'_>));
     /// Document::UpdateStyleAndLayoutTree's layout-tree stage on the frame's
     /// LayoutEngine (document.cc:2625-2672 -> StyleEngine::RebuildLayoutTree,
     /// Element::RebuildLayoutTree / AttachLayoutTree through
@@ -365,30 +362,6 @@ impl DOMLayoutMutations for DOM {
         mut receive: impl FnMut(&Document, LayoutMutation<'_>),
     ) {
         receive(self.GetDocument(), LayoutMutation::EditingState(state));
-    }
-
-    fn EmitConstraints(
-        &self,
-        space: &ConstraintSpace,
-        mut receive: impl FnMut(&Document, LayoutMutation<'_>),
-    ) {
-        // Document mode is parser-owned semantic state, while viewport and
-        // platform inputs come from the Page host.  Resolve them at this DOM →
-        // Layout boundary so callers cannot accidentally lay out a quirks
-        // document with the host's default standards-mode constraint.
-        let mut resolved = space.clone();
-        resolved.compatibility_mode = match self.GetDocument().GetCompatibilityMode() {
-            crate::persistent_document::CompatibilityMode::kNoQuirks => {
-                LayoutCompatibilityMode::kStandards
-            }
-            crate::persistent_document::CompatibilityMode::kLimitedQuirks => {
-                LayoutCompatibilityMode::kLimitedQuirks
-            }
-            crate::persistent_document::CompatibilityMode::kQuirks => {
-                LayoutCompatibilityMode::kQuirks
-            }
-        };
-        receive(self.GetDocument(), LayoutMutation::Constraints(&resolved));
     }
 
     fn UpdateLayoutTree(&mut self, engine: &mut LayoutEngine, interaction: &UserInteractionState) {
