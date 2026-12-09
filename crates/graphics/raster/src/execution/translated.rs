@@ -899,6 +899,152 @@ fn ConfigureWindowsFont(font: &mut SkFont, settings: FontRenderSettings) {
     font.setEmbeddedBitmaps(true);
 }
 
+/// The face tables SkScalerContext_DW reads to choose its measuring mode
+/// (src/ports/SkScalerContext_win_dw.cpp:157-271 get_gasp_range,
+/// is_gridfit_only and has_bitmap_strike; :410-425 the CBDT override).
+///
+/// Chromium's Windows faces are DirectWrite typefaces, whose scaler measures
+/// advances in DWRITE_MEASURING_MODE_NATURAL (unhinted, fractional) for every
+/// anti-aliased strike that is not an embedded bi-level bitmap strike, and in
+/// GDI_CLASSIC (hinted, whole-pixel) otherwise. This host rasterizes the same
+/// faces through Skia's Fontations typeface, whose scaler instead hints the
+/// advances of every hinted strike unless linear metrics are requested
+/// (SkTypeface_fontations.cpp generateMetrics). The facts are read once per
+/// face so each strike can request linear metrics exactly where DirectWrite
+/// measures NATURAL.
+#[cfg(windows)]
+#[derive(Clone, Default)]
+struct DirectWriteMeasuringFacts {
+    /// gasp version and its (rangeMaxPPEM, rangeGaspBehavior) records.
+    gasp: Option<(u16, Vec<(u16, u16)>)>,
+    /// Square EBLC bitmap strikes covering at least four glyphs, then EBSC
+    /// scaled strikes, as has_bitmap_strike walks them.
+    eblc_ppems: Option<Vec<u8>>,
+    ebsc_ppems: Option<Vec<u8>>,
+    has_cbdt: bool,
+}
+
+#[cfg(windows)]
+impl DirectWriteMeasuringFacts {
+    fn New(bytes: &[u8], face_index: u32) -> Self {
+        let be16 = |table: &[u8], at: usize| {
+            table
+                .get(at..at + 2)
+                .map(|bytes| u16::from_be_bytes([bytes[0], bytes[1]]))
+        };
+        let be32 = |table: &[u8], at: usize| {
+            table
+                .get(at..at + 4)
+                .map(|bytes| u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+        };
+        // get_gasp_range (SkScalerContext_win_dw.cpp:157-197).
+        let gasp = sfnt_face_table(bytes, face_index, b"gasp").and_then(|gasp| {
+            let version = be16(gasp, 0)?;
+            if version > 1 {
+                return None;
+            }
+            let count = usize::from(be16(gasp, 2)?);
+            if count > 1024 || gasp.len() < 4 + count * 4 {
+                return None;
+            }
+            let ranges = (0..count)
+                .map(|index| {
+                    let at = 4 + index * 4;
+                    (be16(gasp, at).unwrap_or(0), be16(gasp, at + 2).unwrap_or(0))
+                })
+                .collect();
+            Some((version, ranges))
+        });
+        // has_bitmap_strike (SkScalerContext_win_dw.cpp:206-262): EBLC and
+        // EBSC version 2.0, at most 1024 sizes.
+        let strikes = |tag: &[u8; 4], record: usize, ppem_at: usize, eblc: bool| {
+            sfnt_face_table(bytes, face_index, tag).and_then(|table| {
+                if be32(table, 0)? != 0x0002_0000 {
+                    return None;
+                }
+                let count = be32(table, 4)? as usize;
+                if count > 1024 || table.len() < 8 + count * record {
+                    return None;
+                }
+                Some(
+                    (0..count)
+                        .filter_map(|index| {
+                            let entry = &table[8 + index * record..8 + (index + 1) * record];
+                            let (ppem_x, ppem_y) = (entry[ppem_at], entry[ppem_at + 1]);
+                            // BitmapSizeTable start/endGlyphIndex at 40/42.
+                            let enough_glyphs = !eblc || {
+                                let start = u32::from(be16(entry, 40).unwrap_or(0));
+                                let end = u32::from(be16(entry, 42).unwrap_or(0));
+                                end >= start + 3
+                            };
+                            (ppem_x == ppem_y && enough_glyphs).then_some(ppem_x)
+                        })
+                        .collect::<Vec<u8>>(),
+                )
+            })
+        };
+        Self {
+            gasp,
+            eblc_ppems: strikes(b"EBLC", 48, 44, true),
+            ebsc_ppems: strikes(b"EBSC", 28, 24, false),
+            has_cbdt: sfnt_face_table(bytes, face_index, b"CBDT").is_some(),
+        }
+    }
+
+    /// get_gasp_range: the (min, max, version, flags) record containing size.
+    fn GaspRange(&self, size: i32) -> Option<(i32, i32, u16, u16)> {
+        let (version, ranges) = self.gasp.as_ref()?;
+        let mut min_ppem = -1;
+        for &(max_ppem, flags) in ranges {
+            let max_ppem = i32::from(max_ppem);
+            if min_ppem < size && size <= max_ppem {
+                return Some((min_ppem + 1, max_ppem, *version, flags));
+            }
+            min_ppem = max_ppem;
+        }
+        None
+    }
+
+    /// has_bitmap_strike over the inclusive ppem range.
+    fn HasBitmapStrike(&self, min: i32, max: i32) -> bool {
+        let Some(eblc) = &self.eblc_ppems else {
+            return false;
+        };
+        let in_range = |ppem: &u8| (min..=max).contains(&i32::from(*ppem));
+        eblc.iter().any(in_range)
+            || self
+                .ebsc_ppems
+                .as_ref()
+                .is_some_and(|ebsc| ebsc.iter().any(in_range))
+    }
+
+    /// SkScalerContext_DW::SkScalerContext_DW (SkScalerContext_win_dw.cpp:
+    /// 301-427): whether the strike's fMeasuringMode is
+    /// DWRITE_MEASURING_MODE_NATURAL. Embedded bitmaps are always requested
+    /// by ConfigureWindowsFont, and an aliased edging is the kBW mask.
+    fn MeasuresNatural(&self, text_size: f32, settings: FontRenderSettings) -> bool {
+        // gasp GridfitMask (SkOTTable_gasp.h): gridfit alone.
+        const GRIDFIT_ONLY: u16 = 0x0001;
+        let mut gdi_text_size = (text_size * 64.0).round() / 64.0;
+        if gdi_text_size == 0.0 {
+            gdi_text_size = 1.0;
+        }
+        let bitmap_ppem = gdi_text_size.trunc() as i32;
+        let (mut min, mut max) = (bitmap_ppem, bitmap_ppem);
+        if let Some((range_min, range_max, _, flags)) = self.GaspRange(bitmap_ppem) {
+            if flags == GRIDFIT_ONLY {
+                (min, max) = (range_min, range_max);
+            }
+        }
+        let treat_like_bitmap = self.HasBitmapStrike(min, max);
+        // The kBW_Format and bitmap branches measure GDI_CLASSIC; every other
+        // branch measures NATURAL.
+        let natural = settings.antialiased_text_enabled && !treat_like_bitmap;
+        // The GDI measuring modes are not used with CBDT fonts.
+        natural || self.has_cbdt
+    }
+}
+
 /// Source: third_party/blink/renderer/platform/fonts/simple_font_data.cc and
 /// third_party/blink/renderer/platform/fonts/skia/skia_text_metrics.cc.
 ///
@@ -942,6 +1088,8 @@ struct SkiaFontBackend {
     typeface: Option<skia::src::core::SkTypeface::SkTypefaceRef>,
     size_dependent_typefaces:
         Arc<std::sync::Mutex<Vec<(u32, skia::src::core::SkTypeface::SkTypefaceRef)>>>,
+    #[cfg(windows)]
+    measuring: Arc<DirectWriteMeasuringFacts>,
 }
 
 #[cfg(any(target_vendor = "apple", windows))]
@@ -988,7 +1136,11 @@ impl SkiaFontBackend {
         let size_dependent = sfnt_face_table(&bytes, face_index, b"hvgl").is_some();
         let typeface = (!size_dependent)
             .then(|| Self::CreateTypeface(&bytes, face_index, &resolved_family, &variations, 12.0));
+        #[cfg(windows)]
+        let measuring = Arc::new(DirectWriteMeasuringFacts::New(&bytes, face_index));
         Self {
+            #[cfg(windows)]
+            measuring,
             render_settings,
             bytes,
             face_index,
@@ -1032,7 +1184,12 @@ impl SkiaFontBackend {
         #[cfg(target_vendor = "apple")]
         ConfigureAppleFont(&mut font, FontSmoothing::kAuto);
         #[cfg(windows)]
-        ConfigureWindowsFont(&mut font, self.render_settings);
+        {
+            ConfigureWindowsFont(&mut font, self.render_settings);
+            // Measure as SkScalerContext_DW would for this strike: NATURAL
+            // measuring is Fontations' linear (unhinted) advance.
+            font.setLinearMetrics(self.measuring.MeasuresNatural(size, self.render_settings));
+        }
         font
     }
 }
@@ -1221,6 +1378,8 @@ impl font_engine::embedder::FontBackend for SkiaFontBackend {
         // the same CTFont here blocks first layout on another full font open.
         if variations == self.variations {
             return Arc::new(Self {
+                #[cfg(windows)]
+                measuring: self.measuring.clone(),
                 render_settings: self.render_settings,
                 bytes: self.bytes.clone(),
                 face_index: self.face_index,
