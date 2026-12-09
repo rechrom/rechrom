@@ -203,14 +203,21 @@ fn focused_area_records_clipped_image_area_focus_path() {
             .expect("focused area native computed style");
         assert!(area_source.HasOutline());
         assert!(area_source.OutlineStyleIsAuto());
+        {
+            // A synchronous reader of the resident fragments holds a lease
+            // over the Document it borrows: the fragment's live image-map
+            // focus fact reaches the image element through
+            // LayoutObject::GetNode, as ImagePainter reads it during Paint.
+            let _lease = layout::lifecycle::DocumentLease::new(document);
+            let presented = page.CurrentFrame().unwrap();
+            let image_fragment =
+                find_fragment(&presented.fragments, image).expect("image fragment");
+            assert!(
+                image_fragment.paint.FocusedImageMapArea().is_some(),
+                "focused area must reach LayoutImage fragment"
+            );
+        }
         drop(owner);
-        let presented = page.CurrentFrame().unwrap();
-        let image_fragment =
-            find_fragment(&presented.fragments, image).expect("image fragment");
-        assert!(
-            image_fragment.paint.FocusedImageMapArea().is_some(),
-            "focused area must reach LayoutImage fragment"
-        );
 
         let items = page.CurrentPaintArtifact().unwrap().items.clone();
         let stroke = items
