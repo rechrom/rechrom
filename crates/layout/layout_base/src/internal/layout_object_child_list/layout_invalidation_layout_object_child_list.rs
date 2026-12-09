@@ -307,5 +307,14 @@ impl LayoutObjectChildList {
             unsafe { &mut *view }.SetShouldDoFullPaintInvalidation();
             unsafe { &mut *view }.SetBackgroundNeedsFullPaintInvalidation();
         }
+        // ObjectPaintInvalidator(old_child).SlowSetPaintingLayerNeedsRepaint()
+        // (layout_object_child_list.cc:244-245,
+        // object_paint_invalidator.cc SlowSetPaintingLayerNeedsRepaint): the
+        // removed object's painting layer must not reuse its cached
+        // subsequence, which still holds the removed drawings.
+        let painting_layer = old_child.PaintingLayerDefault();
+        if let Some(layer) = unsafe { painting_layer.as_mut() } {
+            layer.SetNeedsRepaint();
+        }
     }
 }
