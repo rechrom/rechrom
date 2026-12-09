@@ -528,6 +528,26 @@ impl<'n, 'f> PaintObject<'n, 'f> {
         .0
     }
 
+    /// ObjectPaintProperties::ClipPathClip in the flat replay space: its
+    /// PaintClipRect and radii (paint_property_tree_builder.cc:2863-2869,
+    /// the clip path's bounding box, or its rounded rect when the path was
+    /// replaced by one) and whether the node also carries a clip path.
+    /// A fixture without FragmentData has no slot: no rect, path only.
+    pub fn local_clip_path_clip(self) -> (Option<PaintRect>, PaintCornerRadii, bool) {
+        let Some(clip) = self
+            .data
+            .and_then(|data| data.PaintProperties())
+            .and_then(ObjectPaintProperties::ClipPathClip)
+        else {
+            return (None, PaintCornerRadii::default(), true);
+        };
+        let has_clip_path = with_access(|access| clip.ClipPath(access).is_some());
+        match self.FlatSlotClip(clip) {
+            Some((rect, radii)) => (Some(rect), radii, has_clip_path),
+            None => (None, PaintCornerRadii::default(), has_clip_path),
+        }
+    }
+
     /// The fill rule of ClipPathClip's path: PaintClipPath::from_authored
     /// builds the single authored path, or one path per reference child, with
     /// the rule PrePaint resolved (the first child's for a reference graph).
