@@ -363,6 +363,7 @@ impl PersistentDocument {
             return;
         }
         let mut scheduled = Vec::new();
+        let mut dependents = Vec::new();
         {
             let registry = self.svg_tree_scope_resources.registry.borrow();
             let mut visited = HashSet::new();
@@ -370,6 +371,16 @@ impl PersistentDocument {
             while let Some((start, own)) = worklist.pop() {
                 if !visited.insert(start) {
                     continue;
+                }
+                // NotifyIncomingReferences -> LayoutSVGResourceContainer::
+                // MarkForLayoutAndParentResourceInvalidation(*layout_object)
+                // (layout_svg_resource_container.cc:344-386): a dependent
+                // that reads the changed element (a textPath's <path>, a
+                // clip <use>'s target) needs layout itself. Resource
+                // dependents (href chains, filters) only drop their caches,
+                // scheduled below.
+                if start != node && !self.IsSVGResourceElement(start) {
+                    dependents.push(start);
                 }
                 let mut current = Some(start);
                 while let Some(index) = current {
@@ -399,6 +410,23 @@ impl PersistentDocument {
         }
         for invalidation in scheduled {
             self.ScheduleSVGResourceInvalidation(invalidation);
+        }
+        for dependent in dependents {
+            // Element::AttributeChanged's layout notification for the
+            // dependent's LayoutObject (LayoutObject::
+            // SetNeedsLayoutAndFullPaintInvalidation through
+            // LayoutObject::UpdateFromElement); a dependent without one
+            // (GetLayoutObject() null) is skipped as Blink skips it.
+            if !self.MayHaveRenderedSubtree(dependent) {
+                continue;
+            }
+            let id = self.arena[dependent].id;
+            self.style_state.geometry_input_nodes.insert(id);
+            self.style_state.layout_tree_roots.insert(id);
+            self.style_state
+                .impact
+                .Merge(crate::style_state::StyleUpdateImpact::LAYOUT);
+            self.lifecycle.ScheduleVisualUpdate();
         }
     }
 

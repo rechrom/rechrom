@@ -162,10 +162,14 @@ fn text_path_identity_is_independent_of_supported_geometry() {
             ("M0 30 H280", "#path", true),
             ("M0 30", "#path", false),
             ("", "#path", false),
+            // A resolved circle whose glyphs start at its leftmost point
+            // (17.5, 337.5) and run up the arc, all below the 300x100
+            // viewport: Chromium paints nothing visible here (checked in
+            // Edge), so only the textPath identity is observable.
             (
                 "M337.5,337.5 m-320,0 a320,320 0 1,1 640,0 a320,320 0 1,1 -640,0",
                 "#path",
-                true,
+                false,
             ),
             ("M0 30 H120 M160 30 H280", "#path", false),
             ("M0 30 H280", "#missing", false),

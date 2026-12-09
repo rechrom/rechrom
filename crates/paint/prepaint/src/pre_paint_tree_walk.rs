@@ -6372,6 +6372,28 @@ impl PrePaintTreeWalk {
             // SAFETY: the walk is the occurrence's single PrePaint writer
             // here; no reference into the slot is live.
             let data = unsafe { slot.Ensure::<PrePaintFragmentData>() };
+            // Not Chromium (FlatReplayData only): Chromium records in the
+            // local property space, so a property value updated in place
+            // needs no repaint. The flat replay stream instead bakes this
+            // object's own matrices into its painting layer's recording as
+            // kConcat scope ops (PaintContext::BeginGeometry), which a cached
+            // subsequence would replay with the old values; the whole
+            // recording replays that stream for document images
+            // (PaintRecordForArtifact). Limited to objects without a
+            // PaintLayer (SVG children, which never get one): a layer's own
+            // transform changes, composited animations included, keep
+            // Chromium's property-only update.
+            if !node.is_paint_layer
+                && data.WasWalked()
+                && data
+                    .FlatReplay()
+                    .Rare()
+                    .and_then(|rare| rare.local_transforms.as_deref())
+                    .unwrap_or(&[])
+                    != node.local_transforms.as_slice()
+            {
+                fragment.paint.SetPaintingLayerNeedsRepaint();
+            }
             WriteFlatReplayDataTo(node, data);
             data.SetWalkRecord(record);
             data.SetPreviousGapRules(fragment.ViewGapRules());
