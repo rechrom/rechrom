@@ -376,9 +376,9 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
         let inherited_transform_count = transforms.len();
         let inherited_transforms = transforms;
         let mut transforms: Vec<TransformMatrix> = inherited_transforms.to_vec();
-        let geometry_property_delta =
-            self.walk.FlatToPropertySpaceOffsetMemo(&transforms, &parent_properties.nodes.transform)
-                .unwrap_or_default();
+        let geometry_property_projection =
+            self.walk.FlatToPropertySpaceOffsetMemo(&transforms, &parent_properties.nodes.transform);
+        let geometry_property_delta = geometry_property_projection.unwrap_or_default();
         let mut geometry = ResolveFragmentGeometry(
             fragment,
             self.link_offset.unwrap_or(fragment.offset),
@@ -704,15 +704,36 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
             pre_transform.unwrap_or_else(|| node.properties.nodes.transform.clone());
         // Unsupported non-affine transforms are rejected by raster lowering;
         // only a proven coordinate translation changes these property payloads.
-        let property_space_delta = if geometry.applies_transform {
+        let property_space_projection = if geometry.applies_transform {
             self.walk.FlatToPropertySpaceOffsetMemo(&node.transforms, &node.properties.nodes.transform)
-                .unwrap_or_default()
         } else {
             // Neither flat transforms nor the property transform changed;
             // reuse the already validated projection for ordinary fragments.
-            geometry_property_delta
+            geometry_property_projection
         };
+        let property_space_delta = property_space_projection.unwrap_or_default();
         node.paint_snap_offset = property_space_delta;
+        // S7.0 evidence (S7 design F2, section 4 counter 1): this occurrence
+        // records in a flat space that is not its chunk's local property
+        // space. The ElementCanvasTransform is left out of the flat list; a
+        // non-translation mismatch projects to None and is read as 0.
+        if paint_artifact::s7_evidence::Enabled() {
+            let nonzero = property_space_delta.x != 0.0 || property_space_delta.y != 0.0;
+            let cause = if canvas_transform.is_some()
+                && (property_space_projection.is_none() || nonzero)
+            {
+                Some(0)
+            } else if property_space_projection.is_none() {
+                Some(1)
+            } else if nonzero {
+                Some(2)
+            } else {
+                None
+            };
+            if let Some(cause) = cause {
+                self.walk.stats.s7_flat_delta[cause] += 1;
+            }
+        }
         let mut has_filter_that_moves_pixels = false;
         let mut has_perspective = false;
         let mut isolates_descendant_blending = false;

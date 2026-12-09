@@ -183,6 +183,9 @@ pub mod paint_reuse_metrics;
 
 pub use paint_reuse_metrics::PaintReuseMetrics;
 
+// --- S7.0 local-space evidence counters (runtime switch, off by default). ---
+pub mod s7_evidence;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PaintRecordMetrics {
     pub paint_ops: usize,

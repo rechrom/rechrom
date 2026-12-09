@@ -492,6 +492,40 @@ impl<'a> LayerOccurrences<'a> {
         self.has_escaping_layer
     }
 
+    /// S7.0 evidence (S7 design 2.7, section 4 counter 5): whether
+    /// `Occurrences(layer)` equals `root.FragmentsForLayoutObject(layer's
+    /// object)` (Chromium's FragmentDataIterator) in set and order. The
+    /// caller runs it only for an unfragmented painting layer and only while
+    /// RECHROM_TRACE_S7_EVIDENCE is set; it reads and records nothing else.
+    pub(crate) fn S7ShadowCheck<'b>(
+        &self,
+        root: layout::result::PaintFragmentCursor<'b>,
+        layer: &'b PaintLayer,
+    ) {
+        let occurrences: Vec<*const FragmentPaintData> = self
+            .Occurrences(layer)
+            .map(|occurrence| occurrence.layer.fragment as *const FragmentPaintData)
+            .collect();
+        let fragments: Vec<*const FragmentPaintData> = root
+            .FragmentsForLayoutObject(layer.GetLayoutObject())
+            .map(|cursor| {
+                cursor
+                    .PaintDataOption()
+                    .map_or(std::ptr::null(), |data| data as *const FragmentPaintData)
+            })
+            .collect();
+        if occurrences == fragments {
+            paint_artifact::s7_evidence::NoteOccurrenceShadowCheck(false, false);
+            return;
+        }
+        let mut occurrence_set = occurrences;
+        let mut fragment_set = fragments;
+        occurrence_set.sort_unstable();
+        fragment_set.sort_unstable();
+        let set_mismatch = occurrence_set != fragment_set;
+        paint_artifact::s7_evidence::NoteOccurrenceShadowCheck(set_mismatch, !set_mismatch);
+    }
+
     /// The occurrences of `layer`, in fragment order.
     pub(crate) fn Occurrences<'s>(
         &'s self,

@@ -345,6 +345,9 @@ impl<'o> GraphicsContext<'o> {
             .SetSubsequencePaintResult(subsequence_index, result);
     }
 
+    // `track_caller`: the S7.0 evidence counter names the appending call
+    // site (S7 design section 4, S7.0 counter 2).
+    #[track_caller]
     pub fn Append<C: DisplayItemClient>(&mut self, mut item: DisplayItem, node: C) {
         item.fragment_instance_id = self.FragmentInstanceIdFor(node);
         // Blink records save/restore/clip inside PaintRecords, not as drawing
@@ -353,6 +356,12 @@ impl<'o> GraphicsContext<'o> {
         if self.drawing_recorder.is_some()
             || (item.r#type as u8) < (DisplayItemType::kDrawRect as u8)
         {
+            // S7.0 evidence (S7 design F1/F5, section 4): a non-drawing op
+            // outside any DrawingRecorder lies between item ranges and only
+            // the whole-recording flat replay reads it.
+            if self.drawing_recorder.is_none() && crate::s7_evidence::Enabled() {
+                crate::s7_evidence::NoteNonDrawingAppend(std::panic::Location::caller());
+            }
             std::sync::Arc::make_mut(&mut self.output.items).push(item);
             return;
         }
