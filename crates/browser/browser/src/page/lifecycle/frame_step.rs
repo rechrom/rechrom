@@ -280,7 +280,14 @@ impl PageState {
     // 3865-3950, container_query_evaluator.cc:369-385. The layout-tree
     // stage, then Layout to `purpose`; style and layout repeat until the
     // container sizes are unchanged. Returns whether layout advanced.
-    fn UpdateFrameLayout(&self, frame: &LocalFrame, doc: &FrameDocument, purpose: LayoutUpdateKind) -> bool {
+    /// Returns (updated, laid_out): whether the resident result advanced
+    /// toward `purpose`, and whether LocalFrameView::UpdateLayout ran.
+    fn UpdateFrameLayout(
+        &self,
+        frame: &LocalFrame,
+        doc: &FrameDocument,
+        purpose: LayoutUpdateKind,
+    ) -> (bool, bool) {
         // PaintLayerScrollableArea::UserInputScrollable. Kept: read here, not
         // sent by Fullscreen::FullscreenElementChanged (R11 gap).
         let fullscreen_blocks_layout_view_scroll = {
@@ -298,6 +305,7 @@ impl PageState {
         };
         let mut observed_container_sizes = HashSet::new();
         let mut updated = false;
+        let mut laid_out = false;
         let lifecycle = doc.document.borrow().GetDocument().Lifecycle().clone();
         loop {
             // A layout lifecycle counts only when Layout performed work:
@@ -344,6 +352,7 @@ impl PageState {
                             .Update(owner.GetDocument(), Until::Settled(purpose))
                     };
                     updated |= result.updated;
+                    laid_out |= result.laid_out;
                     #[cfg(test)]
                     {
                         pass_updated |= result.laid_out;
@@ -394,7 +403,7 @@ impl PageState {
             }
             self.EnqueueFrameLayoutScrollEvents(doc);
             if !doc.style.borrow().Query().HasContainerQueries() {
-                return updated;
+                return (updated, laid_out);
             }
             let sizes = {
                 let _document_lease = LeaseLayoutDocument(&doc.document);
@@ -412,7 +421,7 @@ impl PageState {
                 )
                 .is_empty();
             if !changed {
-                return updated;
+                return (updated, laid_out);
             }
             let signature = sizes
                 .iter()
@@ -491,9 +500,11 @@ impl PageState {
             }
             return Some(false);
         }
-        let updated = self.UpdateFrameLayout(frame, doc, purpose);
-        if updated {
-            // PreparedLayoutViewLifecycle::PreparedRevision.
+        let (updated, laid_out) = self.UpdateFrameLayout(frame, doc, purpose);
+        if laid_out {
+            // PreparedLayoutViewLifecycle::PreparedRevision: a new resident
+            // layout result. Publishing a layout-clean result's PrePaint
+            // inputs keeps the geometry a measurement already read.
             doc.view.revision.set(doc.view.revision.get().wrapping_add(1));
         }
         Some(updated)

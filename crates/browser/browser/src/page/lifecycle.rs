@@ -319,12 +319,14 @@ impl Page {
         if self.FramesPaintClean() {
             return self.FinishRenderingUpdate(main, None, Vec::new(), Vec::new());
         }
-        let main_layout_revision = main.view.revision.get();
         {
             let _trace = browser_tracing::span("lifecycle", "Page.UpdateStyleAndLayout");
             self.state.UpdateStyleAndLayoutRecursive(LayoutUpdateKind::Paint)?;
         }
-        let main_laid_out = main.view.revision.get() != main_layout_revision;
+        // Layout ran since the previous rendering update: in this one, or in
+        // a Document::UpdateStyleAndLayout measurement in between.
+        let main_revision = main.view.revision.get();
+        let main_laid_out = main.view.painted_revision.replace(main_revision) != main_revision;
         if defer_caret_for_scroll {
             self.UpdateFramesAppearance(false);
         }
