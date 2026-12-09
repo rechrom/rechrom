@@ -28,23 +28,13 @@
 // Rust modules replace includes/guards/namespaces and wrapper annotations.
 
 pub use super::composition_event_init::CompositionEventInit;
-use super::ui_event::{AbstractViewRef, InputDeviceCapabilitiesRef, UIEvent, UIEventInterface};
+use super::ui_event::{AbstractViewRef, UIEvent, UIEventInterface};
+use crate::core::dom::events::node_event_targets::DomEventTargets;
 use crate::core::dom::events::event::{
     Bubbles, Cancelable, ComposedMode, Event, EventClock, EventInterface,
 };
 use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
-
-// Source: composition_event.cc:47-48
-// The view's existing capabilities owner supplies this one source query.
-// Kept: upward facet; the only impl lives in the interaction facade.
-pub trait CompositionDeviceCapabilities {
-    fn FiresTouchEvents(
-        &self,
-        view: &AbstractViewRef,
-        fires_touch_events: bool,
-    ) -> InputDeviceCapabilitiesRef;
-}
 
 // Source: composition_event.h:36-37,68-69
 pub struct CompositionEvent {
@@ -65,14 +55,14 @@ impl CompositionEvent {
         event_type: impl Into<String>,
         view: Option<AbstractViewRef>,
         data: String,
-        capabilities: &dyn CompositionDeviceCapabilities,
+        targets: &DomEventTargets,
         clock: &dyn EventClock,
     ) -> Self {
         Self::newUTF16(
             event_type,
             view,
             data.encode_utf16().collect::<Vec<_>>().into(),
-            capabilities,
+            targets,
             clock,
         )
     }
@@ -80,13 +70,16 @@ impl CompositionEvent {
         event_type: impl Into<String>,
         view: Option<AbstractViewRef>,
         data: Rc<[u16]>,
-        capabilities: &dyn CompositionDeviceCapabilities,
+        targets: &DomEventTargets,
         clock: &dyn EventClock,
     ) -> Self {
         let platform_time_stamp = clock.Now();
+        // Source: composition_event.cc:47-48: the view's
+        // InputDeviceCapabilitiesConstants::FiresTouchEvents(false), from the
+        // frame Document's Window (`targets`).
         let source_capabilities = view
             .as_ref()
-            .map(|view| capabilities.FiresTouchEvents(view, false));
+            .map(|_| targets.InputDeviceCapabilities(false));
         Self {
             ui_event: UIEvent::new(
                 event_type,
