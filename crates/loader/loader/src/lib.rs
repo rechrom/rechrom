@@ -466,6 +466,16 @@ impl<'a> LoaderQuery<'a> {
     pub fn HasPendingRenderBlockingStyleSheets(&self) -> bool {
         self.0.HasPendingRenderBlockingStyleSheets()
     }
+    /// Whether this host task turn may still deliver a resource completion:
+    /// a resource response completes in its own network task, so a turn
+    /// that already delivered its one completion, or a rendering
+    /// opportunity (`BeginRenderingOpportunity`), admits none. Outside a
+    /// task turn the synchronous callers keep an unbounded allowance.
+    pub fn HasResourceCompletionAllowance(&self) -> bool {
+        self.0
+            .resource_completion_budget
+            .is_none_or(|remaining| remaining != 0)
+    }
 }
 
 impl LoaderEngine {

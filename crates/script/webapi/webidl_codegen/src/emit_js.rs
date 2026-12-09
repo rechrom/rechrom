@@ -400,7 +400,11 @@ impl Emitter<'_> {
                 member: op_name,
                 constructor: false,
             };
-            let raises = installed.iter().any(|o| Has(&o.ext, "RaisesException"));
+            // A promise-returning operation's implementation may raise; the
+            // PromiseBody turns the raised DOMException into a rejection.
+            let raises = installed
+                .iter()
+                .any(|o| Has(&o.ext, "RaisesException") || matches!(o.ret, IdlType::Promise(_)));
             let op_q = Quote(op_name);
             // The operation's member function `M` (Blink's generated
             // OperationCallback), called with its receiver first. A static
@@ -528,7 +532,11 @@ impl Emitter<'_> {
                 member: op_name,
                 constructor: false,
             };
-            let raises = installed.iter().any(|o| Has(&o.ext, "RaisesException"));
+            // A promise-returning operation's implementation may raise; the
+            // PromiseBody turns the raised DOMException into a rejection.
+            let raises = installed
+                .iter()
+                .any(|o| Has(&o.ext, "RaisesException") || matches!(o.ret, IdlType::Promise(_)));
             let index = Self::MemberIndex(interface, MemberTarget::Operation(op_name, group[0].is_static));
             let call = |wire: &str| {
                 let call = format!("M(globalThis{wire})");
@@ -873,7 +881,22 @@ impl Emitter<'_> {
                 slots.push(slot);
                 continue;
             }
-            let (inner, converted) = self.ConvertJS(&member.ty.ty, &member.ext, &raw, &member_prefix, site);
+            let (inner, mut converted) = self.ConvertJS(&member.ty.ty, &member.ext, &raw, &member_prefix, site);
+            // Web IDL 3.2.24 converts each member before the next is read,
+            // and an enumeration (3.2.20) rejects a value outside the
+            // enumeration with a TypeError, so an invalid member throws
+            // before a later member's getter runs (Blink's generated
+            // dictionary decoders, NativeValueTraits<IDLEnum>).
+            if let IdlType::Named(name) = self.Unalias(&member.ty.ty) {
+                if let Kind::Enum(e) = self.model.Lookup(name) {
+                    let values = e.values.iter().map(|v| Quote(v)).collect::<Vec<_>>().join(", ");
+                    converted = format!(
+                        "idlEnumValue({converted}, [{values}], {}, {})",
+                        Quote(&format!("{prefix}: Failed to read the '{}' property from '{dictionary}': ", member.name)),
+                        Quote(name)
+                    );
+                }
+            }
             if inner.is_empty() {
                 let _ = writeln!(out, "    const {slot} = {raw} === undefined ? undefined : {converted};");
             } else {

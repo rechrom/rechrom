@@ -495,8 +495,8 @@ mod tests {
     fn generated_after_clears_nested_floats_like_cpp_reference() {
         let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/pseudo-clearfix.html");
-        let url = format!("file://{}", fixture.display());
-        let actual = RenderUrlTranslatedPng(&url, 160, 100).unwrap();
+        let url = url::Url::from_file_path(&fixture).unwrap();
+        let actual = RenderUrlTranslatedPng(url.as_str(), 160, 100).unwrap();
         let reference = include_bytes!("../tests/fixtures/pseudo-clearfix.expected.png");
         assert_eq!(actual, reference);
     }

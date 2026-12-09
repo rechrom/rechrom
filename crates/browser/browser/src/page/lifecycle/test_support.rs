@@ -258,22 +258,58 @@ fn FixtureMediaFacts(
     )
 }
 
+thread_local! {
+    /// Each fixture Document's one StyleEngine (Document::GetStyleEngine:
+    /// created with the Document and kept across its style updates, so its
+    /// active sheets, RuleSets and invalidation state carry from one update
+    /// to the next as a Page's FrameDocument keeps them), keyed by the
+    /// Document's process-unique arena identity.
+    static FIXTURE_STYLE_ENGINES: RefCell<std::collections::HashMap<dom::Node, Rc<RefCell<style::StyleEngine>>>> =
+        RefCell::new(std::collections::HashMap::new());
+}
+
+/// The fixture Document's StyleEngine, created by `create` on its first
+/// style update.
+pub(crate) fn FixtureStyleEngine(
+    owner: &DOM,
+    create: impl FnOnce() -> style::StyleEngine,
+) -> Rc<RefCell<style::StyleEngine>> {
+    let document = owner.GetDocument().RootHandle();
+    FIXTURE_STYLE_ENGINES.with(|engines| {
+        engines
+            .borrow_mut()
+            .entry(document)
+            .or_insert_with(|| Rc::new(RefCell::new(create())))
+            .clone()
+    })
+}
+
 // cpp: browser/browser.cc:1748-1758
-// One fresh Document StyleEngine over the fixture's constraints, through the
-// same doors the Page uses: the Document's CSSFontSelector over its
-// FontCache and the frame's media facts.
-pub(crate) fn ResolveLayoutStyles(owner: &mut DOM, constraints: &PageHostEnvironment) -> style::StyleEngine {
+// The Document's StyleEngine (created on its first update) over the
+// fixture's constraints, through the same doors the Page uses: the
+// Document's CSSFontSelector over its FontCache and the frame's media facts,
+// which the engine ignores when unchanged.
+pub(crate) fn ResolveLayoutStyles(
+    owner: &mut DOM,
+    constraints: &PageHostEnvironment,
+) -> Rc<RefCell<style::StyleEngine>> {
     let mut heap_scope = foundation::LayoutHeapScope::new();
-    let mut engine = style::StyleEngine::WithFontEngine(owner, FixtureFontEngine(constraints));
-    let facts = FixtureMediaFacts(
-        constraints,
-        style::PreferredColorScheme::kLight,
-        style::media_queries::forced_colors::ForcedColors::kNone,
-    );
-    let _ = engine.Apply(owner, style::mutation::StyleMutation::FrameMediaChanged(&facts));
-    engine
-        .Update(owner)
-        .unwrap_or_else(|error| panic!("StyleEngine update failed: {error}"));
+    let document: &DOM = owner;
+    let engine = FixtureStyleEngine(document, || {
+        style::StyleEngine::WithFontEngine(document, FixtureFontEngine(constraints))
+    });
+    {
+        let mut engine = engine.borrow_mut();
+        let facts = FixtureMediaFacts(
+            constraints,
+            style::PreferredColorScheme::kLight,
+            style::media_queries::forced_colors::ForcedColors::kNone,
+        );
+        let _ = engine.Apply(owner, style::mutation::StyleMutation::FrameMediaChanged(&facts));
+        engine
+            .Update(owner)
+            .unwrap_or_else(|error| panic!("StyleEngine update failed: {error}"));
+    }
     heap_scope.DeferCollection();
     engine
 }
@@ -420,9 +456,10 @@ pub(crate) fn CreateLayoutBindingsHost(
         update_style: Some(Box::new(move |node: dom::Node| {
             let mut document = resolve_document.borrow_mut();
             let constraints = resolve_constraints.borrow();
-            let mut engine = ResolveLayoutStyles(&mut document, &constraints);
+            let engine = ResolveLayoutStyles(&mut document, &constraints);
             if let Some(element) = node.AsElement(document.GetDocument()) {
                 engine
+                    .borrow_mut()
                     .UpdateForElement(&mut document, element)
                     .unwrap_or_else(|error| panic!("computed style ensure failed: {error}"));
             }
@@ -569,6 +606,10 @@ mod layout_tests {
             let interaction = UserInteractionState::default();
             let root =
                 crate::test_thread::BuildDOMProjection(&mut owner, &interaction, &mut engine);
+            // With nothing pending, Document::UpdateStyleAndLayoutTree
+            // attaches nothing; request the whole-document AttachLayoutTree
+            // so Layout reconciles the unchanged DOM against its tree.
+            owner.GetDocumentMut().StyleStateMut().layout_inputs_require_tree = true;
             let same_root =
                 crate::test_thread::BuildDOMProjection(&mut owner, &interaction, &mut engine);
             assert_eq!(root, same_root);
@@ -1033,6 +1074,10 @@ mod layout_tests {
             let style = unsafe { &*a }.StyleRef() as *const _;
             let heap = foundation::LayoutHeapAllocationCountForTesting();
             foundation::CollectLayoutHeapForTesting();
+            // With nothing pending, Document::UpdateStyleAndLayoutTree
+            // attaches nothing; request the whole-document AttachLayoutTree
+            // so Layout reconciles the unchanged DOM against its tree.
+            owner.GetDocumentMut().StyleStateMut().layout_inputs_require_tree = true;
             let root_again = crate::test_thread::BuildDOMProjection(
                 &mut owner,
                 &UserInteractionState::default(),
@@ -1260,15 +1305,18 @@ mod layout_tests {
                 },
             );
             resolve(&mut owner);
-            let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                LayoutPersistentDocument(
-                    &mut engine,
-                    &mut owner,
-                    &UserInteractionState::default(),
-                    &cs,
-                )
-            }));
-            assert!(failed.is_err());
+            // A document element that generates no box keeps the Document's
+            // LayoutView (Document::Initialize creates it over the Document,
+            // document.cc:3298-3306): the projection lays out an empty view
+            // instead of failing.
+            let hidden = LayoutPersistentDocument(
+                &mut engine,
+                &mut owner,
+                &UserInteractionState::default(),
+                &cs,
+            );
+            assert_eq!(PaintFragmentCursor::FromHandle(&hidden).ViewSize().width, 320.0);
+            drop(hidden);
             owner.GetDocumentMut().RemoveAttribute(html, "style", "");
             resolve(&mut owner);
             let recovered = LayoutPersistentDocument(
@@ -1367,8 +1415,17 @@ mod heap_lifecycle_tests {
             crate::page::lifecycle::test_support::ResolveLayoutStyles(&mut second, &cs);
             LayoutPersistentDocument(&mut second_engine, &mut second, &interaction, &cs);
             assert!(
+                foundation::LayoutHeapAllocationCountForTesting() > count,
+                "the second Page's lifecycle allocates new objects"
+            );
+            // The lifecycle defers collection (LayoutHeapScope::
+            // DeferCollection, as frame_step's does); the owner's
+            // low-priority turn collects the new allocations
+            // (page_runtime's CollectLayoutHeapIncrementally).
+            foundation::CollectLayoutHeapForTesting();
+            assert!(
                 traces.get() > before,
-                "new allocations still require collection at lifecycle end"
+                "new allocations still require collection by the owner turn"
             );
             std::hint::black_box(anchor);
         });
@@ -1448,7 +1505,9 @@ mod style_tests {
             .find(|&node| document.Node(node).IsHTMLElement("img"))
             .unwrap();
         let mut constraints = BareFixtureHost(800.0, 600.0);
-        constraints.environment.device_pixel_ratio = 1.0;
+        // A screen scale of 1 under layout zoom 2: the environment stores
+        // LocalFrame::DevicePixelRatio, their product (frame_environment.rs).
+        constraints.environment.device_pixel_ratio = 2.0;
         constraints.environment.layout_zoom_factor = 2.0;
         assert_eq!(
             SelectResponsiveImage(
@@ -1503,7 +1562,9 @@ mod style_tests {
             ..Default::default()
         };
         let mut constraints = BareFixtureHost(800.0, 600.0);
-        constraints.environment.device_pixel_ratio = 1.0;
+        // A screen scale of 1 under layout zoom 2: the environment stores
+        // LocalFrame::DevicePixelRatio, their product (frame_environment.rs).
+        constraints.environment.device_pixel_ratio = 2.0;
         constraints.environment.layout_zoom_factor = 2.0;
         for (loaded, expected_source, expected_density) in
             [(false, "two.png", 2.0), (true, "cached.png", 4.0)]

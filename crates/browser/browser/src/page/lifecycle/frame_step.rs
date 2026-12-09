@@ -360,9 +360,13 @@ impl PageState {
                 lifecycle.AdvanceTo(LifecycleState::LayoutClean);
                 doc.view.DidLayout();
                 // FontFaceSetDocument's ready font responses; an outstanding
-                // load never waits here.
+                // load never waits here. A font completion is a network task
+                // (FontResource::NotifyFinished): it shares the host turn's
+                // one resource completion with the loader's pass, and a
+                // rendering opportunity admits none.
+                let admitted = frame.Loader().HasResourceCompletionAllowance();
                 let completed = match (doc.Resources(), frame.CurrentDocument()) {
-                    (Some(resources), Some(current)) => {
+                    (Some(resources), Some(current)) if admitted => {
                         resources.PollPendingFonts(&mut current.LayoutResourceClient())
                     }
                     _ => 0,

@@ -51,7 +51,13 @@ fn update_with_environment(
     owner: &mut DOM,
     environment: &media_queries::media_values_cached::MediaValuesCachedData,
 ) {
-    let mut engine = StyleEngine::new(owner);
+    // The Document's one StyleEngine, kept across its updates: a new engine
+    // has no active sheets or RuleSets and recalculates every element.
+    let document: &DOM = owner;
+    let engine = crate::page::lifecycle::test_support::FixtureStyleEngine(document, || {
+        StyleEngine::new(document)
+    });
+    let mut engine = engine.borrow_mut();
     let _ = engine.Apply(
         owner,
         style::mutation::StyleMutation::MediaChanged(environment.clone()),

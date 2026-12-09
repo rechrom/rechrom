@@ -2,7 +2,6 @@
 use javascript::javascript_runtime::*;
 use javascript::quickjs_javascript_runtime::{JsValue, QuickJsJavaScriptRuntime};
 use std::{cell::RefCell, io, rc::Rc};
-use webapi::{dom_bindings::DOMJavaScriptBindings, realm_global::WindowJavaScriptBindings};
 use loader::fetch::xhr_transport::*;
 struct MockTransport(Rc<RefCell<Vec<XMLHttpRequestData>>>);
 impl XMLHttpRequestTransport for MockTransport {
@@ -407,17 +406,20 @@ fn native_history_retains_window_state_and_restores_host_entry_owners() {
 }
 #[test]
 fn location_navigation_resolves_urls_and_preserves_outgoing_document() {
+    // A Window as LocalDOMWindow::Create builds it (WebApiEngine: the
+    // Document bindings, the Window bindings and their wrapper store), its
+    // realm installed by LocalWindowProxy::Initialize (InstallWindowRealm:
+    // the host-object namespace, then the bootstrap IDL), so the Location
+    // members reach the Window's native Location.
     let owner = Rc::new(RefCell::new(dom::DOM::new()));
-    let dom = Rc::new(RefCell::new(DOMJavaScriptBindings::new(
+    let engine = webapi::web_api_engine::WebApiEngine::new(
         owner,
-        Box::new(|_| {}),
-    )));
-    let window = Rc::new(RefCell::new(WindowJavaScriptBindings::new(
-        dom,
+        webapi::dom_bindings::DOMBindingsHost::default(),
         Box::new(MockTransport(Rc::new(RefCell::new(Vec::new())))),
         "Mozilla/5.0 TEST".into(),
-        None,
-    )));
+        Rc::new(|_| {}),
+    );
+    let window = engine.WindowBindings().clone();
     window
         .borrow_mut()
         .SetURL("https://example.test/a/b?old=1".into());
@@ -427,17 +429,11 @@ fn location_navigation_resolves_urls_and_preserves_outgoing_document() {
         .borrow_mut()
         .SetLocationNavigator(Rc::new(move |request| output.borrow_mut().push(request)));
     let mut runtime = QuickJsJavaScriptRuntime::new();
-    let realm = runtime.CreateRealm(window.clone());
-    assert!(runtime
-        .Evaluate(&realm, webapi::DOMBootstrapSource(), "dom-webidl")
-        .Succeeded());
-    assert!(runtime
-        .Evaluate(
-            &realm,
-            &WindowJavaScriptBindings::BootstrapSource(),
-            "window-webidl"
-        )
-        .Succeeded());
+    let realm = runtime.CreateRealm(engine.RealmGlobalHost());
+    let bootstrap_errors = engine
+        .InstallWindowRealm(&mut runtime, &realm)
+        .expect("window realm host-object namespace");
+    assert!(bootstrap_errors.is_empty(), "{bootstrap_errors:?}");
     assert_script(
         &mut runtime,
         &realm,
