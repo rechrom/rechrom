@@ -61,7 +61,7 @@ impl URLLoader for Loader {
             "font.ttf" => (
                 PathBuf::from(concat!(
                     env!("CARGO_MANIFEST_DIR"),
-                    "/../../assets/fonts/Roboto-Regular.ttf"
+                    "/../../../assets/fonts/Roboto-Regular.ttf"
                 )),
                 "font/ttf",
                 request.url.clone(),

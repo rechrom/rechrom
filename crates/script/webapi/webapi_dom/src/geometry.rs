@@ -398,10 +398,19 @@ pub fn ElementScrollOffset(
             write(element, offset)
         }
     }
+    // AdjustForAbsoluteZoom::AdjustScroll (adjust_for_absolute_zoom.h):
+    // the float scroll offset divided by the float EffectiveZoom, in float
+    // arithmetic (a double division of the float values would expose
+    // 24.9999996 for a 25px offset at zoom 0.8).
+    let adjust_scroll = |value: f64| {
+        let zoom = zoom as f32;
+        let value = value as f32;
+        f64::from(if zoom == 1.0 { value } else { value / zoom })
+    };
     webapi_bindings::host_result::value(HostValue::Number(if axis == "x" {
-        offset.x / zoom
+        adjust_scroll(offset.x)
     } else {
-        offset.y / zoom
+        adjust_scroll(offset.y)
     }))
 }
 

@@ -65,7 +65,7 @@ impl URLLoader for Loader {
             (
                 PathBuf::from(concat!(
                     env!("CARGO_MANIFEST_DIR"),
-                    "/../../assets/fonts/Roboto-Regular.ttf"
+                    "/../../../assets/fonts/Roboto-Regular.ttf"
                 )),
                 "font/ttf",
                 request.url.clone(),
@@ -283,6 +283,7 @@ fn create_page(
     // (RenderWidgetHostViewBase::SetSystemCursorSize), as the app host and
     // the text_controls fixture do; EventHandler::SelectCursor reads them.
     page.SetSystemCursorSize(0.0, 0.0).unwrap();
+    crate::test_thread::InstallInteractionTextSettings(&mut page);
     page
 }
 

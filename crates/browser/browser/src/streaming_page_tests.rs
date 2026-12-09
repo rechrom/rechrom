@@ -90,6 +90,7 @@ fn create(scripting: bool) -> (Page, Events, Responses, Rc<Cell<usize>>) {
     // The native widget reports its cursor metrics before any input
     // (RenderWidgetHostViewBase::SetSystemCursorSize), as the app host does.
     page.SetSystemCursorSize(0.0, 0.0).unwrap();
+    crate::test_thread::InstallInteractionTextSettings(&mut page);
     (page, body, resources, finished)
 }
 fn response() -> URLLoadEvent {
