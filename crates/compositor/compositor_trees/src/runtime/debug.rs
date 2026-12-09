@@ -5,7 +5,6 @@ use crate::cc::trees::debug_rect_history::debug_rect::HeadsUpDisplayLayerImpl;
 use layerize_commit::geometry::Rect;
 use compositor_layers::cc::layers::layer_impl::context::LayerImplOwner;
 use crate::cc::trees::layer_tree_host_impl::services::HostDebugDrawState;
-use crate::cc::trees::layer_tree_impl::services::LayerTreeLayerList;
 use crate::cc::layers::render_surface_impl::RenderSurfaceImpl;
 /// Only live fields consumed by DebugRectHistory. Drawing and feature services
 /// are deliberately absent; the history algorithm only reads layers/surfaces
@@ -20,7 +19,7 @@ impl<'a> DebugContext<'a> {
 }
 impl DebugContext<'_> {
     pub fn layers(&self) -> LayerIds<'_> {
-        crate::cc::trees::layer_tree_impl::services::LayerTreeLayerList::iter(self.state.layers).map(crate::runtime::layer::CompositorLayer::id)
+        self.state.layers.iter().map(crate::runtime::layer::CompositorLayer::id)
     }
     /// The resident most-derived LayerImpl; the history reads it directly.
     pub fn debug_layer(&self, id: i32) -> &CompositorLayer {

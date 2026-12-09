@@ -12,7 +12,6 @@ use layerize_commit::geometry::Vector2dF;
 use compositor_input::input_types::ElementId;
 use compositor_layers::cc::layers::layer_impl::context::LayerImplOwner;
 use crate::cc::trees::layer_tree_impl::services::LayerTreeId;
-use crate::cc::trees::layer_tree_impl::services::LayerTreeLayerList;
 use crate::cc::trees::layer_tree_impl::services::ResourceId;
 use compositor_tree::property_types::BlendMode as SkBlendMode;
 use compositor_tile::occlusion::SkMatrix;
@@ -30,14 +29,14 @@ use std::collections::BTreeSet;
 
 
 /// The impl tree's resident layer list (LayerTreeImpl::layer_list_).
-pub type ImplLayerList = crate::cc::layers::layer_collections::OwnedLayerImplList<crate::runtime::layer::CompositorLayer>;
+pub type ImplLayerList = crate::cc::layers::layer_collections::OwnedLayerImplList;
 
 impl RenderPassLayers for ImplLayerList {
     fn LayerById(&self, id: i32) -> Option<&super::layer::CompositorLayer> {
-        LayerTreeLayerList::LayerById(self, id)
+        crate::cc::layers::layer_collections::OwnedLayerImplList::LayerById(self, id)
     }
     fn LayerByElementId(&self, element: ElementId) -> Option<&super::layer::CompositorLayer> {
-        LayerTreeLayerList::LayerByElementId(self, element)
+        crate::cc::layers::layer_collections::OwnedLayerImplList::LayerByElementId(self, element)
     }
 }
 

@@ -6,7 +6,6 @@
     use layerize_commit::geometry::RectF;
     use compositor_layers::cc::trees::image_animation_controller::image_animation::kDefaultFrameIndex;
     use compositor_layers::cc::trees::image_animation_controller::image_animation::WhichTree;
-    use crate::cc::trees::layer_tree_impl::services::LayerTreeLayerList;
     use layerize_commit::property_types::ViewTransitionElementResourceId;
     impl LayerTreeHostImpl {
         // Source: cc/trees/layer_tree_host_impl.cc:1879-1885.

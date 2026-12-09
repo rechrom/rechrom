@@ -28,53 +28,6 @@ use crate::cc::{
 pub use compositor_layers::cc::layers::layer_impl::layer_tree_impl::*;
 pub use crate::cc::trees::swap_promise::{DidNotSwapAction, DidNotSwapReason, SwapPromise};
 
-/// Borrowed resident layer storage, excluding the three independently mutated
-/// push/animated-image/worklet tracking sets. No owner, index or layer is copied.
-// C6 (not folded yet): one impl, OwnedLayerImplList<CompositorLayer>. Its
-// iter/PictureLayers/ForEachPictureLayer/ReleaseLayerForTesting names collide
-// with inherent OwnedLayerImplList methods of other return types, so folding
-// needs those renamed at every implicit call site.
-pub trait LayerTreeLayerList {
-    type Iter<'a>: DoubleEndedIterator<Item = &'a crate::runtime::layer::CompositorLayer> where Self: 'a ;
-    type IterMut<'a>: DoubleEndedIterator<Item = &'a mut crate::runtime::layer::CompositorLayer> where Self: 'a ;
-    type PictureIter<'a>: Iterator<Item = &'a crate::cc::layers::picture_layer_impl::PictureLayerImpl> where Self: 'a ;
-    fn len(&self) -> usize;
-    fn is_empty(&self) -> bool;
-    fn iter(&self) -> Self::Iter<'_>;
-    fn iter_mut(&mut self) -> Self::IterMut<'_>;
-    fn PictureLayers(&self) -> Self::PictureIter<'_>;
-    fn ForEachPictureLayer(
-        &mut self,
-        callback: &mut dyn FnMut(&mut crate::cc::layers::picture_layer_impl::PictureLayerImpl) -> std::ops::ControlFlow<()>,
-    ) -> std::ops::ControlFlow<()>;
-    fn WithScrollbarGeometry(
-        &mut self,
-        id: i32,
-        callback: &mut dyn FnMut(
-            &mut dyn LayerTreeScrollbarGeometry,
-            &mut std::collections::BTreeSet<i32>,
-        ),
-    );
-    fn LayerAt(&self, index: usize) -> &crate::runtime::layer::CompositorLayer;
-    fn LayerById(&self, id: i32) -> Option<&crate::runtime::layer::CompositorLayer>;
-    fn LayerByIdMut(&mut self, id: i32) -> Option<&mut crate::runtime::layer::CompositorLayer>;
-    fn LayerByElementId(&self, id: ElementId) -> Option<&crate::runtime::layer::CompositorLayer>;
-    fn AddLayer(&mut self, layer: Box<crate::runtime::layer::CompositorLayer>);
-    fn Reserve(&mut self, count: usize);
-    fn ReleaseLayerForTesting(&mut self, id: i32) -> Box<crate::runtime::layer::CompositorLayer>;
-    fn SetPictureLayerWithAnimatedImages(&mut self, id: i32);
-    fn RemovePictureLayerWithAnimatedImages(&mut self, id: i32);
-    fn HasPictureLayerWithAnimatedImages(&self, id: i32) -> bool;
-    fn SetPictureLayerWithWorklet(&mut self, id: i32);
-    fn RemovePictureLayerWithWorklet(&mut self, id: i32);
-    fn HasPictureLayerWithWorklet(&self, id: i32) -> bool;
-    fn PictureLayersWithAnimatedImages(&self) -> Self::PictureIter<'_>;
-    fn PictureLayersWithWorklets(&self) -> Self::PictureIter<'_>;
-    fn LayersThatShouldPushProperties(&self) -> Self::Iter<'_>;
-    fn AddLayerShouldPushProperties(&mut self, id: i32);
-    fn ClearLayersThatShouldPushProperties(&mut self);
-    fn RemainingLayerIds(&self) -> Vec<i32>;
-}
 // C6 (not folded yet): one impl, HostImplTreeHostFacade<'a, 'c>. The dyn erases
 // the facade's two invariant lifetimes; the concrete type needs them added to
 // LayerTreeContext and every context that stores the host.
@@ -332,7 +285,7 @@ pub use layerize_commit::mutator_host::LayerTreeMutatorHost;
 /// Only borrowed owner fields required by draw_property_utils. This view never
 /// owns a layer, node, tree, raster result, or copied configuration aggregate.
 pub struct LayerTreeDrawState<'a> {
-    pub layers: &'a mut crate::cc::layers::layer_collections::OwnedLayerImplList<crate::runtime::layer::CompositorLayer>,
+    pub layers: &'a mut crate::cc::layers::layer_collections::OwnedLayerImplList,
     pub viewport: &'a ViewportPropertyIds,
     pub page_scale:
         &'a std::rc::Rc<std::cell::RefCell<crate::cc::trees::layer_tree_impl::SyncedScale>>,
@@ -576,19 +529,6 @@ pub mod draw_host {
             self.0.TraceLayersUpdatedCount(count)
         }
     }
-}
-
-// C6 (not folded yet): one impl, LayerStorageRemaining<'_, CompositorLayer>; the
-// concrete type needs a second lifetime on CurrentScrollbarInitializationClient
-// and CurrentScrollStore (&mut is invariant in the storage lifetime).
-pub trait LayerTreeRemainingStorage {
-    fn LayerObjectIdentity(&self, id: i32) -> Option<usize>;
-    fn selected_id(&self) -> i32;
-    fn WithScrollbarGeometry(
-        &mut self,
-        id: i32,
-        callback: &mut dyn FnMut(&mut dyn LayerTreeScrollbarGeometry),
-    );
 }
 
 /// Source scrollbar-controller lookup consumes only these live scroll nodes.

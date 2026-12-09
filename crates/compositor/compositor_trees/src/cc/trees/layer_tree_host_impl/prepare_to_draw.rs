@@ -17,7 +17,6 @@
     use layerize_commit::geometry::Transform;
     use crate::cc::trees::layer_tree_host_impl::services::*;
     use crate::cc::trees::layer_tree_impl::services::Color4f;
-    use crate::cc::trees::layer_tree_impl::services::LayerTreeLayerList;
     use compositor_tree::property_types::BlendMode as SkBlendMode;
     use layerize_commit::property_types::MaskFilterInfo;
     use layerize_commit::property_types::ViewTransitionElementResourceId;

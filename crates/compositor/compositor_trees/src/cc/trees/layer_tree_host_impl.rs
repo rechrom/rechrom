@@ -9686,7 +9686,7 @@ pub fn WithHostLayerContextParts(fields:crate::cc::trees::layer_tree_host_impl::
 struct HostPictureQueueLayers<'a,
 > {
     layers: Option<
-        <crate::cc::layers::layer_collections::OwnedLayerImplList<crate::runtime::layer::CompositorLayer> as crate::cc::trees::layer_tree_impl::services::LayerTreeLayerList>::PictureIter<'a>,
+        crate::cc::layers::layer_collections::PictureMapIterator<'a>,
     >,
     tree: Option<&'a HostPictureSiblingTree<'a>>,
 }

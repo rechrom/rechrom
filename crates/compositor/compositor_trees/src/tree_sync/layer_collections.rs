@@ -9,47 +9,32 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::{Arc, RwLock},
+    sync::RwLock,
 };
 
-// Source: cc/layers/layer_collections.h:23-26,35-48.
-// These are the operations used by this source file on LayerImpl and
-// PictureLayerImpl. The canonical LayerImpl translation implements this
-// same-package facet; no external service owns or copies layer state.
-// C6 (not folded yet): LayerCollectionEntry/Picture have one impl each
-// (CompositorLayer, PictureLayerImpl in runtime/layer_list.rs); folding makes
-// OwnedLayerImplList and its ranges concrete over CompositorLayer.
-pub trait LayerCollectionPicture {
-    fn id(&self) -> i32;
-    fn GetPaintWorkletRecordMapSize(&self) -> usize;
-    fn HasAnimatedImages(&self) -> bool;
-}
-
-pub trait LayerCollectionEntry {
-    type Picture: LayerCollectionPicture + ?Sized;
-
-    fn id(&self) -> i32;
-    fn GetChangedAllProperties(&self) -> bool;
-    fn AsPicture(&self) -> Option<&Self::Picture>;
-    fn AsPictureMut(&mut self) -> Option<&mut Self::Picture>;
-}
+// Source: cc/layers/layer_collections.h:23-26,35-48. The list owns the
+// resident most-derived LayerImpl (CompositorLayer); picture entries are its
+// PictureLayerImpl.
+use crate::cc::layers::picture_layer_impl::PictureLayerImpl;
+use crate::runtime::layer::CompositorLayer;
+use compositor_layers::cc::layers::layer_impl::context::LayerImplOwner;
 
 // Source: cc/layers/layer_collections.h:35-48,189-198.
-type VectorType<L> = Vec<Option<Box<L>>>;
+type VectorType = Vec<Option<Box<CompositorLayer>>>;
 type MapType = BTreeMap<i32, usize>;
 type SetType = BTreeSet<i32>;
 // Named native slice iterators allow the type family's borrowed iterator GATs
 // to retain their concrete representation without allocating boxed iterators.
-pub type LayerVectorIterator<'a, L> =
-    std::iter::Map<std::slice::Iter<'a, Option<Box<L>>>, fn(&'a Option<Box<L>>) -> &'a L>;
-pub type LayerVectorIteratorMut<'a, L> = std::iter::Map<
-    std::slice::IterMut<'a, Option<Box<L>>>,
-    fn(&'a mut Option<Box<L>>) -> &'a mut L,
+pub type LayerVectorIterator<'a> =
+    std::iter::Map<std::slice::Iter<'a, Option<Box<CompositorLayer>>>, fn(&'a Option<Box<CompositorLayer>>) -> &'a CompositorLayer>;
+pub type LayerVectorIteratorMut<'a> = std::iter::Map<
+    std::slice::IterMut<'a, Option<Box<CompositorLayer>>>,
+    fn(&'a mut Option<Box<CompositorLayer>>) -> &'a mut CompositorLayer,
 >;
-fn LayerSlot<L>(slot: &Option<Box<L>>) -> &L {
+fn LayerSlot(slot: &Option<Box<CompositorLayer>>) -> &CompositorLayer {
     slot.as_deref().expect("source live layer slot")
 }
-fn LayerSlotMut<L>(slot: &mut Option<Box<L>>) -> &mut L {
+fn LayerSlotMut(slot: &mut Option<Box<CompositorLayer>>) -> &mut CompositorLayer {
     slot.as_deref_mut().expect("source live layer slot")
 }
 
@@ -64,8 +49,8 @@ struct LayerMaps {
 // The local lock represents C++ mutable index caches. It never protects the
 // layers themselves and therefore cannot turn the resident tree into a
 // snapshot or a whole-object synchronization wrapper.
-pub struct OwnedLayerImplList<L: LayerCollectionEntry> {
-    layers_: VectorType<L>,
+pub struct OwnedLayerImplList {
+    layers_: VectorType,
     layers_that_should_push_properties_: SetType,
     picture_layers_with_animated_images_: SetType,
     picture_layers_with_worklets_: SetType,
@@ -77,7 +62,7 @@ pub struct OwnedLayerImplList<L: LayerCollectionEntry> {
 //         cc/layers/layer_collections.cc:14-17.
 // Rust's ordinary move semantics provide the source move constructor and move
 // assignment; this type intentionally has no Clone implementation.
-impl<L: LayerCollectionEntry> Default for OwnedLayerImplList<L> {
+impl Default for OwnedLayerImplList {
     fn default() -> Self {
         Self {
             layers_: Vec::new(),
@@ -90,7 +75,7 @@ impl<L: LayerCollectionEntry> Default for OwnedLayerImplList<L> {
     }
 }
 
-impl<L: LayerCollectionEntry> OwnedLayerImplList<L> {
+impl OwnedLayerImplList {
     // Source: cc/layers/layer_collections.h:51;
     //         cc/layers/layer_collections.cc:14.
     pub fn new() -> Self {
@@ -113,7 +98,7 @@ impl<L: LayerCollectionEntry> OwnedLayerImplList<L> {
     pub fn RemainingLayerIds(&self) -> Vec<i32> {
         self.layers_
             .iter()
-            .filter_map(|slot| slot.as_deref().map(LayerCollectionEntry::id))
+            .filter_map(|slot| slot.as_deref().map(CompositorLayer::id))
             .collect()
     }
 
@@ -138,12 +123,14 @@ impl<L: LayerCollectionEntry> OwnedLayerImplList<L> {
 
     // Source: cc/layers/layer_collections.h:64;
     //         cc/layers/layer_collections.cc:45-64.
-    pub fn push_back(&mut self, value: Box<L>) {
+    pub fn push_back(&mut self, value: Box<CompositorLayer>) {
         let id = value.id();
-        let changed_all_properties = value.GetChangedAllProperties();
-        let picture_state = value.AsPicture().map(|picture| {
+        let changed_all_properties = value
+            .impl_base()
+            .GetChangeFlag(crate::cc::layers::layer_impl::LayerImpl::kChangedAllProperties);
+        let picture_state = value.AsPictureLayer().map(|picture| {
             (
-                picture.GetPaintWorkletRecordMapSize() != 0,
+                !picture.GetPaintWorkletRecordMap().is_empty(),
                 picture.HasAnimatedImages(),
             )
         });
@@ -167,27 +154,27 @@ impl<L: LayerCollectionEntry> OwnedLayerImplList<L> {
     }
 
     // Source: cc/layers/layer_collections.h:66-80.
-    pub fn iter(&self) -> LayerVectorIterator<'_, L> {
-        self.layers_.iter().map(LayerSlot::<L>)
+    pub fn iter(&self) -> LayerVectorIterator<'_> {
+        self.layers_.iter().map(LayerSlot)
     }
-    pub fn iter_mut(&mut self) -> LayerVectorIteratorMut<'_, L> {
-        self.layers_.iter_mut().map(LayerSlotMut::<L>)
+    pub fn iter_mut(&mut self) -> LayerVectorIteratorMut<'_> {
+        self.layers_.iter_mut().map(LayerSlotMut)
     }
-    pub fn rbegin(&self) -> impl DoubleEndedIterator<Item = &L> {
+    pub fn rbegin(&self) -> impl DoubleEndedIterator<Item = &CompositorLayer> {
         self.iter().rev()
     }
-    pub fn at(&self, pos: usize) -> &L {
+    pub fn at(&self, pos: usize) -> &CompositorLayer {
         self.layers_[pos].as_deref().expect("released layer slot")
     }
-    pub fn at_mut(&mut self, pos: usize) -> &mut L {
+    pub fn at_mut(&mut self, pos: usize) -> &mut CompositorLayer {
         self.layers_[pos]
             .as_deref_mut()
             .expect("released layer slot")
     }
-    pub fn front(&self) -> &L {
+    pub fn front(&self) -> &CompositorLayer {
         self.at(0)
     }
-    pub fn back(&self) -> &L {
+    pub fn back(&self) -> &CompositorLayer {
         self.at(self.layers_.len() - 1)
     }
 
@@ -202,11 +189,11 @@ impl<L: LayerCollectionEntry> OwnedLayerImplList<L> {
             .get(&id)
             .copied()
     }
-    pub fn find(&self, id: i32) -> Option<&L> {
+    pub fn find(&self, id: i32) -> Option<&CompositorLayer> {
         self.find_index(id)
             .and_then(|index| self.layers_[index].as_deref())
     }
-    pub fn find_mut(&mut self, id: i32) -> Option<&mut L> {
+    pub fn find_mut(&mut self, id: i32) -> Option<&mut CompositorLayer> {
         let index = self.find_index(id)?;
         self.layers_[index].as_deref_mut()
     }
@@ -216,7 +203,7 @@ impl<L: LayerCollectionEntry> OwnedLayerImplList<L> {
 
     // Source: cc/layers/layer_collections.h:86-126,161-163;
     //         cc/layers/layer_collections.cc:66-77,176-184.
-    pub fn LayersThatShouldPushProperties(&self) -> LayerSetRange<'_, L> {
+    pub fn LayersThatShouldPushProperties(&self) -> LayerSetRange<'_> {
         LayerSetRange::new(self, &self.layers_that_should_push_properties_)
     }
     pub fn SetShouldPushProperties(&mut self, layer_id: i32) {
@@ -228,21 +215,21 @@ impl<L: LayerCollectionEntry> OwnedLayerImplList<L> {
 
     // Source: cc/layers/layer_collections.h:128-165;
     //         cc/layers/layer_collections.cc:79-85,197-216.
-    pub fn PictureLayers(&self) -> PictureMapRange<'_, L> {
+    pub fn PictureLayers(&self) -> PictureMapRange<'_> {
         self.EnsureLayerMaps();
         PictureMapRange::new(self)
     }
 
     // Source: cc/layers/layer_collections.h:167-169;
     //         cc/layers/layer_collections.cc:87-101,186-195.
-    pub fn PictureLayersWithAnimatedImages(&self) -> PictureSetRange<'_, L> {
+    pub fn PictureLayersWithAnimatedImages(&self) -> PictureSetRange<'_> {
         PictureSetRange::new(self, &self.picture_layers_with_animated_images_)
     }
     pub fn SetPictureLayerWithAnimatedImages(&mut self, layer_id: i32) {
         debug_assert!(self.contains(layer_id));
         debug_assert!(self
             .find(layer_id)
-            .is_some_and(|layer| layer.AsPicture().is_some()));
+            .is_some_and(|layer| layer.AsPictureLayer().is_some()));
         self.picture_layers_with_animated_images_.insert(layer_id);
     }
     pub fn RemovePictureLayerWithAnimatedImages(&mut self, layer_id: i32) {
@@ -251,14 +238,14 @@ impl<L: LayerCollectionEntry> OwnedLayerImplList<L> {
 
     // Source: cc/layers/layer_collections.h:171-173;
     //         cc/layers/layer_collections.cc:103-116,207-216.
-    pub fn PictureLayersWithWorklets(&self) -> PictureSetRange<'_, L> {
+    pub fn PictureLayersWithWorklets(&self) -> PictureSetRange<'_> {
         PictureSetRange::new(self, &self.picture_layers_with_worklets_)
     }
     pub fn SetPictureLayerWithWorklet(&mut self, layer_id: i32) {
         debug_assert!(self.contains(layer_id));
         debug_assert!(self
             .find(layer_id)
-            .is_some_and(|layer| layer.AsPicture().is_some()));
+            .is_some_and(|layer| layer.AsPictureLayer().is_some()));
         self.picture_layers_with_worklets_.insert(layer_id);
     }
     pub fn RemovePictureLayerWithWorklet(&mut self, layer_id: i32) {
@@ -267,12 +254,12 @@ impl<L: LayerCollectionEntry> OwnedLayerImplList<L> {
 
     // Source: cc/layers/layer_collections.h:175,183-187;
     //         cc/layers/layer_collections.cc:158-174.
-    pub fn ReleaseLayerForTesting(&mut self, layer_id: i32) -> Option<Box<L>> {
+    pub fn ReleaseLayerForTesting(&mut self, layer_id: i32) -> Option<Box<CompositorLayer>> {
         self.ReleaseLayer(layer_id)
     }
     /// Transfers one resident layer to TreeSynchronizer across the package
     /// boundary. This remains the single owner-removal operation.
-    pub fn ReleaseLayer(&mut self, layer_id: i32) -> Option<Box<L>> {
+    pub fn ReleaseLayer(&mut self, layer_id: i32) -> Option<Box<CompositorLayer>> {
         let index = self.find_index(layer_id)?;
         self.layers_[index].take()
     }
@@ -296,7 +283,7 @@ impl<L: LayerCollectionEntry> OwnedLayerImplList<L> {
     // Source: cc/layers/layer_collections.cc:133-156. Same body for resident
     // owner and scoped field view; cache construction remains native and lazy.
     fn RebuildLayerMapsForFields(
-        layers: &VectorType<L>,
+        layers: &VectorType,
         num_picture_layers: u32,
         maps: &RwLock<LayerMaps>,
     ) {
@@ -308,7 +295,7 @@ impl<L: LayerCollectionEntry> OwnedLayerImplList<L> {
                 .expect("maps are rebuilt before recycle slots are released");
             let layer_id = layer.id();
             layer_indices_vector.push((layer_id, index));
-            if layer.AsPicture().is_some() {
+            if layer.AsPictureLayer().is_some() {
                 picture_layer_indices_vector.push((layer_id, index));
             }
         }
@@ -326,12 +313,12 @@ impl<L: LayerCollectionEntry> OwnedLayerImplList<L> {
 // Source iterator caches raw pointers. Rust instead resolves each stable id or
 // index against the resident list on demand, so no layer-state snapshot or
 // backpointer is retained.
-pub struct LayerSetRange<'a, L: LayerCollectionEntry> {
-    list: &'a OwnedLayerImplList<L>,
+pub struct LayerSetRange<'a> {
+    list: &'a OwnedLayerImplList,
     ids: &'a SetType,
 }
-impl<'a, L: LayerCollectionEntry> LayerSetRange<'a, L> {
-    fn new(list: &'a OwnedLayerImplList<L>, ids: &'a SetType) -> Self {
+impl<'a> LayerSetRange<'a> {
+    fn new(list: &'a OwnedLayerImplList, ids: &'a SetType) -> Self {
         Self { list, ids }
     }
     pub fn len(&self) -> usize {
@@ -341,9 +328,9 @@ impl<'a, L: LayerCollectionEntry> LayerSetRange<'a, L> {
         self.ids.is_empty()
     }
 }
-impl<'a, L: LayerCollectionEntry> IntoIterator for LayerSetRange<'a, L> {
-    type Item = &'a L;
-    type IntoIter = LayerSetIterator<'a, L>;
+impl<'a> IntoIterator for LayerSetRange<'a> {
+    type Item = &'a CompositorLayer;
+    type IntoIter = LayerSetIterator<'a>;
     fn into_iter(self) -> Self::IntoIter {
         LayerSetIterator {
             list: self.list,
@@ -351,28 +338,28 @@ impl<'a, L: LayerCollectionEntry> IntoIterator for LayerSetRange<'a, L> {
         }
     }
 }
-pub struct LayerSetIterator<'a, L: LayerCollectionEntry> {
-    list: &'a OwnedLayerImplList<L>,
+pub struct LayerSetIterator<'a> {
+    list: &'a OwnedLayerImplList,
     ids: std::collections::btree_set::Iter<'a, i32>,
 }
-impl<'a, L: LayerCollectionEntry> Iterator for LayerSetIterator<'a, L> {
-    type Item = &'a L;
+impl<'a> Iterator for LayerSetIterator<'a> {
+    type Item = &'a CompositorLayer;
     fn next(&mut self) -> Option<Self::Item> {
         self.list.find(*self.ids.next()?)
     }
 }
 
-impl<'a, L: LayerCollectionEntry> DoubleEndedIterator for LayerSetIterator<'a, L> {
+impl<'a> DoubleEndedIterator for LayerSetIterator<'a> {
     fn next_back(&mut self) -> Option<Self::Item> {
         self.list.find(*self.ids.next_back()?)
     }
 }
-pub struct PictureSetRange<'a, L: LayerCollectionEntry> {
-    list: &'a OwnedLayerImplList<L>,
+pub struct PictureSetRange<'a> {
+    list: &'a OwnedLayerImplList,
     ids: &'a SetType,
 }
-impl<'a, L: LayerCollectionEntry> PictureSetRange<'a, L> {
-    fn new(list: &'a OwnedLayerImplList<L>, ids: &'a SetType) -> Self {
+impl<'a> PictureSetRange<'a> {
+    fn new(list: &'a OwnedLayerImplList, ids: &'a SetType) -> Self {
         Self { list, ids }
     }
     pub fn len(&self) -> usize {
@@ -382,9 +369,9 @@ impl<'a, L: LayerCollectionEntry> PictureSetRange<'a, L> {
         self.ids.is_empty()
     }
 }
-impl<'a, L: LayerCollectionEntry> IntoIterator for PictureSetRange<'a, L> {
-    type Item = &'a L::Picture;
-    type IntoIter = PictureSetIterator<'a, L>;
+impl<'a> IntoIterator for PictureSetRange<'a> {
+    type Item = &'a PictureLayerImpl;
+    type IntoIter = PictureSetIterator<'a>;
     fn into_iter(self) -> Self::IntoIter {
         PictureSetIterator {
             list: self.list,
@@ -392,22 +379,22 @@ impl<'a, L: LayerCollectionEntry> IntoIterator for PictureSetRange<'a, L> {
         }
     }
 }
-pub struct PictureSetIterator<'a, L: LayerCollectionEntry> {
-    list: &'a OwnedLayerImplList<L>,
+pub struct PictureSetIterator<'a> {
+    list: &'a OwnedLayerImplList,
     ids: std::collections::btree_set::Iter<'a, i32>,
 }
-impl<'a, L: LayerCollectionEntry> Iterator for PictureSetIterator<'a, L> {
-    type Item = &'a L::Picture;
+impl<'a> Iterator for PictureSetIterator<'a> {
+    type Item = &'a PictureLayerImpl;
     fn next(&mut self) -> Option<Self::Item> {
-        self.list.find(*self.ids.next()?)?.AsPicture()
+        self.list.find(*self.ids.next()?)?.AsPictureLayer()
     }
 }
 
-pub struct PictureMapRange<'a, L: LayerCollectionEntry> {
-    list: &'a OwnedLayerImplList<L>,
+pub struct PictureMapRange<'a> {
+    list: &'a OwnedLayerImplList,
 }
-impl<'a, L: LayerCollectionEntry> PictureMapRange<'a, L> {
-    fn new(list: &'a OwnedLayerImplList<L>) -> Self {
+impl<'a> PictureMapRange<'a> {
+    fn new(list: &'a OwnedLayerImplList) -> Self {
         Self { list }
     }
     pub fn len(&self) -> usize {
@@ -417,9 +404,9 @@ impl<'a, L: LayerCollectionEntry> PictureMapRange<'a, L> {
         self.len() == 0
     }
 }
-impl<'a, L: LayerCollectionEntry> IntoIterator for PictureMapRange<'a, L> {
-    type Item = &'a L::Picture;
-    type IntoIter = PictureMapIterator<'a, L>;
+impl<'a> IntoIterator for PictureMapRange<'a> {
+    type Item = &'a PictureLayerImpl;
+    type IntoIter = PictureMapIterator<'a>;
     fn into_iter(self) -> Self::IntoIter {
         PictureMapIterator {
             list: self.list,
@@ -427,12 +414,12 @@ impl<'a, L: LayerCollectionEntry> IntoIterator for PictureMapRange<'a, L> {
         }
     }
 }
-pub struct PictureMapIterator<'a, L: LayerCollectionEntry> {
-    list: &'a OwnedLayerImplList<L>,
+pub struct PictureMapIterator<'a> {
+    list: &'a OwnedLayerImplList,
     previous_id: Option<i32>,
 }
-impl<'a, L: LayerCollectionEntry> Iterator for PictureMapIterator<'a, L> {
-    type Item = &'a L::Picture;
+impl<'a> Iterator for PictureMapIterator<'a> {
+    type Item = &'a PictureLayerImpl;
     fn next(&mut self) -> Option<Self::Item> {
         use std::ops::Bound::{Excluded, Unbounded};
         let (id, index) = {
@@ -447,19 +434,18 @@ impl<'a, L: LayerCollectionEntry> Iterator for PictureMapIterator<'a, L> {
             .map(|(id, index)| (*id, *index))?
         };
         self.previous_id = Some(id);
-        self.list.layers_[index].as_deref()?.AsPicture()
+        self.list.layers_[index].as_deref()?.AsPictureLayer()
     }
 }
 
 // Source: cc/layers/layer_collections.h:201-211.
-pub type LayerList<L> = Vec<Arc<L>>;
-pub type LayerImplList<'a, L> = Vec<&'a L>;
+pub type LayerImplList<'a> = Vec<&'a CompositorLayer>;
 pub type RenderSurfaceList = Vec<i32>;
-pub type LayerImplRange<'a, L> = LayerSetRange<'a, L>;
-pub type PictureLayerImplRange<'a, L> = PictureMapRange<'a, L>;
+pub type LayerImplRange<'a> = LayerSetRange<'a>;
+pub type PictureLayerImplRange<'a> = PictureMapRange<'a>;
 
 // Source: cc/layers/layer_collections.cc:19-26.
-impl<L: LayerCollectionEntry> Drop for OwnedLayerImplList<L> {
+impl Drop for OwnedLayerImplList {
     fn drop(&mut self) {
         self.clear();
     }
@@ -468,8 +454,8 @@ impl<L: LayerCollectionEntry> Drop for OwnedLayerImplList<L> {
 // Source ownership expression: cc/layers/layer_collections.h:189-198.
 // These two views split the existing owner fields only. They allocate nothing,
 // hold no copied indexes/flags, and cannot escape the synchronous callback.
-pub struct LayerStorage<'a, L: LayerCollectionEntry> {
-    layers: &'a mut VectorType<L>,
+pub struct LayerStorage<'a> {
+    layers: &'a mut VectorType,
     num_picture_layers: &'a u32,
     maps: &'a RwLock<LayerMaps>,
 }
@@ -478,10 +464,10 @@ pub struct LayerTracking<'a> {
     pub with_animated_images: &'a mut BTreeSet<i32>,
     pub with_worklets: &'a mut BTreeSet<i32>,
 }
-impl<L: LayerCollectionEntry> OwnedLayerImplList<L> {
+impl OwnedLayerImplList {
     pub fn WithStorageAndTracking<Output>(
         &mut self,
-        callback: impl FnOnce(&mut LayerStorage<'_, L>, &mut LayerTracking<'_>) -> Output,
+        callback: impl FnOnce(&mut LayerStorage<'_>, &mut LayerTracking<'_>) -> Output,
     ) -> Output {
         let mut storage = LayerStorage {
             layers: &mut self.layers_,
@@ -497,12 +483,12 @@ impl<L: LayerCollectionEntry> OwnedLayerImplList<L> {
     }
     pub fn ForEachPictureLayer(
         &mut self,
-        callback: &mut dyn FnMut(&mut L::Picture) -> std::ops::ControlFlow<()>,
+        callback: &mut dyn FnMut(&mut PictureLayerImpl) -> std::ops::ControlFlow<()>,
     ) -> std::ops::ControlFlow<()> {
         self.WithStorageAndTracking(|storage, _tracking| storage.ForEachPictureLayer(callback))
     }
 }
-impl<L: LayerCollectionEntry> LayerStorage<'_, L> {
+impl LayerStorage<'_> {
     fn EnsureLayerMaps(&self) {
         if self
             .maps
@@ -510,20 +496,20 @@ impl<L: LayerCollectionEntry> LayerStorage<'_, L> {
             .expect("layer map lock poisoned")
             .layer_maps_need_rebuild
         {
-            OwnedLayerImplList::<L>::RebuildLayerMapsForFields(
+            OwnedLayerImplList::RebuildLayerMapsForFields(
                 self.layers,
                 *self.num_picture_layers,
                 self.maps,
             );
         }
     }
-    pub fn iter(&self) -> LayerVectorIterator<'_, L> {
-        self.layers.iter().map(LayerSlot::<L>)
+    pub fn iter(&self) -> LayerVectorIterator<'_> {
+        self.layers.iter().map(LayerSlot)
     }
-    pub fn iter_mut(&mut self) -> LayerVectorIteratorMut<'_, L> {
-        self.layers.iter_mut().map(LayerSlotMut::<L>)
+    pub fn iter_mut(&mut self) -> LayerVectorIteratorMut<'_> {
+        self.layers.iter_mut().map(LayerSlotMut)
     }
-    pub fn find_mut(&mut self, id: i32) -> Option<&mut L> {
+    pub fn find_mut(&mut self, id: i32) -> Option<&mut CompositorLayer> {
         self.EnsureLayerMaps();
         let index = *self
             .maps
@@ -535,7 +521,7 @@ impl<L: LayerCollectionEntry> LayerStorage<'_, L> {
     }
     pub fn ForEachPictureLayer(
         &mut self,
-        callback: &mut dyn FnMut(&mut L::Picture) -> std::ops::ControlFlow<()>,
+        callback: &mut dyn FnMut(&mut PictureLayerImpl) -> std::ops::ControlFlow<()>,
     ) -> std::ops::ControlFlow<()> {
         use std::ops::Bound::{Excluded, Unbounded};
         self.EnsureLayerMaps();
@@ -559,7 +545,7 @@ impl<L: LayerCollectionEntry> LayerStorage<'_, L> {
             let layer = self.layers[index]
                 .as_deref_mut()
                 .expect("source live picture layer slot");
-            callback(layer.AsPictureMut().expect("source ToPictureLayerImpl"))?;
+            callback(layer.AsPictureLayerMut().expect("source ToPictureLayerImpl"))?;
         }
     }
 }
@@ -568,20 +554,20 @@ impl<L: LayerCollectionEntry> LayerStorage<'_, L> {
 /// separately. Native id-to-index map remains the owner's single live map.
 /// Looking up the selected id must explicitly use the current receiver; it is
 /// never represented as absent and never duplicated into another layer table.
-pub struct LayerStorageRemaining<'a, L: LayerCollectionEntry> {
-    before: &'a mut [Option<Box<L>>],
-    after: &'a mut [Option<Box<L>>],
+pub struct LayerStorageRemaining<'a> {
+    before: &'a mut [Option<Box<CompositorLayer>>],
+    after: &'a mut [Option<Box<CompositorLayer>>],
     // A detached layer is not in the resident vector, so every resident slot
     // belongs to `before` and there is no index adjustment after it.
     selected_index: Option<usize>,
     selected_id: i32,
     maps: &'a RwLock<LayerMaps>,
 }
-impl<L: LayerCollectionEntry> LayerStorage<'_, L> {
+impl LayerStorage<'_> {
     pub fn WithLayer<Output>(
         &mut self,
         id: i32,
-        callback: impl FnOnce(&mut L, LayerStorageRemaining<'_, L>) -> Output,
+        callback: impl FnOnce(&mut CompositorLayer, LayerStorageRemaining<'_>) -> Output,
     ) -> Output {
         self.EnsureLayerMaps();
         let index = *self
@@ -613,8 +599,8 @@ impl<L: LayerCollectionEntry> LayerStorage<'_, L> {
     /// owning `unique_ptr` was erased from `LayerList`.
     pub fn WithDetachedLayer<Output>(
         &mut self,
-        layer: &mut L,
-        callback: impl FnOnce(&mut L, LayerStorageRemaining<'_, L>) -> Output,
+        layer: &mut CompositorLayer,
+        callback: impl FnOnce(&mut CompositorLayer, LayerStorageRemaining<'_>) -> Output,
     ) -> Output {
         self.EnsureLayerMaps();
         let id = layer.id();
@@ -639,11 +625,11 @@ impl<L: LayerCollectionEntry> LayerStorage<'_, L> {
         )
     }
 }
-impl<L: LayerCollectionEntry> LayerStorageRemaining<'_, L> {
+impl LayerStorageRemaining<'_> {
     pub fn selected_id(&self) -> i32 {
         self.selected_id
     }
-    pub fn find(&self, id: i32) -> Option<&L> {
+    pub fn find(&self, id: i32) -> Option<&CompositorLayer> {
         assert_ne!(
             id, self.selected_id,
             "selected layer must use the explicit live receiver"
@@ -664,7 +650,7 @@ impl<L: LayerCollectionEntry> LayerStorageRemaining<'_, L> {
             self.before[index].as_deref()
         }
     }
-    pub fn find_mut(&mut self, id: i32) -> Option<&mut L> {
+    pub fn find_mut(&mut self, id: i32) -> Option<&mut CompositorLayer> {
         assert_ne!(
             id, self.selected_id,
             "selected layer must use the explicit live receiver"
@@ -689,9 +675,9 @@ impl<L: LayerCollectionEntry> LayerStorageRemaining<'_, L> {
     /// instance are borrowed from their original, disjoint resident slot.
     pub fn WithCurrentLayer<Output>(
         &mut self,
-        current: &mut L,
+        current: &mut CompositorLayer,
         id: i32,
-        callback: impl FnOnce(&mut L) -> Output,
+        callback: impl FnOnce(&mut CompositorLayer) -> Output,
     ) -> Option<Output> {
         assert_eq!(
             current.id(),

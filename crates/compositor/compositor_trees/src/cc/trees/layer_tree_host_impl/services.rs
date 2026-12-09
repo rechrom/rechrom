@@ -936,7 +936,7 @@ pub mod host_impl_chunk_b {
     // fields are borrowed here; it performs no rendering/layout decision.
     pub struct RenderPassState<'a> {
         pub tree_id: LayerTreeId,
-        pub layer_list: &'a mut crate::cc::layers::layer_collections::OwnedLayerImplList<crate::runtime::layer::CompositorLayer>,
+        pub layer_list: &'a mut crate::cc::layers::layer_collections::OwnedLayerImplList,
         pub property_trees: &'a mut PropertyTreesFor,
         pub render_surface_list: &'a [i32],
         pub unoccluded_screen_space_region: &'a Region<crate::runtime::skia::SkRegion>,
@@ -946,11 +946,9 @@ pub mod host_impl_chunk_b {
             self.tree_id
         }
         fn num_layers(&self) -> usize {
-            use crate::cc::trees::layer_tree_impl::services::LayerTreeLayerList;
             self.layer_list.len()
         }
         fn LayerAtReverseIndex(&self, index: usize) -> Option<&crate::runtime::layer::CompositorLayer> {
-            use crate::cc::trees::layer_tree_impl::services::LayerTreeLayerList;
             let len = self.layer_list.len();
             if index < len {
                 Some(self.layer_list.LayerAt(len - 1 - index))
@@ -1754,7 +1752,7 @@ pub mod host_impl_chunk_d {
     // Live layer-table borrow only. PropertyTrees is passed separately to the
     // canonical history algorithm; there is no owner/backpointer or capture state.
     pub struct HostDebugDrawState<'a> {
-        pub layers: &'a mut crate::cc::layers::layer_collections::OwnedLayerImplList<crate::runtime::layer::CompositorLayer>,
+        pub layers: &'a mut crate::cc::layers::layer_collections::OwnedLayerImplList,
         pub have_scroll_event_handlers: bool,
     }
 

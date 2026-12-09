@@ -69,7 +69,7 @@ pub fn MakeDrawContext<'a>(
     super::draw::DrawContext::new(state, host)
 }
 pub fn MakeOcclusionContext<'a>(
-    layers: &'a OwnedLayerImplList<CompositorLayer>,
+    layers: &'a OwnedLayerImplList,
     trees: &'a crate::cc::trees::layer_tree_impl::services::PropertyTreesFor,
     surfaces: &'a [i32],
 ) -> OcclusionContext<'a> {
