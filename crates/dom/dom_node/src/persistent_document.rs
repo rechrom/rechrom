@@ -10443,10 +10443,14 @@ impl PersistentDocument {
         }
         self.arena[node].region_capture_crop_id = Some(crop_id);
         self.style_state.paint_style_nodes.insert(node_id);
-        // SVG paint-only fast paths intentionally reject generic live SVG
-        // objects. Queue the canonical NodeInput as well; geometry admission
-        // below classifies this token as paint-only and keeps layout intact.
-        self.style_state.layout_style_nodes.insert(node_id);
+        // Element::SetRegionCaptureCropId (element.cc:7389-7402): the
+        // LayoutObject takes SetShouldDoFullPaintInvalidation so the crop ID
+        // reaches PaintController::RecordRegionCaptureData. The ComputedStyle
+        // is unchanged (a SetStyle with the same style invalidates nothing,
+        // and SVG paint-only fast paths reject generic SVG objects), so the
+        // element is delivered as element state its LayoutObject reads
+        // (LayoutMutation::UpdateFromElement).
+        self.style_state.geometry_input_nodes.insert(node_id);
         self.style_state.paint_style_requires_export = true;
         self.style_state
             .impact
@@ -10507,9 +10511,15 @@ impl PersistentDocument {
         self.ScheduleElementTrackingUpdate(node_id);
         true
     }
+    /// Element::SetTrackedElementSubRect / ClearTrackedElementSubRect
+    /// (element.cc:7412-7452): the element's LayoutObject takes
+    /// SetShouldDoFullPaintInvalidation and a LayoutInline re-evaluates
+    /// UpdateShouldCreateBoxFragment. The ComputedStyle is unchanged, so the
+    /// element is delivered as element state its LayoutObject reads
+    /// (LayoutMutation::UpdateFromElement), not as a SetStyle.
     fn ScheduleElementTrackingUpdate(&mut self, node_id: u64) {
         self.style_state.paint_style_nodes.insert(node_id);
-        self.style_state.layout_style_nodes.insert(node_id);
+        self.style_state.geometry_input_nodes.insert(node_id);
         self.style_state.paint_style_requires_export = true;
         self.style_state
             .impact

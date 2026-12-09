@@ -449,6 +449,13 @@ pub(super) fn update_from_element(tree: &mut LayoutObjectTree, id: u64) -> Vec<*
         if current.IsVideo() {
             current.UpdateFromElement();
         }
+        // Element::SetTrackedElementSubRect / ClearTrackedElementSubRect
+        // (element.cc:7420-7424,7446-7450): a LayoutInline re-evaluates
+        // whether it needs a box fragment for the element state it reads.
+        let layout_inline = DynamicTo::<LayoutInline>(object);
+        if !layout_inline.is_null() {
+            unsafe { &mut *layout_inline }.UpdateShouldCreateBoxFragment();
+        }
         current.SetNeedsPaintPropertyUpdate();
     }
     objects

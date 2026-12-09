@@ -5429,11 +5429,35 @@ impl PrePaintTreeWalk {
             );
         }
         node.previous_paint_result.set(old_previous_paint_result);
+        // ObjectPaintProperties::Clear* of a slot this object no longer owns
+        // reports kNodeAddedOrRemoved, as Update* does for a new slot
+        // (paint_property_tree_builder.cc:426-462, OnClearTransform etc.).
+        let cleared_role = previous.as_ref().filter(|_| client != 0).is_some_and(|previous| {
+            let kept = &node.cache.as_ref().unwrap().own_keys;
+            previous
+                .roles
+                .iter()
+                .any(|role| !kept.iter().any(|(_, key)| key.role == *role))
+        });
         let own_change = node
             .cache
             .as_ref()
             .map(|cache| cache.own_change)
-            .unwrap_or_default();
+            .unwrap_or_default()
+            .max(if cleared_role {
+                PaintPropertyChangeType::NodeAddedOrRemoved
+            } else {
+                PaintPropertyChangeType::default()
+            });
+        // Source: PaintPropertyTreeBuilder::IssueInvalidationsAfterUpdate
+        // (paint_property_tree_builder.cc:4916-4920; the document element's
+        // view-background repaint at 4921-4935 is not connected here): a
+        // node added or removed changes
+        // the property tree state of the object's paint chunks, so the
+        // painting layer repaints them.
+        if own_change >= PaintPropertyChangeType::NodeAddedOrRemoved {
+            fragment.paint.SetPaintingLayerNeedsRepaint();
+        }
         CullRectUpdater::PaintPropertiesChanged(
             cursor,
             &fragment,

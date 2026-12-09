@@ -105,6 +105,9 @@ pub fn LayoutInlineUpdateShouldCreateBoxFragment(this: &mut LayoutInline) {
     }
     if LayoutInlineComputeInitialShouldCreateBoxFragment(this) {
         this.SetShouldCreateBoxFragment(true);
+        // layout_inline.cc LayoutInline::UpdateShouldCreateBoxFragment: the
+        // culled inline becomes a box fragment at the next layout.
+        this.SetNeedsLayoutAndFullPaintInvalidation(&raw const layout_invalidation_reason::kStyleChange);
     }
 }
 
