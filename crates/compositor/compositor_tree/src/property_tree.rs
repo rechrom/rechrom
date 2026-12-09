@@ -809,6 +809,7 @@ impl PropertyTreesOwnerId {
 }
 
 /// Field projection shared by every retained property-tree node family.
+// Kept: node template parameter of cc::PropertyTree<T> (cc/trees/property_tree.h), impl per node type
 pub trait PropertyNode: Default + Clone + PartialEq {
     fn id(&self) -> i32;
     fn set_id(&mut self, id: i32);

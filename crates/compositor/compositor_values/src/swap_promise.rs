@@ -26,6 +26,7 @@ pub enum DidNotSwapAction {
 // Source: cc/trees/swap_promise.h:38-77. `M` is viz::CompositorFrameMetadata.
 // `Send`: swap promises queued on the main LayerTreeHost move to the impl
 // thread with the commit (cc/trees/layer_tree_host.cc WillCommit).
+// Kept: cc::SwapPromise virtual, impl by its owners in the compositor family
 pub trait SwapPromise<M: ?Sized>: Send {
     fn DidActivate(&mut self);
     fn WillSwap(&mut self, metadata: &mut M);

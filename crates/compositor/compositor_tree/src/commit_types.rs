@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 /// `cc::SwapPromise` remains an owned promise whose implementation is supplied
 /// by the embedder that consumes compositor commits.
+// Kept: cc::SwapPromise virtual, impl by its owners in the compositor family
 pub trait SwapPromise: Send {}
 
 /// The animated-image frame indices ImageAnimationController::GatherFrameIndexes

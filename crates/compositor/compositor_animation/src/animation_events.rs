@@ -17,6 +17,7 @@ pub struct UniqueKeyframeModelId {
     pub animation_id: i32,
     pub model_id: i32,
 }
+// Kept: cc::AnimationCurve::Clone virtual, impl in compositor_animation curves
 pub trait AnimationEventCurve {
     fn CloneCurve(&self) -> Self;
 }

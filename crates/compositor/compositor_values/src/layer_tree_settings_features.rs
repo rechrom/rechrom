@@ -1,5 +1,6 @@
 //! Live feature services read by canonical LayerTreeSettings. The embedder
 //! supplies process feature values; the settings type retains every source field.
+// Kept: base::FeatureList reads of LayerTreeSettings, impl by the embedder
 pub trait LayerTreeSettingsFeatures {
     fn UseLayerListsByDefault(&self) -> bool;
     fn TreesInViz(&self) -> bool;

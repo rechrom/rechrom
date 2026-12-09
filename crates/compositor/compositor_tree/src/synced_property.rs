@@ -11,6 +11,7 @@ use std::ops::{Add, Sub};
 
 // Source: cc/base/synced_property.h:24-28,195-218
 // Rust associated types express the C++ mathematical-group template contract.
+// Kept: template parameter of cc::SyncedProperty<T> (cc/base/synced_property.h), impl in compositor_tree
 pub trait SyncedPropertyGroup {
     type BaseType: Copy + PartialEq;
     type DeltaType: Copy + PartialEq;

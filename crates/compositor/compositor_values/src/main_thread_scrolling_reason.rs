@@ -129,6 +129,7 @@ impl MainThreadScrollingReason {
 }
 
 // Rust overload resolution support; no Chromium behavior is implemented here.
+// Kept: MainThreadScrollingReason::AddToTracedValue overload set, impl in compositor_values
 pub trait MainThreadReasonSet {
     fn AddToTracedValue(self, traced_value: &mut TracedValueJSON);
 }

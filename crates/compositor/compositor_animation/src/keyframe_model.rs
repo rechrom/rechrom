@@ -60,6 +60,7 @@ impl TargetPropertyId {
         self.property_type_
     }
 }
+// Kept: cc::AnimationCurve virtual (keyframed, scroll-offset curves), impl in compositor_animation
 pub trait KeyframeCurve: gfx::AnimationCurve + AnimationEventCurve {
     fn TypeName(&self) -> &'static str;
     // Source dependency: ui/gfx/animation/keyframe/animation_curve.cc:13-23.

@@ -102,6 +102,7 @@ impl<T: Default + Clone + PartialEq, const N: usize> PartialEq for InlinedVector
     }
 }
 
+// Kept: base::trace_event::TracedValue, impl by the trace sinks
 pub trait PropertyTrace: geometry::TracedValue {
     fn BeginDictionaryUnnamed(&mut self);
     fn SetBoolean(&mut self, name: &str, value: bool);

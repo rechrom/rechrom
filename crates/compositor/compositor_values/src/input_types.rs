@@ -52,6 +52,7 @@ pub use crate::main_thread_scrolling_reason::{MainThreadHitTestReason, MainThrea
 
 /// Typed bounded-enum-set dependency. This adapter supplies the value semantics
 /// required by cc's source-level base::EnumSet dependency, without public bits.
+// Kept: enum template parameter of base::EnumSet, impl per cc enum
 pub trait EnumSetValue: Copy {
     fn ordinal(self) -> u32;
 }
