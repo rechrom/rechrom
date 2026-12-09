@@ -82,7 +82,7 @@ impl HostFrameSinkOperations for FrameSinkEndpoint {
     fn BindToClient(
         &mut self,
         target: HostImplWeak,
-        client: &mut HostImplLiveFrameSinkClient<'_>,
+        _client: &mut HostImplLiveFrameSinkClient<'_>,
     ) -> bool {
         if !target.IsValid() {
             return false;
@@ -95,14 +95,13 @@ impl HostFrameSinkOperations for FrameSinkEndpoint {
         }
         // AsyncLayerTreeFrameSink::BindToClient hands the client its external
         // or synthetic BeginFrameSource (async_layer_tree_frame_sink.cc). The
-        // embedding drives BeginFrames into the Engine directly, so this sink
-        // owns no source.
-        client.SetBeginFrameSource(None);
+        // embedding drives BeginFrames into the Engine directly
+        // (CompositorEngine::BeginFrame, the ExternalBeginFrameSource role), so
+        // this sink owns no source and makes no SetBeginFrameSource call.
         true
     }
 
-    fn DetachFromClient(&mut self, client: &mut HostImplLiveFrameSinkClient<'_>) {
-        client.SetBeginFrameSource(None);
+    fn DetachFromClient(&mut self, _client: &mut HostImplLiveFrameSinkClient<'_>) {
         self.sink.DetachFromClient();
     }
 }

@@ -313,7 +313,6 @@ pub(crate) fn CreateImpl(
             injected.compositor.clone(),
         )),
         resource_returns: Box::new(g()),
-        frame_sink_callbacks: Box::new(g()),
         draw: Box::new(capabilities.render.clone()),
         surface: Box::new(capabilities.render.clone()),
     };

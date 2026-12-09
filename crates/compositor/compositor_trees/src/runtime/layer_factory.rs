@@ -58,7 +58,7 @@ pub fn SurfaceRangeIsValid(range: &SurfaceRange) -> bool {
 
 pub fn MakeDamageContext<'a>(
     tree: &'a LayerTreeImpl,
-    host: &'a dyn crate::cc::trees::layer_tree_impl::services::LayerTreeHost,
+    host: &'a crate::cc::trees::layer_tree_host_impl::HostImplTreeHostFacade<'_, '_>,
 ) -> DamageContext<'a> {
     super::draw::DamageContext::new(tree, host)
 }
@@ -81,7 +81,7 @@ pub fn MakeOcclusionContext<'a>(
 /// lends the pending tree to the main layer as its LayerImplFactory.
 pub fn WithLayerImplFactory<Output>(
     tree: &mut LayerTreeImpl,
-    context: &mut LayerTreeContext<'_>,
+    context: &mut LayerTreeContext<'_, '_, '_>,
     callback: impl FnOnce(
         &mut dyn layerize_commit::layer_impl_factory::LayerImplFactory<CompositorLayer>,
     ) -> Output,
@@ -92,11 +92,11 @@ pub fn WithLayerImplFactory<Output>(
 /// The pending LayerTreeImpl lent to main Layer::CreateLayerImpl. Each method
 /// runs the canonical most-derived LayerImpl::Create inside the tree's scoped
 /// impl context, exactly as the source overrides call it.
-pub struct CpuLayerImplFactory<'a, 'c> {
+pub struct CpuLayerImplFactory<'a, 'c, 'hf, 'hc> {
     pub tree: &'a mut LayerTreeImpl,
-    pub context: &'a mut LayerTreeContext<'c>,
+    pub context: &'a mut LayerTreeContext<'c, 'hf, 'hc>,
 }
-impl layerize_commit::layer_impl_factory::LayerImplFactory<CompositorLayer> for CpuLayerImplFactory<'_, '_> {
+impl layerize_commit::layer_impl_factory::LayerImplFactory<CompositorLayer> for CpuLayerImplFactory<'_, '_, '_, '_> {
     // Source: cc/layers/layer.cc:1619-1622.
     fn CreateLayer(&mut self, id: i32) -> Box<CompositorLayer> {
         WithLayerImplContext(self.tree, self.context, |tree_id, c| LayerImpl::Create(tree_id, id, c))
@@ -157,7 +157,7 @@ impl layerize_commit::layer_impl_factory::LayerImplFactory<CompositorLayer> for 
 /// used during synchronization; no parallel layer owner or plan is produced.
 pub fn CreateCpuPictureLayer(
     tree: &mut LayerTreeImpl,
-    context: &mut LayerTreeContext<'_>,
+    context: &mut LayerTreeContext<'_, '_, '_>,
     id: i32,
 ) -> Box<CompositorLayer> {
     let tree_id = tree.id;

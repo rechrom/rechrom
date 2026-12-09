@@ -1,6 +1,5 @@
-//! Host ownership for Scheduler's task/source/clock/metrics dependencies.
+//! Host ownership for Scheduler's task/clock/metrics dependencies.
 //! Posting a task must enqueue it; delivery re-enters through Scheduler::RunTask.
-//! Source AddObserver may synchronously deliver a missed BeginFrame, like Viz.
 
 use crate::{
     begin_frame::{BeginFrameArgs, BeginFrameId},
@@ -8,7 +7,7 @@ use crate::{
     scheduler_state_machine::{Action, BeginImplFrameDeadlineMode},
     services::{SchedulerServices, SchedulerStateTrace},
     trace_sink::{BeginImplFrameArgsTrace, TraceEvent},
-    TimeTicks, TraceValue,
+    TimeTicks,
 };
 use std::{cell::Cell, rc::Rc};
 
@@ -105,33 +104,11 @@ impl<T: Copy> Drop for ScopedReset<T> {
     }
 }
 
-/// Only the synchronous observer calls permitted during native AddObserver.
-/// This scoped borrow may not escape registration. Future events are routed by
-/// stable observer_id and delivered with a fresh Page/facade client borrow.
-// viz::BeginFrameObserver is the Chromium virtual callback interface of the
-// embedder-supplied BeginFrameSource below; Scheduler's observer implements it.
-// Kept: viz::BeginFrameObserver virtual, called by the BeginFrameSource in compositor
-pub trait BeginFrameObserverCallback {
-    fn OnBeginFrameSourcePausedChanged(&mut self, paused: bool);
-    fn OnBeginFrame(&mut self, args: &BeginFrameArgs);
-    fn LastUsedBeginFrameArgs(&self) -> &BeginFrameArgs;
-    fn WantsAnimateOnlyBeginFrames(&self) -> bool;
-}
-
-// viz::BeginFrameSource is a Chromium virtual class (External, DelayBased,
-// BackToBack sources) that the embedder supplies. No embedding installs one
-// yet: the frame sink passes None and BeginFrames arrive through
-// CompositorEngine::BeginFrame.
-// Kept: viz::BeginFrameSource virtual, impl by the embedding (none installed yet)
-pub trait BeginFrameSource {
-    /// Rust mapping of C++ AddObserver's synchronous paused/MISSED callbacks.
-    /// The source registers only observer_id. It may call this borrowed callback
-    /// in native order before returning, and cannot retain it or a Scheduler.
-    fn AddObserver(&self, observer_id: u64, callback: &mut dyn BeginFrameObserverCallback);
-    fn RemoveObserver(&self, observer_id: u64);
-    fn DidFinishFrame(&self, observer_id: u64); // Source passes kUnknown draw result.
-    fn AsProtozeroInto(&self) -> TraceValue;
-}
+// viz::BeginFrameSource / viz::BeginFrameObserver: the embedding's one source
+// is external (viz::ExternalBeginFrameSource). CompositorEngine::BeginFrame
+// delivers each frame to Scheduler::OnBeginFrame (the observer side), and
+// SchedulerHost::NeedsBeginFrameChanged is ExternalBeginFrameSourceClient::
+// OnNeedsBeginFrames, so no source object or observer interface exists here.
 
 // The embedding supplies the clock, the compositor task runner and the
 // trace/histogram sinks (runtime::scheduler_services::EngineSchedulerHost);
@@ -230,5 +207,4 @@ pub struct SchedulerTrace {
     pub now_to_deadline_scheduled_at_delta_us: i64,
     pub begin_impl_frame_args: BeginImplFrameArgsTrace,
     pub begin_frame_observer_state: BeginFrameObserverTrace,
-    pub begin_frame_source_state: Option<TraceValue>,
 }

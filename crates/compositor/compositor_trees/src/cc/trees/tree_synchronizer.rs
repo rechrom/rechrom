@@ -80,7 +80,7 @@ impl TreeSynchronizer {
         commit: &mut CommitState,
         unsafe_state: &ThreadUnsafeCommitState,
         pending: &mut LayerTreeImpl,
-        tree_context: &mut LayerTreeContext<'_>,
+        tree_context: &mut LayerTreeContext<'_, '_, '_>,
         main: &mut MainSynchronizationContext<'_, '_>,
     ) {
         #[cfg(not(debug_assertions))]
@@ -122,7 +122,7 @@ impl TreeSynchronizer {
     pub fn SynchronizeTreesFromPending(
         pending: &LayerTreeImpl,
         active: &mut LayerTreeImpl,
-        tree_context: &mut LayerTreeContext<'_>,
+        tree_context: &mut LayerTreeContext<'_, '_, '_>,
     ) {
         #[cfg(debug_assertions)]
         for layer in pending.begin() {
@@ -160,7 +160,7 @@ impl TreeSynchronizer {
     pub fn PushLayerPropertiesFromPending(
         pending: &mut LayerTreeImpl,
         active: &mut LayerTreeImpl,
-        tree_context: &mut LayerTreeContext<'_>,
+        tree_context: &mut LayerTreeContext<'_, '_, '_>,
     ) {
         // The original `auto layers = ...` copies a vector of pointers. This is the
         // same identity list, not a layer/tree snapshot; every mutation reborrows the
@@ -197,7 +197,7 @@ impl TreeSynchronizer {
         commit: &mut CommitState,
         unsafe_state: &ThreadUnsafeCommitState,
         tree: &mut LayerTreeImpl,
-        tree_context: &mut LayerTreeContext<'_>,
+        tree_context: &mut LayerTreeContext<'_, '_, '_>,
         main: &mut MainSynchronizationContext<'_, '_>,
         _discardable_image_updates: &mut Vec<i32>,
     ) {

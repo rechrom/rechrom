@@ -200,9 +200,7 @@
                 .FrameTrackersClearAll(&mut self.frame_trackers_);
             {
                 let access = context.services.FrameSinkAccess(sink);
-                let delegate = self.delegate_;
                 let mut client = HostImplLiveFrameSinkClient {
-                    delegate,
                     returns: self.ResourceReturnParts(),
                     services: access.callbacks,
                 };
@@ -238,10 +236,8 @@
             self.ReleaseLayerTreeFrameSink(context);
             let did_bind = {
                 let weak = self.AsWeakPtr();
-                let delegate = self.delegate_;
                 let access = context.services.FrameSinkAccess(sink);
                 let mut client = HostImplLiveFrameSinkClient {
-                    delegate,
                     returns: self.ResourceReturnParts(),
                     services: access.callbacks,
                 };
@@ -310,14 +306,11 @@
             }
             true
         }
-        // Source: cc/trees/layer_tree_host_impl.cc:4700-4702.
-        pub fn SetBeginFrameSource(
-            &mut self,
-            source: Option<&std::sync::Arc<dyn compositor_scheduler::scheduler_host::BeginFrameSource>>,
-            context: &mut HostImplContext<'_>,
-        ) {
-            SetBeginFrameSourceForLiveDelegate(self.delegate_, source, context.services);
-        }
+        // cc/trees/layer_tree_host_impl.cc:4700-4702 SetBeginFrameSource is the
+        // LayerTreeFrameSinkClient call a sink makes with its BeginFrameSource.
+        // This embedding's sink has none: BeginFrames enter through
+        // CompositorEngine::BeginFrame (viz::ExternalBeginFrameSource::OnBeginFrame)
+        // and the Scheduler's NeedsBeginFrameChanged is its OnNeedsBeginFrames.
         // Source: cc/trees/layer_tree_host_impl.cc:4704-4706.
         pub fn DrawTransform(&self) -> &layerize_commit::transform::Transform {
             &self.external_transform_
@@ -806,32 +799,16 @@
         }
     }
 
-    // Source: cc/trees/layer_tree_host_impl.cc:4700-4702.
-    // One source body shared by the owner entry and synchronous binding callback.
-    fn SetBeginFrameSourceForLiveDelegate(
-        delegate: HostImplDelegateId,
-        source: Option<&std::sync::Arc<dyn compositor_scheduler::scheduler_host::BeginFrameSource>>,
-        services: &mut dyn HostFrameSinkCallbackServices,
-    ) {
-        services.DelegateSetBeginFrameSource(delegate, source);
-    }
     // Source: cc/trees/layer_tree_frame_sink_client.h:33-45;
     // cc/trees/layer_tree_host_impl.cc:4645,4598-4605.
     // This lexical facade holds only live sibling borrows. The external sink may
-    // invoke these two callbacks synchronously during bind/detach, but cannot retain
+    // invoke its callback synchronously during bind/detach, but cannot retain
     // the facade or access a HostImpl. Future callbacks use the separate weak ID.
     pub struct HostImplLiveFrameSinkClient<'a> {
-        delegate: HostImplDelegateId,
         returns: super::draw_layers::HostImplResourceReturnParts<'a>,
         services: &'a mut dyn HostFrameSinkCallbackServices,
     }
     impl HostImplLiveFrameSinkClient<'_> {
-        pub fn SetBeginFrameSource(
-            &mut self,
-            source: Option<&std::sync::Arc<dyn compositor_scheduler::scheduler_host::BeginFrameSource>>,
-        ) {
-            SetBeginFrameSourceForLiveDelegate(self.delegate, source, self.services);
-        }
         pub fn ReclaimResources(
             &mut self,
             resources: Vec<crate::runtime::resources::RasterReturnedResource>,

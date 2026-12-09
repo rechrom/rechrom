@@ -124,11 +124,8 @@ impl UnboundedFrameSinkHandler {
     // the owner calls LayerTreeHostImpl::DismissUnboundedFrameSink directly.
     // Source: cc/trees/unbounded_frame_sink_handler.h:45,48-60.
     // Empty virtual overrides still drop their by-value callback arguments.
-    pub fn SetBeginFrameSource(
-        &mut self,
-        _source: Option<&std::sync::Arc<dyn compositor_scheduler::scheduler_host::BeginFrameSource>>,
-    ) {
-    }
+    // SetBeginFrameSource has no counterpart: this embedding has no
+    // BeginFrameSource (BeginFrames enter through CompositorEngine::BeginFrame).
     pub fn SetTreeActivationCallback(&mut self, _callback: compositor_values::task_runner::RepeatingClosure) {}
     pub fn DidReceiveCompositorFrameAck(&mut self) {}
     pub fn DidPresentCompositorFrame(

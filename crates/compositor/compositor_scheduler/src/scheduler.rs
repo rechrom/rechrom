@@ -102,7 +102,12 @@ pub struct Scheduler<B: SchedulerTypes> {
     settings_: SchedulerSettings,
     layer_tree_host_id_: i32,
     host_: Arc<dyn SchedulerHost>,
-    begin_frame_source_: Option<Arc<dyn BeginFrameSource>>,
+    // cc/scheduler/scheduler.h begin_frame_source_ is the viz::BeginFrameSource
+    // the Scheduler observes. This embedding has exactly one source, the
+    // external one (viz::ExternalBeginFrameSource): CompositorEngine::BeginFrame
+    // calls OnBeginFrame (its BeginFrameObserver::OnBeginFrame) and
+    // SchedulerHost::NeedsBeginFrameChanged is its client's OnNeedsBeginFrames,
+    // so the Scheduler holds no source pointer and only tracks observation.
     observing_begin_frame_source_: bool,
     skipped_last_frame_missed_exceeded_deadline_: bool,
     // Source: cc/scheduler/scheduler.h:308 (std::unique_ptr<CompositorTimingHistory>).
@@ -150,29 +155,6 @@ impl TraceSink for HostFrameTraceSink {
     }
 }
 
-// Source: components/viz/common/frame_sinks/begin_frame_source.cc:403-433,546-565
-// Only a registration-stack borrow bridges the native observer's synchronous
-// paused/MISSED callbacks. Source storage contains solely observer identity.
-struct SchedulerBeginFrameObserver<'s, 'c, B: SchedulerTypes> {
-    scheduler: &'s mut Scheduler<B>,
-    client: &'c mut dyn SchedulerClient<Types = B>,
-}
-impl<B: SchedulerTypes> BeginFrameObserverCallback for SchedulerBeginFrameObserver<'_, '_, B> {
-    fn OnBeginFrameSourcePausedChanged(&mut self, paused: bool) {
-        self.scheduler
-            .OnBeginFrameSourcePausedChanged(paused, self.client);
-    }
-    fn OnBeginFrame(&mut self, args: &BeginFrameArgs) {
-        self.scheduler.OnBeginFrame(args, self.client);
-    }
-    fn LastUsedBeginFrameArgs(&self) -> &BeginFrameArgs {
-        self.scheduler.LastUsedBeginFrameArgs()
-    }
-    fn WantsAnimateOnlyBeginFrames(&self) -> bool {
-        self.scheduler.WantsAnimateOnlyBeginFrames()
-    }
-}
-
 impl<B: SchedulerTypes> Scheduler<B> {
     // Source: cc/scheduler/scheduler.cc:51-88
     pub fn new(
@@ -207,7 +189,6 @@ impl<B: SchedulerTypes> Scheduler<B> {
             settings_: settings.clone(),
             layer_tree_host_id_: layer_tree_host_id,
             host_: host,
-            begin_frame_source_: None,
             observing_begin_frame_source_: false,
             skipped_last_frame_missed_exceeded_deadline_: false,
             compositor_timing_history_: compositor_timing_history,
@@ -290,11 +271,6 @@ impl<B: SchedulerTypes> Scheduler<B> {
     // Source: cc/scheduler/scheduler.h:233-235
     pub fn ImplLatencyTakesPriority(&self) -> bool {
         return self.state_machine_.ImplLatencyTakesPriority();
-    }
-
-    // Source: cc/scheduler/scheduler.h:268-270
-    pub fn begin_frame_source(&self) -> Option<&Arc<dyn BeginFrameSource>> {
-        self.begin_frame_source_.as_ref()
     }
 
     // Source: cc/scheduler/scheduler.h:274-276
@@ -412,59 +388,8 @@ impl<B: SchedulerTypes> Scheduler<B> {
         self.ProcessScheduledActions(client);
     }
 
-    // Source: cc/scheduler/scheduler.cc:160-170
-    pub fn SetBeginFrameSource(
-        &mut self,
-        source: Option<Arc<dyn BeginFrameSource>>,
-        client: &mut dyn SchedulerClient<Types = B>,
-    ) {
-        if let Some(source) = self.SetBeginFrameSourceState(source) {
-            self.AddBeginFrameObserver(source.as_ref(), client);
-        }
-    }
-
-    // Source: cc/scheduler/scheduler.cc:169,385
-    fn AddBeginFrameObserver(
-        &mut self,
-        source: &dyn BeginFrameSource,
-        client: &mut dyn SchedulerClient<Types = B>,
-    ) {
-        let observer_id = self.host_.observer_id();
-        let mut callback = SchedulerBeginFrameObserver {
-            scheduler: self,
-            client,
-        };
-        source.AddObserver(observer_id, &mut callback);
-    }
-
-    // Source: cc/scheduler/scheduler.cc:160-170
-    // The destructor's nullptr source takes this same state-update path and
-    // cannot add an observer or call a client. The returned source is only the
-    // native synchronous AddObserver continuation, never stored or escaped.
-    fn SetBeginFrameSourceState(
-        &mut self,
-        source: Option<Arc<dyn BeginFrameSource>>,
-    ) -> Option<Arc<dyn BeginFrameSource>> {
-        let same = match (&source, &self.begin_frame_source_) {
-            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
-            (None, None) => true,
-            _ => false,
-        };
-        if same {
-            return None;
-        }
-        if self.observing_begin_frame_source_ {
-            if let Some(old) = self.begin_frame_source_.clone() {
-                old.RemoveObserver(self.host_.observer_id());
-            }
-        }
-        self.begin_frame_source_ = source;
-        if self.observing_begin_frame_source_ {
-            self.begin_frame_source_.clone()
-        } else {
-            None
-        }
-    }
+    // cc/scheduler/scheduler.cc:160-170 SetBeginFrameSource has no
+    // counterpart: the external source is fixed (see begin_frame_source_ note).
 
     // Source: cc/scheduler/scheduler.cc:172-176
     pub fn NotifyAnimationWorkletStateChange(
@@ -715,17 +640,15 @@ impl<B: SchedulerTypes> Scheduler<B> {
             return;
         }
         if needs_begin_frames {
+            // begin_frame_source_->AddObserver(this): ExternalBeginFrameSource
+            // tells its client OnNeedsBeginFrames(true), below.
             self.observing_begin_frame_source_ = true;
-            if let Some(source) = self.begin_frame_source_.clone() {
-                self.AddBeginFrameObserver(source.as_ref(), client);
-            }
             self.host_
                 .NeedsBeginFrameChanged(self.layer_tree_host_id_, true);
         } else {
+            // begin_frame_source_->RemoveObserver(this): the external source's
+            // OnNeedsBeginFrames(false) is the NeedsBeginFrameChanged below.
             self.observing_begin_frame_source_ = false;
-            if let Some(source) = self.begin_frame_source_.clone() {
-                source.RemoveObserver(self.host_.observer_id());
-            }
             if self.settings_.using_synchronous_renderer_compositor {
                 self.FinishImplFrameSynchronous(client);
             }
@@ -1096,9 +1019,8 @@ impl<B: SchedulerTypes> Scheduler<B> {
             let args = self.last_activate_origin_frame_args_.clone();
             client.DidFinishImplFrame(&args, self);
         }
-        if let Some(source) = self.begin_frame_source_.clone() {
-            source.DidFinishFrame(self.host_.observer_id());
-        }
+        // begin_frame_source_->DidFinishFrame(this): ExternalBeginFrameSource
+        // only records the observer's ack; the embedding paces frames itself.
     }
 
     // Source: cc/scheduler/scheduler.cc:762-771
@@ -1505,10 +1427,6 @@ impl<B: SchedulerTypes> Scheduler<B> {
                 last_begin_frame_args: self.last_begin_frame_args_.clone(),
                 dropped_begin_frame_args: self.dropped_begin_frame_args_,
             },
-            begin_frame_source_state: self
-                .begin_frame_source_
-                .as_ref()
-                .map(|source| source.AsProtozeroInto()),
         }
     }
 
@@ -1703,8 +1621,6 @@ impl<B: SchedulerTypes> Scheduler<B> {
 // Source: cc/scheduler/scheduler.cc:90-92
 impl<B: SchedulerTypes> Drop for Scheduler<B> {
     fn drop(&mut self) {
-        let pending_observer = self.SetBeginFrameSourceState(None);
-        debug_assert!(pending_observer.is_none());
         self.begin_impl_frame_deadline_timer_
             .Cancel(self.host_.as_ref());
         self.pending_begin_frame_task_.Cancel(self.host_.as_ref());

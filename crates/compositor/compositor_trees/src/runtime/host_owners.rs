@@ -402,4 +402,6 @@ pub struct RasterBufferProvider(
     pub Box<dyn compositor_tile::tile_manager_services::RasterBufferProvider>,
 );
 use crate::cc::tiles::tile_manager::TileManagerRasterQueryQueue;
-pub struct RasterQueryQueue(pub std::sync::Arc<dyn TileManagerRasterQueryQueue>);
+// cc::RasterQueryQueue, held by LayerTreeHostImpl and shared with the
+// DidFinishRunningAllTilesTask that checks it on the worker.
+pub struct RasterQueryQueue(pub std::sync::Arc<TileManagerRasterQueryQueue>);

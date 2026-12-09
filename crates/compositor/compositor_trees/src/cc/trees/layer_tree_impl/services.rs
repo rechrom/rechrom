@@ -27,241 +27,10 @@ use crate::cc::{
 pub use compositor_layers::cc::layers::layer_impl::layer_tree_impl::*;
 pub use crate::cc::trees::swap_promise::{DidNotSwapAction, DidNotSwapReason, SwapPromise};
 
-// C6 (not folded yet): one impl, HostImplTreeHostFacade<'a, 'c>. The dyn erases
-// the facade's two invariant lifetimes; the concrete type needs them added to
-// LayerTreeContext and every context that stores the host.
-pub trait LayerTreeHost:
-    compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerContextHost
-{
-    fn DisconnectPictureTwin(
-        &mut self,
-        id: crate::cc::layers::picture_layer_impl::PictureLayerImplId,
-    ) -> crate::cc::layers::picture_layer_impl::PictureLayerImplId;
-    fn WithLayerContextParts(
-        &mut self,
-        selected: LayerTreeId,
-        callback: &mut dyn FnMut(
-            &dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerReadHost,
-            &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerTreeHost,
-            &mut dyn compositor_layers::cc::layers::layer_impl::context::LayerImplServices,
-            &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplTilingEnvironment,
-            &mut dyn LayerTreeScrollbarRegistrationHost,
-        ),
-    ) ;
-    fn NewLayerTraceValue(&self) -> crate::runtime::host::TraceValue;
-    /// External feature and diagnostic calls only, shared with the narrow draw host.
-    fn DrawServices(&self) -> &dyn draw_host::LayerTreeDrawServices;
-
-    /// Synchronously lends the real source tree back to the host while another
-    /// selected tree executes its native child-to-owner callback sequence.
-    fn WithBorrowedTree(
-        &mut self,
-        source: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
-        callback: &mut dyn FnMut(&mut dyn LayerTreeHost),
-    );
-
-    fn MonotonicTimeNow(&self) -> compositor_scheduler::TimeTicks;
-    fn identity(&self) -> LayerTreeHostId;
-    fn SelectionEdgeVisibilityUsesFullEdge(&self) -> bool;
-    fn ViewTransitionCaptureAndDisplay(&self) -> bool;
-    fn GetTreePriority(&self) -> compositor_scheduler::services::TreePriority;
-    fn GetVideoFrameControllerClient(&self) -> &crate::runtime::host_owners::VideoFrameControllerClient;
-    fn UpdateImageDecodingHints(
-        &mut self,
-        map: std::collections::BTreeMap<compositor_layers::cc::trees::image_animation_controller::image_animation::PaintImageId, compositor_layers::cc::layers::picture_layer_impl::context::PictureImageDecodingMode>,
-    );
-    fn GetMSAASampleCountForRaster(
-        &self,
-        receiver: &crate::cc::trees::layer_tree_impl::LayerTreeImpl,
-        list: &crate::runtime::paint::ContentDisplayItemList,
-    ) -> i32;
-    fn GetTargetColorParams(
-        &self,
-        receiver: &crate::cc::trees::layer_tree_impl::LayerTreeImpl,
-        usage: crate::cc::trees::layer_tree_host_impl::services::ContentColorUsage,
-    ) -> crate::cc::trees::layer_tree_host_impl::services::HostTargetColorParams<crate::runtime::resources::RasterColorSpace>;
-    fn ResetBrowserControlsAnimations(
-        &mut self,
-        receiver: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
-    );
-    fn SetViewTransitionContentRect(
-        &mut self,
-        sequence: u32,
-        id: &ViewTransitionElementResourceId,
-        rect: &RectF,
-    );
-    fn IsReadyToActivate(&self) -> bool;
-    fn RequestImplSideInvalidationForRerasterTiling(&mut self);
-    fn global_tile_state(&self) -> &crate::cc::tiles::tile_priority::GlobalStateThatImpactsTilePriority;
-    fn paint_worklet_tracker(&mut self) -> &mut crate::cc::trees::animated_paint_worklet_tracker::AnimatedPaintWorkletTracker;
-    fn DrawTransform(&self) -> &layerize_commit::transform::Transform;
-    fn IsInSynchronousComposite(&self) -> bool;
-    fn GetActivelyScrollingType(
-        &self,
-        receiver: &crate::cc::trees::layer_tree_impl::LayerTreeImpl,
-    ) -> crate::cc::input::actively_scrolling_type::ActivelyScrollingType;
-    fn viewport_mobile_optimized(&self) -> bool;
-
-    fn IsCCSlimmingEnabled(&self) -> bool;
-    fn DidRegisterScrollbarLayer(
-        &mut self,
-        receiver: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
-        id: ElementId,
-        orientation: ScrollbarOrientation,
-    );
-    fn DidUnregisterScrollbarLayer(
-        &mut self,
-        receiver: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
-        id: ElementId,
-        orientation: ScrollbarOrientation,
-    );
-    fn RegisterScrollbarAnimationController(
-        &mut self,
-        receiver: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
-        id: ElementId,
-        opacity: f32,
-    );
-
-    /// Source factory uses the actual borrowed tree and an ephemeral live client.
-    fn CreateScrollbarAnimationController(
-        &mut self,
-        receiver: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
-        id: ElementId,
-        opacity: f32,
-    ) -> Option<Box<crate::cc::input::scrollbar_animation_controller::ScrollbarAnimationController>>;
-    fn ResetRequiresHighResToDraw(&mut self);
-    fn TraceDidActivateLayerTree(&self, source_frame_number: i32);
-    fn RequiresHighResToDraw(&self) -> bool;
-    fn task_runner_provider(&self) -> &crate::runtime::host_owners::TaskRunnerProvider;
-    fn WithLayerTreeFrameSink(&self, callback: &mut dyn FnMut(Option<&crate::runtime::frame_sink::FrameSink>));
-    fn max_texture_size(&self) -> i32;
-    fn debug_state(&self) -> &crate::cc::debug::layer_tree_debug_state::LayerTreeDebugState;
-    fn context_provider(&self) -> Option<&crate::runtime::host_owners::RasterContextProvider>;
-    fn resource_provider(&self) -> Option<&crate::runtime::host_owners::ClientResourceProvider>;
-    fn tile_manager(&self) -> &crate::cc::tiles::tile_manager::TileManager;
-    fn GetImageDecodeCache(&self) -> Option<&crate::runtime::host_owners::ImageDecodeCache>;
-    fn image_animation_controller(&self) -> Option<&crate::cc::trees::image_animation_controller::ImageAnimationController>;
-    fn frame_sorter(&self) -> &crate::runtime::host_owners::FrameSorter;
-    fn memory_history(&self) -> &crate::cc::resources::memory_history::MemoryHistory;
-    fn debug_rect_history(&self) -> &crate::cc::trees::debug_rect_history::DebugRectHistory;
-    fn ActiveTreeLayerById<'a>(
-        &'a self,
-        receiver: &'a crate::cc::trees::layer_tree_impl::LayerTreeImpl,
-        id: i32,
-    ) -> Option<&'a crate::runtime::layer::CompositorLayer>;
-    fn PendingTreeLayerById<'a>(
-        &'a self,
-        receiver: &'a crate::cc::trees::layer_tree_impl::LayerTreeImpl,
-        id: i32,
-    ) -> Option<&'a crate::runtime::layer::CompositorLayer>;
-    fn IsPinchGestureActive(&self) -> bool;
-    fn CurrentBeginFrameArgs(&self) -> &compositor_scheduler::begin_frame::BeginFrameArgs;
-    fn CurrentBeginFrameInterval(&self) -> compositor_scheduler::TimeDelta;
-    fn viewport_rect_for_tile_priority(&self) -> Rect;
-    fn raster_caps(&self) -> &crate::cc::trees::raster_capabilities::RasterCapabilities;
-    fn SetNeedsRedraw(
-        &mut self,
-        receiver: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
-        animation_only: bool,
-        skip_if_inside_draw: bool,
-    );
-    fn ResourceIdForUIResource(&self, id: UIResourceId) -> ResourceId;
-    fn GetUIResourceSize(&self, id: UIResourceId) -> Size;
-    fn IsUIResourceOpaque(&self, id: UIResourceId) -> bool;
-    fn CreateUIResource(
-        &mut self,
-        receiver: &crate::cc::trees::layer_tree_impl::LayerTreeImpl,
-        id: UIResourceId,
-        bitmap: &layerize_commit::ui_resource::UIBitmap,
-    );
-    fn DeleteUIResource(
-        &mut self,
-        receiver: &crate::cc::trees::layer_tree_impl::LayerTreeImpl,
-        id: UIResourceId,
-    );
-    fn EvictedUIResourcesExist(&self) -> bool;
-
-    fn mutator_host(&self) -> &crate::runtime::input::MutatorHost;
-    fn ReportUnexpectedOopifPageScaleOnce(&mut self, scale: f32);
-    fn OnBrowserControlsParamsChanged(
-        &mut self,
-        receiver: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
-        animate_height_changes: bool,
-    );
-    fn TopControlsShownRatioRange(&self) -> (f32, f32);
-    fn BottomControlsShownRatioRange(&self) -> (f32, f32);
-    fn DidChangeBrowserControlsPosition(
-        &mut self,
-        receiver: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
-    );
-    fn PendingTreeDidUpdatePageScale(&mut self);
-    fn RecycleTreeDidUpdatePageScale(&mut self);
-    fn OnPageScaleUpdated(
-        &mut self,
-        receiver: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
-    );
-    fn SetViewportDamage(&mut self, rect: Rect);
-    fn external_viewport(&self) -> Rect;
-    fn IsActiveTree(&self, id: LayerTreeId) -> bool;
-    fn IsPendingTree(&self, id: LayerTreeId) -> bool;
-    fn IsRecycleTree(&self, id: LayerTreeId) -> bool;
-    fn IsSyncTree(&self, id: LayerTreeId) -> bool;
-    fn HasPendingTree(&self) -> bool;
-    fn HasRecycleTree(&self) -> bool;
-    fn settings(&self) -> &crate::cc::trees::layer_tree_settings::LayerTreeSettings;
-    /// Synchronous canonical settings + live feature-service queries.
-    fn TreesInVizInClientProcess(&self) -> bool;
-    fn TreeAnimationsInVizInVizProcess(&self) -> bool;
-    fn HasLayerTreeFrameSink(&self) -> bool;
-    fn IsResourcelessSoftwareDraw(&self) -> bool;
-    fn HasImageAnimationController(&self) -> bool;
-    fn UpdateImageAnimationStateFromDrivers(
-        &mut self,
-        receiver: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
-    );
-    fn DidModifyTilePriorities(&mut self, pending_update_tiles: bool);
-    fn TraceLayersUpdatedCount(&self, count: usize);
-
-    fn RequestImplSideInvalidationForRasterInducingScroll(&mut self, id: ElementId);
-    fn PendingTreeDidUpdateScrollOffset(&mut self, id: ElementId, pushed: bool);
-    fn RecycleTreeDidUpdateScrollOffset(&mut self, id: ElementId, pushed: bool);
-    fn OnCanDrawStateChangedForTree(
-        &mut self,
-        receiver: &crate::cc::trees::layer_tree_impl::LayerTreeImpl,
-    );
-    fn SetNeedsCommit(&mut self);
-    fn MissingPropertyNodeForElementId(
-        &self,
-        mutation: crate::cc::trees::layer_tree_impl::PropertyMutation,
-    );
-    fn TraceDelegatedInkMetadataPush(&self, metadata: &viz_common::compositor_frame_metadata::DelegatedInkMetadata);
-    fn OuterViewportScrollNode<'a>(
-        &'a self,
-        receiver: &'a crate::cc::trees::layer_tree_impl::LayerTreeImpl,
-    ) -> Option<&'a crate::cc::trees::scroll_node::ScrollNode>;
-    /// Source native pointers are borrowed only inside this synchronous callback.
-    fn WithScrollbarAnimationController(
-        &mut self,
-        receiver: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
-        id: ElementId,
-        callback: &mut dyn FnMut(Option<&mut crate::cc::input::scrollbar_animation_controller::ScrollbarAnimationController>, &mut dyn crate::cc::input::scrollbar_animation_controller::ScrollbarAnimationControllerClient),
-    );
-    fn DidAnimateScrollOffset(&mut self);
-    fn TraceImageInvalidationCounts(
-        &self,
-        no_images: usize,
-        no_invalidation: usize,
-        invalidated: usize,
-    );
-    fn ClearHistory(&mut self);
-    fn ClearCaches(&mut self);
-    fn PushMutatorPropertiesFrom(
-        &mut self,
-        unsafe_state: &crate::cc::trees::commit_state::ThreadUnsafeCommitState,
-        trees: &MainPropertyTreesFor,
-    );
-    fn CreateRenderSurface(&mut self, tree: LayerTreeId, id: ElementId) -> Box<crate::cc::layers::render_surface_impl::RenderSurfaceImpl>;
-}
+// cc::LayerTreeHostImpl, as LayerTreeImpl's host_impl_ sees it, is the
+// concrete crate::cc::trees::layer_tree_host_impl::HostImplTreeHostFacade:
+// the per-call field split of the one LayerTreeHostImpl, with the selected
+// receiver tree excluded (LayerTreeContext::host).
 
 /// Native storage/tracking field split during synchronous scroll callbacks.
 /// The callback can mutate an actual scrollbar and the disjoint source push set.
@@ -338,36 +107,36 @@ pub mod mutation {
         fn RecycleTreeDidUpdateScrollOffset(&mut self, id: ElementId, pushed: bool);
         fn DidAnimateScrollOffset(&mut self);
     }
-    impl LayerTreeScrollHost for dyn LayerTreeHost + '_ {
+    impl LayerTreeScrollHost for crate::cc::trees::layer_tree_host_impl::HostImplTreeHostFacade<'_, '_> {
         fn settings(&self) -> &crate::cc::trees::layer_tree_settings::LayerTreeSettings {
-            LayerTreeHost::settings(self)
+            crate::cc::trees::layer_tree_host_impl::HostImplTreeHostFacade::settings(self)
         }
         fn IsCCSlimmingEnabled(&self) -> bool {
-            LayerTreeHost::IsCCSlimmingEnabled(self)
+            crate::cc::trees::layer_tree_host_impl::HostImplTreeHostFacade::IsCCSlimmingEnabled(self)
         }
         fn TreesInVizInClientProcess(&self) -> bool {
-            LayerTreeHost::TreesInVizInClientProcess(self)
+            crate::cc::trees::layer_tree_host_impl::HostImplTreeHostFacade::TreesInVizInClientProcess(self)
         }
         fn IsActiveTree(&self, id: LayerTreeId) -> bool {
-            LayerTreeHost::IsActiveTree(self, id)
+            crate::cc::trees::layer_tree_host_impl::HostImplTreeHostFacade::IsActiveTree(self, id)
         }
         fn HasPendingTree(&self) -> bool {
-            LayerTreeHost::HasPendingTree(self)
+            crate::cc::trees::layer_tree_host_impl::HostImplTreeHostFacade::HasPendingTree(self)
         }
         fn HasRecycleTree(&self) -> bool {
-            LayerTreeHost::HasRecycleTree(self)
+            crate::cc::trees::layer_tree_host_impl::HostImplTreeHostFacade::HasRecycleTree(self)
         }
         fn RequestImplSideInvalidationForRasterInducingScroll(&mut self, id: ElementId) {
-            LayerTreeHost::RequestImplSideInvalidationForRasterInducingScroll(self, id)
+            crate::cc::trees::layer_tree_host_impl::HostImplTreeHostFacade::RequestImplSideInvalidationForRasterInducingScroll(self, id)
         }
         fn PendingTreeDidUpdateScrollOffset(&mut self, id: ElementId, pushed: bool) {
-            LayerTreeHost::PendingTreeDidUpdateScrollOffset(self, id, pushed)
+            crate::cc::trees::layer_tree_host_impl::HostImplTreeHostFacade::PendingTreeDidUpdateScrollOffset(self, id, pushed)
         }
         fn RecycleTreeDidUpdateScrollOffset(&mut self, id: ElementId, pushed: bool) {
-            LayerTreeHost::RecycleTreeDidUpdateScrollOffset(self, id, pushed)
+            crate::cc::trees::layer_tree_host_impl::HostImplTreeHostFacade::RecycleTreeDidUpdateScrollOffset(self, id, pushed)
         }
         fn DidAnimateScrollOffset(&mut self) {
-            LayerTreeHost::DidAnimateScrollOffset(self)
+            crate::cc::trees::layer_tree_host_impl::HostImplTreeHostFacade::DidAnimateScrollOffset(self)
         }
     }
     pub trait LayerTreeScaleHost: LayerTreeScrollHost {
@@ -386,24 +155,24 @@ pub mod mutation {
             callback:&mut dyn FnMut(Option<&mut crate::cc::input::scrollbar_animation_controller::ScrollbarAnimationController>, &mut dyn crate::cc::input::scrollbar_animation_controller::ScrollbarAnimationControllerClient),
         );
     }
-    impl LayerTreeScaleHost for dyn LayerTreeHost + '_ {
+    impl LayerTreeScaleHost for crate::cc::trees::layer_tree_host_impl::HostImplTreeHostFacade<'_, '_> {
         fn ReportUnexpectedOopifPageScaleOnce(&mut self, scale: f32) {
-            LayerTreeHost::ReportUnexpectedOopifPageScaleOnce(self, scale)
+            crate::cc::trees::layer_tree_host_impl::HostImplTreeHostFacade::ReportUnexpectedOopifPageScaleOnce(self, scale)
         }
         fn PendingTreeDidUpdatePageScale(&mut self) {
-            LayerTreeHost::PendingTreeDidUpdatePageScale(self)
+            crate::cc::trees::layer_tree_host_impl::HostImplTreeHostFacade::PendingTreeDidUpdatePageScale(self)
         }
         fn RecycleTreeDidUpdatePageScale(&mut self) {
-            LayerTreeHost::RecycleTreeDidUpdatePageScale(self)
+            crate::cc::trees::layer_tree_host_impl::HostImplTreeHostFacade::RecycleTreeDidUpdatePageScale(self)
         }
         fn OnPageScaleUpdated(&mut self, receiver: &mut LayerTreeImpl) {
-            LayerTreeHost::OnPageScaleUpdated(self, receiver)
+            crate::cc::trees::layer_tree_host_impl::HostImplTreeHostFacade::OnPageScaleUpdated(self, receiver)
         }
         fn OuterViewportScrollNode<'a>(
             &'a self,
             receiver: &'a LayerTreeImpl,
         ) -> Option<&'a crate::cc::trees::scroll_node::ScrollNode> {
-            LayerTreeHost::OuterViewportScrollNode(self, receiver)
+            crate::cc::trees::layer_tree_host_impl::HostImplTreeHostFacade::OuterViewportScrollNode(self, receiver)
         }
         fn WithScrollbarAnimationController(
             &mut self,
@@ -411,7 +180,7 @@ pub mod mutation {
             id: ElementId,
             callback:&mut dyn FnMut(Option<&mut crate::cc::input::scrollbar_animation_controller::ScrollbarAnimationController>, &mut dyn crate::cc::input::scrollbar_animation_controller::ScrollbarAnimationControllerClient),
         ) {
-            LayerTreeHost::WithScrollbarAnimationController(self, receiver, id, callback)
+            crate::cc::trees::layer_tree_host_impl::HostImplTreeHostFacade::WithScrollbarAnimationController(self, receiver, id, callback)
         }
     }
 }
@@ -459,7 +228,7 @@ pub mod draw_host {
     /// owns no flags, trees, requests, map or callback beyond this invocation.
     pub struct LayerTreeDrawHostRef<'a, H: ?Sized>(pub &'a mut H);
     impl compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerContextHost
-        for LayerTreeDrawHostRef<'_, dyn LayerTreeHost + '_>
+        for LayerTreeDrawHostRef<'_, crate::cc::trees::layer_tree_host_impl::HostImplTreeHostFacade<'_, '_>>
     {
         fn WithPictureContextParts(
             &mut self,
@@ -471,11 +240,11 @@ pub mod draw_host {
                 &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplTilingEnvironment,
             ),
         ) {
-            self.0.WithPictureContextParts(selected, callback)
+            compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerContextHost::WithPictureContextParts(&mut *self.0, selected, callback)
         }
     }
     impl LayerTreeDrawHost
-        for LayerTreeDrawHostRef<'_, dyn LayerTreeHost + '_>
+        for LayerTreeDrawHostRef<'_, crate::cc::trees::layer_tree_host_impl::HostImplTreeHostFacade<'_, '_>>
     {
         fn DrawServices(&self) -> &dyn LayerTreeDrawServices {
             self.0.DrawServices()
@@ -551,24 +320,4 @@ impl ScrollbarControllerTree for ScrollbarControllerTreeFields<'_> {
         (id != crate::cc::trees::property_ids::kInvalidPropertyNodeId)
             .then(|| self.property_trees.scroll_tree().Node(id))
     }
-}
-/// Full-lifecycle-only host callbacks. cc registration/map/opacity decisions
-/// remain in canonical LTI; the client resolves actual current/rest storage.
-// C6 (not folded yet): one impl, HostPictureRegistration<'_> (invariant); the
-// concrete type needs a second lifetime on RegistrationParts and FullLayerContext.
-pub trait LayerTreeScrollbarRegistrationHost {
-    fn DidRegisterScrollbarLayer(&mut self, id: ElementId, orientation: ScrollbarOrientation);
-    fn DidUnregisterScrollbarLayer(
-        &mut self,
-        id: ElementId,
-        orientation: ScrollbarOrientation,
-        client: &mut dyn compositor_input::scrollbar_controller_boundary::ScrollbarInitializationClient,
-    );
-    fn RegisterScrollbarAnimationController(
-        &mut self,
-        id: ElementId,
-        opacity: f32,
-        tree: &dyn ScrollbarControllerTree,
-        client: &mut dyn compositor_input::scrollbar_controller_boundary::ScrollbarInitializationClient,
-    );
 }

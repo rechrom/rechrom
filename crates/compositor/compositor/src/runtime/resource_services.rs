@@ -32,7 +32,6 @@ impl ResourceServices {
     pub(crate) fn new(capabilities: Arc<FactoryCapabilities>) -> Self {
         let returns = HostFrameSinkCallbacks::new(
             capabilities.frame_sink.clone(),
-            capabilities.lifecycle.clone(),
             capabilities.runners.clone(),
             capabilities.commands.clone(),
         );

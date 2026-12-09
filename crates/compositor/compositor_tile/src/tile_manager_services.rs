@@ -279,7 +279,7 @@ pub trait TileManagerRuntime:
     fn RasterQueryCapability(
         &self,
         id: RasterQueryQueueId,
-    ) -> Arc<dyn crate::tile_manager::TileManagerRasterQueryQueue>;
+    ) -> Arc<crate::tile_manager::TileManagerRasterQueryQueue>;
     fn RasterFlushCapability(
         &self,
         id: RasterBufferProviderId,

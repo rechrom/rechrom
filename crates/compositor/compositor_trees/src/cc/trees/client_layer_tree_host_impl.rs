@@ -100,7 +100,7 @@ impl ClientLayerTreeHostImpl {
     fn WithSyncTree<R>(
         &mut self,
         context: &mut ClientHostContext<'_>,
-        callback: impl FnOnce(&mut LayerTreeImpl, &mut LayerTreeContext<'_>) -> R,
+        callback: impl FnOnce(&mut LayerTreeImpl, &mut LayerTreeContext<'_, '_, '_>) -> R,
     ) -> R {
         if self.base.CommitsToActiveTree() {
             self.base.WithActiveTree(&mut context.Base(), callback)
