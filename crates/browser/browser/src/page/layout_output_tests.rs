@@ -20,10 +20,35 @@ fn constraints() -> crate::PageHostEnvironment {
     // Match the live browser's viewport, themes, font catalog and native backend.
     crate::CreatePageHostEnvironment(320, 200)
 }
-fn state(html: &str) -> Rc<PageState> {
-    let state = PageState::new(constraints(), Rc::new(RefCell::new(Client::default())));
-    *main_document(&state).document.borrow_mut() = html_parser::html_parser::ParseHTML(html);
-    state
+/// A scriptless Page whose main frame committed `html` as its supplied
+/// Document (FrameLoader::ParseSuppliedDocument), so the Document's
+/// StyleEngine, Layout and LocalFrameView are the ones the commit bound to
+/// it. Reads go to the Page's state.
+struct Fixture(Page);
+impl std::ops::Deref for Fixture {
+    type Target = PageState;
+    fn deref(&self) -> &PageState {
+        &self.0.state
+    }
+}
+fn page_for(html: &str, client: Option<Rc<RefCell<dyn crate::page::PageClient>>>) -> Page {
+    let registry = crate::CreateLayoutRegistry();
+    let mut page = Page::Create(
+        Rc::new(RefCell::new(NoNetwork)),
+        Rc::new(RefCell::new(
+            image_decoders::skia_image_decoder::SkiaImageDecoder,
+        )),
+        Rc::new(RefCell::new(crate::CreateSVGImageDecoder(&registry))),
+        constraints(),
+        None,
+        client,
+    );
+    page.ParseDocumentSource(html)
+        .expect("supplied fixture document commits");
+    page
+}
+fn state(html: &str) -> Fixture {
+    Fixture(page_for(html, Some(Rc::new(RefCell::new(Client::default())))))
 }
 /// The main frame's current Document (Page::MainFrame()->GetDocument()).
 fn main_document(state: &PageState) -> Rc<FrameDocument> {
@@ -308,22 +333,10 @@ impl loader::network::URLLoader for NoNetwork {
 #[test]
 fn completed_frame_retains_layout_output_without_a_second_measurement_layout() {
     crate::test_thread::run(|| {
-        let registry = crate::CreateLayoutRegistry();
-        let mut page = Page::Create(
-            Rc::new(RefCell::new(NoNetwork)),
-            Rc::new(RefCell::new(
-                image_decoders::skia_image_decoder::SkiaImageDecoder,
-            )),
-            Rc::new(RefCell::new(crate::CreateSVGImageDecoder(&registry))),
-            constraints(),
-            None,
-            None,
-        );
-        *main_document(&page.state).document.borrow_mut() = html_parser::html_parser::ParseHTML(
+        let mut page = page_for(
             "<html><body><div id=b style='width:40px;height:20px'></div></body></html>",
+            None,
         );
-        page.state.MainFrameLoader().AdoptDocument().unwrap();
-        page.UpdateFrameIfNeeded().unwrap();
         assert!(page.HasPresentedFrame(), "completed frame");
         assert!(main_document(&page.state).layout.borrow().Query().Output().is_some());
         let node = id(&page.state, "b");
@@ -342,22 +355,10 @@ fn completed_frame_retains_layout_output_without_a_second_measurement_layout() {
 #[test]
 fn style_write_geometry_and_frame_share_source_layout_and_match_fresh_pixels() {
     crate::test_thread::run(|| {
-        let registry = crate::CreateLayoutRegistry();
-        let mut page = Page::Create(
-            Rc::new(RefCell::new(NoNetwork)),
-            Rc::new(RefCell::new(
-                image_decoders::skia_image_decoder::SkiaImageDecoder,
-            )),
-            Rc::new(RefCell::new(crate::CreateSVGImageDecoder(&registry))),
-            constraints(),
-            None,
-            None,
-        );
-        *main_document(&page.state).document.borrow_mut() = html_parser::html_parser::ParseHTML(
+        let mut page = page_for(
             "<html><body style='margin:0'><div id=b style='width:40px;height:20px;background:red'></div></body></html>",
+            None,
         );
-        page.state.MainFrameLoader().AdoptDocument().unwrap();
-        page.UpdateFrameIfNeeded().unwrap();
         assert_eq!(main_document(&page.state).full_layout_lifecycles.get(), 1);
         let node = id(&page.state, "b");
         page.state.ApplyDOMMutation(
@@ -414,22 +415,10 @@ fn style_write_geometry_and_frame_share_source_layout_and_match_fresh_pixels() {
 #[test]
 fn opacity_queries_retain_geometry_but_frame_exports_current_paint() {
     crate::test_thread::run(|| {
-        let registry = crate::CreateLayoutRegistry();
-        let mut page = Page::Create(
-            Rc::new(RefCell::new(NoNetwork)),
-            Rc::new(RefCell::new(
-                image_decoders::skia_image_decoder::SkiaImageDecoder,
-            )),
-            Rc::new(RefCell::new(crate::CreateSVGImageDecoder(&registry))),
-            constraints(),
-            None,
-            None,
-        );
-        *main_document(&page.state).document.borrow_mut() = html_parser::html_parser::ParseHTML(
+        let mut page = page_for(
             "<html><body style='margin:0'><div id=b style='width:40px;height:20px;background:red;opacity:.3'></div></body></html>",
+            None,
         );
-        page.state.MainFrameLoader().AdoptDocument().unwrap();
-        page.UpdateFrameIfNeeded().unwrap();
         let node = id(&page.state, "b");
         let before = geometry(&page.state, node);
         let original = held(&page.state);

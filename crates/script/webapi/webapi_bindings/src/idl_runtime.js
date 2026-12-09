@@ -319,9 +319,12 @@ function idlCompleteBootstrap() {
     Reflect.apply(dispatch, at, [new InitialEvent(type, {bubbles: true, composed: true})]);
   });
   // Performance::now is the realm global host's native number operation
-  // (V8Performance::NowOperationCallback: no host dispatch).
-  Object.defineProperty(Performance.prototype, 'now',
-      {value: __performanceNow, writable: true, enumerable: true, configurable: true});
+  // (V8Performance::NowOperationCallback: no host dispatch). Performance is
+  // [Exposed=(Window,Worker)]: a realm whose global is not a Window (the
+  // frameless DOM bindings) has no timing owner and installs no `now`.
+  if (typeof __performanceNow === 'function')
+    Object.defineProperty(Performance.prototype, 'now',
+        {value: __performanceNow, writable: true, enumerable: true, configurable: true});
 }
 // [HTMLConstructor] (Blink V8HTMLConstructor::HtmlConstructor,
 // v8_html_constructor.cc:25-167): the generated HTML element interfaces'
