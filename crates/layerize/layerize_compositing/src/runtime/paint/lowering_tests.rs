@@ -6,6 +6,18 @@ use paint_artifact::paint_op::PaintOpType as N;
 use paint_artifact::PaintRect;
 use std::sync::Arc;
 
+/// The record over an op-only fixture's whole op stream (the fixtures have
+/// no chunks, so PaintArtifact::GetPaintRecord would convert nothing).
+fn record_over_ops(artifact: &paint::artifact::PaintArtifact) -> cc_paint::PaintRecord {
+    cc_paint::PaintRecord::new(
+        Arc::clone(&artifact.items),
+        artifact.resources.clone(),
+        Arc::clone(&artifact.image_content_revisions),
+        0..artifact.items.len(),
+    )
+    .expect("a recording covers its own ops")
+}
+
 #[test]
 fn lowering_retains_prepaint_canonical_filter_owner() {
     let services = crate::runtime::paint::NewMainPaintServices(
@@ -44,10 +56,7 @@ fn lowering_retains_prepaint_canonical_filter_owner() {
         ..PaintOp::default()
     }]);
 
-    let lowered = LowerPaintRecord(
-        paint::artifact::PaintRecordForArtifact(&Arc::new(artifact)),
-        services.PaintValues(),
-    );
+    let lowered = LowerPaintRecord(record_over_ops(&artifact), services.PaintValues());
     let [CpuPaintOp::Atom(source)] = lowered.as_slice() else {
         panic!("filter item must remain a native source lease");
     };
@@ -89,10 +98,7 @@ fn equal_wavy_geometry_and_color_reuse_the_cached_tile_record() {
     };
     let mut artifact = paint::artifact::PaintArtifact::default();
     artifact.items = Arc::new(vec![op.clone(), op]);
-    let lowered = LowerPaintRecord(
-        paint::artifact::PaintRecordForArtifact(&Arc::new(artifact)),
-        services.PaintValues(),
-    );
+    let lowered = LowerPaintRecord(record_over_ops(&artifact), services.PaintValues());
     let records: Vec<_> = lowered
         .iter()
         .filter_map(|op| {

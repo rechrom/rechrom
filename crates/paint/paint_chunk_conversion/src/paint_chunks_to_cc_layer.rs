@@ -57,10 +57,12 @@ type FilterOperations = paint_artifact::cc::paint::filter_operations::FilterOper
 /// builds PaintOpBuffers, DisplayItemLists and PaintRecords, and the
 /// RuntimeEnabledFeatures switch it reads (RasterInducingScroll,
 /// runtime_enabled_features.json5:4964). Layerize lends its main paint
-/// services' values; Paint lends its own.
+/// services' values; Paint's PaintArtifact::GetPaintRecord writes the
+/// artifact's own op vocabulary and needs no cc/paint value capability
+/// ([`ConversionServices::WithoutPaintValues`]).
 pub struct ConversionServices<'a> {
     mapper: &'a GeometryMapperContext,
-    values: Arc<dyn CpuPaintValueServices>,
+    values: Option<Arc<dyn CpuPaintValueServices>>,
     pub features: ConversionFeatures,
 }
 /// RuntimeEnabledFeatures the conversion reads.
@@ -76,7 +78,17 @@ impl<'a> ConversionServices<'a> {
     ) -> Self {
         Self {
             mapper,
-            values,
+            values: Some(values),
+            features,
+        }
+    }
+    /// The services of a conversion that never builds a cc::PaintOpBuffer
+    /// or lowers a record: PaintArtifact::GetPaintRecord's
+    /// (crate::artifact_record).
+    pub fn WithoutPaintValues(mapper: &'a GeometryMapperContext, features: ConversionFeatures) -> Self {
+        Self {
+            mapper,
+            values: None,
             features,
         }
     }
@@ -84,10 +96,12 @@ impl<'a> ConversionServices<'a> {
         self.mapper
     }
     pub fn PaintValues(&self) -> Arc<dyn CpuPaintValueServices> {
-        self.values.clone()
+        self.values
+            .clone()
+            .expect("a cc/paint conversion needs the cc paint value services")
     }
     pub fn CreatePaintOpBuffer(&self) -> PaintOpBuffer {
-        PaintOpBuffer::new(self.values.clone())
+        PaintOpBuffer::new(self.PaintValues())
     }
     pub fn CreateDisplayItemList(&self) -> DisplayItemList {
         DisplayItemList::new_with_buffer(self.CreatePaintOpBuffer())
@@ -239,9 +253,37 @@ pub fn IsInCanvasChild(starting: &EffectNode) -> bool {
 // Result is the C++ template concept: the two implementations below write the
 // actual resident list/buffer and specialize only source-defined bookkeeping.
 // Kept: ConversionContext<Result> is a C++ template with two real
-// instantiations (cc::DisplayItemList and cc::PaintOpBuffer).
-trait ConversionResult {
+// instantiations (cc::DisplayItemList and cc::PaintOpBuffer), plus the
+// PaintRecord PaintArtifact::GetPaintRecord builds, which Rechrom writes in
+// the artifact's own op vocabulary (crate::artifact_record) because raster
+// replays document-image records in it.
+pub(crate) trait ConversionResult {
     const DISPLAY_LIST: bool;
+    /// DrawingDisplayItem::GetPaintRecord (drawing_display_item.h) as this
+    /// result draws it: a lowered cc record for the cc results, the item's
+    /// own op range for the artifact record.
+    type ItemRecord;
+    fn ItemRecord(
+        artifact: &Arc<PaintArtifact>,
+        item: &DisplayItem,
+        services: &ConversionServices<'_>,
+    ) -> Self::ItemRecord;
+    fn ItemRecordIsEmpty(record: &Self::ItemRecord) -> bool;
+    /// cc::DrawRecordOp of the item's record.
+    fn PushItemRecord(&mut self, record: Self::ItemRecord);
+    /// cc::ClipPathOp over a clip node's (or backdrop filter's) path.
+    fn PushClipPath(&mut self, path: &Arc<PaintClipPath>, difference: bool, antialias: bool) -> usize {
+        self.push(PaintOp::ClipPath {
+            path: ClipPathOp(path),
+            difference,
+            antialias,
+        })
+    }
+    /// The SaveLayer(Alpha|Filters)Op StartEffect / EmitBackdropFilter emit
+    /// for `effect`; `op` is the cc op the source builds.
+    fn PushEffectLayer(&mut self, _effect: &EffectNode, op: PaintOp) -> usize {
+        self.push(op)
+    }
     fn StartPaint(&mut self);
     fn EndPaintOfUnpaired(&mut self, rect: Rect);
     fn EndPaintOfPairedBegin(&mut self);
@@ -258,6 +300,20 @@ trait ConversionResult {
 struct DisplayItemListResult<'a>(&'a mut DisplayItemList);
 impl ConversionResult for DisplayItemListResult<'_> {
     const DISPLAY_LIST: bool = true;
+    type ItemRecord = PaintRecord;
+    fn ItemRecord(
+        artifact: &Arc<PaintArtifact>,
+        item: &DisplayItem,
+        services: &ConversionServices<'_>,
+    ) -> PaintRecord {
+        GetPaintRecord(artifact, item, services)
+    }
+    fn ItemRecordIsEmpty(record: &PaintRecord) -> bool {
+        record.is_empty()
+    }
+    fn PushItemRecord(&mut self, record: PaintRecord) {
+        self.push(PaintOp::DrawRecord(record));
+    }
     fn StartPaint(&mut self) {
         self.0.StartPaint();
     }
@@ -288,6 +344,20 @@ impl ConversionResult for DisplayItemListResult<'_> {
 struct PaintOpBufferExt<'a>(&'a mut PaintOpBuffer);
 impl ConversionResult for PaintOpBufferExt<'_> {
     const DISPLAY_LIST: bool = false;
+    type ItemRecord = PaintRecord;
+    fn ItemRecord(
+        artifact: &Arc<PaintArtifact>,
+        item: &DisplayItem,
+        services: &ConversionServices<'_>,
+    ) -> PaintRecord {
+        GetPaintRecord(artifact, item, services)
+    }
+    fn ItemRecordIsEmpty(record: &PaintRecord) -> bool {
+        record.is_empty()
+    }
+    fn PushItemRecord(&mut self, record: PaintRecord) {
+        self.push(PaintOp::DrawRecord(record));
+    }
     fn StartPaint(&mut self) {}
     fn EndPaintOfUnpaired(&mut self, _: Rect) {}
     fn EndPaintOfPairedBegin(&mut self) {}
@@ -635,11 +705,7 @@ impl<R: ConversionResult> ConversionContext<'_, R> {
                 });
             }
             if let Some(path) = lowest.ClipPath() {
-                self.result_.push(PaintOp::ClipPath {
-                    path: ClipPathOp(&path),
-                    difference: false,
-                    antialias,
-                });
+                self.result_.PushClipPath(&path, false, antialias);
             }
             self.result_.EndPaintOfPairedBegin();
             self.PushState(PairedType::Clip);
@@ -712,12 +778,15 @@ impl<R: ConversionResult> ConversionContext<'_, R> {
             .BackdropFilter()
             .expect("source DCHECK backdrop filter");
         let path = effect.BackdropFilterBounds();
-        let id = self.result_.push(PaintOp::SaveLayerFilters {
-            bounds: Some(PathBounds(&path)),
-            filters: Vec::new(),
-            backdrop_filter: BuildImageFilter(filter),
-            flags,
-        });
+        let id = self.result_.PushEffectLayer(
+            effect,
+            PaintOp::SaveLayerFilters {
+                bounds: Some(PathBounds(&path)),
+                filters: Vec::new(),
+                backdrop_filter: BuildImageFilter(filter),
+                flags,
+            },
+        );
         self.result_.push(PaintOp::Save);
         if let Some(rect) = PathIsRect(&path) {
             self.result_.push(PaintOp::ClipRect {
@@ -726,11 +795,7 @@ impl<R: ConversionResult> ConversionContext<'_, R> {
                 antialias: false,
             });
         } else {
-            self.result_.push(PaintOp::ClipPath {
-                path: ClipPathOp(&path),
-                difference: true,
-                antialias: true,
-            });
+            self.result_.PushClipPath(&path, true, true);
         }
         self.result_.push(PaintOp::DrawTransparentColorSrc);
         self.result_.push(PaintOp::Restore);
@@ -779,30 +844,37 @@ impl<R: ConversionResult> ConversionContext<'_, R> {
                 if has_backdrop {
                     save_layer_id = self.EmitBackdropFilter(effect, flags);
                 } else {
-                    save_layer_id = self.result_.push(PaintOp::SaveLayer {
-                        bounds: None,
-                        flags,
-                    });
+                    save_layer_id = self.result_.PushEffectLayer(
+                        effect,
+                        PaintOp::SaveLayer {
+                            bounds: None,
+                            flags,
+                        },
+                    );
                 }
             } else if has_backdrop {
                 let mut flags = PaintFlags::default();
                 flags.setAlphaf(effect.Opacity());
                 save_layer_id = self.EmitBackdropFilter(effect, flags);
             } else {
-                save_layer_id = self
-                    .result_
-                    .push(PaintOp::SaveLayerAlpha {
+                save_layer_id = self.result_.PushEffectLayer(
+                    effect,
+                    PaintOp::SaveLayerAlpha {
                         bounds: None,
                         alpha: effect.Opacity(),
-                    });
+                    },
+                );
             }
         } else {
             let mut flags = PaintFlags::default();
             flags.image_filter = Some(BuildImageFilter(filter.unwrap()));
-            save_layer_id = self.result_.push(PaintOp::SaveLayer {
-                        bounds: None,
-                        flags,
-                    });
+            save_layer_id = self.result_.PushEffectLayer(
+                effect,
+                PaintOp::SaveLayer {
+                    bounds: None,
+                    flags,
+                },
+            );
         }
         self.result_.EndPaintOfPairedBegin();
         debug_assert!(save_layer_id != K_NOT_FOUND);
@@ -1113,7 +1185,7 @@ impl<R: ConversionResult> ConversionContext<'_, R> {
         artifact: &Arc<PaintArtifact>,
         chunk: &PaintChunk,
         state: &PropertyTreeState,
-        single_record: &mut Option<PaintRecord>,
+        single_record: &mut Option<R::ItemRecord>,
     ) -> bool {
         let access = paint_artifact::artifact_access();
         if state.effect() != self.current_effect_ {
@@ -1128,8 +1200,8 @@ impl<R: ConversionResult> ConversionContext<'_, R> {
         }
         let item = &items[0];
         if IsDrawing(item) {
-            let record = GetPaintRecord(artifact, item, self.services);
-            let empty = record.is_empty();
+            let record = R::ItemRecord(artifact, item, self.services);
+            let empty = R::ItemRecordIsEmpty(&record);
             if empty && state.effect().IsRoot() {
                 return false;
             }
@@ -1160,7 +1232,7 @@ impl<R: ConversionResult> ConversionContext<'_, R> {
             }
             let state = properties_unalias(chunk);
             // The single drawing item's record, when HasDrawing produced it.
-            let mut single_record = None;
+            let mut single_record: Option<R::ItemRecord> = None;
             if !self.HasDrawing(chunks.artifact(), chunk, &state, &mut single_record) {
                 *index += 1;
                 continue;
@@ -1200,17 +1272,18 @@ impl<R: ConversionResult> ConversionContext<'_, R> {
                 // ScrollbarDisplayItem::Paint and DrawingDisplayItem::GetPaintRecord
                 // both read the item's retained record range.
                 let record = if IsScrollbar(item) {
-                    GetPaintRecord(chunks.artifact(), item, self.services)
+                    R::ItemRecord(chunks.artifact(), item, self.services)
                 } else if IsDrawing(item) {
                     match single_record.take() {
                         Some(record) => record,
-                        None => GetPaintRecord(chunks.artifact(), item, self.services),
+                        None => R::ItemRecord(chunks.artifact(), item, self.services),
                     }
                 } else {
                     continue;
                 };
                 let can_ignore_record = state.effect().IsRoot();
-                if record.is_empty() && can_ignore_record {
+                let empty = R::ItemRecordIsEmpty(&record);
+                if empty && can_ignore_record {
                     continue;
                 }
                 let rect = self.chunk_to_layer_mapper_.MapVisualRect(visual_rect(item));
@@ -1218,8 +1291,8 @@ impl<R: ConversionResult> ConversionContext<'_, R> {
                     continue;
                 }
                 self.result_.StartPaint();
-                if !record.is_empty() {
-                    self.result_.push(PaintOp::DrawRecord(record));
+                if !empty {
+                    self.result_.PushItemRecord(record);
                 }
                 self.result_.EndPaintOfUnpaired(rect);
             }
@@ -1267,4 +1340,17 @@ pub fn Convert(
     let mut buffer = services.CreatePaintOpBuffer();
     ConvertIntoPaintOpBuffer(chunks, state, Vector2dF::default(), cull, &mut buffer, services);
     buffer.ReleaseAsRecord()
+}
+// Source: third_party/blink/renderer/platform/graphics/compositing/paint_chunks_to_cc_layer.cc:1240-1247.
+// Convert's ConversionContext(state, gfx::Vector2dF(), result).Convert(chunks,
+// cull) into another result: PaintArtifact::GetPaintRecord's
+// (crate::artifact_record).
+pub(crate) fn ConvertIntoResult<R: ConversionResult>(
+    chunks: &PaintChunkSubset,
+    state: &PropertyTreeState,
+    cull: Option<&Rect>,
+    result: &mut R,
+    services: &ConversionServices<'_>,
+) {
+    ConversionContext::new(state, Vector2dF::default(), result, None, services).Convert(chunks, cull);
 }

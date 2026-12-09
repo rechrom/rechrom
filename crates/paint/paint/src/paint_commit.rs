@@ -24,22 +24,37 @@ pub use paint_artifact::{
 /// Only this commit module gives the mutable recording its published name.
 pub type PaintArtifact = PaintRecording;
 
-/// The cc::PaintRecord over a whole recording: its shared ops, resource
-/// catalog and resource-revision sidecar (no copy).
+/// PaintArtifact::GetPaintRecord(replay_state) (paint_artifact.cc): the
+/// cc::PaintRecord of the whole recording in `replay_state`, built by
+/// converting every chunk from its own property state
+/// (PaintChunksToCcLayer::Convert, paint_chunks_to_cc_layer.cc:1240-1247)
+/// and drawing each DrawingDisplayItem's own record (cached drawings keep
+/// their record allocations). The record shares the recording's resource
+/// catalog and resource-revision sidecar.
 /// Source: cc/paint/paint_record.h; svg_image.cc PaintRecordForCurrentFrame.
-/// Drawings moved in from the cache keep their own record allocations; only
-/// then is the whole recording's replay stream assembled (Chromium builds a
-/// new PaintRecord over the artifact here too, paint_artifact.cc
-/// GetPaintRecord).
-pub fn PaintRecordForArtifact(artifact: &Arc<PaintRecording>) -> cc_paint::PaintRecord {
-    let access = artifact_access();
-    let ops = match artifact.ReplayOps(&access) {
-        std::borrow::Cow::Borrowed(_) => Arc::clone(&artifact.items),
-        std::borrow::Cow::Owned(ops) => Arc::new(ops),
+pub fn PaintRecordForArtifact(
+    artifact: &Arc<PaintRecording>,
+    replay_state: &paint_artifact::paint_property_tree::PropertyTreeState,
+) -> cc_paint::PaintRecord {
+    use paint_chunk_conversion::paint_chunks_to_cc_layer::{ConversionFeatures, ConversionServices};
+    use paint_chunk_conversion::property_nodes::{
+        GeometryMapperContext, PaintChunkSubset, PropertyTreeState,
     };
+    let mapper = GeometryMapperContext::new(
+        foundation::RuntimeEnabledFeatures::GeometryMapperSingularTransformFixEnabled(),
+    );
+    // RasterInducingScroll only selects DisplayItemList scrolling contents,
+    // which a PaintRecord never records.
+    let services = ConversionServices::WithoutPaintValues(&mapper, ConversionFeatures::default());
+    let ops = paint_chunk_conversion::artifact_record::ConvertIntoArtifactOps(
+        &PaintChunkSubset::from_artifact(Arc::clone(artifact)),
+        &PropertyTreeState::from_source(replay_state),
+        None,
+        &services,
+    );
     let len = ops.len();
     cc_paint::PaintRecord::new(
-        ops,
+        Arc::new(ops),
         artifact.resources.clone(),
         Arc::clone(&artifact.image_content_revisions),
         0..len,
@@ -57,14 +72,21 @@ pub use paint_chunk_conversion::PaintRecordForItem;
 /// opaque owner. It contains no retained DOM, layout engine or timeline.
 pub type DocumentPaintArtifactRecord = cc_paint::DocumentImagePaintRecord;
 
+/// SVGImage::PaintRecordForCurrentFrame / DrawForContainer: the image
+/// document's artifact recorded by PaintRecordBuilder::EndRecording(), whose
+/// default replay state is PropertyTreeState::Root()
+/// (paint_record_builder.cc, property_tree_state.h:275-280).
 pub fn NewDocumentPaintArtifactRecord(
     artifact: Arc<PaintRecording>,
     intrinsic_size: image_resource::IntrinsicSize,
     record_size: image_resource::IntrinsicSize,
     container_key: image_resource::ContainerKey,
 ) -> DocumentPaintArtifactRecord {
+    let record = paint_artifact::paint_property_tree::PropertyTreeState::WithRoot(|root| {
+        PaintRecordForArtifact(&artifact, root)
+    });
     cc_paint::DocumentImagePaintRecord {
-        record: PaintRecordForArtifact(&artifact),
+        record,
         intrinsic_size,
         record_size,
         container_key,

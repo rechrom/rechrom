@@ -157,7 +157,13 @@ pub fn CreateSVGImageDecoderWithEnvironment(
         let faces: Vec<_> = host.fonts.iter().cloned().collect();
         host.environment.clone().WithFontFaces(&faces)
     };
-    document_image::SVGImageDecoder::new(registry, &environment)
+    let mut decoder = document_image::SVGImageDecoder::new(registry, &environment);
+    // S7 temporary dual check: flat replay vs PaintArtifact::GetPaintRecord
+    // for every SVG image frame, logged as `rechrom-s7-dual-record`.
+    if std::env::var_os("RECHROM_S7_DUAL_RECORD").is_some() {
+        decoder.SetDualRecordRasterizer(paint_artifact_raster::RasterizeDualRecordOps);
+    }
+    decoder
 }
 
 /// Browser-process platform-font backend service. Chromium's

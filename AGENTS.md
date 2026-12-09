@@ -415,7 +415,9 @@ ConversionContext switching a PaintChunkSubset's chunk states into a target
 PropertyTreeState into a cc::PaintOpBuffer or DisplayItemList, with
 ChunkToLayerMapper and the live property node handles, PropertyTreeState,
 PaintChunkSubset and GeometryMapper context it runs on; Paint's
-PaintArtifact::GetPaintRecord and Layerize's ConvertInto both call it, so
+PaintArtifact::GetPaintRecord (whole-artifact records for document images,
+written in the artifact's own op vocabulary by `artifact_record`) and
+Layerize's ConvertInto both call it, so
 it is a value root naming only `paint_artifact`, `cc_paint` and the cc / gfx
 value roots). core/paint code that reads Layout fragments
 (PaintLayer classification, fragment border edges and radii) lives in

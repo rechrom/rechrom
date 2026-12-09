@@ -19,13 +19,17 @@
 //! - [`chunk_to_layer_mapper`]: ChunkToLayerMapper
 //!   (chunk_to_layer_mapper.cc);
 //! - [`property_nodes`]: the live `const XPaintPropertyNode*` handles,
-//!   PropertyTreeState, PaintChunkSubset and the GeometryMapper context.
+//!   PropertyTreeState, PaintChunkSubset and the GeometryMapper context;
+//! - [`artifact_record`]: PaintArtifact::GetPaintRecord's result, the same
+//!   conversion written in the artifact's own op vocabulary (Paint's
+//!   whole-artifact records for document images).
 //!
 //! Layerize keeps the cc-layer half: LayerPropertiesUpdater
 //! (UpdateLayerProperties) and ConvertInto's raster under-invalidation check.
 //! A value root: it names only paint_artifact, cc_paint and the cc / gfx
 //! value roots.
 
+pub mod artifact_record;
 pub mod chunk_to_layer_mapper;
 pub mod paint_chunks_to_cc_layer;
 pub mod property_nodes;
