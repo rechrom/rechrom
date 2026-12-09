@@ -20,7 +20,7 @@ use std::rc::{Rc, Weak};
 use interaction_event_dispatch::core::dom::events::event::{EventRef, EventTargetKind, EventTargetRef};
 use interaction_event_dispatch::core::events::pointer_event::PointerEventRef;
 use interaction_event_dispatch::core::events::pointer_event_factory::{
-    PointerEventFactory, PointerPseudoElement, PointerTarget, PointerTargetRef,
+    PointerEventFactory, PointerTarget, PointerTargetRef,
 };
 use interaction_event_dispatch::core::input::boundary_event_dispatcher::{
     BoundaryEventDispatch, BoundaryEventDispatcher,
@@ -720,12 +720,12 @@ impl PointerEventManager<'_, '_> {
                 true
             });
         }
-        self.factory
-            .borrow_mut()
-            .HandlePseudoElementRemoved(&PointerPseudoProjection {
-                frame: self.frame.as_ref(),
-                pseudo,
-            });
+        // Source: pointer_event_manager.cc:342-344.
+        let frame = self.frame.as_ref();
+        self.factory.borrow_mut().HandlePseudoElementRemoved(
+            frame.ParentOrShadowHostElement(pseudo),
+            |target| frame.IsShadowIncludingInclusiveAncestorOf(pseudo, target),
+        );
         self.touch.HandlePseudoElementRemoval(pseudo);
     }
 
@@ -1819,21 +1819,6 @@ impl PointerEventManager<'_, '_> {
     // Source: pointer_event_manager.cc:1569-1571
     pub fn RemovePointerTargets(&self, id: PointerId) {
         self.factory.borrow_mut().RemovePointerTargets(id);
-    }
-}
-
-// Source: pointer_event_manager.cc:342-344
-struct PointerPseudoProjection<'a, 'd, 'scope> {
-    frame: &'a FramePointerFrame<'d, 'scope>,
-    pseudo: &'a EventTargetRef,
-}
-impl PointerPseudoElement for PointerPseudoProjection<'_, '_, '_> {
-    fn ParentOrShadowHostElement(&self) -> Option<EventTargetRef> {
-        self.frame.ParentOrShadowHostElement(self.pseudo)
-    }
-    fn IsShadowIncludingInclusiveAncestorOf(&self, target: &EventTargetRef) -> bool {
-        self.frame
-            .IsShadowIncludingInclusiveAncestorOf(self.pseudo, target)
     }
 }
 

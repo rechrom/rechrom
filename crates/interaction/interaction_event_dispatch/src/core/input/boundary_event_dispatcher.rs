@@ -15,12 +15,19 @@ use crate::core::dom::events::event::{EventTargetKind, EventTargetRef};
 // tree/slot owner. Index zero is the target and the last entry is its root.
 // Holding the snapshot keeps the original node identities alive while the
 // boundary listeners mutate the live tree. No tree traversal occurs here.
-// Kept: upward facet; the only impl lives in the interaction facade.
-pub trait BoundaryAncestorChainSnapshot {
-    fn Ancestors(&self) -> &[EventTargetRef];
+pub struct BoundaryAncestorChainSnapshot(Vec<EventTargetRef>);
+
+impl BoundaryAncestorChainSnapshot {
+    /// The chain from the target (index zero) to its flat-tree root.
+    pub fn new(ancestors: Vec<EventTargetRef>) -> Self {
+        Self(ancestors)
+    }
+    pub fn Ancestors(&self) -> &[EventTargetRef] {
+        &self.0
+    }
 }
 
-pub type BoundaryAncestorChainSnapshotRef = Rc<dyn BoundaryAncestorChainSnapshot>;
+pub type BoundaryAncestorChainSnapshotRef = Rc<BoundaryAncestorChainSnapshot>;
 
 // Source: boundary_event_dispatcher.cc:17-24,67-68,107,120,128
 // IsInDocument projects event_handling_util.cc:84-86: a non-null Node whose
