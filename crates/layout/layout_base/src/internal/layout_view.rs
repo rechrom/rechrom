@@ -487,6 +487,10 @@ impl LayoutView {
             .borrow_mut()
             .remove(&(area as usize));
     }
+    // LocalFrameView's pending_sticky_updates_ is non-empty.
+    pub(crate) fn HasPendingStickyUpdates(&self) -> bool {
+        !self.pending_sticky_updates_.borrow().is_empty()
+    }
     // LocalFrameView::ExecutePendingStickyUpdates, cc:5566-5578, run from
     // PerformPostLayoutTasks (cc:1916). Iteration order of the areas does not
     // matter: sticky objects are contained within each scrollable area.

@@ -16,6 +16,10 @@ pub struct PopStateEvent {
     /// PopStateEventInit state of a script-constructed event (null when
     /// absent), returned as is by state().
     state: Option<Value>,
+    /// The binding's [CachedAttribute=IsStateDirty] value of `state`
+    /// (pop_state_event.idl): IsStateDirty() is always false
+    /// (pop_state_event.h), so the first read stays the wrapper's value.
+    cached_state: Option<Value>,
     serialized_state: Option<Rc<dyn SerializedScriptValue>>,
     has_ua_visual_transition: bool,
     involvement: UserNavigationInvolvement,
@@ -34,6 +38,7 @@ impl PopStateEvent {
         Self {
             event: Event::CreateWithInitializer(event_type, init, clock),
             state: Some(state),
+            cached_state: None,
             serialized_state: None,
             has_ua_visual_transition,
             involvement: UserNavigationInvolvement::None,
@@ -53,6 +58,7 @@ impl PopStateEvent {
         Self {
             event: Event::CreateWithType("popstate", clock),
             state: None,
+            cached_state: None,
             serialized_state: state,
             has_ua_visual_transition,
             involvement,
@@ -68,6 +74,14 @@ impl PopStateEvent {
             || Ok(invocation.Null()),
             |state| invocation.Deserialize(state),
         )
+    }
+    /// The wrapper's cached `state` ([CachedAttribute=IsStateDirty]).
+    pub fn CachedState(&self) -> Option<Value> {
+        self.cached_state.clone()
+    }
+    /// Caches the first `state` read; IsStateDirty() never invalidates it.
+    pub fn SetCachedState(&mut self, state: Value) {
+        self.cached_state = Some(state);
     }
     pub fn SerializedState(&self) -> Option<Rc<dyn SerializedScriptValue>> {
         self.serialized_state.clone()
@@ -100,8 +114,15 @@ impl crate::bindings::script_invocation::ScriptNativeObject for std::cell::RefCe
         "PopStateEvent"
     }
     fn VisitScriptValues(&self, visit: &mut dyn FnMut(Value)) {
-        if let Some(state) = self.borrow().state.clone() {
+        let (state, cached) = {
+            let event = self.borrow();
+            (event.state.clone(), event.cached_state.clone())
+        };
+        if let Some(state) = state {
             visit(state);
+        }
+        if let Some(cached) = cached {
+            visit(cached);
         }
     }
 }

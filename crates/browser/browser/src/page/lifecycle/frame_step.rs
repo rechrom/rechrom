@@ -300,9 +300,11 @@ impl PageState {
         let mut updated = false;
         let lifecycle = doc.document.borrow().GetDocument().Lifecycle().clone();
         loop {
+            // A layout lifecycle counts only when Layout performed work:
+            // LocalFrameView::UpdateLayout runs only while NeedsLayout();
+            // a pass that found nothing dirty is Blink's skipped layout.
             #[cfg(test)]
-            doc.full_layout_lifecycles
-                .set(doc.full_layout_lifecycles.get() + 1);
+            let mut pass_updated = false;
             loop {
                 lifecycle.EnsureStateAtMost(LifecycleState::StyleClean);
                 {
@@ -340,6 +342,10 @@ impl PageState {
                             .Update(owner.GetDocument(), Until::Settled(purpose))
                     };
                     updated |= result.updated;
+                    #[cfg(test)]
+                    {
+                        pass_updated |= result.updated;
+                    }
                     if !result.font_pending {
                         break;
                     }
@@ -378,6 +384,11 @@ impl PageState {
                     doc.document.borrow().GetDocument(),
                     LayoutMutation::InvalidateLayoutForFontUpdates,
                 );
+            }
+            #[cfg(test)]
+            if pass_updated {
+                doc.full_layout_lifecycles
+                    .set(doc.full_layout_lifecycles.get() + 1);
             }
             self.EnqueueFrameLayoutScrollEvents(doc);
             if !doc.style.borrow().Query().HasContainerQueries() {

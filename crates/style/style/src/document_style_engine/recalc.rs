@@ -1393,10 +1393,21 @@ impl DocumentStyleEngine {
                             );
                             let old_computed_style =
                                 old.and_then(|s| unsafe { s.computed_style_owner.Get().as_ref() });
+                            // A resource completion dropped the committed snapshot
+                            // (StyleChange::Resource), but Blink's element still holds
+                            // that ComputedStyle while it recalcs: the propagation
+                            // difference is taken against it, so a background or mask
+                            // image load does not force the descendants
+                            // (element.cc:5562-5583 ComputeStyleDifference).
+                            let difference_old = old.or_else(|| {
+                                document.ResourceInvalidatedStyleFor(index)
+                            });
+                            let difference_old_computed_style = difference_old
+                                .and_then(|s| unsafe { s.computed_style_owner.Get().as_ref() });
                             // cpp: computed style.cc:407-500; element.cc:5562-5583.
                             // Propagation is decided by the translated computed style style
                             // difference, not by a hand-maintained projection subset.
-                            let difference = old_computed_style
+                            let difference = difference_old_computed_style
                                 .map_or(ComputedStyleDifference::kDescendantAffecting, |old| {
                                     style_recalc::style_difference::ComputeDifference(old, final_style)
                                 });
@@ -1409,12 +1420,12 @@ impl DocumentStyleEngine {
                             // is separate from ordinary CSS inheritance and therefore
                             // must explicitly schedule descendants when the computed style
                             // highlight cache changes.
-                            let highlight_changed = old_computed_style.is_none_or(|old| {
+                            let highlight_changed = difference_old_computed_style.is_none_or(|old| {
                                 old.HighlightData() != final_style.HighlightData()
                             });
-                            let suppression_changed = old
+                            let suppression_changed = difference_old
                                 .is_none_or(|s| s.generates_box != resolved.generates_box)
-                                || old_computed_style.is_some_and(|old| {
+                                || difference_old_computed_style.is_some_and(|old| {
                                     (old.Display() == EDisplay::kNone) != own_none
                                 });
                             drop(compare_trace);

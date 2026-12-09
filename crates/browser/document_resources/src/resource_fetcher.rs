@@ -2169,33 +2169,6 @@ impl DocumentResourceFetcher {
         let count = self.pending_images.borrow().len();
         let mut completed = 0;
         let mut admitted = 0;
-        let events = {
-            let mut events = self.html_images.ready_events.borrow_mut();
-            let count = events.len().min(max_completions);
-            events.drain(..count).collect::<Vec<_>>()
-        };
-        for ticket in events {
-            if client.HasJavaScript() {
-                // ImageLoader::ImageNotifyFinished posts the cancellable DOM
-                // task (image_loader.cc); that task consumes the owed event
-                // and releases its load-event delay when it dispatches
-                // (HTMLImageLoader::BeginEventDispatch). Consuming it here
-                // would leave the queued task nothing to dispatch.
-                if ticket.loader.EventTicket().is_some_and(|current| {
-                    current.generation == ticket.generation && current.event == ticket.event
-                }) {
-                    client.DispatchImageEvent(
-                        ticket.loader.Element().Id(),
-                        ticket.event == dom::persistent_document::ImageLoaderEvent::Load,
-                    );
-                    completed += 1;
-                }
-            } else if let Some(_delay) = ticket.loader.BeginEventDispatch(&ticket) {
-                // A Document without script dispatches no element event:
-                // the owed event and its load-event delay end here.
-                completed += 1;
-            }
-        }
         let mut index = 0;
         for _ in 0..count {
             if completed + admitted >= max_completions {
@@ -2272,6 +2245,34 @@ impl DocumentResourceFetcher {
             };
             self.ApplyVideoResult(video, result, client);
             completed += 1;
+        }
+        // ImageLoader::ImageNotifyFinished (image_loader.cc) runs inside the
+        // task that finished the image (the response or decode completion
+        // counted above, or an ImageLoader update task) and only posts the
+        // load/error DOM-manipulation task. Posting is not another resource
+        // completion: it consumes no part of this turn's allowance, and the
+        // events owed by completions of this very pass are posted now, so
+        // the queued task runs on the next turn.
+        let events = std::mem::take(&mut *self.html_images.ready_events.borrow_mut());
+        for ticket in events {
+            if client.HasJavaScript() {
+                // The posted task consumes the owed event and releases its
+                // load-event delay when it dispatches
+                // (HTMLImageLoader::BeginEventDispatch). Consuming it here
+                // would leave the queued task nothing to dispatch.
+                if ticket.loader.EventTicket().is_some_and(|current| {
+                    current.generation == ticket.generation && current.event == ticket.event
+                }) {
+                    client.DispatchImageEvent(
+                        ticket.loader.Element().Id(),
+                        ticket.event == dom::persistent_document::ImageLoaderEvent::Load,
+                    );
+                }
+            } else {
+                // A Document without script dispatches no element event:
+                // the owed event and its load-event delay end here.
+                drop(ticket.loader.BeginEventDispatch(&ticket));
+            }
         }
         if let Some(start) = started {
             if start.elapsed().as_millis() >= 50 {

@@ -237,16 +237,31 @@ fn inline_style_selector_dependency_and_unknown_syntax_keep_full_fallback() {
         );
         assert!(owner.GetDocument().StyleState().stats.resolved_nodes > 2);
         assert_full_recalc_equal(&mut owner);
-        for unknown in [r"[st\79le]", "[ns|style]", ":future(.x)"] {
+        // `[st\79le]` is the escaped `[style]` and keeps the dependency.
+        // `[ns|style]` (undeclared namespace prefix) and `:future(.x)` (no
+        // functional :future) are invalid selectors: CSSSelectorParser drops
+        // the whole rule (css_selector_parser.cc ConsumeAttribute /
+        // ConsumePseudo), so no rule depends on the style attribute and the
+        // write stays local, as for a sheet without the rule.
+        for (selector, dependent) in [
+            (r"[st\79le]", true),
+            ("[ns|style]", false),
+            (":future(.x)", false),
+        ] {
             let mut owner = fixture(&format!(
-                "body:has(.missing){{color:red}}{unknown} + .box{{height:12px}}"
+                "body:has(.missing){{color:red}}{selector} + .box{{height:12px}}"
             ));
             attribute(&mut owner, "a", "style", "width:45px");
             update(&mut owner);
-            assert!(
-                owner.GetDocument().StyleState().stats.resolved_nodes > 2,
-                "unknown selector {unknown} retains broad fallback"
-            );
+            let resolved = owner.GetDocument().StyleState().stats.resolved_nodes;
+            let b = element(owner.GetDocument(), "b");
+            if dependent {
+                assert!(resolved > 2, "selector {selector} retains broad fallback");
+                assert_eq!(height(owner.GetDocument(), b), Some(12.), "{selector}");
+            } else {
+                assert!(resolved <= 2, "invalid selector {selector} is dropped");
+                assert_ne!(height(owner.GetDocument(), b), Some(12.));
+            }
             assert_full_recalc_equal(&mut owner);
         }
     });
@@ -1143,9 +1158,22 @@ fn bounded_has_class_membership_structure_moves_cascade_and_pseudo_match_full_re
 #[test]
 fn bounded_has_nonlocal_and_unknown_grammar_still_recalculates_the_root() {
     crate::test_thread::run(|| {
+        // `body .box:has(.active)` is a subject :has whose argument is a
+        // descendant class: Blink marks the matched .box elements
+        // AffectedBySubjectHas and StyleEngine::InvalidateElementAffectedByHas
+        // (style_engine.cc) walks only the changed element's ancestors, so the
+        // ancestor combinator before the subject does not widen it.
+        {
+            let mut owner = fixture("body .box:has(.active){width:88px}.box{width:10px}");
+            attribute(&mut owner, "leaf", "class", "active");
+            update(&mut owner);
+            assert!(owner.GetDocument().StyleState().stats.resolved_nodes <= 2);
+            let a = element(owner.GetDocument(), "a");
+            assert_eq!(width(owner.GetDocument(), a), Some(88.));
+            assert_full_recalc_equal(&mut owner);
+        }
         for selector in [
             ".box:has(.active) + .box",
-            "body .box:has(.active)",
             ".box:has(:future(.active))",
             ".box:has(.active ~ .other)",
             ".box:has(:is(.active:has(.other)))",
@@ -1296,6 +1324,15 @@ fn parent_changed_stops_at_unchanged_children_and_matches_source_fresh_pixels() 
             crate::page::lifecycle::test_support::ResolveLayoutStyles(&mut baseline, &constraints);
             let resolved = optimized.GetDocument().StyleState().stats.resolved_nodes;
             for node in 0..optimized.GetDocument().NodeCount() {
+                // Generated PseudoElements are arena nodes created and disposed
+                // by style recalc (Element::UpdatePseudoElement); the arena
+                // never reuses a slot, so a ::before disposed at display:none
+                // and recreated later has a different index in the retained
+                // Document than in the freshly parsed one. Their styles are
+                // compared through the originating element's `before`.
+                if optimized.GetDocument().PseudoElementFacts(node).is_some() {
+                    continue;
+                }
                 assert!(
                     styles_equivalent(
                         optimized.GetDocument().ResolvedStyleFor(node),

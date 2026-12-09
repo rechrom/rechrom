@@ -585,20 +585,27 @@ impl FrameHost for FrameViewHost {
         let Some(page) = local.Page() else {
             return;
         };
-        if !page.widget.layer_tree.ApplyScrollbarPaint(
+        let composited = page.widget.layer_tree.ApplyScrollbarPaint(
             compositor_values::input_types::ElementId::new(
                 update.compositor_element_id.GetInternalValue(),
             ),
             update.painted_opacity,
             update.painted_thumb_width,
             update.needs_repaint,
-        ) {
+        );
+        if !composited {
             InvalidateCompositedScrollbarPaint(&local, update.compositor_element_id);
         }
+        // ScrollableArea::SetScrollbarNeedsPaintInvalidation also marks the
+        // scrollbar for PrePaint (ScrollControlWasSetNeedsPaintInvalidation ->
+        // SetShouldCheckForPaintInvalidation), whose
+        // InvalidatePaintOfScrollControlsIfNeeded invalidates the Scrollbar's
+        // DisplayItemClient: the next Paint re-records its ScrollbarDisplayItem
+        // with the new thumb values even when the composited layer already
+        // took them (scrollable_area.cc, paint_layer_scrollable_area.cc).
         // Scrollbar visibility lives in the scroll property tree rather than
-        // the painted layer snapshot. Admit only its native owner to Paint;
-        // ordinary opacity/width animation stays compositor-direct.
-        if update.hidden_changed
+        // the painted layer snapshot and is admitted the same way.
+        if ((composited && update.needs_repaint) || update.hidden_changed)
             && doc
                 .document
                 .borrow_mut()

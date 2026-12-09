@@ -631,6 +631,12 @@ impl PaintLayerScrollableArea {
         let old_offset = self.scroll_offset_;
         unsafe { &mut *self.GetLayoutBox() }.SetNeedsPaintPropertyUpdate();
         self.scroll_offset_ = offset;
+        // The new offset moves this area's sticky descendants: queue the
+        // area on its frame view (EnqueueForStickyUpdateIfNeeded,
+        // paint_layer_scrollable_area.cc:2406-2415) so the next
+        // LocalFrameView::ExecutePendingStickyUpdates recomputes their
+        // offsets, also when the next layout reuses this box's result.
+        self.EnqueueForStickyUpdateIfNeeded();
         // Source: core/paint/paint_layer_scrollable_area.cc:502-509. A
         // clamping or anchoring change schedules its scroll event for the
         // next lifecycle (LocalFrameView::SetNeedsEnqueueScrollEvent); an

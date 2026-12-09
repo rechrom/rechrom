@@ -158,7 +158,12 @@ fn phased_wheel_refreshes_cull_projection_during_scroll() {
     test_thread::run(|| {
         use interaction::input_events::{Offset, WheelEvent, WheelPhase};
 
-        let mut page = fixture("body{height:3000px}", "<div></div>", true);
+        // The contents must extend past the root scroller's expanded cull
+        // rect (kPixelDistanceToExpand = 4000, clamped to the scroll range):
+        // CullRect::HasScrolledEnough (cull_rect.cc:507-530) never refreshes
+        // a cull rect that already contains the whole contents rect, so a
+        // 3000px page would keep its first cull rect in Chromium too.
+        let mut page = fixture("body{height:10000px}", "<div></div>", true);
         let initial = root_scroll_state(&page)
             .expect("root scroll fragment");
         // The host presents the committed tree before it routes wheel input
