@@ -1940,7 +1940,7 @@ impl HostImplBServices for CpuHostServices {
         self.frame_build.ShouldRecordSubsampledMetric(probability)
     }
 
-    fn CrashKey(&mut self, name: &str, value: HostCrashKeyValue) -> Box<dyn HostCrashKey> {
+    fn CrashKey(&mut self, name: &str, value: HostCrashKeyValue) -> HostCrashKey {
         self.frame_build.CrashKey(name, value)
     }
 

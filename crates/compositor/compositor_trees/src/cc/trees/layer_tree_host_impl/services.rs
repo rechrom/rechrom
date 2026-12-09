@@ -977,6 +977,9 @@ pub mod host_impl_chunk_b {
         kCompositorRenderPass,
         Other,
     }
+    // Kept: extension methods on viz_common::CompositorRenderPass, a foreign
+    // type (impl in runtime/frame.rs); the viz::CompositorRenderPass reads
+    // LayerTreeHostImpl makes while building the frame.
     pub trait HostDrawPass
     {
         fn Create() -> Box<Self>;
@@ -1038,7 +1041,7 @@ pub mod host_impl_chunk_b {
         );
         fn ShouldRecordSubsampledMetric(&self, probability: f64) -> bool;
         // RAII crash annotations outlive only their enclosing source scope.
-        fn CrashKey(&mut self, name: &str, value: HostCrashKeyValue) -> Box<dyn HostCrashKey>;
+        fn CrashKey(&mut self, name: &str, value: HostCrashKeyValue) -> HostCrashKey;
         fn DumpWillBeCheck(&self, condition: bool, message: &str);
         fn AddVisibleContentArea(&mut self, stats: HostImplRenderingStatsId, area: i64);
         fn AddApproximatedVisibleContentArea(&mut self, stats: HostImplRenderingStatsId, area: i64);
@@ -1050,9 +1053,53 @@ pub mod host_impl_chunk_b {
         fn RectOutset(&self, rect: &mut Rect, amount: i32);
         fn RectInsetsString(&self, outer: Rect, inner: Rect) -> String;
     }
-    // Kept: engine service injected by the compositor facade (the RAII
-    // base::debug crash-key scope the embedding records).
-    pub trait HostCrashKey {}
+    // Source dependency: base/debug/crash_logging.h:66-97; .cc:48-88. The
+    // engine's crash annotation owner: a scope sets the key and Drop clears
+    // the same key; it never captures compositor state.
+    #[derive(Default)]
+    pub struct HostCrashKeys {
+        pub values: std::sync::Mutex<std::collections::BTreeMap<String, Vec<u8>>>,
+    }
+    impl HostCrashKeys {
+        // base::debug::ScopedCrashKeyString: kind/size truncation as declared.
+        pub fn SetCrashKey(
+            self: &std::sync::Arc<Self>,
+            name: &str,
+            value: HostCrashKeyValue,
+        ) -> HostCrashKey {
+            let (value, size) = match value {
+                HostCrashKeyValue::String64(v) => (v, 64),
+                HostCrashKeyValue::String32(v) => (v, 32),
+                HostCrashKeyValue::String256(v) => (v, 256),
+                HostCrashKeyValue::Boolean(v) => (v.to_string(), 32),
+                HostCrashKeyValue::Number(v) => (v.to_string(), 32),
+            };
+            let mut bytes = value.into_bytes();
+            bytes.truncate(size);
+            self.values
+                .lock()
+                .expect("crash annotations")
+                .insert(name.into(), bytes);
+            HostCrashKey {
+                owner: self.clone(),
+                name: name.into(),
+            }
+        }
+    }
+    /// The RAII base::debug::ScopedCrashKeyString scope.
+    pub struct HostCrashKey {
+        owner: std::sync::Arc<HostCrashKeys>,
+        name: String,
+    }
+    impl Drop for HostCrashKey {
+        fn drop(&mut self) {
+            self.owner
+                .values
+                .lock()
+                .expect("crash annotations")
+                .remove(&self.name);
+        }
+    }
     // Exact base crash-key kind/size preserves source annotation truncation/types.
     pub enum HostCrashKeyValue {
         String64(String),
