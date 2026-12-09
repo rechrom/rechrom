@@ -186,7 +186,7 @@ impl FramePointerGeometry {
         self.PreparedQuery(|query| query.EffectiveTouchAction(node, stylus))
             .unwrap_or(TouchAction::kAuto)
     }
-    /// LocalFrame::DevicePixelRatio (the frame's ConstraintSpace).
+    /// LocalFrame::DevicePixelRatio (Layout's FrameEnvironment).
     pub fn DeviceScaleFactor(&self) -> f32 {
         self.host
             .ReadView(|view| view.DeviceScaleFactor())

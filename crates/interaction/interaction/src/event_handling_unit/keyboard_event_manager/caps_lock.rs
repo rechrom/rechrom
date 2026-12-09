@@ -24,18 +24,9 @@ impl PasswordCapsLockContext for Context<'_> {
         .unwrap_or(false)
     }
     fn CurrentCapsLockState(&self) -> Result<bool, Self::Error> {
-        struct Platform<'a>(&'a interaction_editing::core::editing::local_frame_selection::FrameSelectionHost);
-        impl crate::core::input::keyboard_event_manager::KeyboardPlatformModifiers for Platform<'_> {
-            fn GetCurrentKeyModifiers(
-                &self,
-            ) -> Result<
-                crate::core::input::keyboard_event_manager::NativeKeyboardModifiers,
-                &'static str,
-            > {
-                self.0.CurrentKeyboardModifiers()
-            }
-        }
-        crate::core::input::keyboard_event_manager::KeyboardEventManager::CurrentCapsLockState(&Platform(self.host))
+        crate::core::input::keyboard_event_manager::KeyboardEventManager::CurrentCapsLockState(|| {
+            self.host.CurrentKeyboardModifiers()
+        })
     }
     fn ShouldDrawCapsLockIndicator(&self) -> bool {
         let owner = self.document.borrow();

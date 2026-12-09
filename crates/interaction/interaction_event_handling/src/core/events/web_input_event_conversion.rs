@@ -34,8 +34,8 @@
 // guards, includes, export annotations and namespaces. Builders embed the same
 // concrete input values instead of inheriting them.
 //
-// The LocalFrameView port below requires the actual root-view values; it does
-// not synthesize missing host state. WebMouseEventBuilder (cc:151-270) and
+// LocalFrameRootView below carries the actual root-view values; it does not
+// synthesize missing host state. WebMouseEventBuilder (cc:151-270) and
 // TransformWebGestureEvent (cc:137-143) have no caller in this embedding.
 // There is no drag conversion in this Chromium source pair.
 
@@ -57,13 +57,16 @@ pub type Vector2dF = <PointF as Sub<PointF>>::Output;
 
 // Source: third_party/blink/renderer/core/events/web_input_event_conversion.h:45-51
 // Source: third_party/blink/renderer/core/events/web_input_event_conversion.cc:60-76
-// LocalFrameRootView projects GetFrame().LocalFrameRoot().View(). Only the root
-// view's scale, visible-rect origin and ChromeClient overscroll cross this port.
-pub trait LocalFrameView {
-    fn LocalFrameRootView(&self) -> Option<&dyn LocalFrameView>;
-    fn InputEventsScaleFactor(&self) -> f32;
-    fn VisualViewportVisibleRectOrigin(&self) -> PointF;
-    fn ElasticOverscroll(&self) -> Vector2dF;
+// The facts of frame_view->GetFrame().LocalFrameRoot().View() the
+// conversions read: the root view's InputEventsScaleFactor, its
+// VisualViewport's VisibleRect origin and the ChromeClient's
+// ElasticOverscroll, read by the caller from the local root's view. None
+// stands for an absent frame view or local-root view.
+#[derive(Clone, Copy)]
+pub struct LocalFrameRootView {
+    pub input_events_scale_factor: f32,
+    pub visual_viewport_visible_rect_origin: PointF,
+    pub elastic_overscroll: Vector2dF,
 }
 
 // Source: third_party/blink/renderer/core/events/web_input_event_conversion.h:66-73
@@ -73,31 +76,27 @@ pub struct WebKeyboardEventBuilder(pub WebKeyboardEvent);
 // Public transform declarations are implemented in the source .cc order below.
 
 // Source: third_party/blink/renderer/core/events/web_input_event_conversion.cc:57-65
-fn FrameScale(frame_view: Option<&dyn LocalFrameView>) -> f32 {
+fn FrameScale(root_view: Option<&LocalFrameRootView>) -> f32 {
     let mut scale = 1.0;
-    if let Some(frame_view) = frame_view {
-        if let Some(root_view) = frame_view.LocalFrameRootView() {
-            scale = root_view.InputEventsScaleFactor();
-        }
+    if let Some(root_view) = root_view {
+        scale = root_view.input_events_scale_factor;
     }
     scale
 }
 
 // Source: third_party/blink/renderer/core/events/web_input_event_conversion.cc:67-80
-fn FrameTranslation(frame_view: Option<&dyn LocalFrameView>) -> Vector2dF {
+fn FrameTranslation(root_view: Option<&LocalFrameRootView>) -> Vector2dF {
     let mut visual_viewport = PointF::default();
     let mut overscroll_offset = Vector2dF::default();
-    if let Some(frame_view) = frame_view {
-        if let Some(root_view) = frame_view.LocalFrameRootView() {
-            let origin = root_view.VisualViewportVisibleRectOrigin();
-            // gfx::ToFlooredPoint uses ClampFloor<int> before conversion back
-            // to the vector's float components (including saturated bounds).
-            visual_viewport = PointF::new(
-                origin.x().floor() as i32 as f32,
-                origin.y().floor() as i32 as f32,
-            );
-            overscroll_offset = root_view.ElasticOverscroll();
-        }
+    if let Some(root_view) = root_view {
+        let origin = root_view.visual_viewport_visible_rect_origin;
+        // gfx::ToFlooredPoint uses ClampFloor<int> before conversion back
+        // to the vector's float components (including saturated bounds).
+        visual_viewport = PointF::new(
+            origin.x().floor() as i32 as f32,
+            origin.y().floor() as i32 as f32,
+        );
+        overscroll_offset = root_view.elastic_overscroll;
     }
     visual_viewport.OffsetFromOrigin() + overscroll_offset
 }
@@ -122,7 +121,7 @@ fn TransformWebPointerEventWithTransform(
 // Source: third_party/blink/renderer/core/events/web_input_event_conversion.h:79-80
 // Source: third_party/blink/renderer/core/events/web_input_event_conversion.cc:109-126
 pub fn TransformWebMouseEvent(
-    frame_view: Option<&dyn LocalFrameView>,
+    frame_view: Option<&LocalFrameRootView>,
     event: &WebMouseEvent,
 ) -> WebMouseEvent {
     let mut result = event.clone();
@@ -139,7 +138,7 @@ pub fn TransformWebMouseEvent(
 // Source: third_party/blink/renderer/core/events/web_input_event_conversion.h:82-83
 // Source: third_party/blink/renderer/core/events/web_input_event_conversion.cc:128-135
 pub fn TransformWebMouseWheelEvent(
-    frame_view: Option<&dyn LocalFrameView>,
+    frame_view: Option<&LocalFrameRootView>,
     event: &WebMouseWheelEvent,
 ) -> WebMouseWheelEvent {
     let mut result = event.clone();
@@ -151,7 +150,7 @@ pub fn TransformWebMouseWheelEvent(
 // Source: third_party/blink/renderer/core/events/web_input_event_conversion.h:85-86
 // Source: third_party/blink/renderer/core/events/web_input_event_conversion.cc:145-149
 pub fn TransformWebPointerEvent(
-    frame_view: Option<&dyn LocalFrameView>,
+    frame_view: Option<&LocalFrameRootView>,
     event: &WebPointerEvent,
 ) -> WebPointerEvent {
     TransformWebPointerEventWithTransform(
@@ -189,7 +188,7 @@ impl WebKeyboardEventBuilder {
 // GetPredictedEventsPointers(): preserve order, timestamps and full payloads;
 // no coalescing, prediction or synthetic samples occur during conversion.
 pub fn TransformWebMouseEventVector(
-    frame_view: Option<&dyn LocalFrameView>,
+    frame_view: Option<&LocalFrameRootView>,
     coalesced_events: &[Box<dyn WebInputEventPayload>],
 ) -> Vec<WebMouseEvent> {
     let mut result = Vec::new();
@@ -209,7 +208,7 @@ pub fn TransformWebMouseEventVector(
 // Source: third_party/blink/renderer/core/events/web_input_event_conversion.h:91-93
 // Source: third_party/blink/renderer/core/events/web_input_event_conversion.cc:304-316
 pub fn TransformWebPointerEventVector(
-    frame_view: Option<&dyn LocalFrameView>,
+    frame_view: Option<&LocalFrameRootView>,
     coalesced_events: &[Box<dyn WebInputEventPayload>],
 ) -> Vec<WebPointerEvent> {
     let scale = FrameScale(frame_view);

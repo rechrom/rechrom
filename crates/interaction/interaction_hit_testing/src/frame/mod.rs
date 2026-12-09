@@ -39,7 +39,7 @@ pub use frame_host::{
     LifecycleTarget, PaintedDragImage, ScrollOffsetMutation, ScrollbarPaintInvalidation,
 };
 pub use frame_scheduler::{FrameScheduler, FrameTaskHandle, FrameTaskType, ScrollbarGesture};
-pub use frame_tree::{FrameRef, FrameTreeChildFrames, FrameTreeView, FrameViewLifecycle};
+pub use frame_tree::{FrameRef, FrameTreeChildFrames, FrameViewLifecycle};
 // The values the doors and the view carry (crate `interaction_output`).
 pub use interaction_output::core::editing::clipboard_values::{
     ClipboardAccessPolicy, ClipboardHostError, ClipboardHtml, PrimaryClipboardSnapshot,

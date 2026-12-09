@@ -843,49 +843,30 @@ fn AccessibilityCoordinates(
         .clone()
         .ok_or(RequiredSimulatedEventInput::AccessibilityCoordinates)?;
     interaction_event_dispatch::core::events::simulated_event_util::PrepareAccessibilityCoordinates(
-        &PageSimulatedClickGeometry {
-            frame: frame.as_ref(),
-            node: id,
+        frame.SimulatedClickRootFrameCenter(id),
+        |point| {
+            let converted = frame.ConvertFromRootFrame(
+                interaction_input::public::common::input::web_pointer_properties::PointF::new(
+                    point.left.ToFloat(),
+                    point.top.ToFloat(),
+                ),
+            )?;
+            Some(foundation::PhysicalOffset::new(
+                foundation::LayoutUnit::from_f64(f64::from(converted.x())),
+                foundation::LayoutUnit::from_f64(f64::from(converted.y())),
+            ))
+        },
+        |rect| {
+            let root_rect = frame.NonLocatedRectToRootFrame(rect)?;
+            Some(
+                frame
+                    .NonLocatedContextMenuCoordinates()?
+                    .RootFrameRectToScreenDIPs(root_rect),
+            )
         },
     )
     .map(Some)
 }
-
-struct PageSimulatedClickGeometry<'a> {
-    frame: &'a super::MouseFrame,
-    node: u64,
-}
-impl interaction_event_dispatch::core::events::simulated_event_util::AccessibilityGeometry
-    for PageSimulatedClickGeometry<'_>
-{
-    fn RootFrameBorderBoxCenter(&self) -> Option<(foundation::PhysicalOffset, f32)> {
-        self.frame.SimulatedClickRootFrameCenter(self.node)
-    }
-    fn ConvertFromRootFrame(
-        &self,
-        point: foundation::PhysicalOffset,
-    ) -> Option<foundation::PhysicalOffset> {
-        let converted = self.frame.ConvertFromRootFrame(
-            interaction_input::public::common::input::web_pointer_properties::PointF::new(
-                point.left.ToFloat(),
-                point.top.ToFloat(),
-            ),
-        )?;
-        Some(foundation::PhysicalOffset::new(
-            foundation::LayoutUnit::from_f64(f64::from(converted.x())),
-            foundation::LayoutUnit::from_f64(f64::from(converted.y())),
-        ))
-    }
-    fn FrameToScreen(&self, rect: gfx::Rect) -> Option<gfx::Rect> {
-        let root_rect = self.frame.NonLocatedRectToRootFrame(rect)?;
-        Some(
-            self.frame
-                .NonLocatedContextMenuCoordinates()?
-                .RootFrameRectToScreenDIPs(root_rect),
-        )
-    }
-}
-
 
 // Source: event_dispatcher.cc:120-154 (EventDispatcher::DispatchSimulatedClick's
 // events through SimulatedEventUtil::CreateEvent): with an underlying mouse

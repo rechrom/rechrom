@@ -39,13 +39,12 @@ use crate::public::mojom::input::focus_type::FocusType;
 /// The LocalFrame owners above this package that a Document's focus code
 /// notifies. Each call is answered at the time it is made; nothing is
 /// queued past a focus/blur listener.
-// Kept: upward facet. The frame's EventHandler and the Page's
-// AutoscrollController (EventHandler::StopAutoscroll), the Page's
-// ValidationMessageClient and ChromeClient::FocusedElementChanged
-// (Document::NotifyFocusedElementChanged) and the frame's FrameSelection /
-// InputMethodController notifications of FocusController live in the
-// facade, above interaction_focus; one implementing type
-// (`focus_unit::FrameFocusLeaves`).
+// The frame's EventHandler and the Page's AutoscrollController
+// (EventHandler::StopAutoscroll), the Page's ValidationMessageClient and
+// ChromeClient::FocusedElementChanged (Document::NotifyFocusedElementChanged)
+// and the frame's FrameSelection / InputMethodController notifications of
+// FocusController live in the facade, above interaction_focus.
+// Kept: Blink LocalFrame/Page focus clients (EventHandler, AutoscrollController, ChromeClient), impl in interaction (focus_unit::FrameFocusLeaves).
 pub trait LocalFrameFocusClient {
     /// LocalFrame / FrameSelection / InputMethodController notifications of
     /// FocusController::FocusHasChanged and SetActive.

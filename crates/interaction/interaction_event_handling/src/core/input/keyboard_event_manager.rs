@@ -26,7 +26,7 @@ use interaction_event_dispatch::core::events::ui_event::AbstractViewRef;
 use interaction_event_dispatch::core::dom::events::event_dispatch_result::DispatchEventResult;
 use interaction_event_dispatch::core::dom::events::simulated_click_options::SimulatedClickCreationScope;
 use interaction_event_dispatch::core::events::keyboard_event::{
-    KeyboardEvent, KeyboardEventKeycodeConverter, KeyboardEventRef, KeyboardEventWindow,
+    KeyboardEvent, KeyboardEventRef, KeyboardEventWindow, KeycodeConverter,
 };
 use interaction_event_dispatch::core::events::ui_event::InputDeviceCapabilitiesRef;
 use interaction_event_dispatch::core::input::event_handling_util::ToWebInputEventResult;
@@ -390,15 +390,6 @@ impl KeyboardEventWindow for KeyboardDocument<'_> {
     }
 }
 
-// Source: keyboard_event_manager.cc:253-254; DOM string operation at 214-216.
-// Both services use their original Unicode/keycode implementation; UTF-16 is
-// kept intact (including unpaired surrogates) instead of a lossy UTF-8 model.
-// Kept: embedder service (the host's KeycodeConverter for the current event).
-pub trait KeyboardManagerKeycodeConverter: KeyboardEventKeycodeConverter {
-    fn IsDomKeyForModifier(&self, dom_key: u32) -> bool;
-    fn IsEscapeDomKey(&self, dom_key: u32) -> bool;
-    fn EventKeycodeConverter(&self) -> &dyn KeyboardEventKeycodeConverter;
-}
 
 // Source: keyboard_event_manager.cc:273-280. This is only the widget's typed
 // display-mode fact; the manager does not retain or drive a widget.
@@ -484,7 +475,7 @@ impl Drop for HandlingKeyEventScope<'_> {
 pub struct KeyboardEventManager<'scope> {
     frame_: Rc<dyn KeyboardFrame<'scope> + 'scope>,
     scroll_manager_: Rc<ScrollManager>,
-    keycodes_: Rc<dyn KeyboardManagerKeycodeConverter>,
+    keycodes_: Rc<KeycodeConverter>,
     state: Rc<KeyboardEventManagerState>,
 }
 
@@ -536,7 +527,7 @@ impl<'scope> KeyboardEventManager<'scope> {
     pub fn new(
         frame: Rc<dyn KeyboardFrame<'scope> + 'scope>,
         scroll_manager: Rc<ScrollManager>,
-        keycodes: Rc<dyn KeyboardManagerKeycodeConverter>,
+        keycodes: Rc<KeycodeConverter>,
     ) -> Self {
         Self::WithState(
             frame,
@@ -548,7 +539,7 @@ impl<'scope> KeyboardEventManager<'scope> {
     pub fn WithState(
         frame: Rc<dyn KeyboardFrame<'scope> + 'scope>,
         scroll_manager: Rc<ScrollManager>,
-        keycodes: Rc<dyn KeyboardManagerKeycodeConverter>,
+        keycodes: Rc<KeycodeConverter>,
         state: Rc<KeyboardEventManagerState>,
     ) -> Self {
         Self {
@@ -745,7 +736,7 @@ impl<'scope> KeyboardEventManager<'scope> {
             key,
             Some(document.DomWindow()),
             cancellable,
-            self.keycodes_.EventKeycodeConverter(),
+            &self.keycodes_,
         )))
     }
 
@@ -1051,19 +1042,21 @@ impl<'scope> KeyboardEventManager<'scope> {
         g_override_caps_lock_state.store(state as u8, Ordering::Relaxed);
     }
 
-    // Source: keyboard_event_manager.cc:662-678
+    // Source: keyboard_event_manager.cc:662-678. `current_key_modifiers` is
+    // the platform's GetCurrentKeyModifiers (macOS), read through the Page's
+    // ChromeClient.
     pub fn CurrentCapsLockState(
-        platform: &dyn KeyboardPlatformModifiers,
+        current_key_modifiers: impl FnOnce() -> Result<NativeKeyboardModifiers, &'static str>,
     ) -> Result<bool, &'static str> {
         match g_override_caps_lock_state.load(Ordering::Relaxed) {
             value if value == OverrideCapsLockState::kDefault as u8 => {
                 #[cfg(target_os = "macos")]
                 {
-                    Ok(platform.GetCurrentKeyModifiers()?.alpha_lock)
+                    Ok(current_key_modifiers()?.alpha_lock)
                 }
                 #[cfg(not(target_os = "macos"))]
                 {
-                    let _ = platform;
+                    let _ = current_key_modifiers;
                     Ok(false)
                 }
             }
@@ -1074,11 +1067,11 @@ impl<'scope> KeyboardEventManager<'scope> {
 
     // Source: keyboard_event_manager.cc:680-697
     pub fn GetCurrentModifierState(
-        platform: &dyn KeyboardPlatformModifiers,
+        current_key_modifiers: impl FnOnce() -> Result<NativeKeyboardModifiers, &'static str>,
     ) -> Result<i32, &'static str> {
         #[cfg(target_os = "macos")]
         {
-            let current = platform.GetCurrentKeyModifiers()?;
+            let current = current_key_modifiers()?;
             let mut modifiers = 0;
             if current.shift {
                 modifiers |= WebInputEvent::kShiftKey;
@@ -1096,7 +1089,7 @@ impl<'scope> KeyboardEventManager<'scope> {
         }
         #[cfg(not(target_os = "macos"))]
         {
-            let _ = platform;
+            let _ = current_key_modifiers;
             Ok(0)
         }
     }
@@ -1120,10 +1113,6 @@ static g_override_caps_lock_state: AtomicU8 = AtomicU8::new(OverrideCapsLockStat
 // Source: keyboard_event_manager.cc:665-666,681-692. The source non-Mac
 // zero/false branches are retained above.
 pub use interaction_input::ui::events::keyboard_modifiers::NativeKeyboardModifiers;
-// Kept: embedder service (platform modifier and caps-lock state).
-pub trait KeyboardPlatformModifiers {
-    fn GetCurrentKeyModifiers(&self) -> Result<NativeKeyboardModifiers, &'static str>;
-}
 
 // Source: keyboard_event_manager.h:51-56; scroll_manager.cc:294-311.
 // The ScrollManager callback reaches the same manager/weak area owner. No

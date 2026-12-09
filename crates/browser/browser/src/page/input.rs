@@ -166,15 +166,6 @@ impl Page {
         self.Interaction().ValidateInput(input).map_err(|error| {
             io::Error::other(format!("required native interaction input port: {error:?}"))
         })?;
-        if let ::interaction::input_events::InputEvent::Mouse(event) = input {
-            self.cursor_position =
-                if event.r#type == ::interaction::input_events::MouseEventType::kLeave {
-                    None
-                } else {
-                    Some(event.position)
-                };
-        }
-
         // Chromium sends a non-blocking wheel gesture to cc first. DOM still
         // receives the same event, marked with the impl-thread disposition, so
         // its default action does not apply the delta a second time. Regions
@@ -231,16 +222,6 @@ impl Page {
             self.MainThreadEventQueue().DidDispatchImmediateInput(input);
         }
         let dom_done = dispatch_profile.map(|start| start.elapsed());
-
-        // ScrollableArea::OnScrollFinished marked the local root's hover
-        // state dirty (EventHandler::MarkHoverStateDirty).
-        if self
-            .state
-            .interaction_engine
-            .HoverStateDirty(self.state.FrameTree().root)
-        {
-            self.hover_state_dirty = true;
-        }
 
         if !result.default_prevented {
             if let ::interaction::input_events::InputEvent::Wheel(_) = &routed_input {
@@ -476,8 +457,13 @@ impl Page {
         match update {
             CursorUpdate::Coalesced | CursorUpdate::Updated | CursorUpdate::Overridden => {}
             CursorUpdate::NotReady => {
-                if self.cursor_position.is_some() {
-                    self.hover_state_dirty = true;
+                // The cursor is resolved again by the synthetic hover update
+                // of the next BeginMainFrame, from MouseEventManager's last
+                // known mouse position.
+                let root = self.state.FrameTree().root;
+                let engine = &self.state.interaction_engine;
+                if engine.LastKnownMousePosition(root).is_some() {
+                    engine.MayUpdateHoverWhenContentUnderMouseChanged(root);
                     self.RequestBeginFrameIfNeeded();
                 }
             }

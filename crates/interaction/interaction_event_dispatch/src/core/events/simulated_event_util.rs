@@ -33,32 +33,24 @@ pub enum AccessibilityCoordinates {
         client_y: f64,
     },
 }
-/// Borrowed leaves of the existing LayoutBox/FrameView owners. The caller
-/// retains their lifetime; this port stores neither a tree nor geometry.
-pub trait AccessibilityGeometry {
-    fn RootFrameBorderBoxCenter(&self) -> Option<(foundation::PhysicalOffset, f32)>;
-    fn ConvertFromRootFrame(
-        &self,
-        point: foundation::PhysicalOffset,
-    ) -> Option<foundation::PhysicalOffset>;
-    fn FrameToScreen(&self, rect: gfx::Rect) -> Option<gfx::Rect>;
-}
-
 /// Source cc:41-76. No element LayoutBox leaves the initializer positionless.
 /// Missing embedding coordinate capabilities remain an explicit typed error.
+/// `root_frame_center` is the LayoutBox's root-frame border-box center and
+/// EffectiveZoom; the frame view's LocalFrameView::ConvertFromRootFrame and
+/// ChromeClient::ViewportToScreen leaves are borrowed at the call.
 pub fn PrepareAccessibilityCoordinates(
-    geometry: &dyn AccessibilityGeometry,
+    root_frame_center: Option<(foundation::PhysicalOffset, f32)>,
+    convert_from_root_frame: impl FnOnce(foundation::PhysicalOffset) -> Option<foundation::PhysicalOffset>,
+    frame_to_screen: impl FnOnce(gfx::Rect) -> Option<gfx::Rect>,
 ) -> Result<AccessibilityCoordinates, RequiredSimulatedEventInput> {
-    let Some((root_frame_center, zoom)) = geometry.RootFrameBorderBoxCenter() else {
+    let Some((root_frame_center, zoom)) = root_frame_center else {
         return Ok(AccessibilityCoordinates::NoLayoutBox);
     };
-    let frame_center = geometry
-        .ConvertFromRootFrame(root_frame_center)
+    let frame_center = convert_from_root_frame(root_frame_center)
         .ok_or(RequiredSimulatedEventInput::AccessibilityCoordinates)?;
     let frame_center_point = foundation::ToRoundedPoint(frame_center);
     let center_rect = gfx::Rect::new(frame_center_point, gfx::Size::new(1, 1));
-    let screen_center = geometry
-        .FrameToScreen(center_rect)
+    let screen_center = frame_to_screen(center_rect)
         .ok_or(RequiredSimulatedEventInput::AccessibilityCoordinates)?
         .origin();
     // AdjustForAbsoluteZoom::AdjustInt reads this object's EffectiveZoom.
@@ -333,48 +325,42 @@ mod tests {
     }
     #[test]
     fn accessibility_coordinates_use_live_box_frame_screen_and_absolute_zoom() {
-        struct Geometry(bool);
-        impl AccessibilityGeometry for Geometry {
-            fn RootFrameBorderBoxCenter(&self) -> Option<(foundation::PhysicalOffset, f32)> {
-                self.0.then(|| {
-                    (
-                        foundation::PhysicalOffset::new(
-                            foundation::LayoutUnit::from_f64(21.25),
-                            foundation::LayoutUnit::from_f64(-17.75),
-                        ),
-                        2.0,
-                    )
-                })
-            }
-            fn ConvertFromRootFrame(
-                &self,
-                point: foundation::PhysicalOffset,
-            ) -> Option<foundation::PhysicalOffset> {
-                Some(
-                    point
-                        + foundation::PhysicalOffset::new(
-                            foundation::LayoutUnit::from_f64(10.0),
-                            foundation::LayoutUnit::from_f64(20.0),
-                        ),
+        let center = |has_box: bool| {
+            has_box.then(|| {
+                (
+                    foundation::PhysicalOffset::new(
+                        foundation::LayoutUnit::from_f64(21.25),
+                        foundation::LayoutUnit::from_f64(-17.75),
+                    ),
+                    2.0,
                 )
-            }
-            fn FrameToScreen(&self, rect: gfx::Rect) -> Option<gfx::Rect> {
-                assert_eq!(
-                    (rect.x(), rect.y(), rect.width(), rect.height()),
-                    (31, 2, 1, 1)
-                );
-                Some(gfx::Rect::new(
-                    gfx::Point::new(rect.x() + 200, rect.y() + 100),
-                    rect.size(),
-                ))
-            }
-        }
+            })
+        };
+        let convert = |point: foundation::PhysicalOffset| {
+            Some(
+                point
+                    + foundation::PhysicalOffset::new(
+                        foundation::LayoutUnit::from_f64(10.0),
+                        foundation::LayoutUnit::from_f64(20.0),
+                    ),
+            )
+        };
+        let to_screen = |rect: gfx::Rect| {
+            assert_eq!(
+                (rect.x(), rect.y(), rect.width(), rect.height()),
+                (31, 2, 1, 1)
+            );
+            Some(gfx::Rect::new(
+                gfx::Point::new(rect.x() + 200, rect.y() + 100),
+                rect.size(),
+            ))
+        };
         let AccessibilityCoordinates::Prepared {
             screen_x,
             screen_y,
             client_x,
             client_y,
-        } = PrepareAccessibilityCoordinates(&Geometry(true)).unwrap()
+        } = PrepareAccessibilityCoordinates(center(true), convert, to_screen).unwrap()
         else {
             panic!("box has coordinates")
         };
@@ -383,7 +369,7 @@ mod tests {
             (115.0, 51.0, 15.0, 1.0)
         );
         assert!(matches!(
-            PrepareAccessibilityCoordinates(&Geometry(false)),
+            PrepareAccessibilityCoordinates(center(false), convert, to_screen),
             Ok(AccessibilityCoordinates::NoLayoutBox)
         ));
     }

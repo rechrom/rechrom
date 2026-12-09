@@ -57,10 +57,11 @@ pub struct FrameViewState {
     /// The LocalFrameView's prepared layout revision (the hit-test cache key
     /// LayoutView::HitTestNoLifecycleUpdate compares).
     pub prepared_revision: u64,
-    /// The frame's ConstraintSpace device pixel ratio (LocalFrame::
-    /// DevicePixelRatio; the main frame shares the Page's).
+    /// The frame's device pixel ratio (LocalFrame::DevicePixelRatio, from
+    /// Layout's FrameEnvironment; the main frame shares the Page's).
     pub device_pixel_ratio: f64,
-    /// The frame's ConstraintSpace layout zoom (LocalFrame::LayoutZoomFactor).
+    /// The frame's layout zoom (LocalFrame::LayoutZoomFactor, from Layout's
+    /// FrameEnvironment).
     pub layout_zoom_factor: f64,
     /// LocalFrameView::Size in LayoutUnits as EventHandler's
     /// HitTestResultInFrame intersects it (event_handling_util.cc:25-45):
@@ -178,7 +179,7 @@ impl<'v> FrameViewProof<'v> {
 }
 
 /// One frame's borrowed, read-only view. Built by the embedder
-/// (`FrameHost::WithFrameView`, `FrameTreeView::WithFrame`) for one query;
+/// (`FrameHost::WithFrameView`, `FrameHost::WithFrame`) for one query;
 /// reachable only inside that closure.
 pub struct FrameView<'v> {
     /// LocalFrame identity.
@@ -273,7 +274,7 @@ impl<'v> FrameView<'v> {
     pub fn LayoutResult(&self) -> Option<::layout::result::LayoutPaintOutput<'v>> {
         self.layout.GetLayoutResult()
     }
-    /// LocalFrame::DevicePixelRatio / the frame's ConstraintSpace DPR.
+    /// LocalFrame::DevicePixelRatio (Layout's FrameEnvironment).
     pub fn DeviceScaleFactor(&self) -> f32 {
         self.view.device_pixel_ratio as f32
     }

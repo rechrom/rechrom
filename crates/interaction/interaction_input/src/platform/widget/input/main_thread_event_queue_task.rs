@@ -23,6 +23,7 @@ pub enum FilterResult {
 // dispatch. Its generic parameter keeps the task/list independent of the
 // queue implementation while preserving the synchronous queue reference.
 // Rust Drop supplies the source virtual destructor.
+// Kept: Blink MainThreadEventQueueTask virtual class (QueuedClosure, QueuedWebInputEvent), impl in interaction_input.
 pub trait MainThreadEventQueueTask<Q: ?Sized>: Any + Send {
     // Source: third_party/blink/renderer/platform/widget/input/main_thread_event_queue_task.h:34-37
     fn FilterNewEvent(&mut self, event: &mut dyn MainThreadEventQueueTask<Q>) -> FilterResult;

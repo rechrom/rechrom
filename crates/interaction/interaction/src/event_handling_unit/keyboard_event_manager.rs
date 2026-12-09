@@ -14,7 +14,6 @@ use std::{cell::RefCell, rc::Rc};
 mod caps_lock;
 pub use caps_lock::UpdatePasswordCapsLockIndicator;
 mod editing_keyboard;
-use interaction_event_handling::event_handling_unit::keycodes;
 
 use interaction_focus::core::dom::focus_params::FocusParams;
 use interaction_event_dispatch::core::{
@@ -24,11 +23,10 @@ use interaction_event_dispatch::core::{
         simulated_click_options::SimulatedClickCreationScope,
     },
     events::{
-        keyboard_event::{KeyboardEventKeycodeConverter, KeyboardEventRef},
+        keyboard_event::{KeyboardEventRef, KeycodeConverter},
         ui_event::InputDeviceCapabilitiesRef,
     },
 };
-use interaction_input::public::common::input::web_keyboard_event::WebKeyboardEvent;
 use interaction_scrolling::core::input::scroll_manager::{ScrollManager, ScrollNodeRef};
 
 use crate::{
@@ -48,88 +46,8 @@ use crate::core::input::keyboard_event_manager::{
 /// In particular, the compatibility text editor is not a replacement for
 /// `Editor::HandleKeyboardEvent` or SpatialNavigationController.
 pub use crate::core::input::keyboard_event_manager::{
-    KeyboardDisplayMode, KeyboardEditor, KeyboardFrame, KeyboardManagerKeycodeConverter,
-    KeyboardPage,
+    KeyboardDisplayMode, KeyboardEditor, KeyboardFrame, KeyboardPage,
 };
-
-/// Source KeycodeConverter with the current host event's exact string pair.
-///
-/// The host boundary already carries the standardized UI Events `key` and
-/// `code` strings. `KeyEvent::ToWebEvent` converts those strings with
-/// Chromium's dom_code_data/dom_key_data values; this owner retains the exact
-/// inverse pair for the same WebKeyboardEvent. The source mapping also handles
-/// keys outside that event, so a mouse/gesture binding needs no fabricated key.
-// Source: ui/events/keycodes/dom/keycode_converter.cc:319-345,429-474.
-#[derive(Default)]
-pub struct PageKeyboardKeycodeConverter {
-    dom_code: i32,
-    code: String,
-    dom_key: u32,
-    key: String,
-}
-
-impl PageKeyboardKeycodeConverter {
-    pub fn new(host: &crate::input_event::KeyEvent, web: &WebKeyboardEvent) -> Rc<Self> {
-        Rc::new(Self {
-            dom_code: web.dom_code,
-            code: host.code.clone(),
-            dom_key: web.dom_key,
-            key: host.key.clone(),
-        })
-    }
-}
-
-impl KeyboardEventKeycodeConverter for PageKeyboardKeycodeConverter {
-    fn DomCodeToCodeString(&self, dom_code: i32) -> String {
-        if dom_code != 0 && dom_code == self.dom_code {
-            self.code.clone()
-        } else {
-            keycodes::DomCodeToCodeString(dom_code)
-        }
-    }
-
-    fn DomKeyToKeyString(&self, dom_key: u32) -> String {
-        if dom_key != 0 && dom_key == self.dom_key {
-            self.key.clone()
-        } else {
-            keycodes::DomKeyToKeyString(dom_key)
-        }
-    }
-}
-
-impl KeyboardManagerKeycodeConverter for PageKeyboardKeycodeConverter {
-    fn IsDomKeyForModifier(&self, dom_key: u32) -> bool {
-        const SYMBOLIC: u32 = 1 << 21;
-        matches!(
-            dom_key,
-            value if value == SYMBOLIC | 0x0101 // Accel
-                || value == SYMBOLIC | 0x0102 // Alt
-                || value == SYMBOLIC | 0x0103 // AltGraph
-                || value == SYMBOLIC | 0x0104 // CapsLock
-                || value == SYMBOLIC | 0x0105 // Control
-                || value == SYMBOLIC | 0x0106 // Fn
-                || value == SYMBOLIC | 0x0107 // FnLock
-                || value == SYMBOLIC | 0x0108 // Hyper
-                || value == SYMBOLIC | 0x0109 // Meta
-                || value == SYMBOLIC | 0x010a // NumLock
-                || value == SYMBOLIC | 0x010c // ScrollLock
-                || value == SYMBOLIC | 0x010d // Shift
-                || value == SYMBOLIC | 0x010e // Super
-                || value == SYMBOLIC | 0x010f // Symbol
-                || value == SYMBOLIC | 0x0110 // SymbolLock
-                || value == SYMBOLIC | 0x0111 // ShiftLevel5
-        )
-    }
-
-    fn IsEscapeDomKey(&self, dom_key: u32) -> bool {
-        const CODEPOINT: u32 = 1 << 22;
-        dom_key == CODEPOINT | 0x001b
-    }
-
-    fn EventKeycodeConverter(&self) -> &dyn KeyboardEventKeycodeConverter {
-        self
-    }
-}
 
 /// Binds keyboard target identity to the same resident ScrollManager owner
 /// used by wheel and logical scroll. It retains neither DOM nodes nor layout
@@ -404,11 +322,17 @@ impl<'scope> KeyboardEventManagerFrame<'scope> for KeyboardCall<'_, 'scope> {
     fn ScrollManager(&self) -> Rc<ScrollManager> {
         self.scroll.clone()
     }
-    fn KeycodeConverter(&self) -> Rc<dyn KeyboardManagerKeycodeConverter> {
-        self.turn
-            .CurrentKey()
-            .map(|(host, web)| PageKeyboardKeycodeConverter::new(host, web))
-            .unwrap_or_else(|| Rc::new(PageKeyboardKeycodeConverter::default()))
+    fn KeycodeConverter(&self) -> Rc<KeycodeConverter> {
+        // The current host key's exact UI Events string pair; a mouse or
+        // gesture binding uses the source tables alone.
+        Rc::new(
+            self.turn
+                .CurrentKey()
+                .map(|(host, web)| {
+                    KeycodeConverter::new(web.dom_code, host.code.clone(), web.dom_key, host.key.clone())
+                })
+                .unwrap_or_default(),
+        )
     }
     fn FocusScope(&self) -> interaction_focus::core::page::focus_controller::FocusDispatchScope<'_> {
         interaction_focus::core::page::focus_controller::FocusDispatchScope {

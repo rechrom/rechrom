@@ -44,14 +44,6 @@ impl PointerTarget {
     }
 }
 
-// Source: pointer_event_factory.cc:819-840
-// The DOM owner supplies only the two tree queries used by this operation.
-// Kept: upward facet; the only impl lives in interaction_event_handling.
-pub trait PointerPseudoElement {
-    fn ParentOrShadowHostElement(&self) -> Option<EventTargetRef>;
-    fn IsShadowIncludingInclusiveAncestorOf(&self, target: &EventTargetRef) -> bool;
-}
-
 // Source: pointer_event_factory.h:141-150
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct IncomingId(i32, i32);
@@ -916,8 +908,15 @@ impl PointerEventFactory {
     }
 
     // Source: pointer_event_factory.h:136; pointer_event_factory.cc:819-842
-    pub fn HandlePseudoElementRemoved(&mut self, pseudo: &dyn PointerPseudoElement) {
-        let Some(originating_element) = pseudo.ParentOrShadowHostElement() else {
+    // The removed pseudo element's two DOM tree reads, from its owner:
+    // `originating_element` is pseudo_element.ParentOrShadowHostElement(),
+    // `pseudo_is_ancestor_of` its IsShadowIncludingInclusiveAncestorOf.
+    pub fn HandlePseudoElementRemoved(
+        &mut self,
+        originating_element: Option<EventTargetRef>,
+        pseudo_is_ancestor_of: impl Fn(&EventTargetRef) -> bool,
+    ) {
+        let Some(originating_element) = originating_element else {
             return;
         };
         for attributes in self.pointer_id_to_attributes_.values() {
@@ -930,7 +929,7 @@ impl PointerEventFactory {
             {
                 let mut target = target.borrow_mut();
                 if let Some(node) = target.node.as_ref().and_then(Weak::upgrade) {
-                    if node.IsPseudoElement() && pseudo.IsShadowIncludingInclusiveAncestorOf(&node)
+                    if node.IsPseudoElement() && pseudo_is_ancestor_of(&node)
                     {
                         target.node = Some(Rc::downgrade(&originating_element));
                     }

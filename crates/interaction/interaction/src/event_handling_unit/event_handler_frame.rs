@@ -7,8 +7,7 @@
 //!
 //! The frame tree, the other frames' EventHandlers, user activation, the
 //! tooltip and the cursor are Interaction's: the frame reaches its Page's
-//! other LocalFrames through the frame tree (`FrameTreeView`, from its
-//! FrameHost) and the Page's attached frames (`PageInputControllers`), as
+//! other LocalFrames through the frame tree (its FrameHost) and the Page's attached frames (`PageInputControllers`), as
 //! Blink's LocalFrame reaches FrameTree and Page. What leaves the renderer
 //! goes through the frame's upward doors (the Page's ChromeClient, the
 //! frame's LocalFrameClient and FrameScheduler) or out as a ChromeEffect /
@@ -429,7 +428,8 @@ impl AutoscrollFrame for MiddleClickAutoscrollFrame {
             })
             .unwrap_or((0.0, 0.0))
     }
-    /// The frame's device scale (its ConstraintSpace).
+    /// The frame's device scale (LocalFrame::DevicePixelRatio, from Layout's
+    /// FrameEnvironment).
     fn DevicePixelRatio(&self) -> f32 {
         self.host
             .ReadView(|view| view.DeviceScaleFactor())

@@ -142,7 +142,7 @@ pub(crate) use interaction_event_dispatch::core::{
         event_dispatcher::EventDispatcher as NativeEventDispatcher,
     },
     events::{
-        composition_event::{CompositionDeviceCapabilities, CompositionEvent},
+        composition_event::CompositionEvent,
         input_event::{
             EventIsComposing, InputEvent as NativeInputEvent, InputType as NativeInputType,
         },
@@ -185,19 +185,6 @@ struct PageMouseViewGeometry {
     frame: MouseFrameGeometryRef,
 }
 
-struct PageCompositionCapabilities {
-    targets: Rc<DomEventTargets>,
-}
-
-impl CompositionDeviceCapabilities for PageCompositionCapabilities {
-    fn FiresTouchEvents(
-        &self,
-        _view: &AbstractViewRef,
-        fires_touch_events: bool,
-    ) -> InputDeviceCapabilitiesRef {
-        self.targets.InputDeviceCapabilities(fires_touch_events)
-    }
-}
 
 impl PageMouseViewGeometry {
     fn IsWindow(&self, view: &AbstractViewRef) -> bool {
@@ -469,12 +456,6 @@ struct FrameDocumentObserver {
     units: std::rc::Weak<crate::frame::FrameUnits>,
 }
 
-struct PageBoundaryAncestorChain(Vec<EventTargetRef>);
-impl BoundaryAncestorChainSnapshot for PageBoundaryAncestorChain {
-    fn Ancestors(&self) -> &[EventTargetRef] {
-        &self.0
-    }
-}
 
 pub(crate) struct PageBoundaryDOM<'a> {
     pub(crate) document: &'a InteractionDocument,
@@ -541,7 +522,7 @@ impl BoundaryEventDOM for PageBoundaryDOM<'_> {
             }
             current = document.FlatTreeParent(index);
         }
-        Rc::new(PageBoundaryAncestorChain(ancestors))
+        Rc::new(BoundaryAncestorChainSnapshot::new(ancestors))
     }
 
     fn HasCapturingEventListeners(&self, target: &EventTargetRef, event_type: &str) -> bool {
@@ -1522,14 +1503,11 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         data: &[u16],
         scoped: bool,
     ) {
-        let capabilities = PageCompositionCapabilities {
-            targets: self.targets.clone(),
-        };
         let mut event = CompositionEvent::newUTF16(
             event_type,
             Some(self.targets.WindowView()),
             Rc::from(data),
-            &capabilities,
+            &self.targets,
             self.units.event_dispatch.clock.as_ref(),
         );
         event.BaseEventMut().SetTrusted(true);

@@ -274,16 +274,17 @@ impl Page {
             // WebFrameWidgetImpl::BeginMainFrame performs this before Animate.
             // Clear first because listeners may force layout and mark it dirty
             // again for the following frame.
-            // A scroll that ended marked the local root's hover state dirty
-            // (ScrollableArea::OnScrollFinished → EventHandler::
-            // MarkHoverStateDirty; LocalFrameView::RunPostLifecycleSteps
-            // recomputes it).
-            let scroll_hover_dirty = self
-                .state
-                .interaction_engine
-                .HoverStateDirty(self.state.FrameTree().root);
-            if (std::mem::take(&mut self.hover_state_dirty) || scroll_hover_dirty) && self.state.IsPageActive() {
-                if self.cursor_position.is_some() {
+            // Layout, a committed navigation or a scroll that ended marked
+            // the local root's hover state dirty (EventHandler::
+            // MayUpdateHoverWhenContentUnderMouseChanged / MarkHoverStateDirty
+            // → MouseEventManager); LocalFrameView::RunPostLifecycleSteps
+            // recomputes it from the last known mouse position. The manager
+            // clears the bit itself, including on an inactive Page
+            // (mouse_event_manager.cc:376-430).
+            let root = self.state.FrameTree().root;
+            let hover_dirty = self.state.interaction_engine.HoverStateDirty(root);
+            if hover_dirty {
+                if self.state.interaction_engine.LastKnownMousePosition(root).is_some() {
                     // This synthetic move deliberately bypasses the ordinary
                     // input lifecycle wrapper. A compositor scroll can retain
                     // Layout geometry while replacing the fragment-local

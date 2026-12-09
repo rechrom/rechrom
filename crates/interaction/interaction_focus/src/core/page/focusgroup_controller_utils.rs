@@ -116,6 +116,7 @@ pub fn FindNearestFocusgroupAncestor(
     None
 }
 
+// Kept: the DOM/Layout reads of focusgroup_controller_utils.cc, two impls in interaction_focus (PageFocusgroup, KeyboardFocusgroup).
 pub trait FocusgroupTree {
     fn Enabled(&self) -> bool;
     fn ParentElement(&self, node: Node) -> Option<Node>;

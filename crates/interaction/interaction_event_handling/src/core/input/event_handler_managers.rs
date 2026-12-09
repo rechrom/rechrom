@@ -33,8 +33,9 @@ use interaction_event_dispatch::core::events::ui_event::AbstractViewRef;
 use super::mouse_event_manager::DragHandlingResult;
 use super::mouse_drag_frame::{DragHit, FrameMouseDrag};
 use super::keyboard_event_manager::{
-    KeyboardEventManager, KeyboardEventManagerState, KeyboardFrame, KeyboardManagerKeycodeConverter,
+    KeyboardEventManager, KeyboardEventManagerState, KeyboardFrame,
 };
+use interaction_event_dispatch::core::events::keyboard_event::KeycodeConverter;
 use super::mouse_event_manager::{MouseEventManager, MouseEventManagerState, PointerTypeName};
 use super::mouse_selection_frame::FrameMouseDefaults;
 use interaction_editing::core::editing::selection_controller::{
@@ -191,7 +192,7 @@ pub trait KeyboardEventManagerFrame<'f> {
     /// The frame's ScrollManager (scroll_manager_).
     fn ScrollManager(&self) -> Rc<ScrollManager>;
     /// ui::KeycodeConverter for the input's current key.
-    fn KeycodeConverter(&self) -> Rc<dyn KeyboardManagerKeycodeConverter>;
+    fn KeycodeConverter(&self) -> Rc<KeycodeConverter>;
     /// The frame's focus event dispatch, which focus navigation runs in.
     fn FocusScope(&self) -> FocusDispatchScope<'_>;
     /// Sets the Editor's pending edit commands of the key being handled

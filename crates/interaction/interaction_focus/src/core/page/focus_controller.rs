@@ -40,10 +40,10 @@ use crate::public::mojom::input::focus_type::FocusType;
 /// Call-scoped Page bridge which creates a fresh canonical Event/projection for
 /// every focus/blur dispatch. It must not reuse the triggering key/mouse event's
 /// LocalEventDispatch because that owner is bound to a different Event.
-// Kept: upward facet (FocusController and FocusgroupController -> the turn's
-// event dispatcher in the facade, which owns Event construction for focus and
-// blur and the keyboard event's LocalFrame leaves), one for its one
-// implementing type.
+// FocusController and FocusgroupController reach the turn's event dispatcher
+// in the facade, which owns Event construction for focus and blur and the
+// keyboard event's LocalFrame leaves.
+// Kept: Blink EventDispatcher / Element::DispatchFocusEvent + LocalDOMWindow, impl in interaction (event_dispatch_unit dispatcher).
 pub trait FocusEventDispatch {
     fn DispatchElementFocusEvent(
         &self,

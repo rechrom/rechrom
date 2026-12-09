@@ -15,6 +15,7 @@ use interaction_input::public::common::input::web_pointer_properties::PointF;
 
 /// LocalFrame::View() (local_frame.h): present only while the frame has a
 /// LocalFrameView.
+// Kept: Blink LocalFrameView, impl in interaction (PageLocalFrameView over the frame's FrameView).
 pub trait LocalFrameView {
     /// LocalFrameView::ConvertFromRootFrame(gfx::PointF) (local_frame_view.cc);
     /// None when the view's coordinate owner is unavailable.
