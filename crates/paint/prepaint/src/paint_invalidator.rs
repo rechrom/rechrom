@@ -110,6 +110,7 @@ impl PaintInvalidator {
     /// Like Chromium they are sticky (paint_layer.h:490-507): only a new
     /// PaintLayer starts without them.
     pub(crate) fn UpdatePaintingLayer(
+        fragment: &FragmentPaintData,
         cursor: PaintFragmentCursor<'_>,
         context: &mut PaintInvalidatorContext,
     ) {
@@ -140,10 +141,23 @@ impl PaintInvalidator {
         if cursor.SourceIsFloating() {
             painting_layer.SetNeedsPaintPhaseFloat();
         }
-        // cc:48-52.
+        // cc:48-52. A LayoutImage also paints in the outline phase when the
+        // focused HTMLAreaElement of its map has an outline
+        // (ImagePainter::Paint -> PaintAreaElementFocusRing,
+        // image_painter.cc:59-64,82-86): the area is display:none and has no
+        // LayoutObject this walk visits, so its outline is the image's
+        // outline-phase content. Chromium reaches it for an atomic-inline
+        // image through PaintAllPhasesAtomically (object_painter.cc:118-134)
+        // without the layer bit; a block-level image needs the bit as any
+        // outlined descendant does (the same fact OwnPhaseNeeds records).
         if !painting_layer.NeedsPaintPhaseDescendantOutlines()
             && !cursor.IsLayerObject(painting_layer)
-            && cursor.SourceHasOutline()
+            && (cursor.SourceHasOutline()
+                || (fragment.paint.ReplacedIsImage()
+                    && fragment
+                        .paint
+                        .FocusedImageMapArea()
+                        .is_some_and(|area| area.has_outline)))
         {
             painting_layer.SetNeedsPaintPhaseDescendantOutlines();
         }

@@ -7420,7 +7420,15 @@ fn rasterize_paint_ops(
     scale: f64,
     transparent: bool,
 ) -> io::Result<Vec<u8>> {
-    rasterize_paint_ops_xy(ops, resources, width, height, (scale, scale), transparent)
+    rasterize_paint_ops_into(
+        ops,
+        resources,
+        width,
+        height,
+        (scale, scale),
+        transparent,
+        true,
+    )
 }
 
 fn rasterize_paint_ops_xy(
@@ -7431,6 +7439,28 @@ fn rasterize_paint_ops_xy(
     scale: (f64, f64),
     transparent: bool,
 ) -> io::Result<Vec<u8>> {
+    rasterize_paint_ops_into(ops, resources, width, height, scale, transparent, false)
+}
+
+/// `picture_layer_tile`: replay into the surface a cc software tile wraps
+/// (source: cc/raster/raster_buffer_provider.cc:62-72 and
+/// cc/raster/raster_source.cc:86-111): kN32 pixels (the compositor's
+/// BGRA_8888 resource on every non-Android platform), the sRGB raster color
+/// space and the non-LCD surface props, placed at its device origin, as
+/// TranslatedSkiaBackend::Raster wraps a tile. Skia selects its blitters and
+/// color pipeline from these identities (SkBlitter::Choose's legacy kN32
+/// blitters, SkPictureShader's tile identity, the color-space steps), so the
+/// inspection entry points rasterize a recording exactly as the picture
+/// layer does. The caller receives RGBA bytes either way.
+fn rasterize_paint_ops_into(
+    ops: &[paint_artifact::display_item::DisplayItem],
+    resources: Option<&paint_input_types::PaintResources>,
+    width: u32,
+    height: u32,
+    scale: (f64, f64),
+    transparent: bool,
+    picture_layer_tile: bool,
+) -> io::Result<Vec<u8>> {
     let row_bytes = (width as usize)
         .checked_mul(4)
         .ok_or_else(|| io::Error::other("translated raster row size overflow"))?;
@@ -7438,15 +7468,39 @@ fn rasterize_paint_ops_xy(
         .checked_mul(height as usize)
         .ok_or_else(|| io::Error::other("translated raster target size overflow"))?;
     let mut pixels = vec![0; byte_len];
-    let mut target = RasterTarget::new(
-        &mut pixels,
-        width as i32,
-        height as i32,
-        row_bytes,
-        PixelFormat::Rgba8888,
-        None,
-    )
-    .map_err(|error| raster_error("translated paint artifact target creation failed", error))?;
+    let swap_to_rgba = picture_layer_tile
+        && skia::include::core::SkColorType::kN32_SkColorType
+            == SkColorType::kBGRA_8888_SkColorType;
+    let surface_props = raster_surface_props(false);
+    let target = if picture_layer_tile {
+        RasterTarget::new_with_color_space(
+            &mut pixels,
+            width as i32,
+            height as i32,
+            row_bytes,
+            if swap_to_rgba {
+                PixelFormat::Bgra8888
+            } else {
+                PixelFormat::Rgba8888
+            },
+            Some(SkColorSpace::MakeSRGB()),
+            Some(&surface_props),
+        )
+    } else {
+        RasterTarget::new(
+            &mut pixels,
+            width as i32,
+            height as i32,
+            row_bytes,
+            PixelFormat::Rgba8888,
+            None,
+        )
+    };
+    let mut target = target
+        .map_err(|error| raster_error("translated paint artifact target creation failed", error))?;
+    if picture_layer_tile {
+        target.set_raster_phase_origin(0, 0);
+    }
     if !transparent {
         target
             .draw_color(
@@ -7474,6 +7528,11 @@ fn rasterize_paint_ops_xy(
         .finish()
         .map_err(|error| raster_error("translated paint artifact finish failed", error));
     replay_result.and(finish_result)?;
+    if swap_to_rgba {
+        for pixel in pixels.chunks_exact_mut(4) {
+            pixel.swap(0, 2);
+        }
+    }
     Ok(pixels)
 }
 

@@ -5338,7 +5338,7 @@ impl PrePaintTreeWalk {
         let mut invalidation_context = ctx.invalidation;
         let should_run_invalidation =
             PaintInvalidator::UpdateContext(&fragment, &mut invalidation_context);
-        PaintInvalidator::UpdatePaintingLayer(cursor, &mut invalidation_context);
+        PaintInvalidator::UpdatePaintingLayer(&fragment, cursor, &mut invalidation_context);
         self.stats.invalidation_nodes += should_run_invalidation as usize;
         let t_admitted = checkpoint();
         self.stats.profile_admission_ns += ProfileNs(t_start, t_admitted);
@@ -6044,7 +6044,7 @@ impl PrePaintTreeWalk {
         // The subtree flags and the painting layer advance for the children;
         // CleanVisitChildContext already probed whether InvalidatePaint runs.
         let _ = PaintInvalidator::UpdateContext(&fragment, &mut invalidation_context);
-        PaintInvalidator::UpdatePaintingLayer(cursor, &mut invalidation_context);
+        PaintInvalidator::UpdatePaintingLayer(&fragment, cursor, &mut invalidation_context);
         self.stats.invalidation_nodes += invalidate as usize;
         // The first step of every build (BuildNode).
         fragment
