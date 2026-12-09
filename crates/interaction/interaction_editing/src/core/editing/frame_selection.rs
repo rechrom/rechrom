@@ -13,7 +13,7 @@ use super::local_frame_selection::{
     CanonicalSelectionOwner, FrameSelectionValue, NativeSelectionEffects, PageFrameSelection,
 };
 use std::{
-    cell::{Cell, RefCell},
+    cell::Cell,
     rc::Rc,
 };
 
@@ -65,13 +65,6 @@ pub fn SelectFrameElementInParentIfFullySelected<S: FrameOwnerSelectionSource>(s
     if source.OwnerIsConnectedToParentDocument(&owner, &parent) {
         source.SelectOwnerInParent(&owner, &parent);
     }
-}
-/// The original optional granularity strategy owns its drag-extension state.
-// Kept: Blink virtual class GranularityStrategy with two impls
-// (CharacterGranularityStrategy, DirectionGranularityStrategy;
-// granularity_strategy.h), not yet translated.
-pub trait GranularityStrategy {
-    fn Clear(&self);
 }
 // The canonical SelectionEditor (CanonicalSelectionOwner) owns the selection
 // and live DOM positions, and NativeSelectionEffects is FrameSelection's
@@ -145,7 +138,6 @@ pub trait SelectionContainmentSource<S: SelectionValue> {
     ) -> Option<Self::Position>;
 }
 pub struct FrameSelection {
-    granularity_strategy: RefCell<Option<Rc<dyn GranularityStrategy>>>,
     absolute_bounds: super::selection_editor::SelectionEditorAbsoluteBounds,
     focused_: Cell<bool>,
     focus_effects_: std::cell::OnceCell<Rc<dyn SelectionFocusEffects<FrameSelectionValue>>>,
@@ -169,7 +161,6 @@ impl FrameSelection {
     ) -> Self {
         let is_directional = effects.AlwaysUseDirectionalSelection();
         Self {
-            granularity_strategy: RefCell::new(None),
             absolute_bounds: Default::default(),
             focused_: Cell::new(false),
             focus_effects_: std::cell::OnceCell::new(),
@@ -271,18 +262,6 @@ pub fn ContainsSelection<S: SelectionValue, C: SelectionContainmentSource<S>>(
     SelectionRangeContainsPosition(&start, &end, &position)
 }
 impl FrameSelection {
-    // Source frame_selection.cc:323-324. Retain the strategy identity and clear
-    // its source state; clearing selection does not replace that owner.
-    pub fn ClearGranularityStrategy(&self) {
-        let strategy = self.granularity_strategy.borrow().clone();
-        if let Some(strategy) = strategy {
-            strategy.Clear();
-        }
-    }
-    pub fn SetGranularityStrategy(&self, strategy: Option<Rc<dyn GranularityStrategy>>) {
-        *self.granularity_strategy.borrow_mut() = strategy;
-    }
-
     /// Source frame_selection.cc:1717-1719, same SelectionEditor cache owner.
     pub fn MarkCacheDirty(&self) {
         self.absolute_bounds.MarkCacheDirty();
@@ -414,9 +393,10 @@ impl FrameSelection {
         if self.effects.AlwaysUseDirectionalSelection() {
             options.is_directional = true;
         }
-        if !options.do_not_clear_strategy {
-            self.effects.ClearGranularityStrategy();
-        }
+        // frame_selection.cc:323-324 clears granularity_strategy_ unless
+        // options.do_not_clear_strategy. GranularityStrategy
+        // (granularity_strategy.h, created by MoveRangeSelectionExtent) is not
+        // translated, so there is never a strategy to clear.
         self.granularity.set(options.granularity);
         if self.features.bidi_visual_order_caret_movement && !self.is_being_modified.get() {
             self.caret_bidi_level.set(None);
@@ -507,7 +487,7 @@ impl FrameSelection {
     }
     pub fn Clear(&self) {
         self.granularity.set(TextGranularity::kCharacter);
-        self.effects.ClearGranularityStrategy();
+        // granularity_strategy_->Clear(): no GranularityStrategy is translated.
         self.SetSelectionAndEndTyping(&self.owner.EmptySelection());
         self.is_handle_visible.set(false);
         self.is_directional

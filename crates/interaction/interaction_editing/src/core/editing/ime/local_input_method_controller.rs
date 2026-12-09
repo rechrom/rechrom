@@ -357,7 +357,7 @@ impl PageCompositionSelection {
     fn Current(&self) -> Option<Selection> {
         let root = self.Root()?;
         if crate::core::editing::editing_owners::IsTextControl(&self.document, root) {
-            return self.selections.Get(root);
+            return self.selections.Get(self.document.borrow().GetDocument(), root);
         }
         let range = self.CurrentDOMRange()?;
         let ResultValue::Offsets(offsets) = self
@@ -525,6 +525,7 @@ impl PageCompositionSelection {
         }
         let (start, end) = (range.start as usize, range.end as usize);
         self.selections.Set(
+            self.document.borrow().GetDocument(),
             root,
             Selection {
                 anchor: if forward { start } else { end },

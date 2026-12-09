@@ -121,18 +121,4 @@ pub struct SpellingCheckResult {
     pub misspelled_length: usize,
     pub suggestions: Vec<Vec<u16>>,
 }
-// Kept: embedder service (WebTextCheckClient, web_text_check_client.h).
-pub trait TextCheckerClient {
-    fn CheckSpelling(&self, text: &[u16]) -> SpellingCheckResult;
-    // Original optional WebTextCheckClient is shared by ContextMenu and the
-    // retained requester. It is the host service, not a spellcheck algorithm.
-    fn IsSpellCheckingEnabled(&self) -> bool;
-    fn RequestCheckingOfText(
-        &self,
-        text: std::rc::Rc<[u16]>,
-        markers: Vec<super::text_checking::WebSpellingMarker>,
-        should_force_refresh: bool,
-        completion: std::rc::Rc<dyn super::text_checking::TextCheckingCompletion>,
-    );
-}
 

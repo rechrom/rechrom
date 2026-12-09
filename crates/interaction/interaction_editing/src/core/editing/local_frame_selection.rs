@@ -443,13 +443,6 @@ impl NativeSelectionEffects {
     pub(crate) fn AlwaysUseDirectionalSelection(&self) -> bool {
         FrameSelectionSettings::FromRuntimeFeatures().always_use_directional_selection
     }
-    pub(crate) fn ClearGranularityStrategy(&self) {
-        self.owner
-            .upgrade()
-            .expect("live FrameSelection")
-            .frame
-            .ClearGranularityStrategy();
-    }
     pub(crate) fn CloseTyping(&self) {
         if let Some(owner) = self.owner.upgrade() {
             owner.editor.ime_typing.typing.CloseTyping();
@@ -684,6 +677,7 @@ impl PageFrameSelection {
         };
         if let Some((anchor, focus)) = offset(selection.anchor).zip(offset(selection.focus)) {
             self.selections.SetActiveControlSelection(
+                document,
                 control,
                 layout::values::Selection { anchor, focus },
             );
@@ -718,8 +712,11 @@ impl PageFrameSelection {
             Some(layout::values::Selection { anchor, focus })
         });
         if let Some(selection) = projected {
-            self.selections
-                .SetActiveControlSelection(focused, selection);
+            self.selections.SetActiveControlSelection(
+                self.document.borrow().GetDocument(),
+                focused,
+                selection,
+            );
         } else {
             // If the click did not move FrameSelection (for example, it
             // returned to the same cached caret), retain Chromium's existing

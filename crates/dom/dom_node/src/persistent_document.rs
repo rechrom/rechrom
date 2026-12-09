@@ -1599,6 +1599,11 @@ pub struct PersistentDocument {
     input_value_attribute_utf16: HashMap<u64, Rc<[u16]>>,
     input_value_sanitizer: Option<Rc<dyn crate::input_value::DOMInputValueSanitizer>>,
     text_control_runtime: HashMap<u64, DOMTextControlRuntimeState>,
+    // TextControlElement::cached_selection_start_/end_/direction_ of each
+    // text control, keyed by element id. Interior-mutable like the other
+    // element caches the editing classes write through a shared Document
+    // borrow (text_control_element.cc CacheSelection).
+    text_control_selections: RefCell<HashMap<u64, crate::text_control_selection::TextControlSelection>>,
     should_update_selection_after_layout: bool,
     scheduled_selectionchange_targets: HashSet<u64>,
     // CharacterData retains exact code units on the same canonical DOM node.
@@ -1809,6 +1814,7 @@ impl PersistentDocument {
             input_value_attribute_utf16: HashMap::new(),
             input_value_sanitizer: None,
             text_control_runtime: HashMap::new(),
+            text_control_selections: RefCell::new(HashMap::new()),
             should_update_selection_after_layout: false,
             scheduled_selectionchange_targets: HashSet::new(),
             character_data_utf16: HashMap::new(),
@@ -9016,6 +9022,24 @@ impl PersistentDocument {
         self.text_control_runtime
             .get(&self.arena[node].id)
             .map(|state| state.opaque_ranges.clone())
+    }
+    /// TextControlElement's cached selection (text_control_element.h
+    /// cached_selection_start_/end_/direction_) of the element `id`; None
+    /// until editing or script first caches one.
+    pub fn TextControlCachedSelection(
+        &self,
+        id: u64,
+    ) -> Option<crate::text_control_selection::TextControlSelection> {
+        self.text_control_selections.borrow().get(&id).copied()
+    }
+    /// TextControlElement::CacheSelection (text_control_element.cc). Returns
+    /// whether the cached selection changed.
+    pub fn SetTextControlCachedSelection(
+        &self,
+        id: u64,
+        selection: crate::text_control_selection::TextControlSelection,
+    ) -> bool {
+        self.text_control_selections.borrow_mut().insert(id, selection) != Some(selection)
     }
     pub fn TextControlSetUserEdited(&mut self, node: usize, edited: bool) {
         let state = self

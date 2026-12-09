@@ -1,6 +1,8 @@
 //! Page-owned editing state shared by translated Editor, TypingCommand and
-//! InputMethodController adapters. Canonical offsets use UTF-16 and selection
-//! identity remains owned by LayoutNG's retained SelectionState.
+//! InputMethodController adapters. Canonical offsets use UTF-16; a text
+//! control's cached selection is the element's own (TextControlElement's
+//! cached_selection_start_/end_/direction_, `dom::TextControlSelection`),
+//! and Layout's SelectionState names the control holding the active selection.
 
 use dom::{persistent_document::{DOMNamespace, DOMNode}, Document, DOM};
 use std::cell::RefCell;
@@ -37,7 +39,8 @@ fn HasAttribute(document: &InteractionDocument, id: u64, name: &str) -> bool {
 
 #[derive(Default)]
 pub struct PageEditingOwners {
-    // A handle to layout-owned state; editor commands do not own a second selection map.
+    // The frame's active-selection discriminator; the cached offsets are read
+    // from and written to the text control element.
     selections: Rc<SelectionState>,
     pub ime_typing: ImeTypingState,
 }
@@ -87,7 +90,7 @@ impl PageEditingOwners {
         let mut value = ReadNode(document, id, |d, _, i| {
             d.TextControlInnerEditorValueUTF16(i).to_vec()
         })?;
-        let mut selection = self.selections.Get(id).unwrap_or(Selection {
+        let mut selection = self.selections.Get(document.borrow().GetDocument(), id).unwrap_or(Selection {
             anchor: value.len(),
             focus: value.len(),
         });
@@ -103,6 +106,7 @@ impl PageEditingOwners {
         value.splice(start..end, replacement.iter().copied());
         let inserted_end = start + replacement.len();
         self.selections.Set(
+            document.borrow().GetDocument(),
             id,
             if select_inserted {
                 Selection {
@@ -147,14 +151,14 @@ impl PageEditingOwners {
         .flatten()
     }
 
-    pub fn DocumentSelectionIsRange(&self) -> bool {
+    pub fn DocumentSelectionIsRange(&self, document: &InteractionDocument) -> bool {
         self.selections
             .DOMSelection()
             .is_some_and(|s| s.anchor != s.focus)
             || self
                 .selections
                 .ActiveControl()
-                .and_then(|id| self.selections.Get(id))
+                .and_then(|id| self.selections.Get(document.borrow().GetDocument(), id))
                 .is_some_and(|s| !s.Collapsed())
     }
     pub fn DidResetControlValue(&self, document: &InteractionDocument, id: u64) {
@@ -162,6 +166,7 @@ impl PageEditingOwners {
             d.TextControlInnerEditorValueUTF16(i).len()
         }) {
             self.selections.SetCachedControlSelection(
+                document.borrow().GetDocument(),
                 id,
                 Selection {
                     anchor: end,
@@ -188,7 +193,7 @@ impl PageEditingOwners {
                 return None;
             }
             let value = d.TextControlInnerEditorValueUTF16(i);
-            self.selections.CaretForUTF16Value(id, &value)
+            self.selections.CaretForUTF16Value(d, id, &value)
         })
         .flatten()
     }
@@ -202,8 +207,8 @@ impl PageEditingOwners {
         if !IsTextControl(document, id) {
             return;
         }
-        if let Some(selection) = self.selections.Get(id) {
-            self.selections.Set(id, selection);
+        if let Some(selection) = self.selections.Get(document.borrow().GetDocument(), id) {
+            self.selections.Set(document.borrow().GetDocument(), id, selection);
             return;
         }
         let end = ReadNode(document, id, |d, _, i| {
@@ -211,6 +216,7 @@ impl PageEditingOwners {
         })
         .unwrap_or(0);
         self.selections.Set(
+            document.borrow().GetDocument(),
             id,
             Selection {
                 anchor: end,
@@ -218,8 +224,12 @@ impl PageEditingOwners {
             },
         );
     }
-    pub fn SelectionFor(&self, id: u64) -> Selection {
-        self.selections.Get(id).unwrap_or_default()
+    /// TextControlElement::selectionStart/End/Direction: the element's
+    /// cached selection.
+    pub fn SelectionFor(&self, document: &InteractionDocument, id: u64) -> Selection {
+        self.selections
+            .Get(document.borrow().GetDocument(), id)
+            .unwrap_or_default()
     }
     /// TextControlElement::SetSelectionRange's canonical selection-state
     /// update. Focused controls publish the range as FrameSelection; an
@@ -254,10 +264,12 @@ impl PageEditingOwners {
                 focus: end,
             }
         };
+        let owner = document.borrow();
         if focused {
-            self.selections.Set(id, selection);
+            self.selections.Set(owner.GetDocument(), id, selection);
         } else {
-            self.selections.SetCachedControlSelection(id, selection);
+            self.selections
+                .SetCachedControlSelection(owner.GetDocument(), id, selection);
         }
         true
     }
@@ -271,11 +283,12 @@ impl PageEditingOwners {
         .unwrap_or_default();
         let offset = (utf16 as usize).min(value.len());
         let anchor = if extend {
-            self.SelectionFor(id).anchor
+            self.SelectionFor(document, id).anchor
         } else {
             offset
         };
         self.selections.Set(
+            document.borrow().GetDocument(),
             id,
             Selection {
                 anchor,
@@ -302,6 +315,7 @@ impl PageEditingOwners {
         let range =
             text[..range.start].encode_utf16().count()..text[..range.end].encode_utf16().count();
         self.selections.Set(
+            document.borrow().GetDocument(),
             id,
             Selection {
                 anchor: range.start,

@@ -102,6 +102,8 @@ pub mod render_blocking_elements;
 pub mod font_loading;
 
 pub mod opaque_range;
+pub mod text_control_selection;
+pub use text_control_selection::TextControlSelection;
 pub use opaque_range::DOMOpaqueRangeHandle;
 
 pub mod range_geometry;

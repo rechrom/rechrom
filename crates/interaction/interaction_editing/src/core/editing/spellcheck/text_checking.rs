@@ -29,9 +29,3 @@ pub struct WebSpellingMarker {
     pub end: u32,
     pub marker_type: TextDecorationType,
 }
-// Kept: embedder service (WebTextCheckingCompletion,
-// web_text_checking_completion.h), the callback half of TextCheckerClient.
-pub trait TextCheckingCompletion {
-    fn DidFinishCheckingText(&self, results: Vec<TextCheckingResult>);
-    fn DidCancelCheckingText(&self);
-}

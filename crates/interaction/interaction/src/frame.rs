@@ -122,8 +122,9 @@ pub struct DOMSelectionSnapshot {
     pub anchor: dom::DOMBoundaryPoint,
     pub focus: dom::DOMBoundaryPoint,
 }
-/// HTMLInputElement/HTMLTextAreaElement selection API projection. The
-/// endpoints remain owned by LayoutNG's retained SelectionState.
+/// HTMLInputElement/HTMLTextAreaElement selection API value
+/// (selectionStart, selectionEnd, selectionDirection), read from the text
+/// control element's own cached selection (TextControlElement).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TextControlSelectionSnapshot {
     pub start: usize,
@@ -687,7 +688,11 @@ impl<'a> Interaction<'a> {
         if self.units.editing.selections.ActiveControl() != Some(focused) {
             return None;
         }
-        let selection = self.units.editing.selections.Get(focused)?;
+        let selection = self
+            .units
+            .editing
+            .selections
+            .Get(document.borrow().GetDocument(), focused)?;
         let composition = self.units.editing.selections.Composition(focused);
         ReadNode(document, focused, |document, node, index| {
             if !node.IsHTMLElement("input") && !node.IsHTMLElement("textarea") {
@@ -714,7 +719,12 @@ impl<'a> Interaction<'a> {
             return false;
         };
         if self.units.editing.selections.ActiveControl() != Some(focused)
-            || self.units.editing.selections.Get(focused).is_none()
+            || self
+                .units
+                .editing
+                .selections
+                .Get(document.borrow().GetDocument(), focused)
+                .is_none()
         {
             return false;
         }
@@ -865,8 +875,9 @@ impl<'a> Interaction<'a> {
         }
     }
     /// TextControlElement::selectionStart/selectionEnd/selectionDirection.
-    /// This reads the canonical cached-or-active control selection and never
-    /// reconstructs a range from script or focus state.
+    /// This reads the element's cached selection (text_control_element.h
+    /// cached_selection_start_/end_/direction_) and never reconstructs a range
+    /// from script or focus state.
     pub(crate) fn TextControlSelectionSnapshot(
         &self,
         document: &InteractionDocument,
@@ -875,11 +886,11 @@ impl<'a> Interaction<'a> {
         if !crate::editing_unit::editing_owners::IsTextControl(document, id) {
             return None;
         }
-        let selection = self.units.editing.editor.SelectionFor(id);
+        let selection = self.units.editing.editor.SelectionFor(document, id);
         Some(TextControlSelectionSnapshot {
             start: selection.Start(),
             end: selection.End(),
-            backward: selection.anchor > selection.focus,
+            backward: selection.IsBackward(),
         })
     }
     /// TextControlElement::setSelectionRange. UTF-16 clamping and the
@@ -902,7 +913,7 @@ impl<'a> Interaction<'a> {
         if !focused {
             return true;
         }
-        let selection = self.units.editing.editor.SelectionFor(id);
+        let selection = self.units.editing.editor.SelectionFor(document, id);
         let endpoints = ReadNode(document, id, |document, _, control| {
             document
                 .TextControlInnerEditorPosition(control, selection.anchor)

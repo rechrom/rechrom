@@ -68,7 +68,7 @@ pub fn CurrentDOMSelectionForFocus(
         return Some(selection);
     }
     if let Some(control) = selections.ActiveControl() {
-        if let Some(selection) = selections.Get(control) {
+        if let Some(selection) = selections.Get(document, control) {
             if let Some(control) = document.FindNodeById(control) {
                 if let Some((anchor, focus)) = document
                     .TextControlInnerEditorPosition(control, selection.anchor)
@@ -1482,7 +1482,7 @@ pub fn FrameCaretForSelection(
             composing,
         )?;
         let mut caret =
-            selections.CaretForUTF16Value(control, &document.ControlValueUTF16(index))?;
+            selections.CaretForUTF16Value(document, control, &document.ControlValueUTF16(index))?;
         caret.node_id = node_id;
         caret.native = Some(native);
         caret.control_block_text = caret.composition.is_none()

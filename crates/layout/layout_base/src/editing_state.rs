@@ -1,22 +1,24 @@
 //! Persistent layout-owned editing state. Interaction writes logical positions;
 //! layout/paint consume them without taking ownership of the editor commands.
+//! A text control's cached selection is the element's own
+//! (TextControlElement, `dom_node::TextControlSelection`); this state only
+//! names which control holds the frame's active selection and reads the
+//! offsets from the element.
 #![allow(non_snake_case)]
 use crate::caret::{CaretPaintState, DragCaret, FrameCaret, TextCaret};
+use dom_node::Document;
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
     rc::Rc,
 };
 
-/// Control-value positions and geometry use source UTF-16 code-unit offsets.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Selection {
-    pub anchor: usize,
-    pub focus: usize,
-}
+/// Control-value positions and geometry use source UTF-16 code-unit offsets:
+/// TextControlElement's cached selection, owned by the element.
+pub use dom_node::TextControlSelection as Selection;
 
 /// Immutable Paint projection of the active TextControlElement selection.
-/// SelectionState remains the sole owner of the cached offsets; Paint receives
+/// The element owns the cached offsets; Paint receives
 /// only the author host identity and ordered UTF-16 range needed to match the
 /// anonymous inner-editor text fragments.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,22 +74,10 @@ impl DocumentSelection {
         }
     }
 }
-impl Selection {
-    pub fn Start(&self) -> usize {
-        self.anchor.min(self.focus)
-    }
-    pub fn End(&self) -> usize {
-        self.anchor.max(self.focus)
-    }
-    pub fn Collapsed(&self) -> bool {
-        self.anchor == self.focus
-    }
-}
 #[derive(Default)]
 pub struct SelectionState {
     document_composition_markers: RefCell<Rc<[DocumentCompositionMarker]>>,
     pub layout_selection: RefCell<crate::layout_selection::LayoutSelection>,
-    selections: RefCell<HashMap<u64, Selection>>,
     compositions: RefCell<HashMap<u64, Selection>>,
     document: Cell<Option<DocumentSelection>>,
     dom_selection: Cell<Option<DOMSelection>>,
@@ -105,16 +95,17 @@ impl SelectionState {
             self.revision.set(self.revision.get().wrapping_add(1));
         }
     }
-    pub fn Get(&self, id: u64) -> Option<Selection> {
-        self.selections.borrow().get(&id).copied()
+    /// The control's cached selection, read from the element.
+    pub fn Get(&self, dom: &Document, id: u64) -> Option<Selection> {
+        dom.TextControlCachedSelection(id)
     }
-    pub fn Set(&self, id: u64, selection: Selection) {
-        if self.Get(id) != Some(selection)
+    pub fn Set(&self, dom: &Document, id: u64, selection: Selection) {
+        if self.Get(dom, id) != Some(selection)
             || self.active_control.get() != Some(id)
             || self.dom_selection.get().is_some()
         {
             self.layout_selection.borrow_mut().SetHasPendingSelection();
-            self.selections.borrow_mut().insert(id, selection);
+            dom.SetTextControlCachedSelection(id, selection);
             self.active_control.set(Some(id));
             self.document.set(None);
             self.dom_selection.set(None);
@@ -123,9 +114,8 @@ impl SelectionState {
     }
     /// TextControlElement's cached selection survives changes to the frame's
     /// active selection. Programmatic/reset updates must not take frame focus.
-    pub fn SetCachedControlSelection(&self, id: u64, selection: Selection) {
-        if self.Get(id) != Some(selection) {
-            self.selections.borrow_mut().insert(id, selection);
+    pub fn SetCachedControlSelection(&self, dom: &Document, id: u64, selection: Selection) {
+        if dom.SetTextControlCachedSelection(id, selection) {
             if self.active_control.get() == Some(id) {
                 self.layout_selection.borrow_mut().SetHasPendingSelection();
             }
@@ -137,10 +127,10 @@ impl SelectionState {
     /// both views on this one owner: the DOM endpoints remain canonical while
     /// the active-control discriminator identifies the author host for Paint
     /// and the text-control WebIDL cache.
-    pub fn SetActiveControlSelection(&self, id: u64, selection: Selection) {
-        if self.Get(id) != Some(selection) || self.active_control.get() != Some(id) {
+    pub fn SetActiveControlSelection(&self, dom: &Document, id: u64, selection: Selection) {
+        if self.Get(dom, id) != Some(selection) || self.active_control.get() != Some(id) {
             self.layout_selection.borrow_mut().SetHasPendingSelection();
-            self.selections.borrow_mut().insert(id, selection);
+            dom.SetTextControlCachedSelection(id, selection);
             self.active_control.set(Some(id));
             self.document.set(None);
             self.revision.set(self.revision.get().wrapping_add(1));
@@ -149,9 +139,9 @@ impl SelectionState {
     pub fn ActiveControl(&self) -> Option<u64> {
         self.active_control.get()
     }
-    pub fn TextControlPaintSelection(&self) -> Option<TextControlSelectionPaintState> {
+    pub fn TextControlPaintSelection(&self, dom: &Document) -> Option<TextControlSelectionPaintState> {
         let host_id = self.ActiveControl()?;
-        let selection = self.Get(host_id)?;
+        let selection = self.Get(dom, host_id)?;
         (!selection.Collapsed()).then_some(TextControlSelectionPaintState {
             host_id,
             start: selection.Start().min(u32::MAX as usize) as u32,
@@ -249,11 +239,11 @@ impl SelectionState {
     pub fn Revision(&self) -> u64 {
         self.revision.get()
     }
-    pub fn CaretForValue(&self, id: u64, value: &str) -> Option<TextCaret> {
-        self.CaretForUTF16Value(id, &value.encode_utf16().collect::<Vec<_>>())
+    pub fn CaretForValue(&self, dom: &Document, id: u64, value: &str) -> Option<TextCaret> {
+        self.CaretForUTF16Value(dom, id, &value.encode_utf16().collect::<Vec<_>>())
     }
-    pub fn CaretForUTF16Value(&self, id: u64, value: &[u16]) -> Option<TextCaret> {
-        let selection = self.Get(id).unwrap_or_default();
+    pub fn CaretForUTF16Value(&self, dom: &Document, id: u64, value: &[u16]) -> Option<TextCaret> {
+        let selection = self.Get(dom, id).unwrap_or_default();
         let composition = self.Composition(id);
         Some(TextCaret {
             native: None,
@@ -284,7 +274,9 @@ pub struct LayoutEditingState {
     pub drag_caret: RefCell<DragCaret>,
 }
 impl LayoutEditingState {
-    pub fn PaintState(&self) -> EditingPaintState {
+    /// `dom` is the frame's Document, whose text controls own their cached
+    /// selections.
+    pub fn PaintState(&self, dom: &Document) -> EditingPaintState {
         EditingPaintState {
             document_composition_markers: self
                 .selections
@@ -293,7 +285,7 @@ impl LayoutEditingState {
                 .clone(),
             caret: self.caret.borrow().paint_state(),
             drag_caret: self.drag_caret.borrow().paint_state(),
-            text_control_selection: self.selections.TextControlPaintSelection(),
+            text_control_selection: self.selections.TextControlPaintSelection(dom),
             document_selection: self
                 .selections
                 .layout_selection
