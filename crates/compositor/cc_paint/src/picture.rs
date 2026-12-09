@@ -2,9 +2,9 @@
 //! carries (cc/paint/display_item_list.h). The recording source, raster
 //! source and picture recorder bindings stay in layerize
 //! (commit/paint/picture.rs).
-use super::{display_item_list::DisplayItemList, CpuPaintTypes};
+use super::display_item_list::DisplayItemList;
 
-pub type ContentDisplayItemList = DisplayItemList<CpuPaintTypes>;
+pub type ContentDisplayItemList = DisplayItemList;
 pub use super::CpuDrawImage as DrawImage;
 pub use super::CpuFilterQuality as FilterQuality;
 pub use super::node_info::NodeInfo;

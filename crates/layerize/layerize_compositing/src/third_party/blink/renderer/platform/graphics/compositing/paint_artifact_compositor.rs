@@ -1985,7 +1985,6 @@ fn FindCustomDataPlaceholders(
     callback: &CanvasSnapshotCallback,
     replacements: &mut BTreeMap<u32, PaintRecord>,
 ) {
-    use crate::commit::paint::display_item_list_types::DisplayPaintOpBuffer as _;
     for op in record.buffer().into_iter().flat_map(|b| b.iter()) {
         let custom_data_id = match op {
             PaintOpRef::PaintRecord { op, .. }
@@ -2014,7 +2013,6 @@ pub fn ReplaceCustomDataInRecord(
     record: &PaintRecord,
     replacements: &BTreeMap<u32, PaintRecord>,
 ) -> PaintRecord {
-    use crate::commit::paint::display_item_list_types::DisplayPaintOpBuffer as _;
     if replacements.is_empty() {
         return record.clone();
     }
@@ -3142,8 +3140,7 @@ mod custom_data_tests {
     use super::{PaintOp, PaintOpRef, PaintRecord, ReplaceCustomDataInRecord};
     use crate::{
         commit::{
-            paint::display_item_list_types::DisplayPaintOpBuffer as _,
-        },
+            },
         runtime::{
             main_paint_config::{PaintFeatureValues, SkiaPaintDiagnostics},
             paint::NewMainPaintServices,

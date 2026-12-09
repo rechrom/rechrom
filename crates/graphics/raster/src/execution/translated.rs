@@ -16,7 +16,7 @@ use crate::raster_commands::commands::{
 };
 pub use canvas_2d::Canvas2DRasterBackendFactory;
 use cc_paint::{
-    display_item_list_types::DisplayCanvas, ContentDisplayItemList, CpuDrawImage,
+    ContentDisplayItemList, CpuDrawImage,
     CpuDynamicRangeLimit, CpuFilterQuality, CpuPaintCanvas, CpuPaintColorFilter, CpuPaintFlags,
     CpuPaintImage, CpuPaintOp, CpuPaintOpBuffer, CpuPaintOpRef, CpuPaintRecord, CpuPaintShader,
     CpuScopedRasterResult, PaintRecord, RasterPlaybackParams,
@@ -6421,23 +6421,6 @@ impl<'target, 'pixels> TranslatedCanvas<'target, 'pixels> {
     }
 }
 
-impl DisplayCanvas for TranslatedCanvas<'_, '_> {
-    fn LocalClipBounds(&self) -> Option<Rect> {
-        let value = self.target.local_clip_bounds();
-        (!value.isEmpty()).then(|| {
-            let left = value.fLeft.floor() as i32;
-            let top = value.fTop.floor() as i32;
-            let right = value.fRight.ceil() as i32;
-            let bottom = value.fBottom.ceil() as i32;
-            Rect::FromXYWH(
-                left,
-                top,
-                right.saturating_sub(left),
-                bottom.saturating_sub(top),
-            )
-        })
-    }
-}
 
 impl paint_artifact::cc::paint::draw_looper::LooperCanvas for TranslatedCanvas<'_, '_> {
     type Matrix = SkM44;
@@ -6482,6 +6465,21 @@ impl paint_artifact::cc::paint::draw_looper::LooperCanvas for TranslatedCanvas<'
 }
 
 impl CpuPaintCanvas for TranslatedCanvas<'_, '_> {
+    fn LocalClipBounds(&self) -> Option<Rect> {
+        let value = self.target.local_clip_bounds();
+        (!value.isEmpty()).then(|| {
+            let left = value.fLeft.floor() as i32;
+            let top = value.fTop.floor() as i32;
+            let right = value.fRight.ceil() as i32;
+            let bottom = value.fBottom.ceil() as i32;
+            Rect::FromXYWH(
+                left,
+                top,
+                right.saturating_sub(left),
+                bottom.saturating_sub(top),
+            )
+        })
+    }
     fn Playback(
         &mut self,
         buffer: &CpuPaintOpBuffer,

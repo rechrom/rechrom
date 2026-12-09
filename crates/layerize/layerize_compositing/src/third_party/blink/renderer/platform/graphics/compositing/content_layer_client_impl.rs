@@ -14,7 +14,7 @@ use super::{
     pending_layer::PendingLayer,
 };
 use crate::{
-    commit::{paint::display_item_list_types::DisplayPaintOpBuffer, geometry::{Rect, RectF, Vector2dF}, property_types::BlendMode},
+    commit::{geometry::{Rect, RectF, Vector2dF}, property_types::BlendMode},
     cc::layers::{
         content_layer_client::ContentLayerClient,
         layer::{Layer, PictureLayerRef},

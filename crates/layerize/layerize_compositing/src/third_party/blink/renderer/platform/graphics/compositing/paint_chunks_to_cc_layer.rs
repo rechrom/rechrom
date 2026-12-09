@@ -9,7 +9,7 @@ use crate::commit::viz_metadata as metadata;
 use crate::cc::layers::layer::{LayerContext};
 use super::chunk_to_layer_mapper::ChunkToLayerMapper;
 use crate::{
-    commit::{paint::display_item_list_types::DisplayPaintOpBuffer, geometry::{Point, PointF, RRectF, Rect, RectF, ToEnclosingRect, Vector2dF}, input_types::ElementId, property_types::BlendMode},
+    commit::{geometry::{Point, PointF, RRectF, Rect, RectF, ToEnclosingRect, Vector2dF}, input_types::ElementId, property_types::BlendMode},
     cc::{
         base::region::Region,
         input::{

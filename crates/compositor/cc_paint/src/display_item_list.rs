@@ -4,9 +4,15 @@
 // class overview map to this module and its typed Paint/raster adapter.
 use super::display_item_list_types::{
     DirectlyCompositedImageInfo as MakeDirectImageInfo, DirectlyCompositedImageInfo,
-    DisplayCanvas, DisplayItemListTypes, DisplayNodeInfo, DisplayPaintOp, DisplayPaintOpBuffer,
-    DisplayPaintOpType, DisplayPlaybackItem,
+    DisplayPaintOpType,
 };
+use super::image_metadata::PaintImageId;
+use super::node_info::NodeInfo;
+use super::{
+    CpuDiscardableImageMap, CpuPaintCanvas, CpuPaintOp, CpuPaintOpBuffer, CpuPaintRecord,
+    CpuPaintWorkletInputs, ImageDecodingMode, RasterPlaybackParams,
+};
+use paint_artifact::cc::paint::paint_op_buffer_iterator::FoldedOp;
 use crate::{geometry::Rect, rtree::RTree};
 use compositor_values::input_types::ElementId;
 use compositor_values::surface_id::ContentColorUsage;
@@ -15,10 +21,10 @@ use compositor_values::color4f::Color4f;
 use std::{collections::BTreeMap, mem::size_of, sync::Arc};
 
 // Source: cc/paint/display_item_list.h:44-50,215-287.
-pub struct DisplayItemList<B: DisplayItemListTypes> {
+pub struct DisplayItemList {
     raster_inducing_scrolls_: BTreeMap<ElementId, RasterInducingScrollInfo>,
     rtree_: RTree<usize>,
-    paint_op_buffer_: B::PaintOpBuffer,
+    paint_op_buffer_: CpuPaintOpBuffer,
     visual_rects_: Vec<Rect>,
     offsets_: Vec<usize>,
     paired_begin_stack_: Vec<PairedBeginInfo>,
@@ -42,18 +48,15 @@ enum RecordingState {
 }
 
 // Source: cc/paint/display_item_list.cc:77-83.
-impl<B: DisplayItemListTypes> Default for DisplayItemList<B>
-where
-    B::PaintOpBuffer: Default,
-{
+impl Default for DisplayItemList {
     fn default() -> Self {
-        Self::new_with_buffer(B::PaintOpBuffer::default())
+        Self::new_with_buffer(CpuPaintOpBuffer::default())
     }
 }
-impl<B: DisplayItemListTypes> DisplayItemList<B> {
+impl DisplayItemList {
     // The injected Paint value backend is independent of all compositor
     // owners. Source allocation/state initialization stays in this constructor.
-    pub fn new_with_buffer(buffer: B::PaintOpBuffer) -> Self {
+    pub fn new_with_buffer(buffer: CpuPaintOpBuffer) -> Self {
         Self {
             raster_inducing_scrolls_: BTreeMap::new(),
             rtree_: RTree::new(),
@@ -65,11 +68,8 @@ impl<B: DisplayItemListTypes> DisplayItemList<B> {
         }
     }
 }
-impl<B: DisplayItemListTypes> DisplayItemList<B> {
-    pub fn new() -> Self
-    where
-        B::PaintOpBuffer: Default,
-    {
+impl DisplayItemList {
+    pub fn new() -> Self {
         Self::default()
     }
 
@@ -77,16 +77,19 @@ impl<B: DisplayItemListTypes> DisplayItemList<B> {
     // cc/paint/display_item_list.cc:29-35,85-128.
     pub fn Raster<'canvas>(
         &self,
-        canvas: &mut B::Canvas<'canvas>,
+        canvas: &mut (dyn CpuPaintCanvas + 'canvas),
         scrolls: Option<&ScrollOffsetMap>,
     ) {
-        let mut params = B::PlaybackParams(scrolls);
+        let mut params = RasterPlaybackParams {
+            raster_inducing_scroll_offsets: scrolls,
+            image_provider: None,
+        };
         self.RasterWithParams(canvas, &mut params);
     }
     pub fn RasterWithParams<'canvas>(
         &self,
-        canvas: &mut B::Canvas<'canvas>,
-        params: &mut B::PlaybackParams<'_>,
+        canvas: &mut (dyn CpuPaintCanvas + 'canvas),
+        params: &mut RasterPlaybackParams<'_>,
     ) {
         debug_assert_eq!(self.state_, RecordingState::Finalized);
         let tracing = self.paint_op_buffer_.TraceRasterBegin(self.TotalOpCount());
@@ -100,12 +103,17 @@ impl<B: DisplayItemListTypes> DisplayItemList<B> {
             let rastered = self
                 .paint_op_buffer_
                 .playback_folding_iter(&offsets)
-                .map(|op| 1 + op.AdditionalOpCount())
+                .map(|item| {
+                    1 + match item.op {
+                        FoldedOp::Borrowed(op) => op.AdditionalOpCount(),
+                        FoldedOp::OwnedDrawColor { .. } => 0,
+                    }
+                })
                 .sum();
             self.paint_op_buffer_.TraceRasterEnd(rastered);
         }
     }
-    pub fn OffsetsOfOpsToRaster<'canvas>(&self, canvas: &B::Canvas<'canvas>) -> Vec<usize> {
+    pub fn OffsetsOfOpsToRaster<'canvas>(&self, canvas: &(dyn CpuPaintCanvas + 'canvas)) -> Vec<usize> {
         let mut offsets = Vec::new();
         if let Some(rect) = canvas.LocalClipBounds() {
             self.rtree_.SearchTo(&rect, &mut offsets, None);
@@ -115,9 +123,9 @@ impl<B: DisplayItemListTypes> DisplayItemList<B> {
 
     // Source: cc/paint/display_item_list.cc:37-70,130-170.
     fn IterateTextContent(
-        buffer: &B::PaintOpBuffer,
+        buffer: &CpuPaintOpBuffer,
         rect: Rect,
-        yield_text: &mut impl FnMut(<B::NodeInfo as DisplayNodeInfo>::NodeId, Rect),
+        yield_text: &mut impl FnMut(u64, Rect),
     ) {
         if !buffer.has_draw_text_ops() {
             return;
@@ -143,7 +151,7 @@ impl<B: DisplayItemListTypes> DisplayItemList<B> {
         &self,
         offsets: &[usize],
         rects: &[Rect],
-        mut yield_text: impl FnMut(<B::NodeInfo as DisplayNodeInfo>::NodeId, Rect),
+        mut yield_text: impl FnMut(u64, Rect),
     ) {
         debug_assert!(self.paint_op_buffer_.has_draw_text_ops());
         debug_assert_eq!(rects.len(), offsets.len());
@@ -162,7 +170,7 @@ impl<B: DisplayItemListTypes> DisplayItemList<B> {
             }
         }
     }
-    pub fn CaptureContent(&self, rect: Rect, content: &mut Vec<B::NodeInfo>) {
+    pub fn CaptureContent(&self, rect: Rect, content: &mut Vec<NodeInfo>) {
         debug_assert_eq!(self.state_, RecordingState::Finalized);
         if !self.paint_op_buffer_.has_draw_text_ops() {
             return;
@@ -171,14 +179,14 @@ impl<B: DisplayItemListTypes> DisplayItemList<B> {
         let mut rects = Vec::new();
         self.rtree_.SearchTo(&rect, &mut offsets, Some(&mut rects));
         self.IterateTextContentByOffsets(&offsets, &rects, |node_id, visual_rect| {
-            if content.last().is_some_and(|last| last.node_id() == node_id) {
+            if content.last().is_some_and(|last| last.node_id == node_id) {
                 content
                     .last_mut()
                     .unwrap()
-                    .visual_rect_mut()
+                    .visual_rect
                     .Union(visual_rect);
             } else {
-                content.push(B::NodeInfo::new(node_id, visual_rect));
+                content.push(NodeInfo { node_id, visual_rect });
             }
         });
     }
@@ -207,7 +215,7 @@ impl<B: DisplayItemListTypes> DisplayItemList<B> {
         debug_assert_eq!(self.state_, RecordingState::NotPainting);
         self.state_ = RecordingState::Painting(self.paint_op_buffer_.size());
     }
-    pub fn push(&mut self, op: B::PaintOp) -> usize {
+    pub fn push(&mut self, op: CpuPaintOp) -> usize {
         debug_assert!(matches!(self.state_, RecordingState::Painting(_)));
         let offset = self.paint_op_buffer_.next_op_offset();
         self.offsets_.push(offset);
@@ -215,7 +223,7 @@ impl<B: DisplayItemListTypes> DisplayItemList<B> {
         debug_assert_eq!(offset, returned);
         offset
     }
-    pub fn UpdateSaveLayerBounds(&mut self, id: usize, bounds: B::SaveLayerBounds) {
+    pub fn UpdateSaveLayerBounds(&mut self, id: usize, bounds: crate::geometry::RectF) {
         self.paint_op_buffer_.UpdateSaveLayerBounds(id, bounds)
     }
     pub fn EndPaintOfUnpaired(&mut self, visual_rect: Rect) {
@@ -283,11 +291,11 @@ impl<B: DisplayItemListTypes> DisplayItemList<B> {
         self.paired_begin_stack_.shrink_to_fit();
         self.paint_op_buffer_.ShrinkToFit();
     }
-    pub fn FinalizeAndReleaseAsRecordForTesting(&mut self) -> B::PaintRecord {
+    pub fn FinalizeAndReleaseAsRecordForTesting(&mut self) -> CpuPaintRecord {
         self.Finalize();
         self.paint_op_buffer_.ReleaseAsRecord()
     }
-    pub fn paint_op_buffer(&self) -> &B::PaintOpBuffer {
+    pub fn paint_op_buffer(&self) -> &CpuPaintOpBuffer {
         &self.paint_op_buffer_
     }
     pub fn SearchOpsByRect(&self, query: Rect, output: &mut Vec<usize>) {
@@ -297,7 +305,7 @@ impl<B: DisplayItemListTypes> DisplayItemList<B> {
     // Source: cc/paint/display_item_list.h:141-227.
     pub fn GetDirectlyCompositedImageInfo(&self) -> Option<DirectlyCompositedImageInfo> {
         debug_assert_eq!(self.state_, RecordingState::Finalized);
-        DirectlyCompositedImageInfoForPaintOpBuffer::<B>(&self.paint_op_buffer_)
+        DirectlyCompositedImageInfoForPaintOpBuffer(&self.paint_op_buffer_)
     }
     pub fn num_slow_paths_up_to_min_for_MSAA(&self) -> i32 {
         self.paint_op_buffer_.num_slow_paths_up_to_min_for_MSAA()
@@ -380,9 +388,9 @@ impl<B: DisplayItemListTypes> DisplayItemList<B> {
     pub fn GenerateDiscardableImageMap(
         &self,
         scrolls: &ScrollOffsetMap,
-        decoding: Option<&mut B::DecodingModeMap>,
-        worklets: Option<&mut B::PaintWorkletInputs>,
-    ) -> B::DiscardableImageMap {
+        decoding: Option<&mut BTreeMap<PaintImageId, ImageDecodingMode>>,
+        worklets: Option<&mut CpuPaintWorkletInputs>,
+    ) -> CpuDiscardableImageMap {
         debug_assert_eq!(self.state_, RecordingState::Finalized);
         self.paint_op_buffer_.GenerateDiscardableImageMap(
             self.bounds().unwrap_or(Rect::FromXYWH(0, 0, i32::MAX, i32::MAX)),
@@ -424,10 +432,10 @@ impl<B: DisplayItemListTypes> DisplayItemList<B> {
         visual_rect: Rect,
     ) {
         self.StartPaint();
-        self.push(B::MakeDrawScrollingContentsOp(
-            scroll_element_id,
-            Arc::clone(&display_item_list),
-        ));
+        self.push(CpuPaintOp::DrawScrollingContents {
+            element: scroll_element_id,
+            list: Arc::clone(&display_item_list),
+        });
         for (&nested_id, info) in &display_item_list.raster_inducing_scrolls_ {
             self.raster_inducing_scrolls_.insert(
                 nested_id,
@@ -449,8 +457,8 @@ impl<B: DisplayItemListTypes> DisplayItemList<B> {
 }
 
 // Source: cc/paint/display_item_list.cc:355-450.
-fn DirectlyCompositedImageInfoForPaintOpBuffer<B: DisplayItemListTypes>(
-    buffer: &B::PaintOpBuffer,
+fn DirectlyCompositedImageInfoForPaintOpBuffer(
+    buffer: &CpuPaintOpBuffer,
 ) -> Option<DirectlyCompositedImageInfo> {
     const K_MAX_DRAW_IMAGE_OPS: usize = 5;
     if buffer.size() > K_MAX_DRAW_IMAGE_OPS {
@@ -489,7 +497,7 @@ fn DirectlyCompositedImageInfoForPaintOpBuffer<B: DisplayItemListTypes>(
                 if result.is_some() {
                     return None;
                 }
-                result = DirectlyCompositedImageInfoForPaintOpBuffer::<B>(op.RecordBuffer()?);
+                result = DirectlyCompositedImageInfoForPaintOpBuffer(op.RecordBuffer()?);
                 result.as_ref()?;
             }
             _ => return None,

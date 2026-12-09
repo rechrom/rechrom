@@ -5,7 +5,7 @@ use crate::{
      {
         geometry::{Rect, Vector2dF},
         input_types::ElementId,
-        paint::display_item_list_types::{DisplayCanvas, DisplayPaintOpBuffer},
+        paint::display_item_list_types::{},
         skia_region::SkRegion,
         ScrollOffsetMap,
     },
@@ -325,12 +325,10 @@ impl SkPictureRecorder {
         }
     }
 }
-impl DisplayCanvas for SkPictureRecorder {
+impl CpuPaintCanvas for SkPictureRecorder {
     fn LocalClipBounds(&self) -> Option<Rect> {
         self.clips.LocalClipBounds()
     }
-}
-impl CpuPaintCanvas for SkPictureRecorder {
     fn Playback(
         &mut self,
         b: &CpuPaintOpBuffer,

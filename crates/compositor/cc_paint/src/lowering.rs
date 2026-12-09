@@ -4,7 +4,6 @@
 use super::{
     CpuClipPath, CpuPaintFlags, CpuPaintImage, CpuPaintOp, CpuPaintRecord, PaintOp, PaintRecord,
 };
-use super::display_item_list_types::DisplayPaintOpBuffer;
 use crate::{
     geometry::{RRectF, RectF, Vector2dF},
     skia_region::SkPath,

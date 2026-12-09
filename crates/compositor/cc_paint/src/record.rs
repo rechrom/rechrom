@@ -4,7 +4,7 @@
 use super::{CpuPaintWorkletInputs, CpuWorkletInput, PaintOp, PaintRecord};
 use super::{
     display_item_list::{DisplayItemList, RasterInducingScrollInfo},
-    display_item_list_types::*,
+    display_item_list_types::DisplayPaintOpType,
 };
 use crate::{
     geometry::{Rect, RectF, SizeF, Vector2dF},
@@ -305,7 +305,10 @@ pub trait CpuPaintValueServices: Send + Sync {
 }
 /// Raster consumes this stream directly. PaintRecord variants borrow the original
 /// Paint replay ABI; converted variants retain the canonical cc paint commands.
-pub trait CpuPaintCanvas: DisplayCanvas {
+// Kept: cc::PaintCanvas (SkCanvas playback), impl in raster and layerize_layer_tree
+pub trait CpuPaintCanvas {
+    // Source: SkCanvas::getLocalClipBounds, read by DisplayItemList::Raster.
+    fn LocalClipBounds(&self) -> Option<Rect>;
     fn Playback(
         &mut self,
         buffer: &CpuPaintOpBuffer,
@@ -412,7 +415,7 @@ pub enum CpuPaintOp {
     DrawRecord(CpuPaintRecord),
     DrawScrollingContents {
         element: ElementId,
-        list: Arc<DisplayItemList<CpuPaintTypes>>,
+        list: Arc<DisplayItemList>,
     },
     /// Source CustomDataOp payload. PaintArtifactCompositor substitutes the
     /// matching nested canvas snapshot before the record reaches raster.
@@ -533,7 +536,6 @@ impl CpuPaintRecord {
         }
     }
 }
-pub struct CpuPaintTypes;
 pub enum CpuPaintOpRef<'a> {
     PaintRecord {
         op: &'a PaintOp,
@@ -565,33 +567,9 @@ impl<'a> Iterator for CpuPaintIter<'a> {
     }
 }
 
-impl DisplayItemListTypes for CpuPaintTypes {
-    type PaintOp = CpuPaintOp;
-    type PaintOpBuffer = CpuPaintOpBuffer;
-    type Canvas<'canvas> = dyn CpuPaintCanvas + 'canvas;
-    type PlaybackParams<'a> = RasterPlaybackParams<'a>;
-    type PaintRecord = CpuPaintRecord;
-    type SaveLayerBounds = RectF;
-    type NodeInfo = super::node_info::NodeInfo;
-    type DiscardableImageMap = CpuDiscardableImageMap;
-    type DecodingModeMap =
-        BTreeMap<super::image_metadata::PaintImageId, ImageDecodingMode>;
-    type PaintWorkletInputs = CpuPaintWorkletInputs;
-    fn PlaybackParams<'a>(scrolls: Option<&'a ScrollOffsetMap>) -> RasterPlaybackParams<'a> {
-        RasterPlaybackParams {
-            raster_inducing_scroll_offsets: scrolls,
-            image_provider: None,
-        }
-    }
-    fn MakeDrawScrollingContentsOp(
-        element: ElementId,
-        list: Arc<DisplayItemList<Self>>,
-    ) -> CpuPaintOp {
-        CpuPaintOp::DrawScrollingContents { element, list }
-    }
-}
-impl DisplayPaintOp<CpuPaintTypes> for CpuPaintOpRef<'_> {
-    fn GetType(&self) -> DisplayPaintOpType {
+// Source: cc/paint/paint_op.h (the PaintOp reads cc::DisplayItemList makes).
+impl CpuPaintOpRef<'_> {
+    pub fn GetType(&self) -> DisplayPaintOpType {
         use paint_artifact::paint_op::PaintOpType as T;
         use DisplayPaintOpType as D;
         match self {
@@ -613,7 +591,7 @@ impl DisplayPaintOp<CpuPaintTypes> for CpuPaintOpRef<'_> {
             },
         }
     }
-    fn AdditionalOpCount(&self) -> usize {
+    pub fn AdditionalOpCount(&self) -> usize {
         match self {
             Self::Converted(CpuPaintOp::DrawRecord(record)) => {
                 record.buffer().map_or(0, |b| b.total_op_count())
@@ -622,7 +600,7 @@ impl DisplayPaintOp<CpuPaintTypes> for CpuPaintOpRef<'_> {
             _ => 0,
         }
     }
-    fn HasDrawTextOps(&self) -> bool {
+    pub fn HasDrawTextOps(&self) -> bool {
         match self {
             Self::PaintRecord { op, .. } => {
                 op.r#type == paint_artifact::paint_op::PaintOpType::kDrawGlyphRun
@@ -636,7 +614,7 @@ impl DisplayPaintOp<CpuPaintTypes> for CpuPaintOpRef<'_> {
             _ => false,
         }
     }
-    fn TextNodeId(&self) -> Option<u64> {
+    pub fn TextNodeId(&self) -> Option<u64> {
         match self {
             Self::PaintRecord { op, .. }
                 if op.r#type == paint_artifact::paint_op::PaintOpType::kDrawGlyphRun =>
@@ -646,13 +624,13 @@ impl DisplayPaintOp<CpuPaintTypes> for CpuPaintOpRef<'_> {
             _ => None,
         }
     }
-    fn RecordBuffer(&self) -> Option<&CpuPaintOpBuffer> {
+    pub fn RecordBuffer(&self) -> Option<&CpuPaintOpBuffer> {
         match self {
             Self::Converted(CpuPaintOp::DrawRecord(record)) => record.buffer(),
             _ => None,
         }
     }
-    fn ConcatPreserves2DAxisAlignment(&self) -> bool {
+    pub fn ConcatPreserves2DAxisAlignment(&self) -> bool {
         match self {
             Self::PaintRecord { op, .. } => {
                 let m = Transform::FromColMajor(&op.transform.values);
@@ -666,14 +644,14 @@ impl DisplayPaintOp<CpuPaintTypes> for CpuPaintOpRef<'_> {
             _ => panic!("source ConcatOp required"),
         }
     }
-    fn ConcatTransposesAxes(&self) -> bool {
+    pub fn ConcatTransposesAxes(&self) -> bool {
         match self {
             Self::PaintRecord { op, .. } => op.transform.values[0] as f32 == 0.,
             Self::Converted(CpuPaintOp::Concat(m)) => m.as_source().rc(0, 0) as f32 == 0.,
             _ => panic!("source ConcatOp required"),
         }
     }
-    fn DrawImageRectGeometry(&self) -> Option<(f32, f32, f32, f32)> {
+    pub fn DrawImageRectGeometry(&self) -> Option<(f32, f32, f32, f32)> {
         match self {
             Self::PaintRecord { op, .. }
                 if op.r#type == paint_artifact::paint_op::PaintOpType::kDrawImageRect =>
@@ -688,7 +666,7 @@ impl DisplayPaintOp<CpuPaintTypes> for CpuPaintOpRef<'_> {
             _ => None,
         }
     }
-    fn DrawImageUsesNearestNeighbor(&self) -> bool {
+    pub fn DrawImageUsesNearestNeighbor(&self) -> bool {
         match self {
             Self::PaintRecord { op, .. } => {
                 op.image_interpolation_quality
@@ -698,76 +676,70 @@ impl DisplayPaintOp<CpuPaintTypes> for CpuPaintOpRef<'_> {
         }
     }
 }
-impl DisplayPaintOp<CpuPaintTypes> for CpuPaintOp {
-    fn GetType(&self) -> DisplayPaintOpType {
+impl CpuPaintOp {
+    pub fn GetType(&self) -> DisplayPaintOpType {
         CpuPaintOpRef::Converted(self).GetType()
     }
-    fn AdditionalOpCount(&self) -> usize {
+    pub fn AdditionalOpCount(&self) -> usize {
         CpuPaintOpRef::Converted(self).AdditionalOpCount()
     }
-    fn HasDrawTextOps(&self) -> bool {
+    pub fn HasDrawTextOps(&self) -> bool {
         CpuPaintOpRef::Converted(self).HasDrawTextOps()
     }
-    fn TextNodeId(&self) -> Option<u64> {
+    pub fn TextNodeId(&self) -> Option<u64> {
         CpuPaintOpRef::Converted(self).TextNodeId()
     }
-    fn RecordBuffer(&self) -> Option<&CpuPaintOpBuffer> {
+    pub fn RecordBuffer(&self) -> Option<&CpuPaintOpBuffer> {
         match self {
             Self::DrawRecord(r) => r.buffer(),
             _ => None,
         }
     }
-    fn ConcatPreserves2DAxisAlignment(&self) -> bool {
+    pub fn ConcatPreserves2DAxisAlignment(&self) -> bool {
         CpuPaintOpRef::Converted(self).ConcatPreserves2DAxisAlignment()
     }
-    fn ConcatTransposesAxes(&self) -> bool {
+    pub fn ConcatTransposesAxes(&self) -> bool {
         CpuPaintOpRef::Converted(self).ConcatTransposesAxes()
     }
-    fn DrawImageRectGeometry(&self) -> Option<(f32, f32, f32, f32)> {
+    pub fn DrawImageRectGeometry(&self) -> Option<(f32, f32, f32, f32)> {
         CpuPaintOpRef::Converted(self).DrawImageRectGeometry()
     }
-    fn DrawImageUsesNearestNeighbor(&self) -> bool {
+    pub fn DrawImageUsesNearestNeighbor(&self) -> bool {
         CpuPaintOpRef::Converted(self).DrawImageUsesNearestNeighbor()
     }
 }
-impl DisplayPaintOpBuffer<CpuPaintTypes> for CpuPaintOpBuffer {
-    type OpRef<'a> = CpuPaintOpRef<'a>;
-    type Iter<'a> = CpuPaintIter<'a>;
-    type OffsetIter<'a> = CpuPaintIter<'a>;
-    type PlaybackItem<'a> =
-        paint_artifact::cc::paint::paint_op_buffer_iterator::PlaybackItem<CpuPaintOpRef<'a>>;
-    type PlaybackFoldingIter<'a> =
-        paint_artifact::cc::paint::paint_op_buffer_iterator::PlaybackFoldingIterator<'a, Self>;
-    fn iter(&self) -> Self::Iter<'_> {
+// Source: cc/paint/paint_op_buffer.h (the buffer reads cc::DisplayItemList makes).
+impl CpuPaintOpBuffer {
+    pub fn iter(&self) -> CpuPaintIter<'_> {
         CpuPaintIter {
             buffer: self,
             offsets: None,
             index: 0,
         }
     }
-    fn iter_offsets<'a>(&'a self, offsets: &'a [usize]) -> Self::OffsetIter<'a> {
+    pub fn iter_offsets<'a>(&'a self, offsets: &'a [usize]) -> CpuPaintIter<'a> {
         CpuPaintIter {
             buffer: self,
             offsets: Some(offsets),
             index: 0,
         }
     }
-    fn playback_folding_iter<'a>(&'a self, offsets: &'a [usize]) -> Self::PlaybackFoldingIter<'a> {
+    pub fn playback_folding_iter<'a>(&'a self, offsets: &'a [usize]) -> paint_artifact::cc::paint::paint_op_buffer_iterator::PlaybackFoldingIterator<'a, Self> {
         paint_artifact::cc::paint::paint_op_buffer_iterator::PlaybackFoldingIterator::new(
             self,
             Some(offsets),
         )
     }
-    fn size(&self) -> usize {
+    pub fn size(&self) -> usize {
         match &self.storage {
             CpuPaintStorage::PaintRecord(record) => record.len(),
             CpuPaintStorage::Converted(ops) => ops.len(),
         }
     }
-    fn next_op_offset(&self) -> usize {
+    pub fn next_op_offset(&self) -> usize {
         self.size()
     }
-    fn push(&mut self, op: CpuPaintOp) -> usize {
+    pub fn push(&mut self, op: CpuPaintOp) -> usize {
         // Source paint_op_buffer.h:285-310,370-371: account once at insertion.
         self.metadata
             .DidAllocatePaintOp(std::mem::size_of::<CpuPaintOp>());
@@ -777,7 +749,7 @@ impl DisplayPaintOpBuffer<CpuPaintTypes> for CpuPaintOpBuffer {
         ops.push(op);
         offset
     }
-    fn UpdateSaveLayerBounds(&mut self, id: usize, rect: RectF) {
+    pub fn UpdateSaveLayerBounds(&mut self, id: usize, rect: RectF) {
         match &mut self.converted_mut()[id] {
             CpuPaintOp::SaveLayer { bounds, .. }
             | CpuPaintOp::SaveLayerAlpha { bounds, .. }
@@ -785,7 +757,7 @@ impl DisplayPaintOpBuffer<CpuPaintTypes> for CpuPaintOpBuffer {
             _ => panic!("source save-layer operation expected"),
         }
     }
-    fn Playback<'canvas>(
+    pub fn Playback<'canvas>(
         &self,
         canvas: &mut (dyn CpuPaintCanvas + 'canvas),
         params: &mut RasterPlaybackParams<'_>,
@@ -794,7 +766,7 @@ impl DisplayPaintOpBuffer<CpuPaintTypes> for CpuPaintOpBuffer {
     ) {
         canvas.Playback(self, params, local_ctm, offsets)
     }
-    fn ReleaseAsRecord(&mut self) -> CpuPaintRecord {
+    pub fn ReleaseAsRecord(&mut self) -> CpuPaintRecord {
         let ops = std::mem::take(self.converted_mut());
         let metadata = std::mem::replace(
             &mut self.metadata,
@@ -806,51 +778,51 @@ impl DisplayPaintOpBuffer<CpuPaintTypes> for CpuPaintOpBuffer {
             values: self.values.clone(),
         }))
     }
-    fn ShrinkToFit(&mut self) {
+    pub fn ShrinkToFit(&mut self) {
         self.converted_mut().shrink_to_fit()
     }
-    fn num_slow_paths_up_to_min_for_MSAA(&self) -> i32 {
+    pub fn num_slow_paths_up_to_min_for_MSAA(&self) -> i32 {
         self.metadata.num_slow_paths_up_to_min_for_MSAA()
     }
-    fn has_non_aa_paint(&self) -> bool {
+    pub fn has_non_aa_paint(&self) -> bool {
         self.metadata.has_non_aa_paint()
     }
-    fn total_op_count(&self) -> usize {
+    pub fn total_op_count(&self) -> usize {
         self.metadata.total_op_count()
     }
-    fn bytes_used(&self) -> usize {
+    pub fn bytes_used(&self) -> usize {
         self.metadata
             .bytes_used(std::mem::size_of_val(self), self.allocation_capacity())
     }
-    fn paint_ops_size(&self) -> usize {
+    pub fn paint_ops_size(&self) -> usize {
         self.metadata.paint_ops_size()
     }
-    fn has_draw_ops(&self) -> bool {
+    pub fn has_draw_ops(&self) -> bool {
         self.metadata.has_draw_ops()
     }
-    fn has_draw_text_ops(&self) -> bool {
+    pub fn has_draw_text_ops(&self) -> bool {
         self.metadata.has_draw_text_ops()
     }
-    fn has_save_layer_ops(&self) -> bool {
+    pub fn has_save_layer_ops(&self) -> bool {
         self.metadata.has_save_layer_ops()
     }
-    fn has_save_layer_alpha_ops(&self) -> bool {
+    pub fn has_save_layer_alpha_ops(&self) -> bool {
         self.metadata.has_save_layer_alpha_ops()
     }
-    fn has_effects_preventing_lcd_text_for_save_layer_alpha(&self) -> bool {
+    pub fn has_effects_preventing_lcd_text_for_save_layer_alpha(&self) -> bool {
         self.metadata
             .has_effects_preventing_lcd_text_for_save_layer_alpha()
     }
-    fn has_discardable_images(&self) -> bool {
+    pub fn has_discardable_images(&self) -> bool {
         self.metadata.has_discardable_images()
     }
-    fn content_color_usage(&self) -> ContentColorUsage {
+    pub fn content_color_usage(&self) -> ContentColorUsage {
         self.metadata.content_color_usage()
     }
-    fn NeedsAdditionalInvalidationForLCDText(&self, old: &Self) -> bool {
+    pub fn NeedsAdditionalInvalidationForLCDText(&self, old: &Self) -> bool {
         self.values.NeedsAdditionalInvalidationForLCDText(self, old)
     }
-    fn GenerateDiscardableImageMap(
+    pub fn GenerateDiscardableImageMap(
         &self,
         bounds: Rect,
         scrolls: &ScrollOffsetMap,
@@ -862,7 +834,7 @@ impl DisplayPaintOpBuffer<CpuPaintTypes> for CpuPaintOpBuffer {
         self.values
             .GenerateDiscardableImageMap(self, bounds, scrolls, decoding, worklets)
     }
-    fn DetermineIfSolidColor(
+    pub fn DetermineIfSolidColor(
         &self,
         rect: Rect,
         max_ops: i32,
@@ -871,7 +843,7 @@ impl DisplayPaintOpBuffer<CpuPaintTypes> for CpuPaintOpBuffer {
         self.values
             .DetermineIfSolidColor(self, rect, max_ops, offsets)
     }
-    fn EmitTraceSnapshot(
+    pub fn EmitTraceSnapshot(
         &self,
         bounds: Option<Rect>,
         all: &BTreeMap<usize, Rect>,
@@ -879,7 +851,7 @@ impl DisplayPaintOpBuffer<CpuPaintTypes> for CpuPaintOpBuffer {
     ) {
         self.values.TraceSnapshot(self, bounds, all, scrolls)
     }
-    fn ToTraceString(
+    pub fn ToTraceString(
         &self,
         bounds: Option<Rect>,
         all: &BTreeMap<usize, Rect>,
@@ -887,10 +859,10 @@ impl DisplayPaintOpBuffer<CpuPaintTypes> for CpuPaintOpBuffer {
     ) -> String {
         self.values.ToTraceString(self, bounds, all, scrolls)
     }
-    fn TraceRasterBegin(&self, total: usize) -> bool {
+    pub fn TraceRasterBegin(&self, total: usize) -> bool {
         self.values.TraceRasterBegin(total)
     }
-    fn TraceRasterEnd(&self, rastered: usize) {
+    pub fn TraceRasterEnd(&self, rastered: usize) {
         self.values.TraceRasterEnd(rastered)
     }
 }
@@ -1202,18 +1174,6 @@ impl<'a> paint_artifact::cc::paint::paint_op_buffer_iterator::PaintOpView<'a>
         match self {
             Self::Converted(CpuPaintOp::DrawRecord(record)) => record.buffer(),
             _ => None,
-        }
-    }
-}
-impl DisplayPlaybackItem
-    for paint_artifact::cc::paint::paint_op_buffer_iterator::PlaybackItem<CpuPaintOpRef<'_>>
-{
-    fn AdditionalOpCount(&self) -> usize {
-        match self.op {
-            paint_artifact::cc::paint::paint_op_buffer_iterator::FoldedOp::Borrowed(op) => {
-                op.AdditionalOpCount()
-            }
-            paint_artifact::cc::paint::paint_op_buffer_iterator::FoldedOp::OwnedDrawColor { .. } => 0,
         }
     }
 }
