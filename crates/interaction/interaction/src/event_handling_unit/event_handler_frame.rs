@@ -316,6 +316,9 @@ pub struct PageEventHandlerFrameOwners {
     pub host: FrameHostBinding,
     pub controls: Rc<PagePointerScrollControlOwners>,
     pub handler: Rc<EventHandler>,
+    /// LocalFrame::GetEventHandlerRegistry: the registry the frame's owner
+    /// attached it with (`FrameAttachment::event_handler_registry`).
+    pub event_handler_registry: Rc<crate::events::EventHandlerRegistryTargets>,
     /// The Page's AutoscrollController state (the local root's).
     pub autoscroll: Rc<AutoscrollControllerState>,
     pub mouse: Rc<crate::core::input::mouse_event_manager::MouseEventManagerState>,
@@ -335,6 +338,7 @@ impl PageEventHandlerFrameOwners {
             && Rc::as_ptr(&self.host.host) as *const () == Rc::as_ptr(&other.host.host) as *const ()
             && Rc::ptr_eq(&self.controls, &other.controls)
             && Rc::ptr_eq(&self.handler, &other.handler)
+            && Rc::ptr_eq(&self.event_handler_registry, &other.event_handler_registry)
             && Rc::ptr_eq(&self.autoscroll, &other.autoscroll)
             && Rc::ptr_eq(&self.mouse, &other.mouse)
             && Rc::ptr_eq(&self.page, &other.page)
@@ -715,6 +719,9 @@ impl<'scope> EventHandlerFrame<'scope> for PageEventHandlerFrame {
     }
     fn Handler(&self) -> Rc<EventHandler> {
         self.owners.handler.clone()
+    }
+    fn GetEventHandlerRegistry(&self) -> &Rc<crate::events::EventHandlerRegistryTargets> {
+        &self.owners.event_handler_registry
     }
     fn HitTesting(&self) -> &dyn EventHandlerHitTest {
         &self.hit

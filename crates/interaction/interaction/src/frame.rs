@@ -1264,12 +1264,6 @@ impl<'a> Interaction<'a> {
     ) -> Rc<crate::event_dispatch_unit::dom_event::DomEventTargets> {
         self.units.event_dispatch.DispatchState(document).Targets()
     }
-    pub(crate) fn NativeDispatchState(
-        &self,
-        document: &InteractionDocument,
-    ) -> Rc<crate::event_dispatch_unit::dispatcher::PageDispatchState> {
-        self.units.event_dispatch.DispatchState(document)
-    }
     /// Constructs the no-submitter source entry list and synchronously emits
     /// formdata with the same native data owner. Missing layout/payload facts
     /// are explicit admission results; submission scheduling remains separate.

@@ -344,7 +344,6 @@ impl TypingSelection for ImeTypingSelection {
 #[derive(Default)]
 pub struct ImeTypingState {
     pub text_suggestion: crate::core::editing::text_suggestion_controller::TextSuggestionControllerState,
-    pub text_suggestion_host: RefCell<Option<Rc<dyn crate::core::editing::text_suggestion_controller::TextSuggestionHost>>>,
     pub editor: Rc<NativeEditorState>,
     pub typing: TypingCommand<ImeTypingSelection>,
     markers: RefCell<

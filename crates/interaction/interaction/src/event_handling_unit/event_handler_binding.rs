@@ -25,6 +25,9 @@ pub struct PageEventHandlerSource {
     pub(crate) chrome: Rc<dyn ChromeClient>,
     /// LocalFrame::GetFrameScheduler(): its task runners and clocks.
     pub(crate) scheduler: Rc<dyn FrameScheduler>,
+    /// LocalFrame::GetEventHandlerRegistry (local_frame.h
+    /// event_handler_registry_), as the frame's owner attached it.
+    pub(crate) event_handler_registry: Rc<crate::events::EventHandlerRegistryTargets>,
 }
 
 impl PageEventHandlerSource {
@@ -364,17 +367,13 @@ impl<'scope> BindingRegistry<'scope> {
                 .SourceOf(&local_root_identity)
                 .ok_or(InteractionError::DetachedFrame)?
         };
-        // Source: event_handler.cc:269-302, in member order. A child frame
-        // shares its local root's EventHandlerRegistry (the constructor's
-        // IsLocalRoot() branch).
+        // Source: event_handler.cc:269-302, in member order.
         // The frame's own EventHandler, constructed once over these owners;
-        // its managers are the frame's own.
+        // its managers are the frame's own. It reaches the frame's
+        // EventHandlerRegistry through its LocalFrame below.
         let handler = stage.units.event_handling.EventHandler(EventHandlerMembers {
             frame_identity: identity.clone(),
             timers,
-            event_handler_registry: local_root_source
-                .interaction
-                .NativeDispatchState(&local_root_source.document),
             scroll_manager: scroll.ScrollManager(),
             scroll_routing: routing.clone(),
             managers,
@@ -389,6 +388,7 @@ impl<'scope> BindingRegistry<'scope> {
             host: frame_host.clone(),
             controls: pointer_binding.controls.clone(),
             handler: handler.clone(),
+            event_handler_registry: source.event_handler_registry.clone(),
             autoscroll: stage.units.event_handling.AutoscrollController(),
             mouse: owners.mouse.clone(),
             page: stage.units.event_handling.Page(),
