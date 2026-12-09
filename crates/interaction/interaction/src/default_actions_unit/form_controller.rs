@@ -101,8 +101,12 @@ impl dom::form_controller::DocumentFormController for PageFormController {
             }
         }
     }
+    /// Document::SetParsingState (document.cc:4785-4789): the restore task
+    /// is posted only when history supplied control states to restore.
     fn DocumentFinishedParsing(&self) {
-        self.controller.ScheduleRestore();
+        if self.controller.HasControlStates() {
+            self.controller.ScheduleRestore();
+        }
     }
     fn WillDeleteForm(&self, node: u64) {
         self.controller.WillDeleteForm(node);
