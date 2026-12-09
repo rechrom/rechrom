@@ -208,6 +208,13 @@ fn run_delayed_task_worker(
 pub trait Executor: Send + Sync {
     fn execute(&self, task: Task) -> io::Result<()>;
     fn execute_after(&self, delay: Duration, task: Task) -> io::Result<()>;
+    /// True when `execute` runs the task on the caller's stack before
+    /// returning. Such an executor has no run loop of its own, so a sequence
+    /// owner above it must hold delayed tasks and run them on a later turn
+    /// instead of blocking the poster.
+    fn is_inline(&self) -> bool {
+        false
+    }
 }
 #[derive(Default)]
 pub struct InlineExecutor;
@@ -221,6 +228,10 @@ impl Executor for InlineExecutor {
         std::thread::sleep(delay);
         task();
         Ok(())
+    }
+
+    fn is_inline(&self) -> bool {
+        true
     }
 }
 /// Platform implementation. Embedders can replace this with a pool or scheduler.

@@ -23,9 +23,7 @@ impl CompositorExecutor for PageCompositorExecutor {
 
     fn ExecuteAfter(&self, delay: CompositorTimeDelta, task: Box<dyn FnOnce() + Send>) {
         let delay = delay.InMicroseconds().max(0) as u64;
-        let _ = self
-            .executor
-            .execute_after(std::time::Duration::from_micros(delay), task);
+        self.PostDelayed(std::time::Duration::from_micros(delay), task);
     }
 
     fn RunsTasksInCurrentSequence(&self) -> bool {

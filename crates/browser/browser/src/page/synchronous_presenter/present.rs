@@ -198,6 +198,8 @@ impl SynchronousPresenter {
         if std::mem::replace(&mut self.draining_proxy_tasks, true) {
             return Ok(());
         }
+        // A turn of the impl sequence: delayed tasks now due run first.
+        self.clock.RunDueDelayedTasks();
         let result = (|| -> io::Result<()> {
             loop {
                 if let Some(task) = self.to_main.TakeTask() {
@@ -419,6 +421,7 @@ impl SynchronousPresenter {
         host: &LayerTreeView,
         client: &mut WidgetClient<'_>,
     ) -> io::Result<CompositorWheelResult> {
+        self.clock.RunDueDelayedTasks();
         let input_frame_pump = std::mem::take(&mut self.input_frame_pump_pending);
         let output = self
             .compositor

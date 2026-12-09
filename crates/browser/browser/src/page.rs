@@ -92,13 +92,20 @@ struct PageCompositorExecutor {
     executor: Arc<dyn executor::Executor>,
     origin: std::time::Instant,
     sequence: std::thread::ThreadId,
+    /// Delayed tasks of an inline sequence (a Page without compositor
+    /// threads), with their due time. A delayed post never blocks the poster
+    /// (base::TaskRunner::PostDelayedTask); the task runs on the first
+    /// sequence turn at or after its due time (`RunDueDelayedTasks`).
+    delayed: Option<std::sync::Mutex<Vec<(std::time::Instant, Box<dyn FnOnce() + Send>)>>>,
 }
 impl PageCompositorExecutor {
     fn new(executor: Arc<dyn executor::Executor>) -> Self {
+        let delayed = executor.is_inline().then(Default::default);
         Self {
             executor,
             origin: std::time::Instant::now(),
             sequence: std::thread::current().id(),
+            delayed,
         }
     }
 
@@ -109,7 +116,42 @@ impl PageCompositorExecutor {
 
     /// Posts `task` to the sequence this executor runs.
     fn Execute(&self, task: Box<dyn FnOnce() + Send>) {
+        self.RunDueDelayedTasks();
         let _ = self.executor.execute(task);
+    }
+
+    /// Posts `task` to run on this sequence after `delay`.
+    fn PostDelayed(&self, delay: std::time::Duration, task: Box<dyn FnOnce() + Send>) {
+        match &self.delayed {
+            Some(_) if delay.is_zero() => self.Execute(task),
+            Some(delayed) => delayed
+                .lock()
+                .unwrap()
+                .push((std::time::Instant::now() + delay, task)),
+            None => {
+                let _ = self.executor.execute_after(delay, task);
+            }
+        }
+    }
+
+    /// One turn of an inline sequence: runs, in due order, the delayed tasks
+    /// whose time has come. Tasks they post wait for the next turn.
+    fn RunDueDelayedTasks(&self) {
+        let Some(delayed) = &self.delayed else {
+            return;
+        };
+        let now = std::time::Instant::now();
+        let mut due = {
+            let mut pending = delayed.lock().unwrap();
+            let (due, waiting): (Vec<_>, Vec<_>) =
+                std::mem::take(&mut *pending).into_iter().partition(|(at, _)| *at <= now);
+            *pending = waiting;
+            due
+        };
+        due.sort_by_key(|(at, _)| *at);
+        for (_, task) in due {
+            let _ = self.executor.execute(task);
+        }
     }
 
     /// Convert an Instant into cc's one absolute TimeTicks domain without
