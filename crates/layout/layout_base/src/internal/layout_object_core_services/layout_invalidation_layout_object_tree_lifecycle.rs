@@ -39,8 +39,35 @@ impl LayoutObject {
 
 // cpp: layoutng/internal/layout_object_core_services.cc:205-217
 #[inline(never)]
+// Source: core/layout/layout_object.cc, anonymous-namespace
+// CalculateCanTraversePhysicalFragments.
+fn CalculateCanTraversePhysicalFragments(object: &LayoutObject) -> bool {
+    // The NG paint system currently doesn't support replaced content.
+    if object.IsLayoutReplaced() {
+        return false;
+    }
+    // Text controls have LayoutObject logic that a fragment-tree traversal
+    // for hit-testing would miss.
+    if object.IsTextControl() {
+        return false;
+    }
+    // Table columns don't generate fragments.
+    if object.IsLayoutTableCol() {
+        return false;
+    }
+    // SVG objects handle their own rendering, except SVG block containers
+    // (foreignObject, text), which the regular layout engine handles.
+    if object.IsSVG() && !object.IsLayoutBlock() {
+        return false;
+    }
+    true
+}
+
 pub(super) fn LayoutObjectInsertedIntoTreeBase(object: &mut LayoutObject) {
     object.CheckIsNotDestroyed();
+    // Source: core/layout/layout_object.cc LayoutObject::InsertedIntoTree.
+    let can_traverse = CalculateCanTraversePhysicalFragments(object);
+    object.SetCanTraversePhysicalFragments(can_traverse);
     let parent = object.Parent();
     if !parent.is_null() {
         // Source: core/layout/layout_object.cc:4136-4153. Keep our layer
