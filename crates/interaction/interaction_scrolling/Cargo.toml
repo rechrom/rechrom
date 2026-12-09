@@ -10,8 +10,8 @@ style_values = { path = "../../base/style_values" }
 gfx = { path = "../../base/gfx" }
 scroll_animation = { path = "../../compositor/scroll_animation" }
 scroll_snap = { path = "../../compositor/scroll_snap" }
-foundation = { path = "../../base" }
-dom = { path = "../../dom" }
+foundation = { path = "../../base/foundation" }
+dom = { path = "../../dom/dom" }
 layout = { path = "../../layout/layout" }
 layout_style = { path = "../../layout/layout_style" }
 interaction_event_dispatch = { path = "../interaction_event_dispatch" }

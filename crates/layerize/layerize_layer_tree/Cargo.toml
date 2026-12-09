@@ -34,7 +34,7 @@ skia = { path = "../../base/skia" }
 # Blink platform/graphics/paint values: the ForeignLayer interface, the
 # ScrollbarDisplayItem values and cc paint value types.
 paint_artifact = { path = "../../paint/paint_artifact" }
-foundation = { path = "../../base" }
+foundation = { path = "../../base/foundation" }
 browser_tracing = { path = "../../base/tracing" }
 serde_json = "1"
 # Paint metric sampler seed of the Skia paint platform (runtime/paint/services.rs).

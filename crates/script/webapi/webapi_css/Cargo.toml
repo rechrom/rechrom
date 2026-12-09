@@ -15,13 +15,13 @@ style_values = { path = "../../../base/style_values" }
 weborigin = { path = "../../../base/weborigin" }
 javascript = { path = "../../javascript" }
 webapi_bindings = { path = "../webapi_bindings" }
-dom = { path = "../../../dom" }
+dom = { path = "../../../dom/dom" }
 cssom = { path = "../../../dom/cssom" }
 # ComputedStyle values, CSSOM declaration parsing/serialization, the
 # CSSOM execution context and Style's SelectorQuery service.
 style = { path = "../../../style/style" }
 css_parser = { path = "../../../dom/css_parser", features = ["tokenizer", "color_parser"] }
-foundation = { path = "../../../base" }
+foundation = { path = "../../../base/foundation" }
 browser_tracing = { path = "../../../base/tracing" }
 
 # idl/ holds Chromium's pinned .idl files (third_party/blink/renderer/core/css

@@ -10,5 +10,5 @@ publish = false
 # aspect ratio and initial letter. A value root above foundation (wtf, heap)
 # and gfx; Style, Layout, Paint, DOM and Interaction name it directly.
 [dependencies]
-foundation = { path = ".." }
+foundation = { path = "../foundation" }
 gfx = { path = "../gfx" }

@@ -13,7 +13,7 @@ canvas_resource = { path = "../../graphics/canvas/canvas_resource" }
 compositor_animation = { path = "../compositor_animation" }
 compositor_tree = { path = "../compositor_tree" }
 compositor_values = { path = "../compositor_values" }
-foundation = { path = "../../base" }
+foundation = { path = "../../base/foundation" }
 image_resource = { path = "../../base/image_resource" }
 paint_input_types = { path = "../../layout/paint_input_types" }
 paint_artifact = { path = "../../paint/paint_artifact" }

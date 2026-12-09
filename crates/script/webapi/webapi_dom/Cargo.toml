@@ -13,8 +13,8 @@ edition = "2021"
 gfx = { path = "../../../base/gfx" }
 javascript = { path = "../../javascript" }
 webapi_bindings = { path = "../webapi_bindings" }
-dom = { path = "../../../dom" }
-foundation = { path = "../../../base" }
+dom = { path = "../../../dom/dom" }
+foundation = { path = "../../../base/foundation" }
 browser_tracing = { path = "../../../base/tracing" }
 # Native IntersectionObserver / ResizeObserver value roots under the
 # script observers (`observers`, wave B2 prepared).

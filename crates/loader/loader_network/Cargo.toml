@@ -7,7 +7,7 @@ edition = "2021"
 weborigin = { path = "../../base/weborigin" }
 navigation_history = { path = "../../base/navigation_history" }
 fileapi = { path = "../../script/webapi/fileapi" }
-foundation = { path = "../../base" }
+foundation = { path = "../../base/foundation" }
 browser_tracing = { path = "../../base/tracing" }
 base64 = "0.22"
 bytes = "1"

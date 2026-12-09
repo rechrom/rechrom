@@ -45,7 +45,7 @@ draw-property calculation, and impl scrolling. It does not own PaintArtifact
 production or layerization, a concrete pixel backend, Viz aggregation, render
 targets, presentation, platform graphics APIs, or OS threads.
 
-Package classes (guarded by `crates/layerize/tests/layerize_boundary.rs`
+Package classes (guarded by `crates/layerize/layerize/tests/layerize_boundary.rs`
 and `tools/crate_ladder` `compositor_three_doors`):
 
 - cc shared roots: `scroll_snap`, `scroll_animation`, `compositor_tree` (cc

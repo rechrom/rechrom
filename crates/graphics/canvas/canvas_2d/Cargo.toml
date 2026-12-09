@@ -7,4 +7,4 @@ edition = "2021"
 gfx = { path = "../../../base/gfx" }
 canvas_record = { path = "../canvas_record" }
 canvas_resource = { path = "../canvas_resource" }
-foundation = { path = "../../../base" }
+foundation = { path = "../../../base/foundation" }

@@ -12,7 +12,7 @@ dom_values = { path = "../../base/dom_values" }
 style_values = { path = "../../base/style_values" }
 # CanvasDocumentIdentity of the canvas child records an artifact retains.
 canvas_record = { path = "../../graphics/canvas/canvas_record" }
-foundation = { path = "../../base" }
+foundation = { path = "../../base/foundation" }
 image_resource = { path = "../../base/image_resource" }
 paint_input_types = { path = "../../layout/paint_input_types" }
 scroll_snap = { path = "../../compositor/scroll_snap" }

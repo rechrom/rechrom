@@ -9,7 +9,7 @@ style_values = { path = "../../base/style_values" }
 gfx = { path = "../../base/gfx" }
 browser_tracing = { path = "../../base/tracing" }
 font_engine = { path = "../../text/font_engine" }
-foundation = { path = "../../base" }
+foundation = { path = "../../base/foundation" }
 image_resource = { path = "../../base/image_resource" }
 layout_style = { path = "../../layout/layout_style" }
 # ComputedStyle -> paint-value conversions PrePaint runs when a property node

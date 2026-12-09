@@ -1,0 +1,73 @@
+[package]
+name = "browser"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+platform = { path = "../platform" }
+dom_values = { path = "../../base/dom_values" }
+style_values = { path = "../../base/style_values" }
+weborigin = { path = "../../base/weborigin" }
+gfx = { path = "../../base/gfx" }
+serde_json = "1"
+intersection_observer = { path = "../../script/webapi/intersection_observer" }
+navigation_history = { path = "../../base/navigation_history" }
+scroll_animation = { path = "../../compositor/scroll_animation" }
+# cc value roots the document side names (element ids, scroll sources,
+# geometry, the input-queue messages).
+compositor_values = { path = "../../compositor/compositor_values" }
+compositor_tree = { path = "../../compositor/compositor_tree" }
+viz_common = { path = "../../viz/viz_common" }
+cc_paint = { path = "../../compositor/cc_paint" }
+fileapi = { path = "../../script/webapi/fileapi" }
+getrandom = "0.4"
+canvas = { path = "../../graphics/canvas/canvas" }
+icu = { path = "../../base/icu" }
+url_formatter = { path = "../url_formatter" }
+resize_observer = { path = "../../script/webapi/resize_observer" }
+event_loop = { path = "../event_loop" }
+executor = { path = "../../base/executor" }
+animation = { path = "../../animation" }
+style = { path = "../../style/style" }
+browser_tracing = { path = "../../base/tracing" }
+url = "2"
+document_resources = { path = "../document_resources" }
+document = { path = "../document" }
+loader = { path = "../../loader/loader" }
+script_runner = { path = "../../script/script_runner" }
+interaction = { path = "../../interaction/interaction" }
+cssom = { path = "../../dom/cssom" }
+dom = { path = "../../dom/dom" }
+html_parser = { path = "../../loader/html_parser" }
+javascript = { path = "../../script/javascript" }
+webapi = { path = "../../script/webapi/webapi" }
+image_decoders = { path = "../../loader/image_decoders" }
+document_image = { path = "../document_image" }
+image_resource = { path = "../../base/image_resource" }
+layout = { path = "../../layout/layout", default-features = false }
+layout_style = { path = "../../layout/layout_style" }
+paint = { path = "../../paint/paint" }
+paint_skia = { path = "../../paint/paint_skia" }
+renderer = { path = "../../renderer/renderer" }
+renderer_skia = { path = "../../renderer/renderer_skia" }
+raster = { path = "../../graphics/raster" }
+foundation = { path = "../../base/foundation" }
+web_font = { path = "../../text/web_font" }
+font_engine = { path = "../../text/font_engine" }
+compositor = { path = "../../compositor/compositor" }
+layerize = { path = "../../layerize/layerize" }
+viz = { path = "../../viz/viz" }
+
+[dev-dependencies]
+loader = { path = "../../loader/loader", features = ["test_support"] }
+# The integration tests render through the in-Page presenter.
+browser = { path = ".", features = ["synchronous_presenter"] }
+
+[features]
+default = ["inline_layout"]
+inline_layout = ["layout/inline_layout"]
+webgl_vertical_slice = ["webapi/webgl_vertical_slice"]
+# The in-process compositor, Viz and Renderer the browser tests and
+# RenderHtml present through. Production embeddings drive the compositor
+# themselves and leave it off.
+synchronous_presenter = []

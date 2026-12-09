@@ -8,7 +8,7 @@ browser_tracing = { path = "../../base/tracing" }
 # The node tree below Layout (`dom_node`), named `dom` in source; Style no
 # longer sits above Layout through the LayoutTreeBuilder host.
 dom = { package = "dom_node", path = "../../dom/dom_node" }
-foundation = { path = "../../base" }
+foundation = { path = "../../base/foundation" }
 style_model = { path = "../style_model" }
 
 [dev-dependencies]

@@ -6,4 +6,4 @@ publish = false
 
 [dependencies]
 gfx = { path = "../../base/gfx" }
-foundation = { path = "../../base" }
+foundation = { path = "../../base/foundation" }

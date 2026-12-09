@@ -15,7 +15,7 @@ weborigin = { path = "../../../base/weborigin" }
 loader = { path = "../../../loader/loader" }
 style = { path = "../../../style/style" }
 browser_tracing = { path = "../../../base/tracing" }
-foundation = { path = "../../../base" }
+foundation = { path = "../../../base/foundation" }
 interaction = { path = "../../../interaction/interaction" }
 navigation_history = { path = "../../../base/navigation_history" }
 fileapi = { path = "../fileapi" }
@@ -35,12 +35,12 @@ webapi_html = { path = "../webapi_html" }
 # Blink core/css bindings: CSSStyleDeclaration, CSSStyleSheet, SelectorQuery,
 # FontFaceSet (crates/script/webapi/README.md).
 webapi_css = { path = "../webapi_css" }
-dom = { path = "../../../dom" }
+dom = { path = "../../../dom/dom" }
 getrandom = "0.4"
 # Platform Path value services (Blink platform/geometry/path.cc
 # Path::length for SVGGeometryElement.getTotalLength).
 paint_skia = { path = "../../../paint/paint_skia" }
-canvas = { path = "../../../graphics/canvas" }
+canvas = { path = "../../../graphics/canvas/canvas" }
 # Blink modules/canvas, modules/webgl and modules/webgpu bindings
 # (crates/script/webapi/README.md).
 webapi_canvas = { path = "../webapi_canvas" }

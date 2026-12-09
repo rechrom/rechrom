@@ -16,7 +16,7 @@ cssom = { path = "../../dom/cssom" }
 dom = { package = "dom_node", path = "../../dom/dom_node" }
 font_engine = { path = "../../text/font_engine" }
 text_break = { path = "../../text/text_break" }
-foundation = { path = "../../base" }
+foundation = { path = "../../base/foundation" }
 layout_style = { path = "../../layout/layout_style" }
 layout_style_paint = { path = "../../layout/layout_style_paint" }
 paint_input_types = { path = "../../layout/paint_input_types" }

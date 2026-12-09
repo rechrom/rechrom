@@ -21,14 +21,14 @@ interaction_output = { path = "../interaction_output" }
 # Blink editing reads and edits the live DOM arena directly (markup
 # serialization, fragment creation); Layout facts stay behind the remaining
 # editing interfaces.
-dom = { path = "../../dom" }
+dom = { path = "../../dom/dom" }
 # EditingAttributeValue keeps the compiled inline style Element stores.
 cssom = { path = "../../dom/cssom" }
 # EditingStyle reads the frame's computed style (core/editing/editing_style.cc
 # ElementIsStyledSpanOrHTMLEquivalent) through style::editing_style.
 style = { path = "../../style/style" }
 
-foundation = { path = "../../base" }
+foundation = { path = "../../base/foundation" }
 font_engine = { path = "../../text/font_engine" }
 text_break = { path = "../../text/text_break" }
 

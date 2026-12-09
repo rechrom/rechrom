@@ -11,10 +11,10 @@ gfx = { path = "../../base/gfx" }
 base64 = "0.22"
 navigation_history = { path = "../../base/navigation_history" }
 fileapi = { path = "../../script/webapi/fileapi" }
-foundation = { path = "../../base" }
+foundation = { path = "../../base/foundation" }
 # Node and Window EventTargets name nodes of the live DOM owner
 # (core/dom/events/node_event_targets.rs).
-dom = { path = "../../dom" }
+dom = { path = "../../dom/dom" }
 interaction_input = { path = "../interaction_input" }
 # WebDragData / DragImageBitmap / DragDataFile, the ChromeClient drag values
 # (re-exported by core/clipboard).

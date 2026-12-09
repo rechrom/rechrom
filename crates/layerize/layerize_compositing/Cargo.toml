@@ -17,10 +17,10 @@ cc_paint = { path = "../../compositor/cc_paint" }
 compositor_tree = { path = "../../compositor/compositor_tree" }
 compositor_values = { path = "../../compositor/compositor_values" }
 # The PaintArtifact handoff (boundary 5): display items and chunks.
-paint = { path = "../../paint" }
+paint = { path = "../../paint/paint" }
 # Property nodes, GeometryMapper, PaintRect, clip paths and cc/paint values.
 paint_artifact = { path = "../../paint/paint_artifact" }
 paint_input_types = { path = "../../layout/paint_input_types" }
-foundation = { path = "../../base" }
+foundation = { path = "../../base/foundation" }
 browser_tracing = { path = "../../base/tracing" }
 serde_json = "1"

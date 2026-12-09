@@ -1,0 +1,27 @@
+[package]
+name = "renderer_skia"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+browser_tracing = { path = "../../base/tracing" }
+renderer = { path = "../renderer" }
+bytemuck = "1.24"
+viz_common = { path = "../../viz/viz_common" }
+# ui/gfx values.
+gfx = { path = "../../base/gfx" }
+# cc/base MathUtil: software_renderer.cc includes cc/base/math_util.h
+# (components/viz/service/BUILD.gn depends on //cc/base).
+cc_base = { path = "../../compositor/cc_base" }
+foundation = { path = "../../base/foundation" }
+skia = { path = "../../base/skia" }
+paint_artifact = { path = "../../paint/paint_artifact" }
+viz = { path = "../../viz/viz" }
+raster = { path = "../../graphics/raster" }
+
+[dev-dependencies]
+
+[features]
+default = []
+compose_work_profile = []
+metal_surface = ["skia/browser_gpu_metal"]

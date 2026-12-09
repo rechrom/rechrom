@@ -11,7 +11,7 @@ intersection_observer = { path = "../../script/webapi/intersection_observer" }
 resize_observer = { path = "../../script/webapi/resize_observer" }
 scroll_snap = { path = "../../compositor/scroll_snap" }
 browser_tracing = { path = "../../base/tracing" }
-foundation = { path = "../../base" }
+foundation = { path = "../../base/foundation" }
 font_engine = { path = "../../text/font_engine" }
 text_break = { path = "../../text/text_break" }
 layout_geometry = { path = "../layout_geometry" }

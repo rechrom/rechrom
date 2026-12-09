@@ -8,7 +8,7 @@ style_values = { path = "../../base/style_values" }
 weborigin = { path = "../../base/weborigin" }
 gfx = { path = "../../base/gfx" }
 browser_tracing = { path = "../../base/tracing" }
-foundation = { path = "../../base" }
+foundation = { path = "../../base/foundation" }
 layout_style = { path = "../../layout/layout_style" }
 style_model = { path = "../style_model" }
 url = "2"

@@ -5,7 +5,7 @@ edition = "2021"
 
 [dependencies]
 style_values = { path = "../../base/style_values" }
-foundation = { path = "../../base" }
+foundation = { path = "../../base/foundation" }
 
 [dev-dependencies]
 css_parser = { path = "../css_parser", features = ["tokenizer"] }

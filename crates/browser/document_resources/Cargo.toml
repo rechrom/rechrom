@@ -9,9 +9,9 @@ weborigin = { path = "../../base/weborigin" }
 browser_tracing = { path = "../../base/tracing" }
 cssom = { path = "../../dom/cssom" }
 loader = { path = "../../loader/loader" }
-dom = { path = "../../dom" }
+dom = { path = "../../dom/dom" }
 font_engine = { path = "../../text/font_engine" }
-foundation = { path = "../../base" }
+foundation = { path = "../../base/foundation" }
 html_parser = { path = "../../loader/html_parser" }
 image_resource = { path = "../../base/image_resource" }
 javascript = { path = "../../script/javascript" }

@@ -1,0 +1,14 @@
+[package]
+name = "viz"
+version = "0.0.1"
+edition = "2021"
+
+# components/viz/service over the components/viz/common frame values and the
+# ui/gfx values; Viz names no cc package except cc/base (MathUtil), which
+# components/viz/service/BUILD.gn also depends on (surface_aggregator.cc
+# includes cc/base/math_util.h).
+
+[dependencies]
+viz_common = { path = "../viz_common" }
+gfx = { path = "../../base/gfx" }
+cc_base = { path = "../../compositor/cc_base" }

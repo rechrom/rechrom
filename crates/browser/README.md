@@ -22,7 +22,7 @@ then set Page's own flags. It is deleted (C4, below); the ladder test
 - Invalidation detail stays in the owner's own dirty state, as Blink's
   Document / StyleEngine / LayoutObject / ScrollableArea mark it.
 - The only value returned to Page is `foundation::LifecycleInvalidation`
-  (crates/base/src/lifecycle_invalidation.rs). Page merges it into its
+  (crates/base/foundation/src/lifecycle_invalidation.rs). Page merges it into its
   lifecycle flags; it never re-derives the owner's decision.
 - An `Apply(XMutation)` exists per engine only at the Page boundary for
   external inputs (resources, viewport, scroll, animation tick), as a thin
@@ -71,9 +71,9 @@ memory cache and font catalog that Layout reads).
   3, VideoFrameChanged 3, DocumentImageFrameChanged 5,
   DocumentImageIntrinsicSizeChanged 4, FontResourceReady 2,
   FontFaceResourceChanged 4, ResourceLoadFailed 7, plus 2 wrapper uses).
-- Tests: 21 files (crates/browser/src/{page_tests, page_resource_tests,
+- Tests: 21 files (crates/browser/browser/src/{page_tests, page_resource_tests,
   streaming_page_tests, page/layout_output_tests}.rs,
-  crates/browser/tests/*.rs x16, document_resources loading_tests.rs), about
+  crates/browser/browser/tests/*.rs x16, document_resources loading_tests.rs), about
   95 names, mostly `page.Apply(PageMutation::DOMMutation(..))`.
 - Cargo dependents: browser, document_resources, apps/rechrom.
 - Name clashes that are not this enum and stay: `cssom::CSSOMMutation`

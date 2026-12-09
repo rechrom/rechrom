@@ -207,7 +207,7 @@ document complete before it emits `LoadFinished`, and it reads
 `LoadEventDelayCount` from the committed document directly.
 
 The browser routes these effects in one place, `RouteLoaderEffects`
-(`crates/browser/src/page/opening.rs`), for both hosts: `PageLoaderHost`
+(`crates/browser/browser/src/page/opening.rs`), for both hosts: `PageLoaderHost`
 (main frame) and `FrameLoaderHost` (subframes).
 
 For the main frame, Page binds its current Document's DOM owner with

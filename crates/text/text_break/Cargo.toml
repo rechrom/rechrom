@@ -7,7 +7,7 @@ edition = "2021"
 # character properties, hyphenation and LayoutLocale. A platform root below
 # font_engine (platform/fonts depends on platform/text).
 [dependencies]
-foundation = { path = "../../base" }
+foundation = { path = "../../base/foundation" }
 icu = { path = "../../base/icu" }
 icu_properties = "2.3"
 # LayoutLocale caches hb_language (layout_locale.cc:62-66).

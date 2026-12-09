@@ -6,7 +6,7 @@ edition = "2021"
 [dependencies]
 style_values = { path = "../../base/style_values" }
 gfx = { path = "../../base/gfx" }
-foundation = { path = "../../base" }
+foundation = { path = "../../base/foundation" }
 font_engine = { path = "../../text/font_engine" }
 layout_base = { path = "../layout_base" }
 # block_inline_layout.rs (Chromium layoutng_block/block_inline_layout.cc)
@@ -16,7 +16,7 @@ layout_geometry = { path = "../layout_geometry" }
 layout_style = { path = "../layout_style" }
 
 [dev-dependencies]
-paint = { path = "../../paint" }
+paint = { path = "../../paint/paint" }
 raster = { path = "../../graphics/raster" }
 
 [features]

@@ -1,0 +1,605 @@
+#![allow(non_snake_case, non_upper_case_globals)]
+
+use layout::values::{ConstraintSpace, OverscrollType, Size, ViewportGeometry};
+use layout::values::{ControlThemeMetrics, IntSize, ScrollbarThemeMetrics};
+use layout::LayoutRegistry;
+pub use layout::LayoutEngine;
+use std::cell::RefCell;
+use std::io;
+#[cfg(any(test, feature = "synchronous_presenter"))]
+use std::path::Path;
+
+pub mod dom_mutation;
+mod form_submission;
+mod image_bitmap_service;
+#[cfg(test)]
+mod incremental_style_tests;
+mod markup_sanitization;
+pub mod page;
+#[cfg(test)]
+mod page_parser_invalidation_tests;
+#[cfg(test)]
+mod page_resource_tests;
+#[cfg(test)]
+mod page_tests;
+pub mod paint_artifact_raster;
+mod plugin_registry;
+#[cfg(test)]
+mod svg_image_tests;
+#[cfg(test)]
+mod table_layout_tests;
+#[cfg(test)]
+mod test_thread;
+
+
+// Shared Layout registry; missing source package slots retain source
+// capability errors, and are not replaced with generic boxes.
+pub fn CreateLayoutRegistry() -> LayoutRegistry {
+    layout::CreateLayoutRegistry(layout::LayoutPlatformServices {
+        svg_shape_path: Some(paint_skia::svg_shape_path::CreateSvgShapePath),
+        shape_coverage: Some(&paint_skia::shape_coverage::SkiaShapeCoverageRasterizer),
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn installed_layout_algorithms_keep_their_performance_owner() {
+    let registry = CreateLayoutRegistry();
+    let entries = [
+        ("block", registry.algorithms.block, "layout_algo_block"),
+        ("flex", registry.algorithms.flex, "layout_algo_flex"),
+        ("grid", registry.algorithms.grid, "layout_algo_grid"),
+        ("table", registry.algorithms.table, "layout_algo_table"),
+        (
+            "table_row",
+            registry.algorithms.table_row,
+            "layout_algo_table",
+        ),
+        (
+            "table_section",
+            registry.algorithms.table_section,
+            "layout_algo_table",
+        ),
+        (
+            "replaced",
+            registry.algorithms.replaced,
+            "layout_algo_replaced",
+        ),
+        (
+            "fieldset",
+            registry.algorithms.fieldset,
+            "layout_algo_forms",
+        ),
+        (
+            "multicol",
+            registry.algorithms.multicol,
+            "layout_algo_multicol",
+        ),
+    ];
+    for (slot, entry, owner) in entries {
+        assert_eq!(entry.performance_owner, Some(owner), "{slot} owner");
+        assert!(entry.layout.is_some(), "{slot} layout entry");
+        assert!(entry.measure.is_some(), "{slot} measure entry");
+    }
+
+    let mut support_owners = vec![
+        (
+            "table_support",
+            registry.algorithms.table_support.performance_owner,
+            "layout_algo_table",
+        ),
+        (
+            "float_support",
+            registry.algorithms.float_support.performance_owner,
+            "layout_algo_float",
+        ),
+        (
+            "replaced_sizing",
+            registry.algorithms.replaced_sizing.performance_owner,
+            "layout_algo_replaced",
+        ),
+        (
+            "list_support",
+            registry.algorithms.list_support.performance_owner,
+            "layout_algo_list",
+        ),
+        (
+            "forms_support",
+            registry.algorithms.forms_support.performance_owner,
+            "layout_algo_forms",
+        ),
+        (
+            "svg_support",
+            registry.algorithms.svg_support.performance_owner,
+            "layout_algo_svg",
+        ),
+    ];
+    #[cfg(feature = "inline_layout")]
+    support_owners.extend([
+        (
+            "inline_support",
+            registry.algorithms.inline_support.performance_owner,
+            "layout_algo_inline",
+        ),
+        (
+            "out_of_flow_support",
+            registry.algorithms.out_of_flow_support.performance_owner,
+            "layout_algo_out_of_flow",
+        ),
+    ]);
+    for (slot, actual, expected) in support_owners {
+        assert_eq!(actual, Some(expected), "{slot} owner");
+    }
+}
+
+/// Assemble an isolated SVG document with the browser's retained UA rules.
+pub fn CreateSVGImageDecoder(registry: &LayoutRegistry) -> document_image::SVGImageDecoder {
+    // The image container replaces this placeholder viewport before Layout.
+    // Reuse the existing immutable browser font/theme inputs rather than the
+    // empty generic ConstraintSpace, which is not a complete browser host.
+    CreateSVGImageDecoderWithConstraints(registry, &CreateBrowserConstraints(0, 0))
+}
+
+/// SVG image documents share the embedding's platform constraints and UA rules,
+/// while retaining their own container, style, layout and paint lifecycle.
+pub fn CreateSVGImageDecoderWithConstraints(
+    registry: &LayoutRegistry,
+    constraints: &ConstraintSpace,
+) -> document_image::SVGImageDecoder {
+    document_image::SVGImageDecoder::new_with_constraints(registry, constraints)
+}
+
+/// Browser-process platform-font backend service. Chromium's
+/// FontPlatformData cache survives Document replacement on the renderer main
+/// thread; the embedding retains this bounded service while each Document
+/// keeps its own FontEngine, selection and layout state.
+pub type BrowserFontBackendFactory = Option<std::sync::Arc<dyn font_engine::embedder::FontBackendFactory>>;
+
+pub fn CreateBrowserFontBackendFactory() -> BrowserFontBackendFactory {
+    #[cfg(any(target_vendor = "apple", windows))]
+    {
+        Some(std::sync::Arc::new(
+            raster::SkiaFontBackendFactory::new(
+                platform::system_font_provider::PlatformFontRenderSettings(),
+            ),
+        ))
+    }
+    #[cfg(not(any(target_vendor = "apple", windows)))]
+    {
+        None
+    }
+}
+
+/// WebThemeEngine::GetSize(kPartScrollbarUpArrow) for the renderer's web
+/// NativeTheme instance (web_theme_engine_default.cc:191-196, also used by
+/// WebThemeEngineMac). Recompute after the host changes the overlay
+/// preference carried by `scrollbar_theme`.
+///
+/// - macOS: the web instance is NativeThemeAura (native_theme.cc:66-68).
+///   kOverlayScrollbar is enabled there in "device" mode
+///   (native_theme_features.cc:15-26,81-89) and the native-UI instance
+///   copies the OS overlay preference onto it (native_theme.cc:89-104,
+///   600-606), so the button width is 10 + 1 for overlay scrollbars
+///   (native_theme_aura.cc:95-110, overlay_scrollbar_constants.h:13-14) and
+///   NativeThemeBase's 15x14 otherwise (native_theme_base.cc:269-271).
+/// - Windows and Linux: IsFluentScrollbarEnabled() is true
+///   (native_theme_features.cc:68-75), so the web instance is
+///   NativeThemeFluent (native_theme.cc:75-84), whose button is always
+///   kScrollbarThickness x kScrollbarButtonSideLength = 15x18
+///   (native_theme_fluent.cc:75-77, native_theme_fluent.h:35-39).
+pub fn UpdateWebNativeThemeScrollbarPartSizes(space: &mut ConstraintSpace) {
+    #[cfg(target_os = "macos")]
+    let up_arrow = {
+        let overlay = space
+            .scrollbar_theme
+            .as_ref()
+            .is_some_and(|theme| theme.uses_overlay_scrollbars);
+        if overlay {
+            IntSize {
+                width: 10 + 1,
+                height: 14,
+            }
+        } else {
+            IntSize {
+                width: 15,
+                height: 14,
+            }
+        }
+    };
+    #[cfg(not(target_os = "macos"))]
+    let up_arrow = IntSize {
+        width: 15,
+        height: 18,
+    };
+    space.control_theme.scrollbar_up_arrow = Some(up_arrow);
+}
+
+/// Host viewport, system fonts and theme inputs shared by Page and isolated-document layout.
+pub fn CreateBrowserConstraints(width: u32, height: u32) -> ConstraintSpace {
+    CreateBrowserConstraintsWithFontBackendFactory(width, height, CreateBrowserFontBackendFactory())
+}
+
+pub fn CreateBrowserConstraintsWithFontBackendFactory(
+    width: u32,
+    height: u32,
+    font_backend_factory: BrowserFontBackendFactory,
+) -> ConstraintSpace {
+    let started = browser_tracing::profile_input()
+        .then(std::time::Instant::now);
+    let mut space = ConstraintSpace::default();
+    // Blink's SimpleFontData and HarfBuzzFace take metrics and advances from
+    // the same SkFont strike used by paint. Keep that host service behind the
+    // existing FontBackendFactory package boundary, but do not recreate its
+    // platform-data cache for every Document navigation.
+    space.font_backend_factory = font_backend_factory;
+    space.available_size = Size {
+        width: f64::from(width),
+        height: f64::from(height),
+    };
+    space.scrollbar_theme = Some(ScrollbarThemeMetrics {
+        auto_thickness: 16,
+        thin_thickness: 14,
+        minimum_thumb_length: 26,
+        has_buttons: false,
+        uses_overlay_scrollbars: true,
+        is_solid_color: false,
+        uses_macos_painted_scrollbars: true,
+        ..ScrollbarThemeMetrics::default()
+    });
+    space.control_theme = ControlThemeMetrics {
+        checkbox: Some(IntSize {
+            width: 13,
+            height: 13,
+        }),
+        radio: Some(IntSize {
+            width: 13,
+            height: 13,
+        }),
+        scrollbar_up_arrow: None,
+    };
+    UpdateWebNativeThemeScrollbarPartSizes(&mut space);
+    space.viewport = Some(ViewportGeometry {
+        size: IntSize {
+            width: width.try_into().expect("viewport width exceeds i32"),
+            height: height.try_into().expect("viewport height exceeds i32"),
+        },
+        overscroll_type: OverscrollType::kTransform,
+        ..ViewportGeometry::default()
+    });
+    // A small immutable emergency face permits speculative layout while the
+    // host resolves actual CSS/platform matches. No installed font catalog is
+    // opened or parsed here; query completion happens before publication.
+    space.fonts = vec![font_engine::description::FontFace {
+        family: "Rechrom Emergency".into(),
+        bytes: font_engine::embedder::SharedFontBytes::from_static(include_bytes!(
+            "../../../../assets/fonts/Roboto-Regular.ttf"
+        )),
+        fallback_role: font_engine::description::FontFallbackRole::kLastResort,
+        ..Default::default()
+    }]
+    .into();
+    space.font_queries = Some(font_engine::system::FontQueryCollector::default());
+    if let Some(started) = started {
+        eprintln!(
+            "browser-constraints-profile width={width} height={height} ms={:.3}",
+            started.elapsed().as_secs_f64() * 1000.0
+        );
+    }
+    space
+}
+
+#[cfg(any(test, feature = "synchronous_presenter"))]
+/// Render inline HTML through the same persistent Page lifecycle as URL
+/// navigation. A hierarchical in-memory document URL preserves the source
+/// URL semantics required by same-document SVG/CSS fragment references.
+pub fn RenderHtml(source: &str, width: u32, height: u32) -> Vec<u8> {
+    let options = loader::network::DefaultURLLoaderOptions::default();
+    let mut loader = loader::network::DefaultURLLoader::new(options.clone())
+        .expect("HTML render URL loader creation failed");
+    let url = "memory://render-html/document.html";
+    loader
+        .RegisterMemoryURL(
+            url.to_owned(),
+            "text/html".to_owned(),
+            source.as_bytes().to_vec(),
+            "utf-8".to_owned(),
+        )
+        .expect("HTML render source registration failed");
+    let mut page = page::OpenUrlWithDefaultLoader(
+        url,
+        width,
+        height,
+        std::rc::Rc::new(RefCell::new(page::NullPageClient::default())),
+        options,
+        loader,
+    )
+    .expect("HTML render navigation failed");
+    page.RunTask().expect("HTML render task failed");
+    RenderPagePng(&mut page, width, height).expect("HTML render presentation failed")
+}
+
+#[cfg(any(test, feature = "synchronous_presenter"))]
+fn RenderPagePng(page: &mut page::Page, width: u32, height: u32) -> io::Result<Vec<u8>> {
+    let mut pixels = vec![0u32; width as usize * height as usize];
+    page.PaintInto(
+        width,
+        height,
+        1.0,
+        &mut pixels,
+        renderer_skia::PixelFormat::Rgba8888,
+        width as usize,
+    )?;
+    // Rgba8888 is packed as host N32 with red in the low byte; serialize the
+    // completed Renderer target into the byte order consumed by PNG encoding.
+    let rgba = pixels
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect::<Vec<_>>();
+    Ok(raster::EncodeRgbaPng(&rgba, width, height))
+}
+
+#[cfg(any(test, feature = "synchronous_presenter"))]
+pub fn RenderFile(path: &Path, width: u32, height: u32) -> io::Result<Vec<u8>> {
+    let path = std::fs::canonicalize(path)?;
+    let url = url::Url::from_file_path(&path).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("cannot convert path to file URL: {}", path.display()),
+        )
+    })?;
+    RenderUrl(url.as_str(), width, height)
+}
+
+#[cfg(any(test, feature = "synchronous_presenter"))]
+pub fn RenderUrl(url: &str, width: u32, height: u32) -> std::io::Result<Vec<u8>> {
+    let mut page = page::OpenUrl(
+        url,
+        width,
+        height,
+        std::rc::Rc::new(RefCell::new(page::NullPageClient::default())),
+    )?;
+    page.RunTask()?;
+    RenderPagePng(&mut page, width, height)
+}
+
+#[cfg(any(test, feature = "synchronous_presenter"))]
+pub fn RenderUrlTranslatedPng(url: &str, width: u32, height: u32) -> io::Result<Vec<u8>> {
+    RenderUrl(url, width, height)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    fn svg_profile_exports_shape_fragments() {
+        // The layout_base `pixel_testdata/algorithm_profiles/svg.html`
+        // profile no longer exists; this inline document keeps its two SVG
+        // shapes (a rect and an ellipse).
+        const SVG_PROFILE: &str = "<!doctype html><html><body style='margin:0'>\
+            <svg width='400' height='320'>\
+            <rect x='10' y='10' width='120' height='80' fill='#123456'/>\
+            <ellipse cx='240' cy='160' rx='80' ry='50' fill='#654321'/>\
+            </svg></body></html>";
+        let directory =
+            std::env::temp_dir().join(format!("rechrom-svg-profile-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let fixture = directory.join("svg.html");
+        std::fs::write(&fixture, SVG_PROFILE).unwrap();
+        let url = url::Url::from_file_path(&fixture).unwrap();
+        let mut page = page::OpenUrl(
+            url.as_str(),
+            400,
+            320,
+            std::rc::Rc::new(RefCell::new(page::NullPageClient::default())),
+        )
+        .unwrap();
+        page.RunTask().unwrap();
+        fn inspect(node: layout::result::PaintFragmentCursor<'_>, shapes: &mut usize) {
+            if node.paint.SvgShape().is_some() {
+                *shapes += 1;
+            }
+            for child in node.Children() {
+                inspect(child, shapes);
+            }
+        }
+        let mut shapes = 0;
+        {
+            let _document_lease = page.LeaseLayoutDocument();
+            let presented = page.CurrentFrame().unwrap();
+            let root =
+                layout::result::PaintFragmentCursor::FromHandle(&presented.fragments);
+            inspect(root, &mut shapes);
+        }
+        assert_eq!(shapes, 2);
+        {
+            use paint::artifact::DisplayItemType;
+            let list = page.CurrentPaintArtifact().unwrap();
+            assert!(list
+                .items
+                .iter()
+                .any(|item| item.r#type == DisplayItemType::kDrawRect));
+            assert!(list
+                .items
+                .iter()
+                .any(|item| item.r#type == DisplayItemType::kDrawEllipse));
+        }
+        drop(page);
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    fn generated_after_clears_nested_floats_like_cpp_reference() {
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/pseudo-clearfix.html");
+        let url = format!("file://{}", fixture.display());
+        let actual = RenderUrlTranslatedPng(&url, 160, 100).unwrap();
+        let reference = include_bytes!("../tests/fixtures/pseudo-clearfix.expected.png");
+        assert_eq!(actual, reference);
+    }
+
+    // Live acceptance probe for the resource path. This site currently
+    // redirects HTTP to HTTPS, links a relative stylesheet, and that
+    // stylesheet refers to a relative image. Keep it ignored in offline CI.
+    #[test]
+    #[ignore = "requires access to the public webtemplate site"]
+    fn live_webtemplate_redirect_relative_css_and_css_resource() {
+        let loader = std::rc::Rc::new(RefCell::new(
+            loader::network::DefaultURLLoader::new(loader::network::DefaultURLLoaderOptions::default())
+                .unwrap(),
+        ));
+        let resources = loader::fetch::ResourceFetcher::new(loader, String::new());
+        let document_response = loader::fetch::RequireResponse(loader::fetch::AwaitResource(
+            &mut resources.Start(loader::network::URLRequest {
+                url: "http://www.cjpj.de/webtemplate.htm".into(),
+                destination: loader::network::RequestDestination::kDocument,
+                ..Default::default()
+            }),
+        ))
+        .unwrap();
+        assert_eq!(document_response.status_code, 200);
+        assert_eq!(
+            document_response.final_url,
+            "https://www.cjpj.de/webtemplate.htm"
+        );
+        let source = loader::document_loader::DecodeText(&document_response).unwrap();
+        let css_href = "./css/simpleweb.css?080526";
+        assert!(source.contains(&format!("href=\"{css_href}\"")));
+        let document = html_parser::html_parser::ParseHTML(&source);
+        assert!((0..document.GetDocument().NodeCount())
+            .any(|index| document.GetDocument().Node(index).IsHTMLElement("main")));
+        let css_url = loader::document_loader::ResolveUrl(&document_response.final_url, css_href).unwrap();
+        assert_eq!(css_url, "https://www.cjpj.de/css/simpleweb.css?080526");
+        resources.SetDocumentURL(document_response.final_url.clone());
+        let css_response = loader::fetch::RequireResponse(loader::fetch::AwaitResource(
+            &mut resources.Start(loader::network::URLRequest {
+                url: css_url,
+                referrer: document_response.final_url.clone(),
+                destination: loader::network::RequestDestination::kStyleSheet,
+                ..Default::default()
+            }),
+        ))
+        .unwrap();
+        assert_eq!(css_response.status_code, 200);
+        assert_eq!(css_response.mime_type, "text/css");
+        let css = loader::document_loader::DecodeText(&css_response).unwrap();
+        assert!(css.contains("url(../images/extlink2.png)"));
+        let image_url =
+            loader::document_loader::ResolveUrl(&css_response.final_url, "../../images/extlink2.png").unwrap();
+        assert_eq!(image_url, "https://www.cjpj.de/images/extlink2.png");
+        let image_response = loader::fetch::RequireResponse(loader::fetch::AwaitResource(
+            &mut resources.Start(loader::network::URLRequest {
+                url: image_url,
+                referrer: css_response.final_url.clone(),
+                destination: loader::network::RequestDestination::kImage,
+                ..Default::default()
+            }),
+        ))
+        .unwrap();
+        assert_eq!(image_response.status_code, 200);
+        assert_eq!(image_response.mime_type, "image/png");
+        assert!(!image_response.body.is_empty());
+    }
+
+    const REFERENCE: &[u8] = include_bytes!("../tests/fixtures/block-only-reference.png");
+    const HTML: &str = include_str!("../tests/fixtures/block-only.html");
+    const VARIANT: &str = include_str!("../tests/fixtures/block-variant.html");
+    const VARIANT_REFERENCE: &[u8] =
+        include_bytes!("../tests/fixtures/block-variant-reference.png");
+    const DEFAULT_MARGIN: &str = include_str!("../tests/fixtures/block-default-margin.html");
+    const DEFAULT_MARGIN_REFERENCE: &[u8] =
+        include_bytes!("../tests/fixtures/block-default-margin-reference.png");
+    const SELECTOR: &str = include_str!("../tests/fixtures/block-selector.html");
+    const SELECTOR_REFERENCE: &[u8] =
+        include_bytes!("../tests/fixtures/block-selector-reference.png");
+    const INLINE_STYLE: &str = include_str!("../tests/fixtures/block-inline-style.html");
+    const INLINE_STYLE_REFERENCE: &[u8] =
+        include_bytes!("../tests/fixtures/block-inline-style-reference.png");
+    const SIDE_BORDERS: &str = include_str!("../tests/fixtures/block-side-borders.html");
+    const SIDE_BORDERS_REFERENCE: &[u8] =
+        include_bytes!("../tests/fixtures/block-side-borders-reference.png");
+    const SIZE_LIMITS: &str = include_str!("../tests/fixtures/block-size-limits.html");
+    const SIZE_LIMITS_REFERENCE: &[u8] =
+        include_bytes!("../tests/fixtures/block-size-limits-reference.png");
+    // The `block.html` algorithm profile that `block-profile-reference.png`
+    // was rendered from is no longer in the tree, so that comparison is gone.
+
+    #[test]
+    fn local_and_redirected_url_match_cpp_png_bytes() {
+        crate::test_thread::run(local_and_redirected_url_body);
+    }
+    fn local_and_redirected_url_body() {
+        svg_profile_exports_shape_fragments();
+        generated_after_clears_nested_floats_like_cpp_reference();
+        let plain = "<html><body><div style='width:40px;height:20px;background:#123456'></div></body></html>";
+        let hidden = "<html><body><div style='display:none;width:200px;height:200px;background:#ff0000'></div><div style='width:40px;height:20px;background:#123456'></div></body></html>";
+        let contents = "<html><body><section style='display:contents'><div style='width:40px;height:20px;background:#123456'></div></section></body></html>";
+        let reference = RenderHtml(plain, 100, 80);
+        assert_eq!(RenderHtml(hidden, 100, 80), reference);
+        assert_eq!(RenderHtml(contents, 100, 80), reference);
+        assert_eq!(RenderHtml(HTML, 400, 320), REFERENCE);
+        assert_eq!(RenderHtml(VARIANT, 320, 240), VARIANT_REFERENCE);
+        assert_eq!(
+            RenderHtml(DEFAULT_MARGIN, 280, 180),
+            DEFAULT_MARGIN_REFERENCE
+        );
+        assert_eq!(RenderHtml(SELECTOR, 240, 170), SELECTOR_REFERENCE);
+        assert_eq!(RenderHtml(INLINE_STYLE, 260, 180), INLINE_STYLE_REFERENCE);
+        assert_eq!(RenderHtml(SIDE_BORDERS, 180, 170), SIDE_BORDERS_REFERENCE);
+        assert_eq!(RenderHtml(SIZE_LIMITS, 240, 230), SIZE_LIMITS_REFERENCE);
+        let css = HTML
+            .split_once("<style>")
+            .unwrap()
+            .1
+            .split_once("</style>")
+            .unwrap()
+            .0
+            .to_owned();
+        let linked_html = "<!doctype html><html><head><link rel=stylesheet href=../assets/site.css></head><body><div class=frame><div class=top></div><div class=bottom></div></div></body></html>";
+        let linked_html_url = "<!doctype html><html><head><base href=/assets/><link rel=icon href=data:,><link rel=stylesheet href=site.css></head><body><div class=frame><div class=top></div><div class=bottom></div></div></body></html>";
+        let directory =
+            std::env::temp_dir().join(format!("layoutng-block-file-test-{}", std::process::id()));
+        std::fs::create_dir_all(directory.join("nested")).unwrap();
+        std::fs::create_dir_all(directory.join("assets")).unwrap();
+        std::fs::write(directory.join("nested/page.html"), linked_html).unwrap();
+        std::fs::write(directory.join("assets/site.css"), &css).unwrap();
+        assert_eq!(
+            RenderFile(&directory.join("nested/page.html"), 400, 320).unwrap(),
+            REFERENCE
+        );
+        std::fs::remove_dir_all(&directory).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            for _ in 0..3 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut request = [0_u8; 2048];
+                let size = stream.read(&mut request).unwrap();
+                let request = std::str::from_utf8(&request[..size]).unwrap();
+                let path = request.split_ascii_whitespace().nth(1).unwrap();
+                let response = match path {
+                    "/start" => "HTTP/1.1 302 Found\r\nLocation: /nested/page.html\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_owned(),
+                    "/nested/page.html" => format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{linked_html_url}", linked_html_url.len()),
+                    "/assets/site.css" => format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{css}", css.len()),
+                    _ => panic!("unexpected URL {path}"),
+                };
+                stream.write_all(response.as_bytes()).unwrap();
+            }
+        });
+        let png = RenderUrl(&format!("http://127.0.0.1:{port}/start"), 400, 320).unwrap();
+        server.join().unwrap();
+        assert_eq!(png, REFERENCE);
+    }
+}
+
+#[cfg(test)]
+mod grid_layout_tests;
+
+#[cfg(test)]
+mod streaming_page_tests;
+
+#[cfg(test)]
+mod viewport_font_tests;
+
+#[cfg(test)]
+mod location_navigation_tests;

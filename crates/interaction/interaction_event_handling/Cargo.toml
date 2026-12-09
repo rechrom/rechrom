@@ -7,8 +7,8 @@ publish = false
 [dependencies]
 style_values = { path = "../../base/style_values" }
 gfx = { path = "../../base/gfx" }
-foundation = { path = "../../base" }
-dom = { path = "../../dom" }
+foundation = { path = "../../base/foundation" }
+dom = { path = "../../dom/dom" }
 # EventHandler's drag image, scroll-corner and fragment queries go through the
 # Layout facade's borrowed views.
 layout = { path = "../../layout/layout" }

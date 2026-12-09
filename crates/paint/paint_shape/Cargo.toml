@@ -10,7 +10,7 @@ edition = "2021"
 [dependencies]
 style_values = { path = "../../base/style_values" }
 gfx = { path = "../../base/gfx" }
-foundation = { path = "../../base" }
+foundation = { path = "../../base/foundation" }
 layout_geometry = { path = "../../layout/layout_geometry" }
 layout_style = { path = "../../layout/layout_style" }
 paint_artifact = { path = "../paint_artifact" }

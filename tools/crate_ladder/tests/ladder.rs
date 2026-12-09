@@ -461,7 +461,7 @@ const ALLOWED: &[(&str, &str, &str)] = &[
     // layers inside the protected sequence (cc/trees/proxy_impl.cc
     // NotifyReadyToCommitOnImpl, cc/trees/tree_synchronizer.cc
     // PushLayerProperties). It names no other Layerize package (guard:
-    // layerize_three_doors, crates/layerize/tests/layerize_boundary.rs).
+    // layerize_three_doors, crates/layerize/layerize/tests/layerize_boundary.rs).
     ("compositor", "layerize_commit", "cc/trees/proxy_impl.cc, cc/trees/tree_synchronizer.cc"),
     // LayerTreeHostImpl, LayerTreeImpl and TreeSynchronizer, which read that
     // vocabulary, live in `compositor_trees` below the facade
@@ -747,16 +747,16 @@ fn viz_renderer_and_raster_name_no_other_cc_package() {
     assert!(violations.is_empty(), "cc packages named below cc:\n{}", violations.join("\n"));
 }
 
-/// Page document-side modules: everything in `crates/browser/src/page.rs`
-/// and `crates/browser/src/page/` except the modules that own the impl
+/// Page document-side modules: everything in `crates/browser/browser/src/page.rs`
+/// and `crates/browser/browser/src/page/` except the modules that own the impl
 /// `CompositorEngine` instance (the Page's synchronous presenter and its
 /// compositor input owner). The document side reaches the compositor only
 /// through `layerize::commit` (Proxy queue) and the input queue.
 const IMPL_OWNER_MODULES: &[&str] = &[
     // The in-Page presenter (tests and RenderHtml) holds the impl half; its
     // production stand-in mirrors the same entry signatures.
-    "crates/browser/src/page/synchronous_presenter/present.rs",
-    "crates/browser/src/page/compositor_input.rs",
+    "crates/browser/browser/src/page/synchronous_presenter/present.rs",
+    "crates/browser/browser/src/page/compositor_input.rs",
 ];
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -782,7 +782,7 @@ fn names_compositor(text: &str) -> bool {
 
 #[test]
 fn page_document_side_names_no_compositor() {
-    let browser = root().join("crates/browser/src");
+    let browser = root().join("crates/browser/browser/src");
     let mut found = vec![browser.join("page.rs")];
     rust_files(&browser.join("page"), &mut found);
     let mut violations = Vec::new();
@@ -1600,7 +1600,7 @@ const LAYERIZE_TOPICS: &[&str] = &["mutation", "queries", "host", "commit"];
 
 /// Topics of the facade the impl side (`crates/compositor/**`) may name:
 /// only the commit vocabulary (boundary 6; also
-/// crates/layerize/tests/layerize_boundary.rs).
+/// crates/layerize/layerize/tests/layerize_boundary.rs).
 const LAYERIZE_COMPOSITOR_TOPICS: &[&str] = &["commit"];
 
 // ---------------------------------------------------------------------------
@@ -2956,7 +2956,7 @@ const FOUNDATION_MODULES: &[&str] = &[
 
 #[test]
 fn foundation_holds_only_base_values() {
-    let lib = std::fs::read_to_string(root().join("crates/base/src/lib.rs")).expect("read foundation lib.rs");
+    let lib = std::fs::read_to_string(root().join("crates/base/foundation/src/lib.rs")).expect("read foundation lib.rs");
     let mut found: Vec<String> = lib
         .lines()
         .filter_map(|line| line.strip_prefix("pub mod ").or_else(|| line.strip_prefix("mod ")))
@@ -2988,7 +2988,7 @@ fn browser_runs_rendering_updates_only_from_page_lifecycle() {
             }
         }
     }
-    let src = root().join("crates/browser/src");
+    let src = root().join("crates/browser/browser/src");
     let mut files = Vec::new();
     walk(&src, &mut files);
     let mut offenders = Vec::new();
@@ -3016,10 +3016,10 @@ fn browser_runs_rendering_updates_only_from_page_lifecycle() {
     );
 }
 
-/// Rust source of `crates/browser/src` outside test files, as
+/// Rust source of `crates/browser/browser/src` outside test files, as
 /// (relative path, text with `//` comments removed).
 fn browser_page_sources() -> Vec<(String, String)> {
-    let src = root().join("crates/browser/src");
+    let src = root().join("crates/browser/browser/src");
     let mut files = Vec::new();
     rust_files(&src, &mut files);
     files.sort();
@@ -3142,7 +3142,7 @@ fn browser_frame_model_names_no_retired_concepts() {
             }
         }
     }
-    assert!(offenders.is_empty(), "retired frame-model concepts reappeared in crates/browser/src: {offenders:?}");
+    assert!(offenders.is_empty(), "retired frame-model concepts reappeared in crates/browser/browser/src: {offenders:?}");
 }
 
 /// A per-document owner is one type for the main frame and an iframe, as
@@ -3189,7 +3189,7 @@ fn browser_adds_no_root_child_owner_split() {
         .collect();
     assert!(
         new.is_empty(),
-        "new Root/Child owner enums in crates/browser/src {new:?}: give the main frame and an iframe one owner over \
+        "new Root/Child owner enums in crates/browser/browser/src {new:?}: give the main frame and an iframe one owner over \
          LocalFrame / FrameDocument instead of a Root/Child split"
     );
     let stale: Vec<_> = ALLOWED
@@ -3254,7 +3254,7 @@ fn browser_frame_code_names_no_page_state() {
             }
         }
     }
-    let src = root().join("crates/browser/src");
+    let src = root().join("crates/browser/browser/src");
     let mut files = Vec::new();
     walk(&src.join("page"), &mut files);
     let mut over = Vec::new();
@@ -3315,7 +3315,7 @@ fn browser_main_frame_branches_are_cited() {
         // Page's CSSFontSelector (style_engine.cc:251-286).
         ("page/local_frame.rs", 1),
     ];
-    let src = root().join("crates/browser/src");
+    let src = root().join("crates/browser/browser/src");
     let mut files = Vec::new();
     rust_files(&src, &mut files);
     let mut found: Vec<(String, usize)> = Vec::new();
@@ -3353,7 +3353,7 @@ fn browser_main_frame_branches_are_cited() {
     }
     assert!(
         uncited.is_empty(),
-        "IsMainFrame() branches without a `// Blink:` citation in crates/browser/src: {uncited:?}"
+        "IsMainFrame() branches without a `// Blink:` citation in crates/browser/browser/src: {uncited:?}"
     );
     let over: Vec<_> = found
         .iter()
@@ -3364,7 +3364,7 @@ fn browser_main_frame_branches_are_cited() {
         .collect();
     assert!(
         over.is_empty(),
-        "new main-frame branches in crates/browser/src; the main frame is an ordinary LocalFrame (branch only where Blink does, with a `// Blink:` citation and a raised entry): {over:?}"
+        "new main-frame branches in crates/browser/browser/src; the main frame is an ordinary LocalFrame (branch only where Blink does, with a `// Blink:` citation and a raised entry): {over:?}"
     );
     let stale: Vec<_> = ALLOWED
         .iter()
@@ -3468,7 +3468,7 @@ fn browser_page_owns_no_loader_or_script() {
 
 /// R10: every LocalFrame's `loader::LocalFrameClient` is the one
 /// LocalFrameClientImpl (core/exported/local_frame_client_impl.h) in
-/// crates/browser/src/page/local_frame_client.rs; the main frame and a child
+/// crates/browser/browser/src/page/local_frame_client.rs; the main frame and a child
 /// differ only by its WebLocalFrameClient binding, never by another client
 /// type. Test files may implement it for fixtures.
 #[test]
@@ -3502,7 +3502,42 @@ fn one_local_frame_client_impl() {
         }
     }
     assert!(
-        impls.len() == 1 && impls[0].contains("crates/browser/src/page/local_frame_client.rs"),
+        impls.len() == 1 && impls[0].contains("crates/browser/browser/src/page/local_frame_client.rs"),
         "exactly one `impl loader::LocalFrameClient` (LocalFrameClientImpl in page/local_frame_client.rs) expected: {impls:?}"
     );
+}
+
+/// Every folder under `crates/` is either a group of packages or one
+/// package, never both (AGENTS.md 1.1): a package's `Cargo.toml` and `src/`
+/// never sit beside another package's folder, so the tree reads like the
+/// architecture and an engine's facade is a sibling of its internal
+/// packages (`crates/paint/paint`, `crates/layout/layout`).
+#[test]
+fn folders_are_groups_or_leaf_crates() {
+    fn walk(dir: &Path, offenders: &mut Vec<String>) {
+        let is_crate = dir.join("Cargo.toml").exists();
+        let mut children = Vec::new();
+        for entry in std::fs::read_dir(dir).expect("read crates folder").flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                children.push(path);
+            }
+        }
+        for child in &children {
+            let child_is_crate = child.join("Cargo.toml").exists();
+            if is_crate && child_is_crate {
+                offenders.push(format!(
+                    "{} is a package and contains the package {}",
+                    dir.display(),
+                    child.display()
+                ));
+            }
+            if !is_crate {
+                walk(child, offenders);
+            }
+        }
+    }
+    let mut offenders = Vec::new();
+    walk(&root().join("crates"), &mut offenders);
+    assert!(offenders.is_empty(), "folders must be groups or leaf packages: {offenders:#?}");
 }

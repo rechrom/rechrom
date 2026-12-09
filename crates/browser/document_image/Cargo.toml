@@ -5,12 +5,12 @@ edition = "2021"
 
 [dependencies]
 gfx = { path = "../../base/gfx" }
-foundation = { path = "../../base" }
+foundation = { path = "../../base/foundation" }
 style = { path = "../../style/style" }
 cssom = { path = "../../dom/cssom" }
-dom = { path = "../../dom" }
+dom = { path = "../../dom/dom" }
 html_parser = { path = "../../loader/html_parser" }
 image_resource = { path = "../../base/image_resource" }
 layout = { path = "../../layout/layout" }
 layout_style = { path = "../../layout/layout_style" }
-paint = { path = "../../paint" }
+paint = { path = "../../paint/paint" }

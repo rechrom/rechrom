@@ -57,7 +57,11 @@ URL / input
 the tree reads like the architecture. Moving a package between folders never
 renames its crate. An engine folder holds only that engine's packages
 (`tools/crate_ladder` checks `style`, `layout`, `paint`, `layerize`,
-`compositor` and `interaction` this way).
+`compositor` and `interaction` this way). A folder is either a group of
+packages or one package, never both: an engine's facade is a sibling of
+its internal packages (`crates/paint/paint`, `crates/layout/layout`,
+`crates/base/foundation`), never the folder that contains them
+(`folders_are_groups_or_leaf_crates`).
 
 | Folder | Packages |
 |---|---|
@@ -65,7 +69,8 @@ renames its crate. An engine folder holds only that engine's packages
 | `loader/` | `loader`, `html_parser`, `loader_fetch`, `loader_network`, `image_decoders` |
 | `dom/` | `dom`, `dom_node`, `cssom`, `css_parser` |
 | `style/`, `layout/`, `paint/`, `layerize/`, `compositor/` | that stage's packages and shared roots |
-| `viz/` | `viz`, `viz_common`, `renderer`, `renderer_skia` |
+| `viz/` | `viz`, `viz_common` |
+| `renderer/` | `renderer`, `renderer_skia` |
 | `interaction/` | Interaction packages |
 | `animation/` | core/animation |
 | `text/` | `font_engine`, `text_break`, `web_font` |
@@ -519,7 +524,7 @@ in tests); the compositor names only the commit vocabulary and may depend
 on `layerize_commit` directly. Layerize packages depend only on the cc
 shared roots (below), never on a Compositor impl package or the
 `compositor` facade. `tools/crate_ladder` (`layerize_three_doors`) and
-`crates/layerize/tests/layerize_boundary.rs` enforce it. Trace categories:
+`crates/layerize/layerize/tests/layerize_boundary.rs` enforce it. Trace categories:
 `layerize` (`Layerize.*` spans: ProxyMain, LayerTreeHost, PictureLayer and
 RecordingSource updates) and `compositor.layerize` (PaintArtifactCompositor
 full and fast-path updates, pending layers, property-tree conversion).

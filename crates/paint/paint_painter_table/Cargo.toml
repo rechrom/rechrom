@@ -8,7 +8,7 @@ edition = "2021"
 # (`registration::Register`); names no other painter family.
 [dependencies]
 style_values = { path = "../../base/style_values" }
-foundation = { path = "../../base" }
+foundation = { path = "../../base/foundation" }
 image_resource = { path = "../../base/image_resource" }
 layout = { path = "../../layout/layout" }
 layout_geometry = { path = "../../layout/layout_geometry" }

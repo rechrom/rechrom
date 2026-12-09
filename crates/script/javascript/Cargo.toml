@@ -5,7 +5,7 @@ edition = "2021"
 
 [dependencies]
 dom_values = { path = "../../base/dom_values" }
-foundation = { path = "../../base" }
+foundation = { path = "../../base/foundation" }
 executor = { path = "../../base/executor" }
 browser_tracing = { path = "../../base/tracing" }
 icu_locale = "2.3"

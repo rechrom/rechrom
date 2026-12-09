@@ -1,8 +1,0 @@
-[package]
-name = "canvas"
-version = "0.0.1"
-edition = "2021"
-
-[dependencies]
-canvas_2d = { path = "canvas_2d" }
-canvas_record = { path = "canvas_record" }

@@ -6,7 +6,7 @@ edition = "2021"
 [dependencies]
 style_values = { path = "../../base/style_values" }
 browser_tracing = { path = "../../base/tracing" }
-canvas = { path = "../canvas" }
+canvas = { path = "../canvas/canvas" }
 # The cc/raster interfaces this service implements and the cc/paint records
 # it replays (AGENTS.md 1.4); the viz values come through viz_common and the
 # ui/gfx values from `gfx`. No other cc package is named.
@@ -14,7 +14,7 @@ cc_raster = { path = "../../compositor/cc_raster" }
 cc_paint = { path = "../../compositor/cc_paint" }
 gfx = { path = "../../base/gfx" }
 viz_common = { path = "../../viz/viz_common" }
-foundation = { path = "../../base" }
+foundation = { path = "../../base/foundation" }
 font_engine = { path = "../../text/font_engine" }
 image_resource = { path = "../../base/image_resource" }
 paint_input_types = { path = "../../layout/paint_input_types" }
@@ -26,4 +26,4 @@ default = []
 
 [dev-dependencies]
 # Tests build PaintArtifacts to drive the op replay.
-paint = { path = "../../paint" }
+paint = { path = "../../paint/paint" }

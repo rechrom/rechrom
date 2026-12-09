@@ -15,7 +15,7 @@ style_recalc = { path = "../style_recalc" }
 style_match = { path = "../style_match" }
 style_resolve = { path = "../style_resolve" }
 browser_tracing = { path = "../../base/tracing" }
-foundation = { path = "../../base" }
+foundation = { path = "../../base/foundation" }
 layout_style = { path = "../../layout/layout_style" }
 paint_input_types = { path = "../../layout/paint_input_types" }
 font_engine = { path = "../../text/font_engine" }

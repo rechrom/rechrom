@@ -5,7 +5,7 @@ edition = "2021"
 
 [dependencies]
 gfx = { path = "../../base/gfx" }
-foundation = { path = "../../base" }
+foundation = { path = "../../base/foundation" }
 
 [lib]
 path = "src/lib.rs"

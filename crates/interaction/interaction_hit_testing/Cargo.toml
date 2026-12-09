@@ -7,17 +7,17 @@ publish = false
 [dependencies]
 style_values = { path = "../../base/style_values" }
 gfx = { path = "../../base/gfx" }
-foundation = { path = "../../base" }
+foundation = { path = "../../base/foundation" }
 interaction_input = { path = "../interaction_input" }
 # Hit-test results hold Blink's Member<Node> as concrete handles over the live
 # DOM owner (core/dom/node.rs); dom depends on no interaction crate.
-dom = { path = "../../dom" }
+dom = { path = "../../dom/dom" }
 # HitTestResult::GetImage names the ImageResourceContent a LayoutImage holds.
 image_resource = { path = "../../base/image_resource" }
 layout = { path = "../../layout/layout" }
 # PrePaint's committed FragmentData through paint::queries::PaintQuery, ClipPathClipper
 # and the PaintLayer classification (core/paint code that reads Layout).
-paint = { path = "../../paint" }
+paint = { path = "../../paint/paint" }
 # Property nodes, GeometryMapper, contoured rects and path hit-test values.
 paint_artifact = { path = "../../paint/paint_artifact" }
 # BasicShape / border-shape paths and the path hit-test factory (paint_shape).

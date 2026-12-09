@@ -22,14 +22,14 @@ sha2 = "0.10"
 # Chromium net/http structured-header parser wrapper uses this exact RFC parser.
 sfv = "=0.15.0"
 fileapi = { path = "../../script/webapi/fileapi" }
-canvas = { path = "../../graphics/canvas" }
+canvas = { path = "../../graphics/canvas/canvas" }
 browser_tracing = { path = "../../base/tracing" }
 cssom = { path = "../cssom" }
 
 css_parser = { path = "../css_parser", features = ["tokenizer", "color_parser"] }
 font_engine = { path = "../../text/font_engine" }
 text_break = { path = "../../text/text_break" }
-foundation = { path = "../../base" }
+foundation = { path = "../../base/foundation" }
 image_resource = { path = "../../base/image_resource" }
 layout_style = { path = "../../layout/layout_style" }
 # Plain paint and SVG resource values (paths, shapes, clip/mask/filter graphs,

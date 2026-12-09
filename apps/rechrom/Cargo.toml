@@ -19,9 +19,9 @@ chromeos = []
 webgl_vertical_slice = ["browser/webgl_vertical_slice"]
 
 [dev-dependencies]
-foundation = { path = "../../crates/base" }
+foundation = { path = "../../crates/base/foundation" }
 # browser::RenderHtml in the platform text tests.
-browser = { path = "../../crates/browser", features = ["synchronous_presenter"] }
+browser = { path = "../../crates/browser/browser", features = ["synchronous_presenter"] }
 
 [dependencies]
 platform = { path = "../../crates/browser/platform" }
@@ -34,16 +34,16 @@ executor = { path = "../../crates/base/executor" }
 browser_tracing = { path = "../../crates/base/tracing" }
 event_loop = { path = "../../crates/browser/event_loop" }
 devtools = { path = "../../crates/browser/devtools" }
-foundation = { path = "../../crates/base" }
-paint = { path = "../../crates/paint" }
-browser = { path = "../../crates/browser" }
+foundation = { path = "../../crates/base/foundation" }
+paint = { path = "../../crates/paint/paint" }
+browser = { path = "../../crates/browser/browser" }
 navigation_history = { path = "../../crates/base/navigation_history" }
-compositor = { path = "../../crates/compositor" }
-renderer_skia = { path = "../../crates/viz/renderer_skia" }
-renderer = { path = "../../crates/viz/renderer" }
-viz = { path = "../../crates/viz" }
+compositor = { path = "../../crates/compositor/compositor" }
+renderer_skia = { path = "../../crates/renderer/renderer_skia" }
+renderer = { path = "../../crates/renderer/renderer" }
+viz = { path = "../../crates/viz/viz" }
 interaction = { path = "../../crates/interaction/interaction" }
-dom = { path = "../../crates/dom" }
+dom = { path = "../../crates/dom/dom" }
 image_decoders = { path = "../../crates/loader/image_decoders" }
 document_image = { path = "../../crates/browser/document_image" }
 image_resource = { path = "../../crates/base/image_resource" }

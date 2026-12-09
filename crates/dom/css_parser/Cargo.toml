@@ -4,7 +4,7 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
-foundation = { path = "../../base" }
+foundation = { path = "../../base/foundation" }
 paint_input_types = { path = "../../layout/paint_input_types", optional = true }
 
 [features]

@@ -8,7 +8,7 @@ weborigin = { path = "../../base/weborigin" }
 image_decoders = { path = "../image_decoders" }
 executor = { path = "../../base/executor" }
 web_font = { path = "../../text/web_font" }
-foundation = { path = "../../base" }
+foundation = { path = "../../base/foundation" }
 browser_tracing = { path = "../../base/tracing" }
 loader_network = { path = "../loader_network" }
 image_resource = { path = "../../base/image_resource" }

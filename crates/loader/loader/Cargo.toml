@@ -11,13 +11,13 @@ edition = "2021"
 weborigin = { path = "../../base/weborigin" }
 navigation_history = { path = "../../base/navigation_history" }
 browser_tracing = { path = "../../base/tracing" }
-dom = { path = "../../dom" }
+dom = { path = "../../dom/dom" }
 loader_fetch = { path = "../loader_fetch" }
 loader_network = { path = "../loader_network" }
 fileapi = { path = "../../script/webapi/fileapi" }
 getrandom = "0.4"
 url = "2"
-foundation = { path = "../../base" }
+foundation = { path = "../../base/foundation" }
 image_decoders = { path = "../image_decoders" }
 html_parser = { path = "../html_parser" }
 font_engine = { path = "../../text/font_engine" }

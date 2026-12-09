@@ -1,0 +1,31 @@
+[package]
+name = "compositor"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[features]
+default = []
+chromeos = ["compositor_values/chromeos", "compositor_trees/chromeos"]
+
+[dependencies]
+gfx = { path = "../../base/gfx" }
+layerize_commit = { path = "../../layerize/layerize_commit" }
+compositor_trees = { path = "../compositor_trees" }
+compositor_layers = { path = "../compositor_layers" }
+compositor_tree = { path = "../compositor_tree" }
+compositor_tile = { path = "../compositor_tile" }
+compositor_draw = { path = "../compositor_draw" }
+compositor_resource = { path = "../compositor_resource" }
+compositor_scheduler = { path = "../compositor_scheduler" }
+compositor_input = { path = "../compositor_input" }
+compositor_animation = { path = "../compositor_animation" }
+compositor_values = { path = "../compositor_values" }
+viz_common = { path = "../../viz/viz_common" }
+cc_raster = { path = "../cc_raster" }
+foundation = { path = "../../base/foundation" }
+skia = { path = "../../base/skia" }
+getrandom = "0.4"
+
+[dev-dependencies]
+paint_input_types = { path = "../../layout/paint_input_types" }

@@ -9,7 +9,7 @@ edition = "2021"
 # (`registration::Register`); names no other painter family.
 [dependencies]
 style_values = { path = "../../base/style_values" }
-foundation = { path = "../../base" }
+foundation = { path = "../../base/foundation" }
 layout = { path = "../../layout/layout" }
 # The painted fragment's live ComputedStyle (`PaintObject::Style()`), read
 # with its SVG getters as Chromium's SVG painters do.

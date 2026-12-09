@@ -10,7 +10,7 @@ style_values = { path = "../../base/style_values" }
 gfx = { path = "../../base/gfx" }
 # PrePaint's committed FragmentData and PaintLayer order through
 # paint::queries::PaintQuery, and the PaintArtifact's wheel hit-test regions.
-paint = { path = "../../paint" }
+paint = { path = "../../paint/paint" }
 # Property nodes, GeometryMapper, contoured rects and path hit-test values.
 paint_artifact = { path = "../../paint/paint_artifact" }
 # BasicShape / border-shape paths and the path hit-test factory (paint_shape).
@@ -19,8 +19,8 @@ paint_shape = { path = "../../paint/paint_shape" }
 # OffsetMapping, and PhysicalBoxFragment editing queries through the Layout
 # facade, which compiles the same production assembly as Browser.
 layout = { path = "../../layout/layout" }
-foundation = { path = "../../base" }
-dom = { path = "../../dom" }
+foundation = { path = "../../base/foundation" }
+dom = { path = "../../dom/dom" }
 cssom = { path = "../../dom/cssom" }
 # PaintLayerScrollableArea::Resize's Element::SetInlineStyleProperty
 # (the inline declaration mutation, style::SetInlineCSSPropertyValue).

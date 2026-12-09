@@ -11,7 +11,7 @@ from pathlib import Path
 
 
 REPO = Path(__file__).resolve().parents[1]
-DEFAULT_MANIFEST = REPO / "crates/paint/chromium_translation.json"
+DEFAULT_MANIFEST = REPO / "crates/paint/paint/chromium_translation.json"
 DEFAULT_CHROMIUM = REPO.parent / "src"
 
 PACKAGE_RESPONSIBILITIES = (

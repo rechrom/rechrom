@@ -5,7 +5,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
-foundation = { path = "../../base" }
+foundation = { path = "../../base/foundation" }
 # ui/gfx geometry the ChromeClient drag packets carry (drag_object_rect).
 gfx = { path = "../../base/gfx" }
 # The canonical File owners clipboard snapshots and WebDragData carry

@@ -1,0 +1,17 @@
+[package]
+name = "renderer"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+browser_tracing = { path = "../../base/tracing" }
+# components/viz/common frame values (and their SkRegion / SkBlendMode faces).
+viz_common = { path = "../../viz/viz_common" }
+# ui/gfx values.
+gfx = { path = "../../base/gfx" }
+# cc/base MathUtil and Region: components/viz/service/BUILD.gn depends on
+# //cc/base (direct_renderer.cc, draw_polygon.cc and occlusion_culler.cc
+# include cc/base/math_util.h; occlusion_culler.cc cc/base/region.h).
+cc_base = { path = "../../compositor/cc_base" }
+foundation = { path = "../../base/foundation" }
+viz = { path = "../../viz/viz" }

@@ -9,5 +9,5 @@ publish = false
 # values they are named with. A value root several engines name: Loader,
 # DOM, Interaction and the script bindings.
 [dependencies]
-foundation = { path = ".." }
+foundation = { path = "../foundation" }
 url = "2"

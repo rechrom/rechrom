@@ -6,7 +6,7 @@ edition = "2021"
 [dependencies]
 style_values = { path = "../../base/style_values" }
 browser_tracing = { path = "../../base/tracing" }
-foundation = { path = "../../base" }
+foundation = { path = "../../base/foundation" }
 font_engine = { path = "../../text/font_engine" }
 layout_base = { path = "../layout_base" }
 layout_style = { path = "../layout_style" }

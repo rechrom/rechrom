@@ -15,8 +15,8 @@ dom_values = { path = "../../base/dom_values" }
 style_values = { path = "../../base/style_values" }
 # Document and Element focus code reads the live DOM arena
 # (core/dom/document.rs, core/dom/element.rs).
-dom = { path = "../../dom" }
-foundation = { path = "../../base" }
+dom = { path = "../../dom/dom" }
+foundation = { path = "../../base/foundation" }
 interaction_event_dispatch = { path = "../interaction_event_dispatch" }
 interaction_hit_testing = { path = "../interaction_hit_testing" }
 # Focus navigation reads resident Layout facts and the grid focusgroup's
