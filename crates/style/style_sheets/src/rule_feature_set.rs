@@ -10,7 +10,7 @@ use crate::{
     media_query_result::MediaQueryResultFlags,
 };
 use foundation::AtomicString;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum AttributeInvalidationKey {
@@ -29,6 +29,12 @@ pub struct RuleFeatureSet {
     pub uses_window_inactive_selector: bool,
     pub non_descendant_has_invalidation: bool,
     pub attribute_invalidation: HashMap<AttributeInvalidationKey, AttributeInvalidation>,
+    /// RuleInvalidationData::{classes,ids,attributes}_in_has_argument_
+    /// (rule_invalidation_data.h): the keys a :has() argument names. A class,
+    /// id or attribute change walks the :has anchors only for these keys
+    /// (RuleInvalidationData::NeedsHasInvalidationForClass / ForAttribute,
+    /// StyleEngine::{Class,Id,Attribute}ChangedForElement).
+    pub has_argument_keys: HashSet<AttributeInvalidationKey>,
     pub scope_pseudo_states: BTreeSet<PseudoType>,
     pub non_descendant_pseudo_states: BTreeSet<PseudoType>,
     pub media_query_result_flags: MediaQueryResultFlags,
@@ -222,6 +228,26 @@ fn collect_attribute_features(
             }
         }
     }
+    // cpp: RuleInvalidationDataVisitor::CollectValuesInHasArgument: every
+    // class, id and attribute inside a :has() argument (including its nested
+    // logical combinations) is recorded for the :has change gate.
+    fn has_argument_keys(selector: CSSSelectorComplex<'_>, result: &mut Vec<Key>) {
+        for simple in selector.SimpleSelectors() {
+            let Some(list) = simple.SelectorListOrParent() else {
+                continue;
+            };
+            for nested in list.ComplexSelectors() {
+                if simple.GetPseudoType() == PseudoType::kPseudoHas {
+                    keys(nested, result);
+                } else {
+                    has_argument_keys(nested, result);
+                }
+            }
+        }
+    }
+    let mut in_has = Vec::new();
+    has_argument_keys(selector, &mut in_has);
+    features.has_argument_keys.extend(in_has);
     let (mut siblings, mut cross_tree) = (false, scope.is_some());
     relations(selector, &mut siblings, &mut cross_tree);
     let mut changed_keys = Vec::new();

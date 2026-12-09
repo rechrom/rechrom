@@ -974,6 +974,49 @@ impl DocumentStyleEngine {
         true
     }
 
+    /// cpp: RuleInvalidationData::NeedsHasInvalidationForClass / ForAttribute
+    /// as gated in StyleEngine::{Class,Id,Attribute}ChangedForElement: a
+    /// class, id or attribute change walks the :has() anchors only when some
+    /// :has() argument names a changed key. `style` names the inline style
+    /// write (Element::InvalidateStyleAttribute ->
+    /// AttributeChangedForElement(kStyleAttr)).
+    pub(super) fn NeedsHasInvalidationForChange(
+        document: &Document,
+        index: usize,
+        style: bool,
+        rule_sets: Option<&[RetainedRuleSet]>,
+    ) -> bool {
+        use style_sheets::rule_feature_set::AttributeInvalidationKey as Key;
+        let Some(rule_sets) = rule_sets else {
+            return true;
+        };
+        let mut keys = Vec::new();
+        if style {
+            keys.push(Key::Attribute(AtomicString::from_str("style")));
+        }
+        if let Some(change) = document.StyleState().attribute_changes.get(&index) {
+            keys.extend(
+                change
+                    .names
+                    .iter()
+                    .map(|s| Key::Attribute(AtomicString::from_str(s))),
+            );
+            keys.extend(
+                change
+                    .classes
+                    .iter()
+                    .map(|s| Key::Class(AtomicString::from_str(s))),
+            );
+            keys.extend(change.ids.iter().map(|s| Key::Id(AtomicString::from_str(s))));
+        } else if !style {
+            return true;
+        }
+        rule_sets.iter().any(|rules| {
+            keys.iter()
+                .any(|key| rules.Features().has_argument_keys.contains(key))
+        })
+    }
+
     pub(super) fn InvalidateRelations(
         &self,
         document: &Document,

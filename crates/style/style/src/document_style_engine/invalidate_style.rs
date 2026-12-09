@@ -376,7 +376,14 @@ impl DocumentStyleEngine {
                                 &dependencies,
                                 &mut candidates,
                             );
-                        } else if dependencies.has {
+                        } else if dependencies.has
+                            && Self::NeedsHasInvalidationForChange(
+                                document,
+                                index,
+                                false,
+                                attribute_invalidation_rules.get().and_then(|r| r.as_deref()),
+                            )
+                        {
                             self.InvalidateHasForAttribute(document, index, &mut candidates);
                         }
                     }
@@ -428,11 +435,22 @@ impl DocumentStyleEngine {
                                     &dependencies,
                                     &mut candidates,
                                 );
-                            } else if dependencies.has {
+                            } else if dependencies.has
+                                && Self::NeedsHasInvalidationForChange(
+                                    document,
+                                    index,
+                                    true,
+                                    attribute_invalidation_rules
+                                        .get()
+                                        .and_then(|r| r.as_deref()),
+                                )
+                            {
                                 // The style attribute reaches :has() as any
                                 // attribute does (StyleEngine::
                                 // AttributeChangedForElement ->
-                                // InvalidateAncestorsOrSiblingsAffectedByHas).
+                                // InvalidateAncestorsOrSiblingsAffectedByHas),
+                                // gated by
+                                // RuleInvalidationData::NeedsHasInvalidationForAttribute.
                                 self.InvalidateHasForAttribute(
                                     document,
                                     index,
