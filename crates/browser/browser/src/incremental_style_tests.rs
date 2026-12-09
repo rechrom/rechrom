@@ -64,6 +64,69 @@ fn update_with_environment(
     );
     engine.Update(owner).expect("style update");
 }
+/// base::ValuesEquivalent over two ComputedStyle owners: the same object or
+/// equal values (ComputedStyle::operator==).
+fn computed_styles_equivalent(
+    a: &foundation::Persistent<layout_style::style::computed_style::ComputedStyle>,
+    b: &foundation::Persistent<layout_style::style::computed_style::ComputedStyle>,
+) -> bool {
+    a.Get() == b.Get()
+        || match unsafe { (a.Get().as_ref(), b.Get().as_ref()) } {
+            (Some(a), Some(b)) => a == b,
+            _ => false,
+        }
+}
+fn pseudo_equivalent(
+    a: &dom::persistent_document::PseudoElement,
+    b: &dom::persistent_document::PseudoElement,
+) -> bool {
+    computed_styles_equivalent(&a.computed_style_owner, &b.computed_style_owner)
+        && a.text == b.text
+        && a.content == b.content
+        && a.display_contents == b.display_contents
+        && match (&a.marker, &b.marker) {
+            (Some(a), Some(b)) => pseudo_equivalent(a, b),
+            (None, None) => true,
+            _ => false,
+        }
+}
+fn optional_pseudo_equivalent(
+    a: &Option<dom::persistent_document::PseudoElement>,
+    b: &Option<dom::persistent_document::PseudoElement>,
+) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => pseudo_equivalent(a, b),
+        (None, None) => true,
+        _ => false,
+    }
+}
+/// Whether two resolved element styles hold equal computed values.
+/// `ResolvedNodeStyle`'s own `==` compares ComputedStyle identity (the
+/// retained-owner check), which can never hold between two Documents or for
+/// styles a full recalc rebuilt; a full recalc must instead produce the same
+/// values (Blink's StyleRecalc builds new ComputedStyle objects).
+fn styles_equivalent(
+    a: Option<&dom::persistent_document::ResolvedNodeStyle>,
+    b: Option<&dom::persistent_document::ResolvedNodeStyle>,
+) -> bool {
+    let (a, b) = match (a, b) {
+        (Some(a), Some(b)) => (a, b),
+        (None, None) => return true,
+        _ => return false,
+    };
+    computed_styles_equivalent(&a.computed_style_owner, &b.computed_style_owner)
+        && a.generates_box == b.generates_box
+        && a.own_generates_box == b.own_generates_box
+        && a.own_display_contents == b.own_display_contents
+        && a.display_contents == b.display_contents
+        && a.custom_properties == b.custom_properties
+        && a.has_explicit_inheritance == b.has_explicit_inheritance
+        && optional_pseudo_equivalent(&a.before, &b.before)
+        && optional_pseudo_equivalent(&a.after, &b.after)
+        && optional_pseudo_equivalent(&a.first_letter, &b.first_letter)
+        && optional_pseudo_equivalent(&a.placeholder, &b.placeholder)
+        && optional_pseudo_equivalent(&a.marker, &b.marker)
+}
 fn assert_full_recalc_equal(owner: &mut DOM) {
     let before: Vec<_> = (0..owner.GetDocument().NodeCount())
         .map(|i| owner.GetDocument().ResolvedStyleHandle(i))
@@ -72,7 +135,7 @@ fn assert_full_recalc_equal(owner: &mut DOM) {
     update(owner);
     for (i, expected) in before.iter().enumerate() {
         assert!(
-            expected.as_deref() == owner.GetDocument().ResolvedStyleFor(i),
+            styles_equivalent(expected.as_deref(), owner.GetDocument().ResolvedStyleFor(i)),
             "incremental style differs at node {}",
             i
         );
@@ -125,8 +188,10 @@ fn inline_style_without_selector_dependency_stays_local_and_matches_old_fallback
             assert!(baseline.GetDocument().StyleState().stats.resolved_nodes > 2);
             for i in 0..optimized.GetDocument().NodeCount() {
                 assert!(
-                    optimized.GetDocument().ResolvedStyleFor(i)
-                        == baseline.GetDocument().ResolvedStyleFor(i),
+                    styles_equivalent(
+                        optimized.GetDocument().ResolvedStyleFor(i),
+                        baseline.GetDocument().ResolvedStyleFor(i)
+                    ),
                     "node {i}, style {value}"
                 );
             }
@@ -378,13 +443,14 @@ fn stylesheet_media_and_hidden_subtree_updates_match_full_recalc() {
         attribute(&mut owner, "left", "style", "display:none");
         update(&mut owner);
         assert_full_recalc_equal(&mut owner);
-        assert!(
-            !owner
-                .GetDocument()
-                .ResolvedStyleFor(a)
-                .unwrap()
-                .generates_box
-        );
+        // A display:none ancestor stores no style for its descendants
+        // (Element::RecalcOwnStyle resolves only under a stored parent style;
+        // getComputedStyle reaches them through EnsureComputedStyle), so #a
+        // has no resolved style, and in any case generates no box.
+        assert!(owner
+            .GetDocument()
+            .ResolvedStyleFor(a)
+            .is_none_or(|style| !style.generates_box));
         attribute(&mut owner, "left", "style", "display:block");
         update(&mut owner);
         assert_full_recalc_equal(&mut owner);
@@ -803,7 +869,12 @@ fn coalesced_nonempty_text_keeps_selector_styles_and_updates_content() {
         assert_full_recalc_equal(&mut owner);
         owner.GetDocumentMut().SetTextContent(text, String::new());
         update(&mut owner);
-        assert!(owner.GetDocument().StyleState().stats.resolved_nodes > 0);
+        // Emptying the text changes the parent's :empty state, but no rule
+        // here depends on :empty: Element::ChildrenChanged ->
+        // CheckForEmptyStyleChange returns unless StyleAffectedByEmpty, and
+        // Text::UpdateTextLayoutObject only reattaches the text's layout
+        // object. No element style is recalculated.
+        assert_eq!(owner.GetDocument().StyleState().stats.resolved_nodes, 0);
         assert_full_recalc_equal(&mut owner);
     });
 }
@@ -816,17 +887,15 @@ fn inherited_custom_properties_remain_isolated_after_local_override() {
         let a = element(owner.GetDocument(), "a");
         let b = element(owner.GetDocument(), "b");
         let leaf = element(owner.GetDocument(), "leaf");
-        assert!(Arc::ptr_eq(
-            &owner
-                .GetDocument()
-                .ResolvedStyleFor(a)
-                .unwrap()
-                .custom_properties,
-            &owner
-                .GetDocument()
-                .ResolvedStyleFor(b)
-                .unwrap()
-                .custom_properties
+        // Siblings that only inherit their parent's custom properties share
+        // one StyleInheritedVariables (ComputedStyle::InheritedVariables,
+        // carried by the shared inherited field group), as Blink's
+        // StyleResolverState::InheritFrom shares the parent's group. The
+        // ResolvedNodeStyle::custom_properties map is no longer populated:
+        // the variables live on the ComputedStyle.
+        assert!(std::ptr::eq(
+            computed(owner.GetDocument(), a).InheritedVariables(),
+            computed(owner.GetDocument(), b).InheritedVariables()
         ));
         attribute(&mut owner, "a", "style", "--size:45px");
         update(&mut owner);
@@ -902,6 +971,11 @@ fn repeated_media_conditions_refresh_for_environment_and_cssom() {
             dynamic_viewport_width: 800.0,
             dynamic_viewport_height: 600.0,
             preferred_color_scheme: PreferredColorScheme::kLight,
+            // A frame's MediaValues report its media type (LocalFrameView::
+            // MediaType, "screen" unless printing; MediaValuesCachedData::
+            // FromFrame); the default data has a null type, which matches no
+            // `screen` query (MediaQueryEvaluator::MediaTypeMatch).
+            media_type: "screen".into(),
             ..Default::default()
         };
         update_with_environment(&mut owner, &env);
@@ -912,7 +986,7 @@ fn repeated_media_conditions_refresh_for_environment_and_cssom() {
         let expected = owner.GetDocument().ResolvedStyleFor(a).unwrap().clone();
         owner.GetDocumentMut().InvalidateAllStyles();
         update_with_environment(&mut owner, &env);
-        assert!(owner.GetDocument().ResolvedStyleFor(a).unwrap() == &expected);
+        assert!(styles_equivalent(owner.GetDocument().ResolvedStyleFor(a), Some(&expected)));
         env.viewport_width = 400.0;
         env.small_viewport_width = 400.0;
         env.large_viewport_width = 400.0;
@@ -938,7 +1012,7 @@ fn repeated_media_conditions_refresh_for_environment_and_cssom() {
         let expected = owner.GetDocument().ResolvedStyleFor(a).unwrap().clone();
         owner.GetDocumentMut().InvalidateAllStyles();
         update_with_environment(&mut owner, &env);
-        assert!(owner.GetDocument().ResolvedStyleFor(a).unwrap() == &expected);
+        assert!(styles_equivalent(owner.GetDocument().ResolvedStyleFor(a), Some(&expected)));
     });
 }
 
@@ -991,8 +1065,10 @@ fn bounded_has_class_membership_structure_moves_cascade_and_pseudo_match_full_re
             update(baseline);
             for node in 0..optimized.GetDocument().NodeCount() {
                 assert!(
-                    optimized.GetDocument().ResolvedStyleFor(node)
-                        == baseline.GetDocument().ResolvedStyleFor(node),
+                    styles_equivalent(
+                        optimized.GetDocument().ResolvedStyleFor(node),
+                        baseline.GetDocument().ResolvedStyleFor(node)
+                    ),
                     "node {node}"
                 );
             }
@@ -1221,8 +1297,10 @@ fn parent_changed_stops_at_unchanged_children_and_matches_source_fresh_pixels() 
             let resolved = optimized.GetDocument().StyleState().stats.resolved_nodes;
             for node in 0..optimized.GetDocument().NodeCount() {
                 assert!(
-                    optimized.GetDocument().ResolvedStyleFor(node)
-                        == baseline.GetDocument().ResolvedStyleFor(node),
+                    styles_equivalent(
+                        optimized.GetDocument().ResolvedStyleFor(node),
+                        baseline.GetDocument().ResolvedStyleFor(node)
+                    ),
                     "iteration {iteration}, node {node}"
                 );
             }

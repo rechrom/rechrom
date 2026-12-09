@@ -2814,6 +2814,11 @@ impl PersistentDocument {
 
     // cpp: text_control_element.cc:265-269.
     pub fn TextControlPlaceholderIsVisible(&self, element: usize) -> bool {
+        self.TextControlPlaceholderIsVisibleForValue(element, self.ControlValue(element).is_empty())
+    }
+    /// TextControlElement::PlaceholderShouldBeVisible for a value whose
+    /// emptiness the caller supplies (the value before a default-value sync).
+    fn TextControlPlaceholderIsVisibleForValue(&self, element: usize, value_is_empty: bool) -> bool {
         let supports_placeholder = if self.arena[element].IsElement("textarea", DOMNamespace::kHTML)
         {
             true
@@ -2828,7 +2833,7 @@ impl PersistentDocument {
             && self.arena[element].attributes.iter().any(|attribute| {
                 attribute.local_name == "placeholder" && attribute.namespace_uri.is_empty()
             })
-            && self.ControlValue(element).is_empty()
+            && value_is_empty
     }
 
     fn HasBooleanHTMLAttribute(&self, element: usize, name: &str) -> bool {
@@ -4375,9 +4380,23 @@ impl PersistentDocument {
 
     fn SyncTextAreaDefaultValue(&mut self, element: usize) {
         if self.arena[element].IsHTMLElement("textarea") && !self.HasDirtyControlValue(element) {
+            // cpp: HTMLTextAreaElement::ChildrenChanged -> SetNonDirtyValue ->
+            // SetValueCommon -> TextControlElement::UpdatePlaceholderVisibility
+            // (text_control_element.cc:282-316): the non-dirty value still
+            // shown by the inner editor is the previous value, and a
+            // placeholder visibility transition is a :placeholder-shown
+            // pseudo-state change. Without an editor the previous value is
+            // unknown, so the state is re-evaluated.
+            let placeholder_was_visible = self.TextControlInnerEditorElement(element).map(|_| {
+                let old_empty = self.TextControlInnerEditorValueUTF16(element).is_empty();
+                self.TextControlPlaceholderIsVisibleForValue(element, old_empty)
+            });
             self.control_value_state.remove(&self.arena[element].id);
             self.SetTextControlInnerEditorValueUTF16(element, &self.ControlValueUTF16(element));
             self.SyncTextControlPlaceholderElement(element);
+            if placeholder_was_visible != Some(self.TextControlPlaceholderIsVisible(element)) {
+                self.RecordStyleChange(crate::style_state::StyleChange::PlaceholderShown(element));
+            }
         }
     }
 

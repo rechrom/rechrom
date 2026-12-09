@@ -44,3 +44,26 @@ pub(crate) fn BuildDOMProjection(
     owner.EmitLayoutMutations(interaction, |document, mutation| !engine.Apply(document, mutation).is_empty());
     engine.Pointer().ResidentLayoutTree().expect("projected tree").Root() as *const _ as *mut _
 }
+
+/// The renderer preferences the app host installs before any input
+/// (WebViewImpl::UpdateRendererPreferences: Settings::SetEditingBehavior, the
+/// UI locale and smart insert/delete), as `apps/rechrom` and the
+/// text_controls fixture do; SelectionController and touch adjustment read
+/// them.
+pub(crate) fn InstallInteractionTextSettings(page: &mut crate::page::Page) {
+    let editing_behavior = if cfg!(target_os = "macos") {
+        interaction::embedder::editing::EditingBehaviorType::Mac
+    } else if cfg!(target_os = "windows") {
+        interaction::embedder::editing::EditingBehaviorType::Windows
+    } else if cfg!(target_os = "android") {
+        interaction::embedder::editing::EditingBehaviorType::Android
+    } else {
+        interaction::embedder::editing::EditingBehaviorType::Unix
+    };
+    page.Apply(crate::page::PageHostInput::InteractionTextSettings {
+        editing_behavior,
+        ui_locale: c"en-US".to_owned(),
+        smart_insert_delete_enabled: cfg!(target_os = "macos"),
+    })
+    .unwrap();
+}

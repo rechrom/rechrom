@@ -412,6 +412,11 @@ fn location_navigation_resolves_urls_and_preserves_outgoing_document() {
     // the host-object namespace, then the bootstrap IDL), so the Location
     // members reach the Window's native Location.
     let owner = Rc::new(RefCell::new(dom::DOM::new()));
+    // LocalDOMWindow::InstallNewDocument: the Document is the Window's, so
+    // Document::location reaches the Window's Location (document.cc
+    // Document::location returns null only for a window-less Document), as
+    // LocalFrame::InstallPreparedDocument binds it for a Page.
+    owner.borrow_mut().GetDocumentMut().BindDOMWindow();
     let engine = webapi::web_api_engine::WebApiEngine::new(
         owner,
         webapi::dom_bindings::DOMBindingsHost::default(),
