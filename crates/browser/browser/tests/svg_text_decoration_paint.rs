@@ -50,7 +50,7 @@ fn svg_decoration_uses_declaring_ancestor_and_paint_order() {
           </text>
         </svg>"#;
         let registry = browser::CreateLayoutRegistry();
-        let mut constraints = browser::CreateBrowserConstraints(320, 100);
+        let mut constraints = browser::CreatePageHostEnvironment(320, 100);
         constraints.fonts = vec![FontFace {
             family: "DecorationFixture".into(),
             bytes: include_bytes!("../../../../assets/fonts/Roboto-Regular.ttf")

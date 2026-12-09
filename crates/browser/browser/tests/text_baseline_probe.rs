@@ -16,8 +16,8 @@ fn open(url: &str, width: u32, height: u32, scale: f64) -> Page {
         loader::network::DefaultURLLoader::new(options).unwrap(),
     ));
     let registry = browser::CreateLayoutRegistry();
-    let mut constraints = browser::CreateBrowserConstraints(width, height);
-    constraints.device_pixel_ratio = scale;
+    let mut constraints = browser::CreatePageHostEnvironment(width, height);
+    constraints.environment.device_pixel_ratio = scale;
     let mut page = Page::Create(
         loader,
         Rc::new(RefCell::new(

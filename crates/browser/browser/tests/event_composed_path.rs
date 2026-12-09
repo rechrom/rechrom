@@ -50,7 +50,7 @@ fn evaluate(page: &mut Page, script: &str) {
 
 fn fixture() -> Page {
     let registry = browser::CreateLayoutRegistry();
-    let mut constraints = browser::CreateBrowserConstraints(640, 800);
+    let mut constraints = browser::CreatePageHostEnvironment(640, 800);
     constraints.fonts = vec![layout::values::FontFace {
         family: "sans-serif".into(),
         bytes: include_bytes!("../../../../assets/fonts/Roboto-Regular.ttf")

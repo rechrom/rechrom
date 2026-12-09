@@ -10,7 +10,7 @@ impl Page {
         loader: Rc<RefCell<dyn URLLoader>>,
         images: Rc<RefCell<dyn ImageDecoder>>,
         document_images: Rc<RefCell<dyn DocumentImageDecoder>>,
-        constraints: layout::values::ConstraintSpace,
+        host: crate::PageHostEnvironment,
         scripting: Option<ScriptEnvironment>,
         client: Option<Rc<RefCell<dyn PageClient>>>,
     ) -> Self {
@@ -18,7 +18,7 @@ impl Page {
             loader,
             images,
             document_images,
-            constraints,
+            host,
             scripting,
             client,
             PageThreads::default(),
@@ -29,7 +29,7 @@ impl Page {
         loader: Rc<RefCell<dyn URLLoader>>,
         images: Rc<RefCell<dyn ImageDecoder>>,
         document_images: Rc<RefCell<dyn DocumentImageDecoder>>,
-        constraints: layout::values::ConstraintSpace,
+        host: crate::PageHostEnvironment,
         mut scripting: Option<ScriptEnvironment>,
         client: Option<Rc<RefCell<dyn PageClient>>>,
         threads: PageThreads,
@@ -82,7 +82,7 @@ impl Page {
             resource_engine,
             paint::PaintEngine::new(),
             compositor_executors,
-            constraints,
+            host,
             client,
             scripting,
         );
@@ -114,12 +114,17 @@ impl PageState {
         resource_engine: Rc<ResourceFetcher>,
         paint_engine: paint::PaintEngine,
         compositor_executors: (Arc<dyn executor::Executor>, Arc<dyn executor::Executor>),
-        constraints: layout::values::ConstraintSpace,
+        host: crate::PageHostEnvironment,
         client: Rc<RefCell<dyn PageClient>>,
         scripting: Option<ScriptEnvironment>,
     ) -> Rc<Self> {
-        let platform_fonts = constraints.fonts.clone();
-        let preferred_color_scheme = if constraints.preferred_color_scheme == 1 {
+        let crate::PageHostEnvironment {
+            environment,
+            layout_size: main_layout_size,
+            viewport: main_layout_viewport,
+            fonts: platform_fonts,
+        } = host;
+        let preferred_color_scheme = if environment.preferred_color_scheme == 1 {
             PreferredColorScheme::kDark
         } else {
             PreferredColorScheme::kLight
@@ -133,11 +138,7 @@ impl PageState {
         let raster_engine = compositor_input::NewPageRasterEngine();
         // The host's initial values: the Page's environment (one Arc every
         // frame's Layout holds) and the main LocalFrameView's widget size.
-        let frame_environment =
-            Arc::new(layout::values::FrameEnvironment::FromConstraintSpace(&constraints));
-        let (main_layout_size, main_layout_viewport) =
-            (constraints.available_size, constraints.viewport);
-        drop(constraints);
+        let frame_environment = Arc::new(environment);
         // The Page's one InteractionEngine, created with the Page as Blink's
         // Page-level controllers are (Page::Page: FocusController,
         // DragController, AutoscrollController; ChromeClient). Its
@@ -322,7 +323,7 @@ impl PageState {
     }
 
     #[cfg(test)]
-    pub(super) fn new(constraints: layout::values::ConstraintSpace, client: Rc<RefCell<dyn PageClient>>) -> Rc<Self> {
+    pub(super) fn new(host: crate::PageHostEnvironment, client: Rc<RefCell<dyn PageClient>>) -> Rc<Self> {
         struct NoNetwork;
         impl URLLoader for NoNetwork {
             fn Load(
@@ -339,7 +340,7 @@ impl PageState {
             )),
             paint::PaintEngine::new(),
             (executor::inline(), executor::inline()),
-            constraints,
+            host,
             client,
             None,
         )
@@ -361,15 +362,15 @@ impl URLLoader for NoNetwork {
 
 #[cfg(test)]
 impl Page {
-    /// A scriptless Page over `constraints` with no network and the null
+    /// A scriptless Page over `host` with no network and the null
     /// host client (unit fixtures of the Page's owners).
-    pub(super) fn ForTesting(constraints: layout::values::ConstraintSpace) -> Self {
+    pub(super) fn ForTesting(host: crate::PageHostEnvironment) -> Self {
         let registry = crate::CreateLayoutRegistry();
         Self::Create(
             Rc::new(RefCell::new(NoNetwork)),
             Rc::new(RefCell::new(image_decoders::skia_image_decoder::SkiaImageDecoder)),
-            Rc::new(RefCell::new(crate::CreateSVGImageDecoder(&registry))),
-            constraints,
+            Rc::new(RefCell::new(crate::CreateSVGImageDecoderWithEnvironment(&registry, &host))),
+            host,
             None,
             None,
         )

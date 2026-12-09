@@ -1,11 +1,11 @@
 // These are rendering-path checks, not a Chromium pixel-parity oracle.
 #[test]
 fn default_font_metrics_use_the_translated_skia_backend_on_apple_and_windows() {
-    let constraints = browser::CreateBrowserConstraints(320, 200);
+    let constraints = browser::CreatePageHostEnvironment(320, 200);
     #[cfg(any(target_vendor = "apple", windows))]
-    assert!(constraints.font_backend_factory.is_some());
+    assert!(constraints.environment.font_backend_factory.is_some());
     #[cfg(not(any(target_vendor = "apple", windows)))]
-    assert!(constraints.font_backend_factory.is_none());
+    assert!(constraints.environment.font_backend_factory.is_none());
     assert!(constraints.fonts.iter().any(|font| !font.bytes.is_empty()));
 }
 

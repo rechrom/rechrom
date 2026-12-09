@@ -144,7 +144,7 @@ fn root_scroll_admits_a_deferred_image_in_document_coordinates() {
                 image_decoders::skia_image_decoder::SkiaImageDecoder,
             )),
             Rc::new(RefCell::new(browser::CreateSVGImageDecoder(&registry))),
-            browser::CreateBrowserConstraints(800, 600),
+            browser::CreatePageHostEnvironment(800, 600),
             Some(browser::page::ScriptEnvironment {
                 runtime: Box::new(
                     javascript::quickjs_javascript_runtime::QuickJsJavaScriptRuntime::with_max_stack_size(
@@ -216,7 +216,7 @@ fn lazy_auto_sizes_reselects_from_the_rendered_content_width() {
                 image_decoders::skia_image_decoder::SkiaImageDecoder,
             )),
             Rc::new(RefCell::new(browser::CreateSVGImageDecoder(&registry))),
-            browser::CreateBrowserConstraints(800, 600),
+            browser::CreatePageHostEnvironment(800, 600),
             None,
             None,
         );
@@ -267,7 +267,7 @@ fn content_dpr_header_overrides_html_image_density() {
                 image_decoders::skia_image_decoder::SkiaImageDecoder,
             )),
             Rc::new(RefCell::new(browser::CreateSVGImageDecoder(&registry))),
-            browser::CreateBrowserConstraints(800, 600),
+            browser::CreatePageHostEnvironment(800, 600),
             None,
             None,
         );

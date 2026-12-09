@@ -48,7 +48,7 @@ fn fixture_with_attributes(image: &[u8], extra_style: &str, attributes: &str) ->
         "<!doctype html><style>body{{margin:0}}img{{display:block;width:80px;height:80px;background:red;{extra_style}}}</style><img id=target src=fixture.png {attributes}>"
     );
     let registry = browser::CreateLayoutRegistry();
-    let mut constraints = browser::CreateBrowserConstraints(160, 120);
+    let mut constraints = browser::CreatePageHostEnvironment(160, 120);
     constraints.fonts = vec![FontFace {
         family: "LayoutImageOpacity".into(),
         bytes: include_bytes!("../../../../assets/fonts/Roboto-Regular.ttf")
@@ -57,7 +57,7 @@ fn fixture_with_attributes(image: &[u8], extra_style: &str, attributes: &str) ->
         ..Default::default()
     }]
     .into();
-    let svg = browser::CreateSVGImageDecoderWithConstraints(&registry, &constraints);
+    let svg = browser::CreateSVGImageDecoderWithEnvironment(&registry, &constraints);
     let mut page = Page::Create(
         Rc::new(RefCell::new(Loader {
             html: html.into_bytes(),
@@ -94,7 +94,7 @@ fn rounded_box_fixture() -> Page {
       #child{width:100%;height:100%;background:black}
       </style><div id=target><div id=child></div></div>"#;
     let registry = browser::CreateLayoutRegistry();
-    let mut constraints = browser::CreateBrowserConstraints(160, 120);
+    let mut constraints = browser::CreatePageHostEnvironment(160, 120);
     constraints.fonts = vec![FontFace {
         family: "LayoutBoxBackground".into(),
         bytes: include_bytes!("../../../../assets/fonts/Roboto-Regular.ttf")
@@ -103,7 +103,7 @@ fn rounded_box_fixture() -> Page {
         ..Default::default()
     }]
     .into();
-    let svg = browser::CreateSVGImageDecoderWithConstraints(&registry, &constraints);
+    let svg = browser::CreateSVGImageDecoderWithEnvironment(&registry, &constraints);
     let mut page = Page::Create(
         Rc::new(RefCell::new(Loader {
             html: html.to_vec(),

@@ -49,7 +49,7 @@ fn page_fixture(markup: &str, image: Option<&str>) -> Page {
     let html =
         format!("<!doctype html><style>body{{margin:0}}svg,img{{display:block}}</style>{markup}");
     let registry = browser::CreateLayoutRegistry();
-    let mut constraints = browser::CreateBrowserConstraints(320, 240);
+    let mut constraints = browser::CreatePageHostEnvironment(320, 240);
     constraints.fonts = vec![FontFace {
         family: "SvgPaintOwnershipFixture".into(),
         bytes: include_bytes!("../../../../assets/fonts/Roboto-Regular.ttf")
@@ -58,7 +58,7 @@ fn page_fixture(markup: &str, image: Option<&str>) -> Page {
         ..Default::default()
     }]
     .into();
-    let decoder = browser::CreateSVGImageDecoderWithConstraints(&registry, &constraints);
+    let decoder = browser::CreateSVGImageDecoderWithEnvironment(&registry, &constraints);
     let mut page = Page::Create(
         Rc::new(RefCell::new(Loader {
             html: html.into_bytes(),
@@ -359,7 +359,7 @@ fn canonical_inherited_reference_keeps_originating_scope_across_shadow_root() {
     test_thread::run(|| {
         use dom::persistent_document::{DOMAttribute, DOMNamespace, DOMShadowRootMode};
         use layout::values::SvgClipGeometry;
-        use layout::{LayoutEngine, mutation::LayoutMutation};
+        use layout::LayoutEngine;
         let _heap = foundation::LayoutHeapScope::new();
         let mut owner = html_parser::html_parser::ParseHTML(
             r##"<!doctype html><body><svg width="1" height="1"><defs><clipPath id="clip"><rect width="40" height="40"/></clipPath></defs></svg><div id="host" style="width:80px;height:80px;clip-path:url(#clip)"></div>"##,
@@ -437,9 +437,11 @@ fn canonical_inherited_reference_keeps_originating_scope_across_shadow_root() {
             .unwrap();
         let registry = browser::CreateLayoutRegistry();
         let mut engine = LayoutEngine::new(&registry);
-        engine.Apply(owner.GetDocument(), LayoutMutation::Constraints(
-            &browser::CreateBrowserConstraints(320, 240),
-        ));
+        support::layout_environment::ApplyFixtureEnvironment(
+            &mut engine,
+            owner.GetDocument(),
+            &browser::CreatePageHostEnvironment(320, 240),
+        );
         owner.EmitLayoutMutations(&Default::default(), |document, mutation| {
             !engine.Apply(document, mutation).is_empty()
         });
@@ -561,14 +563,14 @@ fn foundation_asset_inline_and_fetched_retains_real_clip_content() {
 #[test]
 fn html_paint_input_updates_retain_text_geometry_fonts_and_clip_resource() {
     test_thread::run(|| {
-        use layout::{LayoutEngine, mutation::LayoutMutation};
+        use layout::LayoutEngine;
         let _heap = foundation::LayoutHeapScope::new();
         let mut owner = html_parser::html_parser::ParseHTML(&format!(
             "<!doctype html><body style='margin:0'><div id='label' style='color:red'>label</div>{CLIPPED}"
         ));
         let registry = browser::CreateLayoutRegistry();
         let mut engine = LayoutEngine::new(&registry);
-        let mut constraints = browser::CreateBrowserConstraints(320, 240);
+        let mut constraints = browser::CreatePageHostEnvironment(320, 240);
         constraints.fonts = vec![FontFace {
             family: "SvgPaintOwnershipFixture".into(),
             bytes: include_bytes!("../../../../assets/fonts/Roboto-Regular.ttf")
@@ -581,7 +583,7 @@ fn html_paint_input_updates_retain_text_geometry_fonts_and_clip_resource() {
         styles
             .Update(&mut owner)
             .unwrap();
-        engine.Apply(owner.GetDocument(), LayoutMutation::Constraints(&constraints));
+        support::layout_environment::ApplyFixtureEnvironment(&mut engine, owner.GetDocument(), &constraints);
         owner.EmitLayoutMutations(&Default::default(), |document, m| !engine.Apply(document, m).is_empty());
         engine.Update(owner.GetDocument(), layout::lifecycle::Until::PrePaint);
         owner.DidCommitPaint();
@@ -754,7 +756,7 @@ mod resource_filter_data {
     /// The filter data bound to `client`'s `filter: url()` after a full style
     /// and layout update; None when the reference names no filter.
     fn filter_data(owner: &mut dom::DOM, client: u64) -> Option<Arc<SvgFilterGraph>> {
-        use layout::{LayoutEngine, mutation::LayoutMutation};
+        use layout::LayoutEngine;
         let mut style = style::StyleEngine::new(owner);
         let _ = style.Apply(
             owner,
@@ -769,9 +771,11 @@ mod resource_filter_data {
         style.Update(owner).unwrap();
         let registry = browser::CreateLayoutRegistry();
         let mut layout = LayoutEngine::new(&registry);
-        layout.Apply(owner.GetDocument(), LayoutMutation::Constraints(
-            &browser::CreateBrowserConstraints(320, 240),
-        ));
+        support::layout_environment::ApplyFixtureEnvironment(
+            &mut layout,
+            owner.GetDocument(),
+            &browser::CreatePageHostEnvironment(320, 240),
+        );
         owner.EmitLayoutMutations(&Default::default(), |document, mutation| {
             !layout.Apply(document, mutation).is_empty()
         });

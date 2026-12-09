@@ -193,7 +193,7 @@ fn inline_style_control_source_geometry_computed_style_and_pixels_match_old_fall
         fn run(old_fallback: bool) -> (Vec<paint::artifact::PaintRect>, Vec<u8>, usize) {
             let document=Rc::new(RefCell::new(html_parser::html_parser::ParseHTML("<html><body style='margin:0'><textarea id=q style='box-sizing:border-box;border:0;padding:0;width:80px;height:20px'>abc</textarea><div id=other class=row>retained text</div><div class=row>other text</div></body></html>")));
             document.borrow_mut().GetDocumentMut().AppendStyleSheet(style::ParseCSS("body:has(.missing){color:red}.row + .row{width:70px}::view-transition-old(sb){opacity:0}html:active-view-transition-type(aimc)::view-transition-new(sb){opacity:0}"));
-            let constraints = Rc::new(RefCell::new(crate::CreateBrowserConstraints(320, 200)));
+            let constraints = Rc::new(RefCell::new(crate::CreatePageHostEnvironment(320, 200)));
             crate::page::lifecycle::test_support::ResolveLayoutStyles(
                 &mut document.borrow_mut(),
                 &constraints.borrow(),
@@ -649,7 +649,7 @@ fn profile_loading_resource_and_shared_heap() {
             started.elapsed().as_secs_f64() * 1000.0,
             owner.GetDocument().StyleState().stats.resolved_nodes
         );
-        let cs = crate::CreateBrowserConstraints(1024, 768);
+        let cs = crate::CreatePageHostEnvironment(1024, 768);
         let interaction = dom::UserInteractionState::default();
         let mut layout_engine = crate::LayoutEngine::new(&crate::CreateLayoutRegistry());
         let _large =
@@ -722,7 +722,10 @@ fn image_completion_updates_intrinsic_size_and_keeps_unrelated_styles() {
             .GetDocument()
             .Node(element(owner.GetDocument(), "photo"))
             .Id();
-        let mut cs = crate::CreateBrowserConstraints(320, 200);
+        let cs = crate::CreatePageHostEnvironment(320, 200);
+        // The frame's image catalog (ImageResourceContent), which reaches
+        // Layout through LayoutMutation::ImagesChanged.
+        let mut images: Vec<layout::values::PaintImage> = Vec::new();
         let interaction = dom::UserInteractionState::default();
         let mut layout_engine = crate::LayoutEngine::new(&crate::CreateLayoutRegistry());
         let _initial =
@@ -730,7 +733,7 @@ fn image_completion_updates_intrinsic_size_and_keeps_unrelated_styles() {
         owner.GetDocumentMut().StyleStateMut().impact = Default::default();
         dom::image_resource::AddImageResource(
             &mut owner,
-            &mut cs,
+            &mut images,
             "test:photo".into(),
             layout::values::PaintImage {
                 id: 9,
@@ -743,6 +746,10 @@ fn image_completion_updates_intrinsic_size_and_keeps_unrelated_styles() {
                 content: image_resource::PaintImageContent::Bitmap(vec![255; 128 * 64 * 4].into()),
                 ..Default::default()
             },
+        );
+        layout_engine.Apply(
+            owner.GetDocument(),
+            layout::mutation::LayoutMutation::ImagesChanged(images.clone().into()),
         );
         assert!(!owner.GetDocument().StyleState().layout_inputs_require_tree);
         assert!(owner
@@ -1086,7 +1093,7 @@ fn bounded_has_source_control_cssom_geometry_pixels_match_full_recalc() {
         fn run(full: bool) -> (Vec<paint::artifact::PaintRect>, Vec<u8>, usize) {
             let document=Rc::new(RefCell::new(html_parser::html_parser::ParseHTML("<html><body style='margin:0'><section class=host><div><span id=toggle></span></div><textarea id=q style='box-sizing:border-box;border:0;padding:0;width:80px'>abc</textarea></section><section><div>outside retained text</div></section></body></html>")));
             document.borrow_mut().GetDocumentMut().AppendStyleSheet(style::ParseCSS("textarea{height:20px}.host:has(.active) textarea{height:30px}section + section{padding:1px}"));
-            let constraints = Rc::new(RefCell::new(crate::CreateBrowserConstraints(320, 200)));
+            let constraints = Rc::new(RefCell::new(crate::CreatePageHostEnvironment(320, 200)));
             crate::page::lifecycle::test_support::ResolveLayoutStyles(
                 &mut document.borrow_mut(),
                 &constraints.borrow(),
@@ -1169,7 +1176,7 @@ fn parent_changed_stops_at_unchanged_children_and_matches_source_fresh_pixels() 
         }
         let mut optimized = owner();
         let mut optimized_engine = crate::LayoutEngine::new(&crate::CreateLayoutRegistry());
-        let constraints = crate::CreateBrowserConstraints(320, 200);
+        let constraints = crate::CreatePageHostEnvironment(320, 200);
         let interaction = dom::UserInteractionState::default();
         crate::page::lifecycle::test_support::ResolveLayoutStyles(&mut optimized, &constraints);
         let outside = element(optimized.GetDocument(), "outside");

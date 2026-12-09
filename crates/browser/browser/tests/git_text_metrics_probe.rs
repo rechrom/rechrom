@@ -80,8 +80,8 @@ fn git_text_metrics_probe() {
         requests: requests.clone(),
     }));
     let registry = browser::CreateLayoutRegistry();
-    let mut constraints = browser::CreateBrowserConstraints(1280, 720);
-    constraints.device_pixel_ratio = 2.0;
+    let mut constraints = browser::CreatePageHostEnvironment(1280, 720);
+    constraints.environment.device_pixel_ratio = 2.0;
     let errors = Rc::new(RefCell::new(Vec::new()));
     let resource_errors = Rc::new(RefCell::new(Vec::new()));
     let mut page = Page::Create(

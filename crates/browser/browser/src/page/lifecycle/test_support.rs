@@ -7,7 +7,10 @@
 use dom::{DOMLayoutMutations, UserInteractionState, DOM};
 use layout::lifecycle::{ScrollLayoutFallback, ScrollLayoutResult, Until};
 use layout::result::{LayoutResultHandle, PaintFragmentCursor};
-use layout::{values::ConstraintSpace, LayoutEngine};
+use crate::PageHostEnvironment;
+use layout::mutation::LayoutMutation;
+use layout::values::FrameEnvironment;
+use layout::LayoutEngine;
 use std::sync::Arc;
 use std::{cell::RefCell, rc::Rc};
 use style::media_queries::{
@@ -16,19 +19,58 @@ use style::media_queries::{
 };
 use webapi::dom_bindings::DOMBindingsHost;
 
+/// A bare fixture frame: the default environment, no viewport facts beyond
+/// its `width` x `height` layout size and no platform faces.
+pub(crate) fn BareFixtureHost(width: f64, height: f64) -> PageHostEnvironment {
+    PageHostEnvironment {
+        environment: FrameEnvironment::default(),
+        layout_size: layout::values::Size { width, height },
+        viewport: None,
+        fonts: Vec::new().into(),
+    }
+}
+
+/// The fixture frame's environment with its FontCache bound, as the Page's
+/// `EnvironmentForDocument` binds the Document's FontCache.
+pub(crate) fn FixtureFrameEnvironment(host: &PageHostEnvironment) -> Arc<FrameEnvironment> {
+    Arc::new(FrameEnvironment {
+        font_engine: Some(FixtureFontEngine(host)),
+        ..host.environment.clone()
+    })
+}
+
+/// The fixture frame's environment and LocalFrameView size reach its Layout
+/// through the doors the Page uses (`SetFrameEnvironment`, `SetLayoutSize`).
+/// Each door rejects an unchanged value.
+pub(crate) fn ApplyFixtureEnvironment(
+    engine: &mut LayoutEngine,
+    document: &dom::Document,
+    host: &PageHostEnvironment,
+) {
+    engine.Apply(
+        document,
+        LayoutMutation::SetFrameEnvironment(FixtureFrameEnvironment(host)),
+    );
+    engine.Apply(
+        document,
+        LayoutMutation::SetLayoutSize {
+            available_size: host.layout_size,
+            viewport: host.viewport,
+        },
+    );
+}
+
 /// Document::UpdateStyleAndLayoutTree's layout-tree stage over `owner`
-/// with the fixture's environment `constraints`.
+/// with the fixture's environment `host`.
 pub(crate) fn SynchronizeLayoutTreeWithEngine(
     engine: &mut LayoutEngine,
     owner: &mut DOM,
     interaction: &UserInteractionState,
-    constraints: &ConstraintSpace,
+    host: &PageHostEnvironment,
 ) {
     let mut heap_scope = foundation::LayoutHeapScope::new();
     heap_scope.DeferCollection();
-    owner.EmitConstraints(constraints, |document, mutation| {
-        engine.Apply(document, mutation);
-    });
+    ApplyFixtureEnvironment(engine, owner.GetDocument(), host);
     owner.UpdateLayoutTree(engine, interaction);
 }
 
@@ -38,7 +80,7 @@ pub(crate) fn LayoutPersistentDocument(
     engine: &mut LayoutEngine,
     owner: &mut DOM,
     interaction: &UserInteractionState,
-    constraints: &ConstraintSpace,
+    constraints: &PageHostEnvironment,
 ) -> LayoutResultHandle {
     LayoutDocumentWithEngine(engine, owner, interaction, constraints);
     engine
@@ -52,7 +94,7 @@ pub(crate) fn LayoutDocumentWithEngine(
     engine: &mut LayoutEngine,
     owner: &mut DOM,
     interaction: &UserInteractionState,
-    constraints: &ConstraintSpace,
+    constraints: &PageHostEnvironment,
 ) {
     LayoutDocumentWithEngineAtStage(
         engine,
@@ -67,7 +109,7 @@ pub(crate) fn LayoutDocumentWithEngineAtStage(
     engine: &mut LayoutEngine,
     owner: &mut DOM,
     interaction: &UserInteractionState,
-    constraints: &ConstraintSpace,
+    constraints: &PageHostEnvironment,
     purpose: layout::lifecycle::LayoutUpdateKind,
 ) -> bool {
     let mut heap_scope = foundation::LayoutHeapScope::new();
@@ -88,7 +130,7 @@ pub(crate) fn LayoutDocumentWithEngineAtStage(
 pub(crate) fn LayoutPersistentScrollDocument(
     engine: &mut LayoutEngine,
     owner: &mut DOM,
-    constraints: &ConstraintSpace,
+    constraints: &PageHostEnvironment,
     scrollers: &[u64],
     scroll_only: bool,
 ) -> bool {
@@ -103,7 +145,7 @@ pub(crate) fn LayoutPersistentScrollDocument(
 pub(crate) fn LayoutPersistentScrollDocumentWithMode(
     engine: &mut LayoutEngine,
     owner: &mut DOM,
-    constraints: &ConstraintSpace,
+    constraints: &PageHostEnvironment,
     scrollers: &[u64],
     scroll_only: bool,
 ) -> ScrollLayoutResult {
@@ -139,9 +181,7 @@ pub(crate) fn LayoutPersistentScrollDocumentWithMode(
     let mut heap_scope = foundation::LayoutHeapScope::new();
     heap_scope.DeferCollection();
     if !scroll_only {
-        owner.EmitConstraints(constraints, |document, mutation| {
-            engine.Apply(document, mutation);
-        });
+        ApplyFixtureEnvironment(engine, owner.GetDocument(), constraints);
     }
     engine
         .Update(
@@ -155,26 +195,43 @@ pub(crate) fn LayoutPersistentScrollDocumentWithMode(
         .expect("Until::Scroll reports its scroll outcome")
 }
 
-/// The fixture's FontCache: `constraints`' FontEngine, or one over its
-/// font catalog.
-pub(crate) fn FixtureFontEngine(constraints: &ConstraintSpace) -> font_engine::FontEngineHandle {
-    constraints.font_engine.clone().unwrap_or_else(|| {
+thread_local! {
+    /// The fixture thread's FontCaches, one per platform face catalog, so
+    /// the fixture's Style and Layout share one FontCache by identity as a
+    /// Page's Document does.
+    static FIXTURE_FONT_CACHES: RefCell<Vec<(font_engine::description::FontFaceCatalog, font_engine::FontEngineHandle)>> =
+        RefCell::new(Vec::new());
+}
+
+/// The fixture's FontCache: `host`'s FontEngine, or the thread's one over
+/// its font catalog.
+pub(crate) fn FixtureFontEngine(host: &PageHostEnvironment) -> font_engine::FontEngineHandle {
+    if let Some(engine) = host.environment.font_engine.clone() {
+        return engine;
+    }
+    FIXTURE_FONT_CACHES.with(|caches| {
+        let mut caches = caches.borrow_mut();
+        if let Some((_, engine)) = caches.iter().find(|(fonts, _)| fonts.ptr_eq(&host.fonts)) {
+            return engine.clone();
+        }
         let mut engine = font_engine::FontEngine::new(
             font_engine::mutation::FontContextVersion::default(),
-            constraints.font_backend_factory.clone(),
+            host.environment.font_backend_factory.clone(),
         );
         engine
             .Apply(font_engine::mutation::FontMutation::SetFaces(
-                constraints.fonts.iter().cloned().collect(),
+                host.fonts.iter().cloned().collect(),
             ))
             .expect("fixture font catalog");
-        font_engine::FontEngineHandle::new(engine)
+        let engine = font_engine::FontEngineHandle::new(engine);
+        caches.push((host.fonts.clone(), engine.clone()));
+        engine
     })
 }
 
 /// MediaValues for the fixture frame `constraints` describes.
 pub(crate) fn MediaValuesForLayout(
-    constraints: &ConstraintSpace,
+    constraints: &PageHostEnvironment,
     preferred_color_scheme: style::PreferredColorScheme,
     forced_colors: style::media_queries::forced_colors::ForcedColors,
 ) -> MediaValuesCachedData {
@@ -186,16 +243,16 @@ pub(crate) fn MediaValuesForLayout(
 }
 
 /// The fixture frame's media facts: its layout size and viewport under the
-/// environment half of `constraints`.
+/// environment of `constraints`.
 fn FixtureMediaFacts(
-    constraints: &ConstraintSpace,
+    constraints: &PageHostEnvironment,
     preferred_color_scheme: style::PreferredColorScheme,
     forced_colors: style::media_queries::forced_colors::ForcedColors,
 ) -> style::media_queries::FrameMediaFacts {
     super::frame_environment::MediaFactsForLayoutSize(
-        constraints.available_size,
+        constraints.layout_size,
         constraints.viewport,
-        &layout::values::FrameEnvironment::FromConstraintSpace(constraints),
+        &constraints.environment,
         preferred_color_scheme,
         forced_colors,
     )
@@ -205,7 +262,7 @@ fn FixtureMediaFacts(
 // One fresh Document StyleEngine over the fixture's constraints, through the
 // same doors the Page uses: the Document's CSSFontSelector over its
 // FontCache and the frame's media facts.
-pub(crate) fn ResolveLayoutStyles(owner: &mut DOM, constraints: &ConstraintSpace) -> style::StyleEngine {
+pub(crate) fn ResolveLayoutStyles(owner: &mut DOM, constraints: &PageHostEnvironment) -> style::StyleEngine {
     let mut heap_scope = foundation::LayoutHeapScope::new();
     let mut engine = style::StyleEngine::WithFontEngine(owner, FixtureFontEngine(constraints));
     let facts = FixtureMediaFacts(
@@ -332,7 +389,7 @@ pub(crate) fn FindFragment(
 #[cfg(test)]
 pub(crate) fn CreateLayoutBindingsHost(
     document: Rc<RefCell<DOM>>,
-    constraints: Rc<RefCell<ConstraintSpace>>,
+    constraints: Rc<RefCell<PageHostEnvironment>>,
     interaction: Rc<RefCell<UserInteractionState>>,
 ) -> DOMBindingsHost {
     let resolve_document = document.clone();
@@ -386,7 +443,7 @@ pub(crate) fn CreateLayoutBindingsHost(
             let id = element.Id();
             let layout = geometry();
             let layout = layout.borrow();
-            let frame_layout_zoom = geometry_constraints.borrow().layout_zoom_factor as f32;
+            let frame_layout_zoom = geometry_constraints.borrow().environment.layout_zoom_factor as f32;
             let standardized_browser_zoom = geometry_document
                 .borrow()
                 .GetDocument()
@@ -426,7 +483,7 @@ mod layout_tests {
     fn resolve_for(owner: &mut DOM, width: u32, height: u32) {
         crate::page::lifecycle::test_support::ResolveLayoutStyles(
             owner,
-            &crate::CreateBrowserConstraints(width, height),
+            &crate::CreatePageHostEnvironment(width, height),
         );
     }
     fn dom_id(owner: &DOM, name: &str) -> usize {
@@ -471,7 +528,7 @@ mod layout_tests {
                 "<html><body><div id=s style='height:100px;overflow:scroll'><div style='height:3000px;background:red'></div></div></body></html>",
             );
             resolve(&mut owner);
-            let cs = crate::CreateBrowserConstraints(320, 200);
+            let cs = crate::CreatePageHostEnvironment(320, 200);
             let mut fragments = LayoutPersistentDocument(
                 &mut engine,
                 &mut owner,
@@ -507,8 +564,8 @@ mod layout_tests {
             );
             resolve(&mut owner);
             let mut engine = LayoutEngine::new(&crate::CreateLayoutRegistry());
-            let cs = crate::CreateBrowserConstraints(320, 200);
-            engine.Apply(owner.GetDocument(), LayoutMutation::Constraints(&cs));
+            let cs = crate::CreatePageHostEnvironment(320, 200);
+            ApplyFixtureEnvironment(&mut engine, owner.GetDocument(), &cs);
             let interaction = UserInteractionState::default();
             let root =
                 crate::test_thread::BuildDOMProjection(&mut owner, &interaction, &mut engine);
@@ -547,7 +604,7 @@ mod layout_tests {
             );
             resolve_for(&mut owner, 320, 200);
             let mut engine = LayoutEngine::new(&crate::CreateLayoutRegistry());
-            let constraints = crate::CreateBrowserConstraints(320, 200);
+            let constraints = crate::CreatePageHostEnvironment(320, 200);
             let interaction = UserInteractionState::default();
 
             assert!(LayoutDocumentWithEngineAtStage(
@@ -582,7 +639,7 @@ mod layout_tests {
 
             let mut engine = LayoutEngine::new(&crate::CreateLayoutRegistry());
             let mut owner=html_parser::html_parser::ParseHTML("<html><body style='margin:0'><div id=s style='width:100px;height:40px;overflow:hidden;zoom:80%'><div style='width:200px;height:120px;background:red'>scrolling text</div></div></body></html>");
-            let cs = crate::CreateBrowserConstraints(320, 200);
+            let cs = crate::CreatePageHostEnvironment(320, 200);
             crate::page::lifecycle::test_support::ResolveLayoutStyles(&mut owner, &cs);
             let registry = crate::CreateLayoutRegistry();
             let mut fragments = LayoutPersistentDocument(
@@ -661,7 +718,7 @@ mod layout_tests {
                 let mut engine = LayoutEngine::new(&crate::CreateLayoutRegistry());
                 let mut owner=html_parser::html_parser::ParseHTML(&format!("<html><body><div id=s style='height:40px;overflow:scroll'><div style='position:{position};top:0;height:20px'></div><div style='height:200px'></div></div></body></html>"));
                 resolve(&mut owner);
-                let cs = crate::CreateBrowserConstraints(320, 200);
+                let cs = crate::CreatePageHostEnvironment(320, 200);
                 LayoutPersistentDocument(
                     &mut engine,
                     &mut owner,
@@ -709,7 +766,7 @@ mod layout_tests {
                     let mut engine = LayoutEngine::new(&crate::CreateLayoutRegistry());
                     let mut owner = html_parser::html_parser::ParseHTML(&format!("<html><body style='margin:0'><div id=s style='position:relative;width:180px;height:80px;overflow:scroll;background:white'><div id=p style='{placement};width:40px;height:25px;background:blue'></div><svg width='10' height='10'><rect width='10' height='10' fill='blue'/></svg><div style='width:220px;height:350px;background:red'>text</div></div><div style='height:600px;background:green'></div></body></html>"));
                     resolve(&mut owner);
-                    let cs = crate::CreateBrowserConstraints(320, 200);
+                    let cs = crate::CreatePageHostEnvironment(320, 200);
                     let registry = crate::CreateLayoutRegistry();
                     let mut persistent = LayoutPersistentDocument(
                         &mut engine,
@@ -811,7 +868,7 @@ mod layout_tests {
                 layout::testing::LayoutObjectFactoryScope::new(
                     &registry.objects,
                 );
-            let cs = crate::CreateBrowserConstraints(320, 200);
+            let cs = crate::CreatePageHostEnvironment(320, 200);
             LayoutPersistentDocument(
                 &mut engine,
                 &mut owner,
@@ -905,7 +962,7 @@ mod layout_tests {
                 html_parser::html_parser::ParseHTML("<html><body><span id=a>hello</span></body></html>");
             resolve(&mut owner);
             let registry = crate::CreateLayoutRegistry();
-            let cs = crate::CreateBrowserConstraints(320, 200);
+            let cs = crate::CreatePageHostEnvironment(320, 200);
             LayoutPersistentDocument(
                 &mut engine,
                 &mut owner,
@@ -960,8 +1017,8 @@ mod layout_tests {
                 layout::testing::LayoutObjectFactoryScope::new(
                     &registry.objects,
                 );
-            let cs = crate::CreateBrowserConstraints(320, 200);
-            engine.Apply(owner.GetDocument(), LayoutMutation::Constraints(&cs));
+            let cs = crate::CreatePageHostEnvironment(320, 200);
+            ApplyFixtureEnvironment(&mut engine, owner.GetDocument(), &cs);
             let root = crate::test_thread::BuildDOMProjection(
                 &mut owner,
                 &UserInteractionState::default(),
@@ -1016,8 +1073,8 @@ mod layout_tests {
                 layout::testing::LayoutObjectFactoryScope::new(
                     &registry.objects,
                 );
-            let cs = crate::CreateBrowserConstraints(320, 200);
-            engine.Apply(owner.GetDocument(), LayoutMutation::Constraints(&cs));
+            let cs = crate::CreatePageHostEnvironment(320, 200);
+            ApplyFixtureEnvironment(&mut engine, owner.GetDocument(), &cs);
             let root = crate::test_thread::BuildDOMProjection(
                 &mut owner,
                 &UserInteractionState::default(),
@@ -1131,7 +1188,7 @@ mod layout_tests {
             );
             resolve(&mut owner);
             let registry = crate::CreateLayoutRegistry();
-            let cs = crate::CreateBrowserConstraints(320, 200);
+            let cs = crate::CreatePageHostEnvironment(320, 200);
             LayoutPersistentDocument(
                 &mut engine,
                 &mut owner,
@@ -1179,7 +1236,7 @@ mod layout_tests {
             let mut engine = LayoutEngine::new(&crate::CreateLayoutRegistry());
             let mut owner = html_parser::html_parser::ParseHTML("<html><body>hello</body></html>");
             resolve(&mut owner);
-            let cs = crate::CreateBrowserConstraints(320, 200);
+            let cs = crate::CreatePageHostEnvironment(320, 200);
             LayoutPersistentDocument(
                 &mut engine,
                 &mut owner,
@@ -1248,7 +1305,7 @@ mod layout_tests {
                 &mut engine,
                 &mut owner,
                 &UserInteractionState::default(),
-                &crate::CreateBrowserConstraints(320, 200),
+                &crate::CreatePageHostEnvironment(320, 200),
             );
             fn find(f: PaintFragmentCursor<'_>, id: u64) -> Option<PaintFragmentCursor<'_>> {
                 if f.PaintDataOption().is_some_and(|data| {
@@ -1290,7 +1347,7 @@ mod heap_lifecycle_tests {
             let mut engine = LayoutEngine::new(&crate::CreateLayoutRegistry());
             let mut owner =
                 html_parser::html_parser::ParseHTML("<html><body><input value=address></body></html>");
-            let cs = crate::CreateBrowserConstraints(320, 200);
+            let cs = crate::CreatePageHostEnvironment(320, 200);
             crate::page::lifecycle::test_support::ResolveLayoutStyles(&mut owner, &cs);
             let interaction = UserInteractionState::default();
             LayoutPersistentDocument(&mut engine, &mut owner, &interaction, &cs);
@@ -1324,7 +1381,7 @@ mod style_tests {
     fn SelectResponsiveImage(
         document: &dom::Document,
         index: usize,
-        constraints: &ConstraintSpace,
+        constraints: &PageHostEnvironment,
         scheme: style::PreferredColorScheme,
         forced: style::media_queries::forced_colors::ForcedColors,
         is_loaded: &dyn Fn(&str) -> bool,
@@ -1339,7 +1396,7 @@ mod style_tests {
     }
     fn SelectResponsiveImageFromAttributes(
         input: &document_resources::ResponsiveImageInput,
-        constraints: &ConstraintSpace,
+        constraints: &PageHostEnvironment,
         scheme: style::PreferredColorScheme,
         forced: style::media_queries::forced_colors::ForcedColors,
         is_loaded: &dyn Fn(&str) -> bool,
@@ -1360,9 +1417,7 @@ mod style_tests {
 
     #[test]
     fn desktop_media_values_expose_fine_pointer_and_hover() {
-        let mut constraints = ConstraintSpace::default();
-        constraints.available_size.width = 1280.0;
-        constraints.available_size.height = 800.0;
+        let constraints = BareFixtureHost(1280.0, 800.0);
         let values = MediaValuesForLayout(
             &constraints,
             style::PreferredColorScheme::kLight,
@@ -1392,11 +1447,9 @@ mod style_tests {
         let image = (0..document.NodeCount())
             .find(|&node| document.Node(node).IsHTMLElement("img"))
             .unwrap();
-        let mut constraints = ConstraintSpace::default();
-        constraints.available_size.width = 800.0;
-        constraints.available_size.height = 600.0;
-        constraints.device_pixel_ratio = 1.0;
-        constraints.layout_zoom_factor = 2.0;
+        let mut constraints = BareFixtureHost(800.0, 600.0);
+        constraints.environment.device_pixel_ratio = 1.0;
+        constraints.environment.layout_zoom_factor = 2.0;
         assert_eq!(
             SelectResponsiveImage(
                 document,
@@ -1449,11 +1502,9 @@ mod style_tests {
             ],
             ..Default::default()
         };
-        let mut constraints = ConstraintSpace::default();
-        constraints.available_size.width = 800.0;
-        constraints.available_size.height = 600.0;
-        constraints.device_pixel_ratio = 1.0;
-        constraints.layout_zoom_factor = 2.0;
+        let mut constraints = BareFixtureHost(800.0, 600.0);
+        constraints.environment.device_pixel_ratio = 1.0;
+        constraints.environment.layout_zoom_factor = 2.0;
         for (loaded, expected_source, expected_density) in
             [(false, "two.png", 2.0), (true, "cached.png", 4.0)]
         {
@@ -1572,7 +1623,7 @@ mod measurement_tests {
             36,
             "frozen C++ evidence must contain all 12 nodes in all 3 stages"
         );
-        let mut space = ConstraintSpace::default();
+        let mut space = BareFixtureHost(1024.0, 768.0);
         space
             .fonts
             .push(layout::values::FontFace {
@@ -1593,7 +1644,7 @@ mod measurement_tests {
                 ..Default::default()
             },
         );
-        space.scrollbar_theme = Some(
+        space.environment.scrollbar_theme = Some(
             layout::values::ScrollbarThemeMetrics {
                 auto_thickness: 15,
                 thin_thickness: 7,
@@ -1603,10 +1654,6 @@ mod measurement_tests {
                 ..Default::default()
             },
         );
-        space.available_size = layout::values::Size {
-            width: 1024.0,
-            height: 768.0,
-        };
         let constraints = Rc::new(RefCell::new(space));
         let host = CreateLayoutBindingsHost(
             document.clone(),

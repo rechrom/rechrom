@@ -45,7 +45,7 @@ fn text_fit_scales_shadows_and_glyphs_but_not_decorations() {
         let _heap = foundation::LayoutHeapScope::new();
         let html = br#"<!doctype html><body style="margin:0"><div style="width:160px;white-space:pre;font:20px/40px TextFitFixture;text-fit:grow consistent;text-shadow:1px 0 red;text-decoration-line:underline line-through;text-decoration-thickness:from-font;text-decoration-skip-ink:none">ppp</div></body>"#;
         let registry = browser::CreateLayoutRegistry();
-        let mut constraints = browser::CreateBrowserConstraints(320, 100);
+        let mut constraints = browser::CreatePageHostEnvironment(320, 100);
         constraints.fonts = vec![FontFace {
             family: "TextFitFixture".into(),
             bytes: include_bytes!("../../../../assets/fonts/Roboto-Regular.ttf")

@@ -48,7 +48,7 @@ fn page_fixture(markup: &str, image: Option<&str>) -> Page {
     let html =
         format!("<!doctype html><style>body{{margin:0}}svg,img{{display:block}}</style>{markup}");
     let registry = browser::CreateLayoutRegistry();
-    let mut constraints = browser::CreateBrowserConstraints(320, 240);
+    let mut constraints = browser::CreatePageHostEnvironment(320, 240);
     constraints.fonts = vec![FontFace {
         family: "SvgHiddenContainerFixture".into(),
         bytes: include_bytes!("../../../../assets/fonts/Roboto-Regular.ttf")
@@ -57,7 +57,7 @@ fn page_fixture(markup: &str, image: Option<&str>) -> Page {
         ..Default::default()
     }]
     .into();
-    let decoder = browser::CreateSVGImageDecoderWithConstraints(&registry, &constraints);
+    let decoder = browser::CreateSVGImageDecoderWithEnvironment(&registry, &constraints);
     let mut page = Page::Create(
         Rc::new(RefCell::new(Loader {
             html: html.into_bytes(),

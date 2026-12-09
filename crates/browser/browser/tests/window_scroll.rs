@@ -52,12 +52,12 @@ fn fixture_with_theme(
         "<!doctype html><style>html{{font-size:16px}}body{{margin:0}}{css}</style>{children}"
     );
     let registry = browser::CreateLayoutRegistry();
-    let mut space = browser::CreateBrowserConstraints(300, 200);
-    let theme = space.scrollbar_theme.as_mut().unwrap();
+    let mut space = browser::CreatePageHostEnvironment(300, 200);
+    let theme = space.environment.scrollbar_theme.as_mut().unwrap();
     theme.uses_overlay_scrollbars = overlay;
     theme.auto_thickness = auto;
     theme.thin_thickness = thin;
-    space.layout_zoom_factor = zoom as f64;
+    space.environment.layout_zoom_factor = zoom as f64;
     space.fonts = vec![FontFace {
         family: "ButtonFixture".into(),
         bytes: include_bytes!("../../../../assets/fonts/Roboto-Regular.ttf")

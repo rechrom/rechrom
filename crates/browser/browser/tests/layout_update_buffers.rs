@@ -1,12 +1,15 @@
 /// These fixtures attach synthetic node ids with no DOM; each Layout door
 // call borrows an empty Document for its call-scoped lease.
 mod support;
+use browser::PageHostEnvironment;
+use support::layout_environment::ApplyFixtureEnvironment;
 use support::test_thread;
+use std::sync::Arc;
 
 use layout::{
     LayoutEngine,
     result::{LayoutResultHandle, PaintFragmentCursor},
-    values::{ConstraintSpace, NodeKind, StyleResourceBindings},
+    values::{NodeKind, PaintImage, StyleResourceBindings},
     testing::{LayoutObject, LayoutObjectTree, StyleResourceData},
     mutation::{LayoutMutation, LayoutTreeBuilder, LayoutTreeUpdate},
 };
@@ -80,11 +83,13 @@ fn project(engine: &mut LayoutEngine, ids: &[u64]) {
     }));
 }
 
-fn new_engine(space: &ConstraintSpace) -> LayoutEngine {
+fn new_engine(space: &PageHostEnvironment) -> LayoutEngine {
     let registry = browser::CreateLayoutRegistry();
     let mut engine = LayoutEngine::new(&registry);
-    engine.Apply(dom::DOM::new().GetDocument(), LayoutMutation::Constraints(space));
-    layout::testing::ReplaceLayoutTree(&mut engine, LayoutObjectTree::new_with_factories(space, &registry.objects));
+    ApplyFixtureEnvironment(&mut engine, dom::DOM::new().GetDocument(), space);
+    // The tree over Layout's own frame state, which the doors installed.
+    let tree = LayoutObjectTree::new_with_factories(engine.Query().GetConstraints(), &registry.objects);
+    layout::testing::ReplaceLayoutTree(&mut engine, tree);
     engine
 }
 
@@ -96,13 +101,16 @@ fn layout_persistent_document(
     engine: &mut LayoutEngine,
     owner: &mut dom::DOM,
     interaction: &dom::UserInteractionState,
-    space: &ConstraintSpace,
+    space: &PageHostEnvironment,
+    images: Option<&Arc<[PaintImage]>>,
 ) -> LayoutResultHandle {
     use dom::DOMLayoutMutations;
     let mut heap_scope = foundation::LayoutHeapScope::new();
-    owner.EmitConstraints(space, |document, mutation| {
-        engine.Apply(document, mutation);
-    });
+    ApplyFixtureEnvironment(engine, owner.GetDocument(), space);
+    // ImageResourceContent::NotifyObservers: the frame's image catalog.
+    if let Some(images) = images {
+        engine.Apply(owner.GetDocument(), LayoutMutation::ImagesChanged(images.clone()));
+    }
     owner.UpdateLayoutTree(engine, interaction);
     engine.Update(owner.GetDocument(), layout::lifecycle::Until::PrePaint);
     heap_scope.DeferCollection();
@@ -167,7 +175,7 @@ fn layout_geometry(engine: &mut LayoutEngine) -> Vec<(u64, f64, f64, f64, f64)> 
 #[test]
 fn complete_tree_updates_survive_reorder_removal_and_failed_build() {
     test_thread::run(|| {
-        let space = browser::CreateBrowserConstraints(320, 240);
+        let space = browser::CreatePageHostEnvironment(320, 240);
         let mut engine = new_engine(&space);
         for ids in [
             &[2, 3, 4][..],
@@ -236,7 +244,7 @@ fn retained_style_inputs_survive_dom_replacement_and_collection() {
             active_element: owner.GetDocument().ElementHandle(html),
             ..Default::default()
         };
-        let space = browser::CreateBrowserConstraints(320, 240);
+        let space = browser::CreatePageHostEnvironment(320, 240);
         let registry = browser::CreateLayoutRegistry();
         let mut engine = LayoutEngine::new(&registry);
         let mut styles = style::StyleEngine::new(&owner);
@@ -248,7 +256,7 @@ fn retained_style_inputs_survive_dom_replacement_and_collection() {
                 style::mutation::StyleMutation::InteractionStateChanged(interaction.clone()),
             );
             styles.Update(&mut owner).unwrap();
-            layout_persistent_document(&mut engine, &mut owner, &interaction, &space);
+            layout_persistent_document(&mut engine, &mut owner, &interaction, &space, None);
             let canonical = owner
                 .GetDocument()
                 .ResolvedStyleFor(html)
@@ -287,10 +295,10 @@ fn retained_style_inputs_survive_dom_replacement_and_collection() {
             "resident comparison inputs must survive collection"
         );
         let actual =
-            layout_persistent_document(&mut engine, &mut owner, &interaction, &space);
+            layout_persistent_document(&mut engine, &mut owner, &interaction, &space, None);
         let mut fresh = LayoutEngine::new(&registry);
         let expected =
-            layout_persistent_document(&mut fresh, &mut owner, &interaction, &space);
+            layout_persistent_document(&mut fresh, &mut owner, &interaction, &space, None);
         let mut actual_geometry = Vec::new();
         let mut expected_geometry = Vec::new();
         geometry(&actual, &mut actual_geometry);
@@ -348,12 +356,13 @@ fn complete_dom_projection_matches_fresh_after_input_changes() {
                 ..Default::default()
             },
         );
-        let mut space = browser::CreateBrowserConstraints(320, 240);
+        let space = browser::CreatePageHostEnvironment(320, 240);
+        let mut images = Vec::new();
         for (id, width, height, color) in [
             (100, 12, 7, [255, 0, 0, 255]),
             (200, 52, 29, [0, 0, 255, 255]),
         ] {
-            space.PushImage(layout::values::PaintImage {
+            images.push(layout::values::PaintImage {
                     id,
                     width,
                     height,
@@ -363,6 +372,7 @@ fn complete_dom_projection_matches_fresh_after_input_changes() {
                     ..Default::default()
                 });
         }
+        let images: Arc<[PaintImage]> = images.into();
         let registry = browser::CreateLayoutRegistry();
         let mut engine = LayoutEngine::new(&registry);
         let mut extra = None;
@@ -435,6 +445,7 @@ fn complete_dom_projection_matches_fresh_after_input_changes() {
                 &mut owner,
                 &Default::default(),
                 &space,
+                Some(&images),
             );
             if let Some(retained_clients) = retained_clients {
                 assert!(retained_clients.len() > 5);
@@ -453,6 +464,7 @@ fn complete_dom_projection_matches_fresh_after_input_changes() {
                 &mut owner,
                 &Default::default(),
                 &space,
+                Some(&images),
             );
             let mut actual_geometry = Vec::new();
             let mut fresh_geometry = Vec::new();
@@ -512,7 +524,7 @@ fn dirty_subtree_updates_match_fresh_and_retain_clean_sibling_identity() {
             }));
             applied
         }
-        let space = browser::CreateBrowserConstraints(320, 240);
+        let space = browser::CreatePageHostEnvironment(320, 240);
         let mut engine = new_engine(&space);
         assert!(!has_layout_view(&mut engine));
         complete(&mut engine, &[7, 8], 80.);

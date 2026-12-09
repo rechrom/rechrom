@@ -45,7 +45,7 @@ fn generated_ellipsis_paints_glyphs_without_text_decoration() {
         let _heap = foundation::LayoutHeapScope::new();
         let html = br#"<!doctype html><body style="margin:0"><div style="width:70px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:24px/32px EllipsisDecorationFixture;text-decoration:underline 3px red;text-decoration-skip-ink:none">decorated text must overflow</div></body>"#;
         let registry = browser::CreateLayoutRegistry();
-        let mut constraints = browser::CreateBrowserConstraints(240, 80);
+        let mut constraints = browser::CreatePageHostEnvironment(240, 80);
         constraints.fonts = vec![FontFace {
             family: "EllipsisDecorationFixture".into(),
             bytes: include_bytes!("../../../../assets/fonts/Roboto-Regular.ttf")

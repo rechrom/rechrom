@@ -62,7 +62,7 @@ fn parsing_after_a_style_read_invalidates_page_styles_before_the_next_script() {
                 image_decoders::skia_image_decoder::SkiaImageDecoder,
             )),
             Rc::new(RefCell::new(crate::CreateSVGImageDecoder(&registry))),
-            crate::CreateBrowserConstraints(160, 96),
+            crate::CreatePageHostEnvironment(160, 96),
             Some(crate::page::ScriptEnvironment {
                 runtime: Box::new(QuickJsJavaScriptRuntime::new()),
                 xhr: Box::new(XHR),

@@ -43,8 +43,8 @@ impl URLLoader for Loader {
 fn fixture(markup: &str) -> (Page, Rc<RefCell<Vec<String>>>) {
     let requests = Rc::new(RefCell::new(Vec::new()));
     let registry = browser::CreateLayoutRegistry();
-    let constraints = browser::CreateBrowserConstraints(140, 80);
-    let decoder = browser::CreateSVGImageDecoderWithConstraints(&registry, &constraints);
+    let constraints = browser::CreatePageHostEnvironment(140, 80);
+    let decoder = browser::CreateSVGImageDecoderWithEnvironment(&registry, &constraints);
     let mut page=Page::Create(Rc::new(RefCell::new(Loader{html:format!("<!doctype html><style>body{{margin:0;background:white}}svg,img{{display:block}}</style>{markup}"),requests:requests.clone()})),Rc::new(RefCell::new(image_decoders::skia_image_decoder::SkiaImageDecoder)),Rc::new(RefCell::new(decoder)),constraints,None,None);
     page.Open("https://local-mask.test/", 16384, 4096).unwrap();
     settle(&mut page);
@@ -374,7 +374,7 @@ fn inherited_mask_reference_keeps_originating_scope_across_shadow_root() {
     test_thread::run(|| {
         use dom::persistent_document::{DOMAttribute, DOMNamespace, DOMShadowRootMode};
 
-        use layout::{LayoutEngine, mutation::LayoutMutation};
+        use layout::LayoutEngine;
         let _heap = foundation::LayoutHeapScope::new();
         let mut owner = html_parser::html_parser::ParseHTML(
             r##"<!doctype html><body><svg width="1" height="1"><defs><mask id="clip"><rect width="40" height="40"/></mask></defs></svg><div id="host" style="width:80px;height:80px;mask-image:url(#clip)"></div>"##,
@@ -448,9 +448,11 @@ fn inherited_mask_reference_keeps_originating_scope_across_shadow_root() {
             .unwrap();
         let registry = browser::CreateLayoutRegistry();
         let mut engine = LayoutEngine::new(&registry);
-        engine.Apply(owner.GetDocument(), LayoutMutation::Constraints(
-            &browser::CreateBrowserConstraints(320, 240),
-        ));
+        support::layout_environment::ApplyFixtureEnvironment(
+            &mut engine,
+            owner.GetDocument(),
+            &browser::CreatePageHostEnvironment(320, 240),
+        );
         owner.EmitLayoutMutations(&Default::default(), |document, mutation| {
             !engine.Apply(document, mutation).is_empty()
         });

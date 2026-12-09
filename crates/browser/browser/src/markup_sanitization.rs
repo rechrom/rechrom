@@ -16,10 +16,10 @@ impl MarkupSanitizationHost for BrowserMarkupSanitizationHost {
     fn CreateLifecycle(&self, document: &DOM) -> Box<dyn MarkupSanitizationLifecycle> {
         // Source LocalFrameView uses 800x600 to avoid exposing host viewport
         // dimensions to unsanitized selectors and viewport-dependent CSS.
-        let host = crate::CreateBrowserConstraints(800, 600);
+        let host = crate::CreatePageHostEnvironment(800, 600);
         let mut fonts = font_engine::FontEngine::new(
             font_engine::mutation::FontContextVersion::default(),
-            host.font_backend_factory.clone(),
+            host.environment.font_backend_factory.clone(),
         );
         fonts
             .Apply(font_engine::mutation::FontMutation::SetFaces(
@@ -33,7 +33,7 @@ impl MarkupSanitizationHost for BrowserMarkupSanitizationHost {
         let environment = Arc::new(FrameEnvironment {
             font_queries: None,
             font_engine: Some(fonts.clone()),
-            ..FrameEnvironment::FromConstraintSpace(&host)
+            ..host.environment
         });
         // StyleEngine::StyleEngine creates the Document's CSSFontSelector
         // over the staging FontCache.
@@ -42,7 +42,7 @@ impl MarkupSanitizationHost for BrowserMarkupSanitizationHost {
             style: RefCell::new(style),
             layout: LayoutEngine::new(&crate::CreateLayoutRegistry()),
             environment,
-            layout_size: host.available_size,
+            layout_size: host.layout_size,
             viewport: host.viewport,
             environment_attached: false,
         })

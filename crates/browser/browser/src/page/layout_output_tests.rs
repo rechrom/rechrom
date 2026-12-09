@@ -1,7 +1,7 @@
 use super::*;
 use crate::page::{Page, WebViewClient, WebLocalFrameClient, PageState};
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
-use layout::values::{ConstraintSpace, Offset, PaintImage, Size};
+use layout::values::{Offset, PaintImage, Size};
 use animation::{AnimationStyleSample, AnimationTick};
 use document::{ScrollMutation, ViewportMutation};
 use dom::InteractionStateMutation;
@@ -16,9 +16,9 @@ impl WebViewClient for Client {
     }
 }
 impl WebLocalFrameClient for Client {}
-fn constraints() -> ConstraintSpace {
+fn constraints() -> crate::PageHostEnvironment {
     // Match the live browser's viewport, themes, font catalog and native backend.
-    crate::CreateBrowserConstraints(320, 200)
+    crate::CreatePageHostEnvironment(320, 200)
 }
 fn state(html: &str) -> Rc<PageState> {
     let state = PageState::new(constraints(), Rc::new(RefCell::new(Client::default())));
