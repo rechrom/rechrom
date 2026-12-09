@@ -740,7 +740,19 @@ impl<'o> PaintContext<'o> {
         );
     }
 
+    /// S7.0 evidence (S7 design section 4, counters 2 and 3): marks a flat
+    /// replay scope fn for its duration and counts its entry inside a
+    /// DrawingRecorder. Inert unless RECHROM_TRACE_S7_EVIDENCE is set.
+    #[inline]
+    fn S7ScopeFn(&self, is_begin: bool) -> paint_artifact::s7_evidence::ScopeFnGuard {
+        if !paint_artifact::s7_evidence::Enabled() {
+            return paint_artifact::s7_evidence::ScopeFnGuard::new(is_begin, false);
+        }
+        paint_artifact::s7_evidence::ScopeFnGuard::new(is_begin, self.InDrawingRecorder())
+    }
+
     pub fn BeginNode(&mut self, node: PaintObject<'_, '_>) {
+        let _s7 = self.S7ScopeFn(true);
         let scopes = ObjectReplayScopes::Of(node);
         self.BeginGeometryWith(node, scopes);
         self.BeginEffectsWith(node, scopes);
@@ -748,6 +760,7 @@ impl<'o> PaintContext<'o> {
     }
 
     pub fn BeginGeometry(&mut self, node: PaintObject<'_, '_>) {
+        let _s7 = self.S7ScopeFn(true);
         self.BeginGeometryWith(node, ObjectReplayScopes::Of(node));
     }
 
@@ -883,6 +896,7 @@ impl<'o> PaintContext<'o> {
         node: PaintObject<'_, '_>,
         clip_override: Option<PaintRect>,
     ) {
+        let _s7 = self.S7ScopeFn(true);
         self.BeginEscapableGeometryWith(node, ObjectReplayScopes::Of(node), clip_override);
     }
 
@@ -999,6 +1013,7 @@ impl<'o> PaintContext<'o> {
     }
 
     pub fn BeginEffects(&mut self, node: PaintObject<'_, '_>) {
+        let _s7 = self.S7ScopeFn(true);
         self.BeginEffectsWith(node, ObjectReplayScopes::Of(node));
     }
 
@@ -1130,6 +1145,7 @@ impl<'o> PaintContext<'o> {
     }
 
     pub fn EndNode(&mut self, node: PaintObject<'_, '_>) {
+        let _s7 = self.S7ScopeFn(false);
         let scopes = ObjectReplayScopes::Of(node);
         self.EndEscapableGeometryWith(node, scopes);
         self.EndEffectsWith(node, scopes);
@@ -1137,6 +1153,7 @@ impl<'o> PaintContext<'o> {
     }
 
     pub fn EndFilter(&mut self, node: PaintObject<'_, '_>) {
+        let _s7 = self.S7ScopeFn(false);
         self.EndFilterWith(node, ObjectReplayScopes::Of(node));
     }
 
@@ -1162,6 +1179,7 @@ impl<'o> PaintContext<'o> {
     }
 
     pub fn EndMaskClip(&mut self, node: PaintObject<'_, '_>) {
+        let _s7 = self.S7ScopeFn(false);
         self.EndMaskClipWith(node, ObjectReplayScopes::Of(node));
     }
 
@@ -1187,6 +1205,7 @@ impl<'o> PaintContext<'o> {
     }
 
     pub fn EndEffects(&mut self, node: PaintObject<'_, '_>) {
+        let _s7 = self.S7ScopeFn(false);
         self.EndEffectsWith(node, ObjectReplayScopes::Of(node));
     }
 
@@ -1198,6 +1217,7 @@ impl<'o> PaintContext<'o> {
     }
 
     pub fn BeginCssClip(&mut self, node: PaintObject<'_, '_>) {
+        let _s7 = self.S7ScopeFn(true);
         self.BeginCssClipWith(node, ObjectReplayScopes::Of(node));
     }
 
@@ -1246,6 +1266,7 @@ impl<'o> PaintContext<'o> {
     }
 
     pub fn EndCssClip(&mut self, node: PaintObject<'_, '_>) {
+        let _s7 = self.S7ScopeFn(false);
         self.EndCssClipWith(node, ObjectReplayScopes::Of(node));
     }
 
@@ -1271,6 +1292,7 @@ impl<'o> PaintContext<'o> {
     }
 
     pub fn EndEffectsAfterFilter(&mut self, node: PaintObject<'_, '_>) {
+        let _s7 = self.S7ScopeFn(false);
         self.EndEffectsAfterFilterWith(node, ObjectReplayScopes::Of(node));
     }
 
@@ -1305,6 +1327,7 @@ impl<'o> PaintContext<'o> {
     }
 
     pub fn EndGeometry(&mut self, node: PaintObject<'_, '_>) {
+        let _s7 = self.S7ScopeFn(false);
         self.EndGeometryWith(node, ObjectReplayScopes::Of(node));
     }
 
@@ -1338,6 +1361,7 @@ impl<'o> PaintContext<'o> {
     }
 
     pub fn EndEscapableGeometry(&mut self, node: PaintObject<'_, '_>) {
+        let _s7 = self.S7ScopeFn(false);
         self.EndEscapableGeometryWith(node, ObjectReplayScopes::Of(node));
     }
 

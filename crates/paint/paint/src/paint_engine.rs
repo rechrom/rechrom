@@ -425,6 +425,20 @@ fn WalkPrePaint(
             );
         }
     }
+    // S7.0 evidence (S7 design F2, section 4 counter 1); only while
+    // RECHROM_TRACE_S7_EVIDENCE is set.
+    if paint_artifact::s7_evidence::Enabled() {
+        browser_tracing::instant(
+            "prepaint",
+            "PrePaint.S7FlatDelta",
+            &std::array::from_fn::<_, 3, _>(|index| {
+                (
+                    prepaint::PRE_PAINT_S7_FLAT_DELTA_FIELDS[index],
+                    stats.s7_flat_delta[index] as f64,
+                )
+            }),
+        );
+    }
     let ms = |ns: u64| ns as f64 / 1e6;
     browser_tracing::instant(
         "prepaint",
@@ -438,6 +452,45 @@ fn WalkPrePaint(
             ("tail_ms", ms(stats.profile_tail_ns)),
         ],
     );
+}
+
+/// S7.0 evidence (S7 local-space design, section 4 counters 2-5): one
+/// recording's paint-time counters as `Paint.S7.*` instants. Nothing is read
+/// or emitted unless RECHROM_TRACE_S7_EVIDENCE is set.
+fn EmitS7PaintEvidence() {
+    let Some(evidence) = paint_artifact::s7_evidence::Take() else {
+        return;
+    };
+    browser_tracing::instant(
+        "paint_record",
+        "Paint.S7.Evidence",
+        &[
+            ("non_drawing_in_scope_fns", evidence.non_drawing_appends_in_scope_fns as f64),
+            ("non_drawing_elsewhere", evidence.non_drawing_appends_elsewhere as f64),
+            ("scope_begins_in_recorder", evidence.scope_begins_in_drawing_recorder as f64),
+            ("scope_ends_in_recorder", evidence.scope_ends_in_drawing_recorder as f64),
+            ("logical_reordered_lists", evidence.logical_children_reordered_lists as f64),
+            ("logical_moved_children", evidence.logical_children_moved as f64),
+        ],
+    );
+    browser_tracing::instant(
+        "paint_walk",
+        "Paint.S7.OccurrenceShadow",
+        &[
+            ("checks", evidence.occurrence_shadow_checks as f64),
+            ("set_mismatches", evidence.occurrence_shadow_set_mismatches as f64),
+            ("order_mismatches", evidence.occurrence_shadow_order_mismatches as f64),
+        ],
+    );
+    // One instant per non-drawing Append call site; the text is `file:line`.
+    for (site, count, in_scope_fn) in &evidence.non_drawing_append_sites {
+        browser_tracing::instant_with_text(
+            "paint_record",
+            "Paint.S7.NonDrawingAppendSite",
+            &format!("{}:{}", site.file(), site.line()),
+            &[("count", *count as f64), ("in_scope_fn", *in_scope_fn as u8 as f64)],
+        );
+    }
 }
 
 /// A completed resident PrePaint pass. This token carries the same layout
@@ -847,6 +900,8 @@ fn RecordPaint(
     context
         .borrow_mut()
         .SetNextPropertyId(pre_paint.next_property_id);
+    // S7.0 evidence: count this recording only (EmitS7PaintEvidence).
+    paint_artifact::s7_evidence::Reset();
     {
         // Traversal drives recording, so the enclosing duration belongs to
         // paint_walk. Recording work remains attributable to paint_record by
@@ -935,6 +990,7 @@ fn RecordPaint(
             ("invalid", reuse.subsequence_rejected_invalid as f64),
         ],
     );
+    EmitS7PaintEvidence();
     drop(context);
     // Source: PaintController::CommitNewDisplayItems and
     // PaintController::AppendSubsequenceByMoving. Cached chunks and display

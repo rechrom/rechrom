@@ -1247,6 +1247,14 @@ impl<'g, 'a, 'c, 'o> PaintLayerPainter<'g, 'a, 'c, 'o> {
             if !child.GetLayoutObject().IsStacked() && !child.IsZOrderListVisible() {
                 continue;
             }
+            // S7.0 evidence (S7 design 2.7, section 4 counter 5): for an
+            // unfragmented painting layer, Chromium's FragmentDataIterator
+            // would name the same child occurrences in the same order.
+            if paint_artifact::s7_evidence::Enabled()
+                && !children.paint_layer.GetLayoutObject().IsFragmented()
+            {
+                children.occurrences.S7ShadowCheck(self.layer.cursor, child);
+            }
             let mut painted = 0;
             for occurrence in children.occurrences.Occurrences(child) {
                 painted += 1;

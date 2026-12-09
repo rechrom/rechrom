@@ -147,4 +147,17 @@ pub struct PrePaintUpdateStats {
     pub profile_children_setup_ns: u64,
     pub profile_child_loop_ns: u64,
     pub profile_tail_ns: u64,
+    /// S7.0 evidence (S7 design F2, section 4 counter 1), recorded only
+    /// while RECHROM_TRACE_S7_EVIDENCE is set: built occurrences whose flat
+    /// replay space differs from their chunk's local property space (flat
+    /// paint offset delta != 0, or not a translation), by cause
+    /// (PRE_PAINT_S7_FLAT_DELTA_FIELDS).
+    pub s7_flat_delta: [u32; 3],
 }
+
+/// Trace field names of `PrePaintUpdateStats::s7_flat_delta`
+/// (PrePaint.S7FlatDelta): an ElementCanvasTransform, which the flat list
+/// omits; a projection FlatToWorldSpaceOffset could not express as a
+/// translation (None, read as 0); any other non-zero delta.
+pub const PRE_PAINT_S7_FLAT_DELTA_FIELDS: [&str; 3] =
+    ["canvas_transform", "none_projection", "other"];

@@ -191,8 +191,15 @@ pub fn LogicalPaintChildren<'a>(cursor: PaintFragmentCursor<'a>) -> Vec<Resolved
         slots.iter().map(|&index| (keys[index], children[index])).collect();
     // Stable, as the node tree's sort_by_key.
     ordered.sort_by_key(|(order, _)| *order);
+    // S7.0 evidence (S7 design F6, section 4 counter 4): children whose
+    // logical paint slot differs from their cursor slot.
+    let mut moved = 0;
     for (slot, (_, child)) in slots.into_iter().zip(ordered) {
+        moved += !children[slot].IsSameFragment(child) as u32;
         children[slot] = child;
+    }
+    if paint_artifact::s7_evidence::Enabled() {
+        paint_artifact::s7_evidence::NoteLogicalChildrenReorder(moved);
     }
     children
 }
