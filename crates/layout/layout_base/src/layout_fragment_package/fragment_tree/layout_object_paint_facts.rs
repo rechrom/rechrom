@@ -106,6 +106,20 @@ impl LayoutObject {
             .map(|query| query(self))
     }
 
+    /// LayoutObject::StrokeBoundingBox of an SVG child in its local user
+    /// space (LayoutSVGShape's path/cap/join-aware stroke bounds, a
+    /// container's union of its children), as
+    /// SVGResources::ReferenceBoxForEffects reads it for stroke-box (and the
+    /// SVG border-box alias); `None` for any other object.
+    pub fn PaintSvgStrokeBoundingBox(&self) -> Option<gfx::RectF> {
+        if !self.IsSVGChild() {
+            return None;
+        }
+        crate::internal::layout_pass_scope::LayoutPassScope::ResidentSvgSupport()
+            .stroke_bounding_box
+            .map(|query| query(self))
+    }
+
     /// LayoutSVG LocalSVGTransform (paint_property_tree_builder.cc
     /// UpdateTransformForSVGChild).
     pub fn PaintSvgLocalTransform(&self) -> Option<TransformMatrix> {

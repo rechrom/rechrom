@@ -1098,8 +1098,14 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
         if node.applies_mask {
             // CSS masks establish a stacking context and isolated layer even
             // when a standalone source owner has no exported PaintLayer yet.
-            node.is_paint_layer = true;
-            node.is_stacking_context = true;
+            // An SVG child never has a PaintLayer (LayoutSVGModelObject /
+            // LayoutSVGBlock / LayoutSVGInline LayerTypeRequired is
+            // kNoPaintLayer): its mask is ScopedSVGPaintState's SVGMaskPainter
+            // scope inside the parent's walk (scoped_svg_paint_state.cc).
+            if !IsSvgEffectChild(fragment.paint.SourceKind()) {
+                node.is_paint_layer = true;
+                node.is_stacking_context = true;
+            }
             let mask_id = self.walk.RegisterProperty(fragment, PaintPropertyRole::Mask);
             let mask_effect = self.UpdateEffectProperty(
                 EffectPaintPropertyNode::new(Default::default(), mask_id, paint_artifact::paint_property_tree::EffectPaintPropertyNodeState {

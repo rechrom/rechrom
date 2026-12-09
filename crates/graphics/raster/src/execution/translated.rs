@@ -4938,6 +4938,11 @@ impl<'target, 'pixels> TranslatedCanvas<'target, 'pixels> {
         resources: &ResourceContext<'_>,
     ) -> io::Result<()> {
         use command::SvgPatternCommand;
+        // A nested mask record replays inside the open layers of its owner.
+        let base_depth = self.depth;
+        // The open effect layers of this record; a mask layer keeps the mask
+        // it composites when its Restore closes the masked content.
+        let mut open_masks: Vec<Option<&command::SvgPatternMask>> = Vec::new();
         for pattern_command in commands {
             match pattern_command {
                 SvgPatternCommand::SaveLayerOpacity(opacity) => {
@@ -4947,6 +4952,7 @@ impl<'target, 'pixels> TranslatedCanvas<'target, 'pixels> {
                         .save_layer(None, Some(&paint))
                         .map_err(|error| raster_error("SVG pattern opacity layer failed", error))?;
                     self.depth += 1;
+                    open_masks.push(None);
                 }
                 SvgPatternCommand::SaveLayerBlend(mode) => {
                     let mut paint = SkPaint::default();
@@ -4955,10 +4961,55 @@ impl<'target, 'pixels> TranslatedCanvas<'target, 'pixels> {
                         .save_layer(None, Some(&paint))
                         .map_err(|error| raster_error("SVG pattern blend layer failed", error))?;
                     self.depth += 1;
+                    open_masks.push(None);
+                }
+                // Source: core/paint/scoped_svg_paint_state.cc
+                // ApplyMaskIfNecessary and svg_mask_painter.cc
+                // SVGMaskPainter::Paint. The masked content is isolated in its
+                // own layer; when it closes, the masker's record is drawn
+                // under a kDstIn layer (with the luma color filter for
+                // mask-type luminance), clipped to the mask region and mapped
+                // by the maskContentUnits transform.
+                SvgPatternCommand::SaveLayerMask(mask) => {
+                    self.target.save_layer(None, None).map_err(|error| {
+                        raster_error("SVG pattern mask content layer failed", error)
+                    })?;
+                    self.depth += 1;
+                    open_masks.push(Some(mask.as_ref()));
                 }
                 SvgPatternCommand::Restore => {
-                    if self.depth == 0 {
+                    if self.depth == base_depth {
                         return Err(io::Error::other("SVG pattern restore underflow"));
+                    }
+                    if let Some(Some(mask)) = open_masks.pop() {
+                        let mut dst_in = SkPaint::default();
+                        dst_in.setBlendMode(SkBlendMode::kDstIn);
+                        if mask.mode == PaintMaskMode::kLuminance {
+                            dst_in.setColorFilter(
+                                skia::src::effects::colorfilters::SkRuntimeColorFilter::MakeLumaColorFilter(),
+                            );
+                        }
+                        self.target
+                            .save_layer(None, Some(&dst_in))
+                            .map_err(|error| raster_error("SVG pattern mask layer failed", error))?;
+                        self.depth += 1;
+                        self.target.save();
+                        self.depth += 1;
+                        self.target
+                            .clip_rect(&rect(mask.clip_rect), SkClipOp::kIntersect, false);
+                        self.target.concat44(&SkM44::ColMajor(
+                            &mask.content_transform.values.map(|value| value as f32),
+                        ));
+                        let replayed = self.replay_svg_pattern_commands(&mask.commands, resources);
+                        self.depth -= 1;
+                        let restore_clip = self.target.restore().map_err(|error| {
+                            raster_error("SVG pattern mask clip restore failed", error)
+                        });
+                        self.depth -= 1;
+                        let restore_mask = self.target.restore().map_err(|error| {
+                            raster_error("SVG pattern mask restore failed", error)
+                        });
+                        replayed.and(restore_clip).and(restore_mask)?;
                     }
                     self.depth -= 1;
                     self.target
@@ -5075,8 +5126,7 @@ impl<'target, 'pixels> TranslatedCanvas<'target, 'pixels> {
                     }
                 }
                 SvgPatternCommand::SaveLayerFilter(_)
-                | SvgPatternCommand::SaveLayerReferenceFilter(_)
-                | SvgPatternCommand::SaveLayerMask(_) => {
+                | SvgPatternCommand::SaveLayerReferenceFilter(_) => {
                     return Err(io::Error::new(
                         io::ErrorKind::Unsupported,
                         "SVG pattern effect replay is not connected",
@@ -5084,7 +5134,7 @@ impl<'target, 'pixels> TranslatedCanvas<'target, 'pixels> {
                 }
             }
         }
-        if self.depth != 0 {
+        if self.depth != base_depth {
             return Err(io::Error::other("SVG pattern save/restore is unbalanced"));
         }
         Ok(())
@@ -5227,6 +5277,69 @@ impl<'target, 'pixels> TranslatedCanvas<'target, 'pixels> {
                         .pattern
                         .as_ref()
                         .map_or(1., |pattern| pattern.opacity),
+            },
+            None,
+        );
+        Ok(paint)
+    }
+
+    /// The paint of a converted DrawRect/DrawPath op. A mask layer whose
+    /// authored shader is an SVG `<mask>` record (SVGMaskPainter painting the
+    /// LayoutSVGResourceMasker's PaintRecord into the mask plane,
+    /// svg_mask_painter.cc) plays that frozen record as an SkPictureShader
+    /// placed at the layer's resolved mask region; other generated shaders
+    /// keep the gradient path.
+    fn converted_shader_paint(
+        &mut self,
+        flags: &CpuPaintFlags,
+        alpha: f32,
+    ) -> io::Result<SkPaint> {
+        let svg_mask = match flags.shader.as_deref() {
+            Some(CpuPaintShader::GeneratedPattern {
+                source,
+                mask_layer: Some(index),
+            }) => source
+                .op()
+                .mask_layers
+                .get(*index)
+                .filter(|layer| {
+                    layer.paint_shader.as_ref().is_some_and(|shader| {
+                        shader.kind == paint_input_types::paint_input::PaintShaderKind::kPattern
+                    })
+                })
+                .map(|layer| (source, layer)),
+            _ => None,
+        };
+        let Some((source, layer)) = svg_mask else {
+            return generated_shader_paint(flags, alpha);
+        };
+        if flags.image_filter.is_some() || flags.color_filter.is_some() || flags.looper.is_some() {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "translated SVG mask record with filter or looper is not connected",
+            ));
+        }
+        let mut shader = layer
+            .paint_shader
+            .as_ref()
+            .expect("filtered SVG mask pattern")
+            .to_skia();
+        // The record's content transform is relative to the mask region's
+        // origin (ResolveLocalSvgMask); place its single tile there, as the
+        // tiled paint-server playback places each tile at its destination.
+        shader.transform.values[12] += layer.tile_rect.x;
+        shader.transform.values[13] += layer.tile_rect.y;
+        let resources = record_resources(source.record().resources().map(|r| &**r));
+        let mut paint = converted_paint_core(flags, alpha);
+        paint.setShader(Some(self.svg_pattern_shader(&shader, &resources)?));
+        paint.setColor4f(
+            &SkColor4f {
+                fR: 1.,
+                fG: 1.,
+                fB: 1.,
+                fA: flags.getAlphaf()
+                    * alpha
+                    * shader.pattern.as_ref().map_or(1., |pattern| pattern.opacity),
             },
             None,
         );
@@ -6733,7 +6846,7 @@ impl CpuPaintCanvas for TranslatedCanvas<'_, '_> {
                                 continue;
                             }
                         }
-                        let paint = match generated_shader_paint(flags, draw_alpha) {
+                        let paint = match self.converted_shader_paint(flags, draw_alpha) {
                             Ok(paint) => paint,
                             Err(error) => {
                                 self.error.get_or_insert(error);
@@ -6758,7 +6871,7 @@ impl CpuPaintCanvas for TranslatedCanvas<'_, '_> {
                         }
                     }
                     CpuPaintOp::DrawPath { path: value, flags } => {
-                        let paint = match generated_shader_paint(flags, draw_alpha) {
+                        let paint = match self.converted_shader_paint(flags, draw_alpha) {
                             Ok(paint) => paint,
                             Err(error) => {
                                 self.error.get_or_insert(error);

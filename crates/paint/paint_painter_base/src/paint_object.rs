@@ -63,6 +63,25 @@ pub fn StyleMaskAdjustedOpacity(style: &ComputedStyle) -> f32 {
     MaskAdjustedOpacityForStyle(style, &layout_style_paint::style_paint_values::Masks(style))
 }
 
+/// The SVG children ScopedSVGPaintState paints in place: LayoutSVGModelObject,
+/// LayoutSVGBlock (text) and LayoutSVGInline never require a PaintLayer
+/// (their LayerTypeRequired is kNoPaintLayer), so a mask or other effect on
+/// them stays inside the parent's paint walk (scoped_svg_paint_state.cc).
+fn IsSvgChildWithoutPaintLayer(kind: layout::values::NodeKind) -> bool {
+    use layout::values::NodeKind;
+    matches!(
+        kind,
+        NodeKind::kSvgGroup
+            | NodeKind::kSvgResourceMarker
+            | NodeKind::kSvgViewportContainer
+            | NodeKind::kSvgText
+            | NodeKind::kSvgInline
+            | NodeKind::kSvgTSpan
+            | NodeKind::kSvgTextPath
+            | NodeKind::kSvgShape
+    )
+}
+
 /// The first resident document-order position in a fragment subtree: the
 /// fragment's own source LayoutObject's (LayoutObject::LogicalTreeOrder), else
 /// the smallest of its children's, else 0 (no source with a Node).
@@ -602,8 +621,9 @@ impl<'n, 'f> PaintObject<'n, 'f> {
     /// Whether the object paints as its own PaintLayer: PrePaint's
     /// ClassifyFragmentPaintLayer over the source PaintLayer
     /// (`HasSelfPaintingLayer()`, layout_box_model_object.h) of a box
-    /// fragment establishing paint state, plus a masked object (the builder
-    /// isolates every Mask effect, SVG children included).
+    /// fragment establishing paint state, plus a masked non-SVG object (the
+    /// builder isolates its Mask effect). A masked SVG child has no
+    /// PaintLayer: ScopedSVGPaintState applies its mask in the parent's walk.
     pub fn is_paint_layer(self) -> bool {
         let (Some(data), Some(fragment)) = (self.data, self.fragment) else {
             return self.fixture.is_some_and(|node| node.is_paint_layer);
@@ -616,7 +636,8 @@ impl<'n, 'f> PaintObject<'n, 'f> {
         (fragment.ViewKind() == FragmentKind::kBox
             && fragment.ViewEstablishesPaintState()
             && self.PaintLayer().is_some_and(PaintLayer::IsSelfPaintingLayer))
-            || data.HasPropertySlot(ObjectPaintPropertySlot::Mask)
+            || (data.HasPropertySlot(ObjectPaintPropertySlot::Mask)
+                && !IsSvgChildWithoutPaintLayer(fragment.paint.SourceKind()))
     }
 
     /// PaintLayer::IsSelfPaintingLayer (paint_layer.h:210) of the source

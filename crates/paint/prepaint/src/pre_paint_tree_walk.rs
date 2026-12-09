@@ -3419,10 +3419,17 @@ fn ClipPathReferenceRect(
                 ),
         };
         return match reference_box {
-            // LayoutSVGShape::StrokeBoundingBox owns this geometry. Callers
-            // reject stroke-box until that exact Layout result crosses the
-            // package boundary; never reconstruct it from stroke width here.
-            ClipPathReferenceBox::kStrokeBox => fill,
+            // LayoutObject::StrokeBoundingBox owns this geometry (the
+            // shape's path/cap/join-aware bounds, a container's union); never
+            // reconstruct it from stroke width here.
+            ClipPathReferenceBox::kStrokeBox => source_object
+                .and_then(LayoutObject::PaintSvgStrokeBoundingBox)
+                .map_or(fill, |bounds| PaintRect {
+                    x: paint_offset.x + f64::from(bounds.x()),
+                    y: paint_offset.y + f64::from(bounds.y()),
+                    width: f64::from(bounds.width()),
+                    height: f64::from(bounds.height()),
+                }),
             ClipPathReferenceBox::kViewBox => source_object.and_then(LayoutObject::PaintSvgViewBox).map_or(
                 PaintRect {
                     x: paint_offset.x,
@@ -3674,10 +3681,14 @@ fn SvgMaskReferenceBox(
     }) {
         return Err("SVG container mask reference-box geometry");
     }
-    if reference_box == ClipPathReferenceBox::kStrokeBox {
-        // LayoutSVGShape::StrokeBoundingBox is path-, cap-, join- and
-        // transform-aware. The old PrePaint stroke-width expansion duplicated
-        // Layout policy and was not exact for every shape.
+    // SVGResources::ReferenceBoxForEffects(kStrokeBox) reads the Layout
+    // owner's StrokeBoundingBox, which ClipPathReferenceRect borrows.
+    if reference_box == ClipPathReferenceBox::kStrokeBox
+        && fragment
+            .GetLayoutObject()
+            .and_then(LayoutObject::PaintSvgStrokeBoundingBox)
+            .is_none()
+    {
         return Err("exact SVG stroke-box geometry");
     }
     Ok(ClipPathReferenceRect(

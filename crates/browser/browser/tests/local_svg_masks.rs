@@ -301,7 +301,6 @@ fn unsupported_content_retains_explicit_resource_diagnostic() {
         let _h = foundation::LayoutHeapScope::new();
         for replacement in [
             r#"<text x="10" y="20">x</text>"#,
-            r#"<path d="M10 10H30V50H10Z" transform="translate(1)"/>"#,
             r#"<rect width="50%" height="20"/>"#,
         ] {
             let result = std::panic::catch_unwind(|| {
@@ -644,33 +643,17 @@ fn existing_pattern_mask_reads_canonical_override() {
             masked
         };
         assert!(has_mask(&p));
-        // Existing LayerTile admission rejects pattern-shaded SVG paths. This
-        // resource-record regression does not broaden that separate renderer.
-        let raster_error = |page: &Page| {
-            let mut bytes = vec![0; 140 * 80];
-            page.PaintArtifactInto(
-                &page.CurrentPaintArtifact().unwrap(),
-                140,
-                80,
-                1.,
-                &mut bytes,
-                renderer_skia::PixelFormat::Rgba8888,
-                140,
-            )
-            .unwrap_err()
-            .to_string()
-        };
-        assert_eq!(raster_error(&p), "unsupported-record-resource-or-effect");
+        // The pattern tile replays the masked group through the cc raster
+        // path (SVGMaskPainter inside the LayoutSVGResourcePattern record):
+        // only the mask's left half of the red group shows.
+        assert_eq!(px(&pixels(&p), 10, 20), [255, 0, 0, 255]);
+        assert_eq!(px(&pixels(&p), 30, 20), [255, 255, 255, 255]);
         set(&mut p, "group", "style", "mask:none");
         assert!(
             !has_mask(&p),
             "canonical none must override presentation mask"
         );
-        assert_eq!(
-            raster_error(&p),
-            "unsupported-record-resource-or-effect",
-            "unmasked control has the same pre-existing raster limit"
-        );
+        assert_eq!(px(&pixels(&p), 30, 20), [255, 0, 0, 255]);
     });
 }
 #[test]
