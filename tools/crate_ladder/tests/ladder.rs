@@ -3542,15 +3542,6 @@ fn folders_are_groups_or_leaf_crates() {
     assert!(offenders.is_empty(), "folders must be groups or leaf packages: {offenders:#?}");
 }
 
-/// Whether `code` names `name` as a whole word: no identifier character
-/// directly before or after it.
-fn names_identifier(code: &str, name: &str) -> bool {
-    code.match_indices(name).any(|(index, _)| {
-        !code[..index].chars().next_back().is_some_and(is_ident_char)
-            && !code[index + name.len()..].chars().next().is_some_and(is_ident_char)
-    })
-}
-
 /// The Layout input model (R14 P1, AGENTS.md 1.2 boundary 3): Layout's frame
 /// state is Layout-internal and changes only through its typed doors
 /// (`LayoutMutation::SetLayoutSize`, `SetFrameEnvironment`, ...). Embedders
