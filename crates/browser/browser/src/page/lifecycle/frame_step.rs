@@ -302,7 +302,9 @@ impl PageState {
         loop {
             // A layout lifecycle counts only when Layout performed work:
             // LocalFrameView::UpdateLayout runs only while NeedsLayout();
-            // a pass that found nothing dirty is Blink's skipped layout.
+            // a pass that found nothing dirty is Blink's skipped layout, and
+            // publishing a layout-clean result's PrePaint inputs (after a
+            // Document::UpdateStyleAndLayout measurement) is not a layout.
             #[cfg(test)]
             let mut pass_updated = false;
             loop {
@@ -344,7 +346,7 @@ impl PageState {
                     updated |= result.updated;
                     #[cfg(test)]
                     {
-                        pass_updated |= result.updated;
+                        pass_updated |= result.laid_out;
                     }
                     if !result.font_pending {
                         break;

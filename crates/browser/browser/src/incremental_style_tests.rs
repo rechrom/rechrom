@@ -34,9 +34,14 @@ fn width(document: &Document, node: usize) -> Option<f64> {
 fn height(document: &Document, node: usize) -> Option<f64> {
     fixed(computed(document, node).Height())
 }
-/// The resource id of the first layer's StyleFetchedImage.
+/// The resource id of the first layer's StyleFetchedImage. A mask-image url()
+/// is a StyleMaskSourceImage wrapping the fetched image (Chromium
+/// ElementStyleResources::LoadMaskSource, style_mask_source_image.h).
 fn fetched_image_id(layers: &layout_style::style::fill_layer::FillLayer) -> u64 {
-    let image = unsafe { layers.GetImage().as_ref() }.expect("first layer has an image");
+    let mut image = unsafe { layers.GetImage().as_ref() }.expect("first layer has an image");
+    if let Some(mask) = layout_style::style::style_mask_source_image::MaskSourceImage(image) {
+        image = mask.FetchedImage().expect("external mask source has a fetched image");
+    }
     layout_style::style::style_fetched_image::FetchedImage(image)
         .expect("image is a StyleFetchedImage")
         .ResourceId()
@@ -256,7 +261,11 @@ fn inline_style_selector_dependency_and_unknown_syntax_keep_full_fallback() {
             let resolved = owner.GetDocument().StyleState().stats.resolved_nodes;
             let b = element(owner.GetDocument(), "b");
             if dependent {
-                assert!(resolved > 2, "selector {selector} retains broad fallback");
+                // StyleEngine::AttributeChangedForElement schedules the
+                // `[style] + .box` sibling set: #a (its own declarations)
+                // and the next .box #b. Quirks mode (no doctype) keeps this
+                // precise route; it only folds class case.
+                assert_eq!(resolved, 2, "selector {selector} invalidates its sibling");
                 assert_eq!(height(owner.GetDocument(), b), Some(12.), "{selector}");
             } else {
                 assert!(resolved <= 2, "invalid selector {selector} is dropped");
@@ -802,6 +811,30 @@ fn image_completion_updates_intrinsic_size_and_keeps_unrelated_styles() {
         let mut owner = html_parser::html_parser::ParseHTML(
             "<html><body><img id=photo src='test:photo'><div id=other>text</div></body></html>",
         );
+        // The LayoutImage observes its ImageLoader's ImageResourceContent
+        // (image_loader.cc DoUpdateFromElement -> UpdateLayoutObject ->
+        // LayoutImageResource::SetImageResource), which completes in place
+        // (ImageResourceContent::UpdateImage -> LayoutImage::ImageChanged).
+        // This fixture has no ResourceFetcher, so start the element's request
+        // with the Document's pending content for its URL, as the fetcher
+        // does, before the first attachment.
+        {
+            let photo = element(owner.GetDocument(), "photo");
+            let content = owner
+                .GetDocumentMut()
+                .EnsureImageResourceContent("test:photo");
+            let loader = owner.GetDocument().EnsureHTMLImageLoader(photo);
+            let task = loader
+                .UpdateFromElement(
+                    Some("test:photo".into()),
+                    true,
+                    dom::persistent_document::ImageLoaderUpdate::Normal,
+                    false,
+                    false,
+                )
+                .expect("active image element starts a request");
+            assert!(loader.DoUpdateFromElement(&task, Some(content), true));
+        }
         update(&mut owner);
         let other = element(owner.GetDocument(), "other");
         let handle = owner.GetDocument().ResolvedStyleHandle(other).unwrap();
@@ -1172,13 +1205,11 @@ fn bounded_has_nonlocal_and_unknown_grammar_still_recalculates_the_root() {
             assert_eq!(width(owner.GetDocument(), a), Some(88.));
             assert_full_recalc_equal(&mut owner);
         }
-        for selector in [
-            ".box:has(.active) + .box",
-            ".box:has(:future(.active))",
-            ".box:has(.active ~ .other)",
-            ".box:has(:is(.active:has(.other)))",
-            r".box:has([cl\61ss])",
-        ] {
+        // A non-subject :has (`+ .box` after the anchor) keeps Rechrom's
+        // conservative whole-document route (RuleFeatureSet
+        // non_descendant_has_invalidation).
+        {
+            let selector = ".box:has(.active) + .box";
             let mut owner = fixture(&format!("{selector}{{width:88px}}.box{{width:10px}}"));
             attribute(&mut owner, "leaf", "class", "active");
             update(&mut owner);
@@ -1186,6 +1217,36 @@ fn bounded_has_nonlocal_and_unknown_grammar_still_recalculates_the_root() {
                 owner.GetDocument().StyleState().stats.resolved_nodes > 2,
                 "{selector}"
             );
+            assert_full_recalc_equal(&mut owner);
+        }
+        // The fixture has no doctype (quirks mode), which only folds class
+        // case (Element::ClassAttributeChanged `should_fold_case`);
+        // StyleEngine::ClassChangedForElement / AttributeChangedForElement
+        // still invalidate precisely. For a subject :has the class write
+        // recalculates the changed element and at most the :has anchor
+        // (StyleEngine::InvalidateAncestorsOrSiblingsAffectedByHas walks the
+        // flagged ancestors only):
+        // - `:future(.x)` has no functional form and `:has` cannot nest
+        //   (css_selector_parser.cc ConsumePseudo), so the first rule is
+        //   dropped and the nested argument of the forgiving `:is()` is
+        //   discarded: nothing matches and the write stays local;
+        // - `.active ~ .other` and the escaped `[class]` are subject :has
+        //   arguments whose anchor is the changed element's ancestor .box.
+        for (selector, anchor_width) in [
+            (".box:has(:future(.active))", 10.),
+            (".box:has(.active ~ .other)", 10.),
+            (".box:has(:is(.active:has(.other)))", 10.),
+            (r".box:has([cl\61ss])", 88.),
+        ] {
+            let mut owner = fixture(&format!("{selector}{{width:88px}}.box{{width:10px}}"));
+            attribute(&mut owner, "leaf", "class", "active");
+            update(&mut owner);
+            assert!(
+                owner.GetDocument().StyleState().stats.resolved_nodes <= 2,
+                "{selector}"
+            );
+            let a = element(owner.GetDocument(), "a");
+            assert_eq!(width(owner.GetDocument(), a), Some(anchor_width), "{selector}");
             assert_full_recalc_equal(&mut owner);
         }
     });

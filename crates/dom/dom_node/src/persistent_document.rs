@@ -11213,26 +11213,40 @@ impl PersistentDocument {
             .iter()
             .find(|a| a.local_name == name && a.namespace_uri == namespace)
             .map(|a| a.value.as_str());
+        // Quirks mode folds ids and class names to ASCII lowercase before
+        // StyleEngine sees them (element.cc Element::AttributeChanged
+        // IdForStyleResolution and ClassAttributeChanged `should_fold_case`),
+        // matching the lowercased selector values CSSSelector::SetValue
+        // stores for quirks-mode sheets.
+        let fold_case = self.compatibility == CompatibilityMode::kQuirks;
+        let fold = |s: &str| {
+            if fold_case {
+                s.to_ascii_lowercase()
+            } else {
+                s.to_string()
+            }
+        };
         if name == "id" {
-            change.ids.extend(
-                old.into_iter()
-                    .chain(value)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_string),
-            );
+            let old = old.filter(|s| !s.is_empty()).map(fold);
+            let new = value.filter(|s| !s.is_empty()).map(fold);
+            if old != new {
+                change.ids.extend(old.into_iter().chain(new));
+            }
         }
         if namespace.is_empty() && name == "class" {
             let old = old
                 .unwrap_or_default()
                 .split_ascii_whitespace()
+                .map(fold)
                 .collect::<HashSet<_>>();
             let new = value
                 .unwrap_or_default()
                 .split_ascii_whitespace()
+                .map(fold)
                 .collect::<HashSet<_>>();
             change
                 .classes
-                .extend(old.symmetric_difference(&new).map(|s| (*s).to_string()));
+                .extend(old.symmetric_difference(&new).cloned());
         }
     }
     fn RecordAttributeStyleChange(

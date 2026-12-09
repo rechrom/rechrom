@@ -881,13 +881,16 @@ impl DocumentStyleEngine {
         let Some(change) = document.StyleState().attribute_changes.get(&index) else {
             return false;
         };
-        if document.GetCompatibilityMode() == CompatibilityMode::kQuirks
-            // HTML control/flat-tree attributes also drive implicit pseudo
-            // state, so retain their conservative route. Ordinary metadata
-            // attributes use the same compiled attribute sets as class/id;
-            // an unrecognized HTML attribute cannot become a whole-subtree
-            // invalidation merely because it has no special DOM semantics.
-            || change.names.iter().any(|name| matches!(name.as_str(),
+        // Quirks mode keeps the precise route: Blink only folds id and class
+        // case there (Element::ClassAttributeChanged `should_fold_case`; DOM
+        // records the folded keys), and StyleEngine::ClassChangedForElement /
+        // IdChangedForElement still schedule the compiled invalidation sets.
+        // HTML control/flat-tree attributes also drive implicit pseudo
+        // state, so retain their conservative route. Ordinary metadata
+        // attributes use the same compiled attribute sets as class/id;
+        // an unrecognized HTML attribute cannot become a whole-subtree
+        // invalidation merely because it has no special DOM semantics.
+        if change.names.iter().any(|name| matches!(name.as_str(),
                 "disabled"|"checked"|"selected"|"readonly"|"required"|"multiple"|"size"|"type"
                 |"value"|"min"|"max"|"step"|"pattern"|"minlength"|"maxlength"|"placeholder"
                 |"dir"|"lang"|"contenteditable"|"inert"|"popover"|"open"
