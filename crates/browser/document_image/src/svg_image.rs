@@ -41,7 +41,11 @@ pub struct SVGImageDecoder {
     // SVGImage's isolated document uses the same namespace-specific UA rules
     // as any other document (StyleResolver::ForEachUARulesForElement); its
     // StyleEngine selects them itself (CSSDefaultStyleSheets).
-    host_constraints_: layout::values::ConstraintSpace,
+    /// The host Page's environment (Page::GetSettings, the web theme and
+    /// FontCache). SVGImage::DataChanged creates its isolated Page with the
+    /// host's settings copied (svg_image.cc:CopySettingsFrom); the container
+    /// supplies the scale and color scheme.
+    host_environment_: Arc<layout::values::FrameEnvironment>,
 }
 
 #[derive(Clone)]
@@ -67,7 +71,16 @@ struct SVGDocumentAnimation {
     style_engine: style::StyleEngine,
     engine: layout::LayoutEngine,
     paint_engine: paint::PaintEngine,
-    constraints: layout::values::ConstraintSpace,
+    /// The host environment the isolated Page's settings were copied from.
+    host_environment: Arc<layout::values::FrameEnvironment>,
+    /// The isolated Page's environment for the current container (its scale,
+    /// color scheme and unit layout zoom over the host settings), and the
+    /// root `<svg>` whose container SVGImage::SetContainerSize sizes.
+    environment: Arc<layout::values::FrameEnvironment>,
+    root_node_id: u64,
+    /// The container changed since the isolated LocalFrameView last sent
+    /// its environment to Layout.
+    layout_environment_dirty: bool,
     intrinsic_sizing: SVGIntrinsicSizing,
     // SVGImage::intrinsic_size_ is resource-owned; per-use view/container
     // changes must not rewrite that immutable resource dimension identity.
@@ -293,15 +306,12 @@ struct AnimationSampleBatch {
 }
 
 impl SVGImageDecoder {
-    /// The embedding supplies complete host constraints. Container geometry is
-    /// applied during creation.
-    pub fn new_with_constraints(
-        registry: &LayoutRegistry,
-        constraints: &layout::values::ConstraintSpace,
-    ) -> Self {
+    /// The embedding supplies the host Page's environment. Container
+    /// geometry, scale and color scheme are applied per container.
+    pub fn new(registry: &LayoutRegistry, environment: &layout::values::FrameEnvironment) -> Self {
         Self {
             registry_: *registry,
-            host_constraints_: constraints.clone(),
+            host_environment_: Arc::new(environment.clone()),
         }
     }
 
@@ -403,9 +413,6 @@ impl SVGImageDecoder {
         mime_type: &str,
         container: &ContainerKey,
     ) -> io::Result<SVGDocumentAnimation> {
-        use layout::values::{Size, ViewportGeometry};
-        use layout::values::IntSize;
-
         let mut load_state = IsolatedSVGLoadState::NotStarted;
         load_state.Begin();
         let (mut document, intrinsic_sizing) = self.PrepareDocument(bytes, mime_type)?;
@@ -422,7 +429,7 @@ impl SVGImageDecoder {
         if container.height == 0 && container.unrounded_size_bits.is_none() {
             container.height = intrinsic.height;
         }
-        let media = ImageMediaData(&container, self.host_constraints_.prefers_reduced_motion);
+        let media = ImageMediaData(&container, self.host_environment_.prefers_reduced_motion);
         document.GetDocumentMut().UpdateSVGUseInstances();
         let mut style_engine = style::StyleEngine::new(&document);
         // The isolated page shares the host web theme but has an
@@ -433,7 +440,7 @@ impl SVGImageDecoder {
             style::mutation::StyleMutation::ThemeChanged(
                 layout_style::style::menu_list_inner_style::MenuListNativeThemeMetrics {
                     scrollbar_up_arrow_width_dip: self
-                        .host_constraints_
+                        .host_environment_
                         .control_theme
                         .scrollbar_up_arrow
                         .map_or(0, |size| size.width),
@@ -454,45 +461,24 @@ impl SVGImageDecoder {
         load_state.LoadCompletedSynchronously();
         let environment = MediaValuesCached::new(&media);
         let animations = CollectAnimations(document.GetDocument(), &environment)?;
-        let mut constraints = self.host_constraints_.clone();
-        constraints.available_size = Size {
-            width: f64::from(container.width),
-            height: f64::from(container.height),
-        };
         // LayoutNG records in layout-zoom coordinates. A document image's
         // container owns that coordinate space; inheriting the outer page's
         // scale while publishing an unscaled record size makes raster replay
         // apply the DPR a second time.
         let root = FindSVG(document.GetDocument(), document.GetDocument().Root())
             .expect("prepared SVG document has its root");
-        constraints.document_image_container = Some(
-            layout::values::DocumentImageContainer {
-                root_node_id: document.GetDocument().Node(root).Id(),
-                size: crate::svg_image_for_container::RootContainerSize(&container),
-                scale: crate::svg_image_for_container::ContainerScale(&container),
-            },
-        );
-        // ViewPainter::ShouldApplyRootBackgroundBehavior is false for an SVG
-        // document. Its root background remains an element decoration instead
-        // of being transferred to the document canvas.
-        constraints.should_apply_root_background_behavior = false;
-        constraints.device_pixel_ratio = container.device_pixel_ratio();
-        constraints.preferred_color_scheme = container.preferred_color_scheme;
-        constraints.layout_zoom_factor = 1.0;
-        constraints.viewport = Some(ViewportGeometry {
-            size: IntSize {
-                width: container.width as i32,
-                height: container.height as i32,
-            },
-            ..Default::default()
-        });
+        let root_node_id = document.GetDocument().Node(root).Id();
+        let isolated_environment = IsolatedEnvironment(&self.host_environment_, &container);
         Ok(SVGDocumentAnimation {
             resource_id,
             document,
             style_engine,
             engine: layout::LayoutEngine::new(&self.registry_),
             paint_engine: paint::PaintEngine::new(),
-            constraints,
+            host_environment: Arc::clone(&self.host_environment_),
+            environment: isolated_environment,
+            root_node_id,
+            layout_environment_dirty: true,
             intrinsic_sizing,
             resource_intrinsic_size: intrinsic,
             resource_view_specification: container.view_specification.clone(),
@@ -507,34 +493,83 @@ impl SVGImageDecoder {
     }
 }
 
+/// The isolated SVGImage Page's environment for one container: the host
+/// Page's settings (SVGImage::DataChanged copies them into its Page,
+/// svg_image.cc) with the container's device scale and preferred color
+/// scheme. The nested PaintArtifact is replayed through the outer image
+/// draw, whose transform already maps record_size into the destination, so
+/// its layout coordinate space keeps a unit zoom independent from the host
+/// page's DSF.
+fn IsolatedEnvironment(
+    host: &layout::values::FrameEnvironment,
+    container: &ContainerKey,
+) -> Arc<layout::values::FrameEnvironment> {
+    Arc::new(layout::values::FrameEnvironment {
+        device_pixel_ratio: container.device_pixel_ratio(),
+        preferred_color_scheme: container.preferred_color_scheme,
+        layout_zoom_factor: 1.0,
+        ..host.clone()
+    })
+}
+
 impl SVGDocumentAnimation {
+    /// SVGImage::SetContainerSize (svg_image.cc) for a new container: the
+    /// isolated Page's environment and its LocalFrameView size follow the
+    /// container; Layout receives them before the next lifecycle update.
     fn UpdateContainerEnvironment(&mut self) {
-        use layout::values::{Size, ViewportGeometry};
-        use layout::values::IntSize;
-        self.constraints.available_size = Size {
-            width: f64::from(self.container.width),
-            height: f64::from(self.container.height),
-        };
-        let root_container = self
-            .constraints
-            .document_image_container
-            .as_mut()
-            .expect("SVG image retains its root container input");
-        root_container.size = crate::svg_image_for_container::RootContainerSize(&self.container);
-        root_container.scale = crate::svg_image_for_container::ContainerScale(&self.container);
-        self.constraints.device_pixel_ratio = self.container.device_pixel_ratio();
-        self.constraints.preferred_color_scheme = self.container.preferred_color_scheme;
-        // The nested PaintArtifact is replayed through the outer image draw,
-        // whose transform already maps record_size into the destination. Keep
-        // its layout coordinate space independent from the host page's DSF.
-        self.constraints.layout_zoom_factor = 1.0;
-        self.constraints.viewport = Some(ViewportGeometry {
-            size: IntSize {
-                width: self.container.width as i32,
-                height: self.container.height as i32,
+        self.environment = IsolatedEnvironment(&self.host_environment, &self.container);
+        self.layout_environment_dirty = true;
+    }
+
+    /// The isolated LocalFrameView hands Layout its environment through the
+    /// typed doors, each sent by its Blink writer: Page::SetDeviceScaleFactor
+    /// / Settings (`SetFrameEnvironment`), LocalFrameView::
+    /// SetLayoutSizeInternal (`SetLayoutSize`) and SVGImage::SetContainerSize
+    /// on the root LayoutSVGRoot (`SetDocumentImageContainer`). Layout rejects
+    /// unchanged values itself.
+    fn SendLayoutEnvironment(&mut self) {
+        use layout::mutation::LayoutMutation;
+        use layout::values::{IntSize, Size, ViewportGeometry};
+        if !self.layout_environment_dirty {
+            return;
+        }
+        self.layout_environment_dirty = false;
+        let document = self.document.GetDocument();
+        self.engine.Apply(
+            document,
+            LayoutMutation::SetFrameEnvironment(Arc::clone(&self.environment)),
+        );
+        // The shared FontCache's resolved faces (FontCache::Get), which the
+        // isolated Page reads as its host does.
+        self.engine.Apply(document, LayoutMutation::FontCatalogChanged);
+        self.engine.Apply(
+            document,
+            LayoutMutation::SetLayoutSize {
+                available_size: Size {
+                    width: f64::from(self.container.width),
+                    height: f64::from(self.container.height),
+                },
+                viewport: Some(ViewportGeometry {
+                    size: IntSize {
+                        width: self.container.width as i32,
+                        height: self.container.height as i32,
+                    },
+                    ..Default::default()
+                }),
             },
-            ..Default::default()
-        });
+        );
+        // The container also makes the document an isolated SVG image, for
+        // which ViewPainter::ShouldApplyRootBackgroundBehavior is false: its
+        // root background stays an element decoration instead of being
+        // transferred to the document canvas.
+        self.engine.Apply(
+            document,
+            LayoutMutation::SetDocumentImageContainer(layout::values::DocumentImageContainer {
+                root_node_id: self.root_node_id,
+                size: crate::svg_image_for_container::RootContainerSize(&self.container),
+                scale: crate::svg_image_for_container::ContainerScale(&self.container),
+            }),
+        );
     }
 
     fn Sample(&self, elapsed: Duration) -> AnimationSampleBatch {
@@ -573,20 +608,17 @@ impl SVGDocumentAnimation {
             &mut self.document,
             style::mutation::StyleMutation::MediaChanged(ImageMediaData(
                 &self.container,
-                self.constraints.prefers_reduced_motion,
+                self.environment.prefers_reduced_motion,
             )),
         );
         self.style_engine
             .Update(&mut self.document)
             .map_err(|error| io::Error::other(error.to_string()))?;
+        self.SendLayoutEnvironment();
+        // Document::UpdateStyleAndLayoutTree's layout-tree stage: the
+        // document mode (Document::SetCompatibilityMode), then attachment.
         self.document
-            .EmitConstraints(&self.constraints, |document, mutation| {
-                self.engine.Apply(document, mutation);
-            });
-        self.document
-            .EmitLayoutMutations(&dom::UserInteractionState::default(), |document, mutation| {
-                !self.engine.Apply(document, mutation).is_empty()
-            });
+            .UpdateLayoutTree(&mut self.engine, &dom::UserInteractionState::default());
         self.engine.Update(self.document.GetDocument(), layout::lifecycle::Until::PrePaint);
         let artifact = {
             let layout_output = self

@@ -337,7 +337,7 @@ impl DocumentResourceFetcher {
     /// ImageResourceContent's current catalog of this Document (shared by
     /// reference count), for `LayoutMutation::ImagesChanged`.
     pub fn Images(&self) -> Arc<[PaintImage]> {
-        Arc::clone(&self.images.borrow())
+        self.images.borrow().clone()
     }
     /// The system-font query outbox the Document's web fonts register with.
     pub fn FontQueries(&self) -> Option<font_engine::system::FontQueryCollector> {
