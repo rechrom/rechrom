@@ -222,6 +222,18 @@ impl DecodeEngine {
             .is_some_and(|decoder| decoder.borrow().can_decode(&bytes, mime_type));
         if !document_image {
             if let Some((executor, factory)) = &self.execution {
+                // BitmapImage::SetData creates its decoder while the response
+                // data arrives (ImageDecoder::Create -> SniffMimeType,
+                // image_decoder.cc:153-246,294-382); with all data received
+                // and no decoder, ImageResourceContent::UpdateImage reports
+                // kShouldDecodeError in that same task. Only a recognized
+                // signature reaches the background pixel decode.
+                if image_decoders::decoder_admission::SniffImageCodec(&bytes, true).is_none() {
+                    return ImageDecodeJob::Ready(Some(Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "image data has no recognized image signature",
+                    ))));
+                }
                 let factory = factory.clone();
                 let mime_type = mime_type.to_owned();
                 let decode_bytes = bytes.clone();
