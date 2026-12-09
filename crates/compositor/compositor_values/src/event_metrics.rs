@@ -8,5 +8,6 @@
 
 /// The native EventMetrics owner. Its contents belong to the metrics owner;
 /// cc only moves it through the commit.
+// Kept: cc::EventMetrics virtual (Scroll/Pinch subclasses, not yet translated)
 pub trait EventMetricsBackend: Send {}
 pub type EventMetrics = Box<dyn EventMetricsBackend>;

@@ -101,13 +101,6 @@ impl<T: EnumSetValue> EnumSet<T> {
     }
 }
 
-/// Structured tracing dependency used by MainThreadScrollingReason. Array
-/// ownership and string escaping remain in the adapter, not in source logic.
-pub trait TraceArraySink {
-    fn BeginArray(&mut self, name: &str);
-    fn AppendString(&mut self, value: &str);
-    fn EndArray(&mut self);
-}
 
 #[derive(Default)]
 pub struct TracedValueJSON {
@@ -115,17 +108,18 @@ pub struct TracedValueJSON {
     open: Option<usize>,
 }
 
-impl TraceArraySink for TracedValueJSON {
-    fn BeginArray(&mut self, name: &str) {
+// The base::trace_event::TracedValue array calls MainThreadScrollingReason makes.
+impl TracedValueJSON {
+    pub fn BeginArray(&mut self, name: &str) {
         assert!(self.open.is_none());
         self.open = Some(self.arrays.len());
         self.arrays.push((name.to_owned(), Vec::new()));
     }
-    fn AppendString(&mut self, value: &str) {
+    pub fn AppendString(&mut self, value: &str) {
         let index = self.open.expect("AppendString requires an open array");
         self.arrays[index].1.push(value.to_owned());
     }
-    fn EndArray(&mut self) {
+    pub fn EndArray(&mut self) {
         assert!(self.open.take().is_some());
     }
 }

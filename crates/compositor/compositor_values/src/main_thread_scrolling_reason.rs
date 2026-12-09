@@ -8,7 +8,7 @@
 //         cc/input/main_thread_scrolling_reason.cc:1-15,31-33,99-100.
 // Rust module scope replaces header guards, namespace and export macros;
 // typed imports replace forward declarations and dependency includes.
-use crate::input_types::{EnumSet, EnumSetValue, TraceArraySink, TracedValueJSON};
+use crate::input_types::{EnumSet, EnumSetValue, TracedValueJSON};
 
 // Source: cc/input/main_thread_scrolling_reason.h:25-38.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,7 +122,7 @@ impl MainThreadScrollingReason {
     // Each overload's complete control flow is in its trait implementation below.
     pub fn AddToTracedValue<R: MainThreadReasonSet>(
         reasons: R,
-        traced_value: &mut dyn TraceArraySink,
+        traced_value: &mut TracedValueJSON,
     ) {
         reasons.AddToTracedValue(traced_value);
     }
@@ -130,7 +130,7 @@ impl MainThreadScrollingReason {
 
 // Rust overload resolution support; no Chromium behavior is implemented here.
 pub trait MainThreadReasonSet {
-    fn AddToTracedValue(self, traced_value: &mut dyn TraceArraySink);
+    fn AddToTracedValue(self, traced_value: &mut TracedValueJSON);
 }
 
 // Source: cc/input/main_thread_scrolling_reason.cc:49-56.
@@ -145,7 +145,7 @@ macro_rules! ADD_REASON {
 
 // Source: cc/input/main_thread_scrolling_reason.cc:57-72.
 impl MainThreadReasonSet for MainThreadRepaintReasons {
-    fn AddToTracedValue(mut self, traced_value: &mut dyn TraceArraySink) {
+    fn AddToTracedValue(mut self, traced_value: &mut TracedValueJSON) {
         traced_value.BeginArray("main_thread_scrolling_reasons");
         ADD_REASON!(
             self,
@@ -178,7 +178,7 @@ impl MainThreadReasonSet for MainThreadRepaintReasons {
 
 // Source: cc/input/main_thread_scrolling_reason.cc:73-85.
 impl MainThreadReasonSet for MainThreadHitTestReasons {
-    fn AddToTracedValue(mut self, traced_value: &mut dyn TraceArraySink) {
+    fn AddToTracedValue(mut self, traced_value: &mut TracedValueJSON) {
         traced_value.BeginArray("main_thread_scrolling_reasons");
         ADD_REASON!(
             self,
@@ -205,7 +205,7 @@ impl MainThreadReasonSet for MainThreadHitTestReasons {
 
 // Source: cc/input/main_thread_scrolling_reason.cc:86-98.
 impl MainThreadReasonSet for MainThreadScrollingOtherReasons {
-    fn AddToTracedValue(mut self, traced_value: &mut dyn TraceArraySink) {
+    fn AddToTracedValue(mut self, traced_value: &mut TracedValueJSON) {
         traced_value.BeginArray("main_thread_scrolling_reasons");
         ADD_REASON!(
             self,

@@ -10,3 +10,5 @@ browser_tracing = { path = "../../base/tracing" }
 paint_artifact = { path = "../../paint/paint_artifact" }
 # cc/base (MathUtil, Region), re-exported under the old module paths.
 cc_base = { path = "../cc_base" }
+# PaintImage::Id of the commit's animated-image frame indices.
+image_resource = { path = "../../base/image_resource" }

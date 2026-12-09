@@ -56,7 +56,6 @@ pub mod compositor_config;
 
 // viz values.
 pub mod begin_frame;
-pub mod local_surface_id;
 pub mod shared_image_format;
 pub mod surface_id;
 

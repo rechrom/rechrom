@@ -15,6 +15,7 @@ pub struct TaskLocation {
     pub file: &'static str,
     pub line: u32,
 }
+// Kept: base::SequencedTaskRunner virtual, impl in compositor_trees (the owner's executor)
 pub trait SequencedTaskRunner: Send + Sync {
     fn PostDelayedTask(&self, location: TaskLocation, closure: OnceClosure, delay: TimeDelta);
     fn Now(&self) -> TimeTicks;

@@ -12,11 +12,13 @@
 /// (micro_benchmark_impl.h:19,32). The impl host implements it for its
 /// per-call borrow; no source benchmark class reads it yet, so it names no
 /// accessor.
+// Kept: the LayerTreeHostImpl* a benchmark receives, impl in compositor_trees
 pub trait MicroBenchmarkHost {}
 
 /// Source: cc/benchmarks/micro_benchmark_impl.h:22-35. The per-layer
 /// `RunOnLayer` overloads (and LayerImpl::RunMicroBenchmark) are not
 /// translated: no source benchmark subclass runs on impl layers yet.
+// Kept: cc::MicroBenchmarkImpl virtual (no subclass translated yet)
 pub trait MicroBenchmarkImpl: Send {
     /// micro_benchmark_impl.h:31.
     fn IsDone(&self) -> bool;

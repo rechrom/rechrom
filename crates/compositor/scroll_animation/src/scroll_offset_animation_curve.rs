@@ -122,6 +122,7 @@ impl TimingFunction {
 }
 // Source: cc/animation/scroll_offset_animation_curve.h:32-41,151-174
 // Source raw Target* is supplied per Tick call instead of an owning backpointer.
+// Kept: cc::ScrollOffsetAnimationCurve::Target virtual, impl in layerize_layer_tree (AnimationHost)
 pub trait ScrollCurveTarget<K> {
     fn OnScrollOffsetAnimated(
         &mut self,

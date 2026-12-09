@@ -10,6 +10,7 @@
 /// The native animation-worklet mutator. The AnimationHost owns and
 /// transfers it; no animation state or mutation algorithm is copied.
 /// `Send`: the owner moves from the main thread to the impl thread.
+// Kept: cc::LayerTreeMutator virtual (Blink AnimationWorkletMutatorDispatcherImpl, not yet translated)
 pub trait LayerTreeMutatorBackend: Send {
     // Source: cc/trees/layer_tree_mutator.h HasMutators.
     fn HasMutators(&mut self) -> bool;

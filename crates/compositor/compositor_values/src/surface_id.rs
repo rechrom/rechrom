@@ -36,8 +36,9 @@ impl SurfaceRange {
         valid(&self.end) && self.start.as_ref().is_none_or(valid)
     }
 }
-impl crate::local_surface_id::LocalSurfaceId for LocalSurfaceId {
-    fn is_valid(&self) -> bool {
+// Source: components/viz/common/surfaces/local_surface_id.h is_valid.
+impl LocalSurfaceId {
+    pub fn is_valid(&self) -> bool {
         self.parent_sequence_number != 0
             && self.child_sequence_number != 0
             && self.embed_token != [0, 0]

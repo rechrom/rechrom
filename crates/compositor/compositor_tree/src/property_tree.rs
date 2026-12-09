@@ -385,6 +385,7 @@ pub fn UpdateAnimationScaleData<T: PropertyTreeTransform>(
 
 /// Read-only projection used by transform-composition algorithms. The concrete
 /// retained owner stays in the embedding compositor while tree math lives here.
+// Kept: cc::TransformTree accessors over the tree that lives in layerize_layer_tree, impl in layerize_layer_tree
 pub trait TransformTreeRead<T: PropertyTreeTransform> {
     fn TransformNode(&self, id: i32) -> &TransformNode<T>;
     fn ToScreen(&self, id: i32) -> &T;
