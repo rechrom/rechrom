@@ -25,19 +25,20 @@ use layout::values::FloatSide;
 use layout::result::{FragmentPaintData, PaintFragmentCursor};
 use layout::queries::paint_layer::PaintLayer;
 
-use crate::geometry_mapper::{MapRectFromRoot, MapRectToRoot};
 use crate::ignore_paint_timing_scope::IgnorePaintTimingScope;
 use crate::paint_context::PaintContext;
 use crate::paint_info::PaintInfo;
 use paint_painter_base::PainterRegistry;
 use crate::paint_layer_paint_order_iterator::{
-    LayerOccurrence, LayerOccurrences, PaintLayerIteration, PaintLayerPaintOrderIterator,
+    LayerOccurrences, PaintLayerIteration, PaintLayerPaintOrderIterator,
 };
 use crate::pre_paint_tree_walk::PrePaintTreeWalk;
 use crate::PaintPhase;
 use crate::PaintRect;
 use paint_artifact::paint_flags::{PaintFlag, PaintFlags};
-use paint_artifact::paint_property_tree::PropertyTreeState;
+use paint_artifact::paint_property_tree::{PropertyTreeState, TransformPaintPropertyNode};
+use paint_input_types::layout_input::TransformMatrix;
+use paint_painter_base::svg_context_paints::SvgContextPaints;
 use paint_artifact::PaintResult;
 use paint_artifact::{
     paint_chunker::DisplayItemClientInfo, PaintHitTestOpaqueness, ScopedPaintChunkProperties,
@@ -121,6 +122,67 @@ fn HasReferenceFilter(fragment: &FragmentPaintData) -> bool {
 
 fn HasCanvasChildState(properties: &PropertyTreeState) -> bool {
     paint_artifact::property_cell::with_access(|access| properties.effect.HasCanvasChildState(access))
+}
+
+/// Concatenates `object`'s own transform slot matrices onto `transform`,
+/// outside to inside, as ScopedSVGTransformState carries the SVG context
+/// paints into the object's local space: PaintOffsetTranslation,
+/// StickyTranslation, the CSS transform nodes, the SVG local transform and
+/// the text-combine scale. ElementCanvasTransform is excluded (it moves the
+/// object's property placement, never its child-record pixels).
+fn ConcatOwnTransformSlots(object: PaintObject<'_, '_>, transform: &mut TransformMatrix) {
+    let Some(properties) = object.FragmentData().and_then(|data| data.PaintProperties()) else {
+        return;
+    };
+    let nodes = properties
+        .PaintOffsetTranslation()
+        .into_iter()
+        .chain(properties.StickyTranslation())
+        .chain(properties.CSSTransformPropertiesOutsideToInside())
+        .chain(properties.SvgLocalTransform())
+        .chain(properties.TextCombineTransform());
+    paint_artifact::property_cell::with_access(|access| {
+        for node in nodes {
+            let node: &TransformPaintPropertyNode = node;
+            *transform =
+                crate::geometry_mapper::MultiplyTransforms(transform, node.Matrix(access));
+        }
+    });
+}
+
+/// The SVG context paints `object`'s children paint with: `paints` carried
+/// through the object's ReplacedContentTransform (an SVG root's viewBox
+/// mapping), the transform between its border box and its contents.
+fn ContentsSvgContextPaints<'s>(
+    object: PaintObject<'_, '_>,
+    paints: &SvgContextPaints<'s>,
+) -> Option<SvgContextPaints<'s>> {
+    let replaced = object
+        .FragmentData()
+        .and_then(|data| data.PaintProperties())
+        .and_then(|properties| properties.ReplacedContentTransform())?;
+    let mut result = *paints;
+    paint_artifact::property_cell::with_access(|access| {
+        result.transform =
+            crate::geometry_mapper::MultiplyTransforms(&result.transform, replaced.Matrix(access));
+    });
+    Some(result)
+}
+
+/// Whether `object` owns a transform-scope slot (the property-tree form of
+/// the former flat `applies_transform`).
+fn OwnsTransformSlot(object: PaintObject<'_, '_>) -> bool {
+    object
+        .FragmentData()
+        .and_then(|data| data.PaintProperties())
+        .is_some_and(|properties| {
+            properties.PaintOffsetTranslation().is_some()
+                || properties.StickyTranslation().is_some()
+                || properties.ElementCanvasTransform().is_some()
+                || properties.TextCombineTransform().is_some()
+                || properties.HasCSSTransformPropertyNode()
+                || properties.SvgLocalTransform().is_some()
+        })
 }
 
 fn FragmentRect(rect: paint_input_types::FragmentPaintRect) -> PaintRect {
@@ -302,12 +364,12 @@ fn ShouldCreateSubsequence(
 // ---------------------------------------------------------------------------
 
 /// The child layer occurrences of one painted layer occurrence.
-struct ChildLayers<'p, 'a> {
-    paint_layer: &'p PaintLayer,
+struct ChildLayers<'a> {
+    paint_layer: &'a PaintLayer,
     occurrences: LayerOccurrences<'a>,
 }
 
-pub struct PaintLayerPainter<'g, 'a, 'c, 'o> {
+pub struct PaintLayerPainter<'a, 'c, 'o> {
     /// The painted layer occurrence: a PhysicalBoxFragment of `paint_layer_`'s
     /// LayoutObject, a frame's LayoutView, or an SVG resource subtree root;
     /// its sidecar and FragmentData resolved once for the painter's lifetime.
@@ -317,15 +379,6 @@ pub struct PaintLayerPainter<'g, 'a, 'c, 'o> {
     context: &'c RefCell<PaintContext<'o>>,
     /// The child LocalFrameViews EmbeddedContentPainter paints.
     frames: Option<&'a dyn LocalFrameRoots>,
-    /// The property ancestors this layer re-enters in the flat replay stream:
-    /// the fragments between the painting parent layer and this one. A child
-    /// painter borrows its parent's occurrence list (PaintLayerPainter is a
-    /// stack object over the parent's z-order list in Chromium).
-    inherited_geometry: &'g [ResolvedFragment<'a>],
-    escapes_ancestor_geometry: bool,
-    /// How many leading `inherited_geometry` entries this layer re-enters the
-    /// escapable geometry of.
-    uses_inherited_geometry: usize,
     paint_flags: PaintFlags,
     /// The in-flight PaintLayer::PreviousPaintResult this painter seeds and
     /// ScopedBoxContentsPaintState downgrades, written to the PaintLayer at
@@ -333,7 +386,7 @@ pub struct PaintLayerPainter<'g, 'a, 'c, 'o> {
     previous_paint_result: Cell<PaintResult>,
 }
 
-impl<'g, 'a, 'c, 'o> PaintLayerPainter<'g, 'a, 'c, 'o> {
+impl<'a, 'c, 'o> PaintLayerPainter<'a, 'c, 'o> {
     /// LocalFrameView::PaintTree / FramePainter::Paint: the painter of a
     /// frame's root layer (`root` is its LayoutView fragment), or of an SVG
     /// resource subtree root.
@@ -347,9 +400,6 @@ impl<'g, 'a, 'c, 'o> PaintLayerPainter<'g, 'a, 'c, 'o> {
             paint_layer: root.OwnPaintLayer(),
             context,
             frames,
-            inherited_geometry: &[],
-            escapes_ancestor_geometry: false,
-            uses_inherited_geometry: 0,
             paint_flags: PaintFlag::kNoFlag,
             previous_paint_result: Cell::new(PaintResult::kMayBeClippedByCullRect),
         }
@@ -361,16 +411,14 @@ impl<'g, 'a, 'c, 'o> PaintLayerPainter<'g, 'a, 'c, 'o> {
         self
     }
 
-    /// The painter of one child layer occurrence.
-    fn ChildPainter<'s>(&self, occurrence: &LayerOccurrence<'s, 'a>) -> PaintLayerPainter<'s, 'a, 'c, 'o> {
+    /// The painter of one child layer occurrence (PaintLayerPainter(*child)),
+    /// which paints in the child's own LocalBorderBoxProperties.
+    fn ChildPainter(&self, occurrence: ResolvedFragment<'a>) -> PaintLayerPainter<'a, 'c, 'o> {
         PaintLayerPainter {
-            layer: occurrence.layer,
-            paint_layer: occurrence.layer.cursor.OwnPaintLayer(),
+            layer: occurrence,
+            paint_layer: occurrence.cursor.OwnPaintLayer(),
             context: self.context,
             frames: self.frames,
-            inherited_geometry: occurrence.property_ancestors,
-            escapes_ancestor_geometry: occurrence.escapes_ancestor_geometry,
-            uses_inherited_geometry: occurrence.uses_inherited_geometry,
             paint_flags: self.paint_flags,
             previous_paint_result: Cell::new(PaintResult::kMayBeClippedByCullRect),
         }
@@ -447,29 +495,6 @@ impl<'g, 'a, 'c, 'o> PaintLayerPainter<'g, 'a, 'c, 'o> {
             .is_some_and(|fragment| std::ptr::eq(fragment, self.layer.fragment))
     }
 
-    /// Property ancestor `index` as a painted object (its scopes only).
-    fn InheritedObject(&self, index: usize) -> PaintObject<'a, 'static> {
-        self.inherited_geometry[index].Object(PaintWalkContext::default())
-    }
-
-    fn UsesInheritedGeometry(&self, index: usize) -> bool {
-        !self.escapes_ancestor_geometry || index < self.uses_inherited_geometry
-    }
-
-    fn InheritedClipInLayerSpace(&self, ancestor: PaintObject<'_, '_>) -> Option<PaintRect> {
-        let local_clip = ancestor.local_clip()?;
-        // The flat lists stop at each object ScrollTranslation; the ancestor
-        // and the layer may lie on either side of a scroller, so both compose
-        // the live scroll offsets (geometry_mapper::FlatScrollCorrection).
-        let Some(root_clip) = MapRectToRoot(local_clip, &ancestor.transforms_with_scroll()) else {
-            return Some(PaintRect::default());
-        };
-        Some(
-            MapRectFromRoot(root_clip, &self.LayerObject().transforms_with_scroll())
-                .unwrap_or_default(),
-        )
-    }
-
     /// The child layer occurrences PaintChildren paints (paint_layer_painter.cc:
     /// 640-650 returns early without self-painting descendants or under a
     /// display lock).
@@ -477,8 +502,7 @@ impl<'g, 'a, 'c, 'o> PaintLayerPainter<'g, 'a, 'c, 'o> {
         &self,
         has_self_painting_layer_descendant: bool,
         child_paint_blocked_by_display_lock: bool,
-        resolve_escaping: bool,
-    ) -> Option<ChildLayers<'a, 'a>> {
+    ) -> Option<ChildLayers<'a>> {
         let paint_layer = self.paint_layer?;
         if !has_self_painting_layer_descendant || child_paint_blocked_by_display_lock {
             return None;
@@ -486,12 +510,7 @@ impl<'g, 'a, 'c, 'o> PaintLayerPainter<'g, 'a, 'c, 'o> {
         let through_layers = paint_layer.StackingNode().is_some();
         Some(ChildLayers {
             paint_layer,
-            occurrences: LayerOccurrences::Collect(
-                self.layer,
-                paint_layer,
-                through_layers,
-                resolve_escaping,
-            ),
+            occurrences: LayerOccurrences::Collect(self.layer, paint_layer, through_layers),
         })
     }
 
@@ -626,44 +645,10 @@ impl<'g, 'a, 'c, 'o> PaintLayerPainter<'g, 'a, 'c, 'o> {
         }
         // Source: paint_layer_painter.cc:640-650. The child layer occurrences
         // are collected once for both PaintChildren calls of this layer.
-        // Every consumer of the escaping-child fact iterates
-        // `inherited_geometry`, so escaping layers of the subtree are only
-        // resolved when there is inherited geometry to re-enter; the root and
-        // most layers have none.
-        let needs_escaping_scan =
-            !self.inherited_geometry.is_empty() && !self.escapes_ancestor_geometry;
         let child_layers = self.CollectChildLayers(
             facts.has_self_painting_layer_descendant,
             facts.child_paint_blocked_by_display_lock,
-            needs_escaping_scan,
         );
-        let effect_contains_escaping_child = needs_escaping_scan
-            && child_layers
-                .as_ref()
-                .is_some_and(|children| children.occurrences.HasEscapingLayer());
-        for index in 0..self.inherited_geometry.len() {
-            let ancestor = self.InheritedObject(index);
-            self.context.borrow_mut().BeginGeometry(ancestor);
-            self.context.borrow_mut().BeginEffects(ancestor);
-            if !effect_contains_escaping_child && self.UsesInheritedGeometry(index) {
-                self.context
-                    .borrow_mut()
-                    .BeginEscapableGeometry(ancestor, None);
-            }
-        }
-        self.context.borrow_mut().BeginGeometry(object);
-        self.context.borrow_mut().BeginEffects(object);
-        if effect_contains_escaping_child {
-            for index in 0..self.inherited_geometry.len() {
-                if self.UsesInheritedGeometry(index) {
-                    let ancestor = self.InheritedObject(index);
-                    let clip = self.InheritedClipInLayerSpace(ancestor);
-                    self.context
-                        .borrow_mut()
-                        .BeginEscapableGeometry(ancestor, clip);
-                }
-            }
-        }
 
         if should_paint_content && !selection_drag_image_only {
             (self.Painters().paint_box_fragment)(
@@ -671,9 +656,6 @@ impl<'g, 'a, 'c, 'o> PaintLayerPainter<'g, 'a, 'c, 'o> {
                 &self.PaintInfo(PaintPhase::kSelfBlockBackgroundOnly),
             );
         }
-        self.context
-            .borrow_mut()
-            .BeginEscapableGeometry(object, None);
         if let Some(children) = &child_layers {
             result.Include(self.PaintChildren(
                 children.paint_layer,
@@ -694,19 +676,13 @@ impl<'g, 'a, 'c, 'o> PaintLayerPainter<'g, 'a, 'c, 'o> {
             }
         }
         // Blink paints the self outline with LocalBorderBoxProperties, outside
-        // ScopedBoxContentsPaintState (box_fragment_painter.cc:759-799). Mirror
-        // that scope in the flat recording too; children still need this layer's
-        // overflow clip when their own paint phases resume below.
-        self.context.borrow_mut().EndEscapableGeometry(object);
+        // ScopedBoxContentsPaintState (box_fragment_painter.cc:759-799).
         if is_self_painting_layer && object.paints_outline() {
             (self.Painters().paint_box_fragment)(
                 object,
                 &self.PaintInfo(PaintPhase::kSelfOutlineOnly),
             );
         }
-        self.context
-            .borrow_mut()
-            .BeginEscapableGeometry(object, None);
         if let Some(children) = &child_layers {
             result.Include(self.PaintChildren(
                 children.paint_layer,
@@ -725,34 +701,10 @@ impl<'g, 'a, 'c, 'o> PaintLayerPainter<'g, 'a, 'c, 'o> {
             self.PaintWithPhase(object, &self.PaintInfo(PaintPhase::kOverlayOverflowControls));
         }
 
-        self.context.borrow_mut().EndEscapableGeometry(object);
-        if effect_contains_escaping_child {
-            for index in (0..self.inherited_geometry.len()).rev() {
-                if self.UsesInheritedGeometry(index) {
-                    self.context
-                        .borrow_mut()
-                        .EndEscapableGeometry(self.InheritedObject(index));
-                }
-            }
-        }
-        // Mask's parent is the content Effect, outside a separate Filter node.
-        // Finish the flat filter before recording the source Mask drawing, as
-        // PaintFragmentWithPhase(kMask) uses the Mask child's property state.
-        self.context.borrow_mut().EndFilter(object);
-        self.context.borrow_mut().EndCssClip(object);
-        self.context.borrow_mut().EndMaskClip(object);
+        // PaintLayerPainter::Paint's mask phase: PaintFragmentWithPhase(kMask)
+        // records in the Mask child's property state.
         if should_paint_content && object.applies_mask() {
             (self.Painters().paint_box_fragment)(object, &self.PaintInfo(PaintPhase::kMask));
-        }
-        self.context.borrow_mut().EndEffectsAfterFilter(object);
-        self.context.borrow_mut().EndGeometry(object);
-        for index in (0..self.inherited_geometry.len()).rev() {
-            let ancestor = self.InheritedObject(index);
-            if !effect_contains_escaping_child && self.UsesInheritedGeometry(index) {
-                self.context.borrow_mut().EndEscapableGeometry(ancestor);
-            }
-            self.context.borrow_mut().EndEffects(ancestor);
-            self.context.borrow_mut().EndGeometry(ancestor);
         }
         result.Include(self.previous_paint_result.get());
         self.SetPreviousPaintResult(result);
@@ -760,34 +712,6 @@ impl<'g, 'a, 'c, 'o> PaintLayerPainter<'g, 'a, 'c, 'o> {
             recorder.SetPaintResult(result);
         }
         result
-    }
-
-    fn SuspendGeometryForEscapingChild(&self) {
-        if !self.LayerObject().is_root() {
-            self.context
-                .borrow_mut()
-                .EndEscapableGeometry(self.LayerObject());
-        }
-        for index in (0..self.inherited_geometry.len()).rev() {
-            self.context
-                .borrow_mut()
-                .EndEscapableGeometry(self.InheritedObject(index));
-        }
-    }
-
-    fn ResumeGeometryAfterEscapingChild(&self) {
-        for index in 0..self.inherited_geometry.len() {
-            let ancestor = self.InheritedObject(index);
-            let clip = self.InheritedClipInLayerSpace(ancestor);
-            self.context
-                .borrow_mut()
-                .BeginEscapableGeometry(ancestor, clip);
-        }
-        if !self.LayerObject().is_root() {
-            self.context
-                .borrow_mut()
-                .BeginEscapableGeometry(self.LayerObject(), None);
-        }
     }
 
     // Source: paint_layer_painter.cc:790-810.
@@ -838,10 +762,7 @@ impl<'g, 'a, 'c, 'o> PaintLayerPainter<'g, 'a, 'c, 'o> {
         }
         let mut transformed_context = paint_info.GetSvgContextPaints().map(|paints| {
             let mut result = *paints;
-            for transform in object.local_transforms() {
-                result.transform =
-                    crate::geometry_mapper::MultiplyTransforms(&result.transform, transform);
-            }
+            ConcatOwnTransformSlots(object, &mut result.transform);
             result
         });
         if let Some(source) = object.SourceCursor().filter(|source| source.IsSvgUse()) {
@@ -940,52 +861,25 @@ impl<'g, 'a, 'c, 'o> PaintLayerPainter<'g, 'a, 'c, 'o> {
         {
             PaintGatedFragment(object, paint_info, admitted);
         }
-        let paint_self_outside_clip = enter_node
-            && object.applies_overflow_clip()
-            && !object.is_paint_layer()
-            && matches!(
-                phase,
-                PaintPhase::kBlockBackground
-                    | PaintPhase::kDescendantBlockBackgroundsOnly
-                    | PaintPhase::kOutline
-                    | PaintPhase::kDescendantOutlinesOnly
-            );
         if enter_node {
-            if paint_self_outside_clip {
-                // The box's own background is outside its overflow clip, but
-                // it is still inside the object's transform, clip-path and
-                // effect. Keep the same ordering as Blink's property-tree
-                // conversion: outer geometry/effect, self paint, then the
-                // escapable overflow clip used by descendants.
-                let mut context = self.context.borrow_mut();
-                context.BeginGeometry(object);
-                context.BeginEffects(object);
-                drop(context);
-                PaintGatedFragment(object, paint_info, admitted);
-                self.context.borrow_mut().BeginEscapableGeometry(object, None);
-            } else {
-                self.context.borrow_mut().BeginNode(object);
-                PaintGatedFragment(object, paint_info, admitted);
-            }
+            PaintGatedFragment(object, paint_info, admitted);
         }
 
+        // The caret of a text-combine box paints unscaled, in its parent's
+        // property state (text_combine_parent).
         let is_text_combine = fragment.paint.IsTextCombine();
         let unscaled_text_combine_caret = phase == PaintPhase::kForeground
-            && object.applies_transform()
             && is_text_combine
+            && OwnsTransformSlot(object)
             && self.context.borrow().caret.is_some();
         if unscaled_text_combine_caret {
-            self.context.borrow_mut().EndGeometry(object);
-            {
-                let _parent_properties =
-                    paint_artifact::ScopedPaintChunkProperties::text_combine_parent(
-                        self.context,
-                        object,
-                        phase,
-                    );
-                (painters.paint_box_fragment_before_children)(object, paint_info);
-            }
-            self.context.borrow_mut().BeginGeometry(object);
+            let _parent_properties =
+                paint_artifact::ScopedPaintChunkProperties::text_combine_parent(
+                    self.context,
+                    object,
+                    phase,
+                );
+            (painters.paint_box_fragment_before_children)(object, paint_info);
         } else {
             (painters.paint_box_fragment_before_children)(object, paint_info);
         }
@@ -1029,6 +923,15 @@ impl<'g, 'a, 'c, 'o> PaintLayerPainter<'g, 'a, 'c, 'o> {
         let contents_paint_info = contents_paint_state
             .as_ref()
             .map_or(*paint_info, |state| *state.GetPaintInfo());
+        // The children's SVG context paints also cross this object's
+        // ReplacedContentTransform (an SVG root's viewBox mapping).
+        let contents_context = contents_paint_info
+            .GetSvgContextPaints()
+            .and_then(|paints| ContentsSvgContextPaints(object, paints));
+        let contents_paint_info = match &contents_context {
+            Some(paints) => contents_paint_info.WithSvgContextPaints(paints),
+            None => contents_paint_info,
+        };
         // Chromium's PaintLineBoxes visits no ordinary line in the
         // block-background phases; only a block-in-inline line paints its
         // block background there (box_fragment_painter.cc:1050-1065,
@@ -1125,38 +1028,16 @@ impl<'g, 'a, 'c, 'o> PaintLayerPainter<'g, 'a, 'c, 'o> {
             }
         }
         drop(contents_paint_state);
-        // Blink's overflow controls use border-box properties, outside their
-        // owner's OverflowClip/InnerBorderRadiusClip (paint property builder,
-        // UpdateOverflowControlEffects). Keep the flat recording in that same
-        // space; an extra fractional AA overflow clip is not redundant.
-        let paint_controls = phase == PaintPhase::kOverlayOverflowControls
-            && fragment.OverflowControls().is_some();
-        if paint_controls {
-            self.context.borrow_mut().EndEscapableGeometry(object);
-        }
-        let restore_text_combine = enter_node && object.applies_transform() && is_text_combine;
-        if restore_text_combine {
-            // BoxFragmentPainter restores the text-combine CTM before
-            // TextCombinePainter draws the parent's decorations/emphasis.
-            self.context.borrow_mut().EndGeometry(object);
-        }
         (painters.paint_box_fragment_after_children)(object, paint_info);
-        if paint_controls {
-            self.context.borrow_mut().BeginEscapableGeometry(object, None);
-        }
-        if enter_node && !restore_text_combine {
-            if owns_svg_paint_scope {
-                debug_assert_eq!(phase, PaintPhase::kForeground);
-                self.context.borrow_mut().EndEscapableGeometry(object);
-                (painters.svg_finish_effects_after_contents)(object, self.context);
-                if is_svg_container {
-                    (painters.svg_container_paint_outline_after_effects)(object, self.context);
-                } else {
-                    (painters.svg_model_object_paint_outline)(object, self.context);
-                }
-                self.context.borrow_mut().EndGeometry(object);
+        // A text-combine box is no SVG object, so this never follows its
+        // restored text-combine state.
+        if enter_node && owns_svg_paint_scope {
+            debug_assert_eq!(phase, PaintPhase::kForeground);
+            (painters.svg_finish_effects_after_contents)(object, self.context);
+            if is_svg_container {
+                (painters.svg_container_paint_outline_after_effects)(object, self.context);
             } else {
-                self.context.borrow_mut().EndNode(object);
+                (painters.svg_model_object_paint_outline)(object, self.context);
             }
         }
     }
@@ -1185,7 +1066,7 @@ impl<'g, 'a, 'c, 'o> PaintLayerPainter<'g, 'a, 'c, 'o> {
     }
 
     // Source: core/paint/paint_layer_painter.cc:692-698. This enters the
-    // reparented scroller's normal layer/property scope but records only its
+    // reparented scroller's normal layer chunk state but records only its
     // overlay overflow-control phase.
     fn PaintOverlayOverflowControls(&self) {
         let object = self.LayerObject();
@@ -1198,32 +1079,7 @@ impl<'g, 'a, 'c, 'o> PaintLayerPainter<'g, 'a, 'c, 'o> {
             object,
             crate::display_item_id::DisplayItemIdType::kLayerChunk,
         );
-        for index in 0..self.inherited_geometry.len() {
-            let ancestor = self.InheritedObject(index);
-            self.context.borrow_mut().BeginGeometry(ancestor);
-            self.context.borrow_mut().BeginEffects(ancestor);
-            self.context
-                .borrow_mut()
-                .BeginEscapableGeometry(ancestor, None);
-        }
-        self.context.borrow_mut().BeginGeometry(object);
-        self.context.borrow_mut().BeginEffects(object);
-        self.context
-            .borrow_mut()
-            .BeginEscapableGeometry(object, None);
         self.PaintWithPhase(object, &self.PaintInfo(PaintPhase::kOverlayOverflowControls));
-        self.context.borrow_mut().EndEscapableGeometry(object);
-        self.context.borrow_mut().EndFilter(object);
-        self.context.borrow_mut().EndCssClip(object);
-        self.context.borrow_mut().EndMaskClip(object);
-        self.context.borrow_mut().EndEffectsAfterFilter(object);
-        self.context.borrow_mut().EndGeometry(object);
-        for index in (0..self.inherited_geometry.len()).rev() {
-            let ancestor = self.InheritedObject(index);
-            self.context.borrow_mut().EndEscapableGeometry(ancestor);
-            self.context.borrow_mut().EndEffects(ancestor);
-            self.context.borrow_mut().EndGeometry(ancestor);
-        }
     }
 
     /// Source: paint_layer_painter.cc:623-690 (PaintChildren). `root` is this
@@ -1232,9 +1088,9 @@ impl<'g, 'a, 'c, 'o> PaintLayerPainter<'g, 'a, 'c, 'o> {
     /// PaintLayerWithoutOccurrence).
     fn PaintChildren(
         &self,
-        root: &PaintLayer,
+        root: &'a PaintLayer,
         children_to_visit: PaintLayerIteration,
-        children: &ChildLayers<'_, 'a>,
+        children: &ChildLayers<'a>,
     ) -> PaintResult {
         let mut result = PaintResult::kFullyPainted;
         let mut iterator = PaintLayerPaintOrderIterator::new(root, children_to_visit);
@@ -1242,8 +1098,6 @@ impl<'g, 'a, 'c, 'o> PaintLayerPainter<'g, 'a, 'c, 'o> {
             // A normal-flow child outside every z-order list paints nothing:
             // no visible content, self-painting descendant or view-transition
             // name (PaintLayer::IsZOrderListVisible, paint_layer.cc:573-575).
-            // The flat replay stream would still record its empty property
-            // scopes, so it is not entered.
             if !child.GetLayoutObject().IsStacked() && !child.IsZOrderListVisible() {
                 continue;
             }
@@ -1258,7 +1112,7 @@ impl<'g, 'a, 'c, 'o> PaintLayerPainter<'g, 'a, 'c, 'o> {
             let mut painted = 0;
             for occurrence in children.occurrences.Occurrences(child) {
                 painted += 1;
-                result.Include(self.PaintChildOccurrence(&occurrence));
+                result.Include(self.ChildPainter(occurrence).Paint());
             }
             if painted == 0 {
                 result.Include(self.PaintLayerWithoutOccurrence(child, children));
@@ -1272,34 +1126,13 @@ impl<'g, 'a, 'c, 'o> PaintLayerPainter<'g, 'a, 'c, 'o> {
                     let scroller = unsafe { &*scroller.Get() };
                     debug_assert!(scroller.NeedsReorderOverlayOverflowControls());
                     for occurrence in children.occurrences.Occurrences(scroller) {
-                        let escapes_current_geometry = occurrence.EscapesCurrentGeometry();
-                        if escapes_current_geometry {
-                            self.SuspendGeometryForEscapingChild();
-                        }
-                        self.ChildPainter(&occurrence).PaintOverlayOverflowControls();
+                        self.ChildPainter(occurrence).PaintOverlayOverflowControls();
                         // The scroller's own Paint ran earlier in this list
                         // and wrote its PaintLayer::PreviousPaintResult.
                         result.Include(scroller.PreviousPaintResult());
-                        if escapes_current_geometry {
-                            self.ResumeGeometryAfterEscapingChild();
-                        }
                     }
                 }
             }
-        }
-        result
-    }
-
-    /// PaintLayerPainter(*child).Paint() for one occurrence of the child
-    /// layer, re-entering the property scopes between this layer and it.
-    fn PaintChildOccurrence(&self, occurrence: &LayerOccurrence<'_, 'a>) -> PaintResult {
-        let escapes_current_geometry = occurrence.EscapesCurrentGeometry();
-        if escapes_current_geometry {
-            self.SuspendGeometryForEscapingChild();
-        }
-        let result = self.ChildPainter(occurrence).Paint();
-        if escapes_current_geometry {
-            self.ResumeGeometryAfterEscapingChild();
         }
         result
     }
@@ -1311,8 +1144,8 @@ impl<'g, 'a, 'c, 'o> PaintLayerPainter<'g, 'a, 'c, 'o> {
     /// reduces to its early returns and its two PaintChildren calls
     /// (paint_layer_painter.cc:304-308,481-483,499-501,640-650). Its
     /// descendants' occurrences lie below this painter's fragment, so they
-    /// are painted from here with their recorded property ancestors.
-    fn PaintLayerWithoutOccurrence(&self, layer: &PaintLayer, children: &ChildLayers<'_, 'a>) -> PaintResult {
+    /// are painted from here.
+    fn PaintLayerWithoutOccurrence(&self, layer: &'a PaintLayer, children: &ChildLayers<'a>) -> PaintResult {
         if !layer.HasSelfPaintingLayerDescendant()
             || layer.GetLayoutObject().ChildPaintBlockedByDisplayLock()
         {

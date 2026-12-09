@@ -12,8 +12,7 @@
 //! (paint_layer.cc:864-882); normal-flow children are the PaintLayer's own
 //! FirstChild()/NextSibling() links. Each listed PaintLayer is mapped to its
 //! fragment occurrence(s) below the painting layer through
-//! `LayerOccurrences`, which also carries the non-layer property ancestors
-//! the flat replay stream re-enters.
+//! `LayerOccurrences`.
 
 use layout::values::Position;
 use foundation::TrustedIdentityHashMap;
@@ -135,62 +134,23 @@ impl Drop for PaintLayerPaintOrderIterator<'_> {
     }
 }
 
+
 const kNoOccurrence: u32 = u32::MAX;
 
 // ---------------------------------------------------------------------------
 // The paint walk's layer occurrences, read from the fragment cursor.
 // ---------------------------------------------------------------------------
 
-/// PaintLayerPainter(*child) paints each FragmentData of the child's
-/// LayoutObject (paint_layer_painter.cc:752-786, FragmentDataIterator). One
-/// such occurrence below the painting layer occurrence: the child's fragment
-/// cursor, and the fragments between the painting layer and it whose
-/// property scopes the flat replay stream re-enters (Chromium paints the
-/// child in its LocalBorderBoxProperties and needs none of them).
-#[derive(Clone, Copy)]
-pub(crate) struct LayerOccurrence<'s, 'a> {
-    pub(crate) layer: ResolvedFragment<'a>,
-    /// Root first. For an out-of-flow child whose logical (DOM) parent is not
-    /// one of its physical (containing-block) ancestors, the logical chain:
-    /// the effects follow the DOM, the clips the containing block.
-    pub(crate) property_ancestors: &'s [ResolvedFragment<'a>],
-    /// The child's logical parent is not a physical ancestor.
-    pub(crate) escapes_ancestor_geometry: bool,
-    /// How many leading property ancestors the child re-enters the
-    /// escapable geometry (overflow clips) of: for an escaping child, those
-    /// up to its last physical ancestor; else all.
-    pub(crate) uses_inherited_geometry: usize,
-    /// Whether the painting layer occurrence is a physical ancestor of the
-    /// child.
-    pub(crate) painting_layer_is_physical_ancestor: bool,
-}
-
-impl LayerOccurrence<'_, '_> {
-    /// An escaping child none of whose physical ancestors is the painting
-    /// layer or below it: the painting layer suspends its own escapable
-    /// geometry around the child.
-    pub(crate) fn EscapesCurrentGeometry(&self) -> bool {
-        self.escapes_ancestor_geometry
-            && !self.painting_layer_is_physical_ancestor
-            && self.uses_inherited_geometry == 0
-    }
-}
-
 struct CursorOccurrence<'a> {
     cursor: ResolvedFragment<'a>,
-    ancestors: (u32, u32),
-    escapes: bool,
-    uses: u32,
-    painting_layer_is_physical_ancestor: bool,
     next: u32,
 }
 
 /// One recorded fragment occurrence of an out-of-flow child's logical
-/// parent: its node id, cursor and physical path below the painting layer.
+/// parent: its node id and cursor.
 struct LogicalParentOccurrence<'a> {
     node_id: u64,
     cursor: ResolvedFragment<'a>,
-    path: (u32, u32),
 }
 
 /// Whether `object` stops the layer collection as a stacking context
@@ -241,38 +201,55 @@ fn CollectOutOfFlowLayers<'a>(layer: &'a PaintLayer, out: &mut Vec<&'a PaintLaye
 
 /// PaintLayer -> fragment occurrences below one painting layer occurrence.
 ///
+/// PaintLayerPainter(*child) paints each FragmentData of the child's
+/// LayoutObject (paint_layer_painter.cc:752-786, FragmentDataIterator) in
+/// its own LocalBorderBoxProperties; no property scope between the painting
+/// layer and the child is re-entered, so an occurrence is only its cursor.
+///
 /// Built once per painted layer by one walk of the fragment subtree its
 /// iterator can name (direct child layers; for a layer owning a
 /// PaintLayerStackingNode, every layer up to nested stacking contexts, the
-/// domain of PaintLayerStackingNode::CollectLayers). The walk follows the
-/// physical fragments; an out-of-flow child whose logical (DOM) parent is not
-/// one of its physical ancestors takes the logical parent's path instead, as
-/// PrePaint's paint order placed it (RestoreLogicalOutOfFlowParents). A
+/// domain of PaintLayerStackingNode::CollectLayers), plus the out-of-flow
+/// layers of a stacking context's logical subtree whose fragments lie
+/// outside its fragment subtree (their containing block is above it). A
 /// fragmented PaintLayer keeps all its occurrences in fragment order.
+///
+/// Not yet Chromium's FragmentDataIterator over the child's FragmentData
+/// (`PaintFragmentCursor::FragmentsForLayoutObject`) even for an
+/// unfragmented painting layer: S7.0's shadow check (S7ShadowCheck) found
+/// three classes of set mismatch, and only the first is equivalent. (1) A
+/// non-self-painting child layer has no occurrence here (its fragment is not
+/// `is_paint_layer`), so PaintLayerWithoutOccurrence paints its children.
+/// (2) An atomic inline child layer (a positioned inline-block or replaced
+/// element) is reached here as its FragmentItem cursor, but
+/// FragmentsForLayoutObject names its PhysicalBoxFragment, a different
+/// owner with a different FragmentPaintData sidecar than the one PrePaint
+/// walked. (3) An out-of-flow layer whose logical parent is not uniquely
+/// resolvable below the painting layer (for example an inline) gets no
+/// occurrence here and is not painted, while Chromium paints it. (2) needs
+/// FragmentsForLayoutObject to yield the inline-item owner and (3) changes
+/// pixels toward Chromium, so the switch is left to S7.E.
 pub(crate) struct LayerOccurrences<'a> {
     /// Every fragment is resolved once, when the collection walk reaches it;
-    /// the painters of the listed layers and of their property ancestors
-    /// reuse that resolution.
-    ancestors: Vec<ResolvedFragment<'a>>,
+    /// the painters of the listed layers reuse that resolution.
     occurrences: Vec<CursorOccurrence<'a>>,
     layers: TrustedIdentityHashMap<*const PaintLayer, (u32, u32)>,
-    has_escaping_layer: bool,
 }
 
 impl<'a> LayerOccurrences<'a> {
     /// `through_layers`: also descend through non-stacking-context layers
-    /// (only a layer owning a stacking node lists such descendants).
-    /// `resolve_escaping`: also resolve the escaping out-of-flow layers of
-    /// the logical subtree (for HasEscapingLayer) when not `through_layers`.
+    /// (only a layer owning a stacking node lists such descendants), and
+    /// resolve the out-of-flow layers of its logical subtree.
     pub(crate) fn Collect(
         root: ResolvedFragment<'a>,
         root_layer: &'a PaintLayer,
         through_layers: bool,
-        resolve_escaping: bool,
     ) -> Self {
         let mut trace = browser_tracing::span("paint_walk", "PaintWalk.CollectLayerOccurrences");
+        // Out-of-flow layers are stacked: only a stacking context's z-order
+        // lists name them, so a layer without a stacking node never asks.
         let mut out_of_flow = Vec::new();
-        if through_layers || resolve_escaping {
+        if through_layers {
             CollectOutOfFlowLayers(root_layer, &mut out_of_flow);
         }
         let wanted: Vec<u64> = out_of_flow
@@ -284,21 +261,13 @@ impl<'a> LayerOccurrences<'a> {
             })
             .collect();
         let mut occurrences = Self {
-            ancestors: Vec::new(),
             occurrences: Vec::new(),
             layers: TrustedIdentityHashMap::default(),
-            has_escaping_layer: false,
         };
         let mut logical_parents = Vec::new();
-        occurrences.Visit(
-            root,
-            &mut Vec::new(),
-            through_layers || !wanted.is_empty(),
-            &wanted,
-            &mut logical_parents,
-        );
+        occurrences.Visit(root, through_layers, &wanted, &mut logical_parents);
         if !wanted.is_empty() {
-            occurrences.ResolveEscaping(root, &out_of_flow, &logical_parents);
+            occurrences.CollectOutOfFlowOutside(root, &out_of_flow, &logical_parents);
         }
         trace.set("occurrences", occurrences.occurrences.len() as f64);
         occurrences
@@ -307,7 +276,6 @@ impl<'a> LayerOccurrences<'a> {
     fn Visit(
         &mut self,
         parent: ResolvedFragment<'a>,
-        path: &mut Vec<ResolvedFragment<'a>>,
         through_layers: bool,
         wanted: &[u64],
         logical_parents: &mut Vec<LogicalParentOccurrence<'a>>,
@@ -320,50 +288,30 @@ impl<'a> LayerOccurrences<'a> {
                 && fragment.ViewEstablishesPaintState()
                 && wanted.contains(&fragment.ViewNodeId())
             {
-                let start = self.ancestors.len() as u32;
-                self.ancestors.extend_from_slice(path);
                 logical_parents.push(LogicalParentOccurrence {
                     node_id: fragment.ViewNodeId(),
                     cursor: child,
-                    path: (start, self.ancestors.len() as u32),
                 });
             }
             let object = child.Object(PaintWalkContext::default());
             if object.is_paint_layer() {
                 if let Some(layer) = child.cursor.OwnPaintLayer() {
-                    self.Push(layer, child, path, path.len() as u32, true, false);
+                    self.Push(layer, child);
                 }
                 if !through_layers || IsStackingContextObject(object) {
                     continue;
                 }
             }
-            path.push(child);
-            self.Visit(child, path, through_layers, wanted, logical_parents);
-            path.pop();
+            self.Visit(child, through_layers, wanted, logical_parents);
         }
     }
 
-    fn Push(
-        &mut self,
-        layer: &PaintLayer,
-        cursor: ResolvedFragment<'a>,
-        path: &[ResolvedFragment<'a>],
-        uses: u32,
-        painting_layer_is_physical_ancestor: bool,
-        escapes: bool,
-    ) {
-        let start = self.ancestors.len() as u32;
-        self.ancestors.extend_from_slice(path);
+    fn Push(&mut self, layer: &PaintLayer, cursor: ResolvedFragment<'a>) {
         let index = self.occurrences.len() as u32;
         self.occurrences.push(CursorOccurrence {
             cursor,
-            ancestors: (start, self.ancestors.len() as u32),
-            escapes,
-            uses,
-            painting_layer_is_physical_ancestor,
             next: kNoOccurrence,
         });
-        self.has_escaping_layer |= escapes;
         match self.layers.entry(layer as *const PaintLayer) {
             std::collections::hash_map::Entry::Occupied(mut entry) => {
                 let tail = entry.get().1;
@@ -376,45 +324,26 @@ impl<'a> LayerOccurrences<'a> {
         }
     }
 
-    /// The one recorded occurrence of the logical parent `node_id` other
-    /// than `child` itself (ResolveLogicalParentOccurrence's unique
-    /// occurrence establishing paint state).
-    fn UniqueLogicalParent<'l>(
-        logical_parents: &'l [LogicalParentOccurrence<'a>],
+    /// Whether the logical parent `node_id` has exactly one recorded
+    /// occurrence other than `child` itself (ResolveLogicalParentOccurrence's
+    /// unique occurrence establishing paint state).
+    fn HasUniqueLogicalParent(
+        logical_parents: &[LogicalParentOccurrence<'a>],
         node_id: u64,
         child: ResolvedFragment<'_>,
-    ) -> Option<&'l LogicalParentOccurrence<'a>> {
+    ) -> bool {
         let mut matches = logical_parents
             .iter()
             .filter(|candidate| candidate.node_id == node_id && !candidate.cursor.IsSameFragment(child));
-        let first = matches.next()?;
-        matches.next().is_none().then_some(first)
-    }
-
-    /// The path of an escaping child under its logical parent: the logical
-    /// parent's own path, then the logical parent.
-    fn LogicalPath(
-        &self,
-        logical_parent: Option<&LogicalParentOccurrence<'a>>,
-    ) -> Vec<ResolvedFragment<'a>> {
-        match logical_parent {
-            Some(parent) => {
-                let (start, end) = parent.path;
-                let mut path = self.ancestors[start as usize..end as usize].to_vec();
-                path.push(parent.cursor);
-                path
-            }
-            // The logical parent is the painting layer itself.
-            None => Vec::new(),
-        }
+        matches.next().is_some() && matches.next().is_none()
     }
 
     /// Source: pre_paint_tree_walk.rs DetachLogicallyReparentedOutOfFlowNodes
-    /// / ResolveLogicalParentOccurrence, the order PrePaint gives an
-    /// out-of-flow occurrence whose logical parent is not a physical
-    /// ancestor; and the out-of-flow layers of the logical subtree whose
-    /// fragments lie outside the painting layer's fragment subtree.
-    fn ResolveEscaping(
+    /// / ResolveLogicalParentOccurrence: the out-of-flow layers of the
+    /// logical subtree whose fragments lie outside the painting layer's
+    /// fragment subtree, listed when their logical parent is the painting
+    /// layer or resolves to one occurrence below it.
+    fn CollectOutOfFlowOutside(
         &mut self,
         root: ResolvedFragment<'a>,
         out_of_flow: &[&'a PaintLayer],
@@ -426,40 +355,6 @@ impl<'a> LayerOccurrences<'a> {
                 && root_fragment.paint.HasSource()
                 && root_fragment.ViewEstablishesPaintState()
         };
-        // Occurrences found below the painting layer.
-        for index in 0..self.occurrences.len() {
-            let cursor = self.occurrences[index].cursor;
-            let Some(node_id) = OutOfFlowLogicalParentId(cursor.fragment) else {
-                continue;
-            };
-            let (start, end) = self.occurrences[index].ancestors;
-            let physical = self.ancestors[start as usize..end as usize].to_vec();
-            let is_logical_parent = |candidate: &ResolvedFragment<'_>| {
-                candidate.fragment.ViewNodeId() == node_id
-                    && candidate.fragment.ViewEstablishesPaintState()
-            };
-            if is_logical_parent(&root) || physical.iter().any(is_logical_parent) {
-                continue;
-            }
-            let Some(logical_parent) = Self::UniqueLogicalParent(logical_parents, node_id, cursor)
-            else {
-                continue;
-            };
-            let path = self.LogicalPath(Some(logical_parent));
-            let uses = path
-                .iter()
-                .rposition(|entry| physical.iter().any(|candidate| candidate.IsSameFragment(*entry)))
-                .map_or(0, |last| last + 1);
-            let start = self.ancestors.len() as u32;
-            self.ancestors.extend_from_slice(&path);
-            let occurrence = &mut self.occurrences[index];
-            occurrence.ancestors = (start, self.ancestors.len() as u32);
-            occurrence.escapes = true;
-            occurrence.uses = uses as u32;
-            self.has_escaping_layer = true;
-        }
-        // Layers of the logical subtree without a fragment below the
-        // painting layer: their containing block is above it.
         for &layer in out_of_flow {
             if self.layers.contains_key(&(layer as *const PaintLayer)) {
                 continue;
@@ -472,24 +367,14 @@ impl<'a> LayerOccurrences<'a> {
                 let Some(node_id) = OutOfFlowLogicalParentId(cursor.fragment) else {
                     continue;
                 };
-                let logical_parent = if root_is_logical_parent(node_id) {
-                    None
-                } else {
-                    match Self::UniqueLogicalParent(logical_parents, node_id, cursor) {
-                        Some(parent) => Some(parent),
-                        None => continue,
-                    }
-                };
-                let path = self.LogicalPath(logical_parent);
-                self.Push(layer, cursor, &path, 0, false, true);
+                if !root_is_logical_parent(node_id)
+                    && !Self::HasUniqueLogicalParent(logical_parents, node_id, cursor)
+                {
+                    continue;
+                }
+                self.Push(layer, cursor);
             }
         }
-    }
-
-    /// Whether an out-of-flow layer of the logical subtree escapes its
-    /// physical ancestors (PaintLayerPainter's HasEscapingChildLayer).
-    pub(crate) fn HasEscapingLayer(&self) -> bool {
-        self.has_escaping_layer
     }
 
     /// S7.0 evidence (S7 design 2.7, section 4 counter 5): whether
@@ -504,7 +389,7 @@ impl<'a> LayerOccurrences<'a> {
     ) {
         let occurrences: Vec<*const FragmentPaintData> = self
             .Occurrences(layer)
-            .map(|occurrence| occurrence.layer.fragment as *const FragmentPaintData)
+            .map(|occurrence| occurrence.fragment as *const FragmentPaintData)
             .collect();
         let fragments: Vec<*const FragmentPaintData> = root
             .FragmentsForLayoutObject(layer.GetLayoutObject())
@@ -530,7 +415,7 @@ impl<'a> LayerOccurrences<'a> {
     pub(crate) fn Occurrences<'s>(
         &'s self,
         layer: &PaintLayer,
-    ) -> impl Iterator<Item = LayerOccurrence<'s, 'a>> + 's {
+    ) -> impl Iterator<Item = ResolvedFragment<'a>> + 's {
         let mut index = self
             .layers
             .get(&(layer as *const PaintLayer))
@@ -541,18 +426,7 @@ impl<'a> LayerOccurrences<'a> {
             }
             let occurrence = &self.occurrences[index as usize];
             index = occurrence.next;
-            let (start, end) = occurrence.ancestors;
-            Some(LayerOccurrence {
-                layer: occurrence.cursor,
-                property_ancestors: &self.ancestors[start as usize..end as usize],
-                escapes_ancestor_geometry: occurrence.escapes,
-                uses_inherited_geometry: if occurrence.escapes {
-                    occurrence.uses as usize
-                } else {
-                    (end - start) as usize
-                },
-                painting_layer_is_physical_ancestor: occurrence.painting_layer_is_physical_ancestor,
-            })
+            Some(occurrence.cursor)
         })
     }
 }
