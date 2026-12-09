@@ -162,12 +162,12 @@ use compositor_values::task_runner::{OnceClosure, RepeatingClosure, SequencedTas
 use scroll_animation::{TimeDelta, TimeTicks};
 use std::sync::{Arc, Weak};
 
-// Kept: embedder service (CompositorServices). The raster worker's trace
-// scopes and origin-sequence checks (cc/tiles/tile_manager.cc:140-180: the
-// RasterTaskImpl TRACE_EVENTs and DCHECK(origin_thread_checker_)). Bound once
-// at construction, as TileManager receives its origin task runner and client
-// (cc/tiles/tile_manager.h:150-155, TileManager::TileManager), and shared by
-// every raster task it creates.
+// The raster worker's trace scopes and origin-sequence checks
+// (cc/tiles/tile_manager.cc:140-180: the RasterTaskImpl TRACE_EVENTs and
+// DCHECK(origin_thread_checker_)). Bound once at construction, as TileManager
+// receives its origin task runner and client (cc/tiles/tile_manager.h:150-155,
+// TileManager::TileManager), and shared by every raster task it creates.
+// Kept: embedder service (CompositorServices) for RasterTaskImpl tracing, impl in compositor_trees
 pub trait TileRasterDiagnostics:
     compositor_raster::raster_task::TraceTaskIdProvider
     + Send
@@ -538,20 +538,6 @@ pub struct PlaybackImageProviderSettings {
 pub struct TileManagerTraceTrack {
     pub name: &'static str,
     pub owner: TileManagerId,
-}
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum MemoryDumpLevel {
-    Background,
-    Light,
-    Detailed,
-}
-// Kept: embedder service: base::trace_event::ProcessMemoryDump, which the
-// process MemoryDumpManager lends to TileManager::OnMemoryDump (registered at
-// cc/tiles/tile_manager.cc:410). No embedding registers a dump provider yet.
-pub trait TileManagerMemoryDump<N> {
-    fn CreateAllocatorDump(&mut self, path: &str) -> N;
-    fn AddString(&mut self, node: &N, name: &str, units: &str, value: &str);
-    fn AddScalar(&mut self, node: &N, name: &str, units: &str, value: u64);
 }
 
 // Native TRACE_EVENT evaluates its data only when the category is enabled.

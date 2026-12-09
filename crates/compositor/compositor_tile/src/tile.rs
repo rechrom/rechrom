@@ -6,7 +6,7 @@
 // Modules replace includes/namespaces/export declarations. Tile is not Clone,
 // corresponding to the deleted source copy constructor and assignment.
 use crate::{
-    tile_draw_info::{Mode, TileDrawInfo, TileDrawResource},
+    tile_draw_info::{Mode, TileDrawInfo},
     tile_types::{
         PictureLayerTilingId, TileId, TileIdAllocator, TileManagerId,
         TileTraceContext, TileTraceId,
@@ -63,7 +63,7 @@ pub struct Tile {
     // Source: cc/tiles/tile.h:232.
     raster_task_: Option<Arc<crate::tile_types::RasterTask>>,
     // Source: cc/tiles/tile.h:201.
-    draw_info_: TileDrawInfo<crate::tile_types::Resource>,
+    draw_info_: TileDrawInfo,
     // Source: cc/tiles/tile.h:199.
     raster_transform_: crate::tile_types::RasterTransform,
     // Source: cc/tiles/tile.h:194-198.
@@ -274,10 +274,10 @@ impl Tile {
         );
     }
     // Source: cc/tiles/tile.h:111-112. Rust names the mutable accessor explicitly.
-    pub fn draw_info(&self) -> &TileDrawInfo<crate::tile_types::Resource> {
+    pub fn draw_info(&self) -> &TileDrawInfo {
         &self.draw_info_
     }
-    pub fn draw_info_mut(&mut self) -> &mut TileDrawInfo<crate::tile_types::Resource> {
+    pub fn draw_info_mut(&mut self) -> &mut TileDrawInfo {
         &mut self.draw_info_
     }
     // Source: cc/tiles/tile.h:114-117.
@@ -307,10 +307,7 @@ impl Tile {
         if self.draw_info_.has_resource() {
             let format = self.draw_info_.resource_shared_image_format();
             let size = self.draw_info_.resource_size();
-            return self
-                .draw_info_
-                .GetResource()
-                .EstimatedSizeInBytes(format, size);
+            return format.EstimatedSizeInBytes(size);
         }
         0
     }
