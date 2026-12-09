@@ -379,6 +379,13 @@ impl Page {
                 self.state.widget.layer_tree.DirectlyUpdateCompositedAnimationProperties(&update);
             self.DidMutateMainCompositor()?;
             if directly_updated {
+                // The directly updated cc property values reach the impl
+                // tree only through the commit each accepted node requested
+                // (LayerTreeHost::SetNeedsCommit, property_tree_manager.cc:
+                // 120-136,179-206); the artifact keeps its identity, so the
+                // test presenter's PaintInto must not reuse the frame it
+                // presented before the update.
+                self.state.widget.InvalidatePreparedArtifact();
                 self.StartCompositorAnimations(&update.bindings)?;
                 let lifecycle = main.document.borrow().GetDocument().Lifecycle().clone();
                 CommitRetainedPaintLifecycle(&lifecycle);
