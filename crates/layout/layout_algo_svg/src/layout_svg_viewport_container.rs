@@ -67,6 +67,8 @@ impl LayoutSVGViewportContainer {
             height: length("height", initial.height),
         };
         let parent_size = svg_viewport::ResolveViewport(self);
+        let old_viewport = self.viewport;
+        let old_local_to_parent_transform = self.local_to_parent_transform;
         let resolve = |value: SvgViewportLength, dimension: f32| {
             let resolved = match value {
                 SvgViewportLength::kUserUnits(value) => value,
@@ -111,6 +113,18 @@ impl LayoutSVGViewportContainer {
         self.local_to_parent_transform = svg_viewport::LocalTransform(self);
         self.local_to_parent_transform
             .PreConcat(self.content_transform);
+        // layout_svg_viewport_container.cc UpdateSVGLayout: a changed viewport
+        // calls SetNeedsTransformUpdate, which LayoutSVGContainer implements
+        // as SetNeedsPaintPropertyUpdate (layout_svg_container.h): the SVG
+        // child Transform node reads LocalToSVGParentTransform
+        // (PaintPropertyTreeBuilder::UpdateTransformForSVGChild). A style-only
+        // x/y change reaches this layout through SetStyle, which marks no
+        // paint property update of its own.
+        if self.viewport != old_viewport
+            || self.local_to_parent_transform != old_local_to_parent_transform
+        {
+            self.SetNeedsPaintPropertyUpdate();
+        }
         let child_info = SVGLayoutInfo {
             viewport_changed: true,
             scale_factor_changed: true,
