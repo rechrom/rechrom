@@ -95,6 +95,22 @@ impl DOM {
             || pseudo_state_needs_paint(previous.hover_element, state.hover_element, false)
             || pseudo_state_needs_paint(previous.active_element, state.active_element, true);
         *current = state;
+        if previous.focused_element != state.focused_element {
+            // HTMLAreaElement::SetFocused (html_area_element.cc) on the
+            // blurred and the focused area: its image's LayoutImage repaints
+            // the area focus ring (LayoutImage::AreaElementFocusChanged,
+            // layout_image.cc), unless the area has no path.
+            for area in [previous.focused_element, state.focused_element]
+                .into_iter()
+                .flatten()
+            {
+                let area_id = area.Id();
+                if self.GetDocument().ImageMapAreaHasPotentialPath(area_id) {
+                    self.GetDocumentMut()
+                        .InvalidateImageMapPaintOwnerForAreaId(area_id);
+                }
+            }
+        }
         // Every field of UserInteractionState selects a user-action pseudo
         // class, so any change is a selector-state change.
         let mut invalidation = LifecycleInvalidation::STYLE;
