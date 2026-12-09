@@ -26,11 +26,16 @@ impl Page {
         source_name: &str,
         inspector: bool,
     ) -> io::Result<JavaScriptResult> {
-        // Runtime.evaluate is a browser task boundary. Admit ready network and
-        // decode completions before script observes document.fonts/images;
-        // otherwise a DevTools-driven readiness loop can see "loading"
-        // forever while the completed resource waits for an unrelated wake.
-        self.PumpLoading()?;
+        // An evaluation is one task: its script and microtask checkpoint
+        // (V8 Runtime.evaluate, ClassicScript::RunScript). Loader work
+        // (resource completions, the load event in Document::ImplicitClose)
+        // runs in its own tasks, never inside an embedder evaluation.
+        // Kept for the inspector only: a DevTools-driven readiness loop can
+        // see "loading" forever while a completed resource waits for an
+        // unrelated wake.
+        if inspector {
+            self.PumpLoading()?;
+        }
         let Some(window) = self.MainFrame().DomWindow() else {
             return Ok(JavaScriptResult::Failure(
                 javascript::javascript_runtime::JavaScriptExceptionKind::kRuntimeError,
