@@ -148,23 +148,7 @@ pub fn LowerPaintRecord(
                 output.push(CpuPaintOp::DrawRect(rect(op.rect), f));
             }
             N::kDrawImageRect => {
-                if let Some(shader) = DocumentImagePattern(
-                    &source,
-                    op.resource_id,
-                    op.document_image_container_key.as_ref(),
-                    op.source_rect,
-                    op.rect,
-                    false,
-                    false,
-                    0.,
-                    0.,
-                    values.clone(),
-                ) {
-                    let mut f = flags(op);
-                    f.setColor(Color4f::new(0., 0., 0., 1.));
-                    f.shader = Some(Arc::new(shader));
-                    output.push(CpuPaintOp::DrawRect(rect(op.rect), f));
-                } else {
+                if !LowerDocumentImageDraw(&source, values.clone(), &mut output) {
                     output.push(CpuPaintOp::Atom(source));
                 }
             }
@@ -731,6 +715,109 @@ fn LoweredDocumentImageRecord(
         memo.truncate(CAPACITY);
         lowered
     })
+}
+
+/// Source: third_party/blink/renderer/core/svg/graphics/svg_image.cc:283-297
+/// (DrawForContainer) and 513-565 (DrawInternal). An SVG image drawn by
+/// Image::Draw is not rasterized into an image or a picture shader: Blink
+/// clips to the enclosing destination rect, concatenates the source-to-dest
+/// rect mapping and plays the document's PaintRecord with drawPicture, so the
+/// vector content rasterizes directly into the destination exactly as the
+/// same content inlined in the page does. Returns false while the exact
+/// per-container record is not published yet (the provisional frame keeps
+/// the empty Atom draw).
+fn LowerDocumentImageDraw(
+    source: &PaintSource,
+    values: Arc<dyn super::CpuPaintValueServices>,
+    out: &mut Vec<CpuPaintOp>,
+) -> bool {
+    let op = source.op();
+    let Ok(image) = CpuPaintImage::FromPaintResourceForContainer(
+        source.record(),
+        op.resource_id,
+        op.document_image_container_key.as_ref(),
+    ) else {
+        return false;
+    };
+    let Some(record_image) = image.0.GetPaintRecord() else {
+        return false;
+    };
+    let source_rect = op.source_rect;
+    let dst_rect = op.rect;
+    if source_rect.width <= 0.
+        || source_rect.height <= 0.
+        || dst_rect.width <= 0.
+        || dst_rect.height <= 0.
+        || record_image.intrinsic_size.width() <= 0.
+        || record_image.intrinsic_size.height() <= 0.
+        || record_image.record_size.width() <= 0.
+        || record_image.record_size.height() <= 0.
+    {
+        return false;
+    }
+    // DrawForContainer: the record is laid out at the (rounded) container
+    // size; the residual scale maps the source rect into record space.
+    let record_per_source_x =
+        f64::from(record_image.record_size.width() / record_image.intrinsic_size.width());
+    let record_per_source_y =
+        f64::from(record_image.record_size.height() / record_image.intrinsic_size.height());
+    let src_x = source_rect.x * record_per_source_x;
+    let src_y = source_rect.y * record_per_source_y;
+    let src_width = source_rect.width * record_per_source_x;
+    let src_height = source_rect.height * record_per_source_y;
+    // SkM44::RectToRect(unzoomed_src_rect, dst_rect).
+    let scale_x = dst_rect.width / src_width;
+    let scale_y = dst_rect.height / src_height;
+    if !scale_x.is_finite() || !scale_y.is_finite() || scale_x == 0. || scale_y == 0. {
+        return false;
+    }
+    let mut src_to_dst = [0.; 16];
+    src_to_dst[0] = scale_x;
+    src_to_dst[5] = scale_y;
+    src_to_dst[10] = 1.;
+    src_to_dst[15] = 1.;
+    src_to_dst[12] = dst_rect.x - src_x * scale_x;
+    src_to_dst[13] = dst_rect.y - src_y * scale_y;
+    // DrawNeedsLayer: an image draw's flags carry no alpha or color filter
+    // here; only a non-source-over blend mode needs the isolating layer.
+    let needs_layer = blend(op.blend_mode) != BlendMode::kSrcOver;
+    if needs_layer {
+        let mut layer = CpuPaintFlags::default();
+        layer.setBlendMode(blend(op.blend_mode));
+        out.push(CpuPaintOp::SaveLayer {
+            bounds: Some(rect(dst_rect)),
+            flags: layer,
+        });
+    }
+    out.push(CpuPaintOp::Save);
+    // canvas->clipRect(gfx::RectToSkRect(gfx::ToEnclosingRect(dst_rect))):
+    // SkCanvas::clipRect's default is a non-anti-aliased clip.
+    let left = dst_rect.x.floor();
+    let top = dst_rect.y.floor();
+    let right = (dst_rect.x + dst_rect.width).ceil();
+    let bottom = (dst_rect.y + dst_rect.height).ceil();
+    out.push(CpuPaintOp::ClipRect {
+        rect: RectF::FromXYWH(
+            left as f32,
+            top as f32,
+            (right - left) as f32,
+            (bottom - top) as f32,
+        ),
+        difference: false,
+        antialias: false,
+    });
+    out.push(CpuPaintOp::Concat(
+        compositor_values::transform::Transform::FromColMajor(&src_to_dst),
+    ));
+    out.push(CpuPaintOp::DrawRecord(LoweredDocumentImageRecord(
+        record_image.record,
+        values,
+    )));
+    out.push(CpuPaintOp::Restore);
+    if needs_layer {
+        out.push(CpuPaintOp::Restore);
+    }
+    true
 }
 
 fn DocumentImagePattern(

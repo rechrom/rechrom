@@ -829,6 +829,40 @@ impl<'o> PaintContext<'o> {
                 },
                 node,
             );
+            // Source: paint_chunks_to_cc_layer.cc:589-604 (StartClip). The
+            // ClipPathClip node's PaintClipRect (the clip path's bounding box,
+            // paint_property_tree_builder.cc:2863-2866) is applied as its own
+            // anti-aliased rect clip before the ClipPathOp. The flat replay
+            // stream (document-image records, direct raster) must clip with
+            // the same two ops PaintChunksToCcLayer emits for the layer, or
+            // edges shared by the path and its bounds get a different
+            // coverage than the composited inline content.
+            let (clip_rect, clip_radii, has_clip_path) = node.local_clip_path_clip();
+            if let Some(rect) = clip_rect {
+                self.Append(
+                    DisplayItem {
+                        r#type: if clip_radii.HasRadius() {
+                            DisplayItemType::kClipRoundedRect
+                        } else {
+                            DisplayItemType::kClipRect
+                        },
+                        phase: PaintPhase::kForeground,
+                        node_id: fragment.ViewNodeId(),
+                        rect,
+                        corner_radius: UniformCornerRadius(&clip_radii),
+                        corner_radii: clip_radii,
+                        antialias: true,
+                        ..Default::default()
+                    },
+                    node,
+                );
+            }
+            if !has_clip_path {
+                // A ClipPathClip without a path (Chromium's PathToRRect form,
+                // paint_property_tree_builder.cc:2867-2869) clips with its
+                // paint clip rect alone.
+                return;
+            }
             let mut item = DisplayItem {
                 r#type: DisplayItemType::kClipPath,
                 phase: PaintPhase::kForeground,
