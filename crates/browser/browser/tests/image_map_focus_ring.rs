@@ -4,13 +4,12 @@ use support::test_thread;
 
 use browser::page::Page;
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
-use dom::UserInteractionState;
+use interaction::input_events::{FocusEvent, FocusEventType, InputEvent};
 use layout::{
     result::{FragmentPaintData, PaintFragmentCursor, LayoutResultHandle},
     testing::{LayoutBox, LayoutObject, LayoutObjectFactoryScope},
     values::FontFace,
 };
-use dom::InteractionStateMutation;
 use paint::artifact::{DisplayItemType, PaintRect};
 use std::{cell::RefCell, io, rc::Rc};
 use loader::network::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
@@ -109,15 +108,6 @@ fn id(page: &Page, name: &str) -> u64 {
         .unwrap()
 }
 
-fn element(page: &Page, name: &str) -> dom::Element {
-    let owner = page.Document();
-    let document = owner.GetDocument();
-    document
-        .FindNodeById(id(page, name))
-        .and_then(|index| document.ElementHandle(index))
-        .unwrap()
-}
-
 fn native<'a>(page: &'a Page, name: &str) -> &'a LayoutObject {
     let wanted = id(page, name);
     let registry = browser::CreateLayoutRegistry();
@@ -148,6 +138,17 @@ fn find_fragment(handle: &LayoutResultHandle, wanted: u64) -> Option<&FragmentPa
     find(PaintFragmentCursor::FromHandle(handle), wanted).map(PaintFragmentCursor::PaintData)
 }
 
+/// A host focus or blur of `target` (focus routing into
+/// FocusController::SetFocusedElement / Element::blur).
+fn focus(page: &mut Page, target: u64, r#type: FocusEventType) {
+    page.Dispatch(&InputEvent::Focus(FocusEvent {
+        r#type,
+        target_node_id: target,
+        related_target_node_id: None,
+    }))
+    .unwrap();
+}
+
 fn set_attribute(page: &mut Page, name: &str, attribute: &str, value: &str) {
     page.ApplyDOMMutation(DOMMutation {
         mutation_type: DOMMutationType::kSetAttribute,
@@ -164,7 +165,6 @@ fn focused_area_records_clipped_image_area_focus_path() {
     test_thread::run(|| {
         let mut page = fixture();
         let area = id(&page, "area");
-        let area_element = element(&page, "area");
         let image = id(&page, "image");
         let second_image = id(&page, "image2");
         assert!(native(&page, "image").CanBeSelectionLeafInternal());
@@ -186,16 +186,12 @@ fn focused_area_records_clipped_image_area_focus_path() {
             .iter()
             .any(|item| item.node_id == image && item.r#type == DisplayItemType::kStrokePath));
 
-        page.Apply(browser::page::PageHostInput::UserInteractionState(
-            InteractionStateMutation {
-                state: UserInteractionState {
-                    focused_element: Some(area_element),
-                    focus_visible_element: Some(area_element),
-                    ..Default::default()
-                },
-            },
-        ))
-        .unwrap();
+        // Focus through the FocusController (Element::focus ->
+        // FocusController::SetFocusedElement), which stores the Document's
+        // focused flag SelectorChecker reads for :focus-visible; the frame
+        // must be focused and active (Page::SetActive) for it to match.
+        page.Apply(browser::page::PageHostInput::Active(true)).unwrap();
+        focus(&mut page, area, FocusEventType::kFocus);
 
         let owner = page.Document();
         let document = owner.GetDocument();
@@ -350,10 +346,7 @@ fn focused_area_records_clipped_image_area_focus_path() {
             item.node_id == second_image && item.r#type == DisplayItemType::kStrokePath
         }));
 
-        page.Apply(browser::page::PageHostInput::UserInteractionState(
-            InteractionStateMutation::default(),
-        ))
-        .unwrap();
+        focus(&mut page, area, FocusEventType::kBlur);
         assert!(!page
             .CurrentPaintArtifact()
             .unwrap()
@@ -361,17 +354,7 @@ fn focused_area_records_clipped_image_area_focus_path() {
             .iter()
             .any(|item| item.node_id == image && item.r#type == DisplayItemType::kStrokePath));
 
-        let empty_area = element(&page, "empty-area");
-        page.Apply(browser::page::PageHostInput::UserInteractionState(
-            InteractionStateMutation {
-                state: UserInteractionState {
-                    focused_element: Some(empty_area),
-                    focus_visible_element: Some(empty_area),
-                    ..Default::default()
-                },
-            },
-        ))
-        .unwrap();
+        focus(&mut page, id(&page, "empty-area"), FocusEventType::kFocus);
         assert!(!page
             .CurrentPaintArtifact()
             .unwrap()

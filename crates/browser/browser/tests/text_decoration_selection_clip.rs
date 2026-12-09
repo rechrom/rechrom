@@ -72,6 +72,14 @@ fn apply_text_settings(page: &mut Page) {
         smart_insert_delete_enabled: cfg!(target_os = "macos"),
     })
     .unwrap();
+    // ChromeClient::GetScreenInfo's cursor metrics, which the native widget
+    // installs before it forwards input (EventHandler::SelectCursor reads
+    // them on every mouse move).
+    page.Apply(browser::page::PageHostInput::SystemCursorSize {
+        width_dip: 0.0,
+        height_dip: 0.0,
+    })
+    .unwrap();
 }
 
 fn load_page(html: &[u8]) -> Page {

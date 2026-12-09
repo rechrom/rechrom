@@ -264,8 +264,9 @@ fn changing_position_z_index_and_auto_recomputes_flags_without_changing_old_fram
         let mut page = fixture(BUTTON_CSS, BUTTON_HTML);
         let front = node_id(&page, "front");
         let back = node_id(&page, "back");
-        let current = page.CurrentFrame().unwrap();
-        let retained_fragments = current.fragments.clone();
+        // Only the paint artifact is kept as an old value: Chromium keeps no
+        // immutable published fragment tree (AGENTS.md 1.7), so the stacking
+        // level is read from the live fragments after the mutations.
         let retained_artifact = page.CurrentPaintArtifact().unwrap().clone();
         for (script, expected) in [
             (
@@ -293,7 +294,7 @@ fn changing_position_z_index_and_auto_recomputes_flags_without_changing_old_fram
             assert_eq!(flags(&page, "front"), expected, "{script}");
         }
         assert_eq!(
-            fragment(&retained_fragments, front)
+            fragment(&page.CurrentFrame().unwrap().fragments, front)
                 .paint
                 .PaintLayerStackingLevel(),
             1

@@ -161,6 +161,9 @@ fn phased_wheel_refreshes_cull_projection_during_scroll() {
         let mut page = fixture("body{height:3000px}", "<div></div>", true);
         let initial = root_scroll_state(&page)
             .expect("root scroll fragment");
+        // The host presents the committed tree before it routes wheel input
+        // to the compositor's InputHandlerProxy.
+        pixels(&mut page);
         page.Dispatch(&interaction::input_events::InputEvent::Wheel(WheelEvent {
             phase: WheelPhase::kBegan,
             delta: Offset { x: 0.0, y: 700.0 },

@@ -188,8 +188,13 @@ fn hidden_slot_suppresses_assigned_subtree_and_retains_control_and_old_frames() 
         );
         let panel_id = id(&page, "panel");
         let control_id = id(&page, "control");
-        let old = page.CurrentFrame().unwrap().fragments.clone();
-        assert_eq!(find(&old, panel_id).unwrap().ViewSize().width, 120.0);
+        assert_eq!(
+            find(&page.CurrentFrame().unwrap().fragments, panel_id)
+                .unwrap()
+                .ViewSize()
+                .width,
+            120.0
+        );
         for _ in 0..3 {
             evaluate(
                 &mut page,
@@ -228,11 +233,9 @@ fn hidden_slot_suppresses_assigned_subtree_and_retains_control_and_old_frames() 
             );
             assert_eq!(count(&page.CurrentFrame().unwrap().fragments, panel_id), 1);
         }
-        assert_eq!(
-            find(&old, panel_id).unwrap().ViewSize().width,
-            120.0,
-            "old published frames are immutable across hide/show"
-        );
+        // No check of a fragment handle kept from before the hide: Chromium
+        // keeps no immutable published fragment snapshot (AGENTS.md 1.7),
+        // and hiding destroyed the LayoutObjects those fragments name.
         evaluate(&mut page, "slot.setAttribute('hidden', 'false');");
         assert!(find(&page.CurrentFrame().unwrap().fragments, panel_id).is_none());
         evaluate(&mut page, "slot.style.display = 'contents';");
