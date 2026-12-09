@@ -31,7 +31,15 @@ impl LayoutObject {
         while !root.Parent().is_null() {
             root = unsafe { &*root.Parent() };
         }
-        root.HasPreparedLayoutInput()
+        // Blink: the object's layer chain reaches the LayoutView's root
+        // layer (Layer()->Root()->IsRootLayer()). A LayoutTreeBuilder
+        // transaction clears the tree's prepared layout input until the next
+        // PrepareTree, but an object still under the LayoutView is rooted
+        // throughout it: LayoutObjectChildList::InvalidatePaintOnRemoval
+        // runs there for every retired object and must repaint its
+        // painting layer. Trees without a LayoutView root keep the prepared
+        // input as their root proof.
+        root.IsLayoutView() || root.HasPreparedLayoutInput()
     }
 
     // cpp: layoutng/internal/layout_object_tree.cc:33-41
