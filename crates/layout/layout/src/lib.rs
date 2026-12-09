@@ -146,7 +146,9 @@ pub mod result {
         OverflowControlsPaintView, SelectionPaintingStyle,
     };
     // Read by prepaint (paint-resource invalidation).
-    pub use layout_base::fragment_tree::paint_resource_usage::SamePaintResourcesFor;
+    pub use layout_base::fragment_tree::paint_resource_usage::{
+        SamePaintResourcesFor, RESOURCE_USAGE_WITHOUT_IMAGE_CLIENTS,
+    };
     // Layout-computed paint data Chromium's painters read off the painted
     // fragment's rare data, borrowed through PaintFragmentCursor
     // (TableCollapsedBorders, TableCollapsedBordersGeometry,

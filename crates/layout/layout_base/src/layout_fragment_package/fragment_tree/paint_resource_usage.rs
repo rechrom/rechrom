@@ -71,6 +71,13 @@ const RESOURCE_VIEWPORT: u8 = 1 << 0;
 const RESOURCE_FONTS: u8 = 1 << 1;
 const RESOURCE_IMAGES: u8 = 1 << 2;
 
+/// Every resource usage except images and canvases. An image or canvas
+/// catalog change reaches exactly its client LayoutObjects
+/// (ImageResourceObserver::ImageChanged; `invalidate_paint_resource_clients`
+/// marks them for paint invalidation), so a document-wide PrePaint
+/// comparison need not visit every object for it.
+pub const RESOURCE_USAGE_WITHOUT_IMAGE_CLIENTS: u8 = RESOURCE_VIEWPORT | RESOURCE_FONTS;
+
 fn resources_equal_for_usage(a: &PaintResources, b: &PaintResources, usage: u8) -> bool {
     // These are immutable resource-provider identities, not the catalog
     // allocation rebuilt by every export. New storage conservatively dirties.

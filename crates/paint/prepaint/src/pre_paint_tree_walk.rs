@@ -6920,12 +6920,14 @@ impl PrePaintTreeWalk {
         // A document resource change (an image or font that loaded, a new
         // device scale) reaches every object that paints with it; Chromium
         // marks those objects (ImageChanged, SetNeedsPaintPropertyUpdate).
-        // PrePaint compares the catalogs and visits every object instead.
+        // PrePaint compares the catalogs and visits every object instead, except
+        // for images and canvases: their clients were marked by Layout's
+        // invalidate_paint_resource_clients (ImageResourceObserver::ImageChanged).
         let resources = root.Cursor().DocumentResources().cloned();
         let mut resources_changed = match (&self.last_document_resources, &resources) {
             (None, None) => false,
             (Some(a), Some(b)) if Arc::ptr_eq(a, b) => false,
-            (Some(a), Some(b)) => !layout::result::SamePaintResourcesFor(a, b, u8::MAX),
+            (Some(a), Some(b)) => !layout::result::SamePaintResourcesFor(a, b, layout::result::RESOURCE_USAGE_WITHOUT_IMAGE_CLIENTS),
             _ => true,
         };
         self.last_document_resources = resources;
@@ -6938,7 +6940,7 @@ impl PrePaintTreeWalk {
             let changed = match (self.last_frame_resources.get(&owner), &current) {
                 (None, None) => false,
                 (Some(a), Some(b)) if Arc::ptr_eq(a, b) => false,
-                (Some(a), Some(b)) => !layout::result::SamePaintResourcesFor(a, b, u8::MAX),
+                (Some(a), Some(b)) => !layout::result::SamePaintResourcesFor(a, b, layout::result::RESOURCE_USAGE_WITHOUT_IMAGE_CLIENTS),
                 _ => true,
             };
             resources_changed |= changed;
