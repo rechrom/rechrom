@@ -557,40 +557,21 @@ impl PictureLayerImpl {
         }
     }
 }
-/// The source non-owning twin pointer borrows the actual sibling allocation for
-/// this call. The root's existing tree owner resolves and validates its identity.
-pub trait PictureLayerTwinAccess {
-    fn TwinMutable(&mut self, id: PictureLayerImplId) -> &mut PictureLayerImpl;
-}
 impl PictureLayerImpl {
-    // Owner-controlled native destructor: the root lends only real twin/manager
-    // siblings, never a fabricated client or a retained parent callback. The
-    // source implicit member dtors run before the canonical base dtor.
+    /// The native destructor after the owning LayerTreeImpl has disconnected
+    /// the other-tree raw twin pointer (LayerTreeImpl::DetachLayers resolves
+    /// the twin through its host). The source implicit member dtors run before
+    /// the canonical base dtor.
     // Source: cc/layers/picture_layer_impl.cc:105-109.
     // Source: cc/layers/picture_layer_impl.h:50-50.
-    pub fn Destroy(
+    pub fn DestroyAfterTwinDetached(
         &mut self,
-        twins: &mut dyn PictureLayerTwinAccess,
         tiles: &mut dyn compositor_tile::picture_layer_tiling_types::PictureLayerTileDestroyer,
     ) {
         assert!(
             !self.destroyed_,
             "native PictureLayerImpl destructor runs once"
         );
-        if let Some(id) = self.state_.twin_layer_ {
-            let twin = twins.TwinMutable(id);
-            assert_eq!(twin.identity(), id, "resident twin allocation identity");
-            twin.state_.twin_layer_ = None;
-            self.state_.twin_layer_ = None;
-        }
-        self.DestroyAfterTwinDetached(tiles);
-    }
-    /// Continuation of the native destructor after the owning tree has
-    /// disconnected the other-tree raw twin pointer.
-    pub fn DestroyAfterTwinDetached(
-        &mut self,
-        tiles: &mut dyn compositor_tile::picture_layer_tiling_types::PictureLayerTileDestroyer,
-    ) {
         assert!(
             self.state_.twin_layer_.is_none(),
             "native twin pointers disconnect before member destruction"

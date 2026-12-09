@@ -1,7 +1,7 @@
 //! The diagnostic source walk borrows the actual layer table. Its tree queries
 //! receive the caller's property trees and HUD access is a real subtype projection.
 use super::{draw::LayerIds, layer::CompositorLayer};
-use crate::cc::trees::debug_rect_history::debug_rect::LayerTreeHUD;
+use crate::cc::trees::debug_rect_history::debug_rect::HeadsUpDisplayLayerImpl;
 use layerize_commit::geometry::Rect;
 use compositor_layers::cc::layers::layer_impl::context::LayerImplOwner;
 use crate::cc::trees::layer_tree_host_impl::services::HostDebugDrawState;
@@ -29,7 +29,7 @@ impl DebugContext<'_> {
             .LayerById(id)
             .expect("source live debug layer")
     }
-    pub fn hud_mut(&mut self, id: i32) -> Option<&mut dyn LayerTreeHUD> {
+    pub fn hud_mut(&mut self, id: i32) -> Option<&mut HeadsUpDisplayLayerImpl> {
         self.state
             .layers
             .LayerByIdMut(id)

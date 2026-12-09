@@ -1146,7 +1146,6 @@ pub mod host_impl_chunk_c {
         fn Get(&mut self, key: &C) -> Option<&bool>;
         fn Put(&mut self, key: C, value: bool);
     }
-    pub use compositor_layers::cc::layers::layer_impl::layer_tree_host_impl::HostDisplayItemList;
     pub use compositor_layers::cc::layers::layer_impl::layer_tree_host_impl::PictureLayerDisplayRead;
     // Source dependency: components/viz/common/view_transition_element_resource_id.h.
     pub type HostViewTransitionElementResourceRects =

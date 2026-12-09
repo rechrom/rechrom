@@ -257,7 +257,7 @@ use layerize_commit::geometry::Vector2dF;
 use compositor_input::input_types::ElementId;
 
 use crate::cc::trees::draw_property_utils::draw_property::LayerVisibleRectLayer;
-use crate::cc::trees::draw_property_utils::draw_property::ViewTransitionContentDrawLayer;
+use crate::cc::trees::draw_property_utils::draw_property::ViewTransitionContentLayerImpl;
 use layerize_commit::geometry::Size;
 use crate::cc::layers::layer_impl::context::LayerType;
 use crate::cc::layers::layer_impl::layer_tree_impl::PropertyTreesFor;
@@ -423,7 +423,7 @@ impl CompositorLayer {
     /// Native static_cast after the valid VT-resource check. No represented
     /// variant is the specialized ViewTransitionContent owner, so the optional
     /// source subtype projection remains None.
-    pub fn AsViewTransitionContentLayer(&mut self) -> Option<&mut dyn ViewTransitionContentDrawLayer> {
+    pub fn AsViewTransitionContentLayer(&mut self) -> Option<&mut ViewTransitionContentLayerImpl> {
         None
     }
 }
@@ -460,14 +460,14 @@ impl LayerImplVirtual
 // Source: cc/layers/layer_impl.h virtuals LayerTreeImpl calls on its layers;
 // the closed set of most-derived owners dispatches here.
 impl CompositorLayer {
-    pub fn AsHeadsUpDisplayLayer(&self) -> Option<&dyn crate::cc::layers::layer_impl::layer_tree_impl::LayerTreeHUD> {
+    pub fn AsHeadsUpDisplayLayer(&self) -> Option<&crate::cc::layers::layer_impl::layer_tree_impl::HeadsUpDisplayLayerImpl> {
         None
     }
     /// The mutable HUD subtype projection (DebugRectHistory clears its
     /// web-vitals rects). The enum holds Base/Solid/Picture/SolidScrollbar only.
     pub fn AsHeadsUpDisplayLayerMut(
         &mut self,
-    ) -> Option<&mut dyn crate::cc::layers::layer_impl::layer_tree_impl::LayerTreeHUD> {
+    ) -> Option<&mut crate::cc::layers::layer_impl::layer_tree_impl::HeadsUpDisplayLayerImpl> {
         None
     }
     pub fn clip_tree_index(&self) -> i32 {

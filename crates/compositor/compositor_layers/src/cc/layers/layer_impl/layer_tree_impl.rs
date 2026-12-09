@@ -105,19 +105,32 @@ pub struct WebVitalsDebugRect {
     pub r#type: WebVitalMetricType,
     pub rect: Rect,
 }
-// Kept: stands for cc::HeadsUpDisplayLayerImpl (cc/layers/heads_up_display_layer_impl.h),
-// a LayerImpl subclass that is not yet a CompositorLayer variant;
-// CompositorLayer::AsHeadsUpDisplayLayer{,Mut} return None until it is
-// translated. The one facet for every HUD call (LayerTreeImpl,
-// LayerTreeHostImpl and DebugRectHistory).
-pub trait LayerTreeHUD {
-    fn IsAnimatingHUDContents(&self) -> bool;
-    fn WebVitalsDebugRects(&self) -> &[WebVitalsDebugRect];
-    fn ScreenSpaceTransform(
+/// cc::HeadsUpDisplayLayerImpl (cc/layers/heads_up_display_layer_impl.h), a
+/// LayerImpl subclass that is not yet a CompositorLayer variant. It has no
+/// values until it is translated, so CompositorLayer::AsHeadsUpDisplayLayer
+/// {,Mut} return None; these are the members LayerTreeImpl,
+/// LayerTreeHostImpl and DebugRectHistory call on it.
+pub enum HeadsUpDisplayLayerImpl {}
+impl HeadsUpDisplayLayerImpl {
+    // Source: cc/layers/heads_up_display_layer_impl.h IsAnimatingHUDContents.
+    pub fn IsAnimatingHUDContents(&self) -> bool {
+        match *self {}
+    }
+    // Source: cc/layers/heads_up_display_layer_impl.h web_vitals_debug_rects_.
+    pub fn WebVitalsDebugRects(&self) -> &[WebVitalsDebugRect] {
+        match *self {}
+    }
+    // Source: cc/layers/layer_impl.h ScreenSpaceTransform.
+    pub fn ScreenSpaceTransform(
         &self,
-        trees: &PropertyTreesFor,
-    ) -> layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion>;
-    fn ClearWebVitalsDebugRects(&mut self);
+        _trees: &PropertyTreesFor,
+    ) -> layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion> {
+        match *self {}
+    }
+    // Source: cc/layers/heads_up_display_layer_impl.h ClearWebVitalsDebugRects.
+    pub fn ClearWebVitalsDebugRects(&mut self) {
+        match *self {}
+    }
 }
 
 // Kept: LayerImpl::layer_tree_impl() upward call

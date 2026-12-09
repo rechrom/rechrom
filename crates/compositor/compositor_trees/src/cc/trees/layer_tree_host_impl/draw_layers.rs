@@ -32,8 +32,6 @@
             queue_type: HostRasterQueueType,
             context: &mut HostImplContext<'_>,
         ) -> Box<dyn crate::cc::tiles::raster_tile_priority_queue::RasterTilePriorityQueue>
-        where
-            layerize_commit::paint::ContentDisplayItemList<layerize_commit::skia_region::SkRegion>:HostDisplayItemList
 {
             context.services.TraceHostImplCEvent(
                 "disabled-by-default-cc.debug",
@@ -50,8 +48,6 @@
             &self,
             context: &mut HostImplContext<'_>,
         ) -> Box<crate::cc::tiles::eviction_tile_priority_queue::EvictionTilePriorityQueue>
-        where
-            layerize_commit::paint::ContentDisplayItemList<layerize_commit::skia_region::SkRegion>:HostDisplayItemList
 {
             context.services.TraceHostImplCEvent(
                 "disabled-by-default-cc.debug",
