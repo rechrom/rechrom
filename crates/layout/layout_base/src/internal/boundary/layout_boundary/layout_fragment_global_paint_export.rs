@@ -46,12 +46,12 @@ fn SelectedFragmentBackground<'a>(
 ) -> CanvasBackgroundPaintView<'a> {
     let data = cursor.PaintData();
     // LayoutBox::StitchedSize() of the resident box. The slot's stored
-    // `size` is fixture-only (production never writes it), but painting
-    // still positions root backgrounds with it to keep output unchanged:
-    // Rechrom's root fragment is the LayoutView, whose live size is the
-    // viewport rather than the document element's box, so switching the
-    // painted size needs the document element's own box first. LayoutView
-    // invalidation (`live_size`) compares the resident box size.
+    // `size` is fixture-only (production never writes it). Rechrom's root
+    // fragment is the LayoutView, whose live size is the viewport rather
+    // than the document element's box, so the painted root geometry is
+    // replaced by LayoutView::DocumentElementBorderBoxSize in
+    // RootFragmentBackground. LayoutView invalidation (`live_size`) compares
+    // the resident box size.
     let size = data.ViewStitchedDecoration().map_or_else(
         || if live_size { data.ViewSize() } else { data.size },
         |decoration| decoration.size,
@@ -111,7 +111,20 @@ fn RootFragmentBackground<'a>(
     if !root_object.IsDocumentElement() {
         return None;
     }
-    SourceFragment(output, root_object).map(|cursor| SelectedFragmentBackground(cursor, live_size))
+    let cursor = SourceFragment(output, root_object)?;
+    let mut background = SelectedFragmentBackground(cursor, live_size);
+    // The painted positioning area is the document element's own border box
+    // (view_painter.cc PaintRootElementGroup), not the LayoutView's ICB-sized
+    // fragment that carries it; the fixture-only stored size is zero in
+    // production and painted no root background image at all.
+    if !live_size && cursor.PaintData().ViewStitchedDecoration().is_none() {
+        let view = unsafe { DynamicTo::<LayoutView>(root_object as *const LayoutObject).as_ref() };
+        if let Some(size) = view.and_then(LayoutView::DocumentElementBorderBoxSize) {
+            background.document_element_size.width = size.width.ToDouble();
+            background.document_element_size.height = size.height.ToDouble();
+        }
+    }
+    Some(background)
 }
 
 /// The element whose background the canvas paints: the body when it

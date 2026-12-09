@@ -147,7 +147,6 @@ pub enum FilterInputBlockReason {
     NonFiniteValue,
     ReferenceOwnerNotLowered,
     ReferenceViewportNotLowered,
-    ReflectionMaskRecordNotLowered,
     CanvasPayloadNotLowered,
 }
 impl fmt::Display for FilterInputBlocker {
@@ -336,14 +335,10 @@ impl PropertyFilterOperations {
                     })))
                 }
                 kBoxReflect => {
-                    if op.reflection_mask_layers.iter().any(|layer| {
-                        matches!(
-                            layer.image.as_ref().map(|image| &image.content),
-                            Some(image_resource::PaintImageContent::Document(_))
-                        )
-                    }) {
-                        return blocked(FilterInputBlockReason::ReflectionMaskRecordNotLowered);
-                    }
+                    // Source: compositor_filter_operations.cc AppendReferenceFilter
+                    // via paint_filter_builder.cc BuildBoxReflectFilter. Bitmap
+                    // and document (SVG container record) mask layers both stay
+                    // on the executable graph; Raster replays them into the mask.
                     FilterOperation::CreateReferenceFilter(Some(Arc::new(ReflectionPaintFilter {
                         operation: op.clone(),
                     })))
@@ -1372,7 +1367,7 @@ mod tests {
     }
 
     #[test]
-    fn document_reflection_mask_remains_an_explicit_typed_blocker() {
+    fn document_reflection_mask_stays_on_the_executable_graph() {
         let key = image_resource::ContainerKey::new(1, 1, 1.0, 1.0);
         let mask = paint_input_types::paint_input::PaintReflectionMaskLayer {
             image: Some(image_resource::PaintImage {
@@ -1399,10 +1394,7 @@ mod tests {
             Offset::default(),
             1.0,
         );
-        assert_eq!(
-            filters.blocker().map(|blocker| &blocker.reason),
-            Some(&FilterInputBlockReason::ReflectionMaskRecordNotLowered)
-        );
+        assert!(filters.blocker().is_none(), "document masks are lowered in Raster");
         assert_eq!(filters.reflection_mask_layers().len(), 1);
     }
 

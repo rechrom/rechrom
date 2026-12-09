@@ -219,7 +219,7 @@ impl DocumentResourceFetcher {
         if update != ImageLoaderUpdate::Normal && update != ImageLoaderUpdate::FromMicrotask {
             self.UpdateResponsiveImageSelection(node);
         }
-        let (loader, source, active) = {
+        let (loader, source, active, selected_source_url) = {
             let owner = self.document.borrow();
             let d = owner.GetDocument();
             let n = d.Node(node);
@@ -229,17 +229,25 @@ impl DocumentResourceFetcher {
             {
                 return Ok(());
             }
+            let selection = d
+                .ResponsiveImageSelectionFor(node)
+                .map(|selection| selection.source.clone());
+            // HTMLImageElement::SelectSourceURL runs for a src/srcset
+            // attribute or a picture source selection
+            // (html_image_element.cc ParseAttribute, InsertedInto).
+            let selected_source_url = selection.is_some()
+                || n.FindAttribute("src").is_some()
+                || n.FindAttribute("srcset").is_some();
             let source = if d.IsVideoElement(node) {
                 Some(d.VideoImageSourceURL(node))
             } else {
-                d.ResponsiveImageSelectionFor(node)
-                    .map(|selection| selection.source.clone())
-                    .or_else(|| n.FindAttribute("src").map(|a| a.value.clone()))
+                selection.or_else(|| n.FindAttribute("src").map(|a| a.value.clone()))
             };
             (
                 d.EnsureHTMLImageLoader(node),
                 source,
                 d.IsActive() && n.OwnerDocumentNode() == Some(d.RootHandle()),
+                selected_source_url,
             )
         };
         if update == ImageLoaderUpdate::Normal
@@ -304,10 +312,22 @@ impl DocumentResourceFetcher {
         else {
             return Ok(());
         };
-        self.document
-            .borrow_mut()
-            .GetDocumentMut()
-            .ResetHTMLImageLayoutDisposition(node);
+        {
+            let mut owner = self.document.borrow_mut();
+            let document = owner.GetDocumentMut();
+            if selected_source_url || update != ImageLoaderUpdate::Normal {
+                // html_image_element.cc:1076-1081: SelectSourceURL ends in
+                // ResetLayoutDisposition.
+                document.ResetHTMLImageLayoutDisposition(node);
+            } else {
+                // html_image_element.cc:602-609 (InsertedInto): an <img>
+                // that never selected a source only runs
+                // ImageLoader::NoImageResourceToLoad, which keeps the primary
+                // LayoutImage (and its missing-image outline) unless the
+                // element has alt text.
+                document.HTMLImageLoaderCompleted(node, true);
+            }
+        }
         let needs_broken = {
             let owner = self.document.borrow();
             owner.GetDocument().NeedsBrokenImageResources(node)

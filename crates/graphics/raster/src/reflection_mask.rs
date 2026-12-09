@@ -8,9 +8,9 @@ use paint_input_types::paint_input::PaintReflectionMaskLayer;
 use crate::convert::ToSkia;
 
 /// Resolve Layout's selected reflection-mask sources at the Raster boundary.
-/// Bitmap/image-set pixels are retained directly. Nested documents require an
-/// immutable record precompiled at the compositor Paint boundary; raster never
-/// reconstructs property-tree conversion policy.
+/// Bitmap/image-set pixels are retained directly. A nested document (SVG)
+/// mask replays the exact container record its PaintArtifact published, as
+/// the other SVG image draws replay it.
 pub fn CompileReflectionMaskLayers(
     layers: &[PaintReflectionMaskLayer],
 ) -> io::Result<Vec<RenderReflectionMaskLayer>> {
@@ -29,13 +29,54 @@ pub fn CompileReflectionMaskLayers(
                             1.0,
                             1.0,
                         ),
-                        image_resource::PaintImageContent::Document(_) => {
-                            // Nested document property conversion belongs to the
-                            // compositor's PaintChunksToCcLayer input stage. Raster
-                            // may only consume its compiled immutable record; the
-                            // producer has not supplied that typed payload yet.
-                            return Err(io::Error::new(io::ErrorKind::Unsupported,
-                                "reflection document mask requires compositor-precompiled source PaintRecord"));
+                        image_resource::PaintImageContent::Document(content) => 'document: {
+                            // Source: box_reflection_utils.cc (BoxReflectionForPaintLayer)
+                            // and paint_filter_builder.cc:106-168. Blink paints the
+                            // mask NinePieceImage through SVGImageForContainer into
+                            // the private mask PaintRecord. The container's published
+                            // record is that image's current-frame record; replay it
+                            // at the container size so the nine-piece source rects
+                            // address it in image pixels. A container not yet
+                            // published is a pending mask image: like an image
+                            // that cannot render yet, it paints nothing into
+                            // the mask record.
+                            let published = layer
+                                .document_image_container_key
+                                .as_ref()
+                                .or(image.document_container_key.as_ref())
+                                .and_then(|key| content.exact_record_for(key));
+                            let Some(published) = published else {
+                                break 'document (0, 0, 0, Arc::new(Vec::new()), 1.0, 1.0);
+                            };
+                            let record = image_resource::downcast_document_paint_record::<
+                                cc_paint::DocumentImagePaintRecord,
+                            >(published)
+                            .ok_or_else(|| {
+                                io::Error::new(
+                                    io::ErrorKind::InvalidData,
+                                    "reflection document mask record is not a cc PaintRecord",
+                                )
+                            })?;
+                            let bitmap = crate::execution::RasterizeDocumentImageBitmap(
+                                crate::execution::DocumentPaintRecord {
+                                    ops: record.record.ops(),
+                                    resources: record
+                                        .record
+                                        .resources()
+                                        .map(|resources| &**resources),
+                                    record_size: record.record_size,
+                                },
+                                image.width,
+                                image.height,
+                            )?;
+                            (
+                                image.id,
+                                bitmap.width,
+                                bitmap.height,
+                                bitmap.rgba8,
+                                1.0,
+                                1.0,
+                            )
                         }
                     },
                 };
