@@ -7,7 +7,7 @@ use super::boundary::layout_boundary::{
 use super::layout_font_resolver::FontResolver;
 use super::layout_inline::LayoutInline;
 use super::layout_input::{
-    AttachedStyleLayoutEquivalent, ConstraintSpace, NodeKind, StyleResourceData,
+    AttachedStyleLayoutEquivalent, FrameLayoutState, NodeKind, StyleResourceData,
 };
 use crate::style_projection::StyleResourceBindings;
 use super::layout_object::{AllowDestroyingLayoutObjectInFinalizerScope, LayoutObject};
@@ -42,7 +42,7 @@ use layout_reuse_paint_only_font_binding::{FontRequestInputsEqual, PreservePaint
 // The one-argument constructor is defined by //src/main/default_layout_engine.cc
 // and supplies FullLayoutRegistry().objects from outside this Bazel package.
 unsafe extern "Rust" {
-    fn LayoutObjectTreeNew(space: &ConstraintSpace) -> LayoutObjectTree;
+    fn LayoutObjectTreeNew(space: &FrameLayoutState) -> LayoutObjectTree;
 }
 
 // cpp: layoutng/internal/layout_object_builder.h:17-78
@@ -217,7 +217,7 @@ pub struct LayoutObjectTreeStorage {
 }
 
 impl LayoutObjectTreeStorage {
-    fn new(space: &ConstraintSpace, factories: &LayoutObjectFactorySet) -> Self {
+    fn new(space: &FrameLayoutState, factories: &LayoutObjectFactorySet) -> Self {
         let _heap_scope = LayoutHeapScope::new();
         let fonts = ConstructionFontResolver(space);
         Self {
@@ -311,12 +311,12 @@ impl LayoutObjectTree {
         layout_commit_output_node_lookup::output_node_mut(self, id)
     }
     // cpp: layoutng/internal/layout_object_builder.h:22-23
-    pub fn new(space: &ConstraintSpace) -> Self {
+    pub fn new(space: &FrameLayoutState) -> Self {
         unsafe { LayoutObjectTreeNew(space) }
     }
 
     // cpp: layoutng/internal/boundary/layout_boundary.cc:2364-2374
-    pub fn new_with_factories(space: &ConstraintSpace, factories: &LayoutObjectFactorySet) -> Self {
+    pub fn new_with_factories(space: &FrameLayoutState, factories: &LayoutObjectFactorySet) -> Self {
         InitStringStatics();
         Length::Initialize();
         Self {

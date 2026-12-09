@@ -61,7 +61,7 @@ fn run_layout_without_publication_impl(
     engine.scroll_paint_index_replay_pending_ = false;
     let root = engine.RootPointer();
     engine.fragments = None;
-    let constraints = engine.constraints_.clone();
+    let constraints = engine.frame_state_.clone();
     if paint_lifecycle {
         let _ = engine.RunPaintLayoutLifecycle(
             unsafe { &mut *root },

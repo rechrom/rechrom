@@ -507,7 +507,7 @@ mod tests {
     #[test]
     fn immediate_detach_retires_subtree_input_keys_and_preserves_live_sibling() {
         let _heap = LayoutHeapScope::new();
-        let space = ConstraintSpace::default();
+        let space = FrameLayoutState::default();
         let factories = LayoutObjectFactorySet::default();
         let mut tree = LayoutObjectTree::new_with_factories(&space, &factories);
         attach(&mut tree, true);
@@ -527,7 +527,7 @@ mod tests {
     #[test]
     fn narrow_update_rejects_a_stale_derived_child_index_without_mutation() {
         let _heap = LayoutHeapScope::new();
-        let space = ConstraintSpace::default();
+        let space = FrameLayoutState::default();
         let factories = LayoutObjectFactorySet::default();
         let mut tree = LayoutObjectTree::new_with_factories(&space, &factories);
         attach(&mut tree, false);

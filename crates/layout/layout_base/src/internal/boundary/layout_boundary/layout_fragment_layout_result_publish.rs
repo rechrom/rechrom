@@ -16,7 +16,7 @@ use super::*;
 pub(super) fn install_layout_result_paint_state(
     root: &mut LayoutObject,
     result: &LayoutResult,
-    space: &ConstraintSpace,
+    space: &FrameLayoutState,
     purpose: LayoutUpdateKind,
     cache: &mut LayoutBoundaryCache,
 ) -> LayoutResultHandle {

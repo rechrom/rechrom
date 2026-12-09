@@ -14,7 +14,7 @@ fn AdjustQuads(
         return;
     }
     let zoom = if standardized_browser_zoom {
-        engine.constraints_.layout_zoom_factor as f32
+        engine.frame_state_.layout_zoom_factor as f32
     } else {
         object.StyleRef().EffectiveZoom()
     };

@@ -70,7 +70,7 @@ impl LayoutRegistry {
     pub fn PublishLayoutResult(
         &self,
         root: &mut crate::internal::layout_object::LayoutObject,
-        space: &crate::internal::layout_input::ConstraintSpace,
+        space: &crate::internal::layout_input::FrameLayoutState,
         cache: &mut crate::layout_boundary_support::LayoutBoundaryCache,
     ) -> crate::fragment_tree::LayoutResultHandle {
         use crate::internal::{layout_box::LayoutBox, layout_pass_scope::LayoutPassScope};

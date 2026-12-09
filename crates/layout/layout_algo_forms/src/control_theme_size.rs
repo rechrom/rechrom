@@ -16,9 +16,9 @@ fn ControlThemeSize(metrics: &ControlThemeMetrics, part: AppearanceValue) -> gfx
     let size = size.unwrap_or_else(|| {
         std::panic::panic_any(UnsupportedLayout::new(
             if part == AppearanceValue::kCheckbox {
-                "Checkbox dimensions require ConstraintSpace::control_theme.checkbox"
+                "Checkbox dimensions require FrameEnvironment::control_theme.checkbox"
             } else {
-                "Radio dimensions require ConstraintSpace::control_theme.radio"
+                "Radio dimensions require FrameEnvironment::control_theme.radio"
             },
         ))
     });

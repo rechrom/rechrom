@@ -156,7 +156,7 @@ pub(super) fn invalidate_document_image_clients(
 }
 
 /// The facts of one immutable document paint-resource catalog that paint
-/// clients observe. Layout's ConstraintSpace and Page's published
+/// clients observe. Layout's FrameLayoutState and Page's published
 /// PaintResources carry the same catalog; `base_background` is present only
 /// where the source owns LocalFrameView's base background facts.
 pub(crate) struct PaintResourceFacts<'a> {
@@ -171,8 +171,8 @@ pub(crate) struct PaintResourceFacts<'a> {
 }
 
 impl<'a> PaintResourceFacts<'a> {
-    pub(crate) fn FromConstraintSpace(
-        space: &'a crate::internal::layout_input::ConstraintSpace,
+    pub(crate) fn FromFrameLayoutState(
+        space: &'a crate::internal::layout_input::FrameLayoutState,
     ) -> Self {
         Self {
             fonts: &space.fonts,

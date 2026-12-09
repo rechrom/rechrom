@@ -14,7 +14,7 @@ struct InputTextAndImageScopes {
 }
 
 impl InputTextAndImageScopes {
-    fn new(space: &ConstraintSpace) -> Self {
+    fn new(space: &FrameLayoutState) -> Self {
         let shape_images = Box::new(ShapeImageResolver::new(&space.images));
         let shape_image_ptr = shape_images.as_ref() as *const ShapeImageResolver;
         let shape_image_scope =
@@ -56,7 +56,7 @@ struct LayoutEnvironmentStorage {
 
 impl LayoutEnvironmentStorage {
     // cpp: layoutng/internal/boundary/layout_boundary.cc:2496-2505
-    fn new(root: &mut LayoutObject, space: &ConstraintSpace) -> Self {
+    fn new(root: &mut LayoutObject, space: &FrameLayoutState) -> Self {
         let font_binding = FontBinding::new(root, space);
         let mut hyphenation = Box::new(HyphenationResolver::new(space.hyphenation.clone()));
         let hyphenation_ptr = hyphenation.as_mut() as *mut HyphenationResolver;
@@ -81,7 +81,7 @@ impl LayoutEnvironment {
     // cpp: layoutng/internal/boundary/layout_boundary.h:22-22
     // cpp: layoutng/internal/boundary/layout_boundary.cc:2516-2518
     #[inline(never)]
-    pub fn new(root: &mut LayoutObject, space: &ConstraintSpace) -> Self {
+    pub fn new(root: &mut LayoutObject, space: &FrameLayoutState) -> Self {
         Self {
             storage_: Box::new(LayoutEnvironmentStorage::new(root, space)),
         }

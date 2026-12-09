@@ -30,7 +30,7 @@ impl LayoutEngine {
         };
         let fragments = registry.PublishLayoutResult(
             unsafe { &mut *root },
-            &self.constraints_,
+            &self.frame_state_,
             &mut self.boundary_cache_,
         );
         // The scroll directory is built on the first scroll that needs it

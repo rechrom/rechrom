@@ -701,7 +701,7 @@ impl LayoutObjectAttachment {
 /// The Document / Settings / LocalFrameView facts layout reads through
 /// GetDocument() and GetFrameView() in Blink (compatibility mode, printing,
 /// viewport, scrollbar and control themes, ...), installed on the root
-/// before each layout from the ConstraintSpace.
+/// before each layout from Layout's FrameLayoutState.
 #[derive(Clone)]
 pub struct DocumentLayoutFacts {
     pub compatibility_mode: CompatibilityMode,
@@ -716,7 +716,7 @@ pub struct DocumentLayoutFacts {
     pub device_pixel_ratio: f64,
     pub canvas_draw_element_enabled: bool,
     pub prefer_non_composited_scrolling_enabled: bool,
-    /// Layout-zoom coordinates: the ConstraintSpace's CSS-pixel viewport
+    /// Layout-zoom coordinates: the FrameLayoutState's CSS-pixel viewport
     /// scaled once by LayoutZoomFactor.
     pub viewport: Option<ViewportGeometry>,
     pub media_panel_page: Option<super::layout_input::MediaPanelPageFacts>,

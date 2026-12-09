@@ -37,7 +37,7 @@ impl font_engine::description::FontSelector for DeferredFontResolver {
 }
 
 #[inline(never)]
-pub(super) fn EngineFontResolver(space: &ConstraintSpace) -> Box<dyn FontResolver> {
+pub(super) fn EngineFontResolver(space: &FrameLayoutState) -> Box<dyn FontResolver> {
     if let Some(engine) = &space.font_engine {
         return Box::new(SharedEngineFontResolver(engine.clone()));
     }
@@ -100,7 +100,7 @@ impl font_engine::description::FontSelector for SharedEngineFontResolver {
 
 // cpp: layoutng/internal/boundary/layout_boundary.cc:560-565
 #[inline(never)]
-pub(crate) fn ConstructionFontResolver(space: &ConstraintSpace) -> Box<dyn FontResolver> {
+pub(crate) fn ConstructionFontResolver(space: &FrameLayoutState) -> Box<dyn FontResolver> {
     if space.fonts.is_empty() && space.font_engine.is_none() {
         return Box::new(DeferredFontResolver::new());
     }

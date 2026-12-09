@@ -186,7 +186,7 @@ impl LayoutEngine {
     /// The FrameView's viewport input in the native layout coordinate space,
     /// identical to the source descriptor consumed by the viewport painter.
     pub fn VisualViewportFrameSize(&self) -> Option<gfx::Size> {
-        let input = self.GetConstraints();
+        let input = self.FrameState();
         let viewport = input.viewport.as_ref()?;
         Some(gfx::ToRoundedSize(gfx::SizeF::new(
             (viewport.size.width as f64 * input.layout_zoom_factor) as f32,

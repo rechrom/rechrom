@@ -17,7 +17,7 @@ use crate::internal::boundary::layout_boundary::{
 use crate::internal::layout_algorithm_set::LayoutAlgorithmSet;
 use crate::internal::layout_block_flow::LayoutBlockFlow;
 use crate::internal::layout_box::LayoutBox;
-use crate::internal::layout_input::{ConstraintSpace, Offset};
+use crate::internal::layout_input::{FrameLayoutState, Offset};
 use crate::internal::layout_invalidation_reason::kFontsChanged;
 use crate::internal::layout_object::LayoutObject;
 use crate::internal::layout_object_factory_set::LayoutObjectFactorySet;
@@ -97,10 +97,7 @@ mod layout_fragment_layout_paint_output;
 mod layout_fragment_retained_scroll_refresh;
 mod layout_fragment_sticky_layout_commit;
 mod layout_invalidation_constraint_equivalence;
-use layout_invalidation_constraint_equivalence::{
-    SameConstraintScalars, SameConstraints, SameImageCatalogGeometry, SameOptionalArc,
-    SameShapeImageCatalog,
-};
+use layout_invalidation_constraint_equivalence::{SameImageCatalogGeometry, SameShapeImageCatalog};
 mod layout_invalidation_engine_mutation;
 mod layout_commit_engine_paint_commit;
 mod layout_commit_container_query_sizes;
@@ -121,9 +118,6 @@ pub struct HTMLImageResourceUpdate {
 // cpp: layoutng/layout_engine.h:19-31
 /// Mutations of the engine-owned input tree.
 pub enum LayoutMutation<'a> {
-    /// R11: removed in wave 2. The whole host-assembled input space; the
-    /// typed doors below send each fact once, from its Blink writer.
-    Constraints(&'a ConstraintSpace),
     /// LocalFrameView::SetLayoutSizeInternal (core/frame/local_frame_view.cc:
     /// 4075-4085), reached from LocalFrameView::Resize for the local root
     /// and LayoutEmbeddedContent::UpdateGeometry -> FrameView::SetFrameRect
@@ -172,6 +166,20 @@ pub enum LayoutMutation<'a> {
     /// `SetFrameEnvironment` installed); nobody copies it in. Rejected when
     /// the catalog is unchanged or no handle is installed.
     FontCatalogChanged,
+    /// SVGImage::SetContainerSize / SVGImageForContainer
+    /// (core/svg/graphics/svg_image.cc, svg_image_for_container.cc): the
+    /// container viewport an isolated SVG image document's root lays out
+    /// into. Ordinary documents never send it (None). Rejected when
+    /// unchanged; otherwise the root LayoutSVGRoot is re-sized and the
+    /// LayoutView needs layout.
+    SetDocumentImageContainer(Option<crate::internal::layout_input::DocumentImageContainer>),
+    /// ViewPainter::ShouldApplyRootBackgroundBehavior(document)
+    /// (core/paint/view_painter.cc:461-463): a fact of the Document's class,
+    /// fixed when the Document is created (DocumentInit). HTML and XHTML
+    /// documents transfer the root/body background to the LayoutView; an
+    /// isolated SVG image document paints its root background locally
+    /// (`false`). Rejected when unchanged.
+    SetRootBackgroundBehavior(bool),
     /// A contextual platform fallback association changed while the primary
     /// font catalog and every element's ComputedStyle binding stayed stable.
     /// Layout invalidates shaped text on its resident objects in place.
@@ -539,7 +547,12 @@ pub struct LayoutEngine {
         usize,
         std::rc::Rc<std::cell::RefCell<Vec<(usize, foundation::CompositorElementId)>>>,
     >,
-    constraints_: ConstraintSpace,
+    // The frame facts Layout reads (LocalFrameView layout size, Document
+    // compatibility mode, Page settings, catalogs), owned here and written
+    // only by the typed `LayoutMutation` doors. A layout pass borrows it
+    // through a shared `Rc` (no per-pass copy); a door writes through
+    // `Rc::make_mut`, which never copies outside a pass.
+    frame_state_: Rc<FrameLayoutState>,
     scroll_paint_index_: Option<ScrollPaintPropertyIndex>,
     // A Paint publication defers its scroll directory until a scroll asks for
     // it from the publication's fragment cursor, valid for that result until
@@ -645,7 +658,7 @@ impl LayoutEngine {
             detached_document_elements_: Vec::new(),
             user_scroll_disposal_queues_: Default::default(),
             scrollbar_activity_queues_: Default::default(),
-            constraints_: ConstraintSpace::default(),
+            frame_state_: Rc::new(FrameLayoutState::default()),
             scroll_paint_index_: None,
             scroll_paint_index_replay_pending_: false,
             scroll_paint_index_spare_: None,
@@ -717,7 +730,7 @@ impl LayoutEngine {
         &mut self,
         facts: Option<crate::internal::layout_input::MediaPanelPageFacts>,
     ) {
-        self.constraints_.media_panel_page = facts;
+        Rc::make_mut(&mut self.frame_state_).media_panel_page = facts;
     }
 
     /// MediaControlElementsHelper::GetSizeOrDefault cc:87-98. This is a
@@ -728,7 +741,7 @@ impl LayoutEngine {
         let box_ = unsafe {
             DynamicTo::<LayoutBox>(object as *const LayoutObject as *mut LayoutObject).as_ref()?
         };
-        let zoom = self.constraints_.layout_zoom_factor;
+        let zoom = self.frame_state_.layout_zoom_factor;
         Some(gfx::Size::new(
             (box_.LogicalWidth().ToDouble() / zoom).round() as i32,
             (box_.LogicalHeight().ToDouble() / zoom).round() as i32,
@@ -748,7 +761,7 @@ impl LayoutEngine {
         ))
     }
     pub fn LayoutZoomFactor(&self) -> f64 {
-        self.constraints_.layout_zoom_factor
+        self.frame_state_.layout_zoom_factor
     }
 
     /// HTMLMediaElement::UpdateLayoutObject -> LayoutVideo::UpdateFromElement.
@@ -1061,8 +1074,30 @@ impl LayoutEngine {
         layout_commit_container_query_sizes::collect_container_query_sizes(self)
     }
 
-    pub fn GetConstraints(&self) -> &ConstraintSpace {
-        &self.constraints_
+    /// Layout's own frame facts (see [`FrameLayoutState`]); read inside
+    /// Layout only. The facade lends single facts through `LayoutQuery`.
+    pub fn FrameState(&self) -> &FrameLayoutState {
+        &self.frame_state_
+    }
+
+    /// The frame's initial state, installed before any tree exists
+    /// (LocalFrameView construction: the Page's settings and the frame's
+    /// first layout size). No client is notified: nothing is resident yet.
+    pub fn InitializeFrameState(
+        &mut self,
+        environment: Arc<crate::internal::layout_input::FrameEnvironment>,
+        available_size: crate::internal::layout_input::Size,
+        viewport: Option<crate::internal::layout_input::ViewportGeometry>,
+    ) {
+        debug_assert!(self.tree_.is_none(), "initial frame state precedes the tree");
+        let state = Rc::make_mut(&mut self.frame_state_);
+        state.ApplyFrameEnvironment(&environment);
+        state.available_size = available_size;
+        state.viewport = viewport;
+        if let Some(handle) = &state.font_engine {
+            state.fonts = handle.with_mut(|engine| engine.ResolvedFaces());
+        }
+        self.frame_environment_ = Some(environment);
     }
 
     fn RootPointer(&mut self) -> *mut LayoutObject {
@@ -1146,7 +1181,7 @@ impl LayoutEngine {
         // data on FragmentData. A targeted relayout cannot splice a copied
         // Rust fragment subtree because no such tree exists.
         trace.set("targeted_layout", preparation.targeted_layout as u8 as f64);
-        let constraints = self.constraints_.clone();
+        let constraints = self.frame_state_.clone();
         let layout_result = self.RunPaintLayoutLifecycle(
             unsafe { &mut *preparation.root },
             &constraints,
@@ -1436,7 +1471,7 @@ impl LayoutEngine {
     /// probe, so pending queries are put back in their order (the collector
     /// keeps each query once).
     fn FontQueriesPending(&self) -> bool {
-        let Some(collector) = &self.constraints_.font_queries else {
+        let Some(collector) = &self.frame_state_.font_queries else {
             return false;
         };
         let queries = collector.Drain();
@@ -1607,7 +1642,7 @@ impl LayoutEngine {
         if before != after {
             *fragments = registry.PublishLayoutResult(
                 unsafe { &mut *root },
-                &self.constraints_,
+                &self.frame_state_,
                 &mut self.boundary_cache_,
             );
         } else {
@@ -1629,7 +1664,7 @@ impl LayoutEngine {
     fn RunLayout(
         &mut self,
         root: &mut LayoutObject,
-        space: &ConstraintSpace,
+        space: &FrameLayoutState,
         publish: bool,
     ) -> Option<LayoutResultHandle> {
         let _coverage =
@@ -1804,7 +1839,7 @@ impl LayoutEngine {
     fn RunPaintLayoutLifecycle(
         &mut self,
         root: &mut LayoutObject,
-        space: &ConstraintSpace,
+        space: &FrameLayoutState,
         publish: bool,
         purpose: LayoutUpdateKind,
     ) -> Option<LayoutResultHandle> {

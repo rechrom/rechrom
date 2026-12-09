@@ -62,7 +62,7 @@ use layout_style::style::gap_data_list::GapDataListIterator;
 use layout_style::style::grid_enums::GridTrackSizingDirection;
 
 use crate::internal::boundary::input::{CurrentFontResolver, FontResolverScope};
-use crate::internal::constraint_space::ConstraintSpace as LayoutConstraintSpace;
+use crate::internal::constraint_space::FrameLayoutState as LayoutConstraintSpace;
 use crate::internal::form_control_types::AutofillState;
 use crate::internal::fragmentation_utils::{
     FindPreviousBreakToken, IsBreakInside, OffsetInStitchedFragments,
@@ -74,7 +74,7 @@ use crate::internal::layout_box_model_object::LayoutBoxModelObject;
 use crate::internal::layout_font_resolver::{FontRequest, FontResolver};
 use crate::internal::layout_inline::LayoutInline;
 use crate::internal::layout_input::{
-    BorderLineStyle, ConstraintSpace, Edges,
+    BorderLineStyle, FrameLayoutState, Edges,
     FontSmoothing, FontVariation,
     NodeKind, Offset, PaintImage, Position, Size,
     TransformMatrix, WritingMode,
@@ -218,7 +218,7 @@ use layout_algo_inline_initial_letter_style::InitialLetterTextStyle;
 // cpp: layoutng/internal/boundary/layout_boundary.cc:2755-2820
 pub fn PrepareLayoutObjectTree(
     root: &mut LayoutObject,
-    space: &ConstraintSpace,
+    space: &FrameLayoutState,
     layout_space: &LayoutConstraintSpace,
     reuse_prepared_fonts: bool,
     relations_dirty: bool,
@@ -240,7 +240,7 @@ pub fn PrepareLayoutObjectTree(
 
 pub fn PrepareLayoutObjectTreeDefault(
     root: &mut LayoutObject,
-    space: &ConstraintSpace,
+    space: &FrameLayoutState,
     layout_space: &LayoutConstraintSpace,
 ) {
     PrepareLayoutObjectTree(root, space, layout_space, false, true, true, true, None)
@@ -278,7 +278,7 @@ pub(crate) fn RefreshDeferredTransformPaintStyle(
 pub fn PublishLayoutResult(
     root: &mut LayoutObject,
     result: &LayoutResult,
-    space: &ConstraintSpace,
+    space: &FrameLayoutState,
     cache: &mut LayoutBoundaryCache,
 ) -> LayoutResultHandle {
     layout_fragment_layout_result_publish::install_layout_result_paint_state(

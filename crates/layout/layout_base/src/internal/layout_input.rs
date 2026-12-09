@@ -958,8 +958,25 @@ pub struct BaseBackgroundFacts {
 }
 
 // cpp: layoutng/internal/layout_input.h:1114-1145
+/// Layout's own copy of the frame facts its LayoutObjects read through
+/// GetDocument() / GetFrameView() / GetFrame()->GetPage() in Blink: the
+/// LocalFrameView's layout size and base background
+/// (core/frame/local_frame_view.h `layout_size_`, `base_background_color_`),
+/// the Document's compatibility mode and fullscreen element
+/// (core/dom/document.h `compatibility_mode_`, Fullscreen), the Page's
+/// device scale and Settings (one shared [`FrameEnvironment`]), the
+/// SVGImage container size, and the FontCache, image and canvas catalogs.
+///
+/// It is not a host-assembled input bag: the engine owns it and each field
+/// is written only by its typed `LayoutMutation` door
+/// (`SetLayoutSize`, `SetFrameEnvironment`, `CompatibilityModeChanged`,
+/// `FullscreenElementChanged`, `ImagesChanged`, `CanvasesChanged`,
+/// `SetBaseBackgroundColor`, `FontCatalogChanged`,
+/// `SetDocumentImageContainer`, `SetRootBackgroundBehavior`), which
+/// invalidates exactly the clients of that field. Nothing outside
+/// `crates/layout` names it.
 #[derive(Clone)]
-pub struct ConstraintSpace {
+pub struct FrameLayoutState {
     /// The local root LocalFrameView's base background, once the embedder
     /// set it; None keeps the opaque white default.
     pub base_background: Option<BaseBackgroundFacts>,
@@ -1016,7 +1033,7 @@ pub struct ConstraintSpace {
     /// this lifecycle. Layout carries identity/geometry; Paint consumes bytes.
     pub canvases: std::sync::Arc<[paint_input_types::paint_resources::CanvasPaintResource]>,
 }
-impl Default for ConstraintSpace {
+impl Default for FrameLayoutState {
     fn default() -> Self {
         Self {
             base_background: None,
@@ -1053,46 +1070,49 @@ impl Default for ConstraintSpace {
 }
 
 #[allow(non_snake_case)]
-impl ConstraintSpace {
-    /// LocalFrameView::SetLayoutSizeInternal (core/frame/local_frame_view.cc:
-    /// 4075-4085): the frame's layout size, here the root's available size
-    /// and the viewport geometry rounded to whole pixels, takes `size`.
-    /// Returns whether the initial containing block changed (`layout_size_
-    /// != size`), the case in which Blink marks the LayoutView for layout.
-    pub fn SetLayoutSize(&mut self, size: Size) -> bool {
-        let width = size.width.round() as i32;
-        let height = size.height.round() as i32;
-        let changed = self.available_size != size
-            || self
-                .viewport
-                .is_some_and(|viewport| viewport.size.width != width || viewport.size.height != height);
-        self.available_size = size;
-        if let Some(viewport) = &mut self.viewport {
-            viewport.size.width = width;
-            viewport.size.height = height;
+impl FrameLayoutState {
+    /// Whether `environment` carries exactly the values (and service
+    /// identities) this state already reads, so installing it changes no
+    /// layout input. Provider identity is part of the comparison: replacing
+    /// a service is a real input change even when its answer matches.
+    pub fn MatchesFrameEnvironment(&self, environment: &FrameEnvironment) -> bool {
+        fn same_arc<T: ?Sized>(
+            a: &Option<std::sync::Arc<T>>,
+            b: &Option<std::sync::Arc<T>>,
+        ) -> bool {
+            match (a, b) {
+                (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            }
         }
-        changed
-    }
-
-    /// Admit one image into the shared catalog. PaintResources published from
-    /// the previous catalog keep that generation; only this space sees the
-    /// appended entry.
-    pub fn PushImage(&mut self, image: PaintImage) {
-        let mut images = Vec::with_capacity(self.images.len() + 1);
-        images.extend_from_slice(&self.images);
-        images.push(image);
-        self.images = images.into();
-    }
-
-    /// In-place access to catalog entries. A catalog still shared with a
-    /// published PaintResources is detached first (copy-on-write), as the
-    /// previous per-publication copy guaranteed.
-    pub fn ImagesMut(&mut self) -> &mut [PaintImage] {
-        std::sync::Arc::make_mut(&mut self.images)
+        let same_font_engine = match (&self.font_engine, &environment.font_engine) {
+            (Some(current), Some(next)) => current.ptr_eq(next),
+            (None, None) => true,
+            _ => false,
+        };
+        self.device_pixel_ratio == environment.device_pixel_ratio
+            && self.layout_zoom_factor == environment.layout_zoom_factor
+            && self.preferred_color_scheme == environment.preferred_color_scheme
+            && self.prefers_reduced_motion == environment.prefers_reduced_motion
+            && self.printing == environment.printing
+            && self.should_print_backgrounds == environment.should_print_backgrounds
+            && self.vertical_scroll_enforced == environment.vertical_scroll_enforced
+            && self.scrollbar_theme == environment.scrollbar_theme
+            && self.control_theme == environment.control_theme
+            && self.minimum_font_physical_size == environment.minimum_font_physical_size
+            && self.canvas_draw_element_enabled == environment.canvas_draw_element_enabled
+            && self.prefer_non_composited_scrolling_enabled
+                == environment.prefer_non_composited_scrolling_enabled
+            && same_arc(&self.hyphenation, &environment.hyphenation)
+            && same_arc(&self.phrase_break, &environment.phrase_break)
+            && same_arc(&self.font_backend_factory, &environment.font_backend_factory)
+            && self.font_queries == environment.font_queries
+            && same_font_engine
     }
 
     /// Write the page-level environment `environment` carries into this
-    /// space (the `LayoutMutation::SetFrameEnvironment` door).
+    /// state in place (the `LayoutMutation::SetFrameEnvironment` door).
     pub fn ApplyFrameEnvironment(&mut self, environment: &FrameEnvironment) {
         self.device_pixel_ratio = environment.device_pixel_ratio;
         self.layout_zoom_factor = environment.layout_zoom_factor;
@@ -1157,42 +1177,61 @@ pub struct FrameEnvironment {
 }
 
 impl Default for FrameEnvironment {
+    /// A Page with default Settings and no platform services: device scale
+    /// and zoom 1, light color scheme, no scrollbar theme, no FontCache.
     fn default() -> Self {
-        Self::FromConstraintSpace(&ConstraintSpace::default())
+        Self {
+            device_pixel_ratio: 1.0,
+            layout_zoom_factor: 1.0,
+            preferred_color_scheme: 0,
+            prefers_reduced_motion: false,
+            printing: false,
+            should_print_backgrounds: false,
+            vertical_scroll_enforced: false,
+            scrollbar_theme: None,
+            control_theme: ControlThemeMetrics::default(),
+            minimum_font_physical_size: None,
+            canvas_draw_element_enabled: false,
+            prefer_non_composited_scrolling_enabled: false,
+            hyphenation: None,
+            phrase_break: None,
+            font_backend_factory: None,
+            font_queries: None,
+            font_engine: None,
+        }
     }
 }
 
 #[allow(non_snake_case)]
 impl FrameEnvironment {
-    /// The environment half of a host-built ConstraintSpace (the browser's
-    /// CreateBrowserConstraints*), so an embedder that still assembles one
-    /// space can hand Layout its environment through the typed door.
-    pub fn FromConstraintSpace(space: &ConstraintSpace) -> Self {
-        Self {
-            device_pixel_ratio: space.device_pixel_ratio,
-            layout_zoom_factor: space.layout_zoom_factor,
-            preferred_color_scheme: space.preferred_color_scheme,
-            prefers_reduced_motion: space.prefers_reduced_motion,
-            printing: space.printing,
-            should_print_backgrounds: space.should_print_backgrounds,
-            vertical_scroll_enforced: space.vertical_scroll_enforced,
-            scrollbar_theme: space.scrollbar_theme.clone(),
-            control_theme: space.control_theme.clone(),
-            minimum_font_physical_size: space.minimum_font_physical_size,
-            canvas_draw_element_enabled: space.canvas_draw_element_enabled,
-            prefer_non_composited_scrolling_enabled: space.prefer_non_composited_scrolling_enabled,
-            hyphenation: space.hyphenation.clone(),
-            phrase_break: space.phrase_break.clone(),
-            font_backend_factory: space.font_backend_factory.clone(),
-            font_queries: space.font_queries.clone(),
-            font_engine: space.font_engine.clone(),
-        }
+    /// Builder for an embedder without a Page-wide FontCache (isolated
+    /// documents, fixtures): FontCache::Get over `faces`, with this
+    /// environment's backend factory, metric scale (device scale over layout
+    /// zoom) and system-font query outbox, exactly as Layout's standalone
+    /// font resolver builds it. Call it after the scale fields are set.
+    /// Layout reads the catalog from the handle (`SetFrameEnvironment`,
+    /// `FontCatalogChanged`); nobody copies faces into Layout.
+    pub fn WithFontFaces(mut self, faces: &[FontFace]) -> Self {
+        let metric_scale =
+            self.device_pixel_ratio / self.layout_zoom_factor.max(f64::MIN_POSITIVE);
+        let mut engine = font_engine::FontEngine::FromFacesWithDeviceScaleFactor(
+            faces,
+            self.font_backend_factory.clone(),
+            metric_scale as f32,
+        );
+        engine
+            .Apply(font_engine::mutation::FontMutation::BindQueryCollector(
+                self.font_queries.clone(),
+            ))
+            .expect("binding the query collector cannot fail");
+        self.font_engine = Some(font_engine::FontEngineHandle::new(engine));
+        self
     }
 }
 
 #[cfg(test)]
 mod shared_image_pixels_tests {
-    use super::{ConstraintSpace, PaintImage};
+    use super::{FrameLayoutState, PaintImage};
     use std::sync::Arc;
 
     #[test]
@@ -1212,7 +1251,7 @@ mod shared_image_pixels_tests {
             image_pixels.as_ptr(),
             "admission moves the decoded allocation"
         );
-        let mut original = ConstraintSpace::default();
+        let mut original = FrameLayoutState::default();
         original.images = Arc::from(vec![image]);
         let clone = original.clone();
         let paint_catalog = original.images.clone();

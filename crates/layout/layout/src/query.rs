@@ -21,7 +21,8 @@ use layout_base::engine::scroll::autoscroll_source::NativeLogicalScrollArea;
 use layout_base::engine::scroll::page_scale_geometry::NativePageScaleGeometry;
 use layout_base::engine::scroll::scroll_source::NativeCompositorScrollArea;
 use layout_base::engine::scroll::wheel_scrollable_traversal::NativeWheelScrollableAreaTraversal;
-use layout_base::internal::layout_input::ConstraintSpace;
+use layout_base::internal::layout_input::{PaintImage, Size, ViewportGeometry};
+use paint_input_types::paint_resources::CanvasPaintResource;
 use layout_base::layout_engine::{
     ContainerQuerySizeSnapshot, LayoutEngine as CoreLayoutEngine, LayoutNode, LayoutOutput,
     NativeIntersectionRoot,
@@ -56,12 +57,32 @@ impl<'a> LayoutQuery<'a> {
         self.engine.Output()
     }
 
-    /// Layout's own constraint space: the frame and viewport values its
-    /// typed environment doors (`SetLayoutSize`, `SetFrameEnvironment`,
-    /// `ImagesChanged`, `CanvasesChanged`, ...) installed.
+    /// LocalFrame::DevicePixelRatio: the device scale the last
+    /// `SetFrameEnvironment` installed.
     #[inline]
-    pub fn GetConstraints(self) -> &'a ConstraintSpace {
-        self.engine.GetConstraints()
+    pub fn DevicePixelRatio(self) -> f64 {
+        self.engine.FrameState().device_pixel_ratio
+    }
+
+    /// LocalFrameView::GetLayoutSize and the frame's viewport facts, as the
+    /// last `SetLayoutSize` installed them.
+    #[inline]
+    pub fn LayoutSize(self) -> (Size, Option<ViewportGeometry>) {
+        let state = self.engine.FrameState();
+        (state.available_size, state.viewport)
+    }
+
+    /// The canvas front buffers the last `CanvasesChanged` installed
+    /// (each HTMLCanvasElement's current resource provider snapshot).
+    #[inline]
+    pub fn Canvases(self) -> &'a [CanvasPaintResource] {
+        &self.engine.FrameState().canvases
+    }
+
+    /// The image catalog the last `ImagesChanged` installed.
+    #[inline]
+    pub fn Images(self) -> &'a [PaintImage] {
+        &self.engine.FrameState().images
     }
 
     /// LocalFrame::LayoutZoomFactor.

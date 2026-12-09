@@ -34,6 +34,24 @@ impl LayoutEngine {
             engine: CoreLayoutEngine::new(registry),
         }
     }
+
+    /// An empty engine for one frame, created with its LocalFrameView's
+    /// initial facts (LocalFrameView::LocalFrameView takes the frame, whose
+    /// Page supplies device scale and Settings; LocalFrameView::
+    /// SetLayoutSizeInternal sets the first layout size): the Page's shared
+    /// `environment` and the frame's layout size and viewport. Later changes
+    /// arrive through `Apply` (`SetFrameEnvironment`, `SetLayoutSize`, ...).
+    #[inline]
+    pub fn new_for_frame(
+        registry: &LayoutRegistry,
+        environment: std::sync::Arc<layout_base::internal::layout_input::FrameEnvironment>,
+        available_size: layout_base::internal::layout_input::Size,
+        viewport: Option<layout_base::internal::layout_input::ViewportGeometry>,
+    ) -> Self {
+        let mut engine = CoreLayoutEngine::new(registry);
+        engine.InitializeFrameState(environment, available_size, viewport);
+        Self { engine }
+    }
 }
 
 /// The lifecycle target of [`LayoutEngine::Update`]: how far
@@ -209,10 +227,6 @@ impl LayoutEngine {
 /// variant stands for.
 fn MutationInvalidation(mutation: &LayoutMutation<'_>) -> LifecycleInvalidation {
     match mutation {
-        // LocalFrameView::SetLayoutSize / ViewportSizeChanged and the frame's
-        // environment inputs -> LayoutView::SetNeedsLayout
-        // (local_frame_view.cc).
-        LayoutMutation::Constraints(_) => LifecycleInvalidation::LAYOUT,
         // LocalFrameView::SetLayoutSizeInternal -> Document::
         // LayoutViewportWasResized -> LayoutView::SetNeedsLayout
         // (local_frame_view.cc:4075-4085).
@@ -240,6 +254,12 @@ fn MutationInvalidation(mutation: &LayoutMutation<'_>) -> LifecycleInvalidation 
         // CSSFontSelector::FontsNeedUpdate -> Document::FontsNeedUpdate ->
         // LayoutView::InvalidateSubtreeLayoutForFontUpdates.
         LayoutMutation::FontCatalogChanged => LifecycleInvalidation::LAYOUT,
+        // SVGImage::SetContainerSize -> the root LayoutSVGRoot's container
+        // size -> LayoutView::SetNeedsLayout (svg_image.cc).
+        LayoutMutation::SetDocumentImageContainer(_) => LifecycleInvalidation::LAYOUT,
+        // The Document's class (ViewPainter::ShouldApplyRootBackgroundBehavior,
+        // view_painter.cc:461-463) decides root background propagation.
+        LayoutMutation::SetRootBackgroundBehavior(_) => LifecycleInvalidation::LAYOUT,
         // FontFallbackList invalidation -> Document::FontsNeedUpdate ->
         // LayoutObject::SetNeedsLayoutAndIntrinsicWidthsRecalc on shaped text
         // (font_face_cache.cc, layout_text.cc InvalidateSubtreeLayoutForFontUpdates).

@@ -20,7 +20,7 @@ pub fn RequireScrollbarTheme(theme: &Option<ScrollbarThemeMetrics>) -> &Scrollba
     match theme {
         Some(metrics) => metrics,
         None => std::panic::panic_any(UnsupportedLayout::new(
-            "Scrollbar dimensions require ConstraintSpace::scrollbar_theme",
+            "Scrollbar dimensions require FrameEnvironment::scrollbar_theme",
         )),
     }
 }

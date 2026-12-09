@@ -12,7 +12,7 @@ use super::*;
 
 // cpp: layoutng/internal/boundary/layout_boundary.cc:76-111
 pub(crate) struct ReusableLayoutEnvironment {
-    snapshot: ConstraintSpace,
+    snapshot: FrameLayoutState,
     // The source cache is shared with its root but only one layout pass uses
     // its mutable resolver at a time, as in the source shared_ptr boundary.
     fonts: UnsafeCell<Box<dyn FontResolver>>,
@@ -20,9 +20,9 @@ pub(crate) struct ReusableLayoutEnvironment {
 }
 
 impl ReusableLayoutEnvironment {
-    fn new(input: &ConstraintSpace, resolver: Box<dyn FontResolver>) -> Self {
+    fn new(input: &FrameLayoutState, resolver: Box<dyn FontResolver>) -> Self {
         Self {
-            snapshot: ConstraintSpace {
+            snapshot: FrameLayoutState {
                 available_size: input.available_size,
                 fragmentainer_block_size: input.fragmentainer_block_size,
                 compatibility_mode: input.compatibility_mode,
@@ -46,7 +46,7 @@ impl ReusableLayoutEnvironment {
                 font_engine: input.font_engine.clone(),
                 fonts: input.fonts.clone(),
                 font_queries: input.font_queries.clone(),
-                ..ConstraintSpace::default()
+                ..FrameLayoutState::default()
             },
             fonts: UnsafeCell::new(resolver),
             font_binding_revision: input
@@ -56,13 +56,13 @@ impl ReusableLayoutEnvironment {
         }
     }
 
-    fn Eligible(_space: &ConstraintSpace) -> bool {
+    fn Eligible(_space: &FrameLayoutState) -> bool {
         // Images and host callbacks have their own per-pass scopes; only fonts are cached.
         true
     }
 
     #[inline(never)]
-    fn Matches(&self, space: &ConstraintSpace) -> bool {
+    fn Matches(&self, space: &FrameLayoutState) -> bool {
         fn same_provider<T: ?Sized>(a: &Option<Arc<T>>, b: &Option<Arc<T>>) -> bool {
             match (a, b) {
                 (Some(a), Some(b)) => Arc::ptr_eq(a, b),
@@ -128,7 +128,7 @@ pub(super) struct FontBinding {
 
 impl FontBinding {
     #[inline(never)]
-    pub(super) fn new(root: &mut LayoutObject, space: &ConstraintSpace) -> Self {
+    pub(super) fn new(root: &mut LayoutObject, space: &FrameLayoutState) -> Self {
         let mut trace = crate::layout_reuse::trace::font_environment_span();
         let previous = root.AttachmentMut().reusable_layout_environment.take();
         let mut cache = None;

@@ -308,11 +308,11 @@ fn rebind_fonts_from_constraint_space(root: &mut LayoutObject, only_dirty: bool)
 
 /// The Document / Settings / LocalFrameView facts the frame's objects read
 /// (LayoutObject::DocumentLayoutFacts), installed on the root from the
-/// ConstraintSpace before layout.
+/// FrameLayoutState before layout.
 // cpp: layoutng/internal/layout_node_metadata.cc:149-177
 fn install_document_layout_facts(
     root: &mut LayoutObject,
-    input: &ConstraintSpace,
+    input: &FrameLayoutState,
     has_first_line_styles: bool,
 ) {
     // Host viewport inputs are CSS pixels. Chromium constraints and layout
@@ -434,7 +434,7 @@ fn ViewportDefiningElement() -> Option<dom_node::Node> {
 #[inline(never)]
 pub(super) fn prepare_layout_object_tree(
     root: &mut LayoutObject,
-    space: &ConstraintSpace,
+    space: &FrameLayoutState,
     layout_space: &LayoutConstraintSpace,
     reuse_prepared_fonts: bool,
     relations_dirty: bool,

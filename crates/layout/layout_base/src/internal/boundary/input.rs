@@ -12,10 +12,10 @@ use foundation::{LayoutUnit, WritingDirectionMode};
 use layout_geometry::geometry::logical_size::LogicalSize;
 use layout_style::style::computed_style::ComputedStyle as StyleComputedStyle;
 
-use crate::internal::constraint_space::ConstraintSpace as LayoutConstraintSpace;
+use crate::internal::constraint_space::FrameLayoutState as LayoutConstraintSpace;
 use crate::internal::constraint_space_builder::ConstraintSpaceBuilder;
 use crate::internal::layout_font_resolver::FontResolver;
-use crate::internal::layout_input::ConstraintSpace;
+use crate::internal::layout_input::FrameLayoutState;
 
 // cpp: layoutng/internal/boundary/input.cc:49-51
 #[derive(Debug)]
@@ -125,7 +125,7 @@ pub fn CurrentFontResolver() -> *mut dyn FontResolver {
 #[inline(never)]
 pub fn PrepareConstraints(
     root_style: &StyleComputedStyle,
-    space: &ConstraintSpace,
+    space: &FrameLayoutState,
     contains_annotations: bool,
 ) -> LayoutConstraintSpace {
     let direction = WritingDirectionMode::new(root_style.GetWritingMode(), root_style.Direction());

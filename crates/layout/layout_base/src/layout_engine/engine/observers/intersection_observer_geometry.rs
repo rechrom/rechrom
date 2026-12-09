@@ -565,12 +565,12 @@ impl LayoutEngine {
             // AdjustForAbsoluteZoom::GetAbsoluteZoom, h:39-46. The canonical
             // Document runtime/OriginTrial fact controls CSS zoom exclusion.
             let target_zoom = if standardized_browser_zoom {
-                self.constraints_.layout_zoom_factor as f32
+                self.frame_state_.layout_zoom_factor as f32
             } else {
                 target.StyleRef().EffectiveZoom()
             };
             let root_zoom = if standardized_browser_zoom {
-                self.constraints_.layout_zoom_factor as f32
+                self.frame_state_.layout_zoom_factor as f32
             } else {
                 root.StyleRef().EffectiveZoom()
             };

@@ -13,7 +13,7 @@
 
 use crate::fragment_tree::LayoutResultHandle;
 use crate::internal::boundary::layout_boundary::LayoutEnvironment;
-use crate::internal::layout_input::ConstraintSpace;
+use crate::internal::layout_input::FrameLayoutState;
 use crate::internal::layout_object::LayoutObject;
 use crate::layout_boundary_support::LayoutBoundaryCache;
 use crate::layout_result::LayoutResult;
@@ -54,7 +54,7 @@ pub struct LayoutCommitTransaction {
 
 impl LayoutCommitTransaction {
     #[inline(never)]
-    pub fn Begin(root: &mut LayoutObject, space: &ConstraintSpace) -> Self {
+    pub fn Begin(root: &mut LayoutObject, space: &FrameLayoutState) -> Self {
         let _phase = trace_span(TracePhase::CreateEnvironment);
         Self {
             environment: LayoutEnvironment::new(root, space),
@@ -72,7 +72,7 @@ impl LayoutCommitTransaction {
         mut self,
         root: &mut LayoutObject,
         result: &LayoutResult,
-        space: &ConstraintSpace,
+        space: &FrameLayoutState,
         cache: &mut LayoutBoundaryCache,
     ) -> LayoutResultHandle {
         let output = {
@@ -102,7 +102,7 @@ impl LayoutCommitTransaction {
 pub fn PublishLayoutResult(
     root: &mut LayoutObject,
     result: &LayoutResult,
-    space: &ConstraintSpace,
+    space: &FrameLayoutState,
     cache: &mut LayoutBoundaryCache,
 ) -> LayoutResultHandle {
     let mut trace = trace_span(TracePhase::PublishLayoutResult);

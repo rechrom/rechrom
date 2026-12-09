@@ -218,7 +218,7 @@ pub mod values {
     // document_image, document_resources, dom, interaction, paint, prepaint,
     // the painter families, rechrom_app and tests.
     pub use layout_base::internal::layout_input::{
-        BaseBackgroundFacts, BoxDecorationBreak, CompatibilityMode, ConstraintSpace, ContentLockState,
+        BaseBackgroundFacts, BoxDecorationBreak, CompatibilityMode, ContentLockState,
         Display, DocumentImageContainer, DocumentRole, EmbeddedContentKind,
         FloatSide, FocusedImageMapArea, FontFace, FontFallbackRole, FontUnicodeRange, FrameEnvironment,
         FontVariation, FrameDimension, FrameDimensionType, ImageMapAreaShape, ListStyleType,
@@ -366,7 +366,9 @@ pub mod testing {
     // The base boundary steps of one layout pass, for fixtures that lay out
     // a subtree by hand.
     pub use layout_base::internal::boundary::input::PrepareConstraints;
-    pub use layout_base::internal::layout_input::StyleResourceData;
+    // Layout's own frame state, which those hand-run boundary steps borrow;
+    // production code never names it (it reaches Layout through the doors).
+    pub use layout_base::internal::layout_input::{FrameLayoutState, StyleResourceData};
     pub use layout_base::internal::boundary::layout_boundary::{
         LayoutEnvironment, PrepareLayoutObjectTree, PublishLayoutResult,
     };
