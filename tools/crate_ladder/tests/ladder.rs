@@ -3590,3 +3590,152 @@ fn constraint_space_is_layout_internal() {
         violations.join("\n")
     );
 }
+
+/// The trait rule (R14 P2/P3, AGENTS.md 1.3): inside the Interaction and
+/// Compositor engines a `pub` trait with zero or one implementation in the
+/// whole workspace exists only for a Blink/cc virtual, client or delegate
+/// interface whose implementer lives in a higher crate, an embedder service,
+/// or a boundary push target. Each such trait carries a `// Kept: <class>,
+/// impl in <crate>` line in the comment block directly above it; a
+/// single-implementation trait without one is a concrete class behind an
+/// adapter and must become the concrete type.
+#[test]
+fn single_impl_traits_are_cited() {
+    // The header of an `impl` item, from `impl` to its `{` or `;`.
+    fn impl_headers(code: &str, out: &mut Vec<String>) {
+        let bytes = code.as_bytes();
+        let mut from = 0;
+        while let Some(at) = code[from..].find("impl") {
+            let start = from + at;
+            from = start + 4;
+            let before_ok = start == 0 || !is_ident_char(code[..start].chars().next_back().unwrap());
+            let after = code[start + 4..].chars().next();
+            if !before_ok || !matches!(after, Some('<') | Some(' ') | Some('\t') | Some('\r') | Some('\n')) {
+                continue;
+            }
+            let mut end = start + 4;
+            while end < bytes.len() && bytes[end] != b'{' && bytes[end] != b';' {
+                end += 1;
+            }
+            out.push(code[start + 4..end].split_whitespace().collect::<Vec<_>>().join(" "));
+        }
+    }
+    // The implemented trait's last path segment of a header `<G> Path<A> for T`.
+    fn implemented_trait(header: &str) -> Option<String> {
+        let mut text = header.trim();
+        if text.starts_with('<') {
+            let mut depth = 0;
+            let mut cut = text.len();
+            for (i, c) in text.char_indices() {
+                match c {
+                    '<' => depth += 1,
+                    '>' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            cut = i + 1;
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            text = text[cut..].trim();
+        }
+        let mut depth = 0;
+        let mut split = None;
+        for (i, c) in text.char_indices() {
+            match c {
+                '<' | '(' | '[' => depth += 1,
+                '>' | ')' | ']' => depth -= 1,
+                _ if depth == 0 && text[i..].starts_with(" for ") => {
+                    split = Some(i);
+                    break;
+                }
+                _ => {}
+            }
+        }
+        let path = text[..split?].trim().trim_start_matches('!');
+        let path = path.split('<').next()?.trim();
+        Some(path.rsplit("::").next()?.trim().to_string())
+    }
+    fn is_test_file(path: &Path) -> bool {
+        let text = path.to_string_lossy().replace('\\', "/");
+        let name = path.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        text.contains("/tests/") || text.contains("/benches/") || name == "tests" || name.ends_with("_test") || name.ends_with("_tests") || name == "testing"
+    }
+
+    let mut all = Vec::new();
+    all_rust_files(&root().join("crates"), &mut all);
+    all_rust_files(&root().join("apps"), &mut all);
+    let mut impl_counts: BTreeMap<String, usize> = BTreeMap::new();
+    let mut headers = Vec::new();
+    for file in &all {
+        let code = std::fs::read_to_string(file).unwrap_or_default();
+        headers.clear();
+        impl_headers(&code, &mut headers);
+        for header in &headers {
+            if let Some(name) = implemented_trait(header) {
+                *impl_counts.entry(name).or_default() += 1;
+            }
+        }
+    }
+
+    // Temporary allowances: one implementation today, folding them needs
+    // lifetimes or a property-tree type family change (R14 P3 follow-ups).
+    const ALLOWED: &[(&str, &str)] = &[
+        ("LayerTreeHost", "dyn erases HostImplTreeHostFacade's two invariant lifetimes; LayerTreeContext needs them"),
+        ("LayerTreeScrollbarRegistrationHost", "HostPictureRegistration needs a second lifetime on RegistrationParts"),
+        ("FilterOperations", "type parameter of the PropertyTrees family shared by layerize and compositor_trees"),
+        ("EffectTreeFilters", "type parameter of the PropertyTrees family shared by layerize and compositor_trees"),
+    ];
+    let mut allowed_seen = BTreeSet::new();
+    let mut offenders = Vec::new();
+    for engine in ["interaction", "compositor"] {
+        let mut files = Vec::new();
+        all_rust_files(&root().join("crates").join(engine), &mut files);
+        for file in files.iter().filter(|f| !is_test_file(f)) {
+            let code = std::fs::read_to_string(file).unwrap_or_default();
+            let lines: Vec<&str> = code.lines().collect();
+            for (index, line) in lines.iter().enumerate() {
+                let trimmed = line.trim_start();
+                let rest = ["pub trait ", "pub(crate) trait ", "pub(super) trait "]
+                    .iter()
+                    .find_map(|prefix| trimmed.strip_prefix(prefix));
+                let Some(rest) = rest else { continue };
+                let name: String = rest.chars().take_while(|c| is_ident_char(*c)).collect();
+                if impl_counts.get(&name).copied().unwrap_or(0) > 1 {
+                    continue;
+                }
+                let mut above = index;
+                let mut cited = false;
+                while above > 0 {
+                    let previous = lines[above - 1].trim_start();
+                    if !(previous.starts_with("//") || previous.starts_with("#[")) {
+                        break;
+                    }
+                    cited |= previous.contains("Kept:");
+                    above -= 1;
+                }
+                if !cited && ALLOWED.iter().any(|(allowed, _)| *allowed == name) {
+                    allowed_seen.insert(name.clone());
+                    continue;
+                }
+                if !cited {
+                    let relative = file.strip_prefix(root()).unwrap_or(file).display().to_string();
+                    offenders.push(format!("{}:{} {}", relative.replace('\\', "/"), index + 1, name));
+                }
+            }
+        }
+    }
+    for (allowed, _) in ALLOWED {
+        if !allowed_seen.contains(*allowed) {
+            offenders.push(format!("stale allowance: {allowed} is now concrete or cited; remove it"));
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "single- or no-implementation traits without a `// Kept:` citation \
+         (make them concrete, or cite the Blink/cc interface and its implementer):\n{}",
+        offenders.join("\n")
+    );
+}

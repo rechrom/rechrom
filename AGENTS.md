@@ -161,7 +161,7 @@ document thread and pushes its artifact inside `ProxyMain::BeginMainFrame`; no
 |---|---|---|---|
 | 1 | Loader → DOM | `loader_network` request/response bytes feed `loader`'s `HTMLDocumentParser` (`html_parser`); edits are `dom::DOMMutation`; navigation lifecycle is `loader::LoaderMutation` → `LoaderEffect`, with `loader::ScriptHost` as the only injected service (parser-blocking script runs mid-parse). | The parser builds into the Page's shared `Rc<RefCell<DOM>>` owner. |
 | 2 | DOM → Style | Doors on `style::StyleEngine`: `Apply(&mut DOM, StyleMutation) -> LifecycleInvalidation` for every outside input (media values, font metrics, theme, interaction and page-focus state, ...; Blink `StyleEngine::MediaQueryAffectingValueChanged` and friends), each sent once by the writer of its fact (the frame's media facts as a typed value, never a copied constraint snapshot), and `Update(&mut DOM) -> Result<StyleUpdateResult, DocumentStyleError>` for the lifecycle (Blink `Document::UpdateStyleAndLayoutTree`); `UpdateForElement` resolves one script-queried element (`Element::EnsureComputedStyle`); `Query()` is the borrowed read view. | Style reads the live DOM, its sheets and the media values `Apply` stored, and stores each `ComputedStyle` owner on its element. |
-| 3 | Style → Layout | Doors on `layout::LayoutEngine`: `Apply(LayoutMutation<'_>) -> LifecycleInvalidation` for every outside input (each variant cites its Blink call; the frame environment arrives as typed mutations from each fact's writer, `SetLayoutSize` from LocalFrameView::SetLayoutSizeInternal and `SetFrameEnvironment` for device scale, zoom, theme and settings, never as a `ConstraintSpace` snapshot diffed on each layout), `Update(Until) -> LayoutUpdateResult` for the layout lifecycle (Blink `LocalFrameView::UpdateLayout`; `Until` names the provisional, layout-clean, pre-paint, paint-input and retained-scroll targets), `GetLayoutResult()`, which lends the resident root fragment as a borrowed `LayoutPaintOutput<'_>` (boundary 4), and `Query()`, the borrowed `layout::queries::LayoutQuery` read view; `LayoutEngine::new` takes the registry `CreateLayoutRegistry` builds; the `LayoutMutation::TreeUpdate(&mut dyn FnMut(&mut LayoutTreeUpdate))` variant lends Layout's tree builder for one synchronous attach transaction. Side commands (form controls, selection, scroll, pointer, event registry) are `LayoutMutation` family variants; engine queries are borrowed `layout::queries` views; the facade topics are `layout::{registry, mutation, lifecycle, result, queries, values, object}`. | DOM's `LayoutTreeBuilder` attaches layout objects in place, sharing the same `ComputedStyle` owner. |
+| 3 | Style → Layout | Doors on `layout::LayoutEngine`: `Apply(LayoutMutation<'_>) -> LifecycleInvalidation` for every outside input (each variant cites its Blink call; the frame environment arrives as typed mutations from each fact's writer, `SetLayoutSize` from LocalFrameView::SetLayoutSizeInternal and `SetFrameEnvironment` for device scale, zoom, theme and settings; Layout keeps them in its own `FrameLayoutState`, which no other engine names, never as a whole-space snapshot diffed on each layout; `ConstraintSpace` is the LayoutNG algorithm input only, named nowhere outside `crates/layout`, which `tools/crate_ladder` (`constraint_space_is_layout_internal`) enforces), `Update(Until) -> LayoutUpdateResult` for the layout lifecycle (Blink `LocalFrameView::UpdateLayout`; `Until` names the provisional, layout-clean, pre-paint, paint-input and retained-scroll targets), `GetLayoutResult()`, which lends the resident root fragment as a borrowed `LayoutPaintOutput<'_>` (boundary 4), and `Query()`, the borrowed `layout::queries::LayoutQuery` read view; `LayoutEngine::new` takes the registry `CreateLayoutRegistry` builds; the `LayoutMutation::TreeUpdate(&mut dyn FnMut(&mut LayoutTreeUpdate))` variant lends Layout's tree builder for one synchronous attach transaction. Side commands (form controls, selection, scroll, pointer, event registry) are `LayoutMutation` family variants; engine queries are borrowed `layout::queries` views; the facade topics are `layout::{registry, mutation, lifecycle, result, queries, values, object}`. | DOM's `LayoutTreeBuilder` attaches layout objects in place, sharing the same `ComputedStyle` owner. |
 | 4 | Layout → Paint | Two doors on `PaintEngine`: `Apply(PaintMutation) -> LifecycleInvalidation` for every outside input (resources, viewport, cc layers, deferred property updates, scroll offsets) and `Update(PaintUpdateInput { layout, dom, frames, editing, lifecycle, document }, Until) -> PaintUpdateResult` for the lifecycle (Blink `LocalFrameView::UpdateLifecyclePhases(target)`); Paint chooses how PrePaint starts from its own state. `Update` leases `dom` (and each child frame's `dom`) as Layout's `DocumentLease` for the call, so LayoutObjects read their nodes (Blink `LayoutObject::GetNode`); synchronous readers over `Query()` / `GetLayoutResult()` hold a `layout::lifecycle::DocumentLease` / `HeldDocumentLease` over the Document they borrow. `layout` is the borrowed root fragment `LayoutEngine::GetLayoutResult()` lends (`LayoutPaintOutput<'_>`, Blink `LayoutView::GetPhysicalFragment(0)`), walked with `PaintFragmentCursor`; nothing is taken out of Layout and returned. Paint writes FragmentData through that shared borrow (sequence-confined sidecar cells) and validates the painted clients in its own commit. | Paint walks the resident fragments and their attached Paint sidecars in place. |
 | 5 | Paint → Layerize | Doors on `layerize::LayerizeEngine`: `Apply(LayerizeMutation) -> LifecycleInvalidation` for every outside input and `Update(LayerizeUpdateInput { artifact }) -> Result<LayerizeUpdateResult, LayerizeError>`, which runs Blink's `PaintArtifactCompositor::Update` over the `PaintArtifact`, viewport and scroll translations (Blink `LocalFrameView::PushPaintArtifactToCompositor`); cc's `UpdateLayers` / `WillCommit` run inside `ProxyMain::BeginMainFrame`; `Query()` is the borrowed read view. The Page names only `layerize::{LayerizeEngine, mutation, queries, host, commit}`. | Borrowed artifact on the document sequence. |
 | 6 | Layerize → Compositor | `layerize::commit` (the ProxyMain side is `layerize::host`; commit deferral is `ProxyMain::Start/StopDeferringCommits`): impl → main `BeginMainFrame` with impl deltas as values; main → impl `ReadyToCommit(CommitState)` or `BeginMainFrameAborted`; impl `FinishCommit` pushes dirty main-layer and animation properties through the push-target traits. The impl side takes the ProxyMain → ProxyImpl tasks through one door, `compositor::CompositorEngine::RunMainThreadTask(MainToImplTask)` (`NotifyReadyToCommit`, `BeginMainFrameAborted`, ...), and posts `ImplToMainTask`s on the `to_main` queue it was built with. | `CommitState` moved (cc property trees as a value inside it); main layers stay on main and are borrowed through `ThreadUnsafeCommitState` while main is parked (`ProtectedCommitLease`, `CompletionEvent`); display lists and paint records share their existing `Arc`. `compositor` may use only `layerize_commit` (re-exported to the Page as `layerize::commit`); no Layerize package depends on `compositor`. |
@@ -251,8 +251,10 @@ the real node; it names no Layout package. `dom` sits above Layout,
 re-exports `dom_node` unchanged (every `dom::...` path still resolves) and
 hosts `LayoutTreeBuilder` (`dom::layout_mapping`, with the
 `DOMLayoutMutations` methods that hand `LayoutMutation`s to the
-`LayoutEngine`) and the image completions that write Layout's
-ConstraintSpace image catalog. Style packages depend on `dom_node` (named
+`LayoutEngine`) and the image completions that send Layout its image
+catalog (`LayoutMutation::ImagesChanged`). Each text control's cached
+selection is DOM state on its element (TextControlElement); Layout and
+Interaction read it from the Document. Style packages depend on `dom_node` (named
 `dom` in their source). Input is typed DOM/CSSOM mutation; output is
 retained document state plus the minimal invalidation/mutation facts consumed
 by Page, Style, Layout and script bindings. DOM supplies event-path values
@@ -729,6 +731,12 @@ swap/present are host responsibilities.
   `_event_handling` → facade) and declare no adapter layer (`*Backend`,
   `*Family`, `*Adapter`, `Production*`, `Persistent*`, `adapter`
   modules). `tools/crate_ladder` (`interaction_three_doors`) enforces it.
+  The mouse state lives in MouseEventManager (last known position and
+  hover dirty bit: the Page asks `InteractionEngine::LastKnownMousePosition`
+  and reports content changes through
+  `MayUpdateHoverWhenContentUnderMouseChanged`), and each frame's
+  EventHandlerRegistry owns its blocking wheel targets, updated on listener
+  add/remove as EventTarget::AddedEventListener does.
   Each frame reaches Interaction as one borrowed, read-only
   `interaction::embedder::frame::FrameView` (its Document and the Style,
   Layout and Paint query views, taken per query inside a closure and never
@@ -945,6 +953,13 @@ These apply to every boundary above.
   no area, Paint, Skia or Layout internal; `canvas` / GPU no script crate).
   Known violations are listed there as cited exceptions or temporary
   allowances.
+- **Concrete classes.** Where Blink or cc has a concrete class, Rechrom has a
+  concrete type. A trait with zero or one implementation stays only for a
+  Blink/cc virtual, client or delegate interface whose implementer lives in a
+  higher crate, an embedder service or a boundary push target, with a
+  `// Kept: <class>, impl in <crate>` line directly above it;
+  `tools/crate_ladder` (`single_impl_traits_are_cited`) enforces it for
+  Interaction and Compositor and lists the temporary allowances.
 
 ---
 

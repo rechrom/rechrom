@@ -5,7 +5,6 @@ use layerize_commit::property_types::TracedValueJSON;
 use layerize_commit::property_types::PropertyTrace;
 use compositor_input::input_types::ElementId;
 use crate::cc::layers::layer_impl::context::LayerImplTraceValue;
-use crate::cc::layers::layer_impl::layer_tree_host_impl::HostTraceValue;
 /// The trace allocation every LayerImpl / LayerTreeHostImpl AsValueInto writes
 /// (base::trace_event::TracedValueJSON). It cannot query or retain any
 /// compositor owner.
@@ -14,6 +13,10 @@ pub struct TraceValue {
     value: TracedValueJSON,
 }
 impl TraceValue {
+    // TracedValueJSON::ToFormattedJSON (base/trace_event/traced_value.cc).
+    pub fn ToFormattedJSON(&self) -> String {
+        self.value.ToFormattedJSON()
+    }
     pub fn new() -> Self {
         Self {
             value: TracedValueJSON::default(),
@@ -87,11 +90,6 @@ impl LayerImplTraceValue for TraceValue {
     fn ElementIdInto(&mut self, element: ElementId) {
         layerize_commit::property_types::AddElementIdToTracedValue(element, self)
     }
-    fn ToFormattedJSON(&self) -> String {
-        self.value.ToFormattedJSON()
-    }
-}
-impl HostTraceValue for TraceValue {
     fn ToFormattedJSON(&self) -> String {
         self.value.ToFormattedJSON()
     }

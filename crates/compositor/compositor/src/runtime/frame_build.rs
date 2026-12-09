@@ -20,7 +20,7 @@ impl FrameBuildServices {
     }
 }
 impl FrameDataTraceServices for FrameBuildServices {
-    type TracedValueJSON = HostFrameTraceJson<super::host::TraceValue>;
+    type TracedValueJSON = HostFrameTraceJson;
     fn GetClientNameForMetrics(&self) -> Option<&str> {
         self.capabilities
             .diagnostics

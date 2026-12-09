@@ -260,7 +260,6 @@ pub enum HostAnimationSequence {
     kCompositorNativeAnimation = 15,
     kSETCompositorAnimation = 13,
 }
-pub use compositor_layers::cc::layers::layer_impl::layer_tree_host_impl::HostTraceValue;
 
 // Animation-host operations of the injected services (CpuHostServices delegates).
 pub trait HostImplHServices {
@@ -368,9 +367,10 @@ pub trait HostImplHServices {
 }
 
 // Trace interface name projections only: no tree copy, geometry/state decisions.
-pub struct HostFrameTraceValue<'a, V: HostTraceValue>(pub &'a mut V);
-impl<V: HostTraceValue> compositor_draw::frame_data_boundary::FrameDataTraceValue
-    for HostFrameTraceValue<'_, V>
+use layerize_commit::geometry::TracedValue as _;
+use layerize_commit::property_types::PropertyTrace as _;
+pub struct HostFrameTraceValue<'a>(pub &'a mut crate::runtime::host::TraceValue);
+impl compositor_draw::frame_data_boundary::FrameDataTraceValue for HostFrameTraceValue<'_>
 {
     fn SetBoolean(&mut self, n: &str, v: bool) {
         self.0.SetBoolean(n, v);
@@ -388,8 +388,8 @@ impl<V: HostTraceValue> compositor_draw::frame_data_boundary::FrameDataTraceValu
         self.0.EndArray();
     }
 }
-pub struct HostFrameTraceJson<V: HostTraceValue>(pub V);
-impl<V: HostTraceValue> compositor_draw::frame_data_boundary::FrameDataTraceValue for HostFrameTraceJson<V> {
+pub struct HostFrameTraceJson(pub crate::runtime::host::TraceValue);
+impl compositor_draw::frame_data_boundary::FrameDataTraceValue for HostFrameTraceJson {
     fn SetBoolean(&mut self, n: &str, v: bool) {
         self.0.SetBoolean(n, v);
     }
@@ -406,7 +406,7 @@ impl<V: HostTraceValue> compositor_draw::frame_data_boundary::FrameDataTraceValu
         self.0.EndArray();
     }
 }
-impl<V: HostTraceValue> compositor_draw::frame_data_boundary::FrameDataTraceJson for HostFrameTraceJson<V> {
+impl compositor_draw::frame_data_boundary::FrameDataTraceJson for HostFrameTraceJson {
     fn ToFormattedJSON(&self) -> String {
         self.0.ToFormattedJSON()
     }
@@ -415,7 +415,7 @@ pub struct HostFrameTraceServices<'a>(pub &'a crate::runtime::host_services::Cpu
 impl compositor_draw::frame_data_boundary::FrameDataTraceServices
     for HostFrameTraceServices<'_>
 {
-    type TracedValueJSON = HostFrameTraceJson<crate::runtime::host::TraceValue>;
+    type TracedValueJSON = HostFrameTraceJson;
     fn GetClientNameForMetrics(&self) -> Option<&str> {
         self.0.GetClientNameForMetrics()
     }

@@ -32,7 +32,6 @@ use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplFrameSi
 use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplRenderingStatsId;
 use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplVideoFrameControllerId;
 use compositor_trees::cc::trees::layer_tree_host_impl::services::HostSharedImageInterfaceId;
-use compositor_trees::cc::trees::layer_tree_host_impl::services::HostTraceValue;
 use compositor_scheduler::TimeDelta;
 use compositor_scheduler::TimeTicks;
 use crate::runtime::host_metrics::FrameSequenceTrackers;

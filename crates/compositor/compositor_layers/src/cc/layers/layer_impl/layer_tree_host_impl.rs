@@ -8,6 +8,3 @@ pub use layerize_commit::color_space::HostImageDecodingMode;
 pub trait PictureLayerDisplayRead {
     fn id(&self) -> i32;
 }
-pub trait HostTraceValue: layerize_commit::property_types::PropertyTrace {
-    fn ToFormattedJSON(&self) -> String;
-}
