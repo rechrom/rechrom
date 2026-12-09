@@ -25,11 +25,25 @@ impl URLLoadOperation for Response {
 struct Loader(Vec<u8>);
 impl URLLoader for Loader {
     fn Load(&mut self, request: &URLRequest) -> io::Result<Box<dyn URLLoadOperation>> {
+        // The images need a real resource: HTMLImageElement::SelectSourceURL
+        // gives an <img> without an available image its fallback content
+        // (LayoutBlockFlow), and only LayoutImage paints image-map focus.
+        let (mime_type, body) = if request.url.ends_with("fixture.png") {
+            (
+                "image/png",
+                include_bytes!(
+                    "../../../loader/image_decoders/tests/fixtures/avif-source/paris_icc_exif_xmp.png"
+                )
+                .to_vec(),
+            )
+        } else {
+            ("text/html", self.0.clone())
+        };
         Ok(Box::new(Response(Some(URLResponse {
             final_url: request.url.clone(),
             status_code: 200,
-            mime_type: "text/html".into(),
-            body: self.0.clone(),
+            mime_type: mime_type.into(),
+            body,
             ..Default::default()
         }))))
     }
@@ -41,8 +55,8 @@ fn fixture() -> Page {
         img { display:block; width:100px; height:80px; border:2px solid; padding:3px }
         area:focus-visible { outline: 1px auto rgb(10,20,30) }
       </style>
-      <img id=image usemap="#map">
-      <img id=image2 usemap="#map">
+      <img id=image src=fixture.png usemap="#map">
+      <img id=image2 src=fixture.png usemap="#map">
       <canvas id=canvas></canvas>
       <map name=map>
         <area id=area shape=rect coords="10,20,30,40" href="#">
@@ -123,7 +137,7 @@ fn native<'a>(page: &'a Page, name: &str) -> &'a LayoutObject {
 
 fn find_fragment(handle: &LayoutResultHandle, wanted: u64) -> Option<&FragmentPaintData> {
     fn find(node: PaintFragmentCursor<'_>, wanted: u64) -> Option<PaintFragmentCursor<'_>> {
-        if node.PaintData().node_id == wanted {
+        if node.ViewNodeId() == wanted {
             Some(node)
         } else {
             node.Children()

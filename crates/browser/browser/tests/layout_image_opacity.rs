@@ -187,6 +187,16 @@ fn image_box(page: &Page) -> &LayoutReplaced {
     unsafe { &*image_box_ptr(page) }
 }
 
+/// Run `read` as a synchronous reader over Layout: it holds a lease over the
+/// Document it borrows, so LayoutObject::GetNode reaches the element (the
+/// LayoutImage queries read its ImageLoader content and
+/// IsReplacedElementRespectingCSSOverflow through it).
+fn leased<R>(page: &Page, read: impl FnOnce() -> R) -> R {
+    let owner = page.Document();
+    let _lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
+    read()
+}
+
 fn image_background_is_recorded(page: &Page) -> bool {
     let node_id = image_box(page).DOMNodeHandle().expect("box has a DOM node").Id();
     page.CurrentPaintArtifact()
@@ -243,35 +253,40 @@ fn layout_image_opaque_foreground_matches_loaded_pixels_and_style_coverage() {
         let alpha =
             include_bytes!("../../../loader/image_decoders/tests/fixtures/avif-source/alpha-libyuv.png");
 
+        let obscured =
+            |page: &Page| leased(page, || image_box(page).ComputeBackgroundIsKnownToBeObscured());
+        let foreground_opaque = |page: &Page| {
+            leased(page, || {
+                let box_ = image_box(page);
+                box_.ForegroundIsKnownToBeOpaqueInRect(&box_.PhysicalContentBoxRect(), 0)
+            })
+        };
+
         let page = fixture(opaque, "");
-        assert!(image_box(&page).ComputeBackgroundIsKnownToBeObscured());
+        assert!(obscured(&page));
 
         let page = fixture(alpha, "");
-        assert!(!image_box(&page).ComputeBackgroundIsKnownToBeObscured());
+        assert!(!obscured(&page));
 
         let page = fixture(opaque, "padding:1px");
-        assert!(!image_box(&page).ComputeBackgroundIsKnownToBeObscured());
+        assert!(!obscured(&page));
 
         let page = fixture(opaque, "object-fit:contain");
-        assert!(!image_box(&page).ComputeBackgroundIsKnownToBeObscured());
+        assert!(!obscured(&page));
 
         let page = fixture(opaque, "border:1px solid black");
-        let box_ = image_box(&page);
-        assert!(box_.ForegroundIsKnownToBeOpaqueInRect(&box_.PhysicalContentBoxRect(), 0));
+        assert!(foreground_opaque(&page));
 
         // BorderEdge::EffectiveStyle converts a too-thin double border to
         // solid, while a real double border and a dashed border leave gaps.
         let page = fixture(opaque, "border:1px double black");
-        let box_ = image_box(&page);
-        assert!(box_.ForegroundIsKnownToBeOpaqueInRect(&box_.PhysicalContentBoxRect(), 0));
+        assert!(foreground_opaque(&page));
 
         let page = fixture(opaque, "border:3px double black");
-        let box_ = image_box(&page);
-        assert!(!box_.ForegroundIsKnownToBeOpaqueInRect(&box_.PhysicalContentBoxRect(), 0));
+        assert!(!foreground_opaque(&page));
 
         let page = fixture(opaque, "border:1px dashed black");
-        let box_ = image_box(&page);
-        assert!(!box_.ForegroundIsKnownToBeOpaqueInRect(&box_.PhysicalContentBoxRect(), 0));
+        assert!(!foreground_opaque(&page));
     });
 }
 
@@ -285,11 +300,13 @@ fn paint_skips_only_a_layout_image_background_known_to_be_obscured() {
             include_bytes!("../../../loader/image_decoders/tests/fixtures/avif-source/alpha-libyuv.png");
 
         let opaque_page = fixture(opaque, "");
-        assert!(image_box(&opaque_page).ComputeBackgroundIsKnownToBeObscured());
+        assert!(leased(&opaque_page, || image_box(&opaque_page)
+            .ComputeBackgroundIsKnownToBeObscured()));
         assert!(!image_background_is_recorded(&opaque_page));
 
         let alpha_page = fixture(alpha, "");
-        assert!(!image_box(&alpha_page).ComputeBackgroundIsKnownToBeObscured());
+        assert!(!leased(&alpha_page, || image_box(&alpha_page)
+            .ComputeBackgroundIsKnownToBeObscured()));
         assert!(image_background_is_recorded(&alpha_page));
     });
 }
@@ -327,7 +344,12 @@ fn layout_image_replaced_content_matches_object_fit_position_and_clip_contract()
         let image =
             include_bytes!("../../../loader/image_decoders/tests/fixtures/avif-source/paris_icc_exif_xmp.png");
 
+        // Each section reads its LayoutImage as a synchronous reader over
+        // Layout, under a lease over the Document it borrows
+        // (LayoutObject::GetNode reaches the element through it).
         let page = fixture(image, "");
+        let owner = page.Document();
+        let _lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
         assert_replaced_rect(&page, [0.0, 0.0, 80.0, 80.0]);
         let input = unsafe { &*image_box_ptr(&page).cast::<LayoutInputReplaced>() };
         assert_eq!(input.GetName(), "LayoutImage");
@@ -375,6 +397,8 @@ fn layout_image_replaced_content_matches_object_fit_position_and_clip_contract()
         assert_rect(replaced.LocalSelectionVisualRect(), [0.0, 0.0, 80.0, 80.0]);
 
         let page = fixture(image, "display:inline");
+        let owner = page.Document();
+        let _lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
         let replaced = unsafe { &mut *image_box_ptr(&page) };
         replaced.SetSelectionState(SelectionState::kStart);
         let inline_selection = replaced.LocalSelectionVisualRect();
@@ -382,22 +406,30 @@ fn layout_image_replaced_content_matches_object_fit_position_and_clip_contract()
         assert!(inline_selection.Height().ToDouble() >= 80.0);
 
         let page = fixture(image, "margin-left:200px");
+        let owner = page.Document();
+        let _lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
         let input = unsafe { &*image_box_ptr(&page).cast::<LayoutInputReplaced>() };
         let priority = input.ComputeResourcePriority();
         assert_eq!(priority.visibility, VisibilityStatus::kNotVisible);
         assert_eq!(priority.intra_priority_value, 0);
 
         let page = fixture(image, "width:0;height:0");
+        let owner = page.Document();
+        let _lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
         let input = unsafe { &*image_box_ptr(&page).cast::<LayoutInputReplaced>() };
         let priority = input.ComputeResourcePriority();
         assert_eq!(priority.visibility, VisibilityStatus::kVisible);
         assert_eq!(priority.intra_priority_value, 0);
 
         let page = fixture(image, "width:auto;height:auto");
+        let owner = page.Document();
+        let _lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
         let input = unsafe { &*image_box_ptr(&page).cast::<LayoutInputReplaced>() };
         assert!(input.IsUnsizedImage());
 
         let page = fixture(image, "width:80px;height:auto;aspect-ratio:2/1");
+        let owner = page.Document();
+        let _lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
         let input = unsafe { &*image_box_ptr(&page).cast::<LayoutInputReplaced>() };
         assert!(!input.IsUnsizedImage());
 
@@ -405,16 +437,18 @@ fn layout_image_replaced_content_matches_object_fit_position_and_clip_contract()
             image,
             "width:300px;height:300px;object-fit:scale-down;object-position:0 0",
         );
+        let owner = page.Document();
+        let _lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
         assert_replaced_rect(&page, [0.0, 0.0, 300.0, 300.0 * 302.0 / 403.0]);
         let input = unsafe { &*image_box_ptr(&page).cast::<LayoutInputReplaced>() };
         input.SetImageDevicePixelRatio(2.0);
         assert_replaced_rect(&page, [0.0, 0.0, 403.0 / 2.0, 302.0 / 2.0]);
 
         let page = fixture(image, "overflow:visible");
-        assert!(!image_box(&page).ClipsToContentBox());
+        assert!(!leased(&page, || image_box(&page).ClipsToContentBox()));
 
         let page = fixture(image, "overflow:hidden");
-        assert!(image_box(&page).ClipsToContentBox());
+        assert!(leased(&page, || image_box(&page).ClipsToContentBox()));
 
         let contained_height = 80.0 * 302.0 / 403.0;
         let page = fixture(image, "object-fit:contain;object-position:0 0");
@@ -560,8 +594,10 @@ fn layout_image_visual_overflow_matches_replaced_effect_geometry() {
         ] {
             let page = fixture(image, style);
             let replaced = image_box_ptr(&page);
-            unsafe { &mut *replaced.cast::<LayoutObject>() }.RecalcVisualOverflow();
-            assert_rect(unsafe { &*replaced }.VisualOverflowRect(), expected);
+            leased(&page, || {
+                unsafe { &mut *replaced.cast::<LayoutObject>() }.RecalcVisualOverflow();
+                assert_rect(unsafe { &*replaced }.VisualOverflowRect(), expected);
+            });
         }
     });
 }

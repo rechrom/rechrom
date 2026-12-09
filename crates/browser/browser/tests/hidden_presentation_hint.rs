@@ -195,10 +195,12 @@ fn hidden_slot_suppresses_assigned_subtree_and_retains_control_and_old_frames() 
                 &mut page,
                 "slot.hidden = true; check(slot.hasAttribute('hidden'), 'hidden reflected');",
             );
-            assert_eq!(
-                display(&page, "panel-slot"),
-                style_values::EDisplay::kNone,
-                "HTML hidden must enter the native computed style before attachment"
+            // A display:none element stores no ComputedStyle
+            // (Element::ShouldStoreComputedStyle, element.cc); script reads
+            // it through getComputedStyle -> Element::EnsureComputedStyle.
+            evaluate(
+                &mut page,
+                "check(getComputedStyle(slot).display === 'none', 'HTML hidden must enter the native computed style before attachment');",
             );
             let frame = &page.CurrentFrame().unwrap().fragments;
             assert!(find(frame, panel_id).is_none());
@@ -259,9 +261,13 @@ fn hidden_slot_suppresses_fallback_and_ordinary_hidden_subtrees() {
             slot.hidden = true; ordinary.hidden = true;
         "#,
         );
-        for name in ["fallback-slot", "ordinary"] {
-            assert_eq!(display(&page, name), style_values::EDisplay::kNone, "{name}");
-        }
+        // A display:none element stores no ComputedStyle
+        // (Element::ShouldStoreComputedStyle, element.cc); script reads it
+        // through getComputedStyle -> Element::EnsureComputedStyle.
+        evaluate(
+            &mut page,
+            "check(getComputedStyle(slot).display === 'none', 'fallback-slot'); check(getComputedStyle(ordinary).display === 'none', 'ordinary');",
+        );
         for name in ["fallback", "ordinary", "nested"] {
             assert!(
                 find(&page.CurrentFrame().unwrap().fragments, id(&page, name)).is_none(),

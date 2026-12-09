@@ -1507,9 +1507,12 @@ pub extern "Rust" fn DispatchLayoutObjectRecalcVisualOverflow(object: *mut Layou
     ) {
         unsafe { &mut *object.cast::<LayoutReplaced>() }.RecalcVisualOverflow();
         if runtime_class == LayoutObjectClass::SvgRoot {
-            let algorithms = crate::internal::layout_pass_scope::LayoutPassScope::Algorithms();
-            let add = unsafe { algorithms.as_ref() }
-                .and_then(|a| a.svg_support.root_add_visual_overflow)
+            // Visual overflow recalc runs after layout as well (Chromium's
+            // LocalFrameView::UpdateLifecyclePhasesInternal recalculates it
+            // outside the layout pass), so read the resident SVG support: the
+            // active pass's set, else the one that laid the document out.
+            let add = crate::internal::layout_pass_scope::LayoutPassScope::ResidentSvgSupport()
+                .root_add_visual_overflow
                 .expect("native SVGRoot overflow owner is installed");
             add(unsafe { &mut *object });
         }

@@ -136,7 +136,7 @@ fn id(page: &Page, value: &str) -> u64 {
 fn scroll_offset_y(page: &Page, id: u64) -> f64 {
     use layout::result::PaintFragmentCursor;
     fn visit(node: PaintFragmentCursor<'_>, id: u64) -> Option<PaintFragmentCursor<'_>> {
-        if node.PaintData().node_id == id {
+        if node.ViewNodeId() == id {
             Some(node)
         } else {
             node.Children()

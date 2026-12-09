@@ -120,7 +120,7 @@ fn text_child_id(page: &Page, owner_id: u64) -> u64 {
 
 fn find(handle: &LayoutResultHandle, wanted: u64) -> Option<&FragmentPaintData> {
     fn walk(node: PaintFragmentCursor<'_>, wanted: u64) -> Option<PaintFragmentCursor<'_>> {
-        if node.PaintData().node_id == wanted {
+        if node.ViewNodeId() == wanted {
             Some(node)
         } else {
             node.Children()

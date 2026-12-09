@@ -92,8 +92,8 @@ fn find_fragment<'a>(
     ) -> Option<(&'a FragmentPaintData, Offset)> {
         let data = node.PaintData();
         let absolute = Offset {
-            x: parent.x + data.offset.x,
-            y: parent.y + data.offset.y,
+            x: parent.x + node.ViewOffsetInContainer().x,
+            y: parent.y + node.ViewOffsetInContainer().y,
         };
         if predicate(data) {
             return Some((data, absolute));
@@ -117,8 +117,8 @@ fn item(page: &Page, name: &str) -> (Offset, layout::values::Size) {
     let id = doc.Node(index).Id();
     let frame = page.CurrentFrame().unwrap();
     let (fragment, offset) =
-        find_fragment(&frame.fragments, Offset::default(), &|f| f.node_id == id).unwrap();
-    (offset, fragment.size)
+        find_fragment(&frame.fragments, Offset::default(), &|f| f.ViewNodeId() == id).unwrap();
+    (offset, fragment.ViewSize())
 }
 
 fn native(
@@ -242,9 +242,9 @@ fn minmax_custom_property_mutation_relayouts_without_changing_retained_frame() {
             .map(|i| doc.Node(i).Id())
             .unwrap();
         let (old_item, old_offset) =
-            find_fragment(&old, Offset::default(), &|f| f.node_id == id).unwrap();
+            find_fragment(&old, Offset::default(), &|f| f.ViewNodeId() == id).unwrap();
         assert_eq!(old_offset.x, 206.0);
-        assert_eq!(old_item.size.width, 768.0);
+        assert_eq!(old_item.ViewSize().width, 768.0);
         assert_eq!(
             unsafe { &*(&*old_style.Get()).SpecifiedGridTemplateColumns().Get() }
                 .GetTrackList()

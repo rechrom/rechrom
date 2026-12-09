@@ -129,7 +129,7 @@ fn node_id(page: &Page, name: &str) -> u64 {
 
 fn find(handle: &LayoutResultHandle, id: u64) -> Option<&FragmentPaintData> {
     fn visit(node: PaintFragmentCursor<'_>, id: u64) -> Option<PaintFragmentCursor<'_>> {
-        if node.PaintData().node_id == id {
+        if node.ViewNodeId() == id {
             Some(node)
         } else {
             node.Children()
@@ -144,7 +144,7 @@ fn size(page: &Page, name: &str) -> Size {
     let id = node_id(page, name);
     let frame = page.CurrentFrame().expect("published fixture frame");
     if let Some(fragment) = find(&frame.fragments, id) {
-        fragment.size
+        fragment.ViewSize()
     } else {
         panic!("missing fixture fragment {name}")
     }

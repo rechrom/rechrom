@@ -350,11 +350,9 @@ fn untranslated_column_branches_fail_explicitly() {
                 "<div style='column-count:2'>nested</div>",
                 "nested fragmentation",
             ),
-            (
-                "",
-                "<div style='position:absolute'>positioned</div>",
-                "out-of-flow",
-            ),
+            // Out-of-flow descendants are no longer an untranslated branch:
+            // ColumnLayoutAlgorithm propagates fragmentainer descendants and
+            // runs the translated OutOfFlowLayoutPart (CheckColumnResult).
         ] {
             let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let _heap = foundation::LayoutHeapScope::new();

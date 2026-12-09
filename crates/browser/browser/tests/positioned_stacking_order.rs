@@ -126,7 +126,7 @@ fn flags(page: &Page, name: &str) -> (bool, bool, i32) {
 }
 fn fragment(handle: &LayoutResultHandle, id: u64) -> &FragmentPaintData {
     fn find(node: PaintFragmentCursor<'_>, id: u64) -> Option<PaintFragmentCursor<'_>> {
-        if node.PaintData().node_id == id {
+        if node.ViewNodeId() == id {
             Some(node)
         } else {
             node.Children()
@@ -205,12 +205,10 @@ fn anchor_auto_outline_includes_its_out_of_flow_descendant_only_for_anchor() {
         let anchor = fragment(&frame.fragments, node_id(&page, "anchor"));
         let plain = fragment(&frame.fragments, node_id(&page, "plain"));
         let anchor_overflow = anchor
-            .paint
-            .self_ink_overflow
+            .ViewInkOverflowAt(0)
             .expect("anchor self ink overflow");
         let plain_overflow = plain
-            .paint
-            .self_ink_overflow
+            .ViewInkOverflowAt(0)
             .expect("plain self ink overflow");
         let anchor_right = anchor_overflow.offset.x + anchor_overflow.size.width;
         let plain_right = plain_overflow.offset.x + plain_overflow.size.width;
@@ -236,9 +234,9 @@ fn positioned_descendant_background_text_and_outline_cover_later_auto_layer() {
         let front = node_id(&page, "front");
         let back = node_id(&page, "back");
         let owned = fragment(&frame.fragments, front);
-        assert!(owned.paint.paint_layer_is_self_painting);
-        assert!(owned.paint.paint_layer_is_stacking_context);
-        assert_eq!(owned.paint.paint_layer_stacking_level, 1);
+        assert!(owned.paint.PaintLayerIsSelfPainting());
+        assert!(owned.paint.PaintLayerIsStackingContext());
+        assert_eq!(owned.paint.PaintLayerStackingLevel(), 1);
         let artifact = page.CurrentPaintArtifact().unwrap().clone();
         let rule = first_background(&artifact, back);
         assert!(rule < first_background(&artifact, front));
@@ -297,7 +295,7 @@ fn changing_position_z_index_and_auto_recomputes_flags_without_changing_old_fram
         assert_eq!(
             fragment(&retained_fragments, front)
                 .paint
-                .paint_layer_stacking_level,
+                .PaintLayerStackingLevel(),
             1
         );
         assert!(first_background(&retained_artifact, back) < first_background(&retained_artifact, front));

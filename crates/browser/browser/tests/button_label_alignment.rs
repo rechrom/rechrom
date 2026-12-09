@@ -103,9 +103,10 @@ fn find_fragment<'a>(
     predicate: &dyn Fn(&FragmentPaintData) -> bool,
 ) -> Option<(PaintFragmentCursor<'a>, Offset)> {
     let data = node.PaintData();
+    let offset = node.ViewOffsetInContainer();
     let absolute = Offset {
-        x: parent.x + data.offset.x,
-        y: parent.y + data.offset.y,
+        x: parent.x + offset.x,
+        y: parent.y + offset.y,
     };
     if predicate(data) {
         return Some((node, absolute));
@@ -136,26 +137,25 @@ fn assert_label_alignment(page: &Page, name: &str, align: ETextAlign) {
     let (control, origin) = find_fragment(
         PaintFragmentCursor::FromHandle(&frame.fragments),
         Offset::default(),
-        &|fragment| fragment.node_id == id,
+        &|fragment| fragment.ViewNodeId() == id,
     )
     .unwrap();
     let (label, label_origin) = find_fragment(control, Offset::default(), &|fragment| {
         fragment.paint.SourceKind() == NodeKind::kText
     })
     .unwrap();
-    let (control, label) = (control.PaintData(), label.PaintData());
     // label_origin includes the control's offset, so remove that offset to
     // compare positions in the control's own content box. Padding/border=0.
-    let actual = label_origin.x - control.offset.x;
-    let available = control.size.width - label.size.width;
+    let actual = label_origin.x - control.ViewOffsetInContainer().x;
+    let available = control.ViewSize().width - label.ViewSize().width;
     let expected = match align {
         ETextAlign::kCenter => available / 2.0,
         ETextAlign::kRight => available,
         ETextAlign::kLeft => 0.0,
         _ => unreachable!(),
     };
-    assert_eq!(control.size.width, 108.0, "{name} at {origin:?}");
-    assert!((label.size.width - 52.203125).abs() <= 1.0 / 64.0);
+    assert_eq!(control.ViewSize().width, 108.0, "{name} at {origin:?}");
+    assert!((label.ViewSize().width - 52.203125).abs() <= 1.0 / 64.0);
     assert!(
         (actual - expected).abs() <= 1.0 / 64.0,
         "{name}: label starts at {actual}, expected {expected} in a 108px control"

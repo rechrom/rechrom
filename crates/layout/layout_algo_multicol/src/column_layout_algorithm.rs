@@ -118,7 +118,8 @@ impl ColumnLayoutAlgorithm {
     }
 
     // The remaining upstream branches need a part walker, spanner layout,
-    // outer fragmentation, gap accumulator, and fragmented OOF collaborators.
+    // outer fragmentation and gap accumulator collaborators (fragmented OOF
+    // descendants run through OutOfFlowLayoutPart, see CheckColumnResult).
     // Keep admission in the algorithm owner and use canonical ComputedStyle.
     fn CheckSupported(&self) {
         if self.GetConstraintSpace().HasBlockFragmentation() || !self.GetBreakToken().is_null() {
