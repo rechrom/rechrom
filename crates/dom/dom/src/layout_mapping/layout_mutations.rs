@@ -102,6 +102,26 @@ impl DOMLayoutMutations for DOM {
         interaction: &UserInteractionState,
         mut receive: impl FnMut(&Document, LayoutMutation<'_>) -> bool,
     ) {
+        // ContainerNode::RemoveBetween -> Node::DetachLayoutTree
+        // (container_node.cc:1039-1065, element.cc:4894-4959): a removed
+        // subtree's LayoutObjects are destroyed at removal, child before
+        // parent, before any later attachment. The removal recorded the old
+        // flat-tree identities; destroy them before this lifecycle's
+        // Element::RebuildLayoutTree, so a node moved under a new parent is
+        // never attached while its old LayoutObjects (and their retained
+        // attachment inputs) are still resident under the old parent.
+        let detachments = self.GetDocumentMut().TakeLayoutTreeDetachments();
+        if !detachments.is_empty() {
+            let mut trace = browser_tracing::span("layout", "DOM.DetachRemovedLayoutTrees");
+            trace.set("roots", detachments.len() as f64);
+            receive(self.GetDocument(), LayoutMutation::TreeUpdate(&mut |update| {
+                for detachment in &detachments {
+                    for &node in &detachment.nodes {
+                        update.DetachLayoutTree(node, false);
+                    }
+                }
+            }));
+        }
         // LayoutObjects read editing facts (Node::IsEditable,
         // CanStartSelection) on their live node; nothing is copied to Layout.
         self.GetDocumentMut()
