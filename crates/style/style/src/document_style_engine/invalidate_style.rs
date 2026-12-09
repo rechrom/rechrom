@@ -428,6 +428,16 @@ impl DocumentStyleEngine {
                                     &dependencies,
                                     &mut candidates,
                                 );
+                            } else if dependencies.has {
+                                // The style attribute reaches :has() as any
+                                // attribute does (StyleEngine::
+                                // AttributeChangedForElement ->
+                                // InvalidateAncestorsOrSiblingsAffectedByHas).
+                                self.InvalidateHasForAttribute(
+                                    document,
+                                    index,
+                                    &mut candidates,
+                                );
                             }
                         }
                     }
