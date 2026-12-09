@@ -1479,39 +1479,40 @@ impl PictureLayerImplState {
     }
 }
 
-struct PictureTileSizeContext<'a> {
+/// The PictureLayerImpl* layer_impl_ TileSizeCalculator reads
+/// (cc/layers/tile_size_calculator.cc): the layer's own fields plus its
+/// layer_tree_impl().
+pub(crate) struct PictureTileSizeContext<'a> {
     is_backdrop_filter_mask: &'a bool,
     gpu_raster_max_texture_size: &'a Size,
     tree: &'a dyn crate::cc::layers::picture_layer_impl::context::PictureLayerImplReadTree,
 }
-impl super::tile_size_calculator::TileSizeCalculatorContext
-    for PictureTileSizeContext<'_>
-{
-    fn IsBackdropFilterMask(&self) -> bool {
+impl PictureTileSizeContext<'_> {
+    pub(crate) fn IsBackdropFilterMask(&self) -> bool {
         *self.is_backdrop_filter_mask
     }
-    fn MaxTextureSize(&self) -> i32 {
+    pub(crate) fn MaxTextureSize(&self) -> i32 {
         self.tree.max_texture_size()
     }
-    fn UseGpuRasterization(&self) -> bool {
+    pub(crate) fn UseGpuRasterization(&self) -> bool {
         self.tree.UseGpuRasterization()
     }
-    fn MaxGpuRasterTileSize(&self) -> Size {
+    pub(crate) fn MaxGpuRasterTileSize(&self) -> Size {
         self.tree.settings().max_gpu_raster_tile_size
     }
-    fn MinHeightForGpuRasterTile(&self) -> i32 {
+    pub(crate) fn MinHeightForGpuRasterTile(&self) -> i32 {
         self.tree.settings().min_height_for_gpu_raster_tile
     }
-    fn GpuRasterMaxTextureSize(&self) -> Size {
+    pub(crate) fn GpuRasterMaxTextureSize(&self) -> Size {
         *self.gpu_raster_max_texture_size
     }
-    fn DeviceScaleFactor(&self) -> f32 {
+    pub(crate) fn DeviceScaleFactor(&self) -> f32 {
         self.tree.device_scale_factor()
     }
-    fn MaxUntiledLayerSize(&self) -> Size {
+    pub(crate) fn MaxUntiledLayerSize(&self) -> Size {
         self.tree.settings().max_untiled_layer_size
     }
-    fn DefaultTileSize(&self) -> Size {
+    pub(crate) fn DefaultTileSize(&self) -> Size {
         self.tree.settings().default_tile_size
     }
 }
