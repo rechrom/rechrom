@@ -2,10 +2,9 @@
 //! Document and Window bindings call on their core objects), built once for
 //! the main frame and every child frame over the frame's `FrameDocument`.
 //! What differs between frames is passed in: the frame's place in the frame
-//! tree, its layout size and environment, its scroll owner, the Page's event clock and
+//! tree, its layout size and environment, the Page's event clock and
 //! where the frame's lifecycle invalidations go.
 use super::local_frame::FrameTree;
-use super::local_frame_scroll::InteractionScrollOwner;
 use super::*;
 
 /// Document::UpdateStyleAndLayoutForNode (core/dom/document.cc) through the
@@ -35,8 +34,6 @@ fn UpdateStyleAndLayoutForNode(doc: &FrameDocument, id: u64) -> bool {
 /// `frame` of `domain`, in the Agent `agent` (whose Window registry converts
 /// and projects WebIDL Window values, V8Window::ToWrappable / DOMWindow::
 /// Wrap).
-/// - `scroll`: the frame's scroll owner (its ScrollableAreas'
-///   ProgrammaticScrollAnimators).
 /// - `event_clock`: the Page's event time domain.
 /// - `invalidate`: the frame's DocumentResourceHost::InvalidateLifecycle
 ///   (Document::ScheduleLayoutTreeUpdate / LocalFrameView::ScheduleAnimation
@@ -46,12 +43,19 @@ pub(super) fn FrameWindowDOMHost(
     agent: &Rc<script_runner::window_agent::WindowAgent>,
     domain: Weak<FrameTree>,
     frame: u64,
-    scroll: InteractionScrollOwner,
     event_clock: Rc<dyn interaction::events::EventClock>,
     invalidate: Rc<dyn Fn(LifecycleInvalidation)>,
 ) -> DOMBindingsHost {
     let focus_domain = domain.clone();
+    // The Window's bindings update the frame's EventHandlerRegistry
+    // directly (EventTarget::AddedEventListener / RemovedEventListener);
+    // its rendering notifications reach this Document.
+    doc.BindEventHandlerRegistry();
+    // The frame's programmatic scrolls go to its ScrollableAreas while
+    // this Document is the frame's current one.
+    let scroll = Rc::downgrade(&doc);
     DOMBindingsHost {
+        event_handler_registry: Some(doc.event_handler_registry.clone()),
         convert_window_view: Some(agent.WindowViewConverter()),
         // The Document's AnimationEngine (Document::Timeline,
         // Element::animate): every frame's Window reaches its own.
@@ -90,7 +94,10 @@ pub(super) fn FrameWindowDOMHost(
         write_viewport_scroll: Some({
             let scroll = scroll.clone();
             Box::new(move |target_node_id, offset, behavior| {
-                scroll.SetProgrammaticScrollOffset(
+                let Some(doc) = scroll.upgrade() else {
+                    return;
+                };
+                doc.SetProgrammaticScrollOffset(
                     target_node_id,
                     offset,
                     behavior,
@@ -103,7 +110,10 @@ pub(super) fn FrameWindowDOMHost(
         // ProgrammaticScrollAnimator::ScrollToOffsetWithoutAnimation, which
         // cancels that area's running animation.
         write_scroll: Some(Box::new(move |element: dom::Element, offset| {
-            scroll.SetProgrammaticScrollOffset(
+            let Some(doc) = scroll.upgrade() else {
+                return;
+            };
+            doc.SetProgrammaticScrollOffset(
                 element.Id(),
                 offset,
                 ViewportScrollBehavior::Instant,

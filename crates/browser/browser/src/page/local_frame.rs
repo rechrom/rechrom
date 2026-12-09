@@ -306,10 +306,7 @@ impl FrameTree {
                 lifecycle: PagePaintLifecycle(lifecycle),
                 parent_index,
                 is_cross_origin,
-                blocking_wheel_targets: super::local_frame_scroll::InteractionScrollOwner::new(
-                    &frame, &runtime,
-                )
-                .BlockingWheelTargets(),
+                blocking_wheel_targets: runtime.BlockingWheelEventHandlerTargets(),
             });
             self.CollectChildPaintFrames(frame.state.Identity(), Some(index), prepared)?;
         }

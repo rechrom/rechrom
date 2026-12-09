@@ -1,184 +1,77 @@
-//! A frame's Document-side scroll routing and the compositor → main scroll
-//! reflection. The frame's ScrollManager, ScrollAnimators and
-//! ProgrammaticScrollAnimators live in Interaction (its ScrollingUnit) and
-//! reach the frame only through its doors (`FrameHost::SetScrollOffset`,
-//! `FrameHost::DidScroll`, the FrameScheduler).
-use super::local_frame::{LocalFrame, FrameTree};
+//! A frame's Document-side scroll routing, its EventHandlerRegistry's
+//! rendering notifications and the compositor → main scroll reflection. The
+//! frame's ScrollManager, ScrollAnimators and ProgrammaticScrollAnimators
+//! live in Interaction (its ScrollingUnit) and reach the frame only through
+//! its doors (`FrameHost::SetScrollOffset`, `FrameHost::DidScroll`, the
+//! FrameScheduler).
+use super::local_frame::FrameTree;
 use super::*;
-/// One frame's Document-side scroll routing, the main frame's included: its
-/// Window bindings' blocking wheel targets (EventHandlerRegistry, still on
-/// the Document until the registry moves to Interaction), its layout lends
-/// and the routing of a frame's programmatic scroll and Layout scroll result
-/// to the frame's owners. The scroll owners themselves (ScrollManager,
-/// ScrollAnimators, ProgrammaticScrollAnimators) are Interaction's. It holds
-/// the Document it was bound for (Blink: the Document a ScrollableArea
-/// belongs to) and reaches its frame through Document::GetFrame.
-#[derive(Clone)]
-pub(super) struct InteractionScrollOwner(Weak<FrameDocument>);
-/// A frame Document's blocking wheel targets for one bindings owner and one
-/// Document identity. Blink's EventHandlerRegistry keeps its target set
-/// between listener changes and recomputes nothing per frame
-/// (event_handler_registry.cc:128-170, 207-244).
-pub(super) struct BlockingWheelTargetsCache {
-    bindings: usize,
-    document: u64,
-    targets: Arc<[u64]>,
-}
 
 impl FrameDocument {
-    /// The Document's Window bindings (its EventHandlerRegistry) connect to
-    /// `frame`'s scroll owners: their blocking wheel registry changes
-    /// invalidate this Document's retained targets and its LayoutView
-    /// registry. The same step for the main frame and an iframe.
-    pub(super) fn ConnectDOMBindings(
-        self: &Rc<Self>,
-        frame: &Rc<LocalFrame>,
-        bindings: &Rc<RefCell<DOMJavaScriptBindings>>,
-    ) {
-        *self.bindings.borrow_mut() = Rc::downgrade(bindings);
-        self.blocking_wheel_targets.borrow_mut().take();
-        InteractionScrollOwner::new(frame, self).BindBlockingWheelInvalidation(&bindings.borrow());
-        self.blocking_wheel_invalidation_bindings
-            .set(Rc::as_ptr(bindings) as *const () as usize);
-    }
-}
-
-impl InteractionScrollOwner {
-    /// The owners of `frame` bound to `document`, `frame`'s Document.
-    pub(super) fn new(frame: &Rc<LocalFrame>, document: &Rc<FrameDocument>) -> Self {
-        debug_assert!(document.Frame().map_or(true, |bound| Rc::ptr_eq(&bound, frame)));
-        Self(Rc::downgrade(document))
-    }
-    /// EventHandlerRegistry's blocking wheel targets of the frame's Window
-    /// bindings, retained on its Document while the bindings' registry
-    /// invalidation reaches that Document (`ConnectDOMBindings`).
-    pub(super) fn BlockingWheelTargets(&self) -> Arc<[u64]> {
-        let Some((_, runtime)) = self.CurrentOwners() else {
-            return Arc::from([]);
-        };
-        let bindings = runtime.bindings.borrow().upgrade();
-        let bindings_key = bindings
-            .as_ref()
-            .map_or(0, |bindings| Rc::as_ptr(bindings) as *const () as usize);
-        let document_id = runtime.document.borrow().GetDocument().RootHandle().Id();
-        if let Some(cached) = runtime.blocking_wheel_targets.borrow().as_ref() {
-            if cached.bindings == bindings_key && cached.document == document_id {
-                return cached.targets.clone();
-            }
-        }
-        let mut targets = bindings.map_or_else(Vec::new, |bindings| {
-            bindings.borrow().BlockingListenerTargets("wheel")
-        });
-        for target in &mut targets {
-            if *target == document_id {
-                *target = 0;
-            }
-        }
-        targets.sort_unstable();
-        targets.dedup();
-        let targets: Arc<[u64]> = targets.into();
-        // Only bindings whose registry invalidation reaches this Document
-        // may retain their targets across frames.
-        if bindings_key != 0 && runtime.blocking_wheel_invalidation_bindings.get() == bindings_key {
-            *runtime.blocking_wheel_targets.borrow_mut() = Some(BlockingWheelTargetsCache {
-                bindings: bindings_key,
-                document: document_id,
-                targets: targets.clone(),
-            });
-        }
-        targets
-    }
-    pub(super) fn BindBlockingWheelInvalidation(&self, bindings: &DOMJavaScriptBindings) {
-        let document_root = self
-            .0
-            .upgrade()
-            .map(|runtime| runtime.document.borrow().GetDocument().RootHandle());
-        let owner = self.clone();
-        bindings.SetBlockingWheelInvalidation(Rc::new(move |node| {
-            // EventHandlerRegistry::UpdateEventHandlerInternal changed the
-            // blocking wheel target set: the bound Document's retained
-            // targets are stale, current or not.
-            if let Some(runtime) = owner.0.upgrade() {
-                runtime.blocking_wheel_targets.borrow_mut().take();
-            }
-            let node = node.filter(|node| Some(*node) != document_root.map(|root| root.Id()));
-            owner.WithLayoutAndDocument(|layout, document| {
-                let target = layout.EventRegistry().EventRegistryLayout(node);
-                if let Some(target) = target {
-                    layout.Apply(document, layout::mutation::LayoutMutation::EventRegistry(
-                        layout::queries::event_registry::EventRegistryMutation::Invalidate {
-                            target: &target,
-                            blocking_wheel: true,
-                        },
-                    ));
+    /// EventHandlerRegistry::NotifyHandlersChanged for this Document's
+    /// frame (event_handler_registry.cc:223-310): a blocking wheel target
+    /// set change marks the target's LayoutObject
+    /// (LayoutObject::MarkBlockingWheelEventHandlerChanged; the LayoutView
+    /// for the Window and the Document) and asks the frame for a visual
+    /// update. The registry is the frame's (LocalFrame::
+    /// GetEventHandlerRegistry); EventTarget::AddedEventListener /
+    /// RemovedEventListener of the Window's bindings update it directly
+    /// (core/dom/events/event_target.cc), nothing mirrors it.
+    pub(super) fn BindEventHandlerRegistry(self: &Rc<Self>) {
+        let document = Rc::downgrade(self);
+        let document_root = self.document.borrow().GetDocument().RootHandle().Id();
+        self.event_handler_registry
+            .SetBlockingWheelInvalidation(Rc::new(move |node| {
+                let Some(doc) = document.upgrade() else {
+                    return;
+                };
+                let node = node.filter(|node| *node != document_root);
+                {
+                    let owner = doc.document.borrow();
+                    let mut layout = doc.layout.borrow_mut();
+                    let target = layout.EventRegistry().EventRegistryLayout(node);
+                    if let Some(target) = target {
+                        layout.Apply(
+                            owner.GetDocument(),
+                            layout::mutation::LayoutMutation::EventRegistry(
+                                layout::queries::event_registry::EventRegistryMutation::Invalidate {
+                                    target: &target,
+                                    blocking_wheel: true,
+                                },
+                            ),
+                        );
+                    }
                 }
-            });
-            // The frame's own Document repaints its registry and asks its
-            // frame for an update (PageAnimator::ScheduleVisualUpdate).
-            if let (Some(frame), Some(doc)) = (owner.Frame(), owner.Doc()) {
-                doc.document.borrow_mut().InvalidatePaint();
-                frame.ScheduleVisualUpdate();
-            }
-        }));
+                // The frame's own Document repaints its registry and asks
+                // its frame for an update (PageAnimator::ScheduleVisualUpdate).
+                if let Some(frame) = doc.CurrentFrame() {
+                    doc.document.borrow_mut().InvalidatePaint();
+                    frame.ScheduleVisualUpdate();
+                }
+            }));
     }
-    /// The LocalFrame these owners serve, while it lives.
-    pub(super) fn Frame(&self) -> Option<Rc<LocalFrame>> {
-        self.0.upgrade()?.Frame()
+    /// EventHandlerTargets(kWheelEventBlocking) of the frame's registry as
+    /// this Document's node identities: the set PrePaint reads for its
+    /// hit-test data (pre_paint_tree_walk.cc:215-252), retained by the
+    /// registry between listener changes.
+    pub(super) fn BlockingWheelEventHandlerTargets(&self) -> Arc<[u64]> {
+        let document_id = self.document.borrow().GetDocument().RootHandle().Id();
+        self.event_handler_registry
+            .BlockingWheelEventHandlerTargets(document_id)
     }
-    /// The frame and these owners' Document while it is the frame's
-    /// current Document.
-    pub(super) fn CurrentOwners(&self) -> Option<(Rc<LocalFrame>, Rc<FrameDocument>)> {
-        let document = self.0.upgrade()?;
-        Some((document.CurrentFrame()?, document))
-    }
-    /// The frame's Document and per-document engines, while current.
-    pub(super) fn Doc(&self) -> Option<Rc<FrameDocument>> {
-        Some(self.CurrentOwners()?.1)
-    }
-
-    pub(super) fn WithLayout<T>(
-        &self,
-        query: impl FnOnce(&mut layout::LayoutEngine) -> T,
-    ) -> Option<T> {
-        // ScrollableArea reads its LayoutBox's node on the document's
-        // sequence (LayoutObject::GetNode); the Document is leased unless a
-        // caller up the stack is changing it.
-        let doc = self.Doc()?;
-        let _document_lease = super::LeaseLayoutDocument(&doc.document);
-        let result = query(&mut doc.layout.borrow_mut());
-        Some(result)
-    }
-    /// WithLayout for a Layout door call (`Apply` / `Update`): the frame's
-    /// Document is borrowed shared for the call-scoped lease Layout reads
-    /// its nodes through (LayoutObject::GetNode).
-    pub(super) fn WithLayoutAndDocument<T>(
-        &self,
-        query: impl FnOnce(&mut layout::LayoutEngine, &dom::Document) -> T,
-    ) -> Option<T> {
-        let doc = self.Doc()?;
-        let owner = doc.document.borrow();
-        let result = query(&mut doc.layout.borrow_mut(), owner.GetDocument());
-        Some(result)
-    }
+    /// A programmatic scroll of `node` in this Document, routed to its frame
+    /// while it is the frame's current Document (ScrollableArea::
+    /// SetScrollOffset through the area's ProgrammaticScrollAnimator).
     pub(super) fn SetProgrammaticScrollOffset(
-        &self,
+        self: &Rc<Self>,
         node: u64,
         offset: Offset,
         behavior: ViewportScrollBehavior,
         source_type: compositor_values::scroll_source_type::ScrollSourceType,
     ) {
-        // The frame's current Document (Doc() resolves only while it is).
-        if let (Some(frame), Some(doc)) = (self.Frame(), self.Doc()) {
-            frame.SetProgrammaticScrollOffsetInDocument(&doc, node, offset, behavior, source_type);
+        if let Some(frame) = self.CurrentFrame() {
+            frame.SetProgrammaticScrollOffsetInDocument(self, node, offset, behavior, source_type);
         }
-    }
-    /// Route Layout's ScrollRectToVisible result to the frame's owners
-    /// (LocalFrame::ApplyNativeScrollResult, the same for every frame).
-    pub(super) fn ApplyNativeScrollResult(&self, result: layout::values::NativeScrollResult) {
-        let Some((frame, runtime)) = self.CurrentOwners() else {
-            return;
-        };
-        frame.ApplyNativeScrollResult(&runtime, result);
     }
 }
 

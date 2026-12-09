@@ -448,10 +448,13 @@ impl Page {
             // local_frame_view.cc:3185-3227.
             self.state.CountPaintUseCounters(&output.IntoArtifact());
             self.state.MainFrameLoader().DidBeginRendering();
-            // LocalFrameView::PerformPostLayoutTasks marks hover dirty for the
-            // next BeginFrame. Kept: InteractionEngine has no door to mark
-            // MouseEventManager's hover state dirty outside a turn.
-            self.hover_state_dirty = self.cursor_position.is_some();
+            // LocalFrameView::PerformPostLayoutTasks →
+            // EventHandler::MayUpdateHoverWhenContentUnderMouseChanged: the
+            // local root's MouseEventManager marks its hover state dirty for
+            // the next BeginFrame when the mouse is over the view.
+            self.state
+                .interaction_engine
+                .MayUpdateHoverWhenContentUnderMouseChanged(self.state.FrameTree().root);
         }
         let lifecycle = main.document.borrow().GetDocument().Lifecycle().clone();
         CommitRetainedPaintLifecycle(&lifecycle);
@@ -672,7 +675,10 @@ impl PageState {
         }
         let _consumed_by_pre_paint = self.ApplyPaintMutation(
             paint::PaintMutation::BlockingWheelEventHandlersChanged(
-                local_frame_scroll::InteractionScrollOwner::Main(self).BlockingWheelTargets(),
+                self.MainFrame()
+                    .CurrentDocument()
+                    .expect("the main frame has a current Document")
+                    .BlockingWheelEventHandlerTargets(),
             ),
         );
         self.FrameTree().CollectPaintFrames()

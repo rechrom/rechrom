@@ -490,6 +490,36 @@ impl InteractionEngine {
             .is_some_and(|handling| handling.source_input.mouse.HoverStateDirty())
     }
 
+    /// EventHandler::MayUpdateHoverWhenContentUnderMouseChanged of `frame`
+    /// (event_handler.cc → MouseEventManager::
+    /// MayUpdateHoverWhenContentUnderMouseChanged, mouse_event_manager.cc):
+    /// content under a known mouse position changed (LocalFrameView::
+    /// PerformPostLayoutTasks, kLayoutOrStyleChanged), so the local root's
+    /// hover state is dirty for the next BeginFrame. A mouse outside the
+    /// view (IsMousePositionUnknown) marks nothing. Returns whether it
+    /// marked.
+    pub fn MayUpdateHoverWhenContentUnderMouseChanged(&self, frame: InteractionFrameId) -> bool {
+        let Some(handling) = self.event_handling.Page().Frame(frame) else {
+            return false;
+        };
+        let mouse = &handling.source_input.mouse;
+        if mouse.IsMousePositionUnknown() {
+            return false;
+        }
+        mouse.MarkHoverStateDirty();
+        true
+    }
+
+    /// MouseEventManager::IsMousePositionUnknown of `frame`
+    /// (mouse_event_manager.cc:659-661): the last mouse event left the view
+    /// or none arrived yet.
+    pub fn IsMousePositionUnknown(&self, frame: InteractionFrameId) -> bool {
+        self.event_handling
+            .Page()
+            .Frame(frame)
+            .map_or(true, |handling| handling.source_input.mouse.IsMousePositionUnknown())
+    }
+
     /// WidgetInputHandlerManager's main-thread hit test for the compositor's
     /// scroll (ScrollManager / EventHandler::HitTestResultAtLocation, then
     /// the first wheel-scrollable area of the hit node's chain): the scroll

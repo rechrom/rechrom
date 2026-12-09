@@ -87,10 +87,6 @@ impl DOMJavaScriptBindings {
             })
             .collect()
     }
-    pub fn SetBlockingWheelInvalidation(&self, emit: Rc<dyn Fn(Option<u64>)>) {
-        self.event_handler_registry
-            .SetBlockingWheelInvalidation(emit);
-    }
 
     // cpp: webapi/dom_bindings.cc:236-240
     pub fn new(document: Rc<RefCell<DOM>>, emit_mutation: DOMMutationEmitter) -> Self {
@@ -131,6 +127,9 @@ impl DOMJavaScriptBindings {
         }
         let event_clock = host.event_clock.clone();
         let observer_targets = host.observer_targets.clone();
+        // The frame's EventHandlerRegistry (LocalFrame::GetEventHandlerRegistry);
+        // bindings without a frame own their own.
+        let event_handler_registry = host.event_handler_registry.take().unwrap_or_default();
         let services = doors::DOMServices::new(host);
         let native_record_classes = Rc::new(RefCell::new(HashMap::new()));
         let host_graph = Rc::new(DOMHostGraph::new(
@@ -239,7 +238,7 @@ impl DOMJavaScriptBindings {
             window_store: native_store.clone(),
             native_store,
             listeners,
-            event_handler_registry: Rc::new(EventHandlerRegistryTargets::default()),
+            event_handler_registry,
             next_listener_slot: Cell::new(1 << 61),
             custom_element_backup_queued: Default::default(),
             selector_service: Rc::new(RefCell::new(Default::default())),

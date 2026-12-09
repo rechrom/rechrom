@@ -121,6 +121,10 @@ pub struct DOMBindingsHost {
     /// JavaScript-only readiness guess. True means at least one selected face
     /// still has transport or decode work.
     pub read_font_loading: Option<webapi_css::doors::ReadFontLoading>,
+    /// LocalFrame::GetEventHandlerRegistry: the frame's EventHandlerRegistry,
+    /// which EventTarget::AddedEventListener / RemovedEventListener update
+    /// (core/dom/events/event_target.cc). Standalone bindings own one.
+    pub event_handler_registry: Option<Rc<interaction::events::EventHandlerRegistryTargets>>,
 }
 
 // The standalone Event clock lives in the events area (crate
