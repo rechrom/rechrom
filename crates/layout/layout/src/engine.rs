@@ -151,6 +151,12 @@ pub struct LayoutUpdateResult {
     /// for the embedding to complete; nothing was published, and the caller
     /// calls `Update` again after completing them.
     pub font_pending: bool,
+    /// `Until::Settled`: LocalFrameView::UpdateLayout ran, i.e. the
+    /// LayoutView needed layout when the call began (local_frame_view.cc
+    /// UpdateLayout runs only while NeedsLayout()); publishing a layout-clean
+    /// result's PrePaint inputs is not a layout. Other targets report
+    /// `updated`.
+    pub laid_out: bool,
 }
 
 impl LayoutUpdateResult {
@@ -160,6 +166,7 @@ impl LayoutUpdateResult {
             updated,
             scroll: None,
             font_pending: false,
+            laid_out: updated,
         }
     }
 }
@@ -383,10 +390,12 @@ impl LayoutEngine {
                 refresh_cull_rect,
             } => {
                 let scroll = self.engine.UpdateScrollLayout(offset_only, refresh_cull_rect);
+                let updated = scroll.update.is_some();
                 LayoutUpdateResult {
-                    updated: scroll.update.is_some(),
+                    updated,
                     scroll: Some(scroll),
                     font_pending: false,
+                    laid_out: updated,
                 }
             }
             Until::Settled(kind) => {
@@ -395,6 +404,7 @@ impl LayoutEngine {
                     updated: settled.updated,
                     scroll: None,
                     font_pending: settled.font_pending,
+                    laid_out: settled.laid_out,
                 }
             }
         }

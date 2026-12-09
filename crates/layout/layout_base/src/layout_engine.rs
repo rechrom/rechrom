@@ -629,6 +629,12 @@ pub struct SettledLayoutUpdate {
     /// font invalidation (`FontFallbackChanged`, `FontCatalogChanged`) or
     /// none, and calls `UpdateSettled` again.
     pub font_pending: bool,
+    /// LocalFrameView::UpdateLayout ran: the LayoutView (or a pending
+    /// subtree layout root) needed layout when the call began
+    /// (local_frame_view.cc LocalFrameView::UpdateLayout runs only while
+    /// NeedsLayout()). Publishing the PrePaint inputs of a layout-clean
+    /// result, or the paint-only input refresh, is not a layout.
+    pub laid_out: bool,
 }
 
 impl LayoutEngine {
@@ -1389,6 +1395,15 @@ impl LayoutEngine {
     ///   inside layout); the next call, with no input in between, finishes
     ///   on that same resident result without laying out again.
     pub fn UpdateSettled(&mut self, purpose: LayoutUpdateKind) -> SettledLayoutUpdate {
+        let laid_out = self.pending_subtree_layout_id_.is_some()
+            || self.tree_.as_ref().is_some_and(|tree| tree.Root().NeedsLayout());
+        SettledLayoutUpdate {
+            laid_out,
+            ..self.UpdateSettledResult(purpose)
+        }
+    }
+
+    fn UpdateSettledResult(&mut self, purpose: LayoutUpdateKind) -> SettledLayoutUpdate {
         let mut trace = browser_tracing::span("layout", "LayoutEngine.UpdateSettled");
         if self.tree_.is_none() {
             return SettledLayoutUpdate::default();
@@ -1398,6 +1413,7 @@ impl LayoutEngine {
             return SettledLayoutUpdate {
                 updated: self.FinishSettledLayout(purpose),
                 font_pending: false,
+                laid_out: false,
             };
         }
         if purpose == LayoutUpdateKind::Paint
@@ -1414,6 +1430,7 @@ impl LayoutEngine {
                     return SettledLayoutUpdate {
                         updated: true,
                         font_pending: false,
+                        laid_out: false,
                     };
                 }
             } else if std::mem::take(&mut self.animated_paint_inputs_pending_) {
@@ -1422,6 +1439,7 @@ impl LayoutEngine {
                     return SettledLayoutUpdate {
                         updated: true,
                         font_pending: false,
+                        laid_out: false,
                     };
                 }
             }
@@ -1433,6 +1451,7 @@ impl LayoutEngine {
             return SettledLayoutUpdate {
                 updated: self.UpdateLayoutOutput(purpose),
                 font_pending: false,
+                laid_out: false,
             };
         }
         self.RunProvisionalLayoutWithoutPublication();
@@ -1442,11 +1461,13 @@ impl LayoutEngine {
             return SettledLayoutUpdate {
                 updated: true,
                 font_pending: true,
+                laid_out: false,
             };
         }
         SettledLayoutUpdate {
             updated: self.FinishSettledLayout(purpose),
             font_pending: false,
+            laid_out: false,
         }
     }
 
