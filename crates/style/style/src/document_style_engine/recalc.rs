@@ -1730,8 +1730,16 @@ impl DocumentStyleEngine {
                             if !equal && old != Some(&resolved) {
                                 stats.changed_nodes += 1;
                                 let visual_impact = if ensure_target.is_none() {
+                                    // A resource completion dropped the committed
+                                    // snapshot (StyleChange::Resource); Blink's
+                                    // element still holds that ComputedStyle, so
+                                    // the difference is taken against it and the
+                                    // LayoutObject is not reattached.
+                                    let old_for_impact = old.or_else(|| {
+                                        document.ResourceInvalidatedStyleFor(index)
+                                    });
                                     let (change, reattach) =
-                                        StyleImpact(document, index, old, &resolved);
+                                        StyleImpact(document, index, old_for_impact, &resolved);
                                     impact.Merge(change);
                                     if reattach {
                                         pending_reattach.insert(node.Id());

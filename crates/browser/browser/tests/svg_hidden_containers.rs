@@ -119,7 +119,7 @@ fn native<'a>(page: &'a Page, name: &str) -> &'a LayoutObject {
 }
 
 fn find_fragment(node: PaintFragmentCursor<'_>, wanted: u64) -> Option<PaintFragmentCursor<'_>> {
-    if node.PaintData().node_id == wanted {
+    if node.ViewNodeId() == wanted {
         Some(node)
     } else {
         node.Children()
@@ -193,7 +193,7 @@ fn hidden_svg_source_kinds_keep_descendant_layout_and_empty_visual_geometry() {
             assert!(!object.IsSVGTransformableContainer());
             assert!(object.VisualRectInLocalSVGCoordinates().IsEmpty());
             let fragment = fragment(&page, name);
-            assert!(fragment.paint.svg_hidden_container);
+            assert!(fragment.paint.IsSVGHiddenContainer());
             assert_eq!(fragment.paint.SourceKind(), expected);
             assert!(fragment_cursor(&page, name).Children().next().is_some());
         }

@@ -345,11 +345,7 @@ fn FindCycleInResources(
         if !mask.IsLocal() {
             continue;
         }
-        if mask.HasEncodedFragment() {
-            std::panic::panic_any(foundation::UnsupportedLayout::new(
-                "encoded SVG mask resource identity is not translated",
-            ));
-        }
+        // The decoded fragment (CSSURIValue::FragmentIdentifier).
         let url = format!("#{}", mask.NormalizedFragment());
         if let Some(resource) = LiveResourceContainer(object, &url, mask.ResourceScope()) {
             if FindCycleForClientWithIdentity(
@@ -816,11 +812,10 @@ pub fn GetMasker<'a>(
     if !mask.IsLocal() {
         return None;
     }
-    if mask.HasEncodedFragment() {
-        std::panic::panic_any(foundation::UnsupportedLayout::new(
-            "encoded SVG mask resource identity is not translated",
-        ));
-    }
+    // CSSURIValue::FragmentIdentifier decodes the fragment
+    // (DecodeURLEscapeSequences, kUTF8OrIsomorphic) before
+    // SVGTreeScopeResources::ResourceForId; NormalizedFragment is that
+    // decoded id, so an escaped spelling names the same resource.
     let resource = LiveResourceContainerFor(
         client,
         &format!("#{}", mask.NormalizedFragment()),
@@ -970,7 +965,7 @@ fn ForEachStyleReference(
         else {
             continue;
         };
-        if !mask.IsLocal() || mask.HasEncodedFragment() {
+        if !mask.IsLocal() {
             continue;
         }
         reference(

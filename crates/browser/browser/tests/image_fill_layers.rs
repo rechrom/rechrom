@@ -151,26 +151,41 @@ fn pixels(page: &Page) -> Vec<u32> {
     .unwrap();
     pixels
 }
+/// The no-repeat tile is `size` x `2 * size` at (40, y). Blink's single-tile
+/// background draw (box_painter_base.cc DrawTiledBackground /
+/// PaintFastBottomLayer with ComputeSubsetForBackground) draws only the part
+/// of that tile inside the 20x20 box at (40, 40) and maps the same subset of
+/// the 20x40 image as its source rectangle.
 fn assert_geometry(page: &Page, size: f64, y: f64) {
     let item = image_draw(page);
-    assert_eq!(
-        item.rect,
-        PaintRect {
-            x: 40.0,
-            y,
-            width: size,
-            height: 2.0 * size
-        }
-    );
-    assert_eq!(
-        item.source_rect,
-        PaintRect {
-            x: 0.0,
-            y: 0.0,
-            width: 20.0,
-            height: 40.0
-        }
-    );
+    let top = y.max(40.0);
+    let bottom = (y + 2.0 * size).min(60.0);
+    let right = (40.0 + size).min(60.0);
+    let expected_rect = PaintRect {
+        x: 40.0,
+        y: top,
+        width: right - 40.0,
+        height: bottom - top,
+    };
+    let scale = 20.0 / size;
+    let expected_source = PaintRect {
+        x: 0.0,
+        y: (top - y) * scale,
+        width: expected_rect.width * scale,
+        height: expected_rect.height * scale,
+    };
+    for (label, actual, expected) in [
+        ("rect", item.rect, expected_rect),
+        ("source_rect", item.source_rect, expected_source),
+    ] {
+        assert!(
+            (actual.x - expected.x).abs() < 1e-6
+                && (actual.y - expected.y).abs() < 1e-6
+                && (actual.width - expected.width).abs() < 1e-6
+                && (actual.height - expected.height).abs() < 1e-6,
+            "{label}: {actual:?}, expected {expected:?}"
+        );
+    }
 }
 fn assert_tile(page: &Page, size: f64, y: f64) {
     assert_geometry(page, size, y);

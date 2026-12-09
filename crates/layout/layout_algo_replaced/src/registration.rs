@@ -70,6 +70,19 @@ fn UpdateImageResource(
     let image = unsafe { &mut *(replaced as *mut LayoutReplaced).cast::<LayoutInputReplaced>() };
     let notified = image.UpdateImageResource(update);
     if notified && !image.ImageResource().ErrorOccurred() {
+        // cpp: core/layout/layout_image.cc LayoutImage::ImageChanged: "Per the
+        // spec, we let the server-sent header override srcset/other sources
+        // of dpr": a cached image with a Content-DPR header value sets
+        // image_device_pixel_ratio_ = 1 / DevicePixelRatioHeaderValue().
+        let content_dpr = image
+            .ImageResource()
+            .CachedImage()
+            .and_then(|content| content.ImageSnapshot())
+            .and_then(|snapshot| snapshot.content_dpr)
+            .filter(|dpr| dpr.is_finite() && *dpr > 0.0);
+        if let Some(dpr) = content_dpr {
+            image.SetImageDevicePixelRatio((1.0 / dpr) as f32);
+        }
         image.UpdateNaturalDimensionsFromImageResource();
     }
     notified
@@ -115,10 +128,18 @@ fn ImageResourceFacts(
     assert!(replaced.IsLayoutImage());
     let image = unsafe { &*(replaced as *const LayoutReplaced).cast::<LayoutInputReplaced>() };
     let resource = image.ImageResource();
+    // LayoutImage::ImageChanged: a Content-DPR header value overrides the
+    // element's candidate density (layout_image.cc).
+    let device_pixel_ratio = resource
+        .CachedImage()
+        .and_then(|content| content.ImageSnapshot())
+        .and_then(|snapshot| snapshot.content_dpr)
+        .filter(|dpr| dpr.is_finite() && *dpr > 0.0)
+        .map_or(image.ImageDevicePixelRatio(), |dpr| (1.0 / dpr) as f32);
     layout_base::internal::layout_object_factory_set::ReplacedImageResourceFacts {
         metadata: resource.Metadata(),
         error: resource.ErrorOccurred(),
-        device_pixel_ratio: image.ImageDevicePixelRatio(),
+        device_pixel_ratio,
     }
 }
 

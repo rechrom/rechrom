@@ -93,6 +93,19 @@ impl LayoutObject {
         live::LiveSvgShape(self).flatten()
     }
 
+    /// LayoutObject::ObjectBoundingBox of an SVG child in its local user
+    /// space (a container's union of its children), as
+    /// SVGResources::ReferenceBoxForEffects reads it for the fill-box of a
+    /// CSS mask or clip on an SVG container; `None` for any other object.
+    pub fn PaintSvgObjectBoundingBox(&self) -> Option<gfx::RectF> {
+        if !self.IsSVGChild() {
+            return None;
+        }
+        crate::internal::layout_pass_scope::LayoutPassScope::ResidentSvgSupport()
+            .object_bounding_box
+            .map(|query| query(self))
+    }
+
     /// LayoutSVG LocalSVGTransform (paint_property_tree_builder.cc
     /// UpdateTransformForSVGChild).
     pub fn PaintSvgLocalTransform(&self) -> Option<TransformMatrix> {

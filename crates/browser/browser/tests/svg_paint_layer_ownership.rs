@@ -119,7 +119,7 @@ fn native<'a>(page: &'a Page, name: &str) -> &'a LayoutObject {
 }
 
 fn find_fragment(node: PaintFragmentCursor<'_>, wanted: u64) -> Option<PaintFragmentCursor<'_>> {
-    if node.PaintData().node_id == wanted {
+    if node.ViewNodeId() == wanted {
         Some(node)
     } else {
         node.Children()
@@ -173,7 +173,7 @@ fn svg_no_layer_keeps_sibling_paint_order_and_old_frames() {
         for name in ["group", "back", "front"] {
             assert!(native(&page, name).IsSVGChild());
             let f = fragment(&page, name);
-            assert!(f.paint.paint_layer_state_is_authoritative);
+            assert!(f.paint.PaintLayerStateIsAuthoritative());
             assert_eq!(
                 f.paint.PaintLayerClientId(), 0,
                 "SVG descendant has no native layer"
@@ -228,7 +228,7 @@ fn svg_mask_is_owned_by_the_svg_paint_scope_without_a_css_layer() {
         );
         let masked = fragment(&page, "masked");
         assert!(native(&page, "masked").IsSVGChild());
-        assert!(masked.paint.paint_layer_state_is_authoritative);
+        assert!(masked.paint.PaintLayerStateIsAuthoritative());
         assert_eq!(masked.paint.PaintLayerClientId(), 0);
         assert!(!masked.MaskLayers().is_empty());
         let classification = paint::queries::ClassifyFragmentPaintLayer(masked, false, false);
@@ -540,7 +540,7 @@ fn tracked_plain_inline_forces_a_fragment_and_publishes_bounds() {
         }
 
         let fragment = fragment(&page, "capture");
-        assert!(fragment.paint.box_fragment_is_inline_box);
+        assert!(fragment.ViewIsInlineBox());
         assert_eq!(fragment.paint.TrackedElementSubRects().len(), 1);
         let artifact = page.CurrentPaintArtifact().unwrap();
         let access = paint::artifact::artifact_access();

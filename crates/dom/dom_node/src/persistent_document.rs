@@ -569,6 +569,13 @@ impl DOMPartNamesMap {
 #[derive(Clone, Default)]
 struct ElementStyleSlot {
     style: Option<std::sync::Arc<ResolvedNodeStyle>>,
+    /// The committed style a resource completion dropped
+    /// (InvalidateResolvedStyleSnapshot), kept only as the old style of the
+    /// next recalc's style difference: Blink's StyleFetchedImage observes its
+    /// ImageResourceContent in place, so the element keeps its ComputedStyle
+    /// and LayoutObject (no reattach). Cleared when a new style is installed
+    /// or the style is removed.
+    resource_invalidated_style: Option<std::sync::Arc<ResolvedNodeStyle>>,
     resources: ResolvedStyleResources,
     // cpp: NodeRareData's scrollbar_pseudo_element_styles_depend_on_font_metrics.
     scrollbar_pseudo_element_styles_depend_on_font_metrics: bool,
@@ -10678,6 +10685,18 @@ impl PersistentDocument {
             .as_ref()
             .map(std::sync::Arc::as_ref)
     }
+    /// The committed style a resource completion invalidated, until the
+    /// replacement is installed. Style recalc diffs the replacement against
+    /// it (NeedsReattachLayoutTree, VisualInvalidationDiff) as Blink diffs
+    /// against the element's unchanged ComputedStyle, whose StyleFetchedImage
+    /// observed the completion in place.
+    pub fn ResourceInvalidatedStyleFor(&self, node: usize) -> Option<&ResolvedNodeStyle> {
+        self.arena[node]
+            .resolved_style
+            .resource_invalidated_style
+            .as_ref()
+            .map(std::sync::Arc::as_ref)
+    }
     // cpp: element.cc:9414-9416; node_rare_data.h:425-430.
     pub fn SetScrollbarPseudoElementStylesDependOnFontMetrics(&mut self, node: usize, value: bool) {
         assert!(self.arena[node].node_type == DOMNodeType::kElement);
@@ -11279,6 +11298,7 @@ impl PersistentDocument {
         {
             debug_assert!(!style.generates_box);
             self.arena[node].resolved_style.resources = Default::default();
+            self.arena[node].resolved_style.resource_invalidated_style = None;
             self.arena[node].resolved_style.style = Some(std::sync::Arc::new(style));
             return;
         }
@@ -11352,6 +11372,7 @@ impl PersistentDocument {
             }
         }
         self.arena[node].resolved_style.resources = Default::default();
+        self.arena[node].resolved_style.resource_invalidated_style = None;
         self.arena[node].resolved_style.style = Some(std::sync::Arc::new(style));
         self.VTTNodeDidRecalcStyle(node);
         if matches!(self.arena[node].class, DOMNodeClass::HTMLSelectElement(_)) {
@@ -11397,6 +11418,7 @@ impl PersistentDocument {
         self.BindGeneratedPseudoElements(node, &ResolvedNodeStyle::default());
         self.DetachOverscroll(node);
         self.DisplayLockElementDisconnected(node);
+        self.arena[node].resolved_style.resource_invalidated_style = None;
         let Some(old) = self.ResolvedStyleFor(node) else {
             return;
         };
@@ -11467,9 +11489,10 @@ impl PersistentDocument {
         }
     }
     fn InvalidateResolvedStyleSnapshot(&mut self, node: usize) {
-        if self.arena[node].resolved_style.style.take().is_none() {
+        let Some(old) = self.arena[node].resolved_style.style.take() else {
             return;
-        }
+        };
+        self.arena[node].resolved_style.resource_invalidated_style = Some(old);
         // Keep style_image_consumers until the replacement style is
         // installed. Multiple resources can complete in one owner turn, and
         // every dependency of this stale snapshot must continue to notify the
@@ -11480,6 +11503,7 @@ impl PersistentDocument {
     }
     fn RemoveResolvedStyle(&mut self, node: usize) {
         self.RecordEditingStyleChange(node);
+        self.arena[node].resolved_style.resource_invalidated_style = None;
         let Some(style) = self.arena[node].resolved_style.style.take() else {
             // A resource completion can invalidate the immutable style
             // snapshot while deliberately retaining its dependency registry

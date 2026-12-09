@@ -2558,9 +2558,11 @@ pub extern "Rust" fn LayoutBoxStitchedSizeProvider(box_: &LayoutBox) -> Physical
 }
 pub extern "Rust" fn LayoutBoxPhysicalLocationProvider(box_: &LayoutBox) -> PhysicalOffset {
     if box_.IsSVGForeignObject() {
-        let algorithms = crate::internal::layout_pass_scope::LayoutPassScope::Algorithms();
-        return unsafe { algorithms.as_ref() }
-            .and_then(|a| a.svg_support.foreign_object_physical_location)
+        // LayoutSVGForeignObject::PhysicalLocation is also read after layout
+        // (paint's fragment walk, hit testing): use the active pass's SVG
+        // support, else the one the last pass installed on this thread.
+        return crate::internal::layout_pass_scope::LayoutPassScope::ResidentSvgSupport()
+            .foreign_object_physical_location
             .expect("native foreignObject physical location is installed")(box_);
     }
     if box_.RuntimeClass().IsTableClass() {
