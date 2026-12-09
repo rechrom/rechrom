@@ -62,7 +62,7 @@ pub struct NavigateEventInit {
     pub download_request: Option<String>,
     pub has_ua_visual_transition: bool,
 }
-// Kept: script callback, the V8 restore callback WebAPI binds.
+// Kept: Blink V8 restore callback of NavigationApi (navigation_api.cc), impl in webapi_fetch.
 pub trait NavigationRestoreCallback {
     fn VisitScriptValues(&self, visit: &mut dyn FnMut(Rc<dyn ScriptValue>));
     fn Invoke(&self, invocation: &dyn ScriptInvocation, api: &NavigationApi);
@@ -83,8 +83,7 @@ pub enum TraverseCancelledReason {
 /// Each operation belongs to the named native Script/Window/History/DOM owner.
 /// None runs the navigation selection or returns a synthesized dispatch result.
 /// History, NavigationHistoryEntry and NavigateEvent read the same Window.
-// Kept: documented upward facet, the one navigation facet of the browser's
-// LocalDOMWindow (NavigationWindowEnvironment).
+// Kept: Blink LocalDOMWindow / FrameLoader NavigationApi reaches (navigation_api.cc), impl in script_runner (navigation_window).
 pub trait NavigationApiEnvironment {
     fn CompleteURL(&self, url: &str) -> Option<String>;
     fn PageDismissalEventBeingDispatched(&self) -> bool;

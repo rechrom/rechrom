@@ -78,7 +78,7 @@ pub fn ValidationMessage(
     facts: &InputValidationFacts<'_>,
     validity: ValidityState,
     parser: &NumberTypeParser,
-    locale: &dyn super::constraint_validation_message::ConstraintValidationLocale,
+    locale: &super::constraint_validation_message::ConstraintValidationLocale,
 ) -> Vec<u16> {
     use super::constraint_validation_message::{
         ConstraintValidationText as L, NumericValidationMessage, NumericValidationText as N,

@@ -77,6 +77,7 @@ pub struct ScrollNodeFacts {
     pub is_effective_root_scroller: bool,
     pub document_is_in_main_frame: bool,
 }
+// Kept: Blink Node / LayoutBox ScrollManager reads (scroll_manager.cc:109-198), impls in interaction_scrolling (FrameScrollNode, NonLayoutScrollNode).
 pub trait ScrollNode {
     fn Facts(&self) -> ScrollNodeFacts;
     fn EnclosingBox(&self) -> Option<ScrollLayoutBoxRef>;
@@ -131,6 +132,7 @@ pub struct UserScrollRequest {
     pub delta: Vector2dF,
     pub source_type: ScrollSourceType,
 }
+// Kept: Blink ScrollableArea (virtual: PaintLayerScrollableArea, RootFrameViewport), impls in interaction_scrolling.
 pub trait ScrollableArea {
     fn Facts(&self) -> ScrollableAreaFacts;
     fn SnapScroll(&self, kind: SnapScrollKind, direction: ScrollDirectionPhysical) -> bool;
@@ -141,12 +143,12 @@ pub trait ScrollableArea {
 
 // Source: scroll_manager.cc:47-65,294-311. Each port is one existing owner;
 // the keyboard manager retains the same weak scroll-area target until keyup.
+// Kept: Blink KeyboardEventManager ScrollManager reaches (scroll_manager.cc:294-311), impl in interaction_event_handling.
 pub trait ScrollKeyboardEventManager {
     fn HasPendingScrollendOnKeyUp(&self) -> bool;
     fn SetScrollendEventTarget(&self, area: &ScrollableAreaRef);
 }
-// Kept: upward facet; Page's AutoscrollController (core/page) lives in
-// interaction_event_handling.
+// Kept: Blink AutoscrollController (core/page) ScrollManager stops, impl in interaction_event_handling (mouse_autoscroll).
 pub trait ScrollAutoscrollController {
     fn StopAutoscroll(&self);
     /// The current synchronous transaction supplies Node::StopAutoscroll's
@@ -168,8 +170,7 @@ pub struct ScrollFrameFacts {
 pub use crate::core::frame::local_frame_scroll::{FrameScrollServices, ScrollFrame};
 
 // Source: scroll_manager.cc:344-371. Resize remains on the original area.
-// Kept: upward facet; the resizing PaintLayerScrollableArea is reached
-// through interaction_event_handling's PointerResizeArea.
+// Kept: Blink PaintLayerScrollableArea resizer (scroll_manager.cc:344-371), impl in interaction_event_handling (PointerResizeArea).
 pub trait ResizeScrollableArea {
     fn InResizeMode(&self) -> bool;
     fn SetInResizeMode(&self, value: bool);

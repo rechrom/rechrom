@@ -26,16 +26,13 @@ pub enum AnchorNavigationLookup {
     Pending(Rc<dyn AnchorNavigationPending>),
     Denied,
 }
-// Kept: documented upward facet, the one facet of the browser's pending
-// auxiliary-window creation (PendingAuxiliaryNavigation): the continuation of
-// FindOrCreateFrameForNavigation once the embedding admits the window.
+// Kept: Blink FrameLoader's pending navigation of HTMLAnchorElement::NavigateToHyperlink (html_anchor_element.cc), impl in browser (anchor_navigation).
 pub trait AnchorNavigationPending {
     /// Resumes the source statements AFTER FindOrCreateFrameForNavigation.
     /// Pending never stands in for a fabricated Frame or an accepted window.
     fn Resume(&self, continuation: Box<dyn FnOnce(Option<Rc<dyn AnchorNavigationTarget>>)>);
 }
-// Kept: Blink virtual Frame::Navigate with two real impls (the local and the
-// auxiliary navigation target).
+// Kept: Blink Frame::Navigate (virtual: LocalFrame and RemoteFrame), impls in browser (anchor_navigation).
 pub trait AnchorNavigationTarget {
     fn IsCurrentFrame(&self) -> bool;
     fn NavigateStandard(&self, request: Rc<FrameLoadRequest>);
@@ -61,9 +58,7 @@ pub trait AnchorNavigationTarget {
 /// counters are read by the source helpers from the anchor's own Document;
 /// the server-side image map point is read from the frame's own LayoutView
 /// (`DefaultActions::ServerMapPoint`, over the FrameHost).
-// Kept: documented upward facet; the frame's Interaction (the facade, above
-// this package) answers it over its own EventHandler, clock, activation and
-// task queue. The embedder implements only the LocalFrameClient it returns.
+// Kept: Blink LocalFrame of HTMLAnchorElement::HandleClick (html_anchor_element.cc), impl in interaction (frame.rs).
 pub trait AnchorFrame: FrameLoadRequestEnvironment {
     /// CurrentInputEvent::Get()'s navigation modifiers (navigation_policy.cc).
     fn CurrentInputNavigationModifiers(&self) -> Option<NavigationEventModifiers>;

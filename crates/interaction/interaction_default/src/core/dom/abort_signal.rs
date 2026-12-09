@@ -19,12 +19,14 @@ pub enum SignalType {
     Timeout,
     Composite,
 }
+// Kept: Blink TaskHandle of AbortSignal::timeout's posted task (abort_signal.cc:107-131), impls in webapi_window and webapi_fetch.
 pub trait CancellableAbortTask {
     fn Cancel(&self);
 }
 /// The synchronous VM operations used by AbortSignal's source algorithm.
 /// Keeping this port separate lets bindings lend their live invocation without
 /// manufacturing unrelated Promise or serialization capabilities.
+// Kept: Blink ScriptState / v8::Isolate AbortSignal::SignalAbort runs in, impls in interaction_default (ScriptAbortInvocation) and webapi_events.
 pub trait AbortSignalInvocation {
     fn IsUndefined(&self, value: &Value) -> bool;
     fn Undefined(&self) -> Value;
@@ -55,8 +57,7 @@ impl AbortSignalInvocation for ScriptAbortInvocation<'_> {
         self.0.EventListenerInvoker()
     }
 }
-// Kept: embedder service, the script ExecutionContext (clock, timers, registry, tracing) WebAPI
-// supplies.
+// Kept: Blink ExecutionContext (AbortSignal's context: clock, timers, AbortSignalRegistry), impl in webapi_fetch.
 pub trait AbortSignalContext {
     fn IsContextDestroyed(&self) -> bool;
     fn Clock(&self) -> &dyn EventClock;
@@ -74,6 +75,7 @@ pub trait AbortSignalContext {
         task: Rc<AbortSignalTimeoutTask>,
     ) -> Rc<dyn CancellableAbortTask>;
 }
+// Kept: Blink AbortSignal::Algorithm (virtual, abort_signal.h:51-60), impls in interaction_default, webapi_fetch and webapi_html.
 pub trait AbortAlgorithm {
     fn Run(&self, invocation: &dyn AbortSignalInvocation);
     fn VisitScriptValues(&self, _visit: &mut dyn FnMut(Value)) {}

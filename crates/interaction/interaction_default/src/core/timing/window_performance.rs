@@ -20,7 +20,7 @@ use std::{
     collections::{HashMap, VecDeque},
     rc::{Rc, Weak},
 };
-// Kept: embedder service, the widget's presentation-time and pseudo-wall clocks (browser Page).
+// Kept: Blink WebFrameWidget presentation-time and pseudo-wall clocks of WindowPerformance (window_performance.cc), impl in browser (event_timing).
 pub trait EventTimingEnvironment {
     fn MonotonicTimeToPseudoWallMicroseconds(&self, time: TimeTicks) -> Option<i64>;
     fn ResourceTimeToPseudoWallMicroseconds(&self, time: std::time::Instant) -> Option<i64>;

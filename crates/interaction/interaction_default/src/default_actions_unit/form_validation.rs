@@ -26,7 +26,7 @@ use std::{
     rc::Rc,
 };
 pub struct FormValidationState {
-    locale: RefCell<Rc<dyn ConstraintValidationLocale>>,
+    locale: ConstraintValidationLocale,
     temporal_locale: RefCell<Option<Rc<super::temporal_input_locale::TemporalInputLocaleData>>>,
     engine: RefCell<Option<Rc<dyn ScriptRegexpFactory>>>,
     input_values: RefCell<Option<std::rc::Weak<dyn dom::input_value::DOMInputValueSanitizer>>>,
@@ -48,7 +48,7 @@ impl Default for FormValidationState {
         Self {
             // The embedding currently declares English resources. This is a
             // resource backend, never a fallback constraint algorithm.
-            locale: RefCell::new(Rc::new(EnglishValidationLocale)),
+            locale: ConstraintValidationLocale,
             temporal_locale: RefCell::new(None),
             engine: RefCell::new(None),
             input_values: RefCell::new(None),
@@ -59,9 +59,6 @@ impl Default for FormValidationState {
     }
 }
 impl DefaultActionState {
-    pub fn SetValidationLocale(&self, locale: Rc<dyn ConstraintValidationLocale>) {
-        *self.validation.locale.borrow_mut() = locale;
-    }
     pub fn SetTemporalInputLocale(
         &self,
         locale: Rc<super::temporal_input_locale::TemporalInputLocaleData>,
@@ -121,7 +118,7 @@ pub fn ControlValidity(
     let mut validity = ValidityState::default();
     let mut message: Rc<[u16]> = Rc::from([]);
     let mut sub_message: Rc<[u16]> = Rc::from([]);
-    let locale = state.validation.locale.borrow().clone();
+    let locale = state.validation.locale;
     match d.FormControlClass(i) {
         Some(C::Input) => {
             let kind = d.InputType(i).expect("input type owner");
@@ -209,7 +206,7 @@ pub fn ControlValidity(
                 &facts,
                 validity,
                 &state.numbers,
-                locale.as_ref(),
+                &locale,
             )
             .into();
             if validity.pattern_mismatch
@@ -335,49 +332,6 @@ pub fn ControlValidity(
         message,
         sub_message,
     })
-}
-/// English resources from blink_strings.grd's IDS_FORM_VALIDATION_* entries.
-/// Platform embeddings can replace this backend without changing decisions.
-struct EnglishValidationLocale;
-impl ConstraintValidationLocale for EnglishValidationLocale {
-    fn QueryValidationText(
-        &self,
-        kind: ConstraintValidationText,
-        first: &[u16],
-        second: &[u16],
-    ) -> Vec<u16> {
-        use ConstraintValidationText::*;
-        let first = String::from_utf16_lossy(first);
-        let second = String::from_utf16_lossy(second);
-        let text = match kind {
-            BadInputNumber => "Please enter a number.".into(),
-            BadInputDateTime => "Please enter a valid value. The field is incomplete or has an invalid date.".into(),
-            ValueMissing => "Please fill out this field.".into(),
-            ValueMissingCheckbox => "Please check this box if you want to proceed.".into(),
-            ValueMissingRadio => "Please select one of these options.".into(),
-            ValueMissingFile => "Please select a file.".into(),
-            ValueMissingMultipleFile => "Please select one or more files.".into(),
-            ValueMissingSelect => "Please select an item in the list.".into(),
-            TypeMismatch => "Invalid value.".into(),
-            TypeMismatchURL => "Please enter a URL.".into(),
-            TypeMismatchEmail => "Please enter an email address.".into(),
-            PatternMismatch => "Please match the requested format.".into(),
-            TooLong { length, limit } => format!("Please shorten this text to {limit} characters or less (you are currently using {length} characters)."),
-            TooShort { length: 1, limit } => format!("Please lengthen this text to {limit} characters or more (you are currently using 1 character)."),
-            TooShort { length, limit } => format!("Please lengthen this text to {limit} characters or more (you are currently using {length} characters)."),
-            StepMismatchCloseToLimit => format!("Please enter a valid value. The nearest valid value is {first}."),
-            StepMismatch => format!("Please enter a valid value. The two nearest valid values are {first} and {second}."),
-            RangeInvalid { temporal: false } => format!("Minimum value ({first}) must be less than the maximum value ({second})."),
-            RangeInvalid { temporal: true } => format!("Minimum date ({first}) must come before Maximum date ({second})."),
-            ReversedRange => format!("Value must be between {first} and {second}."),
-            ValueNotEqual => format!("Value must be {first}."),
-            RangeUnderflow { temporal: false } => format!("Value must be greater than or equal to {first}."),
-            RangeUnderflow { temporal: true } => format!("Value must be {first} or later."),
-            RangeOverflow { temporal: false } => format!("Value must be less than or equal to {first}."),
-            RangeOverflow { temporal: true } => format!("Value must be {first} or earlier."),
-        };
-        text.encode_utf16().collect()
-    }
 }
 /// ListedElement::checkValidity's reads and invalid event over the live control.
 pub(crate) struct Control<'a, 'b> {

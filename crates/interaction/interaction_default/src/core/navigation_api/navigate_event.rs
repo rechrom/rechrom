@@ -58,7 +58,7 @@ pub struct NavigationInterceptOptions {
 }
 /// The binding retains callback identity and its captured task-attribution
 /// state. Invocation projects this same event and its native controller.
-// Kept: script callback, the V8 NavigationInterceptHandler WebAPI binds.
+// Kept: Blink V8NavigationInterceptHandler (navigate_event.cc), impl in webapi_fetch.
 pub trait NavigationHandler {
     fn VisitScriptValues(&self, visit: &mut dyn FnMut(Value));
     fn SetTaskState(&self, state: Option<Rc<dyn std::any::Any>>);
@@ -115,7 +115,7 @@ pub struct NavigationNavigateOptions {
     pub state: Option<Value>,
     pub info: Option<Value>,
 }
-// Kept: embedder service, the handle of a task posted on the frame's task runner.
+// Kept: Blink TaskHandle on the frame's task runner (navigate_event.cc), impl in script_runner.
 pub trait NavigateEventTask {
     fn Cancel(&self);
 }

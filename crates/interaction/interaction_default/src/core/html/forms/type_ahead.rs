@@ -15,6 +15,7 @@ use std::{
 // Source: type_ahead.h:42-49. Borrow the live source collection. The source
 // data_source_ pointer is supplied at each transaction instead of retaining a
 // trait object whose lifetime would outlive the Page's borrowed DOM ports.
+// Kept: Blink TypeAheadDataSource (virtual, type_ahead.h), impls in interaction_default (select, temporal fields, tests).
 pub trait TypeAheadDataSource {
     fn IndexOfSelectedOption(&self) -> i32;
     fn OptionCount(&self) -> i32;

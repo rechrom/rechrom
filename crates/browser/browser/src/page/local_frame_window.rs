@@ -95,7 +95,6 @@ impl LocalFrame {
             agent,
             self.domain.clone(),
             self.state.Identity(),
-            super::local_frame_scroll::InteractionScrollOwner::new(self, doc),
             self.Page()
                 .expect("live Window Page")
                 .InteractionEventClock(),
@@ -381,8 +380,7 @@ impl DOMWindowFrame for LocalFrame {
         let Some(result) = result else {
             return false;
         };
-        super::local_frame_scroll::InteractionScrollOwner::new(&frame, &document)
-            .ApplyNativeScrollResult(result);
+        frame.ApplyNativeScrollResult(&document, result);
         true
     }
     /// DocumentLoader::CommitSameDocumentNavigationInternal

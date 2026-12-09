@@ -84,6 +84,7 @@ pub fn DispatchSimulatedClickIfActive(element: &HTMLInputElement<'_>, event: &De
 
 // Source: input_type_view.h:92-118 (the event-handling virtuals) and
 // input_type_view.cc:57-102,192-197 (their base bodies).
+// Kept: Blink InputTypeView (virtual, input_type_view.h), impls in interaction_default per input type.
 pub trait InputTypeView<'a> {
     fn GetElement(&self) -> &HTMLInputElement<'a>;
 

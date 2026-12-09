@@ -49,7 +49,7 @@ use crate::core::frame::local_frame_scroll::{LocalRootViewportCoordinates, Local
 
 // Source: event_handler.cc:366-368,465,468-475. These four values/operations
 // project the existing MouseEventManager owner; no mouse state is copied here.
-// Kept: upward facet; the MouseEventManager lives in the interaction facade.
+// Kept: Blink MouseEventManager EventHandler's scroll code reads (event_handler.cc), impl in interaction (scrolling_unit FrameMouseScrollState).
 pub trait EventHandlerMouseScrollState {
     fn MousePressNode(&self) -> Option<ScrollNodeRef>;
     fn LastKnownMousePositionInViewport(&self) -> PointF;

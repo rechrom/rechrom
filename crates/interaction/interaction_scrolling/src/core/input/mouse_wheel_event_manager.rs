@@ -40,9 +40,7 @@ pub struct WheelHitTestResult {
 // synchronous input transaction. Keep the source target-selection algorithm in
 // this manager while borrowing its Document/View/Node owners call-scoped; the
 // manager retains only the selected EventTarget identity across wheel phases.
-// Kept: upward facet to the interaction facade, which owns the frame's
-// Document, LocalFrameView and resident Layout for the wheel transaction.
-// Source: mouse_wheel_event_manager.cc:41-62,96-160
+// Kept: Blink EventHandler::HitTestResultAtLocation of MouseWheelEventManager (mouse_wheel_event_manager.cc), impl in interaction (event_dispatch_unit dispatcher).
 pub trait WheelTargetQuery {
     /// Document::GetLayoutView() != nullptr (mouse_wheel_event_manager.cc:44).
     fn HasLayoutView(&self) -> bool;

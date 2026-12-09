@@ -137,7 +137,7 @@ impl<'a> RangeInputTypeView<'a> {
         )
         .flatten()
     }
-    fn BeginEventQueueScope(&self) -> Box<dyn EventQueueScope + '_> {
+    fn BeginEventQueueScope(&self) -> EventQueueScope<'_> {
         self.element.Context().host.BeginEventQueueScope()
     }
     // AXObjectCache::HandleValueChanged through the frame's OutputUnit.

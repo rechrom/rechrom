@@ -45,6 +45,7 @@ fn valid_custom_element_name(name: &[u16]) -> bool {
 }
 /// Individual ListedElement/Form/Document facts. No style, layout, parser or
 /// application owner crosses into the controller; control values stay live.
+// Kept: Blink Document / ListedElement reads FormController walks (form_controller.cc), impls in interaction (default_actions_unit) and the unit tests.
 pub trait FormStateDocument {
     fn StatefulControlRevision(&self) -> u64;
     fn StatefulControls(&self) -> Vec<u64>;
@@ -64,7 +65,7 @@ pub trait FormStateDocument {
     fn IsDirtyControl(&self, control: u64) -> bool;
     fn HasFinishedParsing(&self) -> bool;
     fn IsActive(&self) -> bool;
-    fn BeginEventQueueScope(&self) -> Box<dyn EventQueueScope + '_>;
+    fn BeginEventQueueScope(&self) -> EventQueueScope<'_>;
     fn PostRestoreTask(&self, task: Box<dyn FnOnce()>);
 }
 #[derive(Default)]
@@ -396,8 +397,6 @@ impl FormController {
 mod tests {
     use super::*;
     use navigation_history::DocumentState as _;
-    struct Scope;
-    impl EventQueueScope for Scope {}
     struct Document {
         values: RefCell<Vec<StateVector>>,
         restored: RefCell<Vec<(u64, StateVector)>>,
@@ -463,8 +462,11 @@ mod tests {
         fn IsActive(&self) -> bool {
             true
         }
-        fn BeginEventQueueScope(&self) -> Box<dyn EventQueueScope + '_> {
-            Box::new(Scope)
+        fn BeginEventQueueScope(&self) -> EventQueueScope<'_> {
+            use interaction_event_dispatch::core::dom::events::scoped_event_queue::{
+                ScopedEventQueueBinding, ScopedEventQueueOwner,
+            };
+            ScopedEventQueueBinding::new(ScopedEventQueueOwner::new(), Rc::new(|_| {})).Scope()
         }
         fn PostRestoreTask(&self, _: Box<dyn FnOnce()>) {
             unreachable!("tests use immediate restoration")
