@@ -13,6 +13,15 @@ use layout::{
 use paint::artifact::{DisplayItemType, PaintRect};
 use std::{cell::RefCell, io, rc::Rc};
 use loader::network::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
+/// The artifact's full op stream: a drawing reused from the PaintController
+/// cache keeps its ops in its record source (DisplayItemList::AppendByMoving),
+/// so `items` alone holds only the freshly recorded ops.
+fn replay_ops(page: &Page) -> Vec<paint::artifact::DisplayItem> {
+    page.CurrentPaintArtifact()
+        .unwrap()
+        .ReplayOps(&paint::artifact::artifact_access())
+        .into_owned()
+}
 
 struct Response(Option<URLResponse>);
 impl URLLoadOperation for Response {
@@ -179,11 +188,7 @@ fn focused_area_records_clipped_image_area_focus_path() {
             page.Document().GetDocument().ImageMapImageForAreaId(area),
             Some(image)
         );
-        assert!(!page
-            .CurrentPaintArtifact()
-            .unwrap()
-            .items
-            .iter()
+        assert!(!replay_ops(&page).iter()
             .any(|item| item.node_id == image && item.r#type == DisplayItemType::kStrokePath));
 
         // Focus through the FocusController (Element::focus ->
@@ -219,7 +224,7 @@ fn focused_area_records_clipped_image_area_focus_path() {
         }
         drop(owner);
 
-        let items = page.CurrentPaintArtifact().unwrap().items.clone();
+        let items = replay_ops(&page);
         let stroke = items
             .iter()
             .find(|item| item.node_id == image && item.r#type == DisplayItemType::kStrokePath)
@@ -254,11 +259,7 @@ fn focused_area_records_clipped_image_area_focus_path() {
         }));
 
         set_attribute(&mut page, "area", "coords", "12,22,32,42");
-        let changed = page
-            .CurrentPaintArtifact()
-            .unwrap()
-            .items
-            .iter()
+        let changed = replay_ops(&page).iter()
             .find(|item| item.node_id == image && item.r#type == DisplayItemType::kStrokePath)
             .cloned()
             .expect("changed image-map area path");
@@ -269,11 +270,7 @@ fn focused_area_records_clipped_image_area_focus_path() {
 
         set_attribute(&mut page, "area", "shape", "circle");
         set_attribute(&mut page, "area", "coords", "50,40,10");
-        let circle = page
-            .CurrentPaintArtifact()
-            .unwrap()
-            .items
-            .iter()
+        let circle = replay_ops(&page).iter()
             .find(|item| item.node_id == image && item.r#type == DisplayItemType::kStrokePath)
             .cloned()
             .expect("circle image-map area path");
@@ -283,11 +280,7 @@ fn focused_area_records_clipped_image_area_focus_path() {
 
         set_attribute(&mut page, "area", "shape", "poly");
         set_attribute(&mut page, "area", "coords", "5,6,15,16,25,6");
-        let polygon = page
-            .CurrentPaintArtifact()
-            .unwrap()
-            .items
-            .iter()
+        let polygon = replay_ops(&page).iter()
             .find(|item| item.node_id == image && item.r#type == DisplayItemType::kStrokePath)
             .cloned()
             .expect("polygon image-map area path");
@@ -297,11 +290,7 @@ fn focused_area_records_clipped_image_area_focus_path() {
         assert_eq!(polygon.path[2].point.y, 6.0);
 
         set_attribute(&mut page, "area", "shape", "default");
-        let default_shape = page
-            .CurrentPaintArtifact()
-            .unwrap()
-            .items
-            .iter()
+        let default_shape = replay_ops(&page).iter()
             .find(|item| item.node_id == image && item.r#type == DisplayItemType::kStrokePath)
             .cloned()
             .expect("default image-map area path");
@@ -317,11 +306,7 @@ fn focused_area_records_clipped_image_area_focus_path() {
             "style",
             "outline: 1px solid rgb(10,20,30)",
         );
-        assert!(!page
-            .CurrentPaintArtifact()
-            .unwrap()
-            .items
-            .iter()
+        assert!(!replay_ops(&page).iter()
             .any(|item| item.node_id == image && item.r#type == DisplayItemType::kStrokePath));
         set_attribute(
             &mut page,
@@ -329,15 +314,11 @@ fn focused_area_records_clipped_image_area_focus_path() {
             "style",
             "outline: 1px auto rgb(10,20,30)",
         );
-        assert!(page
-            .CurrentPaintArtifact()
-            .unwrap()
-            .items
-            .iter()
+        assert!(replay_ops(&page).iter()
             .any(|item| item.node_id == image && item.r#type == DisplayItemType::kStrokePath));
 
         set_attribute(&mut page, "image", "usemap", "#other");
-        let reassociated = page.CurrentPaintArtifact().unwrap().items.clone();
+        let reassociated = replay_ops(&page);
         assert!(!reassociated
             .iter()
             .any(|item| { item.node_id == image && item.r#type == DisplayItemType::kStrokePath }));
@@ -345,7 +326,7 @@ fn focused_area_records_clipped_image_area_focus_path() {
             item.node_id == second_image && item.r#type == DisplayItemType::kStrokePath
         }));
         set_attribute(&mut page, "image", "usemap", "#map");
-        let restored = page.CurrentPaintArtifact().unwrap().items.clone();
+        let restored = replay_ops(&page);
         assert!(restored
             .iter()
             .any(|item| { item.node_id == image && item.r#type == DisplayItemType::kStrokePath }));
@@ -354,20 +335,12 @@ fn focused_area_records_clipped_image_area_focus_path() {
         }));
 
         focus(&mut page, area, FocusEventType::kBlur);
-        assert!(!page
-            .CurrentPaintArtifact()
-            .unwrap()
-            .items
-            .iter()
+        assert!(!replay_ops(&page).iter()
             .any(|item| item.node_id == image && item.r#type == DisplayItemType::kStrokePath));
 
         let empty_area = id(&page, "empty-area");
         focus(&mut page, empty_area, FocusEventType::kFocus);
-        assert!(!page
-            .CurrentPaintArtifact()
-            .unwrap()
-            .items
-            .iter()
+        assert!(!replay_ops(&page).iter()
             .any(|item| item.node_id == image && item.r#type == DisplayItemType::kStrokePath));
     });
 }
