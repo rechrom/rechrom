@@ -14,11 +14,9 @@ use crate::core::editing::editing_position_context::{
     MouseSelectionGeometryQuery as Q, MouseSelectionGeometryResult as V,
 };
 use crate::core::editing::{
-    gesture_selection::{GestureSelectionGeometry as G, GestureSelectionOwner as O},
     selection_controller::{
-        self as source, FlatPositionIterator, FlatSelection, PreparedSelectionGeometry,
-        SelectionContextMenu, SelectionControllerOwner, SelectionControllerState,
-        SelectionGeometry, SelectionGeometryPreparation,
+        self as source, PreparedSelectionGeometry, SelectionContextMenu,
+        SelectionControllerState, SelectionGeometryPreparation,
     },
     set_selection_options::SetSelectionOptions,
     text_granularity::TextGranularity,
@@ -82,7 +80,7 @@ impl<'a> FrameMouseSelection<'a> {
             error: Default::default(),
         })
     }
-    pub fn Controller(self: &Rc<Self>) -> source::SelectionController<'_, S, H> {
+    pub fn Controller(self: &Rc<Self>) -> source::SelectionController<'a> {
         source::SelectionController::WithSharedState(
             self.clone(),
             self.clone(),
@@ -167,7 +165,7 @@ impl<'a> FrameMouseSelection<'a> {
         }
     }
     fn CurrentVisible(&self) -> S {
-        G::VisibleSelection(&self.positions, &O::Current(&self.positions))
+        self.positions.VisibleSelection(&self.positions.Current())
     }
     fn NodeFact(&self, n: &EventTargetRef, f: impl FnOnce(&dom::Document, usize) -> bool) -> bool {
         self.positions.NodeFact(n, f)
@@ -178,50 +176,52 @@ impl PreparedSelectionGeometry for FrameMouseSelection<'_> {
         self.positions.Prepare(p)
     }
 }
-impl SelectionControllerOwner<S> for FrameMouseSelection<'_> {
-    fn IsAvailable(&self) -> bool {
-        O::IsAvailable(&self.positions)
+// Source: selection_controller.cc reads of frame_->Selection(), Settings,
+// the frame and its EventHandler (the SelectionController's owner side).
+impl FrameMouseSelection<'_> {
+    pub fn IsAvailable(&self) -> bool {
+        self.positions.IsAvailable()
     }
-    fn Current(&self) -> S {
+    pub fn Current(&self) -> S {
         self.CurrentVisible()
     }
-    fn CurrentStartIsEditable(&self) -> bool {
+    pub fn CurrentStartIsEditable(&self) -> bool {
         self.positions
             .frame
             .VisibleSelectionRootEditableElement()
             .is_some()
     }
-    fn IsDirectional(&self) -> bool {
-        O::IsDirectional(&self.positions)
+    pub fn IsDirectional(&self) -> bool {
+        self.positions.IsDirectional()
     }
-    fn Granularity(&self) -> TextGranularity {
+    pub fn Granularity(&self) -> TextGranularity {
         self.positions.frame.SelectionControllerFlags().0
     }
-    fn IsHandleVisible(&self) -> bool {
-        O::IsHandleVisible(&self.positions)
+    pub fn IsHandleVisible(&self) -> bool {
+        self.positions.IsHandleVisible()
     }
-    fn ShouldShrinkNextTap(&self) -> bool {
+    pub fn ShouldShrinkNextTap(&self) -> bool {
         self.positions.frame.SelectionControllerFlags().1
     }
-    fn ShouldConsiderSelectionAsDirectional(&self) -> bool {
-        O::ShouldConsiderSelectionAsDirectional(&self.positions)
+    pub fn ShouldConsiderSelectionAsDirectional(&self) -> bool {
+        self.positions.ShouldConsiderSelectionAsDirectional()
     }
-    fn ShouldToggleMenuWhenCaretTapped(&self) -> bool {
+    pub fn ShouldToggleMenuWhenCaretTapped(&self) -> bool {
         self.positions.settings.as_ref().is_some_and(|s|s.editing_behavior==crate::core::editing::editing_behavior::EditingBehaviorType::ChromeOS)
     }
-    fn IsSelectTrailingWhitespaceEnabled(&self) -> bool {
+    pub fn IsSelectTrailingWhitespaceEnabled(&self) -> bool {
         self.services.Settings().select_trailing_whitespace
     }
-    fn ShouldSelectOnContextualMenuClick(&self) -> bool {
+    pub fn ShouldSelectOnContextualMenuClick(&self) -> bool {
         self.positions
             .settings
             .as_ref()
             .is_some_and(|s| s.editing_behavior.ShouldSelectOnContextualMenuClick())
     }
-    fn SpellCheckEnabledByDefault(&self) -> bool {
+    pub fn SpellCheckEnabledByDefault(&self) -> bool {
         self.services.Settings().spellcheck_enabled_by_default
     }
-    fn Contains(&self, p: (f64, f64)) -> bool {
+    pub fn Contains(&self, p: (f64, f64)) -> bool {
         let Some(settings) = self.positions.settings.clone() else {
             self.Fault("Settings::editing behavior and UI locale");
             return false;
@@ -245,43 +245,43 @@ impl SelectionControllerOwner<S> for FrameMouseSelection<'_> {
             }
         }
     }
-    fn SetSelection(&self, s: &S, o: SetSelectionOptions) {
-        O::SetSelection(&self.positions, s, o)
+    pub fn SetSelection(&self, s: &S, o: SetSelectionOptions) {
+        self.positions.SetSelection(s, o)
     }
-    fn SetSelectionAndEndTyping(&self, s: &S) {
+    pub fn SetSelectionAndEndTyping(&self, s: &S) {
         self.positions.frame.SetSelectionAndEndTyping(s.value)
     }
-    fn NotifyTextControlOfSelectionChange(&self) {
+    pub fn NotifyTextControlOfSelectionChange(&self) {
         self.positions.frame.NotifyTextControlOfSelectionChange()
     }
-    fn SelectFrameElementInParentIfFullySelected(&self) {
+    pub fn SelectFrameElementInParentIfFullySelected(&self) {
         self.positions
             .frame
             .SelectFrameElementInParentIfFullySelected()
     }
-    fn ShowContextMenu(&self, k: SelectionContextMenu) {
+    pub fn ShowContextMenu(&self, k: SelectionContextMenu) {
         self.Effect(self.services.ShowContextMenu(k))
     }
-    fn MarkSelectionEndpointsForRepaint(&self, s: &S) {
+    pub fn MarkSelectionEndpointsForRepaint(&self, s: &S) {
         // MarkSelectionEndpointsForRepaint (selection_controller.cc:145-160).
         self.positions
             .dispatch
             .FrameSelection()
             .MarkSelectionEndpointsForRepaint(s.value)
     }
-    fn BindOriginalAnchorToCurrentContext(&self) {
-        O::BindOriginalAnchorToCurrentContext(&self.positions)
+    pub fn BindOriginalAnchorToCurrentContext(&self) {
+        self.positions.BindOriginalAnchorToCurrentContext()
     }
-    fn HasPage(&self) -> bool {
+    pub fn HasPage(&self) -> bool {
         self.positions.focus.lifecycle.HasFrame()
     }
-    fn MiddleClickPasteAllowed(&self) -> bool {
+    pub fn MiddleClickPasteAllowed(&self) -> bool {
         self.services.Settings().middle_click_paste_allowed
     }
-    fn IsFocusedOrMainFrame(&self) -> bool {
+    pub fn IsFocusedOrMainFrame(&self) -> bool {
         self.positions.dispatch.FrameSelection().IsFocusedOrMainFrame()
     }
-    fn ExecutePasteGlobalSelection(&self) -> bool {
+    pub fn ExecutePasteGlobalSelection(&self) -> bool {
         match self.services.ExecutePasteGlobalSelection() {
             Ok(v) => v,
             Err(e) => {
@@ -292,100 +292,102 @@ impl SelectionControllerOwner<S> for FrameMouseSelection<'_> {
     }
 }
 
-impl SelectionGeometry<S, H> for FrameMouseSelection<'_> {
-    fn InnerPossiblyPseudoNode(&self, hit: &H) -> Option<EventTargetRef> {
-        G::InnerPossiblyPseudoNode(&self.positions, hit)
+// Source: selection_controller.cc hit, node and position reads (HitTestResult,
+// Node, LayoutObject and visible_units calls of the SelectionController).
+impl<'scope> FrameMouseSelection<'scope> {
+    pub fn InnerPossiblyPseudoNode(&self, hit: &H) -> Option<EventTargetRef> {
+        self.positions.InnerPossiblyPseudoNode(hit)
     }
-    fn HasLayoutObject(&self, node: &EventTargetRef) -> bool {
-        G::HasLayoutObject(&self.positions, node)
+    pub fn HasLayoutObject(&self, node: &EventTargetRef) -> bool {
+        self.positions.HasLayoutObject(node)
     }
-    fn CanStartSelection(&self, node: &EventTargetRef) -> bool {
-        G::CanStartSelection(&self.positions, node)
+    pub fn CanStartSelection(&self, node: &EventTargetRef) -> bool {
+        self.positions.CanStartSelection(node)
     }
-    fn IsSelectable(&self, node: &EventTargetRef) -> bool {
-        G::IsSelectable(&self.positions, node)
+    pub fn IsSelectable(&self, node: &EventTargetRef) -> bool {
+        self.positions.IsSelectable(node)
     }
-    fn IsEditable(&self, node: &EventTargetRef) -> bool {
-        G::IsEditable(&self.positions, node)
+    pub fn IsEditable(&self, node: &EventTargetRef) -> bool {
+        self.positions.IsEditable(node)
     }
-    fn IsConnected(&self, node: &EventTargetRef) -> bool {
-        G::IsConnected(&self.positions, node)
+    pub fn IsConnected(&self, node: &EventTargetRef) -> bool {
+        self.positions.IsConnected(node)
     }
-    fn IsLiveLink(&self, hit: &H) -> bool {
-        G::IsLiveLink(&self.positions, hit)
+    pub fn IsLiveLink(&self, hit: &H) -> bool {
+        self.positions.IsLiveLink(hit)
     }
-    fn HasImage(&self, hit: &H) -> bool {
-        G::HasImage(&self.positions, hit)
+    pub fn HasImage(&self, hit: &H) -> bool {
+        self.positions.HasImage(hit)
     }
-    fn PositionOfHit(&self, hit: &H, zero_image_offset: bool) -> Option<P> {
-        G::PositionOfHit(&self.positions, hit, zero_image_offset)
+    pub fn PositionOfHit(&self, hit: &H, zero_image_offset: bool) -> Option<P> {
+        self.positions.PositionOfHit(hit, zero_image_offset)
     }
-    fn FirstPositionInOrBefore(&self, node: &EventTargetRef) -> Option<P> {
-        G::FirstPositionInOrBefore(&self.positions, node)
+    pub fn FirstPositionInOrBefore(&self, node: &EventTargetRef) -> Option<P> {
+        self.positions.FirstPositionInOrBefore(node)
     }
-    fn PositionIsConnected(&self, position: &P) -> bool {
-        G::PositionIsConnected(&self.positions, position)
+    pub fn PositionIsConnected(&self, position: &P) -> bool {
+        self.positions.PositionIsConnected(position)
     }
-    fn VisiblePositionOfPlain(&self, position: &P) -> Option<P> {
-        G::VisiblePositionOfPlain(&self.positions, position)
+    pub fn VisiblePositionOfPlain(&self, position: &P) -> Option<P> {
+        self.positions.VisiblePositionOfPlain(position)
     }
-    fn Empty(&self) -> S {
-        G::Empty(&self.positions)
+    pub fn Empty(&self) -> S {
+        self.positions.Empty()
     }
-    fn Collapse(&self, position: &P) -> S {
-        G::Collapse(&self.positions, position)
+    pub fn Collapse(&self, position: &P) -> S {
+        self.positions.Collapse(position)
     }
-    fn Build(&self, anchor: &P, focus: &P) -> S {
-        G::Build(&self.positions, anchor, focus)
+    pub fn Build(&self, anchor: &P, focus: &P) -> S {
+        self.positions.Build(anchor, focus)
     }
-    fn WithBaseAndExtent(&self, selection: &S, anchor: &P, focus: &P) -> S {
-        G::WithBaseAndExtent(&self.positions, selection, anchor, focus)
+    pub fn WithBaseAndExtent(&self, selection: &S, anchor: &P, focus: &P) -> S {
+        self.positions.WithBaseAndExtent(selection, anchor, focus)
     }
-    fn VisibleSelection(&self, selection: &S) -> S {
-        G::VisibleSelection(&self.positions, selection)
+    pub fn VisibleSelection(&self, selection: &S) -> S {
+        self.positions.VisibleSelection(selection)
     }
-    fn ResetInvalidSelectionAfterEvent(&self, selection: &S) -> S {
-        G::ResetInvalidSelectionAfterEvent(&self.positions, selection)
+    pub fn ResetInvalidSelectionAfterEvent(&self, selection: &S) -> S {
+        self.positions.ResetInvalidSelectionAfterEvent(selection)
     }
-    fn RootUserSelectAllBounds(&self, node: &EventTargetRef) -> Option<(P, P)> {
-        G::RootUserSelectAllBounds(&self.positions, node)
+    pub fn RootUserSelectAllBounds(&self, node: &EventTargetRef) -> Option<(P, P)> {
+        self.positions.RootUserSelectAllBounds(node)
     }
-    fn NodeIsText(&self, node: &EventTargetRef) -> bool {
-        G::NodeIsText(&self.positions, node)
+    pub fn NodeIsText(&self, node: &EventTargetRef) -> bool {
+        self.positions.NodeIsText(node)
     }
-    fn PlainText(&self, selection: &S) -> Vec<u16> {
-        G::PlainText(&self.positions, selection)
+    pub fn PlainText(&self, selection: &S) -> Vec<u16> {
+        self.positions.PlainText(selection)
     }
-    fn ContainsOnlyWhitespaceAfterSimplifying(&self, text: &[u16]) -> bool {
-        G::ContainsOnlyWhitespaceAfterSimplifying(&self.positions, text)
+    pub fn ContainsOnlyWhitespaceAfterSimplifying(&self, text: &[u16]) -> bool {
+        self.positions.ContainsOnlyWhitespaceAfterSimplifying(text)
     }
-    fn IsLastPositionInEditableRoot(&self, position: &P, selection: &S) -> bool {
-        G::IsLastPositionInEditableRoot(&self.positions, position, selection)
+    pub fn IsLastPositionInEditableRoot(&self, position: &P, selection: &S) -> bool {
+        self.positions.IsLastPositionInEditableRoot(position, selection)
     }
-    fn SkipWhitespace(&self, position: &P) -> P {
-        G::SkipWhitespace(&self.positions, position)
+    pub fn SkipWhitespace(&self, position: &P) -> P {
+        self.positions.SkipWhitespace(position)
     }
-    fn DispatchSelectStart(&self, node: &EventTargetRef) -> NativeDispatchEventResult {
-        G::DispatchSelectStart(&self.positions, node)
+    pub fn DispatchSelectStart(&self, node: &EventTargetRef) -> NativeDispatchEventResult {
+        self.positions.DispatchSelectStart(node)
     }
-    fn InnerNode(&self, h: &H) -> Option<EventTargetRef> {
+    pub fn InnerNode(&self, h: &H) -> Option<EventTargetRef> {
         self.positions
             .targets
             .LiveTarget(*h.InnerNode()?)
     }
-    fn HasActivationBehavior(&self, n: &EventTargetRef) -> bool {
+    pub fn HasActivationBehavior(&self, n: &EventTargetRef) -> bool {
         self.NodeFact(n, |d, i| {
             d.PseudoElementFacts(i)
                 .is_some_and(|f| f.HasActivationBehavior())
         })
     }
-    fn IsPseudoElement(&self, n: &EventTargetRef) -> bool {
+    pub fn IsPseudoElement(&self, n: &EventTargetRef) -> bool {
         n.IsPseudoElement()
     }
-    fn TextAreaEmptyPlaceholderBreakEnabled(&self) -> bool {
+    pub fn TextAreaEmptyPlaceholderBreakEnabled(&self) -> bool {
         foundation::RuntimeEnabledFeatures::TextAreaEmptyPlaceholderBreakEnabled()
     }
-    fn EnclosingTextControlValueIsEmpty(&self, n: &EventTargetRef) -> Option<bool> {
+    pub fn EnclosingTextControlValueIsEmpty(&self, n: &EventTargetRef) -> Option<bool> {
         self.positions
             .targets
             .ReadNode(n, |d, i| {
@@ -393,26 +395,26 @@ impl SelectionGeometry<S, H> for FrameMouseSelection<'_> {
             })
             .flatten()
     }
-    fn RootEditableHasChildren(&self, n: &EventTargetRef) -> Option<bool> {
+    pub fn RootEditableHasChildren(&self, n: &EventTargetRef) -> Option<bool> {
         match self.Query(Q::RootEditableHasChildren(self.positions.NodeId(n)?))? {
             V::OptionalBoolean(v) => v,
             _ => None,
         }
     }
-    fn IsOverScrollbar(&self, h: &H) -> bool {
+    pub fn IsOverScrollbar(&self, h: &H) -> bool {
         h.GetScrollbar().is_some()
     }
-    fn IsOverLink(&self, h: &H) -> bool {
+    pub fn IsOverLink(&self, h: &H) -> bool {
         h.IsOverLink()
     }
-    fn IsUserNodeDraggable(&self, h: &H) -> bool {
+    pub fn IsUserNodeDraggable(&self, h: &H) -> bool {
         h.InnerNode()
             .map(|n| n.Id())
             .and_then(|id| self.Query(Q::NodeDraggable(id)))
             .is_some_and(|v| matches!(v, V::Boolean(true)))
     }
-    fn HitTestResultIsMisspelled(&self, h: &H, page_default: bool) -> bool {
-        let Some(p) = G::PositionOfHit(&self.positions, h, false) else {
+    pub fn HitTestResultIsMisspelled(&self, h: &H, page_default: bool) -> bool {
+        let Some(p) = self.positions.PositionOfHit(h, false) else {
             return false;
         };
         let focused = self
@@ -430,7 +432,7 @@ impl SelectionGeometry<S, H> for FrameMouseSelection<'_> {
         })
         .is_some_and(|v| matches!(v, V::Boolean(true)))
     }
-    fn SpellCheckMarkerGroupAtPosition(&self, p: &P) -> Option<(P, P)> {
+    pub fn SpellCheckMarkerGroupAtPosition(&self, p: &P) -> Option<(P, P)> {
         match self.Query(Q::MarkerGroup {
             position: p.value,
             owner: self.MarkerOwner(),
@@ -439,14 +441,14 @@ impl SelectionGeometry<S, H> for FrameMouseSelection<'_> {
             _ => None,
         }
     }
-    fn AnnotationAtHit(
+    pub fn AnnotationAtHit(
         &self,
         h: &H,
     ) -> Option<crate::core::editing::selection_hit_test::MarkerAnnotationType> {
         if h.InnerNode().is_none() || h.InnerNodeFrame().is_none() {
             return None;
         }
-        let p = G::PositionOfHit(&self.positions, h, false)?;
+        let p = self.positions.PositionOfHit(h, false)?;
         match self.Query(Q::Annotation {
             position: p.value,
             owner: self.MarkerOwner(),
@@ -457,12 +459,15 @@ impl SelectionGeometry<S, H> for FrameMouseSelection<'_> {
             _ => None,
         }
     }
-    fn URLElement(&self, h: &H) -> Option<EventTargetRef> {
+    pub fn IsOverAnnotation(&self, hit: &H) -> bool {
+        self.AnnotationAtHit(hit).is_some()
+    }
+    pub fn URLElement(&self, h: &H) -> Option<EventTargetRef> {
         self.positions
             .targets
             .LiveTarget(h.URLElement()?.AsNode())
     }
-    fn PositionIsDescendantOf(&self, p: &P, n: &EventTargetRef) -> bool {
+    pub fn PositionIsDescendantOf(&self, p: &P, n: &EventTargetRef) -> bool {
         let Some(anchor) = p.value.position.node_id else {
             return false;
         };
@@ -477,13 +482,13 @@ impl SelectionGeometry<S, H> for FrameMouseSelection<'_> {
             })
             .unwrap_or(false)
     }
-    fn ParentAnchoredPosition(&self, p: &P) -> Option<P> {
+    pub fn ParentAnchoredPosition(&self, p: &P) -> Option<P> {
         self.PositionQuery(Q::ParentAnchored(p.value))
     }
-    fn HasView(&self) -> bool {
+    pub fn HasView(&self) -> bool {
         self.view.HasView()
     }
-    fn ConvertRootPointToContents(&self, p: (f64, f64)) -> (f64, f64) {
+    pub fn ConvertRootPointToContents(&self, p: (f64, f64)) -> (f64, f64) {
         match self.view.ConvertFromRootFrame(p) {
             Some(p) => p,
             None => {
@@ -492,10 +497,10 @@ impl SelectionGeometry<S, H> for FrameMouseSelection<'_> {
             }
         }
     }
-    fn PositionRespectingEditingBoundary(&self, h: &H) -> Option<P> {
+    pub fn PositionRespectingEditingBoundary(&self, h: &H) -> Option<P> {
         let selection = self.CurrentVisible();
         let focus = selection.Focus()?;
-        let hit = G::PositionOfHit(&self.positions, h, false)?;
+        let hit = self.positions.PositionOfHit(h, false)?;
         let behavior = self.positions.settings.as_ref()?.editing_behavior;
         self.PositionQuery(Q::EditingBoundary {
             anchor: focus.value.position,
@@ -509,7 +514,7 @@ impl SelectionGeometry<S, H> for FrameMouseSelection<'_> {
             },
         })
     }
-    fn SelectionHasFocus(&self) -> bool {
+    pub fn SelectionHasFocus(&self) -> bool {
         self.positions.frame.PrepareEditing();
         let focused = self
             .positions
@@ -524,7 +529,7 @@ impl SelectionGeometry<S, H> for FrameMouseSelection<'_> {
         })
         .is_some_and(|v| matches!(v, V::Boolean(true)))
     }
-    fn PositionIsValid(&self, p: &P) -> bool {
+    pub fn PositionIsValid(&self, p: &P) -> bool {
         self.positions
             .Query(
                 crate::core::editing::editing_position_context::SelectionGeometryQuery::IsValid(
@@ -540,21 +545,21 @@ impl SelectionGeometry<S, H> for FrameMouseSelection<'_> {
                 )
             })
     }
-    fn PositionIsEquivalent(&self, a: &P, b: &P) -> bool {
+    pub fn PositionIsEquivalent(&self, a: &P, b: &P) -> bool {
         self.Query(Q::Equivalent(a.value.position, b.value.position))
             .is_some_and(|v| matches!(v, V::Boolean(true)))
     }
-    fn VisiblePosition(&self, p: &P) -> Option<P> {
-        G::VisiblePositionOfPlain(&self.positions, p)
+    pub fn VisiblePosition(&self, p: &P) -> Option<P> {
+        self.positions.VisiblePositionOfPlain(p)
     }
-    fn WithAffinityOf(&self, s: &S, p: &P) -> S {
+    pub fn WithAffinityOf(&self, s: &S, p: &P) -> S {
         let mut s = s.clone();
         if let Some(v) = s.value.as_mut() {
             v.affinity = p.value.affinity;
         }
         s
     }
-    fn ExpandWithGranularity(&self, s: &S, g: TextGranularity) -> S {
+    pub fn ExpandWithGranularity(&self, s: &S, g: TextGranularity) -> S {
         s.value
             .and_then(|selection| {
                 self.Query(Q::Expand {
@@ -571,57 +576,57 @@ impl SelectionGeometry<S, H> for FrameMouseSelection<'_> {
                 |s| self.positions.Selection(Some(s)),
             )
     }
-    fn EnclosingBlock(&self, n: &EventTargetRef) -> Option<EventTargetRef> {
+    pub fn EnclosingBlock(&self, n: &EventTargetRef) -> Option<EventTargetRef> {
         let V::Node(node) = self.Query(Q::EnclosingBlock(self.positions.NodeId(n)?))? else {
             return None;
         };
         self.positions.targets.ResolveTarget(node?)
     }
-    fn FirstPositionInNode(&self, n: &EventTargetRef) -> P {
+    pub fn FirstPositionInNode(&self, n: &EventTargetRef) -> P {
         self.PositionQuery(Q::FirstInNode(
             self.positions.NodeId(n).expect("live source node"),
         ))
         .expect("source node has first position")
     }
-    fn LastPositionInNode(&self, n: &EventTargetRef) -> P {
+    pub fn LastPositionInNode(&self, n: &EventTargetRef) -> P {
         self.PositionQuery(Q::LastInNode(
             self.positions.NodeId(n).expect("live source node"),
         ))
         .expect("source node has last position")
     }
-    fn PositionIterator(&self, p: &P) -> Box<dyn FlatPositionIterator<P> + '_> {
+    pub fn PositionIterator(&self, p: &P) -> MousePositionIterator<'_, 'scope> {
         let state = match self.Query(Q::IteratorStart(p.value)) {
             Some(V::Cursor(v)) => Some(v),
             _ => None,
         };
-        Box::new(MousePositionIterator {
+        MousePositionIterator {
             owner: self,
             state: RefCell::new(state),
             fallback: p.clone(),
-        })
+        }
     }
-    fn StartRespectingGranularity(&self, p: &P, g: TextGranularity) -> Option<P> {
+    pub fn StartRespectingGranularity(&self, p: &P, g: TextGranularity) -> Option<P> {
         self.PositionQuery(Q::Start(p.value, g))
     }
-    fn EndRespectingGranularity(&self, start: &P, p: &P, g: TextGranularity) -> Option<P> {
+    pub fn EndRespectingGranularity(&self, start: &P, p: &P, g: TextGranularity) -> Option<P> {
         self.PositionQuery(Q::End(start.value, p.value, g))
     }
-    fn PreviousPosition(&self, p: &P) -> Option<P> {
+    pub fn PreviousPosition(&self, p: &P) -> Option<P> {
         self.PositionQuery(Q::Previous(p.value))
     }
-    fn TextDistance(&self, a: &P, b: &P) -> usize {
-        G::PlainText(&self.positions, &G::Build(&self.positions, a, b)).len()
+    pub fn TextDistance(&self, a: &P, b: &P) -> usize {
+        self.positions.PlainText(&self.positions.Build(a, b)).len()
     }
-    fn AdjustAtBidiBoundary(&self, a: &P, b: &P) -> S {
+    pub fn AdjustAtBidiBoundary(&self, a: &P, b: &P) -> S {
         match self.Query(Q::AdjustBidi(a.value, b.value)) {
             Some(V::Selection(s)) => self.positions.Selection(s),
             _ => self.positions.Selection(None),
         }
     }
-    fn HandlePotentialSuggestionTap(&self, p: &P) {
+    pub fn HandlePotentialSuggestionTap(&self, p: &P) {
         self.Effect(self.HandlePotentialSuggestionTapAt(p.value))
     }
-    fn HitTestAtContentsPoint(&self, p: (f64, f64), m: bool) -> H {
+    pub fn HitTestAtContentsPoint(&self, p: (f64, f64), m: bool) -> H {
         use interaction_hit_testing::core::layout::{
             hit_test_location::HitTestLocation, hit_test_request::RequestType,
             hit_test_result::HitTestResultRequest,
@@ -644,7 +649,9 @@ impl SelectionGeometry<S, H> for FrameMouseSelection<'_> {
         }
     }
 }
-struct MousePositionIterator<'a, 'scope> {
+/// PositionIteratorAlgorithm<EditingInFlatTreeStrategy> (position_iterator.h)
+/// over the frame's resident position cursor.
+pub struct MousePositionIterator<'a, 'scope> {
     owner: &'a FrameMouseSelection<'scope>,
     state: RefCell<Option<MouseSelectionCursor>>,
     fallback: P,
@@ -659,14 +666,14 @@ impl MousePositionIterator<'_, '_> {
         };
     }
 }
-impl FlatPositionIterator<P> for MousePositionIterator<'_, '_> {
-    fn AtStart(&self) -> bool {
+impl MousePositionIterator<'_, '_> {
+    pub fn AtStart(&self) -> bool {
         self.state.borrow().as_ref().is_none_or(|c| c.at_start)
     }
-    fn AtEnd(&self) -> bool {
+    pub fn AtEnd(&self) -> bool {
         self.state.borrow().as_ref().is_none_or(|c| c.at_end)
     }
-    fn Position(&self) -> P {
+    pub fn Position(&self) -> P {
         self.state
             .borrow()
             .as_ref()
@@ -674,16 +681,16 @@ impl FlatPositionIterator<P> for MousePositionIterator<'_, '_> {
             .and_then(|p| self.owner.positions.Position(p))
             .unwrap_or_else(|| self.fallback.clone())
     }
-    fn Node(&self) -> Option<EventTargetRef> {
+    pub fn Node(&self) -> Option<EventTargetRef> {
         self.owner
             .positions
             .targets
             .ResolveTarget(self.state.borrow().as_ref()?.node?)
     }
-    fn Decrement(&mut self) {
+    pub fn Decrement(&mut self) {
         self.Step(false)
     }
-    fn Increment(&mut self) {
+    pub fn Increment(&mut self) {
         self.Step(true)
     }
 }

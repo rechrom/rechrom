@@ -5,7 +5,11 @@
 // The smaller call-scoped ports admit a gesture without manufacturing unused
 // drag, clipboard, spellcheck, or context-menu capabilities.
 use super::{
-    selection_controller::{FlatSelection, SelectionState},
+    frame_mouse_selection::FrameMouseSelection,
+    frame_selection_positions::{
+        FrameFlatSelection as S, FrameSelectionPosition as P, PointerHitResult as H,
+    },
+    selection_controller::SelectionState,
     set_selection_options::{CursorAlignOnScroll, SetSelectionOptions},
     text_granularity::TextGranularity,
 };
@@ -14,53 +18,15 @@ use interaction_event_dispatch::core::dom::events::{
 };
 use std::cell::{Cell, RefCell};
 
-pub trait GestureSelectionOwner<S: FlatSelection> {
-    fn IsAvailable(&self) -> bool;
-    fn Current(&self) -> S;
-    fn IsDirectional(&self) -> bool;
-    fn IsHandleVisible(&self) -> bool;
-    fn ShouldConsiderSelectionAsDirectional(&self) -> bool;
-    fn SetSelection(&self, selection: &S, options: SetSelectionOptions);
-    fn BindOriginalAnchorToCurrentContext(&self);
-}
-pub trait GestureSelectionGeometry<S: FlatSelection, H> {
-    fn InnerPossiblyPseudoNode(&self, hit: &H) -> Option<EventTargetRef>;
-    fn IsLiveLink(&self, hit: &H) -> bool;
-    fn HasLayoutObject(&self, node: &EventTargetRef) -> bool;
-    fn IsSelectable(&self, node: &EventTargetRef) -> bool;
-    fn IsEditable(&self, node: &EventTargetRef) -> bool;
-    fn NodeIsText(&self, node: &EventTargetRef) -> bool;
-    fn CanStartSelection(&self, node: &EventTargetRef) -> bool;
-    fn IsConnected(&self, node: &EventTargetRef) -> bool;
-    fn HasImage(&self, hit: &H) -> bool;
-    fn PositionOfHit(&self, hit: &H, zero_image_offset: bool) -> Option<S::Position>;
-    fn FirstPositionInOrBefore(&self, node: &EventTargetRef) -> Option<S::Position>;
-    fn Empty(&self) -> S;
-    fn Collapse(&self, position: &S::Position) -> S;
-    fn Build(&self, anchor: &S::Position, focus: &S::Position) -> S;
-    fn WithBaseAndExtent(&self, selection: &S, anchor: &S::Position, focus: &S::Position) -> S;
-    fn ExpandWithGranularity(&self, selection: &S, granularity: TextGranularity) -> S;
-    fn RootUserSelectAllBounds(&self, node: &EventTargetRef) -> Option<(S::Position, S::Position)>;
-    fn PlainText(&self, selection: &S) -> Vec<u16>;
-    fn ContainsOnlyWhitespaceAfterSimplifying(&self, text: &[u16]) -> bool;
-    fn IsLastPositionInEditableRoot(&self, position: &S::Position, selection: &S) -> bool;
-    fn SkipWhitespace(&self, position: &S::Position) -> S::Position;
-    fn ResetInvalidSelectionAfterEvent(&self, selection: &S) -> S;
-    fn VisibleSelection(&self, selection: &S) -> S;
-    fn PositionIsConnected(&self, position: &S::Position) -> bool;
-    fn VisiblePositionOfPlain(&self, position: &S::Position) -> Option<S::Position>;
-    fn DispatchSelectStart(&self, node: &EventTargetRef) -> DispatchEventResult;
-}
-
 /// Source fields, retained by the original SelectionController owner. Endpoints
 /// in this state are only the source's optional bidi anchor, never a selection.
-pub struct GestureSelectionState<P> {
+pub struct GestureSelectionState {
     pub selection_state: std::rc::Rc<Cell<SelectionState>>,
     pub original_anchor: std::rc::Rc<RefCell<Option<P>>>,
     pub mouse_down_was_single_click_on_caret: std::rc::Rc<Cell<bool>>,
     pub mouse_down_allows_multi_click: std::rc::Rc<Cell<bool>>,
 }
-impl<P> Default for GestureSelectionState<P> {
+impl Default for GestureSelectionState {
     fn default() -> Self {
         Self {
             selection_state: std::rc::Rc::new(Cell::new(SelectionState::kHaveNotStartedSelection)),
@@ -70,21 +36,14 @@ impl<P> Default for GestureSelectionState<P> {
         }
     }
 }
-pub struct GestureSelectionController<'a, S: FlatSelection, H, O: ?Sized, G: ?Sized> {
-    pub owner: &'a O,
-    pub geometry: &'a G,
+pub struct GestureSelectionController<'a, 's> {
+    pub owner: &'a FrameMouseSelection<'s>,
+    pub geometry: &'a FrameMouseSelection<'s>,
     pub selection_state: &'a Cell<SelectionState>,
-    pub original_anchor: &'a RefCell<Option<S::Position>>,
+    pub original_anchor: &'a RefCell<Option<P>>,
     pub prepared: &'a dyn super::selection_controller::PreparedSelectionGeometry,
-    pub marker: std::marker::PhantomData<H>,
 }
-impl<
-        S: FlatSelection,
-        H,
-        O: GestureSelectionOwner<S> + ?Sized,
-        G: GestureSelectionGeometry<S, H> + ?Sized,
-    > GestureSelectionController<'_, S, H, O, G>
-{
+impl GestureSelectionController<'_, '_> {
     fn ExpandUserSelectAll(&self, node: &EventTargetRef, selection: &S) -> S {
         if selection.IsNone() {
             return self.geometry.Empty();
@@ -319,70 +278,5 @@ impl<
         }
         self.SetCaretAtHitTestResult(hit);
         false
-    }
-}
-
-impl<S: FlatSelection, T: super::selection_controller::SelectionControllerOwner<S> + ?Sized>
-    GestureSelectionOwner<S> for T
-{
-    fn IsAvailable(&self) -> bool {
-        super::selection_controller::SelectionControllerOwner::IsAvailable(self)
-    }
-    fn Current(&self) -> S {
-        super::selection_controller::SelectionControllerOwner::Current(self)
-    }
-    fn IsDirectional(&self) -> bool {
-        super::selection_controller::SelectionControllerOwner::IsDirectional(self)
-    }
-    fn IsHandleVisible(&self) -> bool {
-        super::selection_controller::SelectionControllerOwner::IsHandleVisible(self)
-    }
-    fn ShouldConsiderSelectionAsDirectional(&self) -> bool {
-        super::selection_controller::SelectionControllerOwner::ShouldConsiderSelectionAsDirectional(
-            self,
-        )
-    }
-    fn SetSelection(&self, s: &S, o: SetSelectionOptions) {
-        super::selection_controller::SelectionControllerOwner::SetSelection(self, s, o)
-    }
-    fn BindOriginalAnchorToCurrentContext(&self) {
-        super::selection_controller::SelectionControllerOwner::BindOriginalAnchorToCurrentContext(
-            self,
-        )
-    }
-}
-macro_rules! delegate_geometry {
-    ($($name:ident($($arg:ident:$ty:ty),*) -> $ret:ty;)+)=>{$(fn $name(&self,$($arg:$ty),*)->$ret{super::selection_controller::SelectionGeometry::$name(self,$($arg),*)})+};
-}
-impl<S: FlatSelection, H, T: super::selection_controller::SelectionGeometry<S, H> + ?Sized>
-    GestureSelectionGeometry<S, H> for T
-{
-    delegate_geometry! {
-        InnerPossiblyPseudoNode(hit:&H)->Option<EventTargetRef>;
-        IsLiveLink(hit:&H)->bool;
-        HasLayoutObject(node:&EventTargetRef)->bool;
-        IsSelectable(node:&EventTargetRef)->bool;
-        IsEditable(node:&EventTargetRef)->bool;
-        NodeIsText(node:&EventTargetRef)->bool;
-        CanStartSelection(node:&EventTargetRef)->bool;
-        IsConnected(node:&EventTargetRef)->bool;
-        HasImage(hit:&H)->bool;
-        PositionOfHit(hit:&H,zero_image_offset:bool)->Option<S::Position>;
-        FirstPositionInOrBefore(node:&EventTargetRef)->Option<S::Position>;
-        Empty()->S;
-        Collapse(position:&S::Position)->S;
-        Build(anchor:&S::Position,focus:&S::Position)->S;
-        WithBaseAndExtent(selection:&S,anchor:&S::Position,focus:&S::Position)->S;
-        ExpandWithGranularity(selection:&S,granularity:TextGranularity)->S;
-        RootUserSelectAllBounds(node:&EventTargetRef)->Option<(S::Position,S::Position)>;
-        PlainText(selection:&S)->Vec<u16>;
-        ContainsOnlyWhitespaceAfterSimplifying(text:&[u16])->bool;
-        IsLastPositionInEditableRoot(position:&S::Position,selection:&S)->bool;
-        SkipWhitespace(position:&S::Position)->S::Position;
-        ResetInvalidSelectionAfterEvent(selection:&S)->S;
-        VisibleSelection(selection:&S)->S;
-        PositionIsConnected(position:&S::Position)->bool;
-        VisiblePositionOfPlain(position:&S::Position)->Option<S::Position>;
-        DispatchSelectStart(node:&EventTargetRef)->DispatchEventResult;
     }
 }
