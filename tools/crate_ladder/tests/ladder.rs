@@ -3680,11 +3680,9 @@ fn single_impl_traits_are_cited() {
         }
     }
 
-    // Temporary allowances: one implementation today, folding them needs
-    // lifetimes or a property-tree type family change (R14 P3 follow-ups).
+    // Temporary allowances: one implementation today, folding them needs a
+    // property-tree type family change (R14 P3 follow-ups).
     const ALLOWED: &[(&str, &str)] = &[
-        ("LayerTreeHost", "dyn erases HostImplTreeHostFacade's two invariant lifetimes; LayerTreeContext needs them"),
-        ("LayerTreeScrollbarRegistrationHost", "HostPictureRegistration needs a second lifetime on RegistrationParts"),
         ("FilterOperations", "type parameter of the PropertyTrees family shared by layerize and compositor_trees"),
         ("EffectTreeFilters", "type parameter of the PropertyTrees family shared by layerize and compositor_trees"),
     ];

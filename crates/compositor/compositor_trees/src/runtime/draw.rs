@@ -11,7 +11,7 @@ use compositor_input::input_types::ElementId;
 use compositor_layers::cc::layers::layer_impl::context::LayerImplOwner;
 use crate::cc::trees::layer_tree_impl::services::draw_host::LayerTreeDrawHost;
 use crate::cc::trees::layer_tree_impl::services::LayerTreeDrawState;
-use crate::cc::trees::layer_tree_impl::services::LayerTreeHost;
+use crate::cc::trees::layer_tree_host_impl::HostImplTreeHostFacade;
 use compositor_tree::property_types::BlendMode as SkBlendMode;
 use layerize_commit::property_tree_services::PropertyTreeFeatures;
 use layerize_commit::property_types::ViewTransitionElementResourceId;
@@ -256,7 +256,7 @@ pub struct DamageContext<'a> {
     tree: &'a LayerTreeImpl,
 }
 impl<'a> DamageContext<'a> {
-    pub fn new(tree: &'a LayerTreeImpl, _host: &'a dyn LayerTreeHost) -> Self {
+    pub fn new(tree: &'a LayerTreeImpl, _host: &'a HostImplTreeHostFacade<'_, '_>) -> Self {
         Self { tree }
     }
 }

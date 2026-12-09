@@ -54,7 +54,6 @@ use std::{
 
 pub(crate) struct HostFrameSinkCallbacks {
     endpoint: Arc<Mutex<FrameSinkEndpoint>>,
-    lifecycle: Arc<HostLifecycle>,
     task_runners: Arc<TaskRunnerServices>,
     commands: EngineTaskQueue,
 }
@@ -62,13 +61,11 @@ pub(crate) struct HostFrameSinkCallbacks {
 impl HostFrameSinkCallbacks {
     pub(crate) fn new(
         endpoint: Arc<Mutex<FrameSinkEndpoint>>,
-        lifecycle: Arc<HostLifecycle>,
         task_runners: Arc<TaskRunnerServices>,
         commands: EngineTaskQueue,
     ) -> Self {
         Self {
             endpoint,
-            lifecycle,
             task_runners,
             commands,
         }
@@ -151,15 +148,7 @@ impl HostImplResourceReturnServices for HostFrameSinkCallbacks {
     }
 }
 
-impl HostFrameSinkCallbackServices for HostFrameSinkCallbacks {
-    fn DelegateSetBeginFrameSource(
-        &mut self,
-        _delegate: compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplDelegateId,
-        source: Option<&Arc<dyn compositor_scheduler::scheduler_host::BeginFrameSource>>,
-    ) {
-        self.lifecycle.SetBeginFrameSource(source)
-    }
-}
+impl HostFrameSinkCallbackServices for HostFrameSinkCallbacks {}
 
 #[derive(Clone, Copy)]
 pub(crate) struct HostFrameSinkConfig {
@@ -202,7 +191,6 @@ impl HostFrameSinkServices {
             operations: FrameSinkOperationsHandle::new(endpoint.clone()),
             callbacks: HostFrameSinkCallbacks::new(
                 endpoint,
-                lifecycle.clone(),
                 task_runners,
                 commands.clone(),
             ),
@@ -269,15 +257,7 @@ impl HostImplResourceReturnServices for HostFrameSinkServices {
         self.callbacks.ContextSupportFlushPendingWork(provider)
     }
 }
-impl HostFrameSinkCallbackServices for HostFrameSinkServices {
-    fn DelegateSetBeginFrameSource(
-        &mut self,
-        delegate: HostImplDelegateId,
-        source: Option<&Arc<dyn compositor_scheduler::scheduler_host::BeginFrameSource>>,
-    ) {
-        self.callbacks.DelegateSetBeginFrameSource(delegate, source)
-    }
-}
+impl HostFrameSinkCallbackServices for HostFrameSinkServices {}
 
 static NEXT_POOL_ID: AtomicU64 = AtomicU64::new(1);
 impl HostImplGServices for HostFrameSinkServices {

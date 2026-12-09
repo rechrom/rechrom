@@ -147,9 +147,11 @@ impl HostImplFServices for ActivationServices {
         &mut self,
         _worker: HostImplContextProviderId,
     ) -> Box<RasterQueryQueue> {
-        panic!(
-            "GPU raster query requires an injected GPU context; CPU source branch never calls this"
-        )
+        // cc: std::make_unique<RasterQueryQueue>(worker_context_provider).
+        // The worker context stays with the GPU embedding that supplies it.
+        Box::new(RasterQueryQueue(Arc::new(
+            crate::cc::tiles::tile_manager::TileManagerRasterQueryQueue::new(),
+        )))
     }
     fn CreateSynchronousTaskGraphRunner(
         &mut self,

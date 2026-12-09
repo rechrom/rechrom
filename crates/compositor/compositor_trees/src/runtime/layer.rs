@@ -28,7 +28,7 @@ use crate::cc::trees::layer_tree_impl::services::LayerTreePictureContext;
 pub fn CreateLayerImpl(
     layer: &CompositorLayer,
     tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
-    c: &mut crate::cc::trees::layer_tree_impl::LayerTreeContext<'_>,
+    c: &mut crate::cc::trees::layer_tree_impl::LayerTreeContext<'_, '_, '_>,
 ) -> Box<CompositorLayer> {
     use crate::cc::trees::layer_tree_impl::services::LayerTreePictureContext;
     if let CompositorLayer::Picture(picture) = layer {

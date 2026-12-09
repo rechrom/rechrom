@@ -728,7 +728,7 @@
         fn RasterQueryCapability(
             &self,
             id: RasterQueryQueueId,
-        ) -> Arc<dyn crate::cc::tiles::tile_manager::TileManagerRasterQueryQueue> {
+        ) -> Arc<crate::cc::tiles::tile_manager::TileManagerRasterQueryQueue> {
             let query = self
                 .raster_queries
                 .as_deref()
@@ -1578,7 +1578,7 @@
         fn RasterQueryCapability(
             &self,
             id: RasterQueryQueueId,
-        ) -> Arc<dyn crate::cc::tiles::tile_manager::TileManagerRasterQueryQueue> {
+        ) -> Arc<crate::cc::tiles::tile_manager::TileManagerRasterQueryQueue> {
             Runtime::RasterQueryCapability(self, id)
         }
         fn RasterFlushCapability(

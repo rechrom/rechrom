@@ -50,9 +50,6 @@ pub(crate) enum HostLifecycleEffect {
     /// VideoFrameController::DidDrawFrame (layer_tree_host_impl.cc:3430-3432).
     /// Not wired: no video frame controller is registered with the Host.
     VideoFrameControllerDidDrawFrame,
-    SetBeginFrameSource {
-        source: Option<std::sync::Arc<dyn compositor_scheduler::scheduler_host::BeginFrameSource>>,
-    },
     ImageDecodeRequestFinished {
         request_id: i32,
         speculative: bool,
@@ -219,15 +216,6 @@ impl HostLifecycle {
     pub(crate) fn VideoFrameControllerDidDrawFrame(&self) {
         self.effects
             .Push(HostLifecycleEffect::VideoFrameControllerDidDrawFrame);
-    }
-
-    pub(crate) fn SetBeginFrameSource(
-        &self,
-        source: Option<&std::sync::Arc<dyn compositor_scheduler::scheduler_host::BeginFrameSource>>,
-    ) {
-        self.effects.Push(HostLifecycleEffect::SetBeginFrameSource {
-            source: source.cloned(),
-        });
     }
 
     pub(crate) fn ImageDecodeRequestFinished(

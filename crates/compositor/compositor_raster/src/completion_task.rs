@@ -39,12 +39,54 @@ impl RasterOriginTaskRunner for dyn compositor_values::task_runner::SequencedTas
     }
 }
 
-// cc::RasterQueryQueue (cc/raster/raster_query_queue.h) runs its queries on
-// the worker viz::RasterContextProvider, which only a GPU embedding supplies;
-// the CPU embedding creates none (LayerTreeHostImpl::CreateTileManagerResources).
-// Kept: embedder GPU service cc::RasterQueryQueue, impl by a GPU embedding (none yet)
-pub trait RasterQueryQueue: Send + Sync {
-    fn CheckRasterFinishedQueries(&self) -> bool;
+// Source: cc/raster/raster_query_queue.h (struct RasterQuery; the timing
+// fields are recorded by the GPU provider and omitted until it exists).
+// The GL query ids are written by GpuRasterBufferProvider, which this
+// embedding does not build yet (CPU raster only).
+#[derive(Clone, Debug, Default)]
+pub struct RasterQuery {
+    pub raster_duration_query_id: u32,
+    pub raster_start_query_id: u32,
+    pub depends_on_hardware_accelerated_jpeg_candidates: bool,
+    pub depends_on_hardware_accelerated_webp_candidates: bool,
+}
+
+// Source: cc/raster/raster_query_queue.h, raster_query_queue.cc.
+// The concrete cc class. LayerTreeHostImpl creates it only on the GPU raster
+// branch (layer_tree_host_impl.cc CreateTileManagerResources); only
+// GpuRasterBufferProvider appends to it, and its queries are read through the
+// worker viz::RasterContextProvider, which only a GPU embedding supplies.
+#[derive(Debug, Default)]
+pub struct RasterQueryQueue {
+    pending_raster_queries_: Mutex<std::collections::VecDeque<RasterQuery>>,
+}
+
+impl RasterQueryQueue {
+    // Source: RasterQueryQueue::RasterQueryQueue. The worker context
+    // provider stays with the GPU embedding that owns it.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    // Source: RasterQueryQueue::Append.
+    pub fn Append(&self, raster_query: RasterQuery) {
+        self.pending_raster_queries_
+            .lock()
+            .unwrap()
+            .push_back(raster_query);
+    }
+
+    // Source: RasterQueryQueue::CheckRasterFinishedQueries, its empty
+    // early-out. The rest reads each query through the worker
+    // RasterInterface, which exists only with a GPU embedding; without one
+    // nothing is appended.
+    pub fn CheckRasterFinishedQueries(&self) -> bool {
+        let pending = self.pending_raster_queries_.lock().unwrap();
+        if pending.is_empty() {
+            return false;
+        }
+        panic!("raster queries need the worker RasterContextProvider of a GPU embedding")
+    }
 }
 
 // cc::RasterBufferProvider::FlushTileRasterGraphiteCommands
@@ -137,7 +179,7 @@ where
 pub struct DidFinishRunningAllTilesTask<C, R: ?Sized> {
     completion_cb_: Mutex<Option<Box<dyn FnOnce(bool) + Send>>>,
     raster_buffer_provider_for_flush_: Option<Arc<dyn RasterCommandFlush>>,
-    pending_raster_queries_: Option<Arc<dyn RasterQueryQueue>>,
+    pending_raster_queries_: Option<Arc<RasterQueryQueue>>,
     task_runner_: Arc<R>,
     base_: TileTask<C>,
 }
@@ -148,7 +190,7 @@ where
 {
     pub fn new(
         task_runner: Arc<R>,
-        pending_raster_queries: Option<Arc<dyn RasterQueryQueue>>,
+        pending_raster_queries: Option<Arc<RasterQueryQueue>>,
         raster_buffer_provider: Option<Arc<dyn RasterCommandFlush>>,
         num_tile_tasks: usize,
         completion_cb: Box<dyn FnOnce(bool) + Send>,
@@ -250,13 +292,6 @@ mod tests {
         }
     }
 
-    struct TestQueryQueue;
-    impl RasterQueryQueue for TestQueryQueue {
-        fn CheckRasterFinishedQueries(&self) -> bool {
-            true
-        }
-    }
-
     #[derive(Default)]
     struct TestFlush {
         calls: AtomicUsize,
@@ -281,7 +316,7 @@ mod tests {
         let result_for_callback = Arc::clone(&result);
         let task = DidFinishRunningAllTilesTask::<(), _>::new(
             Arc::clone(&runner),
-            Some(Arc::new(TestQueryQueue)),
+            Some(Arc::new(RasterQueryQueue::new())),
             Some(flush.clone()),
             1,
             Box::new(move |pending| *result_for_callback.lock().unwrap() = Some(pending)),
@@ -297,7 +332,8 @@ mod tests {
         assert_eq!(flush.calls.load(Ordering::Relaxed), 1);
         assert_eq!(*result.lock().unwrap(), None);
         runner.tasks.lock().unwrap().pop().unwrap()();
-        assert_eq!(*result.lock().unwrap(), Some(true));
+        // An empty cc::RasterQueryQueue reports no pending queries.
+        assert_eq!(*result.lock().unwrap(), Some(false));
         finish_task(&task);
     }
 

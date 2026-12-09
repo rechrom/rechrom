@@ -1981,11 +1981,11 @@
     }
 
     // Borrow-only view of the actual tree for source cc204–211/227–238.
-    pub struct HostTreeView<'a, 'c> {
+    pub struct HostTreeView<'a, 'c, 'hf, 'hc> {
         tree: &'a LayerTreeImpl,
-        context: &'a LayerTreeContext<'c>,
+        context: &'a LayerTreeContext<'c, 'hf, 'hc>,
     }
-    impl<'a> HostTreeView<'a, '_> {
+    impl<'a> HostTreeView<'a, '_, '_, '_> {
         pub fn LayerById(&self, id: i32) -> Option<&crate::runtime::layer::CompositorLayer> {
             self.tree.LayerById(id)
         }

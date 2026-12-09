@@ -1364,9 +1364,11 @@ pub mod host_impl_chunk_g {
         pub speculative: bool,
     }
     // Source: cc/trees/layer_tree_frame_sink_client.h:33-45.
-    // Bind/detach get only this lexical client facade; they may not retain it. Native
-    // AsyncLayerTreeFrameSink synchronously calls SetBeginFrameSource while binding
-    // and detaching (cc/mojo_embedder/async_layer_tree_frame_sink.cc:128-134,162).
+    // Bind/detach get only this lexical client facade; they may not retain it.
+    // Native AsyncLayerTreeFrameSink hands its BeginFrameSource to the client
+    // while binding and detaching (cc/mojo_embedder/async_layer_tree_frame_sink.cc:
+    // 128-134,162); this embedding has no source (BeginFrames enter through
+    // CompositorEngine::BeginFrame), so no SetBeginFrameSource call exists.
     // The native owner stores only the typed weak registration identity for future
     // callbacks, never this facade or a HostImpl/Page pointer/reference.
     pub trait HostFrameSinkOperations {
@@ -1377,15 +1379,7 @@ pub mod host_impl_chunk_g {
         ) -> bool;
         fn DetachFromClient(&mut self, client: &mut crate::cc::trees::layer_tree_host_impl::HostImplLiveFrameSinkClient<'_>);
     }
-    pub trait HostFrameSinkCallbackServices:
-        HostImplResourceReturnServices
-    {
-        fn DelegateSetBeginFrameSource(
-            &mut self,
-            delegate: HostImplDelegateId,
-            source: Option<&std::sync::Arc<dyn compositor_scheduler::scheduler_host::BeginFrameSource>>,
-        );
-    }
+    pub trait HostFrameSinkCallbackServices: HostImplResourceReturnServices {}
     // Split actual native sink operation state from its independent callback
     // services. The callback facet exposes no full CpuHostServices interface, no
     // native owner copy, and no duplicate resource policy/state implementation.

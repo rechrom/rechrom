@@ -329,7 +329,6 @@ pub struct CpuHostServices {
     pub metadata: Box<dyn HostImplDServices>,
     pub task_runners: Box<dyn HostImplTaskRunnerServices>,
     pub resource_returns: Box<dyn HostImplResourceReturnServices>,
-    pub frame_sink_callbacks: Box<dyn HostFrameSinkCallbackServices>,
     pub draw: Box<dyn crate::cc::trees::layer_tree_impl::services::draw_host::LayerTreeDrawServices>,
     pub surface: Box<dyn compositor_layers::cc::layers::render_surface_impl::services::RenderSurfaceServices>,
 }
@@ -2844,18 +2843,7 @@ impl HostImplResourceReturnServices
             .ContextSupportFlushPendingWork(provider)
     }
 }
-impl HostFrameSinkCallbackServices
-    for CpuHostServices
-{
-    fn DelegateSetBeginFrameSource(
-        &mut self,
-        delegate: HostImplDelegateId,
-        source: Option<&std::sync::Arc<dyn compositor_scheduler::scheduler_host::BeginFrameSource>>,
-    ) {
-        self.frame_sink_callbacks
-            .DelegateSetBeginFrameSource(delegate, source)
-    }
-}
+impl HostFrameSinkCallbackServices for CpuHostServices {}
 impl
     crate::cc::trees::layer_tree_impl::services::draw_host::LayerTreeDrawServices for CpuHostServices
 {

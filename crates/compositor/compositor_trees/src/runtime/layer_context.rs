@@ -468,9 +468,10 @@ use crate::cc::layers::scrollbar_layer_impl_base::ScrollbarLayerImplBase;
 use crate::cc::trees::layer_tree_impl::{CurrentScrollbarInitializationClient, ScrollbarLayerIds};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub struct RegistrationParts<'a> {
+// 'r is the registration projection's own (invariant) field lifetime.
+pub struct RegistrationParts<'a, 'r> {
     pub remaining: crate::cc::layers::layer_collections::LayerStorageRemaining<'a>,
-    pub host: &'a mut dyn LayerTreeScrollbarRegistrationHost,
+    pub host: &'a mut crate::cc::trees::layer_tree_host_impl::HostPictureRegistration<'r>,
     pub current_identity: usize,
 }
 /// Independent mutable leaves consumed while native controller constructors
@@ -538,7 +539,7 @@ impl<E> ScrollbarOpacityContext for LayerContextTree<'_, E> {
     }
 }
 impl ScrollbarRegistrationContext
-    for LayerContextTree<'_, RegistrationParts<'_>>
+    for LayerContextTree<'_, RegistrationParts<'_, '_>>
 {
     fn IsActiveTree(&self) -> bool {
         self.read_host.IsActiveTree(self.fields.id)
@@ -608,7 +609,7 @@ impl ScrollbarRegistrationContext
     }
 }
 impl ScrollbarLayerImplTree
-    for LayerContextTree<'_, RegistrationParts<'_>>
+    for LayerContextTree<'_, RegistrationParts<'_, '_>>
 {
     fn UnregisterScrollbar(&mut self, layer: &mut ScrollbarLayerImplBase) {
         crate::cc::trees::layer_tree_impl::UnregisterScrollbarWithContext(layer, self)
@@ -624,17 +625,17 @@ impl ScrollbarLayerImplTree
     }
 }
 
-pub struct FullLayerContext<'a> {
-    pub tree: LayerContextTree<'a, RegistrationParts<'a>>,
+pub struct FullLayerContext<'a, 'r> {
+    pub tree: LayerContextTree<'a, RegistrationParts<'a, 'r>>,
     pub services: &'a mut dyn LayerImplServices,
     pub tiling: &'a mut dyn PictureLayerImplTilingEnvironment,
 }
-impl PictureLayerReadContext for FullLayerContext<'_> {
+impl PictureLayerReadContext for FullLayerContext<'_, '_> {
     fn IsRecycleTree(&self) -> bool {
         self.tree.IsRecycleTree()
     }
 }
-impl LayerTreePictureContext for FullLayerContext<'_> {
+impl LayerTreePictureContext for FullLayerContext<'_, '_> {
     fn WithPicture<Output>(
         &mut self,
         callback: impl FnOnce(&mut PictureLayerImplContext<'_>) -> Output,
@@ -647,7 +648,7 @@ impl LayerTreePictureContext for FullLayerContext<'_> {
     }
 }
 impl
-    LayerTreeLayerContext for FullLayerContext<'_>
+    LayerTreeLayerContext for FullLayerContext<'_, '_>
 {
     fn RegisterScrollbar(&mut self, layer: &mut crate::cc::layers::scrollbar_layer_impl_base::ScrollbarLayerImplBase) {
         self.tree.RegisterScrollbar(layer)
@@ -688,9 +689,9 @@ impl
 /// factory performs field projection only; source decisions remain canonical.
 pub fn WithLayerContext<Output>(
     tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
-    tree_context: &mut crate::cc::trees::layer_tree_impl::LayerTreeContext<'_>,
+    tree_context: &mut crate::cc::trees::layer_tree_impl::LayerTreeContext<'_, '_, '_>,
     id: i32,
-    callback: impl FnOnce(&mut crate::runtime::layer::CompositorLayer, &mut crate::runtime::layer_context::FullLayerContext<'_>) -> Output,
+    callback: impl FnOnce(&mut crate::runtime::layer::CompositorLayer, &mut crate::runtime::layer_context::FullLayerContext<'_, '_>) -> Output,
 ) -> Output {
     let (layers, mut fields) = tree.SplitLayerTreeFields();
     let selected = fields.id;
@@ -733,9 +734,9 @@ pub fn WithLayerContext<Output>(
 
 pub fn WithDetachedLayerContext<Output>(
     tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
-    tree_context: &mut crate::cc::trees::layer_tree_impl::LayerTreeContext<'_>,
+    tree_context: &mut crate::cc::trees::layer_tree_impl::LayerTreeContext<'_, '_, '_>,
     layer: &mut crate::runtime::layer::CompositorLayer,
-    callback: impl FnOnce(&mut crate::runtime::layer::CompositorLayer, &mut crate::runtime::layer_context::FullLayerContext<'_>) -> Output,
+    callback: impl FnOnce(&mut crate::runtime::layer::CompositorLayer, &mut crate::runtime::layer_context::FullLayerContext<'_, '_>) -> Output,
 ) -> Output {
     let (layers, mut fields) = tree.SplitLayerTreeFields();
     let selected = fields.id;
@@ -780,13 +781,13 @@ pub fn WithDetachedLayerContext<Output>(
 pub fn WithLayerSyncContext<Output>(
     source: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
     target: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
-    tree_context: &mut crate::cc::trees::layer_tree_impl::LayerTreeContext<'_>,
+    tree_context: &mut crate::cc::trees::layer_tree_impl::LayerTreeContext<'_, '_, '_>,
     id: i32,
     callback: impl FnOnce(
         &mut crate::runtime::layer::CompositorLayer,
         &crate::runtime::layer_context::SourceContext<'_>,
         &mut crate::runtime::layer::CompositorLayer,
-        &mut crate::runtime::layer_context::FullLayerContext<'_>,
+        &mut crate::runtime::layer_context::FullLayerContext<'_, '_>,
     ) -> Output,
 ) -> Output {
     let (source_layers, mut source_fields) = source.SplitLayerTreeFields();
@@ -841,7 +842,7 @@ pub fn WithLayerSyncContext<Output>(
 /// no selected layer yet. They do not acquire scroll/registration capability.
 pub fn WithLayerImplContext<Output>(
     tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
-    tree_context: &mut crate::cc::trees::layer_tree_impl::LayerTreeContext<'_>,
+    tree_context: &mut crate::cc::trees::layer_tree_impl::LayerTreeContext<'_, '_, '_>,
     callback: impl FnOnce(LayerTreeId, &mut LayerImplContext<'_>) -> Output,
 ) -> Output {
     let (layers, mut fields) = tree.SplitLayerTreeFields();

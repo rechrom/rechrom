@@ -1107,9 +1107,6 @@ impl EngineAssembly {
             } => self
                 .scheduler
                 .OnDrawForLayerTreeFrameSink(resourceless, skip, &mut self.core),
-            E::SetBeginFrameSource { source, .. } => {
-                self.scheduler.SetBeginFrameSource(source, &mut self.core)
-            }
             E::ClearHistory { .. } => self.scheduler.ClearHistory(&mut self.core),
             E::ReturnResource { resource, .. } => {
                 let _query = self

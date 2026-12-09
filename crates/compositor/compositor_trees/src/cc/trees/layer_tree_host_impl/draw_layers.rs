@@ -230,7 +230,7 @@
             // The source virtual Picture callback needs the same actual tree,
             // tiling and services. Complete that call before borrowing the layer
             // again for the subsequent Viz transport query.
-            let mut notify = |tree: &mut LayerTreeImpl, c: &mut LayerTreeContext<'_>| {
+            let mut notify = |tree: &mut LayerTreeImpl, c: &mut LayerTreeContext<'_, '_, '_>| {
                 crate::runtime::layer_context::WithPictureLayersContext(tree, c.host, |storage, picture_context| {
                     let Some(layer) = storage.LayerByIdMut(tile.layer_id()) else {
                         return false;

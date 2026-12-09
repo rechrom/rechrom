@@ -90,7 +90,7 @@ fn AccumulateInvalidatedArea(
     }
 }
 // Source: cc/trees/layer_tree_host_impl.cc:204-211
-fn IsMobileOptimized(tree: &generate_frame::HostTreeView<'_, '_>) -> bool {
+fn IsMobileOptimized(tree: &generate_frame::HostTreeView<'_, '_, '_, '_>) -> bool {
     mobile_optimized_viewport_util::IsMobileOptimized(
         tree.min_page_scale_factor(),
         tree.max_page_scale_factor(),
@@ -110,7 +110,7 @@ fn DidVisibilityChange(services: &(impl HostImplDebugServices + ?Sized), id: u64
 }
 // Source: cc/trees/layer_tree_host_impl.cc:227-238
 fn PopulateMetadataContentColorUsage(
-    tree: &generate_frame::HostTreeView<'_, '_>,
+    tree: &generate_frame::HostTreeView<'_, '_, '_, '_>,
     frame: &crate::cc::trees::frame_data::FrameData,
     metadata: &mut viz_common::compositor_frame_metadata::CompositorFrameMetadata<viz_common::SoftwareMetadataValues>,
 ) {
@@ -2980,7 +2980,7 @@ impl LayerTreeHostImpl {
         element_id: ElementId,
         tree: Option<&mut LayerTreeImpl>,
         scroll_offset: &PointF,
-        context: &mut LayerTreeContext<'_>,
+        context: &mut LayerTreeContext<'_, '_, '_>,
     ) {
         let Some(tree) = tree else {
             return;
@@ -4697,7 +4697,7 @@ impl LayerTreeHostImpl {
         context: &mut HostImplContext<'_>,
         callback: impl FnOnce(
             &'a mut LayerTreeImpl,
-            &mut crate::cc::trees::layer_tree_impl::LayerTreeContext<'_>,
+            &mut crate::cc::trees::layer_tree_impl::LayerTreeContext<'_, '_, '_>,
         ) -> SkRegion,
     ) -> SkRegion {
         let HostImplRuntimeParts {
@@ -4739,7 +4739,7 @@ impl LayerTreeHostImpl {
         context: &mut HostImplContext<'_>,
         callback: impl FnOnce(
             &'a mut LayerTreeImpl,
-            &mut crate::cc::trees::layer_tree_impl::LayerTreeContext<'_>,
+            &mut crate::cc::trees::layer_tree_impl::LayerTreeContext<'_, '_, '_>,
         ) -> SkRegion,
     ) -> SkRegion {
         let HostImplRuntimeParts {
@@ -4781,7 +4781,7 @@ impl LayerTreeHostImpl {
         context: &mut HostImplContext<'_>,
         callback: impl FnOnce(
             &'a mut LayerTreeImpl,
-            &mut crate::cc::trees::layer_tree_impl::LayerTreeContext<'_>,
+            &mut crate::cc::trees::layer_tree_impl::LayerTreeContext<'_, '_, '_>,
         ) -> SkRegion,
     ) -> SkRegion {
         let HostImplRuntimeParts {
@@ -4822,7 +4822,7 @@ impl LayerTreeHostImpl {
         callback: impl FnOnce(
             &mut LayerTreeImpl,
             &mut LayerTreeImpl,
-            &mut crate::cc::trees::layer_tree_impl::LayerTreeContext<'_>,
+            &mut crate::cc::trees::layer_tree_impl::LayerTreeContext<'_, '_, '_>,
         ) -> SkRegion,
     ) -> SkRegion {
         let HostImplRuntimeParts {
@@ -7107,13 +7107,13 @@ fn ClearCachesForHost(
     }
 }
 
-// TreeHost forwarding status: complete (95 native callbacks + DrawServices live capability).
+// TreeHost status: complete (95 native callbacks + DrawServices live capability).
 // Source nonowning child-to-owner calls use synchronous selected-receiver
 // borrows; every state lookup addresses the original resident allocation.
-impl crate::cc::trees::layer_tree_impl::services::LayerTreeHost
-    for HostImplTreeHostFacade<'_, '_>
-{
-    fn DisconnectPictureTwin(
+// cc::LayerTreeHostImpl's methods that LayerTreeImpl calls through host_impl_
+// (LayerTreeContext::host). Concrete: one host class, as in cc.
+impl HostImplTreeHostFacade<'_, '_> {
+    pub fn DisconnectPictureTwin(
         &mut self,
         id: crate::cc::layers::picture_layer_impl::PictureLayerImplId,
     ) -> crate::cc::layers::picture_layer_impl::PictureLayerImplId {
@@ -7141,7 +7141,7 @@ impl crate::cc::trees::layer_tree_impl::services::LayerTreeHost
         }
         panic!("native PictureLayerImpl twin must belong to another resident tree")
     }
-    fn WithLayerContextParts(
+    pub fn WithLayerContextParts(
         &mut self,
         selected: LayerTreeId,
         callback: &mut dyn FnMut(
@@ -7149,7 +7149,7 @@ impl crate::cc::trees::layer_tree_impl::services::LayerTreeHost
             &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerTreeHost,
             &mut dyn compositor_layers::cc::layers::layer_impl::context::LayerImplServices,
             &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplTilingEnvironment,
-            &mut dyn crate::cc::trees::layer_tree_impl::services::LayerTreeScrollbarRegistrationHost,
+            &mut HostPictureRegistration<'_>,
         ),
     ) {
         let HostImplTreeHostFacade {
@@ -7216,142 +7216,142 @@ impl crate::cc::trees::layer_tree_impl::services::LayerTreeHost
             invoke!(None, None)
         }
     }
-    fn NewLayerTraceValue(&self) -> crate::runtime::host::TraceValue {
+    pub fn NewLayerTraceValue(&self) -> crate::runtime::host::TraceValue {
         self.context.services.NewHostTraceValueJSON()
     }
-    fn DrawServices(
+    pub fn DrawServices(
         &self,
     ) -> &dyn crate::cc::trees::layer_tree_impl::services::draw_host::LayerTreeDrawServices {
         self.context.services
     }
 
     // Source: cc/trees/layer_tree_impl.cc:2308,2345; injected tick clock.
-    fn MonotonicTimeNow(&self) -> TimeTicks {
+    pub fn MonotonicTimeNow(&self) -> TimeTicks {
         self.context.services.MonotonicTimeNow()
     }
     // Source: cc/trees/layer_tree_impl.h:860,910; native nonowning owner identity.
-    fn identity(&self) -> crate::cc::trees::layer_tree_impl::services::LayerTreeHostId {
+    pub fn identity(&self) -> crate::cc::trees::layer_tree_impl::services::LayerTreeHostId {
         *self.core.owner_id_
     }
     // Source: cc/trees/layer_tree_host_impl.cc:5518-5520.
-    fn GetTreePriority(&self) -> compositor_scheduler::services::TreePriority {
+    pub fn GetTreePriority(&self) -> compositor_scheduler::services::TreePriority {
         self.context
             .services
             .GlobalTileStateTreePriority(self.core.global_tile_state_)
     }
     // Source: cc/trees/layer_tree_host_impl.cc:6241-6243.
-    fn IsReadyToActivate(&self) -> bool {
+    pub fn IsReadyToActivate(&self) -> bool {
         self.context
             .services
             .IsReadyToActivate(*self.core.delegate_)
     }
     // Source: cc/trees/layer_tree_host_impl.cc:6245-6248.
-    fn RequestImplSideInvalidationForRerasterTiling(&mut self) {
+    pub fn RequestImplSideInvalidationForRerasterTiling(&mut self) {
         self.context
             .services
             .SetNeedsImplSideInvalidation(*self.core.delegate_, true);
     }
     // Source: cc/trees/layer_tree_host_impl.h:708-710.
-    fn global_tile_state(&self) -> &crate::cc::tiles::tile_priority::GlobalStateThatImpactsTilePriority {
+    pub fn global_tile_state(&self) -> &crate::cc::tiles::tile_priority::GlobalStateThatImpactsTilePriority {
         self.core.global_tile_state_
     }
     // Source: cc/trees/layer_tree_host_impl.h:862-864.
-    fn paint_worklet_tracker(&mut self) -> &mut crate::cc::trees::animated_paint_worklet_tracker::AnimatedPaintWorkletTracker {
+    pub fn paint_worklet_tracker(&mut self) -> &mut crate::cc::trees::animated_paint_worklet_tracker::AnimatedPaintWorkletTracker {
         self.core.paint_worklet_tracker_
     }
     // Source: cc/trees/layer_tree_host_impl.cc:4704-4706.
-    fn DrawTransform(&self) -> &layerize_commit::transform::Transform {
+    pub fn DrawTransform(&self) -> &layerize_commit::transform::Transform {
         self.core.external_transform_
     }
     // Source: cc/trees/layer_tree_host_impl.cc:6237-6239.
-    fn IsInSynchronousComposite(&self) -> bool {
+    pub fn IsInSynchronousComposite(&self) -> bool {
         self.context
             .services
             .IsInSynchronousComposite(*self.core.delegate_)
     }
     // Source: cc/trees/layer_tree_host_impl.h:335-337.
-    fn viewport_mobile_optimized(&self) -> bool {
+    pub fn viewport_mobile_optimized(&self) -> bool {
         *self.core.is_viewport_mobile_optimized_
     }
     // Source: cc/trees/layer_tree_host_impl.h:784.
-    fn ResetRequiresHighResToDraw(&mut self) {
+    pub fn ResetRequiresHighResToDraw(&mut self) {
         *self.core.requires_high_res_to_draw_ = false;
     }
     // Source: cc/trees/layer_tree_host_impl.h:785.
-    fn RequiresHighResToDraw(&self) -> bool {
+    pub fn RequiresHighResToDraw(&self) -> bool {
         *self.core.requires_high_res_to_draw_
     }
     // Source: cc/trees/layer_tree_host_impl.h:570.
-    fn max_texture_size(&self) -> i32 {
+    pub fn max_texture_size(&self) -> i32 {
         self.core.raster_caps_.max_texture_size
     }
     // Source: cc/trees/layer_tree_host_impl.h:719.
-    fn debug_state(&self) -> &crate::cc::debug::layer_tree_debug_state::LayerTreeDebugState {
+    pub fn debug_state(&self) -> &crate::cc::debug::layer_tree_debug_state::LayerTreeDebugState {
         self.core.debug_state_
     }
     // Source: cc/trees/layer_tree_host_impl.h:702-704.
-    fn resource_provider(&self) -> Option<&crate::runtime::host_owners::ClientResourceProvider> {
+    pub fn resource_provider(&self) -> Option<&crate::runtime::host_owners::ClientResourceProvider> {
         self.core.resource_provider_.as_deref()
     }
     // Source: cc/trees/layer_tree_host_impl.h:576.
-    fn tile_manager(&self) -> &crate::cc::tiles::tile_manager::TileManager {
+    pub fn tile_manager(&self) -> &crate::cc::tiles::tile_manager::TileManager {
         self.core.tile_manager_
     }
     // Source: cc/trees/layer_tree_host_impl.cc:3582-3586.
-    fn GetImageDecodeCache(&self) -> Option<&crate::runtime::host_owners::ImageDecodeCache> {
+    pub fn GetImageDecodeCache(&self) -> Option<&crate::runtime::host_owners::ImageDecodeCache> {
         self.core
             .image_decode_cache_holder_
             .as_ref()
             .map(|holder| holder.image_decode_cache())
     }
     // Source: cc/trees/layer_tree_host_impl.h:584-586.
-    fn image_animation_controller(&self) -> Option<&crate::cc::trees::image_animation_controller::ImageAnimationController> {
+    pub fn image_animation_controller(&self) -> Option<&crate::cc::trees::image_animation_controller::ImageAnimationController> {
         self.image_animation_controller_.as_deref()
     }
     // Source: cc/trees/layer_tree_host_impl.h:699.
-    fn frame_sorter(&self) -> &crate::runtime::host_owners::FrameSorter {
+    pub fn frame_sorter(&self) -> &crate::runtime::host_owners::FrameSorter {
         self.core.frame_sorter_
     }
     // Source: cc/trees/layer_tree_host_impl.h:700.
-    fn memory_history(&self) -> &crate::cc::resources::memory_history::MemoryHistory {
+    pub fn memory_history(&self) -> &crate::cc::resources::memory_history::MemoryHistory {
         self.core
             .memory_history_
             .as_deref()
             .expect("source dereferenced memory history")
     }
     // Source: cc/trees/layer_tree_host_impl.h:701.
-    fn debug_rect_history(&self) -> &crate::cc::trees::debug_rect_history::DebugRectHistory {
+    pub fn debug_rect_history(&self) -> &crate::cc::trees::debug_rect_history::DebugRectHistory {
         self.core
             .debug_rect_history_
             .as_deref()
             .expect("source dereferenced debug rect history")
     }
     // Source: cc/trees/layer_tree_host_impl.cc:3980-3985.
-    fn IsPinchGestureActive(&self) -> bool {
+    pub fn IsPinchGestureActive(&self) -> bool {
         self.input_delegate_
             .as_ref()
             .is_some_and(|input| input.pinch_gesture_active())
     }
     // Source: cc/trees/layer_tree_host_impl.cc:5522-5526.
-    fn CurrentBeginFrameArgs(&self) -> &compositor_scheduler::begin_frame::BeginFrameArgs {
+    pub fn CurrentBeginFrameArgs(&self) -> &compositor_scheduler::begin_frame::BeginFrameArgs {
         self.core
             .current_begin_frame_tracker_
             .DangerousMethodCurrentOrLast()
     }
     // Source: cc/trees/layer_tree_host_impl.cc:5528-5530.
-    fn CurrentBeginFrameInterval(&self) -> TimeDelta {
+    pub fn CurrentBeginFrameInterval(&self) -> TimeDelta {
         self.core.current_begin_frame_tracker_.Interval()
     }
     // Source: cc/trees/layer_tree_host_impl.h:768-770.
-    fn viewport_rect_for_tile_priority(&self) -> Rect {
+    pub fn viewport_rect_for_tile_priority(&self) -> Rect {
         *self.core.viewport_rect_for_tile_priority_
     }
     // Source: cc/trees/layer_tree_host_impl.h:578.
-    fn raster_caps(&self) -> &RasterCapabilities {
+    pub fn raster_caps(&self) -> &RasterCapabilities {
         self.core.raster_caps_
     }
     // Source: cc/trees/layer_tree_host_impl.cc:4274-4290.
-    fn SetNeedsRedraw(
+    pub fn SetNeedsRedraw(
         &mut self,
         receiver: &mut LayerTreeImpl,
         animation_only: bool,
@@ -7373,15 +7373,15 @@ impl crate::cc::trees::layer_tree_impl::services::LayerTreeHost
         QueuePinnedLatencyPromisesOnActiveTree(active, promises);
     }
     // Source: cc/trees/layer_tree_host_impl.cc:5921-5923.
-    fn EvictedUIResourcesExist(&self) -> bool {
+    pub fn EvictedUIResourcesExist(&self) -> bool {
         !self.core.evicted_ui_resources_.is_empty()
     }
     // Source: cc/trees/layer_tree_host_impl.h:716.
-    fn mutator_host(&self) -> &crate::runtime::input::MutatorHost {
+    pub fn mutator_host(&self) -> &crate::runtime::input::MutatorHost {
         self.core.mutator_host_
     }
     // Source: cc/trees/layer_tree_impl.cc:1525-1532; current manager's live bounds.
-    fn TopControlsShownRatioRange(&self) -> (f32, f32) {
+    pub fn TopControlsShownRatioRange(&self) -> (f32, f32) {
         let manager = self
             .browser_controls_offset_manager_
             .as_ref()
@@ -7389,7 +7389,7 @@ impl crate::cc::trees::layer_tree_impl::services::LayerTreeHost
         manager.TopControlsShownRatioRange()
     }
     // Source: cc/trees/layer_tree_impl.cc:1540-1547; current manager's live bounds.
-    fn BottomControlsShownRatioRange(&self) -> (f32, f32) {
+    pub fn BottomControlsShownRatioRange(&self) -> (f32, f32) {
         let manager = self
             .browser_controls_offset_manager_
             .as_ref()
@@ -7397,25 +7397,25 @@ impl crate::cc::trees::layer_tree_impl::services::LayerTreeHost
         manager.BottomControlsShownRatioRange()
     }
     // Source: cc/trees/layer_tree_host_impl.cc:1592-1594.
-    fn SetViewportDamage(&mut self, rect: Rect) {
+    pub fn SetViewportDamage(&mut self, rect: Rect) {
         self.core.viewport_damage_rect_.Union(rect);
     }
     // Source: cc/trees/layer_tree_host_impl.h:764.
-    fn external_viewport(&self) -> Rect {
+    pub fn external_viewport(&self) -> Rect {
         *self.core.external_viewport_
     }
     // Source: cc/trees/layer_tree_impl.cc:2150-2160.
-    fn IsActiveTree(&self, id: crate::cc::trees::layer_tree_impl::services::LayerTreeId) -> bool {
+    pub fn IsActiveTree(&self, id: crate::cc::trees::layer_tree_impl::services::LayerTreeId) -> bool {
         self.active_tree_.identity() == Some(id)
     }
-    fn IsPendingTree(&self, id: crate::cc::trees::layer_tree_impl::services::LayerTreeId) -> bool {
+    pub fn IsPendingTree(&self, id: crate::cc::trees::layer_tree_impl::services::LayerTreeId) -> bool {
         self.pending_tree_.identity() == Some(id)
     }
-    fn IsRecycleTree(&self, id: crate::cc::trees::layer_tree_impl::services::LayerTreeId) -> bool {
+    pub fn IsRecycleTree(&self, id: crate::cc::trees::layer_tree_impl::services::LayerTreeId) -> bool {
         self.recycle_tree_.identity() == Some(id)
     }
     // Source: cc/trees/layer_tree_host_impl.h:658-660; cc/trees/layer_tree_host_impl.cc:6155-6157.
-    fn IsSyncTree(&self, id: crate::cc::trees::layer_tree_impl::services::LayerTreeId) -> bool {
+    pub fn IsSyncTree(&self, id: crate::cc::trees::layer_tree_impl::services::LayerTreeId) -> bool {
         if self.core.settings_.commit_to_active_tree {
             self.IsActiveTree(id)
         } else {
@@ -7423,42 +7423,42 @@ impl crate::cc::trees::layer_tree_impl::services::LayerTreeHost
         }
     }
     // Source: cc/trees/layer_tree_host_impl.cc:2026-2028.
-    fn HasPendingTree(&self) -> bool {
+    pub fn HasPendingTree(&self) -> bool {
         self.pending_tree_.identity().is_some()
     }
     // Source: cc/trees/layer_tree_host_impl.h:656; native pointer-presence query.
-    fn HasRecycleTree(&self) -> bool {
+    pub fn HasRecycleTree(&self) -> bool {
         self.recycle_tree_.identity().is_some()
     }
     // Source: cc/trees/layer_tree_host_impl.h:439.
-    fn settings(&self) -> &crate::cc::trees::layer_tree_settings::LayerTreeSettings {
+    pub fn settings(&self) -> &crate::cc::trees::layer_tree_settings::LayerTreeSettings {
         self.core.settings_
     }
     // Source: cc/trees/layer_tree_settings.h:36-44; canonical settings feature query.
-    fn TreesInVizInClientProcess(&self) -> bool {
+    pub fn TreesInVizInClientProcess(&self) -> bool {
         self.core
             .settings_
             .TreesInVizInClientProcess(self.context.services.SettingsFeatures())
     }
-    fn TreeAnimationsInVizInVizProcess(&self) -> bool {
+    pub fn TreeAnimationsInVizInVizProcess(&self) -> bool {
         self.core
             .settings_
             .TreeAnimationsInVizInVizProcess(self.context.services.SettingsFeatures())
     }
     // Source: cc/trees/layer_tree_host_impl.h:567-569.
-    fn HasLayerTreeFrameSink(&self) -> bool {
+    pub fn HasLayerTreeFrameSink(&self) -> bool {
         self.core.layer_tree_frame_sink_.is_some()
     }
     // Source: cc/trees/layer_tree_impl.h:514-516; native host draw-mode state.
-    fn IsResourcelessSoftwareDraw(&self) -> bool {
+    pub fn IsResourcelessSoftwareDraw(&self) -> bool {
         *self.core.resourceless_software_draw_
     }
     // Source: cc/trees/layer_tree_host_impl.h:584-586.
-    fn HasImageAnimationController(&self) -> bool {
+    pub fn HasImageAnimationController(&self) -> bool {
         self.image_animation_controller_.is_some()
     }
     // Source: cc/trees/layer_tree_host_impl.cc:6250-6255.
-    fn RequestImplSideInvalidationForRasterInducingScroll(&mut self, id: ElementId) {
+    pub fn RequestImplSideInvalidationForRasterInducingScroll(&mut self, id: ElementId) {
         self.core
             .pending_invalidation_raster_inducing_scrolls_
             .insert(id);
@@ -7467,7 +7467,7 @@ impl crate::cc::trees::layer_tree_impl::services::LayerTreeHost
             .SetNeedsImplSideInvalidation(*self.core.delegate_, true);
     }
     // Source: cc/trees/layer_tree_host_impl.cc:3954-3958.
-    fn SetNeedsCommit(&mut self) {
+    pub fn SetNeedsCommit(&mut self) {
         RequestCommitForHost(
             self.core.settings_,
             *self.core.delegate_,
@@ -7476,34 +7476,34 @@ impl crate::cc::trees::layer_tree_impl::services::LayerTreeHost
         );
     }
     // Source: cc/trees/layer_tree_host_impl.cc:4512-4514.
-    fn ClearHistory(&mut self) {
+    pub fn ClearHistory(&mut self) {
         self.context
             .services
             .DelegateClearHistory(*self.core.delegate_);
     }
 
     // Source: cc/trees/layer_tree_impl.cc:3110-3111.
-    fn SelectionEdgeVisibilityUsesFullEdge(&self) -> bool {
+    pub fn SelectionEdgeVisibilityUsesFullEdge(&self) -> bool {
         self.context.services.SelectionEdgeVisibilityUsesFullEdge()
     }
     // Source: cc/trees/layer_tree_impl.cc:3343-3344.
-    fn ViewTransitionCaptureAndDisplay(&self) -> bool {
+    pub fn ViewTransitionCaptureAndDisplay(&self) -> bool {
         self.context.services.ViewTransitionCaptureAndDisplay()
     }
     // Source: cc/trees/layer_tree_impl.cc:3206-3209; host pointer resolves same external client identity.
-    fn GetVideoFrameControllerClient(&self) -> &crate::runtime::host_owners::VideoFrameControllerClient {
+    pub fn GetVideoFrameControllerClient(&self) -> &crate::runtime::host_owners::VideoFrameControllerClient {
         self.context
             .services
             .VideoFrameControllerClient(*self.core.owner_id_)
     }
     // Source: cc/trees/layer_tree_host_impl.h:712-714; native typed nonowning provider.
-    fn task_runner_provider(&self) -> &crate::runtime::host_owners::TaskRunnerProvider {
+    pub fn task_runner_provider(&self) -> &crate::runtime::host_owners::TaskRunnerProvider {
         self.context
             .services
             .TaskRunnerProvider(*self.core.task_runner_provider_)
     }
     // Source: cc/trees/layer_tree_host_impl.h:567-569.
-    fn WithLayerTreeFrameSink(&self, callback: &mut dyn FnMut(Option<&crate::runtime::frame_sink::FrameSink>)) {
+    pub fn WithLayerTreeFrameSink(&self, callback: &mut dyn FnMut(Option<&crate::runtime::frame_sink::FrameSink>)) {
         if let Some(sink) = *self.core.layer_tree_frame_sink_ {
             self.context
                 .services
@@ -7513,23 +7513,23 @@ impl crate::cc::trees::layer_tree_impl::services::LayerTreeHost
         }
     }
     // Source: cc/trees/layer_tree_impl.cc:2118-2120.
-    fn context_provider(&self) -> Option<&crate::runtime::host_owners::RasterContextProvider> {
+    pub fn context_provider(&self) -> Option<&crate::runtime::host_owners::RasterContextProvider> {
         self.core
             .layer_tree_frame_sink_
             .and_then(|sink| self.context.services.FrameSinkRasterContext(sink))
     }
     // Source: cc/trees/layer_tree_impl.cc:2750-2752,2788-2790,2826-2828,3043-3045.
-    fn IsCCSlimmingEnabled(&self) -> bool {
+    pub fn IsCCSlimmingEnabled(&self) -> bool {
         self.context.services.IsCCSlimmingEnabled()
     }
     // Source: cc/trees/layer_tree_impl.cc:2089-2092; native trace-only callback.
-    fn TraceDidActivateLayerTree(&self, source_frame_number: i32) {
+    pub fn TraceDidActivateLayerTree(&self, source_frame_number: i32) {
         self.context
             .services
             .TraceDidActivateLayerTree(*self.core.owner_id_, source_frame_number);
     }
     // Source: cc/trees/layer_tree_impl.cc:1203-1208; native diagnostics only.
-    fn MissingPropertyNodeForElementId(
+    pub fn MissingPropertyNodeForElementId(
         &self,
         mutation: crate::cc::trees::layer_tree_impl::PropertyMutation,
     ) {
@@ -7538,17 +7538,17 @@ impl crate::cc::trees::layer_tree_impl::services::LayerTreeHost
             .MissingPropertyNodeForElementId(mutation);
     }
     // Source: cc/trees/layer_tree_impl.cc:1085-1088; native trace-only callback.
-    fn TraceDelegatedInkMetadataPush(&self, metadata: &viz_common::compositor_frame_metadata::DelegatedInkMetadata) {
+    pub fn TraceDelegatedInkMetadataPush(&self, metadata: &viz_common::compositor_frame_metadata::DelegatedInkMetadata) {
         self.context
             .services
             .TraceDelegatedInkMetadataPush(metadata);
     }
     // Source: cc/trees/layer_tree_impl.cc:1983; native trace-only callback.
-    fn TraceLayersUpdatedCount(&self, count: usize) {
+    pub fn TraceLayersUpdatedCount(&self, count: usize) {
         self.context.services.TraceLayersUpdatedCount(count);
     }
     // Source: cc/trees/layer_tree_impl.cc:448-452; native trace-only callback.
-    fn TraceImageInvalidationCounts(
+    pub fn TraceImageInvalidationCounts(
         &self,
         no_images: usize,
         no_invalidation: usize,
@@ -7558,7 +7558,7 @@ impl crate::cc::trees::layer_tree_impl::services::LayerTreeHost
             .services
             .TraceImageInvalidationCounts(no_images, no_invalidation, invalidated);
     } // Source: cc/trees/layer_tree_impl.cc:2150-2160; native selected tree pointer.
-    fn ActiveTreeLayerById<'s>(
+    pub fn ActiveTreeLayerById<'s>(
         &'s self,
         receiver: &'s LayerTreeImpl,
         id: i32,
@@ -7567,7 +7567,7 @@ impl crate::cc::trees::layer_tree_impl::services::LayerTreeHost
             .Resolve(receiver)
             .and_then(|tree| tree.LayerById(id))
     }
-    fn PendingTreeLayerById<'s>(
+    pub fn PendingTreeLayerById<'s>(
         &'s self,
         receiver: &'s LayerTreeImpl,
         id: i32,
@@ -7577,7 +7577,7 @@ impl crate::cc::trees::layer_tree_impl::services::LayerTreeHost
             .and_then(|tree| tree.LayerById(id))
     }
     // Source: cc/trees/layer_tree_host_impl.cc:3968-3970.
-    fn OuterViewportScrollNode<'s>(
+    pub fn OuterViewportScrollNode<'s>(
         &'s self,
         receiver: &'s LayerTreeImpl,
     ) -> Option<&'s crate::cc::trees::scroll_node::ScrollNode> {
@@ -7587,7 +7587,7 @@ impl crate::cc::trees::layer_tree_impl::services::LayerTreeHost
             .OuterViewportScrollNode()
     }
     // Source: cc/trees/layer_tree_host_impl.cc:3987-3993; same canonical Input body.
-    fn GetActivelyScrollingType(
+    pub fn GetActivelyScrollingType(
         &self,
         receiver: &LayerTreeImpl,
     ) -> crate::cc::input::actively_scrolling_type::ActivelyScrollingType {
@@ -7601,7 +7601,7 @@ impl crate::cc::trees::layer_tree_impl::services::LayerTreeHost
         )
     }
     // Source: cc/trees/layer_tree_host_impl.cc:2009-2024,3492-3514.
-    fn GetMSAASampleCountForRaster(
+    pub fn GetMSAASampleCountForRaster(
         &self,
         receiver: &LayerTreeImpl,
         list: &crate::runtime::paint::ContentDisplayItemList,
@@ -7627,7 +7627,7 @@ impl crate::cc::trees::layer_tree_impl::services::LayerTreeHost
         )
     }
     // Source: cc/trees/layer_tree_host_impl.cc:1922-1932,1947-1968.
-    fn GetTargetColorParams(
+    pub fn GetTargetColorParams(
         &self,
         receiver: &LayerTreeImpl,
         usage: crate::cc::trees::layer_tree_host_impl::services::ContentColorUsage,
@@ -7656,7 +7656,7 @@ impl crate::cc::trees::layer_tree_impl::services::LayerTreeHost
         )
     }
     // Source: cc/trees/layer_tree_impl.cc:2212-2237; factory body stays canonical.
-    fn CreateScrollbarAnimationController(
+    pub fn CreateScrollbarAnimationController(
         &mut self,
         receiver: &mut LayerTreeImpl,
         id: ElementId,
@@ -7681,7 +7681,7 @@ impl crate::cc::trees::layer_tree_impl::services::LayerTreeHost
     }
     // Source: cc/trees/layer_tree_host_impl.cc:5433-5464. The controller and
     // native client aliases remain inside the synchronous source operation.
-    fn WithScrollbarAnimationController(
+    pub fn WithScrollbarAnimationController(
         &mut self,
         receiver: &mut LayerTreeImpl,
         id: ElementId,
@@ -7709,7 +7709,7 @@ impl crate::cc::trees::layer_tree_impl::services::LayerTreeHost
     // Source: cc/trees/layer_tree_host_impl.cc:788-799;
     // cc/trees/layer_tree_impl.cc:1947-1951. This map is the native owned output,
     // not a snapshot used to stand in for the resident trees.
-    fn UpdateImageAnimationStateFromDrivers(&mut self, receiver: &mut LayerTreeImpl) {
+    pub fn UpdateImageAnimationStateFromDrivers(&mut self, receiver: &mut LayerTreeImpl) {
         let drivers = GatherAnimatedImageDriverStateForTrees(
             self.active_tree_.Resolve(receiver).unwrap(),
             self.pending_tree_.Resolve(receiver),
@@ -7728,7 +7728,7 @@ impl crate::cc::trees::layer_tree_impl::services::LayerTreeHost
         );
     }
     // Source: cc/trees/layer_tree_host_impl.cc:1865-1878; sole shared source body.
-    fn DidModifyTilePriorities(&mut self, pending_update_tiles: bool) {
+    pub fn DidModifyTilePriorities(&mut self, pending_update_tiles: bool) {
         DidModifyTilePrioritiesForHost(
             self.core.settings_,
             self.core.tile_priorities_dirty_,
@@ -7739,10 +7739,10 @@ impl crate::cc::trees::layer_tree_impl::services::LayerTreeHost
         );
     }
     // Source: cc/trees/layer_tree_host_impl.cc:1587-1590; sole shared source body.
-    fn DidAnimateScrollOffset(&mut self) {
+    pub fn DidAnimateScrollOffset(&mut self) {
         DidAnimateScrollOffsetForHost(self.core.settings_, *self.core.delegate_, self.context);
     } // Source: cc/trees/layer_tree_host_impl.cc:4825-4830.
-    fn UpdateImageDecodingHints(
+    pub fn UpdateImageDecodingHints(
         &mut self,
         map: BTreeMap<
             compositor_layers::cc::trees::image_animation_controller::image_animation::PaintImageId,
@@ -7754,7 +7754,7 @@ impl crate::cc::trees::layer_tree_impl::services::LayerTreeHost
             .UpdateCheckerImageDecodingHints(self.core.tile_manager_, map);
     }
     // Source: cc/trees/layer_tree_host_impl.cc:2354-2359.
-    fn SetViewTransitionContentRect(
+    pub fn SetViewTransitionContentRect(
         &mut self,
         sequence: u32,
         id: &layerize_commit::property_types::ViewTransitionElementResourceId,
@@ -7768,7 +7768,7 @@ impl crate::cc::trees::layer_tree_impl::services::LayerTreeHost
         );
     }
     // Source: cc/trees/layer_tree_host_impl.cc:5898-5905.
-    fn ResourceIdForUIResource(
+    pub fn ResourceIdForUIResource(
         &self,
         id: crate::cc::trees::layer_tree_impl::services::UIResourceId,
     ) -> crate::cc::trees::layer_tree_impl::services::ResourceId {
@@ -7778,14 +7778,14 @@ impl crate::cc::trees::layer_tree_impl::services::LayerTreeHost
         )
     }
     // Source: cc/trees/layer_tree_host_impl.cc:5907-5913.
-    fn GetUIResourceSize(&self, id: crate::cc::trees::layer_tree_impl::services::UIResourceId) -> Size {
+    pub fn GetUIResourceSize(&self, id: crate::cc::trees::layer_tree_impl::services::UIResourceId) -> Size {
         self.core
             .ui_resource_map_
             .get(&id)
             .map_or(Size::default(), |data| data.size)
     }
     // Source: cc/trees/layer_tree_host_impl.cc:5915-5919.
-    fn IsUIResourceOpaque(&self, id: crate::cc::trees::layer_tree_impl::services::UIResourceId) -> bool {
+    pub fn IsUIResourceOpaque(&self, id: crate::cc::trees::layer_tree_impl::services::UIResourceId) -> bool {
         self.core
             .ui_resource_map_
             .get(&id)
@@ -7794,7 +7794,7 @@ impl crate::cc::trees::layer_tree_impl::services::LayerTreeHost
     }
     // Source: cc/trees/layer_tree_impl.cc:814-817. External mutator call; the
     // unsafe commit owner's handle is resolved synchronously by its owner.
-    fn PushMutatorPropertiesFrom(
+    pub fn PushMutatorPropertiesFrom(
         &mut self,
         unsafe_state: &crate::cc::trees::commit_state::ThreadUnsafeCommitState,
         trees: &crate::cc::trees::layer_tree_impl::services::MainPropertyTreesFor,
@@ -7805,7 +7805,7 @@ impl crate::cc::trees::layer_tree_impl::services::LayerTreeHost
     }
     // Source: cc/trees/property_tree.cc:1630-1631,1647; RenderSurfaceImpl is external
     // layer-owned state; the factory returns its unique native owner.
-    fn CreateRenderSurface(
+    pub fn CreateRenderSurface(
         &mut self,
         tree: crate::cc::trees::layer_tree_impl::services::LayerTreeId,
         id: ElementId,
@@ -7814,13 +7814,13 @@ impl crate::cc::trees::layer_tree_impl::services::LayerTreeHost
     }
     // Source: cc/trees/layer_tree_impl.cc:1438-1447. Process-scoped crash report
     // admission belongs to the external diagnostic sink, never a tree cache.
-    fn ReportUnexpectedOopifPageScaleOnce(&mut self, scale: f32) {
+    pub fn ReportUnexpectedOopifPageScaleOnce(&mut self, scale: f32) {
         self.context
             .services
             .ReportUnexpectedOopifPageScaleOnce(scale);
     }
     // Source: cc/trees/layer_tree_host_impl.cc:4520-4532.
-    fn ClearCaches(&mut self) {
+    pub fn ClearCaches(&mut self) {
         ClearCachesForHost(
             self.core.settings_,
             self.core.tile_manager_,
@@ -7832,10 +7832,10 @@ impl crate::cc::trees::layer_tree_impl::services::LayerTreeHost
     // Rust borrow spelling for cc/trees/layer_tree_impl.cc:989-1121: native
     // source and target are independent resident allocations. This callback is
     // invoked exactly once, synchronously, and no source borrow can escape.
-    fn WithBorrowedTree(
+    pub fn WithBorrowedTree(
         &mut self,
         source: &mut LayerTreeImpl,
-        callback: &mut dyn FnMut(&mut dyn crate::cc::trees::layer_tree_impl::services::LayerTreeHost),
+        callback: &mut dyn FnMut(&mut HostImplTreeHostFacade<'_, '_>),
     ) {
         let id = source.id;
         let mut source = Some(source);
@@ -7854,7 +7854,7 @@ impl crate::cc::trees::layer_tree_impl::services::LayerTreeHost
         callback(&mut host);
     }
     // Source: cc/trees/layer_tree_host_impl.cc:5611-5805; shared canonical UI body.
-    fn CreateUIResource(
+    pub fn CreateUIResource(
         &mut self,
         receiver: &LayerTreeImpl,
         id: crate::cc::trees::layer_tree_impl::services::UIResourceId,
@@ -7868,7 +7868,7 @@ impl crate::cc::trees::layer_tree_impl::services::LayerTreeHost
         );
     }
     // Source: cc/trees/layer_tree_host_impl.cc:5807-5836; shared canonical UI body.
-    fn DeleteUIResource(
+    pub fn DeleteUIResource(
         &mut self,
         receiver: &LayerTreeImpl,
         id: crate::cc::trees::layer_tree_impl::services::UIResourceId,
@@ -7877,7 +7877,7 @@ impl crate::cc::trees::layer_tree_impl::services::LayerTreeHost
         HostImplUIResourceState::new(&mut self.core, active).DeleteUIResource(id, self.context);
     }
     // Source: cc/trees/layer_tree_host_impl.cc:2393-2395.
-    fn OnCanDrawStateChangedForTree(&mut self, receiver: &LayerTreeImpl) {
+    pub fn OnCanDrawStateChangedForTree(&mut self, receiver: &LayerTreeImpl) {
         let active = self.active_tree_.Resolve(receiver);
         let can_draw = CanDrawForHost(
             self.core.layer_tree_frame_sink_,
@@ -7892,7 +7892,7 @@ impl crate::cc::trees::layer_tree_impl::services::LayerTreeHost
             .services
             .OnCanDrawStateChanged(*self.core.delegate_, can_draw);
     } // Source: cc/trees/layer_tree_host_impl.cc:5389-5408; shared source body.
-    fn RegisterScrollbarAnimationController(
+    pub fn RegisterScrollbarAnimationController(
         &mut self,
         receiver: &mut LayerTreeImpl,
         id: ElementId,
@@ -7914,7 +7914,7 @@ impl crate::cc::trees::layer_tree_impl::services::LayerTreeHost
         );
     }
     // Source: cc/trees/layer_tree_host_impl.cc:5410-5416.
-    fn DidRegisterScrollbarLayer(
+    pub fn DidRegisterScrollbarLayer(
         &mut self,
         receiver: &mut LayerTreeImpl,
         id: ElementId,
@@ -7935,7 +7935,7 @@ impl crate::cc::trees::layer_tree_impl::services::LayerTreeHost
         );
     }
     // Source: cc/trees/layer_tree_host_impl.cc:5418-5431; shared source bodies.
-    fn DidUnregisterScrollbarLayer(
+    pub fn DidUnregisterScrollbarLayer(
         &mut self,
         receiver: &mut LayerTreeImpl,
         id: ElementId,
@@ -7964,7 +7964,7 @@ impl crate::cc::trees::layer_tree_impl::services::LayerTreeHost
         );
     }
     // Source: cc/trees/layer_tree_host_impl.cc:5466-5472; canonical source policy.
-    fn OnPageScaleUpdated(&mut self, receiver: &mut LayerTreeImpl) {
+    pub fn OnPageScaleUpdated(&mut self, receiver: &mut LayerTreeImpl) {
         let active = self.active_tree_.ResolveMut(receiver).unwrap();
         let mut client = HostImplScrollbarClient {
             active_tree: active,
@@ -7982,26 +7982,26 @@ impl crate::cc::trees::layer_tree_impl::services::LayerTreeHost
         );
     } // Source: cc/trees/layer_tree_impl.cc:1621-1626. The target's actual source
       // callback body is shared with all narrower scroll/page-scale hosts.
-    fn PendingTreeDidUpdatePageScale(&mut self) {
+    pub fn PendingTreeDidUpdatePageScale(&mut self) {
         crate::cc::trees::layer_tree_impl::services::mutation::LayerTreeScaleHost::PendingTreeDidUpdatePageScale(&mut self.MutationHost());
     }
-    fn RecycleTreeDidUpdatePageScale(&mut self) {
+    pub fn RecycleTreeDidUpdatePageScale(&mut self) {
         crate::cc::trees::layer_tree_impl::services::mutation::LayerTreeScaleHost::RecycleTreeDidUpdatePageScale(&mut self.MutationHost());
     }
     // Source: cc/trees/layer_tree_impl.cc:271-280.
-    fn PendingTreeDidUpdateScrollOffset(&mut self, id: ElementId, pushed: bool) {
+    pub fn PendingTreeDidUpdateScrollOffset(&mut self, id: ElementId, pushed: bool) {
         crate::cc::trees::layer_tree_impl::services::mutation::LayerTreeScrollHost::PendingTreeDidUpdateScrollOffset(&mut self.MutationHost(),id,pushed);
     }
-    fn RecycleTreeDidUpdateScrollOffset(&mut self, id: ElementId, pushed: bool) {
+    pub fn RecycleTreeDidUpdateScrollOffset(&mut self, id: ElementId, pushed: bool) {
         crate::cc::trees::layer_tree_impl::services::mutation::LayerTreeScrollHost::RecycleTreeDidUpdateScrollOffset(&mut self.MutationHost(),id,pushed);
     }
     // Source: cc/trees/layer_tree_impl.cc:3294-3303. Canonical manager owns all
     // animation/reset decisions; the client only borrows resident siblings.
-    fn ResetBrowserControlsAnimations(&mut self, receiver: &mut LayerTreeImpl) {
+    pub fn ResetBrowserControlsAnimations(&mut self, receiver: &mut LayerTreeImpl) {
         self.WithControlsReceiver(receiver, |manager, client| manager.ResetAnimations(client));
     }
     // Source: cc/trees/layer_tree_impl.cc:1513-1519.
-    fn OnBrowserControlsParamsChanged(
+    pub fn OnBrowserControlsParamsChanged(
         &mut self,
         receiver: &mut LayerTreeImpl,
         animate_height_changes: bool,
@@ -8012,7 +8012,7 @@ impl crate::cc::trees::layer_tree_impl::services::LayerTreeHost
     }
     // Source: cc/trees/layer_tree_host_impl.cc:4708-4716. Source body is shared
     // with canonical manager callbacks; no controls state is reconstructed.
-    fn DidChangeBrowserControlsPosition(&mut self, receiver: &mut LayerTreeImpl) {
+    pub fn DidChangeBrowserControlsPosition(&mut self, receiver: &mut LayerTreeImpl) {
         self.WithControlsReceiver(receiver,|manager,client|crate::cc::input::browser_controls_offset_manager_client::BrowserControlsOffsetManagerClient::DidChangeBrowserControlsPosition(client,manager));
     }
 }
@@ -8847,11 +8847,12 @@ impl compositor_input::scrollbar_controller_boundary::ScrollbarRegistrationHost
         self.services.ScrollAnimationAbort(self.mutator, id)
     }
 }
-impl crate::cc::trees::layer_tree_impl::services::LayerTreeScrollbarRegistrationHost
-    for HostPictureRegistration<'_>
-{
+// The full-lifecycle LayerTreeImpl -> LayerTreeHostImpl scrollbar
+// registration calls; cc registration/map/opacity decisions remain in
+// canonical LTI, this resolves the actual current/rest storage.
+impl HostPictureRegistration<'_> {
     // Source: cc/trees/layer_tree_host_impl.cc:5410-5416.
-    fn DidRegisterScrollbarLayer(&mut self, id: ElementId, orientation: ScrollbarOrientation) {
+    pub fn DidRegisterScrollbarLayer(&mut self, id: ElementId, orientation: ScrollbarOrientation) {
         if let Some(input) = self.0.input_controller.as_deref_mut() {
             let mut effects = HostPictureRegistrationEffects {
                 owner: self.0.owner.clone(),
@@ -8862,7 +8863,7 @@ impl crate::cc::trees::layer_tree_impl::services::LayerTreeScrollbarRegistration
         }
     }
     // Source: cc/trees/layer_tree_host_impl.cc:5418-5431.
-    fn DidUnregisterScrollbarLayer(
+    pub fn DidUnregisterScrollbarLayer(
         &mut self,
         id: ElementId,
         orientation: ScrollbarOrientation,
@@ -8887,7 +8888,7 @@ impl crate::cc::trees::layer_tree_impl::services::LayerTreeScrollbarRegistration
         }
     }
     // Source: cc/trees/layer_tree_host_impl.cc:5389-5408.
-    fn RegisterScrollbarAnimationController(
+    pub fn RegisterScrollbarAnimationController(
         &mut self,
         id: ElementId,
         opacity: f32,
@@ -9655,7 +9656,7 @@ pub fn WithHostLayerContextParts(fields:crate::cc::trees::layer_tree_host_impl::
     &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerTreeHost,
     &mut dyn compositor_layers::cc::layers::layer_impl::context::LayerImplServices,
     &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplTilingEnvironment,
-    &mut dyn crate::cc::trees::layer_tree_impl::services::LayerTreeScrollbarRegistrationHost,
+    &mut HostPictureRegistration<'_>,
 ))
 {
     WithHostPictureParts(
@@ -10649,8 +10650,7 @@ pub fn ShutdownCpuResidentTree(
     let owner = host.owner_id_;
     let active = host.active_tree_.as_ref().map(|tree| tree.id) == Some(id);
     let shutdown = |tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
-                    tree_context: &mut crate::cc::trees::layer_tree_impl::LayerTreeContext<'_,
-    >| {
+                    tree_context: &mut crate::cc::trees::layer_tree_impl::LayerTreeContext<'_, '_, '_>| {
         let layers = tree.DetachLayers();
         tree.DestroyDetachedLayers(layers, tree_context);
         tree.FinishShutdownWithHost(owner, |_| active, || tree_context.host.MonotonicTimeNow());
