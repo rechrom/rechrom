@@ -114,7 +114,21 @@ fn pixels(page: &mut Page) -> Vec<u32> {
     pixels
 }
 
+/// The scroll offset and last cull-rect scroll position of the first
+/// scrolling fragment, read under the Document lease. Scroll and border-box
+/// sizes are the resident box's (`ViewScrollSize` / `ViewSize`); the slot's
+/// raw `scroll_size` / `size` fields are fixture-only.
 fn root_scroll_state(
+    page: &Page,
+) -> Option<(
+    layout::values::Offset,
+    Option<layout::values::Offset>,
+)> {
+    let _lease = page.LeaseLayoutDocument();
+    let fragments = page.CurrentFrame().unwrap().fragments.clone();
+    root_scroll_state_of(&fragments)
+}
+fn root_scroll_state_of(
     fragments: &layout::result::LayoutResultHandle,
 ) -> Option<(
     layout::values::Offset,
@@ -126,7 +140,7 @@ fn root_scroll_state(
         layout::values::Offset,
         Option<layout::values::Offset>,
     )> {
-        if node.paint.scroll_size.height > node.size.height
+        if node.ViewScrollSize().height > node.ViewSize().height
             && node.paint.LastCullRectUpdateScrollPosition().is_some()
         {
             return Some((
@@ -145,7 +159,7 @@ fn phased_wheel_refreshes_cull_projection_during_scroll() {
         use interaction::input_events::{Offset, WheelEvent, WheelPhase};
 
         let mut page = fixture("body{height:3000px}", "<div></div>", true);
-        let initial = root_scroll_state(&page.CurrentFrame().unwrap().fragments)
+        let initial = root_scroll_state(&page)
             .expect("root scroll fragment");
         page.Dispatch(&interaction::input_events::InputEvent::Wheel(WheelEvent {
             phase: WheelPhase::kBegan,
@@ -154,7 +168,7 @@ fn phased_wheel_refreshes_cull_projection_during_scroll() {
             ..Default::default()
         }))
         .unwrap();
-        let active = root_scroll_state(&page.CurrentFrame().unwrap().fragments).unwrap();
+        let active = root_scroll_state(&page).unwrap();
         assert!(active.0.y >= 700.0);
         assert_eq!(
             active.1,
@@ -169,7 +183,7 @@ fn phased_wheel_refreshes_cull_projection_during_scroll() {
             ..Default::default()
         }))
         .unwrap();
-        let ended = root_scroll_state(&page.CurrentFrame().unwrap().fragments).unwrap();
+        let ended = root_scroll_state(&page).unwrap();
         assert_eq!(ended.0, active.0);
         assert_eq!(
             ended.1, active.1,

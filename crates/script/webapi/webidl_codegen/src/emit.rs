@@ -1363,7 +1363,14 @@ impl Emitter<'_> {
             ("R::HostObjectRef".to_string(), Has(&o.ext, "RaisesException"))
         } else {
             let (res, _) = self.TypeOf(&o.ret, &view_reference);
-            (Self::RustType(&res), Has(&o.ext, "RaisesException"))
+            // A promise-returning operation turns every exception into a
+            // rejection (Web IDL 3.7.7 step 4; Blink's
+            // ExceptionToRejectPromiseScope), so its implementation may
+            // raise as a [RaisesException] member does.
+            (
+                Self::RustType(&res),
+                Has(&o.ext, "RaisesException") || matches!(o.ret, IdlType::Promise(_)),
+            )
         };
         let _ = writeln!(
             trait_methods,

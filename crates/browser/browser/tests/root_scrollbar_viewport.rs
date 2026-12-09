@@ -107,6 +107,23 @@ fn root_paint(
 ) -> &layout::result::FragmentPaintData {
     PaintFragmentCursor::FromHandle(fragments).PaintData()
 }
+/// The root LayoutView's vertical overflow-control painted opacity, read
+/// live from its resident scrollable area (`ViewScrollbars`) under the
+/// Document lease; the slot's `paint.scrollbars` field is fixture-only.
+fn root_vertical_thumb_opacity(page: &Page) -> Option<f32> {
+    let _lease = page.LeaseLayoutDocument();
+    let fragments = page.CurrentFrame().unwrap().fragments.clone();
+    root_paint(&fragments)
+        .ViewScrollbars()
+        .as_ref()
+        .and_then(|scrollbars| scrollbars.vertical.as_ref())
+        .map(|axis| axis.painted_opacity)
+}
+fn root_has_scrollbars(page: &Page) -> bool {
+    let _lease = page.LeaseLayoutDocument();
+    let fragments = page.CurrentFrame().unwrap().fragments.clone();
+    root_paint(&fragments).ViewScrollbars().is_some()
+}
 #[test]
 fn classic_vertical_overflow_reserves_root_gutter() {
     test_thread::run(|| {
@@ -132,16 +149,7 @@ fn overlay_vertical_overflow_keeps_root_width() {
 fn programmatic_scroll_refreshes_macos_painted_thumb_opacity() {
     test_thread::run(|| {
         let mut page = fixture("#fill{height:400px}", "<div id=fill></div>", true);
-        let before = page.CurrentFrame().unwrap().fragments.clone();
-        assert_eq!(
-            root_paint(&before)
-                .paint
-                .scrollbars
-                .as_ref()
-                .and_then(|scrollbars| scrollbars.vertical.as_ref())
-                .map(|axis| axis.painted_opacity),
-            Some(0.0)
-        );
+        assert_eq!(root_vertical_thumb_opacity(&page), Some(0.0));
         assert!(page
             .CurrentPaintArtifact()
             .unwrap()
@@ -153,16 +161,7 @@ fn programmatic_scroll_refreshes_macos_painted_thumb_opacity() {
         for _ in 0..4 {
             page.RunTask().unwrap();
         }
-        let after = page.CurrentFrame().unwrap().fragments.clone();
-        assert_eq!(
-            root_paint(&after)
-                .paint
-                .scrollbars
-                .as_ref()
-                .and_then(|scrollbars| scrollbars.vertical.as_ref())
-                .map(|axis| axis.painted_opacity),
-            Some(1.0)
-        );
+        assert_eq!(root_vertical_thumb_opacity(&page), Some(1.0));
         assert!(page
             .CurrentPaintArtifact()
             .unwrap()
@@ -460,7 +459,11 @@ fn body_propagation_mutation_updates_clip_and_retained_snapshots() {
             "document.body.setAttribute('style','overflow:visible')",
         );
         dimensions(&mut page, 285, 200);
-        assert_eq!(root_paint(&old).ViewScrollGeometry().1.unwrap().width, 300.0);
+        // A retained result handle is no frozen copy (AGENTS.md 1.7): its
+        // root fragment reads the resident LayoutView's live CSSOM client
+        // size (LayoutBox::ClientWidth), which the relayout changed.
+        let _lease = page.LeaseLayoutDocument();
+        assert_eq!(root_paint(&old).ViewScrollGeometry().1.unwrap().width, 285.0);
     });
 }
 #[test]
@@ -492,8 +495,7 @@ fn classic_scrollbars_relayout_wrapping_and_nested_client_size() {
             &mut page,
             "if(document.getElementById('wrap').getBoundingClientRect().height!==40)throw Error('narrow lines '+JSON.stringify(document.getElementById('wrap').getBoundingClientRect()))",
         );
-        let root = page.CurrentFrame().unwrap().fragments.clone();
-        assert!(root_paint(&root).paint.scrollbars.as_ref().is_some());
+        assert!(root_has_scrollbars(&page));
         check(
             &mut page,
             "document.getElementById('fill').setAttribute('style','height:100px')",
@@ -532,6 +534,9 @@ fn classic_root_canvas_background_reaches_compositor_with_matching_clip() {
                 "<div id=fill></div>",
                 false,
             );
+            // LayoutObject::IsDocumentElement / GetNode read the live node
+            // under the Document lease.
+            let lease = page.LeaseLayoutDocument();
             let frame = page.CurrentFrame().unwrap();
             let root = root_paint(&frame.fragments);
             let canvas = PaintFragmentCursor::FromHandle(&frame.fragments)
@@ -558,6 +563,8 @@ fn classic_root_canvas_background_reaches_compositor_with_matching_clip() {
                 expected,
                 "canvas export for {background}"
             );
+            drop(frame);
+            drop(lease);
             let mut pixels = vec![0; 300 * 200];
             page.PaintInto(
                 300,

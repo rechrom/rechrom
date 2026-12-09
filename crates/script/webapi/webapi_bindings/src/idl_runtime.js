@@ -246,6 +246,14 @@ function idlDOMString(value) {
   if (typeof value === 'symbol') throw new attributeTypeError('Cannot convert a Symbol value to a string');
   return attributeString(value);
 }
+// Web IDL 3.2.20 enumeration: ToString, then a TypeError when the string is
+// not one of the enumeration values (NativeValueTraits<IDLEnum>). `values`
+// is the generated literal list; it is scanned without Array.prototype.
+function idlEnumValue(string, values, prefix, type) {
+  for (let i = 0; i < values.length; i++) if (values[i] === string) return string;
+  throw new attributeTypeError(prefix + "The provided value '" + string +
+      "' is not a valid enum value of type " + type + '.');
+}
 function idlInterfaceValue(value, name, message) {
   if (!hasInterface(value, name)) throw new attributeTypeError(message);
   return value;
