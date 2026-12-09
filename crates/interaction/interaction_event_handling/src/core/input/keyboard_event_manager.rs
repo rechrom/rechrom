@@ -26,7 +26,7 @@ use interaction_event_dispatch::core::events::ui_event::AbstractViewRef;
 use interaction_event_dispatch::core::dom::events::event_dispatch_result::DispatchEventResult;
 use interaction_event_dispatch::core::dom::events::simulated_click_options::SimulatedClickCreationScope;
 use interaction_event_dispatch::core::events::keyboard_event::{
-    KeyboardEvent, KeyboardEventKeycodeConverter, KeyboardEventRef, KeyboardEventWindow,
+    KeyboardEvent, KeyboardEventRef, KeyboardEventWindow, KeycodeConverter,
 };
 use interaction_event_dispatch::core::events::ui_event::InputDeviceCapabilitiesRef;
 use interaction_event_dispatch::core::input::event_handling_util::ToWebInputEventResult;
@@ -390,15 +390,6 @@ impl KeyboardEventWindow for KeyboardDocument<'_> {
     }
 }
 
-// Source: keyboard_event_manager.cc:253-254; DOM string operation at 214-216.
-// Both services use their original Unicode/keycode implementation; UTF-16 is
-// kept intact (including unpaired surrogates) instead of a lossy UTF-8 model.
-// Kept: embedder service (the host's KeycodeConverter for the current event).
-pub trait KeyboardManagerKeycodeConverter: KeyboardEventKeycodeConverter {
-    fn IsDomKeyForModifier(&self, dom_key: u32) -> bool;
-    fn IsEscapeDomKey(&self, dom_key: u32) -> bool;
-    fn EventKeycodeConverter(&self) -> &dyn KeyboardEventKeycodeConverter;
-}
 
 // Source: keyboard_event_manager.cc:273-280. This is only the widget's typed
 // display-mode fact; the manager does not retain or drive a widget.
@@ -484,7 +475,7 @@ impl Drop for HandlingKeyEventScope<'_> {
 pub struct KeyboardEventManager<'scope> {
     frame_: Rc<dyn KeyboardFrame<'scope> + 'scope>,
     scroll_manager_: Rc<ScrollManager>,
-    keycodes_: Rc<dyn KeyboardManagerKeycodeConverter>,
+    keycodes_: Rc<KeycodeConverter>,
     state: Rc<KeyboardEventManagerState>,
 }
 
@@ -536,7 +527,7 @@ impl<'scope> KeyboardEventManager<'scope> {
     pub fn new(
         frame: Rc<dyn KeyboardFrame<'scope> + 'scope>,
         scroll_manager: Rc<ScrollManager>,
-        keycodes: Rc<dyn KeyboardManagerKeycodeConverter>,
+        keycodes: Rc<KeycodeConverter>,
     ) -> Self {
         Self::WithState(
             frame,
@@ -548,7 +539,7 @@ impl<'scope> KeyboardEventManager<'scope> {
     pub fn WithState(
         frame: Rc<dyn KeyboardFrame<'scope> + 'scope>,
         scroll_manager: Rc<ScrollManager>,
-        keycodes: Rc<dyn KeyboardManagerKeycodeConverter>,
+        keycodes: Rc<KeycodeConverter>,
         state: Rc<KeyboardEventManagerState>,
     ) -> Self {
         Self {
@@ -745,7 +736,7 @@ impl<'scope> KeyboardEventManager<'scope> {
             key,
             Some(document.DomWindow()),
             cancellable,
-            self.keycodes_.EventKeycodeConverter(),
+            &self.keycodes_,
         )))
     }
 

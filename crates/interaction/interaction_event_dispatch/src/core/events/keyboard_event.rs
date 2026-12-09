@@ -66,13 +66,9 @@ pub trait KeyboardEventWindow {
 }
 
 // Source: keyboard_event.cc:117-120
-// The embedding projects Chromium KeycodeConverter. KeyboardEvent supplies the
-// encoded DomCode/DomKey untouched; it does not maintain a second key mapping.
-// Kept: upward facet; the only impl lives in the interaction facade.
-pub trait KeyboardEventKeycodeConverter {
-    fn DomCodeToCodeString(&self, dom_code: i32) -> String;
-    fn DomKeyToKeyString(&self, dom_key: u32) -> String;
-}
+// ui::KeycodeConverter of the current key. KeyboardEvent supplies the encoded
+// DomCode/DomKey untouched; it does not maintain a second key mapping.
+pub use interaction_input::ui::events::keycodes::dom::keycode_converter::KeycodeConverter;
 
 // Source: keyboard_event.h:38-39,109-115
 pub struct KeyboardEvent {
@@ -97,7 +93,7 @@ impl KeyboardEvent {
         web_event: &WebKeyboardEvent,
         dom_window: Option<&dyn KeyboardEventWindow>,
         cancellable: bool,
-        keycodes: &dyn KeyboardEventKeycodeConverter,
+        keycodes: &KeycodeConverter,
     ) -> Self {
         Self::FromWebEvent(web_event, dom_window, cancellable, keycodes)
     }
@@ -148,7 +144,7 @@ impl KeyboardEvent {
         key: &WebKeyboardEvent,
         dom_window: Option<&dyn KeyboardEventWindow>,
         cancellable: bool,
-        keycodes: &dyn KeyboardEventKeycodeConverter,
+        keycodes: &KeycodeConverter,
     ) -> Self {
         let mut event = Self {
             ui_event_with_key_state: UIEventWithKeyState::new(

@@ -7,6 +7,86 @@
 // event. Pointer/gesture transactions can bind the same KeyboardEventManager
 // without inventing an empty keyboard event or discarding key identity.
 
+/// ui::KeycodeConverter as KeyboardEvent (keyboard_event.cc:117-120) and
+/// KeyboardEventManager (keyboard_event_manager.cc:253-254) read it, with the
+/// current host event's exact string pair.
+///
+/// The host boundary already carries the standardized UI Events `key` and
+/// `code` strings. `KeyEvent::ToWebEvent` converts those strings with
+/// Chromium's dom_code_data/dom_key_data values; this owner retains the exact
+/// inverse pair for the same WebKeyboardEvent. The source mapping also handles
+/// keys outside that event, so a mouse/gesture binding needs no fabricated key
+/// (`KeycodeConverter::default()`).
+// Source: ui/events/keycodes/dom/keycode_converter.cc:319-345,429-474.
+#[derive(Default)]
+pub struct KeycodeConverter {
+    dom_code: i32,
+    code: String,
+    dom_key: u32,
+    key: String,
+}
+
+impl KeycodeConverter {
+    /// The converter of one host key event: its WebKeyboardEvent's
+    /// `dom_code` / `dom_key` and the host's `code` / `key` strings.
+    pub fn new(dom_code: i32, code: String, dom_key: u32, key: String) -> Self {
+        Self {
+            dom_code,
+            code,
+            dom_key,
+            key,
+        }
+    }
+
+    // Source: keycode_converter.cc:319-345 (KeycodeConverter::DomCodeToCodeString).
+    pub fn DomCodeToCodeString(&self, dom_code: i32) -> String {
+        if dom_code != 0 && dom_code == self.dom_code {
+            self.code.clone()
+        } else {
+            DomCodeToCodeString(dom_code)
+        }
+    }
+
+    // Source: keycode_converter.cc:429-448 (KeycodeConverter::DomKeyToKeyString).
+    pub fn DomKeyToKeyString(&self, dom_key: u32) -> String {
+        if dom_key != 0 && dom_key == self.dom_key {
+            self.key.clone()
+        } else {
+            DomKeyToKeyString(dom_key)
+        }
+    }
+
+    // Source: keycode_converter.cc:462-474 (KeycodeConverter::IsDomKeyForModifier).
+    pub fn IsDomKeyForModifier(&self, dom_key: u32) -> bool {
+        const SYMBOLIC: u32 = 1 << 21;
+        matches!(
+            dom_key,
+            value if value == SYMBOLIC | 0x0101 // Accel
+                || value == SYMBOLIC | 0x0102 // Alt
+                || value == SYMBOLIC | 0x0103 // AltGraph
+                || value == SYMBOLIC | 0x0104 // CapsLock
+                || value == SYMBOLIC | 0x0105 // Control
+                || value == SYMBOLIC | 0x0106 // Fn
+                || value == SYMBOLIC | 0x0107 // FnLock
+                || value == SYMBOLIC | 0x0108 // Hyper
+                || value == SYMBOLIC | 0x0109 // Meta
+                || value == SYMBOLIC | 0x010a // NumLock
+                || value == SYMBOLIC | 0x010c // ScrollLock
+                || value == SYMBOLIC | 0x010d // Shift
+                || value == SYMBOLIC | 0x010e // Super
+                || value == SYMBOLIC | 0x010f // Symbol
+                || value == SYMBOLIC | 0x0110 // SymbolLock
+                || value == SYMBOLIC | 0x0111 // ShiftLevel5
+        )
+    }
+
+    /// `dom_key == ui::DomKey::ESCAPE` (dom_key_data.inc).
+    pub fn IsEscapeDomKey(&self, dom_key: u32) -> bool {
+        const CODEPOINT: u32 = 1 << 22;
+        dom_key == CODEPOINT | 0x001b
+    }
+}
+
 pub fn DomCodeToCodeString(code: i32) -> String {
     match code {
         0x000010 => "Hyper".into(),
