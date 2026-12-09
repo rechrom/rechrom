@@ -44,26 +44,9 @@ pub struct CpuPaintRecordImage {
     pub record_size: SizeF,
 }
 
-pub trait CpuPaintImageValue: Send + Sync {
-    /// The source PaintImage GetSwSkImage allocation, with actual premul pixels.
-    fn GetSwSkImage(&self, frame_index: usize) -> std::io::Result<Arc<Vec<u8>>>;
-    fn GetEncodedData(&self) -> Option<Arc<[u8]>>;
-    fn GetPaintRecord(&self) -> Option<CpuPaintRecordImage>;
-    fn stable_id(&self) -> super::image_metadata::PaintImageId;
-    fn ShouldAnimate(&self) -> bool;
-    fn IsLazyGenerated(&self) -> bool;
-    fn IsComplete(&self) -> bool;
-    fn IsMultipart(&self) -> bool;
-    fn size(&self) -> crate::geometry::Size;
-    fn animation_metadata(&self)
-        -> Option<&super::image_metadata::AnimatedImageMetadata>;
-    fn ContentColorUsage(&self) -> ContentColorUsage;
-    fn WorkletInput(&self) -> Option<&CpuWorkletInput>;
-    fn GetReinterpretAsSRGB(&self) -> bool;
-}
 #[derive(Clone)]
 pub struct CpuPaintImage(
-    pub Arc<dyn CpuPaintImageValue>,
+    pub Arc<super::image_values::PaintImageLease>,
     pub compositor_values::color_space::HostImageDecodingMode,
 );
 #[derive(Clone)]
@@ -138,18 +121,7 @@ impl CpuDrawImage {
 }
 /// Immutable native image-map allocation supplied by true Paint image analysis.
 /// All returned references belong to this allocation, without wrapper copies.
-pub trait CpuDiscardableImageMapValue: Send + Sync {
-    fn empty(&self) -> bool;
-    fn animated_images_metadata(
-        &self,
-    ) -> &BTreeMap<
-        super::image_metadata::PaintImageId,
-        super::image_metadata::AnimatedImageMetadata,
-    >;
-    fn GetRectsForImage(&self, id: super::image_metadata::PaintImageId) -> &[Rect];
-    fn GetDiscardableImagesInRect(&self, rect: &Rect) -> Vec<&CpuDrawImage>;
-}
-pub struct CpuDiscardableImageMap(pub Arc<dyn CpuDiscardableImageMapValue>);
+pub struct CpuDiscardableImageMap(pub Arc<super::discardable_image_map::CpuDiscardableImageMapOwner>);
 // Source: cc/paint/discardable_image_map.h:60-110 (the reads PictureLayerImpl
 // makes on its DiscardableImageMap).
 impl CpuDiscardableImageMap {
@@ -257,6 +229,7 @@ impl std::ops::DerefMut for CpuPaintFlags {
 }
 /// Pure value/image metadata and true Paint solid analysis only. Each query
 /// borrows the actual buffer. No tile/layerization/invalidation policy lives here.
+// Kept: PaintOpBuffer analysis and tracing under the embedder paint diagnostics (SkiaPaintDiagnostics), impl in layerize_layer_tree
 pub trait CpuPaintValueServices: Send + Sync {
     fn Metadata(&self, buffer: &CpuPaintOpBuffer) -> CpuBufferMetadata;
     fn AnalyzeAddedOp(

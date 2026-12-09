@@ -3,6 +3,7 @@
 use super::{CpuDrawImage, CpuFilterQuality, CpuPaintRecord, CpuWorkletInput};
 use compositor_values::shared_image_format::SharedImageFormat;
 
+// Kept: cc::DecodedDrawImage owned by the decode cache, impl in compositor and raster
 pub trait CpuDecodedImageLease: Send {
     fn size(&self) -> crate::geometry::Size;
     fn format(&self) -> &SharedImageFormat;
@@ -21,9 +22,11 @@ pub enum CpuScopedRasterResult {
     Record(CpuPaintRecord),
     Unavailable,
 }
+// Kept: cc::ImageProvider virtual, impl in cc_paint, compositor_trees and raster
 pub trait CpuImageProvider {
     fn GetRasterContent(&mut self, image: &CpuDrawImage) -> CpuScopedRasterResult;
 }
+// Kept: cc::PaintWorkletImageProvider over the impl-side worklet record map, impl in compositor_trees
 pub trait CpuWorkletImageProvider {
     fn GetPaintRecordResult(&mut self, input: &CpuWorkletInput) -> CpuScopedRasterResult;
 }

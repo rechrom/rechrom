@@ -1,7 +1,7 @@
 //! Actual immutable Paint image catalog lease. Stable identity and facts
 //! are read from the same allocation used by playback; no identity registry or
 //! animation/completion metadata projection is constructed.
-use super::{CpuPaintImage, CpuPaintImageValue, CpuPaintRecordImage, CpuWorkletInput, PaintRecord};
+use super::{CpuPaintImage, CpuPaintRecordImage, CpuWorkletInput, PaintRecord};
 use super::image_metadata::PaintImageId;
 use compositor_values::surface_id::ContentColorUsage;
 use std::sync::Arc;
@@ -36,14 +36,15 @@ impl std::fmt::Display for CpuPaintImageInputError {
     }
 }
 impl std::error::Error for CpuPaintImageInputError {}
-struct ImageLease {
+/// The PaintImage allocation (cc/paint/paint_image.h) over a Paint image resource.
+pub struct PaintImageLease {
     record: PaintRecord,
     catalog_index: usize,
     document_record: Option<CpuPaintRecordImage>,
     software_images: Vec<std::sync::OnceLock<Arc<Vec<u8>>>>,
     animation_metadata: Option<super::image_metadata::AnimatedImageMetadata>,
 }
-impl ImageLease {
+impl PaintImageLease {
     fn image(&self) -> &paint_input_types::layout_input::PaintImage {
         &self
             .record
@@ -205,7 +206,7 @@ impl CpuPaintImage {
             }
         };
         Ok(Self(
-            Arc::new(ImageLease {
+            Arc::new(PaintImageLease {
                 record: record.clone(),
                 catalog_index,
                 document_record,
@@ -220,12 +221,13 @@ impl CpuPaintImage {
         ))
     }
 }
-impl CpuPaintImageValue for ImageLease {
+// Source: cc/paint/paint_image.h.
+impl PaintImageLease {
     // Source boundary: cc/paint/paint_image.cc GetSwSkImage. Upload converts
     // straight RGBA once into Skia's native premultiplied N32. A decoder that
     // already published premultiplied pixels only needs native channel order.
     // OnceLock retains that SkImage-equivalent allocation.
-    fn GetSwSkImage(&self, frame_index: usize) -> std::io::Result<Arc<Vec<u8>>> {
+    pub fn GetSwSkImage(&self, frame_index: usize) -> std::io::Result<Arc<Vec<u8>>> {
         let software_image = self.software_images.get(frame_index).ok_or_else(|| {
             std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
@@ -262,50 +264,50 @@ impl CpuPaintImageValue for ImageLease {
             .clone())
     }
 
-    fn GetEncodedData(&self) -> Option<Arc<[u8]>> {
+    pub fn GetEncodedData(&self) -> Option<Arc<[u8]>> {
         self.image().encoded_data.clone()
     }
 
-    fn GetPaintRecord(&self) -> Option<CpuPaintRecordImage> {
+    pub fn GetPaintRecord(&self) -> Option<CpuPaintRecordImage> {
         self.document_record.clone()
     }
 
-    fn size(&self) -> crate::geometry::Size {
+    pub fn size(&self) -> crate::geometry::Size {
         crate::geometry::Size::new(self.image().width as i32, self.image().height as i32)
     }
-    fn animation_metadata(
+    pub fn animation_metadata(
         &self,
     ) -> Option<&super::image_metadata::AnimatedImageMetadata> {
         self.animation_metadata.as_ref()
     }
-    fn stable_id(&self) -> PaintImageId {
+    pub fn stable_id(&self) -> PaintImageId {
         self.image().paint_image_id
     }
-    fn ShouldAnimate(&self) -> bool {
+    pub fn ShouldAnimate(&self) -> bool {
         self.image()
             .ShouldAnimate()
             .expect("validated immutable animation facts")
     }
-    fn IsLazyGenerated(&self) -> bool {
+    pub fn IsLazyGenerated(&self) -> bool {
         self.image().IsLazyGenerated()
     }
-    fn IsComplete(&self) -> bool {
+    pub fn IsComplete(&self) -> bool {
         self.image()
             .IsComplete()
             .expect("validated immutable completion facts")
     }
-    fn IsMultipart(&self) -> bool {
+    pub fn IsMultipart(&self) -> bool {
         self.image()
             .IsMultipart()
             .expect("validated immutable multipart facts")
     }
-    fn ContentColorUsage(&self) -> ContentColorUsage {
+    pub fn ContentColorUsage(&self) -> ContentColorUsage {
         ContentColorUsage::kSRGB
     }
-    fn WorkletInput(&self) -> Option<&CpuWorkletInput> {
+    pub fn WorkletInput(&self) -> Option<&CpuWorkletInput> {
         None
     } // Actual producer variant is a bitmap, not a worklet.
-    fn GetReinterpretAsSRGB(&self) -> bool {
+    pub fn GetReinterpretAsSRGB(&self) -> bool {
         false
     } // Actual RGBA8 bitmap is already source sRGB.
 }

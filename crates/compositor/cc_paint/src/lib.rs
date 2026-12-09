@@ -31,6 +31,7 @@ pub mod image_metadata;
 pub mod image_provider;
 pub use image_provider::*;
 mod image_values;
+pub use image_values::PaintImageLease;
 pub use image_values::CpuPaintImageInputError;
 mod lowering;
 pub use lowering::{CpuPaintColorFilter, CpuPaintShader, LowerPaintRecord, PaintSource};

@@ -34,6 +34,7 @@ impl compositor_animation::paint_worklet::PropertyValue for WorkletPropertyValue
 }
 /// The actual external PaintWorkletInput allocation. No Page, tree or callback
 /// to a compositor owner can be retained by this immutable value capability.
+// Kept: cc::PaintWorkletInput virtual (Blink paint worklet inputs subclass it), no impl translated yet
 pub trait CpuPaintWorkletInput: Send + Sync {
     fn WorkletId(&self) -> u64;
     fn GetPropertyKeys(&self) -> &[WorkletPropertyKey];
@@ -70,10 +71,10 @@ pub type CpuPaintWorkletInputs = Vec<(
 /// Source trace/object lifetime values are actual externally created RAII
 /// allocations. Their destruction is the native event endpoint, not a stored
 /// callback into a compositor owner.
-pub trait CpuPaintObjectTracker: Send + Sync {}
-pub trait CpuPaintTraceScope {}
-pub type ObjectTracker = Box<dyn CpuPaintObjectTracker>;
-pub type PaintTraceScope = Box<dyn CpuPaintTraceScope>;
+/// (TRACE_EVENT scopes and object-lifetime trace events): only their drop
+/// is observed.
+pub type ObjectTracker = Box<dyn std::any::Any + Send + Sync>;
+pub type PaintTraceScope = Box<dyn std::any::Any>;
 
 /// Source dependency: cc/paint/paint_worklet_input.h:101-106.
 /// The native flat_map's key is the actual scoped_refptr allocation identity.

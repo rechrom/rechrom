@@ -9,6 +9,7 @@ use skia::{
     src::core::{SkCanvas::SkCanvas, SkM44::SkM44, SkRect::SkRect as Rect},
 };
 use std::sync::Arc;
+// Kept: TRACE_EVENT scope of solid-color/image analysis under the embedder paint diagnostics, impl in layerize_layer_tree
 pub trait CpuPaintAnalysisTrace: Send + Sync {
     fn Scope(&self, name: &'static str) -> super::PaintTraceScope;
 }

@@ -1032,20 +1032,20 @@ impl CpuDiscardableImageMapOwner {
         CpuDiscardableImageMap(Arc::new(Self { map, animated }))
     }
 }
-impl CpuDiscardableImageMapValue for CpuDiscardableImageMapOwner {
-    fn empty(&self) -> bool {
+impl CpuDiscardableImageMapOwner {
+    pub fn empty(&self) -> bool {
         self.map.empty()
     }
-    fn animated_images_metadata(&self) -> &BTreeMap<PaintImageId, CpuAnimatedImageMetadata> {
+    pub fn animated_images_metadata(&self) -> &BTreeMap<PaintImageId, CpuAnimatedImageMetadata> {
         let _ = self.map.animated_images_metadata();
         &self.animated
     }
-    fn GetRectsForImage(&self, id: PaintImageId) -> &[Rect] {
+    pub fn GetRectsForImage(&self, id: PaintImageId) -> &[Rect] {
         let values = self.map.GetRectsForImage(id);
         // ImageRectValue is a transparent ownership-boundary wrapper.
         unsafe { std::slice::from_raw_parts(values.as_ptr().cast::<Rect>(), values.len()) }
     }
-    fn GetDiscardableImagesInRect(&self, rect: &Rect) -> Vec<&CpuDrawImage> {
+    pub fn GetDiscardableImagesInRect(&self, rect: &Rect) -> Vec<&CpuDrawImage> {
         self.map.GetDiscardableImagesInRect(&ImageRectValue(*rect))
     }
 }

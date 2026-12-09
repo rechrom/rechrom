@@ -81,13 +81,11 @@ impl Diagnostics {
 /// The scope of a disabled diagnostic stream (zero-sized: boxing it does not
 /// allocate).
 struct DisabledTraceScope;
-impl CpuPaintTraceScope for DisabledTraceScope {}
 struct TraceScope {
     diagnostics: Arc<Diagnostics>,
     name: String,
     crash_key: Option<(String, String)>,
 }
-impl CpuPaintTraceScope for TraceScope {}
 impl Drop for TraceScope {
     fn drop(&mut self) {
         if let Some(key) = self.crash_key.take() {
@@ -105,7 +103,6 @@ struct ObjectTrace {
     diagnostics: Arc<Diagnostics>,
     id: i32,
 }
-impl CpuPaintObjectTracker for ObjectTrace {}
 impl Drop for ObjectTrace {
     fn drop(&mut self) {
         self.diagnostics
