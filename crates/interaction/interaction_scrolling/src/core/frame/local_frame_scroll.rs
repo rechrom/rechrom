@@ -160,9 +160,7 @@ pub fn SetProgrammaticScrollOffset(
 /// ScrollAnimatorBase enablement): computed by the Interaction facade from
 /// the frame's own units, its FrameView and its frame tree, never by the
 /// embedder.
-// Kept: upward facet; the frame's EventHandler managers, the Page's
-// AutoscrollController and the other frames' scroll owners live in the
-// facade, above this package.
+// Kept: Blink LocalFrame / EventHandler managers ScrollManager reaches (scroll_manager.cc), impl in interaction (scrolling_unit).
 pub trait LocalFrameScrollFrame {
     /// ScrollAnimatorBase is enabled when the frame's widget has a BeginFrame
     /// source (Settings::ScrollAnimatorEnabled in a composited frame).

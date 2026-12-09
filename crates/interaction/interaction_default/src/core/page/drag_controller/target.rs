@@ -44,9 +44,7 @@ pub struct DragSelectionFacts {
     pub range: bool,
     pub word_granularity: bool,
 }
-// Kept: documented upward facet, the one drag-target facet the event-handling
-// drop target frame (FrameDragTarget) implements; it lends that frame's
-// EventHandler, Document and layout during DragEnteredOrUpdated / PerformDrop.
+// Kept: Blink LocalFrame / EventHandler DragController's target side reaches (drag_controller.cc), impl in interaction_event_handling (mouse_drag_frame).
 pub trait DragTargetContext {
     fn HasView(&self) -> bool;
     fn HasDocumentAt(&self, event: &WebMouseEvent) -> bool;

@@ -114,8 +114,7 @@ impl Default for FrameDefaultActions {
 /// What the frame's dispatcher lends the default actions for the current
 /// turn. Every method is one edge Blink's default actions call directly on
 /// an owner this crate does not hold; none of them reads DOM state.
-// Kept: documented upward facet of the default actions unit (the frame's dispatcher, interaction
-// facade).
+// Kept: Blink LocalFrame / EventDispatcher the Node default event handlers reach, impl in interaction (event_dispatch_unit dispatcher ports).
 pub trait DefaultActionsHost {
     // EventDispatchUnit: the frame's EventDispatcher.
     /// Node::DispatchEvent of an already created Blink Event.
@@ -132,7 +131,7 @@ pub trait DefaultActionsHost {
     /// FormDataEvent dispatch retaining the mutable FormData owner.
     fn DispatchFormData(&self, target: u64, data: Rc<FormDataObject>);
     /// EventQueueScope over the frame's ScopedEventQueue.
-    fn BeginEventQueueScope(&self) -> Box<dyn EventQueueScope + '_>;
+    fn BeginEventQueueScope(&self) -> EventQueueScope<'_>;
     /// HTMLDialogElement::close(result) for a dialog-method form submission.
     fn CloseDialog(&self, dialog: u64, result: Rc<[u16]>);
     /// Document::SetReadyState's readystatechange dispatch on the frame's

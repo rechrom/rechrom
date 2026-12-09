@@ -267,7 +267,7 @@ impl FormStateDocument for FormDocument {
     fn IsActive(&self) -> bool {
         self.document.borrow().GetDocument().IsActive()
     }
-    fn BeginEventQueueScope(&self) -> Box<dyn EventQueueScope + '_> {
+    fn BeginEventQueueScope(&self) -> EventQueueScope<'_> {
         self.engine.BeginFormStateEventQueueScope(&self.document)
     }
     fn PostRestoreTask(&self, task: Box<dyn FnOnce()>) {

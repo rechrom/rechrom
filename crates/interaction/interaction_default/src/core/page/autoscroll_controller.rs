@@ -49,9 +49,7 @@ pub enum AutoscrollType {
 }
 /// The same resident LayoutObject/Box identity. Implementations retain the
 /// native owner, not an event-only layout tree. Removed owners become detached.
-// Kept: documented upward facet, the resident LayoutObject / LayoutBox chain the
-// browser Page's layout loan (PageAutoscrollLayout) walks; LayoutBox lives in a
-// higher crate.
+// Kept: Blink LayoutBox AutoscrollController holds (autoscroll_controller.h), impl in interaction_event_handling (AutoscrollBox).
 pub trait AutoscrollLayout {
     fn Identity(&self) -> usize;
     fn FrameIdentity(&self) -> Option<usize>;
@@ -77,8 +75,7 @@ pub trait AutoscrollLayout {
 /// Selection and drag-and-drop need no platform panning/impl-scroll service.
 /// Keeping these leaves separate lets BeginFrame borrow the live selection
 /// transaction without fabricating middle-click host capabilities.
-// Kept: documented upward facet, the selection / drag frame leaves the
-// event-handling frame (FrameMouseDefaults) adds to the shared stop facet.
+// Kept: Blink LocalFrame / EventHandler AutoscrollController::Animate reaches (autoscroll_controller.cc), impl in interaction_event_handling (FrameMouseDefaults).
 pub trait SelectionAutoscrollFrame: AutoscrollStopServices {
     fn LastKnownMousePositionInRootFrame(&self, layout: &dyn AutoscrollLayout) -> PointF;
     fn MousePressed(&self, layout: &dyn AutoscrollLayout) -> bool;
@@ -86,9 +83,7 @@ pub trait SelectionAutoscrollFrame: AutoscrollStopServices {
     fn AssertScrollLifecyclePrepared(&self, layout: &dyn AutoscrollLayout);
     fn ScheduleMainThreadAnimation(&self, layout: &dyn AutoscrollLayout);
 }
-// Kept: documented upward facet, the middle-click frame leaves (panning cursor,
-// system autoscroll) the browser Page's frame (MiddleClickFrame) adds to the
-// shared stop facet.
+// Kept: Blink LocalFrame / ChromeClient of middle-click autoscroll (autoscroll_controller.cc:254-534), impl in interaction (MiddleClickAutoscrollFrame).
 pub trait AutoscrollFrame: AutoscrollStopServices {
     fn VisualViewportMaximumScrollOffset(&self) -> (f64, f64);
     fn DevicePixelRatio(&self) -> f32;
@@ -187,9 +182,7 @@ impl Default for AutoscrollControllerState {
 }
 /// Stop's source leaves are also used by ScrollManager and focus. These paths
 /// do not require animation or selection-update services.
-// Kept: shared stop facet with several real impls (the browser's
-// PageAutoscrollStop and MiddleClickFrame, the event-handling frame, and
-// AutoscrollController itself).
+// Kept: Blink Node::StopAutoscroll / ChromeClient AutoscrollController::StopAutoscroll reaches, impls in interaction, interaction_default (AutoscrollController) and interaction_event_handling.
 pub trait AutoscrollStopServices {
     fn StopNodeAutoscroll(&self, layout: &dyn AutoscrollLayout) {
         layout.StopNodeAutoscroll();

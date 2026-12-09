@@ -240,6 +240,7 @@ impl<'a> InputType<'a> {
 }
 
 /// Borrowed native control name/value facts for the source append operation.
+// Kept: Blink InputType::AppendToFormData (virtual, input_type.h), impls in interaction_default (file, image and the default input types).
 pub trait InputFormDataOperations {
     fn NameForFormData(&self) -> Rc<[u16]>;
     fn ValueForFormData(&self) -> Rc<[u16]>;
@@ -380,9 +381,10 @@ impl Type {
         )
     }
 }
-/// Lifetime token for the source's DOM EventQueueScope. The embedding owns
-/// the scoped queue; base InputType and derived families share this typed token.
-pub trait EventQueueScope {}
+/// The DOM EventQueueScope (scoped_event_queue.h) base InputType and the
+/// derived families open over the frame's ScopedEventQueue; dropping it
+/// drains the queue.
+pub use interaction_event_dispatch::core::dom::events::scoped_event_queue::EventQueueScope;
 
 // Source: input_type.cc:1274-1282. The same HTML parser/Decimal owner is used
 // for min, value and the default, including range keyboard stepping.
@@ -399,13 +401,6 @@ pub fn FindStepBase(
     } else {
         parser.ParseToDecimalForNumberType(value, default_value)
     }
-}
-
-// A source scoped-event guard owns its real queue drain; the marker carries
-// that existing RAII lifetime across the independent default-action boundary.
-impl<'a> EventQueueScope
-    for interaction_event_dispatch::core::dom::events::scoped_event_queue::EventQueueScope<'a>
-{
 }
 
 // Source virtual dispatch: base_button_input_type.cc:91-93;

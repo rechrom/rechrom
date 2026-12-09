@@ -116,9 +116,7 @@ pub struct DragOverlay {
 /// A borrowed cursor over the actual LayoutObject parent chain. Anonymous and
 /// pseudo objects preserve the source traversal; no DOM ancestor approximation
 /// or second layout model is admitted here.
-// Kept: documented upward facet, the resident LayoutObject parent chain the
-// event-handling layout loan (FrameDragLayoutObject) walks; LayoutObject lives
-// in a higher crate.
+// Kept: Blink LayoutObject parent chain DragController::DraggableNode walks (drag_controller.cc), impl in interaction_event_handling (mouse_drag_layout).
 pub trait DragLayoutCursor {
     fn NonPseudoNode(&self) -> Option<EventTargetRef>;
     fn Parent(&self) -> Option<Rc<dyn DragLayoutCursor>>;
@@ -171,8 +169,7 @@ fn IsLiveHTMLAnchor(document: &DomEventTargets, node: &EventTargetRef) -> bool {
 /// each leaf here ends its layout loan before the controller returns to
 /// dispatch. DraggableNode reads the same source frame (formerly
 /// `DraggableNodeContext`).
-// Kept: documented upward facet, the one drag-source facet the event-handling
-// MouseEventManager's source frame (FrameMouseDrag) implements.
+// Kept: Blink LocalFrame / EventHandler DragController's source side reaches (drag_controller.cc), impl in interaction_event_handling (mouse_drag_frame).
 pub trait DragSourceContext {
     fn SelectionContains(&self, origin: PointF) -> bool;
     /// Node::GetLayoutObject() of one of the source frame Document's Nodes.

@@ -34,8 +34,7 @@ use crate::default_actions_unit::DefaultActionsHost;
 
 /// Blink LocalFrameClient (local_frame_client.h) with LocalFrame::Navigate,
 /// for one frame.
-// Kept: Chromium virtual (LocalFrameClient, local_frame_client.h;
-// LocalFrameClientImpl in browser).
+// Kept: Blink LocalFrameClient (virtual, local_frame_client.h), impls in browser (LocalFrameClientImpl, anchor_navigation).
 pub trait LocalFrameClient {
     /// LocalFrame::Navigate(FrameLoadRequest, WebFrameLoadType::kStandard)
     /// of this frame with `policy` (local_frame.cc Navigate): an anchor

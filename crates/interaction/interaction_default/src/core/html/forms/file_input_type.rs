@@ -43,10 +43,7 @@ impl FileInputType {
         Ok(())
     }
 }
-// Kept: documented upward facet, the one facet of the facade's drop target
-// (DropFiles) for one file input during DragController::PerformDrop; it is
-// bound to that element and the drop's EventHandler, not the dispatcher's
-// DefaultActionsHost.
+// Kept: Blink FileInputType::ReceiveDroppedFiles's FileList / event dispatch (file_input_type.cc), impl in interaction (file_input_drop).
 pub trait FileInputDropOperations {
     fn Multiple(&self) -> bool;
     fn Directory(&self) -> bool;

@@ -56,9 +56,7 @@ impl NavigationError {
 /// navigation check; missing frame/security/policy owners must be rejected by
 /// its constructor, never replaced with a permissive answer here. Frame values
 /// are canonical identities, not a copied frame tree or a URL-based relation.
-// Kept: documented upward facet, the one facet of the browser's per-check
-// frame-tree view (NativeNavigationContext) Frame::CanNavigate reads; its
-// Frame type is the embedding's frame token.
+// Kept: Blink Frame tree / SecurityOrigin reads of LocalFrame::CanNavigate (local_frame.cc), impl in browser (anchor_navigation).
 pub trait LocalFrameNavigationContext {
     type Frame: Clone + Eq;
     fn SourceFrame(&self) -> Self::Frame;

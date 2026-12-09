@@ -17,16 +17,13 @@ pub enum NeedsToCheckDirtyFlag {
 }
 
 /// The canonical script regexp owner, including UnicodeSets mode and error.
-// Kept: embedder service. The script runtime's RegExp engine (Blink
-// ScriptRegexp in bindings/core/v8) is supplied by WebAPI, which owns the
-// JavaScript runtime this crate may not name.
+// Kept: Blink ScriptRegexp (platform/bindings/script_regexp.h, V8 RegExp), impl in webapi_html.
 pub trait ScriptRegexp {
     fn IsValid(&self) -> bool;
     fn ExceptionMessage(&self) -> String;
     fn Match(&self, value: &[u16], start: usize) -> (i32, usize);
 }
-// Kept: embedder service, the script runtime's RegExp constructor (see
-// ScriptRegexp).
+// Kept: Blink ScriptRegexp constructor over the V8 isolate (script_regexp.cc), impl in webapi_html.
 pub trait ScriptRegexpFactory {
     fn CreateUnicodeSetsCaseSensitive(&self, pattern: &[u16]) -> Rc<dyn ScriptRegexp>;
     fn InvalidPatternConsoleMessage(&self, raw: &[u16], error: &str);

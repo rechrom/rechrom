@@ -9,7 +9,7 @@ use std::{
     rc::{Rc, Weak},
 };
 /// Publishes Trace metadata only; it cannot enter a realm or run script.
-// Kept: embedder service, the script runtime's trace publisher (WebAPI).
+// Kept: Blink AbortSignalRegistry's GC tracing publisher (abort_signal_registry.h), impl in webapi_fetch.
 pub trait AbortSignalRegistryObserver {
     fn RegistryChanged(&self, registry: Rc<AbortSignalRegistry>);
 }

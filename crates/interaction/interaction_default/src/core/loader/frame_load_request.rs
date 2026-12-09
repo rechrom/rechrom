@@ -61,8 +61,7 @@ pub use interaction_event_dispatch::core::fileapi::blob_url_registry::BlobURLTok
 /// user activation and DevTools issue reporting. The origin, base URL,
 /// outgoing referrer and the blob-URL facts are read from the origin
 /// Document itself.
-// Kept: embedder service (LocalFrameClient / LocalDOMWindow of the origin
-// frame; implemented by browser and script_runner's Window navigation).
+// Kept: Blink LocalDOMWindow / LocalFrameClient reads of FrameLoadRequest (frame_load_request.cc), impls in interaction (frame.rs) and script_runner.
 pub trait FrameLoadRequestEnvironment {
     /// base::TimeTicks::Now() on the frame's event clock.
     fn Now(&self) -> TimeTicks;

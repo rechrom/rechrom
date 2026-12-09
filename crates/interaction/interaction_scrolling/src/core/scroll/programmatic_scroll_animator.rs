@@ -47,6 +47,7 @@ pub struct ProgrammaticScrollOffset {
     pub offset: Vector2dF,
     pub source_type: ScrollSourceType,
 }
+// Kept: Blink ScrollableArea of ProgrammaticScrollAnimator (virtual, programmatic_scroll_animator.cc), impls in interaction_scrolling (FrameProgrammaticScrollAnimatorSink) and the animator tests.
 pub trait ProgrammaticScrollAnimatorSink {
     /// RegisterForAnimation + ScheduleAnimation. False is the source's
     /// immediate-scroll fallback when this host has no animation scheduler.

@@ -30,21 +30,55 @@ pub enum ConstraintValidationText {
     RangeUnderflow { temporal: bool },
     RangeOverflow { temporal: bool },
 }
-/// Locale/translated-resource formatting only. Constraint decisions and numeric
-/// candidates are made by the same retained InputType, never by this port.
-// Kept: embedder service, the platform's localized validation strings
-// (Platform::QueryLocalizedString / blink_strings.grd IDS_FORM_VALIDATION_*);
-// the built-in English catalog is the default backend.
-pub trait ConstraintValidationLocale {
-    fn QueryValidationText(
+/// Locale/translated-resource formatting only (Platform::QueryLocalizedString
+/// over blink_strings.grd's IDS_FORM_VALIDATION_* entries; the embedding
+/// declares English resources). Constraint decisions and numeric candidates
+/// are made by the same retained InputType, never here.
+#[derive(Clone, Copy, Default)]
+pub struct ConstraintValidationLocale;
+
+impl ConstraintValidationLocale {
+    pub fn QueryValidationText(
         &self,
         kind: ConstraintValidationText,
         first: &[u16],
         second: &[u16],
-    ) -> TextString;
+    ) -> TextString {
+        use ConstraintValidationText::*;
+        let first = String::from_utf16_lossy(first);
+        let second = String::from_utf16_lossy(second);
+        let text = match kind {
+            BadInputNumber => "Please enter a number.".into(),
+            BadInputDateTime => "Please enter a valid value. The field is incomplete or has an invalid date.".into(),
+            ValueMissing => "Please fill out this field.".into(),
+            ValueMissingCheckbox => "Please check this box if you want to proceed.".into(),
+            ValueMissingRadio => "Please select one of these options.".into(),
+            ValueMissingFile => "Please select a file.".into(),
+            ValueMissingMultipleFile => "Please select one or more files.".into(),
+            ValueMissingSelect => "Please select an item in the list.".into(),
+            TypeMismatch => "Invalid value.".into(),
+            TypeMismatchURL => "Please enter a URL.".into(),
+            TypeMismatchEmail => "Please enter an email address.".into(),
+            PatternMismatch => "Please match the requested format.".into(),
+            TooLong { length, limit } => format!("Please shorten this text to {limit} characters or less (you are currently using {length} characters)."),
+            TooShort { length: 1, limit } => format!("Please lengthen this text to {limit} characters or more (you are currently using 1 character)."),
+            TooShort { length, limit } => format!("Please lengthen this text to {limit} characters or more (you are currently using {length} characters)."),
+            StepMismatchCloseToLimit => format!("Please enter a valid value. The nearest valid value is {first}."),
+            StepMismatch => format!("Please enter a valid value. The two nearest valid values are {first} and {second}."),
+            RangeInvalid { temporal: false } => format!("Minimum value ({first}) must be less than the maximum value ({second})."),
+            RangeInvalid { temporal: true } => format!("Minimum date ({first}) must come before Maximum date ({second})."),
+            ReversedRange => format!("Value must be between {first} and {second}."),
+            ValueNotEqual => format!("Value must be {first}."),
+            RangeUnderflow { temporal: false } => format!("Value must be greater than or equal to {first}."),
+            RangeUnderflow { temporal: true } => format!("Value must be {first} or later."),
+            RangeOverflow { temporal: false } => format!("Value must be less than or equal to {first}."),
+            RangeOverflow { temporal: true } => format!("Value must be {first} or earlier."),
+        };
+        text.encode_utf16().collect()
+    }
     /// NumberInputType/BaseTemporalInputType::LocalizeValue. The value has
     /// already been serialized by the owning input type.
-    fn LocalizeValue(&self, _kind: super::input_type::Type, value: &[u16]) -> TextString {
+    pub fn LocalizeValue(&self, _kind: super::input_type::Type, value: &[u16]) -> TextString {
         value.to_vec()
     }
 }
@@ -61,7 +95,7 @@ pub(super) fn NumericValidationMessage(
     numeric_value: Decimal,
     range: StepRange,
     mut text: impl FnMut(NumericValidationText, Decimal, Decimal) -> TextString,
-    locale: &dyn ConstraintValidationLocale,
+    locale: &ConstraintValidationLocale,
 ) -> TextString {
     use NumericValidationText::*;
     if !numeric_value.IsFinite() {
