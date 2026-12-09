@@ -13,7 +13,6 @@ pub use crate::cc::trees::layer_tree_impl::services::LayerTreeSourceContext as _
 pub use crate::cc::trees::layer_tree_impl::services::SwapPromise as _;
 pub use compositor_layers::cc::layers::scrollbar_layer_impl_base::context::ScrollbarGeometryStyle as _;
 pub use compositor_layers::cc::layers::solid_color_layer_impl::render_pass::SolidColorRenderPass as _;
-pub use compositor_layers::cc::layers::surface_layer_impl::render_pass::SurfaceRenderPass as _;
 pub use compositor_layers::cc::layers::tile_based_layer_impl::render_pass::TileBasedLayerContext as _;
 pub use compositor_layers::cc::trees::draw_property_utils::draw_property::DrawFilters as _;
 pub use compositor_animation::paint_worklet::PaintWorkletInput as _;

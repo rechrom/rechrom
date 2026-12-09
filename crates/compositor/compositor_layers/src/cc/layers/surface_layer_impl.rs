@@ -1,4 +1,3 @@
-pub mod render_pass;
 #[allow(unused_imports)]
 use crate::traits::*;
 // Translation status: partial (resident range/quad path complete; submission
@@ -20,7 +19,6 @@ use crate::cc::layers::layer_impl::context::LayerType;
 use crate::cc::layers::layer_impl::layer_tree_impl::Color4f;
 use crate::cc::layers::layer_impl::layer_tree_impl::LayerTreeId;
 use crate::cc::layers::solid_color_layer_impl::render_pass::SolidColorRenderPass;
-use crate::cc::layers::surface_layer_impl::render_pass::SurfaceRenderPass;
 
 /// Resident implementation-side SurfaceLayer owner. Surface frames and
 /// resources are deliberately not retained here; Viz resolves `surface_range_`.
@@ -152,11 +150,14 @@ impl SurfaceLayerImpl {
             c,
         );
         if (&self.surface_range_).IsValid() {
-            pass.AppendSurfaceDrawQuad(
+            // Source: cc/layers/surface_layer_impl.cc CreateSurfaceDrawQuad
+            // (SurfaceDrawQuad::SetNew with needs_blending = true).
+            pass.AppendSurfaceQuad(
                 state,
                 quad_rect,
                 visible,
-                &self.surface_range_,
+                true,
+                self.surface_range_,
                 self.base_.background_color(),
                 self.stretch_content_to_fill_bounds_,
                 self.is_reflection_,
