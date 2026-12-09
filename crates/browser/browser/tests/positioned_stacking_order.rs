@@ -44,7 +44,7 @@ impl loader::fetch::xhr_transport::XMLHttpRequestTransport for XHR {
 fn fixture(css: &str, children: &str) -> Page {
     let html = format!("<!doctype html><style>body{{margin:32px;font:16px/1 ButtonFixture}}{css}</style>{children}");
     let registry = browser::CreateLayoutRegistry();
-    let mut space = browser::CreateBrowserConstraints(640, 480);
+    let mut space = browser::CreatePageHostEnvironment(640, 480);
     space.fonts = vec![FontFace {
         family: "ButtonFixture".into(),
         bytes: include_bytes!("../../../../assets/fonts/Roboto-Regular.ttf")

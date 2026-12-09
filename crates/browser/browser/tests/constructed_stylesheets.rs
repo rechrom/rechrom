@@ -44,7 +44,7 @@ fn fixture() -> Page {
             image_decoders::skia_image_decoder::SkiaImageDecoder,
         )),
         Rc::new(RefCell::new(browser::CreateSVGImageDecoder(&registry))),
-        browser::CreateBrowserConstraints(640, 480),
+        browser::CreatePageHostEnvironment(640, 480),
         Some(ScriptEnvironment {
             runtime: Box::new(QuickJsJavaScriptRuntime::with_max_stack_size(
                 4 * 1024 * 1024,

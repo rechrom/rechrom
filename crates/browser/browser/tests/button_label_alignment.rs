@@ -58,7 +58,7 @@ fn fixture(author_color: bool) -> Page {
         <div class=row><button id=flex style='position:relative'> Search </button></div>"#
     );
     let registry = browser::CreateLayoutRegistry();
-    let mut space = browser::CreateBrowserConstraints(640, 480);
+    let mut space = browser::CreatePageHostEnvironment(640, 480);
     space.fonts = vec![FontFace {
         family: "ButtonFixture".into(),
         bytes: include_bytes!("../../../../assets/fonts/Roboto-Regular.ttf")

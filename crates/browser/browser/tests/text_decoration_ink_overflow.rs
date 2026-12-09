@@ -54,7 +54,7 @@ fn thick_offset_underline_expands_source_text_ink_overflow() {
             }
         </style><span>Decorated text</span>"#;
         let registry = browser::CreateLayoutRegistry();
-        let mut constraints = browser::CreateBrowserConstraints(320, 120);
+        let mut constraints = browser::CreatePageHostEnvironment(320, 120);
         constraints.fonts = vec![FontFace {
             family: "DecorationFixture".into(),
             bytes: include_bytes!("../../../../assets/fonts/Roboto-Regular.ttf")

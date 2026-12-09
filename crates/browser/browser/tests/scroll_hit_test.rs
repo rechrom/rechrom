@@ -34,9 +34,9 @@ impl URLLoader for FixtureLoader {
 
 fn fixture_with_options(body: &'static [u8], device_scale: f64, printing: bool) -> Page {
     let registry = browser::CreateLayoutRegistry();
-    let mut constraints = browser::CreateBrowserConstraints(320, 200);
-    constraints.device_pixel_ratio = device_scale;
-    constraints.printing = printing;
+    let mut constraints = browser::CreatePageHostEnvironment(320, 200);
+    constraints.environment.device_pixel_ratio = device_scale;
+    constraints.environment.printing = printing;
     let mut page = Page::Create(
         Rc::new(RefCell::new(FixtureLoader(body))),
         Rc::new(RefCell::new(SkiaImageDecoder)),

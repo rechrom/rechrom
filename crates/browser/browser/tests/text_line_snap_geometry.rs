@@ -43,8 +43,8 @@ impl URLLoader for Loader {
 
 fn fixture(device_pixel_ratio: f64, padding_top: f64) -> Page {
     let registry = browser::CreateLayoutRegistry();
-    let mut constraints = browser::CreateBrowserConstraints(320, 160);
-    constraints.device_pixel_ratio = device_pixel_ratio;
+    let mut constraints = browser::CreatePageHostEnvironment(320, 160);
+    constraints.environment.device_pixel_ratio = device_pixel_ratio;
     constraints.fonts = vec![FontFace {
         family: "SnapFixture".into(),
         bytes: include_bytes!("../../../../assets/fonts/Roboto-Regular.ttf")

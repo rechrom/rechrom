@@ -440,7 +440,7 @@ pub(crate) fn create_document(
         image_decoders::skia_image_decoder::SkiaImageDecoder,
     ));
     let registry = browser::CreateLayoutRegistry();
-    let mut constraints = browser::CreateBrowserConstraintsWithFontBackendFactory(
+    let mut host = browser::CreatePageHostEnvironmentWithFontBackendFactory(
         width.ceil() as u32,
         height.ceil() as u32,
         font_backend_factory,
@@ -457,27 +457,27 @@ pub(crate) fn create_document(
             )),
         })?;
     configure_scrollbar_mode(
-        constraints
+        host.environment
             .scrollbar_theme
             .as_mut()
             .expect("browser scrollbar metrics"),
         scrollbar_mode.as_deref(),
     )?;
     // The web NativeTheme's overlay bit follows the same preference.
-    browser::UpdateWebNativeThemeScrollbarPartSizes(&mut constraints);
-    constraints.available_size = Size { width, height };
-    constraints.device_pixel_ratio = scale;
-    constraints.prefers_reduced_motion = prefers_reduced_motion;
+    browser::UpdateWebNativeThemeScrollbarPartSizes(&mut host.environment);
+    host.layout_size = Size { width, height };
+    host.environment.device_pixel_ratio = scale;
+    host.environment.prefers_reduced_motion = prefers_reduced_motion;
     // Source: WebFrameWidgetImpl::SetZoomInternal. Chromium's layout zoom is
     // the hardware device scale multiplied by browser/CSS zoom. The layout
     // input projection enlarges the CSS viewport by this factor and DOM
     // geometry divides it back out; PaintArtifactToDeviceScale then removes
     // the same factor before raster. Keeping DSF in this source path preserves
     // LayoutUnit precision at high DPI instead of scaling a DPR-1 layout.
-    constraints.layout_zoom_factor = scale;
-    let document_images = Rc::new(RefCell::new(browser::CreateSVGImageDecoderWithConstraints(
+    host.environment.layout_zoom_factor = scale;
+    let document_images = Rc::new(RefCell::new(browser::CreateSVGImageDecoderWithEnvironment(
         &registry,
-        &constraints,
+        &host,
     )));
     let environment = if scripting {
         Some(browser::page::ScriptEnvironment {
@@ -494,7 +494,7 @@ pub(crate) fn create_document(
         loader,
         images,
         document_images,
-        constraints,
+        host,
         environment,
         Some(client),
         threads,

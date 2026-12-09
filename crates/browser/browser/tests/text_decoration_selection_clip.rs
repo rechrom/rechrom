@@ -55,7 +55,7 @@ fn collect_text<'a>(fragment: PaintFragmentCursor<'a>, output: &mut Vec<PaintFra
 
 fn load_page(html: &[u8]) -> Page {
     let registry = browser::CreateLayoutRegistry();
-    let mut constraints = browser::CreateBrowserConstraints(360, 100);
+    let mut constraints = browser::CreatePageHostEnvironment(360, 100);
     constraints.fonts = vec![FontFace {
         family: "SelectionDecorationFixture".into(),
         bytes: include_bytes!("../../../../assets/fonts/Roboto-Regular.ttf")
@@ -217,7 +217,7 @@ fn selection_splits_originating_and_selection_decoration_passes() {
         let _heap = foundation::LayoutHeapScope::new();
         let html = br#"<!doctype html><style>::selection{color:#123456;background-color:#abcdef;text-decoration-color:lime;text-shadow:4px 5px 0 magenta}</style><body style="margin:0"><span style="font:24px/32px SelectionDecorationFixture;text-decoration-line:underline line-through;text-decoration-color:red;text-decoration-thickness:3px;text-decoration-skip-ink:none;text-shadow:1px 2px 0 orange">selection</span></body>"#;
         let registry = browser::CreateLayoutRegistry();
-        let mut constraints = browser::CreateBrowserConstraints(360, 100);
+        let mut constraints = browser::CreatePageHostEnvironment(360, 100);
         constraints.fonts = vec![FontFace {
             family: "SelectionDecorationFixture".into(),
             bytes: include_bytes!("../../../../assets/fonts/Roboto-Regular.ttf")

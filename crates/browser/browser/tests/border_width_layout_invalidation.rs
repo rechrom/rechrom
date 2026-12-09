@@ -62,7 +62,7 @@ impl loader::fetch::xhr_transport::XMLHttpRequestTransport for XHR {
 
 fn fixture() -> Page {
     let registry = browser::CreateLayoutRegistry();
-    let mut constraints = browser::CreateBrowserConstraints(320, 240);
+    let mut constraints = browser::CreatePageHostEnvironment(320, 240);
     constraints.fonts = vec![FontFace {
         family: "BorderFixture".into(),
         bytes: include_bytes!("../../../../assets/fonts/Roboto-Regular.ttf")

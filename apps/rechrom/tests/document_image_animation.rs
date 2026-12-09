@@ -28,8 +28,8 @@ fn svg_presentation_transform_and_fill_reach_document_paint_record() {
           </g>
         </svg>"##;
         let registry = browser::CreateLayoutRegistry();
-        let constraints = browser::CreateBrowserConstraints(220, 190);
-        let mut decoder = browser::CreateSVGImageDecoderWithConstraints(&registry, &constraints);
+        let constraints = browser::CreatePageHostEnvironment(220, 190);
+        let mut decoder = browser::CreateSVGImageDecoderWithEnvironment(&registry, &constraints);
         let frame = decoder
             .create(
                 99,
@@ -75,8 +75,8 @@ fn on_layout_thread(test: impl FnOnce() + Send + 'static) {
 fn changed_samples_publish_new_immutable_records_without_zero_time_churn() {
     on_layout_thread(|| {
         let registry = browser::CreateLayoutRegistry();
-        let constraints = browser::CreateBrowserConstraints(320, 200);
-        let mut decoder = browser::CreateSVGImageDecoderWithConstraints(&registry, &constraints);
+        let constraints = browser::CreatePageHostEnvironment(320, 200);
+        let mut decoder = browser::CreateSVGImageDecoderWithEnvironment(&registry, &constraints);
         let container = ContainerKey::new(64, 32, 1.0, 1.0);
         let mut created = decoder
             .create(7, Arc::from(SVG), "image/svg+xml", &container)
@@ -125,8 +125,8 @@ fn changed_samples_publish_new_immutable_records_without_zero_time_churn() {
 fn container_configuration_versions_the_record_cache_key() {
     on_layout_thread(|| {
         let registry = browser::CreateLayoutRegistry();
-        let constraints = browser::CreateBrowserConstraints(320, 200);
-        let mut decoder = browser::CreateSVGImageDecoderWithConstraints(&registry, &constraints);
+        let constraints = browser::CreatePageHostEnvironment(320, 200);
+        let mut decoder = browser::CreateSVGImageDecoderWithEnvironment(&registry, &constraints);
         let initial = ContainerKey::new(64, 32, 1.0, 1.0);
         let mut created = decoder
             .create(9, Arc::from(RESPONSIVE_SVG), "image/svg+xml", &initial)
@@ -175,10 +175,10 @@ fn svg_user_agent_rules_survive_repeated_isolated_document_lifecycles() {
           </g>
         </svg>"##;
         let registry = browser::CreateLayoutRegistry();
-        let constraints = browser::CreateBrowserConstraints(220, 190);
+        let constraints = browser::CreatePageHostEnvironment(220, 190);
         for mut decoder in [
             browser::CreateSVGImageDecoder(&registry),
-            browser::CreateSVGImageDecoderWithConstraints(&registry, &constraints),
+            browser::CreateSVGImageDecoderWithEnvironment(&registry, &constraints),
         ] {
             let container = ContainerKey::new(220, 190, 1.0, 1.0);
             let mut created = decoder

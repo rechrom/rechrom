@@ -42,7 +42,7 @@ impl loader::fetch::xhr_transport::XMLHttpRequestTransport for XHR {
 
 fn fixture(html: &str) -> (Page, Turns) {
     let registry = browser::CreateLayoutRegistry();
-    let mut space = browser::CreateBrowserConstraints(400, 300);
+    let mut space = browser::CreatePageHostEnvironment(400, 300);
     space.fonts = vec![FontFace {
         family: "IframeLifecycleFixture".into(),
         bytes: include_bytes!("../../../../assets/fonts/Roboto-Regular.ttf")

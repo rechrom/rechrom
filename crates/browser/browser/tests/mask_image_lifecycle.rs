@@ -91,8 +91,8 @@ fn fixture(
         r#"<!doctype html><style>body{{margin:0;background:white}}{selector}{{content:"";display:block;width:100px;height:100px;background:red;mask-image:{layers};mask-size:100px 100px;mask-repeat:no-repeat;mask-composite:{composite}}}</style><div id="target"></div>"#
     );
     let registry = browser::CreateLayoutRegistry();
-    let constraints = browser::CreateBrowserConstraints(160, 120);
-    let decoder = browser::CreateSVGImageDecoderWithConstraints(&registry, &constraints);
+    let constraints = browser::CreatePageHostEnvironment(160, 120);
+    let decoder = browser::CreateSVGImageDecoderWithEnvironment(&registry, &constraints);
     let mut page = Page::Create(
         Rc::new(RefCell::new(Loader {
             html,

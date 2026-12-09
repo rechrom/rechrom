@@ -56,7 +56,7 @@ fn content_box_publication_recalculates_rules_before_page_paint() {
                 image_decoders::skia_image_decoder::SkiaImageDecoder,
             )),
             Rc::new(RefCell::new(browser::CreateSVGImageDecoder(&registry))),
-            browser::CreateBrowserConstraints(600, 300),
+            browser::CreatePageHostEnvironment(600, 300),
             None,
             None,
         );

@@ -3541,3 +3541,67 @@ fn folders_are_groups_or_leaf_crates() {
     walk(&root().join("crates"), &mut offenders);
     assert!(offenders.is_empty(), "folders must be groups or leaf packages: {offenders:#?}");
 }
+
+/// Whether `code` names `name` as a whole word: no identifier character
+/// directly before or after it.
+fn names_identifier(code: &str, name: &str) -> bool {
+    code.match_indices(name).any(|(index, _)| {
+        !code[..index].chars().next_back().is_some_and(is_ident_char)
+            && !code[index + name.len()..].chars().next().is_some_and(is_ident_char)
+    })
+}
+
+/// The Layout input model (R14 P1, AGENTS.md 1.2 boundary 3): Layout's frame
+/// state is Layout-internal and changes only through its typed doors
+/// (`LayoutMutation::SetLayoutSize`, `SetFrameEnvironment`, ...). Embedders
+/// hand it a `FrameEnvironment` and a layout size, so `ConstraintSpace` is
+/// named only under `crates/layout`, and the retired whole-space doors
+/// (`LayoutMutation::Constraints`, `EmitConstraints`,
+/// `StyleMutation::FontMetricsChanged`, `PaintMutation::ResourcesChanged`)
+/// are named nowhere. Comments are not checked.
+#[test]
+fn constraint_space_is_layout_internal() {
+    const RETIRED: [&str; 4] = [
+        "LayoutMutation::Constraints",
+        "EmitConstraints",
+        "FontMetricsChanged",
+        "PaintMutation::ResourcesChanged",
+    ];
+    let workspace = normalize(&root());
+    let this_file = normalize(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/ladder.rs"));
+    let layout = workspace.join("crates/layout");
+    let mut files = Vec::new();
+    for dir in ["crates", "apps", "tools"] {
+        all_rust_files(&workspace.join(dir), &mut files);
+    }
+    let mut violations = Vec::new();
+    for path in files {
+        let path = normalize(&path);
+        if path == this_file {
+            continue;
+        }
+        let in_layout = path.starts_with(&layout);
+        let Ok(text) = std::fs::read_to_string(&path) else { continue };
+        let relative = path
+            .strip_prefix(&workspace)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        for (number, line) in text.lines().enumerate() {
+            let code = line.split("//").next().unwrap_or("");
+            if !in_layout && names_identifier(code, "ConstraintSpace") {
+                violations.push(format!("{relative}:{}: ConstraintSpace", number + 1));
+            }
+            for retired in RETIRED {
+                if names_identifier(code, retired) {
+                    violations.push(format!("{relative}:{}: {retired}", number + 1));
+                }
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "ConstraintSpace outside crates/layout, or a retired whole-space door:\n{}",
+        violations.join("\n")
+    );
+}

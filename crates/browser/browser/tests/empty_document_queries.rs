@@ -82,7 +82,7 @@ fn create(scripting: bool) -> (Page, Events, Responses, Rc<Cell<usize>>) {
             image_decoders::skia_image_decoder::SkiaImageDecoder,
         )),
         Rc::new(RefCell::new(browser::CreateSVGImageDecoder(&registry))),
-        browser::CreateBrowserConstraints(320, 200),
+        browser::CreatePageHostEnvironment(320, 200),
         scripts,
         Some(Rc::new(RefCell::new(Client(
             finished.clone(),

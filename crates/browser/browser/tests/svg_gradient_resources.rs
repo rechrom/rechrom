@@ -43,8 +43,8 @@ const MARKUP: &str = r##"<style>#first { stop-color:rgba(255,0,0,.5) } defs { st
 fn fixture() -> Page {
     let html = format!("<!doctype html><style>body{{margin:0}}svg{{display:block}}</style>{MARKUP}");
     let registry = browser::CreateLayoutRegistry();
-    let constraints = browser::CreateBrowserConstraints(320, 240);
-    let decoder = browser::CreateSVGImageDecoderWithConstraints(&registry, &constraints);
+    let constraints = browser::CreatePageHostEnvironment(320, 240);
+    let decoder = browser::CreateSVGImageDecoderWithEnvironment(&registry, &constraints);
     let mut page = Page::Create(
         Rc::new(RefCell::new(Loader(html.into_bytes()))),
         Rc::new(RefCell::new(

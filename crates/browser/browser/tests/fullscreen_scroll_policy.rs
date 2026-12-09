@@ -49,7 +49,7 @@ fn fixture(children: &str) -> Page {
             image_decoders::skia_image_decoder::SkiaImageDecoder,
         )),
         Rc::new(RefCell::new(browser::CreateSVGImageDecoder(&registry))),
-        browser::CreateBrowserConstraints(300, 200),
+        browser::CreatePageHostEnvironment(300, 200),
         Some(browser::page::ScriptEnvironment {
             runtime: Box::new(
                 javascript::quickjs_javascript_runtime::QuickJsJavaScriptRuntime::with_max_stack_size(

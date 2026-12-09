@@ -49,7 +49,7 @@ fn fixture() -> Page {
         <area id=empty-area shape=circle coords="10,20,0" href="#">
       </map>"##;
     let registry = browser::CreateLayoutRegistry();
-    let mut constraints = browser::CreateBrowserConstraints(180, 140);
+    let mut constraints = browser::CreatePageHostEnvironment(180, 140);
     constraints.fonts = vec![FontFace {
         family: "ImageMapFocusRing".into(),
         bytes: include_bytes!("../../../../assets/fonts/Roboto-Regular.ttf")
@@ -58,7 +58,7 @@ fn fixture() -> Page {
         ..Default::default()
     }]
     .into();
-    let svg = browser::CreateSVGImageDecoderWithConstraints(&registry, &constraints);
+    let svg = browser::CreateSVGImageDecoderWithEnvironment(&registry, &constraints);
     let mut page = Page::Create(
         Rc::new(RefCell::new(Loader(html.to_vec()))),
         Rc::new(RefCell::new(

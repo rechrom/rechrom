@@ -37,7 +37,7 @@ fn page() -> Page {
             image_decoders::skia_image_decoder::SkiaImageDecoder,
         )),
         Rc::new(RefCell::new(browser::CreateSVGImageDecoder(&registry))),
-        browser::CreateBrowserConstraints(160, 96),
+        browser::CreatePageHostEnvironment(160, 96),
         None,
         None,
     )
