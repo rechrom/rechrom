@@ -402,12 +402,18 @@ pub(crate) fn SVGTextPathLayoutPath(
     index: usize,
 ) -> Option<SVGTextPathGeometry> {
     let node = document.Node(index);
+    // SVGTextPathElement::BuildPendingResource (svg_text_path_element.cc):
+    // ClearResourceReferences, then AddReferenceTo(target) for a <path>
+    // target, so a change at the target notifies this element through
+    // SVGElement::NotifyIncomingReferences (svg_element.cc:1040-1100).
+    document.ClearSVGReferences(node.Id());
     let href = attribute(node, "href")?;
     let id = href.strip_prefix('#').filter(|id| !id.is_empty())?;
     let path = document.Node(document.FindSVGResourceById(index, id)?);
     if path.Namespace() != DOMNamespace::kSVG || path.Name() != "path" {
         return None;
     }
+    document.AddSVGReference(node.Id(), path.Id());
     let parsed = ParseSVGPathDefault(attribute(path, "d")?)?;
     if !parsed.single_subpath || parsed.flattened_points.len() < 2 {
         return None;
