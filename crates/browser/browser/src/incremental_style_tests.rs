@@ -365,7 +365,12 @@ fn inline_style_control_source_geometry_computed_style_and_pixels_match_old_fall
         let (rects, pixels, resolved) = run(false);
         assert_eq!(rects, old_rects);
         assert_eq!(pixels, old_pixels);
-        assert_eq!(resolved, 1);
+        // The value write recalculates the textarea's own subtree
+        // (HTMLTextAreaElement::SetValueCommon ->
+        // SetNeedsStyleRecalc(kSubtreeStyleChange, kControlValue),
+        // html_text_area_element.cc): the textarea and its UA inner editor.
+        // The inline style write adds no other element.
+        assert_eq!(resolved, 2);
         assert!(old_resolved > resolved);
     });
 }
