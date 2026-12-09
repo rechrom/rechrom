@@ -8,7 +8,7 @@ use crate::tile_priority::GlobalStateThatImpactsTilePriority;
 use crate::{
     picture_layer_tiling_types::{
         PendingInvalidationId, PictureLayerTilingClientId, PictureLayerTilingContext,
-        PictureLayerTilingQueries, TilingRasterSource, WithTilingClient,
+        PictureLayerTilingQueries, WithTilingClient,
     },
     prioritized_tile::PrioritizedTile,
     prioritized_tile_types::ScrollOffsetMap,
@@ -378,7 +378,7 @@ impl PictureLayerTiling {
     pub fn TakeTilesAndPropertiesFrom(
         &mut self,
         pending: &mut Self,
-        invalidation: &Region<crate::tile_types::SkRegion>,
+        invalidation: &Region,
         context: &mut dyn PictureLayerTilingContext,
     ) {
         self.SetRasterSourceAndResize(
@@ -528,7 +528,7 @@ impl PictureLayerTiling {
     //         cc/tiles/picture_layer_tiling.cc:278-281.
     pub fn Invalidate(
         &mut self,
-        invalidation: &Region<crate::tile_types::SkRegion>,
+        invalidation: &Region,
         context: &mut dyn PictureLayerTilingContext,
     ) {
         debug_assert!(
@@ -543,7 +543,7 @@ impl PictureLayerTiling {
     //         cc/tiles/picture_layer_tiling.cc:283-328.
     pub fn RemoveTilesInRegion(
         &mut self,
-        invalidation: &Region<crate::tile_types::SkRegion>,
+        invalidation: &Region,
         recreate: bool,
         context: &mut dyn PictureLayerTilingContext,
     ) {
@@ -1741,7 +1741,7 @@ impl PictureLayerTilingQueries for BorrowedTwinTilingContext<'_> {
             self.external.TilingStateForClientAndScale(id, scale)
         }
     }
-    fn PendingInvalidationById(&self, id: PendingInvalidationId) -> &Region<crate::tile_types::SkRegion> {
+    fn PendingInvalidationById(&self, id: PendingInvalidationId) -> &Region {
         self.external.PendingInvalidationById(id)
     }
 }

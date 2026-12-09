@@ -15,13 +15,12 @@ use compositor_tile::occlusion::SkMatrix;
 use crate::cc::layers::effect_tree_layer_list_iterator::Position;
 use crate::cc::layers::effect_tree_layer_list_iterator::State;
 use crate::runtime::draw::OcclusionContext;
-type Transform = layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>;
+type Transform = layerize_commit::transform::Transform;
 use compositor_tile::{occlusion::Occlusion, simple_enclosed_region::SimpleEnclosedRegion};
 use compositor_tree::{
     geometry::{Rect, Size, Transform as _},
     math_util::MathUtil,
     region::Region,
-    region_backend::SkRegionBackend,
     transform::PropertyTreeTransform as _,
 };
 
@@ -499,10 +498,10 @@ impl OcclusionTracker {
     }
 
     // Source: cc/trees/occlusion_tracker.cc:396-405
-    pub fn ComputeVisibleRegionInScreen<B: SkRegionBackend>(
+    pub fn ComputeVisibleRegionInScreen(
         &self,
         layer_tree: &OcclusionContext<'_>,
-    ) -> Region<B> {
+    ) -> Region {
         debug_assert!(layer_tree.RootRenderSurface() == self.stack_.last().unwrap().target);
         let occluded = &self.stack_.last().unwrap().occlusion_from_inside_target;
         let mut visible_region = Region::new(self.screen_space_clip_rect_);

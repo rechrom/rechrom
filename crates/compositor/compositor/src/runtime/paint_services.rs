@@ -11,15 +11,15 @@ use std::sync::Arc;
 /// cc/raster/raster_source.cc). It shares the value capability with the main
 /// half (cc/paint is used by both threads) and holds nothing main-owned.
 pub struct CpuImplPaintServices {
-    values: Arc<dyn CpuPaintValueServices<SkRegion>>,
+    values: Arc<dyn CpuPaintValueServices>,
 }
 impl CpuImplPaintServices {
     /// The impl half's lease of the main services' shared value capability
     /// (`LayerizeEngine::PaintValues`).
-    pub fn new(values: Arc<dyn CpuPaintValueServices<SkRegion>>) -> Self {
+    pub fn new(values: Arc<dyn CpuPaintValueServices>) -> Self {
         Self { values }
     }
-    pub(crate) fn PaintValues(&self) -> Arc<dyn CpuPaintValueServices<SkRegion>> {
+    pub(crate) fn PaintValues(&self) -> Arc<dyn CpuPaintValueServices> {
         self.values.clone()
     }
 }

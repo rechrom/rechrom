@@ -48,7 +48,7 @@ use crate::runtime::surface::RenderPassContext;
 use crate::runtime::types::SurfaceId;
 // The concrete cc value types render_surface_impl.h names: gfx::Transform,
 // cc::FilterOperations, SkPath, viz::CompositorRenderPass and cc::PropertyTrees.
-pub type Transform = layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion>;
+pub type Transform = layerize_commit::transform::Transform;
 pub type Path = layerize_commit::skia_region::SkPath;
 pub type RenderPass = crate::runtime::frame::CompositorRenderPass<viz_common::SoftwareFrameValues>;
 pub type PropertyTrees = crate::cc::layers::layer_impl::layer_tree_impl::PropertyTreesFor;

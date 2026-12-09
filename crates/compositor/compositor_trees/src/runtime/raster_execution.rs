@@ -9,7 +9,7 @@ pub use crate::cc::raster::{
 // cc::RasterBuffer / RasterBufferProvider are the cc/raster interfaces the
 // injected raster service implements (cc_raster).
 pub use cc_raster::raster_buffer_provider::{
-    RasterBuffer, RasterBufferProviderBackend, RasterPlayback,
+    RasterBuffer, RasterPlayback,
 };
 // The display read lease of an exported resource is a viz value
 // (viz_common::raster_resource_lease).

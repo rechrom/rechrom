@@ -3,4 +3,4 @@
 //! IsIdentity) live in compositor_values::transform, re-exported by
 //! layerize_commit::transform, because the commit vocabulary names it in both
 //! halves.
-pub use layerize_commit::transform::{RoundedRectTransformBackend, Transform};
+pub use layerize_commit::transform::{Transform};

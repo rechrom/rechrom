@@ -47,7 +47,7 @@
         target_render_pass: &mut crate::runtime::frame::CompositorRenderPass<viz_common::SoftwareFrameValues>,
         root_render_surface: Option<&crate::cc::layers::render_surface_impl::RenderSurfaceImpl>,
         screen_background_color: Color4f,
-        fill_region: &Region<crate::runtime::skia::SkRegion>,
+        fill_region: &Region,
     ) {
         let Some(root) = root_render_surface else {
             return;

@@ -49,7 +49,7 @@ use crate::cc::base::region::Region;
 use crate::cc::tiles::picture_layer_tiling::PictureLayerTiling;
 use crate::cc::tiles::picture_layer_tiling_set::PictureLayerTilingSet;
 use crate::cc::tiles::tile_index::TileIndex;
-use compositor_tile::picture_layer_tiling_types::{PictureLayerTilingClientId, TilingRasterSource};
+use compositor_tile::picture_layer_tiling_types::{PictureLayerTilingClientId};
 use std::{
     cmp::Ordering,
     collections::{BTreeMap, BTreeSet},
@@ -127,11 +127,11 @@ pub struct PictureLayerImplState {
     proposed_tiling_scales_for_deletion_: BTreeSet<ScaleKey>,
     should_batch_updated_tiles_: bool,
     // Source: cc/layers/picture_layer_impl.h:315-322.
-    raster_source_: Option<Arc<layerize_commit::paint::RasterSourceStorage<layerize_commit::skia_region::SkRegion>>>,
-    invalidation_: Region<layerize_commit::skia_region::SkRegion>,
+    raster_source_: Option<Arc<layerize_commit::paint::RasterSourceStorage>>,
+    invalidation_: Region,
     discardable_image_map_: Option<Arc<layerize_commit::paint::CpuDiscardableImageMap>>,
-    pending_raster_source_: Option<Arc<layerize_commit::paint::RasterSourceStorage<layerize_commit::skia_region::SkRegion>>>,
-    pending_invalidation_: Region<layerize_commit::skia_region::SkRegion>,
+    pending_raster_source_: Option<Arc<layerize_commit::paint::RasterSourceStorage>>,
+    pending_invalidation_: Region,
     // Source: cc/layers/picture_layer_impl.h:324-341.
     ideal_page_scale_: f32,
     ideal_device_scale_: f32,
@@ -152,7 +152,7 @@ pub struct PictureLayerImplState {
     directly_composited_image_default_raster_scale_: f32,
     viewport_rect_for_tile_priority_in_content_space_: Rect,
     gpu_raster_max_texture_size_: Size,
-    paint_worklet_records_: PaintWorkletRecordMap<layerize_commit::paint::CpuWorkletInput, layerize_commit::paint::CpuPaintRecord<layerize_commit::skia_region::SkRegion>>,
+    paint_worklet_records_: PaintWorkletRecordMap<layerize_commit::paint::CpuWorkletInput, layerize_commit::paint::CpuPaintRecord>,
     tile_size_calculator_: TileSizeCalculator,
 }
 impl PictureLayerImpl {
@@ -193,13 +193,13 @@ impl PictureLayerImpl {
         self.state_.lcd_text_disallowed_reason_
     }
     // Source: cc/layers/picture_layer_impl.h:156-156.
-    pub fn InvalidationForTesting(&self) -> &Region<layerize_commit::skia_region::SkRegion> {
+    pub fn InvalidationForTesting(&self) -> &Region {
         &self.state_.invalidation_
     }
     // Source: cc/layers/picture_layer_impl.h:165-167.
     pub fn GetPaintWorkletRecordMap(
         &self,
-    ) -> &PaintWorkletRecordMap<layerize_commit::paint::CpuWorkletInput, layerize_commit::paint::CpuPaintRecord<layerize_commit::skia_region::SkRegion>> {
+    ) -> &PaintWorkletRecordMap<layerize_commit::paint::CpuWorkletInput, layerize_commit::paint::CpuPaintRecord> {
         &self.state_.paint_worklet_records_
     }
     // Source: cc/layers/picture_layer_impl.h:176-178.
@@ -268,15 +268,15 @@ impl PictureLayerImpl {
             .expect("native live tiling set")
     }
     // Source: cc/layers/picture_layer_impl.h:129-129.
-    pub fn GetRasterSource(&self) -> Option<&layerize_commit::paint::RasterSourceStorage<layerize_commit::skia_region::SkRegion>> {
+    pub fn GetRasterSource(&self) -> Option<&layerize_commit::paint::RasterSourceStorage> {
         self.state_.raster_source_.as_deref()
     }
     // Source: cc/layers/picture_layer_impl.cc:522-527.
     // Source: cc/layers/picture_layer_impl.h:104-105.
     pub fn StageNewRasterSourceForCommit(
         &mut self,
-        source: Arc<layerize_commit::paint::RasterSourceStorage<layerize_commit::skia_region::SkRegion>>,
-        invalidation: Region<layerize_commit::skia_region::SkRegion>,
+        source: Arc<layerize_commit::paint::RasterSourceStorage>,
+        invalidation: Region,
     ) {
         self.state_.pending_raster_source_ = Some(source);
         self.state_.pending_invalidation_ = invalidation;
@@ -405,7 +405,6 @@ impl PictureLayerImpl {
     ) -> crate::cc::tiles::tiling_set_coverage_iterator::TilingSetCoverageIterator<
         '_,
         PictureLayerTiling,
-        layerize_commit::skia_region::SkRegion,
     > {
         self.picture_layer_tiling_set().Cover(rect, scale, ideal)
     }
@@ -1200,7 +1199,7 @@ impl PictureLayerImpl {
     // Source: cc/layers/picture_layer_impl.h:67-67.
     pub fn GetInvalidationRegionForDebugging(
         &self,
-    ) -> Region<layerize_commit::skia_region::SkRegion> {
+    ) -> Region {
         crate::cc::base::region::IntersectRegions(
             &self.state_.invalidation_,
             self.base_.base().update_rect(),
@@ -1211,7 +1210,7 @@ impl PictureLayerImpl {
     pub fn SetPaintWorkletRecord(
         &mut self,
         input: Arc<layerize_commit::paint::CpuWorkletInput>,
-        record: layerize_commit::paint::CpuPaintRecord<layerize_commit::skia_region::SkRegion>,
+        record: layerize_commit::paint::CpuPaintRecord,
     ) {
         debug_assert!(self.state_.paint_worklet_records_.contains_key(&input));
         self.state_
@@ -1236,7 +1235,7 @@ impl PictureLayerImpl {
             debug_assert!(new_records.get(input).is_none_or(
                 |entry: &(
                     crate::cc::trees::image_animation_controller::image_animation::PaintImageId,
-                    Option<layerize_commit::paint::CpuPaintRecord<layerize_commit::skia_region::SkRegion>>
+                    Option<layerize_commit::paint::CpuPaintRecord>
                 )| entry.0 == *id
             ));
             // The native optional move retains a moved-from source, immediately
@@ -1450,11 +1449,11 @@ struct PictureTilingClientState<'a> {
     updated_tiles_: &'a mut TileUpdateSet,
     should_batch_updated_tiles_: &'a bool,
     twin_layer_: &'a Option<PictureLayerImplId>,
-    raster_source_: &'a Option<Arc<layerize_commit::paint::RasterSourceStorage<layerize_commit::skia_region::SkRegion>>>,
-    invalidation_: &'a Region<layerize_commit::skia_region::SkRegion>,
+    raster_source_: &'a Option<Arc<layerize_commit::paint::RasterSourceStorage>>,
+    invalidation_: &'a Region,
     discardable_image_map_: &'a Option<Arc<layerize_commit::paint::CpuDiscardableImageMap>>,
     paint_worklet_records_:
-        &'a PaintWorkletRecordMap<layerize_commit::paint::CpuWorkletInput, layerize_commit::paint::CpuPaintRecord<layerize_commit::skia_region::SkRegion>>,
+        &'a PaintWorkletRecordMap<layerize_commit::paint::CpuWorkletInput, layerize_commit::paint::CpuPaintRecord>,
     gpu_raster_max_texture_size_: &'a Size,
     tile_size_calculator_: &'a mut TileSizeCalculator,
     viewport_rect_for_tile_priority_in_content_space_: &'a Rect,
@@ -1521,7 +1520,7 @@ impl PictureTileSizeContext<'_> {
 // the raster-inducing-scroll algorithm has this single canonical body.
 // Source: cc/layers/picture_layer_impl.cc:920-946.
 fn RasterInducingScrollOffsetsForSource(
-    source: Option<&layerize_commit::paint::RasterSourceStorage<layerize_commit::skia_region::SkRegion>>,
+    source: Option<&layerize_commit::paint::RasterSourceStorage>,
     tree: &dyn crate::cc::layers::layer_impl::context::LayerImplReadTree,
 ) -> compositor_tile::prioritized_tile_types::ScrollOffsetMap {
     use layerize_commit::geometry::PointF;
@@ -1608,7 +1607,7 @@ impl
     }
     // Source: cc/layers/picture_layer_impl.cc:903-905.
     // Source: cc/layers/picture_layer_impl.h:82-82.
-    fn GetPaintWorkletRecords(&self) -> &crate::cc::layers::picture_layer_impl::context::PaintWorkletRecordMap<layerize_commit::paint::CpuWorkletInput, layerize_commit::paint::CpuPaintRecord<layerize_commit::skia_region::SkRegion>> {
+    fn GetPaintWorkletRecords(&self) -> &crate::cc::layers::picture_layer_impl::context::PaintWorkletRecordMap<layerize_commit::paint::CpuWorkletInput, layerize_commit::paint::CpuPaintRecord> {
         &self.state.paint_worklet_records_
     }
     // Source: cc/layers/picture_layer_impl.cc:915-918.
@@ -1655,7 +1654,7 @@ impl compositor_tile::picture_layer_tiling_types::PictureLayerTilingQueries
     fn PaintWorkletRecordsForClient(
         &self,
         id: PictureLayerTilingClientId,
-    ) -> &crate::cc::layers::picture_layer_impl::context::PaintWorkletRecordMap<layerize_commit::paint::CpuWorkletInput, layerize_commit::paint::CpuPaintRecord<layerize_commit::skia_region::SkRegion>> {
+    ) -> &crate::cc::layers::picture_layer_impl::context::PaintWorkletRecordMap<layerize_commit::paint::CpuWorkletInput, layerize_commit::paint::CpuPaintRecord> {
         if id == self.identity {
             self.state.paint_worklet_records_
         } else {
@@ -1683,7 +1682,7 @@ impl compositor_tile::picture_layer_tiling_types::PictureLayerTilingQueries
     fn PendingInvalidationById(
         &self,
         id: compositor_tile::picture_layer_tiling_types::PendingInvalidationId,
-    ) -> &Region<layerize_commit::skia_region::SkRegion> {
+    ) -> &Region {
         if id.0 == self.identity.0 {
             &self.state.invalidation_
         } else {
@@ -1760,7 +1759,7 @@ impl PictureLayerImpl {
         callback: impl FnOnce(
             &mut PictureLayerTilingSet,
             &mut PictureTilingClient<'_>,
-            &crate::cc::layers::draw_properties::DrawProperties<layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion>>,
+            &crate::cc::layers::draw_properties::DrawProperties<layerize_commit::transform::Transform>,
         ) -> R,
     ) -> R {
         let set = self.tilings_.as_deref_mut().expect("source live tilings");
@@ -1887,7 +1886,7 @@ impl PictureLayerImpl {
         let mut visible = self.base_.base().visible_layer_rect();
         let viewport = c.tree.ViewportRectForTilePriority();
         if visible.IsEmpty() || c.tree.GetDeviceViewport() != viewport {
-            let mut inverse = layerize_commit::transform::Transform::<layerize_commit::skia_region::SkRegion>::default();
+            let mut inverse = layerize_commit::transform::Transform::default();
             if self
                 .base_
                 .base()
@@ -2318,7 +2317,7 @@ impl PictureLayerImpl {
     // Source: cc/layers/picture_layer_impl.h:413-414.
     pub fn WillProcessReadyToDrawTile(
         &self,
-        iter:&crate::cc::tiles::tiling_set_coverage_iterator::TilingSetCoverageIterator<'_,PictureLayerTiling,layerize_commit::skia_region::SkRegion>,
+        iter:&crate::cc::tiles::tiling_set_coverage_iterator::TilingSetCoverageIterator<'_,PictureLayerTiling>,
     ) {
         WillProcessReadyToDrawTileForIterator(iter)
     }
@@ -2641,8 +2640,8 @@ impl PictureLayerImpl {
     // Source: cc/layers/picture_layer_impl.h:254-259.
     pub fn UpdateRasterSourceInternal(
         &mut self,
-        source: Arc<layerize_commit::paint::RasterSourceStorage<layerize_commit::skia_region::SkRegion>>,
-        mut invalidation: Region<layerize_commit::skia_region::SkRegion>,
+        source: Arc<layerize_commit::paint::RasterSourceStorage>,
+        mut invalidation: Region,
         mut update: RasterSourceUpdate<'_>,
         c: &mut crate::cc::layers::picture_layer_impl::context::PictureLayerImplContext<'_>,
     ) {
@@ -2773,8 +2772,8 @@ impl PictureLayerImpl {
     // Source: cc/layers/picture_layer_impl.h:107-108.
     pub fn SetRasterSourceForTesting(
         &mut self,
-        source: Arc<layerize_commit::paint::RasterSourceStorage<layerize_commit::skia_region::SkRegion>>,
-        invalidation: &Region<layerize_commit::skia_region::SkRegion>,
+        source: Arc<layerize_commit::paint::RasterSourceStorage>,
+        invalidation: &Region,
         c: &mut crate::cc::layers::picture_layer_impl::context::PictureLayerImplContext<'_>,
     ) {
         let mut action = RasterSourceTestingUpdate {
@@ -2904,8 +2903,8 @@ impl PictureLayerImpl {
     // Source: cc/layers/picture_layer_impl.h:420-423.
     pub fn DidAppendQuad(
         &self,
-        quad: &crate::runtime::frame::DrawQuad<layerize_commit::paint::ContentDisplayItemList<layerize_commit::skia_region::SkRegion>>,
-        iter:&crate::cc::tiles::tiling_set_coverage_iterator::TilingSetCoverageIterator<'_,PictureLayerTiling,layerize_commit::skia_region::SkRegion>,
+        quad: &crate::runtime::frame::DrawQuad<layerize_commit::paint::ContentDisplayItemList>,
+        iter:&crate::cc::tiles::tiling_set_coverage_iterator::TilingSetCoverageIterator<'_,PictureLayerTiling>,
         _data: &mut super::append_quads_data::AppendQuadsData<compositor_draw::surface_id::SurfaceId>,
         checkerboard: bool,
         c: &mut crate::cc::layers::picture_layer_impl::context::PictureLayerImplContext<'_>,
@@ -3144,7 +3143,6 @@ fn WillProcessReadyToDrawTileForIterator(
     iter: &crate::cc::tiles::tiling_set_coverage_iterator::TilingSetCoverageIterator<
         '_,
         PictureLayerTiling,
-        layerize_commit::skia_region::SkRegion,
     >,
 ) {
     if let Some(tile) = iter.current_tile() {
@@ -3301,11 +3299,10 @@ fn AppendResourcelessForParts(
 // Source: cc/layers/picture_layer_impl.cc:280-296.
 fn DidAppendQuadForBase(
     base: &super::layer_impl::LayerImpl,
-    quad: &crate::runtime::frame::DrawQuad<layerize_commit::paint::ContentDisplayItemList<layerize_commit::skia_region::SkRegion>>,
+    quad: &crate::runtime::frame::DrawQuad<layerize_commit::paint::ContentDisplayItemList>,
     iter: &crate::cc::tiles::tiling_set_coverage_iterator::TilingSetCoverageIterator<
         '_,
         PictureLayerTiling,
-        layerize_commit::skia_region::SkRegion,
     >,
     _data: &mut super::append_quads_data::AppendQuadsData<compositor_draw::surface_id::SurfaceId>,
     checkerboard: bool,
@@ -3429,7 +3426,6 @@ impl
     ) -> crate::cc::tiles::tiling_set_coverage_iterator::TilingSetCoverageIterator<
         '_,
         PictureLayerTiling,
-        layerize_commit::skia_region::SkRegion,
     > {
         self.tilings.Cover(rect, scale, ideal)
     }
@@ -3442,7 +3438,7 @@ impl
     // Source: cc/layers/picture_layer_impl.h:413-414.
     fn WillProcessReadyToDrawTile(
         &self,
-        iter:&crate::cc::tiles::tiling_set_coverage_iterator::TilingSetCoverageIterator<'_,PictureLayerTiling,layerize_commit::skia_region::SkRegion>,
+        iter:&crate::cc::tiles::tiling_set_coverage_iterator::TilingSetCoverageIterator<'_,PictureLayerTiling>,
     ) {
         WillProcessReadyToDrawTileForIterator(iter)
     }
@@ -3469,8 +3465,8 @@ impl
     fn DidAppendQuad(
         &self,
         base: &super::layer_impl::LayerImpl,
-        quad: &crate::runtime::frame::DrawQuad<layerize_commit::paint::ContentDisplayItemList<layerize_commit::skia_region::SkRegion>>,
-        iter:&crate::cc::tiles::tiling_set_coverage_iterator::TilingSetCoverageIterator<'_,PictureLayerTiling,layerize_commit::skia_region::SkRegion>,
+        quad: &crate::runtime::frame::DrawQuad<layerize_commit::paint::ContentDisplayItemList>,
+        iter:&crate::cc::tiles::tiling_set_coverage_iterator::TilingSetCoverageIterator<'_,PictureLayerTiling>,
         data: &mut super::append_quads_data::AppendQuadsData<compositor_draw::surface_id::SurfaceId>,
         checkerboard: bool,
         c: &mut Self::Context<'_>,
@@ -3732,7 +3728,7 @@ impl
     fn RequiresHighResToDraw(&self) -> bool {
         self.view.tree.RequiresHighResToDraw()
     }
-    fn GetPaintWorkletRecords(&self) -> &crate::cc::layers::picture_layer_impl::context::PaintWorkletRecordMap<layerize_commit::paint::CpuWorkletInput, layerize_commit::paint::CpuPaintRecord<layerize_commit::skia_region::SkRegion>> {
+    fn GetPaintWorkletRecords(&self) -> &crate::cc::layers::picture_layer_impl::context::PaintWorkletRecordMap<layerize_commit::paint::CpuWorkletInput, layerize_commit::paint::CpuPaintRecord> {
         &self.view.state.paint_worklet_records_
     }
     fn GetDiscardableImagesInRect(
@@ -3776,7 +3772,7 @@ impl PictureTilingReadClient<'_> {
     pub fn IsOnActiveOrPendingTree(&self) -> bool {
         IsOnActiveOrPendingTreeForTree(self.view.tree)
     }
-    pub fn invalidation(&self) -> &Region<layerize_commit::skia_region::SkRegion> {
+    pub fn invalidation(&self) -> &Region {
         &self.view.state.invalidation_
     }
 }
@@ -3805,8 +3801,8 @@ impl PictureLayerImpl {
 // action used by the canonical scoped updater's source Drop regeneration loop.
 pub struct RasterSourceTestingUpdate<'a> {
     picture: &'a mut PictureLayerImpl,
-    source: Option<Arc<layerize_commit::paint::RasterSourceStorage<layerize_commit::skia_region::SkRegion>>>,
-    invalidation: &'a Region<layerize_commit::skia_region::SkRegion>,
+    source: Option<Arc<layerize_commit::paint::RasterSourceStorage>>,
+    invalidation: &'a Region,
     services: &'a mut dyn crate::cc::layers::layer_impl::context::LayerImplServices,
     tiling: &'a mut dyn crate::cc::layers::picture_layer_impl::context::PictureLayerImplTilingEnvironment,
 }

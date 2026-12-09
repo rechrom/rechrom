@@ -261,7 +261,7 @@ impl HostImplLayerServices for ScrollbarLayerServices {
         &mut self,
         tree: &mut LayerTreeImpl,
         layer: &InputLayerId,
-    ) -> super::geometry::Transform<super::skia::SkRegion> {
+    ) -> super::geometry::Transform {
         self.With(tree, layer, |base, c| {
             base.base().ScreenSpaceTransformForPropertyTrees(c.trees)
         })

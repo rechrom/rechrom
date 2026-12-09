@@ -12,7 +12,6 @@ use crate::runtime::host_types::{CpuFrame, UnboundedClientIdentity};
 use crate::runtime::resources::RasterReturnedResource;
 use crate::runtime::types::LocalSurfaceId;
 use compositor_tree::geometry::{Rect, Size};
-use compositor_values::local_surface_id::LocalSurfaceId as _;
 use compositor_values::managed_memory_policy::ManagedMemoryPolicy;
 use viz_common::transferable_resource::RasterTransferableResource;
 // Source: cc/trees/unbounded_frame_sink_handler.h:27-69.
@@ -140,7 +139,7 @@ impl UnboundedFrameSinkHandler {
     }
     pub fn OnDraw(
         &mut self,
-        _transform: &crate::runtime::geometry::Transform<crate::runtime::skia::SkRegion>,
+        _transform: &crate::runtime::geometry::Transform,
         _viewport: &Rect,
         _resourceless_software_draw: bool,
         _skip_draw: bool,
@@ -150,7 +149,7 @@ impl UnboundedFrameSinkHandler {
     pub fn SetExternalTilePriorityConstraints(
         &mut self,
         _viewport: &Rect,
-        _transform: &crate::runtime::geometry::Transform<crate::runtime::skia::SkRegion>,
+        _transform: &crate::runtime::geometry::Transform,
     ) {
     }
 }

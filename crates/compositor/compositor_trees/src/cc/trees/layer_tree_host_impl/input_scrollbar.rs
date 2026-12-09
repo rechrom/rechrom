@@ -121,7 +121,7 @@
                 ScrollbarLayerAccess::Scrollbar_TrackLength(client, layer)
             })
         }
-        fn Scrollbar_ScreenSpaceTransform(&mut self, layer: &InputLayerId) -> layerize_commit::transform::Transform<crate::runtime::skia::SkRegion> {
+        fn Scrollbar_ScreenSpaceTransform(&mut self, layer: &InputLayerId) -> layerize_commit::transform::Transform {
             self.WithLayerClient(|client| {
                 ScrollbarLayerAccess::Scrollbar_ScreenSpaceTransform(client, layer)
             })

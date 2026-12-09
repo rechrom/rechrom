@@ -27,10 +27,10 @@ pub type Resource = compositor_resource::resource_pool::InUsePoolResource;
 pub type RasterTransform = compositor_values::axis_transform2d::RasterTransform;
 pub type RasterTask =
     dyn compositor_raster::tile_task::TileTaskImpl<crate::tile_manager_completion::RasterCompletion>;
-pub type RasterSource = cc_raster::raster_source::RasterSourceStorage<SkRegion>;
-pub type OcclusionTransform = compositor_values::transform::Transform<SkRegion>;
+pub type RasterSource = cc_raster::raster_source::RasterSourceStorage;
+pub type OcclusionTransform = compositor_values::transform::Transform;
 pub type PaintWorkletRecordMap =
-    cc_paint::PaintWorkletRecordMap<cc_paint::CpuWorkletInput, cc_paint::CpuPaintRecord<SkRegion>>;
+    cc_paint::PaintWorkletRecordMap<cc_paint::CpuWorkletInput, cc_paint::CpuPaintRecord>;
 pub type DrawImage = cc_paint::CpuDrawImage;
 pub type PaintImage = cc_paint::CpuPaintImage;
 pub type PaintImageId = cc_paint::image_metadata::PaintImageId;
@@ -38,10 +38,10 @@ pub type TargetColorParams = cc_paint::TargetColorParams;
 pub type ContentColorUsage = compositor_values::surface_id::ContentColorUsage;
 // cc::RasterBuffer is a virtual interface owned through std::unique_ptr.
 pub type RasterBuffer = Box<dyn crate::tile_manager_services::TileManagerRasterBuffer>;
-pub type PlaybackImageProvider = cc_paint::CpuPlaybackImageProvider<SkRegion>;
-pub type PaintWorkletImageProvider = cc_paint::CpuWorkletProvider<SkRegion>;
-pub type ScopedRasterResult = cc_paint::CpuScopedRasterResult<SkRegion>;
-pub type DisplayItemList = cc_paint::ContentDisplayItemList<SkRegion>;
+pub type PlaybackImageProvider = cc_paint::CpuPlaybackImageProvider;
+pub type PaintWorkletImageProvider = cc_paint::CpuWorkletProvider;
+pub type ScopedRasterResult = cc_paint::CpuScopedRasterResult;
+pub type DisplayItemList = cc_paint::ContentDisplayItemList;
 
 pub fn TileRasterTaskResourceSource() -> viz_common::transferable_resource::RasterResourceSource {
     viz_common::transferable_resource::RasterResourceSource::TileRasterTask

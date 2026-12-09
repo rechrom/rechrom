@@ -133,7 +133,7 @@
     queries!(ReadContext);
     queries!(Context);
     impl ElasticityContext for Context<'_, '_> {
-        type Transform = layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>;
+        type Transform = layerize_commit::transform::Transform;
         fn WithActiveTreeMutation<SkRegion>(
             &mut self,
             visit: impl FnOnce(ElasticityTreeMutation<'_, Self::Transform>) -> SkRegion,

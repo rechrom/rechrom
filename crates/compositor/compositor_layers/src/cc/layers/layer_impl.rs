@@ -74,9 +74,9 @@ pub fn LayerTypeAsString(value: LayerType) -> &'static str {
 pub struct RareProperties {
     pub capture_bounds: layerize_commit::viz_metadata::RegionCaptureBounds,
     pub tracked_element_rects: layerize_commit::viz_metadata::TrackedElementRects,
-    pub main_thread_scroll_hit_test_region: Region<layerize_commit::skia_region::SkRegion>,
+    pub main_thread_scroll_hit_test_region: Region,
     pub non_composited_scroll_hit_test_rects: Vec<ScrollHitTestRect>,
-    pub wheel_event_handler_region: Region<layerize_commit::skia_region::SkRegion>,
+    pub wheel_event_handler_region: Region,
     pub canvas_child_id: ElementId,
     pub filter_quality: layerize_commit::paint::CpuFilterQuality,
     pub dynamic_range_limit: layerize_commit::paint::DynamicRangeLimit,
@@ -127,7 +127,7 @@ pub struct LayerImpl {
     contributes_to_drawn_render_surface_: bool,
     is_inner_viewport_scroll_layer_: bool,
     hit_test_opaqueness_: HitTestOpaqueness,
-    touch_action_region_: TouchActionRegion<layerize_commit::skia_region::SkRegion>,
+    touch_action_region_: TouchActionRegion,
     background_color_: Color4f,
     safe_opaque_background_color_: Color4f,
     transform_tree_index_: i32,
@@ -137,9 +137,9 @@ pub struct LayerImpl {
     rare_properties_: Option<Box<RareProperties>>,
     element_id_: ElementId,
     update_rect_: Rect,
-    draw_properties_: DrawProperties<layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion>>,
+    draw_properties_: DrawProperties<layerize_commit::transform::Transform>,
     debug_info_: Option<Box<std::sync::RwLock<LayerDebugInfo<layerize_commit::paint::NodeId>>>>,
-    all_touch_action_regions_: OnceCell<Box<Region<layerize_commit::skia_region::SkRegion>>>,
+    all_touch_action_regions_: OnceCell<Box<Region>>,
     changed_properties_: u8,
     needs_push_properties_: bool,
     raster_even_if_not_drawn_: bool,
@@ -246,7 +246,7 @@ impl LayerImpl {
     /// while a native tiling callback writes only source push-property leaves.
     pub fn SplitTileClient(
         &mut self,
-    ) -> (LayerImplTileClient<'_>, &DrawProperties<layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion>>) {
+    ) -> (LayerImplTileClient<'_>, &DrawProperties<layerize_commit::transform::Transform>) {
         (
             LayerImplTileClient {
                 id: &self.layer_id_,
@@ -469,10 +469,10 @@ impl LayerImpl {
     pub fn should_check_backface_visibility(&self) -> bool {
         self.should_check_backface_visibility_
     }
-    pub fn draw_properties(&self) -> &DrawProperties<layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion>> {
+    pub fn draw_properties(&self) -> &DrawProperties<layerize_commit::transform::Transform> {
         &self.draw_properties_
     }
-    pub fn draw_properties_mut(&mut self) -> &mut DrawProperties<layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion>> {
+    pub fn draw_properties_mut(&mut self) -> &mut DrawProperties<layerize_commit::transform::Transform> {
         &mut self.draw_properties_
     }
     // Source: cc/layers/layer_impl.h:241-243.
@@ -524,7 +524,7 @@ impl LayerImpl {
     // Source: cc/layers/layer_impl.h:319-324.
     pub fn SetMainThreadScrollHitTestRegion(
         &mut self,
-        region: &Region<layerize_commit::skia_region::SkRegion>,
+        region: &Region,
         c: &mut LayerImplContext<'_>,
     ) {
         if self.rare_properties_.is_some() || !region.IsEmpty() {
@@ -534,12 +534,12 @@ impl LayerImpl {
         }
     }
     // Source: cc/layers/layer_impl.h:325-329.
-    pub fn main_thread_scroll_hit_test_region(&self) -> &Region<layerize_commit::skia_region::SkRegion> {
+    pub fn main_thread_scroll_hit_test_region(&self) -> &Region {
         match &self.rare_properties_ {
             Some(rare) => &rare.main_thread_scroll_hit_test_region,
             // Native Region::Empty is the backend's immutable NoDestructor
             // value (Region::Empty); no registry or owner state is created.
-            None => Region::<layerize_commit::skia_region::SkRegion>::Empty(),
+            None => Region::Empty(),
         }
     }
     // Source: cc/layers/layer_impl.h:331-337.
@@ -561,7 +561,7 @@ impl LayerImpl {
             .map(|rare| &rare.non_composited_scroll_hit_test_rects)
     }
     // Source: cc/layers/layer_impl.h:346-348.
-    pub fn touch_action_region(&self) -> &TouchActionRegion<layerize_commit::skia_region::SkRegion> {
+    pub fn touch_action_region(&self) -> &TouchActionRegion {
         &self.touch_action_region_
     }
     // Source: cc/layers/layer_impl.h:350-352.
@@ -589,7 +589,7 @@ impl LayerImpl {
     // Source: cc/layers/layer_impl.h:373-379.
     pub fn SetWheelEventHandlerRegion(
         &mut self,
-        region: &Region<layerize_commit::skia_region::SkRegion>,
+        region: &Region,
         c: &mut LayerImplContext<'_>,
     ) {
         if self.rare_properties_.is_some() || !region.IsEmpty() {
@@ -598,12 +598,12 @@ impl LayerImpl {
         }
     }
     // Source: cc/layers/layer_impl.h:380-383.
-    pub fn wheel_event_handler_region(&self) -> &Region<layerize_commit::skia_region::SkRegion> {
+    pub fn wheel_event_handler_region(&self) -> &Region {
         match &self.rare_properties_ {
             Some(rare) => &rare.wheel_event_handler_region,
             // Native Region::Empty is the backend's immutable NoDestructor
             // value (Region::Empty); no registry or owner state is created.
-            None => Region::<layerize_commit::skia_region::SkRegion>::Empty(),
+            None => Region::Empty(),
         }
     }
     // Source: cc/layers/layer_impl.h:390-390.
@@ -674,7 +674,7 @@ impl LayerImpl {
     // Source: cc/layers/layer_impl.cc:394-401.
     pub fn SetTouchActionRegion(
         &mut self,
-        region: TouchActionRegion<layerize_commit::skia_region::SkRegion>,
+        region: TouchActionRegion,
         c: &mut LayerImplContext<'_>,
     ) {
         if self.touch_action_region_ == region {
@@ -685,7 +685,7 @@ impl LayerImpl {
         self.SetNeedsPushProperties(Self::kChangedGeneralProperty, c);
     }
     // Source: cc/layers/layer_impl.cc:403-412.
-    pub fn GetAllTouchActionRegions(&self) -> &Region<layerize_commit::skia_region::SkRegion> {
+    pub fn GetAllTouchActionRegions(&self) -> &Region {
         if self.all_touch_action_regions_.get().is_none() {
             let _ = self
                 .all_touch_action_regions_
@@ -1003,7 +1003,7 @@ impl LayerImpl {
             .sorting_context_id
     }
     // Source: cc/layers/layer_impl.cc:965-967.
-    pub fn GetInvalidationRegionForDebugging(&self) -> Region<layerize_commit::skia_region::SkRegion> {
+    pub fn GetInvalidationRegionForDebugging(&self) -> Region {
         Region::new(self.update_rect_)
     }
     // Source: cc/layers/layer_impl.cc:1058-1066.
@@ -1105,18 +1105,18 @@ impl LayerImpl {
 }
 impl LayerImpl {
     // Source: cc/layers/layer_impl.cc:586-593.
-    pub fn GetScaledDrawTransform(&self, scale: f32) -> layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion> {
+    pub fn GetScaledDrawTransform(&self, scale: f32) -> layerize_commit::transform::Transform {
         use layerize_commit::property_tree_services::PropertyTreeTransform;
         let mut value = self.draw_properties_.target_space_transform.clone();
         value.Scale(1. / scale, 1. / scale);
         value
     }
     // Source: cc/layers/layer_impl.cc:928-936.
-    pub fn DrawTransform(&self, c: &LayerImplContext<'_>) -> layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion> {
+    pub fn DrawTransform(&self, c: &LayerImplContext<'_>) -> layerize_commit::transform::Transform {
         self.DrawTransformForPropertyTrees(c.tree.property_trees())
     }
     // Same source body, borrowing the caller's actual resident property trees.
-    pub fn DrawTransformForPropertyTrees(&self, trees: &PropertyTreesFor) -> layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion> {
+    pub fn DrawTransformForPropertyTrees(&self, trees: &PropertyTreesFor) -> layerize_commit::transform::Transform {
         if !self.contributes_to_drawn_render_surface() {
             return crate::cc::trees::draw_property_utils::DrawTransformForLayer(
                 self.offset_to_transform_parent(),
@@ -1128,14 +1128,14 @@ impl LayerImpl {
         self.draw_properties().target_space_transform.clone()
     }
     // Source: cc/layers/layer_impl.cc:938-945.
-    pub fn ScreenSpaceTransform(&self, c: &LayerImplContext<'_>) -> layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion> {
+    pub fn ScreenSpaceTransform(&self, c: &LayerImplContext<'_>) -> layerize_commit::transform::Transform {
         self.ScreenSpaceTransformForPropertyTrees(c.tree.property_trees())
     }
     // Same source body, borrowing the caller's actual resident property trees.
     pub fn ScreenSpaceTransformForPropertyTrees(
         &self,
         trees: &PropertyTreesFor,
-    ) -> layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion> {
+    ) -> layerize_commit::transform::Transform {
         if !self.contributes_to_drawn_render_surface() {
             return crate::cc::trees::draw_property_utils::ScreenSpaceTransformForLayer(
                 self.offset_to_transform_parent(),
@@ -1274,7 +1274,7 @@ impl LayerImpl {
     // Source: cc/layers/layer_impl.cc:223-239.
     pub fn PopulateSharedQuadState(
         &self,
-        state: &mut crate::runtime::frame::SharedQuadState<layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion>>,
+        state: &mut crate::runtime::frame::SharedQuadState<layerize_commit::transform::Transform>,
         opaque: bool,
         c: &LayerImplContext<'_>,
     ) {
@@ -1310,7 +1310,7 @@ impl LayerImpl {
     // Source: cc/layers/layer_impl.cc:241-253.
     pub fn PopulateScaledSharedQuadState(
         &self,
-        state: &mut crate::runtime::frame::SharedQuadState<layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion>>,
+        state: &mut crate::runtime::frame::SharedQuadState<layerize_commit::transform::Transform>,
         scale: f32,
         opaque: bool,
         c: &LayerImplContext<'_>,
@@ -1325,7 +1325,7 @@ impl LayerImpl {
     // Source: cc/layers/layer_impl.cc:255-277.
     pub fn PopulateScaledSharedQuadStateWithContentRects(
         &self,
-        state: &mut crate::runtime::frame::SharedQuadState<layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion>>,
+        state: &mut crate::runtime::frame::SharedQuadState<layerize_commit::transform::Transform>,
         scale: f32,
         rect: Rect,
         visible: Rect,
@@ -1469,14 +1469,14 @@ impl LayerImpl {
         }
     }
     // Source: cc/layers/layer_impl.h:159-163.
-    pub fn ValidateQuadResources(&self, quad: &crate::runtime::frame::DrawQuad<layerize_commit::paint::ContentDisplayItemList<layerize_commit::skia_region::SkRegion>>, c: &LayerImplContext<'_>) {
+    pub fn ValidateQuadResources(&self, quad: &crate::runtime::frame::DrawQuad<layerize_commit::paint::ContentDisplayItemList>, c: &LayerImplContext<'_>) {
         #[cfg(debug_assertions)]
         {
             self.ValidateQuadResourcesInternal(quad, c);
         }
     }
     // Source: cc/layers/layer_impl.cc:576-584.
-    fn ValidateQuadResourcesInternal(&self, quad: &crate::runtime::frame::DrawQuad<layerize_commit::paint::ContentDisplayItemList<layerize_commit::skia_region::SkRegion>>, c: &LayerImplContext<'_>) {
+    fn ValidateQuadResourcesInternal(&self, quad: &crate::runtime::frame::DrawQuad<layerize_commit::paint::ContentDisplayItemList>, c: &LayerImplContext<'_>) {
         #[cfg(debug_assertions)]
         {
             if quad.resource_id() != ResourceId(0) {
@@ -1753,7 +1753,7 @@ pub trait LayerImplVirtual {
     fn GetInvalidationRegionForDebugging(
         &mut self,
         base: &mut LayerImpl,
-    ) -> Region<layerize_commit::skia_region::SkRegion> {
+    ) -> Region {
         base.GetInvalidationRegionForDebugging()
     }
     // Source: cc/layers/layer_impl.h:506-506.
@@ -2050,7 +2050,7 @@ impl LayerImpl {
     pub fn GetTransformTree<'a>(
         &self,
         c: &'a LayerImplContext<'_>,
-    ) -> &'a crate::cc::trees::property_tree::TransformTree<layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion>> {
+    ) -> &'a crate::cc::trees::property_tree::TransformTree<layerize_commit::transform::Transform> {
         self.GetPropertyTrees(c).transform_tree()
     }
 }

@@ -95,7 +95,7 @@ pub trait MainLayerImpl: Sized {
     fn NoteLayerPropertyChanged(&mut self, impl_tree: &mut Self::ImplContext<'_>);
     fn SetTouchActionRegion(
         &mut self,
-        value: &TouchActionRegion<Region>,
+        value: &TouchActionRegion,
         impl_tree: &mut Self::ImplContext<'_>,
     );
     fn SetContentsOpaque(&mut self, value: bool, impl_tree: &mut Self::ImplContext<'_>);

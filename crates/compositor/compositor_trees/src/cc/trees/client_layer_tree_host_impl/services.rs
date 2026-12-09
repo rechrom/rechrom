@@ -52,7 +52,7 @@ pub struct PaintWorkletJob {
     pub layer_id: i32,
     pub input: Arc<crate::runtime::paint::CpuWorkletInput>,
     pub animated_property_values: BTreeMap<crate::runtime::paint::WorkletPropertyKey, crate::runtime::paint::WorkletPropertyValue>,
-    pub output: Option<crate::runtime::paint::CpuPaintRecord<crate::runtime::skia::SkRegion>>,
+    pub output: Option<crate::runtime::paint::CpuPaintRecord>,
 }
 pub type PaintWorkletJobMap = BTreeMap<u64, Vec<PaintWorkletJob>>;
 #[derive(Clone, Copy)]

@@ -11,7 +11,7 @@ use crate::cc::tiles::tile_priority::WhichTree;
 use compositor_tile::tile_manager_services::{
     CheckerImageTracker, CheckerImageTrackerId, DecodeQueueItem, DecodeType, DecodedImageTracker,
     DecodedImageTrackerId, ImageController, ImageControllerId, ImageDecodeCacheId,
-    ImageTracingInfo, TileManagerDrawImage, TileManagerPaintImage,
+    ImageTracingInfo,
 };
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -64,7 +64,7 @@ pub trait ImageDecodeCacheBackend: Send + Sync {
         &self,
         image: &crate::runtime::paint::CpuDrawImage,
         use_gpu_raster_mode: bool,
-    ) -> crate::runtime::paint::CpuScopedRasterResult<crate::runtime::skia::SkRegion>;
+    ) -> crate::runtime::paint::CpuScopedRasterResult;
 }
 
 pub struct ImageDecodeCacheRegistry {
@@ -113,17 +113,16 @@ struct CpuPlaybackImageProvider {
     settings: compositor_tile::tile_manager_services::PlaybackImageProviderSettings,
 }
 
-impl crate::runtime::paint::CpuImageProvider<SkRegion>
+impl crate::runtime::paint::CpuImageProvider
     for CpuPlaybackImageProvider
 {
     // Source: cc/tiles/playback_image_provider.cc GetRasterContent.
     fn GetRasterContent(
         &mut self,
         image: &crate::runtime::paint::CpuDrawImage,
-    ) -> crate::runtime::paint::CpuScopedRasterResult<SkRegion> {
-        use compositor_tile::tile_manager_services::{TileManagerDrawImage, TileManagerPaintImage};
+    ) -> crate::runtime::paint::CpuScopedRasterResult {
 
-        let image_id = <crate::runtime::paint::CpuDrawImage as TileManagerDrawImage>::paint_image(image)
+        let image_id = image.paint_image()
         .stable_id();
         if self.settings.images_to_skip.contains(&image_id) {
             return crate::runtime::paint::CpuScopedRasterResult::Unavailable;
@@ -135,7 +134,7 @@ impl crate::runtime::paint::CpuImageProvider<SkRegion>
             .get(&image_id)
             .copied()
             .unwrap_or(compositor_layers::cc::trees::image_animation_controller::image_animation::kDefaultFrameIndex);
-        let raster_image = <crate::runtime::paint::CpuDrawImage as TileManagerDrawImage>::WithRasterParameters(image, 1.0, frame_index, &self.target);
+        let raster_image = image.WithRasterParameters(1.0, frame_index, &self.target);
 
         // A missing cache is a real missing embedding capability. Do not
         // fabricate decoded pixels or a placeholder record.
@@ -149,18 +148,18 @@ impl crate::runtime::paint::CpuImageProvider<SkRegion>
 struct CpuWorkletProvider {
     records: compositor_layers::cc::layers::picture_layer_impl::context::PaintWorkletRecordMap<
         crate::runtime::paint::CpuWorkletInput,
-        crate::runtime::paint::CpuPaintRecord<SkRegion>,
+        crate::runtime::paint::CpuPaintRecord,
     >,
 }
 
-impl crate::runtime::paint::CpuWorkletImageProvider<SkRegion>
+impl crate::runtime::paint::CpuWorkletImageProvider
     for CpuWorkletProvider
 {
     // Source: cc/tiles/paint_worklet_image_provider.cc GetPaintRecordResult.
     fn GetPaintRecordResult(
         &mut self,
         input: &crate::runtime::paint::CpuWorkletInput,
-    ) -> crate::runtime::paint::CpuScopedRasterResult<SkRegion> {
+    ) -> crate::runtime::paint::CpuScopedRasterResult {
         for index in 0..self.records.len() {
             let key = self.records.input_at(index);
             if Arc::ptr_eq(&key.0, &input.0) {
@@ -791,8 +790,8 @@ impl CheckerImageTracker for CpuCheckerImageTracker {
         let can_checker = !paint.ShouldAnimate()
             && !paint.IsMultipart()
             && paint.IsComplete()
-            && <crate::runtime::paint::CpuDrawImage as compositor_tile::tile_manager_services::TileManagerDrawImage>::EstimatedDecodedBytes(image) >= self.min_image_bytes_to_checker
-            && <crate::runtime::paint::CpuDrawImage as compositor_tile::tile_manager_services::TileManagerDrawImage>::EstimatedDecodedBytes(image) <= max_bytes
+            && image.EstimatedDecodedBytes() >= self.min_image_bytes_to_checker
+            && image.EstimatedDecodedBytes() <= max_bytes
             && !self.force_disabled;
         let state = self
             .image_async_decode_state
@@ -981,7 +980,7 @@ impl
         cache: Option<ImageDecodeCacheId>,
         target: &crate::runtime::paint::TargetColorParams,
         settings: compositor_tile::tile_manager_services::PlaybackImageProviderSettings,
-    ) -> crate::runtime::paint::CpuPlaybackImageProvider<SkRegion> {
+    ) -> crate::runtime::paint::CpuPlaybackImageProvider {
         let cache = cache.and_then(|id| self.caches.TryResolve(id));
         crate::runtime::paint::CpuPlaybackImageProvider(Box::new(CpuPlaybackImageProvider {
             cache,
@@ -994,9 +993,9 @@ impl
         &self,
         records: compositor_layers::cc::layers::picture_layer_impl::context::PaintWorkletRecordMap<
             crate::runtime::paint::CpuWorkletInput,
-            crate::runtime::paint::CpuPaintRecord<SkRegion>,
+            crate::runtime::paint::CpuPaintRecord,
         >,
-    ) -> crate::runtime::paint::CpuWorkletProvider<SkRegion> {
+    ) -> crate::runtime::paint::CpuWorkletProvider {
         crate::runtime::paint::CpuWorkletProvider(Box::new(CpuWorkletProvider { records }))
     }
 }

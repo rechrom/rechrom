@@ -14,7 +14,6 @@
             id: &compositor_values::surface_id::LocalSurfaceId,
             context: &mut HostImplContext<'_>,
         ) {
-            use compositor_values::local_surface_id::LocalSurfaceId;
             self.target_local_surface_id_ = id.clone();
             if let Some(layer_context) = self.layer_context_.as_mut() {
                 if id.is_valid() {
@@ -145,7 +144,7 @@
         // Source: cc/trees/layer_tree_host_impl.cc:2009-2024.
         pub fn GetMSAASampleCountForRaster(
             &self,
-            display_list: &crate::runtime::paint::ContentDisplayItemList<crate::runtime::skia::SkRegion>,
+            display_list: &crate::runtime::paint::ContentDisplayItemList,
             context: &mut HostImplContext<'_>,
         ) -> i32 {
             RasterMSAASampleCountForHost(
@@ -359,7 +358,7 @@
         pub fn SetExternalTilePriorityConstraints(
             &mut self,
             viewport_rect: &Rect,
-            _transform: &layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>,
+            _transform: &layerize_commit::transform::Transform,
             context: &mut HostImplContext<'_>,
         ) {
             let tile_priority_params_changed =
@@ -477,7 +476,7 @@
         // Source: cc/trees/layer_tree_host_impl.cc:2279-2333.
         pub fn OnDraw(
             &mut self,
-            transform: &layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>,
+            transform: &layerize_commit::transform::Transform,
             viewport: &Rect,
             resourceless_software_draw: bool,
             skip_draw: bool,

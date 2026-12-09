@@ -1397,7 +1397,7 @@
         pub fn LayerScreenSpaceTransform(
             &mut self,
             layer: &InputLayerId,
-        ) -> layerize_commit::transform::Transform::<crate::runtime::skia::SkRegion> {
+        ) -> layerize_commit::transform::Transform {
             crate::runtime::layer::CompositorLayer::ScreenSpaceTransform(
                 self.InputLayer(layer),
                 self.InputActiveTree().property_trees(),
@@ -1407,7 +1407,7 @@
         pub fn ScrollTree_ScreenSpaceTransform(
             &mut self,
             id: i32,
-        ) -> layerize_commit::transform::Transform::<crate::runtime::skia::SkRegion> {
+        ) -> layerize_commit::transform::Transform {
             let tree = self.InputActiveTree().property_trees();
             tree.scroll_tree()
                 .ScreenSpaceTransform(id, tree.transform_tree())

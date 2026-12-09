@@ -40,7 +40,6 @@ use std::marker::PhantomData;
 type Coverage<'a, T> = TilingSetCoverageIterator<
     'a,
     T,
-    layerize_commit::skia_region::SkRegion,
 >;
 // Source: cc/layers/tile_based_layer_impl.h:38-42.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,7 +104,7 @@ pub trait TileBasedLayerDelegate<T: TilingWithCover> {
     fn DidAppendQuad(
         &self,
         _base: &LayerImpl,
-        _quad: &crate::runtime::frame::DrawQuad<layerize_commit::paint::ContentDisplayItemList<layerize_commit::skia_region::SkRegion>>,
+        _quad: &crate::runtime::frame::DrawQuad<layerize_commit::paint::ContentDisplayItemList>,
         _iter: &Coverage<'_, T>,
         _data: &mut AppendQuadsData<compositor_draw::surface_id::SurfaceId>,
         _checkerboard: bool,
@@ -178,7 +177,7 @@ impl<T: TilingWithCover> TileBasedLayerImpl<T> {
         &mut self,
     ) -> (
         super::layer_impl::LayerImplTileClient<'_>,
-        &crate::cc::layers::draw_properties::DrawProperties<layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion>>,
+        &crate::cc::layers::draw_properties::DrawProperties<layerize_commit::transform::Transform>,
         &bool,
     ) {
         let (client, draw) = self.base_.SplitTileClient();

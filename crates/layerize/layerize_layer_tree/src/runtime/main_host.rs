@@ -445,7 +445,6 @@ impl LayerTreeHost {
         device_scale_factor: f32,
         local_surface_id_from_parent: LocalSurfaceId,
     ) {
-        use compositor_values::local_surface_id::LocalSurfaceId as _;
 
         let previous_local_surface_id = self.pending.local_surface_id_from_parent;
         self.SetLocalSurfaceIdFromParent(local_surface_id_from_parent);

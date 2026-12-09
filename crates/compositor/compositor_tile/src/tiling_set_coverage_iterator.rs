@@ -13,7 +13,7 @@ use crate::{
 use compositor_tree::{
     geometry::{Rect, RectF},
     region::Region,
-    region_backend::{SkIRect, SkRegionBackend},
+    region_backend::{SkIRect},
 };
 
 // Source: cc/tiles/tiling_set_coverage_iterator.h:24-36.
@@ -33,18 +33,18 @@ pub trait TilingWithCover: Tiling {
 // Source: cc/tiles/tiling_set_coverage_iterator.h:38-67,225-237.
 // Indices replace native vector iterators. Regions and tilings stay resident;
 // each region rectangle is read from Region rather than a copied region list.
-pub struct TilingSetCoverageIterator<'a, T: TilingWithCover, B: SkRegionBackend> {
+pub struct TilingSetCoverageIterator<'a, T: TilingWithCover> {
     tilings_: &'a [Box<T>],
     coverage_scale_: f32,
     ideal_tiling_: usize,
     current_tiling_: Option<usize>,
-    missing_region_: Region<B>,
-    current_region_: Region<B>,
+    missing_region_: Region,
+    current_region_: Region,
     region_index_: usize,
     tiling_iter_: TilingCoverageIterator<'a, T>,
 }
 
-impl<'a, T: TilingWithCover, B: SkRegionBackend> TilingSetCoverageIterator<'a, T, B> {
+impl<'a, T: TilingWithCover> TilingSetCoverageIterator<'a, T> {
     // Source: cc/tiles/tiling_set_coverage_iterator.h:43-65.
     pub fn new(
         tilings: &'a [Box<T>],

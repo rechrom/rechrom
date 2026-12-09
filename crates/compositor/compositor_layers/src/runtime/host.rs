@@ -2,6 +2,7 @@
 //! is captured in these service objects; canonical owners consume them live.
 use layerize_commit::geometry::TracedValue;
 use layerize_commit::property_types::TracedValueJSON;
+use layerize_commit::property_types::PropertyTrace;
 use compositor_input::input_types::ElementId;
 use crate::cc::layers::layer_impl::context::LayerImplTraceValue;
 use crate::cc::layers::layer_impl::layer_tree_host_impl::HostTraceValue;

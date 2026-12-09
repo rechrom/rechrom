@@ -12,7 +12,6 @@ pub struct PictureLayerTilingClientId(pub u64);
 /// Non-owning identity of an existing owner's resident invalidation field.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct PendingInvalidationId(pub u64);
-pub use compositor_values::raster_source::TilingRasterSource;
 pub trait PictureLayerTilingQueries {
     /// Source client pointers are borrowed only for this synchronous call.
     fn WithClient(
@@ -38,7 +37,7 @@ pub trait PictureLayerTilingQueries {
         client: PictureLayerTilingClientId,
         scale: f32,
     ) -> Option<&PictureLayerTilingState>;
-    fn PendingInvalidationById(&self, id: PendingInvalidationId) -> &Region<crate::tile_types::SkRegion>;
+    fn PendingInvalidationById(&self, id: PendingInvalidationId) -> &Region;
 }
 pub trait PictureLayerTilingContext:
     PictureLayerTilingQueries + PictureLayerTileDestroyer

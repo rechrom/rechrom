@@ -37,7 +37,6 @@ pub mod tile_manager_services;
 pub mod tile_manager_policy;
 pub use compositor_values::tile_manager_settings;
 pub mod tile_priority;
-pub mod tile_size_calculator;
 pub mod tile_task_manager;
 pub mod tile_types;
 pub mod tiles_with_resource_iterator;

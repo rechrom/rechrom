@@ -6,7 +6,6 @@ use layerize_commit::geometry::Size;
 use layerize_commit::geometry::SizeF;
 use layerize_commit::property_tree_services::PropertyTreeTransform;
 use compositor_resource::resource_types::SharedImageFormat;
-use compositor_tree::region_backend::SkRegionBackend;
 use crate::cc::base::region::Region;
 // Source dependency: ui/gfx/display_color_spaces.h:36-45.
 pub use compositor_draw::surface_id::ContentColorUsage;
@@ -526,7 +525,7 @@ pub trait HostImplLayerServices {
         &mut self,
         tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
         layer: &InputLayerId,
-    ) -> layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>;
+    ) -> layerize_commit::transform::Transform;
     fn Layer_Scrollbar_IdentifyScrollbarPart(
         &mut self,
         tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
@@ -664,7 +663,7 @@ pub struct HostHitTestRegion {
     pub async_hit_test_reasons: u32,
     pub frame_sink_id: crate::runtime::types::FrameSinkId,
     pub rect: RRectF,
-    pub transform: layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>,
+    pub transform: layerize_commit::transform::Transform,
 }
 impl Default for HostHitTestRegion {
     fn default() -> Self {
@@ -682,7 +681,7 @@ pub struct HostHitTestRegionList {
     pub flags: u32,
     pub async_hit_test_reasons: u32,
     pub bounds: Rect,
-    pub transform: layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>,
+    pub transform: layerize_commit::transform::Transform,
     pub regions: Vec<HostHitTestRegion>,
 }
 impl Default for HostHitTestRegionList {
@@ -939,7 +938,7 @@ pub mod host_impl_chunk_b {
         pub layer_list: &'a mut crate::cc::layers::layer_collections::OwnedLayerImplList,
         pub property_trees: &'a mut PropertyTreesFor,
         pub render_surface_list: &'a [i32],
-        pub unoccluded_screen_space_region: &'a Region<crate::runtime::skia::SkRegion>,
+        pub unoccluded_screen_space_region: &'a Region,
     }
     impl IteratorContext for RenderPassState<'_> {
         fn id(&self) -> LayerTreeId {
@@ -988,7 +987,7 @@ pub mod host_impl_chunk_b {
             id: crate::runtime::frame::RenderPassId,
             output: Rect,
             damage: Rect,
-            transform: layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>,
+            transform: layerize_commit::transform::Transform,
         );
         fn set_damage_rect(&mut self, rect: Rect);
         fn set_has_transparent_background(&mut self, value: bool);
@@ -1008,7 +1007,7 @@ pub mod host_impl_chunk_b {
         fn SetSharedQuadStateAll(
             &mut self,
             state: crate::runtime::frame::SharedQuadStateHandle,
-            transform: layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>,
+            transform: layerize_commit::transform::Transform,
             quad_layer_rect: Rect,
             visible_quad_layer_rect: Rect,
             mask_filter_info: layerize_commit::property_types::MaskFilterInfo,

@@ -166,7 +166,7 @@ pub struct LayerTreeImpl {
     show_scrollbar_requests_: BTreeSet<ElementId>,
     surface_layer_ranges_: BTreeSet<compositor_values::surface_id::SurfaceRange>,
     render_surface_list_: Vec<i32>,
-    unoccluded_screen_space_region_: Region<crate::runtime::skia::SkRegion>,
+    unoccluded_screen_space_region_: Region,
     swap_promise_list_: Vec<Option<Box<layerize_commit::swap_promise::SwapPromise>>>,
     pinned_swap_promise_list_: Vec<Option<Box<layerize_commit::swap_promise::SwapPromise>>>,
     ui_resource_request_queue_: Vec<layerize_commit::ui_resource::UIResourceRequest>,
@@ -454,7 +454,7 @@ impl<'a, H: mutation::LayerTreeScrollHost + ?Sized>
         id: ElementId,
         pushed: bool,
         scroll_tree: &ScrollTree,
-        context: &mut super::property_tree::ScrollTreeMutationContext<'_, layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>>,
+        context: &mut super::property_tree::ScrollTreeMutationContext<'_, layerize_commit::transform::Transform>,
     ) {
         let active = self.host.IsActiveTree(self.id);
         let Some(node) = scroll_tree.FindNodeFromElementId(id) else {
@@ -646,14 +646,14 @@ impl<'a, H: mutation::LayerTreeScrollHost + ?Sized>
     }
 }
 impl<H: mutation::LayerTreeScrollHost + ?Sized>
-    PropertyTreeScrollLayerTree<layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>> for LayerTreeScrollFacade<'_, H>
+    PropertyTreeScrollLayerTree<layerize_commit::transform::Transform> for LayerTreeScrollFacade<'_, H>
 {
     fn DidUpdateScrollOffset(
         &mut self,
         id: ElementId,
         pushed: bool,
         scroll_tree: &ScrollTree,
-        context: &mut super::property_tree::ScrollTreeMutationContext<'_, layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>>,
+        context: &mut super::property_tree::ScrollTreeMutationContext<'_, layerize_commit::transform::Transform>,
     ) {
         self.DidUpdateScrollOffsetCore(id, pushed, scroll_tree, context);
     }
@@ -1172,7 +1172,7 @@ impl LayerTreeImpl {
     // tree's render surfaces are kept.
     pub fn SetPropertyTrees<R2: layerize_commit::property_tree_services::PropertyTreeRenderSurface>(
         &mut self,
-        trees: &mut PropertyTrees<layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>, paint_artifact::cc::paint::filter_operations::FilterOperations, layerize_commit::skia_region::SkPath, R2, viz_common::copy_output_request::CopyOutputRequest>,
+        trees: &mut PropertyTrees<layerize_commit::transform::Transform, paint_artifact::cc::paint::filter_operations::FilterOperations, layerize_commit::skia_region::SkPath, R2, viz_common::copy_output_request::CopyOutputRequest>,
         viewport: &ViewportPropertyIds,
         preserve: bool,
         context: &mut LayerTreeContext<'_>,
@@ -2108,7 +2108,7 @@ fn ComputeOcclusion(tree: &mut LayerTreeImpl, minimum_tracking_size: Size) {
                     .effect_tree()
                     .GetRenderSurface(surface_id)
                     .unwrap();
-                let mut transform = layerize_commit::transform::Transform::<crate::runtime::skia::SkRegion>::default();
+                let mut transform = layerize_commit::transform::Transform::default();
                 if let Some(occlusion_id) =
                     occlusion_tracker.OcclusionSurfaceForContributingSurface()
                 {
@@ -2161,7 +2161,7 @@ fn ComputeOcclusion(tree: &mut LayerTreeImpl, minimum_tracking_size: Size) {
             &tree.property_trees_,
             &tree.render_surface_list_,
         );
-        occlusion_tracker.ComputeVisibleRegionInScreen::<crate::runtime::skia::SkRegion>(&occlusion)
+        occlusion_tracker.ComputeVisibleRegionInScreen(&occlusion)
     };
     tree.unoccluded_screen_space_region_ = unoccluded;
     trace.set("positions", positions as f64);
@@ -2400,7 +2400,7 @@ impl LayerTreeImpl {
     pub fn SetTransformMutated(
         &mut self,
         id: ElementId,
-        transform: &layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>,
+        transform: &layerize_commit::transform::Transform,
         context: &mut LayerTreeContext<'_>,
     ) {
         let mut trace = browser_tracing::span(
@@ -3191,7 +3191,7 @@ impl LayerTreeImpl {
         }
     }
     // Source: cc/trees/layer_tree_impl.cc:1789-1832; cc/trees/layer_tree_impl.h:343-378.
-    pub fn OverscrollElasticityTransformNode(&self) -> Option<&TransformNode<layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>>> {
+    pub fn OverscrollElasticityTransformNode(&self) -> Option<&TransformNode<layerize_commit::transform::Transform>> {
         let id = self.viewport_property_ids_.overscroll_elasticity_transform;
         if id == kInvalidPropertyNodeId {
             None
@@ -3199,7 +3199,7 @@ impl LayerTreeImpl {
             Some(self.property_trees_.transform_tree().Node(id))
         }
     }
-    pub fn PageScaleTransformNode(&self) -> Option<&TransformNode<layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>>> {
+    pub fn PageScaleTransformNode(&self) -> Option<&TransformNode<layerize_commit::transform::Transform>> {
         let id = self.viewport_property_ids_.page_scale_transform;
         if id == kInvalidPropertyNodeId {
             None
@@ -3369,7 +3369,7 @@ impl LayerTreeImpl {
             .effect_tree_mutable()
             .GetRenderSurfaceMutable(id)
     }
-    pub fn UnoccludedScreenSpaceRegion(&self) -> &Region<crate::runtime::skia::SkRegion> {
+    pub fn UnoccludedScreenSpaceRegion(&self) -> &Region {
         debug_assert!(!self.needs_update_draw_properties_);
         &self.unoccluded_screen_space_region_
     }
@@ -3859,7 +3859,7 @@ impl LayerTreeImpl {
         let clips = self.property_trees_.clip_tree();
         let transforms = self.property_trees_.transform_tree();
         let mut clip = ToEnclosingRect(clips.Node(1).clip);
-        if !PointHitsRect(point, &layerize_commit::transform::Transform::<crate::runtime::skia::SkRegion>::default(), &clip, None) {
+        if !PointHitsRect(point, &layerize_commit::transform::Transform::default(), &clip, None) {
             return true;
         }
         let mut id = layer.clip_tree_index();
@@ -3883,8 +3883,8 @@ impl LayerTreeImpl {
     fn PointHitsRegion(
         &self,
         touch: &RectF,
-        transform: &layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>,
-        region: &Region<crate::runtime::skia::SkRegion>,
+        transform: &layerize_commit::transform::Transform,
+        region: &Region,
         layer: Option<&crate::runtime::layer::CompositorLayer>,
     ) -> bool {
         use layerize_commit::geometry::QuadF;
@@ -3893,7 +3893,7 @@ impl LayerTreeImpl {
         if region.IsEmpty() {
             return false;
         }
-        let mut inverse = layerize_commit::transform::Transform::<crate::runtime::skia::SkRegion>::default();
+        let mut inverse = layerize_commit::transform::Transform::default();
         if !PropertyTreeTransform::GetInverse(transform, &mut inverse) {
             return false;
         }
@@ -4309,7 +4309,7 @@ impl LayerTreeImpl {
 // Source: cc/trees/layer_tree_impl.cc:2537-2574.
 fn PointHitsRect(
     point: &PointF,
-    transform: &layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>,
+    transform: &layerize_commit::transform::Transform,
     rect: &Rect,
     distance: Option<&mut f32>,
 ) -> bool {
@@ -4317,7 +4317,7 @@ fn PointHitsRect(
     use layerize_commit::geometry::RectF;
     use layerize_commit::property_tree_services::PropertyTreeTransform;
     use crate::cc::base::math_util::MathUtil;
-    let mut inverse = layerize_commit::transform::Transform::<crate::runtime::skia::SkRegion>::default();
+    let mut inverse = layerize_commit::transform::Transform::default();
     if !PropertyTreeTransform::GetInverse(transform, &mut inverse) {
         return false;
     }
@@ -4496,7 +4496,7 @@ impl LayerTreeImpl {
     }
     pub fn GetMSAASampleCountForRaster(
         &self,
-        list: &crate::runtime::paint::ContentDisplayItemList<crate::runtime::skia::SkRegion>,
+        list: &crate::runtime::paint::ContentDisplayItemList,
         c: &LayerTreeContext<'_>,
     ) -> i32 {
         c.host.GetMSAASampleCountForRaster(self, list)
@@ -4936,7 +4936,7 @@ impl LayerTreeImpl {
     ) -> &'a mut crate::cc::trees::animated_paint_worklet_tracker::AnimatedPaintWorkletTracker {
         c.host.paint_worklet_tracker()
     }
-    pub fn DrawTransform<'a>(&self, c: &'a LayerTreeContext<'_>) -> &'a layerize_commit::transform::Transform::<crate::runtime::skia::SkRegion> {
+    pub fn DrawTransform<'a>(&self, c: &'a LayerTreeContext<'_>) -> &'a layerize_commit::transform::Transform {
         c.host.DrawTransform()
     }
     pub fn IsInSynchronousComposite(&self, c: &LayerTreeContext<'_>) -> bool {
@@ -4994,7 +4994,7 @@ impl LayerTreeImpl {
     }
     pub fn OverscrollElasticityTransformNodeMutable(
         &mut self,
-    ) -> Option<&mut TransformNode<layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>>> {
+    ) -> Option<&mut TransformNode<layerize_commit::transform::Transform>> {
         let id = self.viewport_property_ids_.overscroll_elasticity_transform;
         if id == kInvalidPropertyNodeId {
             None
@@ -5006,7 +5006,7 @@ impl LayerTreeImpl {
             )
         }
     }
-    pub fn PageScaleTransformNodeMutable(&mut self) -> Option<&mut TransformNode<layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>>> {
+    pub fn PageScaleTransformNodeMutable(&mut self) -> Option<&mut TransformNode<layerize_commit::transform::Transform>> {
         let id = self.viewport_property_ids_.page_scale_transform;
         if id == kInvalidPropertyNodeId {
             None
@@ -5059,7 +5059,7 @@ impl LayerTreeImpl {
         &mut self,
         visit: impl FnOnce(
             &mut ScrollTree,
-            super::property_tree::ScrollTreeMutationContext<'_, layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>>,
+            super::property_tree::ScrollTreeMutationContext<'_, layerize_commit::transform::Transform>,
             &mut bool,
             &Rect,
         ) -> R,

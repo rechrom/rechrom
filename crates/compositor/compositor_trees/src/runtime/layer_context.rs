@@ -93,7 +93,7 @@ impl<E> PictureLayerImplReadTree for LayerContextTree<'_, E> {
     }
     fn GetMSAASampleCountForRaster(
         &self,
-        list:&layerize_commit::paint::ContentDisplayItemList<layerize_commit::skia_region::SkRegion>,
+        list:&layerize_commit::paint::ContentDisplayItemList,
     ) -> i32 {
         self.read_host.GetMSAASampleCountForRaster(
             list,
@@ -164,7 +164,7 @@ impl<E> PictureLayerImplReadTree for LayerContextTree<'_, E> {
             self.read_host.external_viewport(),
         )
     }
-    fn PageScaleTransformNode(&self) -> Option<&TransformNode<layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>>> {
+    fn PageScaleTransformNode(&self) -> Option<&TransformNode<layerize_commit::transform::Transform>> {
         let id = self.fields.viewport_property_ids.page_scale_transform;
         (id != crate::cc::trees::property_ids::kInvalidPropertyNodeId)
             .then(|| self.fields.property_trees.transform_tree().Node(id))
@@ -324,7 +324,7 @@ impl PictureLayerImplReadTree for SourceContext<'_> {
     }
     fn GetMSAASampleCountForRaster(
         &self,
-        list:&layerize_commit::paint::ContentDisplayItemList<layerize_commit::skia_region::SkRegion>,
+        list:&layerize_commit::paint::ContentDisplayItemList,
     ) -> i32 {
         self.read_host.GetMSAASampleCountForRaster(
             list,
@@ -395,7 +395,7 @@ impl PictureLayerImplReadTree for SourceContext<'_> {
             self.read_host.external_viewport(),
         )
     }
-    fn PageScaleTransformNode(&self) -> Option<&TransformNode<layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>>> {
+    fn PageScaleTransformNode(&self) -> Option<&TransformNode<layerize_commit::transform::Transform>> {
         let id = self.fields.viewport_property_ids.page_scale_transform;
         (id != crate::cc::trees::property_ids::kInvalidPropertyNodeId)
             .then(|| self.fields.property_trees.transform_tree().Node(id))

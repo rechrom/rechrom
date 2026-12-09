@@ -303,7 +303,6 @@
                 .OnCanDrawStateChanged(self.delegate_, can_draw);
             self.SetFullViewportDamage(context);
             self.SetRequiresHighResToDraw();
-            use compositor_values::local_surface_id::LocalSurfaceId;
             if self.GetCurrentLocalSurfaceId(context).is_valid()
                 && !self.settings_.trees_in_viz_in_viz_process
             {
@@ -320,7 +319,7 @@
             SetBeginFrameSourceForLiveDelegate(self.delegate_, source, context.services);
         }
         // Source: cc/trees/layer_tree_host_impl.cc:4704-4706.
-        pub fn DrawTransform(&self) -> &layerize_commit::transform::Transform::<crate::runtime::skia::SkRegion> {
+        pub fn DrawTransform(&self) -> &layerize_commit::transform::Transform {
             &self.external_transform_
         }
         // Source: cc/trees/layer_tree_host_impl.cc:4708-4716.
@@ -692,7 +691,6 @@
         }
         // Source: cc/trees/layer_tree_host_impl.cc:5132-5153.
         pub fn UpdateChildLocalSurfaceId(&mut self, context: &mut HostImplContext<'_>) {
-            use compositor_values::local_surface_id::LocalSurfaceId;
             if !self
                 .active_tree_
                 .as_ref()

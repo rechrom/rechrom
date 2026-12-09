@@ -28,7 +28,7 @@ use crate::cc::base::math_util::MathUtil;
 use crate::runtime::draw::DrawContext;
 
 /// gfx::Transform, the concrete transform value of the impl property trees.
-type GfxTransform = layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>;
+type GfxTransform = layerize_commit::transform::Transform;
 use std::collections::BTreeMap;
 // The property-tree updates and clip mapping shared with the main
 // LayerTreeHost (UpdatePropertyTrees(LayerTreeHost*)) live with the shared

@@ -6,7 +6,6 @@
 //! executor/diagnostic services may be shared, but never retain
 //! Page/Host/TileManager/Layer state.
 use crate::{
-    picture_layer_tiling_types::TilingRasterSource,
     tile_manager_completion::RasterCompletion,
     tile_priority::{PriorityBin, TileResolution},
     tile_types::{SkRegion, TileTraceId},
@@ -37,47 +36,6 @@ identity!(
     ImageDecodeCacheId
 );
 
-// Kept: facet of the cc/paint value (cc::PaintImage) TileManager reads; the
-// value lives in cc_paint, so its one impl lives below with the trait.
-pub trait TileManagerPaintImage: Clone {
-    type Id: Clone + Eq + Ord + Hash;
-    fn stable_id(&self) -> Self::Id;
-    fn ShouldAnimate(&self) -> bool;
-    fn IsLazyGenerated(&self) -> bool;
-    fn IsComplete(&self) -> bool;
-    fn IsMultipart(&self) -> bool;
-    type WorkletInput: ?Sized;
-    fn IsPaintWorklet(&self) -> bool;
-    fn GetPaintWorkletInput(&self) -> &Self::WorkletInput;
-}
-// Kept: facet of the cc/paint value (cc::TargetColorParams); one impl below.
-pub trait TileManagerTargetColorParams<C> {
-    fn color_space(&self) -> &C;
-    fn GetHdrHeadroom(&self) -> f32;
-}
-// Kept: facet of the cc/paint value (cc::DrawImage); one impl below.
-pub trait TileManagerDrawImage: Clone {
-    fn paint_image(&self) -> &crate::tile_types::PaintImage;
-    // Exact source DrawImage constructor; no partition/decode decision.
-    fn WithRasterParameters(
-        &self,
-        contents_scale: f32,
-        frame_index: usize,
-        target: &crate::tile_types::TargetColorParams,
-    ) -> Self;
-    fn EstimatedDecodedBytes(&self) -> usize;
-}
-// Kept: facet of the cc/raster value (cc::RasterSource); one impl below.
-pub trait TileManagerRasterSource: TilingRasterSource {
-    type DisplayItemList: ?Sized;
-    fn content_color_usage(&self) -> crate::tile_types::ContentColorUsage;
-    fn GetDisplayItemList(&self) -> &Self::DisplayItemList;
-    fn PerformSolidColorAnalysis(&self, rect: &Rect, color: &mut Color4f, max_ops: i32) -> bool;
-    type DebugName<'a>: std::ops::Deref<Target = str>
-    where
-        Self: 'a;
-    fn debug_name(&self) -> Self::DebugName<'_>;
-}
 // Value vocabulary of the external image-checkering API, not its policy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DecodeType {
@@ -355,7 +313,7 @@ pub trait TileManagerRuntime:
     fn GetMSAASampleCountForRaster(
         &self,
         client: TileManagerClientId,
-        display_list: &<crate::tile_types::RasterSource as TileManagerRasterSource>::DisplayItemList,
+        display_list: &cc_paint::ContentDisplayItemList,
     ) -> i32;
     fn CreatePlaybackImageProvider(
         &mut self,
@@ -567,125 +525,13 @@ pub trait TileReleaseRuntime: TileTraceContext {
 
 // --- The facet impls of the cc/paint and cc/raster values (moved from
 // compositor_trees runtime/paint with the traits). -------------------------
-use cc_paint::{CpuImageProvider as _, CpuPaintImageValue as _};
+use cc_paint::{CpuImageProvider as _};
 
-impl TileManagerPaintImage for cc_paint::CpuPaintImage {
-    type Id = crate::tile_types::PaintImageId;
-    type WorkletInput = cc_paint::CpuWorkletInput;
-    fn stable_id(&self) -> Self::Id {
-        self.0.stable_id()
-    }
-    fn ShouldAnimate(&self) -> bool {
-        self.0.ShouldAnimate()
-    }
-    fn IsLazyGenerated(&self) -> bool {
-        self.0.IsLazyGenerated()
-    }
-    fn IsComplete(&self) -> bool {
-        self.0.IsComplete()
-    }
-    fn IsMultipart(&self) -> bool {
-        self.0.IsMultipart()
-    }
-    fn IsPaintWorklet(&self) -> bool {
-        self.0.WorkletInput().is_some()
-    }
-    fn GetPaintWorkletInput(&self) -> &Self::WorkletInput {
-        self.0
-            .WorkletInput()
-            .expect("source DCHECK(IsPaintWorklet())")
-    }
-}
-impl TileManagerTargetColorParams<RasterColorSpace> for cc_paint::TargetColorParams {
-    fn color_space(&self) -> &RasterColorSpace {
-        &self.color_space
-    }
-    fn GetHdrHeadroom(&self) -> f32 {
-        Self::GetHdrHeadroom(self)
-    }
-}
-impl TileManagerDrawImage for cc_paint::CpuDrawImage {
-    fn paint_image(&self) -> &cc_paint::CpuPaintImage {
-        &self.image
-    }
-    // Source: cc/tiles/checker_image_tracker.cc:80-92. Overflow vetoes
-    // checkering as the largest possible decode; negative dimensions cannot
-    // convert to size_t and take the same checked-numeric failure branch.
-    fn EstimatedDecodedBytes(&self) -> usize {
-        usize::try_from(self.source_rect.width())
-            .ok()
-            .and_then(|w| {
-                usize::try_from(self.source_rect.height())
-                    .ok()
-                    .and_then(|h| 4usize.checked_mul(w)?.checked_mul(h))
-            })
-            .unwrap_or(usize::MAX)
-    }
-    fn WithRasterParameters(
-        &self,
-        scale: f32,
-        frame_index: usize,
-        target: &cc_paint::TargetColorParams,
-    ) -> Self {
-        // Source: cc/paint/draw_image.cc:74-87. The external image owner has
-        // already decomposed its original matrix; this constructor scales that value.
-        let mut target = self.LimitTargetDynamicRange(target.clone());
-        // Source: cc/paint/draw_image.cc:105-113.
-        if self.image.0.GetReinterpretAsSRGB() {
-            target.color_space = Default::default();
-        }
-        Self {
-            image: self.image.clone(),
-            source_rect: self.source_rect,
-            filter_quality: self.filter_quality,
-            use_dark_mode: self.use_dark_mode,
-            dynamic_range_limit: self.dynamic_range_limit,
-            scale: compositor_tree::geometry::Vector2dF::new(
-                self.scale.x() * scale,
-                self.scale.y() * scale,
-            ),
-            matrix_is_decomposable: self.matrix_is_decomposable,
-            frame_index,
-            target: Some(target),
-        }
-    }
-}
-impl TileManagerRasterSource for crate::tile_types::RasterSource {
-    type DisplayItemList = crate::tile_types::DisplayItemList;
-    type DebugName<'a>
-        = cc_raster::raster_source::RasterDebugName<'a>
-    where
-        Self: 'a;
-    fn debug_name(&self) -> Self::DebugName<'_> {
-        self.DebugName()
-    }
-    fn content_color_usage(&self) -> crate::tile_types::ContentColorUsage {
-        self.display_list
-            .as_ref()
-            .expect("source CHECK(display_list_)")
-            .content_color_usage()
-    }
-    fn GetDisplayItemList(&self) -> &Self::DisplayItemList {
-        self.display_list
-            .as_deref()
-            .expect("source CHECK(display_list_)")
-    }
-    // Source: cc/raster/raster_source.cc:137-145.
-    fn PerformSolidColorAnalysis(&self, rect: &Rect, color: &mut Color4f, max_ops: i32) -> bool {
-        let mut rect = *rect;
-        rect.Intersect(Rect::FromXYWH(0, 0, self.size.width(), self.size.height()));
-        rect = compositor_tree::geometry::ScaleToRoundedRect(rect, self.recording_scale_factor);
-        self.display_list
-            .as_ref()
-            .expect("source CHECK(display_list_)")
-            .GetColorIfSolidInRect(rect, color, max_ops)
-    }
-}
-impl RasterImageProvider for cc_paint::CpuPlaybackImageProvider<SkRegion> {
+impl RasterImageProvider for cc_paint::CpuPlaybackImageProvider {
     fn GetRasterContent(
         &mut self,
         image: &cc_paint::CpuDrawImage,
-    ) -> cc_paint::CpuScopedRasterResult<SkRegion> {
+    ) -> cc_paint::CpuScopedRasterResult {
         self.0.GetRasterContent(image)
     }
 }

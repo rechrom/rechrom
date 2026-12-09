@@ -14,11 +14,11 @@ pub use viz_common::copy_output_request::{CopyOutputRequest, CopyOutputRequestBa
 pub use compositor_draw::surface_id::{FrameSinkId, LocalSurfaceId, SurfaceId, SurfaceRange};
 /// The software viz frame values (viz_common::FrameValues).
 pub type CpuFrameValues = frame::FrameValues<
-    Transform<SkRegion>,
+    Transform,
     paint_artifact::cc::paint::filter_operations::FilterOperations,
-    <SkRegion as layerize_commit::paint::skia_backend::RecordSkiaBackend>::Path,
+    layerize_commit::paint::skia_region::SkPath,
     CopyOutputRequest,
-    layerize_commit::paint::ContentDisplayItemList<SkRegion>,
+    layerize_commit::paint::ContentDisplayItemList,
 >;
 
 

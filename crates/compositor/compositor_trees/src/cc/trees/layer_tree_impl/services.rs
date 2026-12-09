@@ -1,6 +1,5 @@
 //! Typed live services owned outside cc/trees/layer_tree_impl. No tree, layer,
 //! property-node or draw-result snapshots are constructed by these contracts.
-use compositor_tree::region_backend::SkRegionBackend;
 
 #[allow(unused_imports)]
 use crate::traits::*;
@@ -74,7 +73,7 @@ pub trait LayerTreeHost:
     fn GetMSAASampleCountForRaster(
         &self,
         receiver: &crate::cc::trees::layer_tree_impl::LayerTreeImpl,
-        list: &crate::runtime::paint::ContentDisplayItemList<crate::runtime::skia::SkRegion>,
+        list: &crate::runtime::paint::ContentDisplayItemList,
     ) -> i32;
     fn GetTargetColorParams(
         &self,
@@ -95,7 +94,7 @@ pub trait LayerTreeHost:
     fn RequestImplSideInvalidationForRerasterTiling(&mut self);
     fn global_tile_state(&self) -> &crate::cc::tiles::tile_priority::GlobalStateThatImpactsTilePriority;
     fn paint_worklet_tracker(&mut self) -> &mut crate::cc::trees::animated_paint_worklet_tracker::AnimatedPaintWorkletTracker;
-    fn DrawTransform(&self) -> &layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>;
+    fn DrawTransform(&self) -> &layerize_commit::transform::Transform;
     fn IsInSynchronousComposite(&self) -> bool;
     fn GetActivelyScrollingType(
         &self,
@@ -443,7 +442,7 @@ pub mod draw_host {
         fn HasImageAnimationController(&self) -> bool;
         fn ViewTransitionCaptureAndDisplay(&self) -> bool;
         fn IsCCSlimmingEnabled(&self) -> bool;
-        fn DrawTransform(&self) -> &layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>;
+        fn DrawTransform(&self) -> &layerize_commit::transform::Transform;
         fn external_viewport(&self) -> Rect;
         fn max_texture_size(&self) -> i32;
         fn SetViewTransitionContentRect(
@@ -502,7 +501,7 @@ pub mod draw_host {
         fn IsCCSlimmingEnabled(&self) -> bool {
             self.0.IsCCSlimmingEnabled()
         }
-        fn DrawTransform(&self) -> &layerize_commit::transform::Transform::<crate::runtime::skia::SkRegion> {
+        fn DrawTransform(&self) -> &layerize_commit::transform::Transform {
             self.0.DrawTransform()
         }
         fn external_viewport(&self) -> Rect {

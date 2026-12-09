@@ -23,13 +23,13 @@ use std::{
 pub(crate) struct CpuSoftwareImageDecodeFactory {
     registry: ImageDecodeCacheRegistry,
     failure: Arc<super::raster_resources::EngineRasterFailure>,
-    values: Arc<dyn CpuPaintValueServices<super::skia::SkRegion>>,
+    values: Arc<dyn CpuPaintValueServices>,
 }
 impl CpuSoftwareImageDecodeFactory {
     pub(crate) fn new(
         registry: ImageDecodeCacheRegistry,
         failure: Arc<super::raster_resources::EngineRasterFailure>,
-        values: Arc<dyn CpuPaintValueServices<super::skia::SkRegion>>,
+        values: Arc<dyn CpuPaintValueServices>,
     ) -> Self {
         Self {
             registry,
@@ -41,7 +41,7 @@ impl CpuSoftwareImageDecodeFactory {
 struct SoftwareImages {
     budget: usize,
     failure: Arc<super::raster_resources::EngineRasterFailure>,
-    values: Arc<dyn CpuPaintValueServices<super::skia::SkRegion>>,
+    values: Arc<dyn CpuPaintValueServices>,
     next_request: AtomicU64,
     scaled_images: Mutex<ScaledImageCache>,
 }
@@ -413,7 +413,7 @@ impl ImageDecodeCacheBackend for SoftwareImages {
         &self,
         image: &CpuDrawImage,
         gpu: bool,
-    ) -> CpuScopedRasterResult<super::skia::SkRegion> {
+    ) -> CpuScopedRasterResult {
         if let Some(record) = image.image.0.GetPaintRecord() {
             return CpuScopedRasterResult::Record(CpuPaintRecord::from_source(
                 record.record,

@@ -123,8 +123,8 @@ pub trait LayerImplServices {
     fn ValidateResource(&self, resource: ResourceId);
     fn NewTracedValueJSON(&self) -> crate::runtime::host::TraceValue;
     fn ScaleToCeiledSize(&self, size: Size, scale: f32) -> Size;
-    fn TryComputeTransform2dScaleComponents(&self, transform: &layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion>) -> Option<Vector2dF>;
-    fn ComputeApproximateMaxScale(&self, transform: &layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion>) -> f32;
+    fn TryComputeTransform2dScaleComponents(&self, transform: &layerize_commit::transform::Transform) -> Option<Vector2dF>;
+    fn ComputeApproximateMaxScale(&self, transform: &layerize_commit::transform::Transform) -> f32;
 }
 pub struct LayerImplContext<'a> {
     pub tree: &'a mut dyn LayerImplTree,

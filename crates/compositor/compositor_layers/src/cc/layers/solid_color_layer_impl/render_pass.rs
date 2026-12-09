@@ -9,11 +9,11 @@ use crate::cc::layers::layer_impl::layer_tree_impl::ResourceId;
 // (implemented in runtime/frame.rs); the Viz quad output of cc's layers.
 pub trait SolidColorRenderPass {
     fn CreateAndAppendSharedQuadState(&mut self) -> crate::runtime::frame::SharedQuadStateHandle;
-    fn SharedQuadState(&self, state: crate::runtime::frame::SharedQuadStateHandle) -> &crate::runtime::frame::SharedQuadState<layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion>>;
+    fn SharedQuadState(&self, state: crate::runtime::frame::SharedQuadStateHandle) -> &crate::runtime::frame::SharedQuadState<layerize_commit::transform::Transform>;
     fn SharedQuadStateMutable(
         &mut self,
         state: crate::runtime::frame::SharedQuadStateHandle,
-    ) -> &mut crate::runtime::frame::SharedQuadState<layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion>>;
+    ) -> &mut crate::runtime::frame::SharedQuadState<layerize_commit::transform::Transform>;
     fn CreateAndAppendSolidColorDrawQuad(&mut self) -> crate::runtime::frame::DrawQuadHandle;
     fn SolidColorDrawQuadSetNew(
         &mut self,

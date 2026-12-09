@@ -217,7 +217,7 @@ fn CalculateVisibleBounds(
     trees: &PropertyTreesFor,
     rect: &crate::runtime::metadata::TrackedElementRect,
     occluders: &[HeuristicFixedOrStickyOccluder],
-    tree: &TransformTree<layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>>,
+    tree: &TransformTree<layerize_commit::transform::Transform>,
     inner: i32,
     outer: i32,
     cache: &mut BTreeMap<i32, i32>,
@@ -526,7 +526,7 @@ pub struct LayerTreeHostImpl {
     // Source: cc/trees/layer_tree_host_impl.h:1200.
     external_viewport_: Rect,
     // Source: cc/trees/layer_tree_host_impl.h:1199.
-    external_transform_: layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>,
+    external_transform_: layerize_commit::transform::Transform,
     // Source: cc/trees/layer_tree_host_impl.h:1191.
     max_memory_needed_bytes_: usize,
     // Source: cc/trees/layer_tree_host_impl.h:1187.
@@ -2680,7 +2680,7 @@ impl ScrollbarLayerAccess for HostImplScrollbarClient<'_, '_> {
             .services
             .Layer_Scrollbar_TrackLength(self.active_tree, layer)
     }
-    fn Scrollbar_ScreenSpaceTransform(&mut self, layer: &InputLayerId) -> layerize_commit::transform::Transform<crate::runtime::skia::SkRegion> {
+    fn Scrollbar_ScreenSpaceTransform(&mut self, layer: &InputLayerId) -> layerize_commit::transform::Transform {
         self.Validate(layer);
         self.context
             .services
@@ -3089,7 +3089,7 @@ impl LayerTreeHostImpl {
         &mut self,
         element_id: ElementId,
         list_type: ElementListType,
-        transform: &layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>,
+        transform: &layerize_commit::transform::Transform,
         context: &mut HostImplContext<'_>,
     ) {
         if list_type == ElementListType::ACTIVE {
@@ -3859,7 +3859,7 @@ impl LayerTreeHostImpl {
             self.WithActiveTree(context, |tree, c| tree.GetDeviceViewport(c));
         hit_test_region_list.transform = self.DrawTransform().clone();
         let tree = self.active_tree_.as_ref().unwrap();
-        let mut overlapping_region = Region::<crate::runtime::skia::SkRegion>::default();
+        let mut overlapping_region = Region::default();
         let mut adapter = HostHitTestListWork {
             tree,
             context,
@@ -3879,7 +3879,7 @@ impl LayerTreeHostImpl {
 struct HostHitTestListWork<'a, 'c> {
     tree: &'a LayerTreeImpl,
     context: &'a mut HostImplContext<'c>,
-    overlapping_region: &'a mut Region<crate::runtime::skia::SkRegion>,
+    overlapping_region: &'a mut Region,
     output: &'a mut HostHitTestRegionList,
     device_scale_factor: f32,
 }
@@ -4305,7 +4305,7 @@ pub struct HostImplRuntimeCore<'a> {
     pub resourceless_software_draw_: &'a mut bool,
     pub viewport_rect_for_tile_priority_: &'a mut Rect,
     pub external_viewport_: &'a mut Rect,
-    pub external_transform_: &'a mut layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>,
+    pub external_transform_: &'a mut layerize_commit::transform::Transform,
     pub max_memory_needed_bytes_: &'a mut usize,
     pub debug_rect_history_: &'a mut Option<Box<DebugRectHistory>>,
     pub memory_history_: &'a mut Option<Box<MemoryHistory>>,
@@ -4909,7 +4909,6 @@ impl LayerTreeHostImpl {
     }
 }
 
-use compositor_values::local_surface_id::LocalSurfaceId;
 use crate::cc::trees::scroll_node::ScrollNode;
 use crate::cc::{
     input::actively_scrolling_type::ActivelyScrollingType,
@@ -6918,7 +6917,6 @@ fn CanDrawForHost(
     evicted_ui: &BTreeSet<crate::cc::trees::layer_tree_impl::services::UIResourceId>,
     services: &crate::runtime::host_services::CpuHostServices,
 ) -> bool {
-    use compositor_values::local_surface_id::LocalSurfaceId;
     if sink.is_none() {
         services.TraceCanDrawReason("LayerTreeHostImpl::CanDraw no LayerTreeFrameSink");
         return false;
@@ -6997,7 +6995,7 @@ fn RequestedMSAASampleCountForHost(
 }
 // Source: cc/trees/layer_tree_host_impl.cc:2009-2024.
 fn RasterMSAASampleCountForHost(
-    list: &layerize_commit::paint::ContentDisplayItemList<layerize_commit::skia_region::SkRegion>,
+    list: &layerize_commit::paint::ContentDisplayItemList,
     caps: &RasterCapabilities,
     settings: &LayerTreeSettings,
     is_low_end: impl FnOnce() -> bool,
@@ -7262,7 +7260,7 @@ impl crate::cc::trees::layer_tree_impl::services::LayerTreeHost
         self.core.paint_worklet_tracker_
     }
     // Source: cc/trees/layer_tree_host_impl.cc:4704-4706.
-    fn DrawTransform(&self) -> &layerize_commit::transform::Transform::<crate::runtime::skia::SkRegion> {
+    fn DrawTransform(&self) -> &layerize_commit::transform::Transform {
         self.core.external_transform_
     }
     // Source: cc/trees/layer_tree_host_impl.cc:6237-6239.
@@ -7606,7 +7604,7 @@ impl crate::cc::trees::layer_tree_impl::services::LayerTreeHost
     fn GetMSAASampleCountForRaster(
         &self,
         receiver: &LayerTreeImpl,
-        list: &crate::runtime::paint::ContentDisplayItemList<crate::runtime::skia::SkRegion>,
+        list: &crate::runtime::paint::ContentDisplayItemList,
     ) -> i32 {
         RasterMSAASampleCountForHost(
             list,
@@ -8451,7 +8449,7 @@ impl crate::cc::trees::layer_tree_impl::services::draw_host::LayerTreeDrawHost
     fn IsCCSlimmingEnabled(&self) -> bool {
         self.host.context.services.IsCCSlimmingEnabled()
     }
-    fn DrawTransform(&self) -> &layerize_commit::transform::Transform::<crate::runtime::skia::SkRegion> {
+    fn DrawTransform(&self) -> &layerize_commit::transform::Transform {
         self.host.core.external_transform_
     }
     fn external_viewport(&self) -> Rect {
@@ -8775,7 +8773,7 @@ impl compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerRea
     fn ResourceIdForUIResource(&self,id:crate::cc::trees::layer_tree_impl::services::UIResourceId)->crate::cc::trees::layer_tree_impl::services::ResourceId{self.ui_resources.ResourceIdForUIResource(id)}
     fn GetUIResourceSize(&self,id:crate::cc::trees::layer_tree_impl::services::UIResourceId)->Size{self.ui_resources.GetUIResourceSize(id)}
     // Source: cc/trees/layer_tree_host_impl.cc:2009-2024,3492-3514.
-    fn GetMSAASampleCountForRaster(&self,list:&layerize_commit::paint::ContentDisplayItemList<layerize_commit::skia_region::SkRegion>,selected:LayerTreeId,device_scale:&f32)->i32{
+    fn GetMSAASampleCountForRaster(&self,list:&layerize_commit::paint::ContentDisplayItemList,selected:LayerTreeId,device_scale:&f32)->i32{
         RasterMSAASampleCountForHost(list,self.caps,self.settings,||self.environment.IsLowEndDevice(),||{
             let scale_tree=if self.pending.id.is_some(){self.pending}else{self.active};
             if scale_tree.id==Some(selected){*device_scale}else{scale_tree.tree.expect("actual native scale tree").device_scale_factor()}
@@ -8983,7 +8981,7 @@ impl
     }
     fn GetMSAASampleCountForRaster(
         &self,
-        list:&layerize_commit::paint::ContentDisplayItemList<layerize_commit::skia_region::SkRegion>,
+        list:&layerize_commit::paint::ContentDisplayItemList,
     ) -> i32 {
         self.host
             .GetMSAASampleCountForRaster(list, self.tree.id, &self.tree.device_scale_factor())
@@ -9053,7 +9051,7 @@ impl
     }
     fn PageScaleTransformNode(
         &self,
-    ) -> Option<&crate::cc::trees::transform_node::TransformNode<layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>>>
+    ) -> Option<&crate::cc::trees::transform_node::TransformNode<layerize_commit::transform::Transform>>
     {
         self.tree.PageScaleTransformNode()
     }
@@ -9123,7 +9121,7 @@ impl compositor_tile::picture_layer_tiling_types::PictureLayerTilingQueries
     fn PaintWorkletRecordsForClient(
         &self,
         id: compositor_tile::picture_layer_tiling_types::PictureLayerTilingClientId,
-    ) -> &compositor_layers::cc::layers::picture_layer_impl::context::PaintWorkletRecordMap::<crate::runtime::paint::CpuWorkletInput, crate::runtime::paint::CpuPaintRecord<crate::runtime::skia::SkRegion>> {
+    ) -> &compositor_layers::cc::layers::picture_layer_impl::context::PaintWorkletRecordMap::<crate::runtime::paint::CpuWorkletInput, crate::runtime::paint::CpuPaintRecord> {
         self.PictureByClient(id).0.GetPaintWorkletRecordMap()
     }
     fn TilingById(
@@ -9170,7 +9168,7 @@ impl compositor_tile::picture_layer_tiling_types::PictureLayerTilingQueries
     fn PendingInvalidationById(
         &self,
         id: compositor_tile::picture_layer_tiling_types::PendingInvalidationId,
-    ) -> &Region<crate::runtime::skia::SkRegion> {
+    ) -> &Region {
         self.PictureByClient(compositor_tile::picture_layer_tiling_types::PictureLayerTilingClientId(id.0))
             .0
             .InvalidationForTesting()
@@ -9397,7 +9395,7 @@ impl compositor_tile::picture_layer_tiling_types::PictureLayerTilingQueries
     fn PaintWorkletRecordsForClient(
         &self,
         id: compositor_tile::picture_layer_tiling_types::PictureLayerTilingClientId,
-    ) -> &compositor_layers::cc::layers::picture_layer_impl::context::PaintWorkletRecordMap::<crate::runtime::paint::CpuWorkletInput, crate::runtime::paint::CpuPaintRecord<crate::runtime::skia::SkRegion>>
+    ) -> &compositor_layers::cc::layers::picture_layer_impl::context::PaintWorkletRecordMap::<crate::runtime::paint::CpuWorkletInput, crate::runtime::paint::CpuPaintRecord>
     {
         self.queries.PaintWorkletRecordsForClient(id)
     }
@@ -9423,7 +9421,7 @@ impl compositor_tile::picture_layer_tiling_types::PictureLayerTilingQueries
     fn PendingInvalidationById(
         &self,
         id: compositor_tile::picture_layer_tiling_types::PendingInvalidationId,
-    ) -> &Region<crate::runtime::skia::SkRegion> {
+    ) -> &Region {
         self.queries.PendingInvalidationById(id)
     }
 }
@@ -10435,7 +10433,7 @@ impl layerize_commit::mutator_host::AnimationMutationTarget
         matrix: &[f64; 16],
     ) {
         use layerize_commit::geometry::Transform as _;
-        let transform = layerize_commit::transform::Transform::<crate::runtime::skia::SkRegion>::FromColMajor(matrix);
+        let transform = layerize_commit::transform::Transform::FromColMajor(matrix);
         self.host
             .SetElementTransformMutated(id, list, &transform, &mut self.context);
     }

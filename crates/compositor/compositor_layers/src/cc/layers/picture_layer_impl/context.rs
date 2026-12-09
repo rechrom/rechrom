@@ -6,7 +6,6 @@ use crate::traits::*;
 use crate::cc::trees::image_animation_controller::image_animation::PaintImageId;
 use crate::cc::layers::layer_impl::layer_tree_impl::Color4f;
 use crate::cc::layers::layer_impl::layer_tree_impl::ResourceId;
-use compositor_tile::picture_layer_tiling_types::TilingRasterSource;
 use std::sync::Arc;
 use crate::cc::layers::layer_impl::context::LayerImplServices;
 pub use crate::cc::paint::display_item_list::RasterInducingScrollInfo;
@@ -53,7 +52,7 @@ pub trait PictureLayerImplReadTree:
     fn raster_caps(&self) -> &crate::cc::trees::raster_capabilities::RasterCapabilities;
     fn GetMSAASampleCountForRaster(
         &self,
-        list:&layerize_commit::paint::ContentDisplayItemList<layerize_commit::skia_region::SkRegion>,
+        list:&layerize_commit::paint::ContentDisplayItemList,
     ) -> i32;
     fn GetTargetColorParams(
         &self,
@@ -79,7 +78,7 @@ pub trait PictureLayerImplReadTree:
     fn GetDeviceViewport(&self) -> layerize_commit::geometry::Rect;
     fn PageScaleTransformNode(
         &self,
-    ) -> Option<&crate::cc::trees::transform_node::TransformNode<layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion>>>;
+    ) -> Option<&crate::cc::trees::transform_node::TransformNode<layerize_commit::transform::Transform>>;
     fn external_page_scale_factor(&self) -> f32;
 }
 // Kept: LayerImpl::layer_tree_impl() upward call (PictureLayerImpl's LayerTreeImpl,
@@ -201,7 +200,7 @@ pub trait PictureLayerReadHost {
     fn GetUIResourceSize(&self, id: crate::cc::layers::layer_impl::layer_tree_impl::UIResourceId) -> layerize_commit::geometry::Size;
     fn GetMSAASampleCountForRaster(
         &self,
-        list:&layerize_commit::paint::ContentDisplayItemList<layerize_commit::skia_region::SkRegion>,
+        list:&layerize_commit::paint::ContentDisplayItemList,
         selected: crate::cc::layers::layer_impl::layer_tree_impl::LayerTreeId,
         device_scale: &f32,
     ) -> i32;

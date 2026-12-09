@@ -1922,7 +1922,7 @@ impl TileManager {
 use compositor_tree::geometry::{AxisTransform2d, Rect, RectF, ToEnclosingRect};
 use crate::tile_manager_services::{
     AnimatedImageFrameIndexMap, DecodeQueueItem, DecodeType, ImageDecodeQueue,
-    TileManagerDrawImage, TileManagerPaintImage, TileManagerRasterSource,
+
 };
 // Source: cc/tiles/tile_manager.cc:345-350
 fn GetContentColorUsageForPrioritizedTile(
@@ -2258,7 +2258,7 @@ impl Drop for RasterTaskImpl {
 }
 
 use crate::tile_manager_services::{
-    ImageTracingInfo, PlaybackImageProviderSettings, TileManagerTargetColorParams,
+    ImageTracingInfo, PlaybackImageProviderSettings,
 };
 impl TileManager {
     // Source: cc/tiles/tile_manager.h:320-323

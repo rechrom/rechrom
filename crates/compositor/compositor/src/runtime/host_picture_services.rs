@@ -305,14 +305,14 @@ impl LayerImplServices for CpuPictureLayerServices {
     }
     fn TryComputeTransform2dScaleComponents(
         &self,
-        transform: &super::geometry::Transform<SkRegion>,
+        transform: &super::geometry::Transform,
     ) -> Option<Vector2dF> {
         transform
             .as_source()
             .TryComputeTransform2dScaleComponents()
             .map(|value| Vector2dF::new(value.x(), value.y()))
     }
-    fn ComputeApproximateMaxScale(&self, transform: &super::geometry::Transform<SkRegion>) -> f32 {
+    fn ComputeApproximateMaxScale(&self, transform: &super::geometry::Transform) -> f32 {
         // Source: ui/gfx/geometry/transform_util.cc:181-184.
         let unit = transform.as_source().MapRect(gfx::RectF::new(
             gfx::PointF::new(0.0, 0.0),

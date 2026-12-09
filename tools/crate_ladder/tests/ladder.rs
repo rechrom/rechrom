@@ -1628,13 +1628,11 @@ const LAYERIZE_COMMIT_PACKAGE: &str = "layerize_commit";
 /// They are cc value capabilities, not an adapter layer.
 const LAYERIZE_SHARED_ROOT_NAMES: &[&str] = &[
     // cc_paint (cc/paint): the Skia record value capability over SkRegion.
-    "RecordSkiaBackend",
     // cc_paint (cc/paint/solid_color_analyzer.cc): the CPU solid-color
     // analysis value.
     "CpuSolidColorBackend",
     // compositor_tree (cc/base/region.h): the SkRegion value capability of
     // cc::Region / InvalidationRegion.
-    "SkRegionBackend",
 ];
 
 
@@ -1909,22 +1907,18 @@ const COMPOSITOR_FACADE: &str = "compositor";
 /// value roots shared with Paint and Viz.
 const COMPOSITOR_SHARED_ROOT_NAMES: &[&str] = &[
     // cc_base (cc/base/region.h): the SkRegion capability of cc::Region.
-    "SkRegionBackend",
     // cc_paint (cc/paint): the Skia record capability, solid-color analysis
     // (solid_color_analyzer.cc) and the discardable-image map
     // (discardable_image_map.cc), over paint_artifact's PaintOpBuffer
     // capabilities.
-    "RecordSkiaBackend",
     "CpuSolidColorBackend",
     "SolidColorBackend",
     "CpuDiscardableBackend",
     "DiscardableImageBackend",
     "PaintRectBackend",
     // cc_raster (cc/raster/raster_buffer_provider.h).
-    "RasterBufferProviderBackend",
     // compositor_values: gfx::RRectF transform (ui/gfx/geometry/rrect_f.h),
     // cc/metrics/event_metrics.h, cc/trees/layer_tree_mutator.h.
-    "RoundedRectTransformBackend",
     "EventMetricsBackend",
     "LayerTreeMutatorBackend",
     // viz_common (components/viz/common): CopyOutputRequest, LatencyInfo

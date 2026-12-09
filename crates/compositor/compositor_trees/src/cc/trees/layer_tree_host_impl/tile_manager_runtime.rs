@@ -449,7 +449,7 @@
         ) {
             self.WithQueries(|queries| queries.WithClient(id, callback))
         }
-        fn PaintWorkletRecordsForClient(&self,id:PictureLayerTilingClientId)->&compositor_layers::cc::layers::picture_layer_impl::context::PaintWorkletRecordMap::<crate::runtime::paint::CpuWorkletInput, crate::runtime::paint::CpuPaintRecord<crate::runtime::skia::SkRegion>>{
+        fn PaintWorkletRecordsForClient(&self,id:PictureLayerTilingClientId)->&compositor_layers::cc::layers::picture_layer_impl::context::PaintWorkletRecordMap::<crate::runtime::paint::CpuWorkletInput, crate::runtime::paint::CpuPaintRecord>{
             Self::FindPictureIn(
                 [
                     self.active.as_deref(),
@@ -507,7 +507,7 @@
             .FindTilingWithScaleKeyRef(scale)
             .map(|tiling| &**tiling)
         }
-        fn PendingInvalidationById(&self, id: PendingInvalidationId) -> &Region<SkRegion> {
+        fn PendingInvalidationById(&self, id: PendingInvalidationId) -> &Region {
             Self::FindPictureIn(
                 [
                     self.active.as_deref(),
@@ -695,15 +695,15 @@
             cache: Option<ImageDecodeCacheId>,
             target: &crate::runtime::paint::TargetColorParams,
             settings: PlaybackImageProviderSettings,
-        ) -> CpuPlaybackImageProvider<SkRegion> {
+        ) -> CpuPlaybackImageProvider {
             self.execution
                 .images
                 .CreatePlaybackImageProvider(cache, target, settings)
         }
         fn CreatePaintWorkletImageProvider(
             &mut self,
-            records:compositor_layers::cc::layers::picture_layer_impl::context::PaintWorkletRecordMap<crate::runtime::paint::CpuWorkletInput, crate::runtime::paint::CpuPaintRecord<crate::runtime::skia::SkRegion>>,
-        ) -> CpuWorkletProvider<SkRegion> {
+            records:compositor_layers::cc::layers::picture_layer_impl::context::PaintWorkletRecordMap<crate::runtime::paint::CpuWorkletInput, crate::runtime::paint::CpuPaintRecord>,
+        ) -> CpuWorkletProvider {
             self.execution
                 .images
                 .CreatePaintWorkletImageProvider(records)
@@ -995,7 +995,7 @@
             );
             (tiling.TileByIdMutable(id), pool_ref)
         }
-        fn TileRasterSourceAndPool(&mut self,id:TileId,source:PictureLayerTilingId,pool:ResourcePoolId)->(&Tile,&crate::runtime::paint::RasterSourceStorage<crate::runtime::skia::SkRegion>,&mut ResourcePool){
+        fn TileRasterSourceAndPool(&mut self,id:TileId,source:PictureLayerTilingId,pool:ResourcePoolId)->(&Tile,&crate::runtime::paint::RasterSourceStorage,&mut ResourcePool){
             let pool_ref = self.pool.as_deref_mut().expect("source pool");
             assert_eq!(pool_ref.identity(), pool);
             let trees = [
@@ -1078,7 +1078,7 @@
         fn GetMSAASampleCountForRaster(
             &self,
             client: TileManagerClientId,
-            list: &crate::runtime::paint::ContentDisplayItemList<SkRegion>,
+            list: &crate::runtime::paint::ContentDisplayItemList,
         ) -> i32 {
             self.CheckClient(client);
             RasterMSAASampleCountForHost(
@@ -1627,13 +1627,13 @@
         tile: TileId,
         source_tiling: compositor_tile::tile_types::PictureLayerTilingId,
         pool: ResourcePoolId,
-        ) -> (&Tile, &crate::runtime::paint::RasterSourceStorage<crate::runtime::skia::SkRegion>, &mut ResourcePool){
+        ) -> (&Tile, &crate::runtime::paint::RasterSourceStorage, &mut ResourcePool){
             Runtime::TileRasterSourceAndPool(self, tile, source_tiling, pool)
         }
         fn GetMSAASampleCountForRaster(
             &self,
             client: TileManagerClientId,
-            display_list: &<crate::runtime::paint::RasterSourceStorage<crate::runtime::skia::SkRegion> as TileManagerRasterSource>::DisplayItemList,
+            display_list: &cc_paint::ContentDisplayItemList,
         ) -> i32 {
             Runtime::GetMSAASampleCountForRaster(self, client, display_list)
         }
@@ -1642,13 +1642,13 @@
             cache: Option<ImageDecodeCacheId>,
             target: &crate::cc::trees::layer_tree_host_impl::services::HostTargetColorParams<crate::runtime::resources::RasterColorSpace>,
             settings: PlaybackImageProviderSettings,
-        ) -> crate::runtime::paint::CpuPlaybackImageProvider<SkRegion> {
+        ) -> crate::runtime::paint::CpuPlaybackImageProvider {
             Runtime::CreatePlaybackImageProvider(self, cache, target, settings)
         }
         fn CreatePaintWorkletImageProvider(
             &mut self,
-            records: compositor_layers::cc::layers::picture_layer_impl::context::PaintWorkletRecordMap<crate::runtime::paint::CpuWorkletInput, crate::runtime::paint::CpuPaintRecord<crate::runtime::skia::SkRegion>>,
-        ) -> crate::runtime::paint::CpuWorkletProvider<SkRegion> {
+            records: compositor_layers::cc::layers::picture_layer_impl::context::PaintWorkletRecordMap<crate::runtime::paint::CpuWorkletInput, crate::runtime::paint::CpuPaintRecord>,
+        ) -> crate::runtime::paint::CpuWorkletProvider {
             Runtime::CreatePaintWorkletImageProvider(self, records)
         }
         fn TileAndPool(

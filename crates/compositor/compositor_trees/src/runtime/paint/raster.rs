@@ -13,14 +13,14 @@ use std::{io, sync::Arc};
 // raster service reports failures through it.
 pub use crate::runtime::raster_resources::EngineRasterFailure;
 // The tile raster buffer values of the cc/raster interface (cc_raster).
-pub use cc_raster::raster_buffer_provider::{CpuTileRasterBufferValueFor, TileRasterBufferValue};
+pub use cc_raster::raster_buffer_provider::{TileRasterBufferValue};
 pub struct TileRasterBuffer {
-    external: Box<CpuTileRasterBufferValueFor<SkRegion>>,
+    external: Box<TileRasterBufferValue>,
     failure: Arc<EngineRasterFailure>,
 }
 impl TileRasterBuffer {
     pub fn FromBoxed(
-        external: Box<CpuTileRasterBufferValueFor<SkRegion>>,
+        external: Box<TileRasterBufferValue>,
         failure: Arc<EngineRasterFailure>,
     ) -> Self {
         Self { external, failure }
@@ -28,12 +28,7 @@ impl TileRasterBuffer {
 
     pub fn new<T>(external: T, failure: Arc<EngineRasterFailure>) -> Self
     where
-        T: for<'a> RasterBuffer<
-                RasterSourceStorage<SkRegion>,
-                RasterTransform,
-                RasterImageProviderRef<'a, SkRegion>,
-                ScrollOffsetMap,
-            > + 'static,
+        T: RasterBuffer + 'static,
     {
         Self {
             external: Box::new(external),
@@ -42,8 +37,8 @@ impl TileRasterBuffer {
     }
 }
 struct ImageProvider<'a>(&'a mut dyn RasterImageProvider);
-impl CpuImageProvider<SkRegion> for ImageProvider<'_> {
-    fn GetRasterContent(&mut self, image: &CpuDrawImage) -> CpuScopedRasterResult<SkRegion> {
+impl CpuImageProvider for ImageProvider<'_> {
+    fn GetRasterContent(&mut self, image: &CpuDrawImage) -> CpuScopedRasterResult {
         self.0.GetRasterContent(image)
     }
 }

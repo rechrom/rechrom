@@ -151,9 +151,7 @@ impl layerize_commit::push_properties::MainLayerImpl for CompositorLayer {
     }
     fn SetTouchActionRegion(
         &mut self,
-        value: &crate::cc::layers::touch_action_region::TouchActionRegion<
-            layerize_commit::skia_region::SkRegion,
-        >,
+        value: &crate::cc::layers::touch_action_region::TouchActionRegion,
         impl_tree: &mut Self::ImplContext<'_>,
     ) {
         self.impl_base_mut()
@@ -199,9 +197,7 @@ impl layerize_commit::push_properties::MainLayerImpl for CompositorLayer {
     }
     fn SetMainThreadScrollHitTestRegion(
         &mut self,
-        value: &crate::cc::base::region::Region<
-            layerize_commit::skia_region::SkRegion,
-        >,
+        value: &crate::cc::base::region::Region,
         impl_tree: &mut Self::ImplContext<'_>,
     ) {
         self.impl_base_mut()
@@ -233,9 +229,7 @@ impl layerize_commit::push_properties::MainLayerImpl for CompositorLayer {
     }
     fn SetWheelEventHandlerRegion(
         &mut self,
-        value: &crate::cc::base::region::Region<
-            layerize_commit::skia_region::SkRegion,
-        >,
+        value: &crate::cc::base::region::Region,
         impl_tree: &mut Self::ImplContext<'_>,
     ) {
         self.impl_base_mut()
@@ -356,7 +350,7 @@ impl CompositorLayer {
     pub fn EnsureValidPropertyTreeIndices(&self, _trees: &PropertyTreesFor) {
         self.impl_base().EnsureValidPropertyTreeIndices()
     }
-    pub fn target_space_transform(&self, _trees: &PropertyTreesFor) -> layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion> {
+    pub fn target_space_transform(&self, _trees: &PropertyTreesFor) -> layerize_commit::transform::Transform {
         self.impl_base()
             .draw_properties()
             .target_space_transform
@@ -368,12 +362,12 @@ impl CompositorLayer {
 }
 // The draw-property walk's writes of the resident LayerImpl draw properties.
 impl CompositorLayer {
-    pub fn SetScreenSpaceTransform(&mut self, value: layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion>) {
+    pub fn SetScreenSpaceTransform(&mut self, value: layerize_commit::transform::Transform) {
         self.impl_base_mut()
             .draw_properties_mut()
             .screen_space_transform = value;
     }
-    pub fn SetTargetSpaceTransform(&mut self, value: layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion>) {
+    pub fn SetTargetSpaceTransform(&mut self, value: layerize_commit::transform::Transform) {
         self.impl_base_mut()
             .draw_properties_mut()
             .target_space_transform = value;
@@ -407,7 +401,7 @@ impl CompositorLayer {
         draw.mask_filter_info = info;
         draw.is_fast_rounded_corner = is_fast_rounded_corner;
     }
-    pub fn ApplyMaskFilterInfoTransform(&mut self, transform: &layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion>) {
+    pub fn ApplyMaskFilterInfoTransform(&mut self, transform: &layerize_commit::transform::Transform) {
         layerize_commit::transform::Transform::ApplyMaskFilterInfo(
             transform,
             &mut self.impl_base_mut().draw_properties_mut().mask_filter_info,
@@ -503,7 +497,7 @@ impl CompositorLayer {
     pub fn bounds(&self, trees: &PropertyTreesFor) -> Size {
         self.impl_base().bounds_for_property_trees(trees)
     }
-    pub fn ScreenSpaceTransform(&self, trees: &PropertyTreesFor) -> layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion> {
+    pub fn ScreenSpaceTransform(&self, trees: &PropertyTreesFor) -> layerize_commit::transform::Transform {
         self.impl_base().ScreenSpaceTransformForPropertyTrees(trees)
     }
     pub fn render_target_effect_tree_index(&self, trees: &PropertyTreesFor) -> i32 {
@@ -522,7 +516,7 @@ impl CompositorLayer {
     pub fn OpaqueToHitTest(&self, trees: &PropertyTreesFor) -> bool {
         self.impl_base().OpaqueToHitTestForPropertyTrees(trees)
     }
-    pub fn DrawTransform(&self, trees: &PropertyTreesFor) -> layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion> {
+    pub fn DrawTransform(&self, trees: &PropertyTreesFor) -> layerize_commit::transform::Transform {
         self.impl_base().DrawTransformForPropertyTrees(trees)
     }
     pub fn LayerPropertyChanged(&self, trees: &PropertyTreesFor) -> bool {
@@ -545,17 +539,17 @@ impl CompositorLayer {
     }
     pub fn GetAllTouchActionRegions(
         &self,
-    ) -> &crate::cc::base::region::Region<layerize_commit::skia_region::SkRegion> {
+    ) -> &crate::cc::base::region::Region {
         self.impl_base().GetAllTouchActionRegions()
     }
     pub fn wheel_event_handler_region(
         &self,
-    ) -> &crate::cc::base::region::Region<layerize_commit::skia_region::SkRegion> {
+    ) -> &crate::cc::base::region::Region {
         self.impl_base().wheel_event_handler_region()
     }
     pub fn main_thread_scroll_hit_test_region(
         &self,
-    ) -> &crate::cc::base::region::Region<layerize_commit::skia_region::SkRegion> {
+    ) -> &crate::cc::base::region::Region {
         self.impl_base().main_thread_scroll_hit_test_region()
     }
     pub fn non_composited_scroll_hit_test_rects(
@@ -831,7 +825,7 @@ impl CompositorLayer {
 }
 
 // Concrete over the one Skia value backend: the main PictureLayer pushes the
-// concrete cc::RasterSource (RasterSourceStorage<SkRegion>).
+// concrete cc::RasterSource (RasterSourceStorage).
 type CpuLayer = CompositorLayer;
 impl layerize_commit::layers::picture_layer::PictureLayerImplTarget for CpuLayer {
     fn set_has_non_animated_image_update_rect(&mut self) {
@@ -855,8 +849,8 @@ impl layerize_commit::layers::picture_layer::PictureLayerImplTarget for CpuLayer
     }
     fn StageNewRasterSourceForCommit(
         &mut self,
-        source: std::sync::Arc<cc_raster::raster_source::RasterSourceStorage<crate::runtime::skia::SkRegion>>,
-        invalidation: crate::cc::base::region::Region<crate::runtime::skia::SkRegion>,
+        source: std::sync::Arc<cc_raster::raster_source::RasterSourceStorage>,
+        invalidation: crate::cc::base::region::Region,
     ) {
         self.picture_impl_mut()
             .expect("native Picture target")
@@ -981,7 +975,7 @@ impl layerize_commit::layers::surface_layer::SurfaceLayerImplTarget for Composit
 // Source virtuals LayerTreeHostImpl reaches on the most-derived layer.
 impl CompositorLayer {
     // Source virtuals: cc/layers/layer_impl.h:494; picture_layer_impl.h:67.
-    pub fn GetInvalidationRegionForDebugging(&self) -> crate::cc::base::region::Region<layerize_commit::skia_region::SkRegion> {
+    pub fn GetInvalidationRegionForDebugging(&self) -> crate::cc::base::region::Region {
         match self {
             Self::Picture(layer) => layer.GetInvalidationRegionForDebugging(),
             _ => self.impl_base().GetInvalidationRegionForDebugging(),

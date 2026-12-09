@@ -57,7 +57,7 @@ use scroll_animation::{TimeDelta, TimeTicks};
 use std::collections::BTreeMap;
 
 /// gfx::Transform as LayerTreeHostImpl's trees store it.
-pub type Transform = compositor_values::transform::Transform<layerize_commit::skia_region::SkRegion>;
+pub type Transform = compositor_values::transform::Transform;
 
 /// The ScrollbarController's LayerTreeHostImpl (cc/input/scrollbar_controller.h:
 /// `layer_tree_host_impl_`), lent for one InputHandler call.

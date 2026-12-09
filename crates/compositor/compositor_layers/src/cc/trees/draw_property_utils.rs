@@ -22,7 +22,7 @@ use layerize_commit::geometry::Transform;
 use layerize_commit::geometry::Vector2dF;
 use crate::cc::base::math_util::MathUtil;
 /// gfx::Transform, the concrete transform value of the impl property trees.
-type GfxTransform = layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion>;
+type GfxTransform = layerize_commit::transform::Transform;
 use layerize_commit::draw_property_utils::{
     ApplyClipNodeToAccumulatedClip, ComputeCurrentClip, ToEnclosingClipRect,
 };

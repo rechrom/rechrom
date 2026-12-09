@@ -1382,7 +1382,7 @@ impl HostImplLayerServices for CpuHostServices {
         &mut self,
         tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
         layer: &InputLayerId,
-    ) -> layerize_commit::transform::Transform::<crate::runtime::skia::SkRegion> {
+    ) -> layerize_commit::transform::Transform {
         self.scrollbar_layer
             .Layer_Scrollbar_ScreenSpaceTransform(tree, layer)
     }

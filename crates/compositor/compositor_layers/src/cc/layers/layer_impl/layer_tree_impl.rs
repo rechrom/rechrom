@@ -36,7 +36,7 @@ pub use layerize_commit::MainPropertyTrees as MainPropertyTreesFor;
 /// (cc/trees/property_tree.h; EffectTree::operator= does not copy them,
 /// property_tree.cc:1716-1723).
 pub type PropertyTreesFor = PropertyTrees<
-    layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion>,
+    layerize_commit::transform::Transform,
     paint_artifact::cc::paint::filter_operations::FilterOperations,
     layerize_commit::skia_region::SkPath,
     crate::cc::layers::render_surface_impl::RenderSurfaceImpl,
@@ -124,7 +124,7 @@ impl HeadsUpDisplayLayerImpl {
     pub fn ScreenSpaceTransform(
         &self,
         _trees: &PropertyTreesFor,
-    ) -> layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion> {
+    ) -> layerize_commit::transform::Transform {
         match *self {}
     }
     // Source: cc/layers/heads_up_display_layer_impl.h ClearWebVitalsDebugRects.

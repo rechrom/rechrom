@@ -47,12 +47,6 @@ enum RecordingState {
     Finalized,
 }
 
-// Source: cc/paint/display_item_list.cc:77-83.
-impl Default for DisplayItemList {
-    fn default() -> Self {
-        Self::new_with_buffer(CpuPaintOpBuffer::default())
-    }
-}
 impl DisplayItemList {
     // The injected Paint value backend is independent of all compositor
     // owners. Source allocation/state initialization stays in this constructor.
@@ -69,10 +63,6 @@ impl DisplayItemList {
     }
 }
 impl DisplayItemList {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
     // Source: cc/paint/display_item_list.h:51-56;
     // cc/paint/display_item_list.cc:29-35,85-128.
     pub fn Raster<'canvas>(

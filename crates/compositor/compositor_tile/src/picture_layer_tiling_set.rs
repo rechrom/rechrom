@@ -252,8 +252,7 @@ use crate::{
     picture_layer_tiling_types::{
         PendingInvalidationId, PictureLayerTileDestroyer, PictureLayerTilingClientId,
         PictureLayerTilingContext, PictureLayerTilingQueries,
-        TilingRasterSource,
-    },
+        },
     prioritized_tile::PrioritizedTile,
     tile::{CreateInfo, Tile},
     tile_priority::TileResolution,
@@ -321,7 +320,7 @@ impl PictureLayerTilingQueries for SetTilingContext<'_> {
     ) -> Option<&crate::picture_layer_tiling::PictureLayerTilingState> {
         self.external.TilingStateForClientAndScale(id, scale)
     }
-    fn PendingInvalidationById(&self, id: PendingInvalidationId) -> &Region<crate::tile_types::SkRegion> {
+    fn PendingInvalidationById(&self, id: PendingInvalidationId) -> &Region {
         self.external.PendingInvalidationById(id)
     }
 }
@@ -501,7 +500,7 @@ impl PictureLayerTilingSet {
         &mut self,
         pending_twin_set: &mut Self,
         _raster_source: Arc<crate::tile_types::RasterSource>,
-        layer_invalidation: &Region<crate::tile_types::SkRegion>,
+        layer_invalidation: &Region,
         context: &mut dyn PictureLayerTilingSetContext,
     ) {
         if pending_twin_set.tilings_.is_empty() {
@@ -600,7 +599,7 @@ impl PictureLayerTilingSet {
         &mut self,
         raster_source: Arc<crate::tile_types::RasterSource>,
         pending_twin_set: &mut Self,
-        layer_invalidation: &Region<crate::tile_types::SkRegion>,
+        layer_invalidation: &Region,
         minimum_contents_scale: f32,
         maximum_contents_scale: f32,
         context: &mut dyn PictureLayerTilingSetContext,
@@ -659,7 +658,7 @@ impl PictureLayerTilingSet {
     pub fn UpdateTilingsToCurrentRasterSourceForCommit(
         &mut self,
         raster_source: Arc<crate::tile_types::RasterSource>,
-        layer_invalidation: &Region<crate::tile_types::SkRegion>,
+        layer_invalidation: &Region,
         minimum_contents_scale: f32,
         maximum_contents_scale: f32,
         context: &mut dyn PictureLayerTilingSetContext,
@@ -700,7 +699,7 @@ impl PictureLayerTilingSet {
     // Source: cc/tiles/picture_layer_tiling_set.cc:201-209
     pub fn Invalidate(
         &mut self,
-        layer_invalidation: &Region<crate::tile_types::SkRegion>,
+        layer_invalidation: &Region,
         context: &mut dyn PictureLayerTilingSetContext,
     ) {
         self.all_tiles_done_ = true;
@@ -1100,7 +1099,7 @@ impl PictureLayerTilingSet {
         coverage_rect: Rect,
         coverage_scale: f32,
         ideal_contents_scale: f32,
-    ) -> TilingSetCoverageIterator<'_, PictureLayerTiling, crate::tile_types::SkRegion> {
+    ) -> TilingSetCoverageIterator<'_, PictureLayerTiling> {
         TilingSetCoverageIterator::new(
             &self.tilings_,
             coverage_rect,
@@ -1203,7 +1202,7 @@ impl PictureLayerTilingQueries for PendingTwinSetContext<'_> {
             self.external.TilingStateForClientAndScale(id, scale)
         }
     }
-    fn PendingInvalidationById(&self, id: PendingInvalidationId) -> &Region<crate::tile_types::SkRegion> {
+    fn PendingInvalidationById(&self, id: PendingInvalidationId) -> &Region {
         self.external.PendingInvalidationById(id)
     }
 }
