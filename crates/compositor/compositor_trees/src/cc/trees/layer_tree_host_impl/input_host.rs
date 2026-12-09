@@ -168,7 +168,6 @@
     use compositor_input::input_types::InputLayerId;
     use compositor_input::input_types::InputScrollNodeId;
     use crate::cc::trees::layer_tree_impl::services::LayerTreeId;
-    use crate::cc::trees::layer_tree_impl::services::LayerTreeScrollbar;
     use crate::cc::input::{
         browser_controls_offset_tag_modifications::BrowserControlsOffsetTagModifications,
         browser_controls_state::BrowserControlsState,

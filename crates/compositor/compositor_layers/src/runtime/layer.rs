@@ -786,41 +786,14 @@ impl
         fields.SetVerticalAdjust(base, value, c);
     }
 }
-impl
-    crate::cc::layers::layer_impl::layer_tree_impl::LayerTreeScrollbar for ScrollbarLayerImplBase
-{
-    fn id(&self) -> i32 {
+// The LayerImpl reads LayerTreeImpl makes on its registered scrollbars
+// (cc/trees/layer_tree_impl.cc scrollbar registration and opacity updates).
+impl ScrollbarLayerImplBase {
+    pub fn id(&self) -> i32 {
         self.base().id()
     }
-
-    fn scroll_element_id(&self) -> compositor_input::input_types::ElementId {
-        self.scroll_element_id()
-    }
-    fn GetScrollbarAnimator(
-        &self,
-        c: &dyn crate::cc::layers::scrollbar_layer_impl_base::context::ScrollbarGeometryStyle,
-    ) -> crate::cc::trees::layer_tree_settings::ScrollbarAnimator {
-        self.GetScrollbarAnimatorWithStyle(c)
-    }
-    fn IsFluentOverlayScrollbarEnabled(
-        &self,
-        c: &dyn crate::cc::layers::scrollbar_layer_impl_base::context::ScrollbarGeometryStyle,
-    ) -> bool {
-        self.IsFluentOverlayScrollbarEnabledWithStyle(c)
-    }
-    fn SetOverlayScrollbarLayerOpacityAnimated(
-        &mut self,
-        opacity: f32,
-        fade_out: bool,
-        c: &mut dyn crate::cc::layers::scrollbar_layer_impl_base::context::ScrollbarOpacityContext,
-    ) {
-        self.SetOverlayScrollbarLayerOpacityAnimatedWithContext(opacity, fade_out, c);
-    }
-    fn Opacity(&self, p: &crate::cc::layers::layer_impl::layer_tree_impl::PropertyTreesFor) -> f32 {
+    pub fn Opacity(&self, p: &crate::cc::layers::layer_impl::layer_tree_impl::PropertyTreesFor) -> f32 {
         self.base().OpacityForPropertyTrees(p)
-    }
-    fn has_find_in_page_tickmarks(&self) -> bool {
-        self.has_find_in_page_tickmarks()
     }
 }
 
