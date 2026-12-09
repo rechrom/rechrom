@@ -389,6 +389,7 @@ impl SynchronousPresenter {
         let mut trace = browser_tracing::span("compositor", "PageCompositor.ManualBeginFrame");
         trace.set("external_presentation", 0.0);
         trace.set("sequence", self.begin_frame_sequence as f64);
+        self.clock.RunDueDelayedTasks();
         self.compositor
             .BeginFrame(BeginFrameArgs {
                 frame_time: now,

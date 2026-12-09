@@ -122,8 +122,17 @@ impl PageCompositorExecutor {
 
     /// Posts `task` to run on this sequence after `delay`.
     fn PostDelayed(&self, delay: std::time::Duration, task: Box<dyn FnOnce() + Send>) {
+        // A synchronous (inline) impl sequence stands in for the compositor
+        // thread within one frame: work due before the next vsync (the
+        // BeginFrame deadline, raster completion checks) runs in this turn,
+        // as the threaded impl thread would run it before the frame ends.
+        // Longer delays (ResourcePool's 5 s expiration eviction) never block
+        // the poster; they wait for a later sequence turn.
+        const FRAME_INTERVAL: std::time::Duration = std::time::Duration::from_micros(16_667);
         match &self.delayed {
-            Some(_) if delay.is_zero() => self.Execute(task),
+            Some(_) if delay <= FRAME_INTERVAL => {
+                let _ = self.executor.execute_after(delay, task);
+            }
             Some(delayed) => delayed
                 .lock()
                 .unwrap()
