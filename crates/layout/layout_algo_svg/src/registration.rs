@@ -507,11 +507,18 @@ fn SvgPaintGeometry(
     Option<gfx::RectF>,
 ) {
     match object.RuntimeClass() {
-        LayoutObjectClass::SvgShape => (
-            None,
-            None,
-            Some(crate::svg_resources::DecoratedBoundingBox(object)),
-        ),
+        // LayoutSVGShape::LocalSVGTransform (the element's CalculateTransform
+        // over its style transform, layout_svg_shape.cc UpdateSVGLayout). As
+        // PaintPropertyTreeBuilder's NeedsTransformForSVGChild, an identity
+        // transform needs no SVG local Transform node.
+        LayoutObjectClass::SvgShape => {
+            let transform = SvgLocalToParentTransform(object);
+            (
+                (!transform.IsIdentity()).then(|| crate::svg_viewport::Matrix(transform)),
+                None,
+                Some(crate::svg_resources::DecoratedBoundingBox(object)),
+            )
+        }
         LayoutObjectClass::SvgResourceMarker | LayoutObjectClass::SvgResourceFilter => (
             Some(crate::svg_viewport::Matrix(SvgLocalToParentTransform(
                 object,

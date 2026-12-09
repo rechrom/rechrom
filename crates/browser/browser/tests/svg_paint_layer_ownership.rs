@@ -238,9 +238,26 @@ fn svg_mask_is_owned_by_the_svg_paint_scope_without_a_css_layer() {
             item.id.client_id == masked.paint.DisplayItemClientId()
                 && item.id.r#type == paint::artifact::display_item_id::DisplayItemIdType::kSVGMask
         }));
+        // The mask source chunk paints under the formal Mask effect node,
+        // whose kDstIn composites it over the content (SVGMaskPainter's
+        // ScopedPaintChunkProperties over ObjectPaintProperties::Mask). The
+        // flat-stream kSaveLayerDstIn wrapper was retired with the legacy
+        // flat replay (511e1594).
+        assert!(artifact
+            .chunks
+            .get(&paint::artifact::artifact_access())
+            .iter()
+            .any(|chunk| {
+                chunk.id.client_id == masked.paint.DisplayItemClientId()
+                    && chunk.id.r#type
+                        == paint::artifact::display_item_id::DisplayItemIdType::kSVGMask
+                    && paint::artifact::property_cell::with_access(|access| {
+                        chunk.properties.effect.state(access).is_mask
+                    })
+            }));
         assert!(artifact.items.iter().any(|item| {
             item.node_id == id(&page, "masked")
-                && item.r#type == paint::artifact::DisplayItemType::kSaveLayerDstIn
+                && item.r#type == paint::artifact::DisplayItemType::kDrawMask
         }));
     });
 }
@@ -281,6 +298,9 @@ fn svg_shape_publishes_region_capture_bounds_before_cached_drawing() {
             }
         }
 
+        // The fragment reads the crop ID from its Element (LayoutObject::
+        // GetNode), which needs the Document lease.
+        let _lease = page.LeaseLayoutDocument();
         assert_eq!(
             fragment(&page, "capture").paint.RegionCaptureCropId(),
             Some(crop_id),
@@ -367,6 +387,8 @@ fn html_box_publishes_region_capture_and_tracked_subrects() {
             }
         }
 
+        // Element-sourced fragment facts are read under the Document lease.
+        let lease = page.LeaseLayoutDocument();
         assert_eq!(
             fragment(&page, "capture").paint.RegionCaptureCropId(),
             Some(crop_id)
@@ -465,6 +487,7 @@ fn html_box_publishes_region_capture_and_tracked_subrects() {
 
         drop(access);
         drop(current);
+        drop(lease);
         assert!(page.ClearTrackedElementSubRect(node_id, 7));
         for _ in 0..20 {
             page.RunTask().unwrap();
@@ -484,6 +507,7 @@ fn html_box_publishes_region_capture_and_tracked_subrects() {
                 break;
             }
         }
+        let _lease = page.LeaseLayoutDocument();
         assert!(fragment(&page, "capture")
             .paint
             .TrackedElementSubRects()
@@ -539,6 +563,8 @@ fn tracked_plain_inline_forces_a_fragment_and_publishes_bounds() {
             }
         }
 
+        // Element-sourced fragment facts are read under the Document lease.
+        let _lease = page.LeaseLayoutDocument();
         let fragment = fragment(&page, "capture");
         assert!(fragment.ViewIsInlineBox());
         assert_eq!(fragment.paint.TrackedElementSubRects().len(), 1);

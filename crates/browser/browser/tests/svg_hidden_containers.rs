@@ -71,6 +71,10 @@ fn page_fixture(markup: &str, image: Option<&str>) -> Page {
         None,
         None,
     );
+    // The native widget installs the system cursor metrics before input
+    // (WebFrameWidgetImpl's screen/cursor info), as tests/text_controls.rs does.
+    page.Apply(browser::page::PageHostInput::SystemCursorSize { width_dip: 0.0, height_dip: 0.0 })
+        .unwrap();
     page.Open("https://svg-hidden-container.test/", 16384, 4096)
         .unwrap();
     for _ in 0..100 {
@@ -197,6 +201,9 @@ fn hidden_svg_source_kinds_keep_descendant_layout_and_empty_visual_geometry() {
             assert_eq!(fragment.paint.SourceKind(), expected);
             assert!(fragment_cursor(&page, name).Children().next().is_some());
         }
+        // FragmentPaintData reads its LayoutSVGShape's retained shape through
+        // the element (LayoutObject::GetNode), which needs the Document lease.
+        let _lease = page.LeaseLayoutDocument();
         for name in ["definition", "clip-shape"] {
             let object = native(&page, name);
             assert!(object.IsSVGShape());
