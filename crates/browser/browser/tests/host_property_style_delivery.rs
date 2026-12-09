@@ -131,7 +131,7 @@ fn id(page: &Page, name: &str) -> u64 {
 
 fn find(handle: &LayoutResultHandle, id: u64) -> Option<&FragmentPaintData> {
     fn visit(node: PaintFragmentCursor<'_>, id: u64) -> Option<PaintFragmentCursor<'_>> {
-        if node.PaintData().node_id == id {
+        if node.PaintData().ViewNodeId() == id {
             Some(node)
         } else {
             node.Children().find_map(|child| visit(child, id))
@@ -266,8 +266,8 @@ fn author_checked_and_value_accessors_deliver_shadow_style_and_source_control_st
         let style_id = id(&page, "fallback-style");
         let frame = page.CurrentFrame().expect("production frame is published");
         let button = find(&frame.fragments, button_id).expect("styled shadow button is published");
-        assert_eq!(button.size.width, 120.0);
-        assert_eq!(button.size.height, 40.0);
+        assert_eq!(button.ViewSize().width, 120.0);
+        assert_eq!(button.ViewSize().height, 40.0);
         assert!(
             find(&frame.fragments, control_id).is_some(),
             "native input is published in the retained fragment tree"

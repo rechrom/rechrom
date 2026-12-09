@@ -35,5 +35,11 @@
     [CEReactions, Reflect] attribute DOMString name;
     [ImplementedAs=AssignedNodesForBinding] sequence<Node> assignedNodes(optional AssignedNodesOptions options = {});
     [ImplementedAs=AssignedElementsForBinding] sequence<Element> assignedElements(optional AssignedNodesOptions options = {});
-    [RaisesException] void assign((Element or Text)... nodes);
+    // webidl_codegen adaptation: the union's Element and Text are the dom
+    // area's interfaces, told apart by their runtime brand
+    // ([CrossAreaUnion], typedef below). The original line:
+    //   [RaisesException] void assign((Element or Text)... nodes);
+    [RaisesException] void assign(RechromSlotAssignable... nodes);
 };
+
+typedef [CrossAreaUnion] (Element or Text) RechromSlotAssignable;
