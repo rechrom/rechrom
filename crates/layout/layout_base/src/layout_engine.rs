@@ -1168,6 +1168,9 @@ impl LayoutEngine {
                 return true;
             }
         } else if has_current_output {
+            layout_fragment_sticky_layout_commit::execute_pending_sticky_updates_for_clean_layout(
+                self,
+            );
             trace.set("clean_output_reused", 1.0);
             return false;
         }

@@ -141,25 +141,43 @@ impl PopStateEventImpl for NavigationEventBinding<'_> {
     /// wrapper keeps (`state` is not dirty-tracked natively yet).
     fn state(&self) -> IDLResult<HostValue> {
         let typed = self.Typed::<PopStateEvent>()?;
-        let event = typed.borrow();
-        if let Some(state) = event.ScriptState() {
-            return Ok(host(&state));
+        let state = {
+            let event = typed.borrow();
+            if let Some(state) = event.ScriptState() {
+                return Ok(host(&state));
+            }
+            // [CachedAttribute=IsStateDirty]: PopStateEvent::IsStateDirty()
+            // is always false (pop_state_event.h), so the wrapper keeps the
+            // value its first read returned, even after History's state
+            // moved on (replaceState).
+            if let Some(state) = event.CachedState() {
+                return Ok(host(&state));
+            }
+            let current = self
+                .history
+                .cloned()
+                .filter(|history| history.IsSameAsCurrentState(&event.SerializedState()));
+            if let Some(history) = current {
+                let state = history
+                    .StateHelper(self.invocation)
+                    .map_err(|error| self.Thrown(error))?;
+                self.store.Trace(history);
+                state
+            } else {
+                event
+                    .State(self.invocation)
+                    .map_err(|error| self.Thrown(error))?
+            }
+        };
+        typed.borrow_mut().SetCachedState(state.clone());
+        // The cached value lives on the event's wrapper (the binding's
+        // private property): a trusted event's wrapper takes its native
+        // PopStateEvent, as a script-constructed one already holds it.
+        if self.store.ScriptObject(self.receiver).is_none() {
+            self.store.StoreAt(self.receiver, typed.clone());
         }
-        let current = self
-            .history
-            .cloned()
-            .filter(|history| history.IsSameAsCurrentState(&event.SerializedState()));
-        if let Some(history) = current {
-            let state = history
-                .StateHelper(self.invocation)
-                .map_err(|error| self.Thrown(error))?;
-            self.store.Trace(history);
-            return Ok(host(&state));
-        }
-        event
-            .State(self.invocation)
-            .map(|state| host(&state))
-            .map_err(|error| self.Thrown(error))
+        self.store.Trace(typed);
+        Ok(host(&state))
     }
     fn hasUAVisualTransition(&self) -> IDLResult<bool> {
         let typed = self.Typed::<PopStateEvent>()?;

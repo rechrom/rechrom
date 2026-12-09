@@ -451,7 +451,7 @@ fn location_navigation_resolves_urls_and_preserves_outgoing_document() {
             document.location = '/document';
             location.assign(12);
             let missing=false; try { location.assign(); } catch(e) { missing=e instanceof TypeError; }
-            let invalid=false; try { location.replace('http://[bad'); } catch(e) { invalid=e instanceof SyntaxError; }
+            let invalid=false; try { location.replace('http://[bad'); } catch(e) { invalid=e instanceof DOMException && e.name==='SyntaxError'; }
             let conversion=false; try { location.href={toString(){throw new TypeError('conversion')}}; } catch(e) { conversion=e instanceof TypeError; }
             missing && invalid && conversion && location === outgoing &&
                 location.href === 'https://example.test/a/b?old=1' && document.location === location

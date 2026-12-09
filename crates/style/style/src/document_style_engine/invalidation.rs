@@ -291,10 +291,33 @@ impl SelectorDependencies {
     }
 }
 
+fn ShadowTreeHasSlot(document: &Document, shadow_root: usize) -> bool {
+    let mut stack = vec![shadow_root];
+    while let Some(index) = stack.pop() {
+        if document.IsSlotSupportingAssignment(index) {
+            return true;
+        }
+        stack.extend_from_slice(document.Node(index).Children());
+    }
+    false
+}
+
 pub(super) fn DirtyDistributedHost(document: &Document, host: usize, dirty: &mut HashSet<usize>) {
     let Some(shadow_root) = document.ShadowRoot(host) else {
         return;
     };
+    // A shadow tree without slots has no SlotAssignment to recalc
+    // (ShadowRoot::HasSlotAssignment, slot_assignment.cc): no change of the
+    // host's children or of the shadow tree's children redistributes
+    // anything. A user-agent shadow tree's slots are created and kept by its
+    // element (never removed by script), so one without a slot stays so;
+    // e.g. a text control's inner editor value change re-styles nothing.
+    if document.ShadowRootMode(shadow_root)
+        == Some(dom::persistent_document::DOMShadowRootMode::kUserAgent)
+        && !ShadowTreeHasSlot(document, shadow_root)
+    {
+        return;
+    }
     AddSubtree(document, shadow_root, dirty);
     for &child in document.Node(host).Children() {
         AddSubtree(document, child, dirty);

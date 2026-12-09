@@ -1022,7 +1022,13 @@ mod layout_tests {
                     },
                 );
                 resolve(&mut owner);
-                assert!(owner.GetDocument().StyleState().impact.layout);
+                // A background-color change is a paint-only StyleDifference
+                // (ComputedStyle::VisualInvalidationDiff); the inline's
+                // box-fragment need is Layout's own decision in
+                // LayoutInline::StyleDidChange -> UpdateShouldCreateBoxFragment
+                // (layout_inline.cc), checked by the pixels below.
+                let impact = owner.GetDocument().StyleState().impact;
+                assert!(impact.paint || impact.layout);
                 LayoutPersistentDocument(
                     &mut engine,
                     &mut owner,
@@ -1184,7 +1190,12 @@ mod layout_tests {
             );
             assert_eq!(root, again);
             assert_eq!(a, native(again, a_id));
-            assert_eq!(b, native(again, b_id));
+            // Moving b is Node::RemoveChild then InsertBefore: removal runs
+            // Node::DetachLayoutTree (container_node.cc), and the insertion
+            // attaches a new LayoutObject, so only the untouched a keeps
+            // its object; b's new object is the one retained from here.
+            let b = native(again, b_id);
+            assert!(!b.is_null());
             engine.Update(owner.GetDocument(), layout::lifecycle::Until::PrePaint);
             let snapshot = engine
                 .GetLayoutResult()

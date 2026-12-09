@@ -763,6 +763,14 @@ impl FontResolver {
                     &description.LocaleOrDefault().Ascii(),
                 ));
             }
+            // FontFallbackList::DeterminePrimarySimpleFontData
+            // (font_fallback_list.cc): the primary font is the first family's
+            // face for the space character, and a web font face covering it
+            // that is not loaded yet begins loading
+            // (CustomFontData::BeginLoadIfNeeded) even when no text is
+            // shaped with it: line height, the strut and baselines read the
+            // primary font. Loaded or failed faces emit nothing.
+            queries.RequestWebFonts(&description, &[0x20], false);
         }
         let cache_description = description.clone();
         if let Some(font) = self.CachedFont(request, &cache_description) {
