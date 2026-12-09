@@ -342,7 +342,6 @@ impl ClientLayerTreeHostImpl {
 
 use compositor_layers::cc::trees::image_animation_controller::image_animation::PaintImageId;
 use compositor_layers::cc::trees::image_animation_controller::image_animation::PaintImageIdFlatSet;
-use crate::cc::trees::layer_tree_impl::services::LayerTreeLayerList;
 use compositor_animation::paint_worklet::PaintWorkletInput;
 use compositor_animation::paint_worklet::PropertyValue;
 use std::{

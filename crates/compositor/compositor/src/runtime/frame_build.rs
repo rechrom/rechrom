@@ -6,40 +6,16 @@ use layerize_commit::geometry::Rect;
 use compositor_trees::cc::trees::layer_tree_host_impl::services::*;
 use crate::cc::scheduler::draw_result::DrawResult;
 use crate::cc::trees::frame_data::FrameData;
-use std::{
-    collections::BTreeMap,
-    sync::{Arc, Mutex},
-};
-// Source dependency: base/debug/crash_logging.h:66-97; .cc:48-88. This is an
-// actual native crash annotation owner. A scope sets the key, and Drop clears
-// the same key; it never captures compositor state or pretends to be a lock.
-#[derive(Default)]
-struct CrashKeys {
-    values: Mutex<BTreeMap<String, Vec<u8>>>,
-}
-struct CrashKeyScope {
-    owner: Arc<CrashKeys>,
-    name: String,
-}
-impl HostCrashKey for CrashKeyScope {}
-impl Drop for CrashKeyScope {
-    fn drop(&mut self) {
-        self.owner
-            .values
-            .lock()
-            .expect("crash annotations")
-            .remove(&self.name);
-    }
-}
+use std::sync::Arc;
 pub(crate) struct FrameBuildServices {
     capabilities: Arc<FactoryCapabilities>,
-    crash: Arc<CrashKeys>,
+    crash: Arc<HostCrashKeys>,
 }
 impl FrameBuildServices {
     pub(crate) fn new(capabilities: Arc<FactoryCapabilities>) -> Self {
         Self {
             capabilities,
-            crash: Arc::new(CrashKeys::default()),
+            crash: Arc::new(HostCrashKeys::default()),
         }
     }
 }
@@ -83,25 +59,8 @@ impl HostImplBServices for FrameBuildServices {
         let uniform = (u64::from_ne_bytes(bytes) >> 11) as f64 / ((1u64 << 53) as f64);
         uniform < probability
     }
-    fn CrashKey(&mut self, name: &str, value: HostCrashKeyValue) -> Box<dyn HostCrashKey> {
-        let (value, size) = match value {
-            HostCrashKeyValue::String64(v) => (v, 64),
-            HostCrashKeyValue::String32(v) => (v, 32),
-            HostCrashKeyValue::String256(v) => (v, 256),
-            HostCrashKeyValue::Boolean(v) => (v.to_string(), 32),
-            HostCrashKeyValue::Number(v) => (v.to_string(), 32),
-        };
-        let mut bytes = value.into_bytes();
-        bytes.truncate(size);
-        self.crash
-            .values
-            .lock()
-            .expect("crash annotations")
-            .insert(name.into(), bytes);
-        Box::new(CrashKeyScope {
-            owner: self.crash.clone(),
-            name: name.into(),
-        })
+    fn CrashKey(&mut self, name: &str, value: HostCrashKeyValue) -> HostCrashKey {
+        self.crash.SetCrashKey(name, value)
     }
     fn DumpWillBeCheck(&self, condition: bool, message: &str) {
         if !condition {

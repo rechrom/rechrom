@@ -161,7 +161,7 @@ pub struct LayerTreeImpl {
     property_change_forces_commit_criteria_: PropertyChangeForcesCommitCriteria,
     device_viewport_rect_: Rect,
     max_safe_area_inset_bottom_: f32,
-    layer_list_: crate::cc::layers::layer_collections::OwnedLayerImplList<crate::runtime::layer::CompositorLayer>,
+    layer_list_: crate::cc::layers::layer_collections::OwnedLayerImplList,
     element_id_to_scrollbar_layer_ids_: BTreeMap<ElementId, ScrollbarLayerIds>,
     show_scrollbar_requests_: BTreeSet<ElementId>,
     surface_layer_ranges_: BTreeSet<compositor_values::surface_id::SurfaceRange>,
@@ -240,7 +240,7 @@ impl LayerTreeImpl {
             property_change_forces_commit_criteria_: PropertyChangeForcesCommitCriteria::kNone,
             device_viewport_rect_: Rect::default(),
             max_safe_area_inset_bottom_: 0.0,
-            layer_list_: crate::cc::layers::layer_collections::OwnedLayerImplList::<crate::runtime::layer::CompositorLayer>::default(),
+            layer_list_: crate::cc::layers::layer_collections::OwnedLayerImplList::default(),
             element_id_to_scrollbar_layer_ids_: BTreeMap::new(),
             show_scrollbar_requests_: BTreeSet::new(),
             surface_layer_ranges_: BTreeSet::new(),
@@ -274,7 +274,7 @@ impl LayerTreeImpl {
     pub fn Shutdown(
         &mut self,
         context: &mut LayerTreeContext<'_>,
-        destroy_layers: impl FnOnce(crate::cc::layers::layer_collections::OwnedLayerImplList<crate::runtime::layer::CompositorLayer>),
+        destroy_layers: impl FnOnce(crate::cc::layers::layer_collections::OwnedLayerImplList),
     ) {
         self.ShutdownWithHost(
             context.host.identity(),
@@ -291,7 +291,7 @@ impl LayerTreeImpl {
         owner: LayerTreeHostId,
         is_active: impl FnOnce(LayerTreeId) -> bool,
         now: impl FnOnce() -> compositor_scheduler::TimeTicks,
-        destroy_layers: impl FnOnce(crate::cc::layers::layer_collections::OwnedLayerImplList<crate::runtime::layer::CompositorLayer>),
+        destroy_layers: impl FnOnce(crate::cc::layers::layer_collections::OwnedLayerImplList),
     ) {
         // DetachLayers' returned unique owners are destroyed here in C++.
         // Rust supplies the call-scoped most-derived destructor dispatcher.
@@ -351,28 +351,28 @@ impl LayerTreeImpl {
     }
     /// Borrow the actual resident owner table for a render-pass call scope.
     /// This is the source layer_list_ pointer's Rust borrow projection.
-    pub fn LayersForRead(&self) -> &crate::cc::layers::layer_collections::OwnedLayerImplList::<crate::runtime::layer::CompositorLayer> {
+    pub fn LayersForRead(&self) -> &crate::cc::layers::layer_collections::OwnedLayerImplList {
         &self.layer_list_
     }
     /// Source layer_list_ pointees are mutable during native resource traversal.
     /// This lends the same owner for the call scope and copies no index or layer.
-    pub fn LayersForMutable(&mut self) -> &mut crate::cc::layers::layer_collections::OwnedLayerImplList::<crate::runtime::layer::CompositorLayer> {
+    pub fn LayersForMutable(&mut self) -> &mut crate::cc::layers::layer_collections::OwnedLayerImplList {
         &mut self.layer_list_
     }
     pub fn num_layers(&self) -> usize {
         self.layer_list_.len()
     }
-    pub fn begin(&self) -> <crate::cc::layers::layer_collections::OwnedLayerImplList<crate::runtime::layer::CompositorLayer> as LayerTreeLayerList>::Iter<'_> {
-        LayerTreeLayerList::iter(&self.layer_list_)
+    pub fn begin(&self) -> crate::cc::layers::layer_collections::LayerVectorIterator<'_> {
+        self.layer_list_.iter()
     }
     // Source: cc/trees/layer_tree_impl.h:261 (iterator over mutable LayerImpl pointees).
     // Pure resident layer-list reborrow; unlike RenderPassState this is also
     // valid before pending-tree draw properties have been updated.
-    pub fn begin_mut(&mut self) -> <crate::cc::layers::layer_collections::OwnedLayerImplList<crate::runtime::layer::CompositorLayer> as LayerTreeLayerList>::IterMut<'_> {
-        LayerTreeLayerList::iter_mut(&mut self.layer_list_)
+    pub fn begin_mut(&mut self) -> crate::cc::layers::layer_collections::LayerVectorIteratorMut<'_> {
+        self.layer_list_.iter_mut()
     }
-    pub fn rbegin(&self) -> std::iter::Rev<<crate::cc::layers::layer_collections::OwnedLayerImplList<crate::runtime::layer::CompositorLayer> as LayerTreeLayerList>::Iter<'_>> {
-        LayerTreeLayerList::iter(&self.layer_list_).rev()
+    pub fn rbegin(&self) -> std::iter::Rev<crate::cc::layers::layer_collections::LayerVectorIterator<'_>> {
+        self.layer_list_.iter().rev()
     }
     // Source iterator semantics: cc/layers/effect_tree_layer_list_iterator.cc.
     // Rust borrow bridge: retain only the reverse offset, then reborrow the
@@ -1112,7 +1112,7 @@ impl LayerTreeImpl {
         PointF::new(0.0, 0.0) + offset
     }
     // Source: cc/trees/layer_tree_impl.cc:643-656.
-    pub fn DetachLayers(&mut self) -> crate::cc::layers::layer_collections::OwnedLayerImplList::<crate::runtime::layer::CompositorLayer> {
+    pub fn DetachLayers(&mut self) -> crate::cc::layers::layer_collections::OwnedLayerImplList {
         self.ClearLayersThatShouldPushProperties();
         self.render_surface_list_.clear();
         self.set_needs_update_draw_properties();
@@ -1127,7 +1127,7 @@ impl LayerTreeImpl {
     /// explicitly before dropping the boxes.
     pub fn DestroyDetachedLayers(
         &mut self,
-        mut layers: crate::cc::layers::layer_collections::OwnedLayerImplList<crate::runtime::layer::CompositorLayer>,
+        mut layers: crate::cc::layers::layer_collections::OwnedLayerImplList,
         context: &mut LayerTreeContext<'_>,
     ) {
         // TreeSynchronizer leaves holes for owners transferred into the new
@@ -1154,14 +1154,14 @@ impl LayerTreeImpl {
     pub fn DetachLayersKeepingRootLayerForTesting(
         &mut self,
         context: &mut LayerTreeContext<'_>,
-    ) -> crate::cc::layers::layer_collections::OwnedLayerImplList::<crate::runtime::layer::CompositorLayer> {
+    ) -> crate::cc::layers::layer_collections::OwnedLayerImplList {
         let mut layers = self.DetachLayers();
         let id = layers.LayerAt(0).id();
         self.SetRootLayerForTesting(Some(layers.ReleaseLayerForTesting(id).expect("root layer is resident")), context);
         layers
     }
     // Source: cc/trees/layer_tree_impl.cc:665-670.
-    pub fn SwapLayers(&mut self, new_layers: crate::cc::layers::layer_collections::OwnedLayerImplList<crate::runtime::layer::CompositorLayer>) -> crate::cc::layers::layer_collections::OwnedLayerImplList::<crate::runtime::layer::CompositorLayer> {
+    pub fn SwapLayers(&mut self, new_layers: crate::cc::layers::layer_collections::OwnedLayerImplList) -> crate::cc::layers::layer_collections::OwnedLayerImplList {
         let result = self.DetachLayers();
         self.layer_list_ = new_layers;
         self.set_needs_update_draw_properties();
@@ -4867,16 +4867,16 @@ impl LayerTreeImpl {
     }
     pub fn LayersThatShouldPushProperties(
         &self,
-    ) -> <crate::cc::layers::layer_collections::OwnedLayerImplList<crate::runtime::layer::CompositorLayer> as LayerTreeLayerList>::Iter<'_> {
-        LayerTreeLayerList::LayersThatShouldPushProperties(&self.layer_list_)
+    ) -> crate::cc::layers::layer_collections::LayerSetIterator<'_> {
+        self.layer_list_.LayersThatShouldPushProperties().into_iter()
     }
-    pub fn picture_layers(&self) -> <crate::cc::layers::layer_collections::OwnedLayerImplList<crate::runtime::layer::CompositorLayer> as LayerTreeLayerList>::PictureIter<'_> {
-        LayerTreeLayerList::PictureLayers(&self.layer_list_)
+    pub fn picture_layers(&self) -> crate::cc::layers::layer_collections::PictureMapIterator<'_> {
+        self.layer_list_.PictureLayers().into_iter()
     }
     pub fn picture_layers_with_paint_worklets(
         &self,
-    ) -> <crate::cc::layers::layer_collections::OwnedLayerImplList<crate::runtime::layer::CompositorLayer> as LayerTreeLayerList>::PictureIter<'_> {
-        LayerTreeLayerList::PictureLayersWithWorklets(&self.layer_list_)
+    ) -> crate::cc::layers::layer_collections::PictureSetIterator<'_> {
+        self.layer_list_.PictureLayersWithWorklets().into_iter()
     }
     pub fn HandleVisibilityChanged(&self) -> bool {
         self.handle_visibility_changed_
@@ -5107,7 +5107,7 @@ impl LayerTreeImpl {
     }
 }
 
-struct LayerTreeWholeScrollStore<'a>(&'a mut crate::cc::layers::layer_collections::OwnedLayerImplList<crate::runtime::layer::CompositorLayer>);
+struct LayerTreeWholeScrollStore<'a>(&'a mut crate::cc::layers::layer_collections::OwnedLayerImplList);
 impl LayerTreeScrollStore for LayerTreeWholeScrollStore<'_> {
     fn WithScrollbarGeometry(
         &mut self,
@@ -5203,7 +5203,7 @@ pub struct LayerTreeLayerFields<'a> {
 impl LayerTreeImpl {
     /// Pure split of the resident layer owner from its siblings. No owner moves,
     /// map rebuilds, aggregate copies or source callbacks occur in this projection.
-    pub fn SplitLayerTreeFields(&mut self) -> (&mut crate::cc::layers::layer_collections::OwnedLayerImplList<crate::runtime::layer::CompositorLayer>, LayerTreeLayerFields<'_>) {
+    pub fn SplitLayerTreeFields(&mut self) -> (&mut crate::cc::layers::layer_collections::OwnedLayerImplList, LayerTreeLayerFields<'_>) {
         (
             &mut self.layer_list_,
             LayerTreeLayerFields {
@@ -5421,16 +5421,16 @@ pub fn UnregisterScrollbarWithContext(
 /// Rust expression of native ScrollbarSet and its scoped current pointer.
 /// The two ids come from the original registry; ordering uses the original
 /// allocation identity just as native std::set<ScrollbarLayerImplBase*> does.
-pub struct CurrentScrollbarInitializationClient<'a> {
+pub struct CurrentScrollbarInitializationClient<'a, 's> {
     pub tree: LayerTreeId,
     pub current_identity: usize,
     pub current: &'a mut crate::cc::layers::scrollbar_layer_impl_base::ScrollbarLayerImplBase,
-    pub remaining: &'a mut dyn LayerTreeRemainingStorage,
+    pub remaining: &'a mut crate::cc::layers::layer_collections::LayerStorageRemaining<'s>,
     pub registry: &'a BTreeMap<ElementId, ScrollbarLayerIds>,
     pub geometry:
         &'a mut dyn compositor_layers::cc::layers::scrollbar_layer_impl_base::context::ScrollbarGeometryContext,
 }
-impl CurrentScrollbarInitializationClient<'_> {
+impl CurrentScrollbarInitializationClient<'_, '_> {
     fn WithScrollbar<Output>(
         &mut self,
         id: &compositor_input::input_types::InputLayerId,
@@ -5457,7 +5457,7 @@ impl CurrentScrollbarInitializationClient<'_> {
 }
 impl
     compositor_input::scrollbar_controller_boundary::ScrollbarInitializationClient
-    for CurrentScrollbarInitializationClient<'_>
+    for CurrentScrollbarInitializationClient<'_, '_>
 {
     // Source: cc/trees/layer_tree_impl.cc:2518-2535.
     fn ScrollbarsFor(

@@ -12,7 +12,6 @@ use compositor_layers::cc::layers::layer_impl::context::LayerImplOwner;
 use crate::cc::trees::layer_tree_impl::services::draw_host::LayerTreeDrawHost;
 use crate::cc::trees::layer_tree_impl::services::LayerTreeDrawState;
 use crate::cc::trees::layer_tree_impl::services::LayerTreeHost;
-use crate::cc::trees::layer_tree_impl::services::LayerTreeLayerList;
 use compositor_tree::property_types::BlendMode as SkBlendMode;
 use layerize_commit::property_tree_services::PropertyTreeFeatures;
 use layerize_commit::property_types::ViewTransitionElementResourceId;
@@ -30,7 +29,7 @@ fn layer_id(layer: &crate::runtime::layer::CompositorLayer) -> i32 {
     layer.id()
 }
 pub type LayerIds<'a> = std::iter::Map<
-    <crate::cc::layers::layer_collections::OwnedLayerImplList<crate::runtime::layer::CompositorLayer> as LayerTreeLayerList>::Iter<'a>,
+    crate::cc::layers::layer_collections::LayerVectorIterator<'a>,
     fn(&crate::runtime::layer::CompositorLayer) -> i32,
 >;
 
@@ -62,7 +61,7 @@ impl PropertyTreeFeatures for DrawContext<'_> {
 // LayerTreeImpl / LayerTreeHostImpl. Layer ids resolve the resident layers.
 impl DrawContext<'_> {
     pub fn layers(&self) -> LayerIds<'_> {
-        crate::cc::trees::layer_tree_impl::services::LayerTreeLayerList::iter(self.state.layers).map(layer_id)
+        self.state.layers.iter().map(layer_id)
     }
     /// Indexed access to the same resident layer list lets mutating source
     /// loops end each read borrow before borrowing the selected layer mutably.
@@ -322,12 +321,12 @@ impl DamageTrackerContext for DamageContext<'_> {
 /// (cc/trees/occlusion_tracker.cc): a borrow split of the source's
 /// LayerTreeImpl, resolving the resident LayerImpl and RenderSurfaceImpl.
 pub struct OcclusionContext<'a> {
-    layers: &'a crate::cc::layers::layer_collections::OwnedLayerImplList<crate::runtime::layer::CompositorLayer>,
+    layers: &'a crate::cc::layers::layer_collections::OwnedLayerImplList,
     trees: &'a PropertyTrees,
 }
 impl<'a> OcclusionContext<'a> {
     pub fn new(
-        layers: &'a crate::cc::layers::layer_collections::OwnedLayerImplList<crate::runtime::layer::CompositorLayer>,
+        layers: &'a crate::cc::layers::layer_collections::OwnedLayerImplList,
         trees: &'a PropertyTrees,
         _surfaces: &'a [i32],
     ) -> Self {

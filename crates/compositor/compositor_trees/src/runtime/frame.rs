@@ -9,7 +9,6 @@ use compositor_tree::property_types::BlendMode as SkBlendMode;
 use layerize_commit::property_types::MaskFilterInfo;
 use layerize_commit::property_types::ViewTransitionElementResourceId;
 use compositor_layers::cc::layers::solid_color_layer_impl::render_pass::SolidColorRenderPass;
-use compositor_layers::cc::layers::surface_layer_impl::render_pass::SurfaceRenderPass;
 use std::sync::Arc;
 pub use viz_common::compositor_render_pass::{
     CompositorFrame, CompositorRenderPass, FrameValueTypes, FrameValues,

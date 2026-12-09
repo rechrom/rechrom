@@ -275,17 +275,3 @@ pub trait PictureReleasedTileClient {
     fn layer(&self) -> &dyn crate::cc::layers::layer_impl::layer_tree_host_impl::PictureLayerDisplayRead;
     fn should_batch_updated_tiles(&self) -> bool;
 }
-
-// The impl-side HostDisplayItemList facet of the cc/paint DisplayItemList
-// (cc/paint/display_item_list.h:141-213); the PictureLayerImpl reads are the
-// list's inherent methods.
-impl<B: layerize_commit::paint::display_item_list_types::DisplayItemListTypes> crate::cc::layers::layer_impl::layer_tree_host_impl::HostDisplayItemList
-    for crate::cc::paint::display_item_list::DisplayItemList<B>
-{
-    fn num_slow_paths_up_to_min_for_MSAA(&self) -> i32 {
-        self.num_slow_paths_up_to_min_for_MSAA()
-    }
-    fn has_non_aa_paint(&self) -> bool {
-        self.has_non_aa_paint()
-    }
-}

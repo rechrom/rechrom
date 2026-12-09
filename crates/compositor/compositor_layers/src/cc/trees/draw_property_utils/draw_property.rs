@@ -12,12 +12,17 @@ pub use layerize_commit::layer_value_backend::DrawFilters;
 
 // The draw walk reads and writes LayerImpl draw properties directly on the
 // resident CompositorLayer (runtime/layer.rs).
-// Kept: stands for cc::ViewTransitionContentLayerImpl
-// (cc/layers/view_transition_content_layer_impl.h), a LayerImpl subclass that
-// is not yet a CompositorLayer variant; CompositorLayer::
-// AsViewTransitionContentLayer returns None until it is translated.
-pub trait ViewTransitionContentDrawLayer {
-    fn SetOriginatingSurfaceContentRect(&mut self, rect: Rect);
+/// cc::ViewTransitionContentLayerImpl
+/// (cc/layers/view_transition_content_layer_impl.h), a LayerImpl subclass that
+/// is not yet a CompositorLayer variant. It has no values until it is
+/// translated, so CompositorLayer::AsViewTransitionContentLayer returns None.
+pub enum ViewTransitionContentLayerImpl {}
+impl ViewTransitionContentLayerImpl {
+    // Source: cc/layers/view_transition_content_layer_impl.h
+    // SetOriginatingSurfaceContentRect.
+    pub fn SetOriginatingSurfaceContentRect(&mut self, _rect: Rect) {
+        match *self {}
+    }
 }
 /// The impl LayerTreeImpl's cc::PropertyTrees the draw walk updates.
 pub type DrawPropertyTrees = PropertyTreesFor;

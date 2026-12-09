@@ -557,40 +557,21 @@ impl PictureLayerImpl {
         }
     }
 }
-/// The source non-owning twin pointer borrows the actual sibling allocation for
-/// this call. The root's existing tree owner resolves and validates its identity.
-pub trait PictureLayerTwinAccess {
-    fn TwinMutable(&mut self, id: PictureLayerImplId) -> &mut PictureLayerImpl;
-}
 impl PictureLayerImpl {
-    // Owner-controlled native destructor: the root lends only real twin/manager
-    // siblings, never a fabricated client or a retained parent callback. The
-    // source implicit member dtors run before the canonical base dtor.
+    /// The native destructor after the owning LayerTreeImpl has disconnected
+    /// the other-tree raw twin pointer (LayerTreeImpl::DetachLayers resolves
+    /// the twin through its host). The source implicit member dtors run before
+    /// the canonical base dtor.
     // Source: cc/layers/picture_layer_impl.cc:105-109.
     // Source: cc/layers/picture_layer_impl.h:50-50.
-    pub fn Destroy(
+    pub fn DestroyAfterTwinDetached(
         &mut self,
-        twins: &mut dyn PictureLayerTwinAccess,
         tiles: &mut dyn compositor_tile::picture_layer_tiling_types::PictureLayerTileDestroyer,
     ) {
         assert!(
             !self.destroyed_,
             "native PictureLayerImpl destructor runs once"
         );
-        if let Some(id) = self.state_.twin_layer_ {
-            let twin = twins.TwinMutable(id);
-            assert_eq!(twin.identity(), id, "resident twin allocation identity");
-            twin.state_.twin_layer_ = None;
-            self.state_.twin_layer_ = None;
-        }
-        self.DestroyAfterTwinDetached(tiles);
-    }
-    /// Continuation of the native destructor after the owning tree has
-    /// disconnected the other-tree raw twin pointer.
-    pub fn DestroyAfterTwinDetached(
-        &mut self,
-        tiles: &mut dyn compositor_tile::picture_layer_tiling_types::PictureLayerTileDestroyer,
-    ) {
         assert!(
             self.state_.twin_layer_.is_none(),
             "native twin pointers disconnect before member destruction"
@@ -1498,39 +1479,40 @@ impl PictureLayerImplState {
     }
 }
 
-struct PictureTileSizeContext<'a> {
+/// The PictureLayerImpl* layer_impl_ TileSizeCalculator reads
+/// (cc/layers/tile_size_calculator.cc): the layer's own fields plus its
+/// layer_tree_impl().
+pub(crate) struct PictureTileSizeContext<'a> {
     is_backdrop_filter_mask: &'a bool,
     gpu_raster_max_texture_size: &'a Size,
     tree: &'a dyn crate::cc::layers::picture_layer_impl::context::PictureLayerImplReadTree,
 }
-impl super::tile_size_calculator::TileSizeCalculatorContext
-    for PictureTileSizeContext<'_>
-{
-    fn IsBackdropFilterMask(&self) -> bool {
+impl PictureTileSizeContext<'_> {
+    pub(crate) fn IsBackdropFilterMask(&self) -> bool {
         *self.is_backdrop_filter_mask
     }
-    fn MaxTextureSize(&self) -> i32 {
+    pub(crate) fn MaxTextureSize(&self) -> i32 {
         self.tree.max_texture_size()
     }
-    fn UseGpuRasterization(&self) -> bool {
+    pub(crate) fn UseGpuRasterization(&self) -> bool {
         self.tree.UseGpuRasterization()
     }
-    fn MaxGpuRasterTileSize(&self) -> Size {
+    pub(crate) fn MaxGpuRasterTileSize(&self) -> Size {
         self.tree.settings().max_gpu_raster_tile_size
     }
-    fn MinHeightForGpuRasterTile(&self) -> i32 {
+    pub(crate) fn MinHeightForGpuRasterTile(&self) -> i32 {
         self.tree.settings().min_height_for_gpu_raster_tile
     }
-    fn GpuRasterMaxTextureSize(&self) -> Size {
+    pub(crate) fn GpuRasterMaxTextureSize(&self) -> Size {
         *self.gpu_raster_max_texture_size
     }
-    fn DeviceScaleFactor(&self) -> f32 {
+    pub(crate) fn DeviceScaleFactor(&self) -> f32 {
         self.tree.device_scale_factor()
     }
-    fn MaxUntiledLayerSize(&self) -> Size {
+    pub(crate) fn MaxUntiledLayerSize(&self) -> Size {
         self.tree.settings().max_untiled_layer_size
     }
-    fn DefaultTileSize(&self) -> Size {
+    pub(crate) fn DefaultTileSize(&self) -> Size {
         self.tree.settings().default_tile_size
     }
 }

@@ -105,19 +105,32 @@ pub struct WebVitalsDebugRect {
     pub r#type: WebVitalMetricType,
     pub rect: Rect,
 }
-// Kept: stands for cc::HeadsUpDisplayLayerImpl (cc/layers/heads_up_display_layer_impl.h),
-// a LayerImpl subclass that is not yet a CompositorLayer variant;
-// CompositorLayer::AsHeadsUpDisplayLayer{,Mut} return None until it is
-// translated. The one facet for every HUD call (LayerTreeImpl,
-// LayerTreeHostImpl and DebugRectHistory).
-pub trait LayerTreeHUD {
-    fn IsAnimatingHUDContents(&self) -> bool;
-    fn WebVitalsDebugRects(&self) -> &[WebVitalsDebugRect];
-    fn ScreenSpaceTransform(
+/// cc::HeadsUpDisplayLayerImpl (cc/layers/heads_up_display_layer_impl.h), a
+/// LayerImpl subclass that is not yet a CompositorLayer variant. It has no
+/// values until it is translated, so CompositorLayer::AsHeadsUpDisplayLayer
+/// {,Mut} return None; these are the members LayerTreeImpl,
+/// LayerTreeHostImpl and DebugRectHistory call on it.
+pub enum HeadsUpDisplayLayerImpl {}
+impl HeadsUpDisplayLayerImpl {
+    // Source: cc/layers/heads_up_display_layer_impl.h IsAnimatingHUDContents.
+    pub fn IsAnimatingHUDContents(&self) -> bool {
+        match *self {}
+    }
+    // Source: cc/layers/heads_up_display_layer_impl.h web_vitals_debug_rects_.
+    pub fn WebVitalsDebugRects(&self) -> &[WebVitalsDebugRect] {
+        match *self {}
+    }
+    // Source: cc/layers/layer_impl.h ScreenSpaceTransform.
+    pub fn ScreenSpaceTransform(
         &self,
-        trees: &PropertyTreesFor,
-    ) -> layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion>;
-    fn ClearWebVitalsDebugRects(&mut self);
+        _trees: &PropertyTreesFor,
+    ) -> layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion> {
+        match *self {}
+    }
+    // Source: cc/layers/heads_up_display_layer_impl.h ClearWebVitalsDebugRects.
+    pub fn ClearWebVitalsDebugRects(&mut self) {
+        match *self {}
+    }
 }
 
 // Kept: LayerImpl::layer_tree_impl() upward call
@@ -151,31 +164,6 @@ pub trait LayerTreeScrollbarGeometry {
         c: &mut dyn crate::cc::layers::scrollbar_layer_impl_base::context::ScrollbarGeometryContext,
     );
 }
-// C6 (not folded yet): one impl, ScrollbarLayerImplBase (runtime/layer.rs).
-// id, GetScrollbarAnimator and SetOverlayScrollbarLayerOpacityAnimated collide
-// with inherent ScrollbarLayerImplBase methods of other signatures, so folding
-// needs the compositor_trees call sites renamed.
-pub trait LayerTreeScrollbar: LayerTreeScrollbarGeometry {
-    fn id(&self) -> i32;
-    fn scroll_element_id(&self) -> ElementId;
-
-    fn GetScrollbarAnimator(
-        &self,
-        style: &dyn crate::cc::layers::scrollbar_layer_impl_base::context::ScrollbarGeometryStyle,
-    ) -> ScrollbarAnimator;
-    fn IsFluentOverlayScrollbarEnabled(
-        &self,
-        style: &dyn crate::cc::layers::scrollbar_layer_impl_base::context::ScrollbarGeometryStyle,
-    ) -> bool;
-    fn SetOverlayScrollbarLayerOpacityAnimated(
-        &mut self,
-        opacity: f32,
-        fade_out_animation: bool,
-        c: &mut dyn crate::cc::layers::scrollbar_layer_impl_base::context::ScrollbarOpacityContext,
-    );
-    fn Opacity(&self, trees: &PropertyTreesFor) -> f32;
-    fn has_find_in_page_tickmarks(&self) -> bool;
-}
 
 pub use compositor_animation::ElementListType;
 
@@ -191,19 +179,11 @@ pub struct ScrollbarLayerHandle {
 pub type ScrollbarSet = std::collections::BTreeSet<ScrollbarLayerHandle>;
 pub use crate::cc::layers::scroll_hit_test_rect::ScrollHitTestRect;
 
-/// Explicit receiver of a source LayerImpl -> owning-tree synchronous callback.
-/// The receiver stays in its original resident slot; the remaining-storage view
-/// cannot resolve that slot without this live argument.
-// C6 (not folded yet): one impl, LayerImplCurrentReceiver in layer_impl.rs.
-// compositor_trees stores it as dyn in CurrentScrollStore; the concrete type
-// needs a second lifetime there (&mut is invariant).
-pub trait LayerTreeCurrentReceiver {
-    fn id(&self) -> i32;
-    fn WithScrollbarGeometry(
-        &mut self,
-        callback: &mut dyn FnMut(&mut dyn LayerTreeScrollbarGeometry),
-    );
-}
+/// Explicit receiver of a source LayerImpl -> owning-tree synchronous callback
+/// (the concrete crate::cc::layers::layer_impl::LayerImplCurrentReceiver).
+/// The receiver stays in its original resident slot; the remaining-storage
+/// view cannot resolve that slot without this live argument.
+pub use crate::cc::layers::layer_impl::LayerImplCurrentReceiver;
 
 // Source: cc/trees/layer_tree_impl.h:966-969.
 #[derive(Clone, Copy, Debug)]

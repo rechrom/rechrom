@@ -91,7 +91,7 @@ impl TreeSynchronizer {
         });
         main.TraceScope("TreeSynchronizer::SynchronizeTrees", None);
         let mut recycle = pending.DetachLayers();
-        let mut new_layers = OwnedLayerImplList::<CompositorLayer>::new();
+        let mut new_layers = OwnedLayerImplList::new();
         new_layers.reserve(unsafe_state.num_layers());
         main.ForEachMainLayer(unsafe_state, |sync, c| {
             let id = sync.WithSourceRef(c, |layer, _| layer.base().id());
@@ -133,7 +133,7 @@ impl TreeSynchronizer {
             .DrawServices()
             .TraceScope("TreeSynchronizer::SynchronizeTrees", None);
         let mut recycle = active.DetachLayers();
-        let mut new_layers = OwnedLayerImplList::<CompositorLayer>::new();
+        let mut new_layers = OwnedLayerImplList::new();
         new_layers.reserve(pending.num_layers());
         for sync in pending.begin() {
             let layer = match recycle.ReleaseLayer(sync.id()) {
@@ -244,7 +244,7 @@ impl TreeSynchronizer {
     // Source: cc/trees/tree_synchronizer.cc:171-186.
     pub fn SynchronizeLayerOrder(order: &[i32], tree: &mut LayerTreeImpl) -> Result<(), String> {
         let mut recycle = tree.DetachLayers();
-        let mut new_layers = OwnedLayerImplList::<CompositorLayer>::new();
+        let mut new_layers = OwnedLayerImplList::new();
         new_layers.reserve(order.len());
         for &id in order {
             let Some(layer) = recycle.ReleaseLayer(id) else {

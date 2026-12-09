@@ -425,7 +425,7 @@ impl LayerTreeSourceContext for SourceContext<'_> {
 pub fn WithPictureLayersContext<Output>(
     tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
     host: &mut dyn PictureLayerContextHost,
-    callback: impl FnOnce(&mut crate::cc::layers::layer_collections::LayerStorage<'_, crate::runtime::layer::CompositorLayer>, &mut crate::runtime::layer_context::PictureContext<'_>) -> Output,
+    callback: impl FnOnce(&mut crate::cc::layers::layer_collections::LayerStorage<'_>, &mut crate::runtime::layer_context::PictureContext<'_>) -> Output,
 ) -> Output {
     let (layers, mut fields) = tree.SplitLayerTreeFields();
     let selected = fields.id;
@@ -469,7 +469,7 @@ use crate::cc::trees::layer_tree_impl::{CurrentScrollbarInitializationClient, Sc
 use std::collections::{BTreeMap, BTreeSet};
 
 pub struct RegistrationParts<'a> {
-    pub remaining: crate::cc::layers::layer_collections::LayerStorageRemaining<'a, crate::runtime::layer::CompositorLayer>,
+    pub remaining: crate::cc::layers::layer_collections::LayerStorageRemaining<'a>,
     pub host: &'a mut dyn LayerTreeScrollbarRegistrationHost,
     pub current_identity: usize,
 }
@@ -874,12 +874,12 @@ pub fn WithLayerImplContext<Output>(
 /// The native raw current pointer resolves to the explicit receiver; every
 /// other id resolves to its original disjoint vector slot. Tracking remains a
 /// separate leaf of the one native LayerList owner.
-struct CurrentScrollStore<'a> {
-    current: &'a mut dyn LayerTreeCurrentReceiver,
-    remaining: &'a mut dyn LayerTreeRemainingStorage,
+struct CurrentScrollStore<'a, 's, 'c, 'g> {
+    current: &'a mut LayerImplCurrentReceiver<'c, 'g>,
+    remaining: &'a mut crate::cc::layers::layer_collections::LayerStorageRemaining<'s>,
     push: &'a mut BTreeSet<i32>,
 }
-impl LayerTreeScrollStore for CurrentScrollStore<'_> {
+impl LayerTreeScrollStore for CurrentScrollStore<'_, '_, '_, '_> {
     fn WithScrollbarGeometry(
         &mut self,
         id: i32,
@@ -901,7 +901,7 @@ impl LayerTreeScrollStore for CurrentScrollStore<'_> {
 pub struct ScrollContextTree<'a> {
     fields: LayerTreeLayerFields<'a>,
     tracking: LayerTracking<'a>,
-    remaining: crate::cc::layers::layer_collections::LayerStorageRemaining<'a, crate::runtime::layer::CompositorLayer>,
+    remaining: crate::cc::layers::layer_collections::LayerStorageRemaining<'a>,
     host: &'a mut dyn mutation::LayerTreeScrollHost,
     debug: &'a crate::cc::debug::layer_tree_debug_state::LayerTreeDebugState,
     caps: &'a crate::cc::trees::raster_capabilities::RasterCapabilities,
@@ -969,7 +969,7 @@ impl LayerImplScrollTree
 {
     fn ScrollTreeScrollBy(
         &mut self,
-        current: &mut dyn LayerTreeCurrentReceiver,
+        current: &mut LayerImplCurrentReceiver<'_, '_>,
         node: i32,
         scroll: Vector2dF,
     ) -> Vector2dF {
@@ -983,7 +983,7 @@ impl LayerImplScrollTree
     }
     fn DidUpdateScrollOffset(
         &mut self,
-        current: &mut dyn LayerTreeCurrentReceiver,
+        current: &mut LayerImplCurrentReceiver<'_, '_>,
         element: ElementId,
         pushed: bool,
     ) {

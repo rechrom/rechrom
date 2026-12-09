@@ -13,14 +13,14 @@
 use crate::runtime::skia::SkRegion;
 use super::{
     client_resources::RasterClientResources,
-    host::{TraceValue, TraceValueBackend},
+    host::TraceValue,
     host_lifecycle::HostLifecycle,
     services::EventSink,
     tile_execution::TileExecution,
     types::DeletionTrace,
 };
-use layerize_commit::geometry::Size;
 use layerize_commit::geometry::TracedValue;
+use layerize_commit::geometry::Size;
 use layerize_commit::geometry::Vector2dF;
 use compositor_trees::cc::trees::layer_tree_host_impl::host_picture::HostPictureMutationServices;
 use compositor_trees::cc::trees::layer_tree_host_impl::host_picture::HostPictureReadEnvironment;
@@ -28,15 +28,12 @@ use compositor_trees::cc::trees::layer_tree_host_impl::host_picture::HostPicture
 use compositor_input::input_types::ElementId;
 use compositor_layers::cc::layers::layer_impl::context::LayerImplDeletionTrace;
 use compositor_layers::cc::layers::layer_impl::context::LayerImplServices;
-use compositor_layers::cc::layers::layer_impl::context::LayerImplTraceValue;
 use compositor_trees::cc::trees::layer_tree_host_impl::services::HostColorContextServices;
 use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplContextProviderId;
 use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplDelegateId;
 use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplFrameSinkId;
-use compositor_trees::cc::trees::layer_tree_host_impl::services::HostTraceValue;
 use compositor_trees::cc::trees::layer_tree_impl::services::ResourceId;
 use layerize_commit::property_types::PropertyTrace;
-use layerize_commit::property_types::TracedValueJSON;
 use compositor_scheduler::settings::LayerTreeSettingsFeatures;
 use compositor_tile::tile_types::{PictureLayerTilingId, TileTraceId};
 use std::sync::{
@@ -131,95 +128,8 @@ impl HostPictureReadEnvironment for HostPictureEnvironment {
     }
 }
 
-struct LayerTraceValue {
-    value: TracedValueJSON,
-}
-
-impl LayerTraceValue {
-    fn new() -> Self {
-        Self {
-            value: TracedValueJSON::default(),
-        }
-    }
-}
-
-impl TracedValue for LayerTraceValue {
-    fn BeginDictionary(&mut self, name: &str) {
-        self.value.BeginDictionary(name)
-    }
-    fn EndDictionary(&mut self) {
-        self.value.EndDictionary()
-    }
-    fn BeginArray(&mut self, name: &str) {
-        self.value.BeginArray(name)
-    }
-    fn EndArray(&mut self) {
-        self.value.EndArray()
-    }
-    fn SetDouble(&mut self, name: &str, value: f64) {
-        self.value.SetDouble(name, value)
-    }
-    fn SetInteger(&mut self, name: &str, value: i32) {
-        self.value.SetInteger(name, value)
-    }
-    fn AppendDouble(&mut self, value: f64) {
-        self.value.AppendDouble(value)
-    }
-    fn AppendInteger(&mut self, value: i32) {
-        self.value.AppendInteger(value)
-    }
-}
-
-impl compositor_tree::property_types::PropertyTrace for LayerTraceValue {
-    fn BeginDictionaryUnnamed(&mut self) {
-        self.value.BeginDictionaryUnnamed()
-    }
-    fn SetBoolean(&mut self, name: &str, value: bool) {
-        self.value.SetBoolean(name, value)
-    }
-    fn SetString(&mut self, name: &str, value: &str) {
-        self.value.SetString(name, value)
-    }
-    fn AppendString(&mut self, value: &str) {
-        self.value.AppendString(value)
-    }
-}
-impl compositor_tile::tile_priority::TilePriorityTrace for LayerTraceValue {
-    fn SetTileString(&mut self, name: &str, value: &str) {
-        self.value.SetString(name, value)
-    }
-}
-
-impl LayerImplTraceValue for LayerTraceValue {
-    fn MakeDictIntoImplicitSnapshotWithCategory(
-        &mut self,
-        category: &str,
-        base_type: &str,
-        layer_type: &str,
-        stable_id: i32,
-    ) {
-        // Source: components/viz/common/traced_value.cc:35-52.
-        self.SetString("cat", category);
-        self.SetString("base_type", base_type);
-        self.SetString("id", &format!("{layer_type}/0x{:x}", stable_id as u32));
-    }
-    fn ElementIdInto(&mut self, element: ElementId) {
-        layerize_commit::property_types::AddElementIdToTracedValue(element, self)
-    }
-    fn ToFormattedJSON(&self) -> String {
-        self.value.ToFormattedJSON()
-    }
-}
-
-impl HostTraceValue for LayerTraceValue {
-    fn ToFormattedJSON(&self) -> String {
-        self.value.ToFormattedJSON()
-    }
-}
-
 pub(crate) fn boxed_trace_value() -> TraceValue {
-    let value: Box<dyn TraceValueBackend> = Box::new(LayerTraceValue::new());
-    TraceValue(value)
+    TraceValue::new()
 }
 
 struct LayerDeletionTrace {

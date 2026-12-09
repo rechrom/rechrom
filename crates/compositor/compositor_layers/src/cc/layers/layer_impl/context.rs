@@ -75,13 +75,13 @@ pub trait LayerImplTree: LayerImplReadTree {
 pub trait LayerImplScrollTree: LayerImplTree {
     fn ScrollTreeScrollBy(
         &mut self,
-        current: &mut dyn crate::cc::layers::layer_impl::layer_tree_impl::LayerTreeCurrentReceiver,
+        current: &mut crate::cc::layers::layer_impl::LayerImplCurrentReceiver<'_, '_>,
         node_id: i32,
         scroll: Vector2dF,
     ) -> Vector2dF;
     fn DidUpdateScrollOffset(
         &mut self,
-        current: &mut dyn crate::cc::layers::layer_impl::layer_tree_impl::LayerTreeCurrentReceiver,
+        current: &mut crate::cc::layers::layer_impl::LayerImplCurrentReceiver<'_, '_>,
         element: ElementId,
         pushed: bool,
     );

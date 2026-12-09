@@ -6997,7 +6997,7 @@ fn RequestedMSAASampleCountForHost(
 }
 // Source: cc/trees/layer_tree_host_impl.cc:2009-2024.
 fn RasterMSAASampleCountForHost(
-    list: &impl HostDisplayItemList,
+    list: &layerize_commit::paint::ContentDisplayItemList<layerize_commit::skia_region::SkRegion>,
     caps: &RasterCapabilities,
     settings: &LayerTreeSettings,
     is_low_end: impl FnOnce() -> bool,
@@ -8771,8 +8771,6 @@ struct HostPictureReadHost<'a> {
     ui_resources: &'a dyn crate::cc::trees::layer_tree_host_impl::host_picture::HostUIResourceRead,
 }
 impl compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerReadHost for HostPictureReadHost<'_>
-where
-    layerize_commit::paint::ContentDisplayItemList<layerize_commit::skia_region::SkRegion>:HostDisplayItemList
 {
     fn ResourceIdForUIResource(&self,id:crate::cc::trees::layer_tree_impl::services::UIResourceId)->crate::cc::trees::layer_tree_impl::services::ResourceId{self.ui_resources.ResourceIdForUIResource(id)}
     fn GetUIResourceSize(&self,id:crate::cc::trees::layer_tree_impl::services::UIResourceId)->Size{self.ui_resources.GetUIResourceSize(id)}
@@ -9522,8 +9520,6 @@ fn WithHostPictureParts(fields:crate::cc::trees::layer_tree_host_impl::host_pict
     &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplTilingEnvironment,
     &mut dyn crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureRegistrationServices,
 ))
-where
-    layerize_commit::paint::ContentDisplayItemList<layerize_commit::skia_region::SkRegion>:HostDisplayItemList
 {
     let crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureFields {
         owner_id: _,
@@ -9650,8 +9646,6 @@ pub fn WithHostPictureContextParts(fields:crate::cc::trees::layer_tree_host_impl
     &mut dyn compositor_layers::cc::layers::layer_impl::context::LayerImplServices,
     &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplTilingEnvironment,
 ))
-where
-    layerize_commit::paint::ContentDisplayItemList<layerize_commit::skia_region::SkRegion>:HostDisplayItemList
 {
     WithHostPictureParts(
         fields,
@@ -9665,8 +9659,6 @@ pub fn WithHostLayerContextParts(fields:crate::cc::trees::layer_tree_host_impl::
     &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplTilingEnvironment,
     &mut dyn crate::cc::trees::layer_tree_impl::services::LayerTreeScrollbarRegistrationHost,
 ))
-where
-    layerize_commit::paint::ContentDisplayItemList<layerize_commit::skia_region::SkRegion>:HostDisplayItemList
 {
     WithHostPictureParts(
         fields,
@@ -9694,7 +9686,7 @@ where
 struct HostPictureQueueLayers<'a,
 > {
     layers: Option<
-        <crate::cc::layers::layer_collections::OwnedLayerImplList<crate::runtime::layer::CompositorLayer> as crate::cc::trees::layer_tree_impl::services::LayerTreeLayerList>::PictureIter<'a>,
+        crate::cc::layers::layer_collections::PictureMapIterator<'a>,
     >,
     tree: Option<&'a HostPictureSiblingTree<'a>>,
 }
@@ -9743,8 +9735,6 @@ impl crate::cc::tiles::raster_tile_priority_queue::RasterQueueContext
     }
 }
 impl LayerTreeHostImpl
-where
-    layerize_commit::paint::ContentDisplayItemList<layerize_commit::skia_region::SkRegion>:HostDisplayItemList
 {
     // Source: cc/trees/layer_tree_host_impl.cc:1887-1912. The source raw tree
     // pointers become these call-scoped references to the same live owners.

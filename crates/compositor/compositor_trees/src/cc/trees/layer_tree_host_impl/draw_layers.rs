@@ -6,7 +6,6 @@
     use layerize_commit::geometry::RectF;
     use compositor_layers::cc::trees::image_animation_controller::image_animation::kDefaultFrameIndex;
     use compositor_layers::cc::trees::image_animation_controller::image_animation::WhichTree;
-    use crate::cc::trees::layer_tree_impl::services::LayerTreeLayerList;
     use layerize_commit::property_types::ViewTransitionElementResourceId;
     impl LayerTreeHostImpl {
         // Source: cc/trees/layer_tree_host_impl.cc:1879-1885.
@@ -32,8 +31,6 @@
             queue_type: HostRasterQueueType,
             context: &mut HostImplContext<'_>,
         ) -> Box<dyn crate::cc::tiles::raster_tile_priority_queue::RasterTilePriorityQueue>
-        where
-            layerize_commit::paint::ContentDisplayItemList<layerize_commit::skia_region::SkRegion>:HostDisplayItemList
 {
             context.services.TraceHostImplCEvent(
                 "disabled-by-default-cc.debug",
@@ -50,8 +47,6 @@
             &self,
             context: &mut HostImplContext<'_>,
         ) -> Box<crate::cc::tiles::eviction_tile_priority_queue::EvictionTilePriorityQueue>
-        where
-            layerize_commit::paint::ContentDisplayItemList<layerize_commit::skia_region::SkRegion>:HostDisplayItemList
 {
             context.services.TraceHostImplCEvent(
                 "disabled-by-default-cc.debug",
