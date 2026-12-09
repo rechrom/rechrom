@@ -71,7 +71,7 @@ fn create(scripting: bool) -> (Page, Events, Responses, Rc<Cell<usize>>) {
         xhr: loader::fetch::xhr_transport::CreateHTTPXMLHttpRequestTransport(&Default::default()).unwrap(),
         user_agent: "stream-test".into(),
     });
-    let page = Page::Create(
+    let mut page = Page::Create(
         Rc::new(RefCell::new(Loader {
             body: body.clone(),
             resources: resources.clone(),
@@ -87,6 +87,9 @@ fn create(scripting: bool) -> (Page, Events, Responses, Rc<Cell<usize>>) {
             Default::default(),
         )))),
     );
+    // The native widget reports its cursor metrics before any input
+    // (RenderWidgetHostViewBase::SetSystemCursorSize), as the app host does.
+    page.SetSystemCursorSize(0.0, 0.0).unwrap();
     (page, body, resources, finished)
 }
 fn response() -> URLLoadEvent {
@@ -713,10 +716,16 @@ fn post_body_stylesheets_do_not_freeze_typing_or_caret() {
                 editor(owner.GetDocument(), owner.GetDocument().Root()).unwrap()
             };
             use interaction::input_events::*;
+            // Raw mouse input reaches its target through hit testing
+            // (EventHandler::HandleMousePressEvent), never a host target
+            // hint: press inside the textarea, which starts at the body's
+            // 8px margin.
             page.Dispatch(&InputEvent::Mouse(MouseEvent {
                 r#type: MouseEventType::kDown,
+                position: Offset { x: 12.0, y: 12.0 },
                 button: MouseButton::kPrimary,
-                target_node_id: Some(id),
+                buttons: 1,
+                click_count: 1,
                 ..Default::default()
             }))
             .unwrap();

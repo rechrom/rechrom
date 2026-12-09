@@ -445,6 +445,16 @@ impl FrameLoader {
         FrameLoaderQuery(self.engine.borrow())
     }
 
+    /// Whether this host task turn may still deliver a resource completion
+    /// (`LoaderQuery::HasResourceCompletionAllowance`). A lifecycle the
+    /// loader itself is driving (script run from its own turn) keeps the
+    /// turn's allowance.
+    pub fn HasResourceCompletionAllowance(&self) -> bool {
+        self.engine
+            .try_borrow()
+            .map_or(true, |engine| engine.Query().HasResourceCompletionAllowance())
+    }
+
     /// The parent Document's load-event delay held while this child loads.
     pub fn SetParentLoadEventDelay(&self, delay: Option<LoadEventDelayLease>) {
         let previous = std::mem::replace(&mut *self.parent_load_delay.borrow_mut(), delay);

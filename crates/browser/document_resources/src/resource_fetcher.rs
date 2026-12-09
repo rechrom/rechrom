@@ -2175,13 +2175,24 @@ impl DocumentResourceFetcher {
             events.drain(..count).collect::<Vec<_>>()
         };
         for ticket in events {
-            if let Some(_delay) = ticket.loader.BeginEventDispatch(&ticket) {
-                if client.HasJavaScript() {
+            if client.HasJavaScript() {
+                // ImageLoader::ImageNotifyFinished posts the cancellable DOM
+                // task (image_loader.cc); that task consumes the owed event
+                // and releases its load-event delay when it dispatches
+                // (HTMLImageLoader::BeginEventDispatch). Consuming it here
+                // would leave the queued task nothing to dispatch.
+                if ticket.loader.EventTicket().is_some_and(|current| {
+                    current.generation == ticket.generation && current.event == ticket.event
+                }) {
                     client.DispatchImageEvent(
                         ticket.loader.Element().Id(),
                         ticket.event == dom::persistent_document::ImageLoaderEvent::Load,
                     );
+                    completed += 1;
                 }
+            } else if let Some(_delay) = ticket.loader.BeginEventDispatch(&ticket) {
+                // A Document without script dispatches no element event:
+                // the owed event and its load-event delay end here.
                 completed += 1;
             }
         }
