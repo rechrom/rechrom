@@ -717,6 +717,11 @@ fn post_body_stylesheets_do_not_freeze_typing_or_caret() {
                 editor(owner.GetDocument(), owner.GetDocument().Root()).unwrap()
             };
             use interaction::input_events::*;
+            // The embedder activates the focused window's Page
+            // (FocusController::SetActive). FrameCaret is enabled only while
+            // FrameSelection::IsFocusedAndActive (frame_selection.cc), so a
+            // visible caret needs an active Page, as in every caret test.
+            page.Apply(crate::page::PageHostInput::Active(true)).unwrap();
             // Raw mouse input reaches its target through hit testing
             // (EventHandler::HandleMousePressEvent), never a host target
             // hint: press inside the textarea, which starts at the body's
