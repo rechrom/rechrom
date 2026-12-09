@@ -108,8 +108,9 @@ impl<T: Copy> Drop for ScopedReset<T> {
 /// Only the synchronous observer calls permitted during native AddObserver.
 /// This scoped borrow may not escape registration. Future events are routed by
 /// stable observer_id and delivered with a fresh Page/facade client borrow.
-// Kept: viz::BeginFrameObserver is the Chromium virtual callback interface of
-// the embedder-supplied BeginFrameSource below.
+// viz::BeginFrameObserver is the Chromium virtual callback interface of the
+// embedder-supplied BeginFrameSource below; Scheduler's observer implements it.
+// Kept: viz::BeginFrameObserver virtual, called by the BeginFrameSource in compositor
 pub trait BeginFrameObserverCallback {
     fn OnBeginFrameSourcePausedChanged(&mut self, paused: bool);
     fn OnBeginFrame(&mut self, args: &BeginFrameArgs);
@@ -117,8 +118,11 @@ pub trait BeginFrameObserverCallback {
     fn WantsAnimateOnlyBeginFrames(&self) -> bool;
 }
 
-// Kept: viz::BeginFrameSource is a Chromium virtual class (External,
-// DelayBased, BackToBack sources) that the embedder supplies.
+// viz::BeginFrameSource is a Chromium virtual class (External, DelayBased,
+// BackToBack sources) that the embedder supplies. No embedding installs one
+// yet: the frame sink passes None and BeginFrames arrive through
+// CompositorEngine::BeginFrame.
+// Kept: viz::BeginFrameSource virtual, impl by the embedding (none installed yet)
 pub trait BeginFrameSource {
     /// Rust mapping of C++ AddObserver's synchronous paused/MISSED callbacks.
     /// The source registers only observer_id. It may call this borrowed callback
@@ -129,9 +133,10 @@ pub trait BeginFrameSource {
     fn AsProtozeroInto(&self) -> TraceValue;
 }
 
-// Kept: embedder service. The embedding supplies the clock, the compositor
-// task runner and the trace/histogram sinks (runtime::scheduler_services::
-// EngineSchedulerHost); the scheduler never owns a thread or clock.
+// The embedding supplies the clock, the compositor task runner and the
+// trace/histogram sinks (runtime::scheduler_services::EngineSchedulerHost);
+// the scheduler never owns a thread or clock.
+// Kept: embedder clock, task-runner and trace service of cc::Scheduler, impl in compositor
 pub trait SchedulerHost: SchedulerServices {
     /// Source tests the category flag pointer, not its current flag value.
     fn TraceCategoryPointerPresent(&self, _category: &'static str) -> bool {
@@ -162,19 +167,21 @@ pub struct MetricsPayload {
 /// The scheduler and Host transport the same move-only submission value.
 /// Event owners must reach reporting intact; a detached numeric payload cannot
 /// represent their lifetime or be silently synthesized by Engine glue.
-// Kept: the cc/metrics SubmitInfo and viz FrameTimingDetails values the
-// CompositorFrameReportingController virtual below takes; their classes live
-// in the facade (runtime::metrics). Reported: they belong in a value crate
-// below this one, after which this binding goes.
+// The cc/metrics SubmitInfo and viz FrameTimingDetails values the
+// CompositorFrameReportingController virtual below takes; SubmitInfo carries
+// the impl-side EventMetricsSet (compositor_trees). Reported: they belong in a
+// value crate below this one, after which this binding goes.
+// Kept: SubmitInfo / FrameTimingDetails binding, impl in compositor_trees
 pub trait SchedulerTypes: 'static {
     type SubmitInfo;
     type FrameTimingDetails;
 }
 
-// Kept: cc::CompositorFrameReportingController
-// (cc/metrics/compositor_frame_reporting_controller.h:44-91), whose methods are
-// virtual (test controllers override them); Scheduler holds a raw pointer to
-// it and its body lives in the facade (runtime::metrics).
+// cc::CompositorFrameReportingController
+// (cc/metrics/compositor_frame_reporting_controller.h:44-91) has virtual
+// methods (test controllers override them); Scheduler holds a raw pointer to
+// it and its body lives in compositor_trees (runtime::metrics).
+// Kept: cc::CompositorFrameReportingController virtuals, impl in compositor_trees
 pub trait CompositorFrameReportingController<B: SchedulerTypes> {
     fn OnFinishImplFrame(&self, frame_id: BeginFrameId, waiting_for_main: bool);
     fn DidSubmitCompositorFrame(

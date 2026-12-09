@@ -29,7 +29,7 @@ pub const kUMAVSyncBuckets: &[i32] = &[
 ];
 
 // Native clock and metrics capabilities only, never a Host/Scheduler callback.
-// Kept: embedder service (clock and histogram sinks).
+// Kept: embedder clock and histogram service of CompositorTimingHistory, impl in compositor
 pub trait TimingHistoryServices: Send + Sync {
     fn Now(&self) -> TimeTicks;
     fn DrawIntervalHistogram(&self, name: &'static str, sample: TimeDelta, buckets: &[i32]);
