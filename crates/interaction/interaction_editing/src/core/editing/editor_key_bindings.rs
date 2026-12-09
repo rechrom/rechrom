@@ -17,8 +17,8 @@ use interaction_event_dispatch::core::{
 use interaction_input::public::common::input::web_input_event::Type;
 use std::rc::Rc;
 
-// Kept: upward facet. Editor::HandleKeyboardEvent runs inside KeyboardEventManager (core/input); the impl is the facade's keyboard event turn.
 // TODO(I2): merge with the other facade facets once one facade type owns them.
+// Kept: upward facet, Editor::HandleKeyboardEvent runs inside KeyboardEventManager (editor_key_bindings.cc, keyboard_event_manager.cc); impl in interaction (event_handling_unit editing_keyboard).
 pub trait EditorKeyboardContext {
     fn HandleCurrentKeyboardEvent(&self) -> bool;
     fn SelectionFocusOrFocusedNodeWritingMode(&self) -> WritingMode;

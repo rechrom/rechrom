@@ -21,11 +21,9 @@ pub trait SelectionValue: Clone + PartialEq {
     fn IsNone(&self) -> bool;
 }
 
-// Kept: upward facet. Blink FrameSelection::SelectFrameElementInParentIfFullySelected
-// (frame_selection.cc:976-1039) reaches the parent LocalFrame, its owner
-// element and FocusController; the impl is the browser's frame tree.
 /// Native owner leaves for frame_selection.cc:976-1039. Handles retain the
 /// original Frame/Element identities through synchronous focus listener reentry.
+// Kept: upward facet, FrameSelection::SelectFrameElementInParentIfFullySelected reaches the parent LocalFrame, its owner element and FocusController (frame_selection.cc:976-1039); impl in interaction (editing_unit ParentFrameOwnerSelection).
 pub trait FrameOwnerSelectionSource {
     type Frame;
     type Owner;
@@ -92,12 +90,7 @@ pub struct FrameSelectionFeatures {
     pub per_element_selectionchange: bool,
 }
 
-// Kept: upward facet. Blink FrameSelection::FocusedOrActiveStateChanged
-// reaches Document, LayoutView, FrameCaret, FocusController and Page above
-// editing; the impl is the Interaction facade's per-Document focus owner
-// (EditingUnit `FrameSelectionFocus`), over the frame's FrameHost.
-// Source: frame_selection.cc:1206-1248,1444-1470. These leaves refer to
-// existing Document/LayoutSelection/FrameCaret/EventHandler owners.
+// Kept: upward facet, FrameSelection::FocusedOrActiveStateChanged reaches Document, LayoutView, FrameCaret, FocusController and Page (frame_selection.cc:1206-1248,1444-1470); impl in interaction (editing_unit FrameSelectionFocus).
 pub trait SelectionFocusEffects<S: SelectionValue> {
     fn PageIsActive(&self) -> bool;
     /// LocalFrame::IsFocusedOrMainFrame (local_frame.cc): this frame is

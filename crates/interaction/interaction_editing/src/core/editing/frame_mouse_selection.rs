@@ -35,7 +35,6 @@ pub struct MouseSelectionSettings {
     pub spellcheck_enabled_by_default: bool,
     pub middle_click_paste_allowed: bool,
 }
-// Kept: upward facet. SelectionController calls EventHandler / MouseEventManager and ContextMenuController (core/input, core/page); the impl is interaction_event_handling's FrameSelectionServices.
 // TODO(I2): merge with the other facade facets once one facade type owns them.
 /// Native frame effects which are outside selection's algorithm/position
 /// owner (Settings, EventHandler's context menu, the clipboard command).
@@ -43,6 +42,7 @@ pub struct MouseSelectionSettings {
 /// Document's markers, the selection paint invalidation, the
 /// TextSuggestionController tap and LocalFrame::IsFocusedOrMainFrame are
 /// FrameMouseSelection's own, over the frame's EditingEventDispatch.
+// Kept: upward facet, SelectionController's EventHandler / ContextMenuController / Settings calls (selection_controller.cc); impl in interaction_event_handling (FrameSelectionServices).
 pub trait SelectionControllerServices {
     fn Settings(&self) -> MouseSelectionSettings;
     fn ShowContextMenu(&self, kind: SelectionContextMenu) -> Result<(), &'static str>;

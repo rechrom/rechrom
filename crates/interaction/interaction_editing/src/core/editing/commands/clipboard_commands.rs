@@ -7,7 +7,7 @@
 pub use interaction_output::core::editing::clipboard_values::{
     ClipboardAccessPolicy, ClipboardHostError, ClipboardHtml, PrimaryClipboardSnapshot,
 };
-// Kept: embedder service (Blink SystemClipboard / mojom ClipboardHost).
+// Kept: embedder service, Blink SystemClipboard / mojom::blink::ClipboardHost (system_clipboard.h); impl in rechrom_app (PrimaryClipboard).
 pub trait ClipboardHost {
     fn ReadPrimarySelection(&self) -> Result<PrimaryClipboardSnapshot, ClipboardHostError>;
     fn ReadClipboard(&self) -> Result<PrimaryClipboardSnapshot, ClipboardHostError> {

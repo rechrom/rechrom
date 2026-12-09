@@ -11,13 +11,11 @@ use super::{
     position::{Position, PositionTree},
 };
 
-// Kept: upward facet. FrameSelection::SetFocusedNodeIfNeeded reaches
-// FocusController and Element::IsFocusable above editing; the facade's
-// SelectionFocusActions implements it, and FrameSelection keeps it weakly.
 /// FrameSelection::SetFocusedNodeIfNeeded, frame_selection.cc:1283-1313.
 /// The host supplies only the existing visible selection and focus owners;
 /// the flat-tree parent walk reads the frame's live Document (its owner and
 /// node ids, Blink's `Member<Element>`).
+// Kept: upward facet, FrameSelection::SetFocusedNodeIfNeeded reaches FocusController and Element::IsFocusable (frame_selection.cc:1283-1313); impl in interaction (focus_unit SelectionFocusActions).
 pub trait FocusedNodeSelectionSource {
     fn DocumentOwner(&self) -> &Rc<RefCell<dom::DOM>>;
     fn VisibleSelectionIsNone(&self) -> bool;
@@ -73,6 +71,7 @@ pub struct SelectionFocusRange<P> {
 /// selection, focusability and VisiblePosition canonicalization. Tree,
 /// editability, shadow and text-control facts are read from `GetDocument()`
 /// directly; nodes are that Document's node ids.
+// Kept: two impls (editing_position_context CaretSelectionFocus, mouse_selection_geometry MouseSelectionFocus), the caret's and a mouse selection's FrameSelection::SelectionHasFocus reads (frame_selection.cc:727-815).
 pub trait SelectionFocusDOM {
     fn GetDocument(&self) -> &dom::Document;
     fn UpdateStyleAndLayoutForSelection(&self);

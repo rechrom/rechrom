@@ -19,7 +19,7 @@ use std::{cell::Cell, rc::Rc};
 pub struct TextSuggestionControllerState {
     pub is_suggestion_menu_open: Cell<bool>,
 }
-// Kept: embedder service (mojom::blink::TextSuggestionHost).
+// Kept: embedder service, mojom::blink::TextSuggestionHost (text_suggestion_controller.cc); Android-only in Chromium, no impl on the supported desktop platforms.
 pub trait TextSuggestionHost {
     fn StartSuggestionMenuTimer(&self) -> Result<(), &'static str>;
 }

@@ -119,13 +119,7 @@ pub enum FrameSelectionEffect {
 
 /// StyledMarkupSerializer over a frame's Document, its updated LayoutView and
 /// StyleEngine, and the staging-Document factory of markup sanitization.
-// Kept: embedder service. StyledMarkupSerializer resolves its wrapping and
-// inline styles through the frame's StyleEngine mutably during its Layout
-// walk (styled_markup_serializer.cc CreateInlineStyle, EditingStyle::
-// CreateWrappingStyleForSerialization); a borrowed FrameView lends Style
-// read-only and FrameHost::ComputeEditingStyle runs outside any view, so the
-// embedder runs the walk over its owners, as it stages markup sanitization's
-// Document (serialization.cc:783-824). One Page-level instance.
+// Kept: embedder service, StyledMarkupSerializer over the frame's StyleEngine and LayoutView (styled_markup_serializer.cc, serialization.cc:783-824); impl in browser (PageMarkupSerializer).
 pub trait EditingMarkupSerializer {
     /// CreateMarkup with `options` over `frame`'s Document after
     /// Document::UpdateStyleAndLayout.

@@ -34,11 +34,11 @@ impl std::fmt::Display for TextInputError {
 }
 impl std::error::Error for TextInputError {}
 
-// Kept: upward facet. Editor::InsertText calls EventHandler::HandleTextInputEvent (core/input); the impl is the facade's PageEventHandlerTextInput.
 // TODO(I2): merge with the other facade facets once one facade type owns them.
 /// The frame's EventHandler as the Editor reaches it while handling text:
 /// Editor::InsertText's EventHandler::HandleTextInputEvent, and the text
 /// transaction's first failure.
+// Kept: upward facet, Editor::InsertText calls EventHandler::HandleTextInputEvent (editor.cc, core/input); impl in interaction (editing_unit PageEventHandlerTextInput).
 pub trait EditorTextInputHost {
     /// LocalFrame::GetEventHandler().HandleTextInputEvent(text, underlying,
     /// kKeyboard) (editor.cc Editor::InsertText).
