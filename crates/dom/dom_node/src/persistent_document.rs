@@ -11310,7 +11310,13 @@ impl PersistentDocument {
             (None, None) => true,
             _ => false,
         };
-        let requires_export = self.ResolvedStyleFor(node).is_none_or(|old| {
+        // A resource completion's dropped snapshot is still the element's
+        // committed style here (Blink's StyleFetchedImage changed in place).
+        let committed = self
+            .ResolvedStyleFor(node)
+            .or_else(|| self.ResourceInvalidatedStyleFor(node));
+        let has_committed_style = committed.is_some();
+        let requires_export = committed.is_none_or(|old| {
             old.display_contents
                 || style.display_contents
                 || !same_pseudo(&old.before, &style.before)
@@ -11332,7 +11338,7 @@ impl PersistentDocument {
             // Generated/flattened children need attachment context once. A
             // newly styled element has no resident attachment yet, so start
             // at its parent rather than enqueueing every new child separately.
-            let root = if self.ResolvedStyleFor(node).is_some() {
+            let root = if has_committed_style {
                 node
             } else {
                 self.FlatTreeParentElement(node).unwrap_or(node)
