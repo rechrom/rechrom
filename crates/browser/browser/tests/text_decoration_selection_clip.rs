@@ -133,7 +133,10 @@ fn dispatch_selection(
         MouseEvent {
             r#type: MouseEventType::kMove,
             position: end,
-            button: MouseButton::kPrimary,
+            // A drag move carries the held button in its buttons mask, as native and
+            // CDP ingress deliver it (ui WebMouseEvent flags).
+            button: MouseButton::kNone,
+            buttons: MouseButton::kPrimary.ButtonsMask(),
             ..Default::default()
         },
         MouseEvent {
@@ -312,7 +315,10 @@ fn selection_splits_originating_and_selection_decoration_passes() {
                 x: glyph_rect.x + glyph_rect.width - 2.0,
                 y,
             },
-            button: MouseButton::kPrimary,
+            // A drag move carries the held button in its buttons mask, as native and
+            // CDP ingress deliver it (ui WebMouseEvent flags).
+            button: MouseButton::kNone,
+            buttons: MouseButton::kPrimary.ButtonsMask(),
             ..Default::default()
         }))
         .unwrap();
@@ -332,9 +338,9 @@ fn selection_splits_originating_and_selection_decoration_passes() {
             .expect("layout tree")
             .EditingState()
             .selections
-            .Document();
+            .DOMSelection();
         assert!(
-            document_selection.is_some_and(|selection| !selection.Collapsed()),
+            document_selection.is_some_and(|selection| selection.anchor != selection.focus),
             "mouse drag must create a non-collapsed document selection; glyph rect: {glyph_rect:?}, state: {document_selection:?}"
         );
         for _ in 0..100 {
@@ -954,7 +960,10 @@ fn visible_selection_handles_publish_compositor_bounds() {
             MouseEvent {
                 r#type: MouseEventType::kMove,
                 position: end,
-                button: MouseButton::kPrimary,
+                // A drag move carries the held button in its buttons mask, as native and
+                // CDP ingress deliver it (ui WebMouseEvent flags).
+                button: MouseButton::kNone,
+                buttons: MouseButton::kPrimary.ButtonsMask(),
                 ..Default::default()
             },
         ] {
@@ -1002,8 +1011,8 @@ fn visible_selection_handles_publish_compositor_bounds() {
             .expect("layout tree")
             .EditingState()
             .selections
-            .Document();
-        assert!(document_selection.is_some_and(|selection| !selection.Collapsed()));
+            .DOMSelection();
+        assert!(document_selection.is_some_and(|selection| selection.anchor != selection.focus));
         let frame = page.CurrentFrame().expect("selection frame");
         let frame_artifact = page.CurrentPaintArtifact().unwrap().clone();
         assert!(frame.sequence > initial_sequence);

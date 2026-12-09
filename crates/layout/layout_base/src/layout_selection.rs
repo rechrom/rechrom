@@ -3,7 +3,7 @@
 //! range owner. Canonical raw endpoints stay in editing_state::SelectionState.
 #![allow(non_snake_case)]
 use crate::{
-    editing_state::DocumentSelection,
+    editing_state::{DocumentSelection, DocumentSelectionPosition},
     internal::{
         layout_object::{LayoutObject, LayoutObjectFromNode},
         layout_object_builder::LayoutObjectTree,
@@ -447,7 +447,6 @@ impl LayoutSelection {
         tree: &mut LayoutObjectTree,
         range: Option<LayoutSelectionRange<I>>,
         hidden: bool,
-        projection: Option<DocumentSelection>,
     ) -> SelectionCommit {
         if !self.has_pending_selection {
             return SelectionCommit {
@@ -601,8 +600,24 @@ impl LayoutSelection {
                 }
             }
         }
+        // The text Paint ABI's projection of the committed paint range: the
+        // same endpoint objects and inline text-content offsets as
+        // `new_range` (layout_selection.cc ComputeSelectionStatus reads them),
+        // keyed by the endpoint objects' resident tree order.
+        let endpoint = |node: Option<u64>, offset: Option<u32>, start: bool| {
+            let node = node?;
+            let object = unsafe { ObjectForNode(tree, node).as_ref() }?;
+            Some(DocumentSelectionPosition {
+                tree_order: object.LogicalTreeOrder(),
+                node_id: node,
+                // A non-text endpoint selects from its start / to its end.
+                offset: offset.unwrap_or(if start { 0 } else { u32::MAX }),
+            })
+        };
+        self.document_projection = endpoint(new_range.start_node, new_range.start_offset, true)
+            .zip(endpoint(new_range.end_node, new_range.end_offset, false))
+            .map(|(anchor, focus)| DocumentSelection { anchor, focus });
         self.paint_range = new_range;
-        self.document_projection = (!new_range.IsNull()).then_some(projection).flatten();
         SelectionCommit {
             committed: true,
             paint_objects,

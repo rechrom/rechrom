@@ -124,7 +124,10 @@ impl<'a> crate::frame::Interaction<'a> {
         let Some(document) = document else {
             return false;
         };
-        let has_document_selection = editing.selections.Document().is_some();
+        // The canonical FrameSelection (SelectionEditor), which
+        // FrameCaretForSelection reads; the text-paint projection is derived
+        // later by LayoutSelection::Commit.
+        let has_document_selection = editing.selections.DOMSelection().is_some();
         let has_text_control_selection = self.HasTextInputState(&document);
         let page_focused = binding
             .ReadView(|view| view.page.page_focused)

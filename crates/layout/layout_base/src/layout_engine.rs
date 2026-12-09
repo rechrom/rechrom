@@ -959,12 +959,11 @@ impl LayoutEngine {
             return false;
         };
         let editing = tree.EditingState();
-        let projection = editing.selections.Document();
         let changed = editing
             .selections
             .layout_selection
             .borrow_mut()
-            .Commit(tree, range, hidden, projection);
+            .Commit(tree, range, hidden);
         self.RefreshSelectionPaintInputs(&changed.paint_objects);
         changed.committed
     }

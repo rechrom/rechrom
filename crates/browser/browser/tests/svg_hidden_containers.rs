@@ -72,7 +72,24 @@ fn page_fixture(markup: &str, image: Option<&str>) -> Page {
         None,
     );
     // The native widget installs the system cursor metrics before input
-    // (WebFrameWidgetImpl's screen/cursor info), as tests/text_controls.rs does.
+    // (WebFrameWidgetImpl's screen/cursor info), as tests/text_controls.rs does,
+    // and the editing behaviour and UI locale SelectionController reads to map
+    // a gesture to positions (Settings::SetEditingBehavior, RendererPreferences).
+    let editing_behavior = if cfg!(target_vendor = "apple") {
+        interaction::embedder::editing::EditingBehaviorType::Mac
+    } else if cfg!(target_os = "windows") {
+        interaction::embedder::editing::EditingBehaviorType::Windows
+    } else if cfg!(target_os = "android") {
+        interaction::embedder::editing::EditingBehaviorType::Android
+    } else {
+        interaction::embedder::editing::EditingBehaviorType::Unix
+    };
+    page.Apply(browser::page::PageHostInput::InteractionTextSettings {
+        editing_behavior,
+        ui_locale: c"en-US".to_owned(),
+        smart_insert_delete_enabled: cfg!(target_os = "macos"),
+    })
+    .unwrap();
     page.Apply(browser::page::PageHostInput::SystemCursorSize { width_dip: 0.0, height_dip: 0.0 })
         .unwrap();
     page.Open("https://svg-hidden-container.test/", 16384, 4096)

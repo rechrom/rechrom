@@ -297,6 +297,9 @@ impl<'a> ElementFocusability<'a> {
     }
 
     fn IsFocusableStyle(&self, index: usize) -> bool {
+        if self.document.Node(index).IsHTMLElement("area") {
+            return self.AreaIsFocusableStyle(index);
+        }
         // DisplayLockUtilities::IsInUnlockedOrActivatableSubtree uses exclusive
         // flat ancestors. The lock element itself can still receive focus.
         if self.document.DisplayLockLockedCount() != 0 {
@@ -348,6 +351,36 @@ impl<'a> ElementFocusability<'a> {
             }
         }
         false
+    }
+
+    /// HTMLAreaElement::IsFocusableStyle (html_area_element.cc): an area has
+    /// no LayoutObject of its own (its map is display:none); it is focusable
+    /// through the rendered image that uses its map, by that image's style.
+    /// SupportsFocus is checked by the caller (Element::IsFocusableState).
+    fn AreaIsFocusableStyle(&self, index: usize) -> bool {
+        let Some(image) = self
+            .document
+            .ImageMapImageForAreaId(self.document.Node(index).Id())
+        else {
+            return false;
+        };
+        if !self.layout.HasLayoutObject(image) {
+            return false;
+        }
+        let Some(style) = self
+            .document
+            .FindNodeById(image)
+            .and_then(|image| self.document.ResolvedStyleFor(image))
+            .and_then(|style| style.ComputedStyle())
+        else {
+            return false;
+        };
+        // Element::tabIndex(): the content attribute, else DefaultTabIndex.
+        let tab_index = self
+            .document
+            .IntegralAttribute(index, "tabindex")
+            .unwrap_or_else(|| self.DefaultTabIndex(index));
+        !style.IsInert() && style.Visibility() == style_values::EVisibility::kVisible && tab_index >= 0
     }
 
     fn ContainsKeyboardFocusableElements(
