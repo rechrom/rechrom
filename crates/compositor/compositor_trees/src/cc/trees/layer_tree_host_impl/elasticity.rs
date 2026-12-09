@@ -64,11 +64,6 @@
     }
     macro_rules! queries {
         ($type:ident) => {
-            impl ElasticityOwner for $type<'_, '_> {
-                fn identity(&self) -> LayerTreeHostId {
-                    *self.host.core.owner_id_
-                }
-            }
             impl layerize_commit::scroll_elasticity::LayerTreeHostImpl
                 for $type<'_, '_>
             {
@@ -77,6 +72,9 @@
                 }
             }
             impl ElasticityQueries for $type<'_, '_> {
+                fn identity(&self) -> LayerTreeHostId {
+                    *self.host.core.owner_id_
+                }
                 fn GetScrollTree(&self) -> &crate::cc::trees::property_tree::ScrollTree {
                     self.host
                         .active_tree_
