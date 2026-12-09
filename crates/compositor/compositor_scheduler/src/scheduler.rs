@@ -34,13 +34,14 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 pub use compositor_values::frame_skipped_reason::FrameSkippedReason;
 
 // Source: cc/scheduler/scheduler.h:55-94
-// Kept: cc::SchedulerClient is a Chromium virtual interface (ProxyImpl and
+// cc::SchedulerClient is a Chromium virtual interface (ProxyImpl and
 // SingleThreadProxy implement it); here runtime::engine_core::EngineCore is
 // the impl. The scheduler stays a leaf that only calls its client.
 // Native non-const client callbacks borrow the embedding's actual sibling
 // fields for this synchronous call only. The Scheduler argument permits source
 // callback reentry with a reborrow of the same client. No client/backpointer is
 // retained in Scheduler, a posted task, or a callback closure.
+// Kept: cc::SchedulerClient (cc/scheduler/scheduler.h:55-94), impl in compositor
 pub trait SchedulerClient {
     type Types: SchedulerTypes;
     fn WillBeginImplFrame(

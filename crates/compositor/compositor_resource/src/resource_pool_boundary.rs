@@ -78,8 +78,8 @@ pub struct SharedImageTestDescriptor<'a, C> {
 pub use viz_common::shared_image::{ResourcePoolMemoryDump, SharedImageTracingImportance};
 // Source: gpu/command_buffer/client/shared_image_interface.h (the calls made by
 // cc/resources/resource_pool.cc:64-109).
-// Kept: embedder service (gpu::SharedImageInterface; the injected raster
-// service allocates the images).
+// The injected raster service allocates the images.
+// Kept: embedder service gpu::SharedImageInterface, impl in compositor_trees
 pub trait PoolSharedImageInterface {
     fn CreateSharedImage(
         &self,
@@ -98,10 +98,11 @@ pub trait PoolSharedImageInterface {
 }
 // Source: components/viz/client/client_resource_provider.h (ImportResource,
 // RemoveImportedResource) as called by cc/resources/resource_pool.cc:477-503.
-// Kept: viz::ClientResourceProvider, the concrete components/viz/client class
+// viz::ClientResourceProvider is the concrete components/viz/client class
 // LayerTreeHostImpl owns; its translation (runtime/client_resources.rs) lives
 // in the facade, above this crate. Reported: the provider belongs in a crate
 // below compositor_resource, after which ResourcePool names it directly.
+// Kept: viz::ClientResourceProvider as ResourcePool calls it, impl in compositor
 pub trait ResourcePoolPlatform {
     fn MakeTransferableResource(
         &self,
@@ -119,10 +120,11 @@ pub trait ResourcePoolPlatform {
     fn RemoveImportedResource(&self, id: ResourceId, pool: &mut ResourcePool);
     fn FlushPendingWork(&self);
 }
-// Kept: base::TickClock (base/time/tick_clock.h) and base::SequencedTaskRunner
+// base::TickClock (base/time/tick_clock.h) and base::SequencedTaskRunner
 // (base/task/sequenced_task_runner.h), the virtual clock and task runner
 // ResourcePool is constructed with (cc/resources/resource_pool.h:234-246);
 // the embedding supplies both.
+// Kept: base::TickClock and base::SequencedTaskRunner virtuals, impl in compositor
 pub trait ResourcePoolTiming {
     fn DefaultTickClock(&self) -> PoolClockId;
     fn NowTicks(&self, clock: PoolClockId) -> TimeTicks;
@@ -172,9 +174,10 @@ pub fn GetNextGlobalTraceId() -> u64 {
         )
         .expect("native trace ID exhausted")
 }
-// Kept: embedder service: the UMA histograms, MemoryDumpManager registration,
-// TRACE_COUNTER sink and base::Feature values ResourcePool reads
+// The UMA histograms, MemoryDumpManager registration, TRACE_COUNTER sink and
+// base::Feature values ResourcePool reads
 // (cc/resources/resource_pool.cc:198,206-215,242,436-439,509).
+// Kept: embedder diagnostics service of ResourcePool, impl in compositor
 pub trait ResourcePoolDiagnostics {
     fn RegisterDumpProvider(&self, owner: WeakResourcePoolId, name: &str);
     fn UnregisterDumpProvider(&self, owner: ResourcePoolId);

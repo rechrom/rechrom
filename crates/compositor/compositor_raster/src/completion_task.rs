@@ -18,6 +18,7 @@ pub struct RasterTaskLocation {
     pub line: u32,
 }
 
+// Kept: base::SequencedTaskRunner as the origin runner of the completion tasks, impl below
 pub trait RasterOriginTaskRunner: Send + Sync {
     fn PostRasterTask(&self, location: RasterTaskLocation, closure: OnceClosure);
 }
@@ -38,17 +39,18 @@ impl RasterOriginTaskRunner for dyn compositor_values::task_runner::SequencedTas
     }
 }
 
-// Kept: embedder GPU service. cc::RasterQueryQueue (cc/raster/
-// raster_query_queue.h) runs its queries on the worker
-// viz::RasterContextProvider, which only a GPU embedding supplies; the CPU
-// embedding creates none (LayerTreeHostImpl::CreateTileManagerResources).
+// cc::RasterQueryQueue (cc/raster/raster_query_queue.h) runs its queries on
+// the worker viz::RasterContextProvider, which only a GPU embedding supplies;
+// the CPU embedding creates none (LayerTreeHostImpl::CreateTileManagerResources).
+// Kept: embedder GPU service cc::RasterQueryQueue, impl by a GPU embedding (none yet)
 pub trait RasterQueryQueue: Send + Sync {
     fn CheckRasterFinishedQueries(&self) -> bool;
 }
 
-// Kept: cc::RasterBufferProvider::FlushTileRasterGraphiteCommands
+// cc::RasterBufferProvider::FlushTileRasterGraphiteCommands
 // (cc/raster/raster_buffer_provider.h), a virtual with one body per provider
 // (zero-copy, one-copy, GPU); the provider lives in the embedding.
+// Kept: cc::RasterBufferProvider virtual, impl in compositor_trees
 pub trait RasterCommandFlush: Send + Sync {
     fn FlushTileRasterGraphiteCommands(&self);
 }

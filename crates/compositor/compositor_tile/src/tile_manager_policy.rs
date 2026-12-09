@@ -9,7 +9,6 @@
 
 use crate::{
     tile::Tile,
-    tile_draw_info::TileDrawResource,
     tile_priority::{PriorityBin, TilePriority},
     TileMemoryLimitPolicy, TreePriority,
 };

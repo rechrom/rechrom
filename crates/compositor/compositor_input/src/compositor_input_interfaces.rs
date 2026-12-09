@@ -63,7 +63,7 @@ pub type Transform = compositor_values::transform::Transform<layerize_commit::sk
 /// `layer_tree_host_impl_`), lent for one InputHandler call.
 pub type InputScrollbarHost<'a> = dyn ScrollbarHost + 'a;
 
-// Kept: CompositorDelegateForInput (cc/input/compositor_input_interfaces.h)
+// Kept: cc::CompositorDelegateForInput (cc/input/compositor_input_interfaces.h), impl in compositor_trees
 pub trait CompositorDelegateForInput {
     // ---- compositor_input_interfaces.h:131-201 ----------------------------
     // BindToInputHandler (h:131-132) is LayerTreeHostImpl::BindToInputHandler,

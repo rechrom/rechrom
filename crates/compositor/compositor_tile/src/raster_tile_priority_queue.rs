@@ -49,6 +49,10 @@ pub fn MakePrioritizedTile(
         .TilingById(tiling)
         .MakePrioritizedTile(tile, kind, occluded, context)
 }
+// The PictureLayerImpl* reads of RasterTilePriorityQueue{All,Required}::Build
+// and EvictionTilePriorityQueue::Build (cc/tiles/raster_tile_priority_queue_all.cc,
+// cc/tiles/raster_tile_priority_queue_required.cc, cc/tiles/eviction_tile_priority_queue.cc).
+// Kept: cc::PictureLayerImpl as read by the tile queues, impl in compositor_layers
 pub trait RasterQueueLayer {
     fn HasValidTilePriorities(&self) -> bool;
     fn contributes_to_drawn_render_surface(&self) -> bool;
