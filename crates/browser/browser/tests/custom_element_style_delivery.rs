@@ -110,7 +110,7 @@ fn id(page: &Page, name: &str) -> u64 {
 
 fn find(handle: &LayoutResultHandle, id: u64) -> Option<&FragmentPaintData> {
     fn visit(node: PaintFragmentCursor<'_>, id: u64) -> Option<PaintFragmentCursor<'_>> {
-        if node.PaintData().node_id == id {
+        if node.PaintData().ViewNodeId() == id {
             Some(node)
         } else {
             node.Children().find_map(|child| visit(child, id))
@@ -192,8 +192,8 @@ fn registration_finalizes_inherited_styles_before_connected_shadow_rendering() {
         let button_id = id(&page, "delivered-button");
         let frame = page.CurrentFrame().expect("production frame is published");
         let button = find(&frame.fragments, button_id).expect("shadow button is published");
-        assert_eq!(button.size.width, 120.0);
-        assert_eq!(button.size.height, 40.0);
+        assert_eq!(button.ViewSize().width, 120.0);
+        assert_eq!(button.ViewSize().height, 40.0);
         let style_id = id(&page, "delivered-style");
         assert!(
             find(&frame.fragments, style_id).is_none(),

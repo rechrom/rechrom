@@ -53,6 +53,27 @@ fn collect_text<'a>(fragment: PaintFragmentCursor<'a>, output: &mut Vec<PaintFra
     }
 }
 
+/// The embedder's Settings::SetEditingBehavior and UI locale
+/// (RendererPreferences), which SelectionController needs to map a mouse
+/// selection to positions; the app supplies them at Page creation.
+fn apply_text_settings(page: &mut Page) {
+    let editing_behavior = if cfg!(target_os = "macos") {
+        interaction::embedder::editing::EditingBehaviorType::Mac
+    } else if cfg!(target_os = "windows") {
+        interaction::embedder::editing::EditingBehaviorType::Windows
+    } else if cfg!(target_os = "android") {
+        interaction::embedder::editing::EditingBehaviorType::Android
+    } else {
+        interaction::embedder::editing::EditingBehaviorType::Unix
+    };
+    page.Apply(browser::page::PageHostInput::InteractionTextSettings {
+        editing_behavior,
+        ui_locale: c"en-US".to_owned(),
+        smart_insert_delete_enabled: cfg!(target_os = "macos"),
+    })
+    .unwrap();
+}
+
 fn load_page(html: &[u8]) -> Page {
     let registry = browser::CreateLayoutRegistry();
     let mut constraints = browser::CreatePageHostEnvironment(360, 100);
@@ -74,6 +95,7 @@ fn load_page(html: &[u8]) -> Page {
         None,
         None,
     );
+    apply_text_settings(&mut page);
     page.Open("https://selection-clip.test/", 16_384, 4_096)
         .unwrap();
     for _ in 0..100 {
@@ -142,7 +164,7 @@ fn load_and_select_range(
     let frame_artifact = page.CurrentPaintArtifact().unwrap().clone();
     let initial_sequence = frame.sequence;
     let text = find_text(PaintFragmentCursor::FromHandle(&frame.fragments)).expect("text fragment");
-    let node_id = text.PaintData().node_id;
+    let node_id = text.PaintData().ViewNodeId();
     let glyph_rect = frame_artifact
         .items
         .iter()
@@ -236,6 +258,7 @@ fn selection_splits_originating_and_selection_decoration_passes() {
             None,
             None,
         );
+        apply_text_settings(&mut page);
         page.Open("https://selection-decoration.test/", 16_384, 4_096)
             .unwrap();
         for _ in 0..100 {
@@ -252,10 +275,9 @@ fn selection_splits_originating_and_selection_decoration_passes() {
         let text =
             find_text(PaintFragmentCursor::FromHandle(&frame.fragments)).expect("text fragment");
         let data = text.PaintData();
-        let node_id = data.node_id;
+        let node_id = data.ViewNodeId();
         let ink_overflow_height = data
-            .paint
-            .ink_overflow
+            .ViewInkOverflow()
             .expect("text fragment ink overflow")
             .size
             .height;
@@ -608,8 +630,7 @@ fn full_selection_text_clip_uses_fragment_ink_edges() {
             find_text(PaintFragmentCursor::FromHandle(&frame.fragments)).expect("text fragment");
         let ink = text
             .PaintData()
-            .paint
-            .ink_overflow
+            .ViewInkOverflow()
             .expect("native text ink overflow");
         let items = &frame_artifact.items;
         let background = items
@@ -709,7 +730,7 @@ fn selection_background_expands_to_containing_line_height() {
             find_text(PaintFragmentCursor::FromHandle(&frame.fragments)).expect("text fragment");
         let data = text.PaintData();
         let line_height = data.ViewTextLineHeight().expect("containing line height");
-        assert!(line_height > data.size.height);
+        assert!(line_height > data.ViewSize().height);
         let background = frame_artifact
             .items
             .iter()
@@ -731,7 +752,7 @@ fn vertical_selection_background_expands_to_containing_line_block_size() {
         let text =
             find_text(PaintFragmentCursor::FromHandle(&frame.fragments)).expect("text fragment");
         let data = text.PaintData();
-        assert!(60.0 > data.size.width);
+        assert!(60.0 > data.ViewSize().width);
         let item = text.Cursor().InlineItem().expect("native text item");
         let ink_block_size = item.InkOverflowRect().Height().ToDouble();
         let background = frame_artifact
@@ -770,11 +791,11 @@ fn selection_extends_across_a_selected_soft_line_break() {
         );
         let first = texts
             .into_iter()
-            .filter(|text| text.PaintData().node_id == node_id)
+            .filter(|text| text.PaintData().ViewNodeId() == node_id)
             .min_by(|a, b| a.Cursor().Offset().top.cmp(&b.Cursor().Offset().top))
             .expect("first wrapped text fragment");
-        let start = first.text_start.expect("text start");
-        let end = first.text_end.expect("text end");
+        let start = first.ViewTextStart().expect("text start");
+        let end = first.ViewTextEnd().expect("text end");
         let base = first.TextRangeRect(start, end).expect("base range rect");
         let expanded = first
             .TextSelectionRangeRect(start, end, true)
@@ -812,8 +833,8 @@ fn selection_uses_space_width_for_a_selected_hard_line_break() {
                     .is_some_and(|item| item.IsLineBreak())
             })
             .expect("forced line-break fragment");
-        let start = line_break.text_start.expect("line-break start");
-        let end = line_break.text_end.expect("line-break end");
+        let start = line_break.ViewTextStart().expect("line-break start");
+        let end = line_break.ViewTextEnd().expect("line-break end");
         let rect = line_break
             .TextSelectionRangeRect(start, end, false)
             .expect("hard-break selection rect");
@@ -822,7 +843,7 @@ fn selection_uses_space_width_for_a_selected_hard_line_break() {
             .items
             .iter()
             .find(|item| {
-                item.node_id == line_break.PaintData().node_id
+                item.node_id == line_break.PaintData().ViewNodeId()
                     && item.r#type == DisplayItemType::kDrawRect
             })
             .expect("hard-break selection background")
@@ -893,8 +914,8 @@ fn visible_selection_handles_publish_compositor_bounds() {
         let initial_sequence = frame.sequence;
         let text =
             find_text(PaintFragmentCursor::FromHandle(&frame.fragments)).expect("text fragment");
-        let node_id = text.PaintData().node_id;
-        let endpoint = text.text_start.expect("text start");
+        let node_id = text.PaintData().ViewNodeId();
+        let endpoint = text.ViewTextStart().expect("text start");
         let endpoint_rect = text
             .TextSelectionRangeRect(endpoint, endpoint, false)
             .expect("selection endpoint rect");

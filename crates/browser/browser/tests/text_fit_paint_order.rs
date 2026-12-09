@@ -97,11 +97,11 @@ fn text_fit_scales_shadows_and_glyphs_but_not_decorations() {
                 }),
             "combined decoration lines and from-font thickness must reach Paint"
         );
-        let scale = text_data.paint.text_fit_scale;
+        let scale = text_data.ViewTextItemFacts().1;
         assert!(scale > 1.0, "expected grow text-fit scale, got {scale}");
 
         let items = &frame_artifact.items;
-        let node_id = text_data.node_id;
+        let node_id = text_data.ViewNodeId();
         let concats: Vec<_> = items
             .iter()
             .enumerate()

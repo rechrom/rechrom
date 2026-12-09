@@ -426,7 +426,9 @@ fn synthetic_path_is_cleared_before_nested_activation_events() {
             &mut page,
             r#"
             const input=element('input','check','',document.body);input.setAttribute('type','checkbox');
-            const event=new Event('click',{bubbles:true,cancelable:true,composed:true});
+            // EventDispatcher::Dispatch runs activation behavior only for a
+            // MouseEvent click (event_dispatcher.cc, isActivationEvent).
+            const event=new MouseEvent('click',{bubbles:true,cancelable:true,composed:true});
             let called=0;
             input.addEventListener('click',e=>{check(e.composedPath()[0]===input,'click active path')});
             input.addEventListener('input',()=>{called++;check(event.currentTarget===null&&event.eventPhase===0&&event.composedPath().length===0,'click lifetime ended before default activation')});

@@ -10,16 +10,17 @@ use loader::network::{URLLoadOperation, URLLoader, URLRequest, URLStreamOperatio
 
 fn dump_word_fragments(fragment: PaintFragmentCursor<'_>, word_ids: &[u64]) {
     let data = fragment.PaintData();
-    if word_ids.contains(&data.node_id) {
+    let node_id = data.ViewNodeId();
+    if word_ids.contains(&node_id) {
         eprintln!(
             "WORD_FRAGMENT node={} kind={:?} offset={:?} layer_client={} self_painting={} transform={} establishes={}",
-            data.node_id,
+            node_id,
             data.paint.SourceKind(),
-            data.offset,
+            fragment.ViewOffsetInContainer(),
             data.paint.PaintLayerClientId(),
             data.paint.PaintLayerIsSelfPainting(),
             data.Style().is_some_and(|style| style.HasTransform()),
-            data.paint.establishes_paint_state,
+            data.ViewEstablishesPaintState(),
         );
     }
     for child in fragment.Children() {
@@ -70,7 +71,12 @@ impl WebLocalFrameClient for Client {
     }
 }
 
+/// A developer diagnostic, not a regression test: it loads a live site over
+/// the network (`RECHROM_TEXT_PROBE_URL`, default github.com), settles for
+/// seconds of wall time and only prints metrics, so it cannot run in an
+/// offline or time-limited test pass.
 #[test]
+#[ignore = "developer probe over a live network page; run with --ignored"]
 fn git_text_metrics_probe() {
     let _heap = foundation::LayoutHeapScope::new();
     let requests = Rc::new(RefCell::new(Vec::new()));

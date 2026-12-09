@@ -97,13 +97,12 @@ fn thick_offset_underline_expands_source_text_ink_overflow() {
                     != style_values::TextDecorationLine::kNone
             }));
         let overflow = text
-            .paint
-            .self_ink_overflow
+            .ViewSelfInkOverflow()
             .expect("decorated text must publish native self ink overflow");
+        let size = text.ViewSize();
         assert!(
-            overflow.offset.y + overflow.size.height > text.size.height,
-            "underline overflow {overflow:?} must extend below text fragment {:?}",
-            text.size
+            overflow.offset.y + overflow.size.height > size.height,
+            "underline overflow {overflow:?} must extend below text fragment {size:?}",
         );
     });
 }

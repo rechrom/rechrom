@@ -35,8 +35,17 @@ fn open(url: &str, width: u32, height: u32, scale: f64) -> Page {
     page
 }
 
+/// A developer diagnostic, not a regression test: it loads a page the
+/// developer writes to `/private/tmp` (no repo fixture exists), only prints
+/// font metrics and glyph placement, and writes a PNG back to that folder.
 #[test]
+#[ignore = "developer probe over a local /private/tmp fixture; run with --ignored"]
 fn probe_text_baseline() {
+    const FIXTURE: &str = "/private/tmp/text-baseline-fixture.html";
+    if !std::path::Path::new(FIXTURE).exists() {
+        eprintln!("probe_text_baseline: {FIXTURE} is absent; nothing to probe");
+        return;
+    }
     let _heap = foundation::LayoutHeapScope::new();
     let page = open(
         "file:///private/tmp/text-baseline-fixture.html",
