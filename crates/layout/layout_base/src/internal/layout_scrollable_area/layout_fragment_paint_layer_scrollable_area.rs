@@ -2348,6 +2348,19 @@ impl PaintLayerScrollableArea {
             ScrollbarOrientation::kVerticalScrollbar => self.vertical_scrollbar_.Get(),
         };
         if !scrollbar.is_null() {
+            // PaintLayerScrollableArea::InvalidatePaintOfScrollbarIfNeeded
+            // (paint_layer_scrollable_area.cc), run here eagerly for the
+            // scrollbar's client: the invalidated client is re-recorded only
+            // when its painting layer repaints, so it also marks
+            // `context.painting_layer->SetNeedsRepaint()`. Without it a
+            // paint-only scrollbar change (a Mac overlay thumb-opacity step,
+            // a hover or pressed part) keeps the LayoutView's cached
+            // artifact (LocalFrameView::PaintTree reuses it while the root
+            // layer is clean) and its stale ScrollbarDisplayItem.
+            let layer = unsafe { &*self.GetLayoutBox() }.PaintingLayerDefault();
+            if let Some(layer) = unsafe { layer.as_mut() } {
+                layer.SetNeedsRepaint();
+            }
             unsafe { &*scrollbar }
                 .DisplayItemClient()
                 .Invalidate(PaintInvalidationReason::kScrollControl);

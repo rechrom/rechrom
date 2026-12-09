@@ -274,6 +274,9 @@ fn hidden_svg_subtrees_never_paint_or_hit_and_stay_hidden_after_mutations() {
             old_pixels
         );
         assert_eq!(pixels(&page, &old), old_pixels);
+        // As above: the LayoutSVGShape's retained shape is read through its
+        // element (LayoutObject::GetNode), which needs the Document lease.
+        let _lease = page.LeaseLayoutDocument();
         assert!(fragment(&page, "definition").paint.SvgShape().is_some());
     });
 }

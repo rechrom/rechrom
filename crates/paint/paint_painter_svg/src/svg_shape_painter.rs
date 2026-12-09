@@ -514,7 +514,9 @@ fn BuildShapeItems(
                 privacy_preserving,
             );
         }
-        if item.paint_shader.is_none() {
+        if item.paint_shader.is_some() {
+            item.color = PaintServerFlagsColor();
+        } else {
             // FillShape / StrokeShape: PaintAutoDarkMode(layout_svg_shape_.StyleRef(),
             // DarkModeFilter::ElementRole::kSVG) under the context's auto-dark pause.
             item.color = InvertColorIfNeededForStyle(
@@ -584,7 +586,9 @@ fn BuildShapeItems(
                 privacy_preserving,
             );
         }
-        if item.paint_shader.is_none() {
+        if item.paint_shader.is_some() {
+            item.color = PaintServerFlagsColor();
+        } else {
             // FillShape / StrokeShape: PaintAutoDarkMode(layout_svg_shape_.StyleRef(),
             // DarkModeFilter::ElementRole::kSVG) under the context's auto-dark pause.
             item.color = InvertColorIfNeededForStyle(
@@ -597,6 +601,25 @@ fn BuildShapeItems(
         items.push(item);
     }
     items
+}
+
+/// The PaintFlags color of a fill or stroke drawn through a paint server.
+/// Source: core/paint/svg_object_painter.cc SVGObjectPainter::PreparePaint:
+/// once LayoutSVGResourcePaintServer::ApplyShader succeeds the flags color
+/// is opaque black scaled by the fill/stroke opacity, so the shader, not the
+/// SVGPaint fallback color, supplies the pixels. Rechrom's resolved shader
+/// already carries that opacity (LayoutSVGResource*::ShaderFor), so the
+/// flags keep full alpha. A `url()` without a fallback color must not record
+/// a transparent paint: cc treats zero flags alpha as nothing to draw
+/// (PaintFlags::nothingToDraw, SolidColorAnalyzer), which drops the layer's
+/// only content.
+fn PaintServerFlagsColor() -> Color {
+    Color {
+        red: 0.0,
+        green: 0.0,
+        blue: 0.0,
+        alpha: 1.0,
+    }
 }
 
 fn AppendItems(

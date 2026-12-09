@@ -672,26 +672,6 @@ fn ResolvePatternReferenceFilters(
     }
 }
 
-fn FinalizePatternMasks(
-    commands: &mut [paint_input_types::paint_input::SvgPatternCommand],
-    owner_to_tile: &TransformMatrix,
-) {
-    use paint_input_types::paint_input::SvgPatternCommand;
-    for command in commands {
-        let SvgPatternCommand::SaveLayerMask(mask) = command else {
-            continue;
-        };
-        let mut resolved = mask.as_ref().clone();
-        let [x, y, width, height] = resolved
-            .resolved_clip
-            .expect("SVG pattern mask geometry was not resolved");
-        resolved.resolved_clip = PatternRectBounds(owner_to_tile, x, y, width, height);
-        resolved.content_transform = MultiplyTransforms(owner_to_tile, &resolved.content_transform);
-        FinalizePatternMasks(&mut resolved.commands, &resolved.content_transform);
-        *mask = std::sync::Arc::new(resolved);
-    }
-}
-
 // Resolve length-percentage positions only after the concrete gradient basis is
 // known. CSS allows negative and >100% positions; normalization below adjusts
 // the gradient geometry rather than clipping those values.
@@ -1221,14 +1201,18 @@ fn ResolvePaintShaderInner(
             };
             resolved_pattern.view_box = None;
             resolved_pattern.content_units_object_bounding_box = false;
+            // A mask inside the pattern content keeps its region and
+            // maskContentUnits transform in the pattern content space
+            // (ResolvePatternMaskGeometry): the tile replay already applies
+            // `content_transform` before the content commands, as
+            // LayoutSVGResourcePattern::AsPaintRecord records the content
+            // under it and SVGMaskPainter paints in the masked object's own
+            // space. Composing the content transform into the mask again
+            // would place the mask twice.
             resolved_pattern.commands = ResolvePatternCommands(
                 std::mem::take(&mut resolved_pattern.commands),
                 resources,
                 pattern_geometry_size,
-            );
-            FinalizePatternMasks(
-                &mut resolved_pattern.commands,
-                &resolved_pattern.content_transform,
             );
             output.pattern = Some(std::sync::Arc::new(resolved_pattern));
         } else {
