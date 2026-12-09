@@ -271,7 +271,18 @@ fn root_sticky_fixed_and_clipped_pixels_follow_scroll_and_return() {
             let section = ((y + 100 - 20) / 300) as usize;
             assert_eq!(output[100 * 300 + 150].to_ne_bytes(), colors[section]);
             if y == 0 {
-                assert_eq!(output, original);
+                // A scroll shows the overlay scrollbar thumb, which fades out
+                // only after its delay (cc ScrollbarAnimationController::
+                // DidScrollUpdate); the content must match the original
+                // frame, the overlay scrollbar strip may still show the thumb.
+                const OVERLAY_SCROLLBAR: usize = 15;
+                let content = |pixels: &[u32]| -> Vec<u32> {
+                    pixels
+                        .chunks(300)
+                        .flat_map(|row| row[..300 - OVERLAY_SCROLLBAR].to_vec())
+                        .collect()
+                };
+                assert_eq!(content(&output), content(&original));
             }
         }
         check(&mut page, "document.body.style.height='2400px';document.getElementById('sticky').style.background='cyan';scrollTo(0,500)");
