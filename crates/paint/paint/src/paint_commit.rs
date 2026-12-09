@@ -13,7 +13,7 @@ use std::{collections::HashSet, sync::Arc};
 use image_resource::downcast_document_paint_record;
 use paint_artifact::artifact_access;
 use paint_artifact::display_item_id::DisplayItemId;
-use paint_artifact::{PaintRecording, RecordedDisplayItem};
+use paint_artifact::PaintRecording;
 
 pub use paint_artifact::{
     ImageDependencyIndex, ImagePaintDependency, PaintCompositorViewport,
@@ -48,19 +48,9 @@ pub fn PaintRecordForArtifact(artifact: &Arc<PaintRecording>) -> cc_paint::Paint
 }
 
 /// The cc::PaintRecord of one DrawingDisplayItem: its op range of the shared
-/// recording. None when the item's range is outside the recording.
-pub fn PaintRecordForItem(
-    artifact: &Arc<PaintRecording>,
-    item: &RecordedDisplayItem,
-) -> Option<cc_paint::PaintRecord> {
-    let (ops, range) = item.RecordOwner(artifact);
-    cc_paint::PaintRecord::new(
-        Arc::clone(ops),
-        artifact.resources.clone(),
-        Arc::clone(&artifact.image_content_revisions),
-        range,
-    )
-}
+/// recording. Defined with PaintChunksToCcLayer's drawing half, which draws
+/// each item through it.
+pub use paint_chunk_conversion::PaintRecordForItem;
 
 /// Concrete immutable record emitted by document_image: the cc PaintRecord
 /// raster and image decode replay, with the producing recording kept as its

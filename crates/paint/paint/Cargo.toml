@@ -18,6 +18,9 @@ layout_style = { path = "../../layout/layout_style" }
 paint_input_types = { path = "../../layout/paint_input_types" }
 image_resource = { path = "../../base/image_resource" }
 paint_artifact = { path = "../paint_artifact" }
+# PaintChunksToCcLayer's drawing half (PaintRecordForItem now; S7.A2's
+# PaintArtifact::GetPaintRecord).
+paint_chunk_conversion = { path = "../paint_chunk_conversion" }
 paint_painter_base = { path = "../paint_painter_base" }
 paint_painter_box = { path = "../paint_painter_box" }
 paint_painter_forms = { path = "../paint_painter_forms" }

@@ -2,14 +2,11 @@
 //! its real source constructor state; non-root incomplete output is rejected
 //! at PaintInput until the full Layout/Paint scroll payload is available.
 use super::*;
-use crate::{
-    commit::geometry::{Rect, RectF},
-    cc::input::{
-        main_thread_scrolling_reason::{MainThreadRepaintReason, MainThreadRepaintReasons},
-        overscroll_behavior::{OverscrollBehavior, Type},
-        scroll_snap_data::{ScrollSnapType, SnapAxis, SnapContainerData, SnapStrictness},
-    },
-    commit::skia_region::SkRegion,
+use compositor_tree::geometry::{Rect, RectF};
+use compositor_values::{
+    main_thread_scrolling_reason::{MainThreadRepaintReason, MainThreadRepaintReasons},
+    overscroll_behavior::{OverscrollBehavior, Type},
+    scroll_snap_data::{ScrollSnapType, SnapAxis, SnapContainerData, SnapStrictness},
 };
 fn scroll_snap_type(value: paint_artifact::paint_property_tree::PaintScrollSnapType) -> ScrollSnapType {
     use paint_artifact::paint_property_tree::{PaintScrollSnapAxis as Axis, PaintScrollSnapStrictness as S};
@@ -28,7 +25,7 @@ fn scroll_snap_type(value: paint_artifact::paint_property_tree::PaintScrollSnapT
     ScrollSnapType::new(false, axis, strictness)
 }
 fn rect(p: paint_artifact::PaintRect) -> Rect {
-    crate::commit::geometry::ToEnclosingRect(RectF::FromXYWH(
+    compositor_tree::geometry::ToEnclosingRect(RectF::FromXYWH(
         p.x as f32,
         p.y as f32,
         p.width as f32,

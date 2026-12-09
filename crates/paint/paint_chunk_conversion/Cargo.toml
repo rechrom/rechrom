@@ -1,0 +1,27 @@
+[package]
+name = "paint_chunk_conversion"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+# Blink platform/graphics/compositing's drawing half of PaintChunksToCcLayer
+# (ConversionContext: a PaintChunkSubset in its chunk property states drawn
+# into a cc::PaintOpBuffer or cc::DisplayItemList in a target
+# PropertyTreeState) with ChunkToLayerMapper, and the live paint property
+# node reads it runs on (the `const XPaintPropertyNode*` handles,
+# PropertyTreeState, PaintChunkSubset and the GeometryMapper context). A value
+# root: Paint (PaintArtifact::GetPaintRecord) and Layerize
+# (PaintChunksToCcLayer::ConvertInto, UpdateLayerProperties,
+# PaintArtifactCompositor) name it; it names only value roots.
+[dependencies]
+gfx = { path = "../../base/gfx" }
+foundation = { path = "../../base/foundation" }
+# Property nodes, GeometryMapper, PaintChunk, display items and clip paths.
+paint_artifact = { path = "../paint_artifact" }
+# cc/paint: PaintOpBuffer, PaintRecord, DisplayItemList, paint flags/filters.
+cc_paint = { path = "../../compositor/cc_paint" }
+# cc value roots the node reads convert to (gfx geometry facets, ElementId,
+# BlendMode, sticky / anchor-position constraints, scroll snap, overscroll).
+compositor_tree = { path = "../../compositor/compositor_tree" }
+compositor_values = { path = "../../compositor/compositor_values" }
+serde_json = "1"

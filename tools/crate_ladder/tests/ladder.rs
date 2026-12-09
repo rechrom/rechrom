@@ -76,6 +76,12 @@ const ROOTS: &[(&str, Root)] = &[
     // factories), named by Paint, paint_skia and Interaction.
     ("paint_shape", Root::Value),
     ("paint_skia", Root::Value),
+    // Blink platform/graphics/compositing's drawing half of
+    // PaintChunksToCcLayer (ConversionContext, paint_chunks_to_cc_layer.cc:
+    // 41-1247), ChunkToLayerMapper and the live property node handles it runs
+    // on: PaintArtifact::GetPaintRecord (Paint) and ConvertInto (Layerize)
+    // both call it, so it sits below both and names only value roots.
+    ("paint_chunk_conversion", Root::Value),
     ("css_parser", Root::Value),
     ("navigation_history", Root::Value),
     ("fileapi", Root::Value),

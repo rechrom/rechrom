@@ -2240,7 +2240,7 @@ impl PaintArtifactCompositor {
                 info.compositing_reason_ids = reasons.short_names();
             }
             info.owner_node_id = pending.OwnerNodeId();
-            if services.GeometryMapper().IsTracingRasterInvalidations() {
+            if services.RasterTrackingServices().IsTracingRasterInvalidations() {
                 if let Some(tracking) = tracking {
                     tracking.AddToLayerDebugInfo(&mut info);
                     tracking.ClearInvalidations();

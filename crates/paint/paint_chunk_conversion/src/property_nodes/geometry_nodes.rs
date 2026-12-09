@@ -1,9 +1,7 @@
 //! Thin resident-node reads for the canonical GeometryMapper caches.
 use super::{read, PropertyTreeState, TransformNode};
-use crate::{
-    commit::geometry::{Rect, RectF, ToEnclosingRect, Vector2dF},
-    commit::{skia_region::SkRegion, transform::Transform},
-};
+use compositor_tree::geometry::{Rect, RectF, ToEnclosingRect, Vector2dF};
+use compositor_values::transform::Transform;
 use paint_artifact::geometry_mapper_source::traits::GeometryMapperNode;
 use paint_artifact::geometry_mapper_source::traits::GeometryMapperState;
 use paint_artifact::geometry_mapper_source::traits::TransformCacheNode;
@@ -128,7 +126,7 @@ impl GeometryMapperNode for TransformNode {
     }
     fn ParentScrollTranslationNode(&self) -> Self {
         let parent = self.Parent().expect("source parent scroll translation");
-        crate::third_party::blink::renderer::platform::graphics::paint::geometry_mapper_transform_cache::WithTransformCache(&parent,|cache|cache.nearest_scroll_translation())
+        paint_artifact::geometry_mapper_source::geometry_mapper_transform_cache::WithTransformCache(&parent,|cache|cache.nearest_scroll_translation())
     }
     fn ScrollContentsRect(&self) -> Rect {
         rect(read(|a| self.node().ScrollNode(a).expect("source ScrollNode").ContentsRect(a)))

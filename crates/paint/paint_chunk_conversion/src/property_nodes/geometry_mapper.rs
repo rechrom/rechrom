@@ -1,39 +1,31 @@
 //! Actual Paint node projections into the canonical GeometryMapper algorithms.
 use super::{read, ClipNode, EffectNode, PropertyTreeState, TransformNode};
-use crate::{
-    commit::{geometry::{Rect, RectF, Vector2dF}, property_tree_services::PropertyTreeTransform},
-    commit::{skia_region::SkRegion, transform::Transform},
-    third_party::blink::renderer::platform::graphics::paint::{
-        float_clip_rect::{FloatClipRect, InfiniteLooseFloatClipRect},
-        geometry_mapper::GeometryMapper,
-        geometry_mapper_clip_cache::{OverlayScrollbarClipBehavior, WithClipCache},
-    },
+use compositor_tree::geometry::{Rect, RectF, Vector2dF};
+use compositor_tree::transform::PropertyTreeTransform;
+use compositor_values::transform::Transform;
+use paint_artifact::geometry_mapper_source::{
+    float_clip_rect::{FloatClipRect, InfiniteLooseFloatClipRect},
+    geometry_mapper::GeometryMapper,
+    geometry_mapper_clip_cache::{OverlayScrollbarClipBehavior, WithClipCache},
 };
 use paint_artifact::geometry_mapper_source::traits::FloatClipRectTransform;
 use paint_artifact::geometry_mapper_source::traits::GeometryMapperContext as _;
 use foundation::graphics_types::graphics::visual_rect_flags::VisualRectFlags;
 use paint_artifact::paint_property_tree;
 use std::sync::Arc;
-/// The context the translated GeometryMapper<C> runs over on the main
-/// thread: Paint's live property nodes, the RuntimeEnabledFeatures switch
-/// GeometryMapper reads (singular-transform fix) and the raster-invalidation
-/// tracking services RasterInvalidator hands on. Chromium's GeometryMapper is
-/// static and reads these as globals; Paint's NativeGeometryMapperContext is
-/// the same context on the document side.
+/// The context the translated GeometryMapper<C> runs over: Paint's live
+/// property nodes and the RuntimeEnabledFeatures switch GeometryMapper reads
+/// (singular-transform fix). Chromium's GeometryMapper is static and reads
+/// it as a global; Paint's NativeGeometryMapperContext is the same context
+/// on the document side. RasterInvalidator's raster-invalidation tracking
+/// services, which Chromium also reaches as globals, are held beside it by
+/// layerize's MainPaintServices.
 pub struct GeometryMapperContext {
-    pub(super) tracking: Arc<dyn super::RasterInvalidationTrackingServices>,
     singular_transform_fix: bool,
 }
 impl GeometryMapperContext {
-    pub fn IsTracingRasterInvalidations(&self) -> bool {
-        self.tracking.IsTracingRasterInvalidations()
-    }
-    pub fn new(
-        singular_transform_fix: bool,
-        tracking: Arc<dyn super::RasterInvalidationTrackingServices>,
-    ) -> Self {
+    pub fn new(singular_transform_fix: bool) -> Self {
         Self {
-            tracking,
             singular_transform_fix,
         }
     }

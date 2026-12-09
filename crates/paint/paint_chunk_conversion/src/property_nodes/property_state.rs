@@ -8,12 +8,13 @@
 //! canonical GeometryMapper cache. It does not build a parallel ancestry tree.
 
 use super::{ClipNode, EffectNode, PaintPropertyChange, PropertyTreeState, TransformNode};
-use crate::{
-    commit::{geometry::{Rect, RectF, ToEnclosingRect}, input_types::ElementId, property_types::BlendMode},
-    cc::trees::sticky_position_constraint::CanMergeResult,
-    commit::skia_region::SkRegion,
-    third_party::blink::renderer::platform::graphics::paint::geometry_mapper_transform_cache::WithTransformCache,
+use compositor_tree::{
+    geometry::{Rect, RectF, ToEnclosingRect},
+    property_types::BlendMode,
+    sticky_position_constraint::CanMergeResult,
 };
+use compositor_values::input_types::ElementId;
+use paint_artifact::geometry_mapper_source::geometry_mapper_transform_cache::WithTransformCache;
 use paint_artifact::paint_property_tree;
 
 /// PropertyTreeState::CanUpcastWith's result (property_tree_state.cc:124-196):

@@ -23,6 +23,7 @@ use crate::{
     },
 };
 use compositor_values::color4f::Color4f;
+use paint_chunk_conversion::paint_chunks_to_cc_layer::{ConversionFeatures, ConversionServices};
 use std::sync::Arc;
 
 pub use layerize_commit::runtime::paint_services::MainLayerServices;
@@ -42,6 +43,7 @@ pub use crate::runtime::main_paint_config::PaintFeatureValues;
 pub struct MainPaintServices {
     cc: Arc<MainLayerServices>,
     mapper: Arc<GeometryMapperContext>,
+    tracking: Arc<dyn paint::RasterInvalidationTrackingServices>,
 }
 impl MainPaintServices {
     pub fn new(
@@ -49,12 +51,27 @@ impl MainPaintServices {
         tracking: Arc<dyn paint::RasterInvalidationTrackingServices>,
     ) -> Self {
         Self {
-            mapper: Arc::new(GeometryMapperContext::new(
-                cc.features.singular_transform_fix,
-                tracking,
-            )),
+            mapper: Arc::new(GeometryMapperContext::new(cc.features.singular_transform_fix)),
+            tracking,
             cc,
         }
+    }
+    /// The raster-diagnostics service RasterInvalidator hands to the
+    /// RasterInvalidationTracking it creates (raster_invalidator.cc:26-37).
+    pub fn RasterTrackingServices(&self) -> &Arc<dyn paint::RasterInvalidationTrackingServices> {
+        &self.tracking
+    }
+    /// The services PaintChunksToCcLayer's drawing half
+    /// (`paint_chunk_conversion`) runs on: this GeometryMapper context, the
+    /// cc/paint value capability and the RasterInducingScroll switch.
+    pub fn ConversionServices(&self) -> ConversionServices<'_> {
+        ConversionServices::new(
+            &self.mapper,
+            self.cc.PaintValues(),
+            ConversionFeatures {
+                raster_inducing_scroll: self.cc.features.raster_inducing_scroll,
+            },
+        )
     }
     /// The cc main layer services the LayerContext lends and the commit
     /// lease carries to FinishCommit's TreeSynchronizer trace.

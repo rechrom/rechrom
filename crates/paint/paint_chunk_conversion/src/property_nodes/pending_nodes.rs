@@ -3,12 +3,11 @@
 //! Inherent reads of the live node handles (Blink's `const XPaintPropertyNode*`
 //! member calls); PendingLayer, PropertyTreeManager and PaintArtifactCompositor
 //! call them directly.
-use crate::commit::skia_region::SkRegion;
 use super::*;
-use crate::commit::{input_types::ElementId, property_types::{BlendMode, SubtreeCaptureId, ViewTransitionElementResourceId}};
-use crate::{
-    commit::geometry::{RRectF, RectF, Vector2dF},
-};
+use compositor_tree::geometry::{RRectF, RectF, Vector2dF};
+use compositor_tree::property_types::{BlendMode, SubtreeCaptureId, ViewTransitionElementResourceId};
+use compositor_values::input_types::ElementId;
+use paint_artifact::geometry_mapper_source::geometry_mapper_transform_cache::WithTransformCache;
 fn element(id: foundation::CompositorElementId) -> ElementId {
     let id = id.GetInternalValue();
     if id == 0 {
@@ -170,17 +169,17 @@ impl TransformNode {
         })
     }
     pub fn PropertyTreeNearestScrollTranslationNode(&self) -> Self {
-        crate::third_party::blink::renderer::platform::graphics::paint::geometry_mapper_transform_cache::WithTransformCache(self,|c|c.nearest_scroll_translation())
+        WithTransformCache(self,|c|c.nearest_scroll_translation())
     }
     pub fn GetStickyConstraint(
         &self,
-    ) -> Option<crate::cc::trees::sticky_position_constraint::StickyPositionConstraint> {
+    ) -> Option<compositor_tree::sticky_position_constraint::StickyPositionConstraint> {
         read(|a| {
             self.node().GetStickyConstraint(a).map(|v| {
                 let r = |p: paint_artifact::PaintRect| {
                     RectF::FromXYWH(p.x as f32, p.y as f32, p.width as f32, p.height as f32)
                 };
-                crate::cc::trees::sticky_position_constraint::StickyPositionConstraint {
+                compositor_tree::sticky_position_constraint::StickyPositionConstraint {
                     is_anchored_left: v.anchored[0],
                     is_anchored_right: v.anchored[1],
                     is_anchored_top: v.anchored[2],
@@ -205,17 +204,17 @@ impl TransformNode {
     }
     pub fn GetAnchorPositionScrollData(
         &self,
-    ) -> Option<crate::cc::trees::property_tree::AnchorPositionScrollData> {
+    ) -> Option<compositor_tree::property_tree::AnchorPositionScrollData> {
         read(|a| {
             self.node().GetAnchorPositionScrollData(a).map(|v| {
-                crate::cc::trees::property_tree::AnchorPositionScrollData {
+                compositor_tree::property_tree::AnchorPositionScrollData {
                     adjustment_container_ids: v
                         .adjustment_container_ids
                         .iter()
                         .copied()
                         .map(element)
                         .collect(),
-                    accumulated_scroll_origin: crate::commit::geometry::Vector2d::new(
+                    accumulated_scroll_origin: compositor_tree::geometry::Vector2d::new(
                         v.accumulated_scroll_origin[0],
                         v.accumulated_scroll_origin[1],
                     ),
@@ -241,7 +240,7 @@ impl TransformNode {
         })
     }
     pub fn IsBackfaceHidden(&self) -> bool {
-        crate::third_party::blink::renderer::platform::graphics::paint::geometry_mapper_transform_cache::WithTransformCache(self,|c|c.is_backface_hidden())
+        WithTransformCache(self,|c|c.is_backface_hidden())
     }
     pub fn HasActiveTransformAnimation(&self) -> bool {
         read(|a| {
@@ -262,13 +261,13 @@ impl TransformNode {
             Vector2dF::new(translation[0], translation[1])
         })
     }
-    pub fn Matrix(&self) -> crate::commit::transform::Transform {
+    pub fn Matrix(&self) -> compositor_values::transform::Transform {
         ::paint_artifact::geometry_mapper_source::traits::GeometryMapperNode::Matrix(self)
     }
-    pub fn Origin(&self) -> crate::commit::geometry::Point3F {
+    pub fn Origin(&self) -> compositor_tree::geometry::Point3F {
         read(|a| {
             let o = self.node().Origin(a);
-            crate::commit::geometry::Point3F::new(o[0] as f32, o[1] as f32, o[2] as f32)
+            compositor_tree::geometry::Point3F::new(o[0] as f32, o[1] as f32, o[2] as f32)
         })
     }
     pub fn NodeChanged(&self) -> PaintPropertyChange {
@@ -279,7 +278,7 @@ impl TransformNode {
             self.node().ScrollNode(a).expect("source ScrollNode").GetCompositorElementId(a)
         }))
     }
-    pub fn ScrollContainerRect(&self) -> crate::commit::geometry::Rect {
+    pub fn ScrollContainerRect(&self) -> compositor_tree::geometry::Rect {
         ::paint_artifact::geometry_mapper_source::traits::GeometryMapperNode::ScrollContainerRect(self)
     }
 }
@@ -474,7 +473,7 @@ impl ClipNode {
         read(|a| super::TransformNode::from_arc(self.node().LocalTransformSpace(a).clone()))
     }
     pub fn PaintClipRectRect(&self) -> RectF {
-        read(|a| self.node().PaintClipRect(a)).map(|r|RectF::FromXYWH(r.x as f32,r.y as f32,r.width as f32,r.height as f32)).unwrap_or_else(||*crate::third_party::blink::renderer::platform::graphics::paint::float_clip_rect::FloatClipRect::default().Rect())
+        read(|a| self.node().PaintClipRect(a)).map(|r|RectF::FromXYWH(r.x as f32,r.y as f32,r.width as f32,r.height as f32)).unwrap_or_else(||*paint_artifact::geometry_mapper_source::float_clip_rect::FloatClipRect::default().Rect())
     }
     pub fn LowestCommonAncestor(&self, other: &Self) -> Self {
         self.lowest_common_ancestor(other)

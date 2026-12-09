@@ -1,7 +1,8 @@
 //! Public Paint facade.
 //!
 //! `paint` is the only Paint package other engines depend on (besides the
-//! shared roots `paint_artifact`, `paint_shape` and `paint_skia`). It owns
+//! shared roots `paint_artifact`, `paint_shape`, `paint_skia` and
+//! `paint_chunk_conversion`, PaintChunksToCcLayer's drawing half). It owns
 //! the lifecycle orchestration of `prepaint` → `paint_walk` → the painters
 //! (the `paint_painter_{box,inline,table,svg,forms,replaced,mathml}` family
 //! crates over `paint_painter_base`, each registering itself into the

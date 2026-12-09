@@ -408,8 +408,16 @@ GeometryMapper, CullRect, paths and filters; names no Layout crate — the
 painted object reaches its recorders as a `DisplayItemClient`),
 `paint_shape` (style-dependent shape builders over `paint_artifact`
 geometry: BasicShape and border-shape paths, ContouredBorderGeometry from
-ComputedStyle, path hit-test factories) and `paint_skia` (Skia path values
-for geometry services). core/paint code that reads Layout fragments
+ComputedStyle, path hit-test factories), `paint_skia` (Skia path values
+for geometry services) and `paint_chunk_conversion` (Blink
+platform/graphics/compositing's drawing half of PaintChunksToCcLayer:
+ConversionContext switching a PaintChunkSubset's chunk states into a target
+PropertyTreeState into a cc::PaintOpBuffer or DisplayItemList, with
+ChunkToLayerMapper and the live property node handles, PropertyTreeState,
+PaintChunkSubset and GeometryMapper context it runs on; Paint's
+PaintArtifact::GetPaintRecord and Layerize's ConvertInto both call it, so
+it is a value root naming only `paint_artifact`, `cc_paint` and the cc / gfx
+value roots). core/paint code that reads Layout fragments
 (PaintLayer classification, fragment border edges and radii) lives in
 `prepaint`.
 `PaintEngine` has two doors: `Apply(PaintMutation) -> LifecycleInvalidation`
@@ -476,7 +484,10 @@ outlive their former packages so traces stay comparable.
 and lifecycle owner (`LayerizeEngine` and its doors, `mutation`, `queries`,
 `ProxyMain` and the main-frame lifecycle) over `layerize_compositing`
 (Blink platform/graphics/compositing and raster invalidation:
-`PaintArtifactCompositor`, `PropertyTreeManager`, `PaintChunksToCcLayer`,
+`PaintArtifactCompositor`, `PropertyTreeManager`, the cc-layer half of
+`PaintChunksToCcLayer` (UpdateLayerProperties and ConvertInto's
+under-invalidation check; its drawing half is the `paint_chunk_conversion`
+value root),
 `ContentLayerClientImpl`, `PendingLayer`, `LayersAsJSON`,
 `RasterInvalidator`, `DisplayItemRasterInvalidator`,
 `RasterInvalidationTracking`, with the Paint-value bindings and the main
@@ -519,7 +530,8 @@ are `SkRegion`). The push-target traits (`MainLayerImpl`,
 `MainLayerImplTree`, `LayerImplFactory`, the `*ImplTarget` facets) remain,
 marked `// Kept: boundary-6 push target`, because the impl LayerImpl
 lives in a crate above. Blink
-paint property nodes are read only here.
+paint property nodes are read only here and, through their handles, in the
+`paint_chunk_conversion` value root.
 Outside `crates/layerize` code names only the doors and the
 `layerize::{mutation, queries, host, commit}` topics (`layerize::testing`
 in tests); the compositor names only the commit vocabulary and may depend

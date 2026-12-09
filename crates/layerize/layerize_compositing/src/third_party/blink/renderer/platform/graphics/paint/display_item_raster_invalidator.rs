@@ -503,7 +503,7 @@ mod tests {
     use crate::{
         commit::geometry::{Rect, Size, Vector2dF},
         runtime::paint::{PaintArtifact, PaintChunkSubset, PropertyTreeState},
-        testing::{create_clip, drawing_item, geometry_mapper, rect, root},
+        testing::{create_clip, drawing_item, geometry_mapper, raster_tracking, rect, root},
     };
     use foundation::PaintInvalidationReason as Reason;
     use paint_artifact::{
@@ -637,7 +637,7 @@ mod tests {
         second: Arc<PaintArtifact>,
         bounds: Size,
     ) -> (Tracked, Calls) {
-        let mut invalidator = RasterInvalidator::new(geometry_mapper());
+        let mut invalidator = RasterInvalidator::new(geometry_mapper(), raster_tracking());
         generate(&mut invalidator, &first, bounds);
         if let Some(old) = old_after_move {
             invalidator.SetOldPaintArtifact(old);

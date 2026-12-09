@@ -4,13 +4,11 @@
 //! on the live node handles. No converted property graph is retained here;
 //! each call reads the actual Paint owner under the document-sequence proof.
 use super::*;
-use crate::{
-    commit::{geometry::{RRectF, Rect, RectF, Vector2dF}, input_types::ElementId},
-    commit::skia_region::SkRegion,
-};
-use crate::third_party::blink::renderer::platform::graphics::paint::geometry_mapper_transform_cache::WithTransformCache;
+use compositor_tree::geometry::{RRectF, Rect, RectF, Vector2dF};
+use compositor_values::input_types::ElementId;
+use paint_artifact::geometry_mapper_source::geometry_mapper_transform_cache::WithTransformCache;
 fn rect(p: paint_artifact::PaintRect) -> Rect {
-    crate::commit::geometry::ToEnclosingRect(RectF::FromXYWH(
+    compositor_tree::geometry::ToEnclosingRect(RectF::FromXYWH(
         p.x as f32,
         p.y as f32,
         p.width as f32,

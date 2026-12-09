@@ -45,6 +45,7 @@ members = [
     "crates/paint/paint_artifact",
     "crates/paint/paint_shape",
     "crates/paint/paint_skia",
+    "crates/paint/paint_chunk_conversion",
     "crates/paint/paint_walk",
     "crates/paint/paint_painter_base",
     "crates/paint/paint_painter_box",

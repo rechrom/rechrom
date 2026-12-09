@@ -16,7 +16,7 @@ use crate::{
     runtime::{
         
         paint::{
-            GeometryMapperContext, DisplayItem, EffectNode, PaintArtifact, PaintChunk,
+            GeometryMapperContext, DisplayItem, EffectNode, RasterInvalidationTrackingServices, PaintArtifact, PaintChunk,
             PaintChunkSubset, PropertyTreeState,
         },
     },
@@ -170,6 +170,9 @@ impl PaintChunkInfo {
 // `mapper_` is the GeometryMapper context Blink reaches statically.
 pub struct RasterInvalidator {
     mapper_: Arc<Mapper>,
+    // The raster-diagnostics services RasterInvalidationTracking reaches as
+    // globals in Chromium (held beside the GeometryMapper context).
+    tracking_services_: Arc<dyn RasterInvalidationTrackingServices>,
     layer_offset_: Vector2dF,
     layer_bounds_: Size,
     layer_state_: PropertyTreeState,
@@ -245,9 +248,10 @@ fn HasReferenceFilter(effect: &EffectNode) -> bool {
     })
 }
 impl RasterInvalidator {
-    pub fn new(mapper: Arc<Mapper>) -> Self {
+    pub fn new(mapper: Arc<Mapper>, tracking: Arc<dyn RasterInvalidationTrackingServices>) -> Self {
         Self {
             mapper_: mapper,
+            tracking_services_: tracking,
             layer_offset_: Vector2dF::default(),
             layer_bounds_: Size::default(),
             // PropertyTreeState::Root() (raster_invalidator.h:177).
@@ -261,10 +265,10 @@ impl RasterInvalidator {
         }
     }
     fn NewTracking(&self) -> RasterInvalidationTracking {
-        RasterInvalidationTracking::new(self.mapper_.RasterTrackingServices().clone())
+        RasterInvalidationTracking::new(self.tracking_services_.clone())
     }
     fn ShouldAlwaysTrack(&self) -> bool {
-        RasterInvalidationTracking::ShouldAlwaysTrack(self.mapper_.RasterTrackingServices())
+        RasterInvalidationTracking::ShouldAlwaysTrack(&self.tracking_services_)
     }
     // Source: third_party/blink/renderer/platform/graphics/paint/raster_invalidator.cc:26-37;
     // Source: third_party/blink/renderer/platform/graphics/paint/raster_invalidator.h:39-42.
@@ -974,7 +978,7 @@ mod tests {
 
     fn invalidator() -> RasterInvalidator {
         let tracking: Arc<dyn RasterInvalidationTrackingServices> = Arc::new(TrackingRuntime);
-        RasterInvalidator::new(Arc::new(GeometryMapperContext::new(false, tracking)))
+        RasterInvalidator::new(Arc::new(GeometryMapperContext::new(false)), tracking)
     }
 
     fn chunk(client_id: u64, bounds: PaintRect) -> PaintChunk {

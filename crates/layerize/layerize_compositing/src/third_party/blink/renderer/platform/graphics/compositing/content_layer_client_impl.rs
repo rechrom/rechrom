@@ -115,7 +115,10 @@ impl ContentLayerClientImpl {
         Arc::new_cyclic(|weak: &Weak<RwLock<Self>>| {
             let client: PictureLayerClientWeak = weak.clone();
             let picture = PictureLayer::Create(Some(client.clone()), c);
-            let invalidator = RasterInvalidator::new(services.GeometryMapper().clone());
+            let invalidator = RasterInvalidator::new(
+                services.GeometryMapper().clone(),
+                services.RasterTrackingServices().clone(),
+            );
             RwLock::new(Self {
                 cc_picture_layer_: picture,
                 cc_display_item_list_: None,

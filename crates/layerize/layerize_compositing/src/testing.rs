@@ -3,7 +3,7 @@
 //! platform/testing/paint_property_test_helpers.h and
 //! platform/testing/test_paint_artifact.{h,cc} (Chromium
 //! 6c1d401fcca5e1b0030563a90c2f2bba168e0c15), and for the raster-tracking
-//! service the embedder injects into the GeometryMapper context.
+//! service the embedder injects beside the GeometryMapper context.
 #![allow(dead_code)]
 
 use crate::{
@@ -63,8 +63,12 @@ impl RasterInvalidationTrackingServices for NoRasterTracking {
 
 /// The GeometryMapper context a RasterInvalidator maps chunks through.
 pub fn geometry_mapper() -> Arc<GeometryMapperContext> {
-    let tracking: Arc<dyn RasterInvalidationTrackingServices> = Arc::new(NoRasterTracking);
-    Arc::new(GeometryMapperContext::new(false, tracking))
+    Arc::new(GeometryMapperContext::new(false))
+}
+
+/// The raster-tracking service a RasterInvalidator hands to its tracking.
+pub fn raster_tracking() -> Arc<dyn RasterInvalidationTrackingServices> {
+    Arc::new(NoRasterTracking)
 }
 
 pub fn rect(x: f64, y: f64, width: f64, height: f64) -> PaintRect {

@@ -20,6 +20,10 @@ compositor_values = { path = "../../compositor/compositor_values" }
 paint = { path = "../../paint/paint" }
 # Property nodes, GeometryMapper, PaintRect, clip paths and cc/paint values.
 paint_artifact = { path = "../../paint/paint_artifact" }
+# PaintChunksToCcLayer's drawing half (ConversionContext), ChunkToLayerMapper
+# and the live property node handles it runs on (a Blink platform value root
+# Paint also names).
+paint_chunk_conversion = { path = "../../paint/paint_chunk_conversion" }
 paint_input_types = { path = "../../layout/paint_input_types" }
 foundation = { path = "../../base/foundation" }
 browser_tracing = { path = "../../base/tracing" }
