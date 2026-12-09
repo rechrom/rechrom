@@ -11,11 +11,13 @@ use compositor_tree::{geometry::PointF, ElementId};
 use std::sync::Arc;
 /// Native ElementAnimations allocation: each bound effect retains the same
 /// strong lease that the source scoped_refptr retains. No host pointer is kept.
+// Kept: cc::ElementAnimations (owned by AnimationHost), impl in layerize_layer_tree
 pub trait BoundElementAnimations: Send + Sync {
     fn element_id(&self) -> ElementId;
 }
 /// A short borrow of Animation's actual siblings, host and element capabilities.
 /// Implementations cannot re-lock the current Animation while lending its effect.
+// Kept: KeyframeEffect's raw Animation*/ElementAnimations* dereferences, impl in compositor_animation (Animation) over AnimationContext
 pub trait KeyframeEffectContext<C: KeyframeCurve> {
     fn Now(&self) -> TimeTicks;
     fn TickCurve(
@@ -55,6 +57,7 @@ pub trait KeyframeEffectContext<C: KeyframeCurve> {
     fn TraceEffect(&self, event: &'static str, message: String);
 }
 /// Each operation lends only the actual source or target Animation siblings.
+// Kept: KeyframeEffect::PushPropertiesTo's source/target Animation siblings, impl in compositor_animation (Animation)
 pub trait KeyframeEffectPushContext<C: KeyframeCurve> {
     fn WithSourceContext(&mut self, callback: &mut dyn FnMut(&mut dyn KeyframeEffectContext<C>));
     fn WithTargetContext(&mut self, callback: &mut dyn FnMut(&mut dyn KeyframeEffectContext<C>));

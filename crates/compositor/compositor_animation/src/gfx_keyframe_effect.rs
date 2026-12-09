@@ -2,7 +2,6 @@
 // Source: ui/gfx/animation/keyframe/keyframe_effect.h:1-133
 // Source: ui/gfx/animation/keyframe/keyframe_effect.cc:1-374
 use crate::{
-    cubic_bezier::CubicBezier,
     gfx_keyframe_model::{AnimationCurve, Direction, LimitDirection, RunState},
 };
 use scroll_animation::{TimeDelta, TimeTicks};
@@ -21,6 +20,7 @@ impl Default for Transition {
         }
     }
 }
+// Kept: gfx::KeyframeModel virtual base (cc::KeyframeModel overrides it), impl in compositor_animation
 pub trait EffectModel: Sized {
     type Curve: AnimationCurve;
     fn id(&self) -> i32;
@@ -46,6 +46,7 @@ pub trait EffectModel: Sized {
 }
 /// Source virtual dispatch and clock/curve targets are lent per call. An
 /// overriding cc runtime forwards RemoveRange to its canonical same-stem body.
+// Kept: gfx::KeyframeEffect virtuals cc::KeyframeEffect overrides (Tick, RemoveKeyframeModelRange), impl in compositor_animation
 pub trait EffectRuntime<M: EffectModel> {
     fn Now(&self) -> TimeTicks;
     fn TickCurve(
@@ -58,27 +59,6 @@ pub trait EffectRuntime<M: EffectModel> {
     );
     fn RemoveRange(&mut self, models: &mut Vec<Box<M>>, range: Range<usize>);
     fn AddModel(&mut self, models: &mut Vec<Box<M>>, model: Box<M>);
-}
-pub trait TransitionTarget<V> {
-    fn OnValueAnimated(&mut self, value: &V, property: i32);
-}
-pub trait TransitionValue: Clone {
-    fn SufficientlyEqual(&self, other: &Self) -> bool;
-}
-// Source dependency: ui/gfx/animation/keyframe/keyframed_animation_curve.cc:23,564-566.
-impl TransitionValue for f32 {
-    fn SufficientlyEqual(&self, other: &Self) -> bool {
-        (*self - *other).abs() <= 1e-5f32
-    }
-}
-pub trait TransitionCurve<V>: AnimationCurve + Sized {
-    fn Create() -> Self;
-    fn AddKeyframe(&mut self, time: TimeDelta, value: V, easing: CubicBezier);
-    fn SetTarget(&mut self, target: &mut dyn TransitionTarget<V>);
-    fn GetTransformedValue(&self, time: TimeDelta, limit: LimitDirection) -> V;
-}
-pub trait TransitionModel: EffectModel {
-    fn CreateTransition(curve: Self::Curve, id: i32, property: i32) -> Self;
 }
 // Source: ui/gfx/animation/keyframe/keyframe_effect.cc:17-18. Native sequence-local counters.
 thread_local! {static s_next_keyframe_model_id:std::cell::Cell<i32>=const{std::cell::Cell::new(1)};static s_next_group_id:std::cell::Cell<i32>=const{std::cell::Cell::new(1)};}
@@ -212,125 +192,6 @@ impl<M: EffectModel> KeyframeEffect<M> {
     pub fn SetTransitionDuration(&mut self, d: TimeDelta) {
         self.transition_.duration = d;
     }
-    // Source: ui/gfx/animation/keyframe/keyframe_effect.cc:45-110
-    fn TransitionValueTo<V: TransitionValue>(
-        &mut self,
-        target: &mut dyn TransitionTarget<V>,
-        now: TimeTicks,
-        property: i32,
-        from: &V,
-        to: &V,
-        context: &mut impl EffectRuntime<M>,
-    ) where
-        M: TransitionModel,
-        M::Curve: TransitionCurve<V>,
-    {
-        if !self.transition_.target_properties.contains(&property) {
-            target.OnValueAnimated(to, property);
-            return;
-        }
-        let mut effective_current = from.clone();
-        if let Some(model) = self.GetRunningKeyframeModelForPropertyMutable(property) {
-            let curve = model.curve().unwrap();
-            if model.IsFinishedAt(now) {
-                effective_current =
-                    curve.GetTransformedValue(Self::GetEndTime(model), LimitDirection::RIGHT);
-            } else {
-                if to.SufficientlyEqual(
-                    &curve.GetTransformedValue(Self::GetEndTime(model), LimitDirection::RIGHT),
-                ) {
-                    return;
-                }
-                if to.SufficientlyEqual(
-                    &curve.GetTransformedValue(Self::GetStartTime(model), LimitDirection::RIGHT),
-                ) {
-                    model.Reverse(now);
-                    return;
-                }
-            }
-        } else if to.SufficientlyEqual(from) {
-            return;
-        }
-        self.RemoveKeyframeModels(property, context);
-        let mut curve = M::Curve::Create();
-        curve.AddKeyframe(
-            TimeDelta::default(),
-            effective_current,
-            CubicBezier::new(0.25, 0.1, 0.25, 1.0),
-        );
-        curve.AddKeyframe(
-            self.transition_.duration,
-            to.clone(),
-            CubicBezier::new(0.25, 0.1, 0.25, 1.0),
-        );
-        curve.SetTarget(target);
-        context.AddModel(
-            &mut self.keyframe_models_,
-            Box::new(M::CreateTransition(
-                curve,
-                Self::GetNextKeyframeModelId(),
-                property,
-            )),
-        );
-    }
-    // Source: ui/gfx/animation/keyframe/keyframe_effect.cc:235-270
-    pub fn TransitionFloatTo(
-        &mut self,
-        target: &mut dyn TransitionTarget<f32>,
-        now: TimeTicks,
-        property: i32,
-        from: f32,
-        to: f32,
-        context: &mut impl EffectRuntime<M>,
-    ) where
-        M: TransitionModel,
-        M::Curve: TransitionCurve<f32>,
-        f32: TransitionValue,
-    {
-        self.TransitionValueTo(target, now, property, &from, &to, context);
-    }
-    pub fn TransitionTransformOperationsTo<V: TransitionValue>(
-        &mut self,
-        target: &mut dyn TransitionTarget<V>,
-        now: TimeTicks,
-        property: i32,
-        from: &V,
-        to: &V,
-        context: &mut impl EffectRuntime<M>,
-    ) where
-        M: TransitionModel,
-        M::Curve: TransitionCurve<V>,
-    {
-        self.TransitionValueTo(target, now, property, from, to, context);
-    }
-    pub fn TransitionSizeTo<V: TransitionValue>(
-        &mut self,
-        target: &mut dyn TransitionTarget<V>,
-        now: TimeTicks,
-        property: i32,
-        from: &V,
-        to: &V,
-        context: &mut impl EffectRuntime<M>,
-    ) where
-        M: TransitionModel,
-        M::Curve: TransitionCurve<V>,
-    {
-        self.TransitionValueTo(target, now, property, from, to, context);
-    }
-    pub fn TransitionColorTo<V: TransitionValue>(
-        &mut self,
-        target: &mut dyn TransitionTarget<V>,
-        now: TimeTicks,
-        property: i32,
-        from: &V,
-        to: &V,
-        context: &mut impl EffectRuntime<M>,
-    ) where
-        M: TransitionModel,
-        M::Curve: TransitionCurve<V>,
-    {
-        self.TransitionValueTo(target, now, property, from, to, context);
-    }
     // Source: ui/gfx/animation/keyframe/keyframe_effect.cc:272-303
     pub fn IsAnimatingProperty(&self, property: i32) -> bool {
         for model in &self.keyframe_models_ {
@@ -342,30 +203,6 @@ impl<M: EffectModel> KeyframeEffect<M> {
     }
     pub fn IsAnimating(&self) -> bool {
         !self.keyframe_models_.is_empty()
-    }
-    pub fn GetTargetFloatValue(&self, property: i32, default: f32) -> f32
-    where
-        M::Curve: TransitionCurve<f32>,
-    {
-        self.GetTargetValue(property, &default)
-    }
-    pub fn GetTargetTransformOperationsValue<V: Clone>(&self, property: i32, default: &V) -> V
-    where
-        M::Curve: TransitionCurve<V>,
-    {
-        self.GetTargetValue(property, default)
-    }
-    pub fn GetTargetSizeValue<V: Clone>(&self, property: i32, default: &V) -> V
-    where
-        M::Curve: TransitionCurve<V>,
-    {
-        self.GetTargetValue(property, default)
-    }
-    pub fn GetTargetColorValue<V: Clone>(&self, property: i32, default: &V) -> V
-    where
-        M::Curve: TransitionCurve<V>,
-    {
-        self.GetTargetValue(property, default)
     }
     // Source: ui/gfx/animation/keyframe/keyframe_effect.cc:305-337
     fn StartKeyframeModels(&mut self, now: TimeTicks, include_infinite: bool) {
@@ -448,32 +285,6 @@ impl<M: EffectModel> KeyframeEffect<M> {
         }
         None
     }
-    // Source: ui/gfx/animation/keyframe/keyframe_effect.cc:366-372
-    fn GetTargetValue<V: Clone>(&self, property: i32, default: &V) -> V
-    where
-        M::Curve: TransitionCurve<V>,
-    {
-        let Some(model) = self.GetKeyframeModel(property) else {
-            return default.clone();
-        };
-        let curve = model.curve().unwrap();
-        curve.GetTransformedValue(Self::GetEndTime(model), LimitDirection::RIGHT)
-    }
-    // Source: ui/gfx/animation/keyframe/keyframe_effect.cc:31-43
-    fn GetStartTime(model: &M) -> TimeDelta {
-        if model.direction() == Direction::NORMAL {
-            TimeDelta::default()
-        } else {
-            model.curve().unwrap().Duration()
-        }
-    }
-    fn GetEndTime(model: &M) -> TimeDelta {
-        if model.direction() == Direction::REVERSE {
-            TimeDelta::default()
-        } else {
-            model.curve().unwrap().Duration()
-        }
-    }
     // Source: ui/gfx/animation/keyframe/keyframe_effect.h:57-67
     pub fn keyframe_models(&self) -> &Vec<Box<M>> {
         &self.keyframe_models_
@@ -543,11 +354,6 @@ impl<C: AnimationCurve> EffectModel for crate::gfx_keyframe_model::KeyframeModel
         limit: Option<&mut LimitDirection>,
     ) -> TimeDelta {
         self.TrimTimeToCurrentIteration(now, false, limit)
-    }
-}
-impl<C: AnimationCurve> TransitionModel for crate::gfx_keyframe_model::KeyframeModel<C> {
-    fn CreateTransition(curve: C, id: i32, property: i32) -> Self {
-        Self::Create(Some(curve), id, property)
     }
 }
 impl<C: crate::keyframe_model::KeyframeCurve> EffectModel

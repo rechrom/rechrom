@@ -145,6 +145,7 @@ impl KeyframeCurve for CompositorAnimationCurve {
         }
     }
 }
+// Kept: TRACE_EVENT async scope of a cc::KeyframeModel, impl in layerize_layer_tree
 pub trait KeyframeModelTrace: Send + Sync {
     fn Begin(&self, model_id: u64, name: &str);
     fn End(&self, model_id: u64);

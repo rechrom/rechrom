@@ -37,6 +37,7 @@ pub type AnimationRef<C> = Arc<Mutex<Animation<C>>>;
 /// Operations that dereference source host/timeline/delegate pointers.  A
 /// context is lent by the actual owner for one call and cannot be retained by
 /// Animation or KeyframeEffect.
+// Kept: Animation's raw AnimationHost*/AnimationTimeline*/ElementAnimations* dereferences, impl in layerize_layer_tree (AnimationHost)
 pub trait AnimationContext<C: KeyframeCurve + AnimationEventCurve> {
     fn Now(&self) -> TimeTicks;
     fn TickCurve(

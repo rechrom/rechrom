@@ -42,7 +42,7 @@ use compositor_animation::{
         ScrollCurveConfig, ScrollCurveTarget,
     },
     scroll_offset_animations_impl::{
-        BorrowedScrollAnimationReceiver, ScrollAnimationTypes,
+        BorrowedScrollAnimationReceiver,
         ScrollOffsetAnimationsContext, ScrollOffsetAnimationsImpl, ScrollTimelineRef,
     },
 };
@@ -242,7 +242,7 @@ impl AnimationHostOwner {
         let timeline_id = AnimationIdProvider::NextTimelineId();
         let animation_id = AnimationIdProvider::NextAnimationId();
         let timeline = Arc::new(Mutex::new(
-            AnimationTimeline::<ScrollAnimationTypes>::Create(timeline_id, false),
+            AnimationTimeline::Create(timeline_id, false),
         ));
         let animation = Animation::Create(animation_id);
         let mut call = AnimationCall::detached(self);
@@ -356,7 +356,7 @@ impl AnimationHostOwner {
                     existing
                 } else {
                     let new = Arc::new(Mutex::new(
-                        AnimationTimeline::<ScrollAnimationTypes>::Create(timeline, false),
+                        AnimationTimeline::Create(timeline, false),
                     ));
                     call.AddAnimationTimeline(new.clone());
                     new
@@ -1712,7 +1712,7 @@ impl AnimationContext<Curve> for AnimationCall<'_> {
     fn TraceEffect(&self, _event: &'static str, _message: String) {}
 }
 
-impl AnimationTimelineContext<ScrollAnimationTypes> for AnimationCall<'_> {
+impl AnimationTimelineContext for AnimationCall<'_> {
     type ScrollTree = super::property_tree::ScrollTree;
     fn AnimationId(&self, animation: &AnimationHandle) -> i32 {
         animation

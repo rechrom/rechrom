@@ -4,7 +4,7 @@
 use super::{
     animation::{Animation, AnimationContext, AnimationDelegateId, AnimationHostId, AnimationRef},
     animation_id_provider::AnimationIdProvider,
-    animation_timeline::{AnimationTimeline, AnimationTimelineContext, AnimationTimelineTypes},
+    animation_timeline::{AnimationTimeline, AnimationTimelineContext},
     keyframe_effect::{KeyframeEffect, KeyframeEffectContext},
     keyframe_model::{
         CompositorAnimationCurve as Curve, KeyframeModel, KeyframeModelTrace, RunState,
@@ -25,16 +25,12 @@ use std::{
 };
 // Source: cc/animation/scroll_offset_animations_impl.h:99-101. The source
 // scoped_refptr values name the same resident allocations as the host/timeline.
-pub struct ScrollAnimationTypes;
-impl AnimationTimelineTypes for ScrollAnimationTypes {
-    type AnimationRef = AnimationRef<Curve>;
-    type AnimationHostId = AnimationHostId;
-}
-pub type ScrollTimelineRef = Arc<Mutex<AnimationTimeline<ScrollAnimationTypes>>>;
+pub type ScrollTimelineRef = Arc<Mutex<AnimationTimeline>>;
 /// Only source raw-host dereferences cross this per-call boundary. All curve,
 /// model, map, create/update/abort and ownership algorithms remain in this stem.
+// Kept: ScrollOffsetAnimationsImpl's raw AnimationHost* dereferences, impl in layerize_layer_tree (AnimationHost)
 pub trait ScrollOffsetAnimationsContext:
-    AnimationContext<Curve> + AnimationTimelineContext<ScrollAnimationTypes>
+    AnimationContext<Curve> + AnimationTimelineContext
 {
     fn AnimationHostIdentity(&self) -> AnimationHostId;
     fn AddAnimationTimeline(&mut self, timeline: ScrollTimelineRef);

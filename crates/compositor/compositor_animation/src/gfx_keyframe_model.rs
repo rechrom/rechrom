@@ -44,13 +44,9 @@ pub enum LimitDirection {
     LEFT,
     RIGHT,
 }
+// Kept: gfx::AnimationCurve virtual, impl in compositor_animation (cc curves)
 pub trait AnimationCurve {
     fn Duration(&self) -> TimeDelta;
-}
-pub trait RetargetCurve<T>: AnimationCurve {
-    fn Retarget(&self, time: TimeDelta, value: &T) -> Option<Self>
-    where
-        Self: Sized;
 }
 // Source: ui/gfx/animation/keyframe/keyframe_model.h:235-253
 pub struct KeyframeModel<C> {
@@ -441,20 +437,6 @@ impl<C: AnimationCurve> KeyframeModel<C> {
             self.run_state_,
             RunState::FINISHED | RunState::ABORTED | RunState::WAITING_FOR_DELETION
         )
-    }
-    // Source: ui/gfx/animation/keyframe/keyframe_model.h:147-160
-    pub fn Retarget<T>(&mut self, now: TimeTicks, _property: i32, value: &T, deferred: bool)
-    where
-        C: RetargetCurve<T>,
-    {
-        if self.curve_.is_none() {
-            return;
-        }
-        let now_delta = self.TrimTimeToCurrentIteration(now, deferred, None);
-        debug_assert_eq!(self.CalculatePhase(now_delta), Phase::ACTIVE);
-        if let Some(curve) = self.curve().unwrap().Retarget(now_delta, value) {
-            self.curve_ = Some(curve);
-        }
     }
     // Source: ui/gfx/animation/keyframe/keyframe_model.h:198
     pub(crate) fn ForceRunState(&mut self, state: RunState) {

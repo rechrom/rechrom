@@ -11,53 +11,51 @@ use scroll_animation::TimeTicks;
 use compositor_tree::ElementId;
 use std::collections::HashMap;
 
-// Source: cc/animation/animation_timeline.h:24-26,32-45,101-120.
-pub trait AnimationTimelineTypes {
-    /// The actual shared Animation allocation (the scoped_refptr equivalent).
-    type AnimationRef: Clone;
-    /// Stable identity for the resident AnimationHost; never a host pointer.
-    type AnimationHostId: Copy + Eq;
-}
+// Source: cc/animation/animation_timeline.h:24-26,32-45,101-120: the timeline
+// holds scoped_refptr<Animation> values and its AnimationHost identity.
+type AnimationRef = crate::animation::AnimationRef<crate::keyframe_model::CompositorAnimationCurve>;
+use crate::animation::AnimationHostId;
 
 /// Calls into an Animation or AnimationHost always occur while their actual
 /// owner is available. Implementations may briefly lock an AnimationRef, but
 /// this interface cannot retain that borrow or recover a host from its id.
-pub trait AnimationTimelineContext<B: AnimationTimelineTypes> {
+// Kept: AnimationTimeline's raw AnimationHost* and Animation dereferences, impl in layerize_layer_tree (AnimationHost)
+pub trait AnimationTimelineContext {
     type ScrollTree: ?Sized;
 
-    fn AnimationId(&self, animation: &B::AnimationRef) -> i32;
-    fn AnimationTimelineId(&self, animation: &B::AnimationRef) -> Option<i32>;
-    fn SetAnimationHost(&mut self, animation: &B::AnimationRef, host: Option<B::AnimationHostId>);
-    fn SetAnimationTimeline(&mut self, animation: &B::AnimationRef, timeline: Option<i32>);
-    fn CreateImplInstance(&mut self, animation: &B::AnimationRef) -> B::AnimationRef;
-    fn HasElementAnimations(&self, animation: &B::AnimationRef) -> bool;
-    fn DetachElement(&mut self, animation: &B::AnimationRef);
-    fn IsWorkletAnimation(&self, animation: &B::AnimationRef) -> bool;
-    fn IsScrollLinkedAnimation(&self, animation: &B::AnimationRef) -> bool;
-    fn AwaitingDeletion(&self, animation: &B::AnimationRef) -> bool;
-    fn Tick(&mut self, animation: &B::AnimationRef, monotonic_time: TimeTicks) -> bool;
+    fn AnimationId(&self, animation: &AnimationRef) -> i32;
+    fn AnimationTimelineId(&self, animation: &AnimationRef) -> Option<i32>;
+    fn SetAnimationHost(&mut self, animation: &AnimationRef, host: Option<AnimationHostId>);
+    fn SetAnimationTimeline(&mut self, animation: &AnimationRef, timeline: Option<i32>);
+    fn CreateImplInstance(&mut self, animation: &AnimationRef) -> AnimationRef;
+    fn HasElementAnimations(&self, animation: &AnimationRef) -> bool;
+    fn DetachElement(&mut self, animation: &AnimationRef);
+    fn IsWorkletAnimation(&self, animation: &AnimationRef) -> bool;
+    fn IsScrollLinkedAnimation(&self, animation: &AnimationRef) -> bool;
+    fn AwaitingDeletion(&self, animation: &AnimationRef) -> bool;
+    fn Tick(&mut self, animation: &AnimationRef, monotonic_time: TimeTicks) -> bool;
     fn PushAnimationPropertiesTo(
         &mut self,
-        animation: &B::AnimationRef,
-        animation_impl: &B::AnimationRef,
+        animation: &AnimationRef,
+        animation_impl: &AnimationRef,
     );
 
-    fn HostIsOwnerThread(&self, host: B::AnimationHostId) -> bool;
-    fn HostInProtectedSequence(&self, host: B::AnimationHostId) -> bool;
-    fn HostWaitForProtectedSequenceCompletion(&self, host: B::AnimationHostId);
-    fn HostSetNeedsPushProperties(&mut self, host: B::AnimationHostId);
+    fn HostIsOwnerThread(&self, host: AnimationHostId) -> bool;
+    fn HostInProtectedSequence(&self, host: AnimationHostId) -> bool;
+    fn HostWaitForProtectedSequenceCompletion(&self, host: AnimationHostId);
+    fn HostSetNeedsPushProperties(&mut self, host: AnimationHostId);
 }
 
 // Source: cc/animation/animation_timeline.h:28-43,97-120.
-pub struct AnimationTimeline<B: AnimationTimelineTypes> {
-    id_to_animation_map_: HashMap<i32, B::AnimationRef>,
+pub struct AnimationTimeline {
+    id_to_animation_map_: HashMap<i32, AnimationRef>,
     id_: i32,
-    animation_host_: Option<B::AnimationHostId>,
+    animation_host_: Option<AnimationHostId>,
     needs_push_properties_: bool,
     is_impl_only_: bool,
 }
 
-impl<B: AnimationTimelineTypes> AnimationTimeline<B> {
+impl AnimationTimeline {
     // Source: cc/animation/animation_timeline.h:36-38;
     // cc/animation/animation_timeline.cc:19-28.
     pub fn Create(id: i32, impl_only: bool) -> Self {
@@ -80,7 +78,7 @@ impl<B: AnimationTimelineTypes> AnimationTimeline<B> {
     pub fn id(&self) -> i32 {
         self.id_
     }
-    pub fn animations(&self) -> &HashMap<i32, B::AnimationRef> {
+    pub fn animations(&self) -> &HashMap<i32, AnimationRef> {
         &self.id_to_animation_map_
     }
     pub fn is_impl_only(&self) -> bool {
@@ -88,14 +86,14 @@ impl<B: AnimationTimelineTypes> AnimationTimeline<B> {
     }
 
     // Source: cc/animation/animation_timeline.h:50-59.
-    pub fn animation_host(&self) -> Option<B::AnimationHostId> {
+    pub fn animation_host(&self) -> Option<AnimationHostId> {
         self.animation_host_
     }
 
     // Source: cc/animation/animation_timeline.cc:41-55.
-    pub fn SetAnimationHost<C: AnimationTimelineContext<B>>(
+    pub fn SetAnimationHost<C: AnimationTimelineContext>(
         &mut self,
-        animation_host: Option<B::AnimationHostId>,
+        animation_host: Option<AnimationHostId>,
         context: &mut C,
     ) {
         debug_assert!(
@@ -115,9 +113,9 @@ impl<B: AnimationTimelineTypes> AnimationTimeline<B> {
 
     // Source: cc/animation/animation_timeline.h:63-69;
     // cc/animation/animation_timeline.cc:57-73.
-    pub fn AttachAnimation<C: AnimationTimelineContext<B>>(
+    pub fn AttachAnimation<C: AnimationTimelineContext>(
         &mut self,
-        animation: B::AnimationRef,
+        animation: AnimationRef,
         context: &mut C,
     ) {
         let id = context.AnimationId(&animation);
@@ -135,9 +133,9 @@ impl<B: AnimationTimelineTypes> AnimationTimeline<B> {
         self.SetNeedsPushProperties(context);
     }
 
-    pub fn DetachAnimation<C: AnimationTimelineContext<B>>(
+    pub fn DetachAnimation<C: AnimationTimelineContext>(
         &mut self,
-        animation: &B::AnimationRef,
+        animation: &AnimationRef,
         context: &mut C,
     ) {
         let id = context.AnimationId(animation);
@@ -148,10 +146,10 @@ impl<B: AnimationTimelineTypes> AnimationTimeline<B> {
     }
 
     // Source: cc/animation/animation_timeline.cc:75-88.
-    pub fn GetAnimationById(&self, animation_id: i32) -> Option<&B::AnimationRef> {
+    pub fn GetAnimationById(&self, animation_id: i32) -> Option<&AnimationRef> {
         self.id_to_animation_map_.get(&animation_id)
     }
-    pub fn ClearAnimations<C: AnimationTimelineContext<B>>(&mut self, context: &mut C) {
+    pub fn ClearAnimations<C: AnimationTimelineContext>(&mut self, context: &mut C) {
         // Move the source scoped owners out before callbacks. This preserves the
         // allocations and avoids a reentrant borrow of the resident map.
         let animations = std::mem::take(&mut self.id_to_animation_map_);
@@ -166,9 +164,9 @@ impl<B: AnimationTimelineTypes> AnimationTimeline<B> {
 
     // Source: cc/animation/animation_timeline.h:70-77;
     // cc/animation/animation_timeline.cc:90-122.
-    pub fn TickTimeLinkedAnimations<C: AnimationTimelineContext<B>>(
+    pub fn TickTimeLinkedAnimations<C: AnimationTimelineContext>(
         &self,
-        ticking_animations: &[B::AnimationRef],
+        ticking_animations: &[AnimationRef],
         monotonic_time: TimeTicks,
         tick_finished: bool,
         context: &mut C,
@@ -213,9 +211,9 @@ impl<B: AnimationTimelineTypes> AnimationTimeline<B> {
         trace.set("animated", animated as u8 as f64);
         animated
     }
-    pub fn TickScrollLinkedAnimations<C: AnimationTimelineContext<B>>(
+    pub fn TickScrollLinkedAnimations<C: AnimationTimelineContext>(
         &self,
-        _ticking_animations: &[B::AnimationRef],
+        _ticking_animations: &[AnimationRef],
         _scroll_tree: &C::ScrollTree,
         _is_active_tree: bool,
         _context: &mut C,
@@ -225,7 +223,7 @@ impl<B: AnimationTimelineTypes> AnimationTimeline<B> {
 
     // Source: cc/animation/animation_timeline.h:79-90;
     // cc/animation/animation_timeline.cc:124-138,188-194.
-    pub fn SetNeedsPushProperties<C: AnimationTimelineContext<B>>(&mut self, context: &mut C) {
+    pub fn SetNeedsPushProperties<C: AnimationTimelineContext>(&mut self, context: &mut C) {
         self.needs_push_properties_ = true;
         if let Some(host) = self.animation_host() {
             context.HostSetNeedsPushProperties(host);
@@ -234,7 +232,7 @@ impl<B: AnimationTimelineTypes> AnimationTimeline<B> {
     pub fn needs_push_properties(&self) -> bool {
         self.needs_push_properties_
     }
-    pub fn PushPropertiesTo<C: AnimationTimelineContext<B>>(
+    pub fn PushPropertiesTo<C: AnimationTimelineContext>(
         &mut self,
         timeline_impl: &mut Self,
         context: &mut C,
@@ -255,7 +253,7 @@ impl<B: AnimationTimelineTypes> AnimationTimeline<B> {
     }
 
     // Source: cc/animation/animation_timeline.cc:140-168.
-    fn PushAttachedAnimationsToImplThread<C: AnimationTimelineContext<B>>(
+    fn PushAttachedAnimationsToImplThread<C: AnimationTimelineContext>(
         &self,
         timeline_impl: &mut Self,
         context: &mut C,
@@ -268,7 +266,7 @@ impl<B: AnimationTimelineTypes> AnimationTimeline<B> {
             timeline_impl.AttachAnimation(to_add, context);
         }
     }
-    fn RemoveDetachedAnimationsFromImplThread<C: AnimationTimelineContext<B>>(
+    fn RemoveDetachedAnimationsFromImplThread<C: AnimationTimelineContext>(
         &self,
         timeline_impl: &mut Self,
         context: &mut C,
@@ -284,15 +282,15 @@ impl<B: AnimationTimelineTypes> AnimationTimeline<B> {
     }
 
     // Source: cc/animation/animation_timeline.cc:170-186.
-    fn EraseAnimation<C: AnimationTimelineContext<B>>(
+    fn EraseAnimation<C: AnimationTimelineContext>(
         &self,
-        animation: &B::AnimationRef,
+        animation: &AnimationRef,
         context: &mut C,
     ) {
         Self::EraseAnimationValue(animation, context)
     }
-    fn EraseAnimationValue<C: AnimationTimelineContext<B>>(
-        animation: &B::AnimationRef,
+    fn EraseAnimationValue<C: AnimationTimelineContext>(
+        animation: &AnimationRef,
         context: &mut C,
     ) {
         if context.HasElementAnimations(animation) {
@@ -301,7 +299,7 @@ impl<B: AnimationTimelineTypes> AnimationTimeline<B> {
         context.SetAnimationHost(animation, None);
         context.SetAnimationTimeline(animation, None);
     }
-    fn PushPropertiesToImplThread<C: AnimationTimelineContext<B>>(
+    fn PushPropertiesToImplThread<C: AnimationTimelineContext>(
         &self,
         timeline_impl: &mut Self,
         context: &mut C,
@@ -316,7 +314,7 @@ impl<B: AnimationTimelineTypes> AnimationTimeline<B> {
     // Source: cc/animation/animation_timeline.cc:30-34. Rust Drop cannot
     // acquire an injected live Host context, so the owning AnimationHost calls
     // Destroy before releasing its last timeline owner.
-    pub fn Destroy<C: AnimationTimelineContext<B>>(&mut self, context: &mut C) {
+    pub fn Destroy<C: AnimationTimelineContext>(&mut self, context: &mut C) {
         let animations = std::mem::take(&mut self.id_to_animation_map_);
         for animation in animations.values() {
             context.SetAnimationTimeline(animation, None);
@@ -325,15 +323,15 @@ impl<B: AnimationTimelineTypes> AnimationTimeline<B> {
 
     // Source: cc/animation/animation_timeline.h:92-95;
     // cc/animation/animation_timeline.cc:196-208.
-    pub fn IsOwnerThread<C: AnimationTimelineContext<B>>(&self, context: &C) -> bool {
+    pub fn IsOwnerThread<C: AnimationTimelineContext>(&self, context: &C) -> bool {
         self.animation_host_
             .is_none_or(|host| context.HostIsOwnerThread(host))
     }
-    pub fn InProtectedSequence<C: AnimationTimelineContext<B>>(&self, context: &C) -> bool {
+    pub fn InProtectedSequence<C: AnimationTimelineContext>(&self, context: &C) -> bool {
         self.animation_host_
             .is_none_or(|host| context.HostInProtectedSequence(host))
     }
-    pub fn WaitForProtectedSequenceCompletion<C: AnimationTimelineContext<B>>(&self, context: &C) {
+    pub fn WaitForProtectedSequenceCompletion<C: AnimationTimelineContext>(&self, context: &C) {
         if let Some(host) = self.animation_host_ {
             context.HostWaitForProtectedSequenceCompletion(host);
         }
