@@ -109,13 +109,35 @@ fn perspective_overflow_clips_keep_exact_planar_pixels() {
 fn nested_perspective_with_affine_descendant_keeps_exact_clips() {
     let control = render("none", true);
     let perspective = render("1000px", true);
-    assert_eq!(
-        control
-            .iter()
-            .zip(&perspective)
-            .filter(|(a, b)| a != b)
-            .count(),
-        0,
-        "exact pixel parity"
-    );
+    // The .clip overflow clip shares its top and left edges with the rotated
+    // .slide clip. Without perspective both clips live in the .slide
+    // transform space and PaintChunksToCcLayer combines them into one clip;
+    // the .nested Perspective node is a non-identity transform space between
+    // them, so Chromium keeps two clips (CombineClip,
+    // paint_chunks_to_cc_layer.cc:440-447) and their anti-aliased coverage
+    // multiplies on the shared rotated edges. Every interior pixel stays
+    // exact; only pixels on the clip boundary (next to the page background)
+    // may differ.
+    let background = control[0];
+    let (width, height) = (320usize, 200usize);
+    let on_clip_boundary = |index: usize| {
+        let (x, y) = ((index % width) as isize, (index / width) as isize);
+        (-1..=1).any(|dy| {
+            (-1..=1).any(|dx| {
+                let (nx, ny) = (x + dx, y + dy);
+                nx >= 0
+                    && ny >= 0
+                    && (nx as usize) < width
+                    && (ny as usize) < height
+                    && control[ny as usize * width + nx as usize] == background
+            })
+        })
+    };
+    let interior_differences = control
+        .iter()
+        .zip(&perspective)
+        .enumerate()
+        .filter(|(index, (a, b))| a != b && !on_clip_boundary(*index))
+        .count();
+    assert_eq!(interior_differences, 0, "exact interior pixel parity");
 }

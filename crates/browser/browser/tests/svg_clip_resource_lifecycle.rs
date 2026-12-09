@@ -238,12 +238,13 @@ fn resource_mutations_refresh_unchanged_consumers_and_keep_old_frames() {
     test_thread::run(|| {
         let _heap = foundation::LayoutHeapScope::new();
         let mut p = fixture(CLIPPED);
-        let old = p.CurrentPaintArtifact().unwrap().clone();
-        let before = pixels(&p, &old);
+        // A superseded PaintArtifact is not replayed after a repaint: its
+        // cached items moved into the new artifact as tombstones
+        // (paint_controller.cc:283-286,752-790; display_item_list.h:197-232)
+        // and its chunks name the live, in-place-updated property nodes.
         let graph = clip(&p, "target").unwrap().reference_graph.unwrap();
         set_attribute(&mut p, "geometry", "width", "50");
         assert_eq!(pixel(&current_pixels(&p), 40, 20), [0, 0, 255, 255]);
-        assert_eq!(pixels(&p, &old), before);
         assert!(!std::sync::Arc::ptr_eq(
             &graph,
             &clip(&p, "target").unwrap().reference_graph.unwrap()
@@ -263,7 +264,6 @@ fn resource_mutations_refresh_unchanged_consumers_and_keep_old_frames() {
         );
         assert_eq!(pixel(&current_pixels(&p), 5, 5), [0, 0, 255, 255]);
         assert_eq!(pixel(&current_pixels(&p), 20, 20), [255, 255, 255, 255]);
-        assert_eq!(pixels(&p, &old), before);
     });
 }
 
@@ -309,8 +309,7 @@ fn paint_only_animation_preserves_resource_binding_and_old_artifact() {
     test_thread::run(|| {
         let _heap = foundation::LayoutHeapScope::new();
         let mut p = fixture(CLIPPED);
-        let old = p.CurrentPaintArtifact().unwrap().clone();
-        let before = pixels(&p, &old);
+        let before = current_pixels(&p);
         let graph = clip(&p, "target").unwrap().reference_graph.unwrap();
         animate(&mut p, "target", "opacity:0.5", 1.0);
         assert_eq!(fragment(&p, "target").Style().unwrap().Opacity(), 0.5);
@@ -322,7 +321,9 @@ fn paint_only_animation_preserves_resource_binding_and_old_artifact() {
         let after = current_pixels(&p);
         assert_eq!(pixel(&after, 40, 20), [255, 255, 255, 255]);
         assert_ne!(pixel(&after, 20, 20), pixel(&before, 20, 20));
-        assert_eq!(pixels(&p, &old), before);
+        // The animation updated the live EffectPaintPropertyNode in place
+        // (EffectPaintPropertyNode::Update); the superseded artifact names the
+        // same node, so it is not replayed as the pre-animation frame.
         animate(&mut p, "target", "opacity:1", 2.0);
         assert_eq!(current_pixels(&p), before);
     });
@@ -1010,7 +1011,15 @@ mod resource_filter_data {
             let detached = element(&mut owner, None, "filter", "base", None, None);
             element(&mut owner, Some(detached), "feOffset", "", Some("9"), None);
             let root = owner.GetDocument().Root();
-            let svg = element(&mut owner, Some(root), "svg", "", None, None);
+            // A Document admits one element child (Document::ChildTypeAllowed),
+            // and only the document element gets a LayoutObject under the
+            // LayoutView: the svg and the shadow host below share an html
+            // document element.
+            let html = owner
+                .GetDocumentMut()
+                .CreateElementDefault(DOMNamespace::kHTML, "html".into());
+            owner.GetDocumentMut().AppendChild(root, html);
+            let svg = element(&mut owner, Some(html), "svg", "", None, None);
             let base = element(&mut owner, Some(svg), "filter", "base", None, None);
             element(&mut owner, Some(base), "feOffset", "", Some("3"), None);
             element(
@@ -1051,7 +1060,7 @@ mod resource_filter_data {
             let host = owner
                 .GetDocumentMut()
                 .CreateElementDefault(DOMNamespace::kHTML, "x-host".into());
-            owner.GetDocumentMut().AppendChild(root, host);
+            owner.GetDocumentMut().AppendChild(html, host);
             let shadow = owner
                 .GetDocumentMut()
                 .AttachShadowRoot(host, DOMShadowRootMode::kOpen);
@@ -1082,16 +1091,16 @@ mod resource_filter_data {
             assert!(shadow_derived.primitives.is_empty());
             assert!(shadow_derived.unsupported.is_none());
             // Default primitive regions must not crop an offset SVG shape
-            // to its original object bounds; retained frames keep old data.
+            // to its original object bounds. (A superseded PaintArtifact is
+            // not replayed: its cached items moved out as tombstones,
+            // paint_controller.cc:283-286.)
             let mut page = fixture(
                 r##"<svg width="180" height="100"><defs><filter id="shift" filterUnits="userSpaceOnUse" x="0" y="0" width="180" height="100"><feOffset id="offset" dx="12"/></filter></defs><rect id="filtered" x="16" y="16" width="20" height="20" fill="red" filter="url(#shift)"/></svg>"##,
             );
-            let old = page.CurrentPaintArtifact().unwrap().clone();
             assert_eq!(pixel(&current_pixels(&page), 32, 20), [255, 0, 0, 255]);
             set_attribute(&mut page, "offset", "dx", "24");
             assert_eq!(pixel(&current_pixels(&page), 54, 20), [255, 0, 0, 255]);
             assert_eq!(pixel(&current_pixels(&page), 30, 20), [255, 255, 255, 255]);
-            assert_eq!(pixel(&pixels(&page, &old), 32, 20), [255, 0, 0, 255]);
             page_replace_children(
                 &mut page,
                 "shift",
