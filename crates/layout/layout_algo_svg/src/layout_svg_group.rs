@@ -152,6 +152,7 @@ impl LayoutSVGGroup {
         relative
     }
     pub fn UpdateSVGLayout(&mut self, info: &SVGLayoutInfo) -> SVGLayoutResult {
+        let old_local_transform = self.local_transform;
         let relative = self.UpdateLocalTransform();
         let mut result = crate::svg_container_layout::LayoutContainer(self, info, 0.0, 0.0);
         // TransformHelper reference-box dependent transforms commit after the
@@ -163,6 +164,17 @@ impl LayoutSVGGroup {
                 != style_values::ETransformBox::kViewBox
         {
             self.UpdateLocalTransform();
+        }
+        // A changed local transform (a <use> x/y resolved against a resized
+        // viewport, a reference-box dependent transform) is
+        // SetNeedsTransformUpdate, which LayoutSVGContainer implements as
+        // SetNeedsPaintPropertyUpdate (layout_svg_container.h; svg_element.cc
+        // InvalidateRelativeLengthClients marks it for relative lengths): the
+        // SVG child Transform node reads LocalToSVGParentTransform
+        // (PaintPropertyTreeBuilder::UpdateTransformForSVGChild). As in
+        // LayoutSVGViewportContainer::UpdateSVGLayout.
+        if self.local_transform != old_local_transform {
+            self.SetNeedsPaintPropertyUpdate();
         }
         result.has_viewport_dependence |= relative;
         result
