@@ -298,7 +298,39 @@ pub(crate) enum ImplCommand {
     /// input-blocking queue on arrival and selects that queue first.
     InputBlocking(browser::page::CompositorThreadTask),
     Reclaim(Vec<PageReturnedResource>),
+    /// A task posted to this compositor thread's own task runner (the impl
+    /// half's base::SingleThreadTaskRunner). `due` is the run time of a
+    /// delayed post; the runner keeps it until then on this thread.
+    RunTask {
+        due: Option<Instant>,
+        task: executor::Task,
+    },
     Stop,
+}
+
+/// The compositor thread's default task runner. cc::Scheduler posts its
+/// BeginImplFrame deadline (an immediate deadline with zero delay) and its
+/// other delayed tasks to the task runner of the thread it runs on
+/// (cc/scheduler/scheduler.cc ScheduleBeginImplFrameDeadline ->
+/// DeadlineTimer on task_runner_), so the task runs on this thread's next
+/// turn. Delivering it through another pool and its timer thread added two
+/// cross-thread wakeups between BeginFrame and draw.
+struct ImplThreadTaskRunner {
+    sender: mpsc::Sender<ImplCommand>,
+}
+impl executor::Executor for ImplThreadTaskRunner {
+    fn execute(&self, task: executor::Task) -> io::Result<()> {
+        self.sender
+            .send(ImplCommand::RunTask { due: None, task })
+            .map_err(|_| io::Error::other("compositor thread stopped"))
+    }
+
+    fn execute_after(&self, delay: Duration, task: executor::Task) -> io::Result<()> {
+        let due = (!delay.is_zero()).then(|| Instant::now() + delay);
+        self.sender
+            .send(ImplCommand::RunTask { due, task })
+            .map_err(|_| io::Error::other("compositor thread stopped"))
+    }
 }
 
 struct WakingExecutor {
@@ -657,7 +689,6 @@ pub(crate) fn spawn(params: Params) -> io::Result<Handle> {
     let impl_source = params.source.clone();
     let impl_frames = params.frames.clone();
     let impl_events = params.events.clone();
-    let impl_executor = threads.compositor_executor.clone();
     let impl_raster_executor = threads.raster_executor.clone();
     let impl_viewport = params.viewport;
     let impl_transparent = params.transparent;
@@ -678,7 +709,6 @@ pub(crate) fn spawn(params: Params) -> io::Result<Handle> {
                     document,
                     impl_viewport,
                     impl_transparent,
-                    impl_executor,
                     impl_raster_executor,
                     impl_source,
                     impl_frames,
@@ -1530,7 +1560,6 @@ fn run_impl(
     document: Document,
     viewport: Viewport,
     transparent: bool,
-    executor: Arc<dyn executor::Executor>,
     raster_executor: Arc<dyn executor::Executor>,
     source: Arc<dyn BeginFrameSource>,
     frames: mpsc::Sender<window_runtime::Command>,
@@ -1542,7 +1571,9 @@ fn run_impl(
     let pump_pending = Arc::new(AtomicBool::new(false));
     let pump_generation = Arc::new(AtomicU64::new(0));
     let compositor_executor: Arc<dyn executor::Executor> = Arc::new(WakingExecutor::new(
-        executor,
+        Arc::new(ImplThreadTaskRunner {
+            sender: self_sender.clone(),
+        }),
         self_sender.clone(),
         pump_pending.clone(),
         pump_generation.clone(),
@@ -1622,31 +1653,75 @@ fn run_impl(
     // BeginFrame, later arrivals cannot overtake that frame. Chromium's
     // CompositorThreadEventQueue similarly closes a batch at BeginFrame.
     let mut tick_due_after_input = false;
+    // Delayed tasks of this thread's task runner, held until due (the
+    // sequence manager's delayed incoming queue for the compositor thread).
+    let mut delayed_tasks: Vec<(Instant, executor::Task)> = Vec::new();
     'commands: loop {
         if queued_commands.is_empty() && input_blocking_commands.is_empty() {
-            let command = if let Some(deadline) = presentation.gestures.NextDebounceDeadline() {
+            let debounce_wait = presentation.gestures.NextDebounceDeadline().map(|deadline| {
                 let now = presentation.input_time(Instant::now());
-                let delay = Duration::from_micros(
+                Duration::from_micros(
                     deadline
                         .ToInternalValue()
                         .saturating_sub(now.ToInternalValue())
                         .max(0) as u64,
-                );
-                match receiver.recv_timeout(delay) {
-                    Ok(command) => command,
-                    Err(mpsc::RecvTimeoutError::Timeout) => ImplCommand::DebounceExpired,
-                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                }
-            } else {
-                let Ok(command) = receiver.recv() else {
-                    break;
-                };
-                command
+                )
+            });
+            let delayed_wait = delayed_tasks
+                .iter()
+                .map(|(due, _)| *due)
+                .min()
+                .map(|due| due.saturating_duration_since(Instant::now()));
+            let wait = match (debounce_wait, delayed_wait) {
+                (Some(debounce), Some(delayed)) => Some(debounce.min(delayed)),
+                (debounce, delayed) => debounce.or(delayed),
             };
-            queued_commands.push_back(command);
+            match wait {
+                Some(wait) => match receiver.recv_timeout(wait) {
+                    Ok(command) => queued_commands.push_back(command),
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        if debounce_wait.is_some_and(|debounce| debounce <= wait) {
+                            queued_commands.push_back(ImplCommand::DebounceExpired);
+                        }
+                    }
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                },
+                None => {
+                    let Ok(command) = receiver.recv() else {
+                        break;
+                    };
+                    queued_commands.push_back(command);
+                }
+            }
         }
         while let Ok(command) = receiver.try_recv() {
             queued_commands.push_back(command);
+        }
+        // Delayed posts wait in this runner's delayed queue; due ones join
+        // the work queue in due order.
+        let ready_at = Instant::now();
+        for command in std::mem::take(&mut queued_commands) {
+            match command {
+                ImplCommand::RunTask {
+                    due: Some(due),
+                    task,
+                } if due > ready_at => delayed_tasks.push((due, task)),
+                command => queued_commands.push_back(command),
+            }
+        }
+        if delayed_tasks.iter().any(|(due, _)| *due <= ready_at) {
+            let (mut due, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut delayed_tasks)
+                .into_iter()
+                .partition(|(due, _)| *due <= ready_at);
+            delayed_tasks = waiting;
+            due.sort_by_key(|(due, _)| *due);
+            queued_commands.extend(
+                due.into_iter()
+                    .map(|(_, task)| ImplCommand::RunTask { due: None, task }),
+            );
+        }
+        if queued_commands.is_empty() && input_blocking_commands.is_empty() {
+            continue;
         }
         let now = presentation.input_time(Instant::now());
         presentation.expire_gesture_debounce(now, &main)?;
@@ -1909,6 +1984,7 @@ fn run_impl(
                 presentation.deliver_input_effects(result.effects, &main);
                 let _ = presentation.flush_frames()?;
             }
+            ImplCommand::RunTask { task, .. } => task(),
             ImplCommand::Reclaim(resources) => {
                 let _impl_trace = browser_tracing::span("compositor", "Impl.Reclaim");
                 presentation.reclaim_resources(resources)?;
