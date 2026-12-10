@@ -168,7 +168,8 @@ fn native_history_retains_window_state_and_restores_host_entry_owners() {
                     .Implementation::<JsValue>()
                     .unwrap()
                     .as_boolean(),
-                Some(true)
+                Some(true),
+                "check returned false: {script}"
             );
         };
         let commits = Rc::new(RefCell::new(Vec::new()));
