@@ -1187,9 +1187,16 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                 // The scrolling-contents view background rect, shared by the
                 // root group and the scrolling canvas record.
                 let view_background_rect = std::cell::OnceCell::new();
+                // view_painter.cc PaintBoxDecorationBackground: the root
+                // element group and the contents-space hit-test data share
+                // `root_element_background_painting_state` (ContentsProperties,
+                // or the root element's state when a separate backdrop is
+                // painted).
+                let mut root_element_background_state = None;
                 if let Some(canvas) = canvas {
                     let background_state =
                         CanvasBackgroundPaintStateFor(self.node, self.fragment_data, &canvas);
+                    root_element_background_state = Some(background_state.clone());
                     let contents = FragmentContentsProperties(self.node, self.fragment_data);
                     let paints_separate_backdrop = !background_state.same_nodes(&contents);
                     let paints_separate_effect = !background_state
@@ -1227,6 +1234,62 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                     );
                 } else {
                     self.PaintRootGroupWithRect(phase, &view_background_rect);
+                }
+                // view_painter.cc PaintBoxDecorationBackground: in the
+                // contents-space pass `paints_hit_test_data` is true, and
+                // after the root groups it records
+                // RecordHitTestData(pixel_snapped_background_rect,
+                // *background_client) (the scrolling background client) in
+                // the root element background state. The LayoutView's opaque
+                // hit-test rect covers the backdrop drawing, so the chunk
+                // that shares the scrolling contents layer stays opaque to hit
+                // testing. The border-box pass keeps only the special-case
+                // record below (records_background_hit_test).
+                if let Some(scroll) = fragment.ViewScrollContainer() {
+                    if let Some(client) =
+                        crate::paint_chunker::DisplayItemClientInfo::from_scrolling_background(
+                            fragment,
+                        )
+                    {
+                        let contents_rect = *view_background_rect.get_or_init(|| {
+                            ViewBackgroundRect(self.node, self.fragment_data, true)
+                        });
+                        let (state, rect) = match root_element_background_state {
+                            Some(state) => {
+                                let rect = ViewBackgroundRectInState(
+                                    self.node,
+                                    self.fragment_data,
+                                    contents_rect,
+                                    &state,
+                                );
+                                (state, rect)
+                            }
+                            None => (
+                                FragmentContentsProperties(self.node, self.fragment_data),
+                                contents_rect,
+                            ),
+                        };
+                        if let Some(rect) = rect {
+                            let id = CanvasBackgroundDisplayItemId(
+                                self.node,
+                                DisplayItemIdType::kDocumentBackground,
+                                0,
+                            );
+                            let _properties =
+                                paint_artifact::ScopedPaintChunkProperties::with_client(
+                                    self.context,
+                                    state,
+                                    id,
+                                    client,
+                                );
+                            self.RecordHitTestDataForClient(
+                                paint_info,
+                                rect,
+                                scroll.scrolling_background_client_id,
+                                client,
+                            );
+                        }
+                    }
                 }
             }
             let composites_fixed_background = UsesCompositedFixedBackground(self.node, self.fragment_data);
