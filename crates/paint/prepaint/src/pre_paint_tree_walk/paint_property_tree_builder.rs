@@ -389,11 +389,16 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
             inherited.directly_composited_container_paint_offset_subpixel_delta,
         );
         if style.is_some() && HasSupportedDirectCompositingReasons(fragment) {
+            // paint_property_tree_builder.cc UpdateForPaintOffsetTranslation:
+            // `context_.current.paint_offset - context_.old_paint_offset`,
+            // both LOCAL below the PaintOffsetTranslation (which resets the
+            // flat-to-property delta, so the flat remainder is local here).
             geometry.directly_composited_container_paint_offset_subpixel_delta =
                 if geometry.applies_paint_offset_translation && old_had_paint_offset_translation {
+                    let current = super::LayoutUnitPaintOffset(geometry.paint_offset);
                     old_paint_offset.map_or_else(Offset::default, |old| Offset {
-                        x: geometry.paint_offset.x - old.x,
-                        y: geometry.paint_offset.y - old.y,
+                        x: current.x - old.x,
+                        y: current.y - old.y,
                     })
                 } else {
                     Offset::default()
@@ -402,18 +407,6 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
         let paint_space_origin = geometry.paint_space_origin;
         node.absolute_offset = geometry.absolute_offset;
         node.paint_offset = geometry.paint_offset;
-        // cpp: FragmentPaintPropertyTreeBuilder::UpdateForObjectLocation.
-        // An ancestor can move this object without dirtying its local Layout
-        // geometry. Admit paint invalidation after resolving the inherited
-        // offset, before the invalidator decides whether to reuse its drawing.
-        if old_paint_offset.is_some_and(|old| old != node.paint_offset) {
-            node.fragment
-                .as_mut()
-                .expect("property builder must retain its fragment")
-                
-                .pre_paint_invalidation
-                .should_check_for_paint_invalidation = true;
-        }
         node.directly_composited_container_paint_offset_subpixel_delta =
             geometry.directly_composited_container_paint_offset_subpixel_delta;
         node.pixel_snap_scale = document_resources
@@ -783,11 +776,18 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
             node.applies_backdrop_filter = !fragment.GetLayoutObject().is_some_and(LayoutObject::IsPrintingForLayout)
                 && (!authored_backdrop_filters.is_empty() || backdrop_filter_has_reference);
             if !authored_mask_images.is_empty() {
+                // Resolved at the LOCAL paint offset (local = flat +
+                // paint_snap_offset), the space CSSMaskPainter /
+                // SVGMaskPainter paint in under the mask's chunk state; the
+                // pixel snapping is then plain local snapping.
                 node.mask_layers = ResolveMaskLayers(
                     fragment,
                     document_resources.map(|resources| &**resources),
-                    node.paint_offset,
-                    property_space_delta,
+                    Offset {
+                        x: node.paint_offset.x + property_space_delta.x,
+                        y: node.paint_offset.y + property_space_delta.y,
+                    },
+                    Offset::default(),
                     node.pixel_snap_scale,
                     &authored_mask_images,
                 );
@@ -1182,9 +1182,10 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                     // FloatRoundedRect(ToEnclosingRect(combined_clip)).  Using
                     // the fractional bounds directly clips the first content
                     // row/column before the mask source is composited.
+                    // `mask_bounds` is already LOCAL (ResolvedMaskClipRect).
                     rect: Some(EnclosingMaskClipRectInPropertySpace(
                         mask_bounds,
-                        property_space_delta,
+                        Offset::default(),
                     )),
                     radii: PaintCornerRadii::default(),
                     clip_path: None,
@@ -1996,12 +1997,30 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                         | style_values::EDisplay::kInlineGridLanes
                 )
             });
-        let svg_view_box = SvgTransformToPixelSnappedBorderBox(
+        // SVGRootPainter::TransformToPixelSnappedBorderBox(paint_offset) with
+        // the LOCAL context_.current.paint_offset: the ReplacedContentTransform
+        // node's matrix (paint_property_tree_builder.cc UpdateReplacedContentTransform).
+        let svg_view_box_local = SvgTransformToPixelSnappedBorderBox(
             fragment,
-            node.paint_offset,
-            node.paint_snap_offset,
+            Offset {
+                x: node.paint_offset.x + property_space_delta.x,
+                y: node.paint_offset.y + property_space_delta.y,
+            },
             node.pixel_snap_scale,
         );
+        // Not Chromium: the same matrix in the flat replay space, for the
+        // flat transform list and the children's leading SVG matrix
+        // (local = flat + paint_snap_offset).
+        let svg_view_box = svg_view_box_local.map(|matrix| {
+            if property_space_delta.x == 0.0 && property_space_delta.y == 0.0 {
+                matrix
+            } else {
+                MultiplyTransforms(
+                    &TranslationTransform(-property_space_delta.x, -property_space_delta.y),
+                    &matrix,
+                )
+            }
+        });
         let mut child_properties = node.properties.clone();
         let mut child_transforms: Vec<TransformMatrix> = node.transforms.to_vec();
         let preserves_3d = style.is_some_and(ComputedStyle::Preserves3D);
@@ -2067,7 +2086,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
         // Chromium inserts ReplacedContentTransform after Perspective and
         // before ScrollTranslation, so the content transform scrolls with the
         // replaced element rather than wrapping its scroll node.
-        if let Some(matrix) = svg_view_box {
+        if let Some(matrix) = svg_view_box_local {
             let id = self.walk.RegisterProperty(fragment, PaintPropertyRole::ReplacedContentTransform);
             child_properties.nodes.transform = self.UpdateTransformProperty(TransformPaintPropertyNode::new(Default::default(), id, paint_artifact::paint_property_tree::TransformPaintPropertyNodeState {
                 compositor: TransformCompositorState(
@@ -2200,6 +2219,18 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                         <= 1e-6),
             "local PaintOffset must be the flat offset moved into property space"
         );
+        // cpp: FragmentPaintPropertyTreeBuilder::UpdateForObjectLocation
+        // (paint_property_tree_builder.cc:4143-4168). An ancestor can move
+        // this object without dirtying its local Layout geometry: a LOCAL
+        // FragmentData::PaintOffset() change admits paint invalidation before
+        // the invalidator decides whether to reuse its drawing.
+        if old_paint_offset.is_some_and(|old| old != node.LocalPaintOffset()) {
+            node.fragment
+                .as_mut()
+                .expect("property builder must retain its fragment")
+                .pre_paint_invalidation
+                .should_check_for_paint_invalidation = true;
+        }
         self.WriteFragmentData(local_paint_offset, &node.properties.nodes);
         // The slots this object's build registered, and the maximum change
         // their in-place updates reported.

@@ -722,17 +722,26 @@ impl PaintTreeNode<'_> {
         self.fragment = Some(ResidentFragment::Fixture(Box::new(source.clone())));
     }
 
-    /// Exact resolved flat-space source of ObjectPaintProperties::MaskClip.
-    /// The property node adds paint_snap_offset; flat replay uses this same
-    /// source rectangle before that projection, avoiding round-trip drift.
+    /// Exact resolved source of ObjectPaintProperties::MaskClip, LOCAL to
+    /// the occurrence's LocalBorderBox transform (the exact local paint
+    /// offset, flat + paint_snap_offset, with the local `mask_layers`). The
+    /// property node encloses this same rect; SVGMaskPainter reads it
+    /// unenclosed, avoiding round-trip drift.
     pub fn ResolvedMaskClipRect(&self) -> Option<PaintRect> {
-        ResolveFlatMaskClipRect(self.fragment.as_deref()?, self.paint_offset, &self.mask_layers)
+        ResolveFlatMaskClipRect(
+            self.fragment.as_deref()?,
+            Offset {
+                x: self.paint_offset.x + self.paint_snap_offset.x,
+                y: self.paint_offset.y + self.paint_snap_offset.y,
+            },
+            &self.mask_layers,
+        )
     }
 }
 
-/// The flat-space source rect of ObjectPaintProperties::MaskClip for an
-/// occurrence at the flat `paint_offset` with its resolved `mask_layers`
-/// (PaintTreeNode::ResolvedMaskClipRect).
+/// The source rect of ObjectPaintProperties::MaskClip for an occurrence at
+/// `paint_offset` with its resolved `mask_layers`, both in one space (the
+/// local space since S7.C; PaintTreeNode::ResolvedMaskClipRect).
 pub fn ResolveFlatMaskClipRect(
     fragment: &FragmentPaintData,
     paint_offset: Offset,
@@ -1192,13 +1201,13 @@ pub fn SvgViewBoxTransform(fragment: &FragmentPaintData) -> Option<TransformMatr
 
 // Source: core/paint/svg_root_painter.cc:22-65,
 // SVGRootPainter::PixelSnappedSize/TransformToPixelSnappedBorderBox. The
-// caller supplies context_.current.paint_offset after PaintOffsetTranslation,
-// so this consumes only the retained subpixel accumulation. DOM geometry uses
-// SvgViewBoxTransform above and intentionally remains unsnapped.
+// caller supplies context_.current.paint_offset after PaintOffsetTranslation
+// (LOCAL to the svg root's LocalBorderBox transform), so this consumes only
+// the retained subpixel accumulation. DOM geometry uses SvgViewBoxTransform
+// above and intentionally remains unsnapped.
 pub fn SvgTransformToPixelSnappedBorderBox(
     fragment: &FragmentPaintData,
     paint_offset: Offset,
-    paint_snap_offset: Offset,
     pixel_snap_scale: f64,
 ) -> Option<TransformMatrix> {
     if fragment.paint.SourceKind() != NodeKind::kSvgRoot {
@@ -1212,14 +1221,13 @@ pub fn SvgTransformToPixelSnappedBorderBox(
     };
     // Chromium snaps this rect after effective zoom/device scale has entered
     // layout coordinates. Rechrom retains CSS paint coordinates, so project
-    // through the same artifact-to-device scale and property-space offset as
-    // every other pixel-snapped paint rect before returning to local space.
-    let snap = |value: f64, offset: f64| SnapToPixel(value + offset, pixel_snap_scale) - offset;
-    let snapped_x = snap(paint_offset.x, paint_snap_offset.x);
-    let snapped_y = snap(paint_offset.y, paint_snap_offset.y);
-    let snap_size = |size: f64, location: f64, offset: f64| {
-        let mut snapped = SnapToPixel(location + offset + size, pixel_snap_scale)
-            - SnapToPixel(location + offset, pixel_snap_scale);
+    // through the same artifact-to-device scale as every other pixel-snapped
+    // paint rect.
+    let snapped_x = SnapToPixel(paint_offset.x, pixel_snap_scale);
+    let snapped_y = SnapToPixel(paint_offset.y, pixel_snap_scale);
+    let snap_size = |size: f64, location: f64| {
+        let mut snapped = SnapToPixel(location + size, pixel_snap_scale)
+            - SnapToPixel(location, pixel_snap_scale);
         // foundation/blink_geometry/geometry/layout_unit.h:807-815.
         // Keep a non-trivial LayoutUnit extent from disappearing when both
         // edges round to the same CSS pixel.
@@ -1228,8 +1236,8 @@ pub fn SvgTransformToPixelSnappedBorderBox(
         }
         snapped
     };
-    let snapped_width = snap_size(fragment.ViewSize().width, paint_offset.x, paint_snap_offset.x);
-    let snapped_height = snap_size(fragment.ViewSize().height, paint_offset.y, paint_snap_offset.y);
+    let snapped_width = snap_size(fragment.ViewSize().width, paint_offset.x);
+    let snapped_height = snap_size(fragment.ViewSize().height, paint_offset.y);
     let mut offset_to_border_box = TranslationTransform(snapped_x, snapped_y);
     if fragment.ViewSize().width != 0.0 && fragment.ViewSize().height != 0.0 {
         let scale = if viewport.is_document_element {
@@ -4285,8 +4293,10 @@ fn OwnPhaseNeeds(fragment: &FragmentPaintData, is_paint_layer: bool) -> PhaseNee
 /// and the existing ObjectPaintProperties nodes the same way).
 struct PreviousVisit {
     record: PrePaintWalkRecord,
-    /// The exact flat paint offset (PaintInvalidator's old paint offset).
-    flat_paint_offset: Offset,
+    /// FragmentData::PaintOffset(), LOCAL to the LocalBorderBox transform
+    /// (PaintInvalidator's `context_.old_paint_offset`,
+    /// paint_invalidator.cc:55-75).
+    paint_offset: Offset,
     had_paint_offset_translation: bool,
     self_cull_rect: Option<PaintRect>,
     contents_cull_rect: Option<PaintRect>,
@@ -4316,7 +4326,7 @@ impl PreviousVisit {
         let properties = data.PaintProperties();
         Self {
             record,
-            flat_paint_offset: flat.paint_offset,
+            paint_offset: FragmentPaintOffset(data),
             had_paint_offset_translation: properties
                 .is_some_and(|properties| properties.PaintOffsetTranslation().is_some()),
             self_cull_rect,
@@ -4336,6 +4346,38 @@ impl PreviousVisit {
             }),
             gap_rules: data.PreviousGapRules().cloned(),
         }
+    }
+}
+
+/// FragmentData::PaintOffset() (fragment_data.h:32-38) as an Offset: the
+/// LayoutUnit offset LOCAL to the occurrence's LocalBorderBox transform.
+pub(crate) fn FragmentPaintOffset(data: &PrePaintFragmentData) -> Offset {
+    let offset = data.PaintOffset();
+    Offset {
+        x: offset.left.ToDouble(),
+        y: offset.top.ToDouble(),
+    }
+}
+
+/// The LayoutUnit form PaintPropertyTreeBuilder::WriteFragmentData stores
+/// (`SetPaintOffset(context_.current.paint_offset)`) of an exact offset, so
+/// the invalidators compare values in FragmentData::PaintOffset()'s units.
+pub(crate) fn LayoutUnitPaintOffset(offset: Offset) -> Offset {
+    Offset {
+        x: foundation::LayoutUnit::FromDoubleRound(offset.x).ToDouble(),
+        y: foundation::LayoutUnit::FromDoubleRound(offset.y).ToDouble(),
+    }
+}
+
+impl PaintTreeNode<'_> {
+    /// The LOCAL FragmentData::PaintOffset() this node's build writes: the
+    /// flat offset carried into the local border box transform space
+    /// (local = flat + paint_snap_offset), in LayoutUnits.
+    pub(crate) fn LocalPaintOffset(&self) -> Offset {
+        LayoutUnitPaintOffset(Offset {
+            x: self.paint_offset.x + self.paint_snap_offset.x,
+            y: self.paint_offset.y + self.paint_snap_offset.y,
+        })
     }
 }
 
@@ -4675,11 +4717,12 @@ fn AutoDarkModeStateIsCurrent(fragment: &FragmentPaintData, inherited_paused: bo
 
 /// Stores `inherited_paused` on the occurrence (GraphicsContext state the
 /// painters read with the live style, FragmentPaintData::AutoDarkModePaused)
-/// and returns the state its children inherit.
+/// and returns the state its children inherit. `paint_offset` is the
+/// occurrence's FragmentData::PaintOffset(), LOCAL to its LocalBorderBox
+/// transform (svg_root_painter.cc snaps the box in that space).
 fn ApplyAutoDarkModeState(
     fragment: &mut FragmentPaintData,
     paint_offset: Offset,
-    paint_snap_offset: Offset,
     resources: Option<&Arc<PaintResources>>,
     inherited_paused: bool,
 ) -> bool {
@@ -4690,14 +4733,13 @@ fn ApplyAutoDarkModeState(
         let scale = resources
             .map_or(1.0, |resources| resources.ArtifactToDeviceScale())
             .max(f64::MIN_POSITIVE);
-        let snapped = PixelSnappedRectInPropertySpace(
+        let snapped = PixelSnappedRect(
             &PaintRect {
                 x: paint_offset.x,
                 y: paint_offset.y,
                 width: fragment.ViewSize().width,
                 height: fragment.ViewSize().height,
             },
-            paint_snap_offset,
             scale,
         );
         let layout_zoom = resources
@@ -4720,18 +4762,15 @@ fn PropagateAutoDarkModeOverCursor(cursor: PaintFragmentCursor<'_>, inherited_pa
     if AutoDarkModeStateIsCurrent(cursor.PaintData(), inherited_paused) {
         return;
     }
-    let (paint_offset, paint_snap_offset) = cursor
+    let paint_offset = cursor
         .PrePaintData::<PrePaintFragmentData>()
-        .map_or((Offset::default(), Offset::default()), |data| {
-            (data.FlatReplay().paint_offset, data.FlatReplay().paint_snap_offset)
-        });
+        .map_or(Offset::default(), FragmentPaintOffset);
     // SAFETY: PrePaint is the single lifecycle writer of the walked source;
     // no reference into this payload is live.
     let fragment = unsafe { cursor.PaintDataMut() };
     let child_paused = ApplyAutoDarkModeState(
         fragment,
         paint_offset,
-        paint_snap_offset,
         cursor.DocumentResources(),
         inherited_paused,
     );
@@ -5322,7 +5361,7 @@ impl PrePaintTreeWalk {
             .PrePaintData::<PrePaintFragmentData>()
             .filter(|data| data.WasWalked())
             .map(|data| PreviousVisit::Of(data, ctx.old_parent_contents_cull));
-        let old_paint_offset = previous.as_ref().map(|previous| previous.flat_paint_offset);
+        let old_paint_offset = previous.as_ref().map(|previous| previous.paint_offset);
         let old_self_cull_rect = previous.as_ref().map(|previous| previous.self_cull_rect);
         let old_contents_cull_rect = previous.as_ref().map(|previous| previous.contents_cull_rect);
         // PaintLayer::PreviousPaintResult (paint_layer.h:400-405), written by
@@ -5526,10 +5565,14 @@ impl PrePaintTreeWalk {
         self.stats.invalidation_nodes +=
             (needs_invalidation_after_properties && !should_run_invalidation) as usize;
         let should_run_invalidation = needs_invalidation_after_properties;
+        // The invalidators compare FragmentData::PaintOffset() values: the
+        // previous and this build's LOCAL offsets (paint_invalidator.cc:
+        // 55-75; the drawings they keep or invalidate are recorded at it).
+        let new_paint_offset = node.LocalPaintOffset();
         let old_paint_offset = PaintInvalidator::UpdateFromTreeBuilderContext(
             node.directly_composited_container_paint_offset_subpixel_delta,
             old_paint_offset,
-            node.paint_offset,
+            new_paint_offset,
         );
         // The invalidators read the previous box geometry from the source
         // LayoutBox (PreviousBoxGeometry); no previous fragment is retained.
@@ -5539,11 +5582,10 @@ impl PrePaintTreeWalk {
                 &fragment,
                 None,
                 old_paint_offset,
-                node.paint_offset,
+                new_paint_offset,
             );
         if should_run_invalidation {
             let old_gap_rules = previous.as_ref().and_then(|previous| previous.gap_rules.clone());
-            let new_paint_offset = node.paint_offset;
             self.InvalidatePaintForVisit(
                 fragment,
                 node.fragment
@@ -5621,14 +5663,12 @@ impl PrePaintTreeWalk {
             }
         }
         let child_auto_dark_mode_paused = {
-            let paint_offset = node.paint_offset;
-            let paint_snap_offset = node.paint_snap_offset;
+            let paint_offset = node.LocalPaintOffset();
             ApplyAutoDarkModeState(
                 node.fragment
                     .as_deref_mut()
                     .expect("PrePaint node must own a fragment"),
                 paint_offset,
-                paint_snap_offset,
                 cursor.DocumentResources(),
                 ctx.auto_dark_mode_paused,
             )
@@ -6050,15 +6090,16 @@ impl PrePaintTreeWalk {
         fragment
             .paint
             .UpdateSourcePaintLayerDescendantDependentFlags();
-        let (record, paint_offset, paint_snap_offset, old_children_contents_cull, old_gap_rules) = {
+        let (record, paint_offset, local_paint_offset, old_children_contents_cull, old_gap_rules) = {
             let data = cursor
                 .PrePaintData::<PrePaintFragmentData>()
                 .expect("a clean visit has FragmentData");
             let flat = data.FlatReplay();
             (
                 *data.WalkRecord(),
+                // The flat offset the builder context hands the children.
                 flat.paint_offset,
-                flat.paint_snap_offset,
+                FragmentPaintOffset(data),
                 Some(StoredCullRects(data, ctx.old_parent_contents_cull).1),
                 if invalidate {
                     data.PreviousGapRules().cloned()
@@ -6098,8 +6139,8 @@ impl PrePaintTreeWalk {
                 fragment,
                 &mut owner,
                 old_gap_rules.as_deref(),
-                Some(paint_offset),
-                paint_offset,
+                Some(local_paint_offset),
+                local_paint_offset,
                 invalidation_context,
             );
         }
@@ -6110,8 +6151,7 @@ impl PrePaintTreeWalk {
         self.stats.profile_invalidation_ns += ProfileNs(t_admitted, t_invalidated);
         let child_auto_dark_mode_paused = ApplyAutoDarkModeState(
             &mut owner,
-            paint_offset,
-            paint_snap_offset,
+            local_paint_offset,
             cursor.DocumentResources(),
             ctx.auto_dark_mode_paused,
         );
@@ -7225,9 +7265,20 @@ impl PrePaintTreeWalk {
         for occurrences in groups.into_values() {
             let mut outline_rects = Vec::new();
             for occurrence in &occurrences {
+                // The occurrence's exact LOCAL paint offset (flat +
+                // paint_snap_offset): the united rects are painted in the
+                // first occurrence's LocalBorderBox transform space, as
+                // LayoutInline::OutlineRects are relative to its
+                // FragmentData::PaintOffset().
                 let paint_offset = occurrence
                     .PrePaintData::<PrePaintFragmentData>()
-                    .map_or(Offset::default(), |data| data.FlatReplay().paint_offset);
+                    .map_or(Offset::default(), |data| {
+                        let flat = data.FlatReplay();
+                        Offset {
+                            x: flat.paint_offset.x + flat.paint_snap_offset.x,
+                            y: flat.paint_offset.y + flat.paint_snap_offset.y,
+                        }
+                    });
                 AppendSelfOutlineRects(occurrence.PaintData(), paint_offset, &mut outline_rects);
             }
             let united: Option<Arc<[PaintRect]>> =
@@ -8422,7 +8473,7 @@ mod tests {
         let paint_offset = Offset { x: 0.0, y: 0.5 };
 
         let inline =
-            SvgTransformToPixelSnappedBorderBox(&fragment, paint_offset, Offset::default(), 1.0)
+            SvgTransformToPixelSnappedBorderBox(&fragment, paint_offset, 1.0)
                 .unwrap();
         assert_eq!(inline.values[12], 0.0);
         assert_eq!(inline.values[13], 1.0);
@@ -8436,7 +8487,7 @@ mod tests {
             .unwrap()
             .is_document_element = true;
         let document =
-            SvgTransformToPixelSnappedBorderBox(&fragment, paint_offset, Offset::default(), 1.0)
+            SvgTransformToPixelSnappedBorderBox(&fragment, paint_offset, 1.0)
                 .unwrap();
         assert_eq!(document.values[12], 0.0);
         assert_eq!(document.values[13], 1.0);
@@ -8463,7 +8514,6 @@ mod tests {
         let uniform = SvgTransformToPixelSnappedBorderBox(
             &fragment,
             Offset::default(),
-            Offset::default(),
             1.0,
         )
         .unwrap();
@@ -8476,7 +8526,6 @@ mod tests {
         };
         let nonuniform = SvgTransformToPixelSnappedBorderBox(
             &fragment,
-            Offset::default(),
             Offset::default(),
             1.0,
         )
@@ -8498,22 +8547,18 @@ mod tests {
         let transform = SvgTransformToPixelSnappedBorderBox(
             &fragment,
             Offset { x: 0.0, y: 1314.5 },
-            Offset::default(),
             2.0,
         )
         .unwrap();
 
         assert_eq!(transform.values[13], 1314.5);
 
-        let property_space = SvgTransformToPixelSnappedBorderBox(
-            &fragment,
-            Offset { x: 0.3, y: 0.3 },
-            Offset { x: 0.1, y: 0.1 },
-            2.0,
-        )
-        .unwrap();
-        assert_eq!(property_space.values[12], 0.4);
-        assert_eq!(property_space.values[13], 0.4);
+        // The LOCAL paint offset snaps in device space.
+        let property_space =
+            SvgTransformToPixelSnappedBorderBox(&fragment, Offset { x: 0.4, y: 0.4 }, 2.0)
+                .unwrap();
+        assert_eq!(property_space.values[12], 0.5);
+        assert_eq!(property_space.values[13], 0.5);
 
         fragment.size.width = 0.04;
         fragment
@@ -8524,7 +8569,6 @@ mod tests {
             .is_document_element = true;
         let tiny_document = SvgTransformToPixelSnappedBorderBox(
             &fragment,
-            Offset::default(),
             Offset::default(),
             2.0,
         )
