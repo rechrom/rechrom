@@ -7740,10 +7740,49 @@ fn FixedBackgroundPositioningArea(node: PaintObject<'_, '_>) -> Option<PaintRect
     let resources = node.DocumentResources()?;
     let viewport = resources.viewport?;
     let zoom = resources.layout_zoom_factor.max(f64::MIN_POSITIVE);
-    // GeometryMapper maps the viewport origin into the current transform
-    // space. As in Chromium, the viewport size remains in LayoutZoomFactor
-    // coordinates; the root transform subsequently affects the fixed image.
-    // The flat list stops at each object ScrollTranslation; the viewport
+    let size = paint_input_types::layout_input::Size {
+        width: viewport.size.width as f64 * zoom,
+        height: viewport.size.height as f64 * zoom,
+    };
+    // Source: box_background_paint_context.cc FixedAttachmentPositioningArea.
+    // GeometryMapper::SourceToDestinationProjection maps the viewport origin
+    // from the frame viewport's transform space into the painting chunk's
+    // (the occurrence's LocalBorderBoxProperties transform, whose LOCAL
+    // space the background records in). As in Chromium, the viewport size
+    // remains in LayoutZoomFactor coordinates; the root transform
+    // subsequently affects the fixed image.
+    if paint_painter_base::paint_object::CurrentPaintSpace()
+        == paint_painter_base::paint_object::PaintSpace::Local
+    {
+        if let (Some(viewport_transform), Some(local_state)) = (
+            node.FixedBackgroundViewportTransform(),
+            node.FragmentData()
+                .and_then(PrePaintFragmentData::LocalBorderBoxPropertiesRef),
+        ) {
+            let local_transform = &local_state.transform;
+            let projection = paint_artifact::geometry_mapper::SourceToDestinationProjection(
+                &viewport_transform,
+                local_transform,
+            )?;
+            let origin = MapRectWithTransforms(
+                PaintRect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 0.0,
+                    height: 0.0,
+                },
+                std::slice::from_ref(&projection),
+                false,
+            )?;
+            return Some(PaintRect {
+                x: origin.x,
+                y: origin.y,
+                width: size.width,
+                height: size.height,
+            });
+        }
+    }
+    // Flat shadow space: the flat list stops at each object ScrollTranslation; the viewport
     // origin is mapped through their live values, and the scroll anchor is
     // read from the same live nodes (PaintObject::scroll_offset).
     let mapped_origin = MapRectWithTransforms(
@@ -7759,8 +7798,8 @@ fn FixedBackgroundPositioningArea(node: PaintObject<'_, '_>) -> Option<PaintRect
     Some(PaintRect {
         x: mapped_origin.x + node.scroll_offset().x,
         y: mapped_origin.y + node.scroll_offset().y,
-        width: viewport.size.width as f64 * zoom,
-        height: viewport.size.height as f64 * zoom,
+        width: size.width,
+        height: size.height,
     })
 }
 

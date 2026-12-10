@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 pub mod drag_image;
+mod s7_local_shadow;
 
 // Immutable resource catalog retained by compositor PaintRecord leases.
 pub use paint_input_types::PaintResources;
@@ -870,6 +871,20 @@ fn RecordPaint(
     let drag_caret_geometry = editing
         .drag_caret
         .and_then(|state| state.native.map(|native| native.local_rect()));
+    // S7.C verification (RECHROM_S7_LOCAL_SHADOW): a cache-less Flat pass
+    // first, so the production pass below writes the PaintLayer paint
+    // results last.
+    let flat_shadow = paint_painter_base::paint_object::LocalShadowEnabled().then(|| {
+        s7_local_shadow::RecordFlatShadow(
+            pre_paint,
+            fragments,
+            editing.clone(),
+            caret_geometry,
+            drag_caret_geometry,
+            foreign_layers,
+            painters,
+        )
+    });
     let mut paint_context = PaintContext::WithEditingAndPersistentCache(
         &mut output,
         editing,
@@ -989,6 +1004,9 @@ fn RecordPaint(
     );
     EmitS7PaintEvidence();
     drop(context);
+    if let Some(flat_shadow) = &flat_shadow {
+        s7_local_shadow::CompareWithFlatShadow(&output, flat_shadow);
+    }
     // Source: PaintController::CommitNewDisplayItems and
     // PaintController::AppendSubsequenceByMoving. Cached chunks and display
     // items keep references to the live ObjectPaintProperties nodes, which

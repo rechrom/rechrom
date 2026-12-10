@@ -14,8 +14,11 @@
 //! Every value is read from the owner Chromium reads: the cursor and its
 //! LayoutObject / PaintLayer / DocumentResources, the FragmentData
 //! (PaintOffset, ObjectPaintProperties slots, LocalBorderBoxProperties,
-//! PaintLayer cull rects) and, for Rechrom's flat replay stream only, the
-//! FragmentData's `FlatReplayData`. The paint walk builds each one with
+//! PaintLayer cull rects) and, for the Rechrom-only sidecar values
+//! (outline groups, resolved masks, non-layer cull rects) and the Flat
+//! shadow space (`PaintSpace`), the FragmentData's `FlatReplayData`.
+//! Painters record in the LOCAL property space by default, as Chromium's
+//! do. The paint walk builds each one with
 //! `FromCursor(cursor, walk)` (or `ResolvedFragment::Object`). Unit tests
 //! build hand-made objects with `Fixture(node)`: a PrePaint node without
 //! FragmentData, every value read from the node's own copy.
@@ -191,6 +194,66 @@ pub fn LogicalPaintChildren<'a>(cursor: PaintFragmentCursor<'a>) -> Vec<Resolved
     children
 }
 
+/// The coordinate space painters record in (S7 local-space design, C1).
+///
+/// `Local` is Chromium's: every painter draws at FragmentData::PaintOffset,
+/// LOCAL to the chunk's LocalBorderBoxProperties transform
+/// (fragment_data.h:32-38), and DrawingRecorder visual rects, chunk bounds and
+/// hit-test rects live in the chunk's transform space (drawing_recorder.cc).
+/// `Flat` is the retired flat replay space (local moved back by
+/// FlatReplayData's `paint_snap_offset`); it is kept only for the shadow
+/// comparison pass (`RECHROM_S7_LOCAL_SHADOW`) until the flat accessors are
+/// deleted.
+///
+/// Not Chromium: a recording-scoped mode in place of a PaintWalkContext
+/// field, so nested PaintRecordBuilder recordings and every PaintObject a
+/// painter builds through the cursor alone follow the walk's space.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PaintSpace {
+    Flat,
+    Local,
+}
+
+thread_local! {
+    static PAINT_SPACE: Cell<PaintSpace> = const { Cell::new(PaintSpace::Local) };
+}
+
+/// The space the current recording paints in (Local unless a
+/// `ScopedPaintSpace` selected Flat).
+#[inline]
+pub fn CurrentPaintSpace() -> PaintSpace {
+    PAINT_SPACE.with(Cell::get)
+}
+
+/// Selects the recording space for one paint walk; restores the previous one
+/// on drop.
+pub struct ScopedPaintSpace {
+    previous: PaintSpace,
+}
+
+impl ScopedPaintSpace {
+    pub fn new(space: PaintSpace) -> Self {
+        Self {
+            previous: PAINT_SPACE.with(|cell| cell.replace(space)),
+        }
+    }
+}
+
+impl Drop for ScopedPaintSpace {
+    fn drop(&mut self) {
+        PAINT_SPACE.with(|cell| cell.set(self.previous));
+    }
+}
+
+/// Whether the shadow comparison is enabled: the paint facade then records a
+/// second, cache-less pass in the other space and compares the two.
+pub fn LocalShadowEnabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        std::env::var_os("RECHROM_S7_LOCAL_SHADOW").is_some_and(|value| value != "0")
+    })
+}
+
 /// The paint traversal state of one painted occurrence that Chromium keeps
 /// outside FragmentData: PaintInfo's cull rect as the paint parent's
 /// ScopedBoxContentsPaintState left it (paint_info.h GetCullRect,
@@ -337,9 +400,10 @@ impl<'n, 'f> PaintObject<'n, 'f> {
         data.HasPropertyRole(role)
     }
 
-    /// A clip slot's rect and radii in the flat replay space. The builder
-    /// placed the flat rect into the node's property space by adding the
-    /// paint_snap_offset (PropertySpaceRect); remove it again.
+    /// A clip slot's rect and radii in the recording space: the node's own
+    /// property-space rect (Local, Chromium's ClipPaintPropertyNode
+    /// PaintClipRect), or, in the Flat shadow space, moved back by the
+    /// paint_snap_offset the builder added (PropertySpaceRect).
     fn FlatSlotClip(self, clip: &ClipPaintPropertyNode) -> Option<(PaintRect, PaintCornerRadii)> {
         let delta = self.paint_snap_offset();
         with_access(|access| {
@@ -385,12 +449,21 @@ impl<'n, 'f> PaintObject<'n, 'f> {
     }
 
     // -----------------------------------------------------------------
-    // Paint offset and snapping in the flat replay space.
+    // Paint offset and snapping in the recording space (PaintSpace).
     // -----------------------------------------------------------------
 
-    /// FragmentData::PaintOffset() in the flat replay space: the LOCAL
-    /// offset (fragment_data.h:32-38, LayoutUnit-rounded) moved back by the
+    /// FragmentData::PaintOffset() (fragment_data.h:32-38) in the recording
+    /// space: the LOCAL offset (LayoutUnit-rounded) in PaintSpace::Local, the
+    /// offset every painter draws at in Chromium (ScopedPaintState::
+    /// PaintOffset). In the Flat shadow space it is moved back by the
     /// flat-to-property delta `paint_snap_offset`.
+    pub fn PaintOffset(self) -> Offset {
+        self.FlatPaintOffsetOf(self.data)
+    }
+
+    /// The recording-space paint offset (`PaintOffset`). The name is kept
+    /// for the callers of the flat replay era; it is LOCAL unless the Flat
+    /// shadow space is selected.
     pub fn FlatPaintOffset(self) -> Offset {
         self.FlatPaintOffsetOf(self.data)
     }
@@ -398,7 +471,15 @@ impl<'n, 'f> PaintObject<'n, 'f> {
     /// FlatPaintOffset with this occurrence's FragmentData already resolved.
     pub fn FlatPaintOffsetOf(self, data: Option<&PrePaintFragmentData>) -> Offset {
         let Some(data) = data else {
-            return self.fixture.map_or_else(Offset::default, |node| node.paint_offset);
+            return self.fixture.map_or_else(Offset::default, |node| {
+                match CurrentPaintSpace() {
+                    PaintSpace::Flat => node.paint_offset,
+                    PaintSpace::Local => Offset {
+                        x: node.paint_offset.x + node.paint_snap_offset.x,
+                        y: node.paint_offset.y + node.paint_snap_offset.y,
+                    },
+                }
+            });
         };
         let local = data.PaintOffset();
         let delta = self.paint_snap_offset();
@@ -432,8 +513,8 @@ impl<'n, 'f> PaintObject<'n, 'f> {
     }
 
     /// DrawingRecorder bounds are enclosed in property space, where Chromium
-    /// encloses the local rect, and returned in the flat replay space of the
-    /// recorded ops (see FlatPaintOffset).
+    /// encloses the local rect (ToEnclosingRect, drawing_recorder.cc), and
+    /// returned in the recording space of the ops (see PaintOffset).
     pub fn EnclosingRect(self, rect: PaintRect) -> PaintRect {
         EnclosingRectInPropertySpace(rect, self.paint_snap_offset())
     }
@@ -834,8 +915,20 @@ impl<'n, 'f> PaintObject<'n, 'f> {
     // replay stream only; Chromium paints in the local property space.
     // -----------------------------------------------------------------
 
-    /// Flat-to-property-space delta of the paint offset.
+    /// The recording-space-to-property-space delta of the paint offset:
+    /// zero in PaintSpace::Local (painters record in the property space
+    /// itself, as Chromium), FlatReplayData's flat-to-property delta in the
+    /// Flat shadow space. Every snap, enclose and recorder visual-rect
+    /// conversion reads it, so the space switch is this one accessor.
     pub fn paint_snap_offset(self) -> Offset {
+        match CurrentPaintSpace() {
+            PaintSpace::Local => Offset::default(),
+            PaintSpace::Flat => self.FlatToLocalDelta(),
+        }
+    }
+    /// FlatReplayData's flat-to-property delta whatever the recording space
+    /// (local = flat + delta).
+    pub fn FlatToLocalDelta(self) -> Offset {
         let Some(flat) = self.Flat() else {
             return self.fixture.map_or_else(Offset::default, |node| node.paint_snap_offset);
         };
@@ -889,8 +982,42 @@ impl<'n, 'f> PaintObject<'n, 'f> {
         data.LocalBorderBoxPropertiesRef()
             .map_or_else(Offset::default, |state| FlatScrollAnchor(&state.transform))
     }
+    /// The frame viewport's transform space in which background-attachment:
+    /// fixed is positioned (BoxBackgroundPaintContext's
+    /// FixedAttachmentPositioningArea maps the viewport origin from the
+    /// LayoutView's transform space into the painting chunk's): the
+    /// LayoutView transform PrePaint recorded for a composited fixed
+    /// background, else the outermost ScrollTranslation of the occurrence's
+    /// transform chain (the visual viewport's, whose child space is the
+    /// LayoutView's), else the chain's root.
+    pub fn FixedBackgroundViewportTransform(self) -> Option<Arc<TransformPaintPropertyNode>> {
+        if let Some(transform) = self
+            .FlatRare()
+            .and_then(|rare| rare.fixed_background_transform.as_ref())
+        {
+            return Some(transform.clone());
+        }
+        let local = &self.data?.LocalBorderBoxPropertiesRef()?.transform;
+        with_access(|access| {
+            let mut current = local;
+            let mut outermost_scroll: Option<&Arc<TransformPaintPropertyNode>> = None;
+            while let Some(parent) = current.Parent(access) {
+                if current.IsScrollTranslation(access) {
+                    outermost_scroll = Some(current);
+                }
+                current = parent;
+            }
+            Some(outermost_scroll.unwrap_or(current).clone())
+        })
+    }
     /// CSS transforms on non-root ancestors make background-attachment:fixed
     /// behave as scroll.
+    ///
+    /// Not yet derived from the property chain: a CSS transform node is not
+    /// distinguishable from a paint offset translation by its value, so the
+    /// style fact PrePaint propagates (any non-root ancestor-or-self with a
+    /// transform or will-change: transform) is read from FragmentData. It is
+    /// a space-independent flag, valid in both recording spaces.
     pub fn fixed_background_acts_as_scroll(self) -> bool {
         let Some(flat) = self.Flat() else {
             return self
@@ -1024,9 +1151,10 @@ impl ExactSizeIterator for PaintObjectChildren<'_, '_> {}
 /// (BoxFragmentPainter, TablePainter, FieldsetPainter, FrameSetPainter,
 /// MathMLPainter, ThemePainter, ReplacedPainter children,
 /// ScrollableAreaPainter, InlineBoxFragmentPainter, NinePieceImagePainter,
-/// SVG painters), read from the occurrence's PrePaint FragmentData and
-/// expressed in the flat replay space every paint_record op, visual rect and
-/// hit-test rect uses (PaintObject::FlatPaintOffset). Snapping and
+/// SVG painters), read from the occurrence's PrePaint FragmentData in the
+/// recording space every paint_record op, visual rect and hit-test rect
+/// uses (PaintObject::PaintOffset): LOCAL to the chunk's transform space, or
+/// the flat shadow space while PaintSpace::Flat is selected. Snapping and
 /// enclosing go through PaintObject::PixelSnappedRect / EnclosingRect /
 /// PixelSnappedOffset, which round in property space.
 pub fn FragmentPaintOffset(node: PaintObject<'_, '_>) -> Offset {

@@ -1,6 +1,10 @@
 //! DrawingRecorder's begin/end lifetime from Blink's
-//! platform/graphics/paint/drawing_recorder.cc. Drawing commands remain in the
-//! flat replay buffer; closing a recorder appends one DrawingDisplayItem.
+//! platform/graphics/paint/drawing_recorder.cc. Drawing commands are appended
+//! to the recording's op buffer in the current chunk's local transform space;
+//! closing a recorder appends one DrawingDisplayItem whose visual rect is the
+//! ToEnclosingRect of the local rect. The client's `PaintSnapOffset` is zero
+//! in the local recording space (Chromium's) and nonzero only while the paint
+//! facade records its Flat shadow pass.
 use std::cell::RefCell;
 
 use crate::display_item_client::{DisplayItemClient, DisplayItemClientInfo};

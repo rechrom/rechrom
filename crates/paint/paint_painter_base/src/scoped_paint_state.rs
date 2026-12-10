@@ -250,7 +250,7 @@ impl<'n, 'f, 'c, 'o> ScopedPaintState<'n, 'f, 'c, 'o> {
         Self {
             node,
             input_paint_info: adjusted_paint_info,
-            paint_offset: node.FlatPaintOffset(),
+            paint_offset: node.PaintOffset(),
             _chunk_properties: chunk_properties,
             paint_offset_translation_as_drawing,
         }
@@ -284,7 +284,7 @@ impl<'n, 'f, 'c, 'o> ScopedPaintState<'n, 'f, 'c, 'o> {
     /// The state `new` builds when `InstallsNothing` holds: the local cull
     /// rect and the node's paint offset, with no scope.
     pub fn ForCullTest(node: PaintObject<'n, 'f>, paint_info: &PaintInfo<'c, 'o>) -> Self {
-        Self::unadjusted(node, paint_info, node.FlatPaintOffset())
+        Self::unadjusted(node, paint_info, node.PaintOffset())
     }
 
     fn unadjusted(
@@ -367,7 +367,7 @@ impl<'n, 'f, 'c, 'o> ScopedBoxContentsPaintState<'n, 'f, 'c, 'o> {
     }
 
     pub fn new(paint_info: &PaintInfo<'c, 'o>, node: PaintObject<'n, 'f>) -> Self {
-        Self::with_offset(paint_info, node.FlatPaintOffset(), node)
+        Self::with_offset(paint_info, node.PaintOffset(), node)
     }
 
     fn with_offset(
