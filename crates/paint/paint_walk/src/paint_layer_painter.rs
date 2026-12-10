@@ -359,15 +359,51 @@ fn ShouldCreateSubsequence(
 // PaintLayerPainter.
 // ---------------------------------------------------------------------------
 
+/// One painted occurrence of a layer after its first: the first
+/// FragmentItem or box fragment of a further FragmentData, or a further
+/// FragmentItem of a LayoutInline sharing the preceding FragmentData
+/// (InlineBoxFragmentPainter::PaintAllFragments,
+/// inline_box_fragment_painter.cc).
+struct LayerOccurrence<'a> {
+    fragment: ResolvedFragment<'a>,
+    shares_fragment_data: bool,
+}
+
+/// The painted occurrences of one FragmentData: its first fragment cursor,
+/// then, for a LayoutInline, the further items of the same LayoutObject in
+/// the same container fragment (PaintAllFragments'
+/// `cursor.MoveToNextForSameLayoutObject()` loop).
+fn PushOccurrences<'a>(
+    occurrences: &mut Vec<LayerOccurrence<'a>>,
+    first: PaintFragmentCursor<'a>,
+    first_is_pushed: bool,
+) {
+    if !first_is_pushed {
+        occurrences.push(LayerOccurrence {
+            fragment: ResolvedFragment::new(first),
+            shares_fragment_data: false,
+        });
+    }
+    occurrences.extend(first.NextItemsForSameLayoutObject().map(|item| LayerOccurrence {
+        fragment: ResolvedFragment::new(item),
+        shares_fragment_data: true,
+    }));
+}
+
 pub struct PaintLayerPainter<'a, 'c, 'o> {
     /// The layer's first fragment (FirstFragment()): a PhysicalBoxFragment of
     /// `paint_layer_`'s LayoutObject, a frame's LayoutView, or an SVG
     /// resource subtree root; its sidecar and FragmentData resolved once for
     /// the painter's lifetime.
     layer: ResolvedFragment<'a>,
-    /// The layer's further fragments in FragmentData order (a fragmented
-    /// LayoutObject, FragmentDataIterator); empty when unfragmented.
-    more_fragments: Vec<ResolvedFragment<'a>>,
+    /// The layer's further painted occurrences in FragmentData order (a
+    /// fragmented LayoutObject, FragmentDataIterator); empty when
+    /// unfragmented and not a multi-item LayoutInline. A LayoutInline
+    /// layer lists every FragmentItem of each FragmentData, as
+    /// InlineBoxFragmentPainter::PaintAllFragments paints them all within
+    /// that FragmentData's paint state; `shares_fragment_data` marks an item
+    /// after the first of its FragmentData.
+    more_fragments: Vec<LayerOccurrence<'a>>,
     /// Chromium's `paint_layer_`. None for an SVG resource root.
     paint_layer: Option<&'a PaintLayer>,
     context: &'c RefCell<PaintContext<'o>>,
@@ -417,12 +453,16 @@ impl<'a, 'c, 'o> PaintLayerPainter<'a, 'c, 'o> {
         let mut fragments = self
             .layer
             .cursor
-            .FragmentsForLayoutObject(child.GetLayoutObject())
-            .map(ResolvedFragment::new);
-        let layer = fragments.next()?;
+            .FragmentsForLayoutObject(child.GetLayoutObject());
+        let first = fragments.next()?;
+        let mut more_fragments = Vec::new();
+        PushOccurrences(&mut more_fragments, first, true);
+        for fragment in fragments {
+            PushOccurrences(&mut more_fragments, fragment, false);
+        }
         Some(PaintLayerPainter {
-            layer,
-            more_fragments: fragments.collect(),
+            layer: ResolvedFragment::new(first),
+            more_fragments,
             paint_layer: Some(child),
             context: self.context,
             frames: self.frames,
@@ -436,19 +476,33 @@ impl<'a, 'c, 'o> PaintLayerPainter<'a, 'c, 'o> {
     /// PaintFragmentWithPhase paints each in its own LocalBorderBoxProperties
     /// (paint_layer_painter.cc:752-786, 812-848). The first fragment paints
     /// in the chunk state the caller already installed for it; each further
-    /// one enters its own `item_type` chunk scope.
+    /// FragmentData enters its own `item_type` chunk scope. The further
+    /// FragmentItems of a LayoutInline paint in the scope of the
+    /// FragmentData they share, as InlineBoxFragmentPainter::
+    /// PaintAllFragments paints every item under one ScopedPaintState
+    /// (inline_box_fragment_painter.cc).
     fn ForEachFragment(
         &self,
         item_type: crate::display_item_id::DisplayItemIdType,
         mut paint: impl FnMut(PaintObject<'_, 'static>),
     ) {
         paint(self.LayerObject());
-        for fragment in &self.more_fragments {
-            let object = fragment.Object(self.LayerWalk());
-            let _fragment_properties =
-                paint_artifact::ScopedPaintChunkProperties::layer(self.context, object, item_type);
+        let mut fragment_properties = None;
+        for occurrence in &self.more_fragments {
+            let object = occurrence.fragment.Object(self.LayerWalk());
+            if !occurrence.shares_fragment_data {
+                // Close the previous FragmentData's scope before entering
+                // the next one; the scopes restore their predecessor.
+                drop(fragment_properties.take());
+                fragment_properties = Some(paint_artifact::ScopedPaintChunkProperties::layer(
+                    self.context,
+                    object,
+                    item_type,
+                ));
+            }
             paint(object);
         }
+        drop(fragment_properties);
     }
 
     /// PaintLayer::SetPreviousPaintResult (paint_layer.cc:2827-2832), written
@@ -517,7 +571,7 @@ impl<'a, 'c, 'o> PaintLayerPainter<'a, 'c, 'o> {
                 || self
                     .more_fragments
                     .iter()
-                    .any(|layer_fragment| std::ptr::eq(fragment, layer_fragment.fragment))
+                    .any(|occurrence| std::ptr::eq(fragment, occurrence.fragment.fragment))
         })
     }
 

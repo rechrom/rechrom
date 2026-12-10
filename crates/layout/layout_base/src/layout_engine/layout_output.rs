@@ -1726,6 +1726,40 @@ impl<'a> PaintFragmentCursor<'a> {
         }
     }
 
+    /// The further FragmentItems of this inline item's LayoutObject in the
+    /// same container fragment, in item order: the items that share this
+    /// item's FragmentData (PaintObjectFragmentCursors yields only the first
+    /// of them). Source: InlineBoxFragmentPainter::PaintAllFragments
+    /// (core/paint/inline_box_fragment_painter.cc), whose
+    /// `cursor.MoveToNextForSameLayoutObject()` loop stays within one
+    /// container fragment (FragmentItem::DeltaToNextForSameLayoutObject,
+    /// fragment_item.h). Empty for a physical fragment cursor.
+    pub fn NextItemsForSameLayoutObject(self) -> impl Iterator<Item = Self> + 'a {
+        let (container, mut index, mut delta) = match self.source {
+            FragmentCursor::Inline {
+                item,
+                container,
+                index,
+                ..
+            } => (Some(container), index, item.DeltaToNextForSameLayoutObject()),
+            FragmentCursor::Physical { .. } => (None, 0, 0),
+        };
+        std::iter::from_fn(move || {
+            let container = container?;
+            let items = unsafe { container.Items().as_ref() }?;
+            while delta != 0 {
+                index += delta as usize;
+                let item = items.Items().get(index)?;
+                delta = item.DeltaToNextForSameLayoutObject();
+                let cursor = self.ForInlineItem(container, index);
+                if cursor.PaintDataOption().is_some() {
+                    return Some(cursor);
+                }
+            }
+            None
+        })
+    }
+
     pub fn Children(self) -> impl Iterator<Item = Self> + 'a {
         layout_fragment_fragment_cursor_children::paint_fragment_children(self)
     }
