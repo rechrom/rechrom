@@ -447,6 +447,11 @@ pub struct PaintTreeNode<'a> {
     cache: Option<NodeCache>,
     pub absolute_offset: Offset,
     pub paint_offset: Offset,
+    /// The exact LOCAL paint offset the builder accumulated
+    /// (context_.current.paint_offset; FragmentData::PaintOffset() is its
+    /// LayoutUnit form). None for hand-built fixture nodes, which read
+    /// `paint_offset + paint_snap_offset`.
+    pub local_paint_offset: Option<Offset>,
     /// Source: PaintPropertyTreeBuilderFragmentContext::current.
     /// Propagated to PaintInvalidator for the composited subpixel movement
     /// optimization; zero means the optimization is not applicable.
@@ -602,6 +607,7 @@ impl<'a> PaintTreeNode<'a> {
             cache: None,
             absolute_offset: Offset::default(),
             paint_offset: Offset::default(),
+            local_paint_offset: None,
             directly_composited_container_paint_offset_subpixel_delta: Offset::default(),
             paint_snap_offset: Offset::default(),
             pixel_snap_scale: 1.0,
@@ -724,18 +730,25 @@ impl PaintTreeNode<'_> {
 
     /// Exact resolved source of ObjectPaintProperties::MaskClip, LOCAL to
     /// the occurrence's LocalBorderBox transform (the exact local paint
-    /// offset, flat + paint_snap_offset, with the local `mask_layers`). The
-    /// property node encloses this same rect; SVGMaskPainter reads it
-    /// unenclosed, avoiding round-trip drift.
+    /// offset with the local `mask_layers`). The property node encloses this
+    /// same rect; SVGMaskPainter reads it unenclosed, avoiding round-trip
+    /// drift.
     pub fn ResolvedMaskClipRect(&self) -> Option<PaintRect> {
         ResolveFlatMaskClipRect(
             self.fragment.as_deref()?,
-            Offset {
-                x: self.paint_offset.x + self.paint_snap_offset.x,
-                y: self.paint_offset.y + self.paint_snap_offset.y,
-            },
+            self.ExactLocalPaintOffset(),
             &self.mask_layers,
         )
+    }
+
+    /// The exact LOCAL paint offset (context_.current.paint_offset) of this
+    /// node: the builder's own accumulation, or the flat offset carried into
+    /// the property space for a hand-built node.
+    pub fn ExactLocalPaintOffset(&self) -> Offset {
+        self.local_paint_offset.unwrap_or(Offset {
+            x: self.paint_offset.x + self.paint_snap_offset.x,
+            y: self.paint_offset.y + self.paint_snap_offset.y,
+        })
     }
 }
 
@@ -809,6 +822,10 @@ struct CanvasContentsContext {
 struct InheritedContext {
     inside_blocking_wheel_event_handler: bool,
     blocking_wheel_event_handler_changed: bool,
+    /// context_.current.paint_offset before this object's UpdatePaintOffset:
+    /// LOCAL to the inherited transform (`properties.nodes.transform`).
+    paint_offset: Offset,
+    // The flat replay space's origin and paint space (S7.D2 deletes them).
     offset: Offset,
     paint_space: Offset,
     clip: Option<PaintRect>,
@@ -831,6 +848,10 @@ struct InheritedContext {
 struct ChildContext {
     inside_blocking_wheel_event_handler: bool,
     blocking_wheel_event_handler_changed: bool,
+    /// The children's context_.current.paint_offset (ChildGeometryOrigin),
+    /// LOCAL to `properties.nodes.transform`.
+    paint_offset: Offset,
+    // The flat replay space's origin and paint space (S7.D2 deletes them).
     origin: Offset,
     paint_space: Offset,
     clip: Option<PaintRect>,
@@ -881,6 +902,9 @@ pub(crate) struct CachedChildContext {
 }
 
 struct RootFixedPositionContext {
+    /// context_.fixed_position.paint_offset: the LayoutView's LOCAL paint
+    /// offset (zero for the top document's).
+    paint_offset: Offset,
     offset: Offset,
     paint_space: Offset,
     transforms: FlatTransforms,
@@ -1274,13 +1298,18 @@ pub fn SvgTransformToPixelSnappedBorderBox(
     ))
 }
 
-// Geometry shared by painting and DOM box queries. Clips, effects and logical
-// paint parenting do not change the physical fragment's coordinate mapping.
-#[derive(Clone, Copy)]
+/// The location half of FragmentPaintPropertyTreeBuilder::UpdateForSelf for
+/// one fragment: `context_.current.paint_offset` after UpdateForObjectLocation
+/// and the transform steps (paint_property_tree_builder.cc:3957-4028,
+/// 738-803, 4143-4168, UpdateTransform / UpdateTransformForSVGChild), LOCAL to
+/// the fragment's local border box transform node, and the matrices of the
+/// transform nodes the fragment creates, each in its property parent's
+/// space. Clips, effects and logical paint parenting do not change it.
+#[derive(Clone)]
 pub struct FragmentGeometry {
-    pub absolute_offset: Offset,
+    /// context_.current.paint_offset, which FragmentData::PaintOffset()
+    /// stores (fragment_data.h:32-38).
     pub paint_offset: Offset,
-    pub paint_space_origin: Offset,
     pub applies_transform: bool,
     pub applies_paint_offset_translation: bool,
     pub directly_composited_container_paint_offset_subpixel_delta: Offset,
@@ -1288,13 +1317,18 @@ pub struct FragmentGeometry {
     /// records this in CompositorStickyConstraint while the transform matrix
     /// receives the rounded sum of this value and StickyPositionOffset.
     pub sticky_pixel_snap_offset: Offset,
-    pub resets_paint_space: bool,
+    /// The object's own transform node matrices in creation order
+    /// (PaintOffsetTranslation, StickyTranslation, Translate / Rotate /
+    /// Scale / Offset / Transform or SvgLocalTransform, the SVG shape's local
+    /// matrix, TextCombineTransform), each the node's `matrix` in the space
+    /// of the node before it.
+    pub transforms: Vec<TransformMatrix>,
 }
 
 // Source: paint_property_tree_builder.cc:558-578. The local-subframe
 // LayoutView branch remains unsupported until the frame-tree relationship is
 // an explicit Layout boundary fact.
-fn NeedsIsolationNodes(fragment: &FragmentPaintData) -> bool {
+pub(crate) fn NeedsIsolationNodes(fragment: &FragmentPaintData) -> bool {
     fragment.paint.PaintLayerClientId() != 0
         && (fragment.GetLayoutObject().is_some_and(LayoutObject::ShouldApplyPaintContainment)
             || (fragment.GetLayoutObject().is_some_and(|object| object.ShouldApplyStyleContainment()
@@ -1407,7 +1441,7 @@ fn HasTransformPayload(fragment: &FragmentPaintData, style: &ComputedStyle) -> b
 /// style. Called only while the role's node updates (NeedsPaintPropertyUpdate
 /// or a direct transform update), never per paint read; the node stores the
 /// resolved matrix.
-fn TransformPayloadForRole(
+pub(crate) fn TransformPayloadForRole(
     fragment: &FragmentPaintData,
     style: &ComputedStyle,
     role: PaintPropertyRole,
@@ -1425,7 +1459,7 @@ fn TransformPayloadForRole(
 
 /// `ComputedStyle::GetTransformOrigin()` for an object with any transform
 /// role (paint_property_tree_builder.cc TransformOrigin()).
-fn TransformOriginForStyle(style: &ComputedStyle) -> Option<PaintTransformOrigin> {
+pub(crate) fn TransformOriginForStyle(style: &ComputedStyle) -> Option<PaintTransformOrigin> {
     (!style.Translate().is_null()
         || !style.Rotate().is_null()
         || !style.Scale().is_null()
@@ -1436,7 +1470,7 @@ fn TransformOriginForStyle(style: &ComputedStyle) -> Option<PaintTransformOrigin
 
 /// `ComputedStyle::UsedTransformBox(kLayoutBox)` (ComputedStyle::
 /// TransformReferenceBox, paint_property_tree_builder.cc UpdateTransform).
-fn TransformReferenceBoxForStyle(style: &ComputedStyle) -> PaintTransformReferenceBox {
+pub(crate) fn TransformReferenceBoxForStyle(style: &ComputedStyle) -> PaintTransformReferenceBox {
     use style_values::ETransformBox;
     use layout_style::style::style_transform::TransformBoxContext;
     match style.UsedTransformBox(TransformBoxContext::kLayoutBox) {
@@ -1452,7 +1486,7 @@ fn TransformReferenceBoxForStyle(style: &ComputedStyle) -> PaintTransformReferen
 // created independently and in this exact order. A direct reason or active
 // animation retains an identity slot even when the current style value is
 // absent, matching NeedsIndividualTransform/NeedsTransform.
-fn TransformPropertyRoles(
+pub(crate) fn TransformPropertyRoles(
     fragment: &FragmentPaintData,
     style: &ComputedStyle,
 ) -> Vec<PaintPropertyRole> {
@@ -1504,7 +1538,7 @@ fn TransformPropertyRoles(
 // frozen embedded frames, local-subframe isolation and direct compositing
 // reasons not represented by the typed boundary remain explicitly
 // unsupported; no style/display proxy is substituted for them.
-fn NeedsPaintOffsetTranslation(fragment: &FragmentPaintData, style: Option<&ComputedStyle>) -> bool {
+pub(crate) fn NeedsPaintOffsetTranslation(fragment: &FragmentPaintData, style: Option<&ComputedStyle>) -> bool {
     if !fragment.GetLayoutObject().is_some_and(LayoutObject::IsBoxModelObject) || IsSvgLayoutChild(fragment.paint.SourceKind()) {
         return false;
     }
@@ -1579,7 +1613,7 @@ fn IsScaleOrTranslation(matrix: &TransformMatrix) -> bool {
 }
 
 // Source: paint_property_tree_builder.cc:704-736.
-fn CanPropagateSubpixelAccumulation(
+pub(crate) fn CanPropagateSubpixelAccumulation(
     fragment: &FragmentPaintData,
     style: &ComputedStyle,
 ) -> (bool, bool) {
@@ -1624,34 +1658,38 @@ fn CanPropagateSubpixelAccumulation(
     (matrix.values[0] == 1.0, matrix.values[5] == 1.0)
 }
 
+// Source: paint_property_tree_builder.cc FragmentPaintPropertyTreeBuilder::
+// UpdateForObjectLocation (4143-4168: UpdatePaintOffset 3957-4028,
+// UpdateForPaintOffsetTranslation 738-803, the sticky reset), then the
+// transform steps of UpdateForSelf (UpdateStickyTranslation, UpdateTranslate
+// / Rotate / Scale / Offset / Transform, UpdateTransformForSVGChild). The
+// paint offset accumulates LOCALLY: `parent_paint_offset` is the context the
+// paint parent handed this object (its children's
+// `context_.current.paint_offset`, ChildGeometryOrigin), to which
+// UpdatePaintOffset adds the location; PaintOffsetTranslation takes the
+// rounded part and leaves the subpixel accumulation (or nothing, when it
+// cannot propagate), StickyTranslation takes the rounded total, and an SVG
+// local transform resets it.
 pub fn ResolveFragmentGeometry(
     fragment: &FragmentPaintData,
     // The fragment's offset in its paint-tree parent
     // (PaintFragmentCursor::ViewOffsetInContainer).
     link_offset: Offset,
-    parent_offset: Offset,
-    mut paint_space_origin: Offset,
-    transforms: &mut Vec<TransformMatrix>,
-    mut property_space_delta: Offset,
+    parent_paint_offset: Offset,
     inherited_directly_composited_subpixel_delta: Offset,
 ) -> FragmentGeometry {
-    let absolute_offset = Offset {
-        x: parent_offset.x + link_offset.x,
-        y: parent_offset.y + link_offset.y,
-    };
+    // UpdatePaintOffset: context_.current.paint_offset += PhysicalLocation().
     let mut geometry = FragmentGeometry {
-        absolute_offset,
         paint_offset: Offset {
-            x: absolute_offset.x - paint_space_origin.x,
-            y: absolute_offset.y - paint_space_origin.y,
+            x: parent_paint_offset.x + link_offset.x,
+            y: parent_paint_offset.y + link_offset.y,
         },
-        paint_space_origin,
         applies_transform: false,
         applies_paint_offset_translation: false,
         directly_composited_container_paint_offset_subpixel_delta:
             inherited_directly_composited_subpixel_delta,
         sticky_pixel_snap_offset: Offset::default(),
-        resets_paint_space: false,
+        transforms: Vec::new(),
     };
     let style = SourceStyle(fragment);
     let establishes = fragment.ViewEstablishesPaintState();
@@ -1677,7 +1715,7 @@ pub fn ResolveFragmentGeometry(
             || sticky_offset.y != 0.0);
     let has_paint_offset_translation = NeedsPaintOffsetTranslation(fragment, style);
     let text_combine = source_object.and_then(LayoutObject::PaintTextCombine);
-    if establishes
+    if !(establishes
         && (has_paint_offset_translation
             || text_combine.is_some()
             || style.is_some_and(|style| {
@@ -1689,32 +1727,35 @@ pub fn ResolveFragmentGeometry(
                     || source_object
                         .and_then(LayoutObject::PaintSvgShape)
                         .is_some_and(|shape| shape.local_transform.is_some())
-            }))
+            })))
     {
-        geometry.applies_transform = true;
-        if has_paint_offset_translation {
-            // Source: paint_property_tree_builder.cc:738-803. Blink uses
-            // ToRoundedVector2d on the LayoutUnit paint offset: this is CSS
-            // layout-pixel rounding, independent of device scale. Retain the
-            // fractional accumulation for local painting; SVGRootPainter
-            // consumes that residual in its ReplacedContentTransform.
-            let translation_offset = Offset {
-                x: SnapToPixel(geometry.paint_offset.x + property_space_delta.x, 1.0)
-                    - property_space_delta.x,
-                y: SnapToPixel(geometry.paint_offset.y + property_space_delta.y, 1.0)
-                    - property_space_delta.y,
-            };
-            let translation = TranslationTransform(translation_offset.x, translation_offset.y);
-            transforms.push(translation);
-            paint_space_origin.x += translation_offset.x;
-            paint_space_origin.y += translation_offset.y;
-            geometry.paint_offset.x -= translation_offset.x;
-            geometry.paint_offset.y -= translation_offset.y;
-            if NeedsIsolationNodes(fragment) {
-                geometry.paint_offset = Offset::default();
-                geometry.directly_composited_container_paint_offset_subpixel_delta =
-                    Offset::default();
-            } else if let Some(style) = style {
+        return geometry;
+    }
+    geometry.applies_transform = true;
+    if has_paint_offset_translation {
+        // Source: paint_property_tree_builder.cc:738-803. Blink uses
+        // ToRoundedVector2d on the LayoutUnit paint offset: this is CSS
+        // layout-pixel rounding, independent of device scale. The residual
+        // fractional component is the subpixel accumulation the transformed
+        // content paints with; SVGRootPainter consumes it in its
+        // ReplacedContentTransform.
+        let translation = Offset {
+            x: SnapToPixel(geometry.paint_offset.x, 1.0),
+            y: SnapToPixel(geometry.paint_offset.y, 1.0),
+        };
+        geometry
+            .transforms
+            .push(TranslationTransform(translation.x, translation.y));
+        if NeedsIsolationNodes(fragment) {
+            // Don't propagate subpixel accumulation through paint isolation.
+            geometry.paint_offset = Offset::default();
+            geometry.directly_composited_container_paint_offset_subpixel_delta = Offset::default();
+        } else {
+            geometry.paint_offset.x -= translation.x;
+            geometry.paint_offset.y -= translation.y;
+            if let Some(style) = style {
+                // Discard the subpixel accumulation in the direction that the
+                // paint offset can't be transformed.
                 let can_propagate = CanPropagateSubpixelAccumulation(fragment, style);
                 if !can_propagate.0 {
                     geometry.paint_offset.x = 0.0;
@@ -1729,91 +1770,84 @@ pub fn ResolveFragmentGeometry(
                         .y = 0.0;
                 }
             }
-            property_space_delta = Offset::default();
-            geometry.applies_paint_offset_translation = true;
-            geometry.resets_paint_space = true;
         }
-        if has_sticky_translation {
-            if !sticky_offset.x.is_finite() || !sticky_offset.y.is_finite() {
-                panic!("sticky offset must be finite");
-            }
-            // Source: paint_property_tree_builder.cc:917-940, 4143-4157.
-            // StickyTranslation owns the pixel-rounded total, while local
-            // painting retains the remainder. Use Blink's floor(x + .5)
-            // rounding, including its negative half-integral behavior.
-            geometry.sticky_pixel_snap_offset = geometry.paint_offset;
-            let total = Offset {
-                x: geometry.paint_offset.x + sticky_offset.x,
-                y: geometry.paint_offset.y + sticky_offset.y,
-            };
-            let rounded = Offset {
-                x: SnapToPixel(total.x, 1.0),
-                y: SnapToPixel(total.y, 1.0),
-            };
-            let translation = TranslationTransform(rounded.x, rounded.y);
-            transforms.push(translation);
-            geometry.paint_offset = Offset {
-                x: total.x - rounded.x,
-                y: total.y - rounded.y,
-            };
+        geometry.applies_paint_offset_translation = true;
+    }
+    if has_sticky_translation {
+        if !sticky_offset.x.is_finite() || !sticky_offset.y.is_finite() {
+            panic!("sticky offset must be finite");
         }
-        let svg_local_transform = source_object.and_then(LayoutObject::PaintSvgLocalTransform);
-        if let Some(style) = style.filter(|_| svg_local_transform.is_none()) {
-            // Blink snaps the layout paint offset in the current property
-            // parent, whose ScrollTranslation remains a separate ancestor.
-            let reference_rect = ResolveTransformReferenceRect(
-                TransformReferenceBoxForStyle(style),
-                fragment.ViewSize(),
-                fragment.Borders(),
-                fragment.Padding(),
-            );
-            let transform_origin = TransformOriginForStyle(style);
-            for role in TransformPropertyRoles(fragment, style) {
-                let payload = TransformPayloadForRole(fragment, style, role);
-                let resolved =
-                    payload
-                        .as_ref()
-                        .map_or_else(TransformMatrix::default, |transform| {
-                            ResolveLocalTransformAroundReferenceBox(
-                                transform,
-                                Offset {
-                                    x: geometry.paint_offset.x + property_space_delta.x,
-                                    y: geometry.paint_offset.y + property_space_delta.y,
-                                },
-                                reference_rect,
-                                transform_origin.as_ref(),
-                            )
-                        });
-                transforms.push(MultiplyTransforms(
-                    &TranslationTransform(-property_space_delta.x, -property_space_delta.y),
-                    &resolved,
-                ));
-            }
-        }
-        if let Some(transform) = svg_local_transform {
-            transforms.push(transform);
-            paint_space_origin = geometry.absolute_offset;
-            geometry.paint_offset = Offset::default();
-            geometry.resets_paint_space = true;
-        }
-        if let Some(local_transform) = source_object
-            .and_then(LayoutObject::PaintSvgShape)
-            .and_then(|shape| shape.local_transform)
-        {
-            transforms.push(local_transform);
-        }
-        if let Some(text_combine) = &text_combine {
-            transforms.push(TextCombineTransform(text_combine, geometry.paint_offset));
+        // Source: paint_property_tree_builder.cc:917-940, 4150-4157.
+        // StickyTranslation owns the pixel-rounded total, while local
+        // painting retains the remainder. Use Blink's floor(x + .5)
+        // rounding, including its negative half-integral behavior.
+        geometry.sticky_pixel_snap_offset = geometry.paint_offset;
+        let total = Offset {
+            x: geometry.paint_offset.x + sticky_offset.x,
+            y: geometry.paint_offset.y + sticky_offset.y,
+        };
+        let rounded = Offset {
+            x: SnapToPixel(total.x, 1.0),
+            y: SnapToPixel(total.y, 1.0),
+        };
+        geometry
+            .transforms
+            .push(TranslationTransform(rounded.x, rounded.y));
+        geometry.paint_offset = Offset {
+            x: total.x - rounded.x,
+            y: total.y - rounded.y,
+        };
+    }
+    let svg_local_transform = source_object.and_then(LayoutObject::PaintSvgLocalTransform);
+    if let Some(style) = style.filter(|_| svg_local_transform.is_none()) {
+        // UpdateIndividualTransform / UpdateTransform: the matrix is resolved
+        // around the transform origin at the LOCAL paint offset, in the
+        // space of the node before it.
+        let reference_rect = ResolveTransformReferenceRect(
+            TransformReferenceBoxForStyle(style),
+            fragment.ViewSize(),
+            fragment.Borders(),
+            fragment.Padding(),
+        );
+        let transform_origin = TransformOriginForStyle(style);
+        for role in TransformPropertyRoles(fragment, style) {
+            let payload = TransformPayloadForRole(fragment, style, role);
+            geometry.transforms.push(payload.as_ref().map_or_else(
+                TransformMatrix::default,
+                |transform| {
+                    ResolveLocalTransformAroundReferenceBox(
+                        transform,
+                        geometry.paint_offset,
+                        reference_rect,
+                        transform_origin.as_ref(),
+                    )
+                },
+            ));
         }
     }
-    geometry.paint_space_origin = paint_space_origin;
+    if let Some(transform) = svg_local_transform {
+        // UpdateTransformForSVGChild: SVG children paint in their local SVG
+        // coordinates; the paint offset is baked into the transform.
+        geometry.transforms.push(transform);
+        geometry.paint_offset = Offset::default();
+    }
+    if let Some(local_transform) = source_object
+        .and_then(LayoutObject::PaintSvgShape)
+        .and_then(|shape| shape.local_transform)
+    {
+        geometry.transforms.push(local_transform);
+    }
+    if let Some(text_combine) = &text_combine {
+        geometry
+            .transforms
+            .push(TextCombineTransform(text_combine, geometry.paint_offset));
+    }
     geometry
 }
-
 // layout_text_combine.cc:189-212. Keep the anonymous wrapper's canvas
 // transform as a real PrePaint transform; canonical record and raster replay
 // already consume this typed matrix path.
-fn TextCombineTransform(data: &TextCombinePaintData, paint_offset: Offset) -> TransformMatrix {
+pub(crate) fn TextCombineTransform(data: &TextCombinePaintData, paint_offset: Offset) -> TransformMatrix {
     let around = |matrix: TransformMatrix, pivot: Offset| {
         MultiplyTransforms(
             &TranslationTransform(pivot.x, pivot.y),
@@ -1846,30 +1880,45 @@ fn TextCombineTransform(data: &TextCombinePaintData, paint_offset: Offset) -> Tr
     output
 }
 
-pub fn ChildGeometryOrigin(fragment: &FragmentPaintData, absolute_offset: Offset) -> Offset {
-    if !fragment.ViewEstablishesPaintState() {
-        return absolute_offset;
-    }
-    // PaintLayerScrollableArea's scroll offset of the live source object.
-    let scroll_offset = fragment
-        .GetLayoutObject()
-        .map_or(Offset::default(), LayoutObject::PaintScrollOffset);
-    if scroll_offset.x != 0.0 || scroll_offset.y != 0.0 {
-        Offset {
-            x: absolute_offset.x - scroll_offset.x,
-            y: absolute_offset.y - scroll_offset.y,
-        }
+/// The `context_.current.paint_offset` an object hands its children, LOCAL
+/// to its contents transform: its own paint offset, reset by an SVG root
+/// (UpdateReplacedContentTransform, paint_property_tree_builder.cc:3420-3426:
+/// "SVG painters don't use paint offset. The paint offset is baked into the
+/// transform node instead.") and moved by ScrollOrigin below a
+/// ScrollTranslation (UpdateScrollAndScrollTranslation, 3556-3561). The
+/// scroll offset itself never enters it: ScrollTranslation alone moves the
+/// scroll contents.
+pub fn ChildGeometryOrigin(
+    fragment: &FragmentPaintData,
+    paint_offset: Offset,
+    scroll_origin: Option<Offset>,
+) -> Offset {
+    let mut child = if fragment.paint.HasSource()
+        && fragment.paint.SourceKind() == NodeKind::kSvgRoot
+    {
+        Offset::default()
     } else {
-        absolute_offset
+        paint_offset
+    };
+    if let Some(origin) = scroll_origin {
+        child.x += origin.x;
+        child.y += origin.y;
     }
+    child
 }
 
+/// The paint offset the child's UpdatePaintOffset starts from, given the
+/// context `child_paint_offset` its paint parent hands it. SVG shapes,
+/// groups and nested viewports are positioned by their SVG local transforms
+/// only: their paint offset stays zero (LayoutSVGModelObject is no LayoutBox,
+/// so UpdatePaintOffset adds no location, and an SVG root's children start
+/// at the zero ChildGeometryOrigin), whatever offset the fragment boundary
+/// reports for them.
 pub fn ResolveChildGeometryOrigin(
     child: &FragmentPaintData,
     // The child's offset in this parent (PaintFragmentCursor::ViewOffsetInContainer).
     child_link_offset: Offset,
-    child_origin: Offset,
-    paint_space_origin: Offset,
+    child_paint_offset: Offset,
 ) -> Offset {
     if child.paint.HasSource()
         && matches!(
@@ -1877,26 +1926,21 @@ pub fn ResolveChildGeometryOrigin(
             NodeKind::kSvgShape | NodeKind::kSvgGroup | NodeKind::kSvgViewportContainer
         )
     {
+        // ResolveFragmentGeometry adds the link offset back: zero.
         Offset {
-            // SVG child geometry is expressed in the replaced content's local
-            // coordinates. Chromium resets the paint offset after installing
-            // ReplacedContentTransform, so descendants start at the snapped
-            // content origin instead of reintroducing the root's residual.
-            x: paint_space_origin.x - child_link_offset.x,
-            y: paint_space_origin.y - child_link_offset.y,
+            x: -child_link_offset.x,
+            y: -child_link_offset.y,
         }
     } else {
-        child_origin
+        child_paint_offset
     }
 }
 
-// Blink UpdateOverflowClip/UpdateInnerBorderRadiusClip uses paint_offset in
-// context_.current.transform space (paint_property_tree_builder.cc:3148,3290).
-// Convert flat geometry only into the property parent:
-// P * (clip + delta) == F * clip. The same delta places paint-offset snapping
-// in that parent's space. Comparing the complete linear parts proves this is a pure
-// translation even across a CSS/SVG paint-space reset; summing scroll offsets
-// would be wrong when an intervening scale changes their coordinate space.
+// S7.D1 verification only (RECHROM_S7_BUILDER_SHADOW, see
+// paint_property_tree_builder.rs BuilderShadow): the retired projection of
+// the flat replay space into the property space, P * (clip + delta) ==
+// F * clip, that the builder used before it accumulated the LOCAL paint
+// offset itself. Deleted with the flat replay space (S7.D2).
 impl PrePaintTreeWalk {
     /// FlatToPropertySpaceOffset with each property node's root-to-node
     /// product memoized for this walk. Property nodes are immutable
@@ -1916,7 +1960,7 @@ impl PrePaintTreeWalk {
         property: &Arc<TransformPaintPropertyNode>,
     ) -> Option<Offset> {
         let world = self.TransformWorld(property);
-        FlatToWorldSpaceOffset(flat, &world)
+        crate::client_rects::FlatToWorldSpaceOffset(flat, &world)
     }
 
     fn TransformWorld(&mut self, node: &Arc<TransformPaintPropertyNode>) -> TransformMatrix {
@@ -1947,38 +1991,6 @@ impl PrePaintTreeWalk {
     }
 }
 
-pub fn FlatToWorldSpaceOffset(
-    flat: &[TransformMatrix],
-    property_world: &TransformMatrix,
-) -> Option<Offset> {
-    let mut flat_world = TransformMatrix::default();
-    for matrix in flat {
-        flat_world = MultiplyTransforms(&flat_world, matrix);
-    }
-    let f = &flat_world.values;
-    let p = &property_world.values;
-    if !f.iter().chain(p.iter()).all(|value| value.is_finite())
-        || (0..16).any(|index| index != 12 && index != 13 && f[index] != p[index])
-        || [2, 3, 6, 7, 8, 9, 11, 14]
-            .iter()
-            .any(|&index| p[index] != 0.0)
-        || p[10] != 1.0
-        || p[15] != 1.0
-    {
-        return None;
-    }
-    let determinant = p[0] * p[5] - p[4] * p[1];
-    if !determinant.is_finite() || determinant.abs() < 1e-12 {
-        return None;
-    }
-    let dx = f[12] - p[12];
-    let dy = f[13] - p[13];
-    let offset = Offset {
-        x: (p[5] * dx - p[4] * dy) / determinant,
-        y: (p[0] * dy - p[1] * dx) / determinant,
-    };
-    (offset.x.is_finite() && offset.y.is_finite()).then_some(offset)
-}
 fn PropertySpaceRect(mut rect: PaintRect, delta: Offset) -> PaintRect {
     rect.x += delta.x;
     rect.y += delta.y;
@@ -2168,14 +2180,17 @@ fn ResolveFilterImages(
             // pixel-snapped stitched size. The first-fragment paint offset
             // affects rounding of the size, but is not part of the matrix.
             let reference = NinePieceImageGeometry::ReflectionReferenceRect(node);
+            // The LOCAL paint offset (FragmentData::PaintOffset), whose
+            // fraction the snapped size rounds with.
+            let paint_offset = node.ExactLocalPaintOffset();
             let stitched_origin =
                 fragment
                     .ViewStitchedDecoration()
                     .as_ref()
-                    .map_or(node.paint_offset, |stitched| Offset {
-                        x: node.paint_offset.x + stitched.fragment_origin.x
+                    .map_or(paint_offset, |stitched| Offset {
+                        x: paint_offset.x + stitched.fragment_origin.x
                             - stitched.fragment_offset.x,
-                        y: node.paint_offset.y + stitched.fragment_origin.y
+                        y: paint_offset.y + stitched.fragment_origin.y
                             - stitched.fragment_offset.y,
                     });
             // PhysicalRect::PixelSnappedSize rounds LayoutUnit coordinates;
@@ -4370,14 +4385,10 @@ pub(crate) fn LayoutUnitPaintOffset(offset: Offset) -> Offset {
 }
 
 impl PaintTreeNode<'_> {
-    /// The LOCAL FragmentData::PaintOffset() this node's build writes: the
-    /// flat offset carried into the local border box transform space
-    /// (local = flat + paint_snap_offset), in LayoutUnits.
+    /// The LOCAL FragmentData::PaintOffset() this node's build writes
+    /// (`SetPaintOffset(context_.current.paint_offset)`), in LayoutUnits.
     pub(crate) fn LocalPaintOffset(&self) -> Offset {
-        LayoutUnitPaintOffset(Offset {
-            x: self.paint_offset.x + self.paint_snap_offset.x,
-            y: self.paint_offset.y + self.paint_snap_offset.y,
-        })
+        LayoutUnitPaintOffset(self.ExactLocalPaintOffset())
     }
 }
 
@@ -4591,6 +4602,7 @@ fn ChildContextDigest(context: &ChildContext) -> u64 {
         (Arc::as_ptr(&value.nodes.clip) as usize).hash(h);
         (Arc::as_ptr(&value.nodes.effect) as usize).hash(h);
     }
+    offset(h, context.paint_offset);
     offset(h, context.origin);
     offset(h, context.paint_space);
     rect(h, context.clip);
@@ -4651,7 +4663,10 @@ fn ChildContextChangedFields(old: &ChildContext, new: &ChildContext) -> u8 {
             && Arc::ptr_eq(&a.nodes.effect, &b.nodes.effect)
     };
     let mut fields = 0;
-    if old.origin != new.origin || old.paint_space != new.paint_space {
+    if old.paint_offset != new.paint_offset
+        || old.origin != new.origin
+        || old.paint_space != new.paint_space
+    {
         fields |= crate::CHILD_CONTEXT_CHANGE_ORIGIN;
     }
     if old.clip != new.clip {
@@ -5385,6 +5400,7 @@ impl PrePaintTreeWalk {
         let mut node = PaintPropertyTreeBuilder::new(self)
             .with_previous_paint_result(old_previous_paint_result)
             .with_link_offset(cursor.ViewOffsetInContainer())
+            .with_parent_paint_offset(inherited.paint_offset)
             .with_source_cursor(cursor)
             .BuildNode(
                 &fragment,
@@ -5743,12 +5759,14 @@ impl PrePaintTreeWalk {
         // FragmentData for a later visit that needs no property update.
         let base = node.cache.as_ref().unwrap().children.clone();
         let owner_paint_offset = node.paint_offset;
+        let owner_local_paint_offset = node.ExactLocalPaintOffset();
         let has_children = self.WalkChildren(
             fragment,
             node.fragment
                 .as_mut()
                 .expect("PrePaint node must own a fragment"),
             owner_paint_offset,
+            owner_local_paint_offset,
             &base,
             invalidation_context,
             force_children,
@@ -6162,6 +6180,7 @@ impl PrePaintTreeWalk {
                 fragment,
                 &mut owner,
                 paint_offset,
+                local_paint_offset,
                 base,
                 invalidation_context,
                 false,
@@ -6223,6 +6242,7 @@ impl PrePaintTreeWalk {
         fragment: PaintFragmentSource<'_>,
         owner: &mut ResidentFragment,
         owner_paint_offset: Offset,
+        owner_local_paint_offset: Offset,
         base: &ChildContext,
         invalidation_context: PaintInvalidatorContext,
         force_children: bool,
@@ -6313,6 +6333,7 @@ impl PrePaintTreeWalk {
                 self.ContextForFrame(
                     &fragment,
                     owner_paint_offset,
+                    owner_local_paint_offset,
                     base,
                     embedded_view.as_ref().unwrap(),
                 )
@@ -6512,6 +6533,8 @@ impl PrePaintTreeWalk {
         &self,
         owner: &FragmentPaintData,
         owner_paint_offset: Offset,
+        // The owner's LOCAL paint offset (FragmentData::PaintOffset()).
+        owner_local_paint_offset: Offset,
         base: &ChildContext,
         view: &EmbeddedLocalFrameView,
     ) -> InheritedContext {
@@ -6537,6 +6560,13 @@ impl PrePaintTreeWalk {
         InheritedContext {
             inside_blocking_wheel_event_handler: base.inside_blocking_wheel_event_handler,
             blocking_wheel_event_handler_changed: base.blocking_wheel_event_handler_changed,
+            // The frame's LayoutView starts at the owner's replaced content
+            // box, rounded as the frame's location (the frame view's
+            // DeprecatedLocation SetupContextForFrame adds, 210-213).
+            paint_offset: Offset {
+                x: (owner_local_paint_offset.x + replaced.offset.x).round(),
+                y: (owner_local_paint_offset.y + replaced.offset.y).round(),
+            },
             offset: Offset {
                 x: (owner_paint_offset.x + replaced.offset.x).round() + base.paint_space.x,
                 y: (owner_paint_offset.y + replaced.offset.y).round() + base.paint_space.y,
@@ -6588,13 +6618,14 @@ impl PrePaintTreeWalk {
             scroll_translation.cloned()
         });
         let mut properties = base.properties.clone();
-        let (offset, paint_space, transforms) = if self.local_frame_depth != 0 {
+        let (paint_offset, offset, paint_space, transforms) = if self.local_frame_depth != 0 {
             let root = root.expect("an embedded frame's LayoutView is built");
             // Fixed descendants are rooted in this LocalFrame's pre-scroll
             // LayoutView state, not the top document's visual viewport.
             properties.transform_id = root.properties.transform_id;
             properties.nodes.transform = root.properties.nodes.transform.clone();
             (
+                root.ExactLocalPaintOffset(),
                 root.absolute_offset,
                 Offset {
                     x: root.absolute_offset.x - root.paint_offset.x,
@@ -6605,9 +6636,15 @@ impl PrePaintTreeWalk {
         } else {
             properties.transform_id = self.viewport_properties.transform_id;
             properties.nodes.transform = self.viewport_properties.nodes.transform.clone();
-            (Offset::default(), Offset::default(), FlatTransforms::default())
+            (
+                Offset::default(),
+                Offset::default(),
+                Offset::default(),
+                FlatTransforms::default(),
+            )
         };
         self.root_fixed_position = Some(RootFixedPositionContext {
+            paint_offset,
             offset,
             paint_space,
             transforms,
@@ -6627,6 +6664,7 @@ impl PrePaintTreeWalk {
             return InheritedContext {
                 inside_blocking_wheel_event_handler: base.inside_blocking_wheel_event_handler,
                 blocking_wheel_event_handler_changed: base.blocking_wheel_event_handler_changed,
+                paint_offset: Offset::default(),
                 offset: Offset::default(),
                 paint_space: Offset::default(),
                 clip: None,
@@ -6657,6 +6695,7 @@ impl PrePaintTreeWalk {
             return InheritedContext {
                 inside_blocking_wheel_event_handler: base.inside_blocking_wheel_event_handler,
                 blocking_wheel_event_handler_changed: base.blocking_wheel_event_handler_changed,
+                paint_offset: fixed.paint_offset,
                 offset: fixed.offset,
                 paint_space: fixed.paint_space,
                 clip: fixed.clip,
@@ -6679,7 +6718,12 @@ impl PrePaintTreeWalk {
         InheritedContext {
             inside_blocking_wheel_event_handler: base.inside_blocking_wheel_event_handler,
             blocking_wheel_event_handler_changed: base.blocking_wheel_event_handler_changed,
-            offset: ResolveChildGeometryOrigin(
+            paint_offset: ResolveChildGeometryOrigin(
+                child,
+                child.Cursor().ViewOffsetInContainer(),
+                base.paint_offset,
+            ),
+            offset: crate::client_rects::ResolveFlatChildGeometryOrigin(
                 child,
                 child.Cursor().ViewOffsetInContainer(),
                 base.origin,
@@ -7015,6 +7059,7 @@ impl PrePaintTreeWalk {
         let context = InheritedContext {
             inside_blocking_wheel_event_handler: false,
             blocking_wheel_event_handler_changed: false,
+            paint_offset: Offset::default(),
             offset: Offset::default(),
             paint_space: Offset::default(),
             clip: viewport,
@@ -7511,6 +7556,22 @@ impl PrePaintTreeWalk {
         if style.Has3DTransformOperation() || old_backface == PaintBackfaceVisibility::Visible {
             return Err(6);
         }
+        // The flat replay space's form of a Transform matrix (S7.D2 deletes
+        // it): the flat list carries it moved by the flat-to-property delta
+        // (client_rects::ResolveFlatFragmentGeometry), while the node holds
+        // the matrix in its property parent's space.
+        let paint_snap_offset = flat.paint_snap_offset;
+        let to_flat = |matrix: &TransformMatrix| {
+            if paint_snap_offset.x == 0.0 && paint_snap_offset.y == 0.0 {
+                *matrix
+            } else {
+                MultiplyTransforms(
+                    &TranslationTransform(-paint_snap_offset.x, -paint_snap_offset.y),
+                    matrix,
+                )
+            }
+        };
+        let old_flat_matrix = to_flat(&old_matrix);
         // The matrix is the last entry of the object's flat list and of its
         // own flat matrices, and its children's lists extend that prefix.
         let flat_index = flat.transforms.len().checked_sub(1).ok_or(7u8)?;
@@ -7518,14 +7579,14 @@ impl PrePaintTreeWalk {
             .Rare()
             .and_then(|rare| rare.local_transforms.as_ref())
             .and_then(|locals| locals.last());
-        if flat.transforms[flat_index] != old_matrix || own_last != Some(&old_matrix) {
+        if flat.transforms[flat_index] != old_flat_matrix || own_last != Some(&old_flat_matrix) {
             return Err(7);
         }
         if let Some(cached) = data
             .CachedChildContext()
             .filter(|cached| cached.generation == self.child_context_generation)
         {
-            if cached.context.transforms.get(flat_index) != Some(&old_matrix) {
+            if cached.context.transforms.get(flat_index) != Some(&old_flat_matrix) {
                 return Err(7);
             }
         }
@@ -7556,24 +7617,21 @@ impl PrePaintTreeWalk {
             fragment.Padding(),
         );
         let transform_origin = TransformOriginForStyle(style);
-        let paint_snap_offset = flat.paint_snap_offset;
-        let resolved = TransformPayloadForRole(fragment, style, PaintPropertyRole::Transform)
+        // DirectlyUpdateTransformMatrix (4844-4870): the builder bakes the
+        // transform origin around the LOCAL FragmentData::PaintOffset into
+        // the matrix (ResolveFragmentGeometry), so the direct update does too;
+        // the node's matrix is in its property parent's space.
+        let matrix = TransformPayloadForRole(fragment, style, PaintPropertyRole::Transform)
             .as_ref()
             .map_or_else(TransformMatrix::default, |transform| {
                 ResolveLocalTransformAroundReferenceBox(
                     transform,
-                    Offset {
-                        x: flat.paint_offset.x + paint_snap_offset.x,
-                        y: flat.paint_offset.y + paint_snap_offset.y,
-                    },
+                    FragmentPaintOffset(data),
                     reference_rect,
                     transform_origin.as_ref(),
                 )
             });
-        let matrix = MultiplyTransforms(
-            &TranslationTransform(-paint_snap_offset.x, -paint_snap_offset.y),
-            &resolved,
-        );
+        let new_flat_matrix = to_flat(&matrix);
         let store = &mut self.property_node_store;
         let change = paint_artifact::property_cell::with_writer(|writer| {
             store.DirectlyUpdateTransform(
@@ -7596,7 +7654,7 @@ impl PrePaintTreeWalk {
         // FragmentData values outside the walk changed: the retained scroll
         // coverage captured from them is stale (PaintEngine).
         self.stats.post_walk = true;
-        self.ReplaceFlatTransformInSubtree(cursor, flat_index, &old_matrix, &matrix);
+        self.ReplaceFlatTransformInSubtree(cursor, flat_index, &old_flat_matrix, &new_flat_matrix);
         // CullRectUpdater::PaintPropertiesChanged (cull_rect_updater.cc:
         // 558-620): a simple-value transform change updates this object's
         // cull rects. Descendant cull rects are relative to its contents cull
@@ -7806,10 +7864,9 @@ impl PrePaintTreeWalk {
                 fragment: data.WalkRecord().display_item_fragment,
             };
             let flat = data.FlatReplay();
-            let local_paint_offset = Offset {
-                x: flat.paint_offset.x + flat.paint_snap_offset.x,
-                y: flat.paint_offset.y + flat.paint_snap_offset.y,
-            };
+            // The LOCAL FragmentData::PaintOffset the builder resolved the
+            // transform origin around (ResolveFragmentGeometry).
+            let local_paint_offset = FragmentPaintOffset(data);
 
             let active_transform_roles = [
                 (PaintPropertyRole::Translate, style.HasCurrentTranslateAnimation()),
@@ -7851,7 +7908,8 @@ impl PrePaintTreeWalk {
                     rejection = 3;
                     break;
                 }
-                let resolved = TransformPayloadForRole(fragment, style, role).as_ref().map_or_else(
+                // The node's matrix, in its property parent's space.
+                let matrix = TransformPayloadForRole(fragment, style, role).as_ref().map_or_else(
                     TransformMatrix::default,
                     |transform| {
                         ResolveLocalTransformAroundReferenceBox(
@@ -7861,10 +7919,6 @@ impl PrePaintTreeWalk {
                             transform_origin.as_ref(),
                         )
                     },
-                );
-                let matrix = MultiplyTransforms(
-                    &TranslationTransform(-flat.paint_snap_offset.x, -flat.paint_snap_offset.y),
-                    &resolved,
                 );
                 let change = paint_artifact::property_cell::with_access(|access| {
                     current.DirectTransformAndOriginChange(
@@ -8426,10 +8480,9 @@ mod tests {
             fragment.offset,
             Offset::default(),
             Offset::default(),
-            &mut transforms,
-            Offset::default(),
-            Offset::default(),
         );
+        #[allow(unused_mut)]
+        let mut transforms = geometry.transforms.clone();
         assert!(geometry.applies_paint_offset_translation);
         assert_eq!(transforms.len(), 1);
         assert_eq!(transforms[0], Default::default());
@@ -8453,10 +8506,9 @@ mod tests {
             fragment.offset,
             Offset { x: 0.3, y: 0.0 },
             Offset::default(),
-            &mut transforms,
-            Offset::default(),
-            Offset::default(),
         );
+        #[allow(unused_mut)]
+        let mut transforms = geometry.transforms.clone();
         assert_eq!(transforms[0].values[12], 0.0);
         assert_eq!(geometry.paint_offset.x, 0.3);
     }
@@ -8592,10 +8644,9 @@ mod tests {
             fragment.offset,
             Offset { x: 0.25, y: 0.0 },
             Offset::default(),
-            &mut transforms,
-            Offset::default(),
-            Offset::default(),
         );
+        #[allow(unused_mut)]
+        let mut transforms = geometry.transforms.clone();
         assert_eq!(transforms.len(), 2);
         assert_eq!(transforms[1].values[12], 1.0);
         assert_eq!(geometry.sticky_pixel_snap_offset.x, 0.25);
@@ -8608,10 +8659,9 @@ mod tests {
             fragment.offset,
             Offset { x: -0.5, y: 0.0 },
             Offset::default(),
-            &mut transforms,
-            Offset::default(),
-            Offset::default(),
         );
+        #[allow(unused_mut)]
+        let mut transforms = geometry.transforms.clone();
         assert_eq!(transforms[1].values[12], 0.0);
         assert_eq!(geometry.sticky_pixel_snap_offset.x, -0.5);
         assert_eq!(geometry.paint_offset.x, -0.5);
@@ -8641,10 +8691,9 @@ mod tests {
             fragment.offset,
             Offset::default(),
             Offset::default(),
-            &mut transforms,
-            Offset::default(),
-            Offset::default(),
         );
+        #[allow(unused_mut)]
+        let mut transforms = geometry.transforms.clone();
         assert!(geometry.applies_paint_offset_translation);
         assert_eq!(transforms.len(), 6);
 
@@ -9625,13 +9674,10 @@ mod tests {
         assert_eq!(child_context.paint_space, Offset { x: -40.0, y: -30.0 });
         let mut child = FragmentPaintData::default();
         child.offset = Offset { x: 5.0, y: 6.0 };
-        let mut transforms = child_context.transforms.to_vec();
         let geometry = ResolveFragmentGeometry(
             &child,
-            child_context.origin,
-            child_context.paint_space,
-            &mut transforms,
-            Offset::default(),
+            child.offset,
+            child_context.paint_offset,
             Offset::default(),
         );
         assert_eq!(geometry.paint_offset, Offset { x: 45.0, y: 36.0 });

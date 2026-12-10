@@ -2,17 +2,274 @@
 //! Keep physical coordinate mapping separate from logical paint traversal order.
 #![allow(non_snake_case)]
 use crate::pre_paint_tree_walk::{
-    ChildGeometryOrigin, FlatToWorldSpaceOffset, ResolveChildGeometryOrigin,
-    ResolveFragmentGeometry, SvgViewBoxTransform,
+    CanPropagateSubpixelAccumulation, NeedsIsolationNodes, NeedsPaintOffsetTranslation,
+    SnapToPixel, SourceStyle, SvgViewBoxTransform, TextCombineTransform,
+    TransformOriginForStyle, TransformPayloadForRole, TransformPropertyRoles,
+    TransformReferenceBoxForStyle,
 };
 use layout::result::FragmentKind;
 use layout::object::LayoutObject;
 use layout::result::FragmentPaintData;
+use layout::values::NodeKind;
 use paint_input_types::layout_input::{Offset, TransformMatrix};
 use layout::result::PaintFragmentCursor;
-use paint_artifact::geometry_mapper::{MapRectToRoot, MultiplyTransforms, TranslationTransform};
+use paint_artifact::geometry_mapper::{
+    MapRectToRoot, MultiplyTransforms, ResolveLocalTransformAroundReferenceBox,
+    ResolveTransformReferenceRect, TranslationTransform,
+};
 use paint_artifact::PaintRect;
 use std::collections::HashMap;
+use style_values::EPosition;
+
+// The flat coordinate mapping of DOM box geometry: each fragment's absolute
+// offset in an accumulated paint space and the flat list of the transform
+// matrices above it, projected into the property space where a translation
+// relates them. Not Chromium (whose client rects map LayoutObject quads
+// through LayoutObject::MapLocalToAncestor); PrePaint's builder accumulates
+// the LOCAL paint offset instead (pre_paint_tree_walk::
+// ResolveFragmentGeometry). Until S7.D2 deletes the flat replay space the
+// builder also derives its FlatReplayData from these helpers.
+
+/// One fragment's flat coordinate mapping (ResolveFlatFragmentGeometry).
+#[derive(Clone, Copy)]
+pub(crate) struct FlatFragmentGeometry {
+    pub absolute_offset: Offset,
+    pub paint_offset: Offset,
+    pub paint_space_origin: Offset,
+    pub resets_paint_space: bool,
+}
+
+/// The flat form of pre_paint_tree_walk::ResolveFragmentGeometry: the paint
+/// offset relative to the accumulated `paint_space_origin`, the object's own
+/// flat matrices appended to `transforms`. `property_space_delta` carries the
+/// flat space into the property parent's space (local = flat + delta), so
+/// the PaintOffsetTranslation rounds the local offset.
+pub(crate) fn ResolveFlatFragmentGeometry(
+    fragment: &FragmentPaintData,
+    // The fragment's offset in its paint-tree parent
+    // (PaintFragmentCursor::ViewOffsetInContainer).
+    link_offset: Offset,
+    parent_offset: Offset,
+    mut paint_space_origin: Offset,
+    transforms: &mut Vec<TransformMatrix>,
+    mut property_space_delta: Offset,
+) -> FlatFragmentGeometry {
+    let absolute_offset = Offset {
+        x: parent_offset.x + link_offset.x,
+        y: parent_offset.y + link_offset.y,
+    };
+    let mut geometry = FlatFragmentGeometry {
+        absolute_offset,
+        paint_offset: Offset {
+            x: absolute_offset.x - paint_space_origin.x,
+            y: absolute_offset.y - paint_space_origin.y,
+        },
+        paint_space_origin,
+        resets_paint_space: false,
+    };
+    let style = SourceStyle(fragment);
+    let establishes = fragment.ViewEstablishesPaintState();
+    let position = match fragment.GetLayoutObject() {
+        Some(object) if fragment.paint.HasSource() => object.StyleRef().GetPosition(),
+        _ => EPosition::kStatic,
+    };
+    let source_object = fragment.GetLayoutObject();
+    let sticky_offset = if position == EPosition::kSticky {
+        source_object.map_or(Offset::default(), LayoutObject::StickyPaintOffset)
+    } else {
+        Offset::default()
+    };
+    let has_sticky_translation = position == EPosition::kSticky
+        && (source_object.is_some_and(LayoutObject::HasStickyPaintConstraint)
+            || sticky_offset.x != 0.0
+            || sticky_offset.y != 0.0);
+    let has_paint_offset_translation = NeedsPaintOffsetTranslation(fragment, style);
+    let text_combine = source_object.and_then(LayoutObject::PaintTextCombine);
+    if establishes
+        && (has_paint_offset_translation
+            || text_combine.is_some()
+            || style.is_some_and(|style| {
+                has_sticky_translation
+                    || source_object
+                        .and_then(LayoutObject::PaintSvgLocalTransform)
+                        .is_some()
+                    || !TransformPropertyRoles(fragment, style).is_empty()
+                    || source_object
+                        .and_then(LayoutObject::PaintSvgShape)
+                        .is_some_and(|shape| shape.local_transform.is_some())
+            }))
+    {
+        if has_paint_offset_translation {
+            let translation_offset = Offset {
+                x: SnapToPixel(geometry.paint_offset.x + property_space_delta.x, 1.0)
+                    - property_space_delta.x,
+                y: SnapToPixel(geometry.paint_offset.y + property_space_delta.y, 1.0)
+                    - property_space_delta.y,
+            };
+            transforms.push(TranslationTransform(translation_offset.x, translation_offset.y));
+            paint_space_origin.x += translation_offset.x;
+            paint_space_origin.y += translation_offset.y;
+            geometry.paint_offset.x -= translation_offset.x;
+            geometry.paint_offset.y -= translation_offset.y;
+            if NeedsIsolationNodes(fragment) {
+                geometry.paint_offset = Offset::default();
+            } else if let Some(style) = style {
+                let can_propagate = CanPropagateSubpixelAccumulation(fragment, style);
+                if !can_propagate.0 {
+                    geometry.paint_offset.x = 0.0;
+                }
+                if !can_propagate.1 {
+                    geometry.paint_offset.y = 0.0;
+                }
+            }
+            property_space_delta = Offset::default();
+            geometry.resets_paint_space = true;
+        }
+        if has_sticky_translation {
+            let total = Offset {
+                x: geometry.paint_offset.x + sticky_offset.x,
+                y: geometry.paint_offset.y + sticky_offset.y,
+            };
+            let rounded = Offset {
+                x: SnapToPixel(total.x, 1.0),
+                y: SnapToPixel(total.y, 1.0),
+            };
+            transforms.push(TranslationTransform(rounded.x, rounded.y));
+            geometry.paint_offset = Offset {
+                x: total.x - rounded.x,
+                y: total.y - rounded.y,
+            };
+        }
+        let svg_local_transform = source_object.and_then(LayoutObject::PaintSvgLocalTransform);
+        if let Some(style) = style.filter(|_| svg_local_transform.is_none()) {
+            let reference_rect = ResolveTransformReferenceRect(
+                TransformReferenceBoxForStyle(style),
+                fragment.ViewSize(),
+                fragment.Borders(),
+                fragment.Padding(),
+            );
+            let transform_origin = TransformOriginForStyle(style);
+            for role in TransformPropertyRoles(fragment, style) {
+                let payload = TransformPayloadForRole(fragment, style, role);
+                let resolved =
+                    payload
+                        .as_ref()
+                        .map_or_else(TransformMatrix::default, |transform| {
+                            ResolveLocalTransformAroundReferenceBox(
+                                transform,
+                                Offset {
+                                    x: geometry.paint_offset.x + property_space_delta.x,
+                                    y: geometry.paint_offset.y + property_space_delta.y,
+                                },
+                                reference_rect,
+                                transform_origin.as_ref(),
+                            )
+                        });
+                transforms.push(MultiplyTransforms(
+                    &TranslationTransform(-property_space_delta.x, -property_space_delta.y),
+                    &resolved,
+                ));
+            }
+        }
+        if let Some(transform) = svg_local_transform {
+            transforms.push(transform);
+            paint_space_origin = geometry.absolute_offset;
+            geometry.paint_offset = Offset::default();
+            geometry.resets_paint_space = true;
+        }
+        if let Some(local_transform) = source_object
+            .and_then(LayoutObject::PaintSvgShape)
+            .and_then(|shape| shape.local_transform)
+        {
+            transforms.push(local_transform);
+        }
+        if let Some(text_combine) = &text_combine {
+            transforms.push(TextCombineTransform(text_combine, geometry.paint_offset));
+        }
+    }
+    geometry.paint_space_origin = paint_space_origin;
+    geometry
+}
+
+/// The flat origin a DOM geometry walk hands the children: the absolute
+/// offset less the live scroll offset.
+fn FlatChildGeometryOrigin(fragment: &FragmentPaintData, absolute_offset: Offset) -> Offset {
+    if !fragment.ViewEstablishesPaintState() {
+        return absolute_offset;
+    }
+    // PaintLayerScrollableArea's scroll offset of the live source object.
+    let scroll_offset = fragment
+        .GetLayoutObject()
+        .map_or(Offset::default(), LayoutObject::PaintScrollOffset);
+    if scroll_offset.x != 0.0 || scroll_offset.y != 0.0 {
+        Offset {
+            x: absolute_offset.x - scroll_offset.x,
+            y: absolute_offset.y - scroll_offset.y,
+        }
+    } else {
+        absolute_offset
+    }
+}
+
+/// The flat parent origin of `child`: SVG shapes, groups and nested
+/// viewports start at the paint space origin (their flat paint offset is
+/// zero), everything else at `child_origin`.
+pub(crate) fn ResolveFlatChildGeometryOrigin(
+    child: &FragmentPaintData,
+    // The child's offset in this parent (PaintFragmentCursor::ViewOffsetInContainer).
+    child_link_offset: Offset,
+    child_origin: Offset,
+    paint_space_origin: Offset,
+) -> Offset {
+    if child.paint.HasSource()
+        && matches!(
+            child.paint.SourceKind(),
+            NodeKind::kSvgShape | NodeKind::kSvgGroup | NodeKind::kSvgViewportContainer
+        )
+    {
+        Offset {
+            x: paint_space_origin.x - child_link_offset.x,
+            y: paint_space_origin.y - child_link_offset.y,
+        }
+    } else {
+        child_origin
+    }
+}
+
+/// The translation `delta` with `flat_world == property_world * T(delta)`,
+/// when the two worlds differ by a 2D translation in the property space.
+pub(crate) fn FlatToWorldSpaceOffset(
+    flat: &[TransformMatrix],
+    property_world: &TransformMatrix,
+) -> Option<Offset> {
+    let mut flat_world = TransformMatrix::default();
+    for matrix in flat {
+        flat_world = MultiplyTransforms(&flat_world, matrix);
+    }
+    let f = &flat_world.values;
+    let p = &property_world.values;
+    if !f.iter().chain(p.iter()).all(|value| value.is_finite())
+        || (0..16).any(|index| index != 12 && index != 13 && f[index] != p[index])
+        || [2, 3, 6, 7, 8, 9, 11, 14]
+            .iter()
+            .any(|&index| p[index] != 0.0)
+        || p[10] != 1.0
+        || p[15] != 1.0
+    {
+        return None;
+    }
+    let determinant = p[0] * p[5] - p[4] * p[1];
+    if !determinant.is_finite() || determinant.abs() < 1e-12 {
+        return None;
+    }
+    let dx = f[12] - p[12];
+    let dy = f[13] - p[13];
+    let offset = Offset {
+        x: (p[5] * dx - p[4] * dy) / determinant,
+        y: (p[0] * dy - p[1] * dx) / determinant,
+    };
+    (offset.x.is_finite() && offset.y.is_finite()).then_some(offset)
+}
 
 const NONE: usize = usize::MAX;
 // One contiguous index, with no Box or child/transform vector per fragment.
@@ -78,14 +335,13 @@ fn Gather<'a>(
         .unwrap_or(fragmentainer);
     let inherited = transforms.len();
     let delta = FlatToWorldSpaceOffset(transforms, &property_world).unwrap_or_default();
-    let geometry = ResolveFragmentGeometry(
+    let geometry = ResolveFlatFragmentGeometry(
         &fragment,
         fragment.0.ViewOffsetInContainer(),
         parent_offset,
         paint_space_origin,
         transforms,
         delta,
-        Offset::default(),
     );
     // The lightweight geometry walk keeps the same real scroll coordinate
     // spaces as PrePaint without constructing clips, effects or property nodes.
@@ -138,7 +394,7 @@ fn Gather<'a>(
         physical_subtree_end: 0,
         fragmentainer,
     });
-    let child_origin = ChildGeometryOrigin(&fragment, geometry.absolute_offset);
+    let child_origin = FlatChildGeometryOrigin(&fragment, geometry.absolute_offset);
     let svg_view_box = SvgViewBoxTransform(&fragment);
     let local = transforms.len();
     if let Some(matrix) = svg_view_box {
@@ -181,7 +437,7 @@ fn Gather<'a>(
             )
         } else {
             let origin =
-                ResolveChildGeometryOrigin(
+                ResolveFlatChildGeometryOrigin(
                     &child,
                     child.0.ViewOffsetInContainer(),
                     child_origin,

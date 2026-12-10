@@ -101,9 +101,12 @@ impl NinePieceImageGeometry {
             .fragment
             .as_deref()
             .expect("paint tree node has a fragment");
+        // LOCAL to the node's LocalBorderBox transform, as Chromium's
+        // decoration rect is relative to the box's PaintOffset.
+        let local_paint_offset = node.ExactLocalPaintOffset();
         let mut decoration_area = PaintRect {
-            x: node.paint_offset.x,
-            y: node.paint_offset.y,
+            x: local_paint_offset.x,
+            y: local_paint_offset.y,
             width: fragment.ViewSize().width,
             height: fragment.ViewSize().height,
         };
@@ -117,8 +120,8 @@ impl NinePieceImageGeometry {
         {
             let stitched = fragment.ViewStitchedDecoration().unwrap();
             decoration_area = PaintRect {
-                x: node.paint_offset.x + stitched.fragment_origin.x - stitched.fragment_offset.x,
-                y: node.paint_offset.y + stitched.fragment_origin.y - stitched.fragment_offset.y,
+                x: local_paint_offset.x + stitched.fragment_origin.x - stitched.fragment_offset.x,
+                y: local_paint_offset.y + stitched.fragment_origin.y - stitched.fragment_offset.y,
                 width: stitched.size.width,
                 height: stitched.size.height,
             };

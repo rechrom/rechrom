@@ -102,6 +102,10 @@ pub(super) struct PaintPropertyTreeBuilder<'a> {
     // The node's offset in its paint-tree parent from its source cursor;
     // fixtures without a cursor use their recorded offset.
     link_offset: Option<Offset>,
+    // The context_.current.paint_offset the paint parent handed this object
+    // (LOCAL to the inherited transform); fixtures without one start from
+    // their flat offset in a paint space without delta.
+    parent_paint_offset: Option<Offset>,
     // The node's source cursor, through which it reads its document's paint
     // resources while it is built; fixtures without a cursor keep theirs.
     source_cursor: Option<PaintFragmentCursor<'static>>,
@@ -122,6 +126,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
             walk,
             previous_paint_result: paint_artifact::PaintResult::kMayBeClippedByCullRect,
             link_offset: None,
+            parent_paint_offset: None,
             source_cursor: None,
             own_key_start: 0,
             own_slot_nodes: Vec::new(),
@@ -266,6 +271,11 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
         self
     }
 
+    pub(super) fn with_parent_paint_offset(mut self, paint_offset: Offset) -> Self {
+        self.parent_paint_offset = Some(paint_offset);
+        self
+    }
+
     pub(super) fn with_source_cursor(mut self, cursor: PaintFragmentCursor<'_>) -> Self {
         // Same opaque retained lifetime as the node's ResidentFragment: the
         // caller keeps this result's PaintFragmentLease while the node lives.
@@ -331,9 +341,16 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
         let own_change_start = self.walk.own_change_log.len();
         self.own_key_start = own_key_start;
         self.own_slot_nodes.clear();
+        let mut shadow = BuilderShadow::Begin(fragment);
+        let link_offset = self.link_offset.unwrap_or(fragment.offset);
+        let parent_paint_offset = self.parent_paint_offset.unwrap_or(Offset {
+            x: parent_offset.x - paint_space_origin.x,
+            y: parent_offset.y - paint_space_origin.y,
+        });
         let inherited = InheritedContext {
             inside_blocking_wheel_event_handler: false,
             blocking_wheel_event_handler_changed: false,
+            paint_offset: parent_paint_offset,
             offset: parent_offset,
             paint_space: paint_space_origin,
             clip: parent_clip,
@@ -376,23 +393,64 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
         let inherited_transform_count = transforms.len();
         let inherited_transforms = transforms;
         let mut transforms: Vec<TransformMatrix> = inherited_transforms.to_vec();
-        let geometry_property_projection =
-            self.walk.FlatToPropertySpaceOffsetMemo(&transforms, &parent_properties.nodes.transform);
-        let geometry_property_delta = geometry_property_projection.unwrap_or_default();
+        // UpdateForObjectLocation and the transform steps, accumulating the
+        // LOCAL context_.current.paint_offset (paint_property_tree_builder.cc
+        // 4143-4168).
         let mut geometry = ResolveFragmentGeometry(
             fragment,
-            self.link_offset.unwrap_or(fragment.offset),
+            link_offset,
+            parent_paint_offset,
+            inherited.directly_composited_container_paint_offset_subpixel_delta,
+        );
+        // Not Chromium: the flat replay values (FlatReplayData, S7.D2 deletes
+        // them). The flat space enters the object at the delta between its
+        // two offsets, so its PaintOffsetTranslation rounds the same local
+        // value.
+        let flat_entry_delta = DerivedSpaceDelta(
+            Offset {
+                x: parent_paint_offset.x + link_offset.x,
+                y: parent_paint_offset.y + link_offset.y,
+            },
+            Offset {
+                x: parent_offset.x + link_offset.x - paint_space_origin.x,
+                y: parent_offset.y + link_offset.y - paint_space_origin.y,
+            },
+        );
+        let flat_geometry = crate::client_rects::ResolveFlatFragmentGeometry(
+            fragment,
+            link_offset,
             parent_offset,
             paint_space_origin,
             &mut transforms,
-            geometry_property_delta,
-            inherited.directly_composited_container_paint_offset_subpixel_delta,
+            flat_entry_delta,
         );
+        debug_assert_eq!(
+            transforms.len() - inherited_transform_count,
+            geometry.transforms.len(),
+            "the flat and the property transform lists name the same nodes"
+        );
+        // RECHROM_S7_BUILDER_SHADOW: the retired builder's flat offset and
+        // flat list, entered at the projected (not the derived) delta.
+        let shadow_retired = shadow.as_ref().map(|_| {
+            let entry = self
+                .walk
+                .FlatToPropertySpaceOffsetMemo(&inherited_transforms, &parent_properties.nodes.transform)
+                .unwrap_or_default();
+            let mut list = inherited_transforms.to_vec();
+            let flat = crate::client_rects::ResolveFlatFragmentGeometry(
+                fragment,
+                link_offset,
+                parent_offset,
+                paint_space_origin,
+                &mut list,
+                entry,
+            );
+            (flat.paint_offset, list)
+        });
         if style.is_some() && HasSupportedDirectCompositingReasons(fragment) {
             // paint_property_tree_builder.cc UpdateForPaintOffsetTranslation:
             // `context_.current.paint_offset - context_.old_paint_offset`,
-            // both LOCAL below the PaintOffsetTranslation (which resets the
-            // flat-to-property delta, so the flat remainder is local here).
+            // both LOCAL below the PaintOffsetTranslation.
             geometry.directly_composited_container_paint_offset_subpixel_delta =
                 if geometry.applies_paint_offset_translation && old_had_paint_offset_translation {
                     let current = super::LayoutUnitPaintOffset(geometry.paint_offset);
@@ -404,9 +462,15 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                     Offset::default()
                 };
         }
-        let paint_space_origin = geometry.paint_space_origin;
-        node.absolute_offset = geometry.absolute_offset;
-        node.paint_offset = geometry.paint_offset;
+        let paint_space_origin = flat_geometry.paint_space_origin;
+        node.absolute_offset = flat_geometry.absolute_offset;
+        node.paint_offset = flat_geometry.paint_offset;
+        node.local_paint_offset = Some(geometry.paint_offset);
+        // The flat replay space's delta into the property space: local =
+        // flat + paint_snap_offset (FlatReplayData, S7.D2 deletes it). Every
+        // flat-derived rect below enters its property node through it.
+        let property_space_delta = DerivedSpaceDelta(geometry.paint_offset, node.paint_offset);
+        node.paint_snap_offset = property_space_delta;
         node.directly_composited_container_paint_offset_subpixel_delta =
             geometry.directly_composited_container_paint_offset_subpixel_delta;
         node.pixel_snap_scale = document_resources
@@ -537,15 +601,22 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
             if fragment.GetLayoutObject().is_some_and(layout::object::DispatchIsLayoutTextCombine) {
                 source_roles.push(PaintPropertyRole::TextCombineTransform);
             }
+            debug_assert_eq!(source_roles.len(), geometry.transforms.len());
             debug_assert_eq!(source_roles.len(), node.local_transforms.len());
-            let mut operations: Vec<_> = source_roles
-                .into_iter()
-                .zip(node.local_transforms.iter().copied())
-                .collect();
+            // (role, the node's matrix in its property parent's space, the
+            // same node's flat replay matrix). The element canvas transform
+            // is not in the flat list.
+            let mut operations: Vec<(PaintPropertyRole, TransformMatrix, Option<TransformMatrix>)> =
+                source_roles
+                    .into_iter()
+                    .zip(geometry.transforms.iter().copied())
+                    .zip(node.local_transforms.iter().copied())
+                    .map(|((role, matrix), flat)| (role, matrix, Some(flat)))
+                    .collect();
             if let Some((_, matrix)) = canvas_transform {
                 let index = operations
                     .iter()
-                    .take_while(|(role, _)| {
+                    .take_while(|(role, _, _)| {
                         matches!(
                             role,
                             PaintPropertyRole::PaintOffsetTranslation
@@ -553,30 +624,41 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                         )
                     })
                     .count();
-                operations.insert(index, (PaintPropertyRole::ElementCanvasTransform, matrix));
+                operations.insert(index, (PaintPropertyRole::ElementCanvasTransform, matrix, None));
             }
-            let mut flat_transform_context = node.transforms[..inherited_transform_count].to_vec();
+            // RECHROM_S7_BUILDER_SHADOW: the retired flat list prefix each
+            // PaintOffsetTranslation was projected through, and the index of
+            // the next retired own matrix.
+            let mut shadow_flat_context = shadow
+                .as_ref()
+                .map(|_| node.transforms[..inherited_transform_count].to_vec());
+            let mut shadow_flat_index = inherited_transform_count;
             let mut current_rendering_context_id = inherited_rendering_context_id;
-            for (role, matrix) in operations.iter() {
-                // UpdatePaintOffsetTranslation/UpdateTransform establish a
-                // local paint space. Express this reset matrix in its actual
-                // property-parent space, so P_parent*M_property
-                // equals the existing F_parent*M_flat. Constant sticky/SVG
-                // local/text-combine matrices and will-change identity slots
-                // do not reset paint_offset and keep their scroll anchor.
-                let resets_paint_space = *role == PaintPropertyRole::PaintOffsetTranslation;
-                let property_matrix = if resets_paint_space {
-                    self.walk.FlatToPropertySpaceOffsetMemo(
-                        &flat_transform_context,
-                        &node.properties.nodes.transform,
-                    )
-                    .map(|delta| {
-                        MultiplyTransforms(&TranslationTransform(delta.x, delta.y), matrix)
-                    })
-                    .unwrap_or(*matrix)
-                } else {
-                    *matrix
-                };
+            for (role, property_matrix, flat_matrix) in operations.iter() {
+                let (role, property_matrix) = (role, *property_matrix);
+                let retired_flat = flat_matrix.and_then(|_| {
+                    let (_, list) = shadow_retired.as_ref()?;
+                    shadow_flat_index += 1;
+                    list.get(shadow_flat_index - 1).copied()
+                });
+                if let (Some(shadow), Some(context), Some(flat)) =
+                    (shadow.as_mut(), shadow_flat_context.as_ref(), retired_flat.as_ref())
+                {
+                    // The retired matrix: a PaintOffsetTranslation's flat
+                    // matrix carried into its property parent's space, every
+                    // other role's flat matrix itself.
+                    let retired = if *role == PaintPropertyRole::PaintOffsetTranslation {
+                        self.walk
+                            .FlatToPropertySpaceOffsetMemo(context, &node.properties.nodes.transform)
+                            .map(|delta| {
+                                MultiplyTransforms(&TranslationTransform(delta.x, delta.y), flat)
+                            })
+                            .unwrap_or(*flat)
+                    } else {
+                        *flat
+                    };
+                    shadow.CompareMatrix(*role, &retired, &property_matrix);
+                }
                 let id = self.walk.RegisterProperty(fragment, *role);
                 // The constraint conversion runs only while the
                 // StickyTranslation node itself is built.
@@ -686,45 +768,66 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                 }
                 node.properties.nodes.transform = transform_node;
                 current_rendering_context_id = rendering_context_id;
-                if *role != PaintPropertyRole::ElementCanvasTransform {
-                    // This changes the element's property placement, never its
-                    // child-record pixels (source deliberately omits OnUpdateTransform).
-                    flat_transform_context.push(*matrix);
+                if let (Some(context), Some(flat)) =
+                    (shadow_flat_context.as_mut(), retired_flat.as_ref())
+                {
+                    context.push(*flat);
                 }
             }
         }
         node.pre_transform =
             pre_transform.unwrap_or_else(|| node.properties.nodes.transform.clone());
-        // Unsupported non-affine transforms are rejected by raster lowering;
-        // only a proven coordinate translation changes these property payloads.
-        let property_space_projection = if geometry.applies_transform {
-            self.walk.FlatToPropertySpaceOffsetMemo(&node.transforms, &node.properties.nodes.transform)
-        } else {
-            // Neither flat transforms nor the property transform changed;
-            // reuse the already validated projection for ordinary fragments.
-            geometry_property_projection
-        };
-        let property_space_delta = property_space_projection.unwrap_or_default();
-        node.paint_snap_offset = property_space_delta;
-        // S7.0 evidence (S7 design F2, section 4 counter 1): this occurrence
-        // records in a flat space that is not its chunk's local property
-        // space. The ElementCanvasTransform is left out of the flat list; a
-        // non-translation mismatch projects to None and is read as 0.
-        if paint_artifact::s7_evidence::Enabled() {
-            let nonzero = property_space_delta.x != 0.0 || property_space_delta.y != 0.0;
-            let cause = if canvas_transform.is_some()
-                && (property_space_projection.is_none() || nonzero)
+        // The retired projection of the flat replay space into the property
+        // space (FlatToPropertySpaceOffset), for the S7.0 evidence counter
+        // and the S7.D1 shadow only.
+        if paint_artifact::s7_evidence::Enabled() || shadow.is_some() {
+            let projection = self.walk.FlatToPropertySpaceOffsetMemo(
+                &node.transforms,
+                if geometry.applies_transform {
+                    &node.properties.nodes.transform
+                } else {
+                    &parent_properties.nodes.transform
+                },
+            );
+            let retired_delta = projection.unwrap_or_default();
+            // S7.0 evidence (S7 design F2, section 4 counter 1): this
+            // occurrence recorded in a flat space that is not its chunk's
+            // local property space. The ElementCanvasTransform is left out of
+            // the flat list; a non-translation mismatch projects to None.
+            if paint_artifact::s7_evidence::Enabled() {
+                let nonzero = retired_delta.x != 0.0 || retired_delta.y != 0.0;
+                let cause = if canvas_transform.is_some() && (projection.is_none() || nonzero) {
+                    Some(0)
+                } else if projection.is_none() {
+                    Some(1)
+                } else if nonzero {
+                    Some(2)
+                } else {
+                    None
+                };
+                if let Some(cause) = cause {
+                    self.walk.stats.s7_flat_delta[cause] += 1;
+                }
+            }
+            if let (Some(shadow), Some((retired_flat_offset, retired_list))) =
+                (shadow.as_mut(), shadow_retired.as_ref())
             {
-                Some(0)
-            } else if property_space_projection.is_none() {
-                Some(1)
-            } else if nonzero {
-                Some(2)
-            } else {
-                None
-            };
-            if let Some(cause) = cause {
-                self.walk.stats.s7_flat_delta[cause] += 1;
+                let retired_projection = self.walk.FlatToPropertySpaceOffsetMemo(
+                    retired_list,
+                    if geometry.applies_transform {
+                        &node.properties.nodes.transform
+                    } else {
+                        &parent_properties.nodes.transform
+                    },
+                );
+                shadow.ComparePaintOffset(
+                    *retired_flat_offset,
+                    retired_projection.unwrap_or_default(),
+                    node.paint_offset,
+                    geometry.paint_offset,
+                    retired_projection.is_none(),
+                    canvas_transform.is_some(),
+                );
             }
         }
         let mut has_filter_that_moves_pixels = false;
@@ -737,10 +840,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                 ValidateFilters(&authored_filters);
                 has_filter_that_moves_pixels = HasFilterThatMovesPixels(&authored_filters);
             }
-            if style.HasPerspective()
-                || node.transforms[inherited_transform_count..]
-                    .iter()
-                    .any(HasPerspective)
+            if style.HasPerspective() || geometry.transforms.iter().any(HasPerspective)
             {
                 has_perspective = true;
             }
@@ -776,17 +876,13 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
             node.applies_backdrop_filter = !fragment.GetLayoutObject().is_some_and(LayoutObject::IsPrintingForLayout)
                 && (!authored_backdrop_filters.is_empty() || backdrop_filter_has_reference);
             if !authored_mask_images.is_empty() {
-                // Resolved at the LOCAL paint offset (local = flat +
-                // paint_snap_offset), the space CSSMaskPainter /
-                // SVGMaskPainter paint in under the mask's chunk state; the
-                // pixel snapping is then plain local snapping.
+                // Resolved at the LOCAL paint offset, the space
+                // CSSMaskPainter / SVGMaskPainter paint in under the mask's
+                // chunk state; the pixel snapping is plain local snapping.
                 node.mask_layers = ResolveMaskLayers(
                     fragment,
                     document_resources.map(|resources| &**resources),
-                    Offset {
-                        x: node.paint_offset.x + property_space_delta.x,
-                        y: node.paint_offset.y + property_space_delta.y,
-                    },
+                    geometry.paint_offset,
                     Offset::default(),
                     node.pixel_snap_scale,
                     &authored_mask_images,
@@ -1017,14 +1113,23 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
             // filter_effect_builder.cc:527-537. Compositor reference geometry
             // is unzoomed before SVG filter resolution, and the viewport is a
             // SizeF rather than a positioned rectangle.
+            // The LOCAL decoration rect (NinePieceImageGeometry::ReferenceRect
+            // reads the node's local paint offset).
             let filter_reference_box = (!backdrop_filter_inputs.is_empty()).then(|| {
                 let mut rect = NinePieceImageGeometry::ReferenceRect(&node);
                 rect.x *= inverse_filter_scale;
                 rect.y *= inverse_filter_scale;
                 rect.width *= inverse_filter_scale;
                 rect.height *= inverse_filter_scale;
-                PropertySpaceRect(rect, property_space_delta)
+                rect
             });
+            if let (Some(shadow), Some(rect)) = (shadow.as_mut(), filter_reference_box) {
+                shadow.CompareScaledRect(
+                    "backdrop_filter_reference_box",
+                    rect,
+                    inverse_filter_scale,
+                );
+            }
             let filter_viewport =
                 fragment
                     .paint
@@ -1247,8 +1352,8 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                     .GetLayoutObject()
                     .and_then(LayoutObject::PaintSvgVisualRect)
                     .map_or_else(PaintRect::default, |rect| PaintRect {
-                        x: node.paint_offset.x + rect.offset.x,
-                        y: node.paint_offset.y + rect.offset.y,
+                        x: geometry.paint_offset.x + rect.offset.x,
+                        y: geometry.paint_offset.y + rect.offset.y,
                         width: rect.size.width,
                         height: rect.size.height,
                     })
@@ -1257,8 +1362,8 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                     .paint
                     .PaintLayerFilterReferenceBox()
                     .map(|rect| PaintRect {
-                        x: node.paint_offset.x + rect.offset.x,
-                        y: node.paint_offset.y + rect.offset.y,
+                        x: geometry.paint_offset.x + rect.offset.x,
+                        y: geometry.paint_offset.y + rect.offset.y,
                         width: rect.size.width,
                         height: rect.size.height,
                     })
@@ -1284,7 +1389,15 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
             local_reference_box.y *= inverse_filter_scale;
             local_reference_box.width *= inverse_filter_scale;
             local_reference_box.height *= inverse_filter_scale;
-            let filter_reference_box = PropertySpaceRect(local_reference_box, property_space_delta);
+            // LOCAL to the filter's transform space, as built above.
+            let filter_reference_box = local_reference_box;
+            if let Some(shadow) = shadow.as_mut() {
+                shadow.CompareScaledRect(
+                    "filter_reference_box",
+                    filter_reference_box,
+                    inverse_filter_scale,
+                );
+            }
             let filter_viewport =
                 fragment
                     .paint
@@ -2002,10 +2115,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
         // node's matrix (paint_property_tree_builder.cc UpdateReplacedContentTransform).
         let svg_view_box_local = SvgTransformToPixelSnappedBorderBox(
             fragment,
-            Offset {
-                x: node.paint_offset.x + property_space_delta.x,
-                y: node.paint_offset.y + property_space_delta.y,
-            },
+            geometry.paint_offset,
             node.pixel_snap_scale,
         );
         // Not Chromium: the same matrix in the flat replay space, for the
@@ -2048,12 +2158,10 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                 panic!("used perspective depth must be finite and positive");
             }
             let pivot = Offset {
-                x: node.paint_offset.x
-                    + property_space_delta.x
+                x: geometry.paint_offset.x
                     + origin.pixels.x
                     + fragment.ViewSize().width * origin.percentages.x / 100.0,
-                y: node.paint_offset.y
-                    + property_space_delta.y
+                y: geometry.paint_offset.y
                     + origin.pixels.y
                     + fragment.ViewSize().height * origin.percentages.y / 100.0,
             };
@@ -2195,30 +2303,8 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
             child_transforms.push(svg);
         }
         // Chromium's PaintOffset is LOCAL to the local border box transform
-        // node; Rechrom's `paint_offset` is relative to the accumulated
-        // paint-space origin of the flat transform list (the last
-        // PaintOffsetTranslation / SVG reset), and `paint_snap_offset`
-        // (FlatToPropertySpaceOffset) carries the flat space into the
-        // property transform's space: local = flat + paint_snap_offset.
-        let local_paint_offset = Offset {
-            x: node.paint_offset.x + node.paint_snap_offset.x,
-            y: node.paint_offset.y + node.paint_snap_offset.y,
-        };
-        // Without a local transform the flat offset is the absolute offset
-        // less the inherited paint-space origin, so the local offset is the
-        // absolute offset carried into the inherited property space.
-        debug_assert!(
-            geometry.applies_transform
-                || ((local_paint_offset.x - node.paint_snap_offset.x + paint_space_origin.x
-                    - node.absolute_offset.x)
-                    .abs()
-                    <= 1e-6
-                    && (local_paint_offset.y - node.paint_snap_offset.y + paint_space_origin.y
-                        - node.absolute_offset.y)
-                        .abs()
-                        <= 1e-6),
-            "local PaintOffset must be the flat offset moved into property space"
-        );
+        // node: the builder's own accumulation (ResolveFragmentGeometry).
+        let local_paint_offset = geometry.paint_offset;
         // cpp: FragmentPaintPropertyTreeBuilder::UpdateForObjectLocation
         // (paint_property_tree_builder.cc:4143-4168). An ancestor can move
         // this object without dirtying its local Layout geometry: a LOCAL
@@ -2248,6 +2334,11 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                     .paint
                     .InsideBlockingWheelEventHandler(),
                 blocking_wheel_event_handler_changed: false,
+                paint_offset: ChildGeometryOrigin(
+                    fragment,
+                    local_paint_offset,
+                    has_scroll_translation.then_some(scroll_origin),
+                ),
                 origin: child_origin,
                 paint_space: if has_scroll_translation {
                     Offset {
@@ -2278,8 +2369,18 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                 rendering_context_id: child_rendering_context_id,
                 should_flatten_inherited_transform: child_should_flatten,
                 can_inherit_backface_visibility: child_can_inherit_backface,
-                directly_composited_container_paint_offset_subpixel_delta: node
-                    .directly_composited_container_paint_offset_subpixel_delta,
+                // UpdateReplacedContentTransform also resets the subpixel
+                // delta below an SVG root (paint_property_tree_builder.cc:
+                // 3420-3426).
+                directly_composited_container_paint_offset_subpixel_delta: if fragment
+                    .paint
+                    .HasSource()
+                    && fragment.paint.SourceKind() == NodeKind::kSvgRoot
+                {
+                    Offset::default()
+                } else {
+                    node.directly_composited_container_paint_offset_subpixel_delta
+                },
                 subtree_should_use_infinite_cull_rect: infinite_cull.subtree_should_use_infinite,
                 flex_or_grid_items: children_are_flex_or_grid_items,
                 svg: svg_view_box,
@@ -2287,7 +2388,169 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
             own_change,
             own_keys,
         });
+        if let Some(shadow) = shadow {
+            shadow.Finish();
+        }
         node
+    }
+}
+
+/// Snaps float noise out of the delta between two exact offsets of one
+/// object (both are sums of LayoutUnit values; a nonzero delta is a real
+/// space difference).
+fn DerivedSpaceDelta(local: Offset, flat: Offset) -> Offset {
+    let component = |value: f64| if value.abs() < 1e-9 { 0.0 } else { value };
+    Offset {
+        x: component(local.x - flat.x),
+        y: component(local.y - flat.y),
+    }
+}
+
+/// S7.D1 verification aid (S7 local-space design, section 4 S7.D1): under
+/// `RECHROM_S7_BUILDER_SHADOW=1` each build also derives what the retired
+/// flat builder produced from the same inherited context (its flat geometry
+/// entered at the projected FlatToPropertySpaceOffset delta, the flat space
+/// projected into the property space) and logs every difference from the
+/// LOCAL accumulation as one `rechrom-s7-builder-shadow` line on stderr. The
+/// comparison is per build step: a difference is reported at the object
+/// whose own step diverges, and its descendants inherit the new context.
+/// - `paint_offset`: FragmentData::PaintOffset (LayoutUnit) of the retired
+///   flat + projection against the local accumulation;
+/// - `flat_offset`: the retired flat offset against the FlatReplayData one,
+///   which now enters each object at the derived delta (local - flat);
+/// - `matrix`: each transform node's matrix, entry-wise within 1e-9; a
+///   difference below 1/64 px in the translation entries only is reported
+///   as `subpixel` (transform-origin resolved at a projected offset);
+/// - `rect`: the filter reference boxes, which are scaled after the offset
+///   and so not a plain translation of the paint offset. Every clip node
+///   rect is still the flat rect moved by the derived delta, so it equals
+///   the retired rect exactly when `paint_offset` does.
+/// The retired projection was None (read as 0) where the flat space was no
+/// translation of the property space (`no_projection`, e.g. perspective or
+/// a 3D context) and left the element canvas transform out (`canvas`); a
+/// difference there is the known flat-space defect, not a regression.
+/// Not Chromium; deleted with the flat replay space (S7.D2).
+struct BuilderShadow {
+    client: u64,
+    node: u64,
+    kind: NodeKind,
+    retired_delta: Option<Offset>,
+    local_delta: Offset,
+    mismatches: Vec<String>,
+}
+
+impl BuilderShadow {
+    fn Enabled() -> bool {
+        static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ENABLED.get_or_init(|| {
+            std::env::var_os("RECHROM_S7_BUILDER_SHADOW").is_some_and(|value| value != "0")
+        })
+    }
+
+    fn Begin(fragment: &FragmentPaintData) -> Option<Self> {
+        Self::Enabled().then(|| Self {
+            client: fragment.paint.DisplayItemClientId(),
+            node: fragment.ViewNodeId(),
+            kind: fragment.paint.SourceKind(),
+            retired_delta: None,
+            local_delta: Offset::default(),
+            mismatches: Vec::new(),
+        })
+    }
+
+    fn CompareMatrix(
+        &mut self,
+        role: PaintPropertyRole,
+        retired: &TransformMatrix,
+        local: &TransformMatrix,
+    ) {
+        let differs = |index: usize| (retired.values[index] - local.values[index]).abs() > 1e-9;
+        if !(0..16).any(differs) {
+            return;
+        }
+        let subpixel = !(0..16).filter(|index| *index != 12 && *index != 13).any(differs)
+            && (retired.values[12] - local.values[12]).abs() < 1.0 / 64.0
+            && (retired.values[13] - local.values[13]).abs() < 1.0 / 64.0;
+        self.mismatches.push(format!(
+            "{{\"what\":\"matrix\",\"role\":\"{role:?}\",\"subpixel\":{subpixel},\"retired\":{:?},\"local\":{:?}}}",
+            retired.values, local.values
+        ));
+    }
+
+    /// `retired_flat` is the retired builder's flat offset and
+    /// `retired_delta` the projection it added to it; `flat` is the flat
+    /// offset FlatReplayData now keeps and `local` the local accumulation.
+    fn ComparePaintOffset(
+        &mut self,
+        retired_flat: Offset,
+        retired_delta: Offset,
+        flat: Offset,
+        local: Offset,
+        no_projection: bool,
+        canvas: bool,
+    ) {
+        self.retired_delta = Some(retired_delta);
+        // The offset between the local and the retired flat paint space,
+        // where the retired builder built its rects.
+        self.local_delta = Offset {
+            x: local.x - retired_flat.x,
+            y: local.y - retired_flat.y,
+        };
+        if (flat.x - retired_flat.x).abs() > 1e-9 || (flat.y - retired_flat.y).abs() > 1e-9 {
+            // The flat replay space itself moved (it now enters each object
+            // at the derived delta): FlatReplayData differs, the local values
+            // need not.
+            self.mismatches.push(format!(
+                "{{\"what\":\"flat_offset\",\"retired\":[{},{}],\"flat\":[{},{}]}}",
+                retired_flat.x, retired_flat.y, flat.x, flat.y
+            ));
+        }
+        let retired = Offset {
+            x: retired_flat.x + retired_delta.x,
+            y: retired_flat.y + retired_delta.y,
+        };
+        let retired_units = super::LayoutUnitPaintOffset(retired);
+        let local_units = super::LayoutUnitPaintOffset(local);
+        if retired_units != local_units {
+            self.mismatches.push(format!(
+                "{{\"what\":\"paint_offset\",\"no_projection\":{no_projection},\"canvas\":{canvas},\"retired\":[{},{}],\"local\":[{},{}]}}",
+                retired.x, retired.y, local.x, local.y
+            ));
+        }
+    }
+
+    /// `rect` is LOCAL, built at the local paint offset and then scaled by
+    /// `inverse_scale`; the retired builder scaled the same rect at the flat
+    /// offset and then moved it by its projected delta.
+    fn CompareScaledRect(&mut self, what: &str, rect: PaintRect, inverse_scale: f64) {
+        let Some(retired_delta) = self.retired_delta else {
+            return;
+        };
+        let local_delta = self.local_delta;
+        let retired = PaintRect {
+            x: rect.x - local_delta.x * inverse_scale + retired_delta.x,
+            y: rect.y - local_delta.y * inverse_scale + retired_delta.y,
+            ..rect
+        };
+        if (retired.x - rect.x).abs() > 1e-9 || (retired.y - rect.y).abs() > 1e-9 {
+            self.mismatches.push(format!(
+                "{{\"what\":\"rect\",\"rect\":\"{what}\",\"retired\":[{},{}],\"local\":[{},{}]}}",
+                retired.x, retired.y, rect.x, rect.y
+            ));
+        }
+    }
+
+    fn Finish(self) {
+        if self.mismatches.is_empty() {
+            return;
+        }
+        eprintln!(
+            "rechrom-s7-builder-shadow {{\"client\":{},\"node\":{},\"kind\":\"{:?}\",\"mismatches\":[{}]}}",
+            self.client,
+            self.node,
+            self.kind,
+            self.mismatches.join(",")
+        );
     }
 }
 
