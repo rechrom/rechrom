@@ -2054,21 +2054,55 @@ impl PersistentDocument {
             .copied()
             .find(|&node| self.arena[node].node_type == DOMNodeType::kElement)
     }
-    /// cpp: document.cc:2226-2250 (SetTitleElement) and 2140-2185
-    /// (UpdateTitle/CanonicalizedTitle), evaluated on demand. An `<svg>` root
-    /// uses the textContent of its first SVG `<title>` child; otherwise the
-    /// first HTML `<title>` in tree order supplies HTMLTitleElement::text(),
-    /// the data of its child Text nodes.
-    pub fn Title(&self) -> String {
-        let root = self.DocumentElement();
-        let raw_title = if root.is_some_and(|root| self.Node(root).IsElement("svg", DOMNamespace::kSVG)) {
-            let root = root.expect("checked root");
-            let title = self
+    /// Document::title_element_ of the Document node `document`
+    /// (document.cc:2226-2250 SetTitleElement), found on demand: under an
+    /// `<svg>` document element its first SVG `<title>` child, otherwise the
+    /// first HTML `<title>` in tree order.
+    pub fn TitleElementFor(&self, document: usize) -> Option<usize> {
+        let root = self.DocumentElementOf(document);
+        if let Some(root) = root.filter(|&root| self.Node(root).IsElement("svg", DOMNamespace::kSVG)) {
+            return self
                 .Node(root)
                 .Children()
                 .iter()
                 .copied()
                 .find(|&child| self.Node(child).IsElement("title", DOMNamespace::kSVG));
+        }
+        let mut pending = vec![document];
+        while let Some(index) = pending.pop() {
+            let node = self.Node(index);
+            if node.IsHTMLElement("title") {
+                return Some(index);
+            }
+            pending.extend(node.Children().iter().rev().copied());
+        }
+        None
+    }
+    /// The document element (first element child) of the Document node
+    /// `document`.
+    pub fn DocumentElementOf(&self, document: usize) -> Option<usize> {
+        self.arena[document]
+            .children
+            .iter()
+            .copied()
+            .find(|&node| self.arena[node].node_type == DOMNodeType::kElement)
+    }
+    /// cpp: document.cc:2226-2250 (SetTitleElement) and 2140-2185
+    /// (UpdateTitle/CanonicalizedTitle), evaluated on demand for the frame's
+    /// Document.
+    pub fn Title(&self) -> String {
+        self.TitleFor(self.Root())
+    }
+    /// Document::title() of the Document node `document`: an `<svg>` root
+    /// uses the textContent of its title element; otherwise the HTML title
+    /// element supplies HTMLTitleElement::text(), the data of its child Text
+    /// nodes.
+    pub fn TitleFor(&self, document: usize) -> String {
+        let svg_root = self
+            .DocumentElementOf(document)
+            .is_some_and(|root| self.Node(root).IsElement("svg", DOMNamespace::kSVG));
+        let title = self.TitleElementFor(document);
+        let raw_title = if svg_root {
             let mut text = String::new();
             let mut pending: Vec<usize> = title.into_iter().collect();
             while let Some(index) = pending.pop() {
@@ -2080,16 +2114,6 @@ impl PersistentDocument {
             }
             text
         } else {
-            let mut pending = vec![self.Root()];
-            let mut title = None;
-            while let Some(index) = pending.pop() {
-                let node = self.Node(index);
-                if node.IsHTMLElement("title") {
-                    title = Some(index);
-                    break;
-                }
-                pending.extend(node.Children().iter().rev().copied());
-            }
             title.map_or_else(String::new, |title| {
                 self.Node(title)
                     .Children()

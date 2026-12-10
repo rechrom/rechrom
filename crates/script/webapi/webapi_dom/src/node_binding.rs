@@ -151,6 +151,10 @@ pub enum NodeRequest {
     Open,
     /// Document::close (document.cc:4274-4314).
     Close,
+    /// Document::setTitle (document.cc): the converted DOMString, set on
+    /// the Document's title element after creating it when missing
+    /// (`document::DocumentSetTitle`).
+    SetTitle { title: HostValue },
 }
 
 /// The selector query a ParentNode / Element member runs.
@@ -1697,6 +1701,20 @@ impl DocumentImpl for NodeBinding<'_> {
     // document borrow released.
     fn close(&mut self) -> IDLResult<()> {
         self.node_request = Some(NodeRequest::Close);
+        Ok(())
+    }
+    // Document::title (document.cc): the canonicalized text of the
+    // Document's title element (title_), "" without one.
+    fn title(&self) -> IDLResult<DOMString> {
+        Ok(Text(self.document.TitleFor(self.index)))
+    }
+    // Document::setTitle (document.cc), run by the facade with the
+    // document borrow released: it may create and insert the title element
+    // before setting its text.
+    fn setTitle(&mut self, value: DOMString) -> IDLResult<()> {
+        self.node_request = Some(NodeRequest::SetTitle {
+            title: Self::StringValue(value),
+        });
         Ok(())
     }
     fn readyState(&self) -> IDLResult<DocumentReadyState> {

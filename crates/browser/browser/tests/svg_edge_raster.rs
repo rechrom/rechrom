@@ -160,8 +160,17 @@ fn dump_artifact(a: &PaintArtifact, path: &std::path::Path) {
 fn gradient_dither_phase_is_invariant_through_picture_layer_raster() {
     test_thread::run(|| {
         let _heap = foundation::LayoutHeapScope::new();
+        // The 210px SVG overflows the 200px viewport. Without
+        // `overflow:hidden` the root scroller gets an overlay scrollbar:
+        // PaintArtifact::GetPaintRecord paints its ScrollbarDisplayItem
+        // (paint_chunks_to_cc_layer.cc ConvertRange -> ScrollbarDisplayItem::
+        // Paint), while the picture layer never holds it (PAC composites it
+        // into a cc scrollbar layer whose visibility is cc's
+        // ScrollbarAnimationController state). The comparison is about the
+        // picture layer's content, so the root has no scrollbars.
         let page = page_fixture(
-            r##"<svg xmlns="http://www.w3.org/2000/svg" width="320" height="210"
+            r##"<style>html{overflow:hidden}</style>
+               <svg xmlns="http://www.w3.org/2000/svg" width="320" height="210"
                        viewBox="0 0 32 21" preserveAspectRatio="none">
                  <defs>
                    <pattern id="p" width="1" height="1" patternUnits="userSpaceOnUse">
