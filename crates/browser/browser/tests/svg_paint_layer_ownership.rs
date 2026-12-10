@@ -426,15 +426,23 @@ fn html_box_publishes_region_capture_and_tracked_subrects() {
                     .is_some_and(|data| data.iter().any(|(id, _)| *id == crop_id))
             })
             .expect("capture metadata chunk");
-        assert_eq!(
-            capture_chunk.bounds,
-            paint::artifact::PaintRect {
-                x: 10.0,
-                y: 20.0,
-                width: 30.0,
-                height: 40.0,
-            }
-        );
+        // The background-less abspos layer has the LayoutView contents state,
+        // so its region capture joins the scrolling-background chunk: a chunk
+        // scope only starts a chunk when properties differ
+        // (PaintChunker::WillCreateNewChunk) and region capture does not grow
+        // chunk bounds (AddRegionCaptureDataToCurrentChunk; Chromium's
+        // CachedSubsequenceAndChunksWithoutBackgrounds folds such a layer
+        // into the preceding chunk). The chunk covers the capture rect.
+        let contains = |outer: &paint::artifact::PaintRect, inner: &paint::artifact::PaintRect| {
+            outer.x <= inner.x
+                && outer.y <= inner.y
+                && outer.x + outer.width >= inner.x + inner.width
+                && outer.y + outer.height >= inner.y + inner.height
+        };
+        assert!(contains(
+            &capture_chunk.bounds,
+            &paint::artifact::PaintRect { x: 10.0, y: 20.0, width: 30.0, height: 40.0 }
+        ));
         assert_eq!(
             capture_chunk
                 .compositor
