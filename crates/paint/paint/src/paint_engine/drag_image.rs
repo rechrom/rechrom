@@ -108,30 +108,32 @@ impl PaintEngine {
                 drop(context);
                 lifecycle.AdvanceTo(PaintLifecyclePhase::PaintClean);
                 crate::paint_commit::FinalizeArtifact(&mut output);
+                // The first fragment's FragmentData: its PaintOffset is local to
+                // its LocalBorderBoxProperties transform (fragment_data.h:32-38),
+                // the space the recorded ops and the replay state share.
+                let first_fragment = layer_cursor
+                    .PrePaintData::<prepaint::fragment_data::PrePaintFragmentData>();
                 // Node-image source adds first-fragment PaintOffset once. Selection
                 // image paints LocalFrameView and uses painting_rect's own origin.
-                let paint_offset = if layer_client_id == 0 {
-                    Offset {
+                let paint_offset = match first_fragment {
+                    // data_transfer.cc:131-134 adds FirstFragment().PaintOffset().
+                    Some(data) if layer_client_id != 0 => {
+                        let layer_paint_offset = data.PaintOffset();
+                        Offset {
+                            x: rect.x + layer_paint_offset.left.ToDouble(),
+                            y: rect.y + layer_paint_offset.top.ToDouble(),
+                        }
+                    }
+                    _ => Offset {
                         x: rect.x,
                         y: rect.y,
-                    }
-                } else {
-                    // data_transfer.cc:131-134 adds FirstFragment().PaintOffset().
-                    // The recorded ops are in the flat replay space, so read
-                    // the FragmentData offset in that convention.
-                    let layer_paint_offset = paint_painter_base::paint_object::PaintObject::FromCursor(
-                        layer_cursor,
-                        paint_painter_base::paint_object::PaintWalkContext::default(),
-                    )
-                    .FlatPaintOffset();
-                    Offset {
-                        x: rect.x + layer_paint_offset.x,
-                        y: rect.y + layer_paint_offset.y,
-                    }
+                    },
                 };
-                // data_transfer.cc:136-137 FirstFragment().LocalBorderBoxProperties().
-                let border_box_properties = layer_cursor
-                    .PrePaintData::<prepaint::fragment_data::PrePaintFragmentData>()
+                // data_transfer.cc:136-137 FirstFragment().LocalBorderBoxProperties():
+                // the replay state the browser converts the recording into
+                // (PaintChunksToCcLayer::Convert, as PaintRecordBuilder::
+                // EndRecording(replay_state) does).
+                let border_box_properties = first_fragment
                     .map_or_else(PropertyTreeState::default, |data| {
                         data.LocalBorderBoxProperties()
                     });

@@ -6,9 +6,7 @@
 
 use paint_artifact::{
     display_item_id::DisplayItemIdType,
-    geometry_mapper::{
-        FlatTransformsWithScroll, MapRectToRoot, MapRectWithTransforms, MultiplyTransforms,
-    },
+    geometry_mapper::{MapRectToRoot, MapRectWithTransforms, MultiplyTransforms},
     paint_property_tree::{
         ClipPaintPropertyNode, EffectPaintPropertyNode, PaintPropertyNodeStore, PaintPropertyOwner,
         PropertyTreeState, TransformPaintPropertyNode,
@@ -37,10 +35,9 @@ struct FragmentCoverage {
     offset: Offset,
     size: Size,
     sticky_offset: Offset,
-    // None means painting was uncullable, not an empty recorded region.
-    // Keep coverage in the exact root coordinate basis used during recording.
-    // A retained scroll changes only translation, even below a fixed rotation.
-    recorded_world: TransformMatrix,
+    /// LocalBorderBoxProperties: the space of this occurrence's records and
+    /// of `unrecorded_visual_rect`, mapped to root by the current world
+    /// transform of its live nodes.
     properties: PropertyTreeState,
     /// Ink which existed in Layout but was outside Paint's recorded cull at
     /// capture time. If scrolling exposes it, the retained artifact cannot
@@ -49,11 +46,12 @@ struct FragmentCoverage {
     controls: Option<OverflowControlGeometry>,
 }
 
-/// Only overflow controls need flat paint geometry during a retained scroll.
-/// Ordinary descendants retain their property-space coverage, not another tree.
+/// The phase an overflow-control owner re-records its controls in during a
+/// retained scroll. Their records live in the owner's LocalBorderBoxProperties
+/// space like every other drawing, so the coverage's `properties` map them;
+/// no separate geometry is retained.
 #[derive(Clone)]
 struct OverflowControlGeometry {
-    transforms: std::sync::Arc<[TransformMatrix]>,
     phase: PaintPhase,
 }
 
@@ -131,9 +129,9 @@ fn collect_source_physical_ranges(
 struct CapturedOccurrence<'a> {
     cursor: PaintFragmentCursor<'a>,
     data: &'a PrePaintFragmentData,
-    /// The paint offset the recorded ops use: FragmentData's, in the flat
-    /// replay space (local offset less the flat-to-property delta).
-    flat_paint_offset: Offset,
+    /// The paint offset the recorded ops use: FragmentData::PaintOffset, in
+    /// the LocalBorderBoxProperties transform space (fragment_data.h:32-38).
+    paint_offset: Offset,
     /// The cull rect Paint tested this occurrence's drawings against when it
     /// recorded them: a PaintLayer object's FragmentData cull rect
     /// (CullRectUpdater::SetFragmentCullRect, cull_rect_updater.cc:51-90;
@@ -159,6 +157,10 @@ fn gather<'a>(
         return;
     };
     let record = data.WalkRecord();
+    // Both pairs are in local property space: a layer object's FragmentData
+    // cull rects in its LocalBorderBox / Contents transform space
+    // (cull_rect_updater.cc:51-90), a non-layer object's PaintInfo cull rects
+    // in its LocalBorderBox transform space, as PrePaint writes them.
     let (self_cull_rect, contents_cull_rect) = if record.layer_cull_rects {
         (data.GetCullRect().Rect(), data.GetContentsCullRect().Rect())
     } else {
@@ -168,14 +170,13 @@ fn gather<'a>(
             .unwrap_or((parent_contents_cull, parent_contents_cull))
     };
     let local = data.PaintOffset();
-    let snap = data.FlatReplay().paint_snap_offset;
     let object = paint_object::PaintObject::FromCursor(cursor, Default::default());
     nodes.push(CapturedOccurrence {
         cursor,
         data,
-        flat_paint_offset: Offset {
-            x: local.left.ToDouble() - snap.x,
-            y: local.top.ToDouble() - snap.y,
+        paint_offset: Offset {
+            x: local.left.ToDouble(),
+            y: local.top.ToDouble(),
         },
         self_cull_rect,
         applies_mask: object.applies_mask(),
@@ -306,7 +307,10 @@ fn intersection(a: PaintRect, b: PaintRect) -> PaintRect {
     }
 }
 
-fn mask_outputs(nodes: &[CapturedOccurrence<'_>]) -> Option<BTreeMap<u64, PaintRect>> {
+fn mask_outputs(
+    nodes: &[CapturedOccurrence<'_>],
+    worlds: &mut BTreeMap<u64, TransformMatrix>,
+) -> Option<BTreeMap<u64, PaintRect>> {
     let mut outputs = BTreeMap::new();
     for node in nodes {
         if !node.applies_mask {
@@ -339,16 +343,13 @@ fn mask_outputs(nodes: &[CapturedOccurrence<'_>]) -> Option<BTreeMap<u64, PaintR
         let content_effect_id = paint_artifact::property_cell::with_access(|access| {
             mask_effect.Parent(access).map(|parent| parent.id)
         })?;
-        // The flat list stops at each object ScrollTranslation; the root
-        // output composes their live values.
-        let local_transform = node.data.LocalBorderBoxProperties().transform.clone();
-        outputs.insert(
-            content_effect_id,
-            MapRectToRoot(
-                rect,
-                &FlatTransformsWithScroll(&node.data.FlatReplay().transforms, &local_transform),
-            )?,
-        );
+        // The mask layers' clip rects are in the object's LocalBorderBox
+        // transform space (the MaskClip node's local transform space,
+        // paint_property_tree_builder.cc UpdateMaskClip); the root output is
+        // that node's world transform, live ScrollTranslations included.
+        let local_transform = node.data.LocalBorderBoxProperties().transform;
+        let world = world_transform(&local_transform, worlds);
+        outputs.insert(content_effect_id, MapRectToRoot(rect, &[world])?);
     }
     Some(outputs)
 }
@@ -483,7 +484,7 @@ impl RetainedScrollPaintState {
         let mut fragments = Vec::with_capacity(nodes.len());
         let mut fragment_indices = HashMap::with_capacity(nodes.len());
         let mut worlds = BTreeMap::new();
-        let masks = mask_outputs(&nodes)?;
+        let masks = mask_outputs(&nodes, &mut worlds)?;
         let mut mask_cache = BTreeMap::new();
         let mut clip_cache = BTreeMap::new();
         let mut retained_masks = Vec::new();
@@ -534,12 +535,11 @@ impl RetainedScrollPaintState {
                 return None;
             }
             let properties = data.LocalBorderBoxProperties();
-            let paint_offset = node.flat_paint_offset;
+            let paint_offset = node.paint_offset;
             let self_cull_rect = node.self_cull_rect;
             // Pixel-moving effects are retained property-tree effects. Their
             // unsupported coverage mapping is isolated below to that state;
             // it must not disable retained scrolling for unrelated layers.
-            let raw_world = world_transform(&properties.transform, &mut worlds);
             // A singular transform has no drawable area. Keep its retained
             // fragment/property identity, but omit it from the coverage proof.
             // One scale(0) menu or animation must not disable retained scroll
@@ -640,7 +640,6 @@ impl RetainedScrollPaintState {
                 offset: node.cursor.ViewOffsetInContainer(),
                 size: f.ViewSize(),
                 sticky_offset: f.paint.StickyOffset(),
-                recorded_world: world.unwrap_or(raw_world),
                 properties: properties,
                 unrecorded_visual_rect,
                 // PaintLayerScrollableArea::ShouldOverflowControlsPaintAsOverlay
@@ -654,17 +653,6 @@ impl RetainedScrollPaintState {
                             Default::default(),
                         );
                         OverflowControlGeometry {
-                            // Root mapping at capture: the flat list with
-                            // the live ancestor scroll offsets it excludes.
-                            transforms: match FlatTransformsWithScroll(
-                                &data.FlatReplay().transforms,
-                                &data.LocalBorderBoxProperties().transform,
-                            ) {
-                                std::borrow::Cow::Borrowed(_) => {
-                                    data.FlatReplay().transforms.clone()
-                                }
-                                std::borrow::Cow::Owned(list) => list.into(),
-                            },
                             phase: if should_paint_as_overlay {
                                 if object.is_self_painting_layer()
                                     || object.needs_reorder_overlay_overflow_controls()
@@ -1263,9 +1251,10 @@ pub fn TryUpdateScrollPropertiesWithPrePaint(
 
     // Scrollbar thumb geometry is real scroll-dependent recorded content.
     // Re-record only overflow controls, retaining every other drawing record.
-    // Translate the tiny new records back into their original flat coordinate
-    // basis so old wrapper ops remain authoritative.
-    // Only overflow-control IDs can be produced here. Build their directory
+    // Like every drawing, the new records are in their chunk's local property
+    // space (the owner's LocalBorderBoxProperties); the scroll changed only
+    // property node values, so old and new records share one basis and no
+    // re-basing is needed. Only overflow-control IDs can be produced here. Build their directory
     // lazily, without allocating entries for the page's ordinary records.
     let mut old_record_indices: Option<BTreeMap<(u64, u32, u8), usize>> = None;
     let mut replacements: Vec<(
@@ -1282,12 +1271,11 @@ pub fn TryUpdateScrollPropertiesWithPrePaint(
             continue;
         }
         let geometry = old.controls.as_ref().ok_or(ScrollbarChanged)?;
-        // Record controls in the original flat coordinate basis. Chunk
-        // properties/scroll translations are refreshed separately below.
-        // No PrePaint walk ran since the capture (PrePaintConsumedSince-
-        // Recording rejects it), so the occurrence's FragmentData still holds
-        // the paint offset, flat-to-property delta and property states the
-        // capture recorded.
+        // Record controls at the owner's local PaintOffset. No PrePaint walk
+        // ran since the capture (PrePaintConsumedSinceRecording rejects it),
+        // so the occurrence's FragmentData still holds the paint offset and
+        // property states the capture recorded; scroll translations were
+        // updated in place above.
         let mut controls = PaintRecording::default();
         let mut paint_context = paint_context::PaintContext::WithCaret(&mut controls, None);
         paint_context.BindPainterRegistry(painters);
@@ -1325,12 +1313,12 @@ pub fn TryUpdateScrollPropertiesWithPrePaint(
             let Some(&index) = indices.get(&key) else {
                 // A previously culled offscreen scrollbar has no old record.
                 // It may remain unrecorded only while it cannot be displayed.
-                let original_root = MapRectToRoot(record.visual_rect, &geometry.transforms)
-                    .ok_or(UnsupportedTransform)?;
+                // Its visual rect is in the owner's LocalBorderBoxProperties
+                // transform space; map it by that node's current world.
                 let state = &old.properties;
                 let current_world =
                     property_world(state, &mut worlds).ok_or(UnsupportedTransform)?;
-                let (rect, _) = rebase_rect(original_root, &old.recorded_world, &current_world)
+                let rect = MapRectToRoot(record.visual_rect, &[current_world])
                     .ok_or(UnsupportedTransform)?;
                 let output = visible_output(
                     state,
