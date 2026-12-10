@@ -1541,15 +1541,21 @@ impl TranslatedSoftwareRenderer {
             draw_result.and(restore_result)?;
         }
 
-        // Source: components/viz/service/display/software_renderer.cc:505-541.
-        // Chromium hands an unfiltered, pixel-aligned render-pass image to
-        // SkCanvas::drawImageRect, whose raster sprite path selects the same
-        // original N32 row blitter used by the tile fast path above. Preserve
-        // that terminal operation without rebuilding an image shader.
+        // Source: components/viz/service/display/software_renderer.cc
+        // (DrawRenderPassQuad). Chromium draws the pass as
+        // drawRect(dest_visible_rect) with the pass bitmap's image shader; for
+        // an unfiltered, pixel-aligned, fully opaque (alpha 255) paint the
+        // legacy ARGB32 shader blitter reduces to the same N32 source-over /
+        // source row copy as this direct blit. A translucent paint is not
+        // equivalent: the shader context first scales each source pixel by
+        // SkAlpha255To256(paint alpha) and then blends it with
+        // S32A_Opaque, which rounds differently from a global-alpha row
+        // blend. Those quads take the shader path below.
         let transform = shared.quad_to_target_transform.as_source();
         let nearly = |a: f64, b: f64| (a - b).abs() <= 1. / 4096.;
         let integral = |value: f64| (value - value.round()).abs() <= 1. / 4096.;
-        let direct_pass_blit = child.Filters().IsEmpty()
+        let direct_pass_blit = opacity >= 1.
+            && child.Filters().IsEmpty()
             && mask_image.is_none()
             && shared.mask_filter_info.IsEmpty()
             && !antialias
@@ -1657,17 +1663,32 @@ impl TranslatedSoftwareRenderer {
                 blend
             });
             content.setAntiAlias(antialias);
-            unsafe {
-                target.draw_image_rect(
-                    &image,
-                    Some(&source),
-                    &rect(dest),
-                    &sampling,
-                    Some(&content),
-                    SrcRectConstraint::kFast_SrcRectConstraint,
-                )
-            }
-            .map_err(|error| raster_error("translated child-pass draw failed", error))?;
+            // Source: software_renderer.cc DrawRenderPassQuad:
+            //   SkMatrix content_mat = SkMatrix::RectToRect(content_rect, dest_rect);
+            //   shader = source_bitmap->makeShader(current_sampling_, content_mat);
+            //   current_paint_.setShader(std::move(shader));
+            //   current_canvas_->drawRect(dest_visible_rect, current_paint_);
+            // The paint alpha therefore reaches the image shader context
+            // (SkBitmapProcState's alpha scale) instead of a drawImageRect
+            // sprite's global-alpha row blend. `source` starts at the origin,
+            // so RectToRect(kFill) is a scale plus the destination origin.
+            let content_mat = SkMatrix::MakeAll(
+                dest.width() as f32 / source.width(),
+                0.,
+                dest.x() as f32,
+                0.,
+                dest.height() as f32 / source.height(),
+                dest.y() as f32,
+                0.,
+                0.,
+                1.,
+            );
+            let shader = image
+                .makeShaderWithMatrix(SkTileMode::kClamp, SkTileMode::kClamp, &sampling, &content_mat)
+                .ok_or_else(|| io::Error::other("translated child-pass image shader failed"))?;
+            content.setShader(Some(shader));
+            unsafe { target.draw_rect(&rect(visible), &content) }
+                .map_err(|error| raster_error("translated child-pass draw failed", error))?;
             if let Some(mask_image) = &mask_image {
                 let mut mask_paint = SkPaint::default();
                 mask_paint.setAlphaf(1.);

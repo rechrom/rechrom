@@ -1010,6 +1010,57 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
         self.PaintObject(paint_info);
     }
 
+    // Source: box_fragment_painter.cc:1446-1450 and box_painter.cc:37-122.
+    // BoxFragmentPainter::PaintBoxDecorationBackground records this after the
+    // non-scrolling background so background layer squashing is unchanged,
+    // and before PaintInternal's contents-space pass paints the scrolling
+    // background. The current scoped properties are the local border box;
+    // the payload points at the real contents ScrollTranslation. Rechrom
+    // paints both passes in one PaintObject, so `recorded` keeps the single
+    // record Chromium makes in the border-box pass.
+    fn RecordScrollHitTest(
+        &self,
+        paint_info: &PaintInfo<'c, 'o>,
+        is_visible: bool,
+        kind: FragmentKind,
+        recorded: &std::cell::Cell<bool>,
+    ) {
+        if recorded.replace(true) {
+            return;
+        }
+        let fragment = self
+            .node
+            .Fragment()
+            .expect("paint tree node has a fragment");
+        if paint_artifact::paint_phase::ShouldPaintSelfBlockBackground(paint_info.phase)
+            && is_visible
+            && kind == FragmentKind::kBox
+            && ShouldRecordHitTestData(fragment.paint.Display())
+            && fragment.ViewHasScrollContainer()
+            && ShouldRecordScrollHitTestDataForPaint(
+                paint_info.ShouldOmitCompositingInfo(),
+                fragment.paint.CanvasDrawElementEnabled(),
+                fragment.paint.IsInCanvasSubtree(),
+            )
+        {
+            let translation = FragmentContentsTransform(self.node, self.fragment_data);
+            if paint_artifact::property_cell::with_access(|access| translation.ScrollNode(access).is_some()) {
+                let opaqueness = GetHitTestOpaqueness(fragment);
+                self.context.borrow_mut().RecordScrollHitTestData(
+                    self.node,
+                    DecorationVisualRectFor(self.node, self.fragment_data),
+                    opaqueness,
+                    translation,
+                    PaintRect::default(),
+                );
+                if opaqueness != PaintHitTestOpaqueness::Transparent {
+                    ScrollableAreaPainter::new(self.node, self.context)
+                        .RecordResizerScrollHitTestData();
+                }
+            }
+        }
+    }
+
     // Chromium: box_fragment_painter.h:63-66; box_fragment_painter.cc:858-959.
     fn PaintObject(&self, paint_info: &PaintInfo<'c, 'o>) {
         let fragment = self
@@ -1017,6 +1068,7 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
             .Fragment()
             .expect("paint tree node has a fragment");
         let phase = paint_info.phase;
+        let scroll_hit_test_recorded = std::cell::Cell::new(false);
         // PaintObject runs only after Paint's entry test rejected a fragment
         // hidden for paint.
         let is_visible = IsVisibleToPaintNotHidden(fragment);
@@ -1106,6 +1158,20 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
             if fragment.IsPageContainer() {
                 self.PaintPageContainerBackground(paint_info);
                 return;
+            }
+            // Source: box_fragment_painter.cc PaintInternal (the two
+            // PaintObject calls) and view_painter.cc
+            // PaintBoxDecorationBackground. The scroll hit test is recorded
+            // at the end of the border-box pass, before the contents-space
+            // pass paints the scrolling background. ViewPainter paints the
+            // root backdrop (PaintRootGroup, always in the LayoutView's
+            // ContentsProperties) and the root element group in the
+            // contents-space pass, so for the root the scroll hit test comes
+            // first; the backdrop then shares the scrolling contents layer
+            // with the document instead of being split from it by the
+            // scroll hit test layer.
+            if self.node.is_root() {
+                self.RecordScrollHitTest(paint_info, is_visible, kind, &scroll_hit_test_recorded);
             }
             if self.node.is_root() && !paint_info.ShouldSkipBackground() {
                 // ViewPainter::PaintBoxDecorationBackground reads the
@@ -1301,6 +1367,11 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                     );
                 }
             }
+            // BoxFragmentPainter::PaintBoxDecorationBackground records the
+            // scroll hit test after the border-box (non-scrolling)
+            // background and its hit-test data, and PaintInternal paints the
+            // overflow controls and the contents-space background after it.
+            self.RecordScrollHitTest(paint_info, is_visible, kind, &scroll_hit_test_recorded);
             // Chromium paints non-overlay controls before the scrolling
             // background so that background and contents can share their
             // scrolling layer (box_fragment_painter.cc:739-750). The
@@ -1346,37 +1417,9 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                 }
             }
         }
-        // Source: box_fragment_painter.cc:1446-1450 and box_painter.cc:37-122.
-        // Record this after the non-scrolling background so background layer
-        // squashing is unchanged. The current scoped properties are the local
-        // border box; the payload points at the real contents ScrollTranslation.
-        if paint_artifact::paint_phase::ShouldPaintSelfBlockBackground(phase)
-            && is_visible
-            && kind == FragmentKind::kBox
-            && ShouldRecordHitTestData(fragment.paint.Display())
-            && fragment.ViewHasScrollContainer()
-            && ShouldRecordScrollHitTestDataForPaint(
-                paint_info.ShouldOmitCompositingInfo(),
-                fragment.paint.CanvasDrawElementEnabled(),
-                fragment.paint.IsInCanvasSubtree(),
-            )
-        {
-            let translation = FragmentContentsTransform(self.node, self.fragment_data);
-            if paint_artifact::property_cell::with_access(|access| translation.ScrollNode(access).is_some()) {
-                let opaqueness = GetHitTestOpaqueness(fragment);
-                self.context.borrow_mut().RecordScrollHitTestData(
-                    self.node,
-                    DecorationVisualRectFor(self.node, self.fragment_data),
-                    opaqueness,
-                    translation,
-                    PaintRect::default(),
-                );
-                if opaqueness != PaintHitTestOpaqueness::Transparent {
-                    ScrollableAreaPainter::new(self.node, self.context)
-                        .RecordResizerScrollHitTestData();
-                }
-            }
-        }
+        // A box whose decoration block did not run (no paint state of its
+        // own, invisible decoration) still records its scroll hit test here.
+        self.RecordScrollHitTest(paint_info, is_visible, kind, &scroll_hit_test_recorded);
         let _contents_properties = (matches!(
             phase,
             PaintPhase::kForeground | PaintPhase::kSelectionDragImage
@@ -4968,8 +5011,16 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                     // ComputedStyle paint-order used by SVG text. The normal
                     // value is fill then stroke; do not reverse it merely
                     // because the two modes are separate display items here.
+                    // TextPainter::UpdateGraphicsContext (text_painter.cc)
+                    // keeps kTextModeFill and adds kTextModeStroke for any
+                    // stroke width > 0 whatever the colors' alpha, and
+                    // GraphicsContext::DrawTextPasses (graphics_context.cc)
+                    // draws each pass without an alpha check, so a fully
+                    // transparent fill or stroke still records its text blob
+                    // (the chunk draws content, which counts toward
+                    // PropertyTreeManager's conditional render surfaces).
                     for component in SvgPaintOrder(computed_style) {
-                        if component == SvgPaintComponent::kFill && text_fill_color.alpha > 0.0 {
+                        if component == SvgPaintComponent::kFill {
                             glyph_foregrounds.push(make_item(
                                 text_fill_color,
                                 Offset::default(),
@@ -4979,7 +5030,6 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                             ));
                         } else if component == SvgPaintComponent::kStroke
                             && f64::from(computed_style.TextStrokeWidth()) > 0.0
-                            && text_stroke_color.alpha > 0.0
                         {
                             glyph_foregrounds.push(make_item(
                                 text_stroke_color,
