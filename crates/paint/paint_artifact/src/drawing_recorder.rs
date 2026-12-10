@@ -2,9 +2,7 @@
 //! platform/graphics/paint/drawing_recorder.cc. Drawing commands are appended
 //! to the recording's op buffer in the current chunk's local transform space;
 //! closing a recorder appends one DrawingDisplayItem whose visual rect is the
-//! ToEnclosingRect of the local rect. The client's `PaintSnapOffset` is zero
-//! in the local recording space (Chromium's) and nonzero only while the paint
-//! facade records its Flat shadow pass.
+//! ToEnclosingRect of the local rect.
 use std::cell::RefCell;
 
 use crate::display_item_client::{DisplayItemClient, DisplayItemClientInfo};
@@ -41,18 +39,13 @@ impl<'c, C: GraphicsContextOwner> DrawingRecorder<'c, C> {
 
     pub fn with_client(
         context: &'c RefCell<C>,
-        node: impl DisplayItemClient,
+        _node: impl DisplayItemClient,
         id: DisplayItemId,
         client: DisplayItemClientInfo,
         visual_rect: PaintRect,
     ) -> Self {
         context.borrow_mut().WithGraphicsContext(|graphics| {
-            graphics.BeginDrawingRecorderWithClient(
-                id,
-                client,
-                visual_rect,
-                node.PaintSnapOffset(),
-            )
+            graphics.BeginDrawingRecorderWithClient(id, client, visual_rect)
         });
         Self { context }
     }

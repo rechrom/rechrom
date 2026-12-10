@@ -28,21 +28,19 @@ use layout_style::style::computed_style::ComputedStyle;
 use crate::paint_object::PaintObject;
 use crate::painter_registry::PainterRegistry;
 
-/// FragmentData::PaintOffset() (fragment_data.h:32-38) in the flat replay
-/// space the box painter records every op, DrawingRecorder visual rect and
-/// hit-test rect in (PaintObject::FlatPaintOffsetOf): the LOCAL,
-/// LayoutUnit-rounded FragmentData offset moved back by the node's
-/// flat-to-property delta. Fixture nodes without FragmentData use their own
-/// flat offset.
+/// FragmentData::PaintOffset() (fragment_data.h:32-38), LOCAL to the chunk's
+/// transform space, in which the box painter records every op,
+/// DrawingRecorder visual rect and hit-test rect (PaintObject::PaintOffsetOf).
+/// Fixture nodes without FragmentData use their own offset.
 pub fn FragmentPaintOffset(
     node: PaintObject<'_, '_>,
     fragment_data: Option<&PrePaintFragmentData>,
 ) -> Offset {
-    node.FlatPaintOffsetOf(fragment_data)
+    node.PaintOffsetOf(fragment_data)
 }
 
-/// ToEnclosingRect of a flat rect built from FragmentPaintOffset (the
-/// DrawingRecorder visual-rect conversion), enclosed in property space.
+/// ToEnclosingRect of a local rect built from FragmentPaintOffset (the
+/// DrawingRecorder visual-rect conversion).
 pub fn FragmentEnclosingRect(
     node: PaintObject<'_, '_>,
     _fragment_data: Option<&PrePaintFragmentData>,

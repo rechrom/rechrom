@@ -98,9 +98,7 @@ pub struct BoxFragmentPainter<'n, 'f, 'c, 'o> {
     painters: &'o PainterRegistry,
 }
 
-/// ToPixelSnappedRect of a flat rect built from FragmentPaintOffset. The
-/// node rounds in its property space (where Chromium snaps the local rect)
-/// and returns the flat result.
+/// ToPixelSnappedRect of a local rect built from FragmentPaintOffset.
 fn FragmentPixelSnappedRect(
     node: PaintObject<'_, '_>,
     _fragment_data: Option<&PrePaintFragmentData>,
@@ -109,8 +107,7 @@ fn FragmentPixelSnappedRect(
     node.PixelSnappedRect(rect)
 }
 
-/// The pixel-snapped point of a flat offset built from FragmentPaintOffset,
-/// snapped in property space.
+/// The pixel-snapped point of a local offset built from FragmentPaintOffset.
 fn FragmentPixelSnappedOffset(
     node: PaintObject<'_, '_>,
     _fragment_data: Option<&PrePaintFragmentData>,
@@ -424,7 +421,7 @@ fn BuildBackplates(root: PaintObject<'_, '_>) -> Vec<PaintRect> {
                 backplates.AddLineBreak();
             } else {
                 // Visit stops at PaintLayers, so every item here shares the
-                // painter's flat replay space.
+                // painter's local property space.
                 let paint_offset = FragmentPaintOffset(node, node.FragmentData());
                 backplates.AddTextRect(PaintRect {
                     x: paint_offset.x,
@@ -1894,8 +1891,7 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
             if !cell_fragment.paint.HasSource() || !StyleIsVisible(FragmentStyle(cell_fragment)) {
                 continue;
             }
-            // The cell's paint offset in the flat replay space this part
-            // records in (FragmentPaintOffset).
+            // The cell's LOCAL paint offset (FragmentPaintOffset).
             let cell_offset = FragmentPaintOffset(cell, cell.FragmentData());
             let clip = PaintRect {
                 x: cell_offset.x,
@@ -3783,9 +3779,7 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                         BackgroundBoxRectWithin(self.node, layer.clip, scrolled_border),
                         // The box's InnerBorderRadiusClip, else its
                         // OverflowClip (fragment_data.cc:111-121 ContentsClip
-                        // order). The slots hold the property-space rect
-                        // (flat + paint_snap_offset); move it back into the
-                        // flat replay space this painter records in.
+                        // order), in the local space this painter records in.
                         match self.fragment_data {
                             Some(data) => data
                                 .PaintProperties()
@@ -3797,11 +3791,7 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                                 .and_then(|clip| {
                                     paint_artifact::property_cell::with_access(|access| {
                                         let state = clip.state(access);
-                                        state.rect.map(|mut rect| {
-                                            rect.x -= self.node.paint_snap_offset().x;
-                                            rect.y -= self.node.paint_snap_offset().y;
-                                            (rect, state.radii)
-                                        })
+                                        state.rect.map(|rect| (rect, state.radii))
                                     })
                                 }),
                             None => self
@@ -7751,53 +7741,28 @@ fn FixedBackgroundPositioningArea(node: PaintObject<'_, '_>) -> Option<PaintRect
     // space the background records in). As in Chromium, the viewport size
     // remains in LayoutZoomFactor coordinates; the root transform
     // subsequently affects the fixed image.
-    if paint_painter_base::paint_object::CurrentPaintSpace()
-        == paint_painter_base::paint_object::PaintSpace::Local
-    {
-        if let (Some(viewport_transform), Some(local_state)) = (
-            node.FixedBackgroundViewportTransform(),
-            node.FragmentData()
-                .and_then(PrePaintFragmentData::LocalBorderBoxPropertiesRef),
-        ) {
-            let local_transform = &local_state.transform;
-            let projection = paint_artifact::geometry_mapper::SourceToDestinationProjection(
-                &viewport_transform,
-                local_transform,
-            )?;
-            let origin = MapRectWithTransforms(
-                PaintRect {
-                    x: 0.0,
-                    y: 0.0,
-                    width: 0.0,
-                    height: 0.0,
-                },
-                std::slice::from_ref(&projection),
-                false,
-            )?;
-            return Some(PaintRect {
-                x: origin.x,
-                y: origin.y,
-                width: size.width,
-                height: size.height,
-            });
-        }
-    }
-    // Flat shadow space: the flat list stops at each object ScrollTranslation; the viewport
-    // origin is mapped through their live values, and the scroll anchor is
-    // read from the same live nodes (PaintObject::scroll_offset).
-    let mapped_origin = MapRectWithTransforms(
+    let local_transform = match node.FragmentData() {
+        Some(data) => &data.LocalBorderBoxPropertiesRef()?.transform,
+        None => &node.properties().transform,
+    };
+    let viewport_transform = node.FixedBackgroundViewportTransform()?;
+    let projection = paint_artifact::geometry_mapper::SourceToDestinationProjection(
+        &viewport_transform,
+        local_transform,
+    )?;
+    let origin = MapRectWithTransforms(
         PaintRect {
             x: 0.0,
             y: 0.0,
             width: 0.0,
             height: 0.0,
         },
-        &node.transforms_with_scroll(),
-        true,
+        std::slice::from_ref(&projection),
+        false,
     )?;
     Some(PaintRect {
-        x: mapped_origin.x + node.scroll_offset().x,
-        y: mapped_origin.y + node.scroll_offset().y,
+        x: origin.x,
+        y: origin.y,
         width: size.width,
         height: size.height,
     })
@@ -11090,10 +11055,10 @@ mod background_attachment_tests {
         }));
         let mut fixed = PaintTreeNode::default();
         fixed.SetOwnedFragmentForTesting(&fixed_fragment);
-        fixed.scroll_offset = Offset { x: 7.0, y: 11.0 };
-        fixed.transforms = std::sync::Arc::from([TranslationTransform(5.0, 9.0)]);
+        // The fixture paints in the root transform space, which is its own
+        // frame viewport space: the viewport origin maps to itself.
         let viewport = FixedBackgroundPositioningArea(crate::paint_object::PaintObject::Fixture(&fixed)).unwrap();
-        assert_eq!((viewport.x, viewport.y), (2.0, 2.0));
+        assert_eq!((viewport.x, viewport.y), (0.0, 0.0));
         assert_eq!((viewport.width, viewport.height), (480.0, 300.0));
 
         let mut local_fragment = FragmentPaintData::default();

@@ -5,7 +5,6 @@
 
 use std::sync::Arc;
 pub mod drag_image;
-mod s7_local_shadow;
 
 // Immutable resource catalog retained by compositor PaintRecord leases.
 pub use paint_input_types::PaintResources;
@@ -402,44 +401,15 @@ fn WalkPrePaint(
         &rejects(prepaint::PRE_PAINT_SKIP_REJECT_FIELDS, stats.skip_rejects),
     );
     // Why rebuilt objects revisited their children: the count of child
-    // context changes, the first changed object (its DOM node id) and which
-    // field groups of its children's context changed (1 per changed group).
-    {
-        let fields = stats.first_child_context_change_fields;
-        let mut values = [("", 0.0); 8];
-        values[0] = ("changes", stats.child_context_changes as f64);
-        values[1] = ("first_node", stats.first_child_context_change_node as f64);
-        // origin, clip, cull, transforms, scroll, properties; an instant
-        // keeps at most 8 fields, so "other" and "unknown" get their own.
-        for (index, name) in prepaint::CHILD_CONTEXT_CHANGE_FIELDS[..6].iter().enumerate() {
-            values[2 + index] = (*name, ((fields >> index) & 1) as f64);
-        }
-        browser_tracing::instant("prepaint", "PrePaint.ChildContextChange", &values);
-        if fields >> 6 != 0 {
-            browser_tracing::instant(
-                "prepaint",
-                "PrePaint.ChildContextChangeOther",
-                &[
-                    ("other", ((fields >> 6) & 1) as f64),
-                    ("unknown", ((fields >> 7) & 1) as f64),
-                ],
-            );
-        }
-    }
-    // S7.0 evidence (S7 design F2, section 4 counter 1); only while
-    // RECHROM_TRACE_S7_EVIDENCE is set.
-    if paint_artifact::s7_evidence::Enabled() {
-        browser_tracing::instant(
-            "prepaint",
-            "PrePaint.S7FlatDelta",
-            &std::array::from_fn::<_, 3, _>(|index| {
-                (
-                    prepaint::PRE_PAINT_S7_FLAT_DELTA_FIELDS[index],
-                    stats.s7_flat_delta[index] as f64,
-                )
-            }),
-        );
-    }
+    // context changes and the first changed object (its DOM node id).
+    browser_tracing::instant(
+        "prepaint",
+        "PrePaint.ChildContextChange",
+        &[
+            ("changes", stats.child_context_changes as f64),
+            ("first_node", stats.first_child_context_change_node as f64),
+        ],
+    );
     let ms = |ns: u64| ns as f64 / 1e6;
     browser_tracing::instant(
         "prepaint",
@@ -871,20 +841,6 @@ fn RecordPaint(
     let drag_caret_geometry = editing
         .drag_caret
         .and_then(|state| state.native.map(|native| native.local_rect()));
-    // S7.C verification (RECHROM_S7_LOCAL_SHADOW): a cache-less Flat pass
-    // first, so the production pass below writes the PaintLayer paint
-    // results last.
-    let flat_shadow = paint_painter_base::paint_object::LocalShadowEnabled().then(|| {
-        s7_local_shadow::RecordFlatShadow(
-            pre_paint,
-            fragments,
-            editing.clone(),
-            caret_geometry,
-            drag_caret_geometry,
-            foreign_layers,
-            painters,
-        )
-    });
     let mut paint_context = PaintContext::WithEditingAndPersistentCache(
         &mut output,
         editing,
@@ -1004,9 +960,6 @@ fn RecordPaint(
     );
     EmitS7PaintEvidence();
     drop(context);
-    if let Some(flat_shadow) = &flat_shadow {
-        s7_local_shadow::CompareWithFlatShadow(&output, flat_shadow);
-    }
     // Source: PaintController::CommitNewDisplayItems and
     // PaintController::AppendSubsequenceByMoving. Cached chunks and display
     // items keep references to the live ObjectPaintProperties nodes, which

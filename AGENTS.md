@@ -460,15 +460,18 @@ outlive their former packages so traces stay comparable.
   cursor, its FragmentData and the walk context.
 - Retained PrePaint data is limited to Chromium's derived FragmentData,
   ObjectPaintProperties, PaintLayer, invalidation and cache state. It must
-  never become another copy of Layout's geometry or fragment payload. Until
-  recording moves to the local property space, FragmentData also carries
-  Rechrom-only `FlatReplayData` and per-object cached child contexts for the
-  flat replay stream. The flat replay space stops at each object
-  ScrollTranslation, as Chromium's FragmentData lives in the scroll contents
-  space: no flat value (transform list, offsets, clips, child-context
-  digest) carries a scroll offset, so a scroll updates only the live node,
-  and a reader of root coordinates composes it
-  (`geometry_mapper::FlatScrollCorrection`).
+  never become another copy of Layout's geometry or fragment payload.
+  FragmentData is Chromium's: PaintOffset LOCAL to its
+  LocalBorderBoxProperties transform, the ObjectPaintProperties slots,
+  LocalBorderBoxProperties and the cull rects; painters record in that
+  local property space. A visit that needs no property update derives the
+  context it hands its children from the FragmentData (PaintOffset,
+  ContentsProperties, the stored cull rects), as Chromium's builder
+  advances its context past the existing nodes; no child context is
+  stored. Beside it, a small Rechrom-only sidecar (`RechromPaintData`)
+  keeps only paint values Layout or the paint walk cannot yet provide: the
+  inline continuation outline group, the resolved mask layers and MaskClip
+  source rect, non-layer cull rects and the fixed-background flags.
 - Paint property nodes belong to the document sequence that built them.
   Their mutable members (change markers, cc node ids), the GeometryMapper
   cache generations and the root sentinels are sequence-confined

@@ -92,8 +92,7 @@ fn LocalCullRect(local_cull_rect: Option<PaintRect>) -> CullRect {
 ///
 /// In the local border box space of the contents cull rect it is tested
 /// against (`contents_visual_rect.Move(fragment.PaintOffset())`), so it
-/// moves by the LOCAL paint offset; the flat replay offset differs from it
-/// by the flat-to-property delta and would misplace the rect.
+/// moves by the LOCAL paint offset.
 #[doc(hidden)]
 pub fn ContentsVisualRect(node: PaintObject<'_, '_>) -> Option<PaintRect> {
     let fragment = node.Fragment()?;

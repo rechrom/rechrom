@@ -1,7 +1,7 @@
 //! Blink paints block carets before editor text and bar/underscore carets
 //! after it, under the normal clip/transform/effect state
 //! (BoxFragmentPainter::PaintCaretsIfNeeded).
-use crate::paint_object::{CurrentPaintSpace, FragmentPaintOffset, PaintSpace};
+use crate::paint_object::FragmentPaintOffset;
 use crate::paint_context::ObjectPaintChunkProperties as _;
 use paint_artifact::geometry_mapper::SourceToDestinationRect;
 use paint_artifact::paint_property_tree::PropertyTreeState;
@@ -10,7 +10,6 @@ use crate::display_item_id::{DisplayItemId, DisplayItemIdType};
 use crate::drawing_recorder::DrawingRecorder;
 use crate::paint_chunker::DisplayItemClientInfo;
 use crate::{
-    geometry_mapper::MapRectToRoot,
     paint_context::PaintContext,
     paint_engine::{CaretGeometry, DisplayItem, DisplayItemType, PaintPhase},
     paint_object::PaintObject,
@@ -43,13 +42,9 @@ pub fn PaintDragCaret(node: PaintObject<'_, '_>, context: &RefCell<PaintContext<
 
 /// The caret rect, recorded at `node`'s paint offset, in root coordinates:
 /// GeometryMapper::SourceToDestinationRect from the owner's
-/// LocalBorderBoxProperties transform to the root transform (Local), or the
-/// flat transform list with its live scroll correction (Flat shadow space).
+/// LocalBorderBoxProperties transform to the root transform.
 #[allow(non_snake_case)]
 fn CaretRectInRoot(node: PaintObject<'_, '_>, rect: PaintRect) -> Option<PaintRect> {
-    if CurrentPaintSpace() == PaintSpace::Flat || node.FragmentData().is_none() {
-        return MapRectToRoot(rect, &node.transforms_with_scroll());
-    }
     let local = &node.properties().transform;
     PropertyTreeState::WithRoot(|root| SourceToDestinationRect(local, &root.transform, rect))
 }
@@ -97,12 +92,10 @@ fn PaintCaretWithState(
     {
         color.alpha = 0.5;
     }
-    // The caret paints at the FragmentData PaintOffset in the recording
-    // space (FragmentPaintOffset): LOCAL to the owner's
-    // LocalBorderBoxProperties transform, which GeometryMapper maps to the
-    // root (CaretDisplayItemClient's LocalToAncestor mapping of the caret
-    // rect). The Flat shadow space maps through the flat transform list and
-    // the live scroll offsets it excludes (PaintObject::transforms_with_scroll).
+    // The caret paints at the FragmentData PaintOffset (FragmentPaintOffset):
+    // LOCAL to the owner's LocalBorderBoxProperties transform, which
+    // GeometryMapper maps to the root (CaretDisplayItemClient's
+    // LocalToAncestor mapping of the caret rect).
     let paint_offset = FragmentPaintOffset(node);
     let rect = PaintRect {
         x: (paint_offset.x + local.offset.x).round(),

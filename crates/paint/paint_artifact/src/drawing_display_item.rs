@@ -4,7 +4,6 @@
 //! range on each item. Methods therefore accept the resident artifact where
 //! Blink's C++ subtype owns a `PaintRecord` value directly.
 
-use paint_input_types::layout_input::Offset;
 use paint_input_types::paint_input::PaintBlendMode;
 use crate::PaintChunkBackgroundColorInfo;
 use crate::display_item_id::{DisplayItemId, DisplayItemIdType};
@@ -12,22 +11,11 @@ use crate::PaintRect;
 
 use crate::{DisplayItem, DisplayItemType, PaintRecording, RecordedDisplayItem};
 
-/// ToEnclosingRect of a flat-replay rect in the property space it is offset
-/// from by `delta` (the DrawingRecorder visual-rect conversion), returned in
-/// flat coordinates. Pure property-space geometry; PrePaint's tree walk and
-/// the recorders share it.
-pub fn EnclosingRectInPropertySpace(rect: PaintRect, delta: Offset) -> PaintRect {
-    let local = PaintRect {
-        x: rect.x + delta.x,
-        y: rect.y + delta.y,
-        ..rect
-    }
-    .enclosing();
-    PaintRect {
-        x: local.x - delta.x,
-        y: local.y - delta.y,
-        ..local
-    }
+/// ToEnclosingRect of a local rect (the DrawingRecorder visual-rect
+/// conversion, drawing_recorder.cc). Pure property-space geometry; PrePaint's
+/// tree walk and the recorders share it.
+pub fn EnclosingRect(rect: PaintRect) -> PaintRect {
+    rect.enclosing()
 }
 
 // Source: drawing_display_item.cc:67-82.
@@ -104,7 +92,6 @@ pub fn DrawingBackgroundColor(
 pub fn TightenVisualRect(
     visual_rect: PaintRect,
     record: &[DisplayItem],
-    delta: Offset,
 ) -> (PaintRect, bool) {
     if let [op] = record {
         if matches!(
@@ -118,10 +105,10 @@ pub fn TightenVisualRect(
                 | DisplayItemType::kDrawDoubleRoundedRect
         ) && IsDrawAreaAnalysisCandidate(op)
         {
-            return (EnclosingRectInPropertySpace(op.rect, delta), true);
+            return (EnclosingRect(op.rect), true);
         }
     }
-    (EnclosingRectInPropertySpace(visual_rect, delta), false)
+    (EnclosingRect(visual_rect), false)
 }
 
 // Source: drawing_display_item.cc:159-283. This remains bounded and
@@ -330,7 +317,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            TightenVisualRect(visual, &[image], Offset::default()),
+            TightenVisualRect(visual, &[image]),
             (visual, false)
         );
     }
@@ -360,7 +347,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            TightenVisualRect(visual, &[ring], Offset::default()),
+            TightenVisualRect(visual, &[ring]),
             (
                 PaintRect {
                     x: 0.0,

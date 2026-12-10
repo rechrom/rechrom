@@ -25,7 +25,7 @@
 use std::sync::Arc;
 
 use foundation::PhysicalOffset;
-use paint_input_types::layout_input::{Offset, PaintPathCommand, TransformMatrix};
+use paint_input_types::layout_input::Offset;
 use paint_artifact::paint_property_tree::{
     ClipPaintPropertyNode, EffectPaintPropertyNode, PaintPropertyRole, PropertyTreeState,
     TransformPaintPropertyNode,
@@ -34,7 +34,6 @@ use paint_artifact::property_cell::PropertyAccess;
 use paint_artifact::{CullRect, DisplayMaskLayer, PaintRect};
 
 use crate::committed_paint_clients::CarriedClients;
-use crate::pre_paint_tree_walk::CachedChildContext;
 use crate::object_paint_properties::{ObjectPaintProperties, ObjectPaintPropertySlot};
 
 /// Source: fragment_data.h:205-235 `FragmentData::RareData`, fragment
@@ -72,8 +71,8 @@ fn DefaultCullRect() -> CullRect {
 pub struct PrePaintFragmentData {
     paint_offset: PhysicalOffset,
     rare_data: Option<Box<RareData>>,
-    /// Not Chromium: see `FlatReplayData`.
-    flat_replay: FlatReplayData,
+    /// Not Chromium: see `RechromPaintData`.
+    rechrom_paint: RechromPaintData,
     /// Not Chromium as one record: see `PrePaintWalkRecord`.
     walk_record: PrePaintWalkRecord,
     /// LayoutBox::previous_gap_geometries_ (layout_box.h), the baseline of
@@ -87,9 +86,6 @@ pub struct PrePaintFragmentData {
     /// directory (see `committed_paint_clients`). Chromium's PaintController
     /// holds the client pointers themselves.
     carried_clients: CarriedClients,
-    /// Not Chromium: the context this occurrence's last build handed its
-    /// children (see `CachedChildContext`).
-    child_context: Option<Box<CachedChildContext>>,
     /// The mask-image load state the last property update stored in this
     /// occurrence's Effect node (paint_property_tree_builder.cc UpdateEffect:
     /// a loading mask, or an all-invalid mask under backdrop-filter, paints
@@ -104,7 +100,7 @@ impl std::fmt::Debug for PrePaintFragmentData {
         f.debug_struct("PrePaintFragmentData")
             .field("paint_offset", &self.paint_offset)
             .field("rare_data", &self.rare_data)
-            .field("flat_replay", &self.flat_replay)
+            .field("rechrom_paint", &self.rechrom_paint)
             .field("walk_record", &self.walk_record)
             .field("previous_gap_rules", &self.previous_gap_rules.is_some())
             .finish()
@@ -119,10 +115,10 @@ impl std::fmt::Debug for PrePaintFragmentData {
 /// entered with (`display_item_fragment`, `fragmentainer`), PaintLayer
 /// existence (`is_paint_layer`), and its ObjectPaintProperties nodes, whose
 /// changes propagate through `force_subtree_update_reasons`
-/// (pre_paint_tree_walk.cc:398-450). `child_context_digest` stands in for
-/// the values Rechrom's flat builder context accumulates for the children
-/// (paint_property_tree_builder.cc has no such accumulation): a child whose
-/// parent produced the same digest inherits the context it was built with.
+/// (pre_paint_tree_walk.cc:398-450). `child_context_digest` fingerprints the
+/// PaintPropertyTreeBuilderFragmentContext the visit handed its children
+/// (NeedsTreeBuilderContextUpdate's "context changed"): a child whose parent
+/// hands it a context with the same digest may keep its FragmentData.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PrePaintWalkRecord {
     /// A PrePaint walk visited this occurrence at least once.
@@ -137,7 +133,7 @@ pub struct PrePaintWalkRecord {
     pub is_paint_layer: bool,
     /// The visit stored PaintLayer cull rects on this FragmentData
     /// (CullRectUpdater::SetFragmentCullRects); otherwise the cull rects are
-    /// FlatReplayData's or the paint parent's.
+    /// RechromPaintData's non-layer rects or the paint parent's.
     pub layer_cull_rects: bool,
     /// The builder's own non-unit opacity (the opacity Effect it applies).
     pub applies_opacity: bool,
@@ -146,92 +142,46 @@ pub struct PrePaintWalkRecord {
     /// transform animation, non-composited transform).
     pub cull_decision_inputs: [bool; 4],
     pub child_context_digest: u64,
-    /// The walk's child-context generation when this occurrence was last
-    /// built. A leaf keeps no child context (`CachedChildContext`); its own
-    /// flat values stay current under the same conditions as a kept
-    /// context, which this records.
-    pub context_generation: u64,
 }
 
-/// Not Chromium. The values Rechrom's flat replay stream (PaintContext
-/// BeginGeometry / BeginEffects and the flat-space DrawingRecorder bounds)
-/// needs beside Chromium's FragmentData: the flat-to-property-space delta of
-/// the paint offset, the flat transform list and the object's own flat
-/// matrices, the walk root's frame clip, the
-/// authored clip-path commands, the fixed-background viewport transform,
-/// the inline-continuation outline group and the resolved mask layers.
-/// Chromium paints in the local property space and has none of them.
-/// The PrePaint walk writes them for the occurrence wherever it writes its
-/// PaintOffset (and where it later changes the flat values of a retained
-/// occurrence), so Paint reads them from the occurrence instead of the
-/// PrePaint node. They go away with the flat replay stream (S0 decision 4).
-///
-/// The rare values painters read (mask layers and MaskClip source rect,
-/// united inline outline rects, non-layer cull rects) are in the LOCAL
-/// property space of the occurrence, as Chromium's painters consume them;
-/// only the flat replay values proper (offsets, clip, transform lists,
-/// own matrices, clip-path commands) stay in the flat space.
-///
-/// It also carries the cull rects PrePaint computed for an object without a
-/// PaintLayer when they differ from its paint parent's contents cull rect.
-/// Chromium derives those at paint time (PaintInfo::GetCullRect, adjusted by
-/// ScopedPaintState); Rechrom's builder maps them with CullRectUpdater's
-/// expansion and hysteresis and its infinite-cull decisions, which the paint
-/// walk does not repeat.
+/// Not Chromium. The paint values PrePaint resolves for an occurrence beside
+/// Chromium's FragmentData, in the occurrence's LOCAL property space, which
+/// the painters read instead of resolving them again:
+/// - `paints_outline` and the united `outline_rects` of an inline
+///   continuation outline group (PrepareOutlines), until Layout exposes
+///   LayoutInline::OutlineRects over every FragmentItem of the inline;
+/// - the resolved `mask_layers` and the unenclosed MaskClip source rect
+///   (`mask_clip_rect`), so the painters do not resolve the SVG mask shaders
+///   again;
+/// - the cull rects PrePaint computed for an object without a PaintLayer
+///   when they differ from its paint parent's contents cull rect
+///   (`non_layer_cull_rects`): Chromium derives those at paint time
+///   (PaintInfo::GetCullRect, adjusted by ScopedPaintState); Rechrom's builder
+///   maps them with CullRectUpdater's expansion and hysteresis and its
+///   infinite-cull decisions, which the paint walk does not repeat;
+/// - `fixed_background_acts_as_scroll` (a non-root ancestor-or-self has a
+///   CSS transform or will-change: transform, so background-attachment:
+///   fixed behaves as scroll) and, for a composited fixed background, the
+///   frame viewport transform it paints in (`fixed_background_transform`).
 #[derive(Default)]
-pub struct FlatReplayData {
-    /// The exact flat paint offset; FragmentData::PaintOffset() is its
-    /// LayoutUnit-rounded local form (local = flat + paint_snap_offset).
-    pub paint_offset: Offset,
-    /// Flat-to-property-space delta: local = flat + paint_snap_offset.
-    pub paint_snap_offset: Offset,
-    /// The flat accumulated clip of this occurrence (PaintLayerClipper's
-    /// background rect source for resident hit testing), in the root space
-    /// of `transforms` (no scroll offset applied).
-    pub clip: Option<PaintRect>,
-    /// The accumulated flat transform list (root first), shared with the
-    /// PrePaint context that built it. It holds no object ScrollTranslation:
-    /// the flat replay space stops at each scroller, whose scroll offset
-    /// lives only in its live node (geometry_mapper::FlatScrollCorrection
-    /// composes it for a reader of root coordinates).
-    pub transforms: Arc<[TransformMatrix]>,
-    /// Whether the flat replay opens the object's own transform scope.
-    pub applies_transform: bool,
-    pub fixed_background_acts_as_scroll: bool,
-    pub applies_root_clip: bool,
+pub struct RechromPaintData {
     /// Whether the object paints its outline (false for every occurrence of
     /// an inline continuation group but the one painting the united outline).
     pub paints_outline: bool,
-    /// The paint walk's per-subtree phase pruning (MarkPaintPhaseNeeds): no
-    /// object of this occurrence's non-layer subtree paints the float,
-    /// outline or overlay-overflow-controls phase, so the walk skips the
-    /// phase visit with its flat replay scopes. Chromium has no such pruning
-    /// below the painting layer (PaintLayer::NeedsPaintPhaseFloat /
-    /// NeedsPaintPhaseDescendantOutlines gate the layer only); it goes away
-    /// with the flat replay stream. False (no skip) until PrePaint writes it.
-    pub skip_float_phase: bool,
-    pub skip_outline_phase: bool,
-    pub skip_overflow_controls_phase: bool,
-    rare: Option<Box<FlatReplayRareData>>,
+    pub fixed_background_acts_as_scroll: bool,
+    rare: Option<Box<RechromPaintRareData>>,
 }
 
-/// The rarely present `FlatReplayData` values.
+/// The rarely present `RechromPaintData` values.
 #[derive(Default)]
-pub struct FlatReplayRareData {
-    /// The object's own flat matrices (the leading SVG container matrix
-    /// included), replayed as kConcat items.
-    pub local_transforms: Option<Arc<[TransformMatrix]>>,
-    /// The walk root's inherited flat clip.
-    pub root_clip: Option<PaintRect>,
-    /// The builder's authored clip-path commands in the flat replay space.
-    pub clip_path_commands: Option<Arc<[PaintPathCommand]>>,
+pub struct RechromPaintRareData {
     /// The LayoutView transform the composited fixed background paints in.
     pub fixed_background_transform: Option<Arc<TransformPaintPropertyNode>>,
     /// (cull rect, contents cull rect) of an object without a PaintLayer
     /// whose rects differ from its paint parent's contents cull rect; None
-    /// is infinite. LOCAL: CullRectUpdater maps them through the property
-    /// nodes, in the LocalBorderBox (cull rect) and contents (contents cull
-    /// rect) transform spaces, as FragmentData::GetCullRect.
+    /// is infinite. CullRectUpdater maps them through the property nodes, in
+    /// the LocalBorderBox (cull rect) and contents (contents cull rect)
+    /// transform spaces, as FragmentData::GetCullRect.
     pub non_layer_cull_rects: Option<(Option<PaintRect>, Option<PaintRect>)>,
     /// The united outline rects of an inline continuation group, LOCAL to
     /// the painting occurrence's LocalBorderBox transform (each occurrence's
@@ -244,50 +194,30 @@ pub struct FlatReplayRareData {
     /// LocalBorderBox transform (PaintTreeNode::ResolvedMaskClipRect); the
     /// MaskClip node holds its enclosing rect.
     pub mask_clip_rect: Option<PaintRect>,
-    /// LocalBorderBoxProperties().PreTransform() (fragment_data.cc:55-65)
-    /// when it is not the local border box transform. No longer read:
-    /// readers take FragmentData::PreTransform under the access proof.
-    pub pre_transform: Option<Arc<TransformPaintPropertyNode>>,
 }
 
 /// Property nodes compare by identity (they are live objects).
-impl PartialEq for FlatReplayRareData {
+impl PartialEq for RechromPaintRareData {
     fn eq(&self, other: &Self) -> bool {
-        let same_node = |a: &Option<Arc<TransformPaintPropertyNode>>,
-                         b: &Option<Arc<TransformPaintPropertyNode>>| match (a, b) {
+        (match (&self.fixed_background_transform, &other.fixed_background_transform) {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
             (None, None) => true,
             _ => false,
-        };
-        same_node(&self.pre_transform, &other.pre_transform)
-            && self.local_transforms == other.local_transforms
-            && self.root_clip == other.root_clip
-            && self.clip_path_commands == other.clip_path_commands
-            && match (&self.fixed_background_transform, &other.fixed_background_transform) {
-                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
-                (None, None) => true,
-                _ => false,
-            }
-            && self.non_layer_cull_rects == other.non_layer_cull_rects
+        }) && self.non_layer_cull_rects == other.non_layer_cull_rects
             && self.outline_rects == other.outline_rects
             && self.mask_layers == other.mask_layers
             && self.mask_clip_rect == other.mask_clip_rect
     }
 }
 
-impl FlatReplayData {
-    pub fn Rare(&self) -> Option<&FlatReplayRareData> {
+impl RechromPaintData {
+    pub fn Rare(&self) -> Option<&RechromPaintRareData> {
         self.rare.as_deref()
     }
 
-    /// The rare values in place (PrePaint's direct transform update).
-    pub(crate) fn RareMut(&mut self) -> Option<&mut FlatReplayRareData> {
-        self.rare.as_deref_mut()
-    }
-
     /// Replaces the rare values; no allocation while all of them are empty.
-    pub fn SetRare(&mut self, rare: FlatReplayRareData) {
-        if rare == FlatReplayRareData::default() {
+    pub fn SetRare(&mut self, rare: RechromPaintRareData) {
+        if rare == RechromPaintRareData::default() {
             self.rare = None;
         } else if self.rare.as_deref() != Some(&rare) {
             self.rare = Some(Box::new(rare));
@@ -301,12 +231,12 @@ impl FlatReplayData {
         match &mut self.rare {
             Some(rare) => {
                 rare.outline_rects = outline_rects;
-                if **rare == FlatReplayRareData::default() {
+                if **rare == RechromPaintRareData::default() {
                     self.rare = None;
                 }
             }
             None if outline_rects.is_some() => {
-                self.rare = Some(Box::new(FlatReplayRareData {
+                self.rare = Some(Box::new(RechromPaintRareData {
                     outline_rects,
                     ..Default::default()
                 }));
@@ -316,12 +246,14 @@ impl FlatReplayData {
     }
 }
 
-impl std::fmt::Debug for FlatReplayData {
+impl std::fmt::Debug for RechromPaintData {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("FlatReplayData")
-            .field("paint_snap_offset", &(self.paint_snap_offset.x, self.paint_snap_offset.y))
-            .field("transforms", &self.transforms.len())
-            .field("applies_transform", &self.applies_transform)
+        f.debug_struct("RechromPaintData")
+            .field("paints_outline", &self.paints_outline)
+            .field(
+                "fixed_background_acts_as_scroll",
+                &self.fixed_background_acts_as_scroll,
+            )
             .finish_non_exhaustive()
     }
 }
@@ -384,26 +316,14 @@ impl PrePaintFragmentData {
         &mut self.carried_clients
     }
 
-    /// Not Chromium: the child context of this occurrence's last build.
-    pub(crate) fn CachedChildContext(&self) -> Option<&CachedChildContext> {
-        self.child_context.as_deref()
+    /// Not Chromium: the Rechrom-only paint values of this occurrence (see
+    /// `RechromPaintData`).
+    pub fn RechromPaint(&self) -> &RechromPaintData {
+        &self.rechrom_paint
     }
 
-    pub(crate) fn CachedChildContextMut(&mut self) -> Option<&mut CachedChildContext> {
-        self.child_context.as_deref_mut()
-    }
-
-    pub(crate) fn SetCachedChildContext(&mut self, context: Option<Box<CachedChildContext>>) {
-        self.child_context = context;
-    }
-
-    /// Not Chromium: the flat replay values of this occurrence.
-    pub fn FlatReplay(&self) -> &FlatReplayData {
-        &self.flat_replay
-    }
-
-    pub fn FlatReplayMut(&mut self) -> &mut FlatReplayData {
-        &mut self.flat_replay
+    pub fn RechromPaintMut(&mut self) -> &mut RechromPaintData {
+        &mut self.rechrom_paint
     }
 
     /// Source: fragment_data.h:104-110.
@@ -489,8 +409,6 @@ impl PrePaintFragmentData {
 
     /// Source: fragment_data.h:147-151.
     pub fn ClearLocalBorderBoxProperties(&mut self) {
-        // The cached child context names the replaced border-box nodes.
-        self.child_context = None;
         if let Some(rare_data) = &mut self.rare_data {
             rare_data.local_border_box_properties = None;
         }
@@ -498,9 +416,6 @@ impl PrePaintFragmentData {
 
     /// Source: fragment_data.h:152-155.
     pub fn SetLocalBorderBoxProperties(&mut self, state: PropertyTreeState) {
-        // The cached child context names the replaced border-box nodes; the
-        // walk stores the new one after the build that sets them.
-        self.child_context = None;
         self.EnsureRareData().local_border_box_properties = Some(state);
     }
 

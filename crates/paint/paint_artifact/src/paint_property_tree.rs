@@ -291,12 +291,10 @@ pub struct TransformCompositorState {
     pub is_for_svg_child: bool,
     pub anchor_position_scroll_data: Option<PaintAnchorPositionScrollData>,
     /// Not Chromium: this node is an object's ScrollTranslation
-    /// (PaintPropertyRole::ScrollTranslation). Rechrom's flat replay space
-    /// stops at it: the flat transform list, flat paint offsets and flat
-    /// clips below it exclude its matrix, so the scroll offset lives only in
-    /// this live node, as in Chromium, where descendants' FragmentData is in
-    /// the scroll contents space (paint_property_tree_builder.cc:3769-3827).
-    /// See geometry_mapper::FlatScrollCorrection.
+    /// (PaintPropertyRole::ScrollTranslation), which Chromium tells by the
+    /// node's ScrollNode() and slot (paint_property_tree_builder.cc:
+    /// 3769-3827). Read by the fixed-background viewport space search and
+    /// the retained scroll update.
     pub is_scroll_translation: bool,
 }
 impl Default for TransformCompositorState {
@@ -2574,11 +2572,11 @@ pub struct RetainedScrollTranslationUpdate {
 }
 
 impl RetainedScrollTranslationUpdate {
-    /// Whether the update changes a value of Rechrom's flat replay space. A
-    /// StickyTranslation matrix enters the flat transform list; an object's
-    /// ScrollTranslation (TransformCompositorState::is_scroll_translation)
-    /// lives only in its live node.
-    pub fn ChangesFlatReplaySpace(&self) -> bool {
+    /// Whether the update changes a transform other than an object's
+    /// ScrollTranslation (TransformCompositorState::is_scroll_translation):
+    /// a StickyTranslation value, which the cull rects PrePaint stored below
+    /// it were mapped through (CullRectUpdater::PaintPropertiesChanged).
+    pub fn ChangesNonScrollTranslation(&self) -> bool {
         crate::property_cell::with_access(|access| !self.node.IsScrollTranslation(access))
     }
 }

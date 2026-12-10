@@ -235,11 +235,7 @@ fn CullAdmission(
     // the local virtual overflow; apply this PrePaint pass's FragmentData
     // paint offset here, after property-tree construction, as Chromium does.
     // The cull rect is in the LOCAL border box property space
-    // (CullRectUpdater), so the rect moves by FragmentData::PaintOffset(),
-    // not the flat replay offset: with the flat one every layer whose flat
-    // and property origins differ (under a transform, or since the flat
-    // space stops at each ScrollTranslation) failed Contains and stayed
-    // kMayBeClippedByCullRect, so each cull move repainted it.
+    // (CullRectUpdater), so the rect moves by FragmentData::PaintOffset().
     let paint_offset = layer.LocalPaintOffset();
     visual_rect.x += paint_offset.x;
     visual_rect.y += paint_offset.y;
@@ -448,20 +444,14 @@ impl<'a, 'c, 'o> PaintLayerPainter<'a, 'c, 'o> {
 
     /// PaintLayer::NeedsPaintPhaseFloat / NeedsPaintPhaseDescendantOutlines
     /// (paint_layer.h:490-507), set by PaintInvalidator::UpdatePaintingLayer.
-    /// An SVG resource root without a PaintLayer keeps its subtree's phase
-    /// needs.
+    /// An SVG resource root without a PaintLayer paints every phase.
     fn NeedsPaintPhaseFloat(&self) -> bool {
-        self.paint_layer.map_or_else(
-            || self.LayerObject().needs_float_phase(),
-            PaintLayer::NeedsPaintPhaseFloat,
-        )
+        self.paint_layer.is_none_or(PaintLayer::NeedsPaintPhaseFloat)
     }
 
     fn NeedsPaintPhaseDescendantOutlines(&self) -> bool {
-        self.paint_layer.map_or_else(
-            || self.LayerObject().needs_outline_phase(),
-            PaintLayer::NeedsPaintPhaseDescendantOutlines,
-        )
+        self.paint_layer
+            .is_none_or(PaintLayer::NeedsPaintPhaseDescendantOutlines)
     }
 
     fn PaintInfo(&self, phase: PaintPhase) -> PaintInfo<'c, 'o> {
@@ -811,15 +801,6 @@ impl<'a, 'c, 'o> PaintLayerPainter<'a, 'c, 'o> {
         if owns_svg_paint_scope
             && !(painters.svg_should_paint_for_kind)(object, source_kind, paint_info)
         {
-            return;
-        }
-        if crate::phase::ShouldSkipPhase(
-            phase,
-            object.needs_float_phase(),
-            object.needs_outline_phase(),
-            object.needs_overflow_controls_phase(),
-        ) {
-            self.context.borrow_mut().walk_metrics.skipped_phase += 1;
             return;
         }
         let is_svg_container = (painters.svg_container_is_container_kind)(source_kind);

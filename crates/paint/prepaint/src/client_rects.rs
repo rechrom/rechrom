@@ -27,12 +27,12 @@ use style_values::EPosition;
 // relates them. Not Chromium (whose client rects map LayoutObject quads
 // through LayoutObject::MapLocalToAncestor); PrePaint's builder accumulates
 // the LOCAL paint offset instead (pre_paint_tree_walk::
-// ResolveFragmentGeometry). Until S7.D2 deletes the flat replay space the
-// builder also derives its FlatReplayData from these helpers.
+// ResolveFragmentGeometry). Only the DOM geometry query below uses this
+// mapping (follow-up: Layout MapLocalToAncestor).
 
 /// One fragment's flat coordinate mapping (ResolveFlatFragmentGeometry).
 #[derive(Clone, Copy)]
-pub(crate) struct FlatFragmentGeometry {
+struct FlatFragmentGeometry {
     pub absolute_offset: Offset,
     pub paint_offset: Offset,
     pub paint_space_origin: Offset,
@@ -44,7 +44,7 @@ pub(crate) struct FlatFragmentGeometry {
 /// flat matrices appended to `transforms`. `property_space_delta` carries the
 /// flat space into the property parent's space (local = flat + delta), so
 /// the PaintOffsetTranslation rounds the local offset.
-pub(crate) fn ResolveFlatFragmentGeometry(
+fn ResolveFlatFragmentGeometry(
     fragment: &FragmentPaintData,
     // The fragment's offset in its paint-tree parent
     // (PaintFragmentCursor::ViewOffsetInContainer).
@@ -214,7 +214,7 @@ fn FlatChildGeometryOrigin(fragment: &FragmentPaintData, absolute_offset: Offset
 /// The flat parent origin of `child`: SVG shapes, groups and nested
 /// viewports start at the paint space origin (their flat paint offset is
 /// zero), everything else at `child_origin`.
-pub(crate) fn ResolveFlatChildGeometryOrigin(
+fn ResolveFlatChildGeometryOrigin(
     child: &FragmentPaintData,
     // The child's offset in this parent (PaintFragmentCursor::ViewOffsetInContainer).
     child_link_offset: Offset,
@@ -238,7 +238,7 @@ pub(crate) fn ResolveFlatChildGeometryOrigin(
 
 /// The translation `delta` with `flat_world == property_world * T(delta)`,
 /// when the two worlds differ by a 2D translation in the property space.
-pub(crate) fn FlatToWorldSpaceOffset(
+fn FlatToWorldSpaceOffset(
     flat: &[TransformMatrix],
     property_world: &TransformMatrix,
 ) -> Option<Offset> {

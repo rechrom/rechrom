@@ -24,11 +24,11 @@ use crate::PaintPhase;
 
 /// Source: fragment_data.h:32-38 `FragmentData::PaintOffset()`, read from
 /// the occurrence's PrePaint FragmentData as Chromium's SVG painters read
-/// `PaintOffset()` / `FirstFragment().PaintOffset()`, in the flat replay
-/// space every paint_record op uses (PaintObject::FlatPaintOffset, the
-/// same value the box painters record with).
+/// `PaintOffset()` / `FirstFragment().PaintOffset()`, LOCAL to the chunk's
+/// transform space (PaintObject::PaintOffset, the same value the box
+/// painters record with).
 pub fn SVGPaintOffset(node: PaintObject<'_, '_>) -> Offset {
-    node.FlatPaintOffset()
+    node.PaintOffset()
 }
 
 /// Source: scoped_svg_paint_state.cc:102-139 and svg_mask_painter.cc:239-245:
