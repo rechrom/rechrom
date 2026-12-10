@@ -312,6 +312,19 @@ impl DocumentResourceFetcher {
         else {
             return Ok(());
         };
+        // ImageLoader::UpdateFromElement (image_loader.cc): an image that
+        // should load immediately (an available cached image) runs
+        // DoUpdateFromElement inside UpdateFromElement, so the content is the
+        // loader's before SelectSourceURL resets the layout disposition from
+        // ImageIsPotentiallyAvailable (html_image_element.cc:1076-1081).
+        // Resetting first would read a loader with neither content nor a
+        // pending task and give the element its fallback content.
+        let task = if task.synchronous {
+            self.RunHTMLImageLoaderTask(task)?;
+            None
+        } else {
+            Some(task)
+        };
         {
             let mut owner = self.document.borrow_mut();
             let document = owner.GetDocumentMut();
@@ -335,9 +348,9 @@ impl DocumentResourceFetcher {
         if needs_broken {
             self.PrepareBrokenImageResources()?;
         }
-        if task.synchronous {
-            return self.RunHTMLImageLoaderTask(task);
-        }
+        let Some(task) = task else {
+            return Ok(());
+        };
         let runner = self.html_images.runner.borrow().clone();
         if let Some(runner) = runner {
             runner(task);
