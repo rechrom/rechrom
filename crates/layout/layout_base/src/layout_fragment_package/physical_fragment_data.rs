@@ -163,7 +163,21 @@ impl PhysicalFragment {
         if self.IsFragmentainerBox() {
             return false;
         }
-        let box_ptr = DynamicTo::<LayoutBox>(self.GetLayoutObject());
+        // LayoutBox::IsInSelfHitTestingPhase is virtual (layout_box.h):
+        // LayoutBlock hits itself only in kSelfBlockBackground (so floats,
+        // hit in kFloat, and negative z-order layers come first) and
+        // LayoutReplaced adds kSelfBlockBackground when it respects CSS
+        // overflow. Dispatch to the most derived override.
+        let object = self.GetLayoutObject();
+        let block = DynamicTo::<crate::internal::layout_block::LayoutBlock>(object);
+        if !block.is_null() {
+            return unsafe { &*block }.IsInSelfHitTestingPhase(phase);
+        }
+        let replaced = DynamicTo::<crate::internal::layout_replaced::LayoutReplaced>(object);
+        if !replaced.is_null() {
+            return unsafe { &*replaced }.IsInSelfHitTestingPhase(phase);
+        }
+        let box_ptr = DynamicTo::<LayoutBox>(object);
         if !box_ptr.is_null() {
             return unsafe { &*box_ptr }.IsInSelfHitTestingPhase(phase);
         }

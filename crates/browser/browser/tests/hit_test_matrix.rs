@@ -52,7 +52,7 @@ fn fixture(body: &str) -> Page {
         constraints,
         None,
         None,
-    ));
+    );
     let editing_behavior = if cfg!(target_os = "macos") {
         interaction::embedder::editing::EditingBehaviorType::Mac
     } else if cfg!(target_os = "windows") {
@@ -91,6 +91,15 @@ fn name(page: &Page, node: Option<u64>) -> String {
     let document = owner.GetDocument();
     (0..document.NodeCount())
         .find(|&index| document.Node(index).Id() == node)
+        // Mouse events dispatch to HitTestResult::InnerElement(): a text hit
+        // targets its parent element (MouseEventManager, event_handler.cc).
+        .map(|index| {
+            if document.Node(index).Type() == dom::persistent_document::DOMNodeType::kText {
+                document.Node(index).Parent().unwrap_or(index)
+            } else {
+                index
+            }
+        })
         .map(|index| {
             document
                 .Node(index)

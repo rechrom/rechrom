@@ -30,6 +30,10 @@ pub fn WithPreparedHitTest<T>(
 ) -> Result<T, PointerGeometryError> {
     let output = view.LayoutOutput().ok_or(PointerGeometryError::NoLayout)?;
     let retained = view.LayoutResult().ok_or(PointerGeometryError::NoLayout)?;
+    // LayoutSVGShape::NodeAtPoint reads the SVG paint servers and filter
+    // resources of the resident tree (SVGResources::GetClient); hold the
+    // resource-tree lease for the whole query, as Paint does.
+    let _svg_resources = view.layout.Pointer().SVGResourceQueryScope();
     let fragments = PaintFragmentCursor::TryFromHandle(retained.Handle())
         .ok_or(PointerGeometryError::NoLayout)?;
     let child_frames = FrameTreeChildFrames { tree: view.tree };
