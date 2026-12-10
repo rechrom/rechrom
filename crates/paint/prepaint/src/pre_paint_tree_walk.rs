@@ -4103,6 +4103,11 @@ struct WalkContext {
     /// previous build handed them (ChildContextDigest), or the inherited
     /// context has no previous value to compare with.
     context_changed: bool,
+    /// Only the parent's contents cull rect differs from the one its
+    /// previous visit handed the children (CullRectUpdater's
+    /// force_update_children, cull_rect_updater.cc:393-435): the child
+    /// updates its own cull rects, and needs no property update for it.
+    cull_changed: bool,
     /// The parent's contents cull rect before this walk rebuilt it: the
     /// previous cull rect of a child without its own stored rects.
     old_parent_contents_cull: Option<Option<PaintRect>>,
@@ -4322,9 +4327,12 @@ pub(crate) fn WalkedOwner(cursor: PaintFragmentCursor<'_>) -> (usize, usize) {
 /// enter by identity, as Chromium's PaintPropertyTreeBuilderFragmentContext
 /// names them: a node updated in place keeps it, and the children's
 /// FragmentData keeps naming the live node with its new value. The paint
-/// offset and the contents cull rect, which the children store in their
-/// FragmentData, enter by value, so a subtree is revisited only as far as
-/// these values actually differ.
+/// offset, which the children store in their FragmentData, enters by value,
+/// so a subtree is revisited only as far as these values actually differ.
+/// The contents cull rect is not part of the digest: the walk record keeps
+/// it by value (`child_cull`), and a change of only that value updates the
+/// children's cull rects without a property update (CullRectUpdater's
+/// force_update_children, cull_rect_updater.cc:393-435).
 fn ChildContextDigest(context: &ChildContext) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -4334,18 +4342,6 @@ fn ChildContextDigest(context: &ChildContext) -> u64 {
     fn offset(h: &mut impl Hasher, value: Offset) {
         (value.x + 0.0).to_bits().hash(h);
         (value.y + 0.0).to_bits().hash(h);
-    }
-    fn rect(h: &mut impl Hasher, value: Option<PaintRect>) {
-        match value {
-            None => 0u8.hash(h),
-            Some(rect) => {
-                1u8.hash(h);
-                rect.x.to_bits().hash(h);
-                rect.y.to_bits().hash(h);
-                rect.width.to_bits().hash(h);
-                rect.height.to_bits().hash(h);
-            }
-        }
     }
     fn state(h: &mut impl Hasher, value: &PropertyTreeState) {
         value.transform_id.hash(h);
@@ -4357,7 +4353,6 @@ fn ChildContextDigest(context: &ChildContext) -> u64 {
         (Arc::as_ptr(&value.nodes.effect) as usize).hash(h);
     }
     offset(h, context.paint_offset);
-    rect(h, context.cull);
     context.fixed_background_acts_as_scroll.hash(h);
     state(h, &context.properties);
     // The two values the children's builders read from the current effect
@@ -5309,16 +5304,20 @@ impl PrePaintTreeWalk {
                 &node,
             );
         let digest = ChildContextDigest(&node.cache.as_ref().unwrap().children);
+        let child_cull = node.cache.as_ref().unwrap().children.cull;
         let children_context_changed = previous
             .as_ref()
             .is_none_or(|previous| previous.record.child_context_digest != digest);
+        // Only the contents cull rect moved: the children update their cull
+        // rects (CullRectUpdater force_update_children) on a clean visit.
+        let children_cull_changed = !children_context_changed
+            && previous
+                .as_ref()
+                .is_some_and(|previous| previous.record.child_cull != child_cull);
         // Tracing (PrePaint.ChildContextChange): a rebuilt object whose
         // children's context differs from the one its last build handed them
         // revisits their subtree; record how many and the first such object.
-        if previous
-            .as_ref()
-            .is_some_and(|previous| previous.record.child_context_digest != digest)
-        {
+        if previous.is_some() && (children_context_changed || children_cull_changed) {
             self.stats.child_context_changes += 1;
             if self.stats.child_context_changes == 1 {
                 self.stats.first_child_context_change_node = fragment.ViewNodeId();
@@ -5352,6 +5351,7 @@ impl PrePaintTreeWalk {
                 node.cull_decision_inputs.has_non_composited_transform,
             ],
             child_context_digest: digest,
+            child_cull,
         };
         if InlineOutlineCandidate(&fragment) {
             self.visited_inline_outline = true;
@@ -5366,7 +5366,7 @@ impl PrePaintTreeWalk {
             .child_pre_paint_blocked_by_display_lock;
         let was_pending = self.previous_display_lock_walks.remove(&client).is_some();
         if blocked {
-            if force_children || children_context_changed || was_pending {
+            if force_children || children_context_changed || children_cull_changed || was_pending {
                 self.pending_display_lock_walks
                     .insert(client, self.walk_ancestors.clone());
             }
@@ -5393,6 +5393,7 @@ impl PrePaintTreeWalk {
             invalidation_context,
             force_children,
             children_context_changed,
+            children_cull_changed,
             old_children_contents_cull,
             child_auto_dark_mode_paused,
             display_item_fragment,
@@ -5768,6 +5769,145 @@ impl PrePaintTreeWalk {
         }
     }
 
+    /// Source: cull_rect_updater.cc:393-541 (CullRectUpdater::UpdateForSelf
+    /// with ComputeFragmentCullRect / ComputeFragmentContentsCullRect and
+    /// SetFragmentCullRect / SetFragmentContentsCullRect, cc:44-90) for an
+    /// object CleanVisitChildContext admitted whose paint parent's contents
+    /// cull rect moved (force_update_children): the object's cull rects are
+    /// mapped again from the new parent cull rect through its unchanged
+    /// LocalBorderBoxProperties and ContentsProperties, as the builder maps
+    /// them, without a paint property update. A changed rect of a layer the
+    /// last paint may have clipped repaints it
+    /// (SetLayerNeedsRepaintOnCullRectChange, cc:44-49). The infinite-cull
+    /// decision reads the inputs of the last build: the context besides the
+    /// cull rect is unchanged and a non-composited transform, whose decision
+    /// reads the previous paint result, is never admitted clean.
+    fn UpdateCullRectsForCleanVisit(&mut self, fragment: &PaintFragmentSource<'_>, ctx: &WalkContext) {
+        let cursor = fragment.Cursor();
+        let Some(slot) = cursor.PrePaintSlot() else {
+            return;
+        };
+        let (record, old_self, old_contents, local_state, contents_state) = {
+            let Some(data) = cursor.PrePaintData::<PrePaintFragmentData>() else {
+                return;
+            };
+            let (old_self, old_contents) = StoredCullRects(data, ctx.old_parent_contents_cull);
+            (
+                *data.WalkRecord(),
+                old_self,
+                old_contents,
+                data.LocalBorderBoxProperties(),
+                data.ContentsProperties(),
+            )
+        };
+        let [moves_pixels, perspective, active_animation, non_composited] =
+            record.cull_decision_inputs;
+        let infinite = crate::cull_rect_updater::ShouldUseInfiniteCullRect(
+            fragment,
+            ctx.inherited.subtree_should_use_infinite_cull_rect,
+            moves_pixels,
+            perspective,
+            active_animation,
+            non_composited,
+            paint_artifact::PaintResult::kMayBeClippedByCullRect,
+        );
+        let (new_self, new_contents, expanded) = if infinite.use_infinite {
+            (None, None, (false, false))
+        } else {
+            let expansion_ratio = crate::cull_rect_updater::ExpansionRatio(
+                cursor.DocumentResources().map(|resources| &**resources),
+            );
+            let (new_self, self_expanded) = CullRectUpdater::ComputeFragmentCullRect(
+                ctx.inherited.cull,
+                Some(old_self),
+                &self.viewport_properties.nodes,
+                &ctx.inherited.properties.nodes,
+                &local_state,
+                expansion_ratio,
+            );
+            let (new_contents, contents_expanded) = CullRectUpdater::ComputeFragmentContentsCullRect(
+                new_self,
+                Some(old_contents),
+                &self.viewport_properties.nodes,
+                &local_state,
+                &contents_state,
+                expansion_ratio,
+            );
+            (new_self, new_contents, (self_expanded, contents_expanded))
+        };
+        // As WalkObject: the own layer's previous paint result, else the
+        // painting layer's.
+        let own_previous_paint_result = if record.is_paint_layer {
+            cursor
+                .OwnPaintLayer()
+                .map_or(paint_artifact::PaintResult::kMayBeClippedByCullRect, |layer| {
+                    layer.PreviousPaintResult()
+                })
+        } else {
+            paint_artifact::PaintResult::kMayBeClippedByCullRect
+        };
+        let cull_repaint_result = if cursor.OwnPaintLayer().is_some() {
+            own_previous_paint_result
+        } else {
+            cursor
+                .PaintingLayer()
+                .map_or(paint_artifact::PaintResult::kMayBeClippedByCullRect, |layer| {
+                    layer.PreviousPaintResult()
+                })
+        };
+        if CullRectChangeNeedsRepaint(
+            cull_repaint_result,
+            Some(old_self),
+            Some(old_contents),
+            new_self,
+            new_contents,
+        ) {
+            self.stats.cull_change_repaints += 1;
+            if browser_tracing::enabled() {
+                crate::cull_rect_updater::TraceCullChangeRepaint(
+                    cursor,
+                    fragment,
+                    &local_state,
+                    own_previous_paint_result,
+                    cull_repaint_result,
+                    Some(old_self),
+                    Some(old_contents),
+                    new_self,
+                    new_contents,
+                    expanded,
+                );
+            }
+            let mut owner = ResidentFragment::FromSource(fragment);
+            InvalidateClientsForCullRectChange(&mut owner);
+        }
+        if new_self == old_self && new_contents == old_contents {
+            return;
+        }
+        if record.layer_cull_rects {
+            // SAFETY: the walk is the occurrence's single PrePaint writer
+            // here; no reference into the slot is live.
+            unsafe { CullRectUpdater::SetFragmentCullRects(cursor, new_self, new_contents) };
+        } else {
+            // WriteRechromPaintDataTo's rule: an object without a PaintLayer
+            // keeps its own rects only when they differ from its paint
+            // parent's contents cull rect.
+            let rects = (ctx.inherited.cull != new_self || ctx.inherited.cull != new_contents)
+                .then_some((new_self, new_contents));
+            // SAFETY: as above.
+            let data = unsafe { slot.Ensure::<PrePaintFragmentData>() };
+            data.RechromPaintMut().SetNonLayerCullRects(rects);
+        }
+        // cull_rect_updater.cc:67-89 and paint_layer_scrollable_area.cc:
+        // 1919-1920 (DidUpdateCullRect).
+        if new_contents != old_contents {
+            fragment.paint.SetLastCullRectUpdateScrollPosition(
+                fragment
+                    .GetLayoutObject()
+                    .map_or(Offset::default(), LayoutObject::PaintScrollOffset),
+            );
+        }
+    }
+
     /// Source: PrePaintTreeWalk::WalkInternal and WalkChildren
     /// (pre_paint_tree_walk.cc:650-760,1517-1582) for an object admitted by
     /// CleanVisitChildContext: the builder's context-only path. No property
@@ -5802,15 +5942,27 @@ impl PrePaintTreeWalk {
         fragment
             .paint
             .UpdateSourcePaintLayerDescendantDependentFlags();
+        // The previous contents cull rect, the children's old parent cull.
+        let old_children_contents_cull = Some(
+            StoredCullRects(
+                cursor
+                    .PrePaintData::<PrePaintFragmentData>()
+                    .expect("a clean visit has FragmentData"),
+                ctx.old_parent_contents_cull,
+            )
+            .1,
+        );
+        if ctx.cull_changed {
+            self.UpdateCullRectsForCleanVisit(&fragment, &ctx);
+        }
         let has_children = OrdinaryPaintSourceChildren(fragment).next().is_some();
-        let (record, local_paint_offset, old_children_contents_cull, old_gap_rules, base) = {
+        let (record, local_paint_offset, old_gap_rules, base) = {
             let data = cursor
                 .PrePaintData::<PrePaintFragmentData>()
                 .expect("a clean visit has FragmentData");
             (
                 *data.WalkRecord(),
                 FragmentPaintOffset(data),
-                Some(StoredCullRects(data, ctx.old_parent_contents_cull).1),
                 if invalidate {
                     data.PreviousGapRules().cloned()
                 } else {
@@ -5824,8 +5976,11 @@ impl PrePaintTreeWalk {
         // NeedsTreeBuilderContextUpdate: the derived context is the one the
         // children were built with unless it differs from the last build's.
         let digest = base.as_ref().map(ChildContextDigest);
+        let child_cull = base.as_ref().map(|base| base.cull);
         let children_context_changed =
             digest.is_some_and(|digest| digest != record.child_context_digest);
+        let children_cull_changed = !children_context_changed
+            && child_cull.is_some_and(|cull| cull != record.child_cull);
         if let Some(base) = base.as_ref().filter(|_| ctx.inherited.root) {
             self.CaptureRootFixedPositionContext(base, None);
         }
@@ -5865,6 +6020,7 @@ impl PrePaintTreeWalk {
                 invalidation_context,
                 false,
                 children_context_changed,
+                children_cull_changed,
                 old_children_contents_cull,
                 child_auto_dark_mode_paused,
                 display_item_fragment,
@@ -5883,12 +6039,15 @@ impl PrePaintTreeWalk {
             // the children were walked with the derived context.
             let walked_owner = WalkedOwner(cursor);
             let child_context_digest = digest.unwrap_or(record.child_context_digest);
+            let child_cull = child_cull.unwrap_or(record.child_cull);
             if record.walked_owner != walked_owner
                 || record.child_context_digest != child_context_digest
+                || record.child_cull != child_cull
             {
                 data.SetWalkRecord(PrePaintWalkRecord {
                     walked_owner,
                     child_context_digest,
+                    child_cull,
                     ..record
                 });
             }
@@ -5919,6 +6078,7 @@ impl PrePaintTreeWalk {
         invalidation_context: PaintInvalidatorContext,
         force_children: bool,
         children_context_changed: bool,
+        children_cull_changed: bool,
         old_children_contents_cull: Option<Option<PaintRect>>,
         child_auto_dark_mode_paused: bool,
         display_item_fragment: u32,
@@ -5975,7 +6135,9 @@ impl PrePaintTreeWalk {
                         &child,
                         data,
                         force_children,
-                        children_context_changed,
+                        // A child whose stored cull rects derive from the
+                        // moved contents cull rect is visited to update them.
+                        children_context_changed || children_cull_changed,
                         base,
                         &invalidation_context,
                         child_display_item_fragment,
@@ -6013,6 +6175,7 @@ impl PrePaintTreeWalk {
                 // An embedded frame's LayoutView has no previous context of
                 // its owner's to compare with.
                 context_changed: is_local_frame || children_context_changed,
+                cull_changed: children_cull_changed,
                 // The previous cull a child without stored rects inherited
                 // is the one the parent handed it. ContextForChild hands an
                 // SVG hidden container the infinite resource context
@@ -6744,6 +6907,7 @@ impl PrePaintTreeWalk {
                 invalidation: PaintInvalidatorContext::default(),
                 force_subtree: false,
                 context_changed: self.root_context_changed,
+                cull_changed: false,
                 old_parent_contents_cull: None,
                 auto_dark_mode_paused: false,
             },
@@ -6842,7 +7006,8 @@ impl PrePaintTreeWalk {
     }
 
     /// A paint property value changed in place outside a walk (a retained
-    /// StickyTranslation update, a direct composited animation update): the
+    /// StickyTranslation update, a direct composited transform animation
+    /// update; an opacity update maps no cull rect): the
     /// cull rects PrePaint stored below it were mapped through the old value,
     /// so the next walk builds every object it visits (see
     /// properties_changed_outside_walk). A scroll-only change (an object
@@ -7531,8 +7696,14 @@ impl PrePaintTreeWalk {
         }
 
         // Every proposal was admitted: update the resident slot nodes in
-        // place; the update carries the same live nodes.
-        self.PropertyValuesChangedOutsideWalk();
+        // place; the update carries the same live nodes. Only a transform
+        // value moves the cull rects mapped through it: CullRectUpdater::
+        // PaintPropertiesChanged reads transform, clip and scroll changes,
+        // never an effect's (cull_rect_updater.cc:589-596), so an opacity
+        // update leaves every stored cull rect current.
+        if !transform_proposals.is_empty() {
+            self.PropertyValuesChangedOutsideWalk();
+        }
         let mut update = DirectCompositedAnimationPropertyUpdate::default();
         for (_, (node, matrix, node_id)) in transform_proposals {
             let store = &mut self.property_node_store;
