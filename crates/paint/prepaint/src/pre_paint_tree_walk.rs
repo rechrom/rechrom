@@ -4301,10 +4301,12 @@ const SKIP_REJECT_NO_DATA: usize = 7;
 
 /// The PhysicalFragment (or FragmentItem and container) a cursor names, as
 /// addresses: the identity a skipped subtree's root must keep (a clean
-/// FragmentData keeps naming the fragment the walk visited).
-fn WalkedOwner(cursor: PaintFragmentCursor<'_>) -> (usize, usize) {
+/// FragmentData keeps naming the fragment the walk visited). A box fragment
+/// a FragmentItem links (an atomic inline) shares that item's FragmentData
+/// and names the item the walk reaches it through (PaintOccurrence).
+pub(crate) fn WalkedOwner(cursor: PaintFragmentCursor<'_>) -> (usize, usize) {
     use layout::result::FragmentCursor;
-    match cursor.Cursor() {
+    match cursor.PaintOccurrence().Cursor() {
         FragmentCursor::Physical { fragment, .. } => (fragment as *const _ as usize, 0),
         FragmentCursor::Inline {
             item, container, ..

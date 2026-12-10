@@ -1581,20 +1581,19 @@ impl<'a> PaintFragmentCursor<'a> {
         self.ForLayoutObject(identity.object)
     }
 
-    /// Whether this cursor names a FragmentItem occurrence (not a physical
-    /// box fragment).
-    pub fn IsInlineItem(self) -> bool {
-        matches!(self.source, FragmentCursor::Inline { .. })
-    }
-
-    /// The object's first FragmentItem occurrence (an atomic inline's item in
-    /// its line), when it has one. LayoutNG keeps the item and its linked
-    /// box fragment as distinct paint occurrences of one LayoutObject; the
-    /// PrePaint walk reaches an atomic inline through its item.
-    pub fn ForPaintObjectItem(self, identity: PaintLayoutObjectIdentity<'a>) -> Option<Self> {
-        let mut inline = crate::inline_cursor::InlineCursor::default();
-        inline.MoveToLayoutObject(identity.object);
-        self.ForNativeInlineCursor(&inline)
+    /// The cursor naming this fragment's paint occurrence: for a box
+    /// fragment a FragmentItem links into an inline formatting context (an
+    /// atomic inline, a block-in-inline, an inline-level float), that item,
+    /// whose FragmentData the box fragment shares (`LinkingInlineItem`);
+    /// otherwise this cursor. The PrePaint walk reaches such a box through
+    /// the item and records the item as the walked owner.
+    pub fn PaintOccurrence(self) -> Self {
+        if let FragmentCursor::Physical { fragment, .. } = self.source {
+            if let Some((container, index)) = LinkingInlineItem(fragment) {
+                return self.ForInlineItem(container, index);
+            }
+        }
+        self
     }
 
     pub fn FragmentsForLayoutObject(
@@ -1638,6 +1637,9 @@ impl<'a> PaintFragmentCursor<'a> {
             }
             return;
         }
+        if !object.IsInLayoutNGInlineFormattingContext() {
+            return;
+        }
         let mut inline = crate::inline_cursor::InlineCursor::default();
         inline.MoveToLayoutObject(object);
         while inline.IsNotNull() {
@@ -1677,6 +1679,15 @@ impl<'a> PaintFragmentCursor<'a> {
                     return Some(cursor);
                 }
             }
+        }
+        // InlineCursor::MoveToLayoutObject DCHECKs an inline formatting
+        // context (inline_cursor.cc:937-948): a box outside one (a flex
+        // item, say) has no FragmentItemsContainer to root the cursor in.
+        if !object.IsInLayoutNGInlineFormattingContext()
+            || object.IsOutOfFlowPositioned()
+            || object.FragmentItemsContainer().is_null()
+        {
+            return None;
         }
         let mut inline = crate::inline_cursor::InlineCursor::default();
         inline.MoveToLayoutObject(object);
@@ -2120,12 +2131,63 @@ impl<'a> std::ops::Deref for PaintFragmentCursor<'a> {
     }
 }
 
+/// The FragmentItem that links the box fragment `fragment` into its inline
+/// formatting context (FragmentItem::BoxFragment), as its container fragment
+/// and item index: an atomic inline (an inline-block, an inline replaced
+/// element or <svg>, a text control), a block-in-inline or a float laid out
+/// among the inline items. None for any other fragment, and for a box
+/// fragment no current item links (a stale fragment of an older layout).
+///
+/// Chromium keeps one FragmentData per LayoutObject fragment: the item and
+/// the box fragment it links are one paint occurrence, which PrePaintTreeWalk
+/// reaches through the item (pre_paint_tree_walk.cc WalkChildren over
+/// InlineCursor) and BoxFragmentPainter / PaintLayerPainter / hit testing
+/// read through the box fragment (FragmentItem::BoxFragment()->
+/// GetFragmentData()). Both cursors therefore resolve to the item's sidecar.
+///
+/// InlineCursor::MoveToLayoutObject requires an object inside an inline
+/// formatting context with a LayoutBlockFlow items container
+/// (inline_cursor.cc:937-948 DCHECKs it); check both first.
+fn LinkingInlineItem<'a>(fragment: &'a PhysicalFragment) -> Option<(&'a PhysicalBoxFragment, usize)> {
+    if !fragment.IsBox() || fragment.IsFragmentainerBox() {
+        return None;
+    }
+    let object = unsafe { fragment.GetLayoutObject().as_ref() }?;
+    if !object.IsInLayoutNGInlineFormattingContext()
+        || object.IsLayoutInline()
+        || object.IsOutOfFlowPositioned()
+        || object.WasDestroyedForTreeUpdate()
+        || object.FragmentItemsContainer().is_null()
+    {
+        return None;
+    }
+    let target = fragment as *const PhysicalFragment as *const PhysicalBoxFragment;
+    let mut inline = crate::inline_cursor::InlineCursor::default();
+    inline.MoveToLayoutObject(object);
+    while inline.IsNotNull() {
+        let item = inline.CurrentItem();
+        if std::ptr::eq(unsafe { &*item }.BoxFragment(), target) {
+            // The container fragment is resident for as long as `fragment`
+            // (both belong to the same LayoutResult lease).
+            let container =
+                unsafe { &*(inline.ContainerFragment() as *const PhysicalBoxFragment) };
+            let items = inline.Items();
+            let index = unsafe { item.offset_from(items.Items().as_ptr()) } as usize;
+            return Some((container, index));
+        }
+        inline.MoveToNextForSameLayoutObject();
+    }
+    None
+}
+
 impl<'a> FragmentCursor<'a> {
     fn PaintOwner(self) -> PaintFragmentOwner {
         match self {
-            Self::Physical { fragment, .. } => {
-                PaintFragmentOwner::Physical(fragment as *const PhysicalFragment)
-            }
+            Self::Physical { fragment, .. } => match LinkingInlineItem(fragment) {
+                // One FragmentData for the item and its linked box fragment.
+                Some((container, index)) => PaintFragmentOwner::Inline(container.Items(), index),
+                None => PaintFragmentOwner::Physical(fragment as *const PhysicalFragment),
+            },
             Self::Inline { items, index, .. } => {
                 PaintFragmentOwner::Inline(items as *const _, index)
             }
