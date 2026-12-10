@@ -1581,6 +1581,16 @@ impl<'a> PaintFragmentCursor<'a> {
         self.ForLayoutObject(identity.object)
     }
 
+    /// The object's first FragmentItem occurrence (an atomic inline's item in
+    /// its line), when it has one. LayoutNG keeps the item and its linked
+    /// box fragment as distinct paint occurrences of one LayoutObject; the
+    /// PrePaint walk reaches an atomic inline through its item.
+    pub fn ForPaintObjectItem(self, identity: PaintLayoutObjectIdentity<'a>) -> Option<Self> {
+        let mut inline = crate::inline_cursor::InlineCursor::default();
+        inline.MoveToLayoutObject(identity.object);
+        self.ForNativeInlineCursor(&inline)
+    }
+
     pub fn FragmentsForLayoutObject(
         self,
         object: &'a LayoutObject,

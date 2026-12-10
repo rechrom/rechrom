@@ -945,6 +945,17 @@ pub fn HitTestFragmentsWithPhase(
     phase: HitTestPhase,
     inside_clip: &mut bool,
 ) -> bool {
+    static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let trace = *TRACE.get_or_init(|| std::env::var_os("RECHROM_TRACE_HIT_LAYER").is_some());
+    if trace {
+        eprintln!(
+            "rechrom-hit-layer phase={:?} layer={:?} fragments={} location={:?}",
+            phase,
+            layer.Identity(),
+            fragments.len(),
+            location.Point(),
+        );
+    }
     if fragments.is_empty() {
         return false;
     }
@@ -954,6 +965,15 @@ pub fn HitTestFragmentsWithPhase(
         } else {
             &fragment.foreground_rect
         };
+        if trace {
+            eprintln!(
+                "rechrom-hit-layer   bounds={:?} layer_offset={:?} physical={} intersects={}",
+                bounds.rect,
+                fragment.layer_offset,
+                fragment.physical_fragment.is_some(),
+                bounds.Intersects(location),
+            );
+        }
         if !bounds.Intersects(location) {
             continue;
         }

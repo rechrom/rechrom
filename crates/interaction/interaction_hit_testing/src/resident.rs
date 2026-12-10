@@ -704,11 +704,19 @@ impl<'a> ResidentLayer<'a> {
         self.resident
     }
     pub fn FragmentData(&self) -> Box<dyn Iterator<Item = ResidentPaintHitTest<'a>> + '_> {
-        Box::new(
-            self.root
-                .FragmentsForLayoutObject(self.Object())
-                .filter_map(|cursor| self.paint.ResidentHitTest(cursor)),
-        )
+        let fragments = self
+            .root
+            .FragmentsForLayoutObject(self.Object())
+            .filter_map(|cursor| self.paint.ResidentHitTest(cursor))
+            .collect::<Vec<_>>();
+        if fragments.is_empty() {
+            // An atomic inline's one FragmentData is the FragmentItem
+            // occurrence the PrePaint walk reached (Chromium keeps one
+            // FragmentData per LayoutObject); the box-fragment list names
+            // the linked box fragment, which the walk did not visit.
+            return Box::new(std::iter::once(self.resident));
+        }
+        Box::new(fragments.into_iter())
     }
     pub fn PhysicalFragment(&self, index: usize) -> Option<ResidentLayer<'a>> {
         let object =

@@ -265,14 +265,22 @@ impl PrePaintTreeWalk {
             }
         }
         let identity = source.PaintData().paint.LayoutObjectIdentity()?;
-        let layer = source.ForPaintObject(identity)?;
-        let data = layer
-            .PrePaintData::<PrePaintFragmentData>()
-            .filter(|data| {
+        let walked_layer = |cursor: PaintFragmentCursor<'_>| {
+            cursor.PrePaintData::<PrePaintFragmentData>().is_some_and(|data| {
                 data.WasWalked()
                     && data.HasLocalBorderBoxProperties()
                     && data.WalkRecord().is_paint_layer
-            })?;
+            })
+        };
+        // Chromium keeps one FragmentData per LayoutObject. The walk reaches
+        // an atomic inline (a positioned inline-block, an inline <svg>)
+        // through its FragmentItem, so when the box fragment's occurrence
+        // was not walked as the layer, use the item occurrence.
+        let layer = source
+            .ForPaintObject(identity)
+            .filter(|cursor| walked_layer(*cursor))
+            .or_else(|| source.ForPaintObjectItem(identity).filter(|cursor| walked_layer(*cursor)))?;
+        let data = layer.PrePaintData::<PrePaintFragmentData>()?;
         // The layer occurrence is found through its LayoutObject, not
         // through the queried fragment; it must have been visited by a walk
         // and not changed since (ChangedSinceWalk). Otherwise freshness is
