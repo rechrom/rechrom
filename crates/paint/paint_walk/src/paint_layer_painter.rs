@@ -359,29 +359,6 @@ fn ShouldCreateSubsequence(
 // PaintLayerPainter.
 // ---------------------------------------------------------------------------
 
-/// One FragmentData of a PaintLayer's LayoutObject, as the paint walk reaches
-/// it. Chromium keeps one FragmentData per LayoutObject fragment and paints
-/// the layer's PhysicalBoxFragment with it. LayoutNG here keeps an atomic
-/// inline's FragmentItem and its linked box fragment as two occurrences with
-/// distinct sidecars, and PrePaint walks the atomic inline (a positioned
-/// inline-block or replaced element, an inline <svg>) through its item; when
-/// the box fragment's FragmentData was not walked, the item occurrence is
-/// the one PrePaint built (the pairing ResidentLayerHitTest makes).
-fn LayerFragment(cursor: PaintFragmentCursor<'_>) -> ResolvedFragment<'_> {
-    let resolved = ResolvedFragment::new(cursor);
-    if cursor.IsInlineItem() || resolved.data.is_some_and(|data| data.WasWalked()) {
-        return resolved;
-    }
-    resolved
-        .fragment
-        .paint
-        .LayoutObjectIdentity()
-        .and_then(|identity| cursor.ForPaintObjectItem(identity))
-        .map(ResolvedFragment::new)
-        .filter(|item| item.data.is_some_and(|data| data.WasWalked()))
-        .unwrap_or(resolved)
-}
-
 pub struct PaintLayerPainter<'a, 'c, 'o> {
     /// The layer's first fragment (FirstFragment()): a PhysicalBoxFragment of
     /// `paint_layer_`'s LayoutObject, a frame's LayoutView, or an SVG
@@ -434,13 +411,14 @@ impl<'a, 'c, 'o> PaintLayerPainter<'a, 'c, 'o> {
     /// paint_layer_painter.cc PaintWithPhase), wherever in the fragment tree
     /// those fragments are (an out-of-flow layer's lie below its containing
     /// block, not below the stacking context that lists it). None for a
-    /// layer without a fragment.
+    /// layer without a fragment. An atomic inline's box fragment shares the
+    /// FragmentData of the FragmentItem PrePaint walked it through.
     fn ChildPainter(&self, child: &'a PaintLayer) -> Option<PaintLayerPainter<'a, 'c, 'o>> {
         let mut fragments = self
             .layer
             .cursor
             .FragmentsForLayoutObject(child.GetLayoutObject())
-            .map(LayerFragment);
+            .map(ResolvedFragment::new);
         let layer = fragments.next()?;
         Some(PaintLayerPainter {
             layer,

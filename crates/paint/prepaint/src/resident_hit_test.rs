@@ -6,7 +6,6 @@
 //! testing must prepare lifecycle first.
 
 use foundation::{Member, PhysicalOffset};
-use layout::result::FragmentCursor;
 use layout::result::{FragmentPaintData, PaintFragmentCursor};
 use layout::queries::paint_layer::PaintLayer;
 use paint_artifact::{
@@ -204,13 +203,11 @@ unsafe fn AtWalkLifetime<'a>(cursor: PaintFragmentCursor<'_>) -> PaintFragmentCu
 /// relayout that replaced the fragment rejects the stale FragmentData.
 /// Container offsets are not compared: call-scoped cursors rebound with
 /// ForPhysicalFragment carry no link offset.
+/// An atomic inline's box fragment shares its item's FragmentData, so a
+/// query through the box fragment names the item the walk recorded
+/// (WalkedOwner over PaintOccurrence).
 fn WalkedSameSourceOwner(data: &PrePaintFragmentData, query: PaintFragmentCursor<'_>) -> bool {
-    let owner = match query.Cursor() {
-        FragmentCursor::Physical { fragment, .. } => fragment as *const _ as usize,
-        FragmentCursor::Inline { item, .. } => item as *const _ as usize,
-        #[allow(unreachable_patterns)]
-        _ => return false,
-    };
+    let owner = crate::pre_paint_tree_walk::WalkedOwner(query).0;
     owner != 0 && data.WalkRecord().walked_owner.0 == owner
 }
 
@@ -248,12 +245,10 @@ impl PrePaintTreeWalk {
     }
 
     /// Resolve a source PaintLayer for a fragment occurrence. A PaintLayer
-    /// belongs to its LayoutObject (paint_layer.h): LayoutNG keeps the
-    /// FragmentItem and its linked PhysicalFragment as distinct paint
-    /// occurrences of the same LayoutObject, so an inline-level layer
+    /// belongs to its LayoutObject (paint_layer.h), so an inline-level layer
     /// reached through its FragmentItem cursor resolves, through Layout's
-    /// LayoutObject lookup (ForPaintObject), to the box fragment the walk
-    /// built the layer's properties on.
+    /// LayoutObject lookup (ForPaintObject), to the layer's box fragment,
+    /// which shares the item's FragmentData.
     pub fn ResidentLayerHitTest(
         &self,
         source: PaintFragmentCursor<'_>,
@@ -265,41 +260,19 @@ impl PrePaintTreeWalk {
             }
         }
         let identity = source.PaintData().paint.LayoutObjectIdentity()?;
-        let walked_layer = |cursor: PaintFragmentCursor<'_>| {
-            cursor.PrePaintData::<PrePaintFragmentData>().is_some_and(|data| {
-                data.WasWalked()
-                    && data.HasLocalBorderBoxProperties()
-                    && data.WalkRecord().is_paint_layer
-            })
-        };
+        // Chromium hit tests the layer's box fragment with its LayoutObject's
+        // FragmentData. An atomic inline's box fragment shares the FragmentData
+        // of the FragmentItem the walk reaches it through (Layout's
+        // PaintOccurrence), so the box cursor reads the walked state directly.
         let layer = source.ForPaintObject(identity)?;
-        // Chromium keeps one FragmentData per LayoutObject and hit tests the
-        // layer's box fragment with it. The walk reaches an atomic inline (a
-        // positioned inline-block, an inline <svg>) through its FragmentItem,
-        // so when the box fragment's occurrence was not walked as the layer,
-        // its FragmentData is the item occurrence's; the cursor stays the box
-        // fragment hit testing traverses.
-        let walked = if walked_layer(layer) {
-            layer
-        } else {
-            // Known gap: a text control's layer is still left out here.
-            // Letting it take part in layer hit testing crashes later in the
-            // text-control mouse path (text_controls.rs
-            // mouse_refocus_reactivates_the_text_control_selection_owner,
-            // access violation) and needs a native stack to diagnose.
-            if layer.ViewLayoutObject().is_some_and(|object| object.IsTextControl()) {
-                return None;
-            }
-            source
-                .ForPaintObjectItem(identity)
-                .filter(|item| walked_layer(*item))?
-        };
-        let data = walked.PrePaintData::<PrePaintFragmentData>()?;
+        let data = layer.PrePaintData::<PrePaintFragmentData>().filter(|data| {
+            data.WasWalked() && data.HasLocalBorderBoxProperties() && data.WalkRecord().is_paint_layer
+        })?;
         // The layer occurrence is found through its LayoutObject, not
         // through the queried fragment; it must have been visited by a walk
         // and not changed since (ChangedSinceWalk). Otherwise freshness is
         // the caller's PrePaintClean gate.
-        if ChangedSinceWalk(walked.PaintData()) {
+        if ChangedSinceWalk(layer.PaintData()) {
             return None;
         }
         Some(ResidentPaintHitTest { cursor: layer, data })
