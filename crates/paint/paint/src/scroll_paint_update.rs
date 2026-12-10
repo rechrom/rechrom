@@ -164,7 +164,7 @@ fn gather<'a>(
     let (self_cull_rect, contents_cull_rect) = if record.layer_cull_rects {
         (data.GetCullRect().Rect(), data.GetContentsCullRect().Rect())
     } else {
-        data.FlatReplay()
+        data.RechromPaint()
             .Rare()
             .and_then(|rare| rare.non_layer_cull_rects)
             .unwrap_or((parent_contents_cull, parent_contents_cull))
@@ -318,7 +318,7 @@ fn mask_outputs(
         }
         let mask_layers = node
             .data
-            .FlatReplay()
+            .RechromPaint()
             .Rare()
             .and_then(|rare| rare.mask_layers.as_deref())
             .unwrap_or(&[]);
@@ -503,7 +503,7 @@ impl RetainedScrollPaintState {
             .any(|node| {
                 has_scroll_dependent_background(
                     node.cursor.PaintData(),
-                    node.data.FlatReplay().fixed_background_acts_as_scroll,
+                    node.data.RechromPaint().fixed_background_acts_as_scroll,
                 )
             });
         for node in &nodes {
@@ -1119,16 +1119,16 @@ pub fn TryUpdateScrollPropertiesWithPrePaint(
     // proofs below map the current (updated) nodes against the recorded world
     // values captured with the retained state; a rejection is followed by the
     // ordinary lifecycle, which computes these same values.
-    // The walk's flat child contexts carry the StickyTranslation values but no
-    // ScrollTranslation value (the flat replay space's scroll boundary,
-    // geometry_mapper::FlatScrollCorrection): a scroll-only update keeps them
-    // current, as Chromium's scroll keeps the descendants' FragmentData.
-    let changes_flat_values = updates
+    // A StickyTranslation value changed in place moves the cull rects PrePaint
+    // mapped through it (CullRectUpdater::PaintPropertiesChanged); a
+    // scroll-only update keeps them, as Chromium's scroll keeps the
+    // descendants' FragmentData.
+    let changes_sticky_values = updates
         .iter()
-        .any(|update| update.ChangesFlatReplaySpace());
+        .any(|update| update.ChangesNonScrollTranslation());
     let store = &mut prepaint.property_node_store;
     paint_artifact::property_cell::with_writer(|writer| store.ApplyRetainedScrollUpdate(writer, &updates));
-    if changes_flat_values {
+    if changes_sticky_values {
         prepaint.PropertyValuesChangedOutsideWalk();
     }
     drop(property_trace);

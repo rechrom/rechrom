@@ -18,20 +18,6 @@ pub fn FloatPaintPhase(phase: PaintPhase) -> PaintPhase {
     }
 }
 
-pub fn ShouldSkipPhase(
-    phase: PaintPhase,
-    needs_float: bool,
-    needs_outline: bool,
-    needs_overflow_controls: bool,
-) -> bool {
-    matches!(phase, PaintPhase::kFloat) && !needs_float
-        || matches!(
-            phase,
-            PaintPhase::kOutline | PaintPhase::kDescendantOutlinesOnly
-        ) && !needs_outline
-        || matches!(phase, PaintPhase::kOverlayOverflowControls) && !needs_overflow_controls
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChildPhaseAction {
     Skip,

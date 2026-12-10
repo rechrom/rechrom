@@ -15,12 +15,11 @@
 
 use std::sync::Arc;
 
-use paint_input_types::layout_input::Offset;
 
 use crate::display_item_client::{DisplayItemClient, DisplayItemClientInfo};
 use crate::display_item_id::{DisplayItemId, DisplayItemIdType};
 use crate::drawing_display_item::{
-    CalculateRectKnownToBeOpaqueForRecord, DrawingBackgroundColor, EnclosingRectInPropertySpace,
+    CalculateRectKnownToBeOpaqueForRecord, DrawingBackgroundColor, EnclosingRect,
     TightenVisualRect,
 };
 use crate::paint_property_tree::{PropertyTreeState, TransformPaintPropertyNode};
@@ -34,8 +33,8 @@ use crate::{
 
 /// The open DrawingRecorder / ScrollbarDisplayItem: id, client, chunk
 /// properties at begin, visual rect, record begin, kind, scrollbar payload,
-/// scroll translation, raster-effect outset, visual-rect accuracy,
-/// flat-to-property delta and the cached item it may reuse.
+/// scroll translation, raster-effect outset, visual-rect accuracy and the
+/// cached item it may reuse.
 type OpenDrawingRecorder = (
     DisplayItemId,
     DisplayItemClientInfo,
@@ -47,7 +46,6 @@ type OpenDrawingRecorder = (
     Option<Arc<TransformPaintPropertyNode>>,
     RasterEffectOutset,
     bool,
-    Offset,
     Option<usize>,
 );
 
@@ -381,7 +379,6 @@ impl<'o> GraphicsContext<'o> {
         let (visual_rect, visual_rect_is_accurate) = TightenVisualRect(
             item.rect,
             std::slice::from_ref(&item),
-            node.PaintSnapOffset(),
         );
         let raster_effect_outset = node.VisualRectOutsetForRasterEffects();
         let rect_known_to_be_opaque =
@@ -463,7 +460,6 @@ impl<'o> GraphicsContext<'o> {
             },
             node.ClientInfo(),
             visual_rect,
-            node.PaintSnapOffset(),
         );
         if let Some(recorder) = &mut self.drawing_recorder {
             recorder.8 = node.VisualRectOutsetForRasterEffects();
@@ -492,7 +488,6 @@ impl<'o> GraphicsContext<'o> {
         id: DisplayItemId,
         client: DisplayItemClientInfo,
         visual_rect: PaintRect,
-        delta: Offset,
     ) {
         assert!(!self.InDrawingRecorder(), "DrawingRecorders cannot nest");
         self.drawing_recorder = Some((
@@ -506,7 +501,6 @@ impl<'o> GraphicsContext<'o> {
             None,
             RasterEffectOutset::kNone,
             true,
-            delta,
             None,
         ));
     }
@@ -519,7 +513,6 @@ impl<'o> GraphicsContext<'o> {
         scroll_translation: Option<std::sync::Arc<TransformPaintPropertyNode>>,
         scrollbar: ScrollbarDisplayItemData,
         raster_effect_outset: RasterEffectOutset,
-        delta: Offset,
     ) {
         assert!(
             !self.InDrawingRecorder(),
@@ -551,7 +544,6 @@ impl<'o> GraphicsContext<'o> {
             scroll_translation,
             raster_effect_outset,
             true,
-            delta,
             None,
         ));
     }
@@ -577,7 +569,6 @@ impl<'o> GraphicsContext<'o> {
             scroll_translation,
             raster_effect_outset,
             visual_rect_is_accurate,
-            delta,
             _cached_item,
         ) = self
             .drawing_recorder
@@ -589,10 +580,9 @@ impl<'o> GraphicsContext<'o> {
             TightenVisualRect(
                 visual_rect,
                 &self.output.items[record_begin..record_end],
-                delta,
             )
         } else {
-            (EnclosingRectInPropertySpace(visual_rect, delta), false)
+            (EnclosingRect(visual_rect), false)
         };
         // Source: paint_chunks_to_cc_layer.cc:806-814. A reference filter can
         // produce pixels outside every source DrawingDisplayItem (or with no

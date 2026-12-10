@@ -102,13 +102,9 @@ impl PaintInvalidator {
     /// should-check gate (cc:217-225): the context's painting layer becomes
     /// this object's self-painting layer, or its PaintingLayer() for inline
     /// ruby text, and that layer records the float and descendant-outline
-    /// paint phases its painter must visit.
-    ///
-    /// Dual write: PaintLayerPainter still reads the walk's
-    /// `needs_float_phase` / `needs_outline_phase` node flags
-    /// (MarkPaintPhaseNeeds); these PaintLayer bits are recorded alongside.
-    /// Like Chromium they are sticky (paint_layer.h:490-507): only a new
-    /// PaintLayer starts without them.
+    /// paint phases its painter must visit. PaintLayerPainter gates those
+    /// phases on these PaintLayer bits. Like Chromium they are sticky
+    /// (paint_layer.h:490-507): only a new PaintLayer starts without them.
     pub(crate) fn UpdatePaintingLayer(
         fragment: &FragmentPaintData,
         cursor: PaintFragmentCursor<'_>,

@@ -10,7 +10,6 @@ use std::sync::Arc;
 
 use layout::result::FragmentPaintData;
 use paint_artifact::{DisplayItemClient, DisplayItemClientInfo, RasterEffectOutset};
-use paint_input_types::layout_input::Offset;
 
 use crate::paint_object::PaintObject;
 
@@ -130,11 +129,6 @@ impl DisplayItemClient for PaintObject<'_, '_> {
             None => fragment.ViewSelfInkOverflow().is_some(),
         };
         has_self_ink_overflow || fragment.ViewBoxSelfVisualOverflow().is_some()
-    }
-
-    #[inline]
-    fn PaintSnapOffset(self) -> Offset {
-        self.paint_snap_offset()
     }
 
     #[inline]

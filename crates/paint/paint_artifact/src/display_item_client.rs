@@ -13,7 +13,6 @@ use std::sync::Arc;
 
 use crate::display_item_id::DisplayItemIdType;
 use foundation::graphics_types::graphics::paint::display_item_client_types::RasterEffectOutset;
-use paint_input_types::layout_input::Offset;
 
 /// The cache-validity facts PaintController reads from a live
 /// DisplayItemClient (display_item_client.h IsCacheable / IsValid /
@@ -45,10 +44,6 @@ pub trait DisplayItemClient: Copy {
     /// Whether the client's visual rect comes from its own ink or visual
     /// overflow (DrawingRecorder keeps such a rect as accurate).
     fn HasSelfVisualOverflow(self) -> bool;
-    /// Flat-to-property-space delta of the client's paint offset (the flat
-    /// replay stream records in flat coordinates; visual rects are enclosed
-    /// in property space).
-    fn PaintSnapOffset(self) -> Offset;
     /// Address of the client's resident fragment sidecar: consecutive items
     /// of one client share it, so its occurrence identity is read once per
     /// run of items.
