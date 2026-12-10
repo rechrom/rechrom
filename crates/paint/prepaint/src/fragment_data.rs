@@ -141,7 +141,14 @@ pub struct PrePaintWalkRecord {
     /// inputs of the visit (filter moving pixels, perspective, active
     /// transform animation, non-composited transform).
     pub cull_decision_inputs: [bool; 4],
+    /// The digest of the context without its contents cull rect.
     pub child_context_digest: u64,
+    /// The contents cull rect the visit handed its children (None is
+    /// infinite). Kept apart from `child_context_digest`: a change of only
+    /// this value is CullRectUpdater's force_update_children
+    /// (cull_rect_updater.cc:393-435), which updates the descendants' cull
+    /// rects without a paint property update.
+    pub child_cull: Option<PaintRect>,
 }
 
 /// Not Chromium. The paint values PrePaint resolves for an occurrence beside
@@ -221,6 +228,26 @@ impl RechromPaintData {
             self.rare = None;
         } else if self.rare.as_deref() != Some(&rare) {
             self.rare = Some(Box::new(rare));
+        }
+    }
+
+    /// The non-layer cull rects (CullRectUpdater's update of a visit that
+    /// needs no property update), leaving every other value as it is.
+    pub fn SetNonLayerCullRects(&mut self, rects: Option<(Option<PaintRect>, Option<PaintRect>)>) {
+        match &mut self.rare {
+            Some(rare) => {
+                rare.non_layer_cull_rects = rects;
+                if **rare == RechromPaintRareData::default() {
+                    self.rare = None;
+                }
+            }
+            None if rects.is_some() => {
+                self.rare = Some(Box::new(RechromPaintRareData {
+                    non_layer_cull_rects: rects,
+                    ..Default::default()
+                }));
+            }
+            None => {}
         }
     }
 
