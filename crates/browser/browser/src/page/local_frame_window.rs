@@ -104,6 +104,8 @@ impl LocalFrame {
                     frame.ApplyInvalidation(invalidation);
                 }
             }),
+            // LocalFrame::GetEventHandlerRegistry: the local root's.
+            self.GetEventHandlerRegistry(),
         )
     }
 

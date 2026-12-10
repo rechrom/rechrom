@@ -127,9 +127,11 @@ impl DOMJavaScriptBindings {
         }
         let event_clock = host.event_clock.clone();
         let observer_targets = host.observer_targets.clone();
-        // The frame's EventHandlerRegistry (LocalFrame::GetEventHandlerRegistry);
-        // bindings without a frame own their own.
+        // The frame's EventHandlerRegistry (LocalFrame::GetEventHandlerRegistry,
+        // the local root's); bindings without a frame own their own. This
+        // Document's listener targets are registered as its own.
         let event_handler_registry = host.event_handler_registry.take().unwrap_or_default();
+        let event_handler_document = document.borrow().GetDocument().RootHandle();
         let services = doors::DOMServices::new(host);
         let native_record_classes = Rc::new(RefCell::new(HashMap::new()));
         let host_graph = Rc::new(DOMHostGraph::new(
@@ -241,6 +243,7 @@ impl DOMJavaScriptBindings {
             native_store,
             listeners,
             event_handler_registry,
+            event_handler_document,
             next_listener_slot: Cell::new(1 << 61),
             custom_element_backup_queued: Default::default(),
             selector_service: Rc::new(RefCell::new(Default::default())),
@@ -531,6 +534,11 @@ impl DOMJavaScriptBindings {
     pub fn CopyWindowIDLBindingsForReuse(&mut self, previous: &Self) {
         self.window_store = previous.window_store.clone();
         let window_target = previous.ListenerTarget(0);
+        // The reused Window keeps its EventHandlerRegistry targets (the
+        // local root's registry outlives the Document); they now count for
+        // this Document's LayoutView.
+        self.event_handler_registry
+            .DidMoveWindowToNewDocument(&window_target.AsEventTargetRef(), self.event_handler_document);
         self.listeners.borrow_mut().insert(0, window_target);
         self.current_event = previous.current_event.clone();
         self.native_store

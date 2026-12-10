@@ -753,9 +753,13 @@ swap/present are host responsibilities.
   The mouse state lives in MouseEventManager (last known position and
   hover dirty bit: the Page asks `InteractionEngine::LastKnownMousePosition`
   and reports content changes through
-  `MayUpdateHoverWhenContentUnderMouseChanged`), and each frame's
-  EventHandlerRegistry owns its blocking wheel targets, updated on listener
-  add/remove as EventTarget::AddedEventListener does.
+  `MayUpdateHoverWhenContentUnderMouseChanged`), and the local root's
+  EventHandlerRegistry (owned by the local root `LocalFrame`, shared by
+  every frame through `LocalFrame::GetEventHandlerRegistry`) owns the
+  blocking wheel targets of all its frames, each recorded with its
+  Document, updated on listener add/remove as
+  EventTarget::AddedEventListener does and dropped per Document by
+  `DocumentDetached`.
   Each frame reaches Interaction as one borrowed, read-only
   `interaction::embedder::frame::FrameView` (its Document and the Style,
   Layout and Paint query views, taken per query inside a closure and never

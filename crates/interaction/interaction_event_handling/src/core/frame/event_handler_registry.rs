@@ -17,11 +17,19 @@ pub use interaction_scrolling::cc::input::event_listener_properties::{
     EventListenerClass, EventListenerProperties,
 };
 
-// The frame's EventHandlerRegistry is EventHandlerRegistryTargets below: the
-// counted target sets of event_handler_registry.h:136. Its ChromeClient and
-// LayoutObject notifications (event_handler_registry.cc:223-310) reach their
-// owners through the blocking-wheel invalidation the embedding installs; the
-// Page projects the other listener properties from these sets.
+// The local root's EventHandlerRegistry is EventHandlerRegistryTargets
+// below: the counted target sets of event_handler_registry.h:136. Blink
+// creates one only for a local root (LocalFrame::LocalFrame in
+// core/frame/local_frame.cc: `event_handler_registry_` is made for
+// IsLocalRoot() only) and every frame reaches it through
+// LocalFrame::GetEventHandlerRegistry, which returns
+// LocalFrameRoot().GetEventHandlerRegistry(): the targets of every frame of
+// the local root share these sets. Its ChromeClient and LayoutObject
+// notifications (event_handler_registry.cc:223-310) go to the target's own
+// frame (GetLocalFrameForTarget) and LayoutObject: here they reach the
+// target's Document through the blocking-wheel invalidation that Document
+// installs; the Page projects the other listener properties from these
+// sets.
 
 // Source: event_handler_registry.h:41-44
 // Preserve the numeric identities in the complete upstream class enum.
@@ -71,42 +79,56 @@ pub struct EventTargetSet {
     >,
 }
 
+/// A bound target's place in the local root: the Document whose frame it
+/// belongs to (Node::GetDocument, or the Window's Document) and its node id
+/// in that Document (0 for the Window). Node ids are unique only within
+/// their Document arena, so every per-Document read filters by `document`.
+#[derive(Clone, Copy)]
+struct TargetIdentity {
+    document: dom::Node,
+    node: u64,
+}
+
 /// The source registry's counted target sets, independent of its downstream
-/// rendering notifications. Bindings and the frame use this one membership
-/// implementation; queries never reconstruct it from DOM listeners.
+/// rendering notifications. Bindings and the frames use this one membership
+/// implementation; queries never reconstruct it from DOM listeners. One
+/// instance serves a whole local root (LocalFrame::GetEventHandlerRegistry).
 #[derive(Default)]
 pub struct EventHandlerRegistryTargets {
     classes_: [RefCell<EventTargetSet>; 11],
-    blocking_wheel_invalidation: RefCell<Option<Rc<dyn Fn(Option<u64>)>>>,
-    /// Each bound target's node identity (0 for the Window), the identity
-    /// PrePaint matches against its objects' nodes
+    /// NotifyHandlersChanged's per-frame half for each attached Document:
+    /// the invalidation the Document's frame installed.
+    blocking_wheel_invalidation: RefCell<HashMap<dom::Node, Rc<dyn Fn(Option<u64>)>>>,
+    /// Each bound target's Document and node identity (0 for the Window),
+    /// the identity PrePaint matches against its objects' nodes
     /// (pre_paint_tree_walk.cc:215-252 HasBlockingWheelEventHandlerHelper
     /// reads EventHandlerTargets(kWheelEventBlocking)->Contains(node)).
-    target_nodes: RefCell<HashMap<usize, u64>>,
-    /// The kWheelEventBlocking targets as node identities for one Document
-    /// (its own node folded into 0, the LayoutView), retained between
-    /// listener changes: Blink keeps the target set and recomputes nothing
-    /// per frame (event_handler_registry.cc:128-170).
-    blocking_wheel_targets: RefCell<Option<(u64, Arc<[u64]>)>>,
+    target_nodes: RefCell<HashMap<usize, TargetIdentity>>,
+    /// The kWheelEventBlocking targets as node identities, per Document
+    /// (its own node and its Window folded into 0, the LayoutView),
+    /// retained between listener changes: Blink keeps the target set and
+    /// recomputes nothing per frame (event_handler_registry.cc:128-170).
+    blocking_wheel_targets: RefCell<HashMap<dom::Node, Arc<[u64]>>>,
 }
 
 impl EventHandlerRegistryTargets {
     /// EventHandlerRegistry::NotifyHandlersChanged's LayoutObject and
     /// ChromeClient notifications for the blocking wheel class
-    /// (event_handler_registry.cc:223-310), installed by the frame that owns
-    /// this registry.
-    pub fn SetBlockingWheelInvalidation(&self, emit: Rc<dyn Fn(Option<u64>)>) {
-        *self.blocking_wheel_invalidation.borrow_mut() = Some(emit);
+    /// (event_handler_registry.cc:223-310) for targets of `document`,
+    /// installed by that Document's frame (GetLocalFrameForTarget).
+    pub fn SetBlockingWheelInvalidation(&self, document: dom::Node, emit: Rc<dyn Fn(Option<u64>)>) {
+        self.blocking_wheel_invalidation
+            .borrow_mut()
+            .insert(document, emit);
     }
     /// EventHandlerTargets(kWheelEventBlocking) as the node identities of
     /// `document`'s objects: the Window's and the Document's own listeners
-    /// are the LayoutView's (0). Retained until a blocking wheel listener
-    /// changes membership.
-    pub fn BlockingWheelEventHandlerTargets(&self, document: u64) -> Arc<[u64]> {
-        if let Some((cached_document, targets)) = self.blocking_wheel_targets.borrow().as_ref() {
-            if *cached_document == document {
-                return targets.clone();
-            }
+    /// are the LayoutView's (0). Targets of the local root's other frames
+    /// are left to their own Documents. Retained until a blocking wheel
+    /// listener of `document` changes membership.
+    pub fn BlockingWheelEventHandlerTargets(&self, document: dom::Node) -> Arc<[u64]> {
+        if let Some(targets) = self.blocking_wheel_targets.borrow().get(&document) {
+            return targets.clone();
         }
         let nodes = self.target_nodes.borrow();
         let mut targets = self.classes_[EventHandlerClass::kWheelEventBlocking.index()]
@@ -114,13 +136,69 @@ impl EventHandlerRegistryTargets {
             .entries
             .keys()
             .filter_map(|key| nodes.get(key).copied())
-            .map(|node| if node == document { 0 } else { node })
+            .filter(|identity| identity.document == document)
+            .map(|identity| {
+                if identity.node == document.Id() {
+                    0
+                } else {
+                    identity.node
+                }
+            })
             .collect::<Vec<_>>();
         targets.sort_unstable();
         targets.dedup();
         let targets: Arc<[u64]> = targets.into();
-        *self.blocking_wheel_targets.borrow_mut() = Some((document, targets.clone()));
+        self.blocking_wheel_targets
+            .borrow_mut()
+            .insert(document, targets.clone());
         targets
+    }
+    /// EventHandlerRegistry::DocumentDetached (event_handler_registry.cc,
+    /// called from Document::Shutdown through the frame's
+    /// GetEventHandlerRegistry()): every node target of `document` leaves
+    /// every class (kRemoveAll). The Window's targets stay: "DOMWindows may
+    /// outlive their documents". Blink also removes targets of Documents
+    /// nested under `document` (the LocalOwner chain); each nested frame's
+    /// Document runs its own Shutdown here. The Document's retained target
+    /// set and its frame's invalidation go with it: it has no LayoutObjects
+    /// left to mark.
+    pub fn DocumentDetached(&self, document: dom::Node) {
+        let keys = self
+            .target_nodes
+            .borrow()
+            .iter()
+            .filter(|(_, identity)| identity.document == document && identity.node != 0)
+            .map(|(key, _)| *key)
+            .collect::<Vec<_>>();
+        for key in keys {
+            self.RemoveTarget(key);
+        }
+        self.blocking_wheel_targets.borrow_mut().remove(&document);
+        self.blocking_wheel_invalidation
+            .borrow_mut()
+            .remove(&document);
+    }
+    /// A Window reused for its frame's next Document (DocumentLoader::
+    /// CommitNavigation's ShouldReuseDOMWindow): its registered targets stay
+    /// (the registry is the local root's, the Window the frame's), and
+    /// PrePaint now reads them for the new Document's LayoutView
+    /// (HasBlockingWheelEventHandlerHelper checks frame.DomWindow()).
+    pub fn DidMoveWindowToNewDocument(&self, window: &EventTargetRef, document: dom::Node) {
+        let key = EventTargetSet::key(window);
+        let previous = {
+            let mut nodes = self.target_nodes.borrow_mut();
+            let Some(identity) = nodes.get_mut(&key) else {
+                return;
+            };
+            std::mem::replace(&mut identity.document, document)
+        };
+        if previous == document {
+            return;
+        }
+        if self.HasBlockingWheelHandler(window) {
+            self.blocking_wheel_targets.borrow_mut().remove(&previous);
+            self.EmitBlockingWheelInvalidation(key);
+        }
     }
     pub fn HasBlockingWheelEventHandlers(&self) -> bool {
         self.HasEventHandlers(EventHandlerClass::kWheelEventBlocking)
@@ -130,10 +208,23 @@ impl EventHandlerRegistryTargets {
             .borrow()
             .Contains(target)
     }
-    fn EmitBlockingWheelInvalidation(&self, node: Option<u64>) {
-        self.blocking_wheel_targets.borrow_mut().take();
-        if let Some(emit) = self.blocking_wheel_invalidation.borrow().clone() {
-            emit(node);
+    /// NotifyHandlersChanged for the target `key`: its own Document's
+    /// retained set is recomputed and its frame marks the target's
+    /// LayoutObject (the LayoutView for the Window, None).
+    fn EmitBlockingWheelInvalidation(&self, key: usize) {
+        let Some(identity) = self.target_nodes.borrow().get(&key).copied() else {
+            return;
+        };
+        self.blocking_wheel_targets
+            .borrow_mut()
+            .remove(&identity.document);
+        let emit = self
+            .blocking_wheel_invalidation
+            .borrow()
+            .get(&identity.document)
+            .cloned();
+        if let Some(emit) = emit {
+            emit((identity.node != 0).then_some(identity.node));
         }
     }
     // event_handler_registry.cc:103-126.
@@ -194,22 +285,25 @@ impl EventHandlerRegistryTargets {
         }
     }
 
-    pub fn BindTarget(self: &Rc<Self>, target: &EventTargetRef) -> EventHandlerRegistryTarget {
-        self.BindTargetWithNodeId(target, None)
-    }
+    /// Binds `target`, node `node` of `document` (None for `document`'s
+    /// Window), to this local root's registry.
     pub fn BindTargetWithNodeId(
         self: &Rc<Self>,
         target: &EventTargetRef,
+        document: dom::Node,
         node: Option<u64>,
     ) -> EventHandlerRegistryTarget {
-        self.target_nodes
-            .borrow_mut()
-            .insert(EventTargetSet::key(target), node.unwrap_or(0));
+        self.target_nodes.borrow_mut().insert(
+            EventTargetSet::key(target),
+            TargetIdentity {
+                document,
+                node: node.unwrap_or(0),
+            },
+        );
         EventHandlerRegistryTarget {
             owner: self.clone(),
             target: Rc::downgrade(target),
             key: EventTargetSet::key(target),
-            node,
         }
     }
 
@@ -226,7 +320,6 @@ pub struct EventHandlerRegistryTarget {
     owner: Rc<EventHandlerRegistryTargets>,
     target: Weak<dyn interaction_event_dispatch::core::dom::events::event::EventTarget>,
     key: usize,
-    node: Option<u64>,
 }
 
 impl EventHandlerRegistryTarget {
@@ -238,7 +331,7 @@ impl EventHandlerRegistryTarget {
             let before = self.owner.HasBlockingWheelHandler(&target);
             self.owner.Update(ChangeOperation::kAdd, class, &target);
             if before != self.owner.HasBlockingWheelHandler(&target) {
-                self.owner.EmitBlockingWheelInvalidation(self.node);
+                self.owner.EmitBlockingWheelInvalidation(self.key);
             }
         }
     }
@@ -250,7 +343,7 @@ impl EventHandlerRegistryTarget {
             let before = self.owner.HasBlockingWheelHandler(&target);
             self.owner.Update(ChangeOperation::kRemove, class, &target);
             if before != self.owner.HasBlockingWheelHandler(&target) {
-                self.owner.EmitBlockingWheelInvalidation(self.node);
+                self.owner.EmitBlockingWheelInvalidation(self.key);
             }
         }
     }
@@ -261,7 +354,7 @@ impl EventHandlerRegistryTarget {
             .contains_key(&self.key);
         self.owner.RemoveTarget(self.key);
         if before {
-            self.owner.EmitBlockingWheelInvalidation(self.node);
+            self.owner.EmitBlockingWheelInvalidation(self.key);
         }
     }
 }
@@ -350,9 +443,13 @@ mod tests {
         let registry = Rc::new(EventHandlerRegistryTargets::default());
         let changes = Rc::new(RefCell::new(Vec::new()));
         let output = changes.clone();
-        registry.SetBlockingWheelInvalidation(Rc::new(move |node| output.borrow_mut().push(node)));
+        let document = dom::DOM::new().GetDocument().RootHandle();
+        registry.SetBlockingWheelInvalidation(
+            document,
+            Rc::new(move |node| output.borrow_mut().push(node)),
+        );
         let target: EventTargetRef = Rc::new(Target);
-        let token = registry.BindTargetWithNodeId(&target, Some(42));
+        let token = registry.BindTargetWithNodeId(&target, document, Some(42));
         let options = AddEventListenerOptions::default();
         token.DidAddEventHandler("wheel", &options);
         token.DidAddEventHandler("wheel", &options);

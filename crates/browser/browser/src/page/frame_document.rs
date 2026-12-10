@@ -61,10 +61,6 @@ pub(crate) struct FrameDocument {
     /// Paint consume the separate PaintImage fallback; Browser retains this
     /// producer value for VideoFrameSubmitter/compositor publication.
     pub(super) video_frame_resources: RefCell<HashMap<u64, image_resource::VideoFrameResource>>,
-    /// The frame's EventHandlerRegistry (event_handler_registry.cc): the
-    /// Window's listener add/remove update it, and it owns the blocking
-    /// wheel target identities Paint reads.
-    pub(super) event_handler_registry: Rc<interaction::events::EventHandlerRegistryTargets>,
     /// The Document's connected link/style/script resource discovery
     /// (Node::InsertedInto → HTMLLinkElement / HTMLStyleElement /
     /// ScriptLoader).
@@ -139,7 +135,6 @@ impl FrameDocument {
             directory_drop_requests: Default::default(),
             lazy_image_nodes: Default::default(),
             video_frame_resources: Default::default(),
-            event_handler_registry: Default::default(),
             window: Default::default(),
         }
     }
@@ -175,6 +170,12 @@ impl FrameDocument {
         }
         self.CancelImageEvents();
         self.CancelStyleSheetEvents();
+        // Document::Shutdown: frame_->GetEventHandlerRegistry()
+        // .DocumentDetached(*this). The local root's registry drops this
+        // Document's node targets; the Window's stay with the Window.
+        if let Some(registry) = self.Frame().and_then(|frame| frame.GetEventHandlerRegistry()) {
+            registry.DocumentDetached(self.document.borrow().GetDocument().RootHandle());
+        }
         if self.style.borrow().Query().IsDetached() {
             return;
         }
