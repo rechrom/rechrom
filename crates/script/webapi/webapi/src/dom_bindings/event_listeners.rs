@@ -124,6 +124,7 @@ impl DOMJavaScriptBindings {
                 CreateListenerTarget(
                     id,
                     &self.document,
+                    self.event_handler_document,
                     (id == 0).then(|| self.window_store.NativeContext()),
                     Rc::downgrade(&self.host_graph) as std::rc::Weak<dyn ListenerBindingGraph>,
                     &self.event_handler_registry,

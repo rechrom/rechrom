@@ -23,6 +23,23 @@ impl LocalFrame {
     pub(crate) fn IsLocalRoot(&self) -> bool {
         self.state.Owner().is_none()
     }
+    /// LocalFrame::LocalFrameRoot: the nearest ancestor-or-self local root
+    /// (the main frame for every frame of Rechrom's Page).
+    pub(crate) fn LocalFrameRoot(self: &Rc<Self>) -> Option<Rc<LocalFrame>> {
+        let mut frame = self.clone();
+        while !frame.IsLocalRoot() {
+            frame = frame.Parent()?;
+        }
+        Some(frame)
+    }
+    /// LocalFrame::GetEventHandlerRegistry (core/frame/local_frame.cc):
+    /// `LocalFrameRoot().event_handler_registry_`, the one registry every
+    /// frame of the local root shares. None once the frame left its tree.
+    pub(crate) fn GetEventHandlerRegistry(
+        self: &Rc<Self>,
+    ) -> Option<Rc<interaction::events::EventHandlerRegistryTargets>> {
+        self.LocalFrameRoot()?.event_handler_registry.clone()
+    }
     /// Frame::GetPage.
     pub(crate) fn Page(&self) -> Option<Rc<PageState>> {
         self.Tree()?.Page()

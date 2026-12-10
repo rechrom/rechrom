@@ -45,17 +45,22 @@ pub(super) fn FrameWindowDOMHost(
     frame: u64,
     event_clock: Rc<dyn interaction::events::EventClock>,
     invalidate: Rc<dyn Fn(LifecycleInvalidation)>,
+    event_handler_registry: Option<Rc<interaction::events::EventHandlerRegistryTargets>>,
 ) -> DOMBindingsHost {
     let focus_domain = domain.clone();
-    // The Window's bindings update the frame's EventHandlerRegistry
-    // directly (EventTarget::AddedEventListener / RemovedEventListener);
-    // its rendering notifications reach this Document.
-    doc.BindEventHandlerRegistry();
+    // The Window's bindings update the frame's EventHandlerRegistry (the
+    // local root's, LocalFrame::GetEventHandlerRegistry) directly
+    // (EventTarget::AddedEventListener / RemovedEventListener); its
+    // rendering notifications for this Document's targets reach this
+    // Document.
+    if let Some(registry) = event_handler_registry.as_ref() {
+        doc.BindEventHandlerRegistry(registry);
+    }
     // The frame's programmatic scrolls go to its ScrollableAreas while
     // this Document is the frame's current one.
     let scroll = Rc::downgrade(&doc);
     DOMBindingsHost {
-        event_handler_registry: Some(doc.event_handler_registry.clone()),
+        event_handler_registry,
         convert_window_view: Some(agent.WindowViewConverter()),
         // The Document's AnimationEngine (Document::Timeline,
         // Element::animate): every frame's Window reaches its own.

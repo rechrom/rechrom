@@ -212,7 +212,12 @@ pub struct DOMJavaScriptBindings {
     native_store: Rc<window_store::WindowWrapperStore>,
     window_store: Rc<window_store::WindowWrapperStore>,
     listeners: ListenerTargets,
+    /// LocalFrame::GetEventHandlerRegistry: the local root's registry,
+    /// shared by every frame of the local root.
     event_handler_registry: Rc<EventHandlerRegistryTargets>,
+    /// This Document's own node, the Document its listener targets belong
+    /// to in the shared registry (Node::GetDocument).
+    event_handler_document: dom::Node,
     next_listener_slot: Cell<u64>,
     /// The backup element queue's microtask is queued
     /// (CustomElementReactionStack::EnqueueToBackupQueue); the microtask

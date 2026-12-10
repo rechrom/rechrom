@@ -8,20 +8,26 @@ use super::local_frame::FrameTree;
 use super::*;
 
 impl FrameDocument {
-    /// EventHandlerRegistry::NotifyHandlersChanged for this Document's
-    /// frame (event_handler_registry.cc:223-310): a blocking wheel target
-    /// set change marks the target's LayoutObject
+    /// EventHandlerRegistry::NotifyHandlersChanged for targets of this
+    /// Document (event_handler_registry.cc:223-310, GetLocalFrameForTarget:
+    /// the target's own frame): a blocking wheel target set change marks
+    /// the target's LayoutObject
     /// (LayoutObject::MarkBlockingWheelEventHandlerChanged; the LayoutView
     /// for the Window and the Document) and asks the frame for a visual
-    /// update. The registry is the frame's (LocalFrame::
-    /// GetEventHandlerRegistry); EventTarget::AddedEventListener /
-    /// RemovedEventListener of the Window's bindings update it directly
-    /// (core/dom/events/event_target.cc), nothing mirrors it.
-    pub(super) fn BindEventHandlerRegistry(self: &Rc<Self>) {
+    /// update. `registry` is the local root's (LocalFrame::
+    /// GetEventHandlerRegistry), shared by every frame of the Page;
+    /// EventTarget::AddedEventListener / RemovedEventListener of the
+    /// Window's bindings update it directly (core/dom/events/
+    /// event_target.cc), nothing mirrors it.
+    pub(super) fn BindEventHandlerRegistry(
+        self: &Rc<Self>,
+        registry: &interaction::events::EventHandlerRegistryTargets,
+    ) {
         let document = Rc::downgrade(self);
-        let document_root = self.document.borrow().GetDocument().RootHandle().Id();
-        self.event_handler_registry
-            .SetBlockingWheelInvalidation(Rc::new(move |node| {
+        let document_handle = self.document.borrow().GetDocument().RootHandle();
+        let document_root = document_handle.Id();
+        registry
+            .SetBlockingWheelInvalidation(document_handle, Rc::new(move |node| {
                 let Some(doc) = document.upgrade() else {
                     return;
                 };
@@ -50,14 +56,18 @@ impl FrameDocument {
                 }
             }));
     }
-    /// EventHandlerTargets(kWheelEventBlocking) of the frame's registry as
-    /// this Document's node identities: the set PrePaint reads for its
-    /// hit-test data (pre_paint_tree_walk.cc:215-252), retained by the
-    /// registry between listener changes.
+    /// EventHandlerTargets(kWheelEventBlocking) of the local root's registry
+    /// (LocalFrame::GetEventHandlerRegistry) as this Document's node
+    /// identities: the set PrePaint reads for this frame's hit-test data
+    /// (pre_paint_tree_walk.cc:215-252 checks the frame's own nodes and
+    /// DomWindow against the shared set), retained by the registry between
+    /// listener changes. Other frames' targets are theirs.
     pub(super) fn BlockingWheelEventHandlerTargets(&self) -> Arc<[u64]> {
-        let document_id = self.document.borrow().GetDocument().RootHandle().Id();
-        self.event_handler_registry
-            .BlockingWheelEventHandlerTargets(document_id)
+        let Some(registry) = self.Frame().and_then(|frame| frame.GetEventHandlerRegistry()) else {
+            return Vec::new().into();
+        };
+        let document = self.document.borrow().GetDocument().RootHandle();
+        registry.BlockingWheelEventHandlerTargets(document)
     }
     /// A programmatic scroll of `node` in this Document, routed to its frame
     /// while it is the frame's current Document (ScrollableArea::

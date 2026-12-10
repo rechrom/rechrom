@@ -497,11 +497,14 @@ pub fn CreateAbortTarget(
 }
 
 /// The EventTarget of a Node (or, for id 0, the Window) of this Document,
-/// bound to the frame's EventHandlerRegistry. `window` is the Window's native
-/// event context (id 0 only).
+/// bound to the frame's EventHandlerRegistry (LocalFrame::
+/// GetEventHandlerRegistry: the local root's, shared by its frames) as a
+/// target of `document_node`, the Document's own node. `window` is the
+/// Window's native event context (id 0 only).
 pub fn CreateListenerTarget(
     id: HostObjectId,
     document: &Rc<RefCell<DOM>>,
+    document_node: dom::Node,
     window: Option<NativeEventContext>,
     graph: Weak<dyn ListenerBindingGraph>,
     registry: &Rc<EventHandlerRegistryTargets>,
@@ -520,7 +523,11 @@ pub fn CreateListenerTarget(
     let target = EventTarget::new(host.clone());
     assert!(host
         .registry
-        .set(registry.BindTargetWithNodeId(&target.AsEventTargetRef(), (id != 0).then_some(id)))
+        .set(registry.BindTargetWithNodeId(
+            &target.AsEventTargetRef(),
+            document_node,
+            (id != 0).then_some(id),
+        ))
         .is_ok());
     target
 }

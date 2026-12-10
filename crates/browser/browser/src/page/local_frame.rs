@@ -76,6 +76,12 @@ pub(super) struct LocalFrame {
     view: std::cell::OnceCell<Rc<LocalFrameView>>,
     pub(super) window_performance_timing:
         RefCell<Rc<webapi::realm_global::WindowPerformanceTiming>>,
+    /// LocalFrame::event_handler_registry_ (core/frame/local_frame.cc,
+    /// LocalFrame::LocalFrame): created for a local root only; every frame
+    /// reads its local root's through `GetEventHandlerRegistry`. It lives
+    /// with the frame, across its Documents.
+    pub(super) event_handler_registry:
+        Option<Rc<interaction::events::EventHandlerRegistryTargets>>,
 }
 impl Drop for LocalFrame {
     fn drop(&mut self) {
@@ -681,7 +687,15 @@ impl LocalFrame {
         unique_name: navigation_history::unique_name::UniqueNameHelper,
         pending_policy: Option<FrameOwnerPolicy>,
     ) -> Rc<Self> {
+        // Blink: LocalFrame::LocalFrame creates event_handler_registry_ only
+        // when IsLocalRoot() (core/frame/local_frame.cc); Rechrom's local
+        // root is the frame without an owner element (`IsLocalRoot`).
+        let event_handler_registry = state
+            .Owner()
+            .is_none()
+            .then(|| Rc::new(interaction::events::EventHandlerRegistryTargets::default()));
         Rc::new(Self {
+            event_handler_registry,
             state,
             domain,
             parent,
@@ -1068,7 +1082,11 @@ impl LocalFrame {
     /// It runs before the Document's Window (WindowInit takes the frame's
     /// Interaction and FormController).
     pub(super) fn DidAttachDocument(self: &Rc<Self>, runtime: &Rc<FrameDocument>) {
-        let (Some(page), Some(tree)) = (self.Page(), self.Tree()) else {
+        // LocalFrame::GetEventHandlerRegistry: the local root's registry,
+        // the one every frame of the Page attaches with.
+        let (Some(page), Some(tree), Some(event_handler_registry)) =
+            (self.Page(), self.Tree(), self.GetEventHandlerRegistry())
+        else {
             return;
         };
         let token = self.state.Identity();
@@ -1087,8 +1105,7 @@ impl LocalFrame {
                 client: super::anchor_navigation::FrameNavigationClient::new(self, runtime),
                 scheduler,
                 editing: runtime.editing.clone(),
-                // LocalFrame::GetEventHandlerRegistry.
-                event_handler_registry: runtime.event_handler_registry.clone(),
+                event_handler_registry,
             },
         );
         *runtime.interaction.borrow_mut() = Some(engine.clone());
