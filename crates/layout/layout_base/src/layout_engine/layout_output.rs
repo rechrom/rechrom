@@ -1581,6 +1581,12 @@ impl<'a> PaintFragmentCursor<'a> {
         self.ForLayoutObject(identity.object)
     }
 
+    /// Whether this cursor names a FragmentItem occurrence (not a physical
+    /// box fragment).
+    pub fn IsInlineItem(self) -> bool {
+        matches!(self.source, FragmentCursor::Inline { .. })
+    }
+
     /// The object's first FragmentItem occurrence (an atomic inline's item in
     /// its line), when it has one. LayoutNG keeps the item and its linked
     /// box fragment as distinct paint occurrences of one LayoutObject; the

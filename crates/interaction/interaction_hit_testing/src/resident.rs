@@ -713,8 +713,11 @@ impl<'a> ResidentLayer<'a> {
             // An atomic inline's one FragmentData is the FragmentItem
             // occurrence the PrePaint walk reached (Chromium keeps one
             // FragmentData per LayoutObject); the box-fragment list names
-            // the linked box fragment, which the walk did not visit.
-            return Box::new(std::iter::once(self.resident));
+            // the linked box fragment, which the walk did not visit. Only
+            // that item occurrence, re-validated (same walked owner, not
+            // changed since the walk), stands in; a relayout that replaced
+            // the fragments leaves the layer with none.
+            return Box::new(self.paint.ResidentLayerHitTest(self.cursor).into_iter());
         }
         Box::new(fragments.into_iter())
     }

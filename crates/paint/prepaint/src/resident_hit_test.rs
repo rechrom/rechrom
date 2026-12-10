@@ -272,20 +272,34 @@ impl PrePaintTreeWalk {
                     && data.WalkRecord().is_paint_layer
             })
         };
-        // Chromium keeps one FragmentData per LayoutObject. The walk reaches
-        // an atomic inline (a positioned inline-block, an inline <svg>)
-        // through its FragmentItem, so when the box fragment's occurrence
-        // was not walked as the layer, use the item occurrence.
-        let layer = source
-            .ForPaintObject(identity)
-            .filter(|cursor| walked_layer(*cursor))
-            .or_else(|| source.ForPaintObjectItem(identity).filter(|cursor| walked_layer(*cursor)))?;
-        let data = layer.PrePaintData::<PrePaintFragmentData>()?;
+        let layer = source.ForPaintObject(identity)?;
+        // Chromium keeps one FragmentData per LayoutObject and hit tests the
+        // layer's box fragment with it. The walk reaches an atomic inline (a
+        // positioned inline-block, an inline <svg>) through its FragmentItem,
+        // so when the box fragment's occurrence was not walked as the layer,
+        // its FragmentData is the item occurrence's; the cursor stays the box
+        // fragment hit testing traverses.
+        let walked = if walked_layer(layer) {
+            layer
+        } else {
+            // Known gap: a text control's layer is still left out here.
+            // Letting it take part in layer hit testing crashes later in the
+            // text-control mouse path (text_controls.rs
+            // mouse_refocus_reactivates_the_text_control_selection_owner,
+            // access violation) and needs a native stack to diagnose.
+            if layer.ViewLayoutObject().is_some_and(|object| object.IsTextControl()) {
+                return None;
+            }
+            source
+                .ForPaintObjectItem(identity)
+                .filter(|item| walked_layer(*item))?
+        };
+        let data = walked.PrePaintData::<PrePaintFragmentData>()?;
         // The layer occurrence is found through its LayoutObject, not
         // through the queried fragment; it must have been visited by a walk
         // and not changed since (ChangedSinceWalk). Otherwise freshness is
         // the caller's PrePaintClean gate.
-        if ChangedSinceWalk(layer.PaintData()) {
+        if ChangedSinceWalk(walked.PaintData()) {
             return None;
         }
         Some(ResidentPaintHitTest { cursor: layer, data })
@@ -400,6 +414,11 @@ fn ClipSlot(
 }
 
 impl<'a> ResidentPaintHitTest<'a> {
+    /// The walked occurrence this FragmentData belongs to.
+    pub fn Cursor(self) -> PaintFragmentCursor<'a> {
+        self.cursor
+    }
+
     /// The occurrence's committed FragmentData (fragment_data.h).
     fn Data(self) -> &'a PrePaintFragmentData {
         self.data
