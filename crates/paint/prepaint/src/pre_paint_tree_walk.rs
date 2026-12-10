@@ -6381,11 +6381,40 @@ impl PrePaintTreeWalk {
         if !fragment.GetLayoutObject().is_some_and(|object| object.StyleRef().HasOutOfFlowPosition()) {
             return None;
         }
-        let logical_id = fragment.paint.LogicalParentNodeId()?;
-        if self.physical_ancestor_ids.contains(&logical_id) {
-            return None;
-        }
+        let logical_id = self.LogicalEffectOwnerId(fragment, &self.physical_ancestor_ids)?;
         self.LogicalEffectContextFor(fragment, logical_id, self.fragmentainer_scope.unwrap_or(0))
+    }
+
+    /// The LayoutObject ancestor whose recorded effect context an
+    /// out-of-flow `fragment` inherits: the nearest ancestor with a Node
+    /// (LiveLogicalParentNodeId first) that has a paint-state occurrence.
+    /// Source: paint_property_tree_builder.cc, where `context.current_effect`
+    /// passes through every LayoutObject of the tree walk
+    /// (PrePaintTreeWalk::WalkLayoutObjectChildren, pre_paint_tree_walk.cc),
+    /// so an ancestor that makes no effect node of its own (a culled
+    /// LayoutInline, which has no box fragment and so no occurrence) hands
+    /// down its own parent's effect. None when the chain first reaches a
+    /// physical ancestor (`physical`): the physical context already carries
+    /// that effect.
+    fn LogicalEffectOwnerId(&self, fragment: &FragmentPaintData, physical: &[u64]) -> Option<u64> {
+        // Anonymous out-of-flow objects have no logical position of their own.
+        let logical_id = fragment.paint.LogicalParentNodeId()?;
+        let mut object = fragment.GetLayoutObject()?.Parent();
+        while let Some(ancestor) = unsafe { object.as_ref() } {
+            object = ancestor.Parent();
+            let Some(id) = ancestor.DOMNodeHandle().map(|node| node.Id()) else {
+                continue;
+            };
+            if physical.contains(&id) {
+                return None;
+            }
+            if self.logical_effect_contexts.get(&id).is_some_and(|entries| !entries.is_empty()) {
+                return Some(id);
+            }
+        }
+        // No ancestor occurrence recorded yet: the logical parent, as
+        // FixupLogicalOutOfFlowEffects resolves it once it is visited.
+        (!physical.contains(&logical_id)).then_some(logical_id)
     }
 
     /// The logical effect context the occurrence `logical_id` gives an
@@ -6947,9 +6976,10 @@ impl PrePaintTreeWalk {
         };
         let fragment = cursor.PaintData();
         if fragment.GetLayoutObject().is_some_and(|object| object.StyleRef().HasOutOfFlowPosition()) {
-            if let Some(logical_id) = fragment.paint.LogicalParentNodeId().filter(|id| {
-                self.logical_effects_changed.contains(id) && !ancestors.contains(id)
-            }) {
+            if let Some(logical_id) = self
+                .LogicalEffectOwnerId(fragment, ancestors)
+                .filter(|id| self.logical_effects_changed.contains(id))
+            {
                 if let Some(context) =
                     self.LogicalEffectContextFor(fragment, logical_id, fragmentainer)
                 {
