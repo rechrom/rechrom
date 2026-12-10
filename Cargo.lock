@@ -111,6 +111,7 @@ version = "0.0.1"
 dependencies = [
  "browser_tracing",
  "compositor_animation",
+ "compositor_tree",
  "cssom",
  "scroll_animation",
 ]
@@ -443,6 +444,7 @@ name = "cc_base"
 version = "0.0.1"
 dependencies = [
  "gfx",
+ "skia",
 ]
 
 [[package]]
@@ -675,6 +677,7 @@ version = "0.0.1"
 dependencies = [
  "browser_tracing",
  "cc_base",
+ "image_resource",
  "paint_artifact",
  "scroll_snap",
 ]
@@ -715,6 +718,7 @@ dependencies = [
  "paint_artifact",
  "scroll_animation",
  "scroll_snap",
+ "skia",
 ]
 
 [[package]]
@@ -1024,16 +1028,19 @@ dependencies = [
  "dom",
  "font_engine",
  "foundation",
+ "gfx",
  "html_parser",
  "image_decoders",
  "image_resource",
  "javascript",
  "layout",
  "loader",
+ "resize_observer",
  "style",
  "style_parser",
  "style_values",
  "url",
+ "viz_common",
  "weborigin",
 ]
 
@@ -2271,6 +2278,7 @@ dependencies = [
  "interaction_focus",
  "interaction_hit_testing",
  "interaction_input",
+ "interaction_output",
  "interaction_scrolling",
  "layout",
  "layout_style",
@@ -2290,6 +2298,7 @@ dependencies = [
  "foundation",
  "gfx",
  "interaction_input",
+ "interaction_output",
  "navigation_history",
  "url",
  "weborigin",
@@ -2310,6 +2319,7 @@ dependencies = [
  "interaction_focus",
  "interaction_hit_testing",
  "interaction_input",
+ "interaction_output",
  "interaction_scrolling",
  "layout",
  "layout_style",
@@ -2336,10 +2346,13 @@ version = "0.0.1"
 dependencies = [
  "cssom",
  "dom",
+ "dom_values",
+ "fileapi",
  "foundation",
  "gfx",
  "image_resource",
  "interaction_input",
+ "interaction_output",
  "layout",
  "layout_geometry",
  "layout_style",
@@ -2348,6 +2361,7 @@ dependencies = [
  "paint_artifact",
  "paint_input_types",
  "paint_shape",
+ "scroll_animation",
  "style",
  "style_values",
 ]
@@ -2364,7 +2378,11 @@ dependencies = [
 name = "interaction_output"
 version = "0.0.1"
 dependencies = [
+ "fileapi",
  "foundation",
+ "gfx",
+ "url",
+ "weborigin",
 ]
 
 [[package]]
@@ -2550,6 +2568,7 @@ dependencies = [
  "layerize_commit",
  "paint",
  "paint_artifact",
+ "paint_chunk_conversion",
  "paint_input_types",
  "serde_json",
 ]
@@ -3510,6 +3529,7 @@ dependencies = [
  "layout",
  "layout_style",
  "paint_artifact",
+ "paint_chunk_conversion",
  "paint_input_types",
  "paint_painter_base",
  "paint_painter_box",
@@ -3538,6 +3558,19 @@ dependencies = [
  "scroll_snap",
  "serde_json",
  "style_values",
+]
+
+[[package]]
+name = "paint_chunk_conversion"
+version = "0.0.1"
+dependencies = [
+ "cc_paint",
+ "compositor_tree",
+ "compositor_values",
+ "foundation",
+ "gfx",
+ "paint_artifact",
+ "serde_json",
 ]
 
 [[package]]
@@ -4831,6 +4864,7 @@ dependencies = [
 name = "style"
 version = "0.0.1"
 dependencies = [
+ "animation",
  "browser_tracing",
  "cssom",
  "dom_node",
