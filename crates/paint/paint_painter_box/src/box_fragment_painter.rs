@@ -1159,20 +1159,6 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                 self.PaintPageContainerBackground(paint_info);
                 return;
             }
-            // Source: box_fragment_painter.cc PaintInternal (the two
-            // PaintObject calls) and view_painter.cc
-            // PaintBoxDecorationBackground. The scroll hit test is recorded
-            // at the end of the border-box pass, before the contents-space
-            // pass paints the scrolling background. ViewPainter paints the
-            // root backdrop (PaintRootGroup, always in the LayoutView's
-            // ContentsProperties) and the root element group in the
-            // contents-space pass, so for the root the scroll hit test comes
-            // first; the backdrop then shares the scrolling contents layer
-            // with the document instead of being split from it by the
-            // scroll hit test layer.
-            if self.node.is_root() {
-                self.RecordScrollHitTest(paint_info, is_visible, kind, &scroll_hit_test_recorded);
-            }
             if self.node.is_root() && !paint_info.ShouldSkipBackground() {
                 // ViewPainter::PaintBoxDecorationBackground reads the
                 // LayoutView's propagated background once and hands the same
@@ -1371,7 +1357,15 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
             // scroll hit test after the border-box (non-scrolling)
             // background and its hit-test data, and PaintInternal paints the
             // overflow controls and the contents-space background after it.
-            self.RecordScrollHitTest(paint_info, is_visible, kind, &scroll_hit_test_recorded);
+            // Known gap: the root still records it last. ViewPainter paints
+            // the root backdrop and root element group in the contents-space
+            // pass after the scroll hit test, but moving them there merges the
+            // backdrop into the scrolling contents layer, which the retained
+            // root-backdrop handling (old-artifact recommits, region-capture
+            // chunk boundaries) does not support yet.
+            if !self.node.is_root() {
+                self.RecordScrollHitTest(paint_info, is_visible, kind, &scroll_hit_test_recorded);
+            }
             // Chromium paints non-overlay controls before the scrolling
             // background so that background and contents can share their
             // scrolling layer (box_fragment_painter.cc:739-750). The
