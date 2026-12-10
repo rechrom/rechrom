@@ -78,7 +78,7 @@ impl PrePaintTreeWalk {
         } else {
             let matrix =
                 GeometryMapper::<NativeGeometryMapperContext>::SourceToDestinationProjection(
-                    &NativeTransformNode::from_arc(fragment.PreTransform().clone()),
+                    &NativeTransformNode::from_arc(fragment.PreTransform()),
                     &NativeTransformNode::from_arc(root.LocalBorderBoxProperties().transform.clone()),
                 );
             let offset = fragment.PaintOffset();

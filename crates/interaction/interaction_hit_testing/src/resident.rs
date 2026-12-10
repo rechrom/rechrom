@@ -868,7 +868,7 @@ impl<'a> ResidentLayer<'a> {
     }
     pub fn LocalOriginInAncestor(&self, ancestor: &ResidentLayer<'_>) -> PhysicalOffset {
         let root = ancestor.FirstFragment();
-        let transform = self.Projection(self.resident.PreTransform(), root.LocalBorderTransform());
+        let transform = self.Projection(&self.resident.PreTransform(), root.LocalBorderTransform());
         let point = transform.MapPoint(gfx::PointF::new(
             self.resident.PaintOffset().left.ToFloat(),
             self.resident.PaintOffset().top.ToFloat(),

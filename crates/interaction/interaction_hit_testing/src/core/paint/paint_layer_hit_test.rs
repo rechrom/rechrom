@@ -500,7 +500,7 @@ pub fn CreateLocalTransformState(
         container_transform = perspective;
     }
     state.Translate(gfx::Vector2dF::from(-container_fragment.PaintOffset()));
-    state.ApplyTransform(&layer.Projection(local_fragment.PreTransform(), container_transform));
+    state.ApplyTransform(&layer.Projection(&local_fragment.PreTransform(), container_transform));
     state.Translate(gfx::Vector2dF::from(local_fragment.PaintOffset()));
     if let Some(properties) = PaintProperties(local_fragment) {
         for transform in CSSTransformPropertiesOutsideToInside(properties) {

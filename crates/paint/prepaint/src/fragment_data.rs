@@ -166,6 +166,12 @@ pub struct PrePaintWalkRecord {
 /// occurrence), so Paint reads them from the occurrence instead of the
 /// PrePaint node. They go away with the flat replay stream (S0 decision 4).
 ///
+/// The rare values painters read (mask layers and MaskClip source rect,
+/// united inline outline rects, non-layer cull rects) are in the LOCAL
+/// property space of the occurrence, as Chromium's painters consume them;
+/// only the flat replay values proper (offsets, clip, transform lists,
+/// own matrices, clip-path commands) stay in the flat space.
+///
 /// It also carries the cull rects PrePaint computed for an object without a
 /// PaintLayer when they differ from its paint parent's contents cull rect.
 /// Chromium derives those at paint time (PaintInfo::GetCullRect, adjusted by
@@ -223,17 +229,24 @@ pub struct FlatReplayRareData {
     pub fixed_background_transform: Option<Arc<TransformPaintPropertyNode>>,
     /// (cull rect, contents cull rect) of an object without a PaintLayer
     /// whose rects differ from its paint parent's contents cull rect; None
-    /// is infinite.
+    /// is infinite. LOCAL: CullRectUpdater maps them through the property
+    /// nodes, in the LocalBorderBox (cull rect) and contents (contents cull
+    /// rect) transform spaces, as FragmentData::GetCullRect.
     pub non_layer_cull_rects: Option<(Option<PaintRect>, Option<PaintRect>)>,
-    /// The united outline rects of an inline continuation group.
+    /// The united outline rects of an inline continuation group, LOCAL to
+    /// the painting occurrence's LocalBorderBox transform (each occurrence's
+    /// rects at its exact local paint offset).
     pub outline_rects: Option<Arc<[PaintRect]>>,
+    /// The resolved mask layers, LOCAL to the LocalBorderBox transform
+    /// (resolved at the exact local paint offset; snapped in local space).
     pub mask_layers: Option<Arc<[DisplayMaskLayer]>>,
-    /// The flat-space source rect of the MaskClip slot, resolved from the
-    /// exact flat paint offset (PaintTreeNode::ResolvedMaskClipRect).
+    /// The unenclosed source rect of the MaskClip slot, LOCAL to the
+    /// LocalBorderBox transform (PaintTreeNode::ResolvedMaskClipRect); the
+    /// MaskClip node holds its enclosing rect.
     pub mask_clip_rect: Option<PaintRect>,
     /// LocalBorderBoxProperties().PreTransform() (fragment_data.cc:55-65)
-    /// when it is not the local border box transform, held so that it can
-    /// be borrowed without the property access proof (resident hit tests).
+    /// when it is not the local border box transform. No longer read:
+    /// readers take FragmentData::PreTransform under the access proof.
     pub pre_transform: Option<Arc<TransformPaintPropertyNode>>,
 }
 

@@ -441,19 +441,11 @@ impl<'a> ResidentPaintHitTest<'a> {
         self.cursor.PaintData()
     }
 
-    /// FragmentData::PaintOffset() (fragment_data.h:32-38) in the flat
-    /// replay space hit testing shares with the recorded ops: the local
-    /// offset moved back by the flat-to-property delta.
+    /// FragmentData::PaintOffset() (fragment_data.h:32-38): the offset in
+    /// the LOCAL space of LocalBorderBoxProperties().Transform(), the space
+    /// the recorded ops and every property node of the occurrence share.
     pub fn PaintOffset(self) -> PhysicalOffset {
-        let data = self.Data();
-        let local = data.PaintOffset();
-        let snap = data.FlatReplay().paint_snap_offset;
-        let x = local.left.ToDouble() - snap.x;
-        let y = local.top.ToDouble() - snap.y;
-        PhysicalOffset::new(
-            foundation::LayoutUnit::FromFloatRound(x as f32),
-            foundation::LayoutUnit::FromFloatRound(y as f32),
-        )
+        self.Data().PaintOffset()
     }
 
     /// fragment_data.h:137-142. The lookup admits only occurrences whose
@@ -512,16 +504,10 @@ impl<'a> ResidentPaintHitTest<'a> {
             .unwrap_or_else(|| &self.LocalBorderBoxProperties().clip)
     }
 
-    /// fragment_data.cc:55-65 `PreTransform`. The parent link of the
-    /// outermost CSS transform node can only be read under the property
-    /// access proof, so the borrowed form reads the node the walk stored
-    /// beside the occurrence's flat replay values.
-    pub fn PreTransform(self) -> &'a Arc<TransformPaintPropertyNode> {
-        self.Data()
-            .FlatReplay()
-            .Rare()
-            .and_then(|rare| rare.pre_transform.as_ref())
-            .unwrap_or_else(|| self.LocalBorderTransform())
+    /// fragment_data.cc:55-65 `PreTransform`: the parent of the outermost
+    /// CSS transform node, read under the property access proof.
+    pub fn PreTransform(self) -> Arc<TransformPaintPropertyNode> {
+        paint_artifact::property_cell::with_access(|access| self.Data().PreTransform(access))
     }
 
     /// The object's own transform node of `role`: its ObjectPaintProperties
@@ -543,10 +529,37 @@ impl<'a> ResidentPaintHitTest<'a> {
         .map(|clip| &**clip)
     }
 
-    /// The flat accumulated background clip the walk computed for this
-    /// object (PaintLayerClipper's background rect source).
-    pub fn BackgroundClip(self) -> Option<PaintRect> {
-        self.Data().FlatReplay().clip
+    /// PaintLayerClipper's background clip source
+    /// (paint_layer_clipper.cc:212-276, CalculateBackgroundClipRect): the
+    /// occurrence's LocalBorderBoxProperties clip mapped by
+    /// GeometryMapper::LocalToAncestorClipRect into `ancestor`'s contents
+    /// state, in the ancestor's local transform space. None is infinite.
+    pub fn BackgroundClip(self, ancestor: ResidentPaintHitTest<'_>) -> Option<PaintRect> {
+        use paint_artifact::geometry_mapper_source::{
+            geometry_mapper::GeometryMapper,
+            native::{NativeGeometryMapperContext, NativeGeometryState},
+        };
+        let local = NativeGeometryState::from_state(self.LocalBorderBoxProperties());
+        let destination = NativeGeometryState::from_state(&ancestor.ContentsProperties());
+        let clip = GeometryMapper::<NativeGeometryMapperContext>::LocalToAncestorClipRect(
+            &NativeGeometryMapperContext {
+                singular_transform_fix:
+                    foundation::RuntimeEnabledFeatures::GeometryMapperSingularTransformFixEnabled(),
+            },
+            &local,
+            &destination,
+            foundation::OverlayScrollbarClipBehavior::kIgnoreOverlayScrollbarSize,
+        );
+        if clip.IsInfinite() {
+            return None;
+        }
+        let rect = clip.Rect();
+        Some(PaintRect {
+            x: f64::from(rect.x()),
+            y: f64::from(rect.y()),
+            width: f64::from(rect.width()),
+            height: f64::from(rect.height()),
+        })
     }
 
     pub fn ForegroundClip(self) -> Option<PaintRect> {

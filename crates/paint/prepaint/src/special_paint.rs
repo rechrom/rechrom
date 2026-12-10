@@ -283,13 +283,13 @@ impl PrePaintTreeWalk {
             frames: &frames,
         };
         if offset_input_by_paint_offset {
-            // FirstFragment().PaintOffset() (data_transfer.cc:131-134), in
-            // the flat replay space the cull rects and recorded ops use.
+            // FirstFragment().PaintOffset() (data_transfer.cc:131-134), LOCAL
+            // to the layer's LocalBorderBoxProperties transform, the space of
+            // its cull rects and recorded ops.
             if let Some(data) = layer.PrePaintData::<PrePaintFragmentData>() {
                 let local = data.PaintOffset();
-                let snap = data.FlatReplay().paint_snap_offset;
-                input_rect.x += local.left.ToDouble() - snap.x;
-                input_rect.y += local.top.ToDouble() - snap.y;
+                input_rect.x += local.left.ToDouble();
+                input_rect.y += local.top.ToDouble();
             }
         }
         // Source gfx::ToEnclosingRect, including gfx's clamped int geometry.
