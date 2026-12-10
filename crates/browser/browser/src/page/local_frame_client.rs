@@ -234,6 +234,7 @@ impl loader::LocalFrameClient for LocalFrameClientImpl {
 
     fn DidCommitSameDocumentNavigation(&self, item: &Rc<HistoryItemOwner>, load: FrameLoadType) {
         self.PublishHistoryItem(item, load);
+        self.DidUpdateHistoryPosition();
     }
 
     fn NavigateBackForward(&self, delta: i32) {

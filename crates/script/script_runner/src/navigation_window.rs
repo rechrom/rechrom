@@ -307,22 +307,14 @@ impl NavigationWindowEnvironment {
         let api = self.Api();
         let previous_api = self.previous_api.borrow_mut().take();
         let metadata = loader.CrossDocumentNavigationMetadata();
+        // A commit without browser metadata keeps the counters the frame's
+        // client mirrored into this Window (WebViewImpl's history list,
+        // advanced by RenderFrameImpl::UpdateNavigationHistory before the
+        // Window initializes); the Window never advances them a second time.
         if let Some(metadata) = metadata.as_ref().filter(|_| !was_initialized) {
             self.history_index.set(metadata.back_entries.len());
             self.history_length
                 .set(metadata.back_entries.len() + 1 + metadata.forward_entries.len());
-        } else if metadata.is_none()
-            && !was_initialized
-            && loader.LoadType() == Some(FrameLoadType::Standard)
-            && previous_api
-                .as_ref()
-                .is_some_and(|previous| previous.CurrentEntry().is_some())
-        {
-            // In-process embedders can keep the Window's existing browser
-            // length without transporting another copy of entry owners.
-            let index = self.history_index.get() + 1;
-            self.history_index.set(index);
-            self.history_length.set(index + 1);
         }
         // Content's Navigation API entry exposure stops at the first
         // cross-origin session entry on either side of the current item.
@@ -352,12 +344,6 @@ impl NavigationWindowEnvironment {
             });
         DOMJavaScriptBindings::RunNavigationInvocation(&bindings, runtime, &mut |invocation| {
             if was_initialized && api.CurrentEntry().is_some() {
-                self.UpdateHistoryPosition(
-                    &item,
-                    loader
-                        .LoadType()
-                        .unwrap_or(FrameLoadType::ReplaceCurrentItem),
-                );
                 api.UpdateForNavigation(
                     invocation,
                     &item,

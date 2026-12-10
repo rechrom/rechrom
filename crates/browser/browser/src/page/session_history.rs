@@ -315,6 +315,28 @@ impl LocalFrameClientImpl {
         let snapshot = tree.SnapshotHistoryItem(item, frame.state.Identity());
         self.web_client.borrow_mut().DidCommitHistory(snapshot, load);
     }
+    /// RenderFrameImpl::UpdateNavigationHistory for the outermost frame's
+    /// commit: the view's history counters (WebViewImpl's
+    /// history_list_offset_ / history_list_length_) follow the position the
+    /// main frame's Window committed (a pushState appends and prunes, a
+    /// traversal moves the offset), so every Window, and the next Document's,
+    /// reads them live. A child frame's commit changes them through
+    /// DidCommitSubframeHistory.
+    pub(super) fn DidUpdateHistoryPosition(&self) {
+        let Some(frame) = self.frame.upgrade() else {
+            return;
+        };
+        if frame.Parent().is_some() {
+            return;
+        }
+        let (Some(tree), Some(window)) = (frame.Tree(), frame.DomWindow()) else {
+            return;
+        };
+        let position = window.navigation.HistoryPosition();
+        if tree.session_history_state.get() != position {
+            tree.SetMirrorHistoryState(position);
+        }
+    }
     /// LocalFrameClient::DidUpdateCurrentHistoryItem: the browser's current
     /// joint entry is refreshed from the main frame's item tree.
     pub(super) fn PublishCurrentJointEntry(&self) {
@@ -346,11 +368,15 @@ impl LocalFrameClientImpl {
         let metadata = loader.CrossDocumentNavigationMetadata();
         if frame.Parent().is_none() {
             if let Some(tree) = frame.Tree() {
-                tree.SetMirrorHistoryState(
-                    navigation_history::SessionHistoryState::ForCommittedNavigation(
-                        metadata.as_ref(),
-                    ),
-                );
+                // The view's counters advance from their live value: a
+                // regular commit without browser metadata appends an entry
+                // (RenderFrameImpl::UpdateNavigationHistory). A load without
+                // a typed request is a standard navigation, as the Window's
+                // Navigation API initializes it.
+                tree.SetMirrorHistoryState(tree.session_history_state.get().ForCommittedNavigation(
+                    metadata.as_ref(),
+                    loader.LoadType().unwrap_or(FrameLoadType::Standard),
+                ));
                 tree.session_entry_id.set(
                     metadata
                         .as_ref()

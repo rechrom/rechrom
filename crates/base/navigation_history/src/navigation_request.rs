@@ -92,11 +92,20 @@ impl NavigationRequestMetadata {
     }
 }
 impl crate::SessionHistoryState {
-    /// WebViewImpl::SetHistoryListFromNavigation's counters for a committed
-    /// main-frame navigation: the browser's entry arrays on either side of
-    /// the destination, or a single-entry list for a navigation without
-    /// browser metadata. Source web_view_impl.cc:3861-3896.
-    pub fn ForCommittedNavigation(metadata: Option<&NavigationRequestMetadata>) -> Self {
+    /// The view's counters after a committed main-frame navigation from
+    /// `self`, the counters before it. With browser metadata they are the
+    /// browser's entry arrays on either side of the destination
+    /// (WebViewImpl::SetHistoryListFromNavigation, web_view_impl.cc:
+    /// 3861-3896). Without it the renderer advances its own counters
+    /// (RenderFrameImpl::UpdateNavigationHistory: a standard commit calls
+    /// WebViewImpl::IncreaseHistoryListFromNavigation, pruning the forward
+    /// entries); a replacement, reload or traversal keeps them, except that
+    /// the first commit of an empty list makes its one entry.
+    pub fn ForCommittedNavigation(
+        self,
+        metadata: Option<&NavigationRequestMetadata>,
+        load: FrameLoadType,
+    ) -> Self {
         match metadata {
             Some(metadata) => {
                 let offset = metadata.back_entries.len() as i32;
@@ -105,10 +114,13 @@ impl crate::SessionHistoryState {
                     length: offset + 1 + metadata.forward_entries.len() as i32,
                 }
             }
-            None => Self {
-                offset: 0,
-                length: 1,
-            },
+            None => {
+                let mut state = self;
+                if load == FrameLoadType::Standard || state.length <= 0 {
+                    state.IncreaseHistoryListFromNavigation();
+                }
+                state
+            }
         }
     }
 }
