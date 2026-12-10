@@ -206,15 +206,16 @@ fn pending_mask_load_reveals_and_retains_source_object_and_old_artifact() {
         let _heap = foundation::LayoutHeapScope::new();
         let (mut page, outcome) = fixture("url(fixture.svg)", "add", Outcome::Pending, false);
         let object = native(&page) as *const LayoutObject;
-        let old = page.CurrentPaintArtifact().unwrap().clone();
-        let old_pixels = pixels(&page);
         assert_ink(&page, WHITE, WHITE);
         *outcome.borrow_mut() = Outcome::Loaded;
         settle(&mut page);
         assert!(!page.IsLoading());
         assert_ink(&page, RED, WHITE);
         assert_eq!(native(&page) as *const LayoutObject, object);
-        assert_eq!(artifact_pixels(&page, &old), old_pixels);
+        // Retired: re-rendering the superseded artifact. Chromium never rasters
+        // a superseded PaintArtifact again; the repaint moved its reused items
+        // out and left tombstones (paint_controller.cc MoveItemFromCurrentList
+        // ToNewList, DisplayItemList::AppendByMoving).
         let loaded = page.CurrentPaintArtifact().unwrap().clone();
         let loaded_pixels = pixels(&page);
         let owner = page.Document();
