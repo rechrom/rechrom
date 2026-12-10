@@ -39,29 +39,12 @@ pub struct S7PaintEvidence {
     /// (2) Per call site (`file:line` of the `GraphicsContext::Append`
     /// caller): count.
     pub non_drawing_append_sites: Vec<(&'static Location<'static>, u32)>,
-    /// (4) LogicalPaintChildren calls whose sort changed the cursor order.
-    pub logical_children_reordered_lists: u32,
-    /// (4) Children whose logical paint position differs from their cursor
-    /// position.
-    pub logical_children_moved: u32,
-    /// (5) Child layers of an unfragmented painting layer whose occurrences
-    /// were compared with FragmentsForLayoutObject.
-    pub occurrence_shadow_checks: u32,
-    /// (5) Comparisons whose fragment sets differ.
-    pub occurrence_shadow_set_mismatches: u32,
-    /// (5) Comparisons with the same set in a different order.
-    pub occurrence_shadow_order_mismatches: u32,
 }
 
 #[derive(Default)]
 struct Counters {
     non_drawing: u32,
     sites: HashMap<(&'static str, u32, u32), (&'static Location<'static>, u32)>,
-    reordered_lists: u32,
-    moved: u32,
-    shadow_checks: u32,
-    shadow_set: u32,
-    shadow_order: u32,
 }
 
 thread_local! {
@@ -82,26 +65,6 @@ pub fn NoteNonDrawingAppend(site: &'static Location<'static>) {
             .entry((site.file(), site.line(), site.column()))
             .or_insert((site, 0))
             .1 += 1;
-    });
-}
-
-/// Counter 4: one LogicalPaintChildren call; `moved` children changed slot.
-pub fn NoteLogicalChildrenReorder(moved: u32) {
-    if moved == 0 {
-        return;
-    }
-    With(|counters| {
-        counters.reordered_lists += 1;
-        counters.moved += moved;
-    });
-}
-
-/// Counter 5: one Occurrences(layer) vs FragmentsForLayoutObject comparison.
-pub fn NoteOccurrenceShadowCheck(set_mismatch: bool, order_mismatch: bool) {
-    With(|counters| {
-        counters.shadow_checks += 1;
-        counters.shadow_set += set_mismatch as u32;
-        counters.shadow_order += order_mismatch as u32;
     });
 }
 
@@ -128,10 +91,5 @@ pub fn Take() -> Option<S7PaintEvidence> {
     Some(S7PaintEvidence {
         non_drawing_appends: counters.non_drawing,
         non_drawing_append_sites: sites,
-        logical_children_reordered_lists: counters.reordered_lists,
-        logical_children_moved: counters.moved,
-        occurrence_shadow_checks: counters.shadow_checks,
-        occurrence_shadow_set_mismatches: counters.shadow_set,
-        occurrence_shadow_order_mismatches: counters.shadow_order,
     })
 }

@@ -9,14 +9,16 @@
 //! Source: third_party/blink/renderer/core/paint/frame_painter.cc,
 //!         embedded_content_painter.cc
 //!
-//! A painter paints one PaintLayer occurrence (a PhysicalBoxFragment of the
-//! layer's LayoutObject, reached through its fragment cursor): its own
-//! phases through BoxFragmentPainter, its child layers through the
-//! PaintLayer stacking lists (PaintLayerPaintOrderIterator), and the
-//! non-layer descendants through the fragment cursor's children, skipping
-//! those that paint as their own layer. Every painted object is a
-//! `PaintObject` built from its fragment cursor, FragmentData and the walk
-//! context (the PaintInfo cull rect, the in-flight PaintLayer paint result).
+//! A painter paints one PaintLayer over the FragmentData list of its
+//! LayoutObject (FragmentDataIterator; one fragment cursor per FragmentData):
+//! each phase of its own through BoxFragmentPainter once per fragment
+//! (PaintLayerPainter::PaintWithPhase -> PaintFragmentWithPhase), its child
+//! layers once through the PaintLayer stacking lists
+//! (PaintLayerPaintOrderIterator), and the non-layer descendants through
+//! each fragment cursor's children in fragment order, skipping those that
+//! paint as their own layer. Every painted object is a `PaintObject` built
+//! from its fragment cursor, FragmentData and the walk context (the
+//! PaintInfo cull rect, the in-flight PaintLayer paint result).
 
 use std::cell::{Cell, RefCell};
 
@@ -29,9 +31,7 @@ use crate::ignore_paint_timing_scope::IgnorePaintTimingScope;
 use crate::paint_context::PaintContext;
 use crate::paint_info::PaintInfo;
 use paint_painter_base::PainterRegistry;
-use crate::paint_layer_paint_order_iterator::{
-    LayerOccurrences, PaintLayerIteration, PaintLayerPaintOrderIterator,
-};
+use crate::paint_layer_paint_order_iterator::{PaintLayerIteration, PaintLayerPaintOrderIterator};
 use crate::pre_paint_tree_walk::PrePaintTreeWalk;
 use crate::PaintPhase;
 use crate::PaintRect;
@@ -46,7 +46,7 @@ use paint_artifact::{
 };
 use paint_painter_base::{
     object_painter::GetHitTestOpaqueness,
-    paint_object::{LogicalPaintChildren, PaintObject, PaintWalkContext, ResolvedFragment},
+    paint_object::{PaintObject, PaintWalkContext, ResolvedFragment},
     scoped_paint_state::ContentsVisualRect,
     FragmentDisplayItemClientInfo as _, ObjectPaintChunkProperties,
 };
@@ -359,17 +359,38 @@ fn ShouldCreateSubsequence(
 // PaintLayerPainter.
 // ---------------------------------------------------------------------------
 
-/// The child layer occurrences of one painted layer occurrence.
-struct ChildLayers<'a> {
-    paint_layer: &'a PaintLayer,
-    occurrences: LayerOccurrences<'a>,
+/// One FragmentData of a PaintLayer's LayoutObject, as the paint walk reaches
+/// it. Chromium keeps one FragmentData per LayoutObject fragment and paints
+/// the layer's PhysicalBoxFragment with it. LayoutNG here keeps an atomic
+/// inline's FragmentItem and its linked box fragment as two occurrences with
+/// distinct sidecars, and PrePaint walks the atomic inline (a positioned
+/// inline-block or replaced element, an inline <svg>) through its item; when
+/// the box fragment's FragmentData was not walked, the item occurrence is
+/// the one PrePaint built (the pairing ResidentLayerHitTest makes).
+fn LayerFragment(cursor: PaintFragmentCursor<'_>) -> ResolvedFragment<'_> {
+    let resolved = ResolvedFragment::new(cursor);
+    if cursor.IsInlineItem() || resolved.data.is_some_and(|data| data.WasWalked()) {
+        return resolved;
+    }
+    resolved
+        .fragment
+        .paint
+        .LayoutObjectIdentity()
+        .and_then(|identity| cursor.ForPaintObjectItem(identity))
+        .map(ResolvedFragment::new)
+        .filter(|item| item.data.is_some_and(|data| data.WasWalked()))
+        .unwrap_or(resolved)
 }
 
 pub struct PaintLayerPainter<'a, 'c, 'o> {
-    /// The painted layer occurrence: a PhysicalBoxFragment of `paint_layer_`'s
-    /// LayoutObject, a frame's LayoutView, or an SVG resource subtree root;
-    /// its sidecar and FragmentData resolved once for the painter's lifetime.
+    /// The layer's first fragment (FirstFragment()): a PhysicalBoxFragment of
+    /// `paint_layer_`'s LayoutObject, a frame's LayoutView, or an SVG
+    /// resource subtree root; its sidecar and FragmentData resolved once for
+    /// the painter's lifetime.
     layer: ResolvedFragment<'a>,
+    /// The layer's further fragments in FragmentData order (a fragmented
+    /// LayoutObject, FragmentDataIterator); empty when unfragmented.
+    more_fragments: Vec<ResolvedFragment<'a>>,
     /// Chromium's `paint_layer_`. None for an SVG resource root.
     paint_layer: Option<&'a PaintLayer>,
     context: &'c RefCell<PaintContext<'o>>,
@@ -393,6 +414,7 @@ impl<'a, 'c, 'o> PaintLayerPainter<'a, 'c, 'o> {
     ) -> Self {
         Self {
             layer: ResolvedFragment::new(root),
+            more_fragments: Vec::new(),
             paint_layer: root.OwnPaintLayer(),
             context,
             frames,
@@ -407,16 +429,47 @@ impl<'a, 'c, 'o> PaintLayerPainter<'a, 'c, 'o> {
         self
     }
 
-    /// The painter of one child layer occurrence (PaintLayerPainter(*child)),
-    /// which paints in the child's own LocalBorderBoxProperties.
-    fn ChildPainter(&self, occurrence: ResolvedFragment<'a>) -> PaintLayerPainter<'a, 'c, 'o> {
-        PaintLayerPainter {
-            layer: occurrence,
-            paint_layer: occurrence.cursor.OwnPaintLayer(),
+    /// PaintLayerPainter(*child): the painter of a child PaintLayer over its
+    /// LayoutObject's FragmentData list (FragmentDataIterator,
+    /// paint_layer_painter.cc PaintWithPhase), wherever in the fragment tree
+    /// those fragments are (an out-of-flow layer's lie below its containing
+    /// block, not below the stacking context that lists it). None for a
+    /// layer without a fragment.
+    fn ChildPainter(&self, child: &'a PaintLayer) -> Option<PaintLayerPainter<'a, 'c, 'o>> {
+        let mut fragments = self
+            .layer
+            .cursor
+            .FragmentsForLayoutObject(child.GetLayoutObject())
+            .map(LayerFragment);
+        let layer = fragments.next()?;
+        Some(PaintLayerPainter {
+            layer,
+            more_fragments: fragments.collect(),
+            paint_layer: Some(child),
             context: self.context,
             frames: self.frames,
             paint_flags: self.paint_flags,
             previous_paint_result: Cell::new(PaintResult::kMayBeClippedByCullRect),
+        })
+    }
+
+    /// The painted object of each of the layer's fragments in FragmentData
+    /// order, as PaintLayerPainter::PaintWithPhase iterates them and
+    /// PaintFragmentWithPhase paints each in its own LocalBorderBoxProperties
+    /// (paint_layer_painter.cc:752-786, 812-848). The first fragment paints
+    /// in the chunk state the caller already installed for it; each further
+    /// one enters its own `item_type` chunk scope.
+    fn ForEachFragment(
+        &self,
+        item_type: crate::display_item_id::DisplayItemIdType,
+        mut paint: impl FnMut(PaintObject<'_, 'static>),
+    ) {
+        paint(self.LayerObject());
+        for fragment in &self.more_fragments {
+            let object = fragment.Object(self.LayerWalk());
+            let _fragment_properties =
+                paint_artifact::ScopedPaintChunkProperties::layer(self.context, object, item_type);
+            paint(object);
         }
     }
 
@@ -479,28 +532,14 @@ impl<'a, 'c, 'o> PaintLayerPainter<'a, 'c, 'o> {
         self.layer.Object(self.LayerWalk())
     }
 
+    /// Whether `object` is one of this layer's own fragments.
     fn IsLayerObject(&self, object: PaintObject<'_, '_>) -> bool {
-        object
-            .Fragment()
-            .is_some_and(|fragment| std::ptr::eq(fragment, self.layer.fragment))
-    }
-
-    /// The child layer occurrences PaintChildren paints (paint_layer_painter.cc:
-    /// 640-650 returns early without self-painting descendants or under a
-    /// display lock).
-    fn CollectChildLayers(
-        &self,
-        has_self_painting_layer_descendant: bool,
-        child_paint_blocked_by_display_lock: bool,
-    ) -> Option<ChildLayers<'a>> {
-        let paint_layer = self.paint_layer?;
-        if !has_self_painting_layer_descendant || child_paint_blocked_by_display_lock {
-            return None;
-        }
-        let through_layers = paint_layer.StackingNode().is_some();
-        Some(ChildLayers {
-            paint_layer,
-            occurrences: LayerOccurrences::Collect(self.layer, paint_layer, through_layers),
+        object.Fragment().is_some_and(|fragment| {
+            std::ptr::eq(fragment, self.layer.fragment)
+                || self
+                    .more_fragments
+                    .iter()
+                    .any(|layer_fragment| std::ptr::eq(fragment, layer_fragment.fragment))
         })
     }
 
@@ -633,51 +672,54 @@ impl<'a, 'c, 'o> PaintLayerPainter<'a, 'c, 'o> {
         {
             self.context.borrow_mut().EnsureChunk();
         }
-        // Source: paint_layer_painter.cc:640-650. The child layer occurrences
-        // are collected once for both PaintChildren calls of this layer.
-        let child_layers = self.CollectChildLayers(
-            facts.has_self_painting_layer_descendant,
-            facts.child_paint_blocked_by_display_lock,
-        );
+        // Source: paint_layer_painter.cc:640-650. PaintChildren returns early
+        // without self-painting descendants or under a display lock.
+        let paints_children = self.paint_layer.is_some()
+            && facts.has_self_painting_layer_descendant
+            && !facts.child_paint_blocked_by_display_lock;
+        use crate::display_item_id::DisplayItemIdType;
 
         if should_paint_content && !selection_drag_image_only {
-            (self.Painters().paint_box_fragment)(
-                object,
-                &self.PaintInfo(PaintPhase::kSelfBlockBackgroundOnly),
-            );
+            let info = self.PaintInfo(PaintPhase::kSelfBlockBackgroundOnly);
+            self.ForEachFragment(DisplayItemIdType::kLayerChunk, |object| {
+                (self.Painters().paint_box_fragment)(object, &info);
+            });
         }
-        if let Some(children) = &child_layers {
+        if paints_children {
             result.Include(self.PaintChildren(
-                children.paint_layer,
+                self.paint_layer.expect("painting children requires a PaintLayer"),
                 PaintLayerIteration::kNegativeZOrderChildren,
-                children,
             ));
         }
         if should_paint_content {
             let _foreground_properties = paint_artifact::ScopedPaintChunkProperties::layer(
                 self.context,
                 object,
-                crate::display_item_id::DisplayItemIdType::kLayerChunkForeground,
+                DisplayItemIdType::kLayerChunkForeground,
             );
             if selection_drag_image_only {
-                self.PaintWithPhase(object, &self.PaintInfo(PaintPhase::kSelectionDragImage));
+                self.PaintWithPhaseForAllFragments(
+                    PaintPhase::kSelectionDragImage,
+                    DisplayItemIdType::kLayerChunkForeground,
+                );
             } else {
                 self.PaintForegroundPhases(object);
             }
         }
         // Blink paints the self outline with LocalBorderBoxProperties, outside
         // ScopedBoxContentsPaintState (box_fragment_painter.cc:759-799).
-        if is_self_painting_layer && object.paints_outline() {
-            (self.Painters().paint_box_fragment)(
-                object,
-                &self.PaintInfo(PaintPhase::kSelfOutlineOnly),
-            );
+        if is_self_painting_layer {
+            let info = self.PaintInfo(PaintPhase::kSelfOutlineOnly);
+            self.ForEachFragment(DisplayItemIdType::kLayerChunk, |object| {
+                if object.paints_outline() {
+                    (self.Painters().paint_box_fragment)(object, &info);
+                }
+            });
         }
-        if let Some(children) = &child_layers {
+        if paints_children {
             result.Include(self.PaintChildren(
-                children.paint_layer,
+                self.paint_layer.expect("painting children requires a PaintLayer"),
                 PaintLayerIteration::kNormalFlowAndPositiveZOrderChildren,
-                children,
             ));
         }
 
@@ -688,13 +730,19 @@ impl<'a, 'c, 'o> PaintLayerPainter<'a, 'c, 'o> {
             && fragment.paint.PaintLayerHasOverlayOverflowControls()
             && !self.NeedsReorderOverlayOverflowControls()
         {
-            self.PaintWithPhase(object, &self.PaintInfo(PaintPhase::kOverlayOverflowControls));
+            self.PaintWithPhaseForAllFragments(
+                PaintPhase::kOverlayOverflowControls,
+                DisplayItemIdType::kLayerChunk,
+            );
         }
 
         // PaintLayerPainter::Paint's mask phase: PaintFragmentWithPhase(kMask)
         // records in the Mask child's property state.
         if should_paint_content && object.applies_mask() {
-            (self.Painters().paint_box_fragment)(object, &self.PaintInfo(PaintPhase::kMask));
+            let info = self.PaintInfo(PaintPhase::kMask);
+            self.ForEachFragment(DisplayItemIdType::kLayerChunk, |object| {
+                (self.Painters().paint_box_fragment)(object, &info);
+            });
         }
         result.Include(self.previous_paint_result.get());
         self.SetPreviousPaintResult(result);
@@ -704,11 +752,25 @@ impl<'a, 'c, 'o> PaintLayerPainter<'a, 'c, 'o> {
         result
     }
 
-    // Source: paint_layer_painter.cc:790-810.
+    /// PaintLayerPainter::PaintWithPhase (paint_layer_painter.cc:752-786):
+    /// `phase` over each of the layer's fragments.
+    fn PaintWithPhaseForAllFragments(
+        &self,
+        phase: PaintPhase,
+        item_type: crate::display_item_id::DisplayItemIdType,
+    ) {
+        let info = self.PaintInfo(phase);
+        self.ForEachFragment(item_type, |object| self.PaintWithPhase(object, &info));
+    }
+
+    // Source: paint_layer_painter.cc:790-810. Each phase paints every
+    // fragment before the next phase starts.
     fn PaintForegroundPhases(&self, object: PaintObject<'_, 'static>) {
-        self.PaintWithPhase(
-            object,
-            &self.PaintInfo(PaintPhase::kDescendantBlockBackgroundsOnly),
+        let kLayerChunkForeground =
+            crate::display_item_id::DisplayItemIdType::kLayerChunkForeground;
+        self.PaintWithPhaseForAllFragments(
+            PaintPhase::kDescendantBlockBackgroundsOnly,
+            kLayerChunkForeground,
         );
         if object
             .Fragment()
@@ -716,19 +778,19 @@ impl<'a, 'c, 'o> PaintLayerPainter<'a, 'c, 'o> {
             .paint
             .InForcedColorsMode()
         {
-            self.PaintWithPhase(
-                object,
-                &self.PaintInfo(PaintPhase::kForcedColorsModeBackplate),
+            self.PaintWithPhaseForAllFragments(
+                PaintPhase::kForcedColorsModeBackplate,
+                kLayerChunkForeground,
             );
         }
         if self.NeedsPaintPhaseFloat() {
-            self.PaintWithPhase(object, &self.PaintInfo(PaintPhase::kFloat));
+            self.PaintWithPhaseForAllFragments(PaintPhase::kFloat, kLayerChunkForeground);
         }
-        self.PaintWithPhase(object, &self.PaintInfo(PaintPhase::kForeground));
+        self.PaintWithPhaseForAllFragments(PaintPhase::kForeground, kLayerChunkForeground);
         if self.NeedsPaintPhaseDescendantOutlines() {
-            self.PaintWithPhase(
-                object,
-                &self.PaintInfo(PaintPhase::kDescendantOutlinesOnly),
+            self.PaintWithPhaseForAllFragments(
+                PaintPhase::kDescendantOutlinesOnly,
+                kLayerChunkForeground,
             );
         }
     }
@@ -869,15 +931,19 @@ impl<'a, 'c, 'o> PaintLayerPainter<'a, 'c, 'o> {
         // the LayoutObject's child paint is blocked by a display lock
         // (PaintInfo::DescendantPaintingBlocked). The embedded child frame is
         // EmbeddedContentPainter's, painted after them.
+        // The children are the fragment cursor's, in fragment order
+        // (PhysicalBoxFragment::Children() / the FragmentItems), read lazily.
         let blocked = fragment.paint.ChildPaintBlockedByDisplayLock();
-        let children = match object.SourceCursor() {
-            Some(cursor) if !blocked => LogicalPaintChildren(cursor),
-            _ => Vec::new(),
-        };
+        let mut children = object
+            .SourceCursor()
+            .filter(|_| !blocked)
+            .into_iter()
+            .flat_map(|cursor| cursor.Children())
+            .peekable();
         let frame_root = self
             .frames
             .and_then(|frames| frames.LocalFrameRoot(fragment.paint.DisplayItemClientId()));
-        let has_children = !children.is_empty() || frame_root.is_some();
+        let has_children = children.peek().is_some() || frame_root.is_some();
 
         let needs_reference_filter_chunk = phase == PaintPhase::kForeground
             && ((is_svg_container
@@ -930,8 +996,9 @@ impl<'a, 'c, 'o> PaintLayerPainter<'a, 'c, 'o> {
         // PaintInfo cull rect ScopedBoxContentsPaintState installed above.
         let child_cull_rect = if has_children { object.cull_rect() } else { None };
 
-        for &child in &children {
-            let child_object = child.Object(PaintWalkContext::new(child_cull_rect, None));
+        for child in children {
+            let child_object =
+                ResolvedFragment::new(child).Object(PaintWalkContext::new(child_cull_rect, None));
             // `!box_fragment_.HasSelfPaintingLayer()`: a child painting as its
             // own layer is painted by its PaintLayerPainter, except inside an
             // SVG resource subtree, which paints it atomically in place.
@@ -1060,19 +1127,17 @@ impl<'a, 'c, 'o> PaintLayerPainter<'a, 'c, 'o> {
             object,
             crate::display_item_id::DisplayItemIdType::kLayerChunk,
         );
-        self.PaintWithPhase(object, &self.PaintInfo(PaintPhase::kOverlayOverflowControls));
+        self.PaintWithPhaseForAllFragments(
+            PaintPhase::kOverlayOverflowControls,
+            crate::display_item_id::DisplayItemIdType::kLayerChunk,
+        );
     }
 
     /// Source: paint_layer_painter.cc:623-690 (PaintChildren). `root` is this
-    /// painter's PaintLayer, or a child PaintLayer without an occurrence
-    /// whose children this painter paints in its place (see
+    /// painter's PaintLayer, or a child PaintLayer without a fragment painting
+    /// as a layer whose children this painter paints in its place (see
     /// PaintLayerWithoutOccurrence).
-    fn PaintChildren(
-        &self,
-        root: &'a PaintLayer,
-        children_to_visit: PaintLayerIteration,
-        children: &ChildLayers<'a>,
-    ) -> PaintResult {
+    fn PaintChildren(&self, root: &'a PaintLayer, children_to_visit: PaintLayerIteration) -> PaintResult {
         let mut result = PaintResult::kFullyPainted;
         let mut iterator = PaintLayerPaintOrderIterator::new(root, children_to_visit);
         while let Some(child) = iterator.Next() {
@@ -1082,22 +1147,12 @@ impl<'a, 'c, 'o> PaintLayerPainter<'a, 'c, 'o> {
             if !child.GetLayoutObject().IsStacked() && !child.IsZOrderListVisible() {
                 continue;
             }
-            // S7.0 evidence (S7 design 2.7, section 4 counter 5): for an
-            // unfragmented painting layer, Chromium's FragmentDataIterator
-            // would name the same child occurrences in the same order.
-            if paint_artifact::s7_evidence::Enabled()
-                && !children.paint_layer.GetLayoutObject().IsFragmented()
-            {
-                children.occurrences.S7ShadowCheck(self.layer.cursor, child);
-            }
-            let mut painted = 0;
-            for occurrence in children.occurrences.Occurrences(child) {
-                painted += 1;
-                result.Include(self.ChildPainter(occurrence).Paint());
-            }
-            if painted == 0 {
-                result.Include(self.PaintLayerWithoutOccurrence(child, children));
-            }
+            // PaintLayerPainter(*child).Paint(), over the child's own
+            // FragmentData list.
+            result.Include(match self.ChildPainter(child) {
+                Some(painter) if painter.LayerObject().is_paint_layer() => painter.Paint(),
+                _ => self.PaintLayerWithoutOccurrence(child),
+            });
 
             // Source: paint_layer_painter.cc:671-685. A target can carry more
             // than one scroller's controls, in collection order.
@@ -1106,8 +1161,8 @@ impl<'a, 'c, 'o> PaintLayerPainter<'a, 'c, 'o> {
                     // Members of the live stacking node's map.
                     let scroller = unsafe { &*scroller.Get() };
                     debug_assert!(scroller.NeedsReorderOverlayOverflowControls());
-                    for occurrence in children.occurrences.Occurrences(scroller) {
-                        self.ChildPainter(occurrence).PaintOverlayOverflowControls();
+                    if let Some(painter) = self.ChildPainter(scroller) {
+                        painter.PaintOverlayOverflowControls();
                         // The scroller's own Paint ran earlier in this list
                         // and wrote its PaintLayer::PreviousPaintResult.
                         result.Include(scroller.PreviousPaintResult());
@@ -1118,21 +1173,20 @@ impl<'a, 'c, 'o> PaintLayerPainter<'a, 'c, 'o> {
         result
     }
 
-    /// PaintLayerPainter(*layer).Paint() for a PaintLayer without a
-    /// fragment occurrence painting as a layer: a non-self-painting layer,
-    /// or an inline-level layer whose content Rechrom paints with its line
-    /// box. Such a layer records no content of its own here, so Paint
-    /// reduces to its early returns and its two PaintChildren calls
-    /// (paint_layer_painter.cc:304-308,481-483,499-501,640-650). Its
-    /// descendants' occurrences lie below this painter's fragment, so they
-    /// are painted from here.
-    fn PaintLayerWithoutOccurrence(&self, layer: &'a PaintLayer, children: &ChildLayers<'a>) -> PaintResult {
+    /// PaintLayerPainter(*layer).Paint() for a PaintLayer whose fragment does
+    /// not paint as a layer: a non-self-painting layer, or an inline-level
+    /// layer whose content Rechrom paints with its line box. Such a layer
+    /// records no content of its own here, so Paint reduces to its early
+    /// returns and its two PaintChildren calls
+    /// (paint_layer_painter.cc:304-308,481-483,499-501,640-650), painted from
+    /// this painter.
+    fn PaintLayerWithoutOccurrence(&self, layer: &'a PaintLayer) -> PaintResult {
         if !layer.HasSelfPaintingLayerDescendant()
             || layer.GetLayoutObject().ChildPaintBlockedByDisplayLock()
         {
             return PaintResult::kFullyPainted;
         }
-        let result = self.PaintChildren(layer, PaintLayerIteration::kAllChildren, children);
+        let result = self.PaintChildren(layer, PaintLayerIteration::kAllChildren);
         if self.paint_flags & PaintFlag::kOmitCompositingInfo == 0 {
             layer.SetPreviousPaintResult(result);
         }

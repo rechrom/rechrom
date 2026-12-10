@@ -67,33 +67,6 @@ fn IsSvgChildWithoutPaintLayer(kind: layout::values::NodeKind) -> bool {
     )
 }
 
-/// The first resident document-order position in a fragment subtree: the
-/// fragment's own source LayoutObject's (LayoutObject::LogicalTreeOrder), else
-/// the smallest of its children's, else 0 (no source with a Node).
-fn FirstLogicalTreeOrder(cursor: PaintFragmentCursor<'_>) -> u64 {
-    FirstLogicalTreeOrderOf(cursor, cursor.PaintData())
-}
-
-/// FirstLogicalTreeOrder with the fragment's paint sidecar already resolved.
-fn FirstLogicalTreeOrderOf(cursor: PaintFragmentCursor<'_>, fragment: &FragmentPaintData) -> u64 {
-    let order = fragment.paint.LogicalTreeOrder();
-    if order != 0 {
-        return order;
-    }
-    let mut first = u64::MAX;
-    for child in cursor.Children() {
-        let child_order = FirstLogicalTreeOrder(child);
-        if child_order != 0 {
-            first = first.min(child_order);
-        }
-    }
-    if first == u64::MAX {
-        0
-    } else {
-        first
-    }
-}
-
 /// A fragment cursor with its paint sidecar and FragmentData resolved once
 /// (one sidecar lookup), as a Chromium painter holds its PhysicalFragment
 /// and reads its FragmentData once per Paint call. Building a `PaintObject`
@@ -131,62 +104,6 @@ impl<'a> ResolvedFragment<'a> {
     pub fn IsSameFragment(self, other: ResolvedFragment<'_>) -> bool {
         std::ptr::eq(self.fragment, other.fragment)
     }
-}
-
-/// Whether nonzero `keys` are already in non-decreasing order.
-fn KeysOrdered(keys: impl Iterator<Item = u64>) -> bool {
-    let mut previous = 0;
-    for order in keys {
-        if order == 0 {
-            continue;
-        }
-        if order < previous {
-            return false;
-        }
-        previous = order;
-    }
-    true
-}
-
-/// The painted children of a fragment in paint order: the fragment cursor's
-/// children (box children, then FragmentItems; BoxFragmentPainter's
-/// PaintBlockChildren / PaintInlineItems traversal), each resolved once,
-/// with the children that have a document-order position stably sorted by
-/// it in their own slots.
-///
-/// Not Chromium: Chromium paints fragment children in fragment order. The
-/// sort keeps the paint order PrePaint gave its node tree
-/// (RestoreLogicalSiblingOrder) until that order is retired; children
-/// already in order (nearly always) are returned without sorting. The order
-/// test reads each child's own LogicalTreeOrder from the sidecar already
-/// resolved for painting; only a child without a source Node descends.
-pub fn LogicalPaintChildren<'a>(cursor: PaintFragmentCursor<'a>) -> Vec<ResolvedFragment<'a>> {
-    let mut children: Vec<ResolvedFragment<'a>> =
-        cursor.Children().map(ResolvedFragment::new).collect();
-    if children.len() < 2 {
-        return children;
-    }
-    let key = |child: &ResolvedFragment<'a>| FirstLogicalTreeOrderOf(child.cursor, child.fragment);
-    if KeysOrdered(children.iter().map(key)) {
-        return children;
-    }
-    let keys: Vec<u64> = children.iter().map(key).collect();
-    let slots: Vec<usize> = (0..children.len()).filter(|&index| keys[index] != 0).collect();
-    let mut ordered: Vec<(u64, ResolvedFragment<'a>)> =
-        slots.iter().map(|&index| (keys[index], children[index])).collect();
-    // Stable, as the node tree's sort_by_key.
-    ordered.sort_by_key(|(order, _)| *order);
-    // S7.0 evidence (S7 design F6, section 4 counter 4): children whose
-    // logical paint slot differs from their cursor slot.
-    let mut moved = 0;
-    for (slot, (_, child)) in slots.into_iter().zip(ordered) {
-        moved += !children[slot].IsSameFragment(child) as u32;
-        children[slot] = child;
-    }
-    if paint_artifact::s7_evidence::Enabled() {
-        paint_artifact::s7_evidence::NoteLogicalChildrenReorder(moved);
-    }
-    children
 }
 
 /// The paint traversal state of one painted occurrence that Chromium keeps
@@ -441,10 +358,10 @@ impl<'n, 'f> PaintObject<'n, 'f> {
     // -----------------------------------------------------------------
 
     /// The painted children of this object in paint order: the fragment
-    /// cursor's children (box children and FragmentItems, BoxFragmentPainter's
-    /// traversal; LogicalPaintChildren), or, for a fixture, the node's
-    /// children. Each walked child paints with this object's contents cull
-    /// rect.
+    /// cursor's children in fragment order (box children and FragmentItems,
+    /// BoxFragmentPainter's PaintBlockChildren / PaintInlineItems traversal),
+    /// or, for a fixture, the node's children. Each walked child paints with
+    /// this object's contents cull rect.
     pub fn Children(self) -> PaintObjectChildren<'n, 'f> {
         let inherited_cull_rect = if self.walk.is_some() {
             self.cull_rect()
@@ -453,7 +370,13 @@ impl<'n, 'f> PaintObject<'n, 'f> {
         };
         let source = match (self.fixture, self.cursor) {
             (Some(node), _) => ChildSource::Nodes(node.children.iter()),
-            (None, Some(cursor)) => ChildSource::Fragments(LogicalPaintChildren(cursor).into_iter()),
+            (None, Some(cursor)) => ChildSource::Fragments(
+                cursor
+                    .Children()
+                    .map(ResolvedFragment::new)
+                    .collect::<Vec<_>>()
+                    .into_iter(),
+            ),
             _ => ChildSource::Fragments(Vec::new().into_iter()),
         };
         PaintObjectChildren {

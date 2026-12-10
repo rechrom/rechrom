@@ -425,7 +425,7 @@ fn WalkPrePaint(
     );
 }
 
-/// S7.0 evidence (S7 local-space design, section 4 counters 2-5): one
+/// S7.0 evidence (S7 local-space design, section 4 counter 2): one
 /// recording's paint-time counters as `Paint.S7.*` instants. Nothing is read
 /// or emitted unless RECHROM_TRACE_S7_EVIDENCE is set.
 fn EmitS7PaintEvidence() {
@@ -435,20 +435,7 @@ fn EmitS7PaintEvidence() {
     browser_tracing::instant(
         "paint_record",
         "Paint.S7.Evidence",
-        &[
-            ("non_drawing_outside_recorder", evidence.non_drawing_appends as f64),
-            ("logical_reordered_lists", evidence.logical_children_reordered_lists as f64),
-            ("logical_moved_children", evidence.logical_children_moved as f64),
-        ],
-    );
-    browser_tracing::instant(
-        "paint_walk",
-        "Paint.S7.OccurrenceShadow",
-        &[
-            ("checks", evidence.occurrence_shadow_checks as f64),
-            ("set_mismatches", evidence.occurrence_shadow_set_mismatches as f64),
-            ("order_mismatches", evidence.occurrence_shadow_order_mismatches as f64),
-        ],
+        &[("non_drawing_outside_recorder", evidence.non_drawing_appends as f64)],
     );
     // One instant per non-drawing Append call site; the text is `file:line`.
     for (site, count) in &evidence.non_drawing_append_sites {
