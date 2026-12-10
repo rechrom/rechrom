@@ -165,6 +165,10 @@ fn main() {
                 // fullscreen element stack (document_fullscreen.idl,
                 // DocumentOrShadowRoot.fullscreenElement).
                 "fullscreenElement", "fullscreenEnabled", "fullscreen",
+                // Document::title / setTitle over the Document's title
+                // element; the setter runs as a `node_binding::NodeRequest`
+                // because it may create and insert that element first.
+                "title",
             ],
             host: &[
                 "queryCommandEnabled",

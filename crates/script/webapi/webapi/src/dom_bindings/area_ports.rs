@@ -242,6 +242,14 @@ impl DOMJavaScriptBindings {
             NodeRequest::CreateEvent { .. } | NodeRequest::ClientRects { .. } => {
                 Self::type_error("Illegal invocation")
             }
+            // Document::setTitle: the title element's creation, insertion
+            // and text, each through the Document's mutation path.
+            NodeRequest::SetTitle { title } => webapi_dom::document::DocumentSetTitle(
+                &self.document,
+                document,
+                &title,
+                &mut |mutation: &DOMMutation| (self.emit_mutation.borrow_mut())(mutation),
+            ),
             request @ (NodeRequest::Write { .. } | NodeRequest::Open | NodeRequest::Close) => {
                 // `PrepareDocumentParserMember` captures the request to run
                 // it after every host borrow is released; a call that was

@@ -417,6 +417,103 @@ pub fn DocumentOpen(
     HostResult::default()
 }
 
+/// Document::setTitle (document.cc) on the Document node `receiver`, the
+/// converted DOMString `title`: under an `<svg>` document element the SVG
+/// `<title>` (created and inserted as its first child when missing) takes
+/// the text (SVGTitleElement::SetText); under an HTML document element the
+/// HTML `<title>` (created and appended to head() when missing; nothing
+/// without a head) takes it (HTMLTitleElement::setText). Each mutation runs
+/// through the Document's mutation path before the next is built.
+pub fn DocumentSetTitle(
+    document: &std::cell::RefCell<dom::DOM>,
+    receiver: u64,
+    title: &HostValue,
+    emit: &mut dyn FnMut(&DOMMutation),
+) -> HostResult {
+    const SVG_NAMESPACE: &str = "http://www.w3.org/2000/svg";
+    let (title_id, create) = {
+        let owner = document.borrow();
+        let d = owner.GetDocument();
+        let Some(index) = d.FindNodeById(receiver) else {
+            return HostResult::default();
+        };
+        let Some(root) = d.DocumentElementOf(index) else {
+            return HostResult::default();
+        };
+        let root_node = d.Node(root);
+        let svg_root = root_node.IsElement("svg", dom::persistent_document::DOMNamespace::kSVG);
+        if !svg_root && root_node.Namespace() != dom::persistent_document::DOMNamespace::kHTML {
+            return HostResult::default();
+        }
+        match d.TitleElementFor(index) {
+            Some(title) => (d.Node(title).Id(), None),
+            None => {
+                // The parent and reference child of the new title element:
+                // the svg root's first child, or head() (document.cc
+                // Document::head: the first HTMLHeadElement child of the
+                // document element).
+                let (parent, before) = if svg_root {
+                    (root_node.Id(), root_node.Children().first().map(|&child| d.Node(child).Id()))
+                } else {
+                    let Some(head) = root_node
+                        .Children()
+                        .iter()
+                        .copied()
+                        .find(|&child| d.Node(child).IsHTMLElement("head"))
+                    else {
+                        return HostResult::default();
+                    };
+                    (d.Node(head).Id(), None)
+                };
+                let created = if svg_root {
+                    CreateNode(
+                        d,
+                        index,
+                        receiver,
+                        "createElementNS",
+                        &[HostValue::String(SVG_NAMESPACE.into()), HostValue::String("title".into())],
+                    )
+                } else {
+                    CreateNode(d, index, receiver, "createElement", &[HostValue::String("title".into())])
+                };
+                let DOMOperation::Mutate { mutation, .. } = created else {
+                    return HostResult::default();
+                };
+                (mutation.child_node_id, Some((mutation, parent, before)))
+            }
+        }
+    };
+    if let Some((creation, parent, before)) = create {
+        emit(&creation);
+        emit(&DOMMutation {
+            mutation_type: if before.is_some() {
+                DOMMutationType::kInsertBefore
+            } else {
+                DOMMutationType::kAppendChild
+            },
+            target_node_id: parent,
+            child_node_id: title_id,
+            before_node_id: before.unwrap_or(0),
+            ..Default::default()
+        });
+    }
+    // HTMLTitleElement::setText / SVGTitleElement::SetText: the element's
+    // children become one Text node with the value (Node::setTextContent).
+    let (text, units) = match title {
+        HostValue::String(text) => (text.clone(), None),
+        HostValue::String16(units) => (String::from_utf16_lossy(units), Some(units.clone())),
+        _ => (String::new(), None),
+    };
+    emit(&DOMMutation {
+        mutation_type: DOMMutationType::kSetTextContent,
+        target_node_id: title_id,
+        value: text,
+        utf16_value: units,
+        ..Default::default()
+    });
+    HostResult::default()
+}
+
 /// Document.close() (document.idl; document.cc:4274-4314) on the frame's
 /// Document `receiver`.
 pub fn DocumentClose(
