@@ -52,7 +52,10 @@ fn svg_presentation_transform_and_fill_reach_document_paint_record() {
         assert!((paths[0].color.red - 0x15 as f32 / 255.0).abs() < 1e-6);
         assert!((paths[0].color.green - 0x91 as f32 / 255.0).abs() < 1e-6);
         assert!((paths[1].color.blue - 0x42 as f32 / 255.0).abs() < 1e-6);
-        assert!(artifact_of(&record).items.iter().any(|item| {
+        // Painters record in local property space; the group transform is the
+        // chunk's transform node, converted into a Concat around its drawings
+        // in the replayed record (PaintChunksToCcLayer::Convert).
+        assert!(record.record.ops().iter().any(|item| {
             item.r#type == paint::artifact::DisplayItemType::kConcat
                 && (item.transform.values[0] - 0.35).abs() < 1e-9
                 && (item.transform.values[12] + 111.5).abs() < 1e-9
@@ -189,9 +192,14 @@ fn svg_user_agent_rules_survive_repeated_isolated_document_lifecycles() {
                     paint::artifact::DocumentPaintArtifactRecord,
                 >(&frame.record)
                 .unwrap();
+                // The conversion emits one Concat per chunk state, the whole
+                // root-to-chunk transform, so the container's viewBox scale
+                // (record width / viewBox width 220) multiplies the group's.
+                let fit = f64::from(record.record_size.width) / 220.0;
                 for (scale, x, y) in [(0.35, 10.0, 20.0), (2.0, 60.0, 40.0)] {
+                    let (scale, x, y) = (scale * fit, x * fit, y * fit);
                     assert!(
-                        artifact_of(&record).items.iter().any(|item| {
+                        record.record.ops().iter().any(|item| {
                             item.r#type == paint::artifact::DisplayItemType::kConcat
                                 && (item.transform.values[0] - scale).abs() < 1e-9
                                 && (item.transform.values[5] - scale).abs() < 1e-9

@@ -1049,12 +1049,18 @@ mod tests {
             false
         });
         let mut dispatched = dispatched.into_iter();
+        // Blink's WebMouseWheelEvent::Coalesce merges a synthetic Began with
+        // the following Changed, keeps Began and sums the deltas
+        // (web_mouse_wheel_event.cc), so both 4 DIP samples dispatch as one.
         let begin = dispatched.next().unwrap();
-        assert!(matches!(begin.input, InputEvent::Wheel(event)
-            if event.phase == WheelPhase::kBegan && event.delta.y == 4.0));
-        let update = dispatched.next().unwrap();
-        assert!(matches!(update.input, InputEvent::Wheel(event)
-            if event.phase == WheelPhase::kChanged && event.delta.y == 4.0));
+        assert!(
+            matches!(&begin.input, InputEvent::Wheel(event)
+                if event.phase == WheelPhase::kBegan && event.delta.y == 8.0),
+            "{:?}",
+            begin.input
+        );
+        assert_eq!(begin.samples, 2);
+        assert!(dispatched.next().is_none());
         assert!(queue.IsEmpty());
         let deadline = state.pending_wheel_end_deadline().unwrap();
         assert!(

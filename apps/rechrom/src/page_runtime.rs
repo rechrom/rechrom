@@ -3613,7 +3613,14 @@ mod queue_tests {
             queue.next(&receiver, None),
             Ok(Command::Input { .. })
         ));
-        assert!(matches!(queue.next(&receiver, None), Ok(Command::Task)));
+        // The transport wake is its own ordinary task (it is never folded into
+        // the queued Task), so both Normal tasks run before Background GC.
+        let normal = [
+            queue.next(&receiver, None).unwrap(),
+            queue.next(&receiver, None).unwrap(),
+        ];
+        assert!(normal.iter().any(|c| matches!(c, Command::Task)));
+        assert!(normal.iter().any(|c| matches!(c, Command::Wake)));
         assert!(matches!(
             queue.next(&receiver, None),
             Ok(Command::CollectLayoutHeap)
