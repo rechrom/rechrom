@@ -234,23 +234,39 @@ pub(crate) fn ReceiveDisplayWork(
     if let Some(message) = pending.pop_front() {
         return Ok(message);
     }
+    //
+    // The batch keeps the order the presentation thread posted in. In Viz the
+    // DisplayScheduler deadline task (display_scheduler.cc
+    // OnBeginFrameDeadline -> Display::DrawAndSwap) and each
+    // CompositorFrameSinkSupport::SubmitCompositorFrame are separate tasks on
+    // the one Viz thread, run in posted order: a frame submitted after the
+    // deadline fired never cancels that draw, it damages the display for the
+    // next deadline. The presentation thread's scheduler has already counted
+    // a posted Submit as this BeginFrame's DrawAndSwap, so dropping it (as an
+    // earlier version did when a Prepare followed it in the same batch) lost
+    // the whole vsync and the next draw jumped two compositor frames.
+    // Only a draw that directly follows another draw, with no surface
+    // submission between them, is redundant: it would aggregate the same
+    // surfaces, so the later BeginFrame's request replaces the earlier one.
     let mut message = receiver.recv()?;
-    let mut submissions = VecDeque::new();
-    let mut draw = None;
-    let mut draws = 0;
-    let mut barrier = None;
+    let mut coalesced = 0usize;
     loop {
         match message {
             DisplayWork::Command(command @ display::Message::Prepare { .. }) => {
-                submissions.push_back(DisplayWork::Command(command));
-                draw = None;
+                pending.push_back(DisplayWork::Command(command));
             }
             DisplayWork::Command(command @ display::Message::Submit { .. }) => {
-                draws += 1;
-                draw = Some(DisplayWork::Command(command));
+                if matches!(
+                    pending.back(),
+                    Some(DisplayWork::Command(display::Message::Submit { .. }))
+                ) {
+                    pending.pop_back();
+                    coalesced += 1;
+                }
+                pending.push_back(DisplayWork::Command(command));
             }
             control => {
-                barrier = Some(control);
+                pending.push_back(control);
                 break;
             }
         }
@@ -259,16 +275,13 @@ pub(crate) fn ReceiveDisplayWork(
             Err(_) => break,
         }
     }
-    if draws > usize::from(draw.is_some()) {
+    if coalesced > 0 {
         browser_tracing::instant(
             "frame",
             "DisplayDrawRequestsCoalesced",
-            &[("requests", (draws - usize::from(draw.is_some())) as f64)],
+            &[("requests", coalesced as f64)],
         );
     }
-    pending.append(&mut submissions);
-    pending.extend(draw);
-    pending.extend(barrier);
     Ok(pending.pop_front().expect("received display work"))
 }
 
