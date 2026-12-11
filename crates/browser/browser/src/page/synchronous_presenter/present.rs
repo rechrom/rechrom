@@ -577,6 +577,7 @@ fn compositor_work_pending_posts_an_owner_turn_until_pump_consumes_it() {
             client,
             CompositorOutput {
                 frame: None,
+                did_not_produce_frame: None,
                 frame_matches_latest_commit: false,
                 input_effects: Vec::new(),
                 needs_begin_frames: false,
@@ -592,6 +593,7 @@ fn compositor_work_pending_posts_an_owner_turn_until_pump_consumes_it() {
             client,
             CompositorOutput {
                 frame: None,
+                did_not_produce_frame: None,
                 frame_matches_latest_commit: false,
                 input_effects: Vec::new(),
                 needs_begin_frames: false,

@@ -44,6 +44,13 @@ pub(crate) type FrameRoutes = Arc<Mutex<BTreeMap<Document, Arc<FrameRoute>>>>;
 pub(crate) struct FrameRoute {
     sender: mpsc::Sender<ImplCommand>,
     visible: Arc<AtomicBool>,
+    document: Document,
+    /// CompositorFrameSinkSupport::client_needs_begin_frame_: the impl
+    /// LayerTreeFrameSink's SetNeedsBeginFrame, written by the Page's impl
+    /// thread after each turn.
+    needs_begin_frame: Arc<AtomicBool>,
+    /// The window-owned Viz sequence (SurfaceManager / DisplayDamageTracker).
+    frames: mpsc::Sender<window_runtime::Command>,
 }
 
 impl FrameRoute {
@@ -55,7 +62,27 @@ impl FrameRoute {
     /// runner. The impl mailbox is that runner's sequenced ingress here; an
     /// extra hop through cc's worker executor introduces a second queue and can
     /// leave a requested BeginMainFrame behind self-posted deadline work.
+    ///
+    /// This is also CompositorFrameSinkSupport::OnBeginFrame: a client that
+    /// needs BeginFrames gets the frame and Viz records that its surface now
+    /// owes damage or an ack for it (SurfaceManager::SurfaceDamageExpected ->
+    /// DisplayDamageTracker::OnSurfaceDamageExpected,
+    /// display_damage_tracker.cc:249-271). The compositor phase of the
+    /// ordered source runs before the display phase, so Viz learns the
+    /// expectation before its DisplayScheduler::OnBeginFrame computes
+    /// HasPendingSurfaces for the same BeginFrame.
     pub(crate) fn begin_frame(&self, frame: BeginFrame) {
+        if self.needs_begin_frame.load(Ordering::Acquire) {
+            let _ = self
+                .frames
+                .send(window_runtime::Command::SurfaceDamageExpected {
+                    document: self.document,
+                    frame_id: viz::BeginFrameId {
+                        source_id: frame.source_id,
+                        sequence_number: frame.sequence_number,
+                    },
+                });
+        }
         let _ = self.sender.send(ImplCommand::Tick(frame));
     }
 }
@@ -677,11 +704,15 @@ pub(crate) fn spawn(params: Params) -> io::Result<Handle> {
         document_sender: doc_sender.clone(),
         impl_sender: impl_sender.clone(),
     };
+    let needs_begin_frame = Arc::new(AtomicBool::new(false));
     params.routes.lock().unwrap().insert(
         document,
         Arc::new(FrameRoute {
             sender: impl_sender.clone(),
             visible: visible.clone(),
+            document,
+            needs_begin_frame: needs_begin_frame.clone(),
+            frames: params.frames.clone(),
         }),
     );
     let impl_reporter = reporter.clone();
@@ -714,6 +745,7 @@ pub(crate) fn spawn(params: Params) -> io::Result<Handle> {
                     impl_frames,
                     impl_events,
                     visual_properties_ack,
+                    needs_begin_frame,
                 )
             }));
             match result {
@@ -1012,6 +1044,9 @@ impl ImplPresentation {
             self.needs_begin_frames = output.needs_begin_frames;
             self.work_pending = output.work_pending;
             self.input_effects.append(&mut output.input_effects);
+            if let Some(frame_id) = output.did_not_produce_frame {
+                self.did_not_produce_frame(frame_id.source_id, frame_id.sequence_number);
+            }
             let Some(frame) = output.frame else {
                 continue;
             };
@@ -1026,6 +1061,23 @@ impl ImplPresentation {
         }
         self.owner_turn_pending |= self.work_pending;
         Ok(submitted)
+    }
+
+    /// LayerTreeFrameSink::DidNotProduceFrame reaching Viz
+    /// (CompositorFrameSinkSupport::DidNotProduceFrame ->
+    /// SurfaceManager::SurfaceModified with a no-damage BeginFrameAck): the
+    /// surface stops being pending for that BeginFrame
+    /// (display_damage_tracker.cc:118-138).
+    fn did_not_produce_frame(&self, source_id: u64, sequence_number: u64) {
+        let _ = self
+            .frames
+            .send(window_runtime::Command::DidNotProduceFrame {
+                document: self.document,
+                frame_id: viz::BeginFrameId {
+                    source_id,
+                    sequence_number,
+                },
+            });
     }
 
     /// The input results accumulated since the last call, sorted for the
@@ -1567,6 +1619,8 @@ fn run_impl(
     // DispatchEventCallback this compositor thread runs).
     events: Arc<dyn Fn(Document, Event) + Send + Sync>,
     visual_properties_ack: Arc<dyn Fn() + Send + Sync>,
+    // The FrameRoute's CompositorFrameSinkSupport::client_needs_begin_frame_.
+    needs_begin_frame: Arc<AtomicBool>,
 ) -> Result<(), RuntimeFailure> {
     let pump_pending = Arc::new(AtomicBool::new(false));
     let pump_generation = Arc::new(AtomicU64::new(0));
@@ -1996,10 +2050,20 @@ fn run_impl(
                 let now = presentation.input_time(frame.frame_time);
                 let output = presentation.gestures.ProgressFling(now, None);
                 presentation.deliver_fling_output(output, &main)?;
-                if presentation.needs_begin_frames {
+                if presentation.needs_begin_frames && presentation.compositor.is_some() {
                     let result = presentation.begin_physical_frame(frame.args)?;
                     presentation.gesture_acks(&result.gesture_acks);
                     presentation.deliver_input_effects(result.effects, &main);
+                } else {
+                    // cc does not observe BeginFrames, so it will neither
+                    // submit nor ack this one. In Chromium the expectation
+                    // and the delivery are one decision on the Viz thread
+                    // (CompositorFrameSinkSupport::OnBeginFrame); here the
+                    // route read the previous turn's SetNeedsBeginFrame, so
+                    // close an expectation it may have posted with a
+                    // no-damage ack instead of leaving the display waiting
+                    // until its regular deadline.
+                    presentation.did_not_produce_frame(frame.source_id, frame.sequence_number);
                 }
                 let _ = presentation.flush_frames()?;
             }
@@ -2139,10 +2203,20 @@ fn run_impl(
         {
             pump_pending.store(false, Ordering::Release);
         }
-        if presentation.needs_begin_frames || presentation.gestures.fling_in_progress() {
+        let wants_begin_frame =
+            presentation.needs_begin_frames || presentation.gestures.fling_in_progress();
+        // LayerTreeFrameSink::SetNeedsBeginFrame reaching
+        // CompositorFrameSinkSupport (client_needs_begin_frame_), which
+        // decides whether Viz expects this surface to answer a BeginFrame.
+        needs_begin_frame.store(
+            presentation.needs_begin_frames && presentation.compositor.is_some(),
+            Ordering::Release,
+        );
+        if wants_begin_frame {
             source.request_begin_frame();
         }
     }
+    needs_begin_frame.store(false, Ordering::Release);
     presentation.stop_impl();
     Ok(())
 }

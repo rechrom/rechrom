@@ -208,6 +208,12 @@ impl<T: Copy> DisplayScheduler<T> {
         self.pending.map(|frame| frame.payload)
     }
 
+    /// `inside_begin_frame_deadline_interval_`: between OnBeginFrame and the
+    /// frame's OnBeginFrameDeadline (display_scheduler.cc:461-484).
+    pub fn InsideBeginFrameDeadlineInterval(&self) -> bool {
+        self.inside_deadline_
+    }
+
     // Source: components/viz/service/display/display_scheduler.cc:151-240
     pub fn SetVisible(&mut self, visible: bool) {
         if self.visible_ == visible {

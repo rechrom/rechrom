@@ -27,8 +27,21 @@ struct SurfaceReadiness {
     local_surface_ids:
         BTreeMap<crate::page_presentation::Document, compositor::frame::LocalSurfaceId>,
     embedder_revisions: BTreeMap<crate::page_presentation::Document, u64>,
+    /// DisplayDamageTracker::surface_states_, per Page producer.
+    begin_frame_states: BTreeMap<crate::page_presentation::Document, SurfaceBeginFrameState>,
+    #[cfg_attr(not(test), allow(dead_code))]
     ready_damage: bool,
     interaction_damage: bool,
+}
+
+/// DisplayDamageTracker::SurfaceBeginFrameState
+/// (components/viz/service/display/display_damage_tracker.h): the last
+/// BeginFrame the producer was sent and the last one it acknowledged, with a
+/// CompositorFrame or with DidNotProduceFrame.
+#[derive(Clone, Copy, Default)]
+struct SurfaceBeginFrameState {
+    last_args: Option<viz::BeginFrameId>,
+    last_ack: Option<viz::BeginFrameId>,
 }
 
 impl SurfaceReadiness {
@@ -56,6 +69,10 @@ impl SurfaceReadiness {
     fn observe(&mut self, message: &display::Message) -> Option<bool> {
         match message {
             display::Message::Scene(scene) => {
+                // DisplayDamageTracker::OnSurfaceMarkedForDestruction: a
+                // destroyed producer is no longer expected to answer.
+                self.begin_frame_states
+                    .retain(|document, _| scene.live_documents.contains(document));
                 self.scene = Some(scene.clone());
                 // A tab switch normally selects an already submitted Surface.
                 // Treat that retained surface as ready immediately, including
@@ -170,6 +187,9 @@ impl SurfaceReadiness {
         })
     }
 
+    // Undrawn damage is no longer a scheduling input: a producer is pending
+    // only while it owes the current BeginFrame (has_pending_surfaces).
+    #[cfg(test)]
     fn has_ready_damage(&self) -> bool {
         self.ready_damage
     }
@@ -182,6 +202,72 @@ impl SurfaceReadiness {
         self.ready_damage = false;
         self.interaction_damage = false;
     }
+
+    /// DisplayDamageTracker::OnSurfaceDamageExpected
+    /// (display_damage_tracker.cc:249-271), reached from
+    /// CompositorFrameSinkSupport::OnBeginFrame through
+    /// SurfaceManager::SurfaceDamageExpected.
+    fn surface_damage_expected(
+        &mut self,
+        document: crate::page_presentation::Document,
+        frame_id: viz::BeginFrameId,
+    ) {
+        self.begin_frame_states
+            .entry(document)
+            .or_default()
+            .last_args = Some(frame_id);
+    }
+
+    /// The BeginFrameAck half of DisplayDamageTracker::ProcessSurfaceDamage
+    /// (display_damage_tracker.cc:118-132): a submitted CompositorFrame or a
+    /// DidNotProduceFrame acknowledges its BeginFrame. Stray acks for a prior
+    /// BeginFrame never replace a newer one. Returns whether the ack was
+    /// recorded (Chromium's `valid_ack`).
+    fn surface_acked(
+        &mut self,
+        document: crate::page_presentation::Document,
+        frame_id: viz::BeginFrameId,
+    ) -> bool {
+        if !frame_id.IsSequenceValid() {
+            return false;
+        }
+        let Some(state) = self.begin_frame_states.get_mut(&document) else {
+            return false;
+        };
+        // BeginFrameId::IsNextInSequenceTo (begin_frame_args.cc): the stored
+        // ack is from the same source and later than this one.
+        if state.last_ack.is_some_and(|last| {
+            last.source_id == frame_id.source_id && last.sequence_number > frame_id.sequence_number
+        }) {
+            return false;
+        }
+        state.last_ack = Some(frame_id);
+        true
+    }
+
+    /// DisplayDamageTracker::HasPendingSurfaces
+    /// (display_damage_tracker.cc:150-185): a producer that was sent the
+    /// current BeginFrame and has neither submitted for it nor acknowledged it
+    /// keeps the DisplayScheduler in its regular deadline.
+    /// Its third exemption, Surface::HasUnackedActiveFrame, covers producers
+    /// throttled on CompositorFrameAck; a Page producer is never throttled by
+    /// Viz (ImplPresentation::accept_output acknowledges each submission
+    /// itself), so the exemption never applies here.
+    fn has_pending_begin_frame_surfaces(&self, current: viz::BeginFrameId) -> bool {
+        current.IsSequenceValid()
+            && self.begin_frame_states.values().any(|state| {
+                state.last_args == Some(current) && state.last_ack != Some(current)
+            })
+    }
+
+    /// The DisplayScheduler's `has_pending_surfaces_` input. Besides the
+    /// producers that still owe the current BeginFrame, a Scene whose placed
+    /// surfaces are not all drawable yet (no fallback, or a different
+    /// browser-owned revision) waits as Chromium waits for a missing root
+    /// frame.
+    fn has_pending_surfaces(&self, current: viz::BeginFrameId) -> bool {
+        !self.all_placed_surfaces_available() || self.has_pending_begin_frame_surfaces(current)
+    }
 }
 
 pub(crate) enum Command {
@@ -189,6 +275,18 @@ pub(crate) enum Command {
     Tick(BeginFrame),
     SwapStarted,
     Ack(u64),
+    /// SurfaceManager::SurfaceDamageExpected: a Page producer that needs
+    /// BeginFrames was sent this one (CompositorFrameSinkSupport::OnBeginFrame).
+    SurfaceDamageExpected {
+        document: crate::page_presentation::Document,
+        frame_id: viz::BeginFrameId,
+    },
+    /// CompositorFrameSinkSupport::DidNotProduceFrame: the producer
+    /// acknowledged this BeginFrame without a CompositorFrame.
+    DidNotProduceFrame {
+        document: crate::page_presentation::Document,
+        frame_id: viz::BeginFrameId,
+    },
 }
 pub(crate) fn spawn(
     config: Config,
@@ -389,6 +487,8 @@ fn run(
     // Display share physical BeginFrameIds and the typed swap ACK path below.
     let mut scheduler = viz::DisplayScheduler::new(viz::PendingSwapParams::default(), false, true);
     let mut surfaces = SurfaceReadiness::default();
+    // DisplayScheduler::current_begin_frame_args_ (its frame id).
+    let mut current_begin_frame = viz::BeginFrameId::default();
     loop {
         let timeout = scheduler
             .NextDeadline()
@@ -401,19 +501,48 @@ fn run(
                 dispatch(DisplayWork::Command(display::Message::Stop))?;
                 return Ok(());
             }
+            Ok(Command::SurfaceDamageExpected { document, frame_id }) => {
+                surfaces.surface_damage_expected(document, frame_id);
+                // DisplayDamageTracker::NotifyPendingSurfacesChanged ->
+                // DisplayScheduler::OnPendingSurfacesChanged. Outside a
+                // deadline interval the next OnBeginFrame recomputes it.
+                scheduler.OnPendingSurfacesChanged(surfaces.has_pending_surfaces(current_begin_frame));
+            }
+            Ok(Command::DidNotProduceFrame { document, frame_id }) => {
+                // ProcessSurfaceDamage without display damage: a valid ack
+                // only notifies pending surfaces changed
+                // (display_damage_tracker.cc:134-138).
+                if surfaces.surface_acked(document, frame_id) {
+                    scheduler
+                        .OnPendingSurfacesChanged(surfaces.has_pending_surfaces(current_begin_frame));
+                }
+            }
             Ok(Command::Display(message)) => {
                 let all_surfaces_ready = surfaces.observe(&message);
-                let damage_frame_id = match &message {
+                let (damage_frame_id, acked) = match &message {
                     display::Message::Prepare { submitted } => {
                         let frame_id = submitted.frame.frame.metadata.begin_frame_ack.frame_id;
-                        viz::BeginFrameId {
+                        let frame_id = viz::BeginFrameId {
                             source_id: frame_id.source_id,
                             sequence_number: frame_id.sequence_number,
-                        }
+                        };
+                        // The submitted frame's BeginFrameAck ends the
+                        // producer's pending state for that BeginFrame
+                        // (DisplayDamageTracker::ProcessSurfaceDamage).
+                        let acked =
+                            surfaces.surface_acked(submitted.provenance.document, frame_id);
+                        (frame_id, acked)
                     }
-                    _ => viz::BeginFrameId::default(),
+                    _ => (viz::BeginFrameId::default(), false),
                 };
                 dispatch(DisplayWork::Command(message))?;
+                if all_surfaces_ready.is_none() && acked {
+                    // A frame that does not damage this display still
+                    // acknowledges its BeginFrame
+                    // (display_damage_tracker.cc:134-138).
+                    scheduler
+                        .OnPendingSurfacesChanged(surfaces.has_pending_surfaces(current_begin_frame));
+                }
                 if let Some(all_surfaces_ready) = all_surfaces_ready {
                     // Damage after a completed deadline belongs to the next
                     // scheduler opportunity. Chromium's optional previous-frame
@@ -430,12 +559,28 @@ fn run(
                     // display draw deadline and missing Core Animation's latch.
                     // is_handling_interaction is aggregate display-frame state.
                     // A previous-size fallback satisfies the desktop resize
-                    // deadline. Only missing required surfaces or a different
-                    // browser-owned tab revision keep this root pending.
-                    if all_surfaces_ready && surfaces.has_interaction_damage() {
+                    // deadline. Missing required surfaces, a different
+                    // browser-owned tab revision, or a producer that still
+                    // owes the current BeginFrame keep this root pending.
+                    //
+                    // Interaction damage only bypasses pending producers for
+                    // the display frame whose deadline interval it arrived in.
+                    // Damage that arrives after that frame's deadline has
+                    // already run (DidFinishFrame) is late damage for the
+                    // previous frame: it must not make the next BeginFrame
+                    // immediate before the producers that were just sent that
+                    // BeginFrame answer it, otherwise every later frame is
+                    // drawn one vsync after the BeginFrame that produced it.
+                    if all_surfaces_ready
+                        && surfaces.has_interaction_damage()
+                        && scheduler.InsideBeginFrameDeadlineInterval()
+                    {
                         scheduler.SetDamageDueToInteraction(true);
                     }
-                    scheduler.OnPendingSurfacesChanged(!all_surfaces_ready);
+                    scheduler.OnPendingSurfacesChanged(
+                        !all_surfaces_ready
+                            || surfaces.has_pending_begin_frame_surfaces(current_begin_frame),
+                    );
                     if let Some(frame) = scheduler.OnDisplayDamaged(damage_frame_id, Instant::now())
                     {
                         surfaces.did_schedule_draw();
@@ -447,13 +592,14 @@ fn run(
                 }
             }
             Ok(Command::Tick(frame)) => {
+                current_begin_frame = viz::BeginFrameId {
+                    source_id: frame.source_id,
+                    sequence_number: frame.sequence_number,
+                };
                 if let Some(previous) = scheduler.BeginFrame(
                     frame,
                     viz::FrameTiming {
-                        frame_id: viz::BeginFrameId {
-                            source_id: frame.source_id,
-                            sequence_number: frame.sequence_number,
-                        },
+                        frame_id: current_begin_frame,
                         frame_time: frame.frame_time,
                         interval: frame.interval,
                         source_deadline: frame.deadline,
@@ -463,14 +609,22 @@ fn run(
                         frame: previous.Payload(),
                     }))?;
                 }
-                // The physical source has already dispatched this BeginFrame
-                // to Page compositors. Keep Viz in regular-deadline mode until
-                // a Page surface arrives; if none does, the deadline still
-                // aggregates the previously submitted surfaces.
-                if surfaces.has_ready_damage() && surfaces.has_interaction_damage() {
-                    scheduler.SetDamageDueToInteraction(true);
-                }
-                scheduler.OnPendingSurfacesChanged(!surfaces.has_ready_damage());
+                // DisplayScheduler::OnBeginFrameContinuation ->
+                // UpdateHasPendingSurfaces (display_scheduler.cc:461-484) and
+                // DesiredBeginFrameDeadlineMode (display_scheduler.cc:717-770).
+                // The ordered source ran the compositor phase first, so every
+                // Page producer sent this BeginFrame has already posted its
+                // SurfaceDamageExpected ahead of this Tick. While one of them
+                // owes it a frame or an ack the deadline is regular; its
+                // submission (or DidNotProduceFrame) then reschedules the
+                // deadline to immediate, so the frame produced for this
+                // BeginFrame is drawn in this interval. With nothing pending
+                // the deadline is immediate. Undrawn damage that arrived after
+                // the previous deadline no longer selects the immediate
+                // deadline by itself, and its interaction state stays with the
+                // finished display frame (see the Prepare arm above).
+                surfaces.interaction_damage = false;
+                scheduler.OnPendingSurfacesChanged(surfaces.has_pending_surfaces(current_begin_frame));
                 let pending = scheduler.PendingFrame().unwrap();
                 scheduler.MarkPrepared(pending, true);
             }
@@ -497,6 +651,34 @@ mod tests {
         engine::Viewport,
         page_presentation::{DeviceRect, Placement, Scene},
     };
+
+    #[test]
+    fn producer_is_pending_until_it_answers_the_current_begin_frame() {
+        let content = (1, 1);
+        let frame = |sequence_number| viz::BeginFrameId {
+            source_id: 1,
+            sequence_number,
+        };
+        let mut state = SurfaceReadiness::default();
+        // Never sent a BeginFrame: not pending.
+        assert!(!state.has_pending_begin_frame_surfaces(frame(5)));
+        state.surface_damage_expected(content, frame(5));
+        assert!(state.has_pending_begin_frame_surfaces(frame(5)));
+        // A stale ack for an earlier BeginFrame does not answer this one.
+        assert!(state.surface_acked(content, frame(4)));
+        assert!(state.has_pending_begin_frame_surfaces(frame(5)));
+        // Its CompositorFrame (or DidNotProduceFrame) for this BeginFrame does.
+        assert!(state.surface_acked(content, frame(5)));
+        assert!(!state.has_pending_begin_frame_surfaces(frame(5)));
+        // An older ack never replaces the newer one.
+        assert!(!state.surface_acked(content, frame(4)));
+        assert!(!state.has_pending_begin_frame_surfaces(frame(5)));
+        // The next BeginFrame makes it pending again; an expectation for a
+        // later BeginFrame does not hold the current one.
+        state.surface_damage_expected(content, frame(6));
+        assert!(state.has_pending_begin_frame_surfaces(frame(6)));
+        assert!(!state.has_pending_begin_frame_surfaces(frame(5)));
+    }
 
     #[test]
     fn resize_damage_uses_available_fallback_surfaces() {

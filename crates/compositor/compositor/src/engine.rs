@@ -14,6 +14,7 @@ pub use layerize_commit::paint_holding::{
 pub use crate::runtime::metadata::FrameTimingDetails as CompositorFrameTimingDetails;
 pub use layerize_commit::proxy::CompositorEmbedderNotification;
 use compositor_scheduler::begin_frame::BeginFrameArgs;
+use compositor_scheduler::begin_frame::BeginFrameId;
 use layerize_commit::geometry::PointF;
 use layerize_commit::geometry::Vector2dF;
 use compositor_input::input_types::ElementId;
@@ -213,6 +214,16 @@ pub enum CompositorInputEffect {
 /// of an input call (`input_effects`).
 pub struct CompositorOutput {
     pub frame: Option<CompositorFrameSubmission>,
+    /// The other half of the LayerTreeFrameSink: the BeginFrame that cc's
+    /// Scheduler acknowledged without a frame
+    /// (cc/scheduler/scheduler.cc SendDidNotProduceFrame ->
+    /// LayerTreeHostImpl::DidNotProduceFrame ->
+    /// LayerTreeFrameSink::DidNotProduceFrame). The frame sink lives on the
+    /// impl thread in Chromium, so the ack goes straight to Viz
+    /// (CompositorFrameSinkSupport::DidNotProduceFrame), where it ends the
+    /// surface's pending state for that BeginFrame
+    /// (DisplayDamageTracker::ProcessSurfaceDamage).
+    pub did_not_produce_frame: Option<BeginFrameId>,
     /// The frame was drawn from the source frame consumed by the most recent
     /// Scheduler COMMIT. This is false for an old active-tree frame submitted
     /// just before a newly committed pending tree activates in the same turn.

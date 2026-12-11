@@ -52,6 +52,9 @@ pub(crate) struct EngineAssembly {
     lifecycle: HostLifecycleEffects,
     scheduler_effects: SchedulerEffects,
     needs_begin_frames: bool,
+    /// LayerTreeFrameSink::DidNotProduceFrame's ack, returned to the frame
+    /// sink owner with this turn's output (`CompositorOutput`).
+    did_not_produce_frame: Option<compositor_scheduler::begin_frame::BeginFrameId>,
     deferred: Option<HostLifecycleEffect>,
     resource_effects: ResourceEffects,
     latency_monitors: super::latency_info_swap_promise_monitor::LatencyMonitorRegistry,
@@ -131,6 +134,7 @@ impl EngineAssembly {
             lifecycle,
             scheduler_effects,
             needs_begin_frames: false,
+            did_not_produce_frame: None,
             deferred: None,
             resource_effects,
             latency_monitors,
@@ -506,6 +510,7 @@ impl EngineAssembly {
                         .push(CompositorInputEffect::WheelDisposition { compositor_owned });
                     return Ok(CompositorOutput {
                         frame: None,
+                        did_not_produce_frame: None,
                         frame_matches_latest_commit: false,
                         input_effects: std::mem::take(&mut self.core.input_effects),
                         needs_begin_frames: true,
@@ -794,6 +799,7 @@ impl EngineAssembly {
         //         cc/trees/proxy_impl.cc SetNeedsRedrawOnImplThread.
         Ok(CompositorOutput {
             frame: None,
+            did_not_produce_frame: None,
             frame_matches_latest_commit: false,
             input_effects: effects,
             needs_begin_frames: true,
@@ -910,11 +916,24 @@ impl EngineAssembly {
                 self.latency_monitors.Remove(id);
             }
 
-            EngineTask::DidNotProduceFrame { ack, reason } => self.core.proxy_impl.PostToMain(
-                ImplToMain::EmbedderNotification(
+            EngineTask::DidNotProduceFrame { ack, reason } => {
+                // LayerTreeFrameSink::DidNotProduceFrame: the impl-thread
+                // frame sink sends the ack to Viz
+                // (cc/mojo_embedder/async_layer_tree_frame_sink.cc
+                // DidNotProduceFrame -> CompositorFrameSinkSupport::
+                // DidNotProduceFrame), so the display stops waiting for this
+                // surface. The newest ack wins; Viz ignores stale ones
+                // (display_damage_tracker.cc:118-132).
+                if self
+                    .did_not_produce_frame
+                    .is_none_or(|previous| previous.sequence_number <= ack.frame_id.sequence_number)
+                {
+                    self.did_not_produce_frame = Some(ack.frame_id);
+                }
+                self.core.proxy_impl.PostToMain(ImplToMain::EmbedderNotification(
                     CompositorEmbedderNotification::FrameNotProduced { ack, reason },
-                ),
-            ),
+                ))
+            }
             // ProxyImpl -> ProxyMain::DidChangeBeginFrameSourcePaused.
             EngineTask::BeginFrameSourcePaused { paused } => self
                 .core
@@ -1399,6 +1418,7 @@ impl EngineAssembly {
         let (frame, frame_matches_latest_commit) = self.core.TakeFrame();
         Ok(CompositorOutput {
             frame,
+            did_not_produce_frame: self.did_not_produce_frame.take(),
             frame_matches_latest_commit,
             input_effects: effects,
             needs_begin_frames: self.needs_begin_frames,
@@ -1450,6 +1470,7 @@ impl EngineAssembly {
         self.core.input_effects.push(effect);
         CompositorOutput {
             frame: None,
+            did_not_produce_frame: None,
             frame_matches_latest_commit: false,
             input_effects: std::mem::take(&mut self.core.input_effects),
             needs_begin_frames: self.needs_begin_frames,

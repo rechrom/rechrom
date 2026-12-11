@@ -25,6 +25,7 @@ impl EngineAssembly {
             // pending main-thread hit test and this deferred dispatch finish.
             return Ok(CompositorOutput {
                 frame: None,
+                did_not_produce_frame: None,
                 frame_matches_latest_commit: false,
                 input_effects: std::mem::take(&mut self.core.input_effects),
                 needs_begin_frames: self.needs_begin_frames,
@@ -295,6 +296,7 @@ impl EngineAssembly {
         let mut effects = std::mem::take(&mut self.core.input_effects);
         Ok(CompositorOutput {
             frame: None,
+            did_not_produce_frame: None,
             frame_matches_latest_commit: false,
             input_effects: effects,
             needs_begin_frames: true,
