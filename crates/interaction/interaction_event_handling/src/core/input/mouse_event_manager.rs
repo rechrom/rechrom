@@ -83,6 +83,10 @@ pub trait MouseRemovalNodeRelations {
     fn ParentNode(&self, node: &EventTargetRef) -> Option<EventTargetRef>;
     fn ParentOrShadowHostElement(&self, node: &EventTargetRef) -> Option<EventTargetRef>;
     fn IsElement(&self, node: &EventTargetRef) -> bool;
+    /// Node::IsPseudoElement, read through the relations' Document: the
+    /// removal callbacks run while the DOM owner is mutably borrowed, so
+    /// `EventTarget::IsPseudoElement` (which reborrows it) must not be used.
+    fn IsPseudoElement(&self, node: &EventTargetRef) -> bool;
     fn IsShadowIncludingInclusiveAncestorOf(
         &self,
         ancestor: &EventTargetRef,
@@ -100,6 +104,9 @@ impl MouseRemovalNodeRelations for DomEventTargets {
     }
     fn IsElement(&self, node: &EventTargetRef) -> bool {
         DomEventTargets::IsElement(self, node)
+    }
+    fn IsPseudoElement(&self, node: &EventTargetRef) -> bool {
+        DomEventTargets::IsPseudoElement(self, node)
     }
     fn IsShadowIncludingInclusiveAncestorOf(
         &self,
@@ -858,14 +865,14 @@ impl MouseEventManager {
         for field in [&self.mousedown_element_, &self.mouse_press_node_] {
             let target = field.borrow().clone();
             if target.as_ref().is_some_and(|node| {
-                node.IsPseudoElement() && nodes.IsShadowIncludingInclusiveAncestorOf(pseudo, node)
+                nodes.IsPseudoElement(node) && nodes.IsShadowIncludingInclusiveAncestorOf(pseudo, node)
             }) {
                 field.replace(parent.clone());
             }
         }
         let target = self.GetElementUnderMouse();
         if target.as_ref().is_some_and(|node| {
-            node.IsPseudoElement() && nodes.IsShadowIncludingInclusiveAncestorOf(pseudo, node)
+            nodes.IsPseudoElement(node) && nodes.IsShadowIncludingInclusiveAncestorOf(pseudo, node)
         }) {
             self.element_under_mouse_.replace(parent);
             if boundary_event_dispatch_tracks_node_removal {
@@ -893,7 +900,7 @@ impl MouseEventManager {
         };
         let down = self.mousedown_element_.borrow().clone();
         if down.as_ref().is_some_and(affected) {
-            self.mousedown_element_.replace(if node.IsPseudoElement() {
+            self.mousedown_element_.replace(if nodes.IsPseudoElement(node) {
                 nodes.ParentOrShadowHostElement(node)
             } else {
                 None
