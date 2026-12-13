@@ -374,6 +374,25 @@ impl Page {
                 }
             }
             let input_done = profile.map(|start| start.elapsed());
+            // PageAnimator::ServiceScriptedAnimations step 7 (page_animator.cc:
+            // 248-254): Document::FlushAutofocusCandidates, before the
+            // animation frame callbacks. EnqueueAutofocus queues on the
+            // top-level Document (element.cc:617-621), the local root's.
+            {
+                let _trace = browser_tracing::span("lifecycle", "Page.FlushAutofocusCandidates");
+                let root = self.state.FrameTree().root;
+                let result = self.state.WithFrameTurn(root, |engine, document, script| {
+                    engine.Apply(
+                        root,
+                        interaction::mutation::InteractionMutation::FlushAutofocusCandidates,
+                        interaction::mutation::TurnScope::Document(document).WithScript(script),
+                    )
+                });
+                match result {
+                    None | Some(Ok(_)) | Some(Err(interaction::output::InteractionError::DetachedFrame)) => {}
+                    Some(Err(error)) => return Err(io::Error::other(error)),
+                }
+            }
             for frame in &frames {
                 let Some(doc) = frame.CurrentDocument() else {
                     continue;

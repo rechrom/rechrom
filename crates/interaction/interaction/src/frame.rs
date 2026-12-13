@@ -1794,6 +1794,67 @@ impl<'a> Interaction<'a> {
             }
         }
     }
+    /// Document::FlushAutofocusCandidates (document.cc:9222-9340) of this
+    /// frame's top-level Document (`InteractionMutation::
+    /// FlushAutofocusCandidates`).
+    pub(crate) fn FlushAutofocusCandidates(&self, document: &InteractionDocument) {
+        use interaction_focus::core::dom::focus_params::FocusParams;
+        use interaction_focus::core::page::focus_navigation::FocusNavigationNode;
+        // 1., 3.: a processed Document or no candidates.
+        if !document.borrow().GetDocument().HasUnprocessedAutofocusCandidates() {
+            return;
+        }
+        // 4.: a focused element or a URL fragment target (CssTarget)
+        // empties the candidates and sets the processed flag.
+        let focused = self.units.state.borrow().focused_element.is_some();
+        if focused || document.borrow().GetDocument().CssTarget().is_some() {
+            document.borrow_mut().GetDocumentMut().FinalizeAutofocus();
+            return;
+        }
+        let Some(navigation) = self.units.focus.Navigation() else {
+            return;
+        };
+        let focus_document = navigation.Document();
+        // 5.: while candidates is not empty.
+        loop {
+            let candidate = {
+                let owner = document.borrow();
+                let tree = owner.GetDocument();
+                let Some(candidate) = tree.FirstAutofocusCandidate() else {
+                    return;
+                };
+                // 5.5: a script-blocking (render-blocking) style sheet keeps
+                // the candidates for a later flush.
+                if !tree.HaveRenderBlockingStylesheetsLoaded() {
+                    return;
+                }
+                candidate
+            };
+            // 5.6.
+            document.borrow_mut().GetDocumentMut().RemoveFirstAutofocusCandidate();
+            // 10.: Document::UpdateStyleAndLayoutTree, then the focusable
+            // area (the element itself when it is focusable).
+            focus_document.UpdateStyleAndLayoutForFocus();
+            let target = focus_document.ElementForNode(candidate).filter(|element| {
+                focus_document
+                    .FocusNavigation()
+                    .IsFocusable(FocusNavigationNode(element.Id()))
+            });
+            // 11.: empty candidates, set the processed flag, run the
+            // focusing steps for the element.
+            if let Some(element) = target {
+                document.borrow_mut().GetDocumentMut().FinalizeAutofocus();
+                let _emit_state = self.ExitGuard();
+                let dispatcher = self.Dispatcher(document, None);
+                let scope = interaction_focus::core::page::focus_controller::FocusDispatchScope {
+                    focus_events: Some(&dispatcher),
+                    ..Default::default()
+                };
+                focus_document.FocusElement(element, &FocusParams::default(), &scope);
+                return;
+            }
+        }
+    }
     pub fn DispatchSimulatedClickFromScript(&self, target: u64, document: &InteractionDocument) {
         use interaction_event_dispatch::core::dom::events::simulated_click_options::SimulatedClickCreationScope;
         let _emit_state = self.ExitGuard();

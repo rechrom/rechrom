@@ -114,6 +114,11 @@ pub enum InteractionMutation<'m> {
         node: u64,
         among_children_only: bool,
     },
+    /// Document::FlushAutofocusCandidates (document.cc:9222-9340) of a
+    /// top-level Document, run by PageAnimator::ServiceScriptedAnimations
+    /// step 7 before the animation frame callbacks (page_animator.cc:
+    /// 248-252).
+    FlushAutofocusCandidates,
     /// MenuListSelectType::UpdateTextStyleAndContent, which
     /// HTMLSelectElement runs when its options or style change
     /// (html_select_element.cc:203).

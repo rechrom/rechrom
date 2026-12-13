@@ -55,6 +55,49 @@ impl PersistentDocument {
         self.popup_lifecycle_state.autofocus_candidates.clear();
         self.popup_lifecycle_state.autofocus_processed_flag = true;
     }
+    // Source: element.cc:566-622 EnqueueAutofocus, run by Element::
+    // InsertedInto for a connected element (element.cc:4264-4265): an
+    // autofocusable (HTML or SVG element with the autofocus attribute,
+    // Element::IsAutofocusable, element.cc:9019-9024) element of a Document
+    // with a browsing context becomes a candidate. Rechrom keeps the list on
+    // the element's own Document; the Page flushes the main frame's
+    // (step 6's topDocument for a main-frame element).
+    pub(crate) fn EnqueueAutofocus(&mut self, element: usize) {
+        let node = &self.arena[element];
+        if !matches!(node.Namespace(), DOMNamespace::kHTML | DOMNamespace::kSVG)
+            || node.FindAttribute("autofocus").is_none()
+            || !self.IsActive()
+        {
+            return;
+        }
+        let id = node.Id();
+        self.EnqueueAutofocusCandidate(id);
+    }
+    // Source: document.cc:9204-9216 Document::EnqueueAutofocusCandidate.
+    fn EnqueueAutofocusCandidate(&mut self, id: u64) {
+        let state = &mut self.popup_lifecycle_state;
+        if state.autofocus_processed_flag {
+            return;
+        }
+        state.autofocus_candidates.retain(|candidate| *candidate != id);
+        state.autofocus_candidates.push(id);
+    }
+    // Source: document.cc:9223-9230 (steps 1 and 3 of
+    // Document::FlushAutofocusCandidates).
+    pub fn HasUnprocessedAutofocusCandidates(&self) -> bool {
+        !self.popup_lifecycle_state.autofocus_processed_flag
+            && !self.popup_lifecycle_state.autofocus_candidates.is_empty()
+    }
+    // Source: document.cc:9262 candidates[0].
+    pub fn FirstAutofocusCandidate(&self) -> Option<u64> {
+        self.popup_lifecycle_state.autofocus_candidates.first().copied()
+    }
+    // Source: document.cc:9295 (step 5.6) "Remove element from candidates".
+    pub fn RemoveFirstAutofocusCandidate(&mut self) {
+        if !self.popup_lifecycle_state.autofocus_candidates.is_empty() {
+            self.popup_lifecycle_state.autofocus_candidates.remove(0);
+        }
+    }
     // Source: TreeScope::AdjustedFocusedElement, using the canonical shadow
     // host/TreeScope relations rather than a second focus model.
     pub fn PopupAdjustedFocusedElement(&self, id: u64) -> Option<usize> {
