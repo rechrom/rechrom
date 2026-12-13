@@ -22,7 +22,11 @@
 //
 //   node tools/site_journey.mjs --rechrom <rechrom.exe> --sites tools/site_journey_sites.json \
 //     --out <dir> [--only id[,id]] [--max-clicks 10] [--runs 2] [--edge <msedge.exe>] \
-//     [--edge-only] [--report-only] [--pixel-threshold 0.002]
+//     [--edge-only] [--report-only] [--recompare] [--pixel-threshold 0.002]
+//
+// --recompare rebuilds each site's result.json from its saved runs.json.gz and
+// screenshots without launching a browser; --report-only rewrites only the
+// aggregated report.
 //
 // Output: <out>/<site>/<step>_{rechrom,edge,edge2,diff}.png, <out>/<site>/result.json,
 // <out>/report.json and <out>/report.html (aggregated over every site of the
@@ -30,6 +34,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import zlib from "node:zlib";
 import {
   sleep, pressKey, evaluateRetry, RechromDriver, EdgeDriver, decodePng, diffMask, pixelDiff, DEFAULT_EDGE,
 } from "./browser_drivers.mjs";
@@ -38,7 +43,7 @@ import {
 
 function parseArgs(argv) {
   const args = { width: 1280, height: 720, only: null, maxClicks: 10, runs: 2, edge: DEFAULT_EDGE,
-    edgeOnly: false, reportOnly: false, pixelThreshold: 0.002, boxCap: 3000 };
+    edgeOnly: false, reportOnly: false, recompare: false, pixelThreshold: 0.002, boxCap: 3000 };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const next = () => argv[++i];
@@ -54,12 +59,13 @@ function parseArgs(argv) {
     else if (a === "--pixel-threshold") args.pixelThreshold = Number(next());
     else if (a === "--edge-only") args.edgeOnly = true;
     else if (a === "--report-only") args.reportOnly = true;
+    else if (a === "--recompare") args.recompare = true;
     else throw new Error(`unknown argument ${a}`);
   }
   if (!args.sites || !args.out) {
     throw new Error("usage: site_journey.mjs --rechrom EXE --sites FILE --out DIR [--only id] [--max-clicks 10] [--runs 2]");
   }
-  if (!args.rechrom && !args.edgeOnly && !args.reportOnly) throw new Error("--rechrom is required");
+  if (!args.rechrom && !args.edgeOnly && !args.reportOnly && !args.recompare) throw new Error("--rechrom is required");
   return args;
 }
 
@@ -77,8 +83,8 @@ const PAGE_LIB = String.raw`
   if (window.__sj) return;
   const VW = innerWidth, VH = innerHeight;
   const errors = [];
-  addEventListener("error", e => { errors.push(String(e.message || (e.error && e.error.message) || "error").slice(0, 300)); }, true);
-  addEventListener("unhandledrejection", e => {
+  window.addEventListener("error", e => { errors.push(String(e.message || (e.error && e.error.message) || "error").slice(0, 300)); }, true);
+  window.addEventListener("unhandledrejection", e => {
     const r = e.reason;
     errors.push(("unhandledrejection: " + String(r && r.message || r)).slice(0, 300));
   });
@@ -192,7 +198,7 @@ const PAGE_LIB = String.raw`
     // Engine without Element.scrollIntoView: centre it with a window scroll
     // (nested scrollers are not scrolled).
     const r = e.getBoundingClientRect();
-    scrollTo(Math.max(0, scrollX + r.left + r.width / 2 - VW / 2), Math.max(0, scrollY + r.top + r.height / 2 - VH / 2));
+    window.scrollTo(Math.max(0, scrollX + r.left + r.width / 2 - VW / 2), Math.max(0, scrollY + r.top + r.height / 2 - VH / 2));
     return { found: true, scroll: "unsupported:scrollIntoView" };
   }
   function target(k) {
@@ -281,7 +287,7 @@ async function ensureLib(d) {
 
 async function settle(d, maxMs = 3000) {
   try {
-    await d.run("window.__sjRaf=0;requestAnimationFrame(function(){requestAnimationFrame(function(){window.__sjRaf=1;});})");
+    await d.run("window.__sjRaf=0;window.requestAnimationFrame(function(){window.requestAnimationFrame(function(){window.__sjRaf=1;});})");
     const deadline = Date.now() + 1000;
     while (Date.now() < deadline) {
       if (await d.evaluate("window.__sjRaf===1")) break;
@@ -347,6 +353,10 @@ class Crash extends Error {}
 
 function classifyFailure(d, e) {
   if (d.crashed()) return new Crash(`process exited ${JSON.stringify(d.exitInfo())}`);
+  // Rechrom terminates a Page whose document, compositor or raster producer
+  // failed (AGENTS.md 1.5 PageError); every later call reports it.
+  const stopped = /Page \d+\/\d+ stopped[^\n]*/.exec(String(e.message));
+  if (stopped) return new Crash(`page stopped: ${stopped[0].slice(0, 300)}`);
   if (/\/api .* timeout|Runtime\.evaluate timeout|captureScreenshot timeout/i.test(String(e.message))) {
     return new Crash(`hang: ${e.message}`);
   }
@@ -435,6 +445,7 @@ async function runJourney(d, site, plan, label, siteDir, args) {
       const cinfo = { key: c.key, label: c.label };
       await ensureLib(d);
       const pre = await evaluateRetry(d, "window.__sj.sig()");
+      cinfo.pre = JSON.parse(pre);
       const k = JSON.stringify(c.key);
       const p = await evaluateRetry(d, `window.__sj.prepare(${k})`);
       cinfo.found = p.found; cinfo.scroll = p.scroll;
@@ -537,13 +548,22 @@ async function runJourney(d, site, plan, label, siteDir, args) {
 }
 
 async function runBrowser(kind, label, site, plan, siteDir, args) {
-  const d = kind === "rechrom"
+  const make = () => (kind === "rechrom"
     ? new RechromDriver(path.resolve(args.rechrom), args.width, args.height, siteDir, label, { apiTimeoutMs: 25000 })
-    : new EdgeDriver(args.edge, args.width, args.height, siteDir, label, { disableSmoothScrolling: true, collectErrors: true });
+    : new EdgeDriver(args.edge, args.width, args.height, siteDir, label, { disableSmoothScrolling: true, collectErrors: true }));
+  let d = make();
   const started = Date.now();
   let result;
   try {
-    await d.launch();
+    // One launch retry: a browser failing before it serves DevTools is an
+    // environment hiccup, not a page result.
+    try { await d.launch(); } catch (e) {
+      process.stderr.write(` [${label} launch retry: ${e.message}]`);
+      await d.close();
+      await sleep(2000);
+      d = make();
+      await d.launch();
+    }
     result = await runJourney(d, site, plan, label, siteDir, args);
   } catch (e) {
     result = { label, checks: [], crash: kind === "rechrom" ? `launch: ${e.message}` : null,
@@ -563,7 +583,7 @@ async function runBrowser(kind, label, site, plan, siteDir, args) {
 // difference is a consequence of layout (e.g. the :hover chain after a
 // wheel step, or the focused element left over from Tab at the hover step).
 const STEP_FIELDS = {
-  click: ["href", "active", "activeValue", "aria", "openDetails", "openDialogs", "popovers", "target", "undo"],
+  click: ["href", "active", "activeValue", "effect", "target", "undo"],
   input: ["href", "active", "activeValue", "target"],
   tab: ["href", "focusOrder"],
   hover: ["href", "hover", "target"],
@@ -575,8 +595,8 @@ function flattenState(s) {
   const out = {};
   if (!s) return out;
   for (const [k, v] of Object.entries(s)) {
-    if (k === "aria" && v && typeof v === "object") {
-      for (const [p, val] of Object.entries(v)) out[`aria[${p}]`] = val;
+    if ((k === "aria" || k === "effect") && v && typeof v === "object") {
+      for (const [p, val] of Object.entries(v)) out[k === "aria" ? `aria[${p}]` : `effect.${p}`] = val;
     } else out[k] = v;
   }
   return out;
@@ -679,6 +699,39 @@ function dilate(mask, w, h, r) {
 
 const normErr = t => String(t).replace(/\d+/g, "N").replace(/\s+/g, " ").trim().slice(0, 160);
 
+// Per run: location.href relative to the run's own loaded URL (a redirect
+// difference at load is reported once, not at every step), and for each click
+// its effect: what the click changed between the pre-click signature and the
+// post-click state (aria-expanded values, open details/dialogs/popovers).
+// Comparing effects instead of absolute values keeps DOM differences that
+// exist before the click out of the click verdict.
+function normalizeRun(r) {
+  if (!r || r.normalized) return;
+  r.normalized = true;
+  const loadHref = r.checks.find(c => c.name === "00_load")?.state?.href;
+  r.loadHref = loadHref;
+  const rel = h => (h == null ? h : h.replace(/#$/, "") === loadHref?.replace(/#$/, "") ? "(loaded url)" : h);
+  for (const c of r.checks) {
+    if (c.state) c.state.href = rel(c.state.href);
+    const pre = c.info?.pre;
+    if (!pre) continue;
+    delete c.info.pre;
+    if (!c.state) continue;
+    const [, aria, details, dialogs, popovers] = pre;
+    const eff = {};
+    for (const k of new Set([...Object.keys(aria || {}), ...Object.keys(c.state.aria || {})])) {
+      if ((aria || {})[k] !== (c.state.aria || {})[k]) eff[`aria[${k}]`] = `${(aria || {})[k] ?? "-"}->${(c.state.aria || {})[k] ?? "-"}`;
+    }
+    for (const [name, before, after] of [["details", details, c.state.openDetails], ["dialog", dialogs, c.state.openDialogs],
+      ["popover", popovers, c.state.popovers]]) {
+      if (!Array.isArray(before) || !Array.isArray(after)) continue;
+      for (const p of after) if (!before.includes(p)) eff[`${name}[${p}]`] = "opened";
+      for (const p of before) if (!after.includes(p)) eff[`${name}[${p}]`] = "closed";
+    }
+    c.state.effect = eff;
+  }
+}
+
 function compareSite(site, runs, siteDir, args) {
   const edge = runs.find(r => r.label === "edge");
   const others = runs.filter(r => r.label.startsWith("edge") && r.label !== "edge");
@@ -695,6 +748,7 @@ function compareSite(site, runs, siteDir, args) {
     res.issues.push(`Edge could not load: ${edge?.loadError || edge?.journeyError || "no checks"}`);
     return res;
   }
+  for (const r of runs) normalizeRun(r);
   const byName = r => new Map((r?.checks || []).map(c => [c.name, c]));
   const E = byName(edge), R = byName(rechrom), O = others.map(byName);
   let interaction = 0, layout = 0, pixel = 0, errorsOnly = 0;
@@ -739,14 +793,24 @@ function compareSite(site, runs, siteDir, args) {
       ctl.push({ field: "undo", class: "interaction", edge: ec.info?.undo, rechrom: rc.info?.undo });
     }
     if (name === "tab") {
-      const ef = ec.info.focus || [], rf = rc.info.focus || [];
+      // null = focus left the document (Edge moves it to the browser UI at the
+      // end of the page; Rechrom wraps inside the page). The order of page
+      // elements is compared with those entries removed; the wrap is reported
+      // separately.
+      const pageOnly = f => (f || []).filter(k => k !== null);
+      const ef = pageOnly(ec.info.focus), rf = pageOnly(rc.info.focus);
+      const n = Math.min(ef.length, rf.length);
       const masked = new Set();
       for (const o of O) {
-        const of = o.get(name)?.info?.focus || [];
+        const of = pageOnly(o.get(name)?.info?.focus);
         ef.forEach((k, i) => { if (of[i] !== k) masked.add(i); });
       }
-      const diffIdx = ef.map((k, i) => i).filter(i => !masked.has(i) && ef[i] !== rf[i]);
+      const diffIdx = [...Array(n).keys()].filter(i => !masked.has(i) && ef[i] !== rf[i]);
       if (diffIdx.length) ctl.push({ field: "focusOrder", class: "interaction", edge: ef, rechrom: rf, at: diffIdx });
+      const leaves = f => (f || []).includes(null);
+      if (leaves(ec.info.focus) !== leaves(rc.info.focus) && O.every(o => leaves(o.get(name)?.info?.focus) === leaves(ec.info.focus))) {
+        ctl.push({ field: "focusLeavesDocument", class: "layout", edge: leaves(ec.info.focus), rechrom: leaves(rc.info.focus) });
+      }
     }
     step.state.push(...ctl);
     // boxes
@@ -771,6 +835,8 @@ function compareSite(site, runs, siteDir, args) {
     res.steps.push(step);
   }
   const rr = res.runs.rechrom;
+  res.loadHref = { edge: edge.loadHref, rechrom: rechrom?.loadHref };
+  if (rechrom?.loadHref && edge.loadHref !== rechrom.loadHref) res.issues.push(`URL after load: edge=${edge.loadHref} rechrom=${rechrom.loadHref}`);
   const missingSteps = res.steps.filter(s => s.missingInRechrom).length;
   if (!rechrom) res.verdict = "edge-only";
   else if (rechrom.crash) res.verdict = "crash";
@@ -838,6 +904,7 @@ function aggregateProblems(results) {
     const rr = r.runs?.rechrom;
     if (rr?.crash) add(`crash/hang: ${normMsg(rr.crash)}`, r.id, `${rr.crash} ${(rr.stderrDiagnostics || [])[0] || ""}`.slice(0, 300));
     if (rr?.loadError) add(`Rechrom load error: ${normMsg(rr.loadError)}`, r.id, rr.loadError);
+    if (r.loadHref && r.loadHref.edge !== r.loadHref.rechrom && r.loadHref.rechrom) add("URL after load differs (redirect/history)", r.id, `edge=${r.loadHref.edge} rechrom=${r.loadHref.rechrom}`);
     if (rr?.journeyError) add(`journey error: ${normMsg(rr.journeyError.split("\n")[0])}`, r.id, rr.journeyError.split("\n")[0]);
     for (const i of r.issues || []) if (i.startsWith("Rechrom lacks: ")) for (const api of i.slice(15).split(", ")) add(`missing API: ${api}`, r.id, i);
     for (const s of r.steps || []) {
@@ -850,13 +917,17 @@ function aggregateProblems(results) {
         if (d.field === "target.found" && d.rechrom === false) add("control/link from Edge not found in Rechrom DOM", r.id, `${s.name}${label} ${s.edge?.info?.key}`);
         else if (d.class === "interaction" && d.field === "target.inViewport") add("target not in viewport after scrolling it into view", r.id, `${s.name}${label} edge=${d.edge} rechrom=${d.rechrom}`);
         else if (d.class === "interaction" && d.field === "target.hitOk") add("hit test at the control's centre differs (elementFromPoint)", r.id, `${s.name}${label}`);
-        else if (d.class === "interaction" && d.field.startsWith("aria[")) add("aria-expanded after click differs", r.id, `${s.name}${label} ${d.field.slice(0, 80)} edge=${d.edge} rechrom=${d.rechrom}`);
-        else if (d.class === "interaction" && /^(openDetails|openDialogs|popovers)$/.test(d.field)) add(`${d.field} after click differs`, r.id, `${s.name}${label}`);
+        else if (d.class === "interaction" && d.field.startsWith("effect.")) {
+          const what = d.field.slice(7).replace(/\[.*$/, "");
+          const kind = d.rechrom == null ? "changed in Edge but not in Rechrom" : d.edge == null ? "changed only in Rechrom" : "changed differently";
+          add(`click effect on ${what === "aria" ? "aria-expanded" : what} ${kind}`, r.id, `${s.name}${label} ${d.field.slice(7, 110)} edge=${d.edge} rechrom=${d.rechrom}`);
+        }
         else if (d.class === "interaction" && d.field === "focusOrder") add("Tab focus order differs", r.id, `edge=${short(d.edge)} rechrom=${short(d.rechrom)}`);
         else if (d.class === "interaction" && d.field === "active") add(`focused element after ${s.name.replace(/_\d+$/, "")} differs`, r.id, `${s.name}${label} edge=${d.edge} rechrom=${d.rechrom}`);
         else if (d.class === "interaction" && d.field === "activeValue") add("typed text in the input differs", r.id, `edge=${short(d.edge)} rechrom=${short(d.rechrom)}`);
         else if (d.class === "interaction" && d.field === "href") add("click navigated differently", r.id, `${s.name}${label} edge=${d.edge} rechrom=${d.rechrom}`);
         else if (s.name === "hover" && d.field === "hover") add(":hover chain over the first link differs", r.id, `edge=${short(d.edge)} rechrom=${short(d.rechrom)}`);
+        else if (d.field === "focusLeavesDocument") add("Tab at the end of the page: Edge moves focus out of the document, Rechrom does not (or vice versa)", r.id, `edge=${d.edge} rechrom=${d.rechrom}`);
         else if (d.class === "interaction" && d.field === "undo") add("click could not be undone the same way (state persisted)", r.id, `${s.name}${label} edge=${short(d.edge)} rechrom=${short(d.rechrom)}`);
       }
     }
@@ -943,7 +1014,25 @@ async function main() {
   if (args.only) sites = sites.filter(s => args.only.includes(s.id));
   const outDir = path.resolve(args.out);
   fs.mkdirSync(outDir, { recursive: true });
-  if (!args.reportOnly) {
+  if (args.recompare) {
+    // Rebuild result.json from the saved raw runs and screenshots, without
+    // running a browser (for changes to the comparison).
+    for (const site of sites) {
+      const siteDir = path.join(outDir, site.id);
+      const raw = path.join(siteDir, "runs.json.gz");
+      if (!fs.existsSync(raw)) continue;
+      const runs = JSON.parse(zlib.gunzipSync(fs.readFileSync(raw)).toString("utf8"));
+      for (const r of runs) {
+        for (const c of r.checks) {
+          const f = path.join(siteDir, `${c.name}_${r.label}.png`);
+          c.png = fs.existsSync(f) ? fs.readFileSync(f) : null;
+        }
+      }
+      const res = compareSite(site, runs, siteDir, args);
+      fs.writeFileSync(path.join(siteDir, "result.json"), JSON.stringify(res, null, 1));
+      console.log(`${site.id.padEnd(22)} ${res.verdict.padEnd(17)} ${(res.issues[0] || "").slice(0, 140)}`);
+    }
+  } else if (!args.reportOnly) {
     if (!sites.length) throw new Error("no sites selected");
     for (const site of sites) {
       const siteDir = path.join(outDir, site.id);
@@ -957,6 +1046,9 @@ async function main() {
         for (let i = 2; i <= args.runs; i++) runs.push(await runBrowser("edge", `edge${i}`, site, first.plan, siteDir, args));
         if (!args.edgeOnly) runs.push(await runBrowser("rechrom", "rechrom", site, first.plan, siteDir, args));
       }
+      // Raw runs (states and boxes; screenshots are the PNG files) for --recompare.
+      fs.writeFileSync(path.join(siteDir, "runs.json.gz"), zlib.gzipSync(JSON.stringify(runs.map(r => ({
+        ...r, checks: r.checks.map(({ png, ...rest }) => rest) })))));
       const res = compareSite(site, runs, siteDir, args);
       try { fs.rmSync(path.join(siteDir, "_tmp"), { recursive: true, force: true }); } catch {}
       fs.writeFileSync(path.join(siteDir, "result.json"), JSON.stringify(res, null, 1));

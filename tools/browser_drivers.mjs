@@ -313,7 +313,10 @@ export class EdgeDriver {
     let wsUrl = null;
     while (Date.now() < deadline) {
       if (fs.existsSync(portFile)) {
-        const [port, wsPath] = fs.readFileSync(portFile, "utf8").split(/\r?\n/);
+        // Edge may still hold the file open while writing it (EBUSY).
+        let text = "";
+        try { text = fs.readFileSync(portFile, "utf8"); } catch {}
+        const [port, wsPath] = text.split(/\r?\n/);
         if (port && wsPath) { wsUrl = `ws://127.0.0.1:${port}${wsPath}`; break; }
       }
       if (this.proc.exitCode !== null) throw new Error(`Edge exited early (${this.proc.exitCode})`);
