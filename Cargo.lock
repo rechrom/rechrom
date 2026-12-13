@@ -411,6 +411,8 @@ version = "0.0.1"
 dependencies = [
  "canvas_record",
  "canvas_resource",
+ "css_parser",
+ "font_engine",
  "foundation",
  "gfx",
  "skia",
