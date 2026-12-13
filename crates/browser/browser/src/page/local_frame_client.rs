@@ -130,6 +130,21 @@ impl loader::LocalFrameClient for LocalFrameClientImpl {
         let window = runtime.Window();
         if let Some(window) = &window {
             window.SetURL(url.to_owned());
+            // The Window's Performance reads its Document's DocumentLoader
+            // (PerformanceNavigation::type / redirectCount,
+            // performance_navigation.cc:45-71; WindowPerformance::
+            // CreateNavigationTimingInstance, window_performance.cc:
+            // 461-480): the committed navigation's facts. Rechrom's loader
+            // records no redirect chain (redirectCount 0).
+            window
+                .performance_timing
+                .DidCommitNavigation(webapi::realm_global::WindowNavigationTiming {
+                    url: url.to_owned(),
+                    navigation_type: loader.NavigationType(),
+                    redirect_count: 0,
+                    response_status: u16::try_from(loader.ResponseHTTPStatus()).unwrap_or(0),
+                    content_type: loader.MimeType(),
+                });
         }
         // InitializeWindow's navigation state: the committed HistoryItem
         // (named by the frame's unique name) and the Window's Navigation

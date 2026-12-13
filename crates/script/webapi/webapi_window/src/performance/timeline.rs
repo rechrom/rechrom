@@ -4,9 +4,11 @@
 
 use super::entry::{
     entry_type, EntryTypeName, IsPerformanceTimingAttributeName, IsValidTimelineEntryType,
-    PerformanceEntry, PerformanceEntryKind, PerformanceEntryTypeMask, ToEntryTypeEnum,
-    UserTimingDetail,
+    NavigationTimingData, PerformanceEntry, PerformanceEntryKind, PerformanceEntryTypeMask,
+    ResourceTimingData, ResourceTimingInfo, ToEntryTypeEnum, UserTimingDetail,
 };
+use super::resource_timing::GetFilteredInitiatorType;
+use super::WindowPerformanceTiming;
 use super::observer::{
     PerformanceObserver, PerformanceObserverDelivery, PerformanceObserverEntryList,
     PerformanceObserverType, DEFAULT_DURATION_THRESHOLD,
@@ -120,6 +122,9 @@ pub struct PerformanceTimeline {
     event_timing_buffer: RefCell<Vec<Rc<PerformanceEntry>>>,
     event_timing_buffer_max_size: Cell<usize>,
     first_input_timing: RefCell<Option<Rc<PerformanceEntry>>>,
+    /// `navigation_timing_` (performance.h) with the commit generation of
+    /// the Window navigation it was created for.
+    navigation_timing: RefCell<Option<(u64, Rc<PerformanceEntry>)>>,
     dropped_entries_count: RefCell<HashMap<PerformanceEntryTypeMask, u64>>,
     observers: RefCell<Vec<Rc<PerformanceObserver>>>,
     active_observers: RefCell<Vec<Rc<PerformanceObserver>>>,
@@ -199,6 +204,7 @@ impl PerformanceTimeline {
             event_timing_buffer: RefCell::new(Vec::new()),
             event_timing_buffer_max_size: Cell::new(DEFAULT_EVENT_TIMING_BUFFER_SIZE),
             first_input_timing: RefCell::new(None),
+            navigation_timing: RefCell::new(None),
             dropped_entries_count: RefCell::new(
                 DROPPABLE_ENTRY_TYPES.iter().map(|t| (*t, 0)).collect(),
             ),
@@ -226,6 +232,7 @@ impl PerformanceTimeline {
         let mut entries = self.resource_timing_buffer.borrow().clone();
         entries.extend(self.event_timing_buffer.borrow().iter().cloned());
         entries.extend(self.first_input_timing.borrow().iter().cloned());
+        entries.extend(self.NavigationEntry());
         entries.extend(self.marks_buffer.borrow().iter().cloned());
         entries.extend(self.measures_buffer.borrow().iter().cloned());
         entries
@@ -273,13 +280,19 @@ impl PerformanceTimeline {
     /// Performance::GetEntriesForCurrentFrame (performance.cc:363-428): the
     /// resource buffer, first-input, then the User Timing marks and
     /// measures, merged by start time; `name` filters (getEntriesByName).
-    /// Rechrom reports no navigation, paint, back-forward cache, soft
-    /// navigation, long animation frame or visibility-state entries yet.
+    /// Rechrom reports no paint, back-forward cache, soft navigation, long
+    /// animation frame or visibility-state entries yet.
     pub fn GetEntriesForCurrentFrame(&self, name: Option<&str>) -> Vec<Rc<PerformanceEntry>> {
         let mut entries = Merge(Vec::new(), &self.resource_timing_buffer.borrow(), name);
         if let Some(first_input) = self.first_input_timing.borrow().clone() {
             if name.is_none_or(|name| first_input.name() == name) {
                 InsertEntryIntoSortedBuffer(&mut entries, first_input);
+            }
+        }
+        // performance.cc:374-376.
+        if let Some(navigation) = self.NavigationEntry() {
+            if name.is_none_or(|name| navigation.name() == name) {
+                InsertEntryIntoSortedBuffer(&mut entries, navigation);
             }
         }
         entries = Merge(entries, &self.GetMarks(name), None);
@@ -295,6 +308,8 @@ impl PerformanceTimeline {
     ) -> Vec<Rc<PerformanceEntry>> {
         let (entries, filtered) = match entry_type {
             entry_type::kResource => (self.resource_timing_buffer.borrow().clone(), false),
+            // performance.cc:498-501.
+            entry_type::kNavigation => (self.NavigationEntry().into_iter().collect(), false),
             entry_type::kEvent => (self.event_timing_buffer.borrow().clone(), false),
             entry_type::kFirstInput => (
                 self.first_input_timing.borrow().iter().cloned().collect(),
@@ -359,12 +374,25 @@ impl PerformanceTimeline {
     /// the primary buffer while it has room. The secondary buffer and the
     /// resourcetimingbufferfull event are not translated (no
     /// onresourcetimingbufferfull binding): a full buffer counts a drop.
-    pub fn AddResourceTiming(&self, name: String, initiator_type: String, start_time: f64, duration: f64) {
+    /// The entry is a PerformanceResourceTiming over the load's
+    /// [`ResourceTimingInfo`] (performance_resource_timing.cc:95-135:
+    /// startTime is the load's start, duration its responseEnd).
+    pub fn AddResourceTiming(
+        &self,
+        name: String,
+        initiator_type: &str,
+        info: ResourceTimingInfo,
+        start_time: f64,
+        duration: f64,
+    ) {
         let entry = self.CreateEntry(
             name,
             start_time,
             duration,
-            PerformanceEntryKind::Resource { initiator_type },
+            PerformanceEntryKind::Resource(ResourceTimingData {
+                initiator_type: GetFilteredInitiatorType(initiator_type),
+                info,
+            }),
         );
         self.NotifyObserversOfEntry(&entry);
         let has_room = self.resource_timing_buffer.borrow().len()
@@ -374,6 +402,61 @@ impl PerformanceTimeline {
             InsertEntryIntoSortedBuffer(&mut self.resource_timing_buffer.borrow_mut(), entry);
         } else {
             self.CountDropped(entry_type::kResource);
+        }
+    }
+
+    /// The navigation entry (`navigation_timing_`).
+    pub fn NavigationEntry(&self) -> Option<Rc<PerformanceEntry>> {
+        self.navigation_timing
+            .borrow()
+            .as_ref()
+            .map(|(_, entry)| entry.clone())
+    }
+
+    /// WindowPerformance::CreateNavigationTimingInstance
+    /// (window_performance.cc:461-480) for the Window's committed
+    /// navigation: a PerformanceNavigationTiming named by the committed
+    /// URL, starting at the time origin (performance_navigation_timing.cc:
+    /// 47-71), replacing the entry of an earlier commit of a reused Window.
+    /// Blink creates it when the DocumentLoader commits; Rechrom's Page
+    /// pushes the commit to the Window's [`WindowPerformanceTiming`] and
+    /// the timeline creates the entry before its next script-visible read
+    /// (the facade calls this before every Performance member).
+    /// NotifyNavigationTimingToObservers (performance.cc:671-674, at the
+    /// load event) is not reached: an observer sees the entry through
+    /// `buffered: true`.
+    pub fn EnsureNavigationTiming(&self, timing: &WindowPerformanceTiming) {
+        let Some((generation, navigation)) = timing.CommittedNavigation() else {
+            return;
+        };
+        let current = self
+            .navigation_timing
+            .borrow()
+            .as_ref()
+            .is_some_and(|(created, _)| *created == generation);
+        if current {
+            return;
+        }
+        let entry = self.CreateEntry(
+            navigation.url,
+            0.0,
+            0.0,
+            PerformanceEntryKind::Navigation(NavigationTimingData {
+                navigation_type: navigation.navigation_type,
+                redirect_count: navigation.redirect_count,
+                response_status: navigation.response_status,
+                content_type: navigation.content_type,
+            }),
+        );
+        // Performance::Trace traces navigation_timing_ (performance.cc:
+        // 1433).
+        self.Retained(&entry);
+        let replaced = self
+            .navigation_timing
+            .borrow_mut()
+            .replace((generation, entry));
+        if let Some((_, replaced)) = replaced {
+            self.trace_removed.borrow_mut().push(replaced);
         }
     }
 

@@ -42,7 +42,7 @@ use crate::media_query_list::{
 use crate::performance::{
     DispatchPerformance, PerformanceBinding, PerformanceEntry, PerformanceObserverCallbackArguments,
     PerformanceTimeline, PerformanceTimingAttributes, PerformanceWrapperStore,
-    ReportEventTimingRecord, WindowPerformanceTiming,
+    ReportEventTimingRecord, ResourceTimingInfo, WindowPerformanceTiming,
 };
 use crate::storage::{DispatchStorage, StorageArea, WindowStorage};
 use crate::viewport::WindowViewport;
@@ -346,6 +346,9 @@ pub trait WindowMembers: WindowAreaStore + Sized {
             );
         }
         let attributes = WindowTimingAttributes(timing.TimeOrigin() as u64);
+        // The navigation entry of the Window's committed navigation
+        // (WindowPerformance::CreateNavigationTimingInstance).
+        self.WindowState().performance.EnsureNavigationTiming(&timing);
         let mut result = None;
         self.WithScriptInvocation(runtime, &mut |invocation| {
             let mut binding = PerformanceBinding {
@@ -398,14 +401,37 @@ pub trait WindowMembers: WindowAreaStore + Sized {
     }
 
     /// Performance::AddResourceTiming (performance.cc:641-669) for a
-    /// finished XMLHttpRequest / fetch() load.
-    fn AddResourceTiming(&self, name: String, initiator_type: &str, start: f64, end: f64) {
+    /// finished XMLHttpRequest / fetch() load: its ResourceTimingInfo
+    /// (resource_timing.mojom) as Rechrom's load reports it. The
+    /// Timing-Allow-Origin check is not translated: every load allows
+    /// timing details, as a same-origin load does. `is_secure_transport`
+    /// is the URL's scheme.
+    #[allow(clippy::too_many_arguments)]
+    fn AddResourceTiming(
+        &self,
+        name: String,
+        initiator_type: &str,
+        start: f64,
+        end: f64,
+        response_status: u16,
+        content_type: &str,
+        body_size: u64,
+    ) {
         if self.IsContextDestroyed() {
             return;
         }
+        let info = ResourceTimingInfo {
+            allow_timing_details: true,
+            is_secure_transport: name.starts_with("https:") || name.starts_with("wss:"),
+            response_status,
+            content_type: content_type.into(),
+            encoded_body_size: body_size,
+            decoded_body_size: body_size,
+        };
         self.WindowState().performance.AddResourceTiming(
             name,
-            initiator_type.into(),
+            initiator_type,
+            info,
             start,
             end - start,
         );
@@ -961,11 +987,18 @@ pub fn PreparePerformanceMember<S: WindowMembers>(
             }
             // Performance.timing ([SameObject]): the Window-owned
             // PerformanceTiming (window_performance.cc timing()).
-            if interface == "Performance" && member == "timing" {
-                return Some(Box::new(|_| HostResult {
-                    value: HostValue::Object(javascript::javascript_runtime::HostObjectRef {
-                        id: crate::window_objects::PERFORMANCE_TIMING,
-                    }),
+            // Performance.navigation ([SameObject]): the Window-owned
+            // PerformanceNavigation (window_performance.cc:343-349).
+            let window_owned = match (interface, member) {
+                ("Performance", "timing") => Some(crate::window_objects::PERFORMANCE_TIMING),
+                ("Performance", "navigation") => {
+                    Some(crate::window_objects::PERFORMANCE_NAVIGATION)
+                }
+                _ => None,
+            };
+            if let Some(id) = window_owned {
+                return Some(Box::new(move |_| HostResult {
+                    value: HostValue::Object(javascript::javascript_runtime::HostObjectRef { id }),
                     ..Default::default()
                 }));
             }
