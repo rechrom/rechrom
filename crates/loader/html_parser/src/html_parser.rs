@@ -1071,12 +1071,16 @@ impl<'a> DocumentTreeBuilder<'a> {
         loop {
             match self.CurrentTableMode() {
                 TableMode::kNone => return StartTagDisposition::kProcessInBody,
+                // html_tree_builder.cc:1579-1596 (kInCellMode): only
+                // caption/col/colgroup, td/th, tr and tbody/tfoot/thead close
+                // the cell; every other tag, a nested <table> included, is
+                // processed in body (a table inside a cell).
                 TableMode::kCell => {
                     if !IsOneOf(
                         name,
                         &[
                             "caption", "col", "colgroup", "tbody", "td", "tfoot", "th", "thead",
-                            "tr", "table",
+                            "tr",
                         ],
                     ) {
                         return StartTagDisposition::kProcessInBody;
@@ -1084,12 +1088,15 @@ impl<'a> DocumentTreeBuilder<'a> {
                     self.CloseCell();
                     continue;
                 }
+                // html_tree_builder.cc:1486-1502 (kInCaptionMode): the same
+                // table-part list ends the caption; <table> is processed in
+                // body.
                 TableMode::kCaption => {
                     if !IsOneOf(
                         name,
                         &[
                             "caption", "col", "colgroup", "tbody", "tfoot", "thead", "tr", "td",
-                            "th", "table",
+                            "th",
                         ],
                     ) {
                         return StartTagDisposition::kProcessInBody;
@@ -1738,6 +1745,21 @@ impl<'a> DocumentTreeBuilder<'a> {
         }
         let table_disposition = self.ProcessStartTagInTable(token, &name);
         if table_disposition == StartTagDisposition::kHandled {
+            return;
+        }
+        // html_tree_builder.cc:1173-1185 ProcessStartTagForInBody: a
+        // table-part start tag with no table context is a parse error and is
+        // ignored (template contents take kInTemplateMode's table modes,
+        // below).
+        if !in_template
+            && table_disposition == StartTagDisposition::kProcessInBody
+            && IsOneOf(
+                &name,
+                &[
+                    "caption", "col", "colgroup", "tbody", "tfoot", "thead", "th", "td", "tr",
+                ],
+            )
+        {
             return;
         }
         let foster_parent = table_disposition == StartTagDisposition::kFosterParent;
