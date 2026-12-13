@@ -116,6 +116,9 @@ impl ResourceLoader {
             }
         }
         let failed = shared.status == ResourceLoadStatus::kFailed;
+        let response_facts = shared.result.response.as_ref().map(|response| {
+            (u16::try_from(response.status_code).unwrap_or(0), response.mime_type.to_string(), response.body.len() as u64)
+        });
         drop(shared);
         if failed {
             self.RemoveFetcherMembership();
@@ -404,6 +407,9 @@ impl ResourceLoader {
             }
         };
         let failed = shared.status == ResourceLoadStatus::kFailed;
+        let response_facts = shared.result.response.as_ref().map(|response| {
+            (u16::try_from(response.status_code).unwrap_or(0), response.mime_type.to_string(), response.body.len() as u64)
+        });
         let timing = shared.timing.take().zip(shared.request.clone());
         let operation = shared.operation.take();
         drop(shared);
@@ -417,6 +423,7 @@ impl ResourceLoader {
                 &request,
                 response_end.unwrap_or_else(std::time::Instant::now),
                 failed,
+                response_facts,
             );
         }
         true

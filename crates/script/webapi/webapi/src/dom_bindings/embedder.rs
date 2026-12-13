@@ -200,8 +200,8 @@ impl DOMJavaScriptBindings {
             native_store.NativeContext(),
             callback_context.clone(),
             {
-                let weak: std::rc::Weak<dyn std::any::Any> = Rc::downgrade(&native_store);
-                weak
+                let any: Rc<dyn std::any::Any> = native_store.clone();
+                Rc::downgrade(&any)
             },
             next_listener_slot.clone(),
         );
@@ -495,13 +495,26 @@ impl DOMJavaScriptBindings {
     /// Performance::AddResourceTiming (performance.cc:641-669) for a
     /// document subresource load (its FrameFetchContext's report), in the
     /// Window store's Performance; `start` / `end` are DOMHighResTimeStamps.
-    pub(crate) fn AddResourceTiming(&self, name: String, initiator_type: &str, start: f64, end: f64) {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn AddResourceTiming(
+        &self,
+        name: String,
+        initiator_type: &str,
+        start: f64,
+        end: f64,
+        response_status: u16,
+        content_type: &str,
+        body_size: u64,
+    ) {
         webapi_window::window_members::WindowMembers::AddResourceTiming(
             &*self.window_store,
             name,
             initiator_type,
             start,
             end,
+            response_status,
+            content_type,
+            body_size,
         );
     }
     /// The task runner of the Performance observer delivery task

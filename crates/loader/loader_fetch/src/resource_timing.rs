@@ -24,6 +24,12 @@ pub struct ResourceTimingInfo {
     pub name: String,
     pub start_time: Instant,
     pub response_end: Instant,
+    /// ResourceResponse::HttpStatusCode, MimeType and EncodedBodyLength
+    /// (resource_fetcher.cc PopulateAndAddResourceTimingInfo: the timing
+    /// info takes the final response); 0 / empty for a failed load.
+    pub response_status: u16,
+    pub content_type: String,
+    pub encoded_body_size: u64,
 }
 
 /// FetchContext::AddResourceTiming (fetch_context.h): the Document's
@@ -97,7 +103,13 @@ impl PendingResourceTimingInfo {
     /// initial URL, from the stored start to `response_end`, reported to
     /// the fetcher's FetchContext. A failed load reports only for an HTTP(S)
     /// URL (HandleLoaderError, resource_fetcher.cc:2692-2700).
-    pub(crate) fn PopulateAndAdd(self, request: &URLRequest, response_end: Instant, failed: bool) {
+    pub(crate) fn PopulateAndAdd(
+        self,
+        request: &URLRequest,
+        response_end: Instant,
+        failed: bool,
+        response: Option<(u16, String, u64)>,
+    ) {
         if failed && !(request.url.starts_with("http://") || request.url.starts_with("https://")) {
             return;
         }
@@ -111,6 +123,9 @@ impl PendingResourceTimingInfo {
                     name: request.url.clone(),
                     start_time: self.start_time,
                     response_end,
+                    response_status: response.as_ref().map_or(0, |r| r.0),
+                    content_type: response.as_ref().map_or_else(String::new, |r| r.1.clone()),
+                    encoded_body_size: response.as_ref().map_or(0, |r| r.2),
                 },
                 self.initiator_type,
             );

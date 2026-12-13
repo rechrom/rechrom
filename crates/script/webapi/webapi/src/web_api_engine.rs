@@ -452,6 +452,9 @@ impl WebApiEngine {
         initiator_type: &str,
         start_time: Instant,
         response_end: Instant,
+        response_status: u16,
+        content_type: &str,
+        body_size: u64,
     ) {
         let (Ok(window), Ok(dom)) = (self.window.try_borrow(), self.dom.try_borrow()) else {
             return;
@@ -460,7 +463,15 @@ impl WebApiEngine {
         let start = timing.MonotonicTimeToDOMHighResTimeStamp(start_time);
         let end = timing.MonotonicTimeToDOMHighResTimeStamp(response_end);
         drop(window);
-        dom.AddResourceTiming(name, initiator_type, start, end.max(start));
+        dom.AddResourceTiming(
+            name,
+            initiator_type,
+            start,
+            end.max(start),
+            response_status,
+            content_type,
+            body_size,
+        );
     }
 
     /// MediaQueryMatcher::MediaFeaturesChanged over the Window's current

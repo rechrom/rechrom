@@ -196,7 +196,7 @@ impl Canvas2DHost for PageCanvas2DHost {
     /// ParseColorOrCurrentColor); black without computed style.
     fn CurrentColor(&self) -> CanvasColor {
         self.WithCanvasStyle(|style| {
-            let argb = style.GetCurrentColor().Rgb();
+            let argb = style.GetCurrentColor(None).Rgb();
             let channel = |shift: u32| ((argb >> shift) & 0xff) as f32 / 255.0;
             CanvasColor {
                 red: channel(16),

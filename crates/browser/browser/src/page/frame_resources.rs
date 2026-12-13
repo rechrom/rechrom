@@ -378,6 +378,9 @@ impl loader::fetch::ResourceTimingContext for FrameResourceTimingContext {
             initiator_type,
             info.start_time,
             info.response_end,
+            info.response_status,
+            &info.content_type,
+            info.encoded_body_size,
         );
     }
 }
