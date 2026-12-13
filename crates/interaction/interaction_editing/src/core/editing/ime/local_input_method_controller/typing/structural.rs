@@ -538,10 +538,32 @@ pub(super) fn Replace(
     } else {
         start
     };
+    // insert_text_command.cc:283-302: the placeholder <br> that keeps an
+    // empty paragraph open (ComputePlaceholderToCollapseAt) is collapsed once
+    // the paragraph receives text, insert_text_command.cc:391-403
+    // (RemovePlaceholderAt after PositionInsideTextNode, re-checked through
+    // LineBreakExistsAtPosition on the DOM-position lane).
+    ctx.UpdateStyleAndLayout();
+    let placeholder =
+        crate::core::editing::editing_utilities::ComputePlaceholderToCollapseAt(&ctx, &position);
+    let remove_placeholder = |ctx: &StructuralCommand| -> Option<()> {
+        if !placeholder.IsNull()
+            && (!foundation::RuntimeEnabledFeatures::EditingUseDomPositionApiEnabled()
+                || ctx.RawLineBreakExists(&placeholder))
+        {
+            crate::core::editing::commands::composite_edit_command::RemovePlaceholderAt(
+                ctx,
+                &placeholder,
+            )
+            .ok()?;
+        }
+        Some(())
+    };
     let position = position.ToOffsetInAnchor(&ctx);
     let node = position.ComputeContainerNode(&ctx)?;
     let offset = position.ComputeOffsetInContainerNode(&ctx);
     let (mut start, mut end) = if PositionTree::IsText(&ctx, &node) {
+        remove_placeholder(&ctx)?;
         ctx.InsertText(node, offset, text).ok()?;
         (
             Position::new(node, offset),
@@ -553,6 +575,7 @@ pub(super) fn Replace(
             &ctx, text_node, &position,
         )
         .ok()?;
+        remove_placeholder(&ctx)?;
         (
             Position::new(text_node, 0),
             Position::new(text_node, text.len()),

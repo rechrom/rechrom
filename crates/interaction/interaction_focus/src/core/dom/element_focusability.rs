@@ -130,6 +130,14 @@ impl<'a> ElementFocusability<'a> {
             return false;
         }
         let explicit = self.document.IntegralAttribute(index, "tabindex");
+        if self.document.Node(index).IsHTMLElement("dialog") {
+            // HTMLDialogElement::IsKeyboardFocusableSlow
+            // (html_dialog_element.cc:491-501): only an Element-level focus
+            // reason (tabindex, contenteditable, a scroller) with a
+            // non-negative tabindex makes the dialog a Tab stop.
+            return self.BaseSupportsFocus(index) != FocusableState::kNotFocusable
+                && explicit.unwrap_or(0) >= 0;
+        }
         if self.IsLink(index) && !tabs_to_links {
             // HTML anchors with an independent Element focus reason retain
             // keyboard focusability; SVG anchors always obey TabsToLinks.
@@ -264,6 +272,11 @@ impl<'a> ElementFocusability<'a> {
             || (node.IsHTMLElement("summary") && self.document.IsDetailsMainSummary(index))
             || ((node.IsHTMLElement("audio") || node.IsHTMLElement("video"))
                 && node.FindAttribute("controls").is_some())
+            // HTMLDialogElement::SupportsFocus (html_dialog_element.h:109-115):
+            // the dialog focusing steps may focus the dialog itself, so it is
+            // always focusable (and mouse focusable: a click on its
+            // non-focusable content or its ::backdrop focuses it).
+            || node.IsHTMLElement("dialog")
         {
             FocusableState::kFocusable
         } else {

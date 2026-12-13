@@ -509,7 +509,14 @@ impl NativeSelectionEffects {
     pub(crate) fn NotifyCompositorForSelectionChange(&self) {
         self.Emit(FrameSelectionEffect::NotifyCompositorForSelectionChange);
     }
+    /// FrameSelection::NotifyEventHandlerForSelectionChange
+    /// (frame_selection.cc:1180-1182).
     pub(crate) fn NotifyEventHandlerForSelectionChange(&self) {
+        if let Some(owner) = self.owner.upgrade() {
+            if let Some(controller) = owner.selection_controller.get().and_then(Weak::upgrade) {
+                controller.NotifySelectionChanged(&FrameSelectionValue(owner.Current()));
+            }
+        }
         self.Emit(FrameSelectionEffect::NotifyEventHandlerForSelectionChange);
     }
     pub(crate) fn EnclosingTextControlIsOutsideShadowTree(&self) -> bool {
@@ -596,8 +603,29 @@ pub struct PageFrameSelection {
     focus_actions: std::cell::OnceCell<
         Weak<dyn crate::core::editing::selection_focus::FocusedNodeSelectionSource>,
     >,
+    /// frame_->GetEventHandler().GetSelectionController() of
+    /// FrameSelection::NotifyEventHandlerForSelectionChange
+    /// (frame_selection.cc:1180-1182): the frame's EventHandler
+    /// SelectionController state, which FrameSelection keeps weakly
+    /// (EventHandler sits above editing).
+    selection_controller: std::cell::OnceCell<
+        Weak<crate::core::editing::selection_controller::SelectionControllerState>,
+    >,
 }
 impl PageFrameSelection {
+    /// Binds the frame's EventHandler SelectionController, once per
+    /// FrameSelection (frame_selection.cc:1180-1182).
+    pub fn BindSelectionController(
+        &self,
+        controller: &Rc<crate::core::editing::selection_controller::SelectionControllerState>,
+    ) {
+        assert!(
+            self.selection_controller
+                .set(Rc::downgrade(controller))
+                .is_ok(),
+            "one FrameSelection EventHandler SelectionController"
+        );
+    }
     /// The Document's lifecycle: Document::UpdateStyleAndLayout(kSelection)
     /// and UpdateStyleAndLayoutForNode reach the frame view through it.
     fn DocumentLifecycle(&self) -> Rc<dom::document_lifecycle::DocumentLifecycle> {
@@ -1062,6 +1090,7 @@ impl PageFrameSelection {
             host,
             frame_view,
             focus_actions: std::cell::OnceCell::new(),
+            selection_controller: std::cell::OnceCell::new(),
         });
         owner.frame.BindFocusEffects(focus_effects);
         owner

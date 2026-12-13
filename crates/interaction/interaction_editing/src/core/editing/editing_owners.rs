@@ -203,6 +203,24 @@ impl PageEditingOwners {
     pub fn HasComposition(&self, id: u64) -> bool {
         self.selections.Composition(id).is_some()
     }
+    /// HTMLInputElement::UpdateSelectionOnFocus (html_input_element.cc:358-387)
+    /// and HTMLTextAreaElement::UpdateSelectionOnFocus
+    /// (html_text_area_element.cc:400-415) for a focused text control:
+    /// kReset on a text field runs TextControlElement::select()
+    /// (text_control_element.cc:346-354, SetSelectionRange(0, max) then
+    /// RestoreCachedSelection); a textarea's kReset and every kRestore run
+    /// RestoreCachedSelection. The caller has already returned for kNone.
+    pub fn UpdateSelectionOnFocus(&self, document: &InteractionDocument, id: u64, reset: bool) {
+        let is_text_field = ReadNode(document, id, |_, node, _| IsElement(node, "input"))
+            .unwrap_or(false)
+            && IsTextControl(document, id);
+        if reset && is_text_field {
+            self.SetControlSelectionRange(document, id, 0, usize::MAX, false, true);
+            return;
+        }
+        self.Focus(document, id);
+    }
+    /// TextControlElement::RestoreCachedSelection.
     pub fn Focus(&self, document: &InteractionDocument, id: u64) {
         if !IsTextControl(document, id) {
             return;

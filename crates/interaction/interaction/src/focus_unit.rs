@@ -321,6 +321,10 @@ impl<'a> crate::frame::Interaction<'a> {
             focus_effects,
         );
         self.units.editing.BindFrameSelection(selection.clone());
+        // FrameSelection::NotifyEventHandlerForSelectionChange's
+        // frame_->GetEventHandler().GetSelectionController()
+        // (frame_selection.cc:1180-1182).
+        selection.BindSelectionController(&self.units.event_handling.source_input.selection);
         // The Editor / FrameSelection / control-state leaves of the
         // Document's focus transaction (◇ DocumentFocusClient).
         let client = FrameFocusClient::new(
@@ -595,11 +599,17 @@ impl DocumentFocusClient for FrameFocusClient {
                 return;
             }
             // HTMLInputElement / HTMLTextAreaElement::UpdateSelectionOnFocus
-            // restore the cached range through SetSelectionRange, whose
+            // (html_input_element.cc:358-387, html_text_area_element.cc:
+            // 400-415): kReset selects a text field's whole value, otherwise
+            // the cached range is restored through SetSelectionRange, whose
             // FrameSelection::SetSelection schedules selectionchange at the
             // control when the frame's selection moved.
             let old = self.selection.Current();
-            self.editor.Focus(&self.document, element);
+            self.editor.UpdateSelectionOnFocus(
+                &self.document,
+                element,
+                params.selection_behavior == SelectionBehaviorOnFocus::kReset,
+            );
             self.selection.DidPublishTextControlSelection(old);
             return;
         }

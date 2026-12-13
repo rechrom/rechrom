@@ -73,13 +73,23 @@ impl interaction::embedder::frame::doors::ChromeClient for ChromeClientImpl {
         let result = page.view_client.borrow().StartSystemDrag(request);
         result
     }
-    /// ChromeClient::CanTakeFocus: browser chrome does not participate in
-    /// this Page's focus traversal.
+    /// ChromeClientImpl::CanTakeFocus (chrome_client_impl.cc:343-349): outside
+    /// web tests the browser can always take focus, so sequential navigation
+    /// past either end of the Page clears focus and hands it to the browser
+    /// (FocusController::AdvanceFocusInDocumentOrder, focus_controller.cc:
+    /// 2150-2159) instead of wrapping.
     fn CanTakeFocus(&self, _direction: FocusType) -> bool {
-        false
+        true
     }
-    fn TakeFocus(&self, _direction: FocusType) {
-        debug_assert!(false, "TakeFocus requires CanTakeFocus");
+    /// ChromeClientImpl::TakeFocus (chrome_client_impl.cc:351-354) →
+    /// WebViewImpl::TakeFocus(type == kBackward).
+    fn TakeFocus(&self, direction: FocusType) {
+        let Some(page) = self.Page() else {
+            return;
+        };
+        page.view_client
+            .borrow()
+            .TakeFocus(direction == FocusType::kBackward);
     }
     /// WebViewImpl's current keyboard modifiers (the platform's).
     fn CurrentKeyboardModifiers(

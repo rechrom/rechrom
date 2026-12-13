@@ -90,6 +90,21 @@ impl SelectionControllerState {
     pub fn MouseDownWasSingleClickInSelection(&self) -> bool {
         self.mouse_down_was_single_click_in_selection.get()
     }
+    /// SelectionController::NotifySelectionChanged (selection_controller.cc:
+    /// 1471-1489), which FrameSelection::NotifyEventHandlerForSelectionChange
+    /// (frame_selection.cc:1180-1182) calls after every changed selection:
+    /// the retained selection_state_ follows the frame's new selection, so a
+    /// drag step that collapses the selection is not extended by the next.
+    pub fn NotifySelectionChanged(
+        &self,
+        selection: &super::editing_position_context::FrameSelectionValue,
+    ) {
+        self.gesture_state.selection_state.set(match selection.0 {
+            None => SelectionState::kHaveNotStartedSelection,
+            Some(selection) if selection.anchor == selection.focus => SelectionState::kPlacedCaret,
+            Some(_) => SelectionState::kExtendedSelection,
+        });
+    }
     // Source: selection_controller.cc:468-479. The original FrameSelection
     // owner supplies Contains; the input owner retains only the source flag.
     pub fn RecordSingleClickInSelection(&self, extend_selection: bool, contains: bool) -> bool {

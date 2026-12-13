@@ -502,6 +502,13 @@ pub trait WebViewClient {
         false
     }
 
+    /// WebViewImpl::TakeFocus (web_view_impl.cc:3275-3283): sequential focus
+    /// navigation left the Page (`reverse` for Shift+Tab) and the browser
+    /// (LocalMainFrameHost::TakeFocus, WebContentsDelegate::TakeFocus) may
+    /// move focus to its own UI. The Page has already cleared its focused
+    /// element; a host without focusable UI leaves focus there.
+    fn TakeFocus(&self, _reverse: bool) {}
+
     /// chrome_client.h `ChromeClient::AcceptsLoadDrops()`.
     fn AcceptsLoadDrops(&self) -> bool {
         false
