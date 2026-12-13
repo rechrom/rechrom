@@ -591,7 +591,13 @@ impl<'a, S: DOMObjectStore + ObserverHost> DOMArea<'a, S> {
         if member == "__rangeCreate" {
             let owner = self.document.borrow();
             let document = owner.GetDocument();
-            if document.Node(document.Root()).Id() != receiver {
+            // Document::createRange (document.cc) is Range::Create(*this)
+            // for any Document: the window's, or one made by
+            // DOMImplementation / DOMParser / XMLHttpRequest in this arena.
+            let is_document = document
+                .FindNodeById(receiver)
+                .is_some_and(|index| document.Node(index).Type() == DOMNodeType::kDocument);
+            if !is_document {
                 return Some(type_error("Illegal Document invocation"));
             }
             let point = dom::DOMBoundaryPoint {

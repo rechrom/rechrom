@@ -1,16 +1,23 @@
 (service => {
     // ECMA-402 CanonicalizeLocaleList, SupportedLocales and Initialize*.
     // The records stay realm-local; no Page/DOM state enters ICU services.
+    // ECMA-402 9.2.1 CanonicalizeLocaleList uses the abstract operations
+    // (the [[InitializedLocale]] slot, IsStructurallyValidLanguageTag,
+    // CanonicalizeUnicodeLocaleId), never the author-writable Intl.Locale
+    // property: V8's Intl::CanonicalizeLocaleList (src/objects/intl-objects.cc)
+    // reads JSLocale directly. A polyfill that replaces Intl.Locale and calls
+    // Intl.getCanonicalLocales from it must not be re-entered.
+    const IntrinsicLocale = Intl.Locale;
     function locales(value) {
         if (value === undefined) return [];
-        if (typeof value === 'string' || value instanceof Intl.Locale) value = [value];
+        if (typeof value === 'string' || value instanceof IntrinsicLocale) value = [value];
         const object = Object(value), result = [];
         const length = Math.min(Math.max(Number(object.length) || 0, 0), 9007199254740991);
         for (let i = 0; i < length; ++i) {
             if (!(i in object)) continue;
             const item = object[i];
             if (typeof item !== 'string' && (item === null || typeof item !== 'object')) throw new TypeError('Invalid locale');
-            const tag = new Intl.Locale(String(item)).toString();
+            const tag = new IntrinsicLocale(String(item)).toString();
             if (!result.includes(tag)) result.push(tag);
         }
         return result;

@@ -144,7 +144,20 @@ pub fn Implements<H: EventBindingHost + EventTargetBindingHost + ?Sized>(
     match interface {
         "Event" => true,
         "UIEvent" => owner.IsUIEvent(),
-        "MouseEvent" => owner.IsMouseEvent(),
+        // V8MouseEvent::HasInstance checks the wrapper type chain: the
+        // wrappers of PointerEvent, WheelEvent and DragEvent
+        // (DEFINE_WRAPPERTYPEINFO in pointer_event.h:19, wheel_event.h,
+        // drag_event.h) inherit MouseEvent's, although their
+        // Event::IsMouseEvent() is false (pointer_event.cc:100-108 answers
+        // true only for click / auxclick / contextmenu; WheelEvent and
+        // DragEvent answer false). A pointerover's relatedTarget is
+        // MouseEvent.relatedTarget on that receiver.
+        "MouseEvent" => {
+            owner.IsMouseEvent()
+                || owner.IsPointerEvent()
+                || owner.IsWheelEvent()
+                || owner.IsDragEvent()
+        }
         "KeyboardEvent" => owner.IsKeyboardEvent(),
         "InputEvent" => owner.IsInputEvent(),
         // focus_event.h:83-86 DowncastTraits<FocusEvent> (IsFocusEvent).

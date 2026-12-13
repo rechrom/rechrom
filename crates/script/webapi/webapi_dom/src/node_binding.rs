@@ -1043,6 +1043,32 @@ fn OptionalObject(result: HostResult) -> IDLResult<Option<HostObjectRef>> {
     })
 }
 
+/// The `where` argument of Element::InsertAdjacent (element.cc:9817-9853),
+/// matched ASCII case-insensitively: beforebegin inserts before the element
+/// (ChildNode before), afterbegin before its first child (prepend),
+/// beforeend at its end (append), afterend after it (ChildNode after).
+/// Anything else is element.cc:9848-9852's SyntaxError.
+fn AdjacentInsertion(position: &DOMString) -> IDLResult<DOMNodeInsertion> {
+    let text = position.ToText();
+    if text.eq_ignore_ascii_case("beforebegin") {
+        Ok(DOMNodeInsertion::Before)
+    } else if text.eq_ignore_ascii_case("afterbegin") {
+        Ok(DOMNodeInsertion::Prepend)
+    } else if text.eq_ignore_ascii_case("beforeend") {
+        Ok(DOMNodeInsertion::Append)
+    } else if text.eq_ignore_ascii_case("afterend") {
+        Ok(DOMNodeInsertion::After)
+    } else {
+        Err(IDLException::DOM(
+            "SyntaxError",
+            format!(
+                "The value provided ('{text}') is not one of 'beforeBegin', 'afterBegin', \
+                 'beforeEnd', or 'afterEnd'."
+            ),
+        ))
+    }
+}
+
 /// The ChildNode insertion methods (node.cc Node::before / after /
 /// replaceWith).
 macro_rules! child_node_insertion {
@@ -1322,6 +1348,93 @@ impl ElementImpl for NodeBinding<'_> {
         self.Mutate(DOMMutation {
             mutation_type: DOMMutationType::kSetOuterHTML,
             target_node_id: self.receiver,
+            value: text,
+            utf16_value: units,
+            ..Default::default()
+        });
+        Ok(())
+    }
+
+    // element.cc:10003-10008 Element::insertAdjacentElement over
+    // Element::InsertAdjacent (element.cc:9817-9853): the parent's
+    // InsertBefore(element, this / nextSibling) or this element's
+    // InsertBefore(element, firstChild) / AppendChild; null without a
+    // parent for beforebegin / afterend.
+    fn insertAdjacentElement(&mut self, position: DOMString, element: HostObjectRef) -> IDLResult<Option<HostObjectRef>> {
+        let insertion = AdjacentInsertion(&position)?;
+        if matches!(insertion, DOMNodeInsertion::Before | DOMNodeInsertion::After)
+            && self.Node().Parent().is_none()
+        {
+            return Ok(None);
+        }
+        self.InsertNodes(insertion, vec![HostValue::Object(element.clone())])?;
+        Ok(Some(element))
+    }
+
+    // element.cc:10010-10014 Element::insertAdjacentText: a new Text node
+    // of the document through Element::InsertAdjacent.
+    fn insertAdjacentText(&mut self, position: DOMString, data: DOMString) -> IDLResult<()> {
+        let insertion = AdjacentInsertion(&position)?;
+        self.InsertNodes(insertion, vec![Self::StringValue(data)])
+    }
+
+    // element.cc:10016-10090 Element::insertAdjacentHTML /
+    // InsertAdjacentHTMLInternal: ContextNodeForInsertion
+    // (element.cc:9977-10001) picks the parent (beforebegin / afterend;
+    // none or a Document parent throws NoModificationAllowedError) or this
+    // element; a non-Element context or an HTML <html> context parses as
+    // <body>; the DOM owner parses the markup with that context and inserts
+    // the fragment (`kInsertAdjacentHTML`).
+    fn insertAdjacentHTML(&mut self, position: DOMString, text: HostValue) -> IDLResult<()> {
+        let insertion = AdjacentInsertion(&position)?;
+        let context = match insertion {
+            DOMNodeInsertion::Before | DOMNodeInsertion::After => match self.Node().Parent() {
+                Some(parent) if self.document.Node(parent).Type() != DOMNodeType::kDocument => {
+                    parent
+                }
+                _ => {
+                    return Err(IDLException::DOM(
+                        "NoModificationAllowedError",
+                        "The element has no parent.",
+                    ));
+                }
+            },
+            _ => self.index,
+        };
+        let context_node = self.document.Node(context);
+        let context = if context_node.Type() != DOMNodeType::kElement
+            || context_node.IsHTMLElement("html")
+        {
+            // element.cc:10031-10038 makes a new HTMLBodyElement of the
+            // document as the parsing context; the document's <body> is
+            // that context element (a shadow root or fragment parent
+            // without one keeps its own node, which parses as its host or
+            // as a fragment).
+            self.document
+                .DocumentElement()
+                .and_then(|root| {
+                    self.document
+                        .Node(root)
+                        .Children()
+                        .iter()
+                        .copied()
+                        .find(|child| self.document.Node(*child).IsHTMLElement("body"))
+                })
+                .unwrap_or(context)
+        } else {
+            context
+        };
+        let (text, units) = match text {
+            HostValue::String(text) => (text, None),
+            HostValue::String16(units) => (String::from_utf16_lossy(&units), Some(units)),
+            _ => (String::new(), None),
+        };
+        self.catch_dom_exception = true;
+        self.Mutate(DOMMutation {
+            mutation_type: DOMMutationType::kInsertAdjacentHTML,
+            target_node_id: self.receiver,
+            source_node_id: self.document.Node(context).Id(),
+            insertion,
             value: text,
             utf16_value: units,
             ..Default::default()

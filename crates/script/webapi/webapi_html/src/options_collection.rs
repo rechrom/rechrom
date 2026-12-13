@@ -88,6 +88,23 @@ fn RemoveOption(document_owner: &RefCell<DOM>, option: u64, emit: &mut dyn FnMut
     }
 }
 
+/// Whether `id` is an HTML <select> of the document (an HTMLSelectElement
+/// receiver of add / remove).
+pub fn IsSelect(document_owner: &RefCell<DOM>, id: HostObjectId) -> bool {
+    Options(document_owner, id).is_some()
+}
+
+/// HTMLSelectElement::remove() (html_select_element.idl:51, the ChildNode
+/// overload; node.cc Node::remove): the select leaves its parent.
+pub fn RemoveSelf(
+    document_owner: &RefCell<DOM>,
+    select: HostObjectId,
+    emit: &mut dyn FnMut(&DOMMutation),
+) -> HostResult {
+    RemoveOption(document_owner, select, emit);
+    HostResult::default()
+}
+
 /// HTMLSelectElement::add: `element` (an option or optgroup) is inserted
 /// before `before` (an HTMLElement, or the index of an option whose parent
 /// becomes the container; null or missing appends to the select).

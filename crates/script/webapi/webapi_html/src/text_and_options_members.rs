@@ -111,9 +111,36 @@ pub fn PrepareTextAndOptionsMember(
             member: member @ ("add" | "remove"),
             arguments,
         } => {
-            let select = (realm.options_root)((realm.local)(receiver)?)?;
+            let id = (realm.local)(receiver)?;
+            // HTMLOptionsCollection::add / remove forward to the owner
+            // select (html_options_collection.cc:73-109); HTMLSelectElement
+            // ::add / remove (html_select_element.cc:246-288) are the same
+            // operations on the select itself. Its remove is overloaded
+            // (html_select_element.idl:51-52): the generated wire carries
+            // the selected overload first; overload 0 is ChildNode::remove.
+            let (select, arguments) = match (realm.options_root)(id) {
+                Some(select) => (select, arguments.to_vec()),
+                None if crate::options_collection::IsSelect(&document, id) => {
+                    if member == "remove" {
+                        let overload = match arguments.first() {
+                            Some(HostValue::Number(overload)) => *overload,
+                            _ => 0.0,
+                        };
+                        if overload == 0.0 {
+                            return Some(Box::new(move |_| {
+                                crate::options_collection::RemoveSelf(&document, id, &mut |m| {
+                                    (emit.borrow_mut())(m)
+                                })
+                            }));
+                        }
+                        (id, arguments.get(1..).unwrap_or(&[]).to_vec())
+                    } else {
+                        (id, arguments.to_vec())
+                    }
+                }
+                None => return None,
+            };
             let member = member.to_owned();
-            let arguments = arguments.to_vec();
             Some(Box::new(move |_| {
                 let mut emit = |m: &DOMMutation| (emit.borrow_mut())(m);
                 if member == "add" {

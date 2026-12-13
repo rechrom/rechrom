@@ -108,6 +108,15 @@ pub enum DOMMutationType {
     /// node's id (the document's next node id), inserted after the target
     /// when it has a parent.
     kSplitText,
+    /// Element::InsertAdjacentHTMLInternal (Chromium core/dom/element.cc:
+    /// 10016-10066 at 6c1d401f): `target_node_id` is the element,
+    /// `source_node_id` the context element the markup `value` is parsed
+    /// with (ContextNodeForInsertion, element.cc:9970-9994, resolved by the
+    /// binding), and `insertion` the position (Before: beforebegin, Prepend:
+    /// afterbegin, Append: beforeend, After: afterend); the parsed fragment
+    /// is inserted by Element::InsertAdjacent (element.cc:9817-9853). Needs
+    /// the Page HTML fragment parser.
+    kInsertAdjacentHTML,
 }
 
 /// One argument of the ParentNode / ChildNode insertion methods after its
@@ -507,6 +516,28 @@ pub(crate) fn ValidateDOMMutation(
                 return Err(DOMException {
                     kind: DOMExceptionKind::LogicError,
                     message: "outerHTML mutation requires the Page HTML parser service",
+                });
+            }
+        }
+        DOMMutationType::kInsertAdjacentHTML => {
+            let context_valid = document
+                .FindNodeById(mutation.source_node_id)
+                .is_some_and(|context| {
+                    matches!(
+                        document.Node(context).Type(),
+                        DOMNodeType::kElement | DOMNodeType::kDocumentFragment
+                    )
+                });
+            if document.Node(target).Type() != DOMNodeType::kElement || !context_valid {
+                return Err(DOMException {
+                    kind: DOMExceptionKind::InvalidArgument,
+                    message: "insertAdjacentHTML mutation needs an element and a context",
+                });
+            }
+            if !allow_fragment_parser {
+                return Err(DOMException {
+                    kind: DOMExceptionKind::LogicError,
+                    message: "insertAdjacentHTML mutation requires the Page HTML parser service",
                 });
             }
         }
@@ -998,7 +1029,9 @@ pub fn TryApplyDOMMutations(
                     document.SetTextContent(target, mutation.value.clone());
                 }
             }
-            DOMMutationType::kSetInnerHTML | DOMMutationType::kSetOuterHTML => {}
+            DOMMutationType::kSetInnerHTML
+            | DOMMutationType::kSetOuterHTML
+            | DOMMutationType::kInsertAdjacentHTML => {}
             DOMMutationType::kReplaceChild => {
                 crate::tree_mutation::ReplaceChild(document, target, mutation)?;
             }
@@ -1211,6 +1244,7 @@ pub fn DOMMutationTypeName(mutation_type: DOMMutationType) -> &'static str {
         DOMMutationType::kCreateDocumentType => "create-document-type",
         DOMMutationType::kCreateXMLDocument => "create-xml-document",
         DOMMutationType::kSplitText => "split-text",
+        DOMMutationType::kInsertAdjacentHTML => "insert-adjacent-html",
     }
 }
 
