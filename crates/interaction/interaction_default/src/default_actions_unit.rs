@@ -406,6 +406,27 @@ impl DefaultActions<'_> {
         else {
             return;
         };
+        // html_input_element.cc:1699-1700: `if (!call_base_class_early &&
+        // !evt.DefaultHandled()) TextControlElement::DefaultEventHandler(evt)`.
+        // A text field's keydown / keypress already ran this Node tail from
+        // HTMLInputElement::DefaultEventHandler, before its input type's keys.
+        let is_input = ReadNode(&self.Context().document, node_id, |_, node, _| {
+            IsElement(node, "input")
+        })
+        .unwrap_or(false);
+        if is_input && !input_types::IsDisabledFormControl(&self.Context().document, node_id) {
+            let element = crate::core::html::forms::html_input_element::HTMLInputElement::new(
+                self.Context().clone(),
+                node_id,
+            );
+            if crate::core::html::forms::html_input_element::HTMLInputElement::CallsBaseClassEarly(
+                true,
+                &event,
+                element.IsTextField(),
+            ) {
+                return;
+            }
+        }
         self.Context()
             .host
             .KeyboardEventDefaultHandler(&keyboard, node_id);
