@@ -260,6 +260,57 @@ pub fn ApplyMutation(
                 return Err(MovedByFocusListener());
             }
         }
+        DOMMutationType::kInsertAdjacentHTML => {
+            // Element::InsertAdjacentHTMLInternal (element.cc:10016-10066):
+            // ParseHTMLFragment with the context element, then
+            // Element::InsertAdjacent (element.cc:9817-9853) inserts the
+            // fragment before this (beforebegin), before the first child
+            // (afterbegin), at the end (beforeend) or before the next
+            // sibling (afterend).
+            let parse = DOMMutation {
+                mutation_type: DOMMutationType::kSetInnerHTML,
+                target_node_id: mutation.source_node_id,
+                value: mutation.value.clone(),
+                utf16_value: mutation.utf16_value.clone(),
+                ..Default::default()
+            };
+            let (_, fragment) = tree.Write(|d| parse_fragment(d, &parse))?;
+            let placement = tree.Read(|d| {
+                let node = d.Node(target);
+                match mutation.insertion {
+                    DOMNodeInsertion::Before => node.Parent().map(|parent| (parent, Some(target))),
+                    DOMNodeInsertion::After => node.Parent().map(|parent| {
+                        let children = d.Node(parent).Children();
+                        let next = children
+                            .iter()
+                            .position(|&child| child == target)
+                            .and_then(|index| children.get(index + 1).copied());
+                        (parent, next)
+                    }),
+                    DOMNodeInsertion::Prepend => Some((target, node.Children().first().copied())),
+                    _ => Some((target, None)),
+                }
+            });
+            let Some((container, before)) = placement else {
+                return Ok(());
+            };
+            let nodes = tree.Read(|d| d.Node(fragment).Children().to_vec());
+            // The parser fragment is disconnected: moving its children out
+            // runs no connected removal lifecycle.
+            tree.Write(|d| {
+                for node in nodes {
+                    d.Remove(node);
+                    match before {
+                        Some(before) => {
+                            d.InsertBefore(container, node, before);
+                        }
+                        None => {
+                            d.AppendChild(container, node);
+                        }
+                    }
+                }
+            });
+        }
         DOMMutationType::kDeleteRangeContents => {
             crate::range::DeleteContents(&mut tree, mutation.range.as_ref().unwrap())?;
         }

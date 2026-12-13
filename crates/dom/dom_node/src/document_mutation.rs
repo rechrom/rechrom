@@ -7,7 +7,9 @@
 //! `tree_mutation::ApplyMutation` already takes it: `html` depends on `dom`.
 
 use crate::{
-    dom_mutation::{DOMMutation, DOMMutationError, DOMMutationType, DOMNodeOrString},
+    dom_mutation::{
+        DOMMutation, DOMMutationError, DOMMutationType, DOMNodeInsertion, DOMNodeOrString,
+    },
     error::{DOMException, DOMExceptionKind},
     node_removal_observer::MutationFocusTurn,
     persistent_document::{DOMNodeType, PersistentDocument},
@@ -239,6 +241,22 @@ pub fn ApplyDOMMutationInTurn(
             Some(tree.Node(tree.Node(index).Parent()?).Id())
         })
         .flatten();
+    // Element::InsertAdjacent inserts the parsed nodes into the parent
+    // (beforebegin / afterend) or into the element itself.
+    let adjacent_html_container = (mutation.mutation_type
+        == DOMMutationType::kInsertAdjacentHTML)
+        .then(|| {
+            let owner = owner.borrow();
+            let tree = owner.GetDocument();
+            let index = tree.FindNodeById(mutation.target_node_id)?;
+            match mutation.insertion {
+                DOMNodeInsertion::Before | DOMNodeInsertion::After => {
+                    Some(tree.Node(tree.Node(index).Parent()?).Id())
+                }
+                _ => Some(mutation.target_node_id),
+            }
+        })
+        .flatten();
     let attribute_mutation = matches!(
         mutation.mutation_type,
         DOMMutationType::kSetAttribute | DOMMutationType::kRemoveAttribute
@@ -252,6 +270,7 @@ pub fn ApplyDOMMutationInTurn(
             | DOMMutationType::kSetTextContent
             | DOMMutationType::kSetInnerHTML
             | DOMMutationType::kSetOuterHTML
+            | DOMMutationType::kInsertAdjacentHTML
             | DOMMutationType::kReplaceChild
             | DOMMutationType::kInsertNodes
             | DOMMutationType::kSetControlValue
@@ -271,6 +290,15 @@ pub fn ApplyDOMMutationInTurn(
         DOMMutationType::kSetAttribute if mutation.inline_style.is_some() => None,
         DOMMutationType::kSetOuterHTML => {
             outer_html_parent.map(|root_node_id| ConnectedSubtreeRequest {
+                root_node_id,
+                prepare_scripts: false,
+                image_request: true,
+            })
+        }
+        // Fragment-parsed scripts are marked already started (as for
+        // outerHTML); their images and other resources are discovered.
+        DOMMutationType::kInsertAdjacentHTML => {
+            adjacent_html_container.map(|root_node_id| ConnectedSubtreeRequest {
                 root_node_id,
                 prepare_scripts: false,
                 image_request: true,

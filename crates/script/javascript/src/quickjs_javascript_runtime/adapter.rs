@@ -1626,6 +1626,21 @@ impl Context {
             }
         }
     }
+    /// ECMAScript HasOwnProperty(obj, key) on an ordinary object: its
+    /// [[GetOwnProperty]] without walking the prototype chain.
+    pub fn has_own_property(&mut self, obj: &JsObject, key: &PropKey) -> JsResult<bool> {
+        self.validate_value(&Value::Object(obj.clone()))?;
+        let atom = self.key_atom(key)?;
+        unsafe {
+            let n = JS_GetOwnProperty(self.owner.ctx, ptr::null_mut(), obj.0.raw, atom);
+            JS_FreeAtom(self.owner.ctx, atom);
+            if n < 0 {
+                Err(self.take_exception())
+            } else {
+                Ok(n != 0)
+            }
+        }
+    }
     pub fn to_property_key(&mut self, key: &Value) -> JsResult<PropKey> {
         let raw = key.checked(self)?;
         unsafe {

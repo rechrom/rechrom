@@ -38,6 +38,9 @@ fn main() {
                 "firstElementChild", "lastElementChild", "childElementCount", "remove",
                 "previousElementSibling", "nextElementSibling", "prepend", "append",
                 "replaceChildren", "before", "after", "replaceWith",
+                // Element::insertAdjacentElement / insertAdjacentText /
+                // insertAdjacentHTML (element.cc:9817-10090).
+                "insertAdjacentElement", "insertAdjacentText", "insertAdjacentHTML",
                 // Pointer capture: the request is run by the facade through
                 // the Page's door (`doors::PointerCaptureOperation`).
                 "setPointerCapture", "releasePointerCapture", "hasPointerCapture",

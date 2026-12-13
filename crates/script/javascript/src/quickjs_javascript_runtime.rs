@@ -931,7 +931,24 @@ impl HostCallable for HostFunction {
                     .get(if set { 3 } else { 2 })
                     .cloned()
                     .unwrap_or(Value::Undefined);
-                if let Some((name, symbol)) = key_name(ctx, &key)? {
+                // Web IDL platform objects are ordinary for properties that
+                // are not indexed or named: [[Get]] / [[Set]] /
+                // [[HasProperty]] find an own property before the interface
+                // members V8 installs on the prototype chain (or the
+                // non-[LegacyOverrideBuiltIns] named property visibility
+                // check, Web IDL 3.9.1, hides a named property behind it). An
+                // author's Object.defineProperty(event, 'currentTarget', ...)
+                // (GitHub's delegated-events) therefore shadows the native
+                // member, and a non-configurable own data property keeps the
+                // Proxy [[Get]] invariant.
+                let own = match target.as_object() {
+                    Some(object) => {
+                        let property = ctx.to_property_key(&key)?;
+                        ctx.has_own_property(object, &property)?
+                    }
+                    None => false,
+                };
+                if let Some((name, symbol)) = if own { None } else { key_name(ctx, &key)? } {
                     let set_value = set.then(|| {
                         let _conversion = bridge_profile::enter(bridge_profile::Phase::Arguments);
                         from_js_argument(&value, ctx, state, false)

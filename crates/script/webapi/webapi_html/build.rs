@@ -125,7 +125,10 @@ fn main() {
             // deferred `HTMLOperation::LiveCollection` (the facade's live
             // collection table).
             native: [select, vec!["options"]].concat().leak(),
-            host: &["validity", "labels"],
+            // add / remove (html_select_element.cc:246-288): the
+            // `options_collection` mutators over this select, as the
+            // options collection's.
+            host: &["validity", "labels", "add", "remove"],
         },
         // HTMLSelectElement.options' collection (the facade's live
         // collection table): the length setter, add and remove run

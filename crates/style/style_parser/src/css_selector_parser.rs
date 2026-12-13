@@ -2561,6 +2561,26 @@ impl CSSSelectorParser {
                         | kPseudoChecked
                         | kPseudoDefault
                         | kPseudoIndeterminate
+                        // Matched by SelectorChecker::CheckPseudoClass
+                        // (selector_checker.rs) as in selector_checker.cc;
+                        // SelectorQuery (querySelector / matches / closest)
+                        // has no narrower capability than stylesheets.
+                        | kPseudoDefined
+                        | kPseudoValid
+                        | kPseudoInvalid
+                        | kPseudoUserValid
+                        | kPseudoUserInvalid
+                        | kPseudoInRange
+                        | kPseudoOutOfRange
+                        | kPseudoOpen
+                        | kPseudoState
+                        | kPseudoFullscreen
+                        | kPseudoFullScreen
+                        | kPseudoAutofill
+                        | kPseudoWebKitAutofill
+                        | kPseudoPlaying
+                        | kPseudoPaused
+                        | kPseudoMuted
                         | kPseudoModal
                         | kPseudoPopoverOpen
                         | kPseudoDialogInTopLayer
