@@ -2861,6 +2861,21 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
             _ => false,
         }
     }
+    fn CallableFunction(&mut self, value: &HostValue) -> Option<JavaScriptFunction> {
+        match value {
+            HostValue::JavaScriptFunction(function) => Some(function.clone()),
+            HostValue::JavaScriptValue(value) => {
+                let value = value.Implementation::<Value>()?;
+                match value {
+                    Value::Object(object) if self.context.is_callable(value) => {
+                        Some(JavaScriptFunction::new(object.clone()))
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
     fn GetProperty(&mut self, value: &HostValue, property: &str) -> HostResult {
         let result: Result<Value, Value> = (|| {
             let _roots = SynchronizeHostGraph(self.context, self.state)?;

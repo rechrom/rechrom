@@ -359,8 +359,9 @@ impl ContentAttributeHandler {
             report(runtime, &error);
             return;
         }
-        // cc:251-255: SetCompiledHandler.
-        if let HostValue::JavaScriptFunction(function) = result.value {
+        // cc:251-255: SetCompiledHandler. The compiler's result comes back as
+        // a script value (`CallValue`), not a function handle.
+        if let Some(function) = runtime.CallableFunction(&result.value) {
             *self.compiled.borrow_mut() = Some(realm.RetainCompiledHandler(target, slot, &function));
         }
     }
