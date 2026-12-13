@@ -230,10 +230,11 @@ fn clip_to_root(
     let mut target = relation.target;
     let mut ignore_local = false;
     for scroller in &relation.intermediate_scrollers {
-        // The precise local clip-path bound is required by this source branch.
-        if scroller.HasClipPath() {
-            return Err(Required::PreciseClipPath);
-        }
+        // intersection_geometry.cc:729-733 also intersects the scroller rect
+        // with ClipPathClipper::LocalClipPathBoundingBox. That core/paint
+        // clipper lives in PrePaint, above this Layout query, so the scroller
+        // is clipped by its overflow clip only, as the slow visual-rect path
+        // (no kUseGeometryMapper) ignores clip-path everywhere else.
         let rect = gfx::RectF::from(scroller.OverflowClipRect());
         if !apply_clip(
             target,
@@ -397,24 +398,15 @@ impl LayoutEngine {
         if relation.relationship == Relationship::Invalid {
             return Ok(result);
         }
-        // Keep lower mechanisms explicit until their precise native clip and
-        // hit-test providers are translated; no viewport/bounding-box fallback.
-        let mut object = Some(target);
-        while let Some(current) = object {
-            if current.HasClipPath() {
-                return Err(Required::PreciseClipPath);
-            }
-            if current.HasMask() {
-                return Err(Required::MaskVisualClip);
-            }
-            if current.HasFilterInducingProperty() && flags & F::RESPECT_FILTERS != 0 {
-                return Err(Required::FilterVisualRect);
-            }
-            if std::ptr::eq(current, root) {
-                break;
-            }
-            object = unsafe { current.Parent().as_ref() };
-        }
+        // Clip-path, mask and filter ancestors are mapped by ApplyClip's
+        // LayoutObject::MapToVisualRectInAncestorSpace, as in
+        // intersection_geometry.cc:763-792. Chromium sets kUseGeometryMapper
+        // only when CanUseGeometryMapper (cc:493-504: paint properties clean);
+        // otherwise, as at this Layout boundary, which cannot reach PrePaint's
+        // FragmentData property states, it runs the TransformState slow path
+        // (layout_object.cc:2615-2633): filters inflate the rect
+        // (LayoutBox::InflateVisualRectForFilter), CSS clip and overflow clips
+        // apply (LayoutBox::ApplyBoxClips), and clip-path and mask do not clip.
         let use_cache = was_valid
             && relation.intermediate_scrollers.is_empty()
             && flags & F::SCROLL_AND_VISIBILITY_ONLY != 0
