@@ -161,15 +161,59 @@ pub struct EventTimingData {
     pub target: Option<HostObjectRef>,
 }
 
+/// The members of mojom::blink::ResourceTimingInfo
+/// (resource_timing.mojom) a Rechrom XMLHttpRequest / fetch() load
+/// carries. Rechrom's loads report no LoadTimingInfo (`info_->timing` is
+/// null: no DNS / connect / send / header times), no redirect end time, no
+/// cache state (kNone), no ALPN / connection protocol, no Server-Timing
+/// and no render-blocking status, so PerformanceResourceTiming derives
+/// those members from startTime as Blink does for a null `timing`
+/// (performance_resource_timing.cc:224-503).
+#[derive(Clone, Debug, Default)]
+pub struct ResourceTimingInfo {
+    /// `allow_timing_details` (the Timing-Allow-Origin check passed).
+    pub allow_timing_details: bool,
+    /// `is_secure_transport`.
+    pub is_secure_transport: bool,
+    pub response_status: u16,
+    pub content_type: String,
+    pub encoded_body_size: u64,
+    pub decoded_body_size: u64,
+}
+
+/// PerformanceResourceTiming's own members (performance_resource_timing.h).
+pub struct ResourceTimingData {
+    /// GetFilteredInitiatorType of the reported initiator type
+    /// (performance_resource_timing.cc:82-90).
+    pub initiator_type: String,
+    pub info: ResourceTimingInfo,
+}
+
+/// PerformanceNavigationTiming's own members (performance_navigation_timing
+/// .h): the DocumentLoader facts captured when the entry is created
+/// (performance_navigation_timing.cc:47-71).
+pub struct NavigationTimingData {
+    /// `navigation_type_`.
+    pub navigation_type: navigation_history::WebNavigationType,
+    /// DocumentLoadTimingValues::redirect_count.
+    pub redirect_count: u16,
+    /// The navigation response's status and MIME type (the navigation's
+    /// ResourceTimingInfo).
+    pub response_status: u16,
+    pub content_type: String,
+}
+
 /// The subclass data of an entry.
 pub enum PerformanceEntryKind {
     /// PerformanceMark (performance_mark.h).
     Mark(UserTimingDetail),
     /// PerformanceMeasure (performance_measure.h).
     Measure(UserTimingDetail),
-    /// PerformanceResourceTiming's initiatorType (the members beyond
-    /// PerformanceEntry are not exposed yet).
-    Resource { initiator_type: String },
+    /// PerformanceResourceTiming (performance_resource_timing.h).
+    Resource(ResourceTimingData),
+    /// PerformanceNavigationTiming (performance_navigation_timing.h), a
+    /// PerformanceResourceTiming of initiatorType "navigation".
+    Navigation(NavigationTimingData),
     /// PerformanceEventTiming of type "event".
     Event(EventTimingData),
     /// PerformanceEventTiming::CreateFirstInputTiming ("first-input").
@@ -216,7 +260,8 @@ impl PerformanceEntry {
         match self.kind {
             PerformanceEntryKind::Mark(_) => kMark,
             PerformanceEntryKind::Measure(_) => kMeasure,
-            PerformanceEntryKind::Resource { .. } => kResource,
+            PerformanceEntryKind::Resource(_) => kResource,
+            PerformanceEntryKind::Navigation(_) => kNavigation,
             PerformanceEntryKind::Event(_) => kEvent,
             PerformanceEntryKind::FirstInput(_) => kFirstInput,
         }
@@ -251,18 +296,35 @@ impl PerformanceEntry {
         match self.kind {
             PerformanceEntryKind::Mark(_) => "PerformanceMark",
             PerformanceEntryKind::Measure(_) => "PerformanceMeasure",
-            // PerformanceResourceTiming is not bound yet: its entries are
-            // plain PerformanceEntry wrappers.
-            PerformanceEntryKind::Resource { .. } => "PerformanceEntry",
+            PerformanceEntryKind::Resource(_) => "PerformanceResourceTiming",
+            PerformanceEntryKind::Navigation(_) => "PerformanceNavigationTiming",
             PerformanceEntryKind::Event(_) | PerformanceEntryKind::FirstInput(_) => {
                 "PerformanceEventTiming"
             }
         }
     }
     /// Whether the entry's wrapper implements generated interface
-    /// `interface` (its own and the inherited PerformanceEntry).
+    /// `interface` (its own and the inherited ones: PerformanceEntry, and
+    /// PerformanceResourceTiming for a PerformanceNavigationTiming).
     pub fn Implements(&self, interface: &str) -> bool {
-        interface == "PerformanceEntry" || interface == self.InterfaceName()
+        interface == "PerformanceEntry"
+            || interface == self.InterfaceName()
+            || (interface == "PerformanceResourceTiming"
+                && matches!(self.kind, PerformanceEntryKind::Navigation(_)))
+    }
+    /// The PerformanceResourceTiming data of a resource entry.
+    pub fn ResourceTiming(&self) -> Option<&ResourceTimingData> {
+        match &self.kind {
+            PerformanceEntryKind::Resource(data) => Some(data),
+            _ => None,
+        }
+    }
+    /// The PerformanceNavigationTiming data of a navigation entry.
+    pub fn NavigationTiming(&self) -> Option<&NavigationTimingData> {
+        match &self.kind {
+            PerformanceEntryKind::Navigation(data) => Some(data),
+            _ => None,
+        }
     }
 }
 

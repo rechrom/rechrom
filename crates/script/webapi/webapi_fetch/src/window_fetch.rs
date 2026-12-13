@@ -154,8 +154,20 @@ pub trait WindowFetchStore: FetchBindingsHost + 'static {
         progress: XMLHttpRequestProgress,
     ) -> EventRef;
     /// Performance::AddResourceTiming of a finished load (the Window's
-    /// Performance).
-    fn AddResourceTiming(&self, name: String, initiator_type: &str, start: f64, end: f64);
+    /// Performance): its URL, initiator type, start and end, and the
+    /// ResourceTimingInfo members its response carries (status, MIME type,
+    /// body size).
+    #[allow(clippy::too_many_arguments)]
+    fn AddResourceTiming(
+        &self,
+        name: String,
+        initiator_type: &str,
+        start: f64,
+        end: f64,
+        response_status: u16,
+        content_type: &str,
+        body_size: u64,
+    );
     /// FormData(form, submitter) over the Page's form construction door.
     fn ConstructFormData(
         &self,
@@ -870,7 +882,15 @@ pub trait WindowFetch: WindowFetchStore + Sized {
                 // fetch()'s PerformanceResourceTiming entry (initiatorType
                 // "fetch").
                 if let NativeResult::Finished(response) = &completion.result {
-                    self.AddResourceTiming(response.final_url.clone(), "fetch", start, end);
+                    self.AddResourceTiming(
+                        response.final_url.clone(),
+                        "fetch",
+                        start,
+                        end,
+                        u16::try_from(response.status).unwrap_or(0),
+                        &response.mime_type,
+                        response.body.len() as u64,
+                    );
                 }
                 return self.CompleteFetch(completion.id, completion.result, runtime);
             }
@@ -899,6 +919,9 @@ pub trait WindowFetch: WindowFetchStore + Sized {
                         "xmlhttprequest",
                         start,
                         end,
+                        u16::try_from(response.status).unwrap_or(0),
+                        &response.mime_type,
+                        response.body.len() as u64,
                     );
                     request.DidFinishLoading(&events, response);
                 }

@@ -15,6 +15,10 @@
 
 use super::entry::{PerformanceEntry, PerformanceEntryKind};
 use super::observer::{PerformanceObserver, PerformanceObserverDelivery, PerformanceObserverEntryList};
+use super::resource_timing::{
+    AppendResourceTimingJSON, EntryDuration, NavigationTimingValues, NavigationTimingValuesOf,
+    ResourceTimingValues, ResourceTimingValuesOf,
+};
 use super::timeline::{
     MarkOrTime, ObserveOptions, PerformanceError, PerformanceTimeline, PerformanceTimingAttributes,
 };
@@ -47,12 +51,14 @@ pub trait PerformanceWrapperStore {
 }
 
 /// The generated interfaces this module binds.
-pub const PERFORMANCE_INTERFACES: [&str; 7] = [
+pub const PERFORMANCE_INTERFACES: [&str; 9] = [
     "Performance",
     "PerformanceEntry",
     "PerformanceMark",
     "PerformanceMeasure",
     "PerformanceEventTiming",
+    "PerformanceResourceTiming",
+    "PerformanceNavigationTiming",
     "PerformanceObserver",
     "PerformanceObserverEntryList",
 ];
@@ -73,18 +79,24 @@ pub fn PerformanceImplements(object: &Rc<dyn ScriptNativeObject>, interface: &st
 }
 
 /// The most derived generated interface declaring operation `member` of
-/// `object` (PerformanceEventTiming and PerformanceEntry both declare
-/// toJSON; marks and measures inherit PerformanceEntry's).
+/// `object` (PerformanceEventTiming, PerformanceResourceTiming,
+/// PerformanceNavigationTiming and PerformanceEntry each declare toJSON;
+/// marks and measures inherit PerformanceEntry's).
 pub fn PerformanceOperationInterface(
     object: &Rc<dyn ScriptNativeObject>,
     member: &str,
 ) -> Option<&'static str> {
     let any: &dyn Any = object.AsAny();
     let interface = if let Some(entry) = any.downcast_ref::<PerformanceEntry>() {
-        if member == "toJSON" && entry.InterfaceName() == "PerformanceEventTiming" {
-            "PerformanceEventTiming"
-        } else {
-            "PerformanceEntry"
+        match entry.InterfaceName() {
+            own @ ("PerformanceEventTiming"
+            | "PerformanceResourceTiming"
+            | "PerformanceNavigationTiming")
+                if member == "toJSON" =>
+            {
+                own
+            }
+            _ => "PerformanceEntry",
         }
     } else if any.is::<PerformanceTimeline>() {
         "Performance"
@@ -168,15 +180,20 @@ impl PerformanceBinding<'_> {
         Ok(self.values.Host(&value))
     }
     /// PerformanceEntry::BuildJSONValue (performance_entry.cc:174-189;
-    /// NavigationId is a disabled runtime feature) and
+    /// NavigationId is a disabled runtime feature),
     /// PerformanceEventTiming::BuildJSONValue (performance_event_timing.cc:
-    /// 204-213).
-    fn EntryJSON(entry: &PerformanceEntry) -> HostValue {
+    /// 204-213) and PerformanceResourceTiming /
+    /// PerformanceNavigationTiming::BuildJSONValue
+    /// (`resource_timing::AppendResourceTimingJSON`).
+    fn EntryJSON(&self, entry: &PerformanceEntry) -> HostValue {
         let mut fields = vec![
             ("name".to_string(), HostValue::String(entry.name().into())),
             ("entryType".to_string(), HostValue::String(entry.entryType().into())),
             ("startTime".to_string(), HostValue::Number(entry.startTime())),
-            ("duration".to_string(), HostValue::Number(entry.duration())),
+            (
+                "duration".to_string(),
+                HostValue::Number(EntryDuration(entry, self.timing_attributes)),
+            ),
         ];
         if let Some(timing) = entry.EventTiming() {
             fields.push(("interactionId".into(), HostValue::Number(timing.interaction_id as f64)));
@@ -184,7 +201,21 @@ impl PerformanceBinding<'_> {
             fields.push(("processingEnd".into(), HostValue::Number(timing.processing_end)));
             fields.push(("cancelable".into(), HostValue::Boolean(timing.cancelable)));
         }
+        AppendResourceTimingJSON(entry, self.timing_attributes, &mut fields);
         HostValue::Record(fields)
+    }
+    /// The PerformanceResourceTiming members of the receiving entry.
+    fn Resource<R>(&self, read: impl FnOnce(ResourceTimingValues) -> R) -> IDLResult<R> {
+        let entry = self.Native::<PerformanceEntry>()?;
+        let values = ResourceTimingValuesOf(&entry, self.timing_attributes).ok_or_else(Illegal)?;
+        Ok(read(values))
+    }
+    /// The PerformanceNavigationTiming members of the receiving entry.
+    fn Navigation<R>(&self, read: impl FnOnce(NavigationTimingValues) -> R) -> IDLResult<R> {
+        let entry = self.Native::<PerformanceEntry>()?;
+        let values =
+            NavigationTimingValuesOf(&entry, self.timing_attributes).ok_or_else(Illegal)?;
+        Ok(read(values))
     }
     fn Event<R>(&self, read: impl FnOnce(&super::entry::EventTimingData) -> R) -> IDLResult<R> {
         let entry = self.Native::<PerformanceEntry>()?;
@@ -367,14 +398,22 @@ impl idl::PerformanceImpl for PerformanceBinding<'_> {
         self.timeline.ClearMeasures(name.as_deref());
         Ok(())
     }
-    /// Performance::BuildJSONValue (performance.cc:1393-1396). Window
-    /// Performance's `timing` / `navigation` members are not added: their
-    /// interfaces are not bound.
+    /// Performance::BuildJSONValue (performance.cc:1393-1396) and
+    /// WindowPerformance::BuildJSONValue (window_performance.cc:490-494):
+    /// the Window-owned PerformanceTiming and PerformanceNavigation objects.
     fn toJSONForBinding(&mut self) -> IDLResult<HostValue> {
-        Ok(HostValue::Record(vec![(
-            "timeOrigin".into(),
-            HostValue::Number(self.timing.TimeOrigin()),
-        )]))
+        let window_owned = |id| HostValue::Object(HostObjectRef { id });
+        Ok(HostValue::Record(vec![
+            ("timeOrigin".into(), HostValue::Number(self.timing.TimeOrigin())),
+            (
+                "timing".into(),
+                window_owned(crate::window_objects::PERFORMANCE_TIMING),
+            ),
+            (
+                "navigation".into(),
+                window_owned(crate::window_objects::PERFORMANCE_NAVIGATION),
+            ),
+        ]))
     }
 }
 
@@ -389,11 +428,15 @@ impl idl::PerformanceEntryImpl for PerformanceBinding<'_> {
     fn startTime(&self) -> IDLResult<f64> {
         Ok(self.Native::<PerformanceEntry>()?.startTime())
     }
+    /// PerformanceEntry::duration, overridden by PerformanceNavigationTiming
+    /// (performance_navigation_timing.cc:275-277).
     fn duration(&self) -> IDLResult<f64> {
-        Ok(self.Native::<PerformanceEntry>()?.duration())
+        let entry = self.Native::<PerformanceEntry>()?;
+        Ok(EntryDuration(&entry, self.timing_attributes))
     }
     fn toJSONForBinding(&mut self) -> IDLResult<HostValue> {
-        Ok(Self::EntryJSON(&*self.Native::<PerformanceEntry>()?))
+        let entry = self.Native::<PerformanceEntry>()?;
+        Ok(self.EntryJSON(&entry))
     }
 }
 
@@ -454,7 +497,149 @@ impl idl::PerformanceEventTimingImpl for PerformanceBinding<'_> {
         self.Event(|timing| timing.interaction_id)
     }
     fn toJSONForBinding(&mut self) -> IDLResult<HostValue> {
-        Ok(Self::EntryJSON(&*self.Native::<PerformanceEntry>()?))
+        let entry = self.Native::<PerformanceEntry>()?;
+        Ok(self.EntryJSON(&entry))
+    }
+}
+
+// cpp: third_party/blink/renderer/core/timing/performance_resource_timing.cc
+// (the member values: `resource_timing::ResourceTimingValuesOf`).
+impl idl::PerformanceResourceTimingImpl for PerformanceBinding<'_> {
+    fn initiatorType(&self) -> IDLResult<DOMString> {
+        self.Resource(|r| DOMString::Text(r.initiator_type))
+    }
+    fn nextHopProtocol(&self) -> IDLResult<DOMString> {
+        self.Resource(|r| DOMString::Text(r.next_hop_protocol))
+    }
+    fn deliveryType(&self) -> IDLResult<DOMString> {
+        self.Resource(|r| DOMString::Text(r.delivery_type))
+    }
+    fn workerStart(&self) -> IDLResult<f64> {
+        self.Resource(|r| r.worker_start)
+    }
+    fn redirectStart(&self) -> IDLResult<f64> {
+        self.Resource(|r| r.redirect_start)
+    }
+    fn redirectEnd(&self) -> IDLResult<f64> {
+        self.Resource(|r| r.redirect_end)
+    }
+    fn fetchStart(&self) -> IDLResult<f64> {
+        self.Resource(|r| r.fetch_start)
+    }
+    fn domainLookupStart(&self) -> IDLResult<f64> {
+        self.Resource(|r| r.domain_lookup_start)
+    }
+    fn domainLookupEnd(&self) -> IDLResult<f64> {
+        self.Resource(|r| r.domain_lookup_end)
+    }
+    fn connectStart(&self) -> IDLResult<f64> {
+        self.Resource(|r| r.connect_start)
+    }
+    fn connectEnd(&self) -> IDLResult<f64> {
+        self.Resource(|r| r.connect_end)
+    }
+    fn secureConnectionStart(&self) -> IDLResult<f64> {
+        self.Resource(|r| r.secure_connection_start)
+    }
+    fn requestStart(&self) -> IDLResult<f64> {
+        self.Resource(|r| r.request_start)
+    }
+    fn responseStart(&self) -> IDLResult<f64> {
+        self.Resource(|r| r.response_start)
+    }
+    fn responseEnd(&self) -> IDLResult<f64> {
+        self.Resource(|r| r.response_end)
+    }
+    fn transferSize(&self) -> IDLResult<u64> {
+        self.Resource(|r| r.transfer_size)
+    }
+    fn encodedBodySize(&self) -> IDLResult<u64> {
+        self.Resource(|r| r.encoded_body_size)
+    }
+    fn decodedBodySize(&self) -> IDLResult<u64> {
+        self.Resource(|r| r.decoded_body_size)
+    }
+    /// No Server-Timing entries (PerformanceServerTiming is not bound).
+    fn serverTiming(&self) -> IDLResult<Vec<HostObjectRef>> {
+        self.Resource(|_| Vec::new())
+    }
+    fn renderBlockingStatus(&self) -> IDLResult<idl::RenderBlockingStatusType> {
+        self.Resource(|r| {
+            if r.render_blocking {
+                idl::RenderBlockingStatusType::Blocking
+            } else {
+                idl::RenderBlockingStatusType::NonBlocking
+            }
+        })
+    }
+    /// The IDL type is `short`; Blink returns the uint16_t status
+    /// (performance_resource_timing.cc:197-199).
+    fn responseStatus(&self) -> IDLResult<i16> {
+        self.Resource(|r| r.response_status as i16)
+    }
+    fn contentType(&self) -> IDLResult<DOMString> {
+        self.Resource(|r| DOMString::Text(r.content_type))
+    }
+    fn contentEncoding(&self) -> IDLResult<DOMString> {
+        self.Resource(|r| DOMString::Text(r.content_encoding))
+    }
+    fn finalResponseHeadersStart(&self) -> IDLResult<f64> {
+        self.Resource(|r| r.final_response_headers_start)
+    }
+    fn firstInterimResponseStart(&self) -> IDLResult<f64> {
+        self.Resource(|r| r.first_interim_response_start)
+    }
+    fn toJSONForBinding(&mut self) -> IDLResult<HostValue> {
+        let entry = self.Native::<PerformanceEntry>()?;
+        Ok(self.EntryJSON(&entry))
+    }
+}
+
+// cpp: third_party/blink/renderer/core/timing/performance_navigation_timing.cc
+// (the member values: `resource_timing::NavigationTimingValuesOf`).
+impl idl::PerformanceNavigationTimingImpl for PerformanceBinding<'_> {
+    fn unloadEventStart(&self) -> IDLResult<f64> {
+        self.Navigation(|n| n.unload_event_start)
+    }
+    fn unloadEventEnd(&self) -> IDLResult<f64> {
+        self.Navigation(|n| n.unload_event_end)
+    }
+    fn domInteractive(&self) -> IDLResult<f64> {
+        self.Navigation(|n| n.dom_interactive)
+    }
+    fn domContentLoadedEventStart(&self) -> IDLResult<f64> {
+        self.Navigation(|n| n.dom_content_loaded_event_start)
+    }
+    fn domContentLoadedEventEnd(&self) -> IDLResult<f64> {
+        self.Navigation(|n| n.dom_content_loaded_event_end)
+    }
+    fn domComplete(&self) -> IDLResult<f64> {
+        self.Navigation(|n| n.dom_complete)
+    }
+    fn loadEventStart(&self) -> IDLResult<f64> {
+        self.Navigation(|n| n.load_event_start)
+    }
+    fn loadEventEnd(&self) -> IDLResult<f64> {
+        self.Navigation(|n| n.load_event_end)
+    }
+    /// PerformanceNavigationTiming::type (performance_navigation_timing.cc:
+    /// 221-223).
+    fn r#type(&self) -> IDLResult<idl::NavigationTimingType> {
+        self.Navigation(|n| match n.navigation_type {
+            "reload" => idl::NavigationTimingType::Reload,
+            "back_forward" => idl::NavigationTimingType::BackForward,
+            _ => idl::NavigationTimingType::Navigate,
+        })
+    }
+    fn redirectCount(&self) -> IDLResult<u16> {
+        self.Navigation(|n| n.redirect_count)
+    }
+    fn criticalCHRestart(&self) -> IDLResult<f64> {
+        self.Navigation(|n| n.critical_ch_restart)
+    }
+    fn toJSONForBinding(&mut self) -> IDLResult<HostValue> {
+        let entry = self.Native::<PerformanceEntry>()?;
+        Ok(self.EntryJSON(&entry))
     }
 }
 
@@ -549,6 +734,12 @@ pub fn DispatchPerformance(
         }
         "PerformanceEventTiming" => {
             idl::DispatchPerformanceEventTiming(binding, operation, member, arguments)
+        }
+        "PerformanceResourceTiming" => {
+            idl::DispatchPerformanceResourceTiming(binding, operation, member, arguments)
+        }
+        "PerformanceNavigationTiming" => {
+            idl::DispatchPerformanceNavigationTiming(binding, operation, member, arguments)
         }
         "PerformanceObserver" => {
             idl::DispatchPerformanceObserver(binding, operation, member, arguments)

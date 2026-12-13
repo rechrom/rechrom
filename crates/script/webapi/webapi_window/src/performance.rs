@@ -21,10 +21,12 @@
 mod binding;
 mod entry;
 mod observer;
+mod resource_timing;
 mod timeline;
 pub use binding::*;
 pub use entry::*;
 pub use observer::*;
+pub use resource_timing::*;
 pub use timeline::*;
 
 use interaction::events::{EventClock, TimeTicks};
@@ -33,7 +35,7 @@ use interaction::performance::{
 };
 use javascript::javascript_runtime::{HostObjectRef, HostValue, JavaScriptNull};
 use std::{
-    cell::OnceCell,
+    cell::{Cell, OnceCell, RefCell},
     rc::Rc,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -55,10 +57,39 @@ impl PerformanceRandom for SystemPerformanceRandom {
     }
 }
 
+/// The facts of the Window's committed navigation that Blink's
+/// PerformanceNavigation and PerformanceNavigationTiming read from the
+/// Window's DocumentLoader (`DomWindow()->document()->Loader()`:
+/// GetNavigationType, GetTiming().RedirectCount(), the response's status
+/// and MIME type; performance_navigation.cc:45-71,
+/// performance_navigation_timing.cc:47-71). The Page pushes them when the
+/// frame's DocumentLoader commits the Window's Document
+/// (LocalFrameClient::DidCommitNavigation).
+#[derive(Clone, Debug)]
+pub struct WindowNavigationTiming {
+    /// The committed URL (the navigation entry's name).
+    pub url: String,
+    /// DocumentLoader::GetNavigationType.
+    pub navigation_type: navigation_history::WebNavigationType,
+    /// DocumentLoadTiming::RedirectCount (0 after a cross-origin redirect).
+    pub redirect_count: u16,
+    /// The navigation response's HTTP status (0 when unknown).
+    pub response_status: u16,
+    /// The navigation response's MIME type.
+    pub content_type: String,
+}
+
 pub struct WindowPerformanceTiming {
     start: Instant,
     time_origin: f64,
     event_timing: OnceCell<Rc<WindowPerformance>>,
+    /// The Window's committed navigation (`None` before the first commit,
+    /// as for the initial empty Document).
+    navigation: RefCell<Option<WindowNavigationTiming>>,
+    /// Bumped per commit: a reused Window's timeline creates a new
+    /// navigation entry (WindowPerformance::CreateNavigationTimingInstance
+    /// replaces `navigation_timing_`, window_performance.cc:461-480).
+    navigation_generation: Cell<u64>,
 }
 impl WindowPerformanceTiming {
     pub fn new() -> Self {
@@ -70,7 +101,41 @@ impl WindowPerformanceTiming {
                 .as_secs_f64()
                 * 1000.0,
             event_timing: OnceCell::new(),
+            navigation: RefCell::new(None),
+            navigation_generation: Cell::new(0),
         }
+    }
+    /// The DocumentLoader of the Window's Document committed `navigation`.
+    pub fn DidCommitNavigation(&self, navigation: WindowNavigationTiming) {
+        *self.navigation.borrow_mut() = Some(navigation);
+        self.navigation_generation
+            .set(self.navigation_generation.get() + 1);
+    }
+    /// The Window's committed navigation and its commit generation.
+    pub fn CommittedNavigation(&self) -> Option<(u64, WindowNavigationTiming)> {
+        self.navigation
+            .borrow()
+            .clone()
+            .map(|navigation| (self.navigation_generation.get(), navigation))
+    }
+    /// PerformanceNavigation::type (performance_navigation.cc:45-59): the
+    /// TYPE_* constant of the DocumentLoader's navigation type
+    /// (TYPE_NAVIGATE without a committed navigation).
+    pub fn PerformanceNavigationType(&self) -> u16 {
+        use navigation_history::WebNavigationType as T;
+        match self.navigation.borrow().as_ref().map(|n| n.navigation_type) {
+            Some(T::Reload | T::FormResubmittedReload) => 1,
+            Some(T::BackForward | T::FormResubmittedBackForward) => 2,
+            _ => 0,
+        }
+    }
+    /// PerformanceNavigation::redirectCount (performance_navigation.cc:
+    /// 61-71).
+    pub fn RedirectCount(&self) -> u16 {
+        self.navigation
+            .borrow()
+            .as_ref()
+            .map_or(0, |navigation| navigation.redirect_count)
     }
     pub fn BindEventTimingEnvironment(
         &self,
