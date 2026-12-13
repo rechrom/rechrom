@@ -206,7 +206,7 @@ fn FirstAvailableFont(
     candidates: &[&'static str],
     present: &dyn Fn(&str) -> bool,
 ) -> Option<&'static str> {
-    candidates.iter().copied().find(|family| present(family))
+    candidates.iter().copied().find(|family| present(*family))
 }
 
 // font_fallback_win.cc:347-354.

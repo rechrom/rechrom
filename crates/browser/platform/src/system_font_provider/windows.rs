@@ -662,7 +662,7 @@ impl DirectWrite {
         }
         fallback::PanUnicodeFonts(script)
             .iter()
-            .find_map(|family| covering(family))
+            .find_map(|family| covering(*family))
     }
 
     /// CSS src: local() by PostScript or full font name, as Blink's

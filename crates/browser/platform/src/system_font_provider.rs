@@ -288,16 +288,16 @@ impl SystemFontProvider for BrowserSystemFontProvider {
             _ => None,
         };
         macro_rules! platform_query {
-            ($query:expr) => {{
+            ($this:ident, $query:expr, $base:expr) => {{
                 #[cfg(target_os = "linux")]
-                let hosts = self.platform.Query($query, base);
+                let hosts = $this.platform.Query($query, $base);
                 #[cfg(target_os = "macos")]
-                let hosts = macos::Query($query, base);
+                let hosts = macos::Query($query, $base);
                 #[cfg(target_os = "windows")]
-                let hosts = self.platform.Query($query, base);
+                let hosts = $this.platform.Query($query, $base);
                 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
                 let hosts: Vec<HostFace> = {
-                    let _ = ($query, base);
+                    let _ = (&$this, $query, $base);
                     Vec::new()
                 };
                 hosts
@@ -322,7 +322,7 @@ impl SystemFontProvider for BrowserSystemFontProvider {
             _ => None,
         };
         let query = adjusted.as_ref().unwrap_or(&request.query);
-        let mut hosts = platform_query!(query);
+        let mut hosts = platform_query!(self, query, base);
         if hosts.is_empty() {
             if let SystemFontQuery::MatchFamily { family, weight, italic, locale } = query {
                 if let Some(alternate) = AlternateFamilyName(family) {
@@ -332,7 +332,7 @@ impl SystemFontProvider for BrowserSystemFontProvider {
                         italic: *italic,
                         locale: locale.clone(),
                     };
-                    hosts = platform_query!(&alternate);
+                    hosts = platform_query!(self, &alternate, base);
                 }
             }
         }
