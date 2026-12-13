@@ -905,6 +905,15 @@ impl layerize_commit::layers::painted_scrollbar_layer::PaintedScrollbarLayerImpl
     fn painted_SetThumbUIResourceId(&mut self, id: crate::cc::layers::layer_impl::layer_tree_impl::UIResourceId) {
         painted_scrollbar(self).SetThumbUIResourceId(id);
     }
+    fn painted_SetTrackAndButtonsUIResourceId(
+        &mut self,
+        id: crate::cc::layers::layer_impl::layer_tree_impl::UIResourceId,
+    ) {
+        painted_scrollbar(self).SetTrackAndButtonsUIResourceId(id);
+    }
+    fn painted_SetThumbColor(&mut self, color: crate::cc::layers::layer_impl::layer_tree_impl::Color4f) {
+        painted_scrollbar(self).SetThumbColor(color);
+    }
     fn painted_SetScrollbarPaintedOpacity(&mut self, opacity: f32) {
         painted_scrollbar(self).SetScrollbarPaintedOpacity(opacity);
     }

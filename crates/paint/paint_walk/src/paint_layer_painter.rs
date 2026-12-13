@@ -755,11 +755,13 @@ impl<'a, 'c, 'o> PaintLayerPainter<'a, 'c, 'o> {
             ));
         }
 
-        // Source: paint_layer_painter.cc:507-514. Overlay controls are above
-        // normal-flow and positive-z descendants unless StackingNode moved
-        // them after the highest contained stacked descendant.
+        // Source: paint_layer_painter.cc:506-512. Controls that paint as
+        // overlay (ShouldOverflowControlsPaintAsOverlay: overlay controls and
+        // the root layer's classic scrollbars) are above normal-flow and
+        // positive-z descendants unless StackingNode moved them after the
+        // highest contained stacked descendant.
         if should_paint_content
-            && fragment.paint.PaintLayerHasOverlayOverflowControls()
+            && fragment.paint.PaintLayerShouldOverflowControlsPaintAsOverlay()
             && !self.NeedsReorderOverlayOverflowControls()
         {
             self.PaintWithPhaseForAllFragments(

@@ -23,6 +23,11 @@ use std::sync::{Arc, RwLock};
 pub trait PaintedScrollbarLayerImplTarget: ScrollbarLayerImplTarget {
     fn painted_SetInternalContentsScaleAndBounds(&mut self, scale: f32, bounds: Size);
     fn painted_SetThumbUIResourceId(&mut self, id: UIResourceId);
+    /// set_track_and_buttons_ui_resource_id (painted_scrollbar_layer.cc:80-85).
+    fn painted_SetTrackAndButtonsUIResourceId(&mut self, id: UIResourceId);
+    /// SetThumbColor (painted_scrollbar_layer.cc:100-102), pushed only once
+    /// the solid-color thumb has a color.
+    fn painted_SetThumbColor(&mut self, color: compositor_values::color4f::Color4f);
     fn painted_SetScrollbarPaintedOpacity(&mut self, opacity: f32);
     fn painted_SetTrackRect(&mut self, rect: Rect);
     fn painted_SetMinimumThumbLength(&mut self, length: i32);
@@ -50,11 +55,40 @@ fn RasterizeScrollbarThumb(scrollbar: &mut Scrollbar, logical_size: Size, pixel_
     )
 }
 
+/// Source: cc/layers/painted_scrollbar_layer.cc:247-277
+/// UpdateTrackAndButtonsIfNeeded's RasterizeScrollbarPart over the layer's
+/// bounds, painted through the layer's scrollbar adapter
+/// (Scrollbar::PaintTrackAndButtons).
+fn RasterizeScrollbarTrackAndButtons(
+    scrollbar: &mut Scrollbar,
+    logical_size: Size,
+    pixel_size: Size,
+) -> UIBitmap {
+    let mut canvas = ScrollbarCanvas::new(logical_size, pixel_size);
+    scrollbar.PaintTrackAndButtons(
+        &mut canvas,
+        &Rect::FromXYWH(0, 0, logical_size.width(), logical_size.height()),
+    );
+    UIBitmap::FromPixels(
+        canvas.pixel_size(),
+        canvas.pixels().to_vec(),
+        canvas.row_bytes(),
+        false,
+    )
+}
+
 #[derive(Clone, Copy)]
 struct PaintedState {
     internal_contents_scale: f32,
     internal_content_bounds: Size,
     thumb_resource: UIResourceId,
+    /// track_and_buttons_resource_ (painted_scrollbar_layer.h) and the
+    /// scaled layer size it was rasterized at.
+    track_and_buttons_resource: UIResourceId,
+    track_and_buttons_pixel_size: Size,
+    /// thumb_color_ (painted_scrollbar_layer.h): set only for a solid-color
+    /// thumb (UpdateThumbIfNeeded, painted_scrollbar_layer.cc:279-296).
+    thumb_color: Option<compositor_values::color4f::Color4f>,
     painted_opacity: f32,
     minimum_thumb_length: i32,
     thumb_thickness: i32,
@@ -66,6 +100,9 @@ pub struct PaintedScrollbarLayer {
     base_: ScrollbarLayerBase,
     scrollbar_: RwLock<Arc<Scrollbar>>,
     state_: RwLock<PaintedState>,
+    /// uses_solid_color_thumb_ (painted_scrollbar_layer.cc:56), fixed at
+    /// construction from the scrollbar's theme.
+    uses_solid_color_thumb_: bool,
 }
 
 impl PaintedScrollbarLayer {
@@ -104,10 +141,14 @@ impl PaintedScrollbarLayer {
                 scrollbar.IsLeftSideVerticalScrollbar(),
                 c.Services(),
             ),
+            uses_solid_color_thumb_: scrollbar.UsesSolidColorThumb(),
             state_: RwLock::new(PaintedState {
                 internal_contents_scale: 1.0,
                 internal_content_bounds: Size::default(),
                 thumb_resource: UIResourceId::default(),
+                track_and_buttons_resource: UIResourceId::default(),
+                track_and_buttons_pixel_size: Size::default(),
+                thumb_color: None,
                 painted_opacity: scrollbar.Opacity(),
                 minimum_thumb_length: scrollbar.MinimumThumbLength(),
                 thumb_thickness,
@@ -140,10 +181,33 @@ impl PaintedScrollbarLayer {
             (logical.height() as f32 * scale).ceil() as i32,
         );
         let mut state = self.state_.write().unwrap_or_else(|e| e.into_inner());
+        // UpdateInternalContentScale (painted_scrollbar_layer.cc:190-206).
+        if state.internal_contents_scale != scale {
+            state.internal_contents_scale = scale;
+            updated = true;
+        }
         let repaint = state.thumb_resource == UIResourceId::default()
             || state.internal_content_bounds != pixel
             || scrollbar.ThumbNeedsRepaint();
-        if repaint && !pixel.IsEmpty() {
+        if self.uses_solid_color_thumb_ {
+            // Source: painted_scrollbar_layer.cc:279-296 UpdateThumbIfNeeded:
+            // a solid-color thumb sends the thumb color to the impl layer
+            // instead of rasterizing a thumb bitmap, and clears
+            // ThumbNeedsRepaint whether or not the color changed.
+            if scrollbar.ThumbNeedsRepaint() || state.thumb_color.is_none() {
+                let color = scrollbar.ThumbColor();
+                if state.thumb_color != Some(color) {
+                    state.thumb_color = Some(color);
+                    updated = true;
+                }
+                let mut painted: Scrollbar = (*scrollbar).clone();
+                painted.ClearThumbNeedsRepaint();
+                *self
+                    .scrollbar_
+                    .write()
+                    .unwrap_or_else(|e| e.into_inner()) = Arc::new(painted);
+            }
+        } else if repaint && !pixel.IsEmpty() {
             // Source: painted_scrollbar_layer.cc:278-320 UpdateThumbIfNeeded/RasterizeScrollbarPart
             // paint the thumb through the layer's live cc::Scrollbar, whose
             // PaintThumb clears ThumbNeedsRepaint (Blink
@@ -163,9 +227,50 @@ impl PaintedScrollbarLayer {
                 c.HostMut(host_id).DeleteUIResource(state.thumb_resource);
             }
             state.thumb_resource = c.HostMut(host_id).CreateUIResource(bitmap);
-            state.internal_contents_scale = scale;
             state.internal_content_bounds = pixel;
             updated = true;
+        }
+        // Source: painted_scrollbar_layer.cc:221-277: the track-and-buttons
+        // part covers the layer's bounds scaled by the internal contents
+        // scale; it is rasterized when missing, resized or invalidated
+        // (Scrollbar::TrackAndButtonsNeedRepaint), and dropped with empty
+        // bounds.
+        let layer_size: Size = *self.base_.base().bounds(c);
+        let track_pixel = Size::new(
+            (layer_size.width().max(0) as f32 * scale).ceil() as i32,
+            (layer_size.height().max(0) as f32 * scale).ceil() as i32,
+        );
+        if track_pixel.IsEmpty() {
+            if state.track_and_buttons_resource != UIResourceId::default() {
+                c.HostMut(host_id).DeleteUIResource(state.track_and_buttons_resource);
+                state.track_and_buttons_resource = UIResourceId::default();
+                state.track_and_buttons_pixel_size = Size::default();
+                updated = true;
+            }
+        } else {
+            let current = self
+                .scrollbar_
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
+            if state.track_and_buttons_resource == UIResourceId::default()
+                || state.track_and_buttons_pixel_size != track_pixel
+                || current.TrackAndButtonsNeedRepaint()
+            {
+                let mut painted: Scrollbar = (*current).clone();
+                let bitmap =
+                    RasterizeScrollbarTrackAndButtons(&mut painted, layer_size, track_pixel);
+                *self
+                    .scrollbar_
+                    .write()
+                    .unwrap_or_else(|e| e.into_inner()) = Arc::new(painted);
+                if state.track_and_buttons_resource != UIResourceId::default() {
+                    c.HostMut(host_id).DeleteUIResource(state.track_and_buttons_resource);
+                }
+                state.track_and_buttons_resource = c.HostMut(host_id).CreateUIResource(bitmap);
+                state.track_and_buttons_pixel_size = track_pixel;
+                updated = true;
+            }
         }
         let thumb_thickness = if scrollbar.Orientation()
             == crate::cc::input::scrollbar::ScrollbarOrientation::kHorizontal
@@ -219,6 +324,7 @@ impl LayerObject for PaintedScrollbarLayer {
                 != scrollbar.IsLeftSideVerticalScrollbar()
             || current.IsOverlay() != scrollbar.IsOverlay()
             || current.SupportsDragSnapBack() != scrollbar.SupportsDragSnapBack()
+            || current.UsesSolidColorThumb() != scrollbar.UsesSolidColorThumb()
         {
             return false;
         }
@@ -304,8 +410,12 @@ impl PaintedScrollbarLayer {
             state.internal_contents_scale,
             state.internal_content_bounds,
         );
+        target.painted_SetTrackAndButtonsUIResourceId(state.track_and_buttons_resource);
         target.painted_SetThumbUIResourceId(state.thumb_resource);
         target.painted_SetScrollbarPaintedOpacity(state.painted_opacity);
+        if let Some(color) = state.thumb_color {
+            target.painted_SetThumbColor(color);
+        }
         target.painted_SetTrackRect(state.track_rect);
         target.painted_SetMinimumThumbLength(state.minimum_thumb_length);
         target.painted_SetThumbThickness(state.thumb_thickness);
