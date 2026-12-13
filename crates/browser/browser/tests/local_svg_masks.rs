@@ -321,7 +321,9 @@ fn percentage_mask_child_geometry_resolves_against_the_viewport() {
 fn unsupported_content_retains_explicit_resource_diagnostic() {
     test_thread::run(|| {
         let _h = foundation::LayoutHeapScope::new();
-        for replacement in [r#"<text x="10" y="20">x</text>"#] {
+        // <text> mask content is painted (SVGMaskPainter through SVGTextPainter);
+        // <image> mask content is not recorded yet.
+        for replacement in [r#"<image x="10" y="10" width="20" height="20" href="data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw=="/>"#] {
             let result = std::panic::catch_unwind(|| {
                 fixture(&SVG.replace(
                     r#"<rect id="shape" x="10" y="10" width="20" height="40" fill="white"/>"#,
@@ -539,7 +541,7 @@ fn mask_record_uses_canonical_stroke_fillrule_and_suppression() {
 fn unsupported_group_mask_fails_before_empty_bounds_culling() {
     test_thread::run(|| {
         let _h = foundation::LayoutHeapScope::new();
-        let html = r##"<svg width="140" height="80"><mask id="m" maskUnits="userSpaceOnUse" x="0" y="0" width="80" height="80"><text>x</text></mask><g mask="url(#m)"><rect width="40" height="40" fill="red"/></g></svg>"##;
+        let html = r##"<svg width="140" height="80"><mask id="m" maskUnits="userSpaceOnUse" x="0" y="0" width="80" height="80"><image x="10" y="10" width="20" height="20" href="data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw=="/></mask><g mask="url(#m)"><rect width="40" height="40" fill="red"/></g></svg>"##;
         let error = std::panic::catch_unwind(|| fixture(html))
             .err()
             .expect("unsupported group must reject");
