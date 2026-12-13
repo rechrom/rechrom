@@ -62,9 +62,11 @@ pub struct GetContextRequest<'a> {
     pub attributes: canvas::CanvasContextCreationAttributesCore,
 }
 
-/// getContext() argument conversion. `Err` is the call's final result: a
+/// getContext() argument conversion: `arguments` are the context id, then
+/// the converted CanvasContextCreationAttributesModule members
+/// `desynchronized` and `alpha`. `Err` is the call's final result: a
 /// TypeError, or null for an unknown context id and for context types
-/// without a script binding (today everything but WebGL 1/2).
+/// without a script binding (everything but 2D and WebGL 1/2).
 pub fn ParseGetContext(arguments: &[HostValue]) -> Result<GetContextRequest<'_>, HostResult> {
     let Some(HostValue::String(context_id)) = arguments.first() else {
         return Err(type_error("getContext requires a context identifier"));
@@ -74,12 +76,17 @@ pub fn ParseGetContext(arguments: &[HostValue]) -> Result<GetContextRequest<'_>,
     };
     if !matches!(
         context_type,
-        canvas::CanvasContextType::WebGL1 | canvas::CanvasContextType::WebGL2
+        canvas::CanvasContextType::Canvas2D
+            | canvas::CanvasContextType::WebGL1
+            | canvas::CanvasContextType::WebGL2
     ) {
         return Err(value(HostValue::Null(JavaScriptNull)));
     }
     let desynchronized = matches!(arguments.get(1), Some(HostValue::Boolean(true)));
+    // CanvasContextCreationAttributesModule.alpha defaults to true.
+    let alpha = !matches!(arguments.get(2), Some(HostValue::Boolean(false)));
     let attributes = canvas::CanvasContextCreationAttributesCore {
+        alpha,
         desynchronized,
         desynchronized_specified: desynchronized,
         ..Default::default()

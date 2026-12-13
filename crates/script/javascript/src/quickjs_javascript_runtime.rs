@@ -3489,6 +3489,10 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
         to_js(self.context, self.state, value)
             .is_ok_and(|value| self.context.write_typed_array(&value, bytes))
     }
+    fn ReadTypedArray(&mut self, value: &HostValue) -> Option<Vec<u8>> {
+        let value = to_js(self.context, self.state, value).ok()?;
+        self.context.read_typed_array(&value)
+    }
     fn ReportException(&mut self, value: &HostValue) -> HostResult {
         let value = match to_js(self.context, self.state, value) {
             Ok(value) => value,

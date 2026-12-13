@@ -63,7 +63,7 @@ pub fn Implements<S: Path2DStore + ?Sized>(store: &S, id: u64, interface: &str) 
 }
 
 /// The ExceptionState of a CanvasPath operation.
-fn Exception(exception: CanvasPathException) -> IDLException {
+pub(crate) fn Exception(exception: CanvasPathException) -> IDLException {
     match exception {
         CanvasPathException::IndexSizeError(message) => IDLException::DOM("IndexSizeError", message),
         CanvasPathException::RangeError(message) => IDLException::RangeError(message),
@@ -83,7 +83,7 @@ fn Context(member: &'static str, operation: IDLOperation, argument: usize, type_
 /// DOMMatrixReadOnly::ValidateAndFixup2D (dom_matrix_read_only.cc:26-76)
 /// then fromMatrix2D (179-190): the (m11, m12, m21, m22, m41, m42) of a
 /// DOMMatrix2DInit, or the TypeError of a member mismatch.
-fn FromMatrix2D(init: &DOMMatrix2DInit) -> IDLResult<[f64; 6]> {
+pub(crate) fn FromMatrix2D(init: &DOMMatrix2DInit) -> IDLResult<[f64; 6]> {
     // A member pair conflicts when both are present, differ, and are not
     // both NaN.
     let conflicts = |alias: Option<f64>, member: Option<f64>| match (alias, member) {
@@ -116,7 +116,7 @@ fn FromMatrix2D(init: &DOMMatrix2DInit) -> IDLResult<[f64; 6]> {
 /// One converted (unrestricted double or DOMPointInit) radius: the number
 /// branch crosses as a number, the dictionary branch as its member record
 /// (`R::WireUnionDictionary`).
-fn Radius(value: &HostValue, context: &IDLContext) -> IDLResult<CanvasRoundRectRadius> {
+pub(crate) fn Radius(value: &HostValue, context: &IDLContext) -> IDLResult<CanvasRoundRectRadius> {
     match value {
         HostValue::Record(_) => {
             let point = <DOMPointInit as FromIDLValue>::FromIDLValue(value, context)?;

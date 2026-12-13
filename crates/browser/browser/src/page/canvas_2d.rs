@@ -3,7 +3,9 @@
 //! owning Canvas and Raster packages.
 use super::FrameDocument;
 use canvas::{
-    canvas_2d::{Canvas2DContextFactory, Canvas2DHost},
+    canvas_2d::{Canvas2DContextFactory, Canvas2DHost, Canvas2DShapedText},
+    canvas_rendering_context_2d_state::Canvas2DFont,
+    canvas_style::CanvasColor,
     child_paint_record::{CanvasRecordWithSnapshots, CanvasSnapshotReplacement},
     draw_element_image::{DrawElementImageError, DrawElementImageGeometryHost},
     CanvasElementIdentity, PublishedCanvasChildRecord,
@@ -14,11 +16,16 @@ use std::{
     sync::Arc,
 };
 
+mod canvas_font;
+
 struct PageCanvas2DHost {
     // The canvas's Document: once it is no longer its frame's current
     // Document, the canvas reaches no Page.
     document: Weak<FrameDocument>,
     canvas: canvas::CanvasElementIdentity,
+    /// The canvas element's DOM node id (its computed style supplies the
+    /// font base, `currentcolor` and `direction: inherit`).
+    canvas_node: u64,
     geometry: Rc<dom::persistent_document::DOMCanvasDrawElementGeometry>,
 }
 impl PageCanvas2DHost {
@@ -100,6 +107,130 @@ impl Canvas2DHost for PageCanvas2DHost {
             page.ScheduleFrame();
         }
     }
+    /// CanvasRenderingContext2D::setFont: the canvas element's computed
+    /// FontDescription is the base when it has one (StyleEngine::
+    /// ComputeFont), else the "10px sans-serif" default style
+    /// (CanvasFontCache::GetFontUsingDefaultStyle).
+    fn ResolveFont(&self, font: &str) -> Option<Canvas2DFont> {
+        let document = self.document.upgrade()?;
+        let owner = document.document.borrow();
+        let tree = owner.GetDocument();
+        let style_of = |node: usize| {
+            tree.ResolvedStyleFor(node)
+                .map(|resolved| unsafe { &*resolved.computed_style_owner.Get() })
+        };
+        let root_size = tree
+            .DocumentElement()
+            .and_then(style_of)
+            .map_or(16.0, |style| style.ComputedFontSize());
+        let canvas_style = tree
+            .FindNodeById(self.canvas_node)
+            .filter(|node| tree.IsConnectedToDocument(*node))
+            .and_then(style_of);
+        match canvas_style {
+            Some(style) => canvas_font::ResolveCanvasFont(
+                font,
+                Some(style.GetFontDescription()),
+                style.ComputedFontSize(),
+                root_size,
+            ),
+            None => canvas_font::ResolveCanvasFont(
+                font,
+                None,
+                canvas_font::DEFAULT_CANVAS_FONT_SIZE,
+                root_size,
+            ),
+        }
+    }
+    /// PlainTextPainter over the document's FontEngine (Font::DrawBidiText's
+    /// shaping) and the primary font's metrics. A system-font miss is
+    /// completed through the Page's platform font service and the shape
+    /// retried (FontEngine's compute contract).
+    fn ShapeText(
+        &self,
+        font: &Canvas2DFont,
+        text: &[u16],
+        direction: foundation::TextDirection,
+    ) -> Option<Canvas2DShapedText> {
+        use font_engine::{embedder::PlainTextPainter, FontCompute};
+        let document = self.document.upgrade()?;
+        let engine = document.FontEngine()?;
+        // At most one completion per announced lookup, then give up.
+        for _ in 0..4 {
+            let shaped = engine.with_mut(|engine| {
+                let version = engine.Query().ContextVersion();
+                let metrics = match engine.GetMetrics(&font.description, version) {
+                    FontCompute::Ready(metrics) => metrics,
+                    FontCompute::Pending(_) => return Err(true),
+                    FontCompute::Error(_) => return Err(false),
+                };
+                match PlainTextPainter::Shape(engine, text, &font.description, direction, true) {
+                    FontCompute::Ready(paint) => {
+                        Ok((paint, metrics.FloatAscent(), metrics.FloatDescent()))
+                    }
+                    FontCompute::Pending(_) => Err(true),
+                    FontCompute::Error(_) => Err(false),
+                }
+            });
+            match shaped {
+                Ok((paint, ascent, descent)) => {
+                    return Some(Canvas2DShapedText {
+                        paint: Rc::new(paint),
+                        ascent,
+                        descent,
+                    })
+                }
+                Err(false) => return None,
+                Err(true) => {
+                    let page = document.Frame()?.Page()?;
+                    let completed = engine.with_mut(|engine| {
+                        engine.CompleteSystemQueries(&mut **page.system_fonts.borrow_mut())
+                    });
+                    completed.ok()?;
+                }
+            }
+        }
+        None
+    }
+    /// The canvas element's computed `color` (CanvasRenderingContext2D::
+    /// ParseColorOrCurrentColor); black without computed style.
+    fn CurrentColor(&self) -> CanvasColor {
+        self.WithCanvasStyle(|style| {
+            let argb = style.GetCurrentColor().Rgb();
+            let channel = |shift: u32| ((argb >> shift) & 0xff) as f32 / 255.0;
+            CanvasColor {
+                red: channel(16),
+                green: channel(8),
+                blue: channel(0),
+                alpha: channel(24),
+            }
+        })
+        .unwrap_or(CanvasColor::BLACK)
+    }
+    /// ToTextDirection for `direction: inherit`: the canvas element's
+    /// computed direction.
+    fn InheritedDirection(&self) -> foundation::TextDirection {
+        self.WithCanvasStyle(|style| style.Direction())
+            .unwrap_or(foundation::TextDirection::kLtr)
+    }
+}
+
+impl PageCanvas2DHost {
+    /// Read the connected canvas element's computed style.
+    fn WithCanvasStyle<R>(
+        &self,
+        read: impl FnOnce(&layout_style::style::computed_style::ComputedStyle) -> R,
+    ) -> Option<R> {
+        let document = self.document.upgrade()?;
+        let owner = document.document.borrow();
+        let tree = owner.GetDocument();
+        let node = tree
+            .FindNodeById(self.canvas_node)
+            .filter(|node| tree.IsConnectedToDocument(*node))?;
+        let resolved = tree.ResolvedStyleFor(node)?;
+        let style = unsafe { &*resolved.computed_style_owner.Get() };
+        Some(read(style))
+    }
 }
 impl FrameDocument {
     /// Visit only source-referenced CustomData, retaining actual canvas
@@ -128,9 +259,11 @@ impl FrameDocument {
         replacements
     }
 
+    /// CanvasRenderingContext2D::Factory (the "2d" factory modules/canvas
+    /// registers for HTMLCanvasElement::GetCanvasRenderingContext).
     /// CanvasContextFactory::Create remains the actual family arbitration entry
     /// on HTMLCanvasElementState; its returned API handle aliases that context.
-    /// This source slice does not advertise the untranslated full JS 2D API.
+    /// The Window's bindings reach it through the `create_canvas_2d` door.
     pub(super) fn CreateCanvas2DContextFactory(
         self: &Rc<Self>,
         canvas_node: u64,
@@ -150,6 +283,7 @@ impl FrameDocument {
             Rc::new(PageCanvas2DHost {
                 document: Rc::downgrade(self),
                 canvas,
+                canvas_node,
                 geometry,
             }),
             Rc::new(raster::Canvas2DRasterBackendFactory::new(

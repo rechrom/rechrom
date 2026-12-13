@@ -10,3 +10,8 @@ canvas_resource = { path = "../canvas_resource" }
 foundation = { path = "../../../base/foundation" }
 # Blink's platform Path / PathBuilder over SkPath (CanvasPath, Path2D).
 skia = { path = "../../../base/skia" }
+# CanvasRenderingContext2D: colour strings parse through the CSS colour
+# parser (canvas_style.cc ParseCanvasColorString); canvas text is shaped by
+# the font engine's PlainTextPainter (the host lends the document's engine).
+css_parser = { path = "../../../dom/css_parser", features = ["color_parser"] }
+font_engine = { path = "../../../text/font_engine" }

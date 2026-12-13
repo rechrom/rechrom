@@ -5,9 +5,9 @@
 // Rechrom: a subset of Chromium third_party/blink/renderer/modules/canvas/
 // htmlcanvas/canvas_context_creation_attributes_module.idl at
 // 6c1d401fcca5e1b0030563a90c2f2bba168e0c15. The dictionary keeps only
-// `desynchronized`, the one member getContext() converts today
+// `alpha` and `desynchronized`, the members getContext() converts today
 // (`html_canvas_element::ParseGetContext` fills
-// CanvasContextCreationAttributesCore from it alone): the generated
+// CanvasContextCreationAttributesCore from them alone): the generated
 // conversion reads every member it declares, so reading the others would
 // run author getters whose values nothing consumes yet. The other members
 // are commented out below and return when the canvas engine takes them
@@ -59,11 +59,11 @@ enum CanvasWillReadFrequently {
 // Related spec issue: https://github.com/whatwg/html/issues/595
 [PermissiveDictionaryConversion]
 dictionary CanvasContextCreationAttributesModule {
+    boolean alpha = true;  // Also used for WebGL.
     boolean desynchronized = false;
 
     // Rechrom subset (see the header):
     // // Canvas 2D attributes
-    // boolean alpha = true;  // Also used for WebGL.
     // PredefinedColorSpace colorSpace = "srgb";
     // [RuntimeEnabled=CanvasToneMapping] CanvasToneMapping toneMapping = {};
     // CanvasPixelFormat colorType = "unorm8";

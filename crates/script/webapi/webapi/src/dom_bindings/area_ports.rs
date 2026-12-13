@@ -401,6 +401,22 @@ impl webapi_canvas::bindings::CanvasRenderingContextFactories for DOMJavaScriptB
         index: usize,
         request: webapi_canvas::html_canvas_element::GetContextRequest<'_>,
     ) -> HostResult {
+        // The "2d" factory modules/canvas registers
+        // (CanvasRenderingContext2D::Factory): the Page's, through the
+        // `create_canvas_2d` door; the context is a Window store object.
+        if request.context_type == ::canvas::CanvasContextType::Canvas2D {
+            let create = self.services.host.create_canvas_2d.clone();
+            return webapi_canvas::canvas_rendering_context_2d::GetContext2D(
+                &*self.window_store,
+                document,
+                index,
+                canvas,
+                request.attributes,
+                create
+                    .as_ref()
+                    .map(|create| &**create as &dyn Fn(u64) -> Option<::canvas::canvas_2d::Canvas2DContextFactory>),
+            );
+        }
         self.webgl_contexts.GetContext(
             canvas,
             || document.CanvasElementState(index),

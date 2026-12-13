@@ -103,6 +103,12 @@ pub(super) fn FrameWindowDOMHost(
         font_faces: Some(Rc::new(FrameFontFaceHost {
             document: Rc::downgrade(&doc),
         })),
+        // HTMLCanvasElement::GetCanvasRenderingContext's "2d" factory over
+        // this Document's canvas elements (CanvasRenderingContext2D::Factory).
+        create_canvas_2d: Some({
+            let doc = Rc::downgrade(&doc);
+            Rc::new(move |canvas_node: u64| doc.upgrade()?.CreateCanvas2DContextFactory(canvas_node))
+        }),
         write_viewport_scroll: Some({
             let scroll = scroll.clone();
             Box::new(move |target_node_id, offset, behavior| {

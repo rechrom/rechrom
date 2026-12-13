@@ -17,6 +17,11 @@
 // stay unbound, as Blink installs no member of a disabled feature.
 // The [HTMLConstructor] constructor is generated (constructHTMLElement).
 //
+// CanvasRenderingContext2D (with its mixins), CanvasGradient, CanvasPattern,
+// TextMetrics and ImageData are bound natively by
+// canvas_rendering_context_2d over the engine's 2D context; their objects
+// are wrappers of the Window's store, like Path2D's.
+//
 // Path2D (path_2d.idl and the CanvasPath mixin of canvas_path.idl) is bound
 // natively by `path_2d::Path2DBinding` over the canvas engine's Path2D
 // (`canvas::path_2d`): the constructors, addPath and every CanvasPath
@@ -38,5 +43,61 @@ fn main() {
             ],
             host: &[],
         },
+        Binding {
+            interface: "CanvasRenderingContext2D",
+            native: CONTEXT_2D_NATIVE,
+            host: &[],
+        },
+        Binding {
+            interface: "CanvasGradient",
+            native: &["addColorStop"],
+            host: &[],
+        },
+        Binding {
+            interface: "CanvasPattern",
+            native: &["setTransform"],
+            host: &[],
+        },
+        Binding {
+            interface: "TextMetrics",
+            native: &[
+                "width", "actualBoundingBoxLeft", "actualBoundingBoxRight",
+                "fontBoundingBoxAscent", "fontBoundingBoxDescent", "actualBoundingBoxAscent",
+                "actualBoundingBoxDescent", "hangingBaseline", "alphabeticBaseline",
+                "ideographicBaseline",
+            ],
+            host: &[],
+        },
+        Binding {
+            interface: "ImageData",
+            native: &["constructor", "width", "height", "colorSpace", "data"],
+            host: &[],
+        },
     ]);
 }
+
+/// The CanvasRenderingContext2D members `canvas_rendering_context_2d::
+/// Canvas2DBinding` implements over the canvas engine's
+/// CanvasRenderingContext2D (canvas_rendering_context_2d.idl, the
+/// BaseRenderingContext2D / Canvas2DRecorderContext / CanvasPath mixins).
+/// Not bound: drawFocusIfNeeded, lang, fontKerning, fontStretch,
+/// fontVariantCaps, letterSpacing, textRendering, wordSpacing and the
+/// [RuntimeEnabled] layer, mesh, HDR and text-cluster members.
+const CONTEXT_2D_NATIVE: &[&str] = &[
+    "canvas", "getContextAttributes", "isContextLost",
+    // BaseRenderingContext2D.
+    "fillText", "strokeText", "measureText", "createImageData", "getImageData", "putImageData",
+    "font", "textAlign", "textBaseline", "direction",
+    // Canvas2DRecorderContext.
+    "save", "restore", "reset", "scale", "rotate", "translate", "transform", "getTransform",
+    "setTransform", "resetTransform", "globalAlpha", "globalCompositeOperation", "filter",
+    "imageSmoothingEnabled", "imageSmoothingQuality", "strokeStyle", "fillStyle",
+    "createLinearGradient", "createRadialGradient", "createPattern", "createConicGradient",
+    "shadowOffsetX", "shadowOffsetY", "shadowBlur", "shadowColor", "clearRect", "fillRect",
+    "strokeRect", "beginPath", "fill", "stroke", "clip", "isPointInPath", "isPointInStroke",
+    "drawImage", "lineWidth", "lineCap", "lineJoin", "miterLimit", "setLineDash", "getLineDash",
+    "lineDashOffset",
+    // CanvasPath.
+    "closePath", "moveTo", "lineTo", "quadraticCurveTo", "bezierCurveTo", "arcTo", "rect",
+    "roundRect", "arc", "ellipse",
+];

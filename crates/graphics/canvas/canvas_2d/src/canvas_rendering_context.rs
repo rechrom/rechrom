@@ -50,6 +50,17 @@ pub trait CanvasRenderingContext {
         0
     }
     fn PaintRenderingResultsToCanvas(&mut self) -> Option<CanvasPixelSnapshot>;
+    /// The origin-clean flag the context maintains (a 2D context taints the
+    /// canvas when it draws a cross-origin image or pattern).
+    fn OriginClean(&self) -> bool {
+        true
+    }
+    /// The 2D context behind this rendering context
+    /// (HTMLCanvasElement::RenderingContext2D... the element's context is
+    /// the CanvasRenderingContext2D script object itself in Blink).
+    fn AsCanvasRenderingContext2D(&self) -> Option<&crate::canvas_2d::CanvasRenderingContext2D> {
+        None
+    }
 }
 
 /// Injection point implemented by Canvas2D/WebGL packages. Returning `None`

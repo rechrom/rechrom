@@ -4,9 +4,9 @@
 //! getContext() argument conversion (`html_canvas_element`) and the Path2D
 //! binding (`path_2d`).
 //!
-//! The 2D context (CanvasRenderingContext2D, ImageData) has no script
-//! binding yet: getContext('2d') returns null, as before. When those
-//! interfaces gain bindings they belong here.
+//! The 2D context, CanvasGradient, CanvasPattern, TextMetrics and ImageData
+//! are bound by `canvas_rendering_context_2d` over the engine's
+//! CanvasRenderingContext2D; getContext('2d') answers the Page's 2d factory.
 //!
 //! `idl/` holds Chromium's html_canvas_element, html_canvas_element_module,
 //! a canvas_context_creation_attributes_module subset, path_2d,
@@ -28,6 +28,7 @@
 #![allow(non_snake_case)]
 
 pub mod bindings;
+pub mod canvas_rendering_context_2d;
 pub mod html_canvas_element;
 pub mod idl;
 pub mod path_2d;
