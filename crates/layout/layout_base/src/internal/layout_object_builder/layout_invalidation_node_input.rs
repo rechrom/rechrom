@@ -326,8 +326,6 @@ fn restyle_in_place(
         }
     }
     drop(metadata_trace);
-    let paint_backed_inline = !DynamicTo::<LayoutInline>(object).is_null()
-        && ComputedStyleRequiresPaintBackedInlineFragment(unsafe { &*new_style });
 
     if !layout_equivalent {
         unsafe { &mut *object }.SetNeedsLayoutAndIntrinsicWidthsRecalc(
@@ -364,10 +362,11 @@ fn restyle_in_place(
             let view = unsafe { &*layout_inline }.View();
             unsafe { &mut *view }.SetContainsAnnotations();
         }
-        if !layout_inline.is_null() && paint_backed_inline {
-            unsafe { &mut *layout_inline }.SetIsInLayoutNGInlineFormattingContext(true);
-            unsafe { &mut *layout_inline }.SetShouldCreateBoxFragmentDefault();
-        }
+        // A culled LayoutInline that now needs a box fragment (an outline,
+        // background, padding, ...) is switched by SetStyle ->
+        // LayoutInline::StyleDidChange -> UpdateShouldCreateBoxFragment
+        // (layout_inline.cc:166-170,233-250), which also marks it for layout so
+        // the fragment exists before the next ink-overflow recalc or paint.
     }
 }
 

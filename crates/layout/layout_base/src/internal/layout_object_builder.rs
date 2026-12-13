@@ -1,9 +1,7 @@
 #![allow(non_snake_case)]
 
 use super::boundary::input::FontResolverScope;
-use super::boundary::layout_boundary::{
-    ComputedStyleRequiresPaintBackedInlineFragment, ConstructionFontResolver, CreateLayoutObject,
-};
+use super::boundary::layout_boundary::{ConstructionFontResolver, CreateLayoutObject};
 use super::layout_font_resolver::FontResolver;
 use super::layout_inline::LayoutInline;
 use super::layout_input::{

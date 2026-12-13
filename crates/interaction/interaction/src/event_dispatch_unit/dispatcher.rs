@@ -517,6 +517,11 @@ impl crate::core::input::mouse_event_manager::MouseRemovalNodeRelations
         })
     }
 
+    fn IsPseudoElement(&self, node: &EventTargetRef) -> bool {
+        self.Index(node)
+            .is_some_and(|index| self.document.PseudoElementFacts(index).is_some())
+    }
+
     fn IsShadowIncludingInclusiveAncestorOf(
         &self,
         ancestor: &EventTargetRef,

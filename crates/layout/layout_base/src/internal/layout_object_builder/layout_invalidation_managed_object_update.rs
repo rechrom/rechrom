@@ -477,10 +477,9 @@ fn create_managed_object(
             let view = unsafe { &*layout_inline }.View();
             unsafe { &mut *view }.SetContainsAnnotations();
         }
-        if !layout_inline.is_null() && ComputedStyleRequiresPaintBackedInlineFragment(computed) {
-            unsafe { &mut *layout_inline }.SetIsInLayoutNGInlineFormattingContext(true);
-            unsafe { &mut *layout_inline }.SetShouldCreateBoxFragmentDefault();
-        }
+        // ShouldCreateBoxFragment is decided by LayoutInline::StyleDidChange
+        // and InlineNode::CollectInlinesInternal (both call
+        // UpdateShouldCreateBoxFragment, layout_inline.cc:233-250).
     }
     object
 }
