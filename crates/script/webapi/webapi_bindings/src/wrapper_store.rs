@@ -44,6 +44,8 @@ pub const CLASSED_INTERFACES: &[&str] = &[
     "IdleDeadline", "Performance", "PerformanceEntry", "PerformanceMark", "PerformanceMeasure",
     "PerformanceEventTiming", "PerformanceObserver", "PerformanceObserverEntryList", "GPU",
     "CustomElementRegistry", "NamedNodeMap", "Attr", "Animation", "KeyframeEffect", "DocumentTimeline",
+    "ReadableStream", "ReadableStreamDefaultController", "ReadableStreamDefaultReader",
+    "CountQueuingStrategy", "ByteLengthQueuingStrategy",
 ];
 
 /// The native-type facts the generic [`WrapperStore`] needs: the facade

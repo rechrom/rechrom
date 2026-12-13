@@ -12,7 +12,7 @@
 //! `Response::FromNetwork` (`global_fetch`).
 
 use crate::blob::RejectPromise;
-use crate::body::{Body, BodyConsumer, BodyData, ExtractBody};
+use crate::body::{Body, BodyConsumer, BodyData, ExtractBody, ScriptStateScope};
 use crate::headers::{FetchHeaderList, Headers};
 use crate::idl::{ResponseImpl, ResponseInit, ResponseType};
 use crate::promise::{Completed, ScriptJSON};
@@ -43,9 +43,12 @@ impl ScriptNativeObject for Response {
     fn ScriptInterfaceName(&self) -> &'static str {
         "Response"
     }
-    /// Response::Trace: its Headers object.
+    /// Response::Trace: its Headers object and its body's stream.
     fn VisitNativeObjects(&self, visit: &mut dyn FnMut(Rc<dyn ScriptNativeObject>)) {
         visit(self.headers.clone());
+        if let Some(stream) = self.body.Stream() {
+            visit(stream);
+        }
     }
 }
 
@@ -104,6 +107,8 @@ pub struct ResponseBinding<'a> {
     pub random_bytes: &'a dyn Fn(&mut [u8]),
     /// ExecutionContext::BaseURL (CompleteURL of Response.redirect).
     pub base_url: &'a str,
+    /// The Window's ScriptState invocation (the body stream's algorithms).
+    pub script: ScriptStateScope<'a>,
     pub receiver: u64,
 }
 
@@ -123,6 +128,7 @@ impl ResponseBinding<'_> {
             runtime: &mut *self.runtime,
             json: self.json,
             exception: self.exception,
+            script: self.script,
         }
     }
     fn Bind(&self, response: Rc<Response>) -> HostObjectRef {
@@ -284,7 +290,8 @@ impl ResponseImpl for ResponseBinding<'_> {
     /// Response::clone (response.cc:516-530).
     fn clone(&mut self) -> IDLResult<HostObjectRef> {
         let response = self.Response()?;
-        if response.body.IsBodyUsed() {
+        // 1. If this is unusable (its body is locked or disturbed), throw.
+        if response.body.IsBodyLocked() || response.body.IsBodyUsed() {
             return Err(IDLException::TypeError("Response body is already used".into()));
         }
         let clone = Rc::new(Response {

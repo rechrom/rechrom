@@ -1658,6 +1658,19 @@ impl Context {
         }
         Ok(result)
     }
+    /// ECMAScript ToNumber with the VM's original conversion (observable
+    /// valueOf / toString, the original thrown value).
+    pub fn to_number(&mut self, value: &Value) -> JsResult<f64> {
+        let raw = value.checked(self)?;
+        let mut result = 0.0;
+        unsafe {
+            if JS_ToFloat64(self.owner.ctx, &mut result, raw) < 0 {
+                self.accept(JS_EXCEPTION)?;
+                unreachable!();
+            }
+        }
+        Ok(result)
+    }
     pub fn to_rust_string(&mut self, value: &Value) -> JsResult<String> {
         self.to_js_string(value).map(|s| s.to_string_lossy())
     }

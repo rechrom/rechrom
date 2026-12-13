@@ -15,7 +15,7 @@
 //! and loads it (`global_fetch`).
 
 use crate::blob::RejectPromise;
-use crate::body::{Body, BodyConsumer, BodyData, ExtractBody};
+use crate::body::{Body, BodyConsumer, BodyData, ExtractBody, ScriptStateScope};
 use crate::headers::Headers;
 use crate::idl::{
     ReferrerPolicy, RequestCache, RequestCredentials, RequestDestination, RequestDuplex,
@@ -123,6 +123,8 @@ pub struct RequestBinding<'a> {
     pub random_bytes: &'a dyn Fn(&mut [u8]),
     /// ExecutionContext::BaseURL.
     pub base_url: &'a str,
+    /// The Window's ScriptState invocation (the body stream's algorithms).
+    pub script: ScriptStateScope<'a>,
     pub receiver: u64,
 }
 
@@ -142,6 +144,7 @@ impl RequestBinding<'_> {
             runtime: &mut *self.runtime,
             json: self.json,
             exception: self.exception,
+            script: self.script,
         }
     }
     fn Bind(&self, request: Rc<Request>) -> HostObjectRef {

@@ -1,0 +1,20 @@
+// Copyright 2019 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+// Rechrom: copied from Chromium third_party/blink/renderer/
+// core/streams/count_queuing_strategy.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
+// webidl_codegen binding: bound natively by webapi_fetch::streams::
+// queuing_strategy (routed).
+
+// https://streams.spec.whatwg.org/#cqs-class
+
+[
+    Exposed=*
+] interface CountQueuingStrategy {
+    [CallWith=ScriptState, MeasureAs=CountQueuingStrategyConstructor] constructor(QueuingStrategyInit init);
+    readonly attribute unrestricted double highWaterMark;
+
+    // The standard specifies "Function" but the IDL compiler doesn't like it.
+    [CallWith=ScriptState] readonly attribute any size;
+};
