@@ -144,6 +144,14 @@ pub struct DOMBindingsHost {
     /// which EventTarget::AddedEventListener / RemovedEventListener update
     /// (core/dom/events/event_target.cc). Standalone bindings own one.
     pub event_handler_registry: Option<Rc<interaction::events::EventHandlerRegistryTargets>>,
+    /// HTMLCanvasElement::GetCanvasRenderingContext's "2d" factory
+    /// (CanvasRenderingContext2D::Factory, which modules/canvas registers):
+    /// the Page builds it for the canvas element with DOM node id `u64`,
+    /// over the Canvas2D host (fonts, `currentcolor`, drawElementImage
+    /// geometry, DidDraw) and the raster backend. None outside a Page:
+    /// getContext('2d') is then null.
+    pub create_canvas_2d:
+        Option<Rc<dyn Fn(u64) -> Option<canvas::canvas_2d::Canvas2DContextFactory>>>,
 }
 
 // The standalone Event clock lives in the events area (crate

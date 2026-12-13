@@ -99,6 +99,10 @@ impl HTMLCanvasElementState {
 
     pub fn OriginClean(&self) -> bool {
         self.origin_clean
+            && self
+                .context
+                .as_ref()
+                .map_or(true, |context| context.OriginClean())
     }
     pub fn SetOriginTainted(&mut self) {
         self.origin_clean = false;
@@ -150,23 +154,70 @@ impl HTMLCanvasElementState {
         let context = self.context.as_mut()?;
         let revision = context.ContentRevision();
         let is_clear = self.clear_revision == Some(revision);
-        let snapshot = context.PaintRenderingResultsToCanvas()?;
-        if snapshot.width != self.width || snapshot.height != self.height {
+        let context_clean = context.OriginClean();
+        // A 2D context keeps the front buffer of its current revision, so an
+        // unchanged canvas publishes the same pixels without a copy.
+        let image_2d = context
+            .AsCanvasRenderingContext2D()
+            .map(|context_2d| context_2d.SnapshotImage());
+        let (width, height, pixels) = match image_2d {
+            Some(image) => {
+                let image = image?;
+                (image.width, image.height, image.pixels)
+            }
+            None => {
+                let snapshot = context.PaintRenderingResultsToCanvas()?;
+                let (width, height) = (snapshot.width, snapshot.height);
+                (width, height, snapshot.IntoTightlyPackedPixels()?)
+            }
+        };
+        if width != self.width || height != self.height {
             return None;
         }
-        let width = snapshot.width;
-        let height = snapshot.height;
-        let pixels = snapshot.IntoTightlyPackedPixels()?;
         Some(CanvasPaintResource {
             dom_node_id,
             resource_id: self.paint_resource_id,
             revision,
             width,
             height,
-            origin_clean: origin_clean && self.origin_clean,
+            origin_clean: origin_clean && self.origin_clean && context_clean,
             is_clear,
             pixels,
         })
+    }
+
+    /// HTMLCanvasElement::GetSourceImageForCanvas: the canvas's current
+    /// frame as a drawImage / createPattern source (premultiplied RGBA8).
+    /// None for a zero-sized canvas or one without a context.
+    pub fn SnapshotImage(&mut self) -> Option<crate::canvas_pattern::Canvas2DImage> {
+        use crate::canvas_pattern::{Canvas2DImage, Canvas2DImageAlpha};
+        if self.width == 0 || self.height == 0 {
+            return None;
+        }
+        let origin_clean = self.OriginClean();
+        let context = self.context.as_mut()?;
+        let image_2d = context
+            .AsCanvasRenderingContext2D()
+            .map(|context_2d| context_2d.SnapshotImage());
+        match image_2d {
+            Some(image) => {
+                let mut image = image?;
+                image.origin_clean &= origin_clean;
+                Some(image)
+            }
+            None => {
+                let snapshot = context.PaintRenderingResultsToCanvas()?;
+                let (width, height) = (snapshot.width, snapshot.height);
+                let pixels = snapshot.IntoTightlyPackedPixels()?;
+                Canvas2DImage::new(width, height, pixels, Canvas2DImageAlpha::Premultiplied, origin_clean)
+            }
+        }
+    }
+
+    /// The canvas's 2D context, when it has one (the script object Blink's
+    /// getContext('2d') returns).
+    pub fn RenderingContext2D(&self) -> Option<crate::canvas_2d::CanvasRenderingContext2D> {
+        self.context.as_ref()?.AsCanvasRenderingContext2D().cloned()
     }
 
     /// Equivalent to Blink's context-family arbitration in
