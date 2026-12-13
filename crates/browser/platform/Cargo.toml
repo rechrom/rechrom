@@ -11,3 +11,8 @@ font_engine = { path = "../../text/font_engine" }
 browser_tracing = { path = "../../base/tracing" }
 raster = { path = "../../graphics/raster" }
 web_font = { path = "../../text/web_font" }
+# Windows hard-coded fallback (font_fallback_win.cc): scripts, emoji and
+# LayoutLocale's Han script.
+foundation = { path = "../../base/foundation" }
+icu = { path = "../../base/icu" }
+text_break = { path = "../../text/text_break" }

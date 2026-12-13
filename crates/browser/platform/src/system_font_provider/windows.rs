@@ -15,6 +15,8 @@
 
 #![allow(non_upper_case_globals, non_camel_case_types, non_snake_case)]
 
+mod fallback;
+
 use super::HostFace;
 use font_engine::{description::FontVariation, system::{FontPresentation, SystemFontQuery}};
 use std::ffi::c_void;
@@ -551,6 +553,14 @@ impl DirectWrite {
     // Fontations as file bytes, so a DirectWrite simulation cannot be carried
     // and Blink synthesizes bold/italic from the real face's style instead.
     fn MatchFamily(&self, family: &str, weight: f64, italic: bool) -> Vec<HostFace> {
+        self.MatchFamilyFont(family, weight, italic)
+            .and_then(|font| host_face(&font))
+            .into_iter()
+            .collect()
+    }
+
+    /// The IDWriteFont MatchFamily resolves to (SkFontMgr::matchFamilyStyle).
+    fn MatchFamilyFont(&self, family: &str, weight: f64, italic: bool) -> Option<Com> {
         let name = wide(family);
         let mut index = 0u32;
         let mut exists: BOOL = 0;
@@ -564,19 +574,16 @@ impl DirectWrite {
             if find_family_name(self.collection.0, name.as_ptr(), &mut index, &mut exists) < 0
                 || exists == 0
             {
-                return Vec::new();
+                return None;
             }
             let get_font_family: unsafe extern "system" fn(
                 *mut c_void,
                 u32,
                 *mut *mut c_void,
             ) -> HRESULT = self.collection.slot(4);
-            let Some(font_family) = self
+            let font_family = self
                 .collection
-                .out(|out| get_font_family(self.collection.0, index, out))
-            else {
-                return Vec::new();
-            };
+                .out(|out| get_font_family(self.collection.0, index, out))?;
             let get_first_matching_font: unsafe extern "system" fn(
                 *mut c_void,
                 i32,
@@ -586,7 +593,7 @@ impl DirectWrite {
             ) -> HRESULT = font_family.slot(7);
             let (mut dw_weight, mut dw_slant) = DWriteStyle(weight, italic);
             loop {
-                let Some(font) = font_family.out(|out| {
+                let font = font_family.out(|out| {
                     get_first_matching_font(
                         font_family.0,
                         dw_weight,
@@ -594,9 +601,7 @@ impl DirectWrite {
                         dw_slant,
                         out,
                     )
-                }) else {
-                    return Vec::new();
-                };
+                })?;
                 let get_simulations: Method0<i32> = font.slot(10);
                 let simulations = get_simulations(font.0);
                 // If we still get simulations even though we're not asking for
@@ -605,7 +610,7 @@ impl DirectWrite {
                     || (dw_weight == DWRITE_FONT_WEIGHT_REGULAR
                         && dw_slant == DWRITE_FONT_STYLE_NORMAL);
                 if no_simulations {
-                    return host_face(&font).into_iter().collect();
+                    return Some(font);
                 }
                 if simulations & DWRITE_FONT_SIMULATIONS_BOLD != 0 {
                     dw_weight = DWRITE_FONT_WEIGHT_REGULAR;
@@ -615,9 +620,49 @@ impl DirectWrite {
                     dw_slant = DWRITE_FONT_STYLE_NORMAL;
                     continue;
                 }
-                return host_face(&font).into_iter().collect();
+                return Some(font);
             }
         }
+    }
+
+    /// IDWriteFont::HasCharacter (dwrite.h; vtable slot 12), behind
+    /// FontPlatformData::FontContainsCharacter.
+    fn FontHasCharacter(font: &Com, character: u32) -> bool {
+        let mut exists: BOOL = 0;
+        unsafe {
+            let has_character: unsafe extern "system" fn(*mut c_void, u32, *mut BOOL) -> HRESULT =
+                font.slot(12);
+            has_character(font.0, character, &mut exists) >= 0 && exists != 0
+        }
+    }
+
+    /// FontCache::GetFallbackFamilyNameFromHardcodedChoices
+    /// (font_cache_skia_win.cc), which PlatformFallbackFontForCharacter tries
+    /// before the DirectWrite API fallback: the script's hard-coded family
+    /// (font_fallback_win.cc GetFallbackFamily) when it holds the character,
+    /// else the first pan-Unicode family that does. `content_locale` is the
+    /// FontDescription's locale ("" for none).
+    fn HardcodedFallback(
+        &self,
+        character: u32,
+        weight: f64,
+        italic: bool,
+        content_locale: &str,
+        presentation: FontPresentation,
+    ) -> Option<Com> {
+        let present = |family: &str| self.MatchFamilyFont(family, 400.0, false).is_some();
+        let (family, script) =
+            fallback::GetFallbackFamily(character, content_locale, presentation, &present);
+        let covering = |family: &str| {
+            self.MatchFamilyFont(family, weight, italic)
+                .filter(|font| Self::FontHasCharacter(font, character))
+        };
+        if let Some(font) = family.and_then(|family| covering(family)) {
+            return Some(font);
+        }
+        fallback::PanUnicodeFonts(script)
+            .iter()
+            .find_map(|family| covering(*family))
     }
 
     /// CSS src: local() by PostScript or full font name, as Blink's
@@ -806,6 +851,7 @@ impl WindowsFontHost {
                 presentation,
                 ..
             } => {
+                let query_locale = locale.as_str();
                 // FontCache::GetDWriteFallbackFamily passes the one fallback
                 // locale; emoji presentation uses the color emoji locale.
                 let locale = if *presentation == FontPresentation::Emoji {
@@ -823,6 +869,25 @@ impl WindowsFontHost {
                         c.encode_utf16(&mut units).to_vec()
                     })
                     .collect();
+                // FontCache::PlatformFallbackFontForCharacter
+                // (font_cache_skia_win.cc): the hard-coded per-script choice
+                // for the hint character first, then the DirectWrite API.
+                let hardcoded = char::decode_utf16(characters.iter().copied())
+                    .find_map(Result::ok)
+                    .and_then(|hint| {
+                        dwrite.HardcodedFallback(
+                            u32::from(hint),
+                            *weight,
+                            *italic,
+                            query_locale,
+                            *presentation,
+                        )
+                    })
+                    .and_then(|font| host_face(&font));
+                if let Some(mut face) = hardcoded {
+                    face.locales.push(locale.to_owned());
+                    return vec![face];
+                }
                 let family = base.map_or("", |face| face.family.as_str());
                 let mut faces = dwrite.Fallback(family, *weight, *italic, locale, &characters);
                 for face in &mut faces {

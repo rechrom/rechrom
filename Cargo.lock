@@ -3878,7 +3878,10 @@ version = "0.0.1"
 dependencies = [
  "browser_tracing",
  "font_engine",
+ "foundation",
+ "icu",
  "raster",
+ "text_break",
  "web_font",
 ]
 

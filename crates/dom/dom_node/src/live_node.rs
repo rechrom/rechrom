@@ -849,6 +849,44 @@ impl<'a> LiveNode<'a> {
         self.IsHTMLElement("select")
             && self.document.SelectSupportsBaseAppearance(self.index, appearance)
     }
+    /// HTMLSelectElement::UsesMenuList (html_select_element.h); false for
+    /// other elements.
+    pub fn UsesMenuList(self) -> bool {
+        self.IsHTMLElement("select") && self.document.SelectUsesMenuList(self.index)
+    }
+    /// HTMLSelectElement::IsMultiple (html_select_element.h).
+    pub fn IsMultipleSelect(self) -> bool {
+        self.IsHTMLElement("select") && self.document.SelectIsMultiple(self.index)
+    }
+    /// HTMLSelectElement::length(): the option list's size.
+    pub fn SelectLength(self) -> usize {
+        if !self.IsHTMLElement("select") {
+            return 0;
+        }
+        self.document.SelectOptionNodeIds(self.index).len()
+    }
+    /// HTMLSelectElement::GetOptionList (html_select_element.h) mapped to
+    /// HTMLOptionElement::TextIndentedToRespectGroupLabel
+    /// (html_option_element.cc:526-531), in option-list order.
+    pub fn SelectOptionTextsIndentedToRespectGroupLabel(self) -> Vec<std::rc::Rc<[u16]>> {
+        if !self.IsHTMLElement("select") {
+            return Vec::new();
+        }
+        self.document
+            .SelectOptionNodeIds(self.index)
+            .into_iter()
+            .filter_map(|id| self.document.FindNodeById(id))
+            .map(|option| self.document.OptionTextIndentedToRespectGroupLabel(option))
+            .collect()
+    }
+    /// HTMLSelectElement::InnerElement (html_select_element.cc): the
+    /// menulist's UA-shadow inner element.
+    pub fn SelectInnerElement(self) -> Option<LiveNode<'a>> {
+        if !self.IsHTMLElement("select") {
+            return None;
+        }
+        self.At(self.document.SelectInnerElement(self.index))
+    }
 }
 
 // LB-2 S2: replaced-element reads for core/layout (core/dom/element.cc).

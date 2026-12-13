@@ -519,17 +519,17 @@ impl DocumentResourceFetcher {
                     }
                 }
                 FaceSource::Local(name) => {
+                    // CSSFontFace::Load (core/css/css_font_face.cc) skips a
+                    // source that is not valid; LocalFontFaceSource::IsValid
+                    // (local_font_face_source.cc) is false whenever the
+                    // unique-name lookup finds no face, so an unavailable
+                    // local() never fails the FontFace: the next source loads.
+                    // A host without a local-font lookup finds none.
                     let resolver = self.font_loading.local_resolver.borrow().clone();
-                    let result = resolver
-                        .ok_or_else(|| {
-                            io::Error::new(
-                                io::ErrorKind::Unsupported,
-                                "local font requires the canonical system font provider",
-                            )
-                        })
-                        .and_then(|resolver| resolver(&name.Utf8()));
-                    match result {
-                        Ok(Some(font)) => {
+                    let found = resolver
+                        .and_then(|resolver| resolver(&name.Utf8()).ok().flatten());
+                    match found {
+                        Some(font) => {
                             {
                                 let mut pending = self.pending_fonts.borrow_mut();
                                 pending[index].decoded = Some(font.bytes.clone());
@@ -538,14 +538,7 @@ impl DocumentResourceFetcher {
                             owner.SetLoadStatus(FontFaceLoadStatus::Loaded);
                             return;
                         }
-                        Ok(None) => self.pending_fonts.borrow_mut()[index].next_url += 1,
-                        Err(error) => {
-                            owner.SetError(Some(FontFaceError {
-                                name: "NetworkError",
-                                message: BlinkString::from(error.to_string()),
-                            }));
-                            return;
-                        }
+                        None => self.pending_fonts.borrow_mut()[index].next_url += 1,
                     }
                 }
             }
