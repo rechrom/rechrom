@@ -925,7 +925,15 @@ pub trait WindowFetch: WindowFetchStore + Sized {
                 // The beacon's PerformanceResourceTiming entry
                 // (fetch_initiator_type_names::kBeacon); no client waits.
                 if let NativeResult::Finished(response) = &completion.result {
-                    self.AddResourceTiming(response.final_url.clone(), "beacon", start, end);
+                    self.AddResourceTiming(
+                        response.final_url.clone(),
+                        "beacon",
+                        start,
+                        end,
+                        u16::try_from(response.status).unwrap_or(0),
+                        &response.mime_type,
+                        response.body.len() as u64,
+                    );
                 }
                 return;
             }
