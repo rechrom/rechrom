@@ -210,9 +210,19 @@ impl Page {
         let compositor_done = dispatch_profile.map(|start| start.elapsed());
 
         self.EnsureInteractionScrollOwners();
-        let frame = self
-            .PresentedFrame()
-            .ok_or_else(|| io::Error::other("cannot dispatch input before the first frame"))?;
+        // EventHandler's hit test takes LocalFrameView::
+        // UpdateLifecycleToPrePaintClean before it reads layout (event_handler.cc
+        // HitTestResultAtLocation), so a layout invalidated since the last
+        // frame is brought up to date rather than failing the dispatch.
+        if self.PresentedFrame().is_none() {
+            let _ = super::lifecycle::UpdateLifecycleToPrePaintClean(&self.state);
+        }
+        let Some(frame) = self.PresentedFrame() else {
+            // No layout of the current Document at all: suppressed as
+            // WidgetInputHandlerManager::DispatchEvent does above.
+            browser_tracing::instant("input", "Input Suppressed", &[]);
+            return Ok(::interaction::output::InteractionResult::default());
+        };
         let fragments = PaintFragmentCursor::FromHandle(&frame.fragments);
         let result = self
             .RootFrameInputTurn(
