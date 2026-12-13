@@ -25,9 +25,9 @@ impl LayoutObject {
         if self.IsSVGContainer() && !self.IsSVGForeignObject() {
             return false;
         }
-        // The extracted LayoutView also carries the document element's style.
-        // Chromium's separate LayoutView is always the viewport scroll owner,
-        // including when the propagated CSS overflow is visible or hidden.
+        // The LayoutView is always the viewport scroll owner, including when
+        // the propagated CSS overflow (StyleResolver::PropagateStyleToViewport)
+        // is hidden.
         self.IsLayoutView() || (self.HasNonVisibleOverflow() && self.StyleRef().IsScrollContainer())
     }
 

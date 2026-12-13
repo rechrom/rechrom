@@ -28,8 +28,8 @@ pub(super) fn LayoutObjectContainingScrollContainer(
             let box_ = unsafe { &*box_ };
             let style = box_.StyleRef();
             // Chromium walks actual scroll owners before filtering axes. The
-            // merged html/LayoutView retains authored overflow; its source
-            // viewport ownership already includes propagation.
+            // LayoutView is the viewport scroller on both axes whatever its
+            // propagated overflow (StyleResolver::PropagateStyleToViewport).
             if box_.IsScrollContainer()
                 && (box_.IsLayoutView()
                     || (axis == PhysicalAxis::kVertical && style.IsOverflowValueScrollableY())

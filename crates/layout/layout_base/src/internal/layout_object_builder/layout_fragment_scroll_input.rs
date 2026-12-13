@@ -20,14 +20,27 @@ fn own_scrollable_area(
 }
 
 /// The element's own objects that take scroll input (not generated content
-/// or text).
+/// or text). The document element's scroll input is the viewport's: Blink
+/// routes the scrolling element's scroll APIs (Element::setScrollTop and
+/// friends, `GetDocument().ScrollingElementNoLayout() == this`) and
+/// LocalDOMWindow::scrollTo to the LayoutView's PaintLayerScrollableArea
+/// (LocalFrameView::LayoutViewport), and the Page names that scroller by
+/// the document element's node id. The html box itself never scrolls (its
+/// overflow propagates to the viewport, LayoutBlock::RespectsCSSOverflow).
 fn element_records(storage: &LayoutObjectTreeStorage, id: u64) -> Vec<*mut LayoutObject> {
     storage
         .InputKeys(id)
         .iter()
         .filter_map(|key| storage.managed.get(key))
         .filter(|record| !record.input.style_generated && record.input.kind != NodeKind::kText)
-        .map(|record| record.object)
+        .map(|record| {
+            let object = record.object;
+            if unsafe { &*object }.IsDocumentElementBox() {
+                // The document element's box is the LayoutView's child.
+                return unsafe { &*object }.Parent();
+            }
+            object
+        })
         .collect()
 }
 
@@ -42,10 +55,8 @@ pub(super) fn update_scroll_offset(
     assert!(!storage.updating);
     let objects = element_records(storage, id);
     for &object in &objects {
-        // The document element represents the viewport scroll owner in
-        // DOM/Page mutations, while Blink stores that ScrollableArea on
-        // the ancestor LayoutView. Resolve that existing native owner by
-        // reference instead of introducing a second root-scroll model.
+        // An element without its own area clears the anchor of the nearest
+        // ancestor scroller it belongs to.
         let mut area = own_scrollable_area(object);
         let mut ancestor = object;
         while area.is_null() && !ancestor.is_null() {

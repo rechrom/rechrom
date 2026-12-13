@@ -198,7 +198,14 @@ impl ScrollPaintPropertyIndex {
         // with the display-item client. For the global viewport
         // this intentionally differs from LayoutView's own node.
         let source_id = fragment.paint.DisplayItemClientOwnerNodeId() as u64;
-        let source_id = if source_id == 0 {
+        let source_id = if unsafe { &*object }.IsLayoutView() {
+            // The LayoutView's viewport scroller is named by the document
+            // element (LayoutObject::ScrollerNodeHandle), the id its scroll
+            // offset changes are recorded under.
+            unsafe { &*object }
+                .ScrollerNodeHandle()
+                .map_or(source_id, dom_node::Node::Id)
+        } else if source_id == 0 {
             InputId(object)
         } else {
             source_id

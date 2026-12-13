@@ -103,27 +103,64 @@ impl LayoutObject {
     // which asks ComputedStyle::IsRenderedInTopLayer of the element; that
     // style query is untranslated here, so a top-layer element is recognised
     // by its LayoutTreeBuilder placement as a direct child of the LayoutView.
-    // Rechrom's LayoutView carries the document element, so the document
-    // element's own body child is also a direct LayoutView child without
-    // being in the top layer: treating it as one made
-    // PaintLayerStackingNode::CollectLayers skip a layered body's subtree,
-    // dropping every stacked descendant from the root z-order lists.
+    // The LayoutView's children are the document element's box (unless it is
+    // itself rendered in the top layer, see the DOM's AttachLayoutTree), then
+    // the top-layer boxes and their ::backdrop boxes
+    // (LayoutTreeBuilderForElement::ParentLayoutObject,
+    // layout_tree_builder.cc:70-88). A document element in normal flow is the
+    // one direct child outside the top layer; one rendered in the top layer
+    // (fullscreen <html>) follows its ::backdrop.
     pub fn IsInTopOrViewTransitionLayer(&self) -> bool {
         self.CheckIsNotDestroyed();
         if self.IsViewTransitionRoot() {
             return true;
         }
-        if self.IsDocumentElement() || self.IsBodyOfDocument() {
+        let parent = self.Parent();
+        if parent.is_null() || !unsafe { &*parent }.IsLayoutView() {
+            return false;
+        }
+        if self.IsDocumentElement() {
+            return self
+                .GetNode()
+                .is_some_and(|node| node.IsRenderedInTopLayer());
+        }
+        true
+    }
+
+    /// IsDocumentElement() decided without a Document lease: this is the
+    /// LayoutView's child whose node the view recorded as
+    /// Document::documentElement() at the last attach (LayoutView::
+    /// DocumentElementNode). The scroll paths that run outside a lease use
+    /// it to route the scrolling element to the view's scrollable area.
+    pub fn IsDocumentElementBox(&self) -> bool {
+        self.CheckIsNotDestroyed();
+        if self.IsLayoutView() || self.IsAnonymous() {
             return false;
         }
         let parent = self.Parent();
-        !parent.is_null() && unsafe { &*parent }.IsLayoutView()
+        if parent.is_null() || !unsafe { &*parent }.IsLayoutView() {
+            return false;
+        }
+        let view = unsafe { &*(parent as *const crate::internal::layout_view::LayoutView) };
+        view.DocumentElementNode()
+            .is_some_and(|element| self.DOMNodeHandle() == Some(element))
     }
 
-    /// The document's body element (`GetDocument().body() == GetNode()`),
-    /// never placed in the top layer by LayoutTreeBuilder.
-    fn IsBodyOfDocument(&self) -> bool {
-        self.GetNode().is_some_and(|node| node.IsDocumentBody())
+    /// The node id the Page names this box's scroller by: its own node, and
+    /// for the LayoutView the document element, the scrolling element whose
+    /// scroll APIs reach the view's PaintLayerScrollableArea
+    /// (LocalFrameView::LayoutViewport; Element::scrollTop for
+    /// `ScrollingElementNoLayout() == this`). The DOM fires that scroller's
+    /// scroll events at the Document (Document::EnqueueScrollEventForNode).
+    pub fn ScrollerNodeHandle(&self) -> Option<dom_node::Node> {
+        self.CheckIsNotDestroyed();
+        if self.IsLayoutView() {
+            let view = unsafe { &*(self as *const LayoutObject as *const crate::internal::layout_view::LayoutView) };
+            if let Some(element) = view.DocumentElementNode() {
+                return Some(element);
+            }
+        }
+        self.DOMNodeHandle()
     }
 
     // cpp: layoutng/internal/layout_object_core_services.cc:402-408

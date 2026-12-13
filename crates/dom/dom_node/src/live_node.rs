@@ -225,6 +225,11 @@ impl<'a> LiveNode<'a> {
     pub fn IsDocumentBody(self) -> bool {
         self.document.BodyElement() == Some(self.index)
     }
+    /// ComputedStyle::IsRenderedInTopLayer(element): the element (or its
+    /// ::backdrop) is in Document::TopLayerElements and rendered there.
+    pub fn IsRenderedInTopLayer(self) -> bool {
+        self.document.IsRenderedInTopLayer(self.index)
+    }
     /// Element::GetElementRareData.
     pub fn GetElementRareData(self) -> Option<&'a ElementRareData> {
         self.Data().GetElementRareData()

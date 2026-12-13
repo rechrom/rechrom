@@ -87,8 +87,17 @@ pub(crate) fn Value(
     }
     let resolved = LayoutPassScope::WithSVGResourceTree(|tree| {
         let root = tree.Root();
-        let root_style =
-            (root.DOMNodeHandle() != object.DOMNodeHandle()).then(|| root.StyleRef());
+        // The root element's style (CSSToLengthConversionData's root style,
+        // document_element->GetComputedStyle()): the document element's box,
+        // the LayoutView's child, not the view's viewport style.
+        let document_element = if root.IsLayoutView() {
+            unsafe { (*(root as *const LayoutObject).cast::<LayoutView>()).DocumentElementBox().as_ref() }
+        } else {
+            Some(root)
+        };
+        let root_style = document_element
+            .filter(|element| element.DOMNodeHandle() != object.DOMNodeHandle())
+            .map(|element| element.StyleRef());
         let viewport = if root.IsLayoutView() {
             let view = unsafe { &*(root as *const LayoutObject).cast::<LayoutView>() };
             let physical =

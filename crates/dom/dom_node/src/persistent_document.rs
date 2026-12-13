@@ -2189,6 +2189,20 @@ impl PersistentDocument {
             )
         })
     }
+    /// Document::FirstBodyElement (core/dom/document.cc): the first <body>
+    /// child of an <html> document element (never a <frameset>), the body
+    /// StyleResolver::PropagateStyleToViewport reads.
+    pub fn FirstBodyElement(&self) -> Option<usize> {
+        let element = self.DocumentElement()?;
+        if !matches!(self.arena[element].class, DOMNodeClass::HTMLHtmlElement) {
+            return None;
+        }
+        self.arena[element]
+            .children
+            .iter()
+            .copied()
+            .find(|&node| matches!(self.arena[node].class, DOMNodeClass::HTMLBodyElement))
+    }
     /// Document.cc:3687-3691. Document kind is the parser/creation-owned fact.
     pub fn IsFrameSet(&self) -> bool {
         self.IsInHTMLDocument(self.Root())
@@ -2533,7 +2547,18 @@ impl PersistentDocument {
             return;
         }
         self.viewport_style = Some(style);
-        self.RecordLayoutInputChange(self.Root());
+        // LayoutView::SetStyle (StyleResolver::PropagateStyleToViewport,
+        // style_resolver.cc:3700-3704): a style input of the Document's
+        // LayoutView, applied in place by the DOM's EmitSetStyle path after
+        // the element styles of this update; without a resident view it falls
+        // back to the whole-document attach.
+        if self.IsConnectedToDocument(self.Root()) {
+            let id = self.arena[self.Root()].id;
+            self.style_state.layout_style_nodes.insert(id);
+            self.style_state
+                .impact
+                .Merge(crate::style_state::StyleUpdateImpact::LAYOUT);
+        }
     }
 
     pub fn DocumentType(&self, document: usize) -> DOMDocumentType {
@@ -8093,7 +8118,26 @@ impl PersistentDocument {
         self.PopoverOpen(element) && self.top_layer_elements.contains(&self.arena[element].id)
     }
 
+    /// Element::IsInTopLayer (ElementFlags::kIsInTopLayer). A ::backdrop
+    /// joins the top layer beside its originating element
+    /// (Document::AddToTopLayer, document.cc:8662-8669; Element::
+    /// SetAssociatedPseudoElement, element.cc:11028-11029) and leaves with
+    /// it (Document::RemoveFromTopLayerImmediately, document.cc:8743-8749),
+    /// so its flag is its originating element's membership. This stops the
+    /// user-action chain at the backdrop (UserActionElementParent,
+    /// user_action_element_traversal.h): hovering ::backdrop hovers neither
+    /// the dialog nor the document. With the LayoutView separate from the
+    /// document element's box, a fullscreen <html> is itself a top-layer
+    /// LayoutView child above its ::backdrop, so this no longer covers the
+    /// root (restores 3b1e77e4, reverted by ff78ab6a before the split).
     pub fn IsInTopLayer(&self, element: usize) -> bool {
+        if let Some(facts) = self.PseudoElementFacts(element) {
+            return facts.pseudo_id
+                == layout_style::style::computed_style_constants::PseudoId::kPseudoIdBackdrop
+                && self
+                    .top_layer_elements
+                    .contains(&self.arena[facts.originating_element].id);
+        }
         self.top_layer_elements.contains(&self.arena[element].id)
     }
 

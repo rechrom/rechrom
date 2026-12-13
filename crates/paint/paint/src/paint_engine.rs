@@ -837,12 +837,16 @@ fn RecordPaint(
     paint_context.BindForeignLayers(foreign_layers);
     paint_context.BindPainterRegistry(painters);
     paint_context.drag_caret_local_rect = drag_caret_geometry;
-    // RecordPaint's root cursor is the documentElement Layout result. Preserve
-    // its exact computed opacity as the document-global Paint Timing fact used
-    // by every nested PaintLayerPainter scope.
-    // Read from the root's live `ComputedStyle` (its LayoutObject's
-    // `StyleRef().Opacity()`).
-    paint_context.SetDocumentElementIsInvisible(fragments.Cursor().Style().Opacity() == 0.0);
+    // The documentElement's exact computed opacity is the document-global
+    // Paint Timing fact used by every nested PaintLayerPainter scope
+    // (paint_layer_painter.cc:338-348): its LayoutObject, the LayoutView's
+    // child, `StyleRef().Opacity()`, read live.
+    paint_context.SetDocumentElementIsInvisible(
+        fragments
+            .Cursor()
+            .DocumentElementStyle()
+            .is_some_and(|style| style.Opacity() == 0.0),
+    );
     paint_context.BindPaintTimingRoot(paint_painter_base::paint_object::PaintObject::FromCursor(
         fragments.Cursor(),
         paint_painter_base::paint_object::PaintWalkContext::default(),

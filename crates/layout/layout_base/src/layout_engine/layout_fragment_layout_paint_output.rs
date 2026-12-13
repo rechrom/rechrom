@@ -17,7 +17,9 @@ pub(super) fn paint_cull_rect_has_scrolled_enough(
             .map_or(1.0, |resources| resources.device_pixel_ratio)
             .max(f64::MIN_POSITIVE);
         let threshold = CHANGED_ENOUGH_DISTANCE * expansion_ratio;
-        (cursor.ViewNodeId() == id
+        // The LayoutView's viewport scroller is named by the document
+        // element (LayoutObject::ScrollerNodeHandle).
+        (cursor.ViewScrollerNodeId() == id
             && cursor.paint.LastCullRectUpdateScrollPosition().is_some_and(|origin| {
                 (offset.x - origin.x).abs() >= threshold || (offset.y - origin.y).abs() >= threshold
             }))

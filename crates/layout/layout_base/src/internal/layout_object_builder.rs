@@ -765,6 +765,20 @@ impl LayoutObjectTree {
         })
     }
 
+    /// The LayoutObject owning the ScrollableArea `node_id`'s scroll APIs
+    /// reach: the node's own box, except that the document element (the
+    /// scrolling element) reaches the LayoutView's area
+    /// (LocalFrameView::LayoutViewport), as Element::scrollTop/setScrollTop
+    /// and LocalDOMWindow::scrollTo do. The html box itself never scrolls:
+    /// its overflow propagates to the viewport.
+    pub fn GetScrollerObjectForNode(&self, node_id: u64) -> Option<&LayoutObject> {
+        let object = self.GetLayoutObjectForNode(node_id)?;
+        if object.IsDocumentElementBox() {
+            return unsafe { object.Parent().as_ref() };
+        }
+        Some(object)
+    }
+
     pub fn GetLayoutObjectForNodeMut(&mut self, node_id: u64) -> Option<&mut LayoutObject> {
         let storage = unsafe { &mut *self.storage_ };
         let keys = storage.InputKeys(node_id).to_vec();

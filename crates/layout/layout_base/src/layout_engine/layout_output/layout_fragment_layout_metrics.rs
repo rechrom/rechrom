@@ -3,14 +3,29 @@
 
 use super::*;
 
+/// The box whose scroll and client metrics a node's CSSOM scroll APIs read.
+/// For the document element (the scrolling element in standards mode),
+/// Element::clientWidth/Height read the LayoutView's layout size,
+/// scrollWidth/Height its LayoutViewport contents size and scrollLeft/Top
+/// the window's scroll offset (element.cc clientWidth, scrollWidth,
+/// scrollTop: `GetDocument().ScrollingElementNoLayout() == this`): the
+/// LayoutView, the html box's parent, owns that viewport scroller. Every
+/// other box reads its own.
+pub(super) fn ScrollMetricsBox<'a>(object: &'a LayoutObject) -> Option<&'a LayoutBox> {
+    if object.IsDocumentElementBox() {
+        // The document element's box is the LayoutView's child.
+        return unsafe { DynamicTo::<LayoutBox>(object.Parent() as *const LayoutObject).as_ref() };
+    }
+    unsafe { DynamicTo::<LayoutBox>(object as *const _).as_ref() }
+}
+
 #[inline(never)]
 pub(super) fn scroll_range(node: &LayoutNode<'_>) -> LayoutScrollRange {
     let _scope = LayoutPassScope::new(
         &node.output.engine.algorithms_,
         &node.output.engine.objects_,
     );
-    let box_ = DynamicTo::<LayoutBox>(node.object as *const _);
-    let Some(box_) = (unsafe { box_.as_ref() }) else {
+    let Some(box_) = ScrollMetricsBox(node.object) else {
         return LayoutScrollRange::default();
     };
     let area = box_.GetScrollableArea();
@@ -86,11 +101,13 @@ pub(super) fn metric(node: &LayoutNode<'_>, metric: LayoutMetric) -> Option<f64>
         && !node.object.IsSVGRoot()
         && !node.object.IsSVGText()
         && !node.object.IsSVGForeignObject());
+    // The document element's client and scroll metrics are the viewport's.
+    let scroller = ScrollMetricsBox(node.object).unwrap_or(box_);
     let client = if !css_box {
         PhysicalSize::default()
-    } else if box_.IsLayoutView() {
+    } else if scroller.IsLayoutView() {
         let view = unsafe {
-            &*(node.object as *const _ as *const crate::internal::layout_view::LayoutView)
+            &*(scroller as *const LayoutBox as *const crate::internal::layout_view::LayoutView)
         };
         let size = view.GetLayoutSize(
             crate::internal::scroll_types::IncludeScrollbarsInRect::kExcludeScrollbars,
@@ -128,14 +145,14 @@ pub(super) fn metric(node: &LayoutNode<'_>, metric: LayoutMetric) -> Option<f64>
         }
         ScrollWidth => {
             if css_box {
-                integer(box_.ScrollWidth().ToDouble())
+                integer(scroller.ScrollWidth().ToDouble())
             } else {
                 0.
             }
         }
         ScrollHeight => {
             if css_box {
-                integer(box_.ScrollHeight().ToDouble())
+                integer(scroller.ScrollHeight().ToDouble())
             } else {
                 0.
             }
@@ -159,7 +176,7 @@ pub(super) fn metric(node: &LayoutNode<'_>, metric: LayoutMetric) -> Option<f64>
         // The box's own PaintLayerScrollableArea owns the offset
         // (Element::scrollLeft / scrollTop, element.cc:2678-2690, read it
         // there); a box without one has none.
-        ScrollOffsetLeft | ScrollOffsetTop => unsafe { box_.GetScrollableArea().as_ref() }
+        ScrollOffsetLeft | ScrollOffsetTop => unsafe { scroller.GetScrollableArea().as_ref() }
             .map_or(0., |area| {
                 let offset = area.GetScrollOffset();
                 f64::from(if matches!(metric, ScrollOffsetLeft) {

@@ -1342,10 +1342,24 @@ impl<'a> PaintFragmentCursor<'a> {
         crate::internal::boundary::layout_boundary::ViewBackgroundRootGeometryForRoot(object, self)
     }
 
+    /// `GetDocument().documentElement()->GetLayoutObject()->StyleRef()`,
+    /// reached through this fragment's LayoutView: the document element's box
+    /// is the view's child. PaintLayerPainter's paint-timing invisibility
+    /// test reads its opacity (paint_layer_painter.cc:338-348). None without
+    /// a document element box.
+    pub fn DocumentElementStyle(
+        self,
+    ) -> Option<&'a layout_style::style::computed_style::ComputedStyle> {
+        let object = unsafe { self.source.GetLayoutObject().as_ref() }?;
+        let view = unsafe { object.View().as_ref() }?;
+        let element = unsafe { view.DocumentElementBox().as_ref() }?;
+        Some(element.StyleRef())
+    }
+
     /// The document element's own background facts, reached from any fragment
-    /// through its LayoutObject's View(): document.GetLayoutView()->StyleRef()
-    /// as BoxFragmentPainter paints it for a kPageBorderBox. The style is the
-    /// LayoutView's live ComputedStyle, borrowed.
+    /// through its LayoutObject's View(): the document element's box, the
+    /// view's child, as BoxFragmentPainter paints it for a kPageBorderBox.
+    /// The style is the document element's live ComputedStyle, borrowed.
     pub fn DocumentElementBackground(
         self,
     ) -> Option<crate::fragment_tree::CanvasBackgroundPaintView<'a>> {
