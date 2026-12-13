@@ -8093,7 +8093,23 @@ impl PersistentDocument {
         self.PopoverOpen(element) && self.top_layer_elements.contains(&self.arena[element].id)
     }
 
+    /// Element::IsInTopLayer (ElementFlags::kIsInTopLayer). A ::backdrop
+    /// joins the top layer beside its originating element
+    /// (Document::AddToTopLayer, document.cc:8662-8669; Element::
+    /// SetAssociatedPseudoElement, element.cc:11028-11029) and leaves with
+    /// it (Document::RemoveFromTopLayerImmediately, document.cc:8743-8749),
+    /// so its flag is its originating element's membership. This stops the
+    /// user-action chain at the backdrop (UserActionElementParent,
+    /// user_action_element_traversal.h): hovering ::backdrop hovers neither
+    /// the dialog nor the document.
     pub fn IsInTopLayer(&self, element: usize) -> bool {
+        if let Some(facts) = self.PseudoElementFacts(element) {
+            return facts.pseudo_id
+                == layout_style::style::computed_style_constants::PseudoId::kPseudoIdBackdrop
+                && self
+                    .top_layer_elements
+                    .contains(&self.arena[facts.originating_element].id);
+        }
         self.top_layer_elements.contains(&self.arena[element].id)
     }
 
