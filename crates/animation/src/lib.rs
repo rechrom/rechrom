@@ -997,9 +997,8 @@ fn SampleKeyframes(
         // returning null; primitive_interpolation.h FlipPrimitiveInterpolation::
         // InterpolateValue: `fraction < 0.5 ? start : end`), as
         // CSSDefaultInterpolationType does for every non-interpolable value.
-        let value = InterpolateCSSValue(&property, start, end, interval).unwrap_or_else(|| {
-            if interval < 0.5 { start } else { end }.to_owned()
-        });
+        let value = InterpolateCSSValue(&property, start, end, interval)
+            .unwrap_or_else(|| (if interval < 0.5 { start } else { end }).to_owned());
         result.push(CSSDeclaration {
             property,
             value,
