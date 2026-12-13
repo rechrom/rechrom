@@ -948,7 +948,8 @@ impl HostCallable for HostFunction {
                     }
                     None => false,
                 };
-                if let Some((name, symbol)) = if own { None } else { key_name(ctx, &key)? } {
+                let named = if own { None } else { key_name(ctx, &key)? };
+                if let Some((name, symbol)) = named {
                     let set_value = set.then(|| {
                         let _conversion = bridge_profile::enter(bridge_profile::Phase::Arguments);
                         from_js_argument(&value, ctx, state, false)
