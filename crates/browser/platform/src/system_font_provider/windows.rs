@@ -554,7 +554,7 @@ impl DirectWrite {
     // and Blink synthesizes bold/italic from the real face's style instead.
     fn MatchFamily(&self, family: &str, weight: f64, italic: bool) -> Vec<HostFace> {
         self.MatchFamilyFont(family, weight, italic)
-            .and_then(|font| host_face(&font))
+            .and_then(|font| unsafe { host_face(&font) })
             .into_iter()
             .collect()
     }
@@ -883,7 +883,7 @@ impl WindowsFontHost {
                             *presentation,
                         )
                     })
-                    .and_then(|font| host_face(&font));
+                    .and_then(|font| unsafe { host_face(&font) });
                 if let Some(mut face) = hardcoded {
                     face.locales.push(locale.to_owned());
                     return vec![face];
