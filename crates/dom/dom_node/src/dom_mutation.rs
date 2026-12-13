@@ -100,6 +100,9 @@ pub enum DOMMutationType {
     /// then DocumentType `source_node_id` (0: none) and the element
     /// `qualified_name` in `namespace_uri` (None: none) appended to it.
     kCreateXMLDocument,
+    /// HTMLDialogElement::setReturnValue (html_dialog_element.h): the
+    /// dialog `target_node_id`'s return_value_ becomes `utf16_value`.
+    kSetDialogReturnValue,
 }
 
 /// One argument of the ParentNode / ChildNode insertion methods after its
@@ -525,7 +528,7 @@ pub(crate) fn ValidateDOMMutation(
                 });
             }
         }
-        DOMMutationType::kSetDialogModal => {
+        DOMMutationType::kSetDialogModal | DOMMutationType::kSetDialogReturnValue => {
             if !document.Node(target).IsHTMLElement("dialog") {
                 return Err(DOMException {
                     kind: DOMExceptionKind::InvalidArgument,
@@ -998,6 +1001,19 @@ pub fn TryApplyDOMMutations(
                     message: "popup methods require the shared native lifecycle transaction",
                 });
             }
+            DOMMutationType::kSetDialogReturnValue => {
+                let id = document.Node(target).Id();
+                let value = mutation.utf16_value.as_deref().map_or_else(
+                    || mutation.value.encode_utf16().collect::<Vec<_>>(),
+                    <[u16]>::to_vec,
+                );
+                document
+                    .PopupLifecycleStateMut()
+                    .dialogs
+                    .entry(id)
+                    .or_default()
+                    .return_value = value;
+            }
             DOMMutationType::kRequestFullscreen => {
                 document.RequestFullscreen(target);
             }
@@ -1167,6 +1183,7 @@ pub fn DOMMutationTypeName(mutation_type: DOMMutationType) -> &'static str {
         DOMMutationType::kInsertNodes => "insert-nodes",
         DOMMutationType::kNormalize => "normalize",
         DOMMutationType::kSetDialogModal => "set-dialog-modal",
+        DOMMutationType::kSetDialogReturnValue => "set-dialog-return-value",
         DOMMutationType::kSetPopoverOpen => "set-popover-open",
         DOMMutationType::kRequestFullscreen => "request-fullscreen",
         DOMMutationType::kExitFullscreen => "exit-fullscreen",

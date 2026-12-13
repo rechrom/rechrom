@@ -147,7 +147,7 @@ pub(super) struct RetainedVariableDependencies {
 }
 
 pub(super) struct RuleCandidateIndex {
-    pub(super) targets: [RuleCandidateBuckets; 8],
+    pub(super) targets: [RuleCandidateBuckets; 9],
     // Source order is one-based in retained match signatures.
     pub(super) locations: Vec<(usize, usize)>,
     // Scope/container queries may emit diagnostics at matching time. Ordinary
@@ -167,6 +167,7 @@ impl RuleCandidateIndex {
             Some(PseudoStyleKind::Marker) => 5,
             Some(PseudoStyleKind::BeforeMarker) => 6,
             Some(PseudoStyleKind::AfterMarker) => 7,
+            Some(PseudoStyleKind::Backdrop) => 8,
         }
     }
 }
@@ -1656,6 +1657,7 @@ impl DocumentStyleEngine {
                             PseudoType::kPseudoFirstLetter => Some(PseudoStyleKind::FirstLetter),
                             PseudoType::kPseudoPlaceholder => Some(PseudoStyleKind::Placeholder),
                             PseudoType::kPseudoMarker => Some(PseudoStyleKind::Marker),
+                            PseudoType::kPseudoBackdrop => Some(PseudoStyleKind::Backdrop),
                             _ => None,
                         }
                     }

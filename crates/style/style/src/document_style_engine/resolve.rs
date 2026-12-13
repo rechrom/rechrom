@@ -125,6 +125,9 @@ pub(super) enum PseudoStyleKind {
     Marker,
     BeforeMarker,
     AfterMarker,
+    /// Element::UpdateBackdropPseudoElement (element.cc:10641-10678): the
+    /// ::backdrop of an element in the top layer.
+    Backdrop,
 }
 
 /// `StyleResolver::ForEachUARulesForElement` selects exactly one namespace
@@ -162,14 +165,15 @@ pub(super) fn UserAgentSheetAppliesToDocument(
 }
 
 impl PseudoStyleKind {
-    pub(super) const DIRECT: [Self; 5] = [
+    pub(super) const DIRECT: [Self; 6] = [
         Self::Before,
         Self::After,
         Self::FirstLetter,
         Self::Placeholder,
         Self::Marker,
+        Self::Backdrop,
     ];
-    pub(super) const MATCH_TARGETS: [Self; 7] = [
+    pub(super) const MATCH_TARGETS: [Self; 8] = [
         Self::Before,
         Self::After,
         Self::FirstLetter,
@@ -177,6 +181,7 @@ impl PseudoStyleKind {
         Self::Marker,
         Self::BeforeMarker,
         Self::AfterMarker,
+        Self::Backdrop,
     ];
     pub(super) fn Id(self) -> PseudoId {
         match self {
@@ -186,6 +191,7 @@ impl PseudoStyleKind {
             Self::Placeholder => PseudoId::kPseudoIdPlaceholder,
             Self::Marker => PseudoId::kPseudoIdMarker,
             Self::BeforeMarker | Self::AfterMarker => PseudoId::kPseudoIdMarker,
+            Self::Backdrop => PseudoId::kPseudoIdBackdrop,
         }
     }
 

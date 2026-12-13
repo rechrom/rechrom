@@ -112,6 +112,19 @@ impl PageState {
         // the animation cascade, so the Document is restyled once more.
         if self.ApplyPendingCSSAnimationUpdate(frame, doc) {
             self.UpdateFrameStyle(frame, doc);
+        } else if doc
+            .document
+            .borrow_mut()
+            .GetDocumentMut()
+            .RemoveFinishedTopLayerElements(
+                foundation::RuntimeEnabledFeatures::OverlayPropertyEnabled(),
+            )
+        {
+            // PostStyleUpdateScope::Apply (post_style_update_scope.cc:
+            // 51-55): Document::RemoveFinishedTopLayerElements drops the
+            // closed dialogs and popovers whose `overlay` computed to none;
+            // a removal updates style again before the layout tree.
+            self.UpdateFrameStyle(frame, doc);
         }
     }
 

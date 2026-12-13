@@ -30,6 +30,32 @@ impl HTMLDialogElementImpl for HTMLElementBinding<'_> {
         open / setOpen = "open",
     }
 
+    // cpp: html_dialog_element.h returnValue() / setReturnValue(): the
+    // dialog's return_value_ (initially "", html_dialog_element.cc:142),
+    // which close(returnValue) replaces (html_dialog_element.cc:194-196).
+    fn returnValue(&self) -> IDLResult<DOMString> {
+        let units = self
+            .document
+            .PopupLifecycleState()
+            .dialogs
+            .get(&self.receiver)
+            .map(|data| data.return_value.clone())
+            .unwrap_or_default();
+        Ok(DOMString::Units(units.into()))
+    }
+    fn setReturnValue(&mut self, value: DOMString) -> IDLResult<()> {
+        let units: std::rc::Rc<[u16]> = match value {
+            DOMString::Units(units) => units,
+            DOMString::Text(text) => text.encode_utf16().collect::<Vec<_>>().into(),
+        };
+        self.Mutate(dom::dom_mutation::DOMMutation {
+            mutation_type: dom::dom_mutation::DOMMutationType::kSetDialogReturnValue,
+            target_node_id: self.receiver,
+            utf16_value: Some(units),
+            ..Default::default()
+        })
+    }
+
     // cpp: html_dialog_element.cc:552-616 showModal.
     fn showModal(&mut self) -> IDLResult<()> {
         self.DialogMutation("showModal", &[])

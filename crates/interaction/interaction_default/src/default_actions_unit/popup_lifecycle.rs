@@ -1290,9 +1290,12 @@ impl PopupLifecycle<'_> {
             });
         }
     }
+    // Source: html_dialog_element.cc:454-458 ScheduleCloseEvent: the close
+    // event goes to Document::EnqueueAnimationFrameEvent and is dispatched
+    // by the next animation frame (ScriptedAnimationController::
+    // DispatchEvents), after the kDOMManipulation toggle task.
     pub(crate) fn ScheduleCloseEvent(&self, node: u64) -> Result<(), PointerDomError> {
-        self.Services()?
-            .PostTask(0.0, PopupTask::DialogClose { node });
+        self.Read(|d| d.EnqueueAnimationFrameEvent(node, "close"));
         Ok(())
     }
     pub(crate) fn DestroyCloseWatcher(&self, node: u64) {

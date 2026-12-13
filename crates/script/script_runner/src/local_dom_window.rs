@@ -449,11 +449,16 @@ impl LocalDOMWindow {
     /// realm, then the checkpoint. Returns whether any event was queued.
     pub fn DispatchScrollEvents(&self) -> bool {
         let targets = self.document.TakePendingScrollEvents();
-        if targets.is_empty() {
+        // Document::EnqueueAnimationFrameEvent's events (the dialog close
+        // event, html_dialog_element.cc:454-458) share this
+        // ScriptedAnimationController::DispatchEvents step.
+        let frame_events = self.document.borrow().GetDocument().TakePendingAnimationFrameEvents();
+        if targets.is_empty() && frame_events.is_empty() {
             return false;
         }
         let mut trace = browser_tracing::span("lifecycle", "Page.DispatchPendingScrollEvents");
         trace.set("targets", targets.len() as f64);
+        trace.set("animation_frame_events", frame_events.len() as f64);
         let document = self.document.Handle();
         let _ = self.WithHostRuntime(&mut |runtime| {
             // Each scroll event's listeners run in this Window's ScriptState.
@@ -471,6 +476,20 @@ impl LocalDOMWindow {
                         continue;
                     }
                     engine.DispatchNativeDOMEvent(ScrollEvent(engine, is_document), target, &document);
+                }
+                for &(target, event_type) in &frame_events {
+                    let exists = {
+                        let owner = self.document.borrow();
+                        owner.GetDocument().FindNodeById(target).is_some()
+                    };
+                    if !exists {
+                        continue;
+                    }
+                    let clock = engine.Query().EventClock();
+                    let event = interaction::events::EventRef::new(
+                        interaction::events::Event::CreateWithType(event_type, clock.as_ref()),
+                    );
+                    engine.DispatchNativeDOMEvent(event, target, &document);
                 }
             });
         });

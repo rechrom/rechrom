@@ -136,6 +136,17 @@ impl PersistentDocument {
         };
         self.CountUse(feature);
     }
+    /// Document::TopLayerElements (document.h): the connected top-layer
+    /// elements in top-layer order, bottom first. ::backdrop pseudo elements
+    /// are not listed; each sits directly below its originating element
+    /// (Document::AddToTopLayer(backdrop, before=originating),
+    /// element.cc:11028-11030).
+    pub fn TopLayerElements(&self) -> impl Iterator<Item = usize> + '_ {
+        self.top_layer_elements
+            .iter()
+            .filter_map(|&id| self.FindNodeById(id))
+            .filter(|&element| self.IsConnectedToDocument(element))
+    }
     pub fn ActiveModalDialog(&self) -> Option<usize> {
         self.top_layer_elements
             .iter()

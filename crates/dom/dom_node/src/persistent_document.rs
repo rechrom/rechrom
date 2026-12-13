@@ -1130,6 +1130,11 @@ pub struct ResolvedNodeStyle {
     /// same canonical object is cached on the originating style under
     /// kPseudoIdMarker and is borrowed by Layout during attachment.
     pub marker: Option<PseudoElement>,
+    /// ::backdrop of an element rendered in the top layer
+    /// (Element::UpdateBackdropPseudoElement, element.cc:10641-10678). Its
+    /// box is a LayoutView child placed right before the originating
+    /// element's top-layer box.
+    pub backdrop: Option<PseudoElement>,
 }
 
 #[derive(Clone, Default, PartialEq)]
@@ -1160,6 +1165,7 @@ impl PartialEq for ResolvedNodeStyle {
             && self.first_letter == other.first_letter
             && self.placeholder == other.placeholder
             && self.marker == other.marker
+            && self.backdrop == other.backdrop
     }
 }
 
@@ -1179,6 +1185,7 @@ impl Default for ResolvedNodeStyle {
             first_letter: None,
             placeholder: None,
             marker: None,
+            backdrop: None,
         }
     }
 }
@@ -1280,6 +1287,7 @@ fn StyleImageSources(style: &ResolvedNodeStyle) -> Vec<String> {
         .chain(style.first_letter.iter())
         .chain(style.placeholder.iter())
         .chain(style.marker.iter())
+        .chain(style.backdrop.iter())
     {
         append_pseudo(pseudo, &mut output);
     }
@@ -1388,6 +1396,10 @@ pub struct PersistentDocument {
     // Document::EnqueueScrollEventForNode (core/dom/document.cc): the
     // scroll event targets pending for the next animation frame, each once.
     scroll_event_targets: RefCell<Vec<u64>>,
+    // Document::EnqueueAnimationFrameEvent (core/dom/document.cc): plain
+    // events (target node id, type) for the next animation frame's
+    // ScriptedAnimationController::DispatchEvents, in enqueue order.
+    animation_frame_events: RefCell<Vec<(u64, &'static str)>>,
     date_time_custom_styles: HashMap<u64, date_time_custom_style::DateTimeCustomStyleEntry>,
     canvas_child_records: RefCell<Option<std::sync::Arc<canvas::CanvasChildRecordPublication>>>,
     display_lock_document_state: RefCell<DisplayLockDocumentState>,
@@ -1707,6 +1719,7 @@ impl PersistentDocument {
             // RuntimeEnabledFeatures.json5:2518-2523: test-only at fixed revision.
             drag_js_file_objects: std::cell::Cell::new(false),
             scroll_event_targets: RefCell::new(Vec::new()),
+            animation_frame_events: RefCell::new(Vec::new()),
             date_time_custom_styles: HashMap::new(),
             canvas_child_records: RefCell::new(None),
             display_lock_document_state: RefCell::new(DisplayLockDocumentState::default()),
@@ -1923,6 +1936,24 @@ impl PersistentDocument {
     }
     pub fn HasPendingScrollEvents(&self) -> bool {
         !self.scroll_event_targets.borrow().is_empty()
+    }
+    /// Document::EnqueueAnimationFrameEvent (core/dom/document.cc ->
+    /// ScriptedAnimationController::EnqueueEvent): a non-bubbling,
+    /// non-cancelable `event_type` event at `node_id`, dispatched by the
+    /// next animation frame (HTMLDialogElement::ScheduleCloseEvent,
+    /// html_dialog_element.cc:454-458).
+    pub fn EnqueueAnimationFrameEvent(&self, node_id: u64, event_type: &'static str) {
+        self.animation_frame_events
+            .borrow_mut()
+            .push((node_id, event_type));
+    }
+    pub fn HasPendingAnimationFrameEvents(&self) -> bool {
+        !self.animation_frame_events.borrow().is_empty()
+    }
+    /// The pending animation-frame events, in enqueue order, for the
+    /// animation frame that dispatches them.
+    pub fn TakePendingAnimationFrameEvents(&self) -> Vec<(u64, &'static str)> {
+        std::mem::take(&mut *self.animation_frame_events.borrow_mut())
     }
     /// The pending scroll event targets, in enqueue order, for the
     /// animation frame that dispatches them.
@@ -10866,6 +10897,7 @@ impl PersistentDocument {
                     &style.first_letter,
                     &style.placeholder,
                     &style.marker,
+                    &style.backdrop,
                 ]
                 .into_iter()
                 .flatten()
@@ -11411,6 +11443,7 @@ impl PersistentDocument {
                 || !same_pseudo(&old.first_letter, &style.first_letter)
                 || !same_pseudo(&old.placeholder, &style.placeholder)
                 || !same_pseudo(&old.marker, &style.marker)
+                || !same_pseudo(&old.backdrop, &style.backdrop)
         });
         self.style_state
             .layout_style_nodes
