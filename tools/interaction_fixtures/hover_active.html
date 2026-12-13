@@ -1,0 +1,18 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>hover and active</title>
+<style>
+  body { margin: 16px; font: 16px Arial, sans-serif; }
+  .box { width: 200px; height: 80px; margin: 12px; display: inline-block; background: #ccd; cursor: pointer; }
+  .box:hover { background: #48c; }
+  .box:hover .dot { background: #fc0; }
+  .dot { width: 20px; height: 20px; margin: 30px auto; background: #444; }
+  #btn { font: 16px Arial, sans-serif; padding: 8px 16px; background: #eee; border: 2px solid #888; }
+  #btn:hover { border-color: #48c; }
+  #btn:active { background: #c44; color: #fff; }
+  #link:hover { color: #c00; }
+</style>
+<div class="box" id="box1"><div class="dot"></div></div>
+<div class="box" id="box2"><div class="dot"></div></div>
+<p><button id="btn">Press me</button> <a id="link" href="#nowhere">Hover link</a></p>
+<p id="plain" style="margin-top:200px">Plain area</p>

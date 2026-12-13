@@ -1,0 +1,22 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>keyboard focus</title>
+<style>
+  body { margin: 16px; font: 16px Arial, sans-serif; }
+  * { caret-color: transparent; }
+  .row { margin: 10px 0; }
+  #d, #e { display: inline-block; padding: 4px 8px; border: 1px solid #888; }
+</style>
+<div class="row"><input type="text" id="a" tabindex="2" value="tabindex 2"></div>
+<div class="row"><button id="b" tabindex="1">tabindex 1</button></div>
+<div class="row"><a id="c" href="#c-target">link</a></div>
+<div class="row"><div id="d" tabindex="0">div tabindex 0</div></div>
+<div class="row"><span id="e" tabindex="-1">span tabindex -1</span></div>
+<div class="row"><label><input type="checkbox" id="f"> checkbox</label></div>
+<div class="row"><button id="g">button g</button> presses: <span id="presses" data-probe>0</span></div>
+<script>
+  document.getElementById("g").addEventListener("click", () => {
+    const p = document.getElementById("presses");
+    p.textContent = String(Number(p.textContent) + 1);
+  });
+</script>

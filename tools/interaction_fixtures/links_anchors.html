@@ -1,0 +1,24 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>links and anchors</title>
+<style>
+  body { margin: 16px; font: 16px Arial, sans-serif; }
+  section { height: 900px; border-top: 2px solid #446; padding-top: 8px; }
+  nav a { margin-right: 16px; }
+</style>
+<nav id="top">
+  <a id="to2" href="#sec2">Section 2</a>
+  <a id="to3" href="#sec3">Section 3</a>
+  <a id="nonav" href="#sec2">Prevented</a>
+  Clicks: <span id="clicks" data-probe>0</span>
+</nav>
+<section id="sec1"><h2>Section 1</h2></section>
+<section id="sec2"><h2>Section 2</h2><a id="back2" href="#top">Back to top</a></section>
+<section id="sec3"><h2>Section 3</h2><a id="back3" href="#top">Back to top</a></section>
+<script>
+  document.getElementById("nonav").addEventListener("click", e => {
+    e.preventDefault();
+    const c = document.getElementById("clicks");
+    c.textContent = String(Number(c.textContent) + 1);
+  });
+</script>

@@ -1,0 +1,20 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>keyboard scroll</title>
+<style>
+  body { margin: 0; font: 16px Arial, sans-serif; }
+  .band { height: 200px; padding: 8px 16px; box-sizing: border-box; }
+  .band:nth-child(odd) { background: #e8e8f4; }
+  #blank { height: 120px; }
+</style>
+<div id="blank">Click here first to give the document keyboard focus.</div>
+<div id="bands"></div>
+<script>
+  const bands = document.getElementById("bands");
+  for (let i = 0; i < 25; i++) {
+    const d = document.createElement("div");
+    d.className = "band";
+    d.textContent = "Band " + i;
+    bands.appendChild(d);
+  }
+</script>

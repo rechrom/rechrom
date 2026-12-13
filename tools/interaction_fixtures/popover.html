@@ -1,0 +1,14 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>popover</title>
+<style>
+  body { margin: 16px; font: 16px Arial, sans-serif; }
+  [popover] { border: 2px solid #446; padding: 12px; }
+  #p1 { inset: 80px auto auto 40px; margin: 0; width: 260px; }
+  #p2 { inset: 80px auto auto 400px; margin: 0; width: 260px; }
+</style>
+<button id="t1" popovertarget="p1">Toggle auto</button>
+<button id="t2" popovertarget="p2">Toggle manual</button>
+<p id="outside" style="margin-top:300px">Outside area</p>
+<div id="p1" popover>Auto popover <button id="inner">Inner</button></div>
+<div id="p2" popover="manual">Manual popover</div>

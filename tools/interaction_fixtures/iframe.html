@@ -1,0 +1,25 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>iframe</title>
+<style>
+  body { margin: 16px; font: 16px Arial, sans-serif; }
+  * { caret-color: transparent; }
+  #frame { width: 500px; height: 260px; border: 2px solid #446; display: block; margin-top: 12px; }
+</style>
+<label>Outer <input type="text" id="outer-input" value=""></label>
+<iframe id="frame"></iframe>
+<button id="outer-button">Outer button</button>
+<script>
+  // srcdoc keeps the child same-origin with the parent, so the harness can
+  // probe its state in both browsers (file: URLs are opaque in Chromium).
+  document.getElementById("frame").srcdoc = `<!doctype html><meta charset="utf-8">
+<style>body{margin:8px;font:16px Arial,sans-serif}*{caret-color:transparent}#long{height:900px;background:linear-gradient(#eef,#fee)}</style>
+<label>Inner <input type="text" id="inner-input" value="x"></label>
+<button id="inner-button">Inner button</button>
+<p>Inner clicks: <span id="inner-clicks" data-probe>0</span> keys: <span id="inner-keys" data-probe>0</span></p>
+<div id="long">Scrollable frame content</div>
+<scr` + `ipt>
+  document.addEventListener("click", () => { const c = document.getElementById("inner-clicks"); c.textContent = String(Number(c.textContent) + 1); });
+  document.addEventListener("keydown", () => { const c = document.getElementById("inner-keys"); c.textContent = String(Number(c.textContent) + 1); });
+</scr` + `ipt>`;
+</script>

@@ -1,0 +1,18 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>sticky</title>
+<style>
+  body { margin: 0; font: 16px Arial, sans-serif; }
+  #header { position: sticky; top: 0; height: 48px; background: #335; color: #fff; padding: 0 16px; line-height: 48px; z-index: 2; }
+  .block { height: 300px; margin: 16px; background: #dde; }
+  .block:nth-child(odd) { background: #ede; }
+  #box { width: 500px; height: 300px; overflow: auto; margin: 16px; border: 2px solid #446; position: relative; }
+  #box-sticky { position: sticky; top: 10px; height: 30px; background: #c84; color: #fff; padding-left: 8px; }
+  #box-content { height: 900px; }
+</style>
+<div id="header" data-rect>Sticky header</div>
+<div id="box"><div style="height:60px">Box start</div><div id="box-sticky" data-rect>Sticky in box</div><div id="box-content"></div></div>
+<div id="blocks">
+  <div class="block"></div><div class="block"></div><div class="block"></div>
+  <div class="block"></div><div class="block"></div><div class="block"></div>
+</div>

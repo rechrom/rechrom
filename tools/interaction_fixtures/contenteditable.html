@@ -1,0 +1,11 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>contenteditable</title>
+<style>
+  body { margin: 16px; font: 16px Arial, sans-serif; }
+  * { caret-color: transparent; }
+  #ed { width: 500px; min-height: 80px; border: 1px solid #888; padding: 8px; }
+</style>
+<p>Editable region:</p>
+<div id="ed" contenteditable="true">Hello <b>bold</b> world</div>
+<p id="after">Text after the editor.</p>

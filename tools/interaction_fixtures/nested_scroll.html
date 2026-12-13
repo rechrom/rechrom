@@ -1,0 +1,20 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>nested scroll</title>
+<style>
+  body { margin: 16px; font: 16px Arial, sans-serif; }
+  #outer { width: 600px; height: 400px; overflow: auto; border: 2px solid #446; }
+  #outer-content { height: 1200px; padding: 8px;
+    background: linear-gradient(#eef, #fee); }
+  #inner { width: 300px; height: 200px; overflow: auto; border: 2px solid #844; background: #fff; }
+  #inner-content { height: 600px; padding: 8px;
+    background: repeating-linear-gradient(#fff 0 20px, #ddd 20px 40px); }
+  #tail { height: 1500px; }
+</style>
+<div id="outer">
+  <div id="outer-content">
+    <div id="inner"><div id="inner-content">Inner scroller content</div></div>
+    <p id="outer-text">Outer scroller content below the inner scroller.</p>
+  </div>
+</div>
+<div id="tail">Document content below the outer scroller.</div>

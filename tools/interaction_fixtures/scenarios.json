@@ -1,0 +1,185 @@
+[
+  {
+    "id": "form_controls",
+    "url": "form_controls.html",
+    "steps": [
+      { "name": "click_name_end", "do": "click", "sel": "#name", "at": [0.95, 0.5] },
+      { "name": "type_name", "do": "type", "text": " Lee" },
+      { "name": "backspace", "do": "key", "key": "Backspace" },
+      { "name": "enter_submits", "do": "key", "key": "Enter" },
+      { "name": "click_notes", "do": "click", "sel": "#notes", "at": [0.9, 0.9] },
+      { "name": "type_notes", "do": "type", "text": " two" },
+      { "name": "click_checkbox", "do": "click", "sel": "#cb" },
+      { "name": "click_radio_label", "do": "click", "sel": "#lr2", "at": [0.1, 0.5], "offset": [40, 0] },
+      { "name": "tab_to_select", "do": "tab", "n": 1 },
+      { "name": "arrow_down_select", "do": "key", "key": "ArrowDown" },
+      { "name": "click_submit", "do": "click", "sel": "#submit" },
+      { "name": "space_on_submit", "do": "key", "key": " " },
+      { "name": "shift_tab_to_select", "do": "tab", "n": 1, "shift": true }
+    ]
+  },
+  {
+    "id": "contenteditable",
+    "url": "contenteditable.html",
+    "steps": [
+      { "name": "click_end_of_line", "do": "click", "sel": "#ed", "at": [0.9, 0], "offset": [0, 17] },
+      { "name": "type_bang", "do": "type", "text": "!" },
+      { "name": "enter", "do": "key", "key": "Enter" },
+      { "name": "type_line", "do": "type", "text": "second line" },
+      { "name": "backspace3", "do": "key", "key": "Backspace", "repeat": 3 },
+      { "name": "dblclick_bold", "do": "click", "sel": "#ed", "char": 7, "count": 2 },
+      { "name": "type_over_word", "do": "type", "text": "BOLD" },
+      { "name": "shift_left2", "do": "key", "key": "Shift+ArrowLeft", "repeat": 2 },
+      { "name": "delete", "do": "key", "key": "Delete" },
+      { "name": "click_outside", "do": "click", "sel": "#after" }
+    ]
+  },
+  {
+    "id": "details",
+    "url": "details.html",
+    "steps": [
+      { "name": "open_d1", "do": "click", "sel": "#s1", "at": [0.1, 0.5], "offset": [30, 0] },
+      { "name": "close_d2", "do": "click", "sel": "#s2", "at": [0.1, 0.5], "offset": [30, 0] },
+      { "name": "open_a1", "do": "click", "sel": "#as1", "at": [0.1, 0.5], "offset": [30, 0] },
+      { "name": "open_a2_exclusive", "do": "click", "sel": "#as2", "at": [0.1, 0.5], "offset": [30, 0] },
+      { "name": "enter_toggles", "do": "key", "key": "Enter" },
+      { "name": "space_toggles", "do": "key", "key": " " },
+      { "name": "shift_tab", "do": "tab", "n": 1, "shift": true }
+    ]
+  },
+  {
+    "id": "links_anchors",
+    "url": "links_anchors.html",
+    "steps": [
+      { "name": "click_sec3", "do": "click", "sel": "#to3" },
+      { "name": "click_back3", "do": "click", "sel": "#back3" },
+      { "name": "click_prevented", "do": "click", "sel": "#nonav" },
+      { "name": "click_sec2", "do": "click", "sel": "#to2" },
+      { "name": "tab_from_sec2", "do": "tab", "n": 1 },
+      { "name": "enter_back2", "do": "key", "key": "Enter" }
+    ]
+  },
+  {
+    "id": "nested_scroll",
+    "url": "nested_scroll.html",
+    "steps": [
+      { "name": "wheel_inner_100", "do": "wheel", "sel": "#inner", "dy": 100 },
+      { "name": "wheel_inner_to_end", "do": "wheel", "sel": "#inner", "dy": 1000 },
+      { "name": "wheel_inner_chains", "do": "wheel", "sel": "#inner", "dy": 150 },
+      { "name": "wheel_outer", "do": "wheel", "sel": "#outer", "at": [0.8, 0.8], "dy": 300 },
+      { "name": "wheel_inner_up", "do": "wheel", "sel": "#inner", "dy": -120 },
+      { "name": "wheel_document", "do": "wheel", "x": 900, "y": 300, "dy": 200 }
+    ]
+  },
+  {
+    "id": "sticky",
+    "url": "sticky.html",
+    "steps": [
+      { "name": "wheel_page_300", "do": "wheel", "x": 900, "y": 400, "dy": 300 },
+      { "name": "wheel_page_600", "do": "wheel", "x": 900, "y": 400, "dy": 600 },
+      { "name": "wheel_page_back", "do": "wheel", "x": 900, "y": 400, "dy": -900 },
+      { "name": "wheel_box", "do": "wheel", "sel": "#box", "at": [0.5, 0.8], "dy": 200 }
+    ]
+  },
+  {
+    "id": "iframe",
+    "url": "iframe.html",
+    "steps": [
+      { "name": "click_inner_input", "do": "click", "frame": "#frame", "sel": "#inner-input", "at": [0.9, 0.5] },
+      { "name": "type_inner", "do": "type", "text": "yz" },
+      { "name": "tab_inner_button", "do": "tab", "n": 1 },
+      { "name": "wheel_frame", "do": "wheel", "sel": "#frame", "at": [0.5, 0.7], "dy": 200 },
+      { "name": "tab_out_of_frame", "do": "tab", "n": 1 },
+      { "name": "click_outer_input", "do": "click", "sel": "#outer-input" },
+      { "name": "type_outer", "do": "type", "text": "out" },
+      { "name": "shift_tab", "do": "tab", "n": 1, "shift": true }
+    ]
+  },
+  {
+    "id": "dialog",
+    "url": "dialog.html",
+    "steps": [
+      { "name": "open_modal", "do": "click", "sel": "#open" },
+      { "name": "type_field", "do": "type", "text": "hi" },
+      { "name": "click_backdrop", "do": "click", "x": 30, "y": 650 },
+      { "name": "escape_closes", "do": "key", "key": "Escape" },
+      { "name": "reopen", "do": "click", "sel": "#open" },
+      { "name": "click_ok", "do": "click", "sel": "#ok" },
+      { "name": "reopen_tab", "do": "click", "sel": "#open" },
+      { "name": "tab_to_cancel", "do": "tab", "n": 2 },
+      { "name": "enter_cancel", "do": "key", "key": "Enter" }
+    ]
+  },
+  {
+    "id": "popover",
+    "url": "popover.html",
+    "steps": [
+      { "name": "open_auto", "do": "click", "sel": "#t1" },
+      { "name": "click_inside", "do": "click", "sel": "#inner" },
+      { "name": "light_dismiss", "do": "click", "sel": "#outside" },
+      { "name": "reopen_auto", "do": "click", "sel": "#t1" },
+      { "name": "escape", "do": "key", "key": "Escape" },
+      { "name": "open_manual", "do": "click", "sel": "#t2" },
+      { "name": "outside_keeps_manual", "do": "click", "sel": "#outside" },
+      { "name": "open_auto_with_manual", "do": "click", "sel": "#t1" },
+      { "name": "close_manual", "do": "click", "sel": "#t2" }
+    ]
+  },
+  {
+    "id": "selection",
+    "url": "selection.html",
+    "steps": [
+      { "name": "drag_p1_to_p3", "do": "drag", "from": { "sel": "#p1", "char": 4, "at": [0.1, 0.5] }, "to": { "sel": "#p3", "char": 10, "at": [0.5, 0.5] }, "n": 8 },
+      { "name": "click_clears", "do": "click", "sel": "#p4", "char": 3 },
+      { "name": "dblclick_word", "do": "click", "sel": "#p2", "char": 22, "count": 2 },
+      { "name": "shift_right3", "do": "key", "key": "Shift+ArrowRight", "repeat": 3 },
+      { "name": "triple_click_p3", "do": "click", "sel": "#p3", "char": 8, "count": 3 },
+      { "name": "drag_backwards", "do": "drag", "from": { "sel": "#p2", "char": 30, "at": [0.5, 0.5] }, "to": { "sel": "#p1", "char": 10, "at": [0.5, 0.5] }, "n": 6 }
+    ]
+  },
+  {
+    "id": "keyboard_focus",
+    "url": "keyboard_focus.html",
+    "steps": [
+      { "name": "tab1", "do": "tab", "n": 1 },
+      { "name": "tab2", "do": "tab", "n": 1 },
+      { "name": "tab3", "do": "tab", "n": 1 },
+      { "name": "tab4", "do": "tab", "n": 1 },
+      { "name": "tab5", "do": "tab", "n": 1 },
+      { "name": "space_checkbox", "do": "key", "key": " " },
+      { "name": "tab6", "do": "tab", "n": 1 },
+      { "name": "enter_button", "do": "key", "key": "Enter" },
+      { "name": "space_button", "do": "key", "key": " " },
+      { "name": "shift_tab3", "do": "tab", "n": 3, "shift": true },
+      { "name": "click_tabindex_m1", "do": "click", "sel": "#e" },
+      { "name": "tab_after_m1", "do": "tab", "n": 1 }
+    ]
+  },
+  {
+    "id": "keyboard_scroll",
+    "url": "keyboard_scroll.html",
+    "steps": [
+      { "name": "click_blank", "do": "click", "sel": "#blank", "at": [0.8, 0.5] },
+      { "name": "page_down", "do": "key", "key": "PageDown" },
+      { "name": "arrow_down3", "do": "key", "key": "ArrowDown", "repeat": 3 },
+      { "name": "space", "do": "key", "key": " " },
+      { "name": "shift_space", "do": "key", "key": "Shift+ " },
+      { "name": "end", "do": "key", "key": "End" },
+      { "name": "page_up", "do": "key", "key": "PageUp" },
+      { "name": "home", "do": "key", "key": "Home" }
+    ]
+  },
+  {
+    "id": "hover_active",
+    "url": "hover_active.html",
+    "steps": [
+      { "name": "hover_box1", "do": "hover", "sel": "#box1" },
+      { "name": "hover_box2_dot", "do": "hover", "sel": "#box2 .dot" },
+      { "name": "hover_button", "do": "hover", "sel": "#btn" },
+      { "name": "press_button", "do": "down", "sel": "#btn" },
+      { "name": "release_button", "do": "up", "sel": "#btn" },
+      { "name": "hover_link", "do": "hover", "sel": "#link" },
+      { "name": "hover_plain", "do": "hover", "sel": "#plain" }
+    ]
+  }
+]

@@ -1,0 +1,27 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>dialog</title>
+<style>
+  body { margin: 16px; font: 16px Arial, sans-serif; }
+  * { caret-color: transparent; }
+  dialog { width: 360px; }
+</style>
+<button id="open">Open dialog</button>
+<p>Return value: <span id="rv" data-probe></span> Closes: <span id="closes" data-probe>0</span></p>
+<dialog id="dlg">
+  <form method="dialog">
+    <p>Modal dialog</p>
+    <label>Field <input type="text" id="field"></label>
+    <button id="ok" value="ok">OK</button>
+    <button id="cancel" value="cancel">Cancel</button>
+  </form>
+</dialog>
+<script>
+  const dlg = document.getElementById("dlg");
+  document.getElementById("open").addEventListener("click", () => dlg.showModal());
+  dlg.addEventListener("close", () => {
+    document.getElementById("rv").textContent = dlg.returnValue;
+    const c = document.getElementById("closes");
+    c.textContent = String(Number(c.textContent) + 1);
+  });
+</script>
