@@ -77,6 +77,13 @@ impl Page {
         result
     }
 
+    /// LayerTreeHost::RequestedMainFramePending, which WidgetBaseInputHandler
+    /// hands MainThreadScheduler::DidHandleInputEventOnMainThread as
+    /// `is_frame_expected`: a main frame is requested after this input.
+    pub fn RequestedMainFramePending(&self) -> bool {
+        self.state.widget.NeedsBeginMainFrame() || self.begin_frame.requested
+    }
+
     pub fn QueueFrameInput(
         &mut self,
         input: InputEvent,

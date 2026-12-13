@@ -414,6 +414,15 @@ impl PageState {
                 doc.full_layout_lifecycles
                     .set(doc.full_layout_lifecycles.get() + 1);
             }
+            if laid_out {
+                // LocalFrameView::PerformPostLayoutTasks (local_frame_view.cc:
+                // 1921-1925), run by UpdateLayout after a layout that did work
+                // (local_frame_view.cc:3517-3523), forced layouts included:
+                // the local root's hover state is dirty for the next
+                // BeginMainFrame (MouseEventManager::MarkHoverStateDirty).
+                self.interaction_engine
+                    .MayUpdateHoverWhenContentUnderMouseChanged(self.FrameTree().root);
+            }
             self.EnqueueFrameLayoutScrollEvents(doc);
             if !doc.style.borrow().Query().HasContainerQueries() {
                 return (updated, laid_out);

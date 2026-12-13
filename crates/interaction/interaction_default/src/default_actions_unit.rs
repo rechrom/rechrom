@@ -295,6 +295,21 @@ impl InputTypeContext<'_> {
         let event = NativeEvent::CreateBubble("change", self.clock.as_ref());
         self.DispatchScopedEvent(target, EventRef::new(event));
     }
+    /// TextControlElement::DispatchFormControlChangeEvent
+    /// (text_control_element.cc:386-394): `change` when the value differs
+    /// from the value before the first user edit, which is cleared either way.
+    pub fn DispatchFormControlChangeEvent(&self, target: u64) {
+        let changed = {
+            let mut owner = self.document.borrow_mut();
+            let document = owner.GetDocumentMut();
+            document
+                .FindNodeById(target)
+                .is_some_and(|index| document.TakeFormControlChangeSinceFirstUserEdit(index))
+        };
+        if changed {
+            self.DispatchChangeEvent(target);
+        }
+    }
     /// Element::Focus(FocusParams(FocusTrigger::kScript)).
     pub fn FocusWithScriptTrigger(&self, node: u64) {
         use interaction_focus::core::dom::focus_params::FocusTrigger;

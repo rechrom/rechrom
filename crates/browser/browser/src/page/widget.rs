@@ -992,7 +992,15 @@ impl LayerTreeHostClient for WidgetClient<'_> {
                 tree.CommitCompositorScrollOffsets();
             }
         }
-        if gesture_ended {
+        // ScrollableArea::OnScrollFinished (scrollable_area.cc:1162-1188)
+        // marks the local root's hover state dirty for every scroller whose
+        // scroll finished. cc reports those scrollers as
+        // scroll_end_data.done_containers (WebFrameWidgetImpl::
+        // SendEndOfScrollEvents, web_frame_widget_impl.cc:1527-1557); a
+        // gesture whose begin and end reach main in the same commit never
+        // shows an active state, so the done containers, not only the
+        // active -> inactive transition, mark it.
+        if gesture_ended || !scroll.done_containers.is_empty() {
             widget.scroll_finished_hover_dirty.set(true);
         }
     }

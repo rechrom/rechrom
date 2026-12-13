@@ -461,13 +461,9 @@ impl Page {
             // local_frame_view.cc:3185-3227.
             self.state.CountPaintUseCounters(&output.IntoArtifact());
             self.state.MainFrameLoader().DidBeginRendering();
-            // LocalFrameView::PerformPostLayoutTasks →
-            // EventHandler::MayUpdateHoverWhenContentUnderMouseChanged: the
-            // local root's MouseEventManager marks its hover state dirty for
-            // the next BeginFrame when the mouse is over the view.
-            self.state
-                .interaction_engine
-                .MayUpdateHoverWhenContentUnderMouseChanged(self.state.FrameTree().root);
+            // The hover state is marked dirty by the layout itself
+            // (LocalFrameView::PerformPostLayoutTasks, PageState::
+            // UpdateFrameLayout), not by the paint commit.
         }
         let lifecycle = main.document.borrow().GetDocument().Lifecycle().clone();
         CommitRetainedPaintLifecycle(&lifecycle);

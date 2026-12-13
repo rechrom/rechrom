@@ -1615,6 +1615,10 @@ pub struct PersistentDocument {
     control_indeterminate_state: HashMap<u64, bool>,
     // Canonical WTF-16 value; UTF-8 ControlValue is only a display projection.
     control_value_state: HashMap<u64, foundation::NullableUTF16String>,
+    // cpp: text_control_element.h value_before_first_user_edit_ (null when
+    // absent): the value a text control had before the user's first edit
+    // since the last change event.
+    value_before_first_user_edit: HashMap<u64, Rc<[u16]>>,
     control_value_dirty: HashSet<u64>,
     input_value_attribute_utf16: HashMap<u64, Rc<[u16]>>,
     input_value_sanitizer: Option<Rc<dyn crate::input_value::DOMInputValueSanitizer>>,
@@ -1831,6 +1835,7 @@ impl PersistentDocument {
             option_dirty_state: HashSet::new(),
             control_indeterminate_state: HashMap::new(),
             control_value_state: HashMap::new(),
+            value_before_first_user_edit: HashMap::new(),
             control_value_dirty: HashSet::new(),
             input_value_attribute_utf16: HashMap::new(),
             input_value_sanitizer: None,
@@ -4422,6 +4427,10 @@ impl PersistentDocument {
             return;
         }
         self.AdjustTextControlPlaceholderBreak(element);
+        // HTMLInputElement::SetValueFromRenderer (html_input_element.cc:1546)
+        // and HTMLTextAreaElement::SubtreeHasChanged (html_text_area_element.
+        // cc:461) record the pre-edit value before taking the user's edit.
+        self.SetValueBeforeFirstUserEditIfNotSet(element);
         let visible = self.TextControlInnerEditorValueUTF16(element);
         let value = self.SanitizeInputValue(element, visible);
         // TextFieldInputType::SubtreeHasChanged keeps the user's visible
@@ -4432,6 +4441,37 @@ impl PersistentDocument {
             true,
         );
         self.UpdateTextControlPlaceholder(element);
+    }
+
+    /// TextControlElement::SetValueBeforeFirstUserEditIfNotSet
+    /// (text_control_element.cc:356-360).
+    pub fn SetValueBeforeFirstUserEditIfNotSet(&mut self, element: usize) {
+        let id = self.arena[element].id;
+        if self.value_before_first_user_edit.contains_key(&id) {
+            return;
+        }
+        let value = self.ControlValueUTF16(element);
+        self.value_before_first_user_edit.insert(id, value);
+    }
+
+    /// TextControlElement::ClearValueBeforeFirstUserEdit
+    /// (text_control_element.cc:371-373).
+    pub fn ClearValueBeforeFirstUserEdit(&mut self, element: usize) {
+        let id = self.arena[element].id;
+        self.value_before_first_user_edit.remove(&id);
+    }
+
+    /// The state half of TextControlElement::DispatchFormControlChangeEvent
+    /// (text_control_element.cc:386-394): clears the pre-edit value and
+    /// returns whether the value differs from it, i.e. whether the caller
+    /// dispatches the change event.
+    pub fn TakeFormControlChangeSinceFirstUserEdit(&mut self, element: usize) -> bool {
+        let id = self.arena[element].id;
+        let Some(before) = self.value_before_first_user_edit.remove(&id) else {
+            return false;
+        };
+        // EqualIgnoringNullity: a null value equals the empty string.
+        before[..] != self.ControlValueUTF16(element)[..]
     }
 
     fn SyncTextAreaDefaultValue(&mut self, element: usize) {
@@ -8093,7 +8133,23 @@ impl PersistentDocument {
         self.PopoverOpen(element) && self.top_layer_elements.contains(&self.arena[element].id)
     }
 
+    /// Element::IsInTopLayer (ElementFlags::kIsInTopLayer). A ::backdrop
+    /// joins the top layer beside its originating element
+    /// (Document::AddToTopLayer, document.cc:8662-8669; Element::
+    /// SetAssociatedPseudoElement, element.cc:11028-11029) and leaves with
+    /// it (Document::RemoveFromTopLayerImmediately, document.cc:8743-8749),
+    /// so its flag is its originating element's membership. This stops the
+    /// user-action chain at the backdrop (UserActionElementParent,
+    /// user_action_element_traversal.h): hovering ::backdrop hovers neither
+    /// the dialog nor the document.
     pub fn IsInTopLayer(&self, element: usize) -> bool {
+        if let Some(facts) = self.PseudoElementFacts(element) {
+            return facts.pseudo_id
+                == layout_style::style::computed_style_constants::PseudoId::kPseudoIdBackdrop
+                && self
+                    .top_layer_elements
+                    .contains(&self.arena[facts.originating_element].id);
+        }
         self.top_layer_elements.contains(&self.arena[element].id)
     }
 
