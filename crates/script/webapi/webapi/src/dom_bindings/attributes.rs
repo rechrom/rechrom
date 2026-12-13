@@ -233,6 +233,11 @@ impl DOMJavaScriptBindings {
         if interface == "DOMTokenList" {
             return self.IsTokenList(receiver);
         }
+        // A media element's TextTrackList (webapi_html text_track_list.idl,
+        // `text_tracks`).
+        if interface == "TextTrackList" {
+            return self.IsTextTrackList(receiver);
+        }
         if interface == "ValidityState" {
             return self.IsValidityState(receiver);
         }
@@ -370,10 +375,28 @@ impl DOMJavaScriptBindings {
                 Some(Self::value(HostValue::Number(length as f64)))
             }
             ("HTMLIFrameElement", "sandbox") => Some(self.TokenListFor(receiver, "sandbox")),
+            // HTMLMediaElement::textTracks ([SameObject], `text_tracks`) and
+            // the empty TextTrackList's length (text_track_list.cc length:
+            // no TextTrack exists).
+            ("HTMLMediaElement", "textTracks") => Some(self.TextTracksOf(receiver)),
+            ("TextTrackList", "length") => Some(Self::value(HostValue::Number(0.0))),
+            // HTMLSelectElement::length (html_select_element.cc): the
+            // number of the select's option list items (its setter is
+            // `options_collection::SetLength` through
+            // `text_and_options_members`).
+            ("HTMLSelectElement", "length") => {
+                let owner = self.document.borrow();
+                let document = owner.GetDocument();
+                let length = document
+                    .FindNodeById(receiver)
+                    .map_or(0, |index| document.SelectOptionNodeIds(index).len());
+                Some(Self::value(HostValue::Number(length as f64)))
+            }
             // Element::innerText (element_inner_text.cc:502-513) through
             // the Page's ElementInnerTextCollector door; without a Page,
             // the textContent of an element that is not being rendered.
-            ("HTMLElement", "innerText") => Some(webapi_html::html_element_text::InnerText(&self.document, self.services.host.read_inner_text.as_mut(), receiver)),
+            // HTMLElement::outerText (html_element.h: innerText()).
+            ("HTMLElement", "innerText" | "outerText") => Some(webapi_html::html_element_text::InnerText(&self.document, self.services.host.read_inner_text.as_mut(), receiver)),
             _ => None,
         }
     }

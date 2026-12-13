@@ -28,12 +28,15 @@ const VALIDATION: [&str; 5] = [
 
 // TextControlElement's selection members (text_control_element.cc), on
 // HTMLInputElement and HTMLTextAreaElement.
-const SELECTION: [&str; 5] = [
+const SELECTION: [&str; 6] = [
     "select",
     "selectionStart",
     "selectionEnd",
     "selectionDirection",
     "setSelectionRange",
+    // setRangeText's value write and selection update
+    // (`text_control_selection::RunSetRangeText`).
+    "setRangeText",
 ];
 
 // HTMLFormControlElement's form submission attributes.
@@ -102,14 +105,17 @@ fn main() {
                 "style", "attachInternals", "dataset",
                 // HTMLElement::click (the Page's simulated click) and
                 // innerText (the Page's ElementInnerTextCollector; the
-                // setter is `html_element_text::SetInnerText`).
-                "click", "innerText",
+                // setter is `html_element_text::SetInnerText`); outerText
+                // (the same getter; `html_element_text::SetOuterText`).
+                "click", "innerText", "outerText",
             ],
         },
         Binding {
             interface: "HTMLInputElement",
             native: input.leak(),
-            host: &["validity", "labels"],
+            // showPicker: the facade reads the frame's transient user
+            // activation (`input_element::ShowPicker`).
+            host: &["validity", "labels", "showPicker"],
         },
         Binding {
             interface: "HTMLOptionElement",
@@ -125,7 +131,10 @@ fn main() {
             // deferred `HTMLOperation::LiveCollection` (the facade's live
             // collection table).
             native: [select, vec!["options"]].concat().leak(),
-            host: &["validity", "labels"],
+            // length: the facade's option count and
+            // `options_collection::SetLength` (html_select_element.cc
+            // length / setLength).
+            host: &["validity", "labels", "length"],
         },
         // HTMLSelectElement.options' collection (the facade's live
         // collection table): the length setter, add and remove run
@@ -277,7 +286,18 @@ fn main() {
                 "readyState", "seeking", "duration", "ended", "autoplay", "loop", "controls",
                 "defaultMuted", "paused", "play", "pause",
             ],
-            host: &[],
+            // textTracks: the element's [SameObject] empty TextTrackList, a
+            // generic EventTarget of the Window's store (the facade's
+            // `text_track_lists`).
+            host: &["textTracks"],
+        },
+        // text_track_list.idl: no TextTrack exists, so length and
+        // getTrackById are the facade's 0 and null; onchange /
+        // onaddtrack / onremovetrack are generated EventHandler attributes.
+        Binding {
+            interface: "TextTrackList",
+            native: &[],
+            host: &["length", "getTrackById"],
         },
         Binding {
             interface: "HTMLVideoElement",

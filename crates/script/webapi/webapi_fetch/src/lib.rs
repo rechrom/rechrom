@@ -26,6 +26,7 @@
 
 pub mod abort_context;
 pub mod abort_signal;
+pub mod beacon;
 pub mod bindings;
 pub mod blob;
 pub mod body;

@@ -26,6 +26,7 @@ mod editor_commands;
 mod fetch_bindings;
 mod geometry_wrappers;
 mod token_lists;
+mod text_tracks;
 mod dom_objects;
 mod element_internals;
 mod host_graph;
@@ -204,6 +205,9 @@ pub struct DOMJavaScriptBindings {
     /// The elements' NamedNodeMaps and Attr nodes (`webapi_dom::
     /// named_node_map`).
     attr_nodes: webapi_dom::named_node_map::AttrNodes,
+    /// Each media element's [SameObject] TextTrackList wrapper (`text_tracks`):
+    /// element id -> wrapper id, a generic EventTarget of the Window's store.
+    text_track_lists: RefCell<HashMap<HostObjectId, HostObjectId>>,
     /// Each Document's FontFaceSet ready state (`webapi_css::font_face_set`).
     font_face_sets: RefCell<HashMap<HostObjectId, Rc<webapi_css::font_face_set::FontFaceSetDocument>>>,
     /// The document's DOMSelection ([SameObject] getSelection).

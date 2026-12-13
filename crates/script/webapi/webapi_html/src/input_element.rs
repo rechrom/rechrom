@@ -10,11 +10,67 @@
 
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use dom::DOMInputType;
+use javascript::javascript_runtime::HostResult;
 use webapi_bindings::idl::{DOMString, HostObjectRef, IDLException, IDLResult};
 
 use crate::bindings::{reflect_boolean, reflect_string, HTMLElementBinding, Pending};
 use crate::idl::HTMLInputElementImpl;
-use crate::text_control_selection::{SelectionField, SelectionRequest};
+use crate::text_control_selection::{SelectionField, SelectionMode, SelectionRequest};
+
+impl HTMLElementBinding<'_> {
+    /// InputType::SupportsSelectionAPI (BaseTextInputType: text, search,
+    /// url, tel, password); otherwise html_input_element.cc:2399-2405's
+    /// InvalidStateError.
+    fn CheckInputSelectionAPI(&self) -> IDLResult<()> {
+        let input_type = self.document.InputType(self.index);
+        if matches!(
+            input_type.unwrap_or(DOMInputType::kText),
+            DOMInputType::kText
+                | DOMInputType::kSearch
+                | DOMInputType::kURL
+                | DOMInputType::kTelephone
+                | DOMInputType::kPassword
+        ) {
+            return Ok(());
+        }
+        Err(IDLException::DOM(
+            "InvalidStateError",
+            format!(
+                "The input element's type ('{}') does not support selection.",
+                FormControlType(input_type)
+            ),
+        ))
+    }
+}
+
+/// HTMLInputElement::showPicker (html_input_element.cc:2634-2664) on the
+/// input element `index`, a host member of the generated HTMLInputElement
+/// that the facade answers with the frame's transient user activation
+/// (LocalFrame::HasTransientUserActivation, read from Interaction).
+///
+/// Gaps: the cross-origin iframe SecurityError (2639-2646) is not checked
+/// (the bindings carry no frame-origin fact), the activation is not
+/// consumed (Interaction has no transient-activation consume door), and
+/// InputTypeView::OpenPopupView opens nothing: Rechrom has no date, color,
+/// datalist or file chooser popup yet, so a successful call does nothing.
+pub fn ShowPicker(document: &dom::Document, index: usize, has_transient_user_activation: bool) -> HostResult {
+    // HTMLFormControlElement::IsDisabledOrReadOnly: !isMutable().
+    let mutable = !document.IsDisabledFormControl(index)
+        && document.Node(index).AttributeValueUTF16("readonly").is_none();
+    if !mutable {
+        return webapi_bindings::dom_exception::DOMExceptionRecord(
+            "InvalidStateError",
+            "HTMLInputElement::showPicker() cannot be used on immutable controls.",
+        );
+    }
+    if !has_transient_user_activation {
+        return webapi_bindings::dom_exception::DOMExceptionRecord(
+            "NotAllowedError",
+            "HTMLInputElement::showPicker() requires a user gesture.",
+        );
+    }
+    HostResult::default()
+}
 
 // InputType::FormControlTypeAsString (core/html/forms/*_input_type.cc,
 // mojom FormControlType) of the DOM owner's input type.
@@ -203,6 +259,33 @@ impl HTMLInputElementImpl for HTMLElementBinding<'_> {
             start,
             end,
             direction,
+        })
+    }
+
+    // cpp: html_input_element.cc:2397-2427 setRangeText: an input type
+    // without the selection API throws InvalidStateError, then
+    // TextControlElement::setRangeText (text_control_element.cc:406-479).
+    fn setRangeText(&mut self, replacement: DOMString) -> IDLResult<()> {
+        self.CheckInputSelectionAPI()?;
+        self.DeferSelection(SelectionRequest::SetRangeText {
+            replacement,
+            range: None,
+            mode: SelectionMode::Preserve,
+        })
+    }
+    fn setRangeText_1(
+        &mut self,
+        replacement: DOMString,
+        start: u32,
+        end: u32,
+        selectionMode: SelectionMode,
+    ) -> IDLResult<()> {
+        self.CheckInputSelectionAPI()?;
+        crate::text_control_selection::CheckRangeTextBounds(start, end)?;
+        self.DeferSelection(SelectionRequest::SetRangeText {
+            replacement,
+            range: Some((start, end)),
+            mode: selectionMode,
         })
     }
 

@@ -148,6 +148,11 @@ impl DOMJavaScriptBindings {
         {
             return Some(self.PrepareHTMLConstructor(call.arguments));
         }
+        // The generated Navigator's sendBeacon host member (the realm
+        // global host prepares it here: `webapi_fetch::beacon`).
+        if let Some(arguments) = webapi_window::window_calls::NavigatorSendBeacon(call) {
+            return Some(self.PrepareSendBeacon(arguments));
+        }
         // The generated Window's fetch() host member.
         if let Some(GeneratedCall::Operation {
             receiver: HostValue::Object(HostObjectRef { id: 0 }),
@@ -209,6 +214,12 @@ impl DOMJavaScriptBindings {
             options_root: &options_root,
             local: &|value| self.LocalHostObject(value),
             is_html_element: &|id| self.ImplementsDOMInterface(id, "HTMLElement"),
+            dom_exception: &|name, message| {
+                self.CreateNativeDOMExceptionValues(
+                    HostValue::String(name.to_owned()),
+                    HostValue::String(message.to_owned()),
+                )
+            },
         };
         if let Some(continuation) =
             webapi_html::text_and_options_members::PrepareTextAndOptionsMember(&realm, call)

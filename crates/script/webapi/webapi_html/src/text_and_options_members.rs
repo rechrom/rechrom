@@ -28,6 +28,9 @@ pub struct TextAndOptionsRealm<'a> {
     pub local: &'a dyn Fn(&HostValue) -> Option<HostObjectId>,
     /// Whether a wrapper implements HTMLElement (the setter's brand check).
     pub is_html_element: &'a dyn Fn(HostObjectId) -> bool,
+    /// The realm's DOMException value of (name, message), thrown by the
+    /// outerText setter.
+    pub dom_exception: &'a dyn Fn(&str, &str) -> HostValue,
 }
 
 /// The continuation of an innerText setter or an HTMLOptionsCollection
@@ -89,6 +92,32 @@ pub fn PrepareTextAndOptionsMember(
                 })
             }))
         }
+        // HTMLElement::setOuterText (html_element.cc:1055-1089): its
+        // DOMException is thrown before any mutation.
+        GeneratedCall::Setter {
+            receiver,
+            interface: "HTMLElement",
+            member: "outerText",
+            value,
+        } => {
+            let id = (realm.local)(receiver)?;
+            if !(realm.is_html_element)(id) {
+                return Some(Box::new(|_| type_error("Illegal invocation")));
+            }
+            if let Some((name, message)) = crate::html_element_text::OuterTextException(&document, id) {
+                let thrown = (realm.dom_exception)(name, message);
+                return Some(Box::new(move |_| javascript::javascript_runtime::HostResult {
+                    thrown: Some(thrown),
+                    ..Default::default()
+                }));
+            }
+            let units = text(value);
+            Some(Box::new(move |_| {
+                crate::html_element_text::SetOuterText(&document, id, &units, &mut |m| {
+                    (emit.borrow_mut())(m)
+                })
+            }))
+        }
         GeneratedCall::Setter {
             receiver,
             interface: "HTMLOptionsCollection",
@@ -96,6 +125,25 @@ pub fn PrepareTextAndOptionsMember(
             value,
         } => {
             let select = (realm.options_root)((realm.local)(receiver)?)?;
+            let length = match value {
+                HostValue::Number(length) => *length as usize,
+                _ => 0,
+            };
+            Some(Box::new(move |_| {
+                crate::options_collection::SetLength(&document, select, length, &mut |m| {
+                    (emit.borrow_mut())(m)
+                })
+            }))
+        }
+        // HTMLSelectElement::setLength (html_select_element.cc), the same
+        // algorithm as HTMLOptionsCollection's length setter.
+        GeneratedCall::Setter {
+            receiver,
+            interface: "HTMLSelectElement",
+            member: "length",
+            value,
+        } => {
+            let select = (realm.local)(receiver)?;
             let length = match value {
                 HostValue::Number(length) => *length as usize,
                 _ => 0,

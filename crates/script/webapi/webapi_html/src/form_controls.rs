@@ -323,6 +323,28 @@ impl HTMLTextAreaElementImpl for HTMLElementBinding<'_> {
     fn setSelectionDirection(&mut self, value: DOMString) -> IDLResult<()> {
         self.DeferSelection(SelectionRequest::SetDirection(value))
     }
+    // TextControlElement::setRangeText (text_control_element.cc:406-479).
+    fn setRangeText(&mut self, replacement: DOMString) -> IDLResult<()> {
+        self.DeferSelection(SelectionRequest::SetRangeText {
+            replacement,
+            range: None,
+            mode: crate::text_control_selection::SelectionMode::Preserve,
+        })
+    }
+    fn setRangeText_1(
+        &mut self,
+        replacement: DOMString,
+        start: u32,
+        end: u32,
+        selectionMode: crate::text_control_selection::SelectionMode,
+    ) -> IDLResult<()> {
+        crate::text_control_selection::CheckRangeTextBounds(start, end)?;
+        self.DeferSelection(SelectionRequest::SetRangeText {
+            replacement,
+            range: Some((start, end)),
+            mode: selectionMode,
+        })
+    }
     fn setSelectionRangeForBinding(
         &mut self,
         start: u32,

@@ -245,6 +245,7 @@ impl DOMJavaScriptBindings {
             element_internals: Default::default(),
             dom_implementations: Default::default(),
             attr_nodes: Default::default(),
+            text_track_lists: Default::default(),
             font_face_sets: Default::default(),
             selection_object: Rc::new(dom_objects::SelectionOwner),
             _mutation_observer_host: mutation_observer_host,
@@ -450,6 +451,15 @@ impl DOMJavaScriptBindings {
         let owner = self.window_store.clone();
         let arguments = arguments.to_vec();
         Box::new(move |runtime| owner.Fetch(&arguments, runtime))
+    }
+    /// Navigator.sendBeacon (navigator_beacon.idl, a host member of the
+    /// generated Navigator): NavigatorBeacon::SendBeaconImpl over the
+    /// Window's loader in its wrapper store (`webapi_fetch::beacon`), once
+    /// the bindings borrow is released.
+    pub(crate) fn PrepareSendBeacon(&self, arguments: &[HostValue]) -> HostContinuation {
+        let owner = self.window_store.clone();
+        let arguments = arguments.to_vec();
+        Box::new(move |_| owner.SendBeacon(&arguments))
     }
     /// Page changed a media value: the Window's MediaQueryMatcher
     /// re-evaluates its lists and queues their change events.

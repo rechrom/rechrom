@@ -208,6 +208,28 @@ pub fn IsNavigatorGPUGetter(call: &HostCall<'_>) -> bool {
         && member == "gpu"
 }
 
+/// The arguments of a generated Navigator.sendBeacon call
+/// (navigator_beacon.idl, a host member of the generated Navigator) on the
+/// Window-owned NAVIGATOR object; the facade runs it over the Window's
+/// loader (webapi_fetch's NavigatorBeacon).
+pub fn NavigatorSendBeacon<'c>(call: &'c HostCall<'_>) -> Option<&'c [HostValue]> {
+    if call.receiver != 0 || call.operation != HostOperation::kCall {
+        return None;
+    }
+    match GeneratedCall::Read(call)? {
+        GeneratedCall::Operation {
+            receiver,
+            member,
+            arguments,
+        } if member == "sendBeacon"
+            && matches!(Unretained(receiver), HostValue::Object(object) if object.id == NAVIGATOR) =>
+        {
+            Some(arguments)
+        }
+        _ => None,
+    }
+}
+
 /// The arguments of a generated Crypto.getRandomValues call on the
 /// Window-owned CRYPTO object.
 pub fn CryptoGetRandomValues<'c>(call: &'c HostCall<'_>) -> Option<&'c [HostValue]> {

@@ -88,8 +88,10 @@ fn main() {
                 "maxTouchPoints",
             ],
             // NavigatorGPU (navigator_gpu.idl): the facade answers the
-            // Window store's GPU (webapi_webgpu).
-            host: &["gpu"],
+            // Window store's GPU (webapi_webgpu). NavigatorBeacon
+            // (navigator_beacon.idl): the facade runs sendBeacon over the
+            // Window's loader (webapi_fetch `beacon`).
+            host: &["gpu", "sendBeacon"],
         },
         Binding {
             interface: "PluginArray",

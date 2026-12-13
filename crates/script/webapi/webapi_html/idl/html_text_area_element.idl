@@ -59,6 +59,11 @@
     attribute unsigned long selectionStart;
     attribute unsigned long selectionEnd;
     attribute DOMString selectionDirection;
+    [RaisesException] void setRangeText(DOMString replacement);
+    [RaisesException] void setRangeText(DOMString replacement,
+                                        unsigned long start,
+                                        unsigned long end,
+                                        optional SelectionMode selectionMode = "preserve");
     [ImplementedAs=setSelectionRangeForBinding]
     void setSelectionRange(unsigned long start,
                            unsigned long end,
