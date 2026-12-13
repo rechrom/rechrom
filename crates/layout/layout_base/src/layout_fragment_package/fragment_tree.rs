@@ -2460,6 +2460,18 @@ impl<'a> OverflowControlsPaintView<'a> {
         self.area.HasOverlayScrollbars()
     }
 
+    /// ScrollbarTheme::UsesSolidColorThumb() of the theme Blink selects for
+    /// this box: ScrollbarThemeFluent returns true
+    /// (scrollbar_theme_fluent.h:39); ScrollbarThemeAura and the macOS theme
+    /// keep the default false (scrollbar_theme.h). The Fluent theme is the
+    /// native theme whenever Fluent scrollbars are enabled
+    /// (ScrollbarThemeAura::NativeTheme, scrollbar_theme_aura.cc:109-120);
+    /// macOS painted scrollbars never use it.
+    pub fn UsesSolidColorThumb(&self) -> bool {
+        !self.Theme().uses_macos_painted_scrollbars
+            && foundation::scrollbar_theme_settings::ScrollbarThemeSettings::FluentScrollbarsEnabled()
+    }
+
     pub fn ShouldOverflowControlsPaintAsOverlay(&self) -> bool {
         self.area.ShouldOverflowControlsPaintAsOverlay()
     }
@@ -3422,7 +3434,14 @@ impl PaintProperties {
             .unwrap_or(false)
     }
 
-    pub fn PaintLayerHasOverlayOverflowControls(&self) -> bool {
+    /// `paint_layer_.GetScrollableArea() &&
+    /// paint_layer_.GetScrollableArea()->ShouldOverflowControlsPaintAsOverlay()`
+    /// (paint_layer_painter.cc:506-512). Not HasOverlayOverflowControls: the
+    /// root layer's (and global root scroller's) classic, non-overlay
+    /// scrollbars also paint in the overlay-controls phase
+    /// (paint_layer_scrollable_area.cc:2166-2177), and ScrollableAreaPainter
+    /// paints them only in that phase.
+    pub fn PaintLayerShouldOverflowControlsPaintAsOverlay(&self) -> bool {
         self.SourceObject()
             .map(|object| {
                 !Self::PaintLayerOfObject(object as *const LayoutObject as *mut LayoutObject)
@@ -3432,7 +3451,7 @@ impl PaintProperties {
                             .GetScrollableArea()
                             .as_ref()
                     }
-                    .is_some_and(|area| area.HasOverlayOverflowControls())
+                    .is_some_and(|area| area.ShouldOverflowControlsPaintAsOverlay())
             })
             .unwrap_or(false)
     }

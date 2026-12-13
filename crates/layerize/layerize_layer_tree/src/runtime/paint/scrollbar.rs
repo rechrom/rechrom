@@ -17,9 +17,11 @@ pub struct Scrollbar {
     track: Rect,
     thumb: Rect,
     thumb_color: Color4f,
+    track_color: Color4f,
     painted_opacity: f32,
     painted_thumb_width: i32,
     is_solid_color: bool,
+    uses_solid_color_thumb: bool,
     uses_macos_painted_scrollbars: bool,
     minimum_thumb_length: i32,
     needs_update_display: bool,
@@ -56,9 +58,16 @@ impl Scrollbar {
                 blue: value.thumb_color.blue,
                 alpha: value.thumb_color.alpha,
             },
+            track_color: Color4f {
+                red: value.track_color.red,
+                green: value.track_color.green,
+                blue: value.track_color.blue,
+                alpha: value.track_color.alpha,
+            },
             painted_opacity: value.painted_opacity,
             painted_thumb_width: value.painted_thumb_width,
             is_solid_color: value.is_solid_color,
+            uses_solid_color_thumb: value.uses_solid_color_thumb,
             uses_macos_painted_scrollbars: value.uses_macos_painted_scrollbars,
             minimum_thumb_length: value.minimum_thumb_length,
             needs_update_display: value.needs_update_display,
@@ -318,7 +327,18 @@ impl ScrollbarContract<ScrollbarCanvas> for Scrollbar {
         // scrollbar_layer_delegate.cc:205-216.
         self.thumb_needs_repaint = false;
     }
-    fn PaintTrackAndButtons(&mut self, _canvas: &mut ScrollbarCanvas, _rect: &Rect) {}
+    // ScrollbarLayerDelegate::PaintTrackAndButtons (scrollbar_layer_delegate.cc)
+    // -> ScrollbarTheme::PaintTrackAndButtons: the track background part over
+    // the whole layer (ScrollbarThemeFluent::PaintTrackBackground, classic
+    // scrollbars uninset). Rechrom's non-mac web theme carries the track part
+    // as the theme's track color, as the non-composited ScrollableAreaPainter
+    // records it; the macOS theme paints no track here.
+    fn PaintTrackAndButtons(&mut self, canvas: &mut ScrollbarCanvas, _rect: &Rect) {
+        if !self.uses_macos_painted_scrollbars && !self.overlay {
+            canvas.FillSolid(self.track_color);
+        }
+        self.track_and_buttons_need_repaint = false;
+    }
     fn ThumbColor(&self) -> Color4f {
         self.thumb_color
     }
@@ -337,8 +357,10 @@ impl ScrollbarContract<ScrollbarCanvas> for Scrollbar {
     fn NinePatchThumbAperture(&self) -> Rect {
         Rect::default()
     }
+    // ScrollbarLayerDelegate::UsesSolidColorThumb: the theme's
+    // UsesSolidColorThumb (ScrollbarThemeFluent: true), not IsSolidColor.
     fn UsesSolidColorThumb(&self) -> bool {
-        self.is_solid_color
+        self.uses_solid_color_thumb
     }
     fn SolidColorThumbInsets(&self) -> Insets {
         Insets::default()

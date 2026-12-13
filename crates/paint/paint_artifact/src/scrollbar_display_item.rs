@@ -23,9 +23,17 @@ pub struct ScrollbarDisplayItemData {
     pub track_rect: PaintRect,
     pub thumb_rect: PaintRect,
     pub thumb_color: Color,
+    /// ScrollbarTheme track color: the track part PaintTrackAndButtons
+    /// paints (ScrollbarThemeAura/Fluent PaintTrackBackground through the
+    /// web theme engine's scrollbar track part).
+    pub track_color: Color,
     pub painted_opacity: f32,
     pub painted_thumb_width: i32,
     pub is_solid_color: bool,
+    /// ScrollbarTheme::UsesSolidColorThumb() (true for ScrollbarThemeFluent,
+    /// scrollbar_theme_fluent.h:39): cc draws the thumb as a solid color
+    /// quad instead of a rasterized thumb part.
+    pub uses_solid_color_thumb: bool,
     pub uses_macos_painted_scrollbars: bool,
     pub horizontal: bool,
     pub overlay: bool,
@@ -138,9 +146,16 @@ mod tests {
                 blue: 0.3,
                 alpha: 1.0,
             },
+            track_color: Color {
+                red: 0.9,
+                green: 0.9,
+                blue: 0.9,
+                alpha: 1.0,
+            },
             painted_opacity: 1.0,
             painted_thumb_width: 0,
             is_solid_color: false,
+            uses_solid_color_thumb: false,
             uses_macos_painted_scrollbars: false,
             horizontal: namespace == CompositorElementIdNamespace::kHorizontalScrollbar,
             overlay: false,
