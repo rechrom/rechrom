@@ -549,7 +549,7 @@ pub fn ComputedOffsets(keyframes: &[ScriptKeyframe]) -> Vec<f64> {
 /// unregistered custom properties.
 fn InterpolateValue(property: &str, start: &str, end: &str, fraction: f64) -> String {
     if !property.starts_with("--") {
-        if let Some(value) = crate::InterpolateCSSValue(start, end, fraction) {
+        if let Some(value) = crate::InterpolateCSSValue(property, start, end, fraction) {
             return value;
         }
     }
