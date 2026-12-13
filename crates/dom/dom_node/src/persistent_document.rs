@@ -9024,6 +9024,11 @@ impl PersistentDocument {
             // after this insertion transaction releases the Document borrow.
             if self.IsConnectedToDocument(node) {
                 self.RecordIntersectionObserverConnected(node);
+                // Element::InsertedInto (element.cc:4264-4265): a connected
+                // element runs EnqueueAutofocus.
+                if self.arena[node].node_type == DOMNodeType::kElement {
+                    self.EnqueueAutofocus(node);
+                }
             }
             if self.IsMediaElement(node) {
                 self.AttributeLifecycle()

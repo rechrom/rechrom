@@ -109,7 +109,11 @@ impl PageState {
             if style_complete && (!font_completion.changed || !metrics_pending) {
                 break;
             }
-            let _ = doc.document.borrow_mut().GetDocumentMut().InvalidateStylesForFontMetrics();
+            // CSSFontSelector::FontsNeedUpdate -> StyleEngine::FontsNeedUpdate.
+            let _ = doc.style.borrow_mut().Apply(
+                &mut doc.document.borrow_mut(),
+                style::mutation::StyleMutation::FontsNeedUpdate,
+            );
         }
         lifecycle.AdvanceTo(LifecycleState::StyleClean);
         // PostStyleUpdateScope::ApplyAnimations: a first sample takes part in
@@ -207,8 +211,8 @@ impl PageState {
     /// (SetNeedsPaintPropertyUpdate; paint_layer_scrollable_area.cc:
     /// 427-509) refresh only their paint properties on the resident result
     /// (O(scrollers)), and the local root's Paint updates the scroll
-    /// translations directly (DirectlyUpdateScrollOffsetTransform). An
-    /// offset cc already applied needs no Paint when nothing else changed.
+    /// translations directly (DirectlyUpdateScrollOffsetTransform), also for
+    /// an offset cc already applied.
     fn UpdateFrameScrollOffsets(&self, frame: &LocalFrame, doc: &FrameDocument) {
         if !doc.document.HasPendingScrollUpdates() {
             return;
@@ -266,11 +270,13 @@ impl PageState {
         if !frame.IsLocalRoot() || !style_impact.IsEmpty() || !StyleClean(doc.document.borrow().GetDocument()) {
             return;
         }
-        if compositor_owned {
-            // cc's active tree already shows the offset (SyncedScrollOffset).
-            CommitRetainedPaintLifecycle(&lifecycle);
-            return;
-        }
+        // An offset cc already applied (`compositor_owned`) still updates the
+        // main thread's ScrollTranslation: PaintLayerScrollableArea::
+        // UpdateScrollOffset marks the paint properties for every scroll
+        // type (paint_layer_scrollable_area.cc:447-449), and main-thread
+        // readers of the property trees (hit testing, GeometryMapper) see
+        // the new offset only after PrePaint applied it.
+        let _ = compositor_owned;
         let _consumed_by_paint = self.ApplyPaintMutation(paint::PaintMutation::ScrollOffsetChanged);
     }
 

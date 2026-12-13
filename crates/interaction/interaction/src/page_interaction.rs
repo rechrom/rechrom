@@ -310,6 +310,10 @@ impl<'listener> Interaction<'listener> {
                     .RemoveFocusedElementOfSubtree(document, node, among_children_only);
                 Ok(InteractionResult::default())
             }
+            InteractionMutation::FlushAutofocusCandidates => {
+                self.FlushAutofocusCandidates(document);
+                Ok(InteractionResult::default())
+            }
             InteractionMutation::RefreshSelectTextStyleAndContent(select) => {
                 self.stages.RefreshSelectTextStyleAndContent(document, select);
                 Ok(InteractionResult::default())

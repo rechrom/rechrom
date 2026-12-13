@@ -107,6 +107,14 @@ impl DocumentStyleEngine {
                 );
                 invalidation
             }
+            // cpp: style_engine.cc:1373-1386 StyleEngine::FontsNeedUpdate:
+            // resolver_->InvalidateMatchedPropertiesCache(), then the
+            // font-metric styles recalc (Node::
+            // MarkSubtreeNeedsStyleRecalcForFontUpdates, element.cc).
+            StyleMutation::FontsNeedUpdate => {
+                self.matched_properties_cache.borrow_mut().Clear();
+                style_if(document.GetDocumentMut().InvalidateStylesForFontMetrics() != 0)
+            }
             StyleMutation::Detach => {
                 self.DidDetach();
                 LifecycleInvalidation::NONE

@@ -974,6 +974,10 @@ pub trait JavaScriptHostRuntime {
     fn IsUndefined(&mut self, value: &HostValue) -> bool;
     fn IsNull(&mut self, value: &HostValue) -> bool;
     fn IsCallable(&mut self, value: &HostValue) -> bool;
+    /// The callable object `value` as a function handle (a callback value
+    /// a host keeps, as Blink keeps a v8::Function); `None` when it is not
+    /// callable. `CallValue` returns script values as `JavaScriptValue`.
+    fn CallableFunction(&mut self, value: &HostValue) -> Option<JavaScriptFunction>;
     fn IsObject(&mut self, value: &HostValue) -> bool;
     fn GetProperty(&mut self, value: &HostValue, property: &str) -> HostResult;
     fn SetProperty(
