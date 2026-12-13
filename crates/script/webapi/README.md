@@ -655,10 +655,23 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   modules/canvas over the `canvas` engine facade. It holds HTMLCanvasElement
   width/height reflection (attribute parse, IDL getter, unsigned long setter
   conversion and the content-attribute `DOMMutation`) and getContext()
-  argument conversion (`html_canvas_element`). The 2D context,
-  Path2D and ImageData have no script binding yet (getContext('2d') stays
-  null); they belong here when bound. It depends on `webapi_bindings`,
-  `javascript`, `dom` and `canvas`. Wave B1 (routed by the facade, below):
+  argument conversion (`html_canvas_element`). The 2D context and
+  ImageData have no script binding yet (getContext('2d') stays null); they
+  belong here when bound. Path2D is bound (`path_2d`): `idl/` adds
+  Chromium's path_2d, canvas_path (the CanvasPath mixin) and the
+  core/geometry DOMMatrix2DInit / DOMPointInit dictionaries; Path2D objects
+  are native objects of the Window store (`Path2DObject`, a classed
+  interface) whose generated members and constructor the facade routes to
+  `path_2d::PreparePath2DMember` and whose brand check is
+  `path_2d::Implements`. `Path2DBinding` converts the (Path2D or DOMString)
+  union, DOMMatrixReadOnly::fromMatrix2D's validation and the roundRect
+  radii, and runs the canvas engine's Path2D / CanvasPath (moveTo ...
+  ellipse, roundRect, closePath, addPath; the string constructor is
+  BuildPathFromString over `foundation::svg_path_string_source`). Gap: an
+  object element of roundRect's radii sequence converts through the union's
+  number member (the sequence element wire carries no dictionary). It
+  depends on `webapi_bindings`, `javascript`, `dom`, `interaction` (the
+  store's native object trait) and `canvas`. Wave B1 (routed by the facade, below):
   `idl/` holds Chromium's html_canvas_element (toDataURL /
   toBlob commented out), html_canvas_element_module
   (transferControlToOffscreen commented out) and a
