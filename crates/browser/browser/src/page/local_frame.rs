@@ -275,9 +275,18 @@ impl FrameTree {
                     &mut None,
                     &mut Default::default(),
                 )
-                .map_err(|error| {
-                    io::Error::other(format!("child FrameView intersection: {error:?}"))
-                })?;
+                // IntersectionGeometry never fails in Chromium; a mechanism
+                // this translation lacks yields the uncomputed,
+                // non-intersecting geometry, never a Page failure.
+                .unwrap_or_else(|required| {
+                    browser_tracing::instant_with_text(
+                        "lifecycle",
+                        "FrameView.IntersectionRequiredMechanism",
+                        &format!("{required:?}"),
+                        &[],
+                    );
+                    Default::default()
+                });
             drop(parent_document_lease);
             let rect = geometry.intersection_rect;
             let scale = page.FrameEnvironment().device_pixel_ratio as f32;

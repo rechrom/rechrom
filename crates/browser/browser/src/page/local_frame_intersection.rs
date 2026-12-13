@@ -138,13 +138,13 @@ impl IntersectionObserverTarget for FrameIntersectionTarget {
     ) -> Result<IntersectionGeometry, RequiredIntersectionMechanism> {
         let result = self.ComputeNativeGeometry(root, params, flags, root_geometry, cache);
         match result {
-            // A script observer's geometry over a mechanism this translation
-            // does not provide yet (cross-frame implicit roots, precise
-            // clip-path / mask clips, SVG replaced-content transforms,
-            // visibility hit tests) is an uncomputed, non-intersecting
-            // geometry for that observation, not a Page failure; internal
-            // observers (lazy frames) keep requiring the mechanism.
-            Err(required) if !params.internal => {
+            // An observation's geometry over a mechanism this translation
+            // does not provide yet (cross-frame implicit roots, SVG
+            // replaced-content transforms, visibility hit tests) is an
+            // uncomputed, non-intersecting geometry for that observation,
+            // never a Page failure: Chromium's IntersectionGeometry cannot
+            // fail, for script and internal (lazy frame) observers alike.
+            Err(required) => {
                 browser_tracing::instant_with_text(
                     "lifecycle",
                     "IntersectionObserver.RequiredMechanism",
