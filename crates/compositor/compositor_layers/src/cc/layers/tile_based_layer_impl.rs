@@ -497,14 +497,16 @@ where
         );
         missing
     }
-    // Source: cc/layers/tile_based_layer_impl.h:78-80,515-567.
+    // Source: cc/layers/tile_based_layer_impl.h:78-80,515-567. The only tree
+    // read is bounds() (layer_impl.cc:610-618), taken from the render pass's
+    // borrowed property trees (RenderSurfaceImpl::AppendQuads caller).
     pub fn GetContentsResourceId(
         &self,
         delegate: &impl TileBasedLayerDelegate<T>,
         resource: &mut ResourceId,
         size: &mut Size,
         uv: &mut SizeF,
-        c: &LayerImplContext<'_>,
+        trees: &crate::cc::layers::layer_impl::layer_tree_impl::PropertyTreesFor,
     ) {
         *resource = ResourceId::default();
         if !self.is_backdrop_filter_mask() {
@@ -514,7 +516,7 @@ where
             return;
         }
         let scale = delegate.GetMaximumContentsScaleForUseInAppendQuads();
-        let bounds = self.base_.bounds(c);
+        let bounds = self.base_.bounds_for_property_trees(trees);
         let content =
             geometry::ScaleToEnclosingRect(Rect::FromXYWH(0, 0, bounds.width(), bounds.height()), scale);
         let iter = delegate.Cover(content, scale, delegate.GetIdealContentsScaleKey());

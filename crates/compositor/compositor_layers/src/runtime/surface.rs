@@ -118,8 +118,10 @@ impl RenderPassContext<'_, '_> {
             layer => layer.impl_base().GPUMemoryUsageInBytes(),
         }
     }
-    // Source virtual LayerImpl::GetContentsResourceId. The CPU subtypes inherit
-    // the source base NOTREACHED method; none pretends to have a mask resource.
+    // Source virtual LayerImpl::GetContentsResourceId on the most-derived layer:
+    // PictureLayerImpl inherits TileBasedLayerImpl's override
+    // (cc/layers/tile_based_layer_impl.cc GetContentsResourceId); every other
+    // layer kind keeps the NOTREACHED base (cc/layers/layer_impl.cc:382-386).
     pub fn LayerGetContentsResourceId(
         &self,
         layer: i32,
@@ -127,11 +129,13 @@ impl RenderPassContext<'_, '_> {
         size: &mut Size,
         uv: &mut SizeF,
     ) {
-        self.layers
-            .LayerById(layer)
-            .expect("source resident layer")
-            .impl_base()
-            .GetContentsResourceId(resource, size, uv)
+        use super::layer::CompositorLayer;
+        match self.layers.LayerById(layer).expect("source resident layer") {
+            CompositorLayer::Picture(layer) => {
+                layer.GetContentsResourceId(resource, size, uv, self.trees)
+            }
+            layer => layer.impl_base().GetContentsResourceId(resource, size, uv),
+        }
     }
     pub fn LayerOffsetToTransformParent(&self, layer: i32) -> Vector2dF {
         self.layers

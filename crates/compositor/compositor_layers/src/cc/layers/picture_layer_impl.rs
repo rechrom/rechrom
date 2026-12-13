@@ -3540,14 +3540,14 @@ impl PictureLayerImpl {
         resource: &mut crate::cc::layers::layer_impl::layer_tree_impl::ResourceId,
         size: &mut Size,
         uv: &mut layerize_commit::geometry::SizeF,
-        c: &LayerImplContext<'_>,
+        trees: &crate::cc::layers::layer_impl::layer_tree_impl::PropertyTreesFor,
     ) {
         let delegate = PictureTileBasedDelegate {
             state: &self.state_,
             tilings: self.picture_layer_tiling_set(),
         };
         self.base_
-            .GetContentsResourceId(&delegate, resource, size, uv, c);
+            .GetContentsResourceId(&delegate, resource, size, uv, trees);
     }
 }
 
