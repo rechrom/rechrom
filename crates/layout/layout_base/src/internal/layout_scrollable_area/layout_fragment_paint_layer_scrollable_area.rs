@@ -104,9 +104,8 @@ fn ResolveScrollbarModes(box_: &LayoutBox) -> (ScrollbarMode, ScrollbarMode) {
 }
 
 // Source: core/paint/paint_layer_scrollable_area.cc:1417-1421.
-// LayoutView is the viewport scrollbar owner. Rechrom's extracted LayoutView
-// can stand for the document element's node, so retain the source type
-// distinction before applying the viewport-defining-element identity test.
+// LayoutView is the viewport scrollbar owner; its node is the Document, never
+// the viewport-defining element, so the IsLayoutView term only states that.
 fn CanHaveOverflowScrollbars(box_: &LayoutBox) -> bool {
     box_.IsLayoutView() || !box_.IsViewportDefiningElementForLayout()
 }
@@ -646,8 +645,10 @@ impl PaintLayerScrollableArea {
             || scroll_type
                 == layout_style::style::scroll_enums::mojom::blink::ScrollType::kAnchoring
         {
+            // The LayoutView's area queues under the document element, the
+            // scroller the Page fires viewport scroll events from.
             if let (Some(node), Some(view)) = (
-                unsafe { &*self.GetLayoutBox() }.DOMNodeHandle(),
+                unsafe { &*self.GetLayoutBox() }.ScrollerNodeHandle(),
                 unsafe { self.registered_view_.Get().as_ref() },
             ) {
                 view.SetNeedsEnqueueScrollEvent(node.Id(), old_offset);

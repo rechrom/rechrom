@@ -47,6 +47,30 @@ pub(super) fn PatchInheritedCustomProperties(
 }
 
 impl DocumentStyleEngine {
+    /// cpp: StyleEngine::UpdateViewportStyle (style_engine.cc:4726-4748)
+    /// keeps StyleResolver::StyleForViewport for the LayoutView of every
+    /// document type (Document::Initialize, document.cc:3298), and
+    /// StyleResolver::PropagateStyleToViewport (style_resolver.cc:3451-3705)
+    /// then folds the document element's and first body's propagated values
+    /// into it before LayoutView::SetStyle. SetViewportStyle keeps an equal
+    /// style's identity, so an unchanged result leaves Layout untouched.
+    pub(super) fn UpdateViewportStyle(
+        &self,
+        document_owner: &mut Document,
+        media: &MediaValuesCachedData,
+    ) {
+        let base = crate::resolver::style_resolver::ViewportStyleForDocument(
+            media,
+            self.color_scheme_settings,
+        );
+        let propagated = crate::resolver::style_resolver::PropagateStyleToViewport(
+            &*document_owner,
+            media,
+            unsafe { &*base.Get() },
+        );
+        document_owner.SetViewportStyle(propagated);
+    }
+
     /// cpp: style_engine.cc:4195-4238 StyleEngine::UpdateStyleAndLayoutTree (from
     /// Document::UpdateStyleAndLayoutTree): UpdateActiveStyle, InvalidateStyle,
     /// then RecalcStyle, whose end hands the reattach roots to Layout
@@ -110,6 +134,7 @@ impl DocumentStyleEngine {
                 self.environment = Some((media.clone(), active.compatibility_mode));
             }
             self.sheet_dependencies = active.sheet_dependencies;
+            self.UpdateViewportStyle(document_owner, media);
             FinishUpdate(
                 document_owner,
                 StyleUpdateStats {
@@ -2044,6 +2069,10 @@ impl DocumentStyleEngine {
             .StyleStateMut()
             .layout_reattach_nodes
             .extend(pending_reattach);
+        // style_engine.cc:4205 UpdateViewportStyle and 4237
+        // PropagateStyleToViewport, after the recalc committed the document
+        // element's and body's styles.
+        self.UpdateViewportStyle(document_owner, media);
         FinishUpdate(document_owner, stats, impact);
         update_trace.set(
             "translated_resolver_attempts",

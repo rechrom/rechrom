@@ -526,6 +526,27 @@ fn EmitSetStyleWithTextChildren(
     let Some(index) = document.FindNodeById(node_id) else {
         return false;
     };
+    // StyleResolver::PropagateStyleToViewport ends in
+    // `GetDocument().GetLayoutView()->SetStyle(new_viewport_style)`
+    // (style_resolver.cc:3700-3704): the Document's LayoutView takes the
+    // viewport style in place. Without a resident view Layout rejects it and
+    // the whole-document attach creates the view with that style.
+    if index == document.Root() {
+        let Some(style) = document
+            .ViewportStyle()
+            .and_then(|style| unsafe { style.Get().as_ref() })
+        else {
+            return false;
+        };
+        let replaced_image_shader = None;
+        let style_resources = layout::values::StyleResourceBindings::FromParts(&replaced_image_shader);
+        return receive(document, LayoutMutation::SetStyle {
+            node_id,
+            style,
+            resources: &style_resources,
+            retain_layout_result,
+        });
+    }
     let Some(resolved) = document.ResolvedStyleFor(index) else {
         return false;
     };

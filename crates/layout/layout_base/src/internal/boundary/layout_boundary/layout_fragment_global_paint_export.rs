@@ -100,31 +100,28 @@ fn SourceFragment<'a>(
         .filter(|cursor| cursor.paint.HasSource())
 }
 
-/// The document element's own background facts. Rechrom's root LayoutObject
-/// is the LayoutView carrying the document element's node and style, so this
-/// is also document.GetLayoutView()->StyleRef() in BoxFragmentPainter.
+/// `GetDocument().documentElement()->GetLayoutObject()` reached from the
+/// LayoutView, as ViewPainter::PaintBoxDecorationBackground and
+/// PaintRootElementGroup read it (view_painter.cc:76-262, 264-449). The
+/// document element's box is the LayoutView's child (Document::
+/// AttachLayoutTree), or a top-layer child of it when it is fullscreen.
+pub(crate) fn DocumentElementObject(view: &LayoutObject) -> Option<&LayoutObject> {
+    let view = unsafe { DynamicTo::<LayoutView>(view as *const LayoutObject).as_ref() }?;
+    unsafe { view.DocumentElementBox().as_ref() }
+}
+
+/// The document element's own background facts, from its own box (a child
+/// of the LayoutView): the root element's border box is the canvas
+/// background positioning area (view_painter.cc PaintRootElementGroup;
+/// background_image_geometry.cc uses the root box's PhysicalBorderBoxRect).
 fn RootFragmentBackground<'a>(
-    root_object: &'a LayoutObject,
+    view: &'a LayoutObject,
     output: crate::layout_engine::PaintFragmentCursor<'a>,
-    live_size: bool,
 ) -> Option<CanvasBackgroundPaintView<'a>> {
-    if !root_object.IsDocumentElement() {
-        return None;
-    }
+    let root_object = DocumentElementObject(view)?;
     let cursor = SourceFragment(output, root_object)?;
-    let mut background = SelectedFragmentBackground(cursor, live_size);
-    // The painted positioning area is the document element's own border box
-    // (view_painter.cc PaintRootElementGroup), not the LayoutView's ICB-sized
-    // fragment that carries it; the fixture-only stored size is zero in
-    // production and painted no root background image at all.
-    if !live_size && cursor.PaintData().ViewStitchedDecoration().is_none() {
-        let view = unsafe { DynamicTo::<LayoutView>(root_object as *const LayoutObject).as_ref() };
-        if let Some(size) = view.and_then(LayoutView::DocumentElementBorderBoxSize) {
-            background.document_element_size.width = size.width.ToDouble();
-            background.document_element_size.height = size.height.ToDouble();
-        }
-    }
-    Some(background)
+    // The root box's live border-box size (LayoutBox::StitchedSize).
+    Some(SelectedFragmentBackground(cursor, true))
 }
 
 /// The element whose background the canvas paints: the body when it
@@ -163,13 +160,14 @@ fn RootElementPaintOffset(root_object: &LayoutObject) -> Offset {
 /// The result is returned even when transparent, for LayoutView background
 /// invalidation; CanvasBackgroundForRoot applies the painting admission.
 pub(crate) fn ViewBackgroundForRoot<'a>(
-    root_object: &'a LayoutObject,
+    view: &'a LayoutObject,
     output: crate::layout_engine::PaintFragmentCursor<'a>,
 ) -> Option<CanvasBackgroundPaintView<'a>> {
-    if !root_object.ShouldApplyRootBackgroundBehaviorForLayout() {
+    if !view.ShouldApplyRootBackgroundBehaviorForLayout() {
         return None;
     }
-    let root_geometry = RootFragmentBackground(root_object, output, false)?;
+    let root_object = DocumentElementObject(view)?;
+    let root_geometry = RootFragmentBackground(view, output)?;
     let source = CanvasBackgroundSource(root_object);
     let mut canvas = SelectedFragmentBackground(SourceFragment(output, source)?, false);
     canvas.document_element_node_id = InputId(root_object);
@@ -193,13 +191,16 @@ pub(crate) fn ViewBackgroundForRoot<'a>(
 /// selected source's; LayoutView invalidation reads those from
 /// ViewBackgroundForRoot only when this geometry changed.
 pub(crate) fn ViewBackgroundRootGeometryForRoot<'a>(
-    root_object: &'a LayoutObject,
+    view: &'a LayoutObject,
     output: crate::layout_engine::PaintFragmentCursor<'a>,
 ) -> Option<CanvasBackgroundPaintView<'a>> {
-    if !root_object.ShouldApplyRootBackgroundBehaviorForLayout() {
+    if !view.ShouldApplyRootBackgroundBehaviorForLayout() {
         return None;
     }
-    let mut root = RootFragmentBackground(root_object, output, true)?;
+    let root_object = DocumentElementObject(view)?;
+    let mut root = RootFragmentBackground(view, output)?;
+    root.document_element_node_id = InputId(root_object);
+    root.document_element_paint_offset = RootElementPaintOffset(root_object);
     root.document_element_has_transform = root_object.HasTransform();
     Some(root)
 }
@@ -214,12 +215,15 @@ pub(crate) fn CanvasBackgroundForRoot<'a>(
     // selected element's ComputedStyle (view_painter.cc:76-262). Decide the
     // painting admission from that live style first, so a transparent canvas
     // (the common case) does not assemble the root/body background view.
-    if !root_object.ShouldApplyRootBackgroundBehaviorForLayout()
-        || !root_object.IsDocumentElement()
-    {
+    if !root_object.ShouldApplyRootBackgroundBehaviorForLayout() {
         return None;
     }
-    let style = CanvasBackgroundSource(root_object).StyleRef();
+    // `root_object` is the LayoutView; the selection starts at the document
+    // element's own box.
+    let Some(document_element) = DocumentElementObject(root_object) else {
+        return None;
+    };
+    let style = CanvasBackgroundSource(document_element).StyleRef();
     if !(layout_style_paint::style_paint_values::StyleColor(style, style.BackgroundColor())
         .alpha
         > 0.0
@@ -241,7 +245,7 @@ pub(crate) fn DocumentElementBackgroundForObject<'a>(
     output: crate::layout_engine::PaintFragmentCursor<'a>,
 ) -> Option<CanvasBackgroundPaintView<'a>> {
     let view = unsafe { (object.View() as *const LayoutObject).as_ref() }?;
-    RootFragmentBackground(view, output, false)
+    RootFragmentBackground(view, output)
 }
 
 /// LayoutView-global BoxBackgroundPaintContext facts of a paginated document
@@ -254,10 +258,10 @@ pub(crate) fn PageBackgroundViewFacts(
     object: &LayoutObject,
 ) -> Option<(crate::fragment_tree::PageBackgroundPaintData, Offset)> {
     let view = unsafe { (object.View() as *const LayoutObject).as_ref() }?;
-    if !view.IsDocumentElement() {
-        return None;
-    }
-    let root_box = unsafe { DynamicTo::<LayoutBox>(view as *const LayoutObject).as_ref() }?;
+    // The document element's own box (view_painter.cc:397-402 reads the
+    // root element's box geometry), a child of the LayoutView.
+    let root_object = DocumentElementObject(view)?;
+    let root_box = unsafe { DynamicTo::<LayoutBox>(root_object as *const LayoutObject).as_ref() }?;
     if root_box.PhysicalFragmentCount() == 0 {
         return None;
     }
@@ -291,8 +295,11 @@ pub(crate) fn PageBackgroundViewFacts(
                 bottom: padding.bottom.ToDouble(),
                 left: padding.left.ToDouble(),
             },
+            // The LayoutView carries the propagated root background
+            // (StyleResolver::PropagateStyleToViewport), so its fixed
+            // attachment flag is the canvas background's.
             has_background_fixed_to_viewport: view.IsBackgroundAttachmentFixedObject(),
         },
-        RootElementPaintOffset(view),
+        RootElementPaintOffset(root_object),
     ))
 }

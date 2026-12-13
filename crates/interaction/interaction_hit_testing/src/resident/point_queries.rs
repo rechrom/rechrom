@@ -443,8 +443,17 @@ fn ScrollbarHitTarget<'f>(
         OverflowControlHit::Scrollbar(owner) => Some(Persistent::from_ptr(owner)),
         OverflowControlHit::Corner | OverflowControlHit::Resizer => None,
     };
+    // LayoutView::UpdateHitTestResult (layout_view.cc): a hit on the view's
+    // own scrollbar has no inner node of its own, so the result names the
+    // document element; the LayoutView's node is the Document.
+    let is_view = fragment.GetLayoutObject().is_some_and(LayoutObject::IsLayoutView);
+    let node_id = if is_view {
+        DocumentElementNodeId(document).unwrap_or_else(|| fragment.ViewNodeId())
+    } else {
+        fragment.ViewNodeId()
+    };
     Some(CursorHit {
-        node_id: fragment.ViewNodeId(),
+        node_id,
         fragment: fragment.Cursor(),
         local_point: Offset {
             x: point.x - absolute.x,
@@ -522,12 +531,16 @@ fn SelfHitTarget<'f>(
         return None;
     }
     if let Some(child) = ViewHitTarget(document, fragment) {
+        // LayoutView::UpdateHitTestResult (layout_view.cc): the point in the
+        // document element's box, `point - layout_box->PhysicalLocation()`
+        // plus the view's scrolled content offset.
+        let origin = ChildOrigin(&fragment, absolute);
         return Some(CursorHit {
             node_id: child.ViewNodeId(),
             fragment: child.Cursor(),
             local_point: Offset {
-                x: point.x - absolute.x - child.Cursor().ViewOffsetInContainer().x,
-                y: point.y - absolute.y - child.Cursor().ViewOffsetInContainer().y,
+                x: point.x - origin.x - child.Cursor().ViewOffsetInContainer().x,
+                y: point.y - origin.y - child.Cursor().ViewOffsetInContainer().y,
             },
             overflow_controls: false,
             frame_view_scrollbar: false,

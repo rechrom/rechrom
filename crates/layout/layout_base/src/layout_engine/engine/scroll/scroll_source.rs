@@ -156,7 +156,13 @@ impl LayoutEngine {
                     && area.GetScrollbarElementId(ScrollbarOrientation::kVerticalScrollbar)
                         == expected);
             if matches {
-                return unsafe { &*area.GetLayoutBox() }.NearestDOMNodeId();
+                let owner = unsafe { &*area.GetLayoutBox() };
+                // The LayoutView's scrollbars belong to the viewport
+                // scroller, which the Page names by the document element.
+                if owner.IsLayoutView() {
+                    return owner.ScrollerNodeHandle().map(dom_node::Node::Id);
+                }
+                return owner.NearestDOMNodeId();
             }
         }
         None
@@ -190,7 +196,8 @@ impl LayoutEngine {
         })?;
         let area = unsafe { &*area.Get() };
         let box_ = unsafe { area.GetLayoutBox().as_ref() }?;
-        let node = box_.DOMNodeHandle()?;
+        // The LayoutView's area is named by the document element.
+        let node = box_.ScrollerNodeHandle()?;
         let minimum = area.MinimumScrollOffset();
         let maximum = area.MaximumScrollOffset();
         Some(NativeCompositorScrollArea {
@@ -235,7 +242,8 @@ impl LayoutEngine {
             })?;
             let area = unsafe { &*area.Get() };
             let box_ = unsafe { area.GetLayoutBox().as_ref() }?;
-            let node = box_.DOMNodeHandle()?;
+            // The LayoutView's area is named by the document element.
+            let node = box_.ScrollerNodeHandle()?;
             let position = gfx::PointF::new(position.x as f32, position.y as f32);
             (
                 node.Id(),
@@ -278,7 +286,8 @@ impl LayoutEngine {
     pub fn ScrollOffsetForNode(&self, node_id: u64) -> Option<Offset> {
         let tree = self.GetLayoutTree()?;
         let _scope = self.NativeScrollPassScope();
-        let object = tree.GetLayoutObjectForNode(node_id)?;
+        // The document element reaches the LayoutView's area.
+        let object = tree.GetScrollerObjectForNode(node_id)?;
         let box_ = unsafe {
             foundation::DynamicTo::<LayoutBox>(object as *const LayoutObject).as_ref()
         }?;
@@ -363,7 +372,7 @@ impl LayoutEngine {
         view.TakeScrollEventQueue()
             .into_iter()
             .filter_map(|(node_id, before)| {
-                let object = tree.GetLayoutObjectForNode(node_id)?;
+                let object = tree.GetScrollerObjectForNode(node_id)?;
                 let box_ = unsafe {
                     foundation::DynamicTo::<LayoutBox>(object as *const LayoutObject).as_ref()
                 }?;

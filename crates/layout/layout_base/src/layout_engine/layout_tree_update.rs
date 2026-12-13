@@ -155,6 +155,19 @@ impl<'a> LayoutTreeBuilder<'a> {
         object.SetDOMNode(node);
     }
 
+    /// Record Document::documentElement() on the LayoutView this attach
+    /// created or retained (Document::AttachLayoutTree attaches the document
+    /// element as the view's child), so lease-free scroll readers can find
+    /// the document element's box. `view` must be the LayoutView.
+    pub fn SetDocumentElement(view: &mut LayoutObject, element: Option<dom_node::Node>) {
+        let view = foundation::DynamicTo::<crate::internal::layout_view::LayoutView>(
+            view as *const LayoutObject,
+        );
+        if let Some(view) = unsafe { view.as_ref() } {
+            view.SetDocumentElementNode(element);
+        }
+    }
+
     /// Native attachment count, sampled around one construction call. This
     /// distinguishes a newly attached object from an in-place retained update.
     pub fn CreatedObjectCount(&self) -> usize {

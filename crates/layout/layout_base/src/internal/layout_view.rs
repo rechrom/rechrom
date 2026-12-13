@@ -204,6 +204,14 @@ pub struct LayoutView {
     // still differs (LocalFrameView::EnqueueScrollEvents ->
     // ScrollableArea::EnqueueScrollEventIfNeeded).
     scroll_event_queue_: std::cell::RefCell<Vec<(u64, ScrollOffset)>>,
+    // Document::documentElement() as of the last Document::AttachLayoutTree
+    // (the DOM's LayoutTreeBuilder records it with the view it attaches),
+    // so readers outside a Document lease (compositor scroll commits,
+    // programmatic scroll offsets) can recognise the document element's box,
+    // the LayoutView's child whose scroll APIs reach the view's own
+    // PaintLayerScrollableArea (LocalFrameView::LayoutViewport). Identity
+    // only; the node itself is read through the lease.
+    document_element_: Cell<Option<dom_node::Node>>,
 }
 
 // cpp: layoutng/internal/layout_view.h:437-442
@@ -274,6 +282,7 @@ impl LayoutView {
             pending_snap_target_notifications_: Default::default(),
             background_attachment_fixed_objects_: Default::default(),
             scroll_event_queue_: Default::default(),
+            document_element_: Cell::new(None),
         };
         view.SetRuntimeClass(super::layout_object::LayoutObjectClass::View);
         view.SetInline(false);
@@ -286,6 +295,35 @@ impl LayoutView {
         view.SetIsEffectiveRootScroller(true);
         view.SetIsGlobalRootScroller(true);
         view
+    }
+
+    /// Record Document::documentElement() for this attach (see
+    /// `document_element_`).
+    pub fn SetDocumentElementNode(&self, element: Option<dom_node::Node>) {
+        self.document_element_.set(element);
+    }
+
+    /// Document::documentElement() as of the last attach, readable without
+    /// a Document lease.
+    pub fn DocumentElementNode(&self) -> Option<dom_node::Node> {
+        self.document_element_.get()
+    }
+
+    /// `GetDocument().documentElement()->GetLayoutObject()` when it is a
+    /// child of this view: the html box, normally the first child, or a
+    /// top-layer child when it is fullscreen. Readable without a lease.
+    pub fn DocumentElementBox(&self) -> *mut LayoutObject {
+        let Some(element) = self.DocumentElementNode() else {
+            return std::ptr::null_mut();
+        };
+        let mut child = self.SlowFirstChild();
+        while let Some(current) = unsafe { child.as_ref() } {
+            if current.DOMNodeHandle() == Some(element) {
+                return child;
+            }
+            child = current.NextSibling();
+        }
+        std::ptr::null_mut()
     }
 
     pub(crate) fn BindEditingSelection(

@@ -1982,6 +1982,25 @@ impl FragmentPaintData {
         object.DOMNodeHandle().map_or(0, dom_node::Node::Id)
     }
 
+    /// The node id the Page names this fragment's scroller by: the source
+    /// node's, except that the LayoutView's viewport scroller is named by the
+    /// document element (LayoutObject::ScrollerNodeHandle), the scrolling
+    /// element whose scroll APIs reach LocalFrameView::LayoutViewport.
+    pub fn ViewScrollerNodeId(&self) -> u64 {
+        use crate::boundary_types::ResidentFragmentOwner;
+        if let ResidentFragmentOwner::Physical(address) = self.resident_owner {
+            let object =
+                unsafe { &*(address as *const crate::physical_fragment::PhysicalFragment) }
+                    .GetLayoutObject();
+            if let Some(object) = unsafe { object.as_ref() } {
+                if object.IsLayoutView() {
+                    return object.ScrollerNodeHandle().map_or(0, dom_node::Node::Id);
+                }
+            }
+        }
+        self.ViewNodeId()
+    }
+
     /// Borrowed-view content size: the box fragment's border box minus
     /// borders and padding (clamped at zero), else the view size.
     pub fn ViewContentSize(&self) -> Size {
@@ -3504,9 +3523,18 @@ impl PaintProperties {
     /// propagates to the canvas. BoxPainter skips its own background then and
     /// ViewPainter paints it. Rechrom's isolated SVG documents opt out through
     /// ViewPainter::ShouldApplyRootBackgroundBehavior (view_painter.cc:461).
+    ///
+    /// The LayoutView answers true as well: its style carries the propagated
+    /// canvas background (StyleResolver::PropagateStyleToViewport), which
+    /// only ViewPainter paints (BoxFragmentPainter::PaintBoxDecoration-
+    /// Background hands a LayoutView to ViewPainter, so no BoxPainter
+    /// background path ever paints the view's own background).
     pub fn BackgroundTransfersToView(&self) -> bool {
         self.SourceObject()
             .map(|object| {
+                if object.IsLayoutView() {
+                    return true;
+                }
                 let model = foundation::DynamicTo::<LayoutBoxModelObject>(object);
                 !model.is_null()
                     && (object.IsDocumentElement() || object.IsBody())

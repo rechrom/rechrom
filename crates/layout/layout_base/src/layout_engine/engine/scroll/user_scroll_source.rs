@@ -204,7 +204,7 @@ impl NativeUserScrollSource<'_> {
     pub fn Facts(&self) -> NativeUserScrollAreaFacts {
         let area = self.native.Area();
         let axes = area.ScrollableAxes();
-        let node = unsafe { area.GetLayoutBox().as_ref() }.and_then(|box_| box_.DOMNodeHandle());
+        let node = unsafe { area.GetLayoutBox().as_ref() }.and_then(|box_| box_.ScrollerNodeHandle());
         NativeUserScrollAreaFacts {
             node_id: node.map(dom_node::Node::Id),
             scroll_element_id: area.GetScrollElementId(),
@@ -430,7 +430,7 @@ impl NativeUserScrollSource<'_> {
             return None;
         }
         let node_id = unsafe { area.GetLayoutBox().as_ref() }
-            .and_then(|box_| box_.DOMNodeHandle())
+            .and_then(|box_| box_.ScrollerNodeHandle())
             .map(dom_node::Node::Id);
         let snap_target_notification = enqueue_scrollend
             .then(|| unsafe { &mut *self.native.AreaPointer() }.ScrollFinishedSnapTargets())
@@ -667,7 +667,7 @@ impl NativeUserScrollSource<'_> {
         let current = area.GetScrollOffset();
         if current != old {
             result.did_scroll = true;
-            if let Some(node) = unsafe { &*area.GetLayoutBox() }.DOMNodeHandle() {
+            if let Some(node) = unsafe { &*area.GetLayoutBox() }.ScrollerNodeHandle() {
                 result
                     .offsets
                     .push(crate::engine::scroll::scroll_source::NativeScrollOffset {

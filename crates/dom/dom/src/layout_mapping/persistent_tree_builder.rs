@@ -1676,8 +1676,8 @@ fn AppendSelectedChildren<'a>(
 /// Document::TopLayerElements order. Each ::backdrop is in the top layer
 /// right before its originating element (Element::SetAssociatedPseudoElement,
 /// element.cc:11028-11030), so its box directly precedes that element's box.
-/// Rechrom's LayoutView carries the document element, so `view` is the
-/// document element's box.
+/// `view` is the Document's LayoutView, the parent of the document element's
+/// box; a top-layer document element (fullscreen <html>) is attached here.
 fn AppendTopLayer(
     tree: &mut LayoutTreeBuilder<'_>,
     document: &Document,
@@ -1805,110 +1805,48 @@ pub fn AttachLayoutTree(
                 .copied()
                 .collect::<Vec<_>>(),
         );
-        let index = document
+        // Document::Initialize (document.cc:3298-3306) creates the LayoutView
+        // over the Document with StyleForViewport before, and independently
+        // of, any document element; Document::AttachLayoutTree then attaches
+        // the document element as the view's child through the ordinary
+        // LayoutTreeBuilderForElement path (ContainerNode::AttachLayoutTree
+        // over the Document's children), and the top layer after it.
+        // Synchronous geometry/scroll getters can enter this lifecycle while
+        // response bytes have not yet produced any HTML nodes: the view then
+        // has no child.
+        let view = CreateLayoutView(tree, document);
+        LayoutTreeBuilder::BeginElementLayoutTreeAttachment(unsafe { &mut *view });
+        let document_element = document
             .Node(document.Root())
             .Children()
             .iter()
             .copied()
             .find(|&i| document.Node(i).Type() == DOMNodeType::kElement);
-        // Blink creates the document's LayoutView before a document element
-        // exists. Synchronous geometry/scroll getters can enter this lifecycle
-        // while response bytes have not yet produced any HTML nodes.
-        let Some(index) = index else {
-            CreateLayoutView(tree, document);
-            return;
-        };
-        if document.DocumentType(document.Root())
-            == crate::persistent_document::DOMDocumentType::kSVG
-        {
-            // Document::Initialize cc:3298-3306 creates the view separately;
-            // SVGSVGElement creates its own LayoutSVGRoot below that view.
-            let view = CreateLayoutView(tree, document);
-            AppendSelectedChildren(
-                &mut tree,
-                document,
-                interaction,
-                document.Root(),
-                view,
-                None,
-                None,
-                &[index],
-            );
-            return;
+        LayoutTreeBuilder::SetDocumentElement(
+            unsafe { &mut *view },
+            document_element.map(|index| document.NodeHandle(index)),
+        );
+        if let Some(index) = document_element {
+            // A document element rendered in the top layer (a fullscreen
+            // <html>) is a LayoutView child in top-layer order, after its
+            // ::backdrop (LayoutTreeBuilderForElement::ParentLayoutObject and
+            // NextLayoutObject, layout_tree_builder.cc:70-88); AppendTopLayer
+            // places it.
+            if !document.IsRenderedInTopLayer(index) {
+                AppendSelectedChildren(
+                    &mut tree,
+                    document,
+                    interaction,
+                    document.Root(),
+                    view,
+                    None,
+                    None,
+                    &[index],
+                );
+            }
         }
-        let node = document.Node(index);
-        let Some(resolved) = document.ResolvedStyleFor(index) else {
-            CreateLayoutView(tree, document);
-            return;
-        };
-        if !resolved.generates_box {
-            CreateLayoutView(tree, document);
-            return;
-        }
-        let Some(source_style) = (unsafe { resolved.computed_style_owner.Get().as_ref() }) else {
-            CreateLayoutView(tree, document);
-            return;
-        };
-        let replaced_image_shader = None;
-        let root_resources = layout::values::StyleResourceBindings::FromParts(&replaced_image_shader);
-        let root = tree.CreateRootFromStyle(
-            node.Id(),
-            source_style,
-            &root_resources,
-            None,
-            node.Name().into(),
-        ) as *mut LayoutObject;
-        LayoutTreeBuilder::SetNode(unsafe { &mut *root }, document.NodeHandle(index));
-        LayoutTreeBuilder::BeginElementLayoutTreeAttachment(unsafe { &mut *root });
-        let mut first = resolved.first_letter.as_ref().and_then(|pseudo| {
-            FindFirstLetterCandidate(document, index, source_style).map(|candidate| {
-                FirstLetterInsertion {
-                    originating_index: index,
-                    originating_id: node.Id(),
-                    pseudo,
-                    candidate,
-                    consumed: false,
-                }
-            })
-        });
-        AppendOverscrollAreaParents(
-            &mut tree,
-            document,
-            interaction,
-            index,
-            root,
-        );
-        AppendPseudoElement(
-            &mut tree,
-            document,
-            index,
-            node.Id(),
-            root,
-            resolved.before.as_ref(),
-            true,
-            first.as_mut(),
-        );
-        AppendChildren(
-            &mut tree,
-            document,
-            interaction,
-            index,
-            root,
-            None,
-            first.as_mut(),
-        );
-        AppendPseudoElement(
-            &mut tree,
-            document,
-            index,
-            node.Id(),
-            root,
-            resolved.after.as_ref(),
-            false,
-            first.as_mut(),
-        );
-        AppendTopLayer(&mut tree, document, interaction, root);
-        LayoutTreeBuilder::FinishElementLayoutTreeAttachment(unsafe { &mut *root });
+        AppendTopLayer(&mut tree, document, interaction, view);
+        LayoutTreeBuilder::FinishElementLayoutTreeAttachment(unsafe { &mut *view });
     };
     // The projection borrows DOM style/metadata only during this callback.
     // Layout applies it synchronously to its owned source tree.
@@ -1991,6 +1929,15 @@ pub(super) fn RebuildLayoutTree(
     if state.layout_inputs_require_tree {
         return false;
     }
+    // The Document's own LayoutView (a viewport style its in-place SetStyle
+    // did not apply) has no element attachment root; only the
+    // whole-document attach re-creates or re-styles it.
+    let document_id = document.Node(document.Root()).Id();
+    if state.layout_tree_roots.contains(&document_id)
+        || state.layout_style_nodes.contains(&document_id)
+    {
+        return false;
+    }
     let mut select_trace = browser_tracing::span("layout", "DOM.SelectAttachmentRoots");
     select_trace.set("tree_roots", state.layout_tree_roots.len() as f64);
     select_trace.set("style_nodes", state.layout_style_nodes.len() as f64);
@@ -2063,7 +2010,13 @@ pub(super) fn RebuildLayoutTree(
             if document.IsRenderedInTopLayer(root) {
                 return false;
             }
-            let Some(parent_index) = document.FlatTreeParentElement(root) else {
+            // The document element's layout parent is the Document's
+            // LayoutView (Document::AttachLayoutTree), keyed by the
+            // Document node; Element::ReattachLayoutTree of <html> reattaches
+            // under it.
+            let Some(parent_index) = document.FlatTreeParentElement(root).or_else(|| {
+                (document.DocumentElement() == Some(root)).then(|| document.Root())
+            }) else {
                 return false;
             };
             // Element::ReattachLayoutTree: Layout detaches the root's

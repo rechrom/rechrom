@@ -445,13 +445,18 @@ impl<'a> LayoutPaintOutput<'a> {
     /// resident scroller in this result. This is what CullRectUpdater's
     /// HasScrolledEnough reads; no fragment walk is involved.
     pub fn ScrollerPaintCursor(&self, node_id: u64) -> Option<PaintFragmentCursor<'a>> {
-        let object = self.tree.GetLayoutObjectForNode(node_id)?;
+        // GetScrollerObjectForNode maps the document element's box to the
+        // LayoutView, its parent, which owns the viewport scroller.
+        let object = self.tree.GetScrollerObjectForNode(node_id)?;
+        if object.IsLayoutView() {
+            let root = self.PaintCursor();
+            return Some(root);
+        }
         let layout_box = DynamicTo::<LayoutBox>(object as *const LayoutObject);
         if unsafe { layout_box.as_ref() }.is_some_and(|box_| !box_.GetScrollableArea().is_null()) {
             return self.PaintCursor().ForLayoutObject(object);
         }
-        let root = self.PaintCursor();
-        (root.ViewNodeId() == node_id).then_some(root)
+        None
     }
 
     /// Node::GetLayoutObject: whether `node_id` has a resident LayoutObject.

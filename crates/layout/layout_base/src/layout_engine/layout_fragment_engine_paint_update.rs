@@ -197,7 +197,7 @@ impl LayoutEngine {
             let fragment = &*cursor;
             let mut committed = 0;
             if fragment.ViewScrollContainer().is_some()
-                && (changed.is_empty() || changed.contains(&fragment.ViewNodeId()))
+                && (changed.is_empty() || changed.contains(&fragment.ViewScrollerNodeId()))
                 && fragment
                     .paint
                     .SetLastCullRectUpdateScrollPosition(fragment.paint.ScrollOffset())

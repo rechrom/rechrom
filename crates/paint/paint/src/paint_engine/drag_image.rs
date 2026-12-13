@@ -91,8 +91,13 @@ impl PaintEngine {
                 let mut paint_context = PaintContext::WithEditing(&mut output, editing);
                 paint_context.BindForeignLayers(foreign_layers);
                 paint_context.BindPainterRegistry(painters);
-                // The documentElement's live `StyleRef().Opacity()`.
-                paint_context.SetDocumentElementIsInvisible(source.Style().Opacity() == 0.0);
+                // The documentElement's live `StyleRef().Opacity()`, reached
+                // through the source's LayoutView.
+                paint_context.SetDocumentElementIsInvisible(
+                    source
+                        .DocumentElementStyle()
+                        .is_some_and(|style| style.Opacity() == 0.0),
+                );
                 paint_context.SetNextPropertyId(next_property_id);
                 let context = RefCell::new(paint_context);
                 lifecycle.AdvanceTo(PaintLifecyclePhase::InPaint);
