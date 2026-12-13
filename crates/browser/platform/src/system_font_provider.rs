@@ -287,17 +287,55 @@ impl SystemFontProvider for BrowserSystemFontProvider {
             }
             _ => None,
         };
-        #[cfg(target_os = "linux")]
-        let hosts = self.platform.Query(&request.query, base);
-        #[cfg(target_os = "macos")]
-        let hosts = macos::Query(&request.query, base);
-        #[cfg(target_os = "windows")]
-        let hosts = self.platform.Query(&request.query, base);
-        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
-        let hosts: Vec<HostFace> = {
-            let _ = base;
-            Vec::new()
+        macro_rules! platform_query {
+            ($query:expr) => {{
+                #[cfg(target_os = "linux")]
+                let hosts = self.platform.Query($query, base);
+                #[cfg(target_os = "macos")]
+                let hosts = macos::Query($query, base);
+                #[cfg(target_os = "windows")]
+                let hosts = self.platform.Query($query, base);
+                #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+                let hosts: Vec<HostFace> = {
+                    let _ = ($query, base);
+                    Vec::new()
+                };
+                hosts
+            }};
+        }
+        // FontCache::GetFontData (font_cache.cc) looks a family up under
+        // AdjustFamilyNameToAvoidUnsupportedFonts, and FontPlatformDataCache::
+        // GetOrCreateFontPlatformData retries a missing family once under
+        // AlternateFamilyName (alternate_font_family.h). The face stays
+        // registered under the requested family.
+        let adjusted = match &request.query {
+            SystemFontQuery::MatchFamily { family, weight, italic, locale } => {
+                AdjustFamilyNameToAvoidUnsupportedFonts(family).map(|family| {
+                    SystemFontQuery::MatchFamily {
+                        family: family.to_owned(),
+                        weight: *weight,
+                        italic: *italic,
+                        locale: locale.clone(),
+                    }
+                })
+            }
+            _ => None,
         };
+        let query = adjusted.as_ref().unwrap_or(&request.query);
+        let mut hosts = platform_query!(query);
+        if hosts.is_empty() {
+            if let SystemFontQuery::MatchFamily { family, weight, italic, locale } = query {
+                if let Some(alternate) = AlternateFamilyName(family) {
+                    let alternate = SystemFontQuery::MatchFamily {
+                        family: alternate.to_owned(),
+                        weight: *weight,
+                        italic: *italic,
+                        locale: locale.clone(),
+                    };
+                    hosts = platform_query!(&alternate);
+                }
+            }
+        }
         let family = match &request.query {
             SystemFontQuery::MatchFamily { family, .. } => Some(family.as_str()),
             SystemFontQuery::MatchGeneric { generic, .. } => Some(generic.as_str()),
@@ -316,6 +354,46 @@ impl SystemFontProvider for BrowserSystemFontProvider {
                 })
                 .collect(),
         )
+    }
+}
+
+/// alternate_font_family.h AdjustFamilyNameToAvoidUnsupportedFonts: Windows
+/// maps its bitmap fonts (and Times) to their TrueType equivalents up front.
+/// None leaves the family unchanged.
+fn AdjustFamilyNameToAvoidUnsupportedFonts(family: &str) -> Option<&'static str> {
+    if !cfg!(target_os = "windows") {
+        return None;
+    }
+    if family.eq_ignore_ascii_case("Courier") {
+        Some("Courier New")
+    } else if family.eq_ignore_ascii_case("MS Sans Serif") {
+        Some("Microsoft Sans Serif")
+    } else if family.eq_ignore_ascii_case("MS Serif") || family.eq_ignore_ascii_case("Times") {
+        Some("Times New Roman")
+    } else {
+        None
+    }
+}
+
+/// alternate_font_family.h AlternateFamilyName: Courier <-> Courier New
+/// (Courier New -> Courier off Windows), Times <-> Times New Roman, Arial <->
+/// Helvetica.
+fn AlternateFamilyName(family: &str) -> Option<&'static str> {
+    let is = |name: &str| family.eq_ignore_ascii_case(name);
+    if is("Courier") {
+        Some("Courier New")
+    } else if !cfg!(target_os = "windows") && is("Courier New") {
+        Some("Courier")
+    } else if is("Times") {
+        Some("Times New Roman")
+    } else if is("Times New Roman") {
+        Some("Times")
+    } else if is("Arial") {
+        Some("Helvetica")
+    } else if is("Helvetica") {
+        Some("Arial")
+    } else {
+        None
     }
 }
 
