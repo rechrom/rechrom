@@ -38,6 +38,9 @@ pub(crate) struct SharedResourceLoad {
     fetcher_membership: Option<crate::fetcher_lifecycle::LoaderMembership>,
     cancellation_clients: Vec<Weak<dyn crate::ResourceCancellationClient>>,
     is_link_preload: bool,
+    /// ResourceFetcher's resource_timing_info_map_ entry of this load
+    /// (taken when the load finishes or fails).
+    timing: Option<crate::resource_timing::PendingResourceTimingInfo>,
 }
 
 static NEXT_RESOURCE_LOAD_IDENTITY: AtomicU64 = AtomicU64::new(1);
@@ -81,7 +84,18 @@ impl ResourceLoader {
             fetcher_membership: None,
             cancellation_clients: Vec::new(),
             is_link_preload: false,
+            timing: None,
         })))
+    }
+    /// ResourceFetcher::StorePerformanceTimingInitiatorInformation
+    /// (resource_fetcher.cc:1832-1844) for this load, before it starts.
+    pub(crate) fn StorePerformanceTimingInitiatorInformation(
+        &self,
+        reporter: &Rc<crate::resource_timing::ResourceTimingReporter>,
+        request: &URLRequest,
+    ) {
+        self.shared.borrow_mut().timing =
+            crate::resource_timing::PendingResourceTimingInfo::Store(reporter, request);
     }
     pub(crate) fn StartPrepared(&mut self, loader: &mut dyn URLLoader, request: &URLRequest) {
         assert_eq!(self.Status(), ResourceLoadStatus::kNotStarted);
@@ -150,6 +164,7 @@ impl ResourceLoader {
             fetcher_membership: None,
             cancellation_clients: Vec::new(),
             is_link_preload: false,
+            timing: None,
         })))
     }
 
@@ -366,7 +381,7 @@ impl ResourceLoader {
         if shared.status != ResourceLoadStatus::kLoading {
             return true;
         }
-        match shared
+        let response_end = match shared
             .operation
             .as_mut()
             .expect("loading operation exists")
@@ -377,18 +392,33 @@ impl ResourceLoader {
                 if let Some(info) = &shared.media_info {
                     info.ResponseReceived(&response);
                 }
+                let response_end = response.response_end;
                 shared.result.response = Some(response);
                 shared.status = ResourceLoadStatus::kComplete;
+                response_end
             }
             Err(error) => {
                 shared.result.error = error.to_string();
                 shared.status = ResourceLoadStatus::kFailed;
+                None
             }
-        }
+        };
+        let failed = shared.status == ResourceLoadStatus::kFailed;
+        let timing = shared.timing.take().zip(shared.request.clone());
         let operation = shared.operation.take();
         drop(shared);
         self.RemoveFetcherMembership();
         drop(operation);
+        // HandleLoaderFinish / HandleLoaderError (resource_fetcher.cc:
+        // 2628-2633, 2690-2700): the load's resource timing entry, ending
+        // at the network's response end when the transport recorded it.
+        if let Some((timing, request)) = timing {
+            timing.PopulateAndAdd(
+                &request,
+                response_end.unwrap_or_else(std::time::Instant::now),
+                failed,
+            );
+        }
         true
     }
 

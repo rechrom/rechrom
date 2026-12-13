@@ -67,6 +67,10 @@ pub use viewport_scroll::{ViewportScrollBehavior, ViewportScrollState};
 // The Page's observer targets door and the ResizeObserver step result
 // (`webapi_dom::observers`).
 pub use webapi_dom::doors::ObserverTargets;
+// The Page's scroll-into-view door request (Element.scrollIntoView /
+// scrollIntoViewIfNeeded, `webapi_dom::geometry_wrappers`).
+pub use webapi_dom::doors::ScrollIntoViewRequest;
+mod tree_scope_queries;
 /// Range::GetBorderAndTextQuads' layout sources, which the Page's range
 /// geometry door answers.
 pub use webapi_dom::doors::RangeQuadSource;

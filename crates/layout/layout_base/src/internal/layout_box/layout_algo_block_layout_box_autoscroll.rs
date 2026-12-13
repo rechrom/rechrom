@@ -38,10 +38,27 @@ impl ScrollAlignment {
         }
     }
     pub const fn CenterAlways() -> Self {
+        Self::Always(ScrollAlignmentBehavior::Center)
+    }
+    // scroll_alignment.cc:81-117 TopAlways / BottomAlways / LeftAlways /
+    // RightAlways: one behavior for the visible, hidden and partial cases.
+    pub const fn TopAlways() -> Self {
+        Self::Always(ScrollAlignmentBehavior::Top)
+    }
+    pub const fn BottomAlways() -> Self {
+        Self::Always(ScrollAlignmentBehavior::Bottom)
+    }
+    pub const fn LeftAlways() -> Self {
+        Self::Always(ScrollAlignmentBehavior::Left)
+    }
+    pub const fn RightAlways() -> Self {
+        Self::Always(ScrollAlignmentBehavior::Right)
+    }
+    const fn Always(behavior: ScrollAlignmentBehavior) -> Self {
         Self {
-            rect_visible: ScrollAlignmentBehavior::Center,
-            rect_hidden: ScrollAlignmentBehavior::Center,
-            rect_partial: ScrollAlignmentBehavior::Center,
+            rect_visible: behavior,
+            rect_hidden: behavior,
+            rect_partial: behavior,
         }
     }
 }

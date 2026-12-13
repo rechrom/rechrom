@@ -289,7 +289,8 @@ pub mod values {
     };
     pub use layout_base::engine::scroll::scroll_source::{
         NativeLayoutSnapPlan, NativeScrollFrameGeometry, NativeScrollResult,
-        NativeSnapAnimationState, ScrollAlignment, ScrollAlignmentBehavior, ScrollIntoViewParams,
+        NativeSnapAnimationState, ScrollAlignment, ScrollAlignmentBehavior, ScrollIntoViewOptions,
+        ScrollIntoViewParams, ScrollLogicalPosition,
     };
     pub use layout_base::engine::scroll::user_scroll_source::{
         NativeScrollCompletionMode, NativeScrollConsumption, NativeScrollFinishedPlan,

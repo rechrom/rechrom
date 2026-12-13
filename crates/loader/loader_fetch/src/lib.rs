@@ -22,7 +22,9 @@ mod raw_resource;
 mod text_track_resource;
 pub use text_track_resource::{TextTrackResource, TextTrackResourceClient};
 mod resource_loader;
+mod resource_timing;
 pub use raw_resource::{RawResource, RawResourceObserver};
+pub use resource_timing::{ResourceTimingContext, ResourceTimingInfo};
 
 pub use crate::decode::{DecodeEffect, DecodeMutation, DecodedImageResource, DecodedVideoFrame};
 pub use engine::{ResourceFetcher, ResourceMemoryDiagnostics};

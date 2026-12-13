@@ -303,6 +303,9 @@ impl ResourceFetcher {
         self.context_detached.store(true, Ordering::Release);
         self.active.set(false);
         self.raw_observer.borrow_mut().take();
+        // FrameFetchContext::AddResourceTiming returns early once the
+        // fetcher is detached (frame_fetch_context.cc:506-510).
+        self.resource_timing.SetContext(None);
         self.StopFetching()?;
         if !self.fetcher_loaders.IsEmpty() {
             assert!(

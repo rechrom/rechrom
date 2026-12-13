@@ -44,6 +44,11 @@
     [RuntimeCallStatsCounter=HTMLElementClick] void click();
     [CEReactions, Reflect] attribute DOMString accessKey;
 
+    // HTMLElement includes ElementContentEditable
+    // https://html.spec.whatwg.org/C/#contenteditable
+    [CEReactions, RaisesException=Setter] attribute DOMString contentEditable;
+    [ImplementedAs=isContentEditableForBinding] readonly attribute boolean isContentEditable;
+
     // webidl_codegen adaptation: the AttachInternalsOptions argument is
     // dropped (its members are behind runtime features Chromium does not
     // ship). The original line:

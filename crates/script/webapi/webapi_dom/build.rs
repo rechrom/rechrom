@@ -65,6 +65,16 @@ fn main() {
                 // viewport's scroll for the scrolling element) with the
                 // realm runtime's promise.
                 "scroll", "scrollTo", "scrollBy",
+                // Element.scrollIntoView (Promise<ScrollResult>) and
+                // scrollIntoViewIfNeeded: the facade runs
+                // `geometry_wrappers::PrepareScrollIntoView` over the
+                // Page's scroll-into-view door (Layout's
+                // ScrollRectToVisible).
+                "scrollIntoView", "scrollIntoViewIfNeeded",
+                // Element.checkVisibility (element.cc:13411-13498): the
+                // facade updates style through the Page's style door,
+                // then the DOM area reads the element's style chain.
+                "checkVisibility",
                 // element_fullscreen.idl (Promise<undefined>): the facade
                 // runs the DOM owner's fullscreen stack and settles the
                 // promise with the change event in a Window task.
@@ -419,12 +429,23 @@ fn main() {
         for binding in &mut bindings {
             match binding.interface {
                 "Element" => binding.host = Extend(binding.host, &["attributes"]),
+                // DocumentOrShadowRoot.elementFromPoint / elementsFromPoint
+                // (TreeScope::ElementFromPoint / ElementsFromPoint): the
+                // Page's hit-test door, retargeted by the DOM area.
                 "Document" => {
-                    binding.host =
-                        Extend(binding.host, &["fonts", "styleSheets", "adoptedStyleSheets"])
+                    binding.host = Extend(
+                        binding.host,
+                        &[
+                            "fonts", "styleSheets", "adoptedStyleSheets", "elementFromPoint",
+                            "elementsFromPoint",
+                        ],
+                    )
                 }
                 "ShadowRoot" => {
-                    binding.host = Extend(binding.host, &["styleSheets", "adoptedStyleSheets"])
+                    binding.host = Extend(
+                        binding.host,
+                        &["styleSheets", "adoptedStyleSheets", "elementFromPoint", "elementsFromPoint"],
+                    )
                 }
                 "Range" => binding.host = Extend(binding.host, &["createContextualFragment"]),
                 _ => {}

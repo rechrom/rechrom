@@ -122,6 +122,12 @@ pub struct DOMBindingsHost {
     /// Document::UpdateStyleAndLayout and answers each source's quads.
     pub read_range_geometry: Option<webapi_dom::doors::ReadRangeGeometry>,
     pub write_scroll: Option<webapi_dom::doors::WriteElementScroll>,
+    /// Element.scrollIntoView / scrollIntoViewIfNeeded: Page runs
+    /// UpdateStyleAndLayoutForNode, then Layout's ScrollRectToVisible.
+    pub scroll_into_view: Option<webapi_dom::doors::ScrollElementIntoView>,
+    /// DocumentOrShadowRoot.elementFromPoint / elementsFromPoint: Page
+    /// hit-tests the frame's LayoutView through Interaction.
+    pub hit_test_point: Option<webapi_dom::doors::HitTestPoint>,
     /// The Document's observer targets and IntersectionObserver
     /// environment (`webapi_dom::observers`), bound to the Window store's
     /// observer state.

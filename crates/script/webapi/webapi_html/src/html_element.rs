@@ -8,7 +8,7 @@
 
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use javascript::javascript_runtime::HostValue;
-use webapi_bindings::idl::{DOMString, IDLResult};
+use webapi_bindings::idl::{DOMString, IDLException, IDLResult};
 
 use crate::bindings::HTMLElementBinding;
 use crate::idl::{HTMLElementImpl, ShowPopoverOptions};
@@ -87,6 +87,44 @@ impl HTMLElementImpl for HTMLElementBinding<'_> {
     }
     fn setDir(&mut self, value: DOMString) -> IDLResult<()> {
         self.SetAttribute("dir", value)
+    }
+
+    // cpp: html_element.cc:1204-1215 contentEditable over
+    // contentEditableNormalized: a missing or invalid value is "inherit",
+    // the empty string "true".
+    fn contentEditable(&self) -> IDLResult<DOMString> {
+        let keyword = match self.AttributeText("contenteditable") {
+            None => "inherit",
+            Some(value) if value.is_empty() || value.eq_ignore_ascii_case("true") => "true",
+            Some(value) if value.eq_ignore_ascii_case("false") => "false",
+            Some(value) if value.eq_ignore_ascii_case("plaintext-only") => "plaintext-only",
+            Some(_) => "inherit",
+        };
+        Ok(DOMString::Text(keyword.into()))
+    }
+    // cpp: html_element.cc:1217-1235 setContentEditable.
+    fn setContentEditable(&mut self, value: DOMString) -> IDLResult<()> {
+        let text = value.ToText();
+        let lower = text.to_ascii_lowercase();
+        match lower.as_str() {
+            "true" | "false" | "plaintext-only" => {
+                self.SetAttribute("contenteditable", DOMString::Text(lower))
+            }
+            "inherit" if self.AttributeText("contenteditable").is_none() => Ok(()),
+            "inherit" => self.RemoveAttribute("contenteditable"),
+            _ => Err(IDLException::DOM(
+                "SyntaxError",
+                format!(
+                    "The value provided ('{text}') is not one of 'true', 'false', 'plaintext-only', or 'inherit'."
+                ),
+            )),
+        }
+    }
+    // cpp: html_element.cc:3666-3668 isContentEditableForBinding ->
+    // IsEditableOrEditingHost (html_element.cc:191-217), the DOM owner's
+    // attribute-based query.
+    fn isContentEditableForBinding(&self) -> IDLResult<bool> {
+        Ok(self.document.IsContentEditableForBinding(self.index))
     }
 
     // cpp: html_element.cc:1237-1285 hidden / setHidden.

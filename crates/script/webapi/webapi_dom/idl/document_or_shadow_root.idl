@@ -9,7 +9,8 @@
 // DOMSelection); the other members are commented out (their types are not
 // in this idl/ directory, ObservableArray is not supported, and
 // activeElement / styleSheets / fullscreenElement / adoptedStyleSheets stay
-// the DOM bootstrap's).
+// the DOM bootstrap's). elementFromPoint / elementsFromPoint are host
+// members of Document and ShadowRoot (the Page's hit-test door).
 
 // https://dom.spec.whatwg.org/#mixin-documentorshadowroot
 interface mixin DocumentOrShadowRoot {
@@ -23,8 +24,8 @@ interface mixin DocumentOrShadowRoot {
     [Measure] sequence<Animation> getAnimations();
     // CSSOM View Module
     // https://drafts.csswg.org/cssom-view/#extensions-to-the-document-interface
-    // [Measure] Element? elementFromPoint(double x, double y);
-    // [Measure] sequence<Element> elementsFromPoint(double x, double y);
+    [Measure] Element? elementFromPoint(double x, double y);
+    [Measure] sequence<Element> elementsFromPoint(double x, double y);
     readonly attribute Element? activeElement;
     [SameObject] readonly attribute StyleSheetList styleSheets;
     // PointerLock API

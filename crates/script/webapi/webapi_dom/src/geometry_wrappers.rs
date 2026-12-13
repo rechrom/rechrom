@@ -230,6 +230,111 @@ pub fn ElementScrollAttribute(
     }
 }
 
+/// The ScrollPromiseResolver's promise of a programmatic scroll that ran
+/// now: resolved with a ScrollResult {interrupted: false} in a task posted
+/// by `post_task` on the Window's host task queue (ResolvePromiseIfIdle).
+fn ResolvedScrollPromise(
+    post_task: Rc<dyn Fn(Box<dyn FnOnce(&mut dyn JavaScriptHostRuntime)>) -> bool>,
+) -> HostContinuation {
+    Box::new(move |runtime| {
+        let capability = match runtime.NewPromiseCapability() {
+            Ok(capability) => capability,
+            Err(exception) => {
+                return HostResult {
+                    exception: Some(exception),
+                    ..Default::default()
+                }
+            }
+        };
+        let resolve = capability.resolve;
+        post_task(Box::new(move |runtime| {
+            let _ = runtime.CallValue(
+                &HostValue::JavaScriptFunction(resolve),
+                &HostValue::default(),
+                &[HostValue::Record(vec![("interrupted".into(), HostValue::Boolean(false))])],
+            );
+        }));
+        value(capability.promise)
+    })
+}
+
+/// A V8ScrollLogicalPosition / V8ScrollBehavior member the generated
+/// dictionary conversion validated (`idlEnumValue`); an absent member is
+/// the dictionary default "auto".
+fn ScrollEnumMember(value: Option<&HostValue>) -> &'static str {
+    match value {
+        Some(HostValue::String(value)) => match value.as_str() {
+            "start" => "start",
+            "center" => "center",
+            "end" => "end",
+            "nearest" => "nearest",
+            "instant" => "instant",
+            "smooth" => "smooth",
+            _ => "auto",
+        },
+        _ => "auto",
+    }
+}
+
+/// Element.scrollIntoView / scrollIntoViewIfNeeded (generated host members
+/// of Element). scrollIntoView's `(ScrollIntoViewOptions or boolean) arg =
+/// {}` crosses as the union wire (is-dictionary, the primitive value, then
+/// the dictionary members behavior, block, container, inline); Element::
+/// scrollIntoView (element.cc:2270-2294) turns a boolean into block "start"
+/// (true) or "end" (false) with inline "nearest", then
+/// scrollIntoViewWithOptions runs the scroll now through the Page's door
+/// and returns the ScrollPromiseResolver's promise. The `container` member
+/// (ScrollIntoViewContainerNearest) is not translated: every ancestor
+/// scroller is scrolled. scrollIntoViewIfNeeded(optional boolean
+/// centerIfNeeded) defaults to true (element.h) and returns undefined.
+/// `None` for another member or a receiver that is not an element.
+pub fn PrepareScrollIntoView(
+    document: &RefCell<DOM>,
+    scroll_into_view: Option<&mut crate::doors::ScrollElementIntoView>,
+    post_task: Rc<dyn Fn(Box<dyn FnOnce(&mut dyn JavaScriptHostRuntime)>) -> bool>,
+    receiver: u64,
+    member: &str,
+    arguments: &[HostValue],
+) -> Option<HostContinuation> {
+    use crate::doors::ScrollIntoViewRequest;
+    let request = match member {
+        "scrollIntoView" => match arguments {
+            [HostValue::Boolean(false), HostValue::Boolean(align_to_top), ..] => {
+                ScrollIntoViewRequest::Options {
+                    block: if *align_to_top { "start" } else { "end" },
+                    inline: "nearest",
+                    behavior: "auto",
+                }
+            }
+            [HostValue::Boolean(true), _, behavior, block, _container, inline, ..] => {
+                ScrollIntoViewRequest::Options {
+                    block: ScrollEnumMember(Some(block)),
+                    inline: ScrollEnumMember(Some(inline)),
+                    behavior: ScrollEnumMember(Some(behavior)),
+                }
+            }
+            // The omitted optional argument: its default `{}`.
+            _ => ScrollIntoViewRequest::Options {
+                block: "auto",
+                inline: "auto",
+                behavior: "auto",
+            },
+        },
+        "scrollIntoViewIfNeeded" => ScrollIntoViewRequest::IfNeeded {
+            center_if_needed: !matches!(arguments.first(), Some(HostValue::Boolean(false))),
+        },
+        _ => return None,
+    };
+    let element = geometry::ElementFor(document, receiver)?;
+    if let Some(scroll_into_view) = scroll_into_view {
+        scroll_into_view(element, request);
+    }
+    if member == "scrollIntoViewIfNeeded" {
+        return Some(Box::new(|_| HostResult::default()));
+    }
+    Some(ResolvedScrollPromise(post_task))
+}
+
 /// Element.scroll / scrollTo / scrollBy (generated host members of
 /// Element): Element::scrollTo / scrollBy (element.cc:2899-2967) run the
 /// scroll now (`geometry`; the scrolling element's is the viewport's,

@@ -311,6 +311,15 @@ impl DocumentResourceFetcher {
     pub fn HasArchive(&self) -> bool {
         self.archive.is_some()
     }
+    /// The Document's FrameFetchContext for resource timing
+    /// (FrameFetchContext::AddResourceTiming, frame_fetch_context.cc:
+    /// 503-517), installed on this Document's ResourceFetcher.
+    pub fn SetResourceTimingContext(
+        &self,
+        context: Option<Rc<dyn loader::fetch::ResourceTimingContext>>,
+    ) {
+        self.engine.SetResourceTimingContext(context);
+    }
 
     /// Same execution-context policy used by every outgoing request. HTTP and
     /// meta-referrer producers update this ResourceFetcher owner in place.

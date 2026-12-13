@@ -277,6 +277,92 @@ pub(super) fn FrameWindowDOMHost(
                 rects
             })
         }),
+        // Element::scrollIntoViewWithOptions / scrollIntoViewIfNeeded
+        // (element.cc:2296-2385): Document::UpdateStyleAndLayoutForNode,
+        // nothing without a LayoutObject or a Page, then
+        // scroll_into_view_util::ScrollRectToVisible over the element's
+        // resident LayoutObject; the moved scrollers reach the frame's
+        // owners (scroll events, smooth requests, repaint).
+        scroll_into_view: Some({
+            let doc = doc.clone();
+            Box::new(move |element: dom::Element, request: webapi::dom_bindings::ScrollIntoViewRequest| {
+                let id = element.Id();
+                if !UpdateStyleAndLayoutForNode(&doc, id) {
+                    return;
+                }
+                let Some(frame) = doc.Frame() else {
+                    return;
+                };
+                if frame.Page().is_none() {
+                    return;
+                }
+                let result = doc
+                    .layout
+                    .borrow_mut()
+                    .ScrollMut()
+                    .NativeScrollSource(id)
+                    .map(|mut source| match request {
+                        webapi::dom_bindings::ScrollIntoViewRequest::Options {
+                            block,
+                            inline,
+                            behavior,
+                        } => source.ScrollIntoViewWithOptions(layout::values::ScrollIntoViewOptions {
+                            block: ScrollLogicalPositionFor(block),
+                            inline_position: ScrollLogicalPositionFor(inline),
+                            behavior: ScrollBehaviorFor(behavior),
+                        }),
+                        webapi::dom_bindings::ScrollIntoViewRequest::IfNeeded {
+                            center_if_needed,
+                        } => source.ScrollIntoViewIfNeeded(center_if_needed),
+                    });
+                if let Some(result) = result {
+                    frame.ApplyNativeScrollResult(&doc, result);
+                }
+            })
+        }),
+        // TreeScope::ElementFromPoint / ElementsFromPoint's hit test
+        // (tree_scope.cc:220-261, 422-436): an inactive Document or a point
+        // outside the layout viewport's visible content (excluding
+        // scrollbars, PointInFrameContentIfVisible after
+        // UpdateStyleAndLayout(kHitTest)) hits nothing; otherwise the
+        // frame's Interaction hit-tests its LayoutView at the point scaled
+        // by the frame's LayoutZoomFactor.
+        hit_test_point: Some({
+            let doc = doc.clone();
+            Box::new(move |x: f64, y: f64, list_based: bool| {
+                let lifecycle = {
+                    let owner = doc.document.borrow();
+                    let tree = owner.GetDocument();
+                    if !tree.IsActive() {
+                        return None;
+                    }
+                    tree.Lifecycle().clone()
+                };
+                let frame = doc.Frame()?;
+                // The update borrows the Document mutably: no Document
+                // borrow is held.
+                lifecycle.UpdateStyleAndLayout();
+                let zoom = FrameLayoutZoomFactor(&doc).max(f64::MIN_POSITIVE);
+                let (width, height) = {
+                    let _document_lease = LeaseLayoutDocument(&doc.document);
+                    doc.layout.borrow().Scroll().LayoutViewportVisibleContentSize()?
+                };
+                // gfx::ScaleToRoundedRect(visible, 1 / zoom).Contains(
+                // gfx::ToRoundedPoint(point)).
+                let (visible_width, visible_height) =
+                    ((width as f64 / zoom).round(), (height as f64 / zoom).round());
+                let (px, py) = (x.round(), y.round());
+                if !(px >= 0.0 && py >= 0.0 && px < visible_width && py < visible_height) {
+                    return None;
+                }
+                let page = frame.Page()?;
+                let binding = super::frame_view_host::FrameViewHost::Binding(&frame)?;
+                page.interaction_engine
+                    .HitTesting()
+                    .NodesAtPoint(&binding, layout::values::Offset { x, y }, list_based)
+                    .ok()
+            })
+        }),
         read_geometry: Some(Box::new(move |element: dom::Element| {
             let id = element.Id();
             if !UpdateStyleAndLayoutForNode(&doc, id) {
@@ -309,6 +395,29 @@ pub(super) fn FrameWindowDOMHost(
             rects
         })),
         ..Default::default()
+    }
+}
+
+/// V8ScrollLogicalPosition of a converted ScrollIntoViewOptions member.
+fn ScrollLogicalPositionFor(value: &str) -> layout::values::ScrollLogicalPosition {
+    use layout::values::ScrollLogicalPosition as Position;
+    match value {
+        "start" => Position::Start,
+        "center" => Position::Center,
+        "end" => Position::End,
+        "nearest" => Position::Nearest,
+        _ => Position::Auto,
+    }
+}
+
+/// scroll_into_view_util::CreateScrollIntoViewParams's behavior
+/// (scroll_into_view_util.cc:766-772): smooth and instant, else auto.
+fn ScrollBehaviorFor(value: &str) -> layout_style::style::scroll_enums::mojom::blink::ScrollBehavior {
+    use layout_style::style::scroll_enums::mojom::blink::ScrollBehavior;
+    match value {
+        "smooth" => ScrollBehavior::kSmooth,
+        "instant" => ScrollBehavior::kInstant,
+        _ => ScrollBehavior::kAuto,
     }
 }
 

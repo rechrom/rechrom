@@ -465,6 +465,18 @@ impl DOMJavaScriptBindings {
     pub(crate) fn BindPerformance(&self, timing: Rc<webapi_window::performance::WindowPerformanceTiming>) {
         self.window_store.BindPerformance(timing);
     }
+    /// Performance::AddResourceTiming (performance.cc:641-669) for a
+    /// document subresource load (its FrameFetchContext's report), in the
+    /// Window store's Performance; `start` / `end` are DOMHighResTimeStamps.
+    pub(crate) fn AddResourceTiming(&self, name: String, initiator_type: &str, start: f64, end: f64) {
+        webapi_window::window_members::WindowMembers::AddResourceTiming(
+            &*self.window_store,
+            name,
+            initiator_type,
+            start,
+            end,
+        );
+    }
     /// The task runner of the Performance observer delivery task
     /// (TaskType::kPerformanceTimeline: the Window's task source).
     pub(crate) fn BindPerformanceTimelineTaskRunner(

@@ -116,11 +116,28 @@ fn HitTestPreparedResident(
     query: &PreparedResidentCursorQuery<'_>,
     extra_flags: u32,
 ) -> Result<(ResidentCursorHitResult, CursorGap), ResidentCursorError> {
+    use interaction_hit_testing::core::layout::hit_test_request::RequestType;
+    HitTestPreparedResidentWithRequest(
+        document,
+        point,
+        query,
+        RequestType::kReadOnly as u32 | RequestType::kAllowChildFrameContent as u32 | extra_flags,
+    )
+}
+
+/// LayoutView::HitTest (layout_view.cc:123-174) from the root PaintLayer
+/// of a prepared resident query with the caller's whole HitTestRequest:
+/// `request_bits` are its RequestType flags.
+fn HitTestPreparedResidentWithRequest(
+    document: &crate::ownership::InteractionDocument,
+    point: layout::values::Offset,
+    query: &PreparedResidentCursorQuery<'_>,
+    request_bits: u32,
+) -> Result<(ResidentCursorHitResult, CursorGap), ResidentCursorError> {
     use foundation::{PhysicalOffset, PhysicalRect};
     use interaction_hit_testing::core::{
         layout::{
             hit_test_location::HitTestLocation,
-            hit_test_request::RequestType,
             hit_test_result::{HitTestResult, HitTestResultRequest},
         },
         paint::paint_layer_hit_test,
@@ -173,10 +190,7 @@ fn HitTestPreparedResident(
     let location = HitTestLocation::FromPhysicalOffset(CSSPoint(query.fragments, point));
     // Source: event_handler.cc:525-535 (read-only cursor query),
     // paint_layer.cc:1039-1094, event_handler.cc:573-854 (selection).
-    let request = HitTestResultRequest::<()>::new(
-        RequestType::kReadOnly as u32 | RequestType::kAllowChildFrameContent as u32 | extra_flags,
-        None,
-    );
+    let request = HitTestResultRequest::<()>::new(request_bits, None);
     let mut result = HitTestResult::new(&request, &location);
     let area = PhysicalRect::new(PhysicalOffset::default(), query.fragments.Cursor().Size());
     paint_layer_hit_test::HitTest(&layer, &location, &mut result, &area);
@@ -330,6 +344,33 @@ pub fn QueryPreparedResidentHitNode(
 ) -> Result<Option<dom::Node>, ResidentCursorError> {
     let (result, _) = HitTestPreparedResident(document, point, &query, 0)?;
     Ok(result.InnerNode().cloned())
+}
+
+/// TreeScope's LayoutView::HitTest (tree_scope.cc:246-261, 268-271,
+/// 422-436): the frame's own content only (no kAllowChildFrameContent),
+/// with HitTestRequest::kReadOnly | kActive, plus kListBased |
+/// kPenetratingList for ElementsFromPoint. The hit nodes' ids: the
+/// InnerNode, or the list-based result in its order.
+pub fn QueryPreparedResidentPointNodes(
+    document: &crate::ownership::InteractionDocument,
+    point: layout::values::Offset,
+    query: PreparedResidentCursorQuery<'_>,
+    list_based: bool,
+) -> Result<Vec<u64>, ResidentCursorError> {
+    use interaction_hit_testing::core::layout::hit_test_request::RequestType;
+    let mut request = RequestType::kReadOnly as u32 | RequestType::kActive as u32;
+    if list_based {
+        request |= RequestType::kListBased as u32 | RequestType::kPenetratingList as u32;
+    }
+    let (result, _) = HitTestPreparedResidentWithRequest(document, point, &query, request)?;
+    let ids: Vec<u64> = if list_based {
+        let list = result.ListBasedTestResult();
+        let ids: Vec<u64> = list.iter().map(|node| node.Id()).collect();
+        ids
+    } else {
+        result.InnerNode().map(|node| node.Id()).into_iter().collect()
+    };
+    Ok(ids)
 }
 
 /// WebFrameWidgetImpl::ComputeBlockBound, cc:616-651. Uses the same source

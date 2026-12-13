@@ -73,6 +73,12 @@ impl FrameDocument {
         _frame: &Rc<LocalFrame>,
         resources: Rc<DocumentResourceFetcher>,
     ) {
+        // FrameFetchContext::AddResourceTiming (frame_fetch_context.cc:
+        // 503-517): the Document's finished subresource loads reach its
+        // Window's Performance.
+        resources.SetResourceTimingContext(Some(Rc::new(FrameResourceTimingContext {
+            document: Rc::downgrade(self),
+        })));
         let receiver = Rc::downgrade(self);
         resources.SetStyleSheetReceiver(Rc::new(move |document, sheet| {
             let effects = DocumentEngine::AppendStyleSheetTo(document, sheet);
@@ -350,6 +356,29 @@ impl DocumentResourceFetcherClient for LayoutResourceClient {
     }
     fn DispatchStyleSheetEvent(&mut self, _: u64, _: String, _: bool) {
         unreachable!("font completion cannot dispatch a stylesheet event");
+    }
+}
+
+/// A frame Document's FrameFetchContext for resource timing
+/// (FrameFetchContext::AddResourceTiming, frame_fetch_context.cc:503-517):
+/// `DOMWindowPerformance::performance(*document_->domWindow())->
+/// AddResourceTiming(info, initiator_type)` on the Document's current
+/// Window. A Document without a Window (or gone) reports nothing.
+struct FrameResourceTimingContext {
+    document: Weak<FrameDocument>,
+}
+
+impl loader::fetch::ResourceTimingContext for FrameResourceTimingContext {
+    fn AddResourceTiming(&self, info: loader::fetch::ResourceTimingInfo, initiator_type: &str) {
+        let Some(window) = self.document.upgrade().and_then(|document| document.Window()) else {
+            return;
+        };
+        window.web_api.AddResourceTiming(
+            info.name,
+            initiator_type,
+            info.start_time,
+            info.response_end,
+        );
     }
 }
 

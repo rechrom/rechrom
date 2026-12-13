@@ -439,6 +439,30 @@ impl WebApiEngine {
         }
     }
 
+    /// DOMWindowPerformance::performance(window)->AddResourceTiming
+    /// (frame_fetch_context.cc:503-517 → performance.cc:641-669): a finished
+    /// subresource load of the Window's Document, reported by its
+    /// FrameFetchContext, becomes a PerformanceResourceTiming entry with
+    /// its start and response end on the Window's time origin. A report
+    /// arriving while the bindings are lent to a running host call is
+    /// dropped instead of re-entering them.
+    pub fn AddResourceTiming(
+        &self,
+        name: String,
+        initiator_type: &str,
+        start_time: Instant,
+        response_end: Instant,
+    ) {
+        let (Ok(window), Ok(dom)) = (self.window.try_borrow(), self.dom.try_borrow()) else {
+            return;
+        };
+        let timing = window.PerformanceTiming();
+        let start = timing.MonotonicTimeToDOMHighResTimeStamp(start_time);
+        let end = timing.MonotonicTimeToDOMHighResTimeStamp(response_end);
+        drop(window);
+        dom.AddResourceTiming(name, initiator_type, start, end.max(start));
+    }
+
     /// MediaQueryMatcher::MediaFeaturesChanged over the Window's current
     /// media values.
     fn MediaFeaturesChanged(&self) {
