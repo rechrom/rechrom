@@ -115,7 +115,15 @@ impl DocumentFocusDelegates<'_> {
         })
         .unwrap_or(false)
     }
+    // Element::IsFocusable (element.cc, IsFocusableStyle with
+    // UpdateBehavior::kStyleAndLayout) brings the element's style and layout
+    // tree up to date first. Here the LayoutObject fact is the resident
+    // layout result, so the node's layout is brought up to date as
+    // DocumentFocus::IsFocusable does; otherwise a subtree just shown (a
+    // dialog opened by showModal, then searched by SetFocusForDialog) reads
+    // as having no LayoutObject and nothing in it is focusable.
     pub fn IsFocusable(&self, node: u64) -> bool {
+        self.focus.lifecycle.UpdateStyleAndLayoutForNode(node);
         self.focus.WithFocusability(|document, focus| {
             document
                 .FindNodeById(node)

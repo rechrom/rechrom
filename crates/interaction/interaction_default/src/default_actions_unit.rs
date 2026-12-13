@@ -134,6 +134,14 @@ pub trait DefaultActionsHost {
     fn BeginEventQueueScope(&self) -> EventQueueScope<'_>;
     /// HTMLDialogElement::close(result) for a dialog-method form submission.
     fn CloseDialog(&self, dialog: u64, result: Rc<[u16]>);
+    /// popover->HandleCommandInternal(*this, action) for a popovertarget
+    /// invoker's DOMActivate (html_form_control_element.cc:437-490).
+    fn HandlePopoverInvokerCommand(
+        &self,
+        popover: u64,
+        invoker: u64,
+        action: crate::core::html::popover_lifecycle::PopoverTriggerAction,
+    );
     /// Document::SetReadyState's readystatechange dispatch on the frame's
     /// Document (document.cc), which FrameLoader::CancelParsing runs while
     /// preparing a form navigation.

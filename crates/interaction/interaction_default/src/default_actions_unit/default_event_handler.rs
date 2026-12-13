@@ -78,6 +78,74 @@ impl SearchCancelHost<'_, '_> {
     }
 }
 
+/// HTMLFormControlElement::DefaultEventHandler's popover-invoker tail
+/// (html_form_control_element.cc:437-490): a DOMActivate not yet handled on
+/// a valid popover trigger (IsValidPopoverTrigger, cc:392-399) runs its
+/// popovertarget's HandleCommandInternal with the popovertargetaction
+/// (popoverTargetElement, cc:406-435), unless the activation came from
+/// inside that popover nested in the invoker (cc:448-455).
+pub(crate) fn HandleFormControlPopoverTarget(
+    context: &InputTypeContext<'_>,
+    node: u64,
+    event: &DefaultEvent<'_>,
+) {
+    use crate::core::html::popover_lifecycle::PopoverTriggerAction;
+    use dom::persistent_document::DOMInputType;
+    if event.DefaultHandled() || !event.IsType("DOMActivate") {
+        return;
+    }
+    let raw_target = event.TargetNodeId();
+    let target = ReadNode(&context.document, node, |document, element, index| {
+        // SupportsPopoverTriggering: HTMLButtonElement, and the button-like
+        // input types (button, submit, reset, image).
+        let supports = element.IsHTMLElement("button")
+            || (element.IsHTMLElement("input")
+                && matches!(
+                    document.InputType(index),
+                    Some(
+                        DOMInputType::kButton
+                            | DOMInputType::kSubmit
+                            | DOMInputType::kReset
+                            | DOMInputType::kImage
+                    )
+                ));
+        if !document.IsInTreeScope(index) || !supports || document.IsDisabledFormControl(index) {
+            return None;
+        }
+        // !(Form() && IsSuccessfulSubmitButton()).
+        if document.FormOwner(index).is_some() && document.CanBeSuccessfulSubmitButton(index) {
+            return None;
+        }
+        let popover = document.GetElementAttributeResolvingReferenceTarget(index, "popovertarget")?;
+        // DynamicTo<HTMLElement> + IsPopover(); the popover owner re-checks
+        // the parsed popover type before acting.
+        if document.Node(popover).Namespace() != dom::persistent_document::DOMNamespace::kHTML
+            || document.Node(popover).FindAttribute("popover").is_none()
+        {
+            return None;
+        }
+        let action = match element
+            .FindAttribute("popovertargetaction")
+            .map(|attribute| attribute.value.to_ascii_lowercase())
+            .as_deref()
+        {
+            Some("show") => PopoverTriggerAction::Show,
+            Some("hide") => PopoverTriggerAction::Hide,
+            _ => PopoverTriggerAction::Toggle,
+        };
+        let nested = document.FindNodeById(raw_target).is_some_and(|raw| {
+            popover != index
+                && document.IsShadowIncludingInclusiveAncestor(index, popover)
+                && document.IsShadowIncludingInclusiveAncestor(popover, raw)
+        });
+        (!nested).then(|| (document.Node(popover).Id(), action))
+    })
+    .flatten();
+    if let Some((popover, action)) = target {
+        context.host.HandlePopoverInvokerCommand(popover, node, action);
+    }
+}
+
 /// What Node::PreDispatchEventHandler handed EventDispatcher for one
 /// dispatch: for an HTMLInputElement, its InputTypeView (whose
 /// is_in_click_handler_ spans the pair) and the ClickHandlingState
@@ -247,6 +315,12 @@ impl<'a> DefaultEventHandler<'a> {
                     if event.DefaultHandled() {
                         return;
                     }
+                    // html_summary_element.cc:198-200: a main summary's
+                    // Enter keypress / Space keyup dispatch the simulated
+                    // click whose DOMActivate toggles its details.
+                    if button::HandleKeyboardActivation(&self.context, node, event) {
+                        return;
+                    }
                 }
             }
             HTMLElementClass::Label => {
@@ -274,7 +348,12 @@ impl<'a> DefaultEventHandler<'a> {
                     return;
                 }
                 match class {
-                    HTMLElementClass::Input => self.InputElement(node).DefaultEventHandler(event),
+                    HTMLElementClass::Input => {
+                        self.InputElement(node).DefaultEventHandler(event);
+                        // HTMLInputElement::DefaultEventHandler's tail reaches
+                        // HTMLFormControlElement::DefaultEventHandler.
+                        HandleFormControlPopoverTarget(&self.context, node, event);
+                    }
                     HTMLElementClass::Button => {
                         button::HandleDefaultEvent(&self.context, node, event)
                     }

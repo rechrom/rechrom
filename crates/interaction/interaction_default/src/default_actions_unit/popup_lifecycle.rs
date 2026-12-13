@@ -2386,6 +2386,17 @@ impl PopupLifecycle<'_> {
         }
     }
 
+    /// HTMLElement::HandleCommandInternal(invoker, command) for the popover
+    /// target of a popovertarget invoker (html_form_control_element.cc:487).
+    pub fn HandlePopoverInvokerCommand(
+        &self,
+        popover: u64,
+        invoker: u64,
+        action: popover_lifecycle::PopoverTriggerAction,
+    ) -> Result<(), PointerDomError> {
+        popover_lifecycle::HandlePopoverInvokerCommand(self, popover, invoker, action)
+    }
+
     /// Form method=dialog invokes close(), without a cancel event, and preserves
     /// the submitter's exact DOMString as returnValue.
     pub fn CloseDialogForForm(&self, node: u64, result: &[u16]) {

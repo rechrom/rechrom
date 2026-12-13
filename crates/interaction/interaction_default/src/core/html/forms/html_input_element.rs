@@ -152,23 +152,18 @@ impl<'a> HTMLInputElement<'a> {
             .unwrap_or_default()
     }
 
-    // Element::IsActive / SetActive: the Document's active (pressed) element.
+    // Element::IsActive / SetActive (element.h, element.cc:13146-13193): the
+    // element's UserActionElementSet flag, not Document::active_element_
+    // (the pointer active chain a hover recompute clears).
     pub fn IsActive(&self) -> bool {
-        self.context
-            .interaction_state
-            .borrow()
-            .active_element
-            .is_some_and(|element| element.Id() == self.node)
+        self.Read(|document, index| document.IsElementActive(index))
+            .unwrap_or(false)
     }
     pub fn SetActive(&self, active: bool) {
-        let Some(element) = self.context.Element(self.node) else {
-            return;
-        };
-        let mut state = self.context.interaction_state.borrow_mut();
-        if active {
-            state.active_element = Some(element);
-        } else if state.active_element == Some(element) {
-            state.active_element = None;
+        let mut document = self.context.document.borrow_mut();
+        let document = document.GetDocumentMut();
+        if let Some(index) = document.FindNodeById(self.node) {
+            document.SetElementActive(index, active);
         }
     }
     /// HTMLElement::DispatchSimulatedClick(underlying_event).

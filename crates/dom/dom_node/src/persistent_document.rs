@@ -7167,7 +7167,7 @@ impl PersistentDocument {
         if lifecycle_change.namespace.is_empty() && lifecycle_change.name == "hidden" {
             self.RecordFragmentAnchorContentChanged();
         }
-        self.DetailsOpenAttributeChanged(element, &lifecycle_change);
+        let details_closes_others = self.DetailsOpenAttributeChanged(element, &lifecycle_change);
         self.attribute_lifecycle.Record(lifecycle_change);
         if id_changed {
             self.UpdateElementIdInTreeScope(
@@ -7277,6 +7277,9 @@ impl PersistentDocument {
         self.RecordSiblingSensitivity(element, false);
         self.RecordDescendantSensitivity(element, descendant_sensitive_before);
         self.SynchronizeAllElementInternals();
+        if details_closes_others {
+            self.DetailsCloseOtherElementsInNameGroup(element);
+        }
     }
 
     // cpp: dom/document.cc:238-247

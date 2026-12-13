@@ -172,20 +172,39 @@ impl PersistentDocument {
     // content-visibility follows the attribute. The toggle event and its
     // pending-event coalescing are queued by Interaction's popup lifecycle
     // from the same recorded AttributeChange.
+    //
+    // Returns whether the opened element must close the other details of its
+    // name group (html_details_element.cc:193-213): it was opened directly
+    // and has a non-empty name. The caller closes them through
+    // DetailsCloseOtherElementsInNameGroup after recording this change, so
+    // this element's toggle task is queued before theirs, as the source posts
+    // it (cc:177-183) before closing the others.
     pub(super) fn DetailsOpenAttributeChanged(
         &mut self,
         element: usize,
         change: &crate::attribute_lifecycle::AttributeChange,
-    ) {
+    ) -> bool {
         if !change.namespace.is_empty() || change.name != "open" {
-            return;
+            return false;
+        }
+        if !matches!(
+            self.arena[element].class,
+            super::editing_node::DOMNodeClass::HTMLDetailsElement(_)
+        ) {
+            return false;
         }
         let is_open = change.new_value.is_some();
         if is_open == change.old_value.is_some() {
-            return;
+            return false;
         }
+        let closes_others = is_open
+            && change.reason == crate::attribute_lifecycle::AttributeModificationReason::Directly
+            && self
+                .Node(element)
+                .FindAttribute("name")
+                .is_some_and(|name| !name.value.is_empty());
         let Some(content) = self.DetailsContentSlot(element) else {
-            return;
+            return closes_others;
         };
         self.SetAttribute(
             content,
@@ -203,6 +222,43 @@ impl PersistentDocument {
         );
         if !is_open {
             self.SetIsDetailsSlotElement(content);
+        }
+        closes_others
+    }
+    // html_details_element.cc:202-213 with OtherElementsInNameGroup
+    // (cc:275-290): every other details of the same name in the element's
+    // tree, in tree order, has its open attribute removed.
+    pub(super) fn DetailsCloseOtherElementsInNameGroup(&mut self, element: usize) {
+        let Some(name) = self
+            .Node(element)
+            .FindAttribute("name")
+            .map(|name| name.value.clone())
+            .filter(|name| !name.is_empty())
+        else {
+            return;
+        };
+        let mut others = Vec::new();
+        let mut pending = vec![self.TreeRoot(element)];
+        while let Some(node) = pending.pop() {
+            if node != element
+                && matches!(
+                    self.arena[node].class,
+                    super::editing_node::DOMNodeClass::HTMLDetailsElement(_)
+                )
+                && self
+                    .Node(node)
+                    .FindAttribute("name")
+                    .is_some_and(|other| other.value == name)
+            {
+                others.push(node);
+            }
+            pending.extend(self.Node(node).Children().iter().rev().copied());
+        }
+        for other in others {
+            // other_details->setAttribute(kOpenAttr, g_null_atom).
+            if self.Node(other).FindAttribute("open").is_some() {
+                self.RemoveAttribute(other, "open", "");
+            }
         }
     }
     pub fn DetailsContentSlot(&self, element: usize) -> Option<usize> {
