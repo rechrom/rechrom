@@ -48,6 +48,11 @@ fn WithResidentQuery<T>(
     let fragments = layout::result::PaintFragmentCursor::TryFromHandle(retained.Handle())
         .ok_or(ResidentCursorError::PrePaintNotReady)?;
     let child_frames = interaction_hit_testing::frame::FrameTreeChildFrames { tree: view.tree };
+    // LayoutSVGShape::NodeAtPoint reads the SVG paint servers, clips and
+    // filters of the resident tree (SVGResources::GetClient): hold the
+    // resource-tree lease for every resident query (elementFromPoint,
+    // block bounds), as the pointer hit test and Paint do.
+    let _svg_resources = view.layout.Pointer().SVGResourceQueryScope();
     read(PreparedResidentCursorQuery {
         layout: output,
         fragments,
