@@ -71,6 +71,10 @@ pub const KNOWN: &[(&str, &[Position], Use)] = &[
     // (Blink IDLExtendedAttributes.md; HTMLCanvasElement.getContext's
     // CanvasContextCreationAttributesModule).
     ("PermissiveDictionaryConversion", &[P::Dictionary], Use::Applied),
+    // Metadata: Blink's bind_gen lets the dictionary's native class be
+    // converted back to a V8 object (DOMPointInit); the wire always builds
+    // the dictionary's Record.
+    ("ConvertibleToObject", &[P::Dictionary], Use::Metadata),
     // Metadata: behaviour outside the dispatch.
     ("Affects", &[P::Member], Use::Metadata),
     ("CallWith", &[P::Member], Use::Metadata),

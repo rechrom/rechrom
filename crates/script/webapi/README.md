@@ -268,6 +268,20 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   toJSON are the generated members, NaN-safe edges, a rect with zero
   width or height is empty for the union, `item()` and indices return
   the same DOMRect object.
+  Geometry, matrices and points: `idl/` adds Chromium core/geometry's
+  dom_matrix_read_only, dom_matrix, dom_matrix_init, dom_matrix_2d_init,
+  dom_point_read_only, dom_point and dom_point_init `.idl` files.
+  DOMMatrixReadOnly / DOMMatrix (`dom_matrix`: a `gfx::Transform` and the
+  is2D flag, as Blink's `matrix_` / `is2d_`) and DOMPointReadOnly /
+  DOMPoint (`dom_point`) are further `geometry::GeometryObject` wrappers of
+  the Window's store; the readonly operations copy into a new DOMMatrix
+  and run the *Self operation on it, the *Self operations return the same
+  wrapper. The DOMString constructor and setMatrixValue parse the
+  <transform-list> in `dom_matrix::transform_list` (literal arguments
+  only; math functions are a SyntaxError until Style exposes a single
+  value parse of `transform`). The generator installs [LegacyWindowAlias]
+  globals (WebKitCSSMatrix) and rethrows a [RaisesException] stringifier's
+  DOMException.
   Wave B2 (DOMTokenList): `idl/dom_token_list.idl` is bound natively
   (`dom_token_list`: the token set is the live attribute's
   SpaceSplitString, each update step one setAttribute mutation the facade

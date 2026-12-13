@@ -297,7 +297,7 @@ impl Emitter<'_> {
                     "iterable" => interface.members.iter().any(|m| matches!(m, Member::Iterable { .. })),
                     name if interface.factory.as_ref().is_some_and(|f| f.name == name) => true,
                     "toString" => interface.members.iter().any(|m| match m {
-                        Member::Stringifier => true,
+                        Member::Stringifier { .. } => true,
                         Member::Attribute(a) => a.stringifier,
                         Member::Operation(o) => o.stringifier || o.name == "toString",
                         _ => false,
@@ -933,10 +933,15 @@ impl Emitter<'_> {
 
         let (operations, constructors) = Self::Groups(interface);
         let mut stringifier = false;
+        // [RaisesException] on `stringifier;` (DOMMatrixReadOnly).
+        let mut stringifier_raises = false;
         let mut iterable = None;
         for member in &interface.members {
             match member {
-                Member::Stringifier => stringifier = true,
+                Member::Stringifier { raises } => {
+                    stringifier = true;
+                    stringifier_raises = *raises;
+                }
                 Member::Iterable { key, value } => {
                     iterable = Some(if key.is_some() { "Pair" } else { "Value" });
                     // Web IDL 3.7.9 iterable declarations (Blink bind_gen
@@ -1102,7 +1107,7 @@ impl Emitter<'_> {
             let _ = writeln!(trait_methods, "    /// `stringifier`\n    fn stringifier(&mut self) -> R::IDLResult<R::DOMString>;");
             let _ = writeln!(
                 helpers,
-                "{ALLOW}\nfn {name}_stringifier(imp: &mut dyn {name}Impl) -> R::IDLResult<R::HostResult> {{\n    Ok(R::Finish(imp.stringifier(), false))\n}}"
+                "{ALLOW}\nfn {name}_stringifier(imp: &mut dyn {name}Impl) -> R::IDLResult<R::HostResult> {{\n    Ok(R::Finish(imp.stringifier(), {stringifier_raises}))\n}}"
             );
             let _ = writeln!(arms, "        (R::IDLOperation::Call, \"toString\") => {name}_stringifier(imp),");
         }
