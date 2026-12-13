@@ -110,6 +110,7 @@ const GLOBAL_NAMES: &[&str] = &[
     "self",
     "parent",
     "top",
+    "frameElement",
     "addEventListener",
     "removeEventListener",
     "dispatchEvent",

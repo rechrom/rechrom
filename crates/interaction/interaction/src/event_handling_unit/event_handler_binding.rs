@@ -98,9 +98,10 @@ use crate::{
     event_dispatch_unit::dispatcher::{DispatchEventResult, EventDispatcher},
 };
 use crate::event_handling_unit::event_handler_frame::{
-    PageEventHandlerFrame, PageEventHandlerFrameOwners,
+    PageEventHandlerFrame, PageEventHandlerFrameOwners, PageEventHandlerSubframe,
     RequiredEventHandlerPort,
 };
+use crate::event_dispatch_unit::dispatcher::{EventTargetRef, SubframeWheelRequest};
 use crate::core::frame::web_frame_widget_impl::{
     FocusedPluginKeyboardState, WidgetKeyboardContext, WidgetKeyboardState,
 };
@@ -205,7 +206,14 @@ impl From<RequiredEventHandlerPort> for InteractionError {
 pub(crate) struct WheelInput<'scope> {
     dispatcher: EventDispatcher<'scope, 'scope>,
     routing: Rc<interaction_scrolling::core::input::event_handler::EventHandlerScrollRouting>,
+    /// The local root's resident fragment loan; None for a child frame,
+    /// whose MouseWheelEventManager hit tests its own LayoutView.
     fragments: Option<InteractionFragmentSource<'scope>>,
+    /// The input's turn, which binds a child LocalFrame's EventHandler.
+    registry: std::rc::Weak<BindingRegistry<'scope>>,
+    /// The frame's place in its Page's frame tree
+    /// (EventHandlingUtil::SubframeForTargetNode).
+    domain: PageEventHandlerFrameDomain,
 }
 impl WheelInput<'_> {
     pub(crate) fn HandleWheelEvent(
@@ -213,19 +221,62 @@ impl WheelInput<'_> {
         event: &WebMouseWheelEvent,
         _: &WheelEvent,
     ) -> Result<WebInputEventResult, InteractionError> {
+        self.Handle(event)
+    }
+
+    /// EventHandler::HandleWheelEvent (event_handler.cc:1671-1674) of this
+    /// frame: its MouseWheelEventManager, which routes a target owning a
+    /// local child frame to that frame's EventHandler.
+    fn Handle(&self, event: &WebMouseWheelEvent) -> Result<WebInputEventResult, InteractionError> {
         let (_, input) = self
             .dispatcher
             .DispatchNativeWheelEventWithResult(
                 self.routing.GetMouseWheelEventManager(),
                 event,
-                self.fragments.ok_or_else(|| {
-                    InteractionError::SourceInput(
-                        "wheel requires the current resident fragment loan".into(),
-                    )
-                })?,
+                self.fragments,
+                &|target, request| self.Subframe(target, request),
             )
             .map_err(|error| InteractionError::SourceInput(format!("{error:?}")))?;
         Ok(input)
+    }
+
+    /// event_handling_util::SubframeForTargetNode(target)
+    /// (event_handling_util.cc:47-63), then the request on the child
+    /// LocalFrame's EventHandler (mouse_wheel_event_manager.cc:81-85,
+    /// 167-171). A child's failure fails the input at its end.
+    fn Subframe(
+        &self,
+        target: &EventTargetRef,
+        request: SubframeWheelRequest<'_>,
+    ) -> Option<WebInputEventResult> {
+        let node = {
+            let owner = self.dispatcher.document.borrow();
+            let document = owner.GetDocument();
+            document.NodeHandle(target.ToNode()?.Index(document)?)
+        };
+        let PageEventHandlerSubframe::Local(identity) = self.domain.SubframeForNode(&node) else {
+            return None;
+        };
+        let registry = self.registry.upgrade()?;
+        let child = match registry.Bind(&identity) {
+            Ok(child) => child,
+            Err(error) => {
+                registry.error.borrow_mut().get_or_insert(error);
+                return Some(WebInputEventResult::kNotHandled);
+            }
+        };
+        match request {
+            SubframeWheelRequest::HandleWheelEvent(event) => {
+                Some(child.wheel.Handle(event).unwrap_or_else(|error| {
+                    registry.error.borrow_mut().get_or_insert(error);
+                    WebInputEventResult::kNotHandled
+                }))
+            }
+            SubframeWheelRequest::ClearWheelTarget => {
+                child.wheel.routing.GetMouseWheelEventManager().Clear();
+                Some(WebInputEventResult::kNotHandled)
+            }
+        }
     }
 }
 
@@ -246,6 +297,8 @@ pub struct BoundFrame<'scope> {
     frame: Rc<PageEventHandlerFrame>,
     handler: Rc<EventHandler>,
     input: NativeInteraction<'scope>,
+    /// The frame's EventHandler::HandleWheelEvent entry for this input.
+    wheel: Rc<WheelInput<'scope>>,
     completion: Rc<Completion>,
     /// The frame's dispatcher bound to this input.
     dispatcher: EventDispatcher<'scope, 'scope>,
@@ -398,10 +451,18 @@ impl<'scope> BindingRegistry<'scope> {
         // this input's turn (node.cc:3406-3437).
         let event_handler_turn: Weak<dyn EventHandlerTurn<'scope> + 'scope> = self.self_.clone();
         dispatcher.SetEventHandlerTurn(event_handler_turn);
+        // The input's fragment loan is the local root's; a child frame's
+        // wheel manager hit tests its own LayoutView.
         let wheel = Rc::new(WheelInput {
             dispatcher: dispatcher.clone(),
             routing,
-            fragments: self.fragments,
+            fragments: if Rc::ptr_eq(identity, &local_root_identity) {
+                self.fragments
+            } else {
+                None
+            },
+            registry: self.self_.clone(),
+            domain: domain.clone(),
         });
         let completion = Rc::new(Completion {
             operations: stage.units.event_handling.Operations(identity),
@@ -417,7 +478,7 @@ impl<'scope> BindingRegistry<'scope> {
             completion: completion.clone(),
             keyboard: Rc::new(WidgetKeyboardBinding {
                 registry: self.self_.clone(),
-                domain,
+                domain: domain.clone(),
                 chrome: source.chrome.clone(),
                 widget,
                 state: local_root_source
@@ -427,12 +488,13 @@ impl<'scope> BindingRegistry<'scope> {
                     .widget_keyboard
                     .clone(),
             }),
-            wheel,
+            wheel: wheel.clone(),
         });
         let bound = Rc::new(BoundFrame {
             frame,
             handler,
             input,
+            wheel,
             completion,
             dispatcher: dispatcher.clone(),
             _state: stage.ExitGuard(),
