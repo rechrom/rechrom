@@ -45,7 +45,13 @@ fn main() {
                 // `NodeBindingHost` (the CSS area's SelectorQuery, the
                 // facade's collection table).
                 "querySelector", "querySelectorAll", "closest", "matches",
-                "getElementsByTagName", "getElementsByClassName",
+                "getElementsByTagName", "getElementsByTagNameNS", "getElementsByClassName",
+                // Element::getAttributeNode / getAttributeNodeNS /
+                // setAttributeNode / setAttributeNodeNS / removeAttributeNode
+                // over the facade's Attr nodes (`named_node_map::AttrNodes`)
+                // through `NodeBindingHost::AttrNode`.
+                "getAttributeNode", "getAttributeNodeNS", "setAttributeNode",
+                "setAttributeNodeNS", "removeAttributeNode",
                 // The cached children HTMLCollection and the class
                 // DOMTokenList through `NodeBindingHost`.
                 "children", "classList",
@@ -150,7 +156,7 @@ fn main() {
                 // The FocusController state, selector queries and live
                 // element collections through `NodeBindingHost`.
                 "hasFocus", "querySelector", "querySelectorAll", "getElementsByTagName",
-                "getElementsByClassName", "getElementsByName",
+                "getElementsByTagNameNS", "getElementsByClassName", "getElementsByName",
                 // The cached live collections, the focused element, the
                 // executing script, the DOMImplementation and the
                 // DOMSelection through `NodeBindingHost`; createRange,

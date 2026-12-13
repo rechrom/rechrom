@@ -101,6 +101,19 @@ pub trait NodeBindingHost {
     fn Selection(&self) -> HostResult {
         webapi_bindings::host_result::type_error("Illegal invocation")
     }
+    /// Element's Attr node members (element.cc getAttributeNode /
+    /// setAttributeNode / removeAttributeNode): the element's Attr nodes
+    /// live in the Window's store (`named_node_map::AttrNodes`, held by the
+    /// facade); answers the Attr wrapper and the attribute mutation.
+    fn AttrNode(
+        &self,
+        document: &Document,
+        element: u64,
+        operation: crate::named_node_map::ElementAttrOperation,
+    ) -> IDLResult<(Option<HostObjectRef>, Option<DOMMutation>)> {
+        let _ = (document, element, operation);
+        Err(IDLException::TypeError("Illegal invocation".into()))
+    }
 }
 
 /// The live collection a Node / ParentNode / Document attribute returns
@@ -169,6 +182,8 @@ pub enum SelectorQueryOperation {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ElementsCollectionKind {
     TagName,
+    /// TagCollectionNS (tag_collection.cc:43-63).
+    TagNameNS,
     ClassName,
     Name,
 }
@@ -1010,6 +1025,19 @@ macro_rules! elements_collections {
         fn getElementsByClassName(&mut self, classNames: DOMString) -> IDLResult<HostObjectRef> {
             self.Collection(ElementsCollectionKind::ClassName, classNames)
         }
+        // ContainerNode::getElementsByTagNameNS (container_node.cc:1788-1793):
+        // the cached TagCollectionNS; an empty namespace is the null
+        // namespace. The query is "<namespace>\0<local name>"
+        // (`collections::TagNameNSQuery`).
+        fn getElementsByTagNameNS(
+            &mut self,
+            namespaceURI: Option<DOMString>,
+            localName: DOMString,
+        ) -> IDLResult<HostObjectRef> {
+            let namespace = namespaceURI.map(|namespace| namespace.ToText()).unwrap_or_default();
+            let query = crate::collections::TagNameNSQuery(&namespace, &localName.ToText());
+            self.Collection(ElementsCollectionKind::TagNameNS, Text(query))
+        }
     };
 }
 
@@ -1024,6 +1052,18 @@ macro_rules! parent_node_children {
 }
 
 impl NodeBinding<'_> {
+    /// An Attr node member through the port; its mutation is the
+    /// binding's.
+    fn AttrNode(
+        &mut self,
+        operation: crate::named_node_map::ElementAttrOperation,
+    ) -> IDLResult<Option<HostObjectRef>> {
+        let (answer, mutation) = self.host.AttrNode(self.document, self.receiver, operation)?;
+        if let Some(mutation) = mutation {
+            self.Mutate(mutation);
+        }
+        Ok(answer)
+    }
     fn Collection(&self, kind: ElementsCollectionKind, query: DOMString) -> IDLResult<HostObjectRef> {
         let result =
             self.host.ElementsCollection(self.receiver, kind, IntoIDLValue::IntoIDLValue(query));
@@ -1283,6 +1323,37 @@ impl ElementImpl for NodeBinding<'_> {
 
     fn hasAttribute(&mut self, name: DOMString) -> IDLResult<bool> {
         Ok(self.QualifiedAttribute(&name.ToText()).is_some())
+    }
+
+    // Element::getAttributeNode / getAttributeNodeNS / setAttributeNode /
+    // setAttributeNodeNS / removeAttributeNode (element.cc:8292-8318,
+    // 13801-13868, 8123-8146) over the facade's Attr nodes.
+    fn getAttributeNode(&mut self, name: DOMString) -> IDLResult<Option<HostObjectRef>> {
+        self.AttrNode(crate::named_node_map::ElementAttrOperation::Get { name: name.ToText() })
+    }
+
+    fn getAttributeNodeNS(
+        &mut self,
+        namespace: Option<DOMString>,
+        local_name: DOMString,
+    ) -> IDLResult<Option<HostObjectRef>> {
+        self.AttrNode(crate::named_node_map::ElementAttrOperation::GetNS {
+            namespace: namespace.map(|n| n.ToText()).unwrap_or_default(),
+            local_name: local_name.ToText(),
+        })
+    }
+
+    fn setAttributeNode(&mut self, attr: HostObjectRef) -> IDLResult<Option<HostObjectRef>> {
+        self.AttrNode(crate::named_node_map::ElementAttrOperation::Set { attr })
+    }
+
+    fn setAttributeNodeNS(&mut self, attr: HostObjectRef) -> IDLResult<Option<HostObjectRef>> {
+        self.AttrNode(crate::named_node_map::ElementAttrOperation::Set { attr })
+    }
+
+    fn removeAttributeNode(&mut self, attr: HostObjectRef) -> IDLResult<HostObjectRef> {
+        self.AttrNode(crate::named_node_map::ElementAttrOperation::Remove { attr })?
+            .ok_or_else(|| IDLException::TypeError("Illegal invocation".into()))
     }
 
     fn hasAttributeNS(&mut self, namespace: Option<DOMString>, local_name: DOMString) -> IDLResult<bool> {

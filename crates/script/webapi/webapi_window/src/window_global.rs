@@ -421,6 +421,11 @@ impl WindowGlobalScope {
                 .unwrap_or_else(|| type_error("Illegal invocation"))
             }));
         }
+        // Navigator.sendBeacon (a host member of the generated Navigator):
+        // the Document's bindings run it over the Window's loader.
+        if window_calls::NavigatorSendBeacon(call).is_some() {
+            return WindowPreparation::Document;
+        }
         // The generated members of Location, Navigator, Screen and the
         // plugin arrays run here; Location::SetLocation's navigation request
         // leaves through the door once the Window's borrow is released.

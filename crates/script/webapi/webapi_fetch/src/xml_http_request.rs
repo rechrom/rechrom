@@ -30,6 +30,9 @@ pub enum LoaderClient {
     /// A fetch() in flight (FetchManager::Loader), which the facade keeps
     /// by the request id.
     Fetch,
+    /// A Navigator.sendBeacon keepalive POST (`beacon`, PingLoader::
+    /// SendBeacon): nobody waits for its completion.
+    Beacon,
 }
 
 /// One asynchronous request of a native client: XMLHttpRequest's
@@ -43,6 +46,9 @@ struct NativeJob {
     timeout: Option<Duration>,
     response: Option<XMLHttpResponseData>,
     error: String,
+    /// The body size of a keepalive request (a beacon), counted against
+    /// ResourceFetcher's keepalive inflight quota while it is in flight.
+    keepalive_bytes: usize,
 }
 
 /// A native request's completion, taken by the Window's networking task
@@ -119,6 +125,7 @@ impl XMLHttpRequestLoader {
             timeout: (timeout_ms != 0).then(|| Duration::from_millis(timeout_ms.into())),
             response: None,
             error: String::new(),
+            keepalive_bytes: 0,
         };
         match self.transport.Start(request) {
             Ok(mut operation) => {
@@ -147,6 +154,24 @@ impl XMLHttpRequestLoader {
     /// completion carries.
     pub fn StartFetch(&mut self, request: &XMLHttpRequestData) -> u64 {
         self.Start(LoaderClient::Fetch, request, 0)
+    }
+    /// PingLoader::SendBeacon's keepalive load (`beacon`): the request id
+    /// its completion carries.
+    pub fn StartBeacon(&mut self, request: &XMLHttpRequestData) -> u64 {
+        let id = self.Start(LoaderClient::Beacon, request, 0);
+        if let Some(job) = self.native_jobs.iter_mut().find(|job| job.id == id) {
+            job.keepalive_bytes = request.body.len();
+        }
+        id
+    }
+    /// The body bytes of the keepalive requests still in flight
+    /// (ResourceFetcher's inflight keepalive bytes).
+    pub fn KeepaliveInflightBytes(&self) -> usize {
+        self.native_jobs
+            .iter()
+            .filter(|job| job.response.is_none() && job.error.is_empty())
+            .map(|job| job.keepalive_bytes)
+            .sum()
     }
     /// ThreadableLoader::SetTimeout of native loader `id`.
     pub fn SetNativeTimeout(&mut self, id: u64, timeout_ms: u32) {

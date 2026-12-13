@@ -416,6 +416,7 @@ impl DOMJavaScriptBindings {
             || self.webgl_contexts.WrapperInterfaceName(id).is_some()
             || self.UsesOrdinaryNodeProperties(id)
             || self.css_wrappers.borrow().UsesOrdinaryProperties(id)
+            || self.IsTextTrackList(id)
     }
 }
 

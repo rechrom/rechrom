@@ -1,0 +1,24 @@
+// Copyright 2014 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+// Rechrom: copied from Chromium third_party/blink/renderer/modules/beacon/
+// navigator_beacon.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15. It lives
+// in the window area because Navigator does (an area names no other area);
+// `sendBeacon` is a host member the facade runs over the Window's loader
+// (webapi_fetch `beacon`, NavigatorBeacon::SendBeaconImpl).
+// webidl_codegen adaptation: `data`'s union names ReadableStream (not
+// bound) and XMLHttpRequestBodyInit (the fetch area's typedef), so it is
+// spelled `any` and converted by `body::ExtractBody` (a missing or null
+// value is no body, as the default null). The original line:
+//   [CallWith=ScriptState, MeasureAs=SendBeacon, RaisesException] boolean sendBeacon(USVString url, optional (ReadableStream or XMLHttpRequestBodyInit)? data = null);
+
+// https://w3c.github.io/beacon/#sec-sendBeacon-method
+
+[
+    ImplementedAs=NavigatorBeacon
+] partial interface Navigator {
+    // TODO(ricea): |data| should be BodyInit? when the IDL compiler supports
+    // it.
+    [CallWith=ScriptState, MeasureAs=SendBeacon, RaisesException] boolean sendBeacon(USVString url, optional any data);
+};

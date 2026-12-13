@@ -7,7 +7,10 @@
 //! TextControlSelectionHost door with [`Run`] once the document borrow is
 //! released. WebAPI never stores a second selection.
 
+use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use interaction::editor::TextControlSelectionSnapshot;
+
+pub use crate::idl::SelectionMode;
 use javascript::javascript_runtime::{HostResult, HostValue, JavaScriptNull};
 use webapi_bindings::host_result::value;
 use webapi_bindings::idl::{DOMString, IDLException};
@@ -42,6 +45,102 @@ pub enum SelectionRequest {
     },
     /// select() (text_control_element.cc:346-355): the whole value.
     Select,
+    /// setRangeText(replacement[, start, end[, selectionMode]])
+    /// (text_control_element.cc:406-479): `range` is None for the
+    /// one-argument overload (the current selection, "preserve"). The
+    /// caller has checked the input type and start <= end; the facade runs
+    /// it with [`RunSetRangeText`].
+    SetRangeText {
+        replacement: DOMString,
+        range: Option<(u32, u32)>,
+        mode: SelectionMode,
+    },
+}
+
+/// text_control_element.cc:418-425: IndexSizeError when start > end.
+pub fn CheckRangeTextBounds(start: u32, end: u32) -> Result<(), IDLException> {
+    if start > end {
+        return Err(IDLException::DOM(
+            "IndexSizeError",
+            format!(
+                "The provided start value ({start}) is larger than the provided end value ({end})."
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// TextControlElement::setRangeText (text_control_element.cc:413-479) on
+/// the text control `receiver` whose value (InnerEditorValue) is `value`:
+/// the replaced value is set without events (SetValue(kDispatchNoEvent,
+/// kDoNotSet), the DOM owner's kSetControlValue emitted through `emit`),
+/// then the selection follows `mode` (setSelectionRangeForBinding with no
+/// direction, through the door's `write`).
+pub fn RunSetRangeText(
+    replacement: &[u16],
+    range: Option<(u32, u32)>,
+    mode: SelectionMode,
+    receiver: u64,
+    value: &[u16],
+    read: &dyn Fn(u64) -> Option<TextControlSelectionSnapshot>,
+    write: &dyn Fn(u64, usize, usize, bool) -> bool,
+    emit: &mut dyn FnMut(&DOMMutation),
+) -> HostResult {
+    let selection = read(receiver).unwrap_or(TextControlSelectionSnapshot {
+        start: 0,
+        end: 0,
+        backward: false,
+    });
+    let (selection_start, selection_end) = (selection.start, selection.end);
+    // setRangeText(replacement): selectionStart(), selectionEnd(), preserve.
+    let (start, end) = range.map_or((selection_start, selection_end), |(start, end)| {
+        (start as usize, end as usize)
+    });
+    let text_length = value.len();
+    let start = start.min(text_length);
+    let end = end.min(text_length);
+    let mut text = Vec::with_capacity(start + replacement.len() + (text_length - end.max(start)));
+    text.extend_from_slice(&value[..start]);
+    text.extend_from_slice(replacement);
+    text.extend_from_slice(&value[end.max(start)..]);
+    emit(&DOMMutation {
+        mutation_type: DOMMutationType::kSetControlValue,
+        target_node_id: receiver,
+        value: String::from_utf16_lossy(&text),
+        utf16_value: Some(text.into()),
+        ..Default::default()
+    });
+    let replacement_length = replacement.len();
+    let (mut new_start, mut new_end) = (selection_start, selection_end);
+    match mode {
+        SelectionMode::Select => {
+            new_start = start;
+            new_end = start + replacement_length;
+        }
+        SelectionMode::Start => {
+            new_start = start;
+            new_end = start;
+        }
+        SelectionMode::End => {
+            new_start = start + replacement_length;
+            new_end = new_start;
+        }
+        SelectionMode::Preserve => {
+            let delta = replacement_length as isize - (end as isize - start as isize);
+            if new_start > end {
+                new_start = (new_start as isize + delta).max(0) as usize;
+            } else if new_start > start {
+                new_start = start;
+            }
+            if new_end > end {
+                new_end = (new_end as isize + delta).max(0) as usize;
+            } else if new_end > start {
+                new_end = start + replacement_length;
+            }
+        }
+    }
+    write(receiver, new_start, new_end, false);
+    HostResult::default()
 }
 
 // cpp: text_control_element.cc:728-743 DirectionString. The retained
@@ -118,6 +217,10 @@ pub fn Run(
             direction.is_some_and(|direction| direction.ToText() == "backward"),
         ),
         SelectionRequest::Select => (0, u32::MAX as usize, false),
+        // Run by `RunSetRangeText`, which also needs the value.
+        SelectionRequest::SetRangeText { .. } => {
+            return webapi_bindings::host_result::type_error("Illegal invocation")
+        }
     };
     if write(receiver, start, end, backward) {
         return HostResult::default();
