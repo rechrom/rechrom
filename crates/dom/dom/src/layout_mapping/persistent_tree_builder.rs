@@ -2029,6 +2029,23 @@ pub(super) fn RebuildLayoutTree(
                     document.Node(parent_index).Id(),
                     |tree: &mut LayoutTreeBuilder<'_>, parent: &mut LayoutObject| {
                         tree.Reattach(&reattach);
+                        // The document element (re)attaching under the
+                        // Document's LayoutView: a <html> inserted after the
+                        // view was created (streamed markup, a replaced
+                        // documentElement) or restored from display:none.
+                        // Record it on the view as the whole-document attach
+                        // does, so the scrolling element's scroll APIs reach
+                        // the view's PaintLayerScrollableArea
+                        // (LocalFrameView::LayoutViewport) and the view's
+                        // scroller is named by it.
+                        if parent_index == document.Root() {
+                            LayoutTreeBuilder::SetDocumentElement(
+                                &mut *parent,
+                                document
+                                    .DocumentElement()
+                                    .map(|index| document.NodeHandle(index)),
+                            );
+                        }
                         AppendSelectedChildren(
                             tree,
                             document,

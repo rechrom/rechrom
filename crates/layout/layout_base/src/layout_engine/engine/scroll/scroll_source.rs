@@ -692,6 +692,17 @@ impl NativeScrollSource<'_> {
                 };
             }
         }
+        // The scrolling element's scroll APIs reach the frame's layout
+        // viewport, the LayoutView's PaintLayerScrollableArea
+        // (Element::setScrollTop / scrollTo for `ScrollingElementNoLayout()
+        // == this` -> LocalDOMWindow::scrollTo -> LocalFrameView::
+        // LayoutViewport; Document::GetLayoutBoxForScrolling is the
+        // LayoutView). The Page names that scroller by the document element,
+        // whose own box is the view's non-scrolling child
+        // (LayoutObjectTree::GetScrollerObjectForNode).
+        if object.IsDocumentElementBox() {
+            return unsafe { foundation::DynamicTo::<LayoutBox>(object.Parent()).as_mut() };
+        }
         // ContainerNode::GetLayoutBoxForScrolling, cc:915-922.
         if !object.IsBox() {
             return None;

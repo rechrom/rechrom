@@ -297,14 +297,31 @@ fn object_bounding_box_shape_masks_and_layer_composites() {
         assert_eq!(px(&pixels(&p), 20, 20), [255, 0, 0, 255]);
     });
 }
+/// Percentage mask-child geometry is supported: SVGMaskPainter paints the
+/// child LayoutSVGShape's own path, which LayoutSVGRect::UpdateShapeFromElement
+/// built from the ComputedStyle lengths resolved against the child's nearest
+/// viewport (SVGViewportResolver; layout_svg_rect.cc, svg_mask_painter.cc).
+/// `width="50%"` of the 140px-wide outer <svg> is 70px, clipped to the mask
+/// region x/y 0..60.
+#[test]
+fn percentage_mask_child_geometry_resolves_against_the_viewport() {
+    test_thread::run(|| {
+        let _h = foundation::LayoutHeapScope::new();
+        let (p, _) = fixture(&SVG.replace(
+            r#"<rect id="shape" x="10" y="10" width="20" height="40" fill="white"/>"#,
+            r#"<rect width="50%" height="20"/>"#,
+        ));
+        let p = pixels(&p);
+        assert_eq!(px(&p, 20, 15), [255, 0, 0, 255]);
+        assert_eq!(px(&p, 45, 15), [255, 0, 0, 255]);
+        assert_eq!(px(&p, 20, 30), [255, 255, 255, 255]);
+    });
+}
 #[test]
 fn unsupported_content_retains_explicit_resource_diagnostic() {
     test_thread::run(|| {
         let _h = foundation::LayoutHeapScope::new();
-        for replacement in [
-            r#"<text x="10" y="20">x</text>"#,
-            r#"<rect width="50%" height="20"/>"#,
-        ] {
+        for replacement in [r#"<text x="10" y="20">x</text>"#] {
             let result = std::panic::catch_unwind(|| {
                 fixture(&SVG.replace(
                     r#"<rect id="shape" x="10" y="10" width="20" height="40" fill="white"/>"#,
