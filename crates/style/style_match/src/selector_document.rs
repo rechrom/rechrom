@@ -1149,9 +1149,14 @@ impl<'d> SelectorDocument<'d> {
     pub fn IsOutOfRange(&self, _e: &usize) -> bool {
         panic!("Chromium DOM/runtime collaborator pending: IsOutOfRange")
     }
-    /// cpp: Element::IsDefined.
+    /// cpp: Element::IsDefined (element.h:1203-1209): an element whose
+    /// custom element state is "uncustomized" or "custom" is defined.
     pub fn IsDefined(&self, e: &usize) -> bool {
-        self.IsHTMLElement(e) && !self.document.Node(*e).Name().contains("-")
+        use dom::custom_elements::CustomElementState;
+        matches!(
+            self.document.CustomElementState(*e),
+            CustomElementState::Uncustomized | CustomElementState::Custom
+        )
     }
     /// cpp: Element::GetComputedStyle.
     pub fn GetComputedStyle(

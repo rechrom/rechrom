@@ -537,11 +537,13 @@ impl PersistentDocument {
             // this element, including pre-constructor attribute/connected work.
             self.custom_elements.reactions.remove(&element);
         }
-        // cpp: CustomElementDefinition::Upgrade / Element::PseudoStateChanged.
-        // Completing an upgrade changes :defined on this element. Treating it
-        // as an unknown node mutation widens any sibling selector in the
-        // document to the element's complete parent subtree.
-        self.RecordDefinedStyleChange(element);
+        // cpp: node.cc:3657-3664 Node::SetCustomElementState: only a change
+        // of Element::IsDefined (PreCustomized -> Custom) calls
+        // PseudoStateChanged(kPseudoDefined); PreCustomized -> Failed keeps
+        // the element undefined.
+        if succeeded {
+            self.RecordDefinedStyleChange(element);
+        }
     }
 
     pub(crate) fn EnqueueInternalsReaction(&mut self, reaction: CustomElementReaction) {
