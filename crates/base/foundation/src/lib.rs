@@ -384,6 +384,9 @@ pub extern "Rust" fn StringBuilderReserve16BitCapacity(builder: &mut StringBuild
 
 
 pub mod svg_path_byte_stream;
+// Blink core/svg's SVGPathStringSource and BuildPathFromString over the
+// shared SVGPathBuilder (Path2D's string constructor).
+pub mod svg_path_string_source;
 
 
 pub mod qualified_name;

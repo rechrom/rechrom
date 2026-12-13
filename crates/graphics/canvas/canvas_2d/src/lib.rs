@@ -3,11 +3,14 @@
 #![allow(non_snake_case)]
 
 pub mod canvas_2d;
+pub mod canvas_path;
 pub mod canvas_context_creation_attributes_core;
 pub mod canvas_rendering_context;
 pub mod draw_element_image;
 pub mod drawn_element_order;
 pub mod html_canvas_element;
+pub mod path_2d;
+pub mod path_builder;
 pub use canvas_record::{CanvasRecord, PublishedCanvasChildRecord};
 pub use drawn_element_order::{CanvasDrawnElementOrder, CanvasElementIdentity};
 

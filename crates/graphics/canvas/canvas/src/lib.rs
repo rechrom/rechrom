@@ -9,8 +9,8 @@
 //! re-exported module shares its package's name.
 
 pub use ::canvas_2d::{
-    canvas_2d, canvas_context_creation_attributes_core, canvas_rendering_context,
-    draw_element_image, drawn_element_order, html_canvas_element,
+    canvas_2d, canvas_context_creation_attributes_core, canvas_path, canvas_rendering_context,
+    draw_element_image, drawn_element_order, html_canvas_element, path_2d, path_builder,
 };
 pub use ::canvas_record::child_paint_record;
 pub use ::canvas_record::{

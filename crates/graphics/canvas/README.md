@@ -18,7 +18,7 @@ Dependencies point down this list. Internal packages never name the facade.
 |---|---|---|
 | `canvas_resource` | `platform/graphics/canvas_resource*`, StaticBitmapImage | `CanvasPixelSnapshot` (a context's immutable output) and `CanvasPaintResource` (the frame Layout/Paint/Raster consume). |
 | `canvas_record` | cc PaintRecord leases for canvas children | `CanvasElementIdentity`, `CanvasChildPaintRecord`, `CanvasRecordReadLease` / `CanvasRecord`, `CanvasChildRecordPublication`, `CanvasDocumentIdentity`, `CanvasSnapshotReplacement`, `CanvasRecordWithSnapshots`. |
-| `canvas_2d` | `core/html/canvas`, `modules/canvas/canvas2d` | `HTMLCanvasElementState`, `CanvasRenderingContext` / `CanvasContextFactory` / `CanvasContextType`, `CanvasContextCreationAttributesCore`, `CanvasDrawnElementOrder`, `CanvasRenderingContext2D` with its backend interface, and `DrawElementImage`. |
+| `canvas_2d` | `core/html/canvas`, `modules/canvas/canvas2d`, `platform/geometry/path_builder` | `HTMLCanvasElementState`, `CanvasRenderingContext` / `CanvasContextFactory` / `CanvasContextType`, `CanvasContextCreationAttributesCore`, `CanvasDrawnElementOrder`, `CanvasRenderingContext2D` with its backend interface, `DrawElementImage`, `CanvasPath` (`canvas_path`), `Path2D` (`path_2d`) and Blink's platform `Path` / `PathBuilder` over the translated SkPath (`path_builder`; the `foundation` geometry root names no Skia). |
 | `canvas` | facade | Re-exports only. |
 
 ```text

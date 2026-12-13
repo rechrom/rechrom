@@ -688,6 +688,12 @@ impl RuntimeEnabledFeatures {
     pub const fn WebMCPEnabled() -> bool {
         false
     }
+    /// runtime_enabled_features.json5:1062-1065 (kill switch for
+    /// crbug.com/330506337), stable: CanvasPath::arc records a lone arc in
+    /// its ArcBuilder.
+    pub const fn CanvasUsesArcPaintOpEnabled() -> bool {
+        true
+    }
 }
 
 impl RuntimeEnabledFeatures {

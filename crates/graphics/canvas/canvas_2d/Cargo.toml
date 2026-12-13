@@ -8,3 +8,5 @@ gfx = { path = "../../../base/gfx" }
 canvas_record = { path = "../canvas_record" }
 canvas_resource = { path = "../canvas_resource" }
 foundation = { path = "../../../base/foundation" }
+# Blink's platform Path / PathBuilder over SkPath (CanvasPath, Path2D).
+skia = { path = "../../../base/skia" }
