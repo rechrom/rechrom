@@ -775,6 +775,12 @@ impl DocumentResourceFetcher {
             return Ok(());
         }
         if d.StyleSheetCanBeActivated(&sheet) {
+            // RuleSet order: @import children's faces precede the sheet's own.
+            for import in style::CSSStyleSheetImportRequests(&sheet) {
+                for rule in &import.ImportedFontFaces() {
+                    self.QueueCompiledFontFaceInDocument(rule, base, d)?;
+                }
+            }
             for rule in &sheet.font_faces {
                 self.QueueCompiledFontFaceInDocument(rule, base, d)?;
             }

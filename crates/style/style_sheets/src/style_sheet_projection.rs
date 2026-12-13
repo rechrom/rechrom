@@ -42,7 +42,34 @@ impl CSSStyleSheetImportRequest {
             return false;
         };
         self.rule.AttachImportedContents(imported.contents.clone());
+        self.rule.SetImportedFontFaces(imported.font_faces.clone());
         true
+    }
+
+    /// The @font-face rules this import contributes once attached, in the
+    /// order RuleSet::AddRulesFromSheet (rule_set.cc) visits them: the child
+    /// sheet's own supported imports first, then the child sheet's rules.
+    /// ScopedStyleResolver::AddFontFaceRules registers RuleSet::FontFaceRules,
+    /// so an imported sheet's faces reach the document's FontFaceCache like
+    /// the importing sheet's own, ahead of them. The import's media query is
+    /// not evaluated here.
+    pub fn ImportedFontFaces(&self) -> Vec<CSSFontFaceRule> {
+        fn Collect(rule: &crate::style_rule_import::StyleRuleImport, out: &mut Vec<CSSFontFaceRule>) {
+            if !rule.IsSupported() {
+                return;
+            }
+            if let Some(child) = rule.GetStyleSheet() {
+                for nested in child.ImportRules().clone() {
+                    if let StyleRuleBase::Import(nested) = nested.as_ref() {
+                        Collect(nested, out);
+                    }
+                }
+            }
+            out.extend(rule.ImportedFontFaces());
+        }
+        let mut out = Vec::new();
+        Collect(&self.rule, &mut out);
+        out
     }
 }
 
