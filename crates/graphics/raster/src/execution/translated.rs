@@ -1248,7 +1248,21 @@ impl font_engine::embedder::FontBackend for SkiaFontBackend {
             .expect("Skia font strike metrics must be available");
         let mut underline_position = 0.0;
         let mut underline_thickness = 0.0;
+        // Chromium's Windows strike is SkScalerContext_DW, whose
+        // generateFontMetrics (src/ports/SkScalerContext_win_dw.cpp:1893-1915)
+        // sets fMaxCharWidth = fXMax - fXMin from the font's glyph box or
+        // head table and never sets fAvgCharWidth. Rechrom's Windows strike
+        // is Fontations (avg from OS/2, max from hhea), so report the DW
+        // values SimpleFontData::PlatformInit reads on Windows.
+        #[cfg(windows)]
+        let (avg_char_width, max_char_width) = (0.0, metrics.fXMax - metrics.fXMin);
+        #[cfg(not(windows))]
+        let (avg_char_width, max_char_width) = (metrics.fAvgCharWidth, metrics.fMaxCharWidth);
         font_engine::embedder::FontBackendMetrics {
+            avg_char_width,
+            max_char_width,
+            x_min: metrics.fXMin,
+            x_max: metrics.fXMax,
             ascent: -metrics.fAscent,
             descent: metrics.fDescent,
             leading: metrics.fLeading,

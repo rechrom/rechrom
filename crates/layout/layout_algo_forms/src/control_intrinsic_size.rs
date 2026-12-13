@@ -1,6 +1,8 @@
 #![allow(non_snake_case)]
 
-use foundation::{kIndefiniteSize, DynamicTo, LayoutUnit};
+use font_engine::shaping::ComputeTextWidth;
+use foundation::{kIndefiniteSize, DynamicTo, LayoutUnit, String as BlinkString, StringView};
+use layout_style::style::menu_list_inner_style::{MenuListNativeThemeMetrics, MenuListPopupTheme};
 use style_values::{EOverflow};
 use layout_base::internal::layout_box::LayoutBox;
 use layout_base::internal::layout_input::{DOMAutofillState, DOMInputType, LiveNode};
@@ -52,6 +54,16 @@ pub fn ControlIntrinsicInlineSize(box_: &LayoutBox) -> LayoutUnit {
         return kIndefiniteSize;
     };
     let apply_fixed_size = ApplyControlFixedSize(box_.StyleRef(), Some(element));
+    // DynamicTo<HTMLSelectElement>(element) (layout_box.cc:1268-1274).
+    if element.UsesMenuList()
+        && !element.SupportsBaseAppearance(box_.StyleRef().EffectiveAppearance())
+    {
+        return if apply_fixed_size {
+            MenuListIntrinsicInlineSize(element, box_)
+        } else {
+            kIndefiniteSize
+        };
+    }
     // DynamicTo<HTMLInputElement>(element).
     if element.IsHTMLElement("input") {
         let type_ = element.InputType();
@@ -89,6 +101,13 @@ pub fn ControlIntrinsicBlockSize(box_: &LayoutBox, children_have_geometry: bool)
     let Some(node) = node else {
         return kIndefiniteSize;
     };
+    // DynamicTo<HTMLSelectElement>(GetNode()) (layout_box.cc:1325-1335). The
+    // list box branch stays with the caller's children-based sizing.
+    if node.UsesMenuList()
+        && !node.SupportsBaseAppearance(box_.StyleRef().EffectiveAppearance())
+    {
+        return MenuListIntrinsicBlockSize(node, box_);
+    }
     if box_.IsTextField() {
         // To<HTMLInputElement>(box.GetNode()).
         return TextFieldIntrinsicBlockSize(node, box_);
@@ -193,6 +212,79 @@ pub fn TextFieldIntrinsicBlockSize(input: LiveNode<'_>, box_: &LayoutBox) -> Lay
         box_
     };
     target_box.FirstLineStyleRef().ComputedLineHeightAsFixed()
+}
+
+// LayoutTheme::GetTheme() popup padding inputs: the web theme's scrollbar
+// up-arrow width and ChromeClient::WindowToViewportScalar, the same frame
+// facts Style feeds MenuListInnerCustomStyle.
+fn MenuListThemeMetrics(box_: &LayoutBox) -> MenuListNativeThemeMetrics {
+    MenuListNativeThemeMetrics {
+        scrollbar_up_arrow_width_dip: box_
+            .ControlThemeForLayout()
+            .scrollbar_up_arrow
+            .map_or(0, |size| size.width),
+        window_to_viewport_scale: box_.DevicePixelRatioForLayout() as f32,
+    }
+}
+
+// Source: core/layout/layout_box.cc:353-382 MenuListIntrinsicInlineSize.
+pub fn MenuListIntrinsicInlineSize(select: LiveNode<'_>, box_: &LayoutBox) -> LayoutUnit {
+    let style = box_.StyleRef();
+    let mut max_option_width: f32 = 0.0;
+    if !box_.ShouldApplySizeContainment() {
+        for text in select.SelectOptionTextsIndentedToRespectGroupLabel() {
+            let text = style.ApplyTextTransform(&BlinkString::from_utf16(&text), ' ' as u16, None);
+            // We apply SELECT's style, not OPTION's style because
+            // max_option_width is used to determine intrinsic width of the
+            // menulist box.
+            let view = StringView::from_blink_string_range(&text, 0, text.length());
+            max_option_width = max_option_width.max(ComputeTextWidth(&view, style.GetFont()));
+        }
+    }
+
+    if select.IsMultipleSelect() {
+        // For <select multiple size=1>, we also need to account for the "x
+        // selected" text when 0, 2, or more options are selected. Only
+        // considering the max number of options is probably good enough.
+        // HTMLSelectElement::MultipleOptionsSelectedText is the
+        // kSelectMenuListText catalog entry (en-US, as the Page's
+        // ChromeClient default).
+        let text = BlinkString::FromUtf8(format!("{} selected", select.SelectLength()).as_bytes());
+        let view = StringView::from_blink_string_range(&text, 0, text.length());
+        max_option_width = max_option_width.max(ComputeTextWidth(&view, style.GetFont()));
+    }
+
+    let theme = MenuListPopupTheme::default();
+    let paddings = theme.PopupInternalPaddingStart(style)
+        + theme.PopupInternalPaddingEnd(style, MenuListThemeMetrics(box_));
+    LayoutUnit::from_f32(max_option_width.ceil()) + LayoutUnit::from_signed(paddings)
+}
+
+// Source: core/layout/layout_box.cc:384-402 MenuListIntrinsicBlockSize.
+pub fn MenuListIntrinsicBlockSize(select: LiveNode<'_>, box_: &LayoutBox) -> LayoutUnit {
+    let style = box_.StyleRef();
+    if !style.HasEffectiveAppearance() {
+        return kIndefiniteSize;
+    }
+    let font_data = unsafe { &*style.GetFont() }.PrimaryFont();
+    debug_assert!(!font_data.is_null());
+    let inner_box = ElementLayoutBox(select.SelectInnerElement());
+    let inner_block_size = if !inner_box.is_null() {
+        unsafe { &*inner_box }.BorderPaddingBlockSize()
+    } else {
+        // content-visibility:hidden skips layout for the inner element, but
+        // the menulist intrinsic height still includes its themed block
+        // padding.
+        let theme = MenuListPopupTheme::default();
+        LayoutUnit::from_signed(theme.PopupInternalPaddingTop(style))
+            + LayoutUnit::from_signed(theme.PopupInternalPaddingBottom(style))
+    };
+    let font_height = if font_data.is_null() {
+        0
+    } else {
+        unsafe { &*font_data }.GetFontMetrics().Height()
+    };
+    LayoutUnit::from_signed(font_height) + inner_block_size
 }
 
 // cpp: layoutng_forms/control_intrinsic_size.h:40-40

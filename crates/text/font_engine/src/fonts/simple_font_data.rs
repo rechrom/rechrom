@@ -318,12 +318,42 @@ impl SimpleFontData {
             self.font_metrics_
                 .SetUnderlineThickness((value as f32).abs());
         }
-        self.avg_char_width_ = x_height;
-        let x_glyph = self.GlyphForCharacter('x' as u32);
-        if x_glyph != 0 {
-            self.avg_char_width_ = self.WidthForGlyph(x_glyph);
+        // cpp: simple_font_data.cc:178-213. Text entry widgets are sized from
+        // these (TextFieldIntrinsicInlineSize), per Chromium's platform split.
+        // Chromium's metrics are in the zoomed (device) font size, so round
+        // there and convert back to CSS pixels.
+        #[cfg(not(target_vendor = "apple"))]
+        let backend = backend_metrics.unwrap_or_default();
+        #[cfg(windows)]
+        {
+            self.max_char_width_ = backend.max_char_width.round() * to_css;
+            // Older DirectWrite has no max char width: a multiple of ascent.
+            if self.max_char_width_ < 1.0 {
+                self.max_char_width_ = ascent * to_css * 2.0;
+            }
         }
-        self.max_char_width_ = self.avg_char_width_.max(ascent * to_css);
+        #[cfg(not(any(windows, target_vendor = "apple")))]
+        {
+            self.max_char_width_ = (backend.x_max - backend.x_min).round() * to_css;
+        }
+        #[cfg(not(target_vendor = "apple"))]
+        let platform_avg = (backend.avg_char_width != 0.0).then_some(backend.avg_char_width * to_css);
+        #[cfg(target_vendor = "apple")]
+        let platform_avg: Option<f32> = None;
+        if let Some(avg) = platform_avg {
+            self.avg_char_width_ = avg;
+        } else {
+            self.avg_char_width_ = x_height;
+            let x_glyph = self.GlyphForCharacter('x' as u32);
+            if x_glyph != 0 {
+                self.avg_char_width_ = self.WidthForGlyph(x_glyph);
+            }
+        }
+        // Apple: max(avg, ascent) (crbug.com/420901).
+        #[cfg(target_vendor = "apple")]
+        {
+            self.max_char_width_ = self.avg_char_width_.max(ascent * to_css);
+        }
     }
 
     // cpp: font_engine/fonts/simple_font_data.cc:171-195

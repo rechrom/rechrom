@@ -17,6 +17,18 @@ pub struct FontBackendMetrics {
     pub underline_thickness: f32,
     pub has_underline_position: bool,
     pub has_underline_thickness: bool,
+    /// SkFontMetrics::fAvgCharWidth of the platform port Chromium uses: 0
+    /// when the port reports none (SkScalerContext_DW never sets it), so
+    /// SimpleFontData::PlatformInit falls back to the 'x' glyph advance.
+    pub avg_char_width: f32,
+    /// SkFontMetrics::fMaxCharWidth of the platform port Chromium uses
+    /// (SkScalerContext_DW: fXMax - fXMin), read by SimpleFontData's
+    /// Windows branch.
+    pub max_char_width: f32,
+    /// SkFontMetrics::fXMin / fXMax, the font bounding box, read by
+    /// SimpleFontData's non-Windows, non-Apple branch.
+    pub x_min: f32,
+    pub x_max: f32,
 }
 
 // cpp: font_engine/fonts/font_backend.h:25-32
