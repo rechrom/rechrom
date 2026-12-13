@@ -18,7 +18,7 @@ Dependencies point down this list. Internal packages never name the facade.
 |---|---|---|
 | `canvas_resource` | `platform/graphics/canvas_resource*`, StaticBitmapImage | `CanvasPixelSnapshot` (a context's immutable output) and `CanvasPaintResource` (the frame Layout/Paint/Raster consume). |
 | `canvas_record` | cc PaintRecord leases for canvas children | `CanvasElementIdentity`, `CanvasChildPaintRecord`, `CanvasRecordReadLease` / `CanvasRecord`, `CanvasChildRecordPublication`, `CanvasDocumentIdentity`, `CanvasSnapshotReplacement`, `CanvasRecordWithSnapshots`. |
-| `canvas_2d` | `core/html/canvas`, `modules/canvas/canvas2d`, `platform/geometry/path_builder` | `HTMLCanvasElementState`, `CanvasRenderingContext` / `CanvasContextFactory` / `CanvasContextType`, `CanvasContextCreationAttributesCore`, `CanvasDrawnElementOrder`, `CanvasRenderingContext2D` with its backend interface, `DrawElementImage`, `CanvasPath` (`canvas_path`), `Path2D` (`path_2d`) and Blink's platform `Path` / `PathBuilder` over the translated SkPath (`path_builder`; the `foundation` geometry root names no Skia). |
+| `canvas_2d` | `core/html/canvas`, `modules/canvas/canvas2d`, `platform/geometry/path_builder` | `HTMLCanvasElementState`, `CanvasRenderingContext` / `CanvasContextFactory` / `CanvasContextType`, `CanvasContextCreationAttributesCore`, `CanvasDrawnElementOrder`, `CanvasRenderingContext2D` (`canvas_2d`: BaseRenderingContext2D's state stack, transforms, styles, rect / path / image / text draws, clip, hit tests, getImageData / putImageData, the Draw / CompositedDraw pipeline recording `Canvas2DOp`s, `RestoreMatrixClipStack` after each flush) with its `Canvas2DHost` / `Canvas2DBackend` services, `CanvasRenderingContext2DState` and its keyword values, `CanvasStyle` and colour parsing (`canvas_style`, over `css_parser`'s colour parser), `CanvasGradient`, `CanvasPattern` and the `Canvas2DImage` source frame, `ImageDataBuffer`, `TextMetrics`, `CanvasException`, `DrawElementImage`, `CanvasPath` (`canvas_path`), `Path2D` (`path_2d`) and Blink's platform `Path` / `PathBuilder` over the translated SkPath (`path_builder`; the `foundation` geometry root names no Skia). |
 | `canvas` | facade | Re-exports only. |
 
 ```text
@@ -31,8 +31,18 @@ canvas (facade)
 
 - Inputs are the element's attribute values, a context factory and the
   `Canvas2DHost` / `Canvas2DBackend` services injected by the embedding
-  (browser). Outputs are `CanvasPaintResource` frames and published child
+  (browser). The host supplies what Blink reads from the canvas element and
+  its document: `setFont`'s parse and compute over the element's style,
+  text shaping through the document's FontEngine (PlainTextPainter),
+  `currentcolor`, `direction: inherit`, drawElementImage records and
+  DidDraw. The backend is the canvas resource provider: it plays the
+  recorded `Canvas2DOp`s, snapshots, reads and writes pixels. Outputs are
+  `CanvasPaintResource` frames (a 2D canvas republishes the same pixel
+  `Arc` while its content revision is unchanged) and published child
   records, shared by `Arc`.
+- Canvas2D values it names below itself are roots only: `css_parser`'s
+  colour parser (ParseCanvasColorString) and `font_engine`'s
+  FontDescription / PlainTextPaint values.
 - Canvas names no other engine: never `webapi`, `javascript`, DOM, Layout,
   Paint, compositor or raster (guard: `tools/crate_ladder`
   `canvas_and_gpu_name_no_script`). Script bindings live in
