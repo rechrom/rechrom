@@ -260,6 +260,14 @@ impl<S: InvocationStore> AbortSignalInvocation for EventInvocation<'_, '_, S> {
 impl<S: InvocationStore> ScopedEventListenerInvoker for EventInvocation<'_, '_, S> {
     fn Invoke(&self, selected: &EventListenerRef, _: Option<&dyn ExecutionContext>, event: &EventRef) {
         let listener = Listener::From(selected.as_ref());
+        // JSEventHandler::InvokeInternal step 1 (js_event_handler.cc:62-65):
+        // a content attribute handler compiles on first use.
+        listener.EnsureCompiled(
+            &mut **self.runtime.borrow_mut(),
+            &mut |runtime: &mut dyn JavaScriptHostRuntime, error: &HostValue| {
+                runtime.ReportException(error);
+            },
+        );
         let Some(callback) = listener.callback.Resolve() else {
             return;
         };
@@ -321,6 +329,11 @@ impl<S: InvocationStore> ScopedEventListenerInvoker for EventInvocation<'_, '_, 
         let mut report = |runtime: &mut dyn JavaScriptHostRuntime, error: &HostValue| {
             runtime.ReportException(error);
         };
+        let event_type = event.borrow().BaseEvent().r#type().to_owned();
+        let special_error_event = listener.attribute
+            && listener.target == 0
+            && event_type == "error"
+            && event.Typed::<interaction::events::ErrorEvent>().is_some();
         event_listener_invocation::Invocation {
             listener,
             callback: &callback,
@@ -332,6 +345,8 @@ impl<S: InvocationStore> ScopedEventListenerInvoker for EventInvocation<'_, '_, 
                 .map(|(argument, _)| argument.clone())
                 .unwrap_or(HostValue::Object(HostObjectRef { id })),
             handler_wrapper: wrapper,
+            special_error_event,
+            before_unload_handler: listener.IsOnBeforeUnloadEventHandler(&event_type),
             current_event: context.current_event.borrow().clone(),
             report_error: RefCell::new(&mut report),
         }

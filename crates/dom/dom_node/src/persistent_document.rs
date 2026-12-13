@@ -3555,6 +3555,21 @@ impl PersistentDocument {
         self.arena[clone].tag_qname = tag;
         self.arena[clone].tag_qname_utf16 = self.arena[source].tag_qname_utf16.clone();
         self.arena[clone].attribute_utf16 = self.arena[source].attribute_utf16.clone();
+        // Element::CloneAttributesFrom runs AttributeChanged(kByCloning) for
+        // each copied attribute (element.cc), so the clone's ParseAttribute
+        // creates its own event handler content attribute listeners.
+        if kind == DOMNodeType::kElement {
+            let id = self.arena[clone].id;
+            for attribute in &self.arena[clone].attribute_utf16 {
+                if attribute.name.namespace_uri.is_empty() {
+                    self.attribute_lifecycle.RecordEventHandlerAttribute(
+                        id,
+                        &String::from_utf16_lossy(&attribute.name.local_name),
+                        Some(attribute.value.clone()),
+                    );
+                }
+            }
+        }
         self.arena[clone].is_value = self.arena[source].is_value.clone();
         if is_cdata {
             self.arena[clone].class = DOMNodeClass::CDATASection;

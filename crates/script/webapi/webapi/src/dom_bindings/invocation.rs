@@ -367,6 +367,25 @@ impl DOMJavaScriptBindings {
             call.operation == HostOperation::kCall
                 && member == NAMED_SETTER
                 && self.css_wrappers.borrow().Key(id).is_some();
+        // A generated EventHandler attribute's getter of a content attribute
+        // handler that has never compiled compiles it in the getter's
+        // runtime (JSEventHandlerForContentAttribute::GetListenerObject).
+        if call.operation == HostOperation::kCall && member == "__eventTargetHandlerGet" {
+            let event_type = match binding.and_then(|binding| binding.EventType()) {
+                Some(event_type) => Some(event_type.to_owned()),
+                None => match member_arguments {
+                    [HostValue::String(event_type), ..] => Some(event_type.clone()),
+                    _ => None,
+                },
+            };
+            if let Some(event_type) = event_type {
+                if let Some(continuation) =
+                    self.event_handler_attributes.PrepareHandlerGet(id, &event_type)
+                {
+                    return Some(continuation);
+                }
+            }
+        }
         'operations: {
         if named_style_write {
             break 'operations;
@@ -644,6 +663,7 @@ impl DOMJavaScriptBindings {
                 *self.slot.borrow_mut() = self.previous.take();
             }
         }
+        self.event_handler_attributes.NoteRuntime(&*runtime);
         let callback_context = runtime.CallbackContext();
         let world_id = callback_context.WorldId();
         let slot = self.callback_context.clone();

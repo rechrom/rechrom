@@ -21,7 +21,41 @@ const hostFetchStart = __fetchStart, hostHTMLConstruct = __htmlConstruct;
 const IDL_SETTER = 0, IDL_OPERATION = 1, IDL_STATIC = 2, IDL_CONSTRUCTOR = 3,
   IDL_FACTORY = 4, IDL_STRINGIFIER = 5, IDL_ITERATE = 6, IDL_HANDLER_GET = 7,
   IDL_HANDLER_SET = 8;
-wrap('__callEventHandler',function(callback,event){if(callback.call(this,event)===false)event.preventDefault();});
+// JSEventHandler::InvokeInternal (js_event_handler.cc:72-209): the
+// handler is called with the Event, or with special error event handling
+// (an ErrorEvent `error` at a Window) with its message, filename, lineno,
+// colno and error; an OnBeforeUnloadEventHandler's return value converts to
+// DOMString? (no BeforeUnloadEvent exists to take it); special error
+// handling cancels on true, every other handler on false.
+const handlerApply = Reflect.apply, handlerString = String;
+wrap('__callEventHandler',function(callback,event,specialError,beforeUnload){
+  const result=specialError
+    ?handlerApply(callback,this,[event.message,event.filename,event.lineno,event.colno,event.error===undefined?null:event.error])
+    :handlerApply(callback,this,[event]);
+  if(result===undefined||result===null)return;
+  if(beforeUnload){handlerString(result);return;}
+  if(specialError?result===true:result===false)event.preventDefault();
+});
+// JSEventHandlerForContentAttribute::GetCompiledHandler
+// (js_event_handler_for_content_attribute.cc:181-255): V8's CompileFunction
+// with the parameter list and the context extensions document, form owner
+// and element (outermost first). QuickJS has no CompileFunction with
+// context extensions: the realm-original Function constructor compiles a
+// sloppy outer function whose nested `with` statements (V8's extensions are
+// with-contexts too) hold the scope objects, named through `this` so no
+// identifier joins the handler's scope chain; an absent scope is an empty
+// null-prototype object. A body that is not parsable throws its SyntaxError
+// to the caller, which reports it and leaves the handler null (cc:233-242).
+const handlerFunction = Function, handlerDefineProperty = Object.defineProperty;
+const handlerEmptyScope = Object.freeze(Object.create(null));
+wrap('__compileEventHandler',function(name,parameters,body,document,form,element){
+  const compiled=handlerApply(handlerFunction(
+    'with(this[0])with(this[1])with(this[2])return function('+parameters+'){\n'+body+'\n}'),
+    [document===null?handlerEmptyScope:document,form===null?handlerEmptyScope:form,
+     element===null?handlerEmptyScope:element],[]);
+  handlerDefineProperty(compiled,'name',{value:name});
+  return compiled;
+});
 // v8::JSON::Parse / Stringify: the realm's intrinsic JSON functions,
 // captured before author script can replace them (Body.json,
 // Response.json, XMLHttpRequest's json response).

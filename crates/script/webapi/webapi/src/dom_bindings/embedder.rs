@@ -189,6 +189,22 @@ impl DOMJavaScriptBindings {
             &document,
             form_validation_state.clone(),
         );
+        let callback_context = Rc::new(RefCell::new(None));
+        let next_listener_slot = Rc::new(Cell::new(1 << 61));
+        let event_handler_attributes = event_handler_attributes::EventHandlerAttributes::new(
+            &document,
+            listeners.clone(),
+            event_handler_document,
+            &host_graph,
+            event_handler_registry.clone(),
+            native_store.NativeContext(),
+            callback_context.clone(),
+            {
+                let weak: std::rc::Weak<dyn std::any::Any> = Rc::downgrade(&native_store);
+                weak
+            },
+            next_listener_slot.clone(),
+        );
         let captured_mutation = Rc::new(RefCell::new(Vec::new()));
         let capture = captured_mutation.clone();
         let capturing_emit_mutation: DOMMutationEmitter = Box::new(move |m: &DOMMutation| {
@@ -210,7 +226,7 @@ impl DOMJavaScriptBindings {
             method_wrappers: HashMap::new(),
             runtime_realm: WeakJavaScriptRealm::default(),
             current_event,
-            callback_context: Default::default(),
+            callback_context,
             cssom_world: Default::default(),
             css_wrappers: Default::default(),
             current_script: 0,
@@ -240,7 +256,8 @@ impl DOMJavaScriptBindings {
             listeners,
             event_handler_registry,
             event_handler_document,
-            next_listener_slot: Cell::new(1 << 61),
+            next_listener_slot,
+            event_handler_attributes,
             custom_element_backup_queued: Default::default(),
             selector_service: Rc::new(RefCell::new(Default::default())),
             webgl_contexts: webapi_webgl::context_table::WebGLContexts::new(),
@@ -265,7 +282,7 @@ impl DOMJavaScriptBindings {
         ListenerCallback::Traced(callback.Downgrade())
     }
     pub(super) fn RemoveListenerReference(&self, listener: &Listener) {
-        if matches!(listener.callback, ListenerCallback::Traced(_)) {
+        if listener.callback.IsTraced() {
             self.host_graph
                 .ListenerReference(listener.target, listener.reference_slot, None);
         }
@@ -542,6 +559,11 @@ impl DOMJavaScriptBindings {
         if let Some(callback) = previous.method_wrappers.get("__callEventHandler") {
             self.native_store.BindHandlerWrapper(callback);
         }
+        if let Some(compiler) = previous.method_wrappers.get("__compileEventHandler") {
+            self.event_handler_attributes.BindCompiler(compiler);
+        }
+        self.event_handler_attributes
+            .InheritMainWorld(&previous.event_handler_attributes);
         for name in ["__jsonParse", "__jsonStringify"] {
             if let Some(callback) = previous.method_wrappers.get(name) {
                 self.native_store.BindScriptJSON(name, callback);

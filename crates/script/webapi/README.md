@@ -414,7 +414,21 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   (`GetBoundEvent`) and its preventDefault / stop* (`CallBoundEvent`).
   The facade keeps the public entry points (`DispatchEventListeners*`,
   which enter the realm's namespace), the event-handler attribute glue
-  and the listener-target table. The
+  and the listener-target table. Event handler content attributes
+  (`onclick="..."`, `<body onload>`): the DOM records each `on*`
+  attribute change (`dom::attribute_lifecycle::
+  EventHandlerAttributeChange`, also for cloned elements); the facade's
+  `dom_bindings::event_handler_attributes` applies the recorded changes
+  (HTMLElement / SVGElement::ParseAttribute's event name table and
+  HTMLBodyElement's Window forwarding, `webapi_events::
+  event_handler_attributes`) before the listener table is read (listener
+  queries, dispatch, EventTarget bindings); each listener's callback is a
+  `ContentAttributeHandler` (JSEventHandlerForContentAttribute) compiled on
+  first invocation or `onfoo` read by the bootstrap's
+  `__compileEventHandler` (the realm-original Function constructor with
+  nested `with` scopes document -> form owner -> element, standing in for
+  V8's CompileFunction context extensions); `__callEventHandler` processes
+  the return value (special error handling, OnBeforeUnloadEventHandler). The
   DataTransfer / InputDeviceCapabilities wrappers and
   DataTransfer.setDragImage are `webapi_events::data_transfer` (phase T).
   Moved in B1 (`idl/`: Chromium's Event, CustomEvent, UIEvent, MouseEvent,

@@ -563,7 +563,11 @@ impl DOMJavaScriptBindings {
     /// Lend Navigation's native listener invoker to the existing synchronous
     /// Interaction focus transaction. No runtime or DOM borrow crosses a call.
     pub fn DispatchNavigationDOMListeners(bindings: &Rc<RefCell<Self>>, invocation: &interaction::events::EventListenerInvocation<'_>, script: &dyn ScriptInvocation) -> interaction::events::EventListenerResult {
-        let listeners = bindings.borrow().listeners.clone();
+        let (listeners, attributes) = {
+            let this = bindings.borrow();
+            (this.listeners.clone(), this.event_handler_attributes.clone())
+        };
+        attributes.Apply();
         invocation::DispatchDOMListeners(&listeners, invocation, script)
     }
 }

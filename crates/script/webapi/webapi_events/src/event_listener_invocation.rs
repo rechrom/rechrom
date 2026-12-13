@@ -32,6 +32,13 @@ pub struct Invocation<'a, 'runtime> {
     pub receiver: HostValue,
     pub argument: HostValue,
     pub handler_wrapper: Option<JavaScriptFunction>,
+    /// JSEventHandler::InvokeInternal's special error event handling
+    /// (js_event_handler.cc:72-74): an ErrorEvent of type `error` at a
+    /// Window.
+    pub special_error_event: bool,
+    /// JSEventHandler::IsOnBeforeUnloadEventHandler (js_event_handler.cc:
+    /// 149-176): the return value converts to DOMString?.
+    pub before_unload_handler: bool,
     pub current_event: Rc<RefCell<Option<HostValue>>>,
     pub report_error: RefCell<&'a mut dyn FnMut(&mut dyn JavaScriptHostRuntime, &HostValue)>,
 }
@@ -137,6 +144,8 @@ impl JSListenerInvocation for Invocation<'_, '_> {
                 &[
                     HostValue::JavaScriptFunction(self.callback.clone()),
                     self.argument.clone(),
+                    HostValue::Boolean(self.special_error_event),
+                    HostValue::Boolean(self.before_unload_handler),
                 ],
             )
         } else {

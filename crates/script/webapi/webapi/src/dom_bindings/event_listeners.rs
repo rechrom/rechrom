@@ -117,6 +117,9 @@ impl EventTargetBindingHost for DOMJavaScriptBindings {
 
 impl DOMJavaScriptBindings {
     pub(super) fn ListenerTarget(&self, id: HostObjectId) -> Rc<EventTarget> {
+        // The content attribute listeners recorded before this binding call
+        // are registered first (ParseAttribute ran synchronously in Blink).
+        self.event_handler_attributes.Apply();
         self.listeners
             .borrow_mut()
             .entry(id)
@@ -148,6 +151,7 @@ impl RealmEventHost for DOMJavaScriptBindings {
         self.SetFocusedNode(id);
     }
     fn ExistingListenerTarget(&self, id: HostObjectId) -> Option<Rc<EventTarget>> {
+        self.event_handler_attributes.Apply();
         self.listeners.borrow().get(&id).cloned()
     }
     fn BootstrapHelper(&self, name: &str) -> Option<JavaScriptFunction> {
@@ -264,7 +268,14 @@ impl DOMJavaScriptBindings {
         runtime: &mut dyn JavaScriptHostRuntime,
         report_error: &mut dyn FnMut(&JavaScriptException),
     ) -> EventListenerResult {
-        let namespace = bindings.borrow().HostObjectNamespace();
+        let (namespace, attributes) = {
+            let this = bindings.borrow();
+            (this.HostObjectNamespace(), this.event_handler_attributes.clone())
+        };
+        // The realm's main world, for the content attribute listeners
+        // recorded so far (registered before the listeners are selected).
+        attributes.NoteRuntime(&*runtime);
+        attributes.Apply();
         let _namespace = namespace
             .as_ref()
             .map(|namespace| runtime.EnterHostObjectNamespace(namespace));

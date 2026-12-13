@@ -126,6 +126,25 @@ enum LifecycleChange {
     InputFilesAssigned(u64, Rc<fileapi::FileList>),
     InputFilesCleared(u64),
 }
+/// One `on*` content attribute change of an element: the fact
+/// HTMLElement::ParseAttribute (html_element.cc:945-961),
+/// HTMLBodyElement::ParseAttribute (html_body_element.cc:116-223) and
+/// SVGElement::ParseAttribute (svg_element.cc:508-515) turn into
+/// SetAttributeEventListener(event, JSEventHandlerForContentAttribute::
+/// Create(context, name, new_value)). The element's EventTargets live in the
+/// script bindings, so the DOM records the fact in attribute order and the
+/// Window's bindings apply it (the event-name lookup, the body/frameset
+/// Window forwarding and the null value's removal) before the target's
+/// listeners are next read.
+#[derive(Clone, Debug)]
+pub struct EventHandlerAttributeChange {
+    pub node: u64,
+    /// The attribute's local name (`onclick`), the compiled function's name.
+    pub name: String,
+    /// The new value; `None` when the attribute was removed.
+    pub value: Option<Rc<[u16]>>,
+}
+
 #[derive(Default)]
 pub struct AttributeLifecycleQueue {
     select_control: RefCell<Option<Weak<dyn SelectControlLifecycle>>>,
@@ -134,8 +153,31 @@ pub struct AttributeLifecycleQueue {
     owner: RefCell<Option<Weak<dyn AttributeLifecycle>>>,
     pending: RefCell<VecDeque<LifecycleChange>>,
     popup_pending: RefCell<VecDeque<PopupLifecycleChange>>,
+    event_handler_pending: RefCell<VecDeque<EventHandlerAttributeChange>>,
 }
 impl AttributeLifecycleQueue {
+    /// Records an `on*` content attribute change (see
+    /// `EventHandlerAttributeChange`). Only no-namespace attributes can name
+    /// an event handler (the AttributeTriggers table is keyed by
+    /// no-namespace names, html_element.cc:840-843).
+    pub fn RecordEventHandlerAttribute(&self, node: u64, name: &str, value: Option<Rc<[u16]>>) {
+        if name.len() > 2 && name.starts_with("on") {
+            self.event_handler_pending
+                .borrow_mut()
+                .push_back(EventHandlerAttributeChange {
+                    node,
+                    name: name.to_owned(),
+                    value,
+                });
+        }
+    }
+    pub fn HasEventHandlerAttributeChanges(&self) -> bool {
+        !self.event_handler_pending.borrow().is_empty()
+    }
+    /// The recorded `on*` attribute changes, in attribute-change order.
+    pub fn TakeEventHandlerAttributeChanges(&self) -> VecDeque<EventHandlerAttributeChange> {
+        std::mem::take(&mut *self.event_handler_pending.borrow_mut())
+    }
     pub fn BindSelectControl(&self, owner: Weak<dyn SelectControlLifecycle>) {
         *self.select_control.borrow_mut() = Some(owner);
     }
@@ -269,6 +311,21 @@ impl AttributeLifecycleQueue {
         }
     }
     pub fn Record(&self, change: AttributeChange) {
+        // Element::AttributeChanged -> ParseAttribute for every reason
+        // (directly, by the parser, by cloning): an event handler content
+        // attribute's listener follows its value.
+        if change.namespace.is_empty() {
+            self.RecordEventHandlerAttribute(
+                change.node,
+                &change.name,
+                change.new_value_utf16.clone().or_else(|| {
+                    change
+                        .new_value
+                        .as_ref()
+                        .map(|value| value.encode_utf16().collect::<Vec<_>>().into())
+                }),
+            );
+        }
         if change.namespace.is_empty()
             && matches!(
                 change.name.as_str(),
