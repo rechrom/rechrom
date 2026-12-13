@@ -36,6 +36,9 @@ pub enum FrameTaskType {
     UserInteraction,
     /// kInternalDefault (scrollbar timers).
     InternalDefault,
+    /// kInternalUserInteraction (Document's clear_focused_element_timer_,
+    /// document.cc:995-998).
+    InternalUserInteraction,
     /// kNavigation (delayed anchor navigation).
     Navigation,
     /// kDOMManipulation (Frame::ScheduleFormSubmission, frame.cc:639-668).

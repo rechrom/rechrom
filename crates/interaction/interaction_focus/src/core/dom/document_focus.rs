@@ -319,6 +319,33 @@ impl DocumentFocus {
             ClearFocusedElementWithScope(self, &Self::Scope(events));
         }
     }
+    /// Document::ClearFocusedElementIfNeeded's test (document.cc:3207-3214):
+    /// the focused element is no longer focusable, read with
+    /// Element::UpdateBehavior::kNoneForFocusManagement (the current style
+    /// and LayoutObject, no lifecycle update: the caller is the end of
+    /// LocalFrameView::UpdateStyleAndLayout, local_frame_view.cc:3510-3514).
+    /// False while an owner is borrowed up the stack.
+    pub fn FocusedElementIsUnfocusableWithoutUpdate(&self) -> bool {
+        let Some(focused) = self.state.try_borrow().ok().and_then(|state| state.focused_element)
+        else {
+            return false;
+        };
+        let Ok(owner) = self.document.try_borrow() else {
+            return false;
+        };
+        let document = owner.GetDocument();
+        let Some(index) = focused.Index(document) else {
+            return false;
+        };
+        !ElementFocusability::new(document, self.layout.as_ref(), Some(focused)).IsFocusable(index)
+    }
+    /// Document::ClearFocusedElementTimerFired's test (document.cc:3216-3221):
+    /// after UpdateStyleAndLayoutTree, the focused element, when it is not
+    /// focusable (Element::IsFocusable with kStyleAndLayout).
+    pub fn UnfocusableFocusedElement(&self) -> Option<u64> {
+        let focused = self.FocusedElement()?;
+        (!self.IsFocusable(&focused)).then(|| focused.Id())
+    }
 }
 
 // The Document members the transaction below reads and writes

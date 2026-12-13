@@ -510,6 +510,18 @@ impl InteractionEngine {
         true
     }
 
+    /// Document::ClearFocusedElementIfNeeded of `frame`'s Document
+    /// (document.cc:3207-3214), called at the end of LocalFrameView::
+    /// UpdateStyleAndLayout once all layout is finished
+    /// (local_frame_view.cc:3510-3514): a focused element that is no longer
+    /// focusable starts the Document's clear-focused-element timer, whose
+    /// task blurs it (`InteractionMutation::RunTask`).
+    pub fn ClearFocusedElementIfNeeded(&self, frame: InteractionFrameId) {
+        if let Some(interaction) = self.Frame(&frame) {
+            interaction.ClearFocusedElementIfNeeded();
+        }
+    }
+
     /// MouseEventManager::IsMousePositionUnknown of `frame`
     /// (mouse_event_manager.cc:659-661): the last mouse event left the view
     /// or none arrived yet.

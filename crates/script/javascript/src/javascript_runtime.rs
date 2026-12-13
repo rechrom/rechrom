@@ -1080,6 +1080,14 @@ pub trait JavaScriptHostRuntime {
     // The current context is already executing a host continuation. Source
     // Page::Checkpoint must drain/report without borrowing its realm again.
     fn PerformMicrotaskCheckpoint(&mut self) -> Vec<JavaScriptException>;
+    /// The exit of the V8RunMicrotasksScope V8ScriptRunner::CallFunction
+    /// opens around a callback (bindings/core/v8/v8_script_runner.cc:811-850,
+    /// v8::MicrotasksScope::kRunMicrotasks): when the callback that just
+    /// returned was entered with no script on the stack (no host call in
+    /// progress, no checkpoint running), the Agent performs its microtask
+    /// checkpoint now; the jobs' exceptions stay queued for the realm's
+    /// reporter.
+    fn RunMicrotasksAfterOutermostCallback(&mut self);
     fn Call(
         &mut self,
         function: &JavaScriptFunction,

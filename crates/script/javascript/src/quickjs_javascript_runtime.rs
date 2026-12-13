@@ -3574,6 +3574,16 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
         checkpoint(self.context, self.state);
         take_exceptions(self.context, self.state)
     }
+    fn RunMicrotasksAfterOutermostCallback(&mut self) {
+        let hooks = self.state.borrow().hooks.clone();
+        // Script is on the stack while a host call it made is in progress
+        // (V8's MicrotasksScope depth is non-zero there) or while the
+        // checkpoint itself runs jobs.
+        if hooks.host_call_depth.get() != 0 || hooks.checkpoint_running.get() {
+            return;
+        }
+        checkpoint(self.context, self.state);
+    }
 }
 
 #[cfg(test)]
