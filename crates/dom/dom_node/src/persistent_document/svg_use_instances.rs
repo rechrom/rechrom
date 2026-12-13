@@ -10,6 +10,12 @@ pub enum SVGUseInstanceStatus {
     DisallowedTarget,
     CyclicReference,
     UnsupportedReference,
+    /// A structurally external href (svg_use_element.cc
+    /// IsStructurallyExternal): the target lives in an
+    /// SVGResourceDocumentContent. Rechrom does not fetch resource documents
+    /// yet, so the document stays unloaded and ResolveTargetElement returns
+    /// null: an empty instance, as Blink has before the load completes.
+    ExternalDocumentNotLoaded,
     UnsupportedViewport,
     UnsupportedSwitch,
 }
@@ -62,6 +68,34 @@ fn allowed(node: &DOMNode) -> bool {
             ))
 }
 
+/// DecodeURLEscapeSequences(fragment, DecodeURLMode::kUTF8OrIsomorphic)
+/// (platform/weborigin/kurl.cc): %XX escapes decoded; bytes that are not
+/// UTF-8 map isomorphically to code points.
+fn DecodeFragmentIdentifier(fragment: &str) -> String {
+    if !fragment.contains('%') {
+        return fragment.to_owned();
+    }
+    let bytes = fragment.as_bytes();
+    let hex = |b: u8| (b as char).to_digit(16).map(|n| n as u8);
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(a), Some(b)) = (hex(bytes[i + 1]), hex(bytes[i + 2])) {
+                out.push(a * 16 + b);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    match String::from_utf8(out) {
+        Ok(text) => text,
+        Err(error) => error.into_bytes().into_iter().map(char::from).collect(),
+    }
+}
+
 impl PersistentDocument {
     pub fn SVGUseInstanceStatus(&self, host: usize) -> Option<SVGUseInstanceStatus> {
         (self.svg_use_inputs_revision == Some(self.collection_membership_revision))
@@ -69,8 +103,31 @@ impl PersistentDocument {
             .flatten()
     }
 
+    /// The status of the instance tree currently attached to `host`
+    /// (SVGUseElement's UA shadow tree as last built). Layout reads the
+    /// attached tree as Blink's LayoutSVGTransformableContainer reads the
+    /// use element's current shadow tree: a later DOM change only schedules
+    /// a rebuild (SVGUseElement::InvalidateShadowTree ->
+    /// Document::ScheduleUseShadowTreeUpdate, svg_use_element.cc:480-500),
+    /// which the next Document::UpdateStyleAndLayoutTree performs. None only
+    /// for an element whose instance tree was never built.
+    pub fn AttachedSVGUseInstanceStatus(&self, host: usize) -> Option<SVGUseInstanceStatus> {
+        self.svg_use_instance_status.get(&host).copied()
+    }
+
+    /// Document::NeedsFullLayoutTreeUpdate's `use_elements_needing_update_`
+    /// term (document.cc NeedsFullLayoutTreeUpdate): a connected use
+    /// element's instance inputs may have changed since the last
+    /// UpdateUseShadowTreesIfNeeded. The membership revision is the
+    /// conservative stand-in for Blink's per-use IdTargetObserver and
+    /// target-mutation scheduling.
+    pub fn NeedsSVGUseInstanceUpdate(&self) -> bool {
+        !self.svg_use_instances.is_empty()
+            && self.svg_use_inputs_revision != Some(self.collection_membership_revision)
+    }
+
     pub fn SVGUseInstanceRoot(&self, host: usize) -> Option<usize> {
-        (self.SVGUseInstanceStatus(host) == Some(SVGUseInstanceStatus::Ready))
+        (self.AttachedSVGUseInstanceStatus(host) == Some(SVGUseInstanceStatus::Ready))
             .then(|| self.ShadowRoot(host))
             .flatten()
             .and_then(|root| self.arena[root].children.first().copied())
@@ -183,9 +240,35 @@ impl PersistentDocument {
         if href.is_empty() || href == "#" {
             return empty(MissingTarget);
         }
-        let Some(id) = href.strip_prefix('#').filter(|id| !id.contains('%')) else {
-            return empty(UnsupportedReference);
+        // SVGUseElement::UpdateTargetReference (svg_use_element.cc:330-360):
+        // element_url_ = CompleteURL(href); the reference is local when the
+        // href starts with '#' or the completed URL equals the Document URL
+        // ignoring the fragment (IsStructurallyExternal). The element id is
+        // the fragment, DecodeURLEscapeSequences(kUTF8OrIsomorphic)
+        // (ResolveTargetElement).
+        let fragment = if let Some(fragment) = href.strip_prefix('#') {
+            Some(fragment.to_owned())
+        } else {
+            let complete = self.BaseURL().CompleteURL(href);
+            let document = url::Url::parse(self.DocumentURL()).ok();
+            match (complete, document) {
+                (Some(mut element_url), Some(mut document_url)) => {
+                    let fragment = element_url.fragment().unwrap_or("").to_owned();
+                    element_url.set_fragment(None);
+                    document_url.set_fragment(None);
+                    (element_url == document_url).then_some(fragment)
+                }
+                _ => None,
+            }
         };
+        let Some(fragment) = fragment else {
+            return empty(ExternalDocumentNotLoaded);
+        };
+        let id = DecodeFragmentIdentifier(&fragment);
+        if id.is_empty() {
+            return empty(MissingTarget);
+        }
+        let id = id.as_str();
         let Some(target) = self
             .FindElementByIdInTreeScope(host, id)
             .filter(|&target| self.IsConnectedToDocument(target))

@@ -345,7 +345,7 @@ fn supported_image_and_unsupported_use_features_have_explicit_dom_status() {
         let doc = owner.GetDocumentMut();
         doc.UpdateSVGUseInstances();
         for (name, expected) in [
-            ("external", Status::UnsupportedReference),
+            ("external", Status::ExternalDocumentNotLoaded),
             ("conditional", Status::UnsupportedSwitch),
         ] {
             let host = (0..doc.NodeCount())

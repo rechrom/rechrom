@@ -7,12 +7,16 @@ use dom::DOMLayoutMutations;
 use layout::lifecycle::{ScrollLayoutUpdate, Until};
 use layout::mutation::LayoutMutation;
 
-/// Document::NeedsLayoutTreeUpdate's style half is clean.
+/// Document::NeedsLayoutTreeUpdate's style half is clean. A pending use
+/// instance update is NeedsFullLayoutTreeUpdate's `use_elements_needing_
+/// update_` term (document.cc), so UpdateStyleAndLayoutTree runs
+/// UpdateUseShadowTreesIfNeeded even when no style is dirty.
 pub(super) fn StyleClean(document: &Document) -> bool {
     let pending = document.StyleState();
     document.Lifecycle().GetState() >= LifecycleState::StyleClean
         && !pending.all_dirty
         && pending.changes.is_empty()
+        && !document.NeedsSVGUseInstanceUpdate()
 }
 
 /// PrePaint can walk `doc`'s resident LayoutView result.

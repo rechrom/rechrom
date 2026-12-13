@@ -393,8 +393,8 @@ fn ReferenceFilterOf<'a>(
 /// (core/paint/clip_path_clipper.cc, ClipPathClipper::PathBasedClipInternal
 /// and LayoutSVGResourceClipper): a local `url()` binds the clipPath content
 /// and its resource viewport. A missing or wrong-kind resource supplies no
-/// clip; a present, empty graph remains a real empty clip. External IRIs
-/// stay explicitly unsupported.
+/// clip; a present, empty graph remains a real empty clip. An external IRI
+/// is an ExternalSVGResource whose document is not loaded: no clipper.
 ///
 /// The live LayoutSVGResourceClipper (GetSVGResourceAsType through the
 /// installed SvgResourceHooks) is read and its content shared by `Arc`.
@@ -404,13 +404,13 @@ pub(crate) fn BindClipPathResource(
     mut clip: crate::internal::paint_input::ClipPathPaint,
     reference_box: gfx::RectF,
 ) -> Option<crate::internal::paint_input::ClipPathPaint> {
-    let Some(url) = clip.reference_url.as_deref() else {
-        return Some(clip);
-    };
-    if !url.starts_with('#') {
-        clip.reference_error = Some("external clip-path IRI".into());
+    if clip.reference_url.is_none() {
         return Some(clip);
     }
+    // The SVGResource kind (local, or an unloaded ExternalSVGResource with
+    // no target) is decided by the resource lookup behind the hooks
+    // (ElementStyleResources::GetSVGResourceFromValue); an absent clipper
+    // is no clip, as GetSVGResourceAsType returning null.
     BindLiveClipPathResource(object, style, &mut clip, reference_box)?.then_some(clip)
 }
 
