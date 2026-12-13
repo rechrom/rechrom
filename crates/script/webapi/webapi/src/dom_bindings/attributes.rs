@@ -289,6 +289,15 @@ impl DOMJavaScriptBindings {
         {
             return implements;
         }
+        // The Window's 2D contexts, gradients, patterns, TextMetrics and
+        // ImageData (webapi_canvas canvas_rendering_context_2d.idl ...).
+        if let Some(implements) = webapi_canvas::canvas_rendering_context_2d::Implements(
+            &*self.window_store,
+            receiver,
+            interface,
+        ) {
+            return implements;
+        }
         // The Window's GPU (webapi_webgpu gpu.idl).
         if interface == "GPU" {
             return self.GPUImplements(receiver);

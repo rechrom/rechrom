@@ -1,7 +1,6 @@
 // Rechrom: copied verbatim from Chromium third_party/blink/renderer/modules/
 // canvas/canvas2d/canvas_path.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
-// Only Path2D includes the mixin here (CanvasRenderingContext2D has no
-// binding yet). webidl_codegen gap: an object element of roundRect's
+// Path2D and CanvasRenderingContext2D include the mixin. webidl_codegen gap: an object element of roundRect's
 // sequence<(unrestricted double or DOMPointInit)> converts through the
 // union's numeric member (the sequence element wire carries no dictionary),
 // so a DOMPointInit inside the radii list is NaN and CanvasPath::roundRect

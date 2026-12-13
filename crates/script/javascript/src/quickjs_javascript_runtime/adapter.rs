@@ -1090,6 +1090,33 @@ impl Context {
     /// implementations fill a DOMArrayBufferView's BaseAddress in place).
     /// False when `value` is not a typed array, is out of bounds, or
     /// `bytes` exceeds its byte length.
+    /// The bytes of TypedArray `value` (its byte range in its buffer), the
+    /// read counterpart of `write_typed_array`. None when `value` is not a
+    /// typed array or is out of bounds.
+    pub fn read_typed_array(&self, value: &Value) -> Option<Vec<u8>> {
+        self.typed_array_info(value)?;
+        let Value::Object(object) = value else {
+            return None;
+        };
+        let ctx = self.owner.ctx;
+        let (mut offset, mut length) = (0usize, 0usize);
+        let buffer = unsafe {
+            JS_GetTypedArrayBuffer(ctx, object.0.raw, &mut offset, &mut length, ptr::null_mut())
+        };
+        if JS_IsException(buffer) != 0 {
+            unsafe { JS_FreeValue(ctx, JS_GetException(ctx)) };
+            return None;
+        }
+        let mut size = 0usize;
+        let data = unsafe { JS_GetArrayBuffer(ctx, &mut size, buffer) };
+        let bytes = (!data.is_null() && offset + length <= size)
+            .then(|| unsafe { core::slice::from_raw_parts(data.add(offset), length) }.to_vec());
+        if data.is_null() {
+            unsafe { JS_FreeValue(ctx, JS_GetException(ctx)) };
+        }
+        unsafe { JS_FreeValue(ctx, buffer) };
+        bytes
+    }
     pub fn write_typed_array(&self, value: &Value, bytes: &[u8]) -> bool {
         if self.typed_array_info(value).is_none() {
             return false;

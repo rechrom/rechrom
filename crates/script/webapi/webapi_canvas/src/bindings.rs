@@ -139,6 +139,7 @@ impl HTMLCanvasElementImpl for CanvasElementBinding<'_> {
         let arguments = [
             IntoIDLValue::IntoIDLValue(contextId),
             HostValue::Boolean(attributes.desynchronized),
+            HostValue::Boolean(attributes.alpha),
         ];
         let result = match ParseGetContext(&arguments) {
             Ok(request) => {

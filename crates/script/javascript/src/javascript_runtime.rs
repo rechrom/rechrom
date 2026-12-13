@@ -1122,6 +1122,13 @@ pub trait JavaScriptHostRuntime {
     /// (Blink's implementations fill a DOMArrayBufferView's BaseAddress).
     /// False when `value` is no typed array or `bytes` does not fit.
     fn WriteTypedArray(&mut self, value: &HostValue, bytes: &[u8]) -> bool;
+    /// The bytes of TypedArray `value` (its byte range in its buffer), as
+    /// Blink's implementations read a DOMArrayBufferView's BaseAddress
+    /// (CanvasRenderingContext2D::putImageData reads ImageData.data in
+    /// place). None when `value` is no typed array or is out of bounds.
+    fn ReadTypedArray(&mut self, _value: &HostValue) -> Option<Vec<u8>> {
+        None
+    }
 }
 
 #[derive(Default)]

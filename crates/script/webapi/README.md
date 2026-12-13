@@ -694,9 +694,32 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   modules/canvas over the `canvas` engine facade. It holds HTMLCanvasElement
   width/height reflection (attribute parse, IDL getter, unsigned long setter
   conversion and the content-attribute `DOMMutation`) and getContext()
-  argument conversion (`html_canvas_element`). The 2D context and
-  ImageData have no script binding yet (getContext('2d') stays null); they
-  belong here when bound. Path2D is bound (`path_2d`): `idl/` adds
+  argument conversion (`html_canvas_element`). The 2D context is bound
+  (`canvas_rendering_context_2d`): `idl/` adds Chromium's
+  canvas_rendering_context_2d (CanvasImageSource as a [CrossAreaUnion]
+  typedef), the BaseRenderingContext2D and Canvas2DRecorderContext mixins
+  (getTransform answers a plain object until DOMMatrix exists;
+  setTransform takes DOMMatrix2DInit), canvas_rendering_context_2d_settings,
+  canvas_gradient, canvas_pattern, text_metrics, image_data (+
+  ImageDataSettings, PredefinedColorSpace), each header naming its
+  adaptations. getContext('2d', {alpha, desynchronized}) runs
+  `GetContext2D` from the facade's `CanvasRenderingContextFactories` port:
+  the canvas's existing 2D context, else a context from the Page's
+  `DOMBindingsHost::create_canvas_2d` factory door. The context,
+  CanvasGradient, CanvasPattern, TextMetrics and ImageData are classed
+  native objects of the Window store (the context's identity is its canvas
+  element's context owner, a gradient's / pattern's its engine object, so
+  getContext and fillStyle return the same wrappers); the facade routes
+  their generated members to `PrepareCanvas2DMember` (a continuation run
+  with the realm runtime and the Window's Document: CanvasImageSource
+  elements resolve to the canvas snapshot or the image's current bitmap)
+  and their brand checks to `Implements`. ImageData keeps its pixels
+  natively until `data` is first read, then its one Uint8ClampedArray,
+  which putImageData reads through `JavaScriptHostRuntime::ReadTypedArray`.
+  Unbound: drawFocusIfNeeded, drawElementImage (the mixin is not copied),
+  lang / letterSpacing / wordSpacing / fontKerning / fontStretch /
+  fontVariantCaps / textRendering, the [RuntimeEnabled] layer, mesh and
+  text-cluster members, toDataURL / toBlob. Path2D is bound (`path_2d`): `idl/` adds
   Chromium's path_2d, canvas_path (the CanvasPath mixin) and the
   core/geometry DOMMatrix2DInit / DOMPointInit dictionaries; Path2D objects
   are native objects of the Window store (`Path2DObject`, a classed
