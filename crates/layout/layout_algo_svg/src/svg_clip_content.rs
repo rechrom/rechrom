@@ -851,8 +851,6 @@ fn RecordMaskContent(
     parent: foundation::blink_geometry::transforms::affine_transform::AffineTransform,
     output: &mut Vec<SvgPatternCommand>,
 ) -> Result<(), String> {
-    use layout_base::internal::svg_resource_hooks::SvgPaintSlot;
-    use layout_style_paint::style_paint_values as values;
     let style = element.style;
     if style.Display() == style_values::EDisplay::kNone {
         return Ok(());
@@ -914,15 +912,96 @@ fn RecordMaskContent(
         pop_layers(output);
         return Ok(());
     }
+    if element.tag() == "text" {
+        // A <text> child is a LayoutSVGText: SVGTextPainter paints its
+        // fragments (svg_text_painter.cc, through SVGObjectPainter::
+        // PaintResourceSubtree of the masker's children), each text run
+        // with the fill and stroke of the element that holds it. The runs
+        // are recorded in the same DrawText payload pattern content uses
+        // (layout_svg_resource_pattern.rs AppendContent); PrePaint shapes
+        // them into glyph outlines (paint_shader_resolver.rs
+        // ResolvePatternCommands), as it does for pattern text.
+        push_layers(output);
+        let mut reset_cursor = true;
+        RecordMaskText(element, transform, &mut reset_cursor, output)?;
+        pop_layers(output);
+        return Ok(());
+    }
     let shape = MaskShape(element, object)?
         .ok_or_else(|| format!("unsupported mask child {}", element.tag()))?;
     if style.Visibility() != style_values::EVisibility::kVisible {
         return Ok(());
     }
+    push_layers(output);
+    output.push(SvgPatternCommand::DrawShape(MaskPrimitive(
+        style, object, shape, transform,
+    )));
+    pop_layers(output);
+    Ok(())
+}
+
+/// The text runs of one text content element (<text>, <tspan>,
+/// <textPath>, <a>) in document order: each direct text node is one run
+/// painted with this element's style; each child text content element
+/// recurses. The text cursor continues across runs of one <text> element
+/// (SVGTextLayoutAlgorithm positions all of its characters in order) and
+/// resets only at the first run of a new <text>.
+fn RecordMaskText(
+    element: ContentElement<'_>,
+    transform: foundation::blink_geometry::transforms::affine_transform::AffineTransform,
+    reset_cursor: &mut bool,
+    output: &mut Vec<SvgPatternCommand>,
+) -> Result<(), String> {
+    use paint_input_types::paint_input::SvgPatternText;
+    let style = element.style;
+    if style.Display() == style_values::EDisplay::kNone {
+        return Ok(());
+    }
+    // LayoutSVGText / LayoutSVGInline; an element without one does not paint.
+    let Some(object) = (unsafe { LayoutObjectFromNode(element.node).as_ref() }) else {
+        return Ok(());
+    };
+    ValidateMaskContent(element)?;
+    let visible = style.Visibility() == style_values::EVisibility::kVisible;
+    let preserve = element.attr("xml:space") == Some("preserve");
+    let mut child = element.node.firstChild();
+    while let Some(node) = child {
+        child = node.nextSibling();
+        if node.IsTextNode() {
+            let text = normalize_svg_text(node.data(), preserve);
+            if text.is_empty() {
+                continue;
+            }
+            let run = text_semantics(element, text)?;
+            if visible {
+                output.push(SvgPatternCommand::DrawText(SvgPatternText {
+                    text: run,
+                    paint: MaskPrimitive(style, object, SvgShapeData::default(), transform),
+                    reset_cursor: std::mem::take(reset_cursor),
+                }));
+            }
+        } else if let Some(content) = ContentElement::of(node) {
+            if matches!(content.tag(), "tspan" | "textPath" | "a") {
+                RecordMaskText(content, transform, reset_cursor, output)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The fill and stroke one mask content object paints with
+/// (SVGObjectPainter::PreparePaint over its StyleRef() and SVGResources).
+fn MaskPrimitive(
+    style: &ComputedStyle,
+    object: &LayoutObject,
+    shape: SvgShapeData,
+    transform: foundation::blink_geometry::transforms::affine_transform::AffineTransform,
+) -> SvgMarkerPrimitive {
+    use layout_base::internal::svg_resource_hooks::SvgPaintSlot;
+    use layout_style_paint::style_paint_values as values;
     let fill_opacity = style.FillOpacity();
     let stroke_opacity = style.StrokeOpacity();
-    push_layers(output);
-    output.push(SvgPatternCommand::DrawShape(SvgMarkerPrimitive {
+    SvgMarkerPrimitive {
         shape,
         fill: values::SvgFill(style),
         stroke: values::SvgStroke(style),
@@ -952,9 +1031,7 @@ fn RecordMaskContent(
         apply_srgb_to_linear_color_filter: style.ColorInterpolation()
             == style_values::EColorInterpolation::kLinearrgb,
         transform: Some(crate::svg_viewport::Matrix(transform)),
-    }));
-    pop_layers(output);
-    Ok(())
+    }
 }
 
 /// LayoutSVGResourceMasker::CreatePaintRecord
