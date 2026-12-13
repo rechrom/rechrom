@@ -298,6 +298,26 @@ impl LocalDOMWindow {
             .ScheduleCustomElementBackupReactions();
     }
 
+    /// The inline classic scripts a script insertion just prepared run now,
+    /// in this Window's realm, with the inserting call's host runtime
+    /// (ScriptLoader::PrepareScript's kImmediate branch; see
+    /// `DynamicScriptTasks::ExecuteImmediateScripts`).
+    pub fn ExecuteImmediateScripts(&self, runtime: &mut dyn JavaScriptHostRuntime) {
+        let dynamic = self.dynamic.borrow().clone();
+        let Some(dynamic) = dynamic else {
+            return;
+        };
+        if !dynamic.HasImmediateScripts() {
+            return;
+        }
+        let Some(realm) = self.Realm() else {
+            return;
+        };
+        dynamic.ExecuteImmediateScripts(runtime, &realm, &mut |error| {
+            self.ReportScriptError(error)
+        });
+    }
+
     /// Script-inserted scripts' prepared tasks (ScriptRunner) post to this
     /// Window's task queue.
     pub fn FlushTasks(&self) {

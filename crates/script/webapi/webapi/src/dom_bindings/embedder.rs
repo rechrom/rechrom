@@ -189,14 +189,10 @@ impl DOMJavaScriptBindings {
             &document,
             form_validation_state.clone(),
         );
-        let captured_mutation = Rc::new(RefCell::new(None));
+        let captured_mutation = Rc::new(RefCell::new(Vec::new()));
         let capture = captured_mutation.clone();
         let capturing_emit_mutation: DOMMutationEmitter = Box::new(move |m: &DOMMutation| {
-            assert!(
-                capture.borrow().is_none(),
-                "a DOM host invocation emits one mutation"
-            );
-            *capture.borrow_mut() = Some(m.clone());
+            capture.borrow_mut().push(m.clone());
         });
         Self {
             captured_mutation,
@@ -590,6 +586,11 @@ impl DOMJavaScriptBindings {
         self.document.borrow().GetDocument().SetReadyState(state);
     }
 
+    /// Document::currentScript's element id (0 for none), to restore after a
+    /// nested script execution (Document::PopCurrentScript).
+    pub fn CurrentScriptId(&self) -> HostObjectId {
+        self.current_script
+    }
     pub fn SetCurrentScript(&mut self, id: HostObjectId) {
         if self.current_script != id {
             self.host_graph.SetRoot(self.current_script, 5, false);

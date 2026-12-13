@@ -545,10 +545,14 @@ class RechromDriver {
   async key(event) { await this.api("Input.dispatchKeyEvent", event); }
   async insertText(text) { await this.api("Input.insertText", { text }); }
   async wheel(x, y, dx, dy) {
-    // Precise (pixel) wheel gesture, as a trackpad/high-resolution wheel.
+    // Precise (pixel) wheel gesture, shaped as CDP Input.dispatchMouseEvent
+    // mouseWheel builds it (devtools/protocol/input_handler.cc
+    // CreateWebMouseEvent + InjectWheelEvent): one kPhaseBegan event carrying
+    // the delta, then a zero-delta kPhaseEnded. A separate zero-delta began
+    // would be dispatched by Blink as an extra DOM wheel event
+    // (MouseWheelEventManager::HandleWheelEvent filters only MayBegin/Ended).
     const p = { x: Math.max(0, x), y: Math.max(0, y + RECHROM_WHEEL_Y_OFFSET), precise: true };
-    await this.api("Input.dispatchWheel", { ...p, delta_x: 0, delta_y: 0, phase: "began" });
-    await this.api("Input.dispatchWheel", { ...p, delta_x: dx, delta_y: dy, phase: "changed" });
+    await this.api("Input.dispatchWheel", { ...p, delta_x: dx, delta_y: dy, phase: "began" });
     await this.api("Input.dispatchWheel", { ...p, delta_x: 0, delta_y: 0, phase: "ended" });
   }
   async screenshot() {

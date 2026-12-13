@@ -475,7 +475,13 @@ impl ScrollGesture {
         } else {
             (0.0, 0.0)
         };
-        wheel(self.event(0.0, 0.0, "began"))?;
+        // SyntheticSmoothMoveGesture::ForwardMouseWheelInputEvents sends no
+        // separate zero-delta began event: the first nonzero delta carries
+        // kPhaseBegan (needs_scroll_begin_), later ones kPhaseChanged. Blink
+        // dispatches a DOM wheel event for every began/changed event
+        // (MouseWheelEventManager::HandleWheelEvent), so a zero-delta began
+        // would add a DOM wheel event Chromium never fires.
+        let mut needs_scroll_begin = true;
         let start = std::time::Instant::now();
         let mut sent = 0.0;
         let mut tick = 1u32;
@@ -495,7 +501,9 @@ impl ScrollGesture {
             };
             let delta = progress - sent;
             if delta > 0.0 {
-                wheel(self.event(unit_x * delta, unit_y * delta, "changed"))?;
+                let phase = if needs_scroll_begin { "began" } else { "changed" };
+                wheel(self.event(unit_x * delta, unit_y * delta, phase))?;
+                needs_scroll_begin = false;
                 sent = progress;
             }
         }

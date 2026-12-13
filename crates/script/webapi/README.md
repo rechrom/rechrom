@@ -1657,7 +1657,7 @@ What stays in the facade, and why:
     registration members (`__domWrap`, `__domInstall`, `__domInvoke`),
     which needs the realm runtime (`javascript`) to install generated
     prototypes itself; the scoped-mutation member list of
-    `mutation_scope.rs` (which members capture their one mutation) is
+    `mutation_scope.rs` (which members capture their mutations) is
     still a list.
   - The Window global: `WindowJavaScriptBindings::invoke` /
     `PrepareInvocation` (structuredClone, reportError, navigator /
