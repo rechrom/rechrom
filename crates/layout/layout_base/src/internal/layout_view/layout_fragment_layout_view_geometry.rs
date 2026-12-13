@@ -178,7 +178,11 @@ impl LayoutView {
         self.CheckIsNotDestroyed();
         let mut rect = self.ViewRect();
         if rect.IsEmpty() {
-            return self.base_.OverflowClipRectWithBehavior(behavior);
+            // Blink: layout_view.cc:627-629 calls the qualified, non-virtual
+            // LayoutBox::OverflowClipRect. OverflowClipRectWithBehavior is the
+            // virtual dispatch, which would re-enter this LayoutView override
+            // (an empty-viewport frame, e.g. a 0x0 iframe, recursed forever).
+            return self.base_.OverflowClipRectWithBehaviorBase(behavior);
         }
         if self.IsScrollContainer() {
             self.ExcludeScrollbars(
