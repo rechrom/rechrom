@@ -68,10 +68,28 @@ pub fn LayoutInlineComputeInitialShouldCreateBoxFragmentWithStyle(
     }
     // `element->MayBeImplicitAnchor()` or tracked sub-rects on the real
     // element under the Document lease.
-    this.GetNode().is_some_and(|element| {
+    if this.GetNode().is_some_and(|element| {
         element.IsElementNode()
             && (element.MayBeImplicitAnchor() || !element.TrackedElementSubRects().is_empty())
-    })
+    }) {
+        return true;
+    }
+    // layout_inline.cc:210-211: `HasPaintedOutline(style, GetNode()) ||
+    // CanBeHitTestTargetPseudoNodeStyle(style)`. An outlined inline is never
+    // culled: its outline is painted from its own box fragment.
+    // CanBeHitTestTargetPseudoNodeStyle is not translated yet.
+    HasPaintedOutline(style)
+}
+
+// Source: third_party/blink/renderer/core/layout/outline_utils.cc:12-20
+// (HasPaintedOutline) with layout_theme.cc:509-520
+// (LayoutTheme::ShouldDrawDefaultFocusRing). Gap: Rechrom has no
+// Element::ShouldHaveFocusAppearance, so the `node->IsFocused() &&
+// !node->ShouldHaveFocusAppearance()` exclusion of an `outline: auto`
+// focus ring is not applied; such an inline keeps a box fragment, which
+// changes no geometry.
+fn HasPaintedOutline(style: &ComputedStyle) -> bool {
+    style.HasOutline() && style.Visibility() == style_values::EVisibility::kVisible
 }
 
 // cpp: layoutng_inline/layout_inline_core.cc:60-71
@@ -80,7 +98,9 @@ pub fn LayoutInlineComputeInitialShouldCreateBoxFragment(
 ) -> bool {
     this.CheckIsNotDestroyed();
     let style = this.StyleRef();
-    if this.CanContainAbsolutePositionObjects()
+    // layout_inline.cc:218: `HasSelfPaintingLayer() || ...`.
+    if this.HasSelfPaintingLayer()
+        || this.CanContainAbsolutePositionObjects()
         || LayoutInlineComputeInitialShouldCreateBoxFragmentWithStyle(this, style)
         || this.ShouldApplyPaintContainment()
         || this.ShouldApplyLayoutContainment()
