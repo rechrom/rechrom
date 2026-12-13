@@ -244,7 +244,7 @@ const PAGE_LIB = String.raw`
     if (light) return st;
     const hov = qAll(":hover");
     st.hover = hov === null ? "unsupported" : hov.map(boxPath).slice(-8);
-    if (a && (a.localName === "input" || a.localName === "textarea")) st.activeValue = String(a.value).slice(0, 60);
+    if (a && (a.localName === "textarea" || (a.localName === "input" && /^(text|search|email|url|tel|number|password)$/.test(a.type)))) st.activeValue = String(a.value).slice(0, 60);
     else if (a && a.isContentEditable) st.activeValue = norm(a.textContent);
     return st;
   }
@@ -785,6 +785,8 @@ function compareSite(site, runs, siteDir, args) {
     // control resolution
     const ctl = [];
     for (const f of ["found", "inViewport", "hitOk"]) {
+      // Viewport and hit-test are compared only for controls both browsers found.
+      if (f !== "found" && !(ec.info?.found && rc.info?.found)) continue;
       if (rc.info?.[f] === "unsupported" || O.some(o => o.get(name)?.info?.[f] !== ec.info?.[f])) continue;
       if (ec.info?.[f] !== undefined && ec.info[f] !== rc.info?.[f]) ctl.push({ field: `target.${f}`, class: fieldClass(name, "target"), edge: ec.info[f], rechrom: rc.info?.[f] ?? null });
     }
@@ -858,8 +860,9 @@ function compareSite(site, runs, siteDir, args) {
     }
   }
   const load = res.steps.find(s => s.name === "00_load");
-  if (load?.boxes?.top?.length) {
-    const t = load.boxes.top[0];
+  const nonRoot = load?.boxes?.top?.filter(b => b.key !== "html") || [];
+  if (nonRoot.length) {
+    const t = nonRoot[0];
     res.issues.push(`load: ${load.boxes.rootDiffer} root box diffs, largest ${t.key}${t.cls ? " ." + t.cls : ""} delta ${t.delta.join(",")}`);
   }
   const sh = res.steps.map(s => (s.state || []).find(d => d.field === "scrollHeight")).find(Boolean);
@@ -924,7 +927,7 @@ function aggregateProblems(results) {
         }
         else if (d.class === "interaction" && d.field === "focusOrder") add("Tab focus order differs", r.id, `edge=${short(d.edge)} rechrom=${short(d.rechrom)}`);
         else if (d.class === "interaction" && d.field === "active") add(`focused element after ${s.name.replace(/_\d+$/, "")} differs`, r.id, `${s.name}${label} edge=${d.edge} rechrom=${d.rechrom}`);
-        else if (d.class === "interaction" && d.field === "activeValue") add("typed text in the input differs", r.id, `edge=${short(d.edge)} rechrom=${short(d.rechrom)}`);
+        else if (d.class === "interaction" && d.field === "activeValue" && s.name === "input") add("typed text in the input differs", r.id, `edge=${short(d.edge)} rechrom=${short(d.rechrom)}`);
         else if (d.class === "interaction" && d.field === "href") add("click navigated differently", r.id, `${s.name}${label} edge=${d.edge} rechrom=${d.rechrom}`);
         else if (s.name === "hover" && d.field === "hover") add(":hover chain over the first link differs", r.id, `edge=${short(d.edge)} rechrom=${short(d.rechrom)}`);
         else if (d.field === "focusLeavesDocument") add("Tab at the end of the page: Edge moves focus out of the document, Rechrom does not (or vice versa)", r.id, `edge=${d.edge} rechrom=${d.rechrom}`);
@@ -932,6 +935,10 @@ function aggregateProblems(results) {
       }
     }
     const load = (r.steps || []).find(s => s.name === "00_load");
+    const vc = load && (load.state || []).find(d => d.field === "visibleCount");
+    if (vc && typeof vc.edge === "number" && vc.rechrom < 0.5 * vc.edge) {
+      add("page content largely missing in Rechrom at load (under half the visible elements)", r.id, `visible elements edge=${vc.edge} rechrom=${vc.rechrom}`);
+    }
     const sh = load && (load.state || []).find(d => d.field === "scrollHeight");
     if (sh && typeof sh.edge === "number") {
       const ratio = sh.rechrom / sh.edge;
@@ -939,7 +946,11 @@ function aggregateProblems(results) {
         `edge=${sh.edge} rechrom=${sh.rechrom} (x${ratio.toFixed(2)})`);
     }
     if (load?.boxes) {
-      for (const b of load.boxes.top.slice(0, 2)) {
+      const html = load.boxes.top.find(b => b.key === "html");
+      if (html && html.rechrom[2] === 1280 && html.rechrom[3] === 720 && html.edge[3] !== 720) {
+        add("root <html> getBoundingClientRect is the viewport (1280x720), not the document box", r.id, `edge=${html.edge.join(",")} rechrom=${html.rechrom.join(",")}`);
+      }
+      for (const b of load.boxes.top.filter(b => b.key !== "html").slice(0, 2)) {
         const kind = b.delta[2] || b.delta[3] ? "size" : "position";
         add(`element ${kind} differs at load`, r.id, `${b.key.split(">").slice(-2).join(">")} .${b.cls} delta ${b.delta.join(",")}`);
       }
