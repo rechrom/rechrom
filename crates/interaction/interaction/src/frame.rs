@@ -1751,6 +1751,49 @@ impl<'a> Interaction<'a> {
             document,
         );
     }
+    /// ElementFragmentAnchor::ApplyFocusIfNeeded
+    /// (core/page/scrolling/element_fragment_anchor.cc:160-209 at 6c1d401f),
+    /// which ElementFragmentAnchor::Installed runs before the anchor scrolls
+    /// (local_frame_view.cc:1506-1523): a focusable anchor element takes
+    /// focus (Element::Focus with default FocusParams); otherwise the anchor
+    /// becomes the Document's sequential focus navigation starting point and
+    /// the focused element is cleared, so the next Tab starts from the
+    /// fragment target. The caller passes no anchor for the Document node
+    /// (needs_focus_ is !anchor_node.IsDocumentNode()).
+    pub fn ApplyFragmentAnchorFocus(&self, document: &InteractionDocument, anchor: u64) {
+        use interaction_focus::core::dom::focus_params::FocusParams;
+        use interaction_focus::core::page::focus_navigation::FocusNavigationNode;
+        let Some(navigation) = self.units.focus.Navigation() else {
+            return;
+        };
+        let focus_document = navigation.Document();
+        // frame_->GetDocument()->UpdateStyleAndLayoutTree() before the
+        // focusability read.
+        focus_document.UpdateStyleAndLayoutForFocus();
+        let _emit_state = self.ExitGuard();
+        let dispatcher = self.Dispatcher(document, None);
+        let scope = interaction_focus::core::page::focus_controller::FocusDispatchScope {
+            focus_events: Some(&dispatcher),
+            ..Default::default()
+        };
+        let focusable = focus_document.ElementForNode(anchor).filter(|element| {
+            focus_document
+                .FocusNavigation()
+                .IsFocusable(FocusNavigationNode(element.Id()))
+        });
+        match focusable {
+            Some(element) => {
+                focus_document.FocusElement(element, &FocusParams::default(), &scope);
+            }
+            None => {
+                interaction_focus::core::dom::document_focus::SetSequentialFocusNavigationStartingPoint(
+                    focus_document.DOMOwner(),
+                    Some(anchor),
+                );
+                focus_document.ClearFocusedElement(&scope);
+            }
+        }
+    }
     pub fn DispatchSimulatedClickFromScript(&self, target: u64, document: &InteractionDocument) {
         use interaction_event_dispatch::core::dom::events::simulated_click_options::SimulatedClickCreationScope;
         let _emit_state = self.ExitGuard();
