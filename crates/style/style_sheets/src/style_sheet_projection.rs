@@ -1128,6 +1128,56 @@ fn ProjectPropertySet(
         .collect()
 }
 
+/// A keyframe's declarations for the animation sampler. A shorthand written
+/// with var() expands to longhands holding CSSPendingSubstitutionValue, whose
+/// CSS text is empty (css_pending_substitution_value.cc CustomCSSText).
+/// Chromium's StringKeyframe keeps the shorthand's unparsed value and resolves
+/// it against the element at sampling time (string_keyframe.cc
+/// SetCSSPropertyValue; css_interpolation_type.cc MaybeConvertSingle resolves
+/// the pending substitution through the cascade). The sampler therefore
+/// receives the shorthand once with its variable-reference text, which the
+/// style cascade resolves as it resolves the original declaration, never a
+/// longhand with an empty value.
+pub fn ProjectKeyframeDeclarations(
+    properties: &CSSPropertyValueSetRuleHandle,
+) -> Vec<CSSDeclaration> {
+    fn project(properties: &CSSPropertyValueSet) -> Vec<CSSDeclaration> {
+        use style_parser::css_value::CSSValuePayload;
+        let mut declarations = Vec::<CSSDeclaration>::new();
+        let mut shorthands = Vec::new();
+        for property in properties.Properties() {
+            if let CSSValuePayload::kPendingSubstitutionValueClass(pending) =
+                property.Value().Payload()
+            {
+                if shorthands.contains(&pending.shorthand) {
+                    continue;
+                }
+                shorthands.push(pending.shorthand);
+                declarations.push(CSSDeclaration {
+                    property: style_parser::css_property_name::CSSPropertyName::new(
+                        pending.shorthand,
+                    )
+                    .ToAtomicString()
+                    .Utf8(),
+                    value: pending.value.CssText().Utf8(),
+                    important: property.IsImportant(),
+                });
+                continue;
+            }
+            declarations.push(CSSDeclaration {
+                property: property.Name().ToAtomicString().Utf8(),
+                value: property.Value().CssText().Utf8(),
+                important: property.IsImportant(),
+            });
+        }
+        declarations
+    }
+    match properties {
+        CSSPropertyValueSetRuleHandle::Immutable(set) => project(set),
+        CSSPropertyValueSetRuleHandle::Mutable(set) => project(&set.borrow()),
+    }
+}
+
 fn AnonymousLayerName(source_order: u32) -> std::string::String {
     format!("__anonymous_{source_order}")
 }

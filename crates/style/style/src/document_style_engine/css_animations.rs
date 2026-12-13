@@ -334,7 +334,8 @@ fn KeyframesForRule(rule: &crate::parsed_style_sheet::ConcreteKeyframes) -> Vec<
     let mut by_offset = BTreeMap::<u64, Vec<cssom::CSSDeclaration>>::new();
     for keyframe in &rule.keys {
         let properties = keyframe.Properties();
-        let declarations = crate::style_sheet_projection::ProjectDeclarations(&properties);
+        let declarations =
+            crate::style_sheet_projection::ProjectKeyframeDeclarations(&properties);
         for key in keyframe.Keys() {
             if key.name != TimelineNamedRange::kNone
                 || !key.percent.is_finite()

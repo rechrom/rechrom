@@ -989,14 +989,17 @@ fn SampleKeyframes(
         } else {
             (progress - start_offset) / (end_offset - start_offset)
         };
-        let Some(value) = InterpolateCSSValue(&property, start, end, interval.clamp(0.0, 1.0)) else {
-            unsupported.push(UnsupportedInterpolation {
-                node_id: effect.definition.key.node_id,
-                effect_id: effect.effect_id,
-                property,
-            });
-            continue;
-        };
+        let interval = interval.clamp(0.0, 1.0);
+        // A pair the interpolation types cannot merge (different keywords,
+        // functions or unresolved var() references) is not dropped: Blink's
+        // InvalidatableInterpolation falls back to a FlipPrimitiveInterpolation
+        // (core/animation/invalidatable_interpolation.cc MaybeConvertPairwise
+        // returning null; primitive_interpolation.h FlipPrimitiveInterpolation::
+        // InterpolateValue: `fraction < 0.5 ? start : end`), as
+        // CSSDefaultInterpolationType does for every non-interpolable value.
+        let value = InterpolateCSSValue(&property, start, end, interval).unwrap_or_else(|| {
+            if interval < 0.5 { start } else { end }.to_owned()
+        });
         result.push(CSSDeclaration {
             property,
             value,

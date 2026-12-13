@@ -142,7 +142,6 @@ fn ParseSampledInterpolations(
     parse_fallback: &'static str,
 ) -> Result<ActiveInterpolationsMap, Vec<CascadeFallback>> {
     let mut parsed_effects = Vec::with_capacity(effects.len());
-    let mut fallbacks = Vec::new();
     for declarations in effects.values() {
         let mut properties = Vec::new();
         for declaration in declarations {
@@ -154,22 +153,27 @@ fn ParseSampledInterpolations(
             }
             source.push(';');
             let parsed = ParseDeclarationList(&foundation::String::from(source), mode);
-            if !parsed.errors.is_empty() || parsed.properties.is_empty() {
-                if !fallbacks.contains(&CascadeFallback::UnsupportedFeature(
-                    parse_fallback,
-                )) {
-                    fallbacks.push(CascadeFallback::UnsupportedFeature(
-                        parse_fallback,
-                    ));
-                }
-            } else {
+            // A value the parser rejects contributes nothing, as Blink's
+            // StringKeyframe::SetCSSPropertyValue (string_keyframe.cc) drops a
+            // keyframe property whose value fails to parse
+            // (MutableCSSPropertyValueSet::kParseError): the property then
+            // keeps its underlying cascaded value. An animation value never
+            // fails the element's style update.
+            if parsed.errors.is_empty() && !parsed.properties.is_empty() {
                 properties.extend(parsed.properties);
+            } else if {
+                static ENV_SWITCH: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+                *ENV_SWITCH.get_or_init(|| {
+                    std::env::var_os("RECHROM_DEBUG_STYLE_RESOLVER").is_some()
+                })
+            } {
+                eprintln!(
+                    "{parse_fallback}: dropped sampled declaration {}: {:?}",
+                    declaration.property, declaration.value
+                );
             }
         }
         parsed_effects.push(properties);
-    }
-    if !fallbacks.is_empty() {
-        return Err(fallbacks);
     }
     Ok(ActiveInterpolationsMap::FromEffectValues(
         parsed_effects,
