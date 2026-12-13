@@ -148,10 +148,11 @@ pub struct DOMJavaScriptBindings {
     css_wrappers: RefCell<CSSWrapperTable>,
     emit_mutation: Rc<RefCell<DOMMutationEmitter>>,
     scoped_emit_mutation: Option<ScopedDOMMutationEmitter>,
-    // PrepareInvocation's capture of the one mutation a scoped host call
-    // emits. Built once; each invocation swaps it in instead of allocating
-    // a capturing emitter and its slot.
-    captured_mutation: Rc<RefCell<Option<DOMMutation>>>,
+    // PrepareInvocation's capture of the mutations a scoped host call
+    // emits, in order (usually one; Document::setTitle creates, inserts and
+    // fills its title element). Built once; each invocation swaps it in
+    // instead of allocating a capturing emitter and its slot.
+    captured_mutation: Rc<RefCell<Vec<DOMMutation>>>,
     capturing_emit_mutation: Rc<RefCell<DOMMutationEmitter>>,
     // The current main-world CSSOM world value, reused while the realm and
     // world are unchanged instead of reallocated per host call.

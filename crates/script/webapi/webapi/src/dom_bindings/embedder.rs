@@ -189,14 +189,10 @@ impl DOMJavaScriptBindings {
             &document,
             form_validation_state.clone(),
         );
-        let captured_mutation = Rc::new(RefCell::new(None));
+        let captured_mutation = Rc::new(RefCell::new(Vec::new()));
         let capture = captured_mutation.clone();
         let capturing_emit_mutation: DOMMutationEmitter = Box::new(move |m: &DOMMutation| {
-            assert!(
-                capture.borrow().is_none(),
-                "a DOM host invocation emits one mutation"
-            );
-            *capture.borrow_mut() = Some(m.clone());
+            capture.borrow_mut().push(m.clone());
         });
         Self {
             captured_mutation,

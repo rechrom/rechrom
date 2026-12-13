@@ -1,6 +1,6 @@
-//! The scoped mutation of a script host call: the one DOM mutation a
-//! mutating host member emits is captured under the bindings borrow and
-//! emitted to Page by the continuation, after every host and document
+//! The scoped mutations of a script host call: the DOM mutations a
+//! mutating host member emits (in order) are captured under the bindings
+//! borrow and emitted to Page by the continuation, after every host and document
 //! borrow is released, inside the [CEReactions] scope
 //! (custom_element_reaction_stack.cc CEReactionsScope: push, invoke the
 //! element queue's reactions, pop) when custom elements are defined. The
@@ -105,7 +105,9 @@ impl DOMJavaScriptBindings {
             return None;
         }
         // Each of these source Set/Call branches checks arguments, constructs
-        // one mutation, emits it, then returns a value independent of the DOM.
+        // its mutations (usually one; Document::setTitle builds the title
+        // element's creation, insertion and text), emits them, then returns
+        // a value independent of the DOM.
         // Reuse that exact argument/return-value logic; no tree mutation or
         // connected-subtree preparation occurs under the bindings borrow.
         let original = std::mem::replace(
@@ -115,7 +117,7 @@ impl DOMJavaScriptBindings {
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.Invoke(call)));
         self.emit_mutation = original;
         // Empty the reused slot before any unwind resumes.
-        let mutation = self.captured_mutation.borrow_mut().take();
+        let mutations = std::mem::take(&mut *self.captured_mutation.borrow_mut());
         let result = result.unwrap_or_else(|error| std::panic::resume_unwind(error));
         let catches_errors = matches!(
             member,
@@ -159,15 +161,20 @@ impl DOMJavaScriptBindings {
             // upgrade reaction (custom_element_definition.cc:200-208), which
             // this [CEReactions] scope invokes before createElement returns.
             let created = matches!(member_name.as_str(), "createElement" | "createElementNS")
-                .then(|| mutation.as_ref().map(|mutation| mutation.child_node_id))
+                .then(|| mutations.first().map(|mutation| mutation.child_node_id))
                 .flatten();
-            if let Some(mutation) = mutation {
+            // Each captured mutation runs through the Document's mutation
+            // path in emission order, the next only after the previous one
+            // completed (Document::setTitle: create, insert, then set the
+            // title text); the first failure ends the operation, as the
+            // throwing DOM step does.
+            for mutation in &mutations {
                 // Attribution of the binding -> Page mutation route (popup
                 // routing, Page.ApplyDOMMutation, lifecycle drains).
                 let mut emit_trace = browser_tracing::span("dom", "DOM.ScriptMutation");
                 emit_trace.set("mutation_type", mutation.mutation_type as u8 as f64);
                 let emitted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    emitter(&mutation, runtime)
+                    emitter(mutation, runtime)
                 }));
                 drop(emit_trace);
                 match emitted {
@@ -178,11 +185,13 @@ impl DOMJavaScriptBindings {
                         } else {
                             Self::type_error(error.message)
                         };
+                        break;
                     }
                     Ok(Err(error)) => std::panic::panic_any(error),
                     Err(error) if catches_errors => {
                         if let Some(error) = error.downcast_ref::<std::io::Error>() {
                             outcome = Self::type_error(&error.to_string());
+                            break;
                         } else {
                             std::panic::resume_unwind(error);
                         }
@@ -220,16 +229,11 @@ impl DOMJavaScriptBindings {
 
 impl DOMJavaScriptBindings {
     /// Emit a mutation this branch owns. While PrepareInvocation captures
-    /// the scoped call's one mutation, move it into that slot instead of
+    /// the scoped call's mutations, move it into that slot instead of
     /// lending it to the capturing emitter, which can only clone it.
     pub(super) fn EmitOwnedMutation(&self, mutation: DOMMutation) {
         if Rc::ptr_eq(&self.emit_mutation, &self.capturing_emit_mutation) {
-            let mut captured = self.captured_mutation.borrow_mut();
-            assert!(
-                captured.is_none(),
-                "a DOM host invocation emits one mutation"
-            );
-            *captured = Some(mutation);
+            self.captured_mutation.borrow_mut().push(mutation);
             return;
         }
         (self.emit_mutation.borrow_mut())(&mutation);
