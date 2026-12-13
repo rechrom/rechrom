@@ -12,6 +12,13 @@ pub(super) struct HTMLDetailsElementData {
     content_slot: Option<usize>,
     fallback_summary: Option<usize>,
 }
+/// The exclusive-accordion step a details attribute change owes
+/// (`DetailsExclusivityStep`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum DetailsExclusivity {
+    CloseOthers,
+    MaybeCloseSelf,
+}
 impl PersistentDocument {
     /// Install the embedding's locale and source lifecycle before parser feed.
     /// Subsequent details allocation uses this document-owned locale value.
@@ -204,6 +211,115 @@ impl PersistentDocument {
         if !is_open {
             self.SetIsDetailsSlotElement(content);
         }
+    }
+    /// The exclusive-accordion step an attribute change of a details element
+    /// owes, decided at the change and run once the setter has committed:
+    /// ParseAttribute's `open` branch closing the other members of the name
+    /// group (html_details_element.cc:190-213, only for
+    /// AttributeModificationReason::kDirectly) and AttributeChanged's `name`
+    /// branch, MaybeCloseForExclusivity (html_details_element.cc:224-232).
+    pub(super) fn DetailsExclusivityStep(
+        &self,
+        element: usize,
+        change: &crate::attribute_lifecycle::AttributeChange,
+    ) -> Option<DetailsExclusivity> {
+        if !change.namespace.is_empty()
+            || !matches!(
+                self.arena[element].class,
+                super::editing_node::DOMNodeClass::HTMLDetailsElement(_)
+            )
+        {
+            return None;
+        }
+        match change.name.as_str() {
+            "open"
+                if change.new_value.is_some()
+                    && change.old_value.is_none()
+                    && change.reason
+                        == crate::attribute_lifecycle::AttributeModificationReason::Directly =>
+            {
+                Some(DetailsExclusivity::CloseOthers)
+            }
+            "name" => Some(DetailsExclusivity::MaybeCloseSelf),
+            _ => None,
+        }
+    }
+    pub(super) fn RunDetailsExclusivityStep(
+        &mut self,
+        element: usize,
+        step: Option<DetailsExclusivity>,
+    ) {
+        match step {
+            // html_details_element.cc:202-213: every other details of the
+            // group gets setAttribute(open, null).
+            Some(DetailsExclusivity::CloseOthers) => {
+                if self.DetailsName(element).is_empty() {
+                    return;
+                }
+                for other in self.OtherDetailsInNameGroup(element) {
+                    if self.DetailsIsOpen(other) {
+                        self.RemoveAttribute(other, "open", "");
+                    }
+                }
+            }
+            Some(DetailsExclusivity::MaybeCloseSelf) => {
+                self.MaybeCloseDetailsForExclusivity(element)
+            }
+            None => {}
+        }
+    }
+    /// HTMLDetailsElement::MaybeCloseForExclusivity
+    /// (html_details_element.cc:251-269), from AttributeChanged(name) and
+    /// InsertedInto: an open details closes itself (ToggleOpen) when another
+    /// member of its name group is already open.
+    pub(super) fn MaybeCloseDetailsForExclusivity(&mut self, element: usize) {
+        if self.DetailsName(element).is_empty() || !self.DetailsIsOpen(element) {
+            return;
+        }
+        if self
+            .OtherDetailsInNameGroup(element)
+            .into_iter()
+            .any(|other| self.DetailsIsOpen(other))
+        {
+            self.RemoveAttribute(element, "open", "");
+        }
+    }
+    /// HTMLDetailsElement::is_open_, which ParseAttribute keeps equal to the
+    /// `open` attribute's presence.
+    fn DetailsIsOpen(&self, element: usize) -> bool {
+        self.Node(element).FindAttribute("open").is_some()
+    }
+    /// HTMLElement::GetName: the `name` attribute, empty when absent.
+    fn DetailsName(&self, element: usize) -> String {
+        self.Node(element)
+            .FindAttribute("name")
+            .map(|name| name.value.clone())
+            .unwrap_or_default()
+    }
+    /// HTMLDetailsElement::OtherElementsInNameGroup
+    /// (html_details_element.cc:275-290): the other details elements with
+    /// the same non-empty name, in tree order from Node::TreeRoot()
+    /// (Traversal<HTMLDetailsElement>::Next does not enter shadow trees).
+    fn OtherDetailsInNameGroup(&self, element: usize) -> Vec<usize> {
+        let name = self.DetailsName(element);
+        let mut result = Vec::new();
+        if name.is_empty() {
+            return result;
+        }
+        let mut pending = vec![self.TreeRoot(element)];
+        while let Some(node) = pending.pop() {
+            if node != element
+                && matches!(
+                    self.arena[node].class,
+                    super::editing_node::DOMNodeClass::HTMLDetailsElement(_)
+                )
+                && self.DetailsName(node) == name
+            {
+                result.push(node);
+            }
+            pending.extend(self.Node(node).Children().iter().rev().copied());
+        }
+        result
     }
     pub fn DetailsContentSlot(&self, element: usize) -> Option<usize> {
         match &self.arena[element].class {

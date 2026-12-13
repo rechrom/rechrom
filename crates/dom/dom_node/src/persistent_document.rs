@@ -7168,6 +7168,7 @@ impl PersistentDocument {
             self.RecordFragmentAnchorContentChanged();
         }
         self.DetailsOpenAttributeChanged(element, &lifecycle_change);
+        let details_exclusivity = self.DetailsExclusivityStep(element, &lifecycle_change);
         self.attribute_lifecycle.Record(lifecycle_change);
         if id_changed {
             self.UpdateElementIdInTreeScope(
@@ -7277,6 +7278,10 @@ impl PersistentDocument {
         self.RecordSiblingSensitivity(element, false);
         self.RecordDescendantSensitivity(element, descendant_sensitive_before);
         self.SynchronizeAllElementInternals();
+        // HTMLDetailsElement's exclusive accordion, after this element's own
+        // change is recorded so its toggle task is posted first
+        // (html_details_element.cc:177-213).
+        self.RunDetailsExclusivityStep(element, details_exclusivity);
     }
 
     // cpp: dom/document.cc:238-247
@@ -8847,6 +8852,7 @@ impl PersistentDocument {
         }
         let mut options = Vec::new();
         let mut post_notifications = Vec::new();
+        let mut inserted_details = Vec::new();
         let mut pending = vec![root];
         while let Some(node) = pending.pop() {
             self.VTTNodeInserted(node);
@@ -8922,6 +8928,7 @@ impl PersistentDocument {
             if matches!(self.arena[node].class, DOMNodeClass::HTMLDetailsElement(_)) {
                 self.attribute_lifecycle
                     .RecordDetailsInsertedInto(self.arena[node].id);
+                inserted_details.push(node);
             }
             if self.arena[node].IsElement("option", DOMNamespace::kHTML) {
                 options.push(node);
@@ -8933,6 +8940,12 @@ impl PersistentDocument {
             if let Some(root) = self.ShadowRoot(node) {
                 pending.push(root);
             }
+        }
+        // HTMLDetailsElement::InsertedInto → MaybeCloseForExclusivity
+        // (html_details_element.cc:241-249), in the walk's insertion order,
+        // once the walk no longer holds subtree positions.
+        for details in inserted_details {
+            self.MaybeCloseDetailsForExclusivity(details);
         }
         for &option in &options {
             let Some(select) = self.OptionOwnerSelect(option) else {

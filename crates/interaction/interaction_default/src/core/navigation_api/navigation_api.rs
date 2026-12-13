@@ -260,8 +260,12 @@ pub trait NavigationApiEnvironment {
     fn StartLoadingForAsyncNavigationApiCommit(&self);
     fn TryCreateFragmentAnchor(&self, url: &str) -> bool;
     fn SetProgrammaticScrollOffsetToOrigin(&self);
+    /// FrameLoader::ProcessScrollForSameDocumentNavigation; the fragment
+    /// anchor it installs may run focus listeners
+    /// (ElementFragmentAnchor::ApplyFocusIfNeeded) in `invocation`.
     fn ProcessScrollForSameDocumentNavigation(
         &self,
+        invocation: &dyn ScriptInvocation,
         params: &Rc<NavigateEventDispatchParams>,
         load: FrameLoadType,
         instant: bool,

@@ -689,7 +689,7 @@ impl NavigateEventOwner {
         if self.State() >= InterceptState::Committed {
             self.PotentiallyResetTheFocus(i);
             if fulfilled {
-                self.PotentiallyProcessScrollBehavior();
+                self.PotentiallyProcessScrollBehavior(i);
             }
             self.intercept_state.set(InterceptState::Finished);
         }
@@ -791,10 +791,10 @@ impl NavigateEventOwner {
         if let Some(error) = error {
             return Err(i.DOMException("InvalidStateError", error));
         }
-        self.ProcessScrollBehavior();
+        self.ProcessScrollBehavior(i);
         Ok(())
     }
-    fn PotentiallyProcessScrollBehavior(&self) {
+    fn PotentiallyProcessScrollBehavior(&self, i: &dyn ScriptInvocation) {
         assert!(matches!(
             self.State(),
             InterceptState::Committed | InterceptState::Scrolled
@@ -804,15 +804,16 @@ impl NavigateEventOwner {
         {
             return;
         }
-        self.ProcessScrollBehavior();
+        self.ProcessScrollBehavior(i);
     }
-    fn ProcessScrollBehavior(&self) {
+    fn ProcessScrollBehavior(&self, i: &dyn ScriptInvocation) {
         assert_eq!(self.State(), InterceptState::Committed);
         self.intercept_state.set(InterceptState::Scrolled);
         if !self.environment.TryCreateFragmentAnchor(&self.params.URL()) {
             self.environment.SetProgrammaticScrollOffsetToOrigin();
         }
         self.environment.ProcessScrollForSameDocumentNavigation(
+            i,
             &self.params,
             ToLoadType(self.NavigationType()),
             self.data.has_ua_visual_transition,

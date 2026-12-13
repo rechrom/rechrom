@@ -117,7 +117,7 @@ impl NavigationWindowEnvironment {
                     let params = Rc::new(params);
                     if environment.Api().Dispatch(invocation, params.clone()) == interaction::embedder::navigation::NavigateDispatchResult::Continue {
                         environment.CommitSameDocument(invocation, &params, FrameLoadType::BackForward, false, true);
-                        NavigationApiEnvironment::ProcessScrollForSameDocumentNavigation(environment.as_ref(), &params, FrameLoadType::BackForward, false);
+                        NavigationApiEnvironment::ProcessScrollForSameDocumentNavigation(environment.as_ref(), invocation, &params, FrameLoadType::BackForward, false);
                     }
                 });
             });
@@ -877,7 +877,7 @@ impl NavigationApiEnvironment for NavigationWindowEnvironment {
             interaction::embedder::navigation::NavigateDispatchResult::Abort => {},
             interaction::embedder::navigation::NavigateDispatchResult::Intercept => {},
             interaction::embedder::navigation::NavigateDispatchResult::Continue => {
-                if same_document { self.CommitSameDocument(invocation, &params, load, false, true); NavigationApiEnvironment::ProcessScrollForSameDocumentNavigation(self, &params, load, false); }
+                if same_document { self.CommitSameDocument(invocation, &params, load, false, true); NavigationApiEnvironment::ProcessScrollForSameDocumentNavigation(self, invocation, &params, load, false); }
                 else { self.RequestCrossDocument(request, load, load.IsReload().then(|| NavigationApiEnvironment::CurrentHistoryItem(self))); }
             }
         }
@@ -1433,13 +1433,16 @@ impl NavigationApiEnvironment for NavigationWindowEnvironment {
         NavigationApiEnvironment::ProgressStarted(self);
     }
     fn TryCreateFragmentAnchor(&self, url: &str) -> bool {
-        self.ScrollToFragment(url)
+        // FragmentAnchor::TryCreate(url, frame, /*should_scroll=*/false)
+        // (navigate_event.cc:698-703): no anchor is kept, so no focus.
+        self.ScrollToFragment(url, None)
     }
     fn SetProgrammaticScrollOffsetToOrigin(&self) {
         self.ScrollTo([0., 0.]);
     }
     fn ProcessScrollForSameDocumentNavigation(
         &self,
+        invocation: &dyn ScriptInvocation,
         params: &Rc<NavigateEventDispatchParams>,
         _load: FrameLoadType,
         _instant: bool,
@@ -1451,7 +1454,7 @@ impl NavigationApiEnvironment for NavigationWindowEnvironment {
         {
             self.ScrollTo(state.scroll_offset);
         } else {
-            self.ScrollToFragment(&params.URL());
+            self.ScrollToFragment(&params.URL(), Some(invocation));
         }
     }
 }
@@ -1497,7 +1500,13 @@ impl NavigationWindowEnvironment {
             frame.ScrollDocumentElementTo(root, offset);
         }
     }
-    fn ScrollToFragment(&self, url: &str) -> bool {
+    /// FrameLoader::ProcessFragment → LocalFrameView::ProcessUrlFragment
+    /// (local_frame_view.cc:1506-1523): ElementFragmentAnchor::TryCreate,
+    /// then Installed, which applies the anchor's focus
+    /// (element_fragment_anchor.cc:125-141,160-209) before the anchor
+    /// scrolls into view. `focus` is None for TryCreate's should_scroll =
+    /// false probe, which keeps no anchor.
+    fn ScrollToFragment(&self, url: &str, focus: Option<&dyn ScriptInvocation>) -> bool {
         let Some(fragment) = url::Url::parse(url)
             .ok()
             .and_then(|url| url.fragment().map(str::to_owned))
@@ -1516,8 +1525,19 @@ impl NavigationWindowEnvironment {
             return false;
         };
         if is_root {
+            // The Document node: needs_focus_ is false
+            // (element_fragment_anchor.cc:88).
             self.ScrollTo([0., 0.]);
             return true;
+        }
+        if let Some(invocation) = focus {
+            let interaction = self.interaction.borrow().upgrade();
+            if let Some(interaction) = interaction {
+                interaction
+                    .Engine()
+                    .WithScriptInvocation(invocation)
+                    .ApplyFragmentAnchorFocus(&self.Document().Handle(), target);
+            }
         }
         self.Frame()
             .is_some_and(|frame| frame.ScrollFragmentAnchorIntoView(target))
