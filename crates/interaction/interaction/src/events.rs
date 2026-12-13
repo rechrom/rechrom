@@ -35,6 +35,7 @@ pub use interaction_event_dispatch::core::dom::events::event_modifier_init::Even
 // core/events/*
 pub use interaction_event_dispatch::core::events::animation_playback_event::AnimationPlaybackEvent;
 pub use interaction_event_dispatch::core::events::error_event::ErrorEvent;
+pub use interaction_event_dispatch::core::events::focus_event::{FocusEvent, FocusEventInit};
 pub use interaction_event_dispatch::core::events::form_data_event::FormDataEvent;
 pub use interaction_event_dispatch::core::events::hash_change_event::HashChangeEvent;
 pub use interaction_event_dispatch::core::events::input_event::{
@@ -52,6 +53,7 @@ pub use interaction_event_dispatch::core::events::pop_state_event::PopStateEvent
 pub use interaction_event_dispatch::core::events::progress_event::{
     ProgressEvent, ProgressEventInit,
 };
+pub use interaction_event_dispatch::core::events::toggle_event::ToggleEvent;
 pub use interaction_event_dispatch::core::events::ui_event::{
     AbstractViewRef, InputDeviceCapabilitiesRef, UIEvent,
 };

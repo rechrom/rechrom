@@ -93,6 +93,22 @@ fn main() {
             native: &["constructor", "oldURL", "newURL"],
             host: &[],
         },
+        // FocusEvent (focus_event.idl) over the translated FocusEvent that
+        // Element::DispatchFocusEvent / DispatchFocusInEvent create with the
+        // other element as relatedTarget.
+        Binding {
+            interface: "FocusEvent",
+            native: &["constructor", "relatedTarget"],
+            host: &[],
+        },
+        // ToggleEvent (toggle_event.idl) over the translated ToggleEvent of
+        // details / popover / dialog toggles. `source` (Element?) is not
+        // exposed yet.
+        Binding {
+            interface: "ToggleEvent",
+            native: &["constructor", "oldState", "newState"],
+            host: &[],
+        },
         // Group 8: InputEvent (`script_event_binding`) and the DataTransfer
         // family over the Window store (`data_transfer`). DataTransfer.types
         // (a cached frozen array) and setDragImage (the Page's doors) are

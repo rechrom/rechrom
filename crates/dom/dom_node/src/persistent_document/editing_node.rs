@@ -5,6 +5,19 @@
 use super::{DOMNamespace, DOMNode, DOMNodeType, PersistentDocument};
 use std::rc::Rc;
 
+/// Which implementation of the virtual Node::CanStartSelection (node.h:849)
+/// an element's class runs; see PersistentDocument::CanStartSelectionOverride.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CanStartSelectionOverride {
+    /// Node::CanStartSelection (node.cc:2038-2063), recursing to the flat
+    /// tree parent's own override.
+    Node,
+    /// `return false`.
+    Never,
+    /// A link: `return IsEditable(*this)`.
+    LinkEditable,
+}
+
 /// The arena's equivalent of the owning C++ dynamic class. Only allocation
 /// selects a class from a name; editing queries dispatch on retained identity.
 #[derive(Clone, Debug)]
@@ -350,6 +363,37 @@ impl PersistentDocument {
                     })
             }
             _ => false,
+        }
+    }
+    /// The Element overrides of the virtual Node::CanStartSelection
+    /// (node.h:849): HTMLButtonElement and HTMLSelectElement never start a
+    /// selection (html_button_element.h:111, html_select_element.h:453);
+    /// HTMLInputElement only as a text field (html_input_element.cc:719-723);
+    /// a link HTMLAnchorElementBase (anchor and area) or SVGAElement only
+    /// when editable (html_anchor_element.cc:295-299, svg_a_element.cc:
+    /// 277-281). Every other node runs Node::CanStartSelection itself.
+    pub fn CanStartSelectionOverride(&self, node: usize) -> CanStartSelectionOverride {
+        use CanStartSelectionOverride as O;
+        match self.arena[node].class {
+            DOMNodeClass::HTMLButtonElement | DOMNodeClass::HTMLSelectElement(_) => O::Never,
+            DOMNodeClass::HTMLInputElement => {
+                if self
+                    .InputType(node)
+                    .is_some_and(super::DOMInputType::IsTextFieldInputType)
+                {
+                    O::Node
+                } else {
+                    O::Never
+                }
+            }
+            DOMNodeClass::HTMLAnchorElement { .. }
+            | DOMNodeClass::HTMLAreaElement { .. }
+            | DOMNodeClass::SVGAElement { .. }
+                if self.IsLinkForEditing(node) =>
+            {
+                O::LinkEditable
+            }
+            _ => O::Node,
         }
     }
     pub fn NativeArrowKeyClass(

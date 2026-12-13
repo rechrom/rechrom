@@ -514,7 +514,11 @@ pub fn NativeEventMember<H: ScriptEventHost + ?Sized>(
         "ctrlKey" => owner.AsUIEventWithKeyState().map(|keys| HostValue::Boolean(keys.ctrlKey())),
         "metaKey" => owner.AsUIEventWithKeyState().map(|keys| HostValue::Boolean(keys.metaKey())),
         "shiftKey" => owner.AsUIEventWithKeyState().map(|keys| HostValue::Boolean(keys.shiftKey())),
-        "button" => owner.AsMouseEvent().map(|mouse| HostValue::Number(mouse.button() as f64)),
+        // pointer_event.h:58 overrides MouseEvent::button with RawButton().
+        "button" => owner
+            .AsPointerEvent()
+            .map(|pointer| HostValue::Number(pointer.button() as f64))
+            .or_else(|| owner.AsMouseEvent().map(|mouse| HostValue::Number(mouse.button() as f64))),
         "clientX" => owner.AsMouseEvent().map(|mouse| HostValue::Number(mouse.clientX())),
         "clientY" => owner.AsMouseEvent().map(|mouse| HostValue::Number(mouse.clientY())),
         "deltaX" => owner.AsWheelEvent().map(|wheel| HostValue::Number(wheel.deltaX())),

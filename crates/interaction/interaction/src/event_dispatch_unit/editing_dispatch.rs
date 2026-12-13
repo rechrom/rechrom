@@ -103,7 +103,7 @@ impl EditingEventDispatch for EventDispatcher<'_, '_> {
     fn DispatchInputEvent(
         &self,
         target: u64,
-        data: &[u16],
+        data: Option<&[u16]>,
         input_type: InputType,
         composing: bool,
         transfer: Option<Rc<DataTransfer>>,

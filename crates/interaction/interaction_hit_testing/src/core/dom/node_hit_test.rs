@@ -27,6 +27,10 @@ pub fn EnclosingLinkEventParentOrSelf(
 // Kept: two real impls (SelectionStartNodeFacts here, interaction_editing's
 // selection geometry node).
 pub trait SelectionStartNode {
+    /// Which override of the virtual Node::CanStartSelection the node's
+    /// class runs (HTMLButtonElement, HTMLSelectElement, HTMLInputElement,
+    /// HTMLAnchorElementBase, SVGAElement).
+    fn CanStartSelectionOverride(&self) -> dom::persistent_document::CanStartSelectionOverride;
     fn LockedAncestorPreventingPaint(&self) -> bool;
     fn IsEditable(&self) -> bool;
     fn LayoutSelectionStyle(&self) -> Option<(style_values::EUserSelect, style_values::EUserDrag)>;
@@ -37,6 +41,12 @@ pub struct SelectionStartNeedsLayoutTreeUpdate;
 pub fn CanStartSelection(
     node: &dyn SelectionStartNode,
 ) -> Result<bool, SelectionStartNeedsLayoutTreeUpdate> {
+    use dom::persistent_document::CanStartSelectionOverride as O;
+    match node.CanStartSelectionOverride() {
+        O::Never => return Ok(false),
+        O::LinkEditable => return Ok(node.IsEditable()),
+        O::Node => {}
+    }
     if node.LockedAncestorPreventingPaint() {
         return Err(SelectionStartNeedsLayoutTreeUpdate);
     }
@@ -46,6 +56,15 @@ pub fn CanStartSelection(
 /// ancestor style-tree barrier. This is also the continuation of the ordinary
 /// entry above; selection policy remains in one source implementation.
 pub fn CanStartSelectionAfterLayoutTreeUpdate(node: &dyn SelectionStartNode) -> bool {
+    // The element overrides run first: Node::CanStartSelection's recursion
+    // calls the parent's virtual CanStartSelection (node.cc:2038-2063), so a text
+    // node inside a link or <button> ends at that element's override.
+    use dom::persistent_document::CanStartSelectionOverride as O;
+    match node.CanStartSelectionOverride() {
+        O::Never => return false,
+        O::LinkEditable => return node.IsEditable(),
+        O::Node => {}
+    }
     if node.IsEditable() {
         return true;
     }

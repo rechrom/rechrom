@@ -613,6 +613,31 @@ impl PageFrameSelection {
     pub fn ClearSelection(&self) {
         self.frame.Clear();
     }
+    /// The selectionchange task of a text-control selection that Rechrom's
+    /// control editor published straight into SelectionState (focus restore,
+    /// text insertion) instead of through FrameSelection::SetSelection.
+    /// Source: TextControlElement::SetSelectionRange applies the focused
+    /// control's range through FrameSelection::SetSelection, whose
+    /// DidSetSelection schedules selectionchange at the enclosing text control
+    /// (text_control_element.cc:573-620; frame_selection.cc:444-463), and
+    /// SelectionEditor::DidFinishTextChange schedules it when text insertion
+    /// moved the endpoints (selection_editor.cc:229-247). Nothing is scheduled
+    /// when the published selection equals `old`.
+    pub fn DidPublishTextControlSelection(&self, old: Option<DOMSelection>) {
+        if self.Current() == old {
+            return;
+        }
+        let effects = &self.frame.effects;
+        if self.frame.features.per_element_selectionchange {
+            if effects.EnclosingTextControlIsOutsideShadowTree() {
+                effects.ScheduleTextControlSelectionchange();
+            } else {
+                effects.ScheduleDocumentSelectionchange();
+            }
+        } else {
+            effects.EnqueueLegacyDocumentSelectionchange();
+        }
+    }
     /// editing_commands_utilities.cc:796-829, shared by UndoStep replay.
     pub fn ChangeSelectionAfterCommand(
         &self,

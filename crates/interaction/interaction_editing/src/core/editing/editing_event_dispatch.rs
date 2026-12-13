@@ -120,10 +120,13 @@ pub trait EditingEventDispatch {
     /// DispatchInputEvent (editing_utilities.cc DispatchInputEvent /
     /// DispatchInputEventEditableContentChanged): a scoped input event at the
     /// root editable element, with the command's DataTransfer when it has one.
+    /// `data` None is Blink's null String (CompositeEditCommand::
+    /// TextDataForInputEvent's g_null_atom for deletions and history), which
+    /// InputEvent.data reports as null, distinct from an empty string.
     fn DispatchInputEvent(
         &self,
         target: u64,
-        data: &[u16],
+        data: Option<&[u16]>,
         input_type: InputType,
         composing: bool,
         transfer: Option<Rc<DataTransfer>>,

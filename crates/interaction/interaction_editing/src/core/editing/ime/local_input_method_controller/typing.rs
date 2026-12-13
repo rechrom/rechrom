@@ -334,7 +334,7 @@ impl Host<'_, '_> {
                     .focused_element
                     .map(dom::Element::Id)
                     .unwrap_or(self.root),
-                text.unwrap_or_default(),
+                text,
                 input_type,
                 composing,
                 command.DataTransfer().cloned(),
@@ -548,7 +548,8 @@ impl History<'_, '_> {
         {
             self.0
                 .dispatcher
-                .DispatchInputEvent(root, &[], input_type, false, None);
+                // undo_step.cc: history input events carry a null data String.
+                .DispatchInputEvent(root, None, input_type, false, None);
         }
     }
     pub(crate) fn CorrectedSelectionAfterCommand(&self, selection: &ImeTypingSelection) -> ImeTypingSelection {

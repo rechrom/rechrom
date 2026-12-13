@@ -694,7 +694,7 @@ impl PageCompositionCommands<'_> {
         let dispatch = move |target: u64, data: &[u16]| {
             dispatcher.DispatchInputEvent(
                 target,
-                data,
+                Some(data),
                 if composing {
                     InputType::kInsertCompositionText
                 } else if input_type != InputType::kNone {
@@ -706,6 +706,7 @@ impl PageCompositionCommands<'_> {
                 None,
             );
         };
+        let old = self.selection.frame.as_ref().and_then(|frame| frame.Current());
         *self.ending.borrow_mut() = self.selection.editor.InsertImeText(
             &self.document,
             root,
@@ -715,6 +716,12 @@ impl PageCompositionCommands<'_> {
             &self.emit,
             &dispatch,
         );
+        // SelectionEditor::DidFinishTextChange (selection_editor.cc:229-247):
+        // the insertion moved the control's endpoints inside its inner editor
+        // text, which schedules selectionchange at the text control.
+        if let Some(frame) = self.selection.frame.as_ref() {
+            frame.DidPublishTextControlSelection(old);
+        }
     }
 }
 // Source: input_method_controller.cc:476-499,1103-1157,1358-1375.

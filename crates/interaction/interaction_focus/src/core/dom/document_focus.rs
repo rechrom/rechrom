@@ -163,7 +163,20 @@ impl DocumentFocus {
         document.ElementHandle(document.FindNodeById(id)?)
     }
     /// Element::SetFocused (element.cc) over this Document's state.
-    fn SetFocused(&self, element: &Element, focused: bool, _: FocusType) {
+    fn SetFocused(&self, element: &Element, focused: bool, focus_type: FocusType) {
+        // element.cc:8605-8614: a real focus-state change by mouse clears the
+        // Document's had-keyboard-event bit, so :focus-visible
+        // (SelectorChecker::MatchesFocusVisiblePseudoClass) stops matching a
+        // mouse-focused non-text control after earlier typing.
+        if focus_type == FocusType::kMouse {
+            let mut owner = self.document.borrow_mut();
+            let document = owner.GetDocumentMut();
+            if let Some(index) = element.Index(document) {
+                if document.IsElementFocused(index) != focused {
+                    document.SetHadKeyboardEvent(false);
+                }
+            }
+        }
         StoreElementFocusedState(&self.document, &self.state, element.Id(), focused)
     }
     fn IsRootEditableElement(&self, element: &Element) -> bool {
