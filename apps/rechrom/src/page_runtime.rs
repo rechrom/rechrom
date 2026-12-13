@@ -2343,12 +2343,19 @@ impl DocumentQueue {
         use event_loop::*;
         self.token += 1;
         let token = TaskToken(self.token);
+        // The Page's own task turn (frame task queues: DOM manipulation,
+        // timers, networking, posted messages) and loading completions are
+        // deferrable for rendering after discrete input; DevTools evaluation
+        // (kInternalInspector), input, resize and GC are not
+        // (FrameSchedulerImpl::ComputeCanBeDeferredForRendering).
+        let deferrable_for_rendering = matches!(command, Command::Task | Command::Wake);
         self.engine.Apply(
             EventLoopMutation::PostTask(ScheduledTask {
                 token,
                 context: ExecutionContextId(1),
                 priority,
                 ready_at,
+                deferrable_for_rendering,
                 payload: command,
             }),
             now,
@@ -3196,6 +3203,11 @@ fn run_document(
                 if matches!(&input,InputEvent::Mouse(e) if e.r#type==MouseEventType::kDown) {
                     press_discarded = false;
                 }
+                // WebInputEvent::IsWebInteractionEvent: the discrete events
+                // whose response frame the scheduler waits for.
+                let discrete_input = matches!(&input, InputEvent::Key(_))
+                    || matches!(&input, InputEvent::Mouse(e)
+                        if matches!(e.r#type, MouseEventType::kDown | MouseEventType::kUp));
                 if !params.controls {
                     // Page owns Chromium's MainThreadEventQueue ordering. In
                     // particular, a non-coalescible mouse-up must flush the
@@ -3275,6 +3287,20 @@ fn run_document(
                             &[("samples", samples as f64), ("frame_aligned", 0.0)],
                         );
                     }
+                }
+                // MainThreadSchedulerImpl::DidHandleInputEventOnMainThread
+                // (is_frame_expected) and OnTaskCompleted for the input task:
+                // the deferrable task queues wait for the response frame
+                // (main_thread_scheduler_impl.cc:1489-1495,2840-2846;
+                // user_model.h kDiscreteInputResponseDeadline).
+                if discrete_input && page.RequestedMainFramePending() {
+                    let now = Instant::now();
+                    queue.engine.Apply(
+                        event_loop::EventLoopMutation::DidProcessDiscreteInputResponse {
+                            deadline: now + Duration::from_millis(50),
+                        },
+                        now,
+                    );
                 }
             }
             Ok(Command::ExternalWheel {

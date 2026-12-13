@@ -41,12 +41,27 @@ pub struct ScheduledTask<T> {
     pub context: ExecutionContextId,
     pub priority: TaskPriority,
     pub ready_at: Option<Instant>,
+    /// MainThreadTaskQueue::CanBeDeferredForRendering: the frame task queues
+    /// FrameSchedulerImpl::ComputeCanBeDeferredForRendering marks deferrable
+    /// (frame_scheduler_impl.cc:1442-1480; the default kAllTypes policy,
+    /// blink/common/features.cc kTaskDeferralPolicyParam). DevTools and
+    /// input work is never deferred.
+    pub deferrable_for_rendering: bool,
     pub payload: T,
 }
 
 #[derive(Debug)]
 pub enum EventLoopMutation<T, F> {
     PostTask(ScheduledTask<T>),
+    /// MainThreadSchedulerImpl::OnTaskCompleted for a discrete input task
+    /// that expects a main frame (DidHandleInputEventOnMainThread's
+    /// is_frame_expected, main_thread_scheduler_impl.cc:1489-1495,
+    /// 2840-2846): UseCase::kDiscreteInputResponse disables the deferrable
+    /// queues (Policy::IsQueueEnabled, main_thread_scheduler_impl.cc:
+    /// 2111-2147, kDeferRendererTasksAfterInput enabled by default) until
+    /// the next BeginMainFrame task completes or
+    /// UserModel::kDiscreteInputResponseDeadline (50 ms) after the input.
+    DidProcessDiscreteInputResponse { deadline: Instant },
     CancelTask(TaskToken),
     RequestRendering(ExecutionContextId),
     BeginMainFrame {
@@ -105,6 +120,7 @@ pub trait EventLoopExecutor<T, F> {
 struct ReadyTask<T> {
     token: TaskToken,
     context: ExecutionContextId,
+    deferrable_for_rendering: bool,
     payload: T,
 }
 
@@ -112,6 +128,7 @@ struct DelayedTask<T> {
     token: TaskToken,
     context: ExecutionContextId,
     priority: TaskPriority,
+    deferrable_for_rendering: bool,
     payload: T,
 }
 
@@ -129,6 +146,9 @@ pub struct EventLoopEngine<T, F> {
     stopped: bool,
     executing: bool,
     rendered_last_turn: bool,
+    /// any_thread().awaiting_discrete_input_response, ending at
+    /// UserModel::TimeLeftUntilDiscreteInputResponseDeadline.
+    discrete_input_response_deadline: Option<Instant>,
 }
 
 impl<T, F> Default for EventLoopEngine<T, F> {
@@ -142,6 +162,7 @@ impl<T, F> Default for EventLoopEngine<T, F> {
             stopped: false,
             executing: false,
             rendered_last_turn: false,
+            discrete_input_response_deadline: None,
         }
     }
 }
@@ -167,6 +188,7 @@ impl<T, F> EventLoopEngine<T, F> {
                             token: task.token,
                             context: task.context,
                             priority: task.priority,
+                            deferrable_for_rendering: task.deferrable_for_rendering,
                             payload: task.payload,
                         },
                     );
@@ -174,9 +196,13 @@ impl<T, F> EventLoopEngine<T, F> {
                     self.ready[task.priority.index()].push_back(ReadyTask {
                         token: task.token,
                         context: task.context,
+                        deferrable_for_rendering: task.deferrable_for_rendering,
                         payload: task.payload,
                     });
                 }
+            }
+            EventLoopMutation::DidProcessDiscreteInputResponse { deadline } => {
+                self.discrete_input_response_deadline = (deadline > now).then_some(deadline);
             }
             EventLoopMutation::CancelTask(token) => {
                 for queue in &mut self.ready {
@@ -239,6 +265,8 @@ impl<T, F> EventLoopEngine<T, F> {
                 Self::RunCompleteTask(executor, TaskPriority::Normal, task)
             } else if let Some((context, frame)) = self.pending_rendering.pop_first() {
                 self.rendered_last_turn = true;
+                // The main frame task answers the discrete input.
+                self.discrete_input_response_deadline = None;
                 executor.UpdateRendering(context, frame)
             } else if let Some(task) = self.TakeReady(TaskPriority::Background) {
                 self.rendered_last_turn = false;
@@ -254,6 +282,9 @@ impl<T, F> EventLoopEngine<T, F> {
             // frame takes longer than VSync: resource/decode completions must
             // still reach the document while newer BeginMainFrames coalesce.
             self.rendered_last_turn = true;
+            // MainThreadSchedulerImpl::OnTaskCompleted: the main frame task
+            // ends awaiting_discrete_input_response.
+            self.discrete_input_response_deadline = None;
             executor.UpdateRendering(context, frame)
         } else if let Some(task) = self.TakeReady(TaskPriority::Normal) {
             self.rendered_last_turn = false;
@@ -311,6 +342,12 @@ impl<T, F> EventLoopEngine<T, F> {
     }
 
     fn PromoteReady(&mut self, now: Instant) {
+        if self
+            .discrete_input_response_deadline
+            .is_some_and(|deadline| deadline <= now)
+        {
+            self.discrete_input_response_deadline = None;
+        }
         while let Some((&(ready_at, order), _)) = self.delayed.first_key_value() {
             if ready_at > now {
                 break;
@@ -319,28 +356,51 @@ impl<T, F> EventLoopEngine<T, F> {
             self.ready[task.priority.index()].push_back(ReadyTask {
                 token: task.token,
                 context: task.context,
+                deferrable_for_rendering: task.deferrable_for_rendering,
                 payload: task.payload,
             });
         }
     }
 
+    /// The first task of `priority` whose queue is enabled: while a discrete
+    /// input awaits its frame the deferrable queues are disabled
+    /// (Policy::IsQueueEnabled); the other tasks keep their order.
     fn TakeReady(&mut self, priority: TaskPriority) -> Option<ReadyTask<T>> {
+        let deferring = self.discrete_input_response_deadline.is_some();
         let queue = &mut self.ready[priority.index()];
-        queue.pop_front()
+        let position = queue
+            .iter()
+            .position(|task| !(deferring && task.deferrable_for_rendering))?;
+        queue.remove(position)
     }
 
     fn NextWake(&self) -> WakeRequest {
         if self.stopped {
             return WakeRequest::Stop;
         }
-        if !self.pending_rendering.is_empty() || self.ready.iter().any(|queue| !queue.is_empty()) {
+        let deferring = self.discrete_input_response_deadline.is_some();
+        if !self.pending_rendering.is_empty()
+            || self.ready.iter().any(|queue| {
+                queue
+                    .iter()
+                    .any(|task| !(deferring && task.deferrable_for_rendering))
+            })
+        {
             return WakeRequest::Now;
         }
-        self.delayed
+        let delayed = self
+            .delayed
             .first_key_value()
-            .map_or(WakeRequest::None, |(&(ready_at, _), _)| {
-                WakeRequest::At(ready_at)
-            })
+            .map(|(&(ready_at, _), _)| ready_at);
+        // Deferred ready tasks become runnable at the response deadline.
+        let deferred = self
+            .discrete_input_response_deadline
+            .filter(|_| self.ready.iter().any(|queue| !queue.is_empty()));
+        match (delayed, deferred) {
+            (Some(a), Some(b)) => WakeRequest::At(a.min(b)),
+            (Some(at), None) | (None, Some(at)) => WakeRequest::At(at),
+            (None, None) => WakeRequest::None,
+        }
     }
 }
 
@@ -390,6 +450,7 @@ mod tests {
             context: ExecutionContextId(context),
             priority,
             ready_at: None,
+            deferrable_for_rendering: false,
             payload,
         })
     }
@@ -517,6 +578,7 @@ mod tests {
                 context: ExecutionContextId(1),
                 priority: TaskPriority::Normal,
                 ready_at: Some(due),
+                deferrable_for_rendering: false,
                 payload: "timer",
             }),
             now,
