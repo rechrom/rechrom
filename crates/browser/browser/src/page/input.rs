@@ -145,6 +145,22 @@ impl Page {
         packet: Option<interaction::input_events::BorrowedInputPacket<'_>>,
         browser_gesture_dispatched: bool,
     ) -> io::Result<::interaction::output::InteractionResult> {
+        // WidgetInputHandlerManager::DispatchEvent
+        // (widget_input_handler_manager.cc:686-695): while the widget defers
+        // main-frame updates or commits for the Document's first paint (a
+        // navigation committed a new Document whose rendering has not begun),
+        // input is dropped and acknowledged kNotConsumed (SuppressEvent,
+        // :153-173), not delivered and never an error. The host gate checks
+        // this when the event arrives; an event already queued or flushed when
+        // a navigation replaces the Document reaches this point with no frame
+        // of the new Document, and is suppressed the same way. (Chromium
+        // still lets mouse/pointer moves through to keep the pointer position
+        // current; Rechrom's hit test needs the new Document's first frame,
+        // so a move in that window is dropped too.)
+        if !self.HasPresentedFrame() {
+            browser_tracing::instant("input", "Input Suppressed", &[]);
+            return Ok(::interaction::output::InteractionResult::default());
+        }
         if let interaction::input_events::InputEvent::Gesture(gesture) = input {
             if self.state.widget.IsExternal() && !browser_gesture_dispatched {
                 self.state

@@ -282,7 +282,13 @@ impl Page {
             // clears the bit itself, including on an inactive Page
             // (mouse_event_manager.cc:376-430).
             let root = self.state.FrameTree().root;
-            let hover_dirty = self.state.interaction_engine.HoverStateDirty(root);
+            // While a new Document has no first frame its widget defers
+            // main-frame updates (WidgetInputHandlerManager's
+            // kDeferMainFrameUpdates window), so Chromium runs no
+            // RunPostLifecycleSteps hover recompute: the dirty bit waits for
+            // the first frame instead of hit testing a Document with none.
+            let hover_dirty = self.state.interaction_engine.HoverStateDirty(root)
+                && self.HasPresentedFrame();
             if hover_dirty {
                 if self.state.interaction_engine.LastKnownMousePosition(root).is_some() {
                     // This synthetic move deliberately bypasses the ordinary
