@@ -29,6 +29,8 @@ pub mod dom_token_list;
 pub mod doors;
 pub mod element;
 pub mod geometry;
+pub mod dom_matrix;
+pub mod dom_point;
 pub mod idl;
 pub mod mutation_observers;
 pub mod named_node_map;

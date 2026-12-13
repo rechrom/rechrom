@@ -68,6 +68,10 @@ pub struct DOMRectListNative {
 pub enum GeometryObject {
     Rect(Rc<DOMRectNative>),
     List(Rc<DOMRectListNative>),
+    /// A DOMMatrixReadOnly / DOMMatrix (`dom_matrix`).
+    Matrix(Rc<crate::dom_matrix::DOMMatrixNative>),
+    /// A DOMPointReadOnly / DOMPoint (`dom_point`).
+    Point(Rc<crate::dom_point::DOMPointNative>),
 }
 
 impl GeometryObject {
@@ -77,6 +81,10 @@ impl GeometryObject {
             Self::Rect(rect) if rect.writable => "DOMRect",
             Self::Rect(_) => "DOMRectReadOnly",
             Self::List(_) => "DOMRectList",
+            Self::Matrix(matrix) if matrix.writable => "DOMMatrix",
+            Self::Matrix(_) => "DOMMatrixReadOnly",
+            Self::Point(point) if point.writable => "DOMPoint",
+            Self::Point(_) => "DOMPointReadOnly",
         }
     }
     /// The native's identity (one wrapper per native).
@@ -84,6 +92,8 @@ impl GeometryObject {
         match self {
             Self::Rect(rect) => Rc::as_ptr(rect) as *const () as usize,
             Self::List(list) => Rc::as_ptr(list) as *const () as usize,
+            Self::Matrix(matrix) => Rc::as_ptr(matrix) as *const () as usize,
+            Self::Point(point) => Rc::as_ptr(point) as *const () as usize,
         }
     }
     /// Whether the native implements geometry interface `interface`.
@@ -92,6 +102,10 @@ impl GeometryObject {
             (Self::Rect(_), "DOMRectReadOnly") => true,
             (Self::Rect(rect), "DOMRect") => rect.writable,
             (Self::List(_), "DOMRectList") => true,
+            (Self::Matrix(_), "DOMMatrixReadOnly") => true,
+            (Self::Matrix(matrix), "DOMMatrix") => matrix.writable,
+            (Self::Point(_), "DOMPointReadOnly") => true,
+            (Self::Point(point), "DOMPoint") => point.writable,
             _ => false,
         }
     }
@@ -105,7 +119,16 @@ pub trait GeometryWrappers {
 
 /// The interfaces of this module.
 pub fn IsGeometryInterface(interface: &str) -> bool {
-    matches!(interface, "DOMRectReadOnly" | "DOMRect" | "DOMRectList")
+    matches!(
+        interface,
+        "DOMRectReadOnly"
+            | "DOMRect"
+            | "DOMRectList"
+            | "DOMMatrixReadOnly"
+            | "DOMMatrix"
+            | "DOMPointReadOnly"
+            | "DOMPoint"
+    )
 }
 
 /// geometry_util.h NanSafeMin / NanSafeMax.
@@ -299,6 +322,20 @@ pub fn DispatchGeometry(
             } else {
                 DispatchDOMRectReadOnly(&mut binding, operation, member, arguments)
             }
+        }
+        ("DOMMatrixReadOnly" | "DOMMatrix", None | Some(GeometryObject::Matrix(_))) => {
+            let matrix = match object {
+                Some(GeometryObject::Matrix(matrix)) => Some(matrix.clone()),
+                _ => None,
+            };
+            crate::dom_matrix::DispatchDOMMatrixFamily(interface, matrix, wrappers, operation, member, arguments)
+        }
+        ("DOMPointReadOnly" | "DOMPoint", None | Some(GeometryObject::Point(_))) => {
+            let point = match object {
+                Some(GeometryObject::Point(point)) => Some(point.clone()),
+                _ => None,
+            };
+            crate::dom_point::DispatchDOMPointFamily(interface, point, wrappers, operation, member, arguments)
         }
         _ => None,
     }?;

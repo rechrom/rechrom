@@ -72,6 +72,10 @@ pub fn DispatchGeneratedGeometry(
         GeometryObject::List(_) => &["DOMRectList"],
         GeometryObject::Rect(rect) if rect.writable => &["DOMRect", "DOMRectReadOnly"],
         GeometryObject::Rect(_) => &["DOMRectReadOnly"],
+        GeometryObject::Matrix(matrix) if matrix.writable => &["DOMMatrix", "DOMMatrixReadOnly"],
+        GeometryObject::Matrix(_) => &["DOMMatrixReadOnly"],
+        GeometryObject::Point(point) if point.writable => &["DOMPoint", "DOMPointReadOnly"],
+        GeometryObject::Point(_) => &["DOMPointReadOnly"],
     };
     for interface in interfaces {
         if let Some(result) =

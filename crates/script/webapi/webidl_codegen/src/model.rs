@@ -187,7 +187,9 @@ pub enum Member {
     Operation(Operation),
     Constructor(Operation),
     Constant(Constant),
-    Stringifier,
+    /// `stringifier;`; `raises` is its [RaisesException]
+    /// (DOMMatrixReadOnly's, which throws InvalidStateError).
+    Stringifier { raises: bool },
     /// `iterable<V>` (`key` is `None`) or `iterable<K, V>`.
     Iterable {
         key: Option<TypeRef>,
@@ -869,8 +871,8 @@ fn InterfaceMembers(members: &[InterfaceMember<'_>], file: &str, owner: &str) ->
                 lowered.push(Member::Iterable { key, value });
             }
             InterfaceMember::Stringifier(s) => {
-                Ext(&s.attributes, Position::Member, file, &format!("{owner}.stringifier"));
-                lowered.push(Member::Stringifier);
+                let ext = Ext(&s.attributes, Position::Member, file, &format!("{owner}.stringifier"));
+                lowered.push(Member::Stringifier { raises: Has(&ext, "RaisesException") });
             }
             InterfaceMember::AsyncIterable(_) => {
                 panic!("webidl_codegen: {file}: async iterable on {owner} is not supported yet")
@@ -928,8 +930,8 @@ fn MixinMembers(members: &[MixinMember<'_>], file: &str, owner: &str) -> Vec<Mem
                 }));
             }
             MixinMember::Stringifier(s) => {
-                Ext(&s.attributes, Position::Member, file, &format!("{owner}.stringifier"));
-                lowered.push(Member::Stringifier);
+                let ext = Ext(&s.attributes, Position::Member, file, &format!("{owner}.stringifier"));
+                lowered.push(Member::Stringifier { raises: Has(&ext, "RaisesException") });
             }
         }
     }

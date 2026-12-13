@@ -210,6 +210,29 @@ impl Transform {
         }
     }
 
+    // cpp: ui/gfx/geometry/transform.h:95-102 (Transform::Affine: always a
+    // double 4x4 matrix, as ColMajor).
+    pub fn Affine(a: f64, b: f64, c: f64, d: f64, e: f64, f: f64) -> Self {
+        Self::ColMajor(&[a, b, 0.0, 0.0, c, d, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, e, f, 0.0, 1.0])
+    }
+
+    // cpp: ui/gfx/geometry/transform.h:163-165 (set_rc promotes to the full
+    // matrix: EnsureFullMatrix().set_rc(row, col, v)).
+    pub fn set_rc(&mut self, row: usize, column: usize, value: f64) {
+        assert!(row < 4 && column < 4);
+        let mut matrix = self.matrix();
+        matrix[column][row] = value;
+        self.representation = Representation::Matrix44(matrix);
+    }
+
+    // cpp: ui/gfx/geometry/transform.h:246-247
+    pub fn SkewX(&mut self, degrees: f64) {
+        self.Skew(degrees, 0.0);
+    }
+    pub fn SkewY(&mut self, degrees: f64) {
+        self.Skew(0.0, degrees);
+    }
+
     // cpp: foundation/gfx_geometry/transform.h:177
     // cpp: foundation/gfx_geometry/transform.cc:123-130
     pub fn GetColMajor(&self) -> [f64; 16] {

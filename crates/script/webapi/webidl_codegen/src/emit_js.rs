@@ -182,6 +182,25 @@ impl Emitter<'_> {
         // the prototype chain but has no global property.
         let global = !Has(&interface.ext, "LegacyNoInterfaceObject") && !Has(&interface.ext, "RuntimeEnabled");
         let _ = writeln!(out, "idlInterface({name}, {q}, {length}, {global});");
+        // [LegacyWindowAlias=Name] / [LegacyWindowAlias=(A, B)] (Web IDL
+        // 3.7 "legacy window alias"; DOMMatrix's WebKitCSSMatrix): each
+        // alias is a property of the Window whose value is the interface
+        // object, writable, configurable and not enumerable, as the
+        // interface's own global property.
+        if global {
+            let aliases = match crate::model::Find(&interface.ext, "LegacyWindowAlias").map(|a| &a.value) {
+                Some(crate::model::ExtValue::Ident(alias)) => vec![alias.clone()],
+                Some(crate::model::ExtValue::List(aliases)) => aliases.clone(),
+                _ => Vec::new(),
+            };
+            for alias in aliases {
+                let _ = writeln!(
+                    out,
+                    "Object.defineProperty(globalThis, {}, {{value: {name}, writable: true, configurable: true}});",
+                    Quote(&alias)
+                );
+            }
+        }
         // Web IDL 3.14.1: the DOMException prototype object's [[Prototype]]
         // is %Error.prototype% (Blink's V8DOMException template inherits
         // the Error prototype).
@@ -451,14 +470,21 @@ impl Emitter<'_> {
             );
         }
         let has_stringifier = interface.members.iter().any(|m| match m {
-            Member::Stringifier => true,
+            Member::Stringifier { .. } => true,
             Member::Attribute(a) => a.stringifier,
             _ => false,
         });
         if has_stringifier && self.MemberBound(name, "toString").is_some() {
+            // A [RaisesException] `stringifier;` (DOMMatrixReadOnly's
+            // InvalidStateError) rethrows the implementation's DOMException.
+            let raises = interface
+                .members
+                .iter()
+                .any(|m| matches!(m, Member::Stringifier { raises: true }));
+            let call = if raises { "idlRaise(M(this))" } else { "M(this)" };
             let _ = writeln!(
                 out,
-                "{{ const M = idlMember({q}, 0, IDL_STRINGIFIER);\nidlOperation(P, 'toString', 0, function() {{\n    requireInterface(this, {q});\n    return M(this);\n}}, false); }}"
+                "{{ const M = idlMember({q}, 0, IDL_STRINGIFIER);\nidlOperation(P, 'toString', 0, function() {{\n    requireInterface(this, {q});\n    return {call};\n}}, false); }}"
             );
         }
         // Web IDL 3.7.9 iterable declarations: a value iterator over an

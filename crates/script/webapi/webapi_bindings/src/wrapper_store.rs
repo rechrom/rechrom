@@ -36,6 +36,7 @@ pub const CLASSED_INTERFACES: &[&str] = &[
     "TrustedHTML", "TrustedScript", "TrustedScriptURL", "TrustedTypePolicy",
     "TrustedTypePolicyFactory", "Headers", "TextEncoder", "TextDecoder", "XMLHttpRequest",
     "XMLHttpRequestUpload", "Range", "DOMRectReadOnly", "DOMRect", "DOMRectList",
+    "DOMMatrixReadOnly", "DOMMatrix", "DOMPointReadOnly", "DOMPoint",
     "DOMTokenList", "ValidityState", "ElementInternals", "CustomStateSet", "TreeWalker",
     "NodeIterator", "MutationObserver", "MutationRecord", "XMLSerializer",
     "DOMImplementation", "StaticRange", "Selection", "IntersectionObserver",
