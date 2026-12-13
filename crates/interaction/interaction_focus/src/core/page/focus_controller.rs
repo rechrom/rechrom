@@ -53,6 +53,10 @@ pub trait FocusEventDispatch {
         focus_type: FocusType,
     );
     fn DispatchWindowFocusEvent(&self, event_type: &'static str);
+    /// HTMLFormControlElement::DispatchChangeEvent of `target`, run by
+    /// TextControlElement::DispatchFormControlChangeEvent when focus leaves a
+    /// text control whose value changed (text_control_element.cc:376-395).
+    fn DispatchFormControlChangeEvent(&self, target: u64);
     fn DispatchElementFocusEventInDocument(
         &self,
         _document: u128,

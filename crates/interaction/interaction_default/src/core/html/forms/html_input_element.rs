@@ -347,10 +347,11 @@ impl<'a> HTMLInputElement<'a> {
         }
 
         if view.ShouldSubmitImplicitly(event) {
-            // TODO(C6b): the search type's OnSearch task (kUserInteraction)
-            // and DispatchFormControlChangeEvent ("form submission finishes
-            // editing"), whose value-before-first-user-edit owner the DOM
-            // does not keep yet.
+            // TODO(C6b): the search type's OnSearch task (kUserInteraction).
+            // html_input_element.cc:1669-1672: form submission finishes
+            // editing, just as loss of focus does; a change is sent now.
+            self.context.DispatchFormControlChangeEvent(self.node);
+            // The form may be gone after the change listeners.
             if let Some(form) = view.FormForSubmission() {
                 crate::default_actions_unit::input_types::SubmitImplicitly(
                     &self.context,

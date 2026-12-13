@@ -179,6 +179,28 @@ impl DocumentFocus {
         }
         StoreElementFocusedState(&self.document, &self.state, element.Id(), focused)
     }
+    /// TextControlElement::SetFocused(false) → DispatchFormControlChangeEvent
+    /// (text_control_element.cc:376-395): losing focus finishes editing, so a
+    /// text control whose value differs from its value before the first user
+    /// edit fires `change` before blur and focusout.
+    fn DispatchFormControlChangeEventOnBlur(
+        &self,
+        element: &Element,
+        scope: &FocusDispatchScope<'_>,
+    ) {
+        let changed = {
+            let mut owner = self.document.borrow_mut();
+            let document = owner.GetDocumentMut();
+            element
+                .Index(document)
+                .is_some_and(|index| document.TakeFormControlChangeSinceFirstUserEdit(index))
+        };
+        if changed {
+            if let Some(events) = scope.focus_events {
+                events.DispatchFormControlChangeEvent(element.Id());
+            }
+        }
+    }
     fn IsRootEditableElement(&self, element: &Element) -> bool {
         element::IsRootEditableElement(&self.document, element.Id())
     }
@@ -596,6 +618,7 @@ pub fn SetFocusedElementWithScope(
     let mut blocked = false;
     if let Some(old) = &old {
         owner.SetFocused(old, false, params.r#type);
+        owner.DispatchFormControlChangeEventOnBlur(old, scope);
         owner.SetFocusWithin(old, false, ancestor.as_ref(), true);
         owner.ElementLostFocus(old);
         if !params.omit_blur_events && owner.IsPageFocused() {

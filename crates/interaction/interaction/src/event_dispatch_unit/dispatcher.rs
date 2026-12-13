@@ -98,6 +98,9 @@ impl interaction_focus::core::page::focus_controller::FocusEventDispatch
     fn StopNodeAutoscroll(&self, node: u64) {
         crate::default_actions_unit::input_type::StopSelectControlAutoscroll(&self.Context(), node);
     }
+    fn DispatchFormControlChangeEvent(&self, target: u64) {
+        self.Context().DispatchChangeEvent(target);
+    }
     // Source focus_controller.cc FocusHasChanged / DispatchEventsOnWindowAndFocusedElement:
     // the window gets DispatchEvent(*Event::Create(kFocus or kBlur)).
     fn DispatchWindowFocusEvent(&self, event_type: &'static str) {
