@@ -72,6 +72,14 @@ impl<E: Deref<Target = LayoutEngine>> ScrollQueries<E> {
         self.engine.engine.ScrollOffsetForNode(node_id)
     }
 
+    /// LocalFrameView::LayoutViewport()->VisibleContentRect(
+    /// kExcludeScrollbars).size(), as (width, height) in physical pixels
+    /// (TreeScope's PointInFrameContentIfVisible).
+    #[inline]
+    pub fn LayoutViewportVisibleContentSize(&self) -> Option<(i32, i32)> {
+        self.engine.engine.LayoutViewportVisibleContentSize()
+    }
+
     /// LocalFrameView::EnqueueScrollEvents: the scrollers a clamping or
     /// anchoring update moved since the last call (the LayoutView keeps the
     /// queue, so taking it needs no exclusive engine borrow).

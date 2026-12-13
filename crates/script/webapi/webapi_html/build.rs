@@ -96,6 +96,9 @@ fn main() {
             native: &[
                 "title", "lang", "dir", "hidden", "inert", "accessKey", "popover",
                 "togglePopover", "showPopover", "hidePopover", "nonce", "autofocus", "tabIndex",
+                // ElementContentEditable (html_element.cc:1204-1235,
+                // 3666-3668) over the DOM owner's contenteditable attribute.
+                "contentEditable", "isContentEditable",
             ],
             host: &[
                 "offsetTop", "offsetLeft", "offsetWidth", "offsetHeight", "focus", "blur",

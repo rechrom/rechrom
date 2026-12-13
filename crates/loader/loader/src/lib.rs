@@ -23,8 +23,8 @@ pub mod fetch {
     pub use loader_fetch::{
         decode, xhr_transport, AwaitResource, DecodedImageResource, DecodedVideoFrame,
         FetcherTaskRunner, RawResource, RawResourceObserver, RequireResponse, ResourceFetcher,
-        ResourceLoadEventPolicy, ResourceMemoryDiagnostics, TextTrackResource,
-        TextTrackResourceClient, XMLHttpRequestRegistry,
+        ResourceLoadEventPolicy, ResourceMemoryDiagnostics, ResourceTimingContext,
+        ResourceTimingInfo, TextTrackResource, TextTrackResourceClient, XMLHttpRequestRegistry,
     };
 }
 

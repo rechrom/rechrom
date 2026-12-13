@@ -37,6 +37,9 @@ pub use html_image_loader::{
 };
 mod hit_test_element;
 pub use hit_test_element::DOMHitTestElementKind;
+mod tree_scope_hit_test;
+mod element_check_visibility;
+pub use element_check_visibility::CheckVisibilityOptions as DOMCheckVisibilityOptions;
 pub mod content_frames;
 mod editing_serialization_mutation;
 mod html_inner_text;

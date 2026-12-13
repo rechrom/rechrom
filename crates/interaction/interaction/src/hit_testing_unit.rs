@@ -184,6 +184,30 @@ impl HitTestingUnit {
             .map_err(|_| ResidentCursorError::MissingFrameGeometry)
     }
 
+    /// TreeScope::HitTestPoint / ElementsFromPoint's LayoutView::HitTest of
+    /// `frame` at `point` (CSS pixels of the frame's viewport; tree_scope.cc:
+    /// 246-261, 422-436): LayoutView::HitTest's PrePaintClean barrier
+    /// (layout_view.cc:123-150), then the read-only, active hit of the
+    /// frame's own content, list-based when `list_based`. The hit node ids
+    /// in result order; the TreeScope projection is DOM's.
+    pub fn NodesAtPoint(
+        &self,
+        frame: &crate::frame_host::FrameHostBinding,
+        point: layout::values::Offset,
+        list_based: bool,
+    ) -> Result<Vec<u64>, ResidentCursorError> {
+        frame
+            .UpdateLifecycle(interaction_hit_testing::frame::LifecycleTarget::PrePaintClean)
+            .map_err(|_| ResidentCursorError::MissingFrameGeometry)?;
+        frame
+            .ReadView(|view| {
+                WithResidentQuery(view, |query| {
+                    cursor::QueryPreparedResidentPointNodes(view.document, point, query, list_based)
+                })
+            })
+            .map_err(|_| ResidentCursorError::MissingFrameGeometry)?
+    }
+
     /// WebFrameWidgetImpl::ComputeBlockBound (web_frame_widget_impl.cc:616-
     /// 651) at `point` of the local root `root`, read through its view.
     pub fn BlockBoundsAt(

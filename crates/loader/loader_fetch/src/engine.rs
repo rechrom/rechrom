@@ -85,6 +85,8 @@ pub struct ResourceFetcher {
     loads: RefCell<
         HashMap<ResourceRequestKey, Rc<RefCell<crate::resource_loader::SharedResourceLoad>>>,
     >,
+    /// The FetchContext's resource timing slot (Context().AddResourceTiming).
+    pub(crate) resource_timing: Rc<crate::resource_timing::ResourceTimingReporter>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -134,6 +136,7 @@ impl ResourceFetcher {
             raw_metrics: Arc::new(Default::default()),
             raw_observer: RefCell::new(None),
             loads: RefCell::new(HashMap::new()),
+            resource_timing: Rc::new(Default::default()),
         }
     }
 
@@ -163,6 +166,7 @@ impl ResourceFetcher {
             raw_metrics: Arc::new(Default::default()),
             raw_observer: RefCell::new(None),
             loads: RefCell::new(HashMap::new()),
+            resource_timing: Rc::new(Default::default()),
         }
     }
 
@@ -200,6 +204,7 @@ impl ResourceFetcher {
             raw_metrics: self.raw_metrics.clone(),
             raw_observer: RefCell::new(self.raw_observer.borrow().clone()),
             loads: RefCell::new(HashMap::new()),
+            resource_timing: Rc::new(Default::default()),
         })
     }
 
@@ -226,6 +231,16 @@ impl ResourceFetcher {
     }
     pub fn ReferrerPolicy(&self) -> ReferrerPolicy {
         self.document_referrer_policy.get()
+    }
+
+    /// The FetchContext resource timing reaches (FrameFetchContext::
+    /// AddResourceTiming, frame_fetch_context.cc:503-517): the Document's
+    /// frame installs it; `None` (and ClearFetchContext) stops reporting.
+    pub fn SetResourceTimingContext(
+        &self,
+        context: Option<Rc<dyn crate::resource_timing::ResourceTimingContext>>,
+    ) {
+        self.resource_timing.SetContext(context);
     }
 
     pub(crate) fn NormalizeRequest(&self, mut request: URLRequest) -> URLRequest {
@@ -356,6 +371,8 @@ impl ResourceFetcher {
                 return resource;
             }
             let mut resource = ResourceLoader::Prepare(&request);
+            // ResourceFetcher::RequestResource's StorePerformanceTimingInitiatorInformation.
+            resource.StorePerformanceTimingInitiatorInformation(&self.resource_timing, &request);
             if policy == crate::ResourceLoadEventPolicy::LinkPreload {
                 resource.MarkLinkPreload();
             }
@@ -375,6 +392,8 @@ impl ResourceFetcher {
             return resource;
         }
         let mut resource = ResourceLoader::Prepare(&request);
+        // ResourceFetcher::RequestResource's StorePerformanceTimingInitiatorInformation.
+        resource.StorePerformanceTimingInitiatorInformation(&self.resource_timing, &request);
         if policy == crate::ResourceLoadEventPolicy::LinkPreload {
             resource.MarkLinkPreload();
         }

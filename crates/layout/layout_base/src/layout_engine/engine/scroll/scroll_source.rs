@@ -39,6 +39,73 @@ pub struct NativeScrollFrameGeometry {
     pub document_to_root_frame: Offset,
 }
 
+/// V8ScrollLogicalPosition (core/frame/scroll_into_view_options.idl).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScrollLogicalPosition {
+    Start,
+    Center,
+    End,
+    Nearest,
+    Auto,
+}
+
+/// ScrollIntoViewOptions (scroll_into_view_options.idl: block, inline and
+/// ScrollOptions' behavior) after the IDL conversion.
+#[derive(Clone, Copy, Debug)]
+pub struct ScrollIntoViewOptions {
+    pub block: ScrollLogicalPosition,
+    pub inline_position: ScrollLogicalPosition,
+    pub behavior: layout_style::style::scroll_enums::mojom::blink::ScrollBehavior,
+}
+
+/// scroll_into_view_util::ResolveToPhysicalAlignment
+/// (scroll_into_view_util.cc:693-747) for the horizontal axis
+/// (`horizontal_axis`) or the vertical one. `directions` are the style's
+/// WritingDirection InlineStart, InlineEnd, BlockStart and BlockEnd, which
+/// PhysicalToLogical maps onto TopAlways / RightAlways / BottomAlways /
+/// LeftAlways.
+fn ResolveToPhysicalAlignment(
+    inline_alignment: ScrollLogicalPosition,
+    block_alignment: ScrollLogicalPosition,
+    horizontal_axis: bool,
+    is_horizontal_writing_mode: bool,
+    directions: [foundation::PhysicalDirection; 4],
+) -> ScrollAlignment {
+    let alignment = if horizontal_axis == is_horizontal_writing_mode {
+        inline_alignment
+    } else {
+        block_alignment
+    };
+    let physical = |direction: foundation::PhysicalDirection| match direction {
+        foundation::PhysicalDirection::kUp => ScrollAlignment::TopAlways(),
+        foundation::PhysicalDirection::kRight => ScrollAlignment::RightAlways(),
+        foundation::PhysicalDirection::kDown => ScrollAlignment::BottomAlways(),
+        foundation::PhysicalDirection::kLeft => ScrollAlignment::LeftAlways(),
+    };
+    let [inline_start, inline_end, block_start, block_end] = directions;
+    match alignment {
+        ScrollLogicalPosition::Center => ScrollAlignment::CenterAlways(),
+        ScrollLogicalPosition::Nearest => ScrollAlignment::ToEdgeIfNeeded(),
+        ScrollLogicalPosition::Start => physical(if horizontal_axis == is_horizontal_writing_mode {
+            inline_start
+        } else {
+            block_start
+        }),
+        ScrollLogicalPosition::End => physical(if horizontal_axis == is_horizontal_writing_mode {
+            inline_end
+        } else {
+            block_end
+        }),
+        // Default values (scroll_into_view_util.cc:738-746).
+        ScrollLogicalPosition::Auto => match (is_horizontal_writing_mode, horizontal_axis) {
+            (true, true) => ScrollAlignment::ToEdgeIfNeeded(),
+            (true, false) => ScrollAlignment::TopAlways(),
+            (false, true) => ScrollAlignment::LeftAlways(),
+            (false, false) => ScrollAlignment::ToEdgeIfNeeded(),
+        },
+    }
+}
+
 pub struct NativeScrollSource<'a> {
     // Holding this borrow prevents tree retirement while the native identity
     // below is in use. No pointer leaves the port.
@@ -221,6 +288,26 @@ impl LayoutEngine {
             x: f64::from(offset.x()),
             y: f64::from(offset.y()),
         })
+    }
+
+    /// LocalFrameView::LayoutViewport()->VisibleContentRect(
+    /// kExcludeScrollbars).size() (tree_scope.cc:234-236
+    /// PointInFrameContentIfVisible): the LayoutView's
+    /// PaintLayerScrollableArea, in physical pixels, as (width, height).
+    pub fn LayoutViewportVisibleContentSize(&self) -> Option<(i32, i32)> {
+        let tree = self.GetLayoutTree()?;
+        let _scope = self.NativeScrollPassScope();
+        let view = unsafe {
+            foundation::DynamicTo::<crate::internal::layout_view::LayoutView>(
+                tree.Root() as *const LayoutObject,
+            )
+            .as_ref()
+        }?;
+        let area = unsafe { view.GetScrollableArea().as_ref() }?;
+        let rect = area.VisibleContentRect(
+            crate::internal::scroll_types::IncludeScrollbarsInRect::kExcludeScrollbars,
+        );
+        Some((rect.width(), rect.height()))
     }
 
     /// ScrollableArea::SetScrollOffset (core/scroll/scrollable_area.cc) ->
@@ -470,6 +557,60 @@ impl NativeScrollSource<'_> {
             params.align_x = always;
         }
         self.ScrollElementBoundingBoxToVisible(params)
+    }
+    /// Element::scrollIntoViewWithOptions (element.cc:2296-2317) and
+    /// Element::ScrollIntoViewNoVisualUpdate (element.cc:2321-2361): the
+    /// options resolve against this element's style
+    /// (scroll_into_view_util::CreateScrollIntoViewParams,
+    /// scroll_into_view_util.cc:763-798), then BoundingBoxForScrollIntoView
+    /// is scrolled into view through every scroll container and the
+    /// LayoutView (ScrollRectToVisible). The caller ran
+    /// Document::UpdateStyleAndLayoutForNode.
+    pub fn ScrollIntoViewWithOptions(
+        &mut self,
+        options: ScrollIntoViewOptions,
+    ) -> NativeScrollResult {
+        let style = unsafe { &*self.object }.StyleRef();
+        let writing = style.GetWritingDirection();
+        let directions = [
+            writing.InlineStart(),
+            writing.InlineEnd(),
+            writing.BlockStart(),
+            writing.BlockEnd(),
+        ];
+        let horizontal = style.IsHorizontalWritingMode();
+        // ResolveAutoAlignment (scroll_into_view_util.cc:540-555): without
+        // the experimental ScrollIntoViewAlignAuto feature, auto is block
+        // start and inline nearest.
+        let block = match options.block {
+            ScrollLogicalPosition::Auto => ScrollLogicalPosition::Start,
+            position => position,
+        };
+        let inline = match options.inline_position {
+            ScrollLogicalPosition::Auto => ScrollLogicalPosition::Nearest,
+            position => position,
+        };
+        let params = ScrollIntoViewParams {
+            align_x: ResolveToPhysicalAlignment(inline, block, true, horizontal, directions),
+            align_y: ResolveToPhysicalAlignment(inline, block, false, horizontal, directions),
+            behavior: options.behavior,
+            ..ScrollIntoViewParams::default()
+        };
+        self.ScrollElementBoundingBoxToVisible(params)
+    }
+    /// Element::scrollIntoViewIfNeeded (element.cc:2363-2385): both axes
+    /// CenterIfNeeded, or ToEdgeIfNeeded, over BoundingBoxForScrollIntoView.
+    pub fn ScrollIntoViewIfNeeded(&mut self, center_if_needed: bool) -> NativeScrollResult {
+        let alignment = if center_if_needed {
+            ScrollAlignment::CenterIfNeeded()
+        } else {
+            ScrollAlignment::ToEdgeIfNeeded()
+        };
+        self.ScrollElementBoundingBoxToVisible(ScrollIntoViewParams {
+            align_x: alignment,
+            align_y: alignment,
+            ..ScrollIntoViewParams::default()
+        })
     }
     pub fn ScrollRectToVisible(
         &mut self,

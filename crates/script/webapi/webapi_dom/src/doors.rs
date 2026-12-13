@@ -49,6 +49,40 @@ pub type ReadUsedMetric = Box<dyn FnMut(dom::Element, &str) -> Option<f64>>;
 /// through the element's scrollable area.
 pub type WriteElementScroll = Box<dyn FnMut(dom::Element, LayoutOffset)>;
 
+/// One Element.scrollIntoView / scrollIntoViewIfNeeded request after the
+/// IDL conversion (element.cc:2263-2294, 2363-2385). `Options` carries the
+/// ScrollIntoViewOptions enum values ("start" / "center" / "end" /
+/// "nearest" / "auto" and the ScrollBehavior "auto" / "instant" /
+/// "smooth"); a boolean argument was already turned into its options.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScrollIntoViewRequest {
+    Options {
+        block: &'static str,
+        inline: &'static str,
+        behavior: &'static str,
+    },
+    IfNeeded {
+        center_if_needed: bool,
+    },
+}
+
+/// Element::scrollIntoViewWithOptions / scrollIntoViewIfNeeded: the Page
+/// runs Document::UpdateStyleAndLayoutForNode, then Layout's
+/// ScrollRectToVisible over the element's LayoutObject
+/// (scroll_into_view_util.cc), and routes the moved scrollers.
+pub type ScrollElementIntoView = Box<dyn FnMut(dom::Element, ScrollIntoViewRequest)>;
+
+/// TreeScope::ElementFromPoint / ElementsFromPoint's hit test
+/// (tree_scope.cc:220-261, 422-436): the Page checks
+/// PointInFrameContentIfVisible (`None`: the point is outside the frame's
+/// visible content), then hit-tests the frame's LayoutView at the point in
+/// CSS pixels with HitTestRequest::kReadOnly | kActive (plus kListBased |
+/// kPenetratingList when `list_based`). The answer is the hit node ids:
+/// the InnerNode (at most one), or the list-based result in its order.
+/// Retargeting into the calling TreeScope is the area's
+/// (TreeScope::ElementForHitTest).
+pub type HitTestPoint = Box<dyn FnMut(f64, f64, bool) -> Option<Vec<u64>>>;
+
 /// The Page's observer targets of this Window's Document (`observers`):
 /// the canonical layout-backed target an Element (or the Document, as an
 /// explicit root) keeps for its observations (Element::
