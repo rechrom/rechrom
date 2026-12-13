@@ -30,6 +30,139 @@ pub fn NodeContentsEnd(document: &Document, node: usize) -> DOMBoundaryPoint {
     }
 }
 
+/// NodeTraversal::NextSkippingChildren (node_traversal.h): the next sibling
+/// of `node` or of its nearest ancestor that has one.
+fn NextSkippingChildren(document: &Document, mut node: usize) -> Option<usize> {
+    loop {
+        let parent = document.Node(node).Parent()?;
+        let siblings = document.Node(parent).Children();
+        let index = siblings.iter().position(|&child| child == node)?;
+        if let Some(&next) = siblings.get(index + 1) {
+            return Some(next);
+        }
+        node = parent;
+    }
+}
+
+/// NodeTraversal::Next (node_traversal.h): pre-order successor.
+fn NextInTreeOrder(document: &Document, node: usize) -> Option<usize> {
+    document
+        .Node(node)
+        .Children()
+        .first()
+        .copied()
+        .or_else(|| NextSkippingChildren(document, node))
+}
+
+fn IsCharacterData(document: &Document, node: usize) -> bool {
+    matches!(
+        document.Node(node).Type(),
+        DOMNodeType::kText | DOMNodeType::kComment | DOMNodeType::kProcessingInstruction
+    )
+}
+
+/// Node::contains: `other` is an inclusive descendant of `node`.
+fn Contains(document: &Document, node: usize, mut other: usize) -> bool {
+    loop {
+        if other == node {
+            return true;
+        }
+        match document.Node(other).Parent() {
+            Some(parent) => other = parent,
+            None => return false,
+        }
+    }
+}
+
+/// Range::GetBorderAndTextQuads' node walk (range.cc:1718-1805 at 6c1d401f)
+/// from Range::FirstNode (Position::NodeAsRangeFirstNode) to PastLastNode
+/// (NodeAsRangePastLastNode): each element the range wholly selects whose
+/// parent is not also wholly selected, and each Text node with the offsets
+/// the range covers in it. Layout answers the quads (`doors::ReadRangeGeometry`).
+pub fn BorderAndTextQuadSources(
+    document: &Document,
+    range: DOMStaticRange,
+) -> Vec<crate::doors::RangeQuadSource> {
+    use crate::doors::RangeQuadSource;
+    let (Some(start_container), Some(end_container)) = (
+        document.FindNodeById(range.start.node_id),
+        document.FindNodeById(range.end.node_id),
+    ) else {
+        return Vec::new();
+    };
+    // position.cc NodeAsRangeFirstNode.
+    let first = if IsCharacterData(document, start_container) {
+        Some(start_container)
+    } else if let Some(&child) = document.Node(start_container).Children().get(range.start.offset) {
+        Some(child)
+    } else if range.start.offset == 0 {
+        Some(start_container)
+    } else {
+        NextSkippingChildren(document, start_container)
+    };
+    // position.cc NodeAsRangePastLastNode.
+    let stop = if IsCharacterData(document, end_container) {
+        NextSkippingChildren(document, end_container)
+    } else if let Some(&child) = document.Node(end_container).Children().get(range.end.offset) {
+        Some(child)
+    } else {
+        NextSkippingChildren(document, end_container)
+    };
+    let walk = || {
+        std::iter::successors(first, move |&node| NextInTreeOrder(document, node))
+            .take_while(move |&node| Some(node) != stop)
+    };
+    // range.cc:1724-1737: the elements selected by the range.
+    let mut selected = std::collections::HashSet::new();
+    for node in walk() {
+        if document.Node(node).Type() != DOMNodeType::kElement {
+            continue;
+        }
+        let parent_selected = document
+            .Node(node)
+            .Parent()
+            .is_some_and(|parent| selected.contains(&parent));
+        if parent_selected
+            || (!Contains(document, node, start_container) && !Contains(document, node, end_container))
+        {
+            selected.insert(node);
+        }
+    }
+    let mut sources = Vec::new();
+    for node in walk() {
+        match document.Node(node).Type() {
+            DOMNodeType::kElement => {
+                let parent_selected = document
+                    .Node(node)
+                    .Parent()
+                    .is_some_and(|parent| selected.contains(&parent));
+                if selected.contains(&node) && !parent_selected {
+                    sources.push(RangeQuadSource::Element(document.Node(node).Id()));
+                }
+            }
+            DOMNodeType::kText => {
+                let start = if node == start_container {
+                    range.start.offset as u32
+                } else {
+                    0
+                };
+                let end = if node == end_container {
+                    range.end.offset as u32
+                } else {
+                    u32::MAX
+                };
+                sources.push(RangeQuadSource::Text {
+                    node_id: document.Node(node).Id(),
+                    start,
+                    end,
+                });
+            }
+            _ => {}
+        }
+    }
+    sources
+}
+
 /// The ordered static range between a selection's anchor and focus.
 pub fn OrderedStaticRange(
     document: &Document,

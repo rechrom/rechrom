@@ -309,6 +309,12 @@ pub fn DispatchGeometry(
 /// DOMRectList of DOMRects.
 pub fn ClientRects(read: Option<&mut ReadElementGeometry>, element: Option<dom::Element>) -> GeometryObject {
     let rects = read.zip(element).map(|(read, element)| read(element)).unwrap_or_default();
+    RectList(rects)
+}
+
+/// A new DOMRectList of DOMRects over `rects` (DOMRectList(quads),
+/// dom_rect_list.cc), in order.
+pub fn RectList(rects: Vec<foundation::paint_rect::PaintRect>) -> GeometryObject {
     GeometryObject::List(Rc::new(DOMRectListNative {
         rects: rects
             .into_iter()
@@ -322,6 +328,14 @@ pub fn ClientRects(read: Option<&mut ReadElementGeometry>, element: Option<dom::
 /// rect and replaces an empty one), an empty rect without any.
 pub fn BoundingClientRect(read: Option<&mut ReadElementGeometry>, element: Option<dom::Element>) -> GeometryObject {
     let rects = read.zip(element).map(|(read, element)| read(element)).unwrap_or_default();
+    BoundingRect(rects)
+}
+
+/// The union of `rects`' bounding boxes as a new DOMRect: gfx::RectF::Union
+/// skips an empty rect and replaces an empty one, and when every rect is
+/// empty the first is the result (range.cc:1820-1830 Range::BoundingRect,
+/// the same for Element's), an empty rect without any.
+pub fn BoundingRect(rects: Vec<foundation::paint_rect::PaintRect>) -> GeometryObject {
     let empty = |r: &(f64, f64, f64, f64)| r.2 <= 0.0 || r.3 <= 0.0;
     let mut result: Option<(f64, f64, f64, f64)> = None;
     for rect in rects {

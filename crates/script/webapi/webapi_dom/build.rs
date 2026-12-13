@@ -111,7 +111,8 @@ fn main() {
         },
         Binding {
             interface: "Text",
-            native: &["constructor", "wholeText"],
+            // splitText: a `kSplitText` DOM mutation (text.cc:118-163).
+            native: &["constructor", "wholeText", "splitText"],
             host: &[],
         },
         Binding {
@@ -262,7 +263,10 @@ fn main() {
                 "cloneContents", "insertNode", "detach", "isPointInRange", "comparePoint",
                 "intersectsNode", "toString",
             ],
-            host: &["constructor", "cloneRange"],
+            // getClientRects / getBoundingClientRect: the facade runs the
+            // GetBorderAndTextQuads walk (`range::BorderAndTextQuadSources`)
+            // over the Page's range geometry door (`doors::ReadRangeGeometry`).
+            host: &["constructor", "cloneRange", "getClientRects", "getBoundingClientRect"],
         },
     ];
     // Wave B2: traversal, mutation observers, DOM parsing, Selection,
