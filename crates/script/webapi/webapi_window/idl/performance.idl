@@ -34,11 +34,12 @@
 // webidl_codegen binding (webapi_window::performance): timeOrigin, the
 // Performance Timeline getters, the User Timing members and toJSON are
 // bound natively over the Window's PerformanceTimeline; now (the native
-// number operation, no host dispatch) and timing (the Window-owned
-// PERFORMANCE_TIMING object) are installed by the Window bootstrap;
+// number operation, no host dispatch) is installed by the Window
+// bootstrap; timing and navigation are host members answering the
+// Window-owned PERFORMANCE_TIMING / PERFORMANCE_NAVIGATION objects;
 // onresourcetimingbufferfull is a generated EventHandler attribute (the
 // event is never fired: no secondary buffer). Not bound:
-// navigation, memory, eventCounts (a maplike,
+// memory, eventCounts (a maplike,
 // which the generator does not support: event_counts.idl is not copied),
 // interactionCount, bind, getSpeculations and the conditional marks.
 // measureUserAgentSpecificMemory is commented out: its

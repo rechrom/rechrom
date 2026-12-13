@@ -156,8 +156,20 @@ pub trait WindowFetchStore: FetchBindingsHost + 'static {
         progress: XMLHttpRequestProgress,
     ) -> EventRef;
     /// Performance::AddResourceTiming of a finished load (the Window's
-    /// Performance).
-    fn AddResourceTiming(&self, name: String, initiator_type: &str, start: f64, end: f64);
+    /// Performance): its URL, initiator type, start and end, and the
+    /// ResourceTimingInfo members its response carries (status, MIME type,
+    /// body size).
+    #[allow(clippy::too_many_arguments)]
+    fn AddResourceTiming(
+        &self,
+        name: String,
+        initiator_type: &str,
+        start: f64,
+        end: f64,
+        response_status: u16,
+        content_type: &str,
+        body_size: u64,
+    );
     /// FormData(form, submitter) over the Page's form construction door.
     fn ConstructFormData(
         &self,
@@ -650,6 +662,33 @@ pub trait WindowFetch: WindowFetchStore + Sized {
         promise
     }
 
+    /// Navigator.sendBeacon (navigator_beacon.cc:63-164, the generated
+    /// Navigator's host member): `arguments` are the converted url and the
+    /// optional data. A raised TypeError is thrown; the result is whether
+    /// the beacon was queued on the Window's loader (`beacon`).
+    fn SendBeacon(&self, arguments: &[HostValue]) -> HostResult {
+        if self.IsContextDestroyed() {
+            // CanSendBeacon: a detached Window sends nothing.
+            return webapi_bindings::host_result::value(HostValue::Boolean(false));
+        }
+        let Some(loader) = self.FetchState().xhr_loader.get().cloned() else {
+            return webapi_bindings::host_result::value(HostValue::Boolean(false));
+        };
+        let url = arguments.first().cloned().unwrap_or_default();
+        match crate::beacon::SendBeacon(
+            self,
+            &loader,
+            &RandomBytes,
+            &self.BaseURL(),
+            &self.DocumentURL(),
+            &url,
+            arguments.get(1),
+        ) {
+            Ok(queued) => webapi_bindings::host_result::value(HostValue::Boolean(queued)),
+            Err(error) => error.IntoHostResult(),
+        }
+    }
+
     /// The Window's networking task delivers fetch() load `id`: resolve
     /// with the network Response, or reject with "Failed to fetch".
     fn CompleteFetch(&self, id: u64, result: NativeResult, runtime: &mut dyn JavaScriptHostRuntime) {
@@ -984,9 +1023,33 @@ pub trait WindowFetch: WindowFetchStore + Sized {
                 // fetch()'s PerformanceResourceTiming entry (initiatorType
                 // "fetch").
                 if let NativeResult::Finished(response) = &completion.result {
-                    self.AddResourceTiming(response.final_url.clone(), "fetch", start, end);
+                    self.AddResourceTiming(
+                        response.final_url.clone(),
+                        "fetch",
+                        start,
+                        end,
+                        u16::try_from(response.status).unwrap_or(0),
+                        &response.mime_type,
+                        response.body.len() as u64,
+                    );
                 }
                 return self.CompleteFetch(completion.id, completion.result, runtime);
+            }
+            LoaderClient::Beacon => {
+                // The beacon's PerformanceResourceTiming entry
+                // (fetch_initiator_type_names::kBeacon); no client waits.
+                if let NativeResult::Finished(response) = &completion.result {
+                    self.AddResourceTiming(
+                        response.final_url.clone(),
+                        "beacon",
+                        start,
+                        end,
+                        u16::try_from(response.status).unwrap_or(0),
+                        &response.mime_type,
+                        response.body.len() as u64,
+                    );
+                }
+                return;
             }
         };
         let Some(request) = request else {
@@ -1013,6 +1076,9 @@ pub trait WindowFetch: WindowFetchStore + Sized {
                         "xmlhttprequest",
                         start,
                         end,
+                        u16::try_from(response.status).unwrap_or(0),
+                        &response.mime_type,
+                        response.body.len() as u64,
                     );
                     request.DidFinishLoading(&events, response);
                 }

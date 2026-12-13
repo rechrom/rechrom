@@ -13,6 +13,7 @@ mod native_microtasks;
 pub use adapter::Value as JsValue;
 use adapter::*;
 
+mod array_from_async;
 mod console;
 mod intl;
 mod regexp;
@@ -1599,6 +1600,7 @@ fn create_realm(
     intl::install(&mut context).expect("ICU Locale installation");
     console::install(&mut context).expect("console installation");
     regexp::install(&mut context).expect("RegExp legacy state installation");
+    array_from_async::install(&mut context).expect("Array.fromAsync installation");
     if let Some(start) = services_started {
         eprintln!(
             "javascript-realm-profile phase=services ms={:.3}",

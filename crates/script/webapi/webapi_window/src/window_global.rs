@@ -46,7 +46,9 @@ use crate::task_queue::WindowTaskQueue;
 use crate::timers::{Timer, WindowTimers};
 use crate::viewport::WindowViewport;
 use crate::window_calls;
-use crate::window_objects::{CRYPTO, LOCATION, NAVIGATOR, PERFORMANCE_TIMING, SCREEN};
+use crate::window_objects::{
+    CRYPTO, LOCATION, NAVIGATOR, PERFORMANCE_NAVIGATION, PERFORMANCE_TIMING, SCREEN,
+};
 
 /// The realm global's own fixed properties (`GlobalNames`), besides the
 /// Document bindings' globals.
@@ -60,6 +62,7 @@ pub const WINDOW_GLOBAL_NAMES: &[&str] = &[
     "reportError",
     "__performanceNow",
     "__performanceTiming",
+    "__performanceNavigation",
 ];
 
 /// A wrapper of the Window's native wrapper store (the Window store's
@@ -170,6 +173,8 @@ impl WindowGlobalScope {
             screen_width: self.viewport.width,
             screen_height: self.viewport.height,
             time_origin: self.performance_timing.TimeOrigin(),
+            navigation_type: self.performance_timing.PerformanceNavigationType(),
+            redirect_count: self.performance_timing.RedirectCount(),
         }
     }
 
@@ -286,6 +291,15 @@ impl WindowGlobalScope {
         // answers the same object.
         if receiver == 0 && name == "__performanceTiming" && call.operation == HostOperation::kGet {
             return Some(object(PERFORMANCE_TIMING));
+        }
+        // The Window-owned PERFORMANCE_NAVIGATION object (the generated
+        // PerformanceNavigation), read the same way; Performance.navigation
+        // answers it.
+        if receiver == 0
+            && name == "__performanceNavigation"
+            && call.operation == HostOperation::kGet
+        {
+            return Some(object(PERFORMANCE_NAVIGATION));
         }
         // UniversalGlobalScope::structuredClone (universal_global_scope.cc:
         // 70-110): the realm's serialize / deserialize of `value`.
@@ -420,6 +434,11 @@ impl WindowGlobalScope {
                 )
                 .unwrap_or_else(|| type_error("Illegal invocation"))
             }));
+        }
+        // Navigator.sendBeacon (a host member of the generated Navigator):
+        // the Document's bindings run it over the Window's loader.
+        if window_calls::NavigatorSendBeacon(call).is_some() {
+            return WindowPreparation::Document;
         }
         // The generated members of Location, Navigator, Screen and the
         // plugin arrays run here; Location::SetLocation's navigation request

@@ -302,6 +302,11 @@ impl DocumentLoaderNavigationState {
     pub fn MimeType(&self) -> String {
         self.response_mime_type.borrow().clone()
     }
+    /// The committed response's HTTP status code (DocumentLoader's
+    /// `response_.HttpStatusCode()`); 0 without a response.
+    pub fn ResponseHTTPStatus(&self) -> i64 {
+        self.response_http_status.get()
+    }
     /// DocumentLoader.h:428-437. The value is consumed once by the native
     /// TextFragmentAnchor; absence is the source constructor state.
     pub fn TakeInternalScrollToTextFragment(&self) -> Option<String> {

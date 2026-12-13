@@ -268,6 +268,20 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   toJSON are the generated members, NaN-safe edges, a rect with zero
   width or height is empty for the union, `item()` and indices return
   the same DOMRect object.
+  Geometry, matrices and points: `idl/` adds Chromium core/geometry's
+  dom_matrix_read_only, dom_matrix, dom_matrix_init, dom_matrix_2d_init,
+  dom_point_read_only, dom_point and dom_point_init `.idl` files.
+  DOMMatrixReadOnly / DOMMatrix (`dom_matrix`: a `gfx::Transform` and the
+  is2D flag, as Blink's `matrix_` / `is2d_`) and DOMPointReadOnly /
+  DOMPoint (`dom_point`) are further `geometry::GeometryObject` wrappers of
+  the Window's store; the readonly operations copy into a new DOMMatrix
+  and run the *Self operation on it, the *Self operations return the same
+  wrapper. The DOMString constructor and setMatrixValue parse the
+  <transform-list> in `dom_matrix::transform_list` (literal arguments
+  only; math functions are a SyntaxError until Style exposes a single
+  value parse of `transform`). The generator installs [LegacyWindowAlias]
+  globals (WebKitCSSMatrix) and rethrows a [RaisesException] stringifier's
+  DOMException.
   Wave B2 (DOMTokenList): `idl/dom_token_list.idl` is bound natively
   (`dom_token_list`: the token set is the live attribute's
   SpaceSplitString, each update step one setAttribute mutation the facade
@@ -414,7 +428,21 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   (`GetBoundEvent`) and its preventDefault / stop* (`CallBoundEvent`).
   The facade keeps the public entry points (`DispatchEventListeners*`,
   which enter the realm's namespace), the event-handler attribute glue
-  and the listener-target table. The
+  and the listener-target table. Event handler content attributes
+  (`onclick="..."`, `<body onload>`): the DOM records each `on*`
+  attribute change (`dom::attribute_lifecycle::
+  EventHandlerAttributeChange`, also for cloned elements); the facade's
+  `dom_bindings::event_handler_attributes` applies the recorded changes
+  (HTMLElement / SVGElement::ParseAttribute's event name table and
+  HTMLBodyElement's Window forwarding, `webapi_events::
+  event_handler_attributes`) before the listener table is read (listener
+  queries, dispatch, EventTarget bindings); each listener's callback is a
+  `ContentAttributeHandler` (JSEventHandlerForContentAttribute) compiled on
+  first invocation or `onfoo` read by the bootstrap's
+  `__compileEventHandler` (the realm-original Function constructor with
+  nested `with` scopes document -> form owner -> element, standing in for
+  V8's CompileFunction context extensions); `__callEventHandler` processes
+  the return value (special error handling, OnBeforeUnloadEventHandler). The
   DataTransfer / InputDeviceCapabilities wrappers and
   DataTransfer.setDragImage are `webapi_events::data_transfer` (phase T).
   Moved in B1 (`idl/`: Chromium's Event, CustomEvent, UIEvent, MouseEvent,

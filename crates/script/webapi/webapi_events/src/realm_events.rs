@@ -193,6 +193,23 @@ pub fn DispatchEventListeners<H: RealmEventHost>(
     let native = invocation.event;
     let mut invoke = |selected: &EventListenerRef, native: &EventRef| {
         let listener = Listener::From(selected.as_ref());
+        let mut report = |runtime: &mut dyn JavaScriptHostRuntime, error: &HostValue| {
+            let diagnostic = runtime.ExceptionMessage(error);
+            let location = diagnostic.location;
+            report_error(&JavaScriptException {
+                message: String::from_utf16_lossy(&diagnostic.message),
+                source_name: location
+                    .as_ref()
+                    .map_or_else(String::new, |location| location.source_name.clone()),
+                line: location.as_ref().map_or(0, |location| location.line as usize),
+                column: location.as_ref().map_or(0, |location| location.column as usize),
+                ..Default::default()
+            });
+        };
+        // JSEventHandler::InvokeInternal step 1 (js_event_handler.cc:62-65):
+        // getting the current value of a content attribute handler compiles
+        // it first; a handler that does not compile is null and not invoked.
+        listener.EnsureCompiled(&mut **runtime.borrow_mut(), &mut report);
         let Some(callback) = listener.callback.Resolve() else {
             return;
         };
@@ -235,19 +252,11 @@ pub fn DispatchEventListeners<H: RealmEventHost>(
             id: invocation.current_target_node_id,
         });
         let current_event = bindings.borrow().CurrentEventSlot();
-        let mut report = |runtime: &mut dyn JavaScriptHostRuntime, error: &HostValue| {
-            let diagnostic = runtime.ExceptionMessage(error);
-            let location = diagnostic.location;
-            report_error(&JavaScriptException {
-                message: String::from_utf16_lossy(&diagnostic.message),
-                source_name: location
-                    .as_ref()
-                    .map_or_else(String::new, |location| location.source_name.clone()),
-                line: location.as_ref().map_or(0, |location| location.line as usize),
-                column: location.as_ref().map_or(0, |location| location.column as usize),
-                ..Default::default()
-            });
-        };
+        let event_type = native.borrow().BaseEvent().r#type().to_owned();
+        let special_error_event = listener.attribute
+            && invocation.current_target_node_id == 0
+            && event_type == "error"
+            && native.Typed::<interaction::events::ErrorEvent>().is_some();
         event_listener_invocation::Invocation {
             listener,
             callback: &callback,
@@ -255,6 +264,8 @@ pub fn DispatchEventListeners<H: RealmEventHost>(
             receiver,
             argument: argument.clone(),
             handler_wrapper,
+            special_error_event,
+            before_unload_handler: listener.IsOnBeforeUnloadEventHandler(&event_type),
             current_event,
             report_error: RefCell::new(&mut report),
         }

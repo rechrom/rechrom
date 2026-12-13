@@ -89,11 +89,15 @@ pub mod window_objects {
     pub const SCREEN: u64 = BASE - 6;
     /// GlobalCrypto::crypto (window_or_worker_global_scope_crypto.idl).
     pub const CRYPTO: u64 = BASE - 7;
+    /// Performance.navigation (PerformanceNavigation, its attributes read
+    /// the Window's committed navigation).
+    pub const PERFORMANCE_NAVIGATION: u64 = BASE - 8;
     /// Every id above, for ownership and unhandled-member checks.
-    pub const ALL: [u64; 7] = [
+    pub const ALL: [u64; 8] = [
         CRYPTO,
         LOCATION,
         PERFORMANCE_TIMING,
+        PERFORMANCE_NAVIGATION,
         NAVIGATOR,
         MIME_TYPES,
         PLUGINS,

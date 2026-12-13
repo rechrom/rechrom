@@ -77,4 +77,7 @@
     // controls
     [CEReactions, Reflect] attribute boolean controls;
     [CEReactions, Reflect=muted] attribute boolean defaultMuted;
+
+    // tracks
+    [SameObject] readonly attribute TextTrackList textTracks;
 };

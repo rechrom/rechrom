@@ -74,6 +74,29 @@ pub fn HasClasses(node: &DOMNode, query: &str) -> bool {
     any
 }
 
+/// The query of a TagCollectionNS (container_node.cc:1788-1793): the
+/// namespace ("" for the null namespace, "*" for any) and the local name,
+/// joined by NUL, which neither contains as a collection key.
+pub fn TagNameNSQuery(namespace: &str, local_name: &str) -> String {
+    format!("{namespace}\u{0}{local_name}")
+}
+
+/// TagCollectionNS::ElementMatches (tag_collection.cc:55-63): the local
+/// name (or "*") and the namespace URI (or "*") match exactly.
+fn TagNameNSMatches(node: &DOMNode, query: &str) -> bool {
+    let (namespace, local_name) = query.split_once('\u{0}').unwrap_or(("", query));
+    if local_name != "*" && local_name != node.Name() {
+        return false;
+    }
+    let element_namespace = match node.Namespace() {
+        DOMNamespace::kHTML => "http://www.w3.org/1999/xhtml",
+        DOMNamespace::kSVG => "http://www.w3.org/2000/svg",
+        DOMNamespace::kMathML => "http://www.w3.org/1998/Math/MathML",
+        DOMNamespace::kNone => "",
+    };
+    namespace == "*" || namespace == element_namespace
+}
+
 /// The members of every collection kind except the selector-query snapshot
 /// (`kind == "query"`), which the facade resolves through Style before
 /// calling here. Cacheable kinds reuse the membership of the same DOM arena
@@ -91,6 +114,7 @@ pub fn CollectionMembers<'a>(
         "childNodes"
             | "children"
             | "getElementsByTagName"
+            | "getElementsByTagNameNS"
             | "getElementsByClassName"
             | "options"
             | "labels"
@@ -132,6 +156,7 @@ pub fn CollectionMembers<'a>(
                             || (node.Namespace() == DOMNamespace::kHTML
                                 && node.Name() == collection.query.to_ascii_lowercase()))
                 }
+                "getElementsByTagNameNS" => element && TagNameNSMatches(node, &collection.query),
                 "getElementsByClassName" => element && HasClasses(node, &collection.query),
                 // html_collection.cc IsMatchingHTMLElement: the Document
                 // collections (kDocImages, kDocEmbeds, kDocForms,

@@ -88,8 +88,10 @@ fn main() {
                 "maxTouchPoints",
             ],
             // NavigatorGPU (navigator_gpu.idl): the facade answers the
-            // Window store's GPU (webapi_webgpu).
-            host: &["gpu"],
+            // Window store's GPU (webapi_webgpu). NavigatorBeacon
+            // (navigator_beacon.idl): the facade runs sendBeacon over the
+            // Window's loader (webapi_fetch `beacon`).
+            host: &["gpu", "sendBeacon"],
         },
         Binding {
             interface: "PluginArray",
@@ -143,9 +145,17 @@ fn main() {
                 "clearResourceTimings", "setResourceTimingBufferSize", "mark", "clearMarks",
                 "measure", "clearMeasures", "toJSON",
             ],
-            // timing ([SameObject]): the Window-owned PerformanceTiming
-            // object (the facade's realm global host answers it).
-            host: &["timing"],
+            // timing / navigation ([SameObject]): the Window-owned
+            // PerformanceTiming and PerformanceNavigation objects (the
+            // facade's realm global host answers them).
+            host: &["timing", "navigation"],
+        },
+        // performance_navigation.idl: the Window-owned PERFORMANCE_NAVIGATION
+        // object (`bindings::PerformanceNavigationBinding`).
+        Binding {
+            interface: "PerformanceNavigation",
+            native: &["type", "redirectCount", "toJSON"],
+            host: &[],
         },
         // performance_timing.idl: the Window-owned PERFORMANCE_TIMING
         // object (`bindings::PerformanceTimingBinding`).
@@ -180,6 +190,32 @@ fn main() {
             interface: "PerformanceEventTiming",
             native: &[
                 "processingStart", "processingEnd", "cancelable", "target", "interactionId",
+                "toJSON",
+            ],
+            host: &[],
+        },
+        // performance_resource_timing.idl / performance_navigation_timing.idl:
+        // the timeline's resource and navigation entries
+        // (`performance::resource_timing`).
+        Binding {
+            interface: "PerformanceResourceTiming",
+            native: &[
+                "initiatorType", "nextHopProtocol", "deliveryType", "workerStart",
+                "redirectStart", "redirectEnd", "fetchStart", "domainLookupStart",
+                "domainLookupEnd", "connectStart", "connectEnd", "secureConnectionStart",
+                "requestStart", "responseStart", "responseEnd", "transferSize",
+                "encodedBodySize", "decodedBodySize", "serverTiming", "renderBlockingStatus",
+                "responseStatus", "contentType", "contentEncoding", "finalResponseHeadersStart",
+                "firstInterimResponseStart", "toJSON",
+            ],
+            host: &[],
+        },
+        Binding {
+            interface: "PerformanceNavigationTiming",
+            native: &[
+                "unloadEventStart", "unloadEventEnd", "domInteractive",
+                "domContentLoadedEventStart", "domContentLoadedEventEnd", "domComplete",
+                "loadEventStart", "loadEventEnd", "type", "redirectCount", "criticalCHRestart",
                 "toJSON",
             ],
             host: &[],

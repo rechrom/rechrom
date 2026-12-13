@@ -23,14 +23,23 @@ use interaction::navigation::History;
 use interaction::script::ScriptInvocation;
 use crate::navigator::{EmptyPluginArray, NavigatorBinding, ScreenBinding};
 use crate::window_objects::{
-    CRYPTO, LOCATION, MIME_TYPES, NAVIGATOR, PERFORMANCE_TIMING, PLUGINS, SCREEN,
+    CRYPTO, LOCATION, MIME_TYPES, NAVIGATOR, PERFORMANCE_NAVIGATION, PERFORMANCE_TIMING, PLUGINS,
+    SCREEN,
 };
 
 pub use crate::idl::{BOOTSTRAP_SOURCE, INTERFACES};
 
 /// The Window-owned objects that are receivers of generated interfaces.
-pub const GENERATED_RECEIVERS: [HostObjectId; 7] =
-    [LOCATION, NAVIGATOR, SCREEN, PLUGINS, MIME_TYPES, CRYPTO, PERFORMANCE_TIMING];
+pub const GENERATED_RECEIVERS: [HostObjectId; 8] = [
+    LOCATION,
+    NAVIGATOR,
+    SCREEN,
+    PLUGINS,
+    MIME_TYPES,
+    CRYPTO,
+    PERFORMANCE_TIMING,
+    PERFORMANCE_NAVIGATION,
+];
 
 /// The interface of Window-owned object `receiver` (its prototype's).
 pub fn InterfaceOf(receiver: HostObjectId) -> Option<&'static str> {
@@ -42,6 +51,7 @@ pub fn InterfaceOf(receiver: HostObjectId) -> Option<&'static str> {
         MIME_TYPES => "MimeTypeArray",
         CRYPTO => "Crypto",
         PERFORMANCE_TIMING => "PerformanceTiming",
+        PERFORMANCE_NAVIGATION => "PerformanceNavigation",
         _ => return None,
     })
 }
@@ -63,6 +73,10 @@ pub struct WindowObjects<'a> {
     /// The Window's time origin in milliseconds since the epoch
     /// (Performance's), which PerformanceTiming's attributes read.
     pub time_origin: f64,
+    /// PerformanceNavigation's type and redirectCount (the Window's
+    /// committed navigation: `WindowPerformanceTiming`).
+    pub navigation_type: u16,
+    pub redirect_count: u16,
 }
 
 /// One generated member's answer: its result, and the navigation
@@ -146,7 +160,44 @@ pub fn Dispatch(
             member,
             arguments,
         )),
+        PERFORMANCE_NAVIGATION => done(idl::DispatchPerformanceNavigation(
+            &mut PerformanceNavigationBinding {
+                navigation_type: objects.navigation_type,
+                redirect_count: objects.redirect_count,
+            },
+            operation,
+            member,
+            arguments,
+        )),
         _ => None,
+    }
+}
+
+/// Performance.navigation (performance_navigation.idl; Blink
+/// core/timing/performance_navigation.cc at 6c1d401f), the legacy
+/// Navigation Timing 1 interface over the Window's committed navigation.
+struct PerformanceNavigationBinding {
+    navigation_type: u16,
+    redirect_count: u16,
+}
+
+impl crate::idl::PerformanceNavigationImpl for PerformanceNavigationBinding {
+    /// PerformanceNavigation::type (performance_navigation.cc:45-59).
+    fn r#type(&self) -> IDLResult<u16> {
+        Ok(self.navigation_type)
+    }
+    /// PerformanceNavigation::redirectCount (performance_navigation.cc:
+    /// 61-71).
+    fn redirectCount(&self) -> IDLResult<u16> {
+        Ok(self.redirect_count)
+    }
+    /// PerformanceNavigation::toJSONForBinding (performance_navigation.cc:
+    /// 73-79).
+    fn toJSONForBinding(&mut self) -> IDLResult<HostValue> {
+        Ok(HostValue::Record(vec![
+            ("type".into(), HostValue::Number(self.navigation_type as f64)),
+            ("redirectCount".into(), HostValue::Number(self.redirect_count as f64)),
+        ]))
     }
 }
 

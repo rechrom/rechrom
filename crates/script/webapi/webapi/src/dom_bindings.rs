@@ -26,6 +26,7 @@ mod editor_commands;
 mod fetch_bindings;
 mod geometry_wrappers;
 mod token_lists;
+mod text_tracks;
 mod dom_objects;
 mod element_internals;
 mod host_graph;
@@ -45,6 +46,7 @@ mod window_store;
 use window_store::{WindowDataTransfer, WindowFetch, WindowGPU, WindowMembers};
 use webapi_window::window_members;
 mod event_listeners;
+mod event_handler_attributes;
 use event_listeners::{Listener, ListenerCallback, ListenerTargets};
 use interaction::events::EventHandlerRegistryTargets;
 /// Read-only access to the original Document's live listener registrations
@@ -212,6 +214,9 @@ pub struct DOMJavaScriptBindings {
     /// The elements' NamedNodeMaps and Attr nodes (`webapi_dom::
     /// named_node_map`).
     attr_nodes: webapi_dom::named_node_map::AttrNodes,
+    /// Each media element's [SameObject] TextTrackList wrapper (`text_tracks`):
+    /// element id -> wrapper id, a generic EventTarget of the Window's store.
+    text_track_lists: RefCell<HashMap<HostObjectId, HostObjectId>>,
     /// Each Document's FontFaceSet ready state (`webapi_css::font_face_set`).
     font_face_sets: RefCell<HashMap<HostObjectId, Rc<webapi_css::font_face_set::FontFaceSetDocument>>>,
     /// The document's DOMSelection ([SameObject] getSelection).
@@ -232,7 +237,10 @@ pub struct DOMJavaScriptBindings {
     /// This Document's own node, the Document its listener targets belong
     /// to in the shared registry (Node::GetDocument).
     event_handler_document: dom::Node,
-    next_listener_slot: Cell<u64>,
+    next_listener_slot: Rc<Cell<u64>>,
+    /// The Document's event handler content attributes
+    /// (`event_handler_attributes`).
+    event_handler_attributes: Rc<event_handler_attributes::EventHandlerAttributes>,
     /// The backup element queue's microtask is queued
     /// (CustomElementReactionStack::EnqueueToBackupQueue); the microtask
     /// clears it.
@@ -269,6 +277,7 @@ impl DOMJavaScriptBindings {
             self.listeners.clone(),
             self.event_handler_registry.clone(),
         )
+        .WithAttributeListeners(self.event_handler_attributes.ApplyCallback())
     }
 
     /// Document's original SelectorQuery cache, shared with native consumers.
@@ -396,6 +405,9 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
     fn RegisterBindingFunction(&mut self, name: &str, value: JavaScriptFunction) {
         if name == "__callEventHandler" {
             self.native_store.BindHandlerWrapper(&value);
+        }
+        if name == "__compileEventHandler" {
+            self.event_handler_attributes.BindCompiler(&value);
         }
         if name == "__jsonParse" || name == "__jsonStringify" {
             self.native_store.BindScriptJSON(name, &value);

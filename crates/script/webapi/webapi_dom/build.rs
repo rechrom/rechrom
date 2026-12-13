@@ -48,7 +48,13 @@ fn main() {
                 // `NodeBindingHost` (the CSS area's SelectorQuery, the
                 // facade's collection table).
                 "querySelector", "querySelectorAll", "closest", "matches",
-                "getElementsByTagName", "getElementsByClassName",
+                "getElementsByTagName", "getElementsByTagNameNS", "getElementsByClassName",
+                // Element::getAttributeNode / getAttributeNodeNS /
+                // setAttributeNode / setAttributeNodeNS / removeAttributeNode
+                // over the facade's Attr nodes (`named_node_map::AttrNodes`)
+                // through `NodeBindingHost::AttrNode`.
+                "getAttributeNode", "getAttributeNodeNS", "setAttributeNode",
+                "setAttributeNodeNS", "removeAttributeNode",
                 // The cached children HTMLCollection and the class
                 // DOMTokenList through `NodeBindingHost`.
                 "children", "classList",
@@ -113,6 +119,44 @@ fn main() {
             native: &["length", "item"],
             host: &[],
         },
+        // core/geometry DOMMatrixReadOnly / DOMMatrix and DOMPointReadOnly /
+        // DOMPoint (`dom_matrix`, `dom_point`): wrappers of the Window's
+        // store over a gfx::Transform and its is2D flag.
+        Binding {
+            interface: "DOMMatrixReadOnly",
+            native: &[
+                "constructor", "fromMatrix", "fromFloat32Array", "fromFloat64Array", "a", "b",
+                "c", "d", "e", "f", "m11", "m12", "m13", "m14", "m21", "m22", "m23", "m24",
+                "m31", "m32", "m33", "m34", "m41", "m42", "m43", "m44", "is2D", "isIdentity",
+                "translate", "scale", "scaleNonUniform", "scale3d", "rotate",
+                "rotateFromVector", "rotateAxisAngle", "skewX", "skewY", "multiply", "flipX",
+                "flipY", "inverse", "transformPoint", "toFloat32Array", "toFloat64Array",
+                "toString", "toJSON",
+            ],
+            host: &[],
+        },
+        Binding {
+            interface: "DOMMatrix",
+            native: &[
+                "constructor", "fromMatrix", "fromFloat32Array", "fromFloat64Array", "a", "b",
+                "c", "d", "e", "f", "m11", "m12", "m13", "m14", "m21", "m22", "m23", "m24",
+                "m31", "m32", "m33", "m34", "m41", "m42", "m43", "m44", "multiplySelf",
+                "preMultiplySelf", "translateSelf", "scaleSelf", "scale3dSelf", "rotateSelf",
+                "rotateFromVectorSelf", "rotateAxisAngleSelf", "skewXSelf", "skewYSelf",
+                "invertSelf", "setMatrixValue",
+            ],
+            host: &[],
+        },
+        Binding {
+            interface: "DOMPointReadOnly",
+            native: &["constructor", "fromPoint", "x", "y", "z", "w", "matrixTransform", "toJSON"],
+            host: &[],
+        },
+        Binding {
+            interface: "DOMPoint",
+            native: &["constructor", "fromPoint", "x", "y", "z", "w"],
+            host: &[],
+        },
         Binding {
             interface: "CharacterData",
             native: &[
@@ -170,7 +214,7 @@ fn main() {
                 // The FocusController state, selector queries and live
                 // element collections through `NodeBindingHost`.
                 "hasFocus", "querySelector", "querySelectorAll", "getElementsByTagName",
-                "getElementsByClassName", "getElementsByName",
+                "getElementsByTagNameNS", "getElementsByClassName", "getElementsByName",
                 // The cached live collections, the focused element, the
                 // executing script, the DOMImplementation and the
                 // DOMSelection through `NodeBindingHost`; createRange,

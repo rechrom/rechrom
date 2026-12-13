@@ -442,7 +442,9 @@ impl WindowFetchStore for WindowWrapperStore {
         webapi_events::script_event_binding::CreateProgressEvent(clock, event_type, progress.length_computable, progress.loaded as f64, progress.total as f64)
     }
     // Two areas: a finished load's resource timing goes to the Window area's Performance.
-    fn AddResourceTiming(&self, name: String, initiator_type: &str, start: f64, end: f64) { WindowMembers::AddResourceTiming(self, name, initiator_type, start, end) }
+    fn AddResourceTiming(&self, name: String, initiator_type: &str, start: f64, end: f64, response_status: u16, content_type: &str, body_size: u64) {
+        WindowMembers::AddResourceTiming(self, name, initiator_type, start, end, response_status, content_type, body_size)
+    }
     // Two areas (and a Page door): FormData over html's form construction.
     fn ConstructFormData(&self, args: &[HostValue], runtime: &mut dyn JavaScriptHostRuntime) -> HostResult {
         // FormData::Create(form, submitter) on the frame's HTMLFormElement
@@ -571,7 +573,11 @@ impl DOMJavaScriptBindings {
     /// Lend Navigation's native listener invoker to the existing synchronous
     /// Interaction focus transaction. No runtime or DOM borrow crosses a call.
     pub fn DispatchNavigationDOMListeners(bindings: &Rc<RefCell<Self>>, invocation: &interaction::events::EventListenerInvocation<'_>, script: &dyn ScriptInvocation) -> interaction::events::EventListenerResult {
-        let listeners = bindings.borrow().listeners.clone();
+        let (listeners, attributes) = {
+            let this = bindings.borrow();
+            (this.listeners.clone(), this.event_handler_attributes.clone())
+        };
+        attributes.Apply();
         invocation::DispatchDOMListeners(&listeners, invocation, script)
     }
 }

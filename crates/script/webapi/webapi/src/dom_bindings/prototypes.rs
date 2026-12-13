@@ -23,6 +23,10 @@ impl DOMJavaScriptBindings {
             }
             return Some(Cow::Owned(name));
         }
+        // A media element's TextTrackList (`text_tracks`).
+        if self.IsTextTrackList(id) {
+            return Some(Cow::Borrowed("TextTrackList"));
+        }
         if let Some(name) = self.native_record_classes.borrow().get(&id) {
             return Some(Cow::Borrowed(*name));
         }

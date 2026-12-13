@@ -72,6 +72,31 @@ impl DOMJavaScriptBindings {
         if member == "attachInternals" {
             return self.AttachInternals(receiver);
         }
+        // TextTrackList::getTrackById (text_track_list.cc): no TextTrack
+        // exists, so no id matches (`text_tracks`).
+        if member == "getTrackById" && self.IsTextTrackList(receiver) {
+            return Self::value(HostValue::Null(JavaScriptNull));
+        }
+        // HTMLInputElement.showPicker (a host member of the generated
+        // HTMLInputElement, `webapi_html::input_element::ShowPicker`) with
+        // the frame's LocalFrame::HasTransientUserActivation.
+        if member == "showPicker" {
+            let activation = self
+                .native_store
+                .FrameInteraction()
+                .is_some_and(|frame| {
+                    let active = frame.engine.Query().HasTransientUserActivation();
+                    active
+                });
+            let owner = self.document.borrow();
+            let document = owner.GetDocument();
+            if let Some(index) = document
+                .FindNodeById(receiver)
+                .filter(|&index| document.Node(index).IsHTMLElement("input"))
+            {
+                return webapi_html::input_element::ShowPicker(document, index, activation);
+            }
+        }
         if let Some(result) =
             self.DispatchElementInternalsMember(receiver, IDLOperation::Call, member, arguments)
         {

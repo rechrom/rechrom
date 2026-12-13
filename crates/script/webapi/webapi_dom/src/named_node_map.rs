@@ -365,6 +365,84 @@ impl AttrImpl for AttrBinding<'_> {
     }
 }
 
+/// An Attr node member of Element (element.cc), answered over the
+/// Window's Attr nodes by [`ElementAttrNode`].
+pub enum ElementAttrOperation {
+    /// Element::getAttributeNode (element.cc:8292-8304).
+    Get { name: String },
+    /// Element::getAttributeNodeNS (element.cc:8306-8318); "" is the null
+    /// namespace.
+    GetNS { namespace: String, local_name: String },
+    /// Element::setAttributeNode / setAttributeNodeNS
+    /// (element.cc:13801-13868; the NS variant is the same call).
+    Set { attr: HostObjectRef },
+    /// Element::removeAttributeNode (element.cc:8123-8146).
+    Remove { attr: HostObjectRef },
+}
+
+/// Element `element`'s Attr node member: the Attr wrapper it answers (or
+/// none) and the attribute mutation it records, which the caller applies.
+pub fn ElementAttrNode(
+    document: &Document,
+    store: &dyn DOMWrapperStore,
+    nodes: &AttrNodes,
+    element: u64,
+    operation: ElementAttrOperation,
+) -> IDLResult<(Option<HostObjectRef>, Option<DOMMutation>)> {
+    let mut binding = AttrBinding {
+        document,
+        store,
+        nodes,
+        receiver: 0,
+        mutation: None,
+    };
+    let answer = match operation {
+        ElementAttrOperation::Get { name } => {
+            // WeakLowercaseIfNecessary: an HTML element folds the name.
+            let name = binding.FoldName(element, &name);
+            let attribute = binding.Attributes(element).and_then(|attributes| {
+                attributes.iter().find(|a| AttrName::Of(a).Qualified() == name).cloned()
+            });
+            attribute.map(|attribute| binding.Wrap(nodes.Ensure(element, &attribute)))
+        }
+        ElementAttrOperation::GetNS { namespace, local_name } => {
+            let attribute = binding.Attributes(element).and_then(|attributes| {
+                attributes
+                    .iter()
+                    .find(|a| a.namespace_uri == namespace && a.local_name == local_name)
+                    .cloned()
+            });
+            attribute.map(|attribute| binding.Wrap(nodes.Ensure(element, &attribute)))
+        }
+        ElementAttrOperation::Set { attr } => binding.SetAttributeNode(element, attr)?,
+        ElementAttrOperation::Remove { attr } => {
+            let attr = NativeOf::<AttrOwner>(store, attr.id).map_err(|_| {
+                IDLException::TypeError("parameter 1 is not of type 'Attr'.".into())
+            })?;
+            if *attr.element.borrow() != Some(element) {
+                return Err(IDLException::DOM(
+                    "NotFoundError",
+                    "The node provided is owned by another element.",
+                ));
+            }
+            let attribute = binding.Attributes(element).and_then(|attributes| {
+                attributes.iter().find(|a| attr.name.Matches(a)).cloned()
+            });
+            let Some(attribute) = attribute else {
+                return Err(IDLException::DOM(
+                    "NotFoundError",
+                    "The attribute was not found on this element.",
+                ));
+            };
+            // Element::DetachAttrNodeAtIndex: the Attr keeps the value.
+            let detached = nodes.Detach(element, &attribute);
+            binding.mutation = Some(AttrBinding::RemoveMutation(element, &attribute));
+            Some(binding.Wrap(detached))
+        }
+    };
+    Ok((answer, binding.mutation))
+}
+
 /// Dispatch one generated NamedNodeMap or Attr member on wrapper
 /// `receiver`; a mutation the member recorded is applied by the caller
 /// through the returned operation.

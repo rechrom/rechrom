@@ -537,6 +537,17 @@ impl<'a, S: DOMObjectStore + ObserverHost> DOMArea<'a, S> {
         value(HostValue::Object(DOMWrapperStore::Wrap(&**self.store, "NamedNodeMap", map)))
     }
 
+    /// Element's Attr node members (`named_node_map::ElementAttrNode`) on
+    /// element `element` of the borrowed `document`.
+    pub fn ElementAttrNode(
+        &self,
+        document: &dom::Document,
+        element: u64,
+        operation: crate::named_node_map::ElementAttrOperation,
+    ) -> IDLResult<(Option<HostObjectRef>, Option<dom::dom_mutation::DOMMutation>)> {
+        crate::named_node_map::ElementAttrNode(document, &**self.store, self.attr_nodes, element, operation)
+    }
+
     /// An Attr's Node members (`named_node_map::AttrNodeMember`): `None`
     /// when `receiver` is no Attr.
     pub fn AttrNodeMember(

@@ -53,12 +53,35 @@ pub enum ListenerCallback {
     // own their callback through the engine-traced owner cell.
     Rooted(JavaScriptFunction),
     Traced(javascript::javascript_runtime::WeakJavaScriptFunction),
+    /// An event handler content attribute's handler
+    /// (JSEventHandlerForContentAttribute): it resolves once compiled.
+    ContentAttribute(Rc<crate::event_handler_attributes::ContentAttributeHandler>),
 }
 impl ListenerCallback {
     pub fn Resolve(&self) -> Option<JavaScriptFunction> {
         match self {
             Self::Rooted(callback) => Some(callback.clone()),
             Self::Traced(callback) => callback.Upgrade(),
+            Self::ContentAttribute(handler) => handler.Compiled()?.Resolve(),
+        }
+    }
+    /// Whether the callback is held through the bindings' traced owner cell
+    /// (whose reference the listener's removal releases).
+    pub fn IsTraced(&self) -> bool {
+        match self {
+            Self::Rooted(_) => false,
+            Self::Traced(_) => true,
+            Self::ContentAttribute(handler) => {
+                handler.Compiled().is_some_and(|compiled| compiled.IsTraced())
+            }
+        }
+    }
+    pub fn ContentAttributeHandler(
+        &self,
+    ) -> Option<&Rc<crate::event_handler_attributes::ContentAttributeHandler>> {
+        match self {
+            Self::ContentAttribute(handler) => Some(handler),
+            _ => None,
         }
     }
     pub fn Matches(&self, callback: &JavaScriptFunction) -> bool {
@@ -111,10 +134,47 @@ impl Listener {
     pub fn Bindings<T: Any>(&self) -> Option<Rc<T>> {
         self.bindings.upgrade()?.downcast::<T>().ok()
     }
+
+    /// JSEventHandlerForContentAttribute::GetListenerObject
+    /// (js_event_handler_for_content_attribute.cc:55-66): compile a content
+    /// attribute handler that has never tried to compile, in the invoking
+    /// runtime. Other listeners are already their callback.
+    pub fn EnsureCompiled(
+        &self,
+        runtime: &mut dyn javascript::javascript_runtime::JavaScriptHostRuntime,
+        report: &mut dyn FnMut(
+            &mut dyn javascript::javascript_runtime::JavaScriptHostRuntime,
+            &javascript::javascript_runtime::HostValue,
+        ),
+    ) {
+        if let Some(handler) = self.callback.ContentAttributeHandler() {
+            if handler.NeedsCompile() {
+                handler.GetCompiledHandler(self.target, self.reference_slot, runtime, report);
+            }
+        }
+    }
+
+    /// JSEventHandler::IsOnBeforeUnloadEventHandler: a content attribute
+    /// handler carries its type; an IDL-set handler of a `beforeunload`
+    /// listener is the Window's OnBeforeUnloadEventHandler attribute
+    /// (window_event_handlers.idl), the only one of that type.
+    pub fn IsOnBeforeUnloadEventHandler(&self, event_type: &str) -> bool {
+        use crate::event_handler_attributes::HandlerType;
+        self.attribute
+            && self.callback.ContentAttributeHandler().map_or(
+                event_type == "beforeunload",
+                |handler| handler.Type() == HandlerType::kOnBeforeUnloadEventHandler,
+            )
+    }
 }
 
 impl EventListener for Listener {
     fn ScriptBindingIdentity(&self) -> Option<u64> {
+        // An uncompiled (or uncompilable) content attribute handler has no
+        // traced callback cell yet.
+        if self.callback.ContentAttributeHandler().is_some() && !self.callback.IsTraced() {
+            return None;
+        }
         Some(self.reference_slot)
     }
     fn Invoke(&self, _: Option<&dyn ExecutionContext>, _: &EventRef) {
@@ -125,6 +185,11 @@ impl EventListener for Listener {
         let Some(other) = (other as &dyn Any).downcast_ref::<Self>() else {
             return false;
         };
+        // EventListener::Matches' identity (an uncompiled content attribute
+        // handler has no callback to compare yet).
+        if std::ptr::eq(self, other) {
+            return true;
+        }
         // JSEventListener and JSEventHandler are distinct native classes even
         // when they reference the same callback object.
         self.attribute == other.attribute
@@ -344,7 +409,7 @@ impl EventTargetHost for ListenerTargetHost {
         }
         if let (Some(graph), Some(listener)) = (self.graph.upgrade(), registered.Callback()) {
             let listener = Listener::From(listener.as_ref());
-            if matches!(listener.callback, ListenerCallback::Traced(_)) {
+            if listener.callback.IsTraced() {
                 graph.ReleaseListenerCallbackReference(listener.target, listener.reference_slot);
             }
         }
@@ -540,6 +605,10 @@ pub struct DOMEventListenerInterest {
     document: dom::Node,
     listeners: ListenerTargets,
     registry: Rc<EventHandlerRegistryTargets>,
+    /// Applies the Document's pending event handler content attribute
+    /// changes (ParseAttribute's SetAttributeEventListener) before a
+    /// listener query reads the targets.
+    attribute_listeners: Option<Rc<dyn Fn()>>,
 }
 
 impl DOMEventListenerInterest {
@@ -552,6 +621,17 @@ impl DOMEventListenerInterest {
             document,
             listeners,
             registry,
+            attribute_listeners: None,
+        }
+    }
+    /// `attribute_listeners` runs before each target query.
+    pub fn WithAttributeListeners(mut self, attribute_listeners: Rc<dyn Fn()>) -> Self {
+        self.attribute_listeners = Some(attribute_listeners);
+        self
+    }
+    fn SyncAttributeListeners(&self) {
+        if let Some(sync) = self.attribute_listeners.as_ref() {
+            sync();
         }
     }
     /// Frame-wide source EventHandlerRegistry fact, updated by registration.
@@ -571,12 +651,14 @@ impl DOMEventListenerInterest {
         target: HostObjectId,
         event_type: &str,
     ) -> bool {
-        document == self.document
-            && self
-                .listeners
-                .borrow()
-                .get(&target)
-                .is_some_and(|target| target.HasEventListenersForType(event_type))
+        if document != self.document {
+            return false;
+        }
+        self.SyncAttributeListeners();
+        self.listeners
+            .borrow()
+            .get(&target)
+            .is_some_and(|target| target.HasEventListenersForType(event_type))
     }
 
     // Chromium: core/dom/events/event_target.h:432-438;
@@ -587,23 +669,28 @@ impl DOMEventListenerInterest {
         target: HostObjectId,
         event_type: &str,
     ) -> bool {
-        document == self.document
-            && self
-                .listeners
-                .borrow()
-                .get(&target)
-                .is_some_and(|target| target.HasCapturingEventListeners(event_type))
+        if document != self.document {
+            return false;
+        }
+        self.SyncAttributeListeners();
+        self.listeners
+            .borrow()
+            .get(&target)
+            .is_some_and(|target| target.HasCapturingEventListeners(event_type))
     }
 }
 
 impl interaction::events::EventListenerInterest for DOMEventListenerInterest {
     fn HasPointerEventHandlers(&self) -> bool {
+        self.SyncAttributeListeners();
         self.registry.HasPointerEventHandlers()
     }
     fn HasPointerRawUpdateEventHandlers(&self) -> bool {
+        self.SyncAttributeListeners();
         self.registry.HasPointerRawUpdateEventHandlers()
     }
     fn HasTouchEventHandlers(&self) -> bool {
+        self.SyncAttributeListeners();
         self.registry.HasTouchEventHandlers()
     }
     fn HasBlockingTouchHandler(
@@ -611,6 +698,7 @@ impl interaction::events::EventListenerInterest for DOMEventListenerInterest {
         document: dom::Node,
         target_node_id: u64,
     ) -> bool {
+        self.SyncAttributeListeners();
         document == self.document
             && self
                 .listeners
@@ -627,12 +715,14 @@ impl interaction::events::EventListenerInterest for DOMEventListenerInterest {
         target_node_id: u64,
         event_type: &str,
     ) -> bool {
-        document == self.document
-            && self
-                .listeners
-                .borrow()
-                .get(&target_node_id)
-                .is_some_and(|target| target.GetAttributeEventListener(event_type).is_some())
+        if document != self.document {
+            return false;
+        }
+        self.SyncAttributeListeners();
+        self.listeners
+            .borrow()
+            .get(&target_node_id)
+            .is_some_and(|target| target.GetAttributeEventListener(event_type).is_some())
     }
     fn HasEventListeners(
         &self,

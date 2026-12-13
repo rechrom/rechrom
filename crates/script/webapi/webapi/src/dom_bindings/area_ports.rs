@@ -104,6 +104,7 @@ impl webapi_dom::bindings::NodeBindingHost for DOMJavaScriptBindings {
         use webapi_dom::node_binding::ElementsCollectionKind;
         let kind = match collection {
             ElementsCollectionKind::TagName => "getElementsByTagName",
+            ElementsCollectionKind::TagNameNS => "getElementsByTagNameNS",
             ElementsCollectionKind::ClassName => "getElementsByClassName",
             ElementsCollectionKind::Name => "getElementsByName",
         };
@@ -172,6 +173,20 @@ impl webapi_dom::bindings::NodeBindingHost for DOMJavaScriptBindings {
     /// DocumentOrShadowRoot::getSelection (`dom_objects`).
     fn Selection(&self) -> HostResult {
         self.DocumentSelection()
+    }
+
+    /// Element's Attr node members over this realm's Attr nodes
+    /// (`dom_objects`, `webapi_dom::named_node_map::ElementAttrNode`).
+    fn AttrNode(
+        &self,
+        document: &dom::Document,
+        element: HostObjectId,
+        operation: webapi_dom::named_node_map::ElementAttrOperation,
+    ) -> webapi_bindings::idl::IDLResult<(
+        Option<HostObjectRef>,
+        Option<dom::dom_mutation::DOMMutation>,
+    )> {
+        self.DOMArea().ElementAttrNode(document, element, operation)
     }
 }
 
