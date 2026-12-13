@@ -60,6 +60,7 @@ pub(crate) struct DocumentMetadata {
     xml_declaration: Option<XMLDeclaration>,
     encoding: DocumentTextEncoding,
     loader_attached: bool,
+    loader_referrer: String,
     has_dom_window: bool,
     loader_load_timing:
         Option<std::rc::Rc<crate::render_blocking_resource_manager::RenderBlockingLoadTiming>>,
@@ -141,18 +142,30 @@ impl PersistentDocument {
     }
     /// DocumentLoader's attachment is a document lifecycle fact; the owning
     /// loader installs it when it binds the parser to this exact resident arena.
-    pub fn AttachDocumentLoader(&mut self) {
+    /// `referrer` is the loader's DocumentLoader::GetReferrer (the
+    /// navigation's referrer, document_loader.h), which Document::referrer
+    /// reads through Loader().
+    pub fn AttachDocumentLoader(&mut self, referrer: String) {
         assert_eq!(self.Node(self.Root()).Type(), DOMNodeType::kDocument);
         let id = self.Node(self.Root()).Id();
-        self.document_metadata
-            .entry(id)
-            .or_default()
-            .loader_attached = true;
+        let metadata = self.document_metadata.entry(id).or_default();
+        metadata.loader_attached = true;
+        metadata.loader_referrer = referrer;
     }
     pub fn HasDocumentLoader(&self) -> bool {
         self.document_metadata
             .get(&self.Node(self.Root()).Id())
             .is_some_and(|data| data.loader_attached)
+    }
+    /// Document::referrer (document.cc): `Loader() ?
+    /// Loader()->GetReferrer() : g_empty_string`. Never undefined: a
+    /// Document without a loader, or a navigation without a referrer, reads
+    /// the empty string.
+    pub fn Referrer(&self) -> &str {
+        self.document_metadata
+            .get(&self.Node(self.Root()).Id())
+            .filter(|data| data.loader_attached)
+            .map_or("", |data| data.loader_referrer.as_str())
     }
 }
 

@@ -33,6 +33,7 @@ pub fn LegacyNodeImplements(document: &Document, index: usize, interface: &str) 
         "ShadowRoot" => document.ShadowHost(index).is_some(),
         "CharacterData" => crate::node::IsCharacterData(node.Type()),
         "ProcessingInstruction" => node.Type() == DOMNodeType::kProcessingInstruction,
+        "DocumentType" => node.Type() == DOMNodeType::kDocumentType,
         "HTMLInputElement" => node.IsHTMLElement("input"),
         "HTMLFormElement" => node.IsHTMLElement("form"),
         "HTMLTextAreaElement" => node.IsHTMLElement("textarea"),
@@ -65,6 +66,7 @@ pub fn Implements(interface: &str, document: &Document, index: usize) -> bool {
         "CDATASection" => node.IsCDATASection(),
         "Comment" => node.Type() == DOMNodeType::kComment,
         "ProcessingInstruction" => node.Type() == DOMNodeType::kProcessingInstruction,
+        "DocumentType" => node.Type() == DOMNodeType::kDocumentType,
         "DocumentFragment" => node.Type() == DOMNodeType::kDocumentFragment,
         // shadow_root.idl is registered (the facade's brand checks ask this
         // area).
@@ -178,6 +180,7 @@ pub fn Dispatch(
         "ProcessingInstruction" => {
             DispatchProcessingInstruction(&mut binding, operation, member, arguments)
         }
+        "DocumentType" => DispatchDocumentType(&mut binding, operation, member, arguments),
         "DocumentFragment" => DispatchDocumentFragment(&mut binding, operation, member, arguments),
         "Document" => DispatchDocument(&mut binding, operation, member, arguments),
         "ShadowRoot" => DispatchShadowRoot(&mut binding, operation, member, arguments),
@@ -271,6 +274,7 @@ pub fn WrapperInterfaceName(
         DOMNodeType::kText => "Text",
         DOMNodeType::kComment => "Comment",
         DOMNodeType::kProcessingInstruction => "ProcessingInstruction",
+        DOMNodeType::kDocumentType => "DocumentType",
         DOMNodeType::kDocumentFragment if document.ShadowHost(index).is_some() => "ShadowRoot",
         DOMNodeType::kDocumentFragment => "DocumentFragment",
         _ => "Node",

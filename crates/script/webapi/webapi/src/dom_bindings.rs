@@ -111,6 +111,8 @@ const GLOBAL_NAMES: &[&str] = &[
     "window",
     "event",
     "self",
+    // DOMWindow::frames (dom_window.h: `frames() const { return self(); }`).
+    "frames",
     "parent",
     "top",
     "frameElement",
