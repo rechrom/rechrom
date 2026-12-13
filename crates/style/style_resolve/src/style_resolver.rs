@@ -1745,6 +1745,8 @@ impl<'d> StyleResolver<'d> {
             pseudo_id,
             PseudoId::kPseudoIdBefore
                 | PseudoId::kPseudoIdAfter
+                // html.css dialog::backdrop / [popover]::backdrop (top layer).
+                | PseudoId::kPseudoIdBackdrop
                 | PseudoId::kPseudoIdOverscrollAreaParent
                 | PseudoId::kPseudoIdFirstLetter
                 | PseudoId::kPseudoIdPlaceholder
@@ -2661,6 +2663,10 @@ impl<'d> StyleResolver<'d> {
                 collaborators.pseudo_id,
                 PseudoId::kPseudoIdBefore
                     | PseudoId::kPseudoIdAfter
+                    // ::backdrop is a PseudoElement of its top-layer originating
+                    // element (element.cc UpdateBackdropPseudoElement), resolved
+                    // like ::before/::after.
+                    | PseudoId::kPseudoIdBackdrop
                     | PseudoId::kPseudoIdFirstLetter
                     | PseudoId::kPseudoIdPlaceholder
                     | PseudoId::kPseudoIdMarker
