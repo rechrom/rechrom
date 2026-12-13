@@ -13,7 +13,8 @@
 
 use interaction::events::{
     AbstractViewRef, Event as NativeEvent, EventInit as NativeEventInit,
-    EventModifierInit as NativeEventModifierInit, EventRef, InputDeviceCapabilitiesRef,
+    EventModifierInit as NativeEventModifierInit, EventRef, FocusEvent,
+    FocusEventInit as NativeFocusEventInit, InputDeviceCapabilitiesRef,
     MenuSourceType, MouseCoordinateContext, MouseEvent, MouseEventInit as NativeMouseEventInit,
     SyntheticEventType, UIEvent, UIEventInit as NativeUIEventInit,
 };
@@ -615,8 +616,19 @@ impl<H: EventBindingHost + ?Sized> idl::MouseEventImpl for ScriptEventBinding<'_
     fn metaKey(&self) -> IDLResult<bool> {
         self.KeyState(|keys| keys.metaKey())
     }
+    // mouse_event.h:111 `virtual int16_t button()`; pointer_event.h:58
+    // overrides it with RawButton(), so a move-type PointerEvent keeps
+    // WebPointerProperties::Button::kNoButton (-1).
     fn button(&self) -> IDLResult<i16> {
-        self.Mouse(MouseEvent::button)
+        let native = self.Native()?;
+        let owner = native.borrow();
+        if let Some(pointer) = owner.AsPointerEvent() {
+            return Ok(pointer.button());
+        }
+        owner
+            .AsMouseEvent()
+            .map(MouseEvent::button)
+            .ok_or(IDLException::NotImplemented)
     }
     fn buttons(&self) -> IDLResult<u16> {
         self.Mouse(MouseEvent::buttons)
@@ -775,6 +787,46 @@ impl<H: EventBindingHost + ?Sized> idl::MouseEventImpl for ScriptEventBinding<'_
             MouseCoordinateContext::default(),
         ));
         Ok(self.Bind(event, &ui))
+    }
+}
+
+// cpp: third_party/blink/renderer/core/events/focus_event.{h,cc}
+impl<H: EventBindingHost + ?Sized> idl::FocusEventImpl for ScriptEventBinding<'_, H> {
+    // focus_event.h:67: the related target as EventPath retargeted it for
+    // the current listener (EventPath::AdjustForRelatedTarget through
+    // FocusEvent::DispatchEvent, focus_event.cc:74-77). Node targets only,
+    // as MouseEvent.relatedTarget.
+    fn relatedTarget(&self) -> IDLResult<Option<HostObjectRef>> {
+        let native = self.Native()?;
+        let owner = native.borrow();
+        if !owner.IsFocusEvent() {
+            return Err(IDLException::NotImplemented);
+        }
+        Ok(owner
+            .relatedTarget()
+            .and_then(|target| target.ToNode().map(|node| node.Id()))
+            .map(|id| HostObjectRef { id }))
+    }
+    // focus_event.cc:62-67 FocusEvent(type, FocusEventInit).
+    fn Constructor(&mut self, kind: DOMString, init: idl::FocusEventInit) -> IDLResult<HostObjectRef> {
+        let ui = self.UIEventInit(
+            init.bubbles,
+            init.cancelable,
+            init.composed,
+            init.view,
+            init.detail,
+            init.sourceCapabilities,
+            "FocusEvent",
+        )?;
+        let related = init.relatedTarget.map(HostValue::Object);
+        let native_init = NativeFocusEventInit {
+            ui_event_init: ui.clone(),
+            related_target: ScriptEventTarget(&*self.host, related.as_ref()),
+        };
+        let event = WithEventClock(&*self.host, |clock| {
+            FocusEvent::WithInitializer(kind.ToText(), &native_init, clock)
+        });
+        Ok(self.Bind(EventRef::new(event), &ui))
     }
 }
 

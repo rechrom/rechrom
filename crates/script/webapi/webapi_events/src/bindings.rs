@@ -147,6 +147,11 @@ pub fn Implements<H: EventBindingHost + EventTargetBindingHost + ?Sized>(
         "MouseEvent" => owner.IsMouseEvent(),
         "KeyboardEvent" => owner.IsKeyboardEvent(),
         "InputEvent" => owner.IsInputEvent(),
+        // focus_event.h:83-86 DowncastTraits<FocusEvent> (IsFocusEvent).
+        "FocusEvent" => owner.IsFocusEvent(),
+        // ToggleEvent has no Is* predicate; its V8 type check compares the
+        // wrapper type, which InterfaceName() names (toggle_event.cc).
+        "ToggleEvent" => owner.InterfaceName() == interface,
         // Blink's DowncastTraits for these subclasses compare
         // InterfaceName() (hash_change_event.h:89-94 and the generated
         // V8 type checks of progress / media query list / page transition
@@ -238,6 +243,8 @@ pub fn Dispatch<H: EventBindingHost + EventTargetBindingHost + ?Sized>(
             idl::DispatchAnimationPlaybackEvent(&mut binding, operation, member, arguments)
         }
         "InputEvent" => idl::DispatchInputEvent(&mut binding, operation, member, arguments),
+        "FocusEvent" => idl::DispatchFocusEvent(&mut binding, operation, member, arguments),
+        "ToggleEvent" => idl::DispatchToggleEvent(&mut binding, operation, member, arguments),
         _ => None,
     }
 }

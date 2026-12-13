@@ -20,7 +20,7 @@
 use interaction::events::{
     AnimationPlaybackEvent, EventClock, EventInit as NativeEventInit, EventRef, HashChangeEvent,
     MediaQueryListEvent, PageTransitionEvent, ProgressEvent,
-    ProgressEventInit as NativeProgressEventInit,
+    ProgressEventInit as NativeProgressEventInit, ToggleEvent,
 };
 use javascript::javascript_runtime::HostObjectRef;
 use webapi_bindings::idl::{DOMString, IDLException, IDLResult};
@@ -211,6 +211,43 @@ impl<H: EventBindingHost + ?Sized> idl::PageTransitionEventImpl for ScriptEventB
         let persisted = init.persisted.unwrap_or(false);
         let event = WithEventClock(&*self.host, |clock| {
             PageTransitionEvent::WithInitializer(&kind.ToText(), &event_init, persisted, clock)
+        });
+        Ok(self.BindConstructed(EventRef::new(event)))
+    }
+}
+
+// cpp: third_party/blink/renderer/core/events/toggle_event.{h,cc}
+impl<H: EventBindingHost + ?Sized> idl::ToggleEventImpl for ScriptEventBinding<'_, H> {
+    // toggle_event.h oldState().
+    fn oldState(&self) -> IDLResult<DOMString> {
+        self.Typed(|event: &ToggleEvent| DOMString::Text(event.oldState().into()))
+    }
+    // toggle_event.h newState().
+    fn newState(&self) -> IDLResult<DOMString> {
+        self.Typed(|event: &ToggleEvent| DOMString::Text(event.newState().into()))
+    }
+    // toggle_event.cc:42-56 ToggleEvent(type, ToggleEventInit): both states
+    // default to "" in the dictionary; `source` becomes the source Element.
+    fn Constructor(
+        &mut self,
+        kind: DOMString,
+        init: idl::ToggleEventInit,
+    ) -> IDLResult<HostObjectRef> {
+        let event_init = EventInit(init.bubbles, init.cancelable, init.composed);
+        let old_state = init.oldState.ToText();
+        let new_state = init.newState.ToText();
+        let source_value = init.source.map(javascript::javascript_runtime::HostValue::Object);
+        let source = crate::script_event::ScriptEventTarget(&*self.host, source_value.as_ref());
+        let event = WithEventClock(&*self.host, |clock| {
+            ToggleEvent::WithInitializer(
+                &kind.ToText(),
+                &event_init,
+                &old_state,
+                &new_state,
+                source,
+                foundation::RuntimeEnabledFeatures::ShadowRootReferenceTargetEnabled(),
+                clock,
+            )
         });
         Ok(self.BindConstructed(EventRef::new(event)))
     }

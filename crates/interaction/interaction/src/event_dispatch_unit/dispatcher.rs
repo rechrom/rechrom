@@ -1586,11 +1586,12 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
     pub(crate) fn CompositionDispatchInputWithTransfer(
         &self,
         target: u64,
-        data: &[u16],
+        data: Option<&[u16]>,
         input_type: NativeInputType,
         composing: bool,
         transfer: Option<Rc<interaction_event_dispatch::core::clipboard::data_transfer::DataTransfer>>,
     ) -> DispatchEventResult {
+        // input_event.cc:191-203 CreateInput keeps a null `data` String null.
         let mut event = if let Some(transfer) = transfer {
             NativeInputEvent::CreateInputWithDataTransfer(
                 input_type,
@@ -1600,9 +1601,9 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
                 self.units.event_dispatch.clock.as_ref(),
             )
         } else {
-            NativeInputEvent::CreateInputUTF16(
+            NativeInputEvent::CreateInputDataUTF16(
                 input_type,
-                Rc::from(data),
+                data.map(Rc::from),
                 if composing {
                     EventIsComposing::kIsComposing
                 } else {

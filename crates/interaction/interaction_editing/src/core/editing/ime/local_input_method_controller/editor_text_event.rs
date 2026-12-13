@@ -313,7 +313,7 @@ impl TextCommands<'_> {
             let dispatch = move |target: u64, data: &[u16]| {
                 dispatcher.DispatchInputEvent(
                     target,
-                    data,
+                    Some(data),
                     if composing {
                         InputType::kInsertCompositionText
                     } else {

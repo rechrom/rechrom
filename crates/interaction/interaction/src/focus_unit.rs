@@ -594,7 +594,13 @@ impl DocumentFocusClient for FrameFocusClient {
             if params.selection_behavior == SelectionBehaviorOnFocus::kNone {
                 return;
             }
+            // HTMLInputElement / HTMLTextAreaElement::UpdateSelectionOnFocus
+            // restore the cached range through SetSelectionRange, whose
+            // FrameSelection::SetSelection schedules selectionchange at the
+            // control when the frame's selection moved.
+            let old = self.selection.Current();
             self.editor.Focus(&self.document, element);
+            self.selection.DidPublishTextControlSelection(old);
             return;
         }
         interaction_default::core::dom::element::UpdateSelectionOnFocus(

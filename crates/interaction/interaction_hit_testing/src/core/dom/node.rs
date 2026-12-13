@@ -350,6 +350,14 @@ impl NodeContext {
         self.Read(node, |document, index| document.LockedAncestorPreventingPaintForEditing(index))
             .unwrap_or(false)
     }
+    /// The node class's override of the virtual Node::CanStartSelection.
+    pub fn CanStartSelectionOverride(
+        &self,
+        node: dom::Node,
+    ) -> dom::persistent_document::CanStartSelectionOverride {
+        self.Read(node, |document, index| document.CanStartSelectionOverride(index))
+            .unwrap_or(dom::persistent_document::CanStartSelectionOverride::Node)
+    }
 
     // Element members (hit_test_result.cc:203-280,282-301,316-434,705-718).
     /// The element classes HitTestResult distinguishes.
@@ -517,6 +525,9 @@ pub struct SelectionStartNodeFacts<'a> {
     pub layout: Option<LayoutObjectOwner>,
 }
 impl crate::core::dom::node_hit_test::SelectionStartNode for SelectionStartNodeFacts<'_> {
+    fn CanStartSelectionOverride(&self) -> dom::persistent_document::CanStartSelectionOverride {
+        self.context.CanStartSelectionOverride(self.node)
+    }
     fn LockedAncestorPreventingPaint(&self) -> bool {
         self.context.LockedAncestorPreventingPaint(self.node)
     }

@@ -471,6 +471,15 @@ pub fn QuerySelectionGeometry(
                 node: u64,
             }
             impl SelectionStartNode for Node<'_, '_> {
+                fn CanStartSelectionOverride(
+                    &self,
+                ) -> dom::persistent_document::CanStartSelectionOverride {
+                    self.context
+                        .Index(&self.node)
+                        .map_or(dom::persistent_document::CanStartSelectionOverride::Node, |index| {
+                            self.context.document.CanStartSelectionOverride(index)
+                        })
+                }
                 fn LockedAncestorPreventingPaint(&self) -> bool {
                     self.context
                         .Layout(&self.node)

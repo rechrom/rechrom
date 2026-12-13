@@ -104,6 +104,7 @@ pub use html_select_owner::{DOMSelectSourceFeatures, DOMSelectUAPartKind};
 mod html_details_owner;
 mod popup_top_layer;
 use editing_node::DOMNodeClass;
+pub use editing_node::CanStartSelectionOverride;
 pub use element_attribute_reference::{ContextMenuAutofillDOMFacts, HTMLElementCommandClass};
 mod display_lock;
 pub use display_lock::{
