@@ -22,6 +22,11 @@
 // fetch() is a host member of the generated Window (webapi_window); the
 // facade runs `global_fetch` over the Window's loader.
 //
+// core/streams (`streams`): ReadableStream, ReadableStreamDefaultController,
+// ReadableStreamDefaultReader (with the ReadableStreamGenericReader mixin),
+// CountQueuingStrategy and ByteLengthQueuingStrategy; Response.body is a
+// host member over the body's stream.
+//
 // The Navigation API is routed (`navigation::NavigationBinding`; the
 // NavigateEvent constructor, formData and sourceElement are host members;
 // deferPageSwap and the EventHandler attributes are not bound and stay
@@ -95,6 +100,37 @@ fn main() {
                 "constructor", "error", "redirect", "json", "type", "url", "redirected", "status",
                 "ok", "statusText", "headers", "clone", "bodyUsed", "arrayBuffer", "blob", "text",
             ],
+            // Body::body (body.cc:377-392): the body's ReadableStream, created
+            // with the realm runtime by `window_fetch::ResponseBody`.
+            host: &["body"],
+        },
+        // core/streams (`streams`, routed): ReadableStream with its default
+        // controller and default reader, and the two queuing strategies.
+        // Not bound: the async iterable, pipeThrough / pipeTo, tee and the
+        // byte stream classes (see idl/readable_stream.idl).
+        Binding {
+            interface: "ReadableStream",
+            native: &["constructor", "locked", "cancel", "getReader"],
+            host: &[],
+        },
+        Binding {
+            interface: "ReadableStreamDefaultController",
+            native: &["desiredSize", "close", "enqueue", "error"],
+            host: &[],
+        },
+        Binding {
+            interface: "ReadableStreamDefaultReader",
+            native: &["constructor", "read", "releaseLock", "closed", "cancel"],
+            host: &[],
+        },
+        Binding {
+            interface: "CountQueuingStrategy",
+            native: &["constructor", "highWaterMark", "size"],
+            host: &[],
+        },
+        Binding {
+            interface: "ByteLengthQueuingStrategy",
+            native: &["constructor", "highWaterMark", "size"],
             host: &[],
         },
         Binding {

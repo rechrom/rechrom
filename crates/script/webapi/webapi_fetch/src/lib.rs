@@ -20,7 +20,9 @@
 //! core/html/forms/form_data; here because the BodyInit unions brand-test
 //! it), Request / Response with the Body mixin and body extraction
 //! (`request`, `response`, `body`), their promises (`promise`) and fetch()
-//! (`global_fetch`). It never names the `webapi` facade or another `webapi_*`
+//! (`global_fetch`); core/streams' ReadableStream, its default controller
+//! and reader and the queuing strategies (`streams`, here because
+//! Response.body is a ReadableStream). It never names the `webapi` facade or another `webapi_*`
 //! area (crates/script/webapi/README.md).
 #![allow(non_snake_case)]
 
@@ -45,6 +47,7 @@ pub mod promise;
 pub mod request;
 pub mod response;
 pub mod script_value;
+pub mod streams;
 pub mod trusted_types;
 pub mod window_fetch;
 pub mod wrapper_store;

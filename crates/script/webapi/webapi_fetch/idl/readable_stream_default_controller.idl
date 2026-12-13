@@ -1,0 +1,19 @@
+// Copyright 2019 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+// Rechrom: copied from Chromium third_party/blink/renderer/
+// core/streams/readable_stream_default_controller.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
+// webidl_codegen binding: bound natively by webapi_fetch::streams (routed).
+
+// https://streams.spec.whatwg.org/#rs-default-controller-class-definition
+[
+    Exposed=*
+]
+interface ReadableStreamDefaultController {
+    readonly attribute double? desiredSize;
+    [CallWith=ScriptState, RaisesException] void close();
+    [CallWith=ScriptState, RaisesException] void enqueue(
+        optional any chunk);
+    [CallWith=ScriptState] void error(optional any e);
+};

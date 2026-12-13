@@ -9,23 +9,36 @@
 //! its bytes or its EncodedFormData, read when consumed; reading a
 //! FormData's native File elements goes through their admitted readers.
 //! A consumed body is "disturbed" (IsStreamDisturbed), which bodyUsed
-//! reports; a null body is never used.
+//! reports; a null body is never used. Once script asked for `body`, the
+//! body also has its ReadableStream (`streams::CreateBodyStream`, the
+//! BodyStreamBuffer's stream): reading it disturbs the body, a reader
+//! locks it, and consuming the body locks and disturbs it
+//! (BodyStreamBuffer::CloseAndLockAndDisturb).
 
 use crate::blob::{self, Blob, RejectPromise};
 use crate::dom_url::URLSearchParams;
 use crate::promise::{Completed, Rejected, Resolved, ScriptJSON, UTF8Decode};
+use crate::streams::ReadableStream;
 use crate::wrapper_store::{FetchBindingsHost, NativeFromValue};
 use interaction::fileapi::{
     EncodedFormData, EncodedFormDataElement, FormDataObject, GenerateUniqueBoundaryString,
 };
+use interaction::script::ScriptInvocation;
 use javascript::javascript_runtime::{
     HostValue, JavaScriptExceptionKind, JavaScriptHostRuntime,
 };
 use std::{
     cell::{Cell, RefCell},
+    rc::Rc,
     sync::Arc,
 };
 use webapi_bindings::idl::{IDLException, IDLResult};
+
+/// Runs a callback in the Window's ScriptState invocation over the call's
+/// runtime (the facade's `WithScriptInvocation`): the stream algorithms a
+/// body member performs (locking and disturbing the body's stream).
+pub type ScriptStateScope<'a> =
+    &'a dyn Fn(&mut dyn JavaScriptHostRuntime, &mut dyn FnMut(&dyn ScriptInvocation));
 
 /// A body's source: bytes (a string, a buffer source, a Blob's data, a
 /// network response), or a FormData's encoded multipart data, whose File
@@ -126,10 +139,12 @@ pub fn ExtractBody(
     }
 }
 
-/// Body (body.h): the buffer and its disturbed flag.
+/// Body (body.h): the buffer, its disturbed flag and, once created, the
+/// BodyStreamBuffer's ReadableStream.
 pub struct Body {
     buffer: RefCell<Option<BodyData>>,
     disturbed: Cell<bool>,
+    stream: RefCell<Option<Rc<ReadableStream>>>,
 }
 
 impl Body {
@@ -137,15 +152,32 @@ impl Body {
         Self {
             buffer: RefCell::new(buffer),
             disturbed: Cell::new(false),
+            stream: RefCell::new(None),
         }
     }
     /// The body's source, if not null (BodyBuffer()).
     pub fn Buffer(&self) -> Option<BodyData> {
         self.buffer.borrow().clone()
     }
-    /// Body::IsBodyUsed (body.cc:435-438): a non-null, disturbed body.
+    /// The body's ReadableStream, once `body` created it
+    /// (BodyStreamBuffer::Stream).
+    pub fn Stream(&self) -> Option<Rc<ReadableStream>> {
+        self.stream.borrow().clone()
+    }
+    /// Keep `stream` as the body's ReadableStream (the first `body` read).
+    pub fn SetStream(&self, stream: Rc<ReadableStream>) {
+        *self.stream.borrow_mut() = Some(stream);
+    }
+    /// Body::IsBodyUsed (body.cc:435-438): a non-null body whose stream is
+    /// disturbed (BodyStreamBuffer::IsStreamDisturbed).
     pub fn IsBodyUsed(&self) -> bool {
-        self.buffer.borrow().is_some() && self.disturbed.get()
+        self.buffer.borrow().is_some()
+            && (self.disturbed.get() || self.Stream().is_some_and(|stream| stream.IsDisturbed()))
+    }
+    /// Body::IsBodyLocked (body.cc:440-443): a non-null body whose stream
+    /// has a reader (BodyStreamBuffer::IsStreamLocked).
+    pub fn IsBodyLocked(&self) -> bool {
+        self.buffer.borrow().is_some() && self.Stream().is_some_and(|stream| stream.IsLocked())
     }
     /// Disturb the body without reading it: the input Request's body once
     /// a new Request took it (request.cc "dummy stream", CloseAndLockAndDisturb).
@@ -154,8 +186,16 @@ impl Body {
     }
     /// Body::RejectInvalidConsumption (body.cc:447-456), then the start of
     /// LoadAndConvertBody: the body's bytes (`None` for a null body), after
-    /// which the body is disturbed.
-    pub fn Consume(&self) -> IDLResult<Option<Arc<[u8]>>> {
+    /// which the body is disturbed. A body whose stream exists hands it to
+    /// `lock_and_disturb` (BodyStreamBuffer::CloseAndLockAndDisturb,
+    /// body_stream_buffer.cc:428-439, when the loader takes the bytes).
+    pub fn Consume(
+        &self,
+        lock_and_disturb: &mut dyn FnMut(&Rc<ReadableStream>),
+    ) -> IDLResult<Option<Arc<[u8]>>> {
+        if self.IsBodyLocked() {
+            return Err(IDLException::TypeError("body stream is locked".into()));
+        }
         if self.IsBodyUsed() {
             return Err(IDLException::TypeError("body stream already read".into()));
         }
@@ -163,6 +203,9 @@ impl Body {
             return Ok(None);
         };
         self.disturbed.set(true);
+        if let Some(stream) = self.Stream() {
+            lock_and_disturb(&stream);
+        }
         buffer.ReadSync().map(Some)
     }
 }
@@ -173,16 +216,30 @@ pub struct BodyConsumer<'a> {
     pub runtime: &'a mut dyn JavaScriptHostRuntime,
     pub json: &'a dyn ScriptJSON,
     pub exception: &'a dyn Fn(&str, &str) -> HostValue,
+    /// The Window's ScriptState invocation (the body stream's algorithms).
+    pub script: ScriptStateScope<'a>,
 }
 
 impl BodyConsumer<'_> {
     fn Reject(&mut self, error: IDLException) -> IDLResult<HostValue> {
         RejectPromise(self.runtime, self.exception, error)
     }
+    /// Body::Consume with the stream locked and disturbed in the Window's
+    /// ScriptState (ReadableStream::LockAndDisturb).
+    fn Consume(&mut self, body: &Body) -> IDLResult<Option<Arc<[u8]>>> {
+        let script = self.script;
+        let runtime = &mut *self.runtime;
+        body.Consume(&mut |stream| {
+            script(&mut *runtime, &mut |i| {
+                crate::streams::LockAndDisturb(i, stream);
+                i.TraceNativeObject(stream.clone());
+            })
+        })
+    }
     /// Body::arrayBuffer (body.cc:264-274): a new ArrayBuffer of the
     /// bytes; an empty one for a null body.
     pub fn ArrayBuffer(&mut self, body: &Body) -> IDLResult<HostValue> {
-        match body.Consume() {
+        match self.Consume(body) {
             Ok(bytes) => Resolved(self.runtime, HostValue::Bytes(bytes.unwrap_or_else(|| Arc::from([])))),
             Err(error) => self.Reject(error),
         }
@@ -190,7 +247,7 @@ impl BodyConsumer<'_> {
     /// Body::blob (body.cc:276-292): a Blob of the bytes whose type is the
     /// MIME type (`mime_type`, extracted from the header list).
     pub fn Blob(&mut self, body: &Body, mime_type: &str) -> IDLResult<HostValue> {
-        match body.Consume() {
+        match self.Consume(body) {
             Ok(bytes) => {
                 let blob = Blob::FromBytes(
                     bytes.unwrap_or_else(|| Arc::from([])),
@@ -206,7 +263,7 @@ impl BodyConsumer<'_> {
     /// Body::text (body.cc:367-375): the UTF-8 decoded bytes; the empty
     /// string for a null body.
     pub fn Text(&mut self, body: &Body) -> IDLResult<HostValue> {
-        match body.Consume() {
+        match self.Consume(body) {
             Ok(bytes) => {
                 let text = bytes.map(|bytes| UTF8Decode(&bytes)).unwrap_or_default();
                 Resolved(self.runtime, HostValue::String(text))
@@ -217,7 +274,7 @@ impl BodyConsumer<'_> {
     /// Body::json (body.cc:356-365, BodyJsonConsumer): the decoded text
     /// parsed as JSON; a null body rejects with a SyntaxError.
     pub fn Json(&mut self, body: &Body) -> IDLResult<HostValue> {
-        match body.Consume() {
+        match self.Consume(body) {
             Ok(Some(bytes)) => {
                 let parsed = self.json.ParseJSON(self.runtime, &UTF8Decode(&bytes));
                 match Completed(parsed) {

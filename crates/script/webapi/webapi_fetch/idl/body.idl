@@ -10,8 +10,9 @@
 // formData() (no multipart / urlencoded body parser), the runtime-disabled
 // bytes() and textStream().
 // webidl_codegen: BodyInit is the fetch spec's union without its
-// ReadableStream member (the runtime-enabled upload streaming is off and
-// there is no ReadableStream). Blink spells the RequestInit member and the
+// ReadableStream member (the runtime-enabled upload streaming is off, and
+// a body made from a ReadableStream, BodyStreamBuffer over
+// ReadableStreamBytesConsumer, is not translated yet). Blink spells the RequestInit member and the
 // Response constructor argument `any` and extracts it with V8 type tests
 // (request.cc ExtractBody); here the wrapper converts the union.
 

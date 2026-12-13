@@ -611,6 +611,14 @@ impl<S: InvocationStore> ScriptInvocation for ScriptStateInvocation<'_, '_, S> {
             _ => unreachable!(),
         }
     }
+    fn ToNumber(&self, v: &Value) -> Result<f64, Value> {
+        let v = self.0.Host(v);
+        let result = self.0.runtime.borrow_mut().ToNumber(&v);
+        match self.0.Host(&self.Result(result)?) {
+            HostValue::Number(v) => Ok(v),
+            _ => unreachable!("ToNumber returns a number"),
+        }
+    }
     fn Get(&self, v: &Value, property: &str) -> Result<Value, Value> {
         let v = self.0.Host(v);
         let result = self.0.runtime.borrow_mut().GetProperty(&v, property);
@@ -619,6 +627,13 @@ impl<S: InvocationStore> ScriptInvocation for ScriptStateInvocation<'_, '_, S> {
     fn TypeError(&self, message: &[u16]) -> Value {
         let result = self.0.runtime.borrow_mut().NewTypeError(message);
         self.0.Value(result.thrown.unwrap_or(result.value))
+    }
+    fn RangeError(&self, message: &[u16]) -> Value {
+        let error = self.0.runtime.borrow_mut().NewError(
+            javascript::javascript_runtime::JavaScriptExceptionKind::kRangeError,
+            &String::from_utf16_lossy(message),
+        );
+        self.0.Value(error)
     }
     fn EvaluateClassicScript(&self, source: &[u16], base_url: &str) -> Result<Value, Value> {
         let result = self

@@ -565,8 +565,8 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   facade's `promise::ScriptJSON`. RequestInit / ResponseInit `body` is
   spelled `BodyInit?` (the fetch union without ReadableStream) instead
   of Blink's `any`. Not bound: Blob.stream / textStream / bytes,
-  File.lastModifiedDate, Body.formData / bytes / textStream and the
-  stream `body` attributes.
+  File.lastModifiedDate, Body.formData / bytes / textStream and
+  Request's stream `body` attribute (Response.body: see Streams below).
   Routing (phase B): the facade's `PrepareFetchMember` prepares the
   generated members of Blob, File, FormData, URL and URLSearchParams and
   `WindowWrapperStore::DispatchGenerated` runs `DispatchBody` with a
@@ -616,6 +616,45 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   validation); fetch() bodies are sent for Blob, FormData (multipart) and
   URLSearchParams, the response carries the transport's header list, and
   blob: URLs read the PublicURLManager registry.
+  Streams (routed, `streams`): `idl/` adds Chromium core/streams'
+  readable_stream, readable_stream_default_controller,
+  readable_stream_default_reader, readable_stream_generic_reader,
+  readable_stream_get_reader_options, readable_stream_read_result,
+  queuing_strategy_init, count_queuing_strategy and
+  byte_length_queuing_strategy `.idl` files. They live in this area, not
+  one of their own, because Response.body is a ReadableStream (an area
+  names no other area). `streams` translates readable_stream.cc (state
+  readable / closed / errored, [[disturbed]], Cancel, Close, Error,
+  FulfillReadRequest, LockAndDisturb, the constructor's InitInternal),
+  readable_stream_default_controller.cc (QueueWithSizes, close / enqueue /
+  error, desiredSize, ShouldCallPull / CallPullIfNeeded with [[pulling]] /
+  [[pullAgain]], the start and pull promise reactions, CancelSteps /
+  PullSteps), the default and generic reader (read requests, closed
+  promise, releaseLock, cancel) and miscellaneous_operations.cc
+  (PromiseCall, the underlying-source algorithms with the controller as
+  extra argument, StrategyUnpacker, size algorithms). The facade's
+  `PrepareFetchMember` prepares the generated members and
+  `WindowFetch::DispatchGenerated` runs `streams::DispatchStreams` in the
+  Window's ScriptState invocation (author start / pull / cancel / size
+  callbacks, promises and their reactions through `ScriptInvocation`,
+  which gained ToNumber and RangeError); each member and reaction
+  republishes the stream's Trace (stream -> controller, reader; their
+  queued chunks, algorithms, stored error and resolvers). Response.body is
+  a host member (`window_fetch::ResponseBody`): the body's stream is
+  created on first read with the body bytes as one Uint8Array chunk and
+  closed (BodyStreamBuffer), kept by the Body, and bodyUsed / the body
+  consumers follow body.cc's IsBodyUsed / IsBodyLocked /
+  RejectInvalidConsumption, locking and disturbing the stream when the
+  body is consumed. CountQueuingStrategy / ByteLengthQueuingStrategy keep
+  their highWaterMark and hand out the realm's one native size function.
+  Not translated: ReadableByteStreamController / ReadableStreamBYOBReader
+  (a `type: "bytes"` source throws a TypeError, a "byob" reader throws as
+  for a default stream, so Response.body is a default stream where Blink's
+  is a byte stream), the async iterator (the generator has no
+  async_iterable), tee, pipeTo / pipeThrough, transfer, the reader's
+  [ActiveScriptWrappable] root, Request.body (runtime-disabled
+  FetchUploadStreaming) and bodies made from a ReadableStream (`new
+  Response(stream)`: BodyInit has no ReadableStream member).
 - `webapi_dom` (wave R2): Blink core/dom native implementations, on the
   existing glue (no codegen yet). It holds the Node / CharacterData /
   ProcessingInstruction attribute reads (`node`), the Element (`element`)
