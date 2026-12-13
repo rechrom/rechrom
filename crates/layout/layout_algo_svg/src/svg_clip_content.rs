@@ -477,7 +477,11 @@ fn use_instance_root(element: ContentElement<'_>) -> Result<Option<LiveNode<'_>>
     use layout_base::internal::layout_input::SVGUseInstanceStatus as Status;
     match element.node.SVGUseInstanceStatus() {
         Some(
-            Status::Ready | Status::MissingTarget | Status::DisallowedTarget | Status::CyclicReference,
+            Status::Ready
+            | Status::MissingTarget
+            | Status::DisallowedTarget
+            | Status::CyclicReference
+            | Status::ExternalDocumentNotLoaded,
         ) => {
             let document = element.node.GetDocument();
             Ok(document
@@ -740,80 +744,27 @@ fn MaskLength(value: Option<&str>, default: &str) -> Option<SvgClipLength> {
     })
 }
 
-/// The solid-shape geometry one mask child paints (SVGShapePainter over
-/// the LayoutSVGShape): rect / circle / ellipse from the ComputedStyle
-/// geometry properties, path-like shapes from the Element's path data.
-fn MaskShape(element: ContentElement<'_>) -> Result<Option<SvgShapeData>, String> {
-    let style = element.style;
-    if matches!(element.tag(), "path" | "line" | "polyline" | "polygon") {
-        if element.tag() == "path" && !style.D().is_null() {
-            return Err("CSS d resource geometry".into());
-        }
-        // An empty or invalid geometry stays an attached no-op shape.
-        return Ok(Some(element.node.SVGShapeData().unwrap_or_default()));
+/// The solid-shape geometry one mask child paints. SVGShapePainter paints
+/// the child LayoutSVGShape's own path (layout_svg_shape.h GetPath), which
+/// layout built from the ComputedStyle geometry resolved against the
+/// child's nearest viewport (LayoutSVGRect / LayoutSVGEllipse
+/// UpdateShapeFromElement; see LayoutSVGShape::BasicShapeFromStyle), so
+/// percentage and unit geometry is already resolved here. None for a child
+/// that is not a LayoutSVGShape.
+fn MaskShape(
+    element: ContentElement<'_>,
+    object: &LayoutObject,
+) -> Result<Option<SvgShapeData>, String> {
+    if element.tag() == "path" && !element.style.D().is_null() {
+        return Err("CSS d resource geometry".into());
     }
-    let fixed = |v: SvgClipLength| {
-        if v.percentage == 0.0 {
-            Ok(v.value)
-        } else {
-            Err("percentage mask child geometry".to_owned())
-        }
-    };
-    let mut shape = SvgShapeData::default();
-    match computed_shape_geometry(element.tag(), style)? {
-        Some(SvgClipGeometry::kRect {
-            x,
-            y,
-            width,
-            height,
-            rx,
-            ry,
-        }) => {
-            shape.geometry = SvgShapeGeometry::kRectangle;
-            shape.bounds_offset = Offset {
-                x: fixed(x)?,
-                y: fixed(y)?,
-            };
-            shape.bounds_width = fixed(width)?.max(0.0);
-            shape.bounds_height = fixed(height)?.max(0.0);
-            shape.rectangle_radius_x = rx
-                .or(ry)
-                .map(fixed)
-                .transpose()?
-                .unwrap_or(0.0)
-                .max(0.0)
-                .min(shape.bounds_width / 2.0);
-            shape.rectangle_radius_y = ry
-                .or(rx)
-                .map(fixed)
-                .transpose()?
-                .unwrap_or(0.0)
-                .max(0.0)
-                .min(shape.bounds_height / 2.0);
-        }
-        Some(SvgClipGeometry::kCircle { cx, cy, r }) => {
-            let radius = fixed(r)?.max(0.0);
-            shape.geometry = SvgShapeGeometry::kEllipse;
-            shape.bounds_offset = Offset {
-                x: fixed(cx)? - radius,
-                y: fixed(cy)? - radius,
-            };
-            shape.bounds_width = 2.0 * radius;
-            shape.bounds_height = 2.0 * radius;
-        }
-        Some(SvgClipGeometry::kEllipse { cx, cy, rx, ry }) => {
-            let (rx, ry) = (fixed(rx)?.max(0.0), fixed(ry)?.max(0.0));
-            shape.geometry = SvgShapeGeometry::kEllipse;
-            shape.bounds_offset = Offset {
-                x: fixed(cx)? - rx,
-                y: fixed(cy)? - ry,
-            };
-            shape.bounds_width = 2.0 * rx;
-            shape.bounds_height = 2.0 * ry;
-        }
-        _ => return Ok(None),
+    if !object.IsSVGShape() {
+        return Ok(None);
     }
-    Ok(Some(shape))
+    let shape =
+        unsafe { &*(object as *const LayoutObject).cast::<crate::layout_svg_shape::LayoutSVGShape>() };
+    // An empty or invalid geometry stays an attached no-op shape.
+    Ok(Some(shape.RetainedShape().map(|shape| (**shape).clone()).unwrap_or_default()))
 }
 
 /// The style collaborators the recorded mask payload cannot carry for a
@@ -944,7 +895,26 @@ fn RecordMaskContent(
         pop_layers(output);
         return Ok(());
     }
-    let shape = MaskShape(element)?
+    if element.tag() == "use" {
+        // A <use> child is a LayoutSVGTransformableContainer: SVGContainer
+        // Painter paints its one child, the instance root of its UA shadow
+        // tree, in the use's local space (LocalToSVGParentTransform already
+        // carries the use x/y translation; svg_container_painter.cc:30-60,
+        // layout_svg_transformable_container.cc:120-160).
+        if style.Visibility() != style_values::EVisibility::kVisible {
+            return Err("hidden mask use with descendant visibility overrides".into());
+        }
+        let Some(root) = use_instance_root(element)? else {
+            return Ok(());
+        };
+        push_layers(output);
+        if let Some(content) = ContentElement::of(root) {
+            RecordMaskContent(content, transform, output)?;
+        }
+        pop_layers(output);
+        return Ok(());
+    }
+    let shape = MaskShape(element, object)?
         .ok_or_else(|| format!("unsupported mask child {}", element.tag()))?;
     if style.Visibility() != style_values::EVisibility::kVisible {
         return Ok(());

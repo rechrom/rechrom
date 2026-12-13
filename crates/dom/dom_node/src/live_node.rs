@@ -761,7 +761,7 @@ impl<'a> LiveNode<'a> {
     /// SVGUseElement's instance status (svg_use_element.cc); None while the
     /// instance tree is unbuilt.
     pub fn SVGUseInstanceStatus(self) -> Option<crate::persistent_document::SVGUseInstanceStatus> {
-        self.document.SVGUseInstanceStatus(self.index)
+        self.document.AttachedSVGUseInstanceStatus(self.index)
     }
 
     /// SVGSVGElement::CurrentViewBox with CurrentPreserveAspectRatio and

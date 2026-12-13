@@ -441,9 +441,92 @@ impl LayoutSVGShape {
         }
         self.marker_bounds = bounds;
     }
+    /// The rect / circle / ellipse geometry LayoutSVGRect and LayoutSVGEllipse
+    /// compute from the ComputedStyle geometry properties, resolved by the
+    /// element's SVGViewportResolver (nearest viewport):
+    /// layout_svg_rect.cc:40-75 (LayoutSVGRect::UpdateShapeFromElement) and
+    /// layout_svg_ellipse.cc:60-85 (LayoutSVGEllipse::CalculateRadiiAndCenter),
+    /// over svg_length_functions.cc:33-68. SVG2 makes x/y/width/height,
+    /// cx/cy/r and rx/ry CSS properties, so percentages, units, calc() and
+    /// author CSS reach the shape only through the style; None for every
+    /// other element, whose path data stays the element's.
+    fn BasicShapeFromStyle(&self, tag: &str) -> Option<SvgShapeData> {
+        use crate::svg_length_functions::{ValueForLength, VectorForLengthPair};
+        use layout_base::internal::layout_input::{Offset, SvgShapeGeometry};
+        if !matches!(tag, "rect" | "circle" | "ellipse") {
+            return None;
+        }
+        let style = self.StyleRef();
+        let zoom = style.EffectiveZoom();
+        let viewport = crate::svg_viewport::ResolveViewport(self);
+        let mut shape = SvgShapeData::default();
+        if tag == "rect" {
+            let origin = VectorForLengthPair(style.X(), style.Y(), zoom, &viewport);
+            let size = VectorForLengthPair(style.Width(), style.Height(), zoom, &viewport);
+            // Spec: "A negative value is an error"; the rect renders nothing.
+            let (width, height) = if size.x() < 0.0 || size.y() < 0.0 {
+                (0.0, 0.0)
+            } else {
+                (f64::from(size.x()), f64::from(size.y()))
+            };
+            let mut radii = VectorForLengthPair(style.Rx(), style.Ry(), zoom, &viewport);
+            if style.Rx().IsAuto() {
+                radii.set_x(radii.y());
+            } else if style.Ry().IsAuto() {
+                radii.set_y(radii.x());
+            }
+            shape.geometry = SvgShapeGeometry::kRectangle;
+            shape.bounds_offset = Offset {
+                x: f64::from(origin.x()),
+                y: f64::from(origin.y()),
+            };
+            shape.bounds_width = width;
+            shape.bounds_height = height;
+            shape.rectangle_radius_x = f64::from(radii.x()).max(0.0).min(width / 2.0);
+            shape.rectangle_radius_y = f64::from(radii.y()).max(0.0).min(height / 2.0);
+            return Some(shape);
+        }
+        let center = VectorForLengthPair(style.Cx(), style.Cy(), zoom, &viewport);
+        let (mut rx, mut ry) = if tag == "circle" {
+            // SVGLengthMode::kOther: the normalized viewport diagonal.
+            let diagonal = ((viewport.width() * viewport.width()
+                + viewport.height() * viewport.height())
+                / 2.0)
+                .sqrt();
+            let radius = ValueForLength(style.R(), zoom, diagonal);
+            (radius, radius)
+        } else {
+            let mut radii = VectorForLengthPair(style.Rx(), style.Ry(), zoom, &viewport);
+            if style.Rx().IsAuto() {
+                radii.set_x(radii.y());
+            } else if style.Ry().IsAuto() {
+                radii.set_y(radii.x());
+            }
+            (radii.x(), radii.y())
+        };
+        // A negative radius is an error: the ellipse renders nothing.
+        if rx < 0.0 || ry < 0.0 {
+            rx = 0.0;
+            ry = 0.0;
+        }
+        shape.geometry = SvgShapeGeometry::kEllipse;
+        shape.bounds_offset = Offset {
+            x: f64::from(center.x() - rx),
+            y: f64::from(center.y() - ry),
+        };
+        shape.bounds_width = f64::from(rx) * 2.0;
+        shape.bounds_height = f64::from(ry) * 2.0;
+        Some(shape)
+    }
+
     fn UpdateShapeFromElement(&mut self) {
-        // The SVGGeometryElement's shape or path, read from GetNode().
-        let shape = self.GetNode().and_then(|node| node.SVGShapeData());
+        // LayoutSVGRect / LayoutSVGEllipse read the ComputedStyle geometry;
+        // LayoutSVGPath (path, line, polyline, polygon) reads the
+        // SVGGeometryElement's path data from GetNode().
+        let shape = self.GetNode().and_then(|node| {
+            let tag = if node.IsSVGElement() { node.LocalName() } else { "" };
+            self.BasicShapeFromStyle(tag).or_else(|| node.SVGShapeData())
+        });
         if shape.as_ref() == self.shape.as_deref() {
             return;
         }

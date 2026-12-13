@@ -629,12 +629,9 @@ pub fn HasPaintServer(
     if !paint.HasUrl() {
         return false;
     }
+    // An external IRI is an unloaded ExternalSVGResource without a target
+    // (LocalFragment); a percent-encoded fragment is decoded there.
     let url = paint.GetUrl().Utf8();
-    if !url.starts_with('#') || url.contains('%') {
-        std::panic::panic_any(foundation::UnsupportedLayout::new(
-            "external or encoded SVG paint-server IRI is not translated",
-        ));
-    }
     let Some(resource) = LiveResourceContainer(object, &url, None) else {
         return false;
     };
@@ -712,20 +709,65 @@ fn ObjectForNodeId<'a>(context: &'a LayoutObject, id: u64) -> Option<&'a LayoutO
     unsafe { layout_base::internal::layout_object::LayoutObjectFromNode(node).as_ref() }
 }
 
-/// The fragment of a local resource IRI. External and encoded IRIs keep the
-/// unsupported-layout signal.
-fn LocalFragment(url: &str) -> &str {
-    let Some(fragment) = url.strip_prefix('#') else {
-        std::panic::panic_any(foundation::UnsupportedLayout::new(
-            "external SVG resource loading is not translated",
-        ));
+/// The SVGResource a style `url()` names, as
+/// ElementStyleResources::GetSVGResourceFromValue selects it
+/// (core/css/resolver/element_style_resources.cc:300-315): when
+/// `CSSUrlData::IsLocal(document)` (css_url_data.cc:200-204: the authored
+/// spelling starts with '#', or the resolved URL equals the Document URL
+/// ignoring the fragment) it is the TreeScope's LocalSVGResource for
+/// `CSSURIValue::NormalizedFragmentIdentifier()` (css_uri_value.cc:60-65,
+/// percent-decoded as UTF-8-or-isomorphic); otherwise it is an
+/// ExternalSVGResource. The stored url is `ValueForSerialization()`: the
+/// authored `#id` for a fragment-only reference, else the resolved URL.
+///
+/// Returns the decoded fragment of a local reference, or None for an
+/// external one. ExternalSVGResource::Target() (svg_resource.cc:240-256)
+/// is null until its SVGResourceDocumentContent has loaded; Rechrom does
+/// not fetch resource documents yet (the document-image host has no
+/// resource-document mode), so an external reference stays the unloaded
+/// ExternalSVGResource and has no target, exactly like Chromium's state
+/// before the load completes.
+fn LocalFragment<'u>(client: &LayoutObject, url: &'u str) -> Option<std::borrow::Cow<'u, str>> {
+    let (base, fragment) = match url.split_once('#') {
+        Some((base, fragment)) => (base, fragment),
+        None => (url, ""),
     };
-    if fragment.contains('%') {
-        std::panic::panic_any(foundation::UnsupportedLayout::new(
-            "encoded SVG fragment resource identity is not translated",
-        ));
+    if !base.is_empty() {
+        // EqualIgnoringFragmentIdentifier(absolute_url_, document.Url()).
+        let document = client.GetNode()?.GetDocument().DocumentURL();
+        let document_base = document.split_once('#').map_or(document, |(base, _)| base);
+        if base != document_base {
+            return None;
+        }
     }
-    fragment
+    Some(DecodeURLEscapeSequences(fragment))
+}
+
+/// DecodeURLEscapeSequences(fragment, DecodeURLMode::kUTF8OrIsomorphic)
+/// (platform/weborigin/kurl.cc:470-480).
+fn DecodeURLEscapeSequences(fragment: &str) -> std::borrow::Cow<'_, str> {
+    if !fragment.contains('%') {
+        return std::borrow::Cow::Borrowed(fragment);
+    }
+    let bytes = fragment.as_bytes();
+    let hex = |b: u8| (b as char).to_digit(16).map(|n| n as u8);
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(a), Some(b)) = (hex(bytes[i + 1]), hex(bytes[i + 2])) {
+                out.push(a * 16 + b);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    std::borrow::Cow::Owned(match std::string::String::from_utf8(out) {
+        Ok(text) => text,
+        Err(error) => error.into_bytes().into_iter().map(char::from).collect(),
+    })
 }
 
 /// SVGResource::Target + ResourceContainerNoCycleCheck
@@ -738,10 +780,10 @@ pub(crate) fn LiveResourceContainer<'a>(
     url: &str,
     scope: Option<ResourceScope>,
 ) -> Option<&'a LayoutSVGResourceContainer> {
-    let fragment = LocalFragment(url);
+    let fragment = LocalFragment(client, url)?;
     let node = client.GetNode()?;
     let scope = scope.unwrap_or_else(|| node.SVGResourceScope());
-    let target = node.SVGResourceTarget(scope, fragment)?;
+    let target = node.SVGResourceTarget(scope, &fragment)?;
     let object =
         unsafe { layout_base::internal::layout_object::LayoutObjectFromNode(target).as_ref() }?;
     AsResource(object).map(|resource| unsafe { &*(resource as *const LayoutSVGResourceContainer) })
