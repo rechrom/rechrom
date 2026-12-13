@@ -214,7 +214,11 @@ impl Page {
     }
 
     /// LocalFrameView's paint_frame_count_ is non-zero for the main Document.
-    pub(crate) fn HasPresentedFrame(&self) -> bool {
+    /// The embedder's input gate reads it as WidgetInputHandlerManager's
+    /// first-paint suppression (widget_input_handler_manager.cc
+    /// `suppressing_input_events_state_`): input is dropped only before the
+    /// Document's first paint, never because the current layout is dirty.
+    pub fn HasPresentedFrame(&self) -> bool {
         self.painted_sequence.is_some()
     }
 
