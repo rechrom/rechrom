@@ -1433,12 +1433,7 @@ impl DocumentStyleEngine {
             let (sheet, origin) = sheets[sheet_index];
             let rule_identity = sheet
                 .ParsedBacking::<crate::parsed_style_sheet::ParsedStyleSheet>()
-                .and_then(|typed| {
-                    typed
-                        .ProjectionRulesInSourceOrder()
-                        .get(rule_index)
-                        .map(|rule| rule.Identity())
-                })
+                .and_then(|typed| typed.ProjectedRuleIdentity(rule_index))
                 .unwrap_or(order);
             let rule_identity =
                 crate::resolver::style_resolver::MatchedRuleIdentity {

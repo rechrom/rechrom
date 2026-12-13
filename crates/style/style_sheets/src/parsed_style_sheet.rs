@@ -450,6 +450,9 @@ pub struct ParsedStyleSheet {
 }
 
 struct ProjectedRuleDeclaration {
+    // ParsedProjectionRule::Identity: the retained StyleRule this projected
+    // index stands for (Blink's RuleData::Rule()).
+    identity: usize,
     retained: Rc<CSSPropertyValueSetRuleHandle>,
     properties: Rc<Vec<PropertyValue>>,
     source_range: SourceRange,
@@ -593,6 +596,17 @@ impl ParsedStyleSheet {
             .copied()
     }
 
+    /// The identity (retained StyleRule pointer) of the rule at a projected
+    /// index, recorded once when the projection was built. Rule matching asks
+    /// this per candidate rule, as Blink reads RuleData::Rule() from the
+    /// RuleSet entry it matched; it must not rebuild and sort the sheet's
+    /// whole rule list for each lookup.
+    pub fn ProjectedRuleIdentity(&self, rule_index: usize) -> Option<usize> {
+        self.projected_rule_declarations
+            .get(rule_index)
+            .map(|entry| entry.identity)
+    }
+
     pub fn ProjectionRulesInSourceOrder(&self) -> Vec<ParsedProjectionRule<'_>> {
         let mut rules = self
             .rules
@@ -620,6 +634,7 @@ impl ParsedStyleSheet {
                     identity,
                     index,
                     ProjectedRuleDeclaration {
+                        identity: rule.Identity(),
                         retained: properties.clone(),
                         properties: Rc::new(match properties.as_ref() {
                             CSSPropertyValueSetRuleHandle::Immutable(set) => {
