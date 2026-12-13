@@ -268,6 +268,11 @@ impl StyleRecalcContext {
             PseudoId::kPseudoIdPlaceholder => {
                 resolved.is_some_and(|style| style.placeholder.is_some())
             }
+            // ::backdrop's @starting-style (`dialog::backdrop` entry
+            // transitions) applies only to a newly generated backdrop.
+            PseudoId::kPseudoIdBackdrop => {
+                resolved.is_some_and(|style| style.backdrop.is_some())
+            }
             _ => false,
         };
         let mut starting_style = StartingStyleContext::InitialResolution();

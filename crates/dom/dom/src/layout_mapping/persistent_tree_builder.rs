@@ -1111,6 +1111,13 @@ fn AppendSelectedChildren<'a>(
         if node.Type() != DOMNodeType::kElement {
             continue;
         }
+        // LayoutTreeBuilderForElement::ParentLayoutObject
+        // (layout_tree_builder.cc:85-88): a box rendered in the top layer is
+        // a child of the LayoutView, attached by AppendTopLayer in top-layer
+        // order, never at its flat-tree position.
+        if index != document.Root() && document.IsRenderedInTopLayer(child) {
+            continue;
+        }
         // HTMLNoScriptElement::LayoutObjectIsNeeded: preserve its DOM and
         // canonical style, while script-enabled documents create no layout subtree.
         if node.IsHTMLElement("noscript") && document.ScriptingEnabled() {
@@ -1661,6 +1668,88 @@ fn AppendSelectedChildren<'a>(
     }
 }
 
+/// The top layer's boxes as LayoutView children, after the document
+/// element's content: LayoutTreeBuilderForElement::ParentLayoutObject and
+/// NextLayoutObject (layout_tree_builder.cc:70-88) with
+/// LayoutTreeBuilderTraversal::NextInTopLayer
+/// (layout_tree_builder_traversal.cc:672-694) keep these children in
+/// Document::TopLayerElements order. Each ::backdrop is in the top layer
+/// right before its originating element (Element::SetAssociatedPseudoElement,
+/// element.cc:11028-11030), so its box directly precedes that element's box.
+/// Rechrom's LayoutView carries the document element, so `view` is the
+/// document element's box.
+fn AppendTopLayer(
+    tree: &mut LayoutTreeBuilder<'_>,
+    document: &Document,
+    interaction: &UserInteractionState,
+    view: *mut LayoutObject,
+) {
+    let elements = document.TopLayerElements().collect::<Vec<_>>();
+    for element in elements {
+        if let Some(backdrop) = document.GeneratedPseudoElement(
+            element,
+            layout_style::style::computed_style_constants::PseudoId::kPseudoIdBackdrop,
+        ) {
+            AppendBackdrop(tree, document, backdrop, view);
+        }
+        if !document.IsRenderedInTopLayer(element) {
+            continue;
+        }
+        AppendSelectedChildren(
+            tree,
+            document,
+            interaction,
+            document.Root(),
+            view,
+            None,
+            None,
+            &[element],
+        );
+    }
+}
+
+/// PseudoElement::AttachLayoutTree for kPseudoIdBackdrop
+/// (pseudo_element.cc; LayoutTreeBuilderForElement::CreateLayoutObject,
+/// layout_tree_builder.cc:105-134, which exempts ::backdrop from the
+/// ordinary parent's CanHaveChildren check). The box's node_ is the
+/// PseudoElement.
+fn AppendBackdrop(
+    tree: &mut LayoutTreeBuilder<'_>,
+    document: &Document,
+    backdrop: usize,
+    view: *mut LayoutObject,
+) {
+    if !document.IsRenderedInTopLayer(backdrop) {
+        return;
+    }
+    let Some(style) = document
+        .ResolvedStyleFor(backdrop)
+        .and_then(|style| style.ComputedStyle())
+    else {
+        return;
+    };
+    // PseudoElementLayoutObjectIsNeeded (pseudo_element.cc).
+    if style.Display() == style_values::EDisplay::kNone {
+        return;
+    }
+    let image = None;
+    let resources = layout::values::StyleResourceBindings::FromParts(&image);
+    let id = document.Node(backdrop).Id();
+    let object = tree.WithGeneratedPseudoElementOwner(id, |tree| {
+        tree.AddBoxFromStyle(
+            unsafe { &mut *view },
+            id,
+            style,
+            &resources,
+            None,
+            "::backdrop".into(),
+            NodeKind::kBox,
+            false,
+        ) as *mut LayoutObject
+    });
+    LayoutTreeBuilder::SetNode(unsafe { &mut *object }, document.NodeHandle(backdrop));
+}
+
 /// The Document's LayoutView: Document::Initialize creates it over the
 /// Document with StyleResolver::StyleForViewport
 /// (third_party/blink/renderer/core/dom/document.cc:3298-3306,
@@ -1818,6 +1907,7 @@ pub fn AttachLayoutTree(
             false,
             first.as_mut(),
         );
+        AppendTopLayer(&mut tree, document, interaction, root);
         LayoutTreeBuilder::FinishElementLayoutTreeAttachment(unsafe { &mut *root });
     };
     // The projection borrows DOM style/metadata only during this callback.
@@ -1965,6 +2055,14 @@ pub(super) fn RebuildLayoutTree(
             continue;
         }
         loop {
+            // A top-layer box's layout parent is the LayoutView, not its
+            // flat-tree parent's box (LayoutTreeBuilderForElement::
+            // ParentLayoutObject, layout_tree_builder.cc:85-88). Its
+            // reattachment, with its ::backdrop, takes the whole-document
+            // attach, which places both in top-layer order.
+            if document.IsRenderedInTopLayer(root) {
+                return false;
+            }
             let Some(parent_index) = document.FlatTreeParentElement(root) else {
                 return false;
             };

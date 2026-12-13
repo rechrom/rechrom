@@ -1555,6 +1555,11 @@ impl DocumentStyleEngine {
                                     PseudoStyleKind::Marker => {
                                         resolved.marker = output.map(|output| output.pseudo)
                                     }
+                                    // Element::UpdateBackdropPseudoElement
+                                    // (element.cc:10641-10678).
+                                    PseudoStyleKind::Backdrop => {
+                                        resolved.backdrop = output.map(|output| output.pseudo)
+                                    }
                                     PseudoStyleKind::BeforeMarker
                                     | PseudoStyleKind::AfterMarker => {
                                         unreachable!(

@@ -157,7 +157,8 @@ pub fn ApplyDOMMutationInTurn(
         | DOMMutationType::kCreateFragment
         | DOMMutationType::kCloneNode
         | DOMMutationType::kImportNode
-        | DOMMutationType::kNotifyInlineStyleUnchanged => true,
+        | DOMMutationType::kNotifyInlineStyleUnchanged
+        | DOMMutationType::kSetDialogReturnValue => true,
         DOMMutationType::kSetTextContent => {
             let owner = owner.borrow();
             let tree = owner.GetDocument();

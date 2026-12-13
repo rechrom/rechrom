@@ -325,5 +325,31 @@ impl PersistentDocument {
         } else if let Some(style) = style.ComputedStyle() {
             self.BindDefaultMarker(parent, style);
         }
+        // Element::UpdateBackdropPseudoElement (element.cc:10641-10678) and
+        // SetAssociatedPseudoElement (element.cc:11001-11048): the ::backdrop
+        // PseudoElement exists while its originating element's style
+        // generates one (CanGeneratePseudoElement, element.cc:11516-11524).
+        self.BindGeneratedPseudoStyle(
+            parent,
+            PseudoId::kPseudoIdBackdrop,
+            style.backdrop.as_ref(),
+        );
+    }
+
+    /// ComputedStyle::IsRenderedInTopLayer (computed_style.cc:2967-2978,
+    /// OverlayProperty enabled): an element in the top layer whose `overlay`
+    /// is auto, or the ::backdrop of an element in the top layer. Such a box
+    /// is a child of the LayoutView (LayoutTreeBuilderForElement::
+    /// ParentLayoutObject, layout_tree_builder.cc:85-88).
+    pub fn IsRenderedInTopLayer(&self, node: usize) -> bool {
+        if let Some(facts) = self.PseudoElementFacts(node) {
+            return facts.pseudo_id == PseudoId::kPseudoIdBackdrop
+                && self.IsInTopLayer(facts.originating_element);
+        }
+        self.IsInTopLayer(node)
+            && self
+                .ResolvedStyleFor(node)
+                .and_then(|style| style.ComputedStyle())
+                .is_some_and(|style| style.Overlay() == style_values::EOverlay::kAuto)
     }
 }

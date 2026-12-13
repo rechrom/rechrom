@@ -341,8 +341,15 @@ impl DocumentEngine {
         }
     }
 
+    /// A scroll event, or another Document::EnqueueAnimationFrameEvent event
+    /// (the dialog close event), waits for the next animation frame's
+    /// ScriptedAnimationController::DispatchEvents.
     pub fn HasPendingScrollEvents(&self) -> bool {
         !self.scroll_event_targets.borrow().is_empty()
+            || self
+                .dom
+                .try_borrow()
+                .is_ok_and(|dom| dom.GetDocument().HasPendingAnimationFrameEvents())
     }
 
     pub fn TakePendingScrollEvents(&self) -> Vec<u64> {

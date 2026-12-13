@@ -25,6 +25,7 @@ pub(super) fn ResolvedStyleUsesViewportUnits(
             style.first_letter.as_ref(),
             style.placeholder.as_ref(),
             style.marker.as_ref(),
+            style.backdrop.as_ref(),
         ]
         .into_iter()
         .flatten()
@@ -143,6 +144,7 @@ pub(super) fn StyleImpact(
         (&old.after, &new.after),
         (&old.first_letter, &new.first_letter),
         (&old.placeholder, &new.placeholder),
+        (&old.backdrop, &new.backdrop),
     ] {
         match (old, new) {
             (None, None) => {}

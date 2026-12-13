@@ -171,7 +171,7 @@ fn main() {
         },
         Binding {
             interface: "HTMLDialogElement",
-            native: &["open", "showModal", "close"],
+            native: &["open", "returnValue", "showModal", "close"],
             host: &[],
         },
         Binding {

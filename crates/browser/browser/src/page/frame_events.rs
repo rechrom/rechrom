@@ -358,6 +358,11 @@ impl super::local_frame::FrameTree {
             // queue empties.
             let Some(window) = runtime.Window() else {
                 runtime.document.TakePendingScrollEvents();
+                runtime
+                    .document
+                    .borrow()
+                    .GetDocument()
+                    .TakePendingAnimationFrameEvents();
                 continue;
             };
             window.DispatchScrollEvents();

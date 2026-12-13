@@ -131,6 +131,7 @@ fn styles_equivalent(
         && optional_pseudo_equivalent(&a.first_letter, &b.first_letter)
         && optional_pseudo_equivalent(&a.placeholder, &b.placeholder)
         && optional_pseudo_equivalent(&a.marker, &b.marker)
+        && optional_pseudo_equivalent(&a.backdrop, &b.backdrop)
 }
 fn assert_full_recalc_equal(owner: &mut DOM) {
     let before: Vec<_> = (0..owner.GetDocument().NodeCount())
