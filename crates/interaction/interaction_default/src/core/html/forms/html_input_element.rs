@@ -254,6 +254,13 @@ impl<'a> HTMLInputElement<'a> {
         view.RunInputActivationBehavior(event, state);
     }
 
+    /// html_input_element.cc:1629-1631 `call_base_class_early`: a text
+    /// field's keydown or keypress runs the base (editing) default handler
+    /// before the input type's own key handling.
+    pub fn CallsBaseClassEarly(is_keyboard: bool, event: &DefaultEvent<'_>, is_text_field: bool) -> bool {
+        is_keyboard && is_text_field && (event.IsType("keydown") || event.IsType("keypress"))
+    }
+
     // Source: html_input_element.h:423-425; html_input_element.cc:1603-1701.
     // The disabled-control return (InputDisabledHandlerFix) is the class
     // dispatch's, before this runs.
@@ -282,10 +289,41 @@ impl<'a> HTMLInputElement<'a> {
             }
         }
 
-        // cc:1626-1634 calls TextControlElement::DefaultEventHandler early for
-        // a text field's keydown / keypress. Its body (HTMLFormControlElement /
-        // HTMLElement / Node defaults) is the Node default tail
-        // DefaultActions::DefaultEventHandler runs after this element's.
+        // cc:1626-1634: "Call the base event handler before any of our own
+        // event handling for almost all events in text fields. Makes editing
+        // keyboard handling take precedence over the keydown and keypress
+        // handling in this function." TextControlElement::DefaultEventHandler
+        // reaches Node::DefaultEventHandler (node.cc:3398-3413), whose
+        // keyboard half is EventHandler::DefaultKeyboardEventHandler -> Editor
+        // at the event's own target. DefaultActions::DefaultEventHandler skips
+        // its Node tail for these events (cc:1700 `!call_base_class_early`).
+        if Self::CallsBaseClassEarly(is_keyboard, event, self.IsTextField()) {
+            // Node::DefaultEventHandler acts only at the event's own target
+            // (node.cc `event.target() != this`), the same raw-target check
+            // as DefaultActions' Node tail.
+            let raw_target = event
+                .Native()
+                .borrow()
+                .BaseEvent()
+                .RawTarget()
+                .and_then(|target| {
+                    interaction_event_dispatch::core::dom::events::node_event_targets::HostTargetId(
+                        &target,
+                    )
+                });
+            if raw_target == Some(self.node) {
+                if let Some(keyboard) = event.Native().Typed::<
+                    interaction_event_dispatch::core::events::keyboard_event::KeyboardEvent,
+                >() {
+                    self.context
+                        .host
+                        .KeyboardEventDefaultHandler(&keyboard, self.node);
+                }
+            }
+            if event.DefaultHandled() {
+                return;
+            }
+        }
 
         if event.IsType("DOMActivate") {
             view.HandleDOMActivateEvent(event);

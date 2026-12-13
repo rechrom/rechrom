@@ -557,9 +557,10 @@ impl MouseInjection {
             })
             .transpose()?
             .unwrap_or(1);
-        if click_count > 2 {
-            return Err("clickCount must be 0, 1 or 2".into());
-        }
+        // Chromium's InputHandler::DispatchMouseEvent passes clickCount through
+        // unchanged (content/browser/devtools/protocol/input_handler.cc), so a
+        // triple click reaches SelectionController::HandleTripleClick.
+        let click_count = u32::try_from(click_count).map_err(|_| "clickCount is too large")?;
         Ok(Self {
             target_id,
             event_type: event_type.into(),

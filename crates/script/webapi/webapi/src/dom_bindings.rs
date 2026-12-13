@@ -67,6 +67,9 @@ pub use viewport_scroll::{ViewportScrollBehavior, ViewportScrollState};
 // The Page's observer targets door and the ResizeObserver step result
 // (`webapi_dom::observers`).
 pub use webapi_dom::doors::ObserverTargets;
+/// Range::GetBorderAndTextQuads' layout sources, which the Page's range
+/// geometry door answers.
+pub use webapi_dom::doors::RangeQuadSource;
 // The Document's parser door the script runner installs
 // (`DOMJavaScriptBindings::SetDocumentParser`).
 pub use webapi_dom::doors::DocumentParserDoor;

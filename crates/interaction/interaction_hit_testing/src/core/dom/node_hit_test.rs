@@ -33,6 +33,9 @@ pub trait SelectionStartNode {
     fn CanStartSelectionOverride(&self) -> dom::persistent_document::CanStartSelectionOverride;
     fn LockedAncestorPreventingPaint(&self) -> bool;
     fn IsEditable(&self) -> bool;
+    /// The node is an HTMLAnchorElementBase (<a>, <area>) whose IsLink() is
+    /// set: html_anchor_element.cc:295-299 overrides CanStartSelection.
+    fn IsLinkAnchorElement(&self) -> bool;
     fn LayoutSelectionStyle(&self) -> Option<(style_values::EUserSelect, style_values::EUserDrag)>;
     fn FlatTreeParentForSelection(&self) -> Option<Box<dyn SelectionStartNode + '_>>;
 }

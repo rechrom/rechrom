@@ -268,6 +268,14 @@ impl DOMJavaScriptBindings {
         let document = owner.GetDocument();
         let Some(index) = document.FindNodeById(receiver) else {
             drop(owner);
+            // Range.getClientRects / getBoundingClientRect: host members of
+            // the generated Range answered over the Page's range geometry
+            // door (range.cc:1681-1695).
+            if matches!(member, "getClientRects" | "getBoundingClientRect") {
+                if let Some(result) = self.RangeGeometryCall(receiver, member) {
+                    return result;
+                }
+            }
             // Operations of the generated Range interfaces, cloneRange and
             // createContextualFragment among them (`webapi_dom`).
             if let Some(result) =

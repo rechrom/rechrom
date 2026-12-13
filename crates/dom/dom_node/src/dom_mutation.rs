@@ -103,6 +103,11 @@ pub enum DOMMutationType {
     /// HTMLDialogElement::setReturnValue (html_dialog_element.h): the
     /// dialog `target_node_id`'s return_value_ becomes `utf16_value`.
     kSetDialogReturnValue,
+    /// Text::splitText (text.cc:118-163): `target_node_id` is the Text node,
+    /// `offset` the UTF-16 split offset and `child_node_id` the new Text
+    /// node's id (the document's next node id), inserted after the target
+    /// when it has a parent.
+    kSplitText,
 }
 
 /// One argument of the ParentNode / ChildNode insertion methods after its
@@ -379,6 +384,16 @@ pub(crate) fn ValidateDOMMutation(
                     kind: DOMExceptionKind::InvalidArgument,
                     message: "DOM attribute mutation name is empty",
                 });
+            }
+        }
+        DOMMutationType::kSplitText => {
+            if document.Node(target).Type() != DOMNodeType::kText
+                || mutation.child_node_id != document.NextNodeId()
+            {
+                return Err(crate::range::DOMRangeError::InvalidNodeType.into());
+            }
+            if mutation.offset > document.CharacterDataUTF16(target).len() {
+                return Err(crate::range::DOMRangeError::InvalidOffset.into());
             }
         }
         DOMMutationType::kReplaceCharacterData => {
@@ -961,6 +976,10 @@ pub fn TryApplyDOMMutations(
                     )?;
                 }
             }
+            DOMMutationType::kSplitText => {
+                let next = document.SplitText(target, mutation.offset)?;
+                debug_assert_eq!(document.Node(next).Id(), mutation.child_node_id);
+            }
             DOMMutationType::kDeleteRangeContents => {
                 document.DeleteRangeContents(
                     mutation.range.as_ref().expect("validated range mutation"),
@@ -1191,6 +1210,7 @@ pub fn DOMMutationTypeName(mutation_type: DOMMutationType) -> &'static str {
         DOMMutationType::kNotifyInlineStyleUnchanged => "notify-inline-style-unchanged",
         DOMMutationType::kCreateDocumentType => "create-document-type",
         DOMMutationType::kCreateXMLDocument => "create-xml-document",
+        DOMMutationType::kSplitText => "split-text",
     }
 }
 

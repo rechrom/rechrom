@@ -488,6 +488,15 @@ pub fn QuerySelectionGeometry(
                 fn IsEditable(&self) -> bool {
                     self.context.IsEditableNodeValue(&self.node)
                 }
+                // html_anchor_element.cc:295-299 (HTMLAnchorElementBase).
+                fn IsLinkAnchorElement(&self) -> bool {
+                    let document = self.context.document;
+                    document.FindNodeById(self.node).is_some_and(|index| {
+                        let node = document.Node(index);
+                        (node.IsHTMLElement("a") || node.IsHTMLElement("area"))
+                            && document.IsLinkForEditing(index)
+                    })
+                }
                 fn LayoutSelectionStyle(
                     &self,
                 ) -> Option<(style_values::EUserSelect, style_values::EUserDrag)> {

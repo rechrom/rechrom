@@ -1475,6 +1475,29 @@ impl TextImpl for NodeBinding<'_> {
         }
         Ok(DOMString::FromUnits(&units))
     }
+
+    // text.cc:118-163 Text::splitText: IndexSizeError past the length;
+    // otherwise the DOM splits the data at `offset` into a new Text node
+    // (the document's next node, [NewObject]) inserted after this one when
+    // it has a parent, updating live ranges (DidSplitTextNode).
+    fn splitText(&mut self, offset: u32) -> IDLResult<HostObjectRef> {
+        let length = self.CharacterDataUnits().len();
+        if offset as usize > length {
+            return Err(IDLException::DOM(
+                "IndexSizeError",
+                format!("The offset {offset} is larger than the Text node's length."),
+            ));
+        }
+        let id = self.document.NextNodeId();
+        self.Mutate(DOMMutation {
+            mutation_type: DOMMutationType::kSplitText,
+            target_node_id: self.receiver,
+            child_node_id: id,
+            offset: offset as usize,
+            ..Default::default()
+        });
+        Ok(HostObjectRef { id })
+    }
 }
 
 impl CDATASectionImpl for NodeBinding<'_> {}

@@ -59,15 +59,58 @@ fn Node(point: DOMBoundaryPoint) -> HostObjectRef {
     HostObjectRef { id: point.node_id }
 }
 
+/// cpp: dom_selection.cc:898-929 ShadowAdjustedNode / ShadowAdjustedOffset
+/// for the Window's Selection, whose tree scope is the Document: a position
+/// inside a shadow tree (a text control's inner editor, a UA or author
+/// shadow root) is retargeted to the shadow host's parent at the host's
+/// index (TreeScope::AncestorInThisScope, then ParentOrShadowHostNode and
+/// NodeIndex). A position already in the Document's scope is unchanged.
+fn ShadowAdjustedPoint(document: &Document, point: DOMBoundaryPoint) -> Option<DOMBoundaryPoint> {
+    let container = document.FindNodeById(point.node_id)?;
+    // TreeScope::AncestorInThisScope (tree_scope.cc): climb through the
+    // owner shadow hosts until the node is in the Document's tree scope.
+    let mut adjusted = container;
+    while document.IsInShadowTree(adjusted) {
+        adjusted = document.OwnerShadowHost(adjusted)?;
+    }
+    if adjusted == container {
+        return Some(point);
+    }
+    let parent = document.Node(adjusted).Parent()?;
+    let index = document
+        .Node(parent)
+        .Children()
+        .iter()
+        .position(|&child| child == adjusted)?;
+    Some(DOMBoundaryPoint {
+        node_id: document.Node(parent).Id(),
+        offset: index,
+    })
+}
+
 impl SelectionBinding<'_> {
     fn Read<R>(&self, read: impl FnOnce(&Document) -> R) -> R {
         read(self.owner.borrow().GetDocument())
     }
 
+    /// cpp: dom_selection.cc:687-706 CreateRangeFromSelectionEditor: the
+    /// FrameSelection's anchor and focus as the Document's Selection exposes
+    /// them, each shadow-adjusted into the Document's tree scope. `None` when
+    /// there is no selection or a point cannot be adjusted (crbug.com/595100).
+    fn AdjustedPoints(&self) -> Option<SelectionPoints> {
+        let selection = self.host.Read()?;
+        self.Read(|document| {
+            Some(SelectionPoints {
+                anchor: ShadowAdjustedPoint(document, selection.anchor)?,
+                focus: ShadowAdjustedPoint(document, selection.focus)?,
+            })
+        })
+    }
+
     /// DomSelection::PrimaryRangeOrNull / CreateRangeFromSelectionEditor:
     /// the selection's ordered range.
     fn PrimaryRange(&self) -> Option<DOMStaticRange> {
-        let selection = self.host.Read()?;
+        let selection = self.AdjustedPoints()?;
         self.Read(|document| {
             crate::range::OrderedStaticRange(document, selection.anchor, selection.focus).ok()
         })
@@ -154,25 +197,28 @@ impl SelectionBinding<'_> {
 impl SelectionImpl for SelectionBinding<'_> {
     // cpp: dom_selection.cc:110-152: the range's start or end, by
     // IsAnchorFirstInSelection.
+    // The range is built from the shadow-adjusted points
+    // (CreateRangeFromSelectionEditor), so its ends never name a node inside
+    // a shadow tree the Document's Selection cannot expose.
     fn anchorNode(&self) -> IDLResult<Option<HostObjectRef>> {
-        Ok(self.PrimaryRange().and(self.host.Read()).map(|s| Node(s.anchor)))
+        Ok(self.PrimaryRange().and(self.AdjustedPoints()).map(|s| Node(s.anchor)))
     }
 
     fn anchorOffset(&self) -> IDLResult<u32> {
         Ok(self
             .PrimaryRange()
-            .and(self.host.Read())
+            .and(self.AdjustedPoints())
             .map_or(0, |s| s.anchor.offset as u32))
     }
 
     fn focusNode(&self) -> IDLResult<Option<HostObjectRef>> {
-        Ok(self.PrimaryRange().and(self.host.Read()).map(|s| Node(s.focus)))
+        Ok(self.PrimaryRange().and(self.AdjustedPoints()).map(|s| Node(s.focus)))
     }
 
     fn focusOffset(&self) -> IDLResult<u32> {
         Ok(self
             .PrimaryRange()
-            .and(self.host.Read())
+            .and(self.AdjustedPoints())
             .map_or(0, |s| s.focus.offset as u32))
     }
 

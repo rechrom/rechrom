@@ -121,6 +121,42 @@ pub fn ElementGeometryCall(
     Some(value(HostValue::Object(wrapper)))
 }
 
+/// Range.getClientRects / getBoundingClientRect (range.cc:1681-1695,
+/// 1807-1833) on the live range `range`: the area's
+/// GetBorderAndTextQuads node walk, the Page's range geometry door (after
+/// Document::UpdateStyleAndLayout) for the quads, and a new DOMRectList /
+/// DOMRect wrapper. `None` for another member.
+pub fn RangeGeometryCall(
+    store: &impl DOMObjectStore,
+    document: &RefCell<DOM>,
+    read_range_geometry: Option<&mut crate::doors::ReadRangeGeometry>,
+    range: &dom::DOMRangeHandle,
+    member: &str,
+) -> Option<HostResult> {
+    if !matches!(member, "getClientRects" | "getBoundingClientRect") {
+        return None;
+    }
+    let sources = {
+        let owner = document.borrow();
+        let tree = owner.GetDocument();
+        tree.Range(range)
+            .map(|range| crate::range::BorderAndTextQuadSources(tree, range))
+            .unwrap_or_default()
+    };
+    // The door runs the lifecycle, which borrows the Document mutably: no
+    // Document borrow is held across it.
+    let rects = read_range_geometry
+        .map(|read| read(&sources))
+        .unwrap_or_default();
+    let object = if member == "getClientRects" {
+        geometry::RectList(rects)
+    } else {
+        geometry::BoundingRect(rects)
+    };
+    let wrapper = store.GeometryWrapper(object);
+    Some(value(HostValue::Object(wrapper)))
+}
+
 /// A used metric of an element (offset*, client*, scroll* sizes) from the
 /// Layout metric door (`geometry::UsedMetric`).
 pub fn UsedMetric(

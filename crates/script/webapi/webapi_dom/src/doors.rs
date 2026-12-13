@@ -19,6 +19,25 @@ pub type UpdateStyleForNode = Box<dyn FnMut(dom::Node)>;
 /// the element's border-box rects in CSS pixels, empty without a box.
 pub type ReadElementGeometry = Box<dyn FnMut(dom::Element) -> Vec<PaintRect>>;
 
+/// One node Range::GetBorderAndTextQuads (range.cc:1718-1805) asks Layout
+/// for, in the range's tree order. The DOM walk choosing them is the area's
+/// (`range::BorderAndTextQuadSources`); the quads are the Page's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RangeQuadSource {
+    /// A wholly selected element: LayoutObject::AbsoluteQuads, adjusted by
+    /// Document::AdjustQuadsForScrollAndAbsoluteZoom.
+    Element(u64),
+    /// A Text node's characters `[start, end)` (`end` is `u32::MAX` past a
+    /// node the range ends after): ComputeTextQuads over its LayoutText,
+    /// including the ::first-letter part.
+    Text { node_id: u64, start: u32, end: u32 },
+}
+
+/// Range::getClientRects / BoundingRect (range.cc:1681-1695,1807-1833):
+/// Document::UpdateStyleAndLayout, then each source's quads, in order, as
+/// their bounding boxes (DOMRectList's DOMRect::FromRectF(quad.BoundingBox())).
+pub type ReadRangeGeometry = Box<dyn FnMut(&[RangeQuadSource]) -> Vec<PaintRect>>;
+
 /// Document::UpdateStyleAndLayoutForNode, then one used layout metric of
 /// the element (offsetWidth, clientHeight, scrollWidth, borderBoxWidth,
 /// contentHeight, ...). `None` means the metric is not applicable (for

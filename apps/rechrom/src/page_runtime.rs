@@ -3170,7 +3170,17 @@ fn run_document(
                 queued_at,
                 samples,
             }) => {
-                if page.CurrentFrame().is_none() {
+                // WidgetInputHandlerManager::HandleInputEvent
+                // (widget_input_handler_manager.cc:686-695) suppresses input
+                // only while the widget defers its main frame / commits, i.e.
+                // before the Document's first frame. CurrentFrame() is also
+                // None while a DOM or style change has invalidated the
+                // resident layout result; dropping input then lost the
+                // keypress following a keydown (contenteditable Enter) and the
+                // keyup following an edit. Page::Dispatch completes the
+                // lifecycle before hit testing, as Blink's EventHandler runs
+                // UpdateStyleAndLayout on demand.
+                if !page.HasPresentedFrame() {
                     if matches!(&input,InputEvent::Mouse(e) if e.r#type==MouseEventType::kDown) {
                         press_discarded = true;
                     }

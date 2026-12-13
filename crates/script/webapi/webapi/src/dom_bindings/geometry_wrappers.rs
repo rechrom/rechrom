@@ -36,4 +36,17 @@ impl DOMJavaScriptBindings {
     pub(super) fn ElementGeometryCall(&mut self, receiver: HostObjectId, member: &str) -> Option<HostResult> {
         geometry::ElementGeometryCall(&*self.native_store, &self.document, self.services.host.read_geometry.as_mut(), receiver, member)
     }
+
+    /// Range.getClientRects / getBoundingClientRect (host members of the
+    /// generated Range): `None` when `receiver` is not a live Range.
+    pub(super) fn RangeGeometryCall(&mut self, receiver: HostObjectId, member: &str) -> Option<HostResult> {
+        let range = self.DOMArea().NativeRange(receiver)?.0.clone();
+        geometry::RangeGeometryCall(
+            &*self.native_store,
+            &self.document,
+            self.services.host.read_range_geometry.as_mut(),
+            &range,
+            member,
+        )
+    }
 }

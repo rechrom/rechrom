@@ -118,6 +118,9 @@ pub struct DOMBindingsHost {
     /// The DOM area's geometry doors (`webapi_dom::doors`): Page runs
     /// UpdateStyleAndLayoutForNode and answers with foundation values.
     pub read_geometry: Option<webapi_dom::doors::ReadElementGeometry>,
+    /// Range::getClientRects / BoundingRect: Page runs
+    /// Document::UpdateStyleAndLayout and answers each source's quads.
+    pub read_range_geometry: Option<webapi_dom::doors::ReadRangeGeometry>,
     pub write_scroll: Option<webapi_dom::doors::WriteElementScroll>,
     /// The Document's observer targets and IntersectionObserver
     /// environment (`webapi_dom::observers`), bound to the Window store's

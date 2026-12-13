@@ -231,6 +231,52 @@ pub(super) fn FrameWindowDOMHost(
                 )
             })
         }),
+        // Range::getClientRects / BoundingRect (range.cc:1681-1695,
+        // 1807-1833): Document::UpdateStyleAndLayout(kJavaScript), then
+        // GetBorderAndTextQuads over the sources the DOM area walked: an
+        // element's LayoutObject::AbsoluteQuads, a Text node's
+        // ComputeTextQuads, each adjusted by Document::
+        // AdjustQuadsForScrollAndAbsoluteZoom, as bounding boxes.
+        read_range_geometry: Some({
+            let doc = doc.clone();
+            Box::new(move |sources: &[webapi::dom_bindings::RangeQuadSource]| {
+                let lifecycle = doc.document.borrow().GetDocument().Lifecycle().clone();
+                lifecycle.UpdateStyleAndLayout();
+                let standardized_browser_zoom = doc
+                    .document
+                    .borrow()
+                    .GetDocument()
+                    .StandardizedBrowserZoomEnabled();
+                let _document_lease = LeaseLayoutDocument(&doc.document);
+                let layout = doc.layout.borrow();
+                let Some(output) = layout.Query().Output() else {
+                    return Vec::new();
+                };
+                let mut rects = Vec::new();
+                for source in sources {
+                    let quads = match *source {
+                        webapi::dom_bindings::RangeQuadSource::Element(id) => output
+                            .Node(id)
+                            .map(|node| node.RangeElementQuads(true, standardized_browser_zoom)),
+                        webapi::dom_bindings::RangeQuadSource::Text { node_id, start, end } => output
+                            .Node(node_id)
+                            .map(|node| {
+                                node.RangeTextQuads(start, end, true, standardized_browser_zoom)
+                            }),
+                    };
+                    rects.extend(quads.into_iter().flatten().map(|quad| {
+                        let bounds = quad.BoundingBox();
+                        paint::artifact::PaintRect {
+                            x: bounds.x() as f64,
+                            y: bounds.y() as f64,
+                            width: bounds.width() as f64,
+                            height: bounds.height() as f64,
+                        }
+                    }));
+                }
+                rects
+            })
+        }),
         read_geometry: Some(Box::new(move |element: dom::Element| {
             let id = element.Id();
             if !UpdateStyleAndLayoutForNode(&doc, id) {
