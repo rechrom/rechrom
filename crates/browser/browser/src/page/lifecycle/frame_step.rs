@@ -524,6 +524,7 @@ impl PageState {
             if lifecycle.GetState() == LifecycleState::StyleClean {
                 lifecycle.AdvanceTo(LifecycleState::LayoutClean);
             }
+            self.ClearFocusedElementIfNeeded(frame);
             return Some(false);
         }
         let (updated, laid_out) = self.UpdateFrameLayout(frame, doc, purpose);
@@ -533,7 +534,17 @@ impl PageState {
             // inputs keeps the geometry a measurement already read.
             doc.view.revision.set(doc.view.revision.get().wrapping_add(1));
         }
+        self.ClearFocusedElementIfNeeded(frame);
         Some(updated)
+    }
+
+    /// LocalFrameView::UpdateStyleAndLayout's tail (local_frame_view.cc:
+    /// 3510-3514): "Once all of the layout is finished, update the focused
+    /// element": Document::ClearFocusedElementIfNeeded of `frame`'s
+    /// Document, which Interaction's Document focus owner answers.
+    fn ClearFocusedElementIfNeeded(&self, frame: &LocalFrame) {
+        self.interaction_engine
+            .ClearFocusedElementIfNeeded(frame.state.Identity());
     }
 
     /// LocalFrameView::UpdateStyleAndLayoutIfNeededRecursive from the local

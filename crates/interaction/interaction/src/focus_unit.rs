@@ -216,6 +216,20 @@ impl LocalFrameFocusClient for FrameFocusLeaves {
     fn HandleInterestForHoverOrFocus(&self, _: u64, _: bool) {
         // InterestTargetController is not enabled by this embedding.
     }
+    /// Document::SetFocusedElement's clear_focused_element_timer_.Stop()
+    /// (document.cc:5900): the posted one-shot is cancelled.
+    fn StopClearFocusedElementTimer(&self) {
+        let Some(units) = self.units.upgrade() else {
+            return;
+        };
+        let Some(handle) = units.focus.clear_focused_element_timer.take() else {
+            return;
+        };
+        let clients = units.frame_clients.borrow().clone();
+        if let Some(clients) = clients {
+            clients.scheduler.CancelTask(self.frame, handle);
+        }
+    }
     /// Document::NotifyFocusedElementChanged's Page half: the
     /// ValidationMessageClient (DidChangeFocusTo), the frame's repaint and
     /// ChromeClient::FocusedElementChanged with the frame it happened in.
@@ -499,6 +513,9 @@ pub(crate) struct FrameFocus {
     page_frames: RefCell<PageFrames>,
     /// FrameSelection's focus owner (the FrameSelection keeps it weakly).
     selection_focus: RefCell<Option<Rc<SelectionFocusActions>>>,
+    /// Document::clear_focused_element_timer_ (document.cc:995-998): the
+    /// handle of the posted one-shot while it is active.
+    pub(crate) clear_focused_element_timer: std::cell::Cell<Option<crate::frame_host::FrameTaskHandle>>,
 }
 
 impl FrameFocus {
@@ -536,6 +553,9 @@ impl FrameFocus {
         *self.document_focus.borrow_mut() = None;
         *self.focus_navigation.borrow_mut() = None;
         *self.selection_focus.borrow_mut() = None;
+        // The previous Document's timer died with it (its task runner's
+        // tasks are discarded with the Document).
+        self.clear_focused_element_timer.set(None);
     }
 
     /// `BindFrameFocus`: the new Document's owners, built once.

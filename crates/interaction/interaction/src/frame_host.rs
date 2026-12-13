@@ -60,6 +60,10 @@ pub enum FrameTask {
     /// Scrollbar autoscroll, Mac animation and overlay-fade timers (back as
     /// `InteractionMutation::ScrollbarTimer`).
     ScrollbarTimer(crate::scrolling_unit::pointer_scroll_controls::ScrollbarTimerTask),
+    /// Document::ClearFocusedElementTimerFired (document.cc:3216-3221), the
+    /// one-shot clear_focused_element_timer_ Document::
+    /// ClearFocusedElementIfNeeded started (document.cc:3207-3214).
+    ClearFocusedElementTimer,
 
     /// A task run as posted (select restore, delayed anchor navigation).
     Closure(Box<dyn FnOnce()>),

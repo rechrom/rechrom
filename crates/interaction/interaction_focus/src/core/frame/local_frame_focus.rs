@@ -54,6 +54,10 @@ pub trait LocalFrameFocusClient {
     fn StopAutoscroll(&self, scope: &FocusDispatchScope<'_>);
     /// InterestTargetController::HandleInterestForHoverOrFocus.
     fn HandleInterestForHoverOrFocus(&self, node_id: u64, focused: bool);
+    /// Document::clear_focused_element_timer_.Stop() (document.cc:5900):
+    /// the timer's task is posted on the frame's task runner, which the
+    /// facade owns.
+    fn StopClearFocusedElementTimer(&self);
     /// ChromeClient::FocusedElementChanged and the Page's focus-dependent
     /// owners (ValidationMessageClient::DidChangeFocusTo, the frame's
     /// repaint) after Document::SetFocusedElement.
@@ -196,10 +200,12 @@ impl LocalFrameFocus {
         Some((controller, frame, element))
     }
 
-    /// Document::clear_focused_element_timer_.Stop(). The translated
-    /// Document never schedules the deferred clear (ClearFocusedElementSoon
-    /// is not reached by this embedding), so there is no running timer.
-    pub fn StopClearFocusedElementTimer(&self) {}
+    /// Document::clear_focused_element_timer_.Stop() (document.cc:5900):
+    /// the one-shot Document::ClearFocusedElementIfNeeded posted on the
+    /// frame's kInternalUserInteraction task runner.
+    pub fn StopClearFocusedElementTimer(&self) {
+        self.client.StopClearFocusedElementTimer()
+    }
 
     /// Document::GetFrame() != nullptr: the Document is its frame's active
     /// Document.

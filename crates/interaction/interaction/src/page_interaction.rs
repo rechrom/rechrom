@@ -129,6 +129,49 @@ impl<'listener> Interaction<'listener> {
             .scheduler
             .PostTask(frame, task_type, crate::frame_host::FrameTask::Closure(task), delay)
     }
+    /// Document::ClearFocusedElementIfNeeded (document.cc:3207-3214), which
+    /// LocalFrameView::UpdateStyleAndLayout runs once all layout is finished
+    /// (local_frame_view.cc:3510-3514): a focused element that stopped
+    /// being focusable (display:none, visibility, inert, disabled) starts
+    /// the Document's one-shot clear_focused_element_timer_ on its
+    /// kInternalUserInteraction task runner, unless it is already active.
+    pub(crate) fn ClearFocusedElementIfNeeded(&self) {
+        let focus = &self.stages.units.focus;
+        if focus.clear_focused_element_timer.get().is_some() {
+            return;
+        }
+        let Some(document_focus) = focus.DocumentFocus() else {
+            return;
+        };
+        if !document_focus.FocusedElementIsUnfocusableWithoutUpdate() {
+            return;
+        }
+        let (Some(host), Some(clients)) = (self.FrameHost(), self.FrameClients()) else {
+            return;
+        };
+        if let Ok(handle) = clients.scheduler.PostTask(
+            host.frame,
+            crate::frame_host::FrameTaskType::InternalUserInteraction,
+            crate::frame_host::FrameTask::ClearFocusedElementTimer,
+            std::time::Duration::ZERO,
+        ) {
+            focus.clear_focused_element_timer.set(Some(handle));
+        }
+    }
+    /// Document::ClearFocusedElementTimerFired (document.cc:3216-3221):
+    /// UpdateStyleAndLayoutTree, then focused_element_->blur() when the
+    /// focused element is still not focusable (Element::blur, the same entry
+    /// as script's blur(), in this task's ScriptState).
+    fn ClearFocusedElementTimerFired(&self, document: &InteractionDocument) {
+        let focus = &self.stages.units.focus;
+        focus.clear_focused_element_timer.set(None);
+        let Some(document_focus) = focus.DocumentFocus() else {
+            return;
+        };
+        if let Some(focused) = document_focus.UnfocusableFocusedElement() {
+            self.FocusElementFromScript(document, focused, false);
+        }
+    }
     /// TaskHandle::Cancel of a task posted with [`Self::PostCancellableTask`].
     pub fn CancelTask(&self, handle: crate::frame_host::FrameTaskHandle) {
         let (Some(host), Some(clients)) = (self.FrameHost(), self.FrameClients()) else {
@@ -315,6 +358,10 @@ impl<'listener> Interaction<'listener> {
                         .RunScrollbarTimerTask(task)
                         .map(done)
                         .map_err(|error| source_error(error.to_string())),
+                    crate::frame_host::FrameTask::ClearFocusedElementTimer => {
+                        self.ClearFocusedElementTimerFired(document);
+                        Ok(InteractionResult::default())
+                    }
                     crate::frame_host::FrameTask::Closure(task) => {
                         task();
                         Ok(InteractionResult::default())

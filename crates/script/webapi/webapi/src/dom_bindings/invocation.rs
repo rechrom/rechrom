@@ -547,6 +547,35 @@ impl DOMJavaScriptBindings {
                 HostResult::default()
             }));
         }
+        // TextControlElement::select (text_control_element.cc:346-354), the
+        // select() of HTMLInputElement and HTMLTextAreaElement:
+        // setSelectionRangeForBinding(0, max), then Element::Focus with
+        // FocusType::kScript on the frame's FocusController in this call's
+        // ScriptState (its focus listeners run), whose selection restore
+        // keeps the range just set (RestoreCachedSelection).
+        if call.operation == HostOperation::kCall
+            && member == "select"
+            && (self.ImplementsDOMInterface(id, "HTMLInputElement")
+                || self.ImplementsDOMInterface(id, "HTMLTextAreaElement"))
+        {
+            let store = self.native_store.clone();
+            let host = self.TextControlSelectionHost();
+            return Some(Box::new(move |runtime| {
+                let result = webapi_html::text_control_selection::Run(
+                    webapi_html::text_control_selection::SelectionRequest::Select,
+                    id,
+                    &|id| host.as_ref().and_then(|host| (host.read)(id)),
+                    &|id, start, end, backward| {
+                        host.as_ref()
+                            .is_some_and(|host| (host.write)(id, start, end, backward))
+                    },
+                );
+                store.WithFrameInteraction(runtime, None, |engine, document| {
+                    engine.FocusElementFromScript(document, id, true)
+                });
+                result
+            }));
+        }
         // HTMLElement::click (html_element.cc:3689-3695, a host member of the
         // generated HTMLElement): DispatchSimulatedClick(nullptr,
         // kFromScript) through the frame's event dispatcher.

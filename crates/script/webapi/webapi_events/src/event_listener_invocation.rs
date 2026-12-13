@@ -146,6 +146,12 @@ impl JSListenerInvocation for Invocation<'_, '_> {
                 &[self.argument.clone()],
             )
         };
+        // The listener's callback ran through V8ScriptRunner::CallFunction,
+        // whose V8RunMicrotasksScope runs the microtasks it queued when it
+        // was the outermost script entry (v8_script_runner.cc:811-850): a
+        // listener of a user-input event sees its promise jobs (a framework's
+        // DOM update) done before the next listener and the default action.
+        self.runtime.borrow_mut().RunMicrotasksAfterOutermostCallback();
         if let Some(error) = result.thrown {
             let mut runtime = self.runtime.borrow_mut();
             (self.report_error.borrow_mut())(&mut **runtime, &error);
