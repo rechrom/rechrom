@@ -1,4 +1,27 @@
-use std::{io, path::Path};
+use std::{
+    io,
+    path::Path,
+    sync::atomic::{AtomicU8, Ordering},
+};
+
+// The process command line's smooth-scrolling switches, read as Chromium's
+// browser reads base::CommandLine::ForCurrentProcess() when it computes each
+// WebContents' WebPreferences.
+const SMOOTH_SCROLLING_DEFAULT: u8 = 0;
+const SMOOTH_SCROLLING_ENABLE: u8 = 1;
+const SMOOTH_SCROLLING_DISABLE: u8 = 2;
+static SMOOTH_SCROLLING: AtomicU8 = AtomicU8::new(SMOOTH_SCROLLING_DEFAULT);
+
+/// WebPreferences::enable_scroll_animator (Settings::ScrollAnimatorEnabled),
+/// web_contents_impl.cc:3955-3958:
+/// `HasSwitch(kEnableSmoothScrolling) || (!HasSwitch(kDisableSmoothScrolling)
+/// && gfx::Animation::ScrollAnimationsEnabledBySystem())`.
+/// TODO: the system half (animation_win.cc:19-43 SPI_GETCLIENTAREAANIMATION,
+/// animation_mac.mm:20-32 NSScrollAnimationEnabled, animation_linux.cc:28-30)
+/// is not queried yet; without a switch the embedding keeps animating.
+pub(crate) fn scroll_animator_enabled() -> bool {
+    SMOOTH_SCROLLING.load(Ordering::Relaxed) != SMOOTH_SCROLLING_DISABLE
+}
 
 pub struct Options {
     pub address: String,
@@ -38,6 +61,7 @@ impl Options {
                         --headless renders without a display server or native window (default DPR 1).\n\
                         --force-device-scale-factor N sets headless DPR (0.25..4).\n\
                         --force-prefers-reduced-motion exposes the reduced-motion accessibility preference.\n\
+                        --disable-smooth-scrolling / --enable-smooth-scrolling turn animated user scrolls off / on.\n\
                         With --headless, --width and --height are the page viewport in CSS pixels.\n\
                         --exit-after SECONDS stops the browser after a timed smoke run.");
                     return Ok(None);
@@ -53,6 +77,14 @@ impl Options {
                     options.device_scale_factor = parse_number(args.next(), "device scale factor")?
                 }
                 "--force-prefers-reduced-motion" => options.prefers_reduced_motion = true,
+                "--enable-smooth-scrolling" => {
+                    SMOOTH_SCROLLING.store(SMOOTH_SCROLLING_ENABLE, Ordering::Relaxed)
+                }
+                "--disable-smooth-scrolling" => {
+                    if SMOOTH_SCROLLING.load(Ordering::Relaxed) != SMOOTH_SCROLLING_ENABLE {
+                        SMOOTH_SCROLLING.store(SMOOTH_SCROLLING_DISABLE, Ordering::Relaxed)
+                    }
+                }
                 "--devtools-port" => {
                     options.devtools_port = parse_number(args.next(), "devtools-port")?
                 }

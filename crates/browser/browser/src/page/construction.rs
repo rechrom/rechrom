@@ -199,6 +199,7 @@ impl PageState {
                 // settings, not Document state; navigation keeps the live
                 // values.
                 interaction_text_settings: RefCell::new(None),
+                scroll_animator_enabled: Cell::new(true),
             },
             interaction_engine,
             paint_engine: RefCell::new(paint_engine),

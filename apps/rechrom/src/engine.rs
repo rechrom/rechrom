@@ -396,6 +396,43 @@ pub fn spawn(
     )
 }
 
+/// The web scrollbar theme Blink selects on this platform
+/// (ScrollbarTheme::NativeTheme, scrollbar_theme_aura.cc:109-120).
+///
+/// Windows and Linux: IsFluentScrollbarEnabled() is true
+/// (native_theme_features.cc:68-75) and kOverlayScrollbar is disabled by
+/// default there (native_theme_features.cc:19-26, 81-89), so the theme is a
+/// classic, non-overlay ScrollbarThemeFluent whose scrollbars take layout
+/// space: thickness = the Fluent track part width, kScrollbarThickness 15
+/// (scrollbar_theme_fluent.cc:55-60, native_theme_fluent.h:35), times
+/// Proportion 2/3 for `scrollbar-width: thin` (scrollbar_theme_aura.cc:61-62,
+/// 448-454); MinimumThumbLength is the thumb part length, 17
+/// (scrollbar_theme_aura.cc:192-204, native_theme_fluent.cc:79-81); it has
+/// arrow buttons and is not a solid-color theme.
+/// TODO: Fluent's 18 px button length (native_theme_fluent.h:39), thumb
+/// inset/radius and ColorProvider colors are not carried by
+/// ScrollbarThemeMetrics yet; buttons stay square and colors the defaults.
+///
+/// macOS keeps the established ScrollbarThemeMac metrics.
+fn configure_platform_scrollbar_theme(metrics: &mut layout::values::ScrollbarThemeMetrics) {
+    #[cfg(not(target_os = "macos"))]
+    {
+        const FLUENT_SCROLLBAR_THICKNESS: i32 = 15;
+        *metrics = layout::values::ScrollbarThemeMetrics {
+            auto_thickness: FLUENT_SCROLLBAR_THICKNESS,
+            thin_thickness: (FLUENT_SCROLLBAR_THICKNESS as f32 * 2.0 / 3.0).round() as i32,
+            minimum_thumb_length: 17,
+            has_buttons: true,
+            uses_overlay_scrollbars: false,
+            is_solid_color: false,
+            uses_macos_painted_scrollbars: false,
+            ..layout::values::ScrollbarThemeMetrics::default()
+        };
+    }
+    #[cfg(target_os = "macos")]
+    let _ = metrics;
+}
+
 fn configure_scrollbar_mode(
     metrics: &mut layout::values::ScrollbarThemeMetrics,
     mode: Option<&str>,
@@ -446,7 +483,13 @@ pub(crate) fn create_document(
         font_backend_factory,
     );
     // The host selects a theme; pure layout receives only immutable metrics.
-    // Leave the established overlay default unchanged unless explicitly asked.
+    // The platform's web theme first, then an explicit overlay override.
+    configure_platform_scrollbar_theme(
+        host.environment
+            .scrollbar_theme
+            .as_mut()
+            .expect("browser scrollbar metrics"),
+    );
     let scrollbar_mode = std::env::var("RECHROM_SCROLLBAR_MODE")
         .map(Some)
         .or_else(|error| match error {
@@ -509,6 +552,10 @@ pub(crate) fn create_document(
         page.Apply(browser::page::PageHostInput::TemporalInputLocale(locale.clone())).expect("page host input");
     }
     page.Apply(browser::page::PageHostInput::KillRing(Rc::new(crate::native_kill_ring::NativeKillRing))).expect("page host input");
+    page.Apply(browser::page::PageHostInput::ScrollAnimatorEnabled(
+        crate::options::scroll_animator_enabled(),
+    ))
+    .expect("page host input");
     if scripting && std::env::var("RECHROM_DIAGNOSTIC_READ_AHEAD").as_deref() == Ok("1") {
         page.EnableDiagnosticReadAhead(scripting);
     }

@@ -138,6 +138,22 @@ impl ScrollbarCanvas {
         self.pixel_size.width().max(0) as usize * 4
     }
 
+    /// Fills the whole part bitmap with `color`, premultiplied into the
+    /// canvas' native BGRA order.
+    fn FillSolid(&mut self, color: Color4f) {
+        let alpha = color.alpha.clamp(0.0, 1.0);
+        let channel = |value: f32| (value.clamp(0.0, 1.0) * alpha * 255.0).round() as u8;
+        let pixel = [
+            channel(color.blue),
+            channel(color.green),
+            channel(color.red),
+            (alpha * 255.0).round() as u8,
+        ];
+        for target in self.pixels.chunks_exact_mut(4) {
+            target.copy_from_slice(&pixel);
+        }
+    }
+
     // Source: ui/native_theme/native_theme_mac.mm:142-181. Coverage sampling
     // stands in for Skia's antialiasing while retaining the same rounded bounds.
     fn DrawMacScrollbarThumb(
@@ -291,6 +307,13 @@ impl ScrollbarContract<ScrollbarCanvas> for Scrollbar {
                 self.left_side_vertical,
                 self.painted_thumb_width,
             );
+        } else if !self.is_solid_color {
+            // ScrollbarThemeAura::PaintThumb (scrollbar_theme_aura.cc, also
+            // ScrollbarThemeFluent's): the WebThemeEngine thumb part over the
+            // thumb rect. Rechrom's non-mac web theme carries that part as
+            // the theme's thumb color, as the non-composited
+            // ScrollableAreaPainter records it.
+            canvas.FillSolid(self.thumb_color);
         }
         // scrollbar_layer_delegate.cc:205-216.
         self.thumb_needs_repaint = false;

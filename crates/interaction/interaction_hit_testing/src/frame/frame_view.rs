@@ -113,6 +113,9 @@ pub struct PageViewState {
     /// ChromeClient can schedule an animation frame (a BeginFrame source is
     /// attached to the local root's widget).
     pub has_begin_frame_source: bool,
+    /// Page::GetSettings's Settings::GetScrollAnimatorEnabled (WebPreferences
+    /// enable_scroll_animator; settings.json5 initial true).
+    pub scroll_animator_enabled: bool,
     /// WebViewClient::AcceptsLoadDrops.
     pub accepts_load_drops: bool,
     /// The local root widget's screen placement, when known.
@@ -147,6 +150,7 @@ impl Default for PageViewState {
             visual_viewport_size: ::gfx::Size::default(),
             page_focused: false,
             has_begin_frame_source: false,
+            scroll_animator_enabled: true,
             accepts_load_drops: false,
             widget_screen: None,
             widget_viewport_size: ::gfx::Size::default(),
