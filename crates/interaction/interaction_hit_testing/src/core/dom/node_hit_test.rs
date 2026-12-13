@@ -29,6 +29,9 @@ pub fn EnclosingLinkEventParentOrSelf(
 pub trait SelectionStartNode {
     fn LockedAncestorPreventingPaint(&self) -> bool;
     fn IsEditable(&self) -> bool;
+    /// The node is an HTMLAnchorElementBase (<a>, <area>) whose IsLink() is
+    /// set: html_anchor_element.cc:295-299 overrides CanStartSelection.
+    fn IsLinkAnchorElement(&self) -> bool;
     fn LayoutSelectionStyle(&self) -> Option<(style_values::EUserSelect, style_values::EUserDrag)>;
     fn FlatTreeParentForSelection(&self) -> Option<Box<dyn SelectionStartNode + '_>>;
 }
@@ -46,6 +49,12 @@ pub fn CanStartSelection(
 /// ancestor style-tree barrier. This is also the continuation of the ordinary
 /// entry above; selection policy remains in one source implementation.
 pub fn CanStartSelectionAfterLayoutTreeUpdate(node: &dyn SelectionStartNode) -> bool {
+    // html_anchor_element.cc:295-299 HTMLAnchorElementBase::CanStartSelection:
+    // a link starts a selection only when it is editable, so a press on
+    // link text (whose parent walk reaches the link) places no caret.
+    if node.IsLinkAnchorElement() {
+        return node.IsEditable();
+    }
     if node.IsEditable() {
         return true;
     }
