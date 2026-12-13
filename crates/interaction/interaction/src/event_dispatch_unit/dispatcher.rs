@@ -231,9 +231,28 @@ impl MouseViewGeometry for PageMouseViewGeometry {
 /// geometry never escapes this synchronous transaction.
 struct PageWheelDocumentQuery<'scope, 'listener, 'frame, 'fragment> {
     dispatcher: &'scope EventDispatcher<'listener, 'frame>,
-    fragments: ResidentFragmentSource<'fragment>,
+    /// The resident fragments the local root's input lends; a child frame's
+    /// wheel input hit tests its own LayoutView through its FrameHost.
+    fragments: Option<ResidentFragmentSource<'fragment>>,
     error: Cell<Option<interaction_hit_testing::resident::ResidentCursorGeometryError>>,
 }
+
+/// One routing request of a frame's MouseWheelEventManager to the child
+/// LocalFrame a wheel target owns (mouse_wheel_event_manager.cc:81-85,
+/// 167-171): handle the event there, or clear its wheel target.
+pub(crate) enum SubframeWheelRequest<'a> {
+    HandleWheelEvent(&'a WebMouseWheelEvent),
+    ClearWheelTarget,
+}
+/// EventHandlingUtil::SubframeForTargetNode of a frame's wheel target and the
+/// request on that subframe's EventHandler; None when the target owns no
+/// local child frame.
+pub(crate) type SubframeWheelRouting<'a> = dyn Fn(
+        &EventTargetRef,
+        SubframeWheelRequest<'_>,
+    ) -> Option<
+        interaction_event_dispatch::public::platform::web_input_event_result::WebInputEventResult,
+    > + 'a;
 
 impl PageWheelDocumentQuery<'_, '_, '_, '_> {
     fn FrameGeometry(&self) -> Option<MouseFrameGeometryRef> {
@@ -285,10 +304,13 @@ impl PageWheelDocumentQuery<'_, '_, '_, '_> {
             x: location.Point().left.ToDouble() / zoom,
             y: location.Point().top.ToDouble() / zoom,
         };
+        let Some(fragments) = self.fragments else {
+            return self.HitTestFrameView(point);
+        };
         let owner = self.dispatcher.document.borrow();
         let document = owner.GetDocument();
         let hit =
-            match ResidentWheelHitTest(document, self.fragments, point)
+            match ResidentWheelHitTest(document, fragments, point)
             {
                 Ok(hit) => hit,
                 Err(error) => {
@@ -308,6 +330,52 @@ impl PageWheelDocumentQuery<'_, '_, '_, '_> {
                     .map(|index| self.dispatcher.targets.Target(document.NodeHandle(index)))
             }),
             over_scrollbar: hit.as_ref().is_some_and(|hit| hit.overflow_controls),
+        }
+    }
+
+    /// A child frame's LayoutView::HitTest (mouse_wheel_event_manager.cc:
+    /// 140-143): the frame's PrePaintClean lifecycle, then the same resident
+    /// point query over the fragments its own view lends.
+    fn HitTestFrameView(&self, point: Offset) -> WheelHitTestResult {
+        let none = WheelHitTestResult {
+            inner_node: None,
+            over_scrollbar: false,
+        };
+        let Some(host) = self.dispatcher.units.frame_host.borrow().clone() else {
+            return none;
+        };
+        if host
+            .UpdateLifecycle(interaction_hit_testing::frame::LifecycleTarget::PrePaintClean)
+            .is_err()
+        {
+            return none;
+        }
+        let targets = &self.dispatcher.targets;
+        let read = host.ReadView(|view| {
+            let retained = view.LayoutResult()?;
+            let cursor = layout::result::PaintFragmentCursor::TryFromHandle(retained.Handle())?;
+            let document = view.dom.GetDocument();
+            let hit = ResidentWheelHitTest(
+                document,
+                ResidentFragmentSource::new(cursor, view.paths),
+                point,
+            );
+            Some(hit.map(|hit| WheelHitTestResult {
+                inner_node: hit.as_ref().and_then(|hit| {
+                    document
+                        .FindNodeById(hit.node_id)
+                        .map(|index| targets.Target(document.NodeHandle(index)))
+                }),
+                over_scrollbar: hit.as_ref().is_some_and(|hit| hit.overflow_controls),
+            }))
+        });
+        match read {
+            Ok(Some(Ok(result))) => result,
+            Ok(Some(Err(error))) => {
+                self.error.set(Some(error));
+                none
+            }
+            Ok(None) | Err(_) => none,
         }
     }
 }
@@ -335,6 +403,7 @@ impl PageWheelFrameView {
 struct PageWheelTargetQuery<'scope, 'listener, 'frame, 'fragment> {
     document: PageWheelDocumentQuery<'scope, 'listener, 'frame, 'fragment>,
     view: PageWheelFrameView,
+    subframes: &'scope SubframeWheelRouting<'scope>,
     result: Cell<Option<DispatchEventResult>>,
 }
 
@@ -395,6 +464,19 @@ impl WheelTargetQuery for PageWheelTargetQuery<'_, '_, '_, '_> {
             ports::DispatchCanonicalWithResult(self.document.dispatcher, event.clone(), target);
         self.result.set(Some(result));
         native
+    }
+
+    fn HandleSubframeWheelEvent(
+        &self,
+        target: &EventTargetRef,
+        event: &WebMouseWheelEvent,
+    ) -> Option<interaction_event_dispatch::public::platform::web_input_event_result::WebInputEventResult>
+    {
+        (self.subframes)(target, SubframeWheelRequest::HandleWheelEvent(event))
+    }
+
+    fn ClearSubframeWheelTarget(&self, target: &EventTargetRef) -> bool {
+        (self.subframes)(target, SubframeWheelRequest::ClearWheelTarget).is_some()
     }
 }
 
@@ -1819,7 +1901,8 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         &self,
         manager: &MouseWheelEventManager<M>,
         event: &WebMouseWheelEvent,
-        fragments: ResidentFragmentSource<'_>,
+        fragments: Option<ResidentFragmentSource<'_>>,
+        subframes: &SubframeWheelRouting<'_>,
     ) -> Result<
         (
             DispatchEventResult,
@@ -1837,6 +1920,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             view: PageWheelFrameView {
                 frame: frame_geometry,
             },
+            subframes,
             result: Cell::new(None),
         };
         let input_result = manager.HandleWheelEvent(event, &query);

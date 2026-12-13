@@ -66,8 +66,11 @@ impl JSListenerInvocation for Invocation<'_, '_> {
     }
     fn ScriptStateOrReportError(&self) -> Option<ScriptState> {
         let context = self.listener.context.as_ref()?;
-        // This backend has one Context per VM. An unavailable/foreign callback
-        // realm cannot be replaced by the event target's currently active one.
+        // The listener's context is the realm of the bindings that registered
+        // it (host functions run in their own realm, so a same-origin parent
+        // calling a child's addEventListener registers in the child). An
+        // unavailable/foreign callback realm cannot be replaced by the event
+        // target's currently active one.
         if context.Identity() != self.ActiveContext().Identity() {
             self.Report("SecurityError: EventListener callback realm is not accessible");
             return None;

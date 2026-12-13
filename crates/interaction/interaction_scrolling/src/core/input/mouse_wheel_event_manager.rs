@@ -65,6 +65,20 @@ pub trait WheelTargetQuery {
     fn TargetWindow(&self, target: &EventTargetRef) -> WheelEventWindow;
     fn IsVerticalScrollEnforced(&self, target: &EventTargetRef) -> bool;
     fn DispatchEvent(&self, target: &EventTargetRef, event: &EventRef) -> DispatchEventResult;
+    /// event_handling_util::SubframeForTargetNode(wheel_target_) then
+    /// subframe->GetEventHandler().HandleWheelEvent(event)
+    /// (mouse_wheel_event_manager.cc:81-85): the child LocalFrame's own
+    /// EventHandler (and its MouseWheelEventManager) handles the event. None
+    /// when `target` is not the owner of a local child frame.
+    fn HandleSubframeWheelEvent(
+        &self,
+        target: &EventTargetRef,
+        event: &WebMouseWheelEvent,
+    ) -> Option<WebInputEventResult>;
+    /// subframe->GetEventHandler().GetMouseWheelEventManager()
+    /// .UpdateWheelTarget(nullptr) (mouse_wheel_event_manager.cc:167-171);
+    /// false when `target` is not the owner of a local child frame.
+    fn ClearSubframeWheelTarget(&self, target: &EventTargetRef) -> bool;
 }
 
 // Source: mouse_wheel_event_manager.cc:190-193,238-240
@@ -144,12 +158,12 @@ impl<M: ?Sized> MouseWheelEventManager<M> {
         }
         let ended_mask = WebMouseWheelEvent::kPhaseEnded.0 | WebMouseWheelEvent::kPhaseCancelled.0;
         if event.phase.0 & ended_mask != 0 || event.momentum_phase.0 & ended_mask != 0 {
-            self.UpdateWheelTarget(None);
+            self.UpdateWheelTargetIn(None, Some(target_query));
             return WebInputEventResult::kNotHandled;
         }
 
         if let Some(locked) = self.frame_.PointerLockedElement() {
-            self.UpdateWheelTarget(Some(locked));
+            self.UpdateWheelTargetIn(Some(locked), Some(target_query));
         } else {
             let has_phase_info = event.phase != WebMouseWheelEvent::kPhaseNone
                 || event.momentum_phase != WebMouseWheelEvent::kPhaseNone;
@@ -159,13 +173,20 @@ impl<M: ?Sized> MouseWheelEventManager<M> {
                 || self.wheel_target_.borrow().is_none()
                 || !has_phase_info;
             if needs_target {
-                self.UpdateWheelTarget(self.FindTargetNode(event, target_query));
+                self.UpdateWheelTargetIn(self.FindTargetNode(event, target_query), Some(target_query));
             }
         }
 
-        // Source: mouse_wheel_event_manager.cc:81-85. A target in a child
-        // LocalFrame routes to that frame's EventHandler; every Page here is
-        // one local root, so a wheel target never names a subframe.
+        // Source: mouse_wheel_event_manager.cc:81-85. A target owning a
+        // child LocalFrame routes the event to that frame's EventHandler,
+        // which hit tests its own Document.
+        let target = self.wheel_target_.borrow().clone();
+        if let Some(target) = target {
+            if let Some(result) = target_query.HandleSubframeWheelEvent(&target, event) {
+                return result;
+            }
+        }
+
         if event.phase == WebMouseWheelEvent::kPhaseMayBegin {
             self.FadeInChainedScrollbarsAndDeferFadeOut();
             return WebInputEventResult::kNotHandled;
@@ -247,6 +268,17 @@ impl<M: ?Sized> MouseWheelEventManager<M> {
 
     // Source: mouse_wheel_event_manager.cc:162-187
     fn UpdateWheelTarget(&self, target: Option<EventTargetRef>) {
+        self.UpdateWheelTargetIn(target, None);
+    }
+
+    /// UpdateWheelTarget with the frame's lent Document and frame tree
+    /// (`target_query`), which reaches the old target's child LocalFrame.
+    /// Without it (Clear, ElementRemoved) only this frame's state changes.
+    fn UpdateWheelTargetIn(
+        &self,
+        target: Option<EventTargetRef>,
+        target_query: Option<&dyn WheelTargetQuery>,
+    ) {
         let old_target = self.wheel_target_.borrow().clone();
         let unchanged = match (&old_target, &target) {
             (None, None) => true,
@@ -256,10 +288,19 @@ impl<M: ?Sized> MouseWheelEventManager<M> {
         if unchanged {
             return;
         }
-        // Source: mouse_wheel_event_manager.cc:167-171,180-185. The subframe
-        // and parent-frame ClearWheelTarget branches need another LocalFrame;
-        // every Page here is one local root, so only the fade-out runs.
-        self.FadeOutScrollbarsIfNeeded();
+        // Source: mouse_wheel_event_manager.cc:167-176: clear the subframe's
+        // wheel target first; otherwise begin the deferred fade-out of this
+        // leaf of the wheel target chain.
+        // TODO(rechrom): mouse_wheel_event_manager.cc:180-185 (clearing the
+        // parent LocalFrame's target when this one is cleared) needs the
+        // parent's manager, which a child's input does not lend.
+        let cleared_subframe = match (old_target.as_ref(), target_query) {
+            (Some(old), Some(query)) => query.ClearSubframeWheelTarget(old),
+            _ => false,
+        };
+        if !cleared_subframe {
+            self.FadeOutScrollbarsIfNeeded();
+        }
         *self.wheel_target_.borrow_mut() = target;
     }
 

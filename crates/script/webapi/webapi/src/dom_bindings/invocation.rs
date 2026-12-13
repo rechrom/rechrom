@@ -26,6 +26,33 @@ impl DOMJavaScriptBindings {
                 return Some(get);
             }
         }
+        // DOMWindow::parent / top (dom_window.cc:408-427) and
+        // LocalDOMWindow::frameElement (local_dom_window.cc:1482-1488,
+        // [CheckSecurity=ReturnValue]): the Window's frame and its ancestors
+        // live in the host's Frame tree, whose answer may be another realm's
+        // global or wrapper (or a cross-origin WindowProxy built in the
+        // runtime). Without a Frame host the Window is its own top.
+        if call.receiver == 0
+            && call.operation == HostOperation::kGet
+            && call.symbol == HostSymbol::kNone
+        {
+            let property = match call.member {
+                "parent" => Some(FrameProperty::Parent),
+                "top" => Some(FrameProperty::Top),
+                "frameElement" => Some(FrameProperty::FrameElement),
+                _ => None,
+            };
+            if let Some(property) = property {
+                let getter = self.services.host.read_frame.clone();
+                return Some(Box::new(move |runtime| match getter.as_ref() {
+                    Some(getter) => getter(0, property, runtime),
+                    None if property == FrameProperty::FrameElement => {
+                        Self::value(HostValue::Null(JavaScriptNull))
+                    }
+                    None => Self::value(HostValue::Object(HostObjectRef { id: 0 })),
+                }));
+            }
+        }
         // Reads never dispatch JS or emit a mutation through this seam. Leave
         // their receiver validation to get(), instead of looking up every DOM
         // Proxy receiver once here and again in the actual property read.

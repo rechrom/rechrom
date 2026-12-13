@@ -85,6 +85,13 @@ struct PendingDynamicImport {
 struct Holder {
     callable: RefCell<Option<Rc<dyn HostCallable>>>,
     data_count: usize,
+    /// The Context that created the function: its realm. A host function
+    /// runs in its own realm whichever realm calls it, as QuickJS's
+    /// js_call_c_function switches to `p->u.cfunc.realm` and V8 enters a
+    /// FunctionTemplate callback in the function's creation context
+    /// (the current context Blink's bindings read). Weak: the realm owns its
+    /// functions, never the reverse.
+    realm: Weak<EngineOwner>,
 }
 static NATIVE_HOLDER_CLASS: OnceLock<JSClassID> = OnceLock::new();
 fn holder_class() -> JSClassID {
@@ -946,6 +953,7 @@ pub struct Context {
     primary: bool,
     pub well_known: WellKnown,
 }
+#[derive(Clone)]
 pub struct WeakContext {
     owner: Weak<EngineOwner>,
 }
@@ -2271,6 +2279,7 @@ impl Context {
         let holder = Rc::new(Holder {
             callable: RefCell::new(Some(callable)),
             data_count: data.len(),
+            realm: Rc::downgrade(&self.owner),
         });
         {
             let mut registry = self.data().functions.borrow_mut();
@@ -2784,12 +2793,27 @@ unsafe fn dispatch(
     _magic: i32,
     data: *mut JSValue,
 ) -> JSValue {
-    let mut context = Context::borrowed(ctx);
     let opaque = JS_GetOpaque(*data, holder_class()).cast::<Rc<Holder>>();
     if opaque.is_null() {
         return JS_ThrowTypeError(ctx, c"Invalid host capture".as_ptr());
     }
     let holder = &*opaque;
+    // js_c_function_data_call passes the caller's Context; enter the
+    // function's own realm (quickjs.c js_call_c_function: `ctx =
+    // p->u.cfunc.realm`) while it is alive in this runtime. Values, the
+    // pending exception and the stack frames are runtime-wide.
+    let mut context = match holder.realm.upgrade() {
+        Some(owner) if owner.rt == JS_GetRuntime(ctx) && owner.callback_context.ContextIsValid() => {
+            Context {
+                well_known: WellKnown {
+                    owner: owner.clone(),
+                },
+                owner,
+                primary: false,
+            }
+        }
+        _ => Context::borrowed(ctx),
+    };
     let function = holder.callable.borrow().as_ref().cloned();
     let Some(function) = function else {
         return JS_ThrowTypeError(ctx, c"Host realm has been released".as_ptr());

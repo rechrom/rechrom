@@ -15,7 +15,9 @@
 use super::local_frame::{FrameTree, LocalFrame};
 use super::*;
 use navigation_history::FrameLoadType;
-use javascript::javascript_runtime::{HostResult, HostValue, JavaScriptExceptionKind};
+use javascript::javascript_runtime::{
+    HostObjectRef, HostResult, HostValue, JavaScriptExceptionKind, JavaScriptHostRuntime,
+};
 use script_runner::local_dom_window::{DOMWindowFrame, LocalDOMWindow, WindowEnvironment};
 use script_runner::window_agent::{WindowAgent, WindowInit};
 use webapi::dom_bindings::{FrameProperty, FramePropertyGetter};
@@ -439,13 +441,55 @@ impl script_runner::window_proxy::WindowProxyTarget for LocalFrame {
     }
 }
 
+/// The script value of `frame`'s Window for the Window whose Document is
+/// `observer`, as V8's global proxy answers it: same-origin access
+/// (BindingSecurity::ShouldAllowAccessTo, SecurityOrigin::CanAccess) reaches
+/// the Window's own global, tagged with its realm's namespace so it converts
+/// there (the same object that Window's script sees as `window`); any other
+/// access gets the frame's access-checked WindowProxy
+/// (WindowProxyManager::GetWindowProxy). The frame's Window is created in
+/// the caller's host runtime when it has none yet (LocalWindowProxy::
+/// Initialize).
+fn WindowValueFor(
+    frame: &Rc<LocalFrame>,
+    observer: &Rc<DocumentEngine>,
+    host: &mut dyn JavaScriptHostRuntime,
+) -> HostResult {
+    let window = match frame.EnsureWindowInHost(host) {
+        Ok(window) => window,
+        Err(error) => {
+            return HostResult {
+                exception: Some(error),
+                ..Default::default()
+            };
+        }
+    };
+    if script_runner::window_proxy::CanAccess(observer, &window.document) {
+        let namespace = window.web_api.DOMBindings().borrow().HostObjectNamespace();
+        if let Some(namespace) = namespace {
+            return HostResult {
+                value: namespace.Wrap(HostValue::Object(HostObjectRef { id: 0 })),
+                ..Default::default()
+            };
+        }
+    }
+    // The proxy has stable Frame identity across Document commits.
+    frame.WindowProxy().GetWindowProxy(
+        host,
+        frame.clone() as Rc<dyn script_runner::window_proxy::WindowProxyTarget>,
+        Rc::downgrade(observer),
+    )
+}
+
 /// HTMLFrameOwnerElement::contentWindow / contentDocument for the owners of
-/// `document`: the content frame resolved through the FrameTree registry,
-/// its Window (created in the caller's host runtime when the frame has none
-/// yet) and its stable WindowProxy (WindowProxyManager::GetWindowProxy). No
-/// second DOM tree or numeric document projection crosses into script.
+/// `document`, and DOMWindow::parent / top and LocalDOMWindow::frameElement
+/// for the Window of `document` in frame `frame`: the frames resolved
+/// through the FrameTree registry, their Window values (`WindowValueFor`)
+/// and the owner element's wrapper in its own Document's realm. No second
+/// DOM tree or numeric document projection crosses into script.
 pub(super) fn FrameReader(
     domain: Weak<FrameTree>,
+    frame: u64,
     document: Rc<DocumentEngine>,
 ) -> FramePropertyGetter {
     Rc::new(move |id, property, host| {
@@ -453,9 +497,69 @@ pub(super) fn FrameReader(
             value: HostValue::Null(Default::default()),
             ..Default::default()
         };
-        let Some(domain) = domain.upgrade() else {
-            return null();
+        let own = || HostResult {
+            value: HostValue::Object(HostObjectRef { id: 0 }),
+            ..Default::default()
         };
+        let Some(domain) = domain.upgrade() else {
+            return match property {
+                FrameProperty::Parent | FrameProperty::Top => own(),
+                _ => null(),
+            };
+        };
+        match property {
+            // DOMWindow::parent (dom_window.cc:408-417): the parent frame's
+            // Window, or this Window for a frame without a parent.
+            FrameProperty::Parent => {
+                let parent = domain.FrameOrMain(frame).and_then(|frame| frame.Parent());
+                return match parent {
+                    Some(parent) => WindowValueFor(&parent, &document, host),
+                    None => own(),
+                };
+            }
+            // DOMWindow::top (dom_window.cc:419-427): Tree().Top()'s Window.
+            FrameProperty::Top => {
+                let Some(mut top) = domain.FrameOrMain(frame) else {
+                    return own();
+                };
+                let mut ancestor = false;
+                while let Some(parent) = top.Parent() {
+                    top = parent;
+                    ancestor = true;
+                }
+                return if ancestor {
+                    WindowValueFor(&top, &document, host)
+                } else {
+                    own()
+                };
+            }
+            // LocalDOMWindow::frameElement (local_dom_window.cc:1482-1488):
+            // the frame's owner element, null for the main frame or when
+            // the caller may not access the owner's Document
+            // ([CheckSecurity=ReturnValue], BindingSecurity::
+            // ShouldAllowAccessTo). The wrapper is the owner Document's own
+            // (its realm's DOMDataStore entry).
+            FrameProperty::FrameElement => {
+                let Some(current) = domain.FrameOrMain(frame) else {
+                    return null();
+                };
+                let (Some(owner), Some(parent)) = (current.state.Owner(), current.Parent()) else {
+                    return null();
+                };
+                let Some(parent_window) = parent.DomWindow() else {
+                    return null();
+                };
+                if !script_runner::window_proxy::CanAccess(&document, &parent_window.document) {
+                    return null();
+                }
+                let namespace = parent_window.web_api.DOMBindings().borrow().HostObjectNamespace();
+                return namespace.map_or_else(null, |namespace| HostResult {
+                    value: namespace.Wrap(HostValue::Object(HostObjectRef { id: owner.Id() })),
+                    ..Default::default()
+                });
+            }
+            FrameProperty::ContentWindow | FrameProperty::ContentDocument => {}
+        }
         let source = {
             let owner = document.borrow();
             let doc = owner.GetDocument();
@@ -473,6 +577,9 @@ pub(super) fn FrameReader(
         let Some(frame) = domain.Frame(source.State().Identity()) else {
             return HostResult::Failure(JavaScriptExceptionKind::kTypeError, "detached LocalFrame");
         };
+        if property == FrameProperty::ContentWindow {
+            return WindowValueFor(&frame, &document, host);
+        }
         let window = match frame.EnsureWindowInHost(host) {
             Ok(window) => window,
             Err(error) => {
@@ -482,23 +589,10 @@ pub(super) fn FrameReader(
                 };
             }
         };
-        if property == FrameProperty::ContentDocument {
-            let Some(realm) = window.Realm() else {
-                return null();
-            };
-            return script_runner::window_proxy::ContentDocument(
-                host,
-                &document,
-                &window.document,
-                &realm,
-            );
-        }
-        // The proxy has stable Frame identity across Document commits.
-        frame.WindowProxy().GetWindowProxy(
-            host,
-            frame.clone() as Rc<dyn script_runner::window_proxy::WindowProxyTarget>,
-            Rc::downgrade(&document),
-        )
+        let Some(realm) = window.Realm() else {
+            return null();
+        };
+        script_runner::window_proxy::ContentDocument(host, &document, &window.document, &realm)
     })
 }
 

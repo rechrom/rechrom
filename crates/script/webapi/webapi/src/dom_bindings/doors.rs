@@ -40,13 +40,19 @@ pub type DOMWindowViewProjector = Rc<
     dyn Fn(&interaction::events::AbstractViewRef) -> Option<HostValue>,
 >;
 
-/// HTMLFrameOwnerElement's nullable browsing-context projections. The host
-/// resolves these from its resident Frame owner, including current security
-/// origin; bindings never create a second Page or infer a document from ids.
+/// The browsing-context projections of HTMLFrameOwnerElement (of the owner
+/// element named by id) and of the Window's own frame (DOMWindow::parent /
+/// top, dom_window.cc:408-427; LocalDOMWindow::frameElement,
+/// local_dom_window.cc:1482-1488; the id is unused). The host resolves these
+/// from its resident Frame tree, including current security origin; bindings
+/// never create a second Page or infer a document from ids.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FrameProperty {
     ContentWindow,
     ContentDocument,
+    Parent,
+    Top,
+    FrameElement,
 }
 pub type FramePropertyGetter =
     Rc<dyn Fn(HostObjectId, FrameProperty, &mut dyn JavaScriptHostRuntime) -> HostResult>;

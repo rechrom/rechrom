@@ -1138,7 +1138,11 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
     collection), submit / requestSubmit (the SubmitFormHandler door, after
     `CheckSubmitter`), HTMLIFrameElement sandbox (its DOMTokenList) and
     contentWindow / contentDocument (`PrepareInvocation` over the generated
-    getter call), HTMLTemplateElement content, and `IDLConstruct` runs
+    getter call), the realm global's Window parent / top / frameElement
+    (`PrepareInvocation` over the global read; all five answer through the
+    Page's `read_frame` door: a same-origin Window is its own global, a
+    cross-origin one its frame's WindowProxy), HTMLTemplateElement
+    content, and `IDLConstruct` runs
     `webapi_html::bindings::ConstructFactory` for Image / Audio.
     Dom area: `idl/` gains svg_element, svg_graphics_element,
     svg_geometry_element, svg_path_element, mathml_element,

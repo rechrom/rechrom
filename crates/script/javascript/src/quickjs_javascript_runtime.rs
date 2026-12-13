@@ -123,6 +123,10 @@ struct State {
     reflect_get: Value,
     reflect_set: Value,
     hooks: Rc<Hooks>,
+    /// The Context of this namespace's realm: a wrapper of the namespace is
+    /// created there whichever realm asks for it (V8 creates a wrapper in
+    /// its creation context, DOMDataStore per world and context).
+    realm: WeakContext,
 }
 
 #[derive(Default)]
@@ -1288,6 +1292,18 @@ fn to_js_value(
             return Err(ctx.type_error("Native object namespace belongs to another Agent"));
         }
         let _namespace = host_namespaces::Enter(&origin);
+        // A value of another realm's namespace (a same-origin frame's
+        // global or node) converts in that realm's Context, where its
+        // wrapper and the wrapper's prototype live.
+        let foreign = (!Rc::ptr_eq(&origin.borrow().namespaces, &state.borrow().namespaces))
+            .then(|| origin.borrow().realm.Upgrade())
+            .flatten();
+        if let Some(mut foreign) = foreign {
+            let roots = SynchronizeHostGraph(&mut foreign, &origin)?;
+            let value = to_js_value(&mut foreign, &origin, value);
+            drop(roots);
+            return value;
+        }
         let roots = SynchronizeHostGraph(ctx, &origin)?;
         let value = to_js_value(ctx, &origin, value);
         drop(roots);
@@ -1602,6 +1618,7 @@ fn create_realm(
         reflect_get,
         reflect_set,
         hooks,
+        realm: context.Downgrade(),
     }));
     host_namespaces::Initialize(&state);
     let names = host.borrow().GlobalNames();

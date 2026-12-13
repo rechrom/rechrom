@@ -76,6 +76,7 @@ pub(super) fn FrameWindowDOMHost(
         })),
         read_frame: Some(local_frame_window::FrameReader(
             domain.clone(),
+            frame,
             doc.document.clone(),
         )),
         event_clock: Some(event_clock),

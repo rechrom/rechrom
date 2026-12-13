@@ -118,6 +118,7 @@ pub(super) fn Create(
         reflect_set: root.reflect_set.clone(),
         hooks: root.hooks.clone(),
         namespaces: root.namespaces.clone(),
+        realm: root.realm.clone(),
     }));
     if let Some(owner) = host.borrow().NativeObjectOwnerIdentity() {
         assert!(root
