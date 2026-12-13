@@ -58,6 +58,13 @@ pub enum StyleMutation<'a> {
     /// called by LocalFrameView::SetLayoutSizeInternal, Page::SetDeviceScaleFactor,
     /// Page::SettingsChanged (preferred color scheme, forced colors).
     FrameMediaChanged(&'a crate::media_queries::FrameMediaFacts),
+    /// The fonts a style may have read changed: a system face was admitted
+    /// or a web font settled. cpp: style_engine.cc StyleEngine::FontsNeedUpdate
+    /// (CSSFontSelector::FontsNeedUpdate): invalidates the
+    /// MatchedPropertiesCache, whose entries hold font-relative values (ex,
+    /// ch, ...) computed against the old fonts, and marks the font-dependent
+    /// styles for recalc.
+    FontsNeedUpdate,
     /// The Document is going away. cpp: style_engine.cc:1041-1081
     /// StyleEngine::DidDetach / ClearResolvers.
     Detach,

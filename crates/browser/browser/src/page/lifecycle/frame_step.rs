@@ -109,7 +109,11 @@ impl PageState {
             if style_complete && (!font_completion.changed || !metrics_pending) {
                 break;
             }
-            let _ = doc.document.borrow_mut().GetDocumentMut().InvalidateStylesForFontMetrics();
+            // CSSFontSelector::FontsNeedUpdate -> StyleEngine::FontsNeedUpdate.
+            let _ = doc.style.borrow_mut().Apply(
+                &mut doc.document.borrow_mut(),
+                style::mutation::StyleMutation::FontsNeedUpdate,
+            );
         }
         lifecycle.AdvanceTo(LifecycleState::StyleClean);
         // PostStyleUpdateScope::ApplyAnimations: a first sample takes part in
