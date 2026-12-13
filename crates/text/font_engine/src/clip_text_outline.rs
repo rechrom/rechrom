@@ -203,7 +203,13 @@ pub fn ShapeClipText(
             };
             if parsed.outline_glyph(GlyphId(id), &mut builder).is_none() {
                 // Space and other blank glyphs legitimately have no outline.
-                if font.Extents(glyph.id).is_some() {
+                // HarfBuzz/HarfRust report an empty glyf or CFF glyph as
+                // present with zero extents (hb_font_get_glyph_extents
+                // succeeds), so only ink extents mean a missing outline.
+                if font
+                    .Extents(glyph.id)
+                    .is_some_and(|extents| extents.width != 0.0 && extents.height != 0.0)
+                {
                     return Err("missing SVG clip glyph outline".into());
                 }
             }
