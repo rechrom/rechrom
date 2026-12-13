@@ -5,6 +5,13 @@
 //! decisions and timer state stay with their source owners.
 use std::io;
 pub(crate) fn initialize() -> io::Result<()> {
+    // content/child/runtime_features.cc:457-459:
+    // WebRuntimeFeatures::EnableFluentScrollbars(ui::IsFluentScrollbarEnabled()),
+    // true on Windows and Linux (native_theme_features.cc:68-75). The
+    // overlay bit stays at its disabled default there
+    // (IsOverlayScrollbarEnabledByFeatureFlag, native_theme_features.cc:19-26).
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    foundation::scrollbar_theme_settings::ScrollbarThemeSettings::SetFluentScrollbarsEnabled(true);
     #[cfg(target_os = "macos")]
     unsafe {
         mac::initialize()?;
