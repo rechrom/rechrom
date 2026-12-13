@@ -6,6 +6,49 @@
 use dom_values::popup_types::*;
 use crate::default_actions_unit::popup_lifecycle::{PointerDomError, PopupLifecycle};
 
+/// html_element.h PopoverTriggerAction: the `popovertargetaction` of a
+/// popover invoker (html_form_control_element.cc:425-434). kNone is the
+/// absent-target value, represented by the invoker having no target.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PopoverTriggerAction {
+    Toggle,
+    Show,
+    Hide,
+}
+
+// Source: html_element.cc:3288-3329, HTMLElement::HandleCommandInternal's
+// popover branch, reached from HTMLFormControlElement::DefaultEventHandler
+// (html_form_control_element.cc:446-488) with popovertargetaction mapped to
+// togglePopover / showPopover / hidePopover; the hide case wins over show.
+pub fn HandlePopoverInvokerCommand(
+    e: &PopupLifecycle<'_>,
+    node: u64,
+    invoker: u64,
+    action: PopoverTriggerAction,
+) -> Result<(), PointerDomError> {
+    UpdatePopoverAttribute(e, node)?;
+    if e.Kind(node) == PopoverValueType::None {
+        return Ok(());
+    }
+    let can_show = e.Ready(node, true)
+        && matches!(action, PopoverTriggerAction::Toggle | PopoverTriggerAction::Show);
+    let can_hide = e.Ready(node, false)
+        && matches!(action, PopoverTriggerAction::Toggle | PopoverTriggerAction::Hide);
+    if can_hide {
+        HidePopoverInternal(
+            e,
+            node,
+            Some(invoker),
+            HidePopoverFocusBehavior::FocusPreviousElement,
+            HidePopoverTransitionBehavior::FireEventsAndWaitForTransitions,
+        )?;
+    } else if can_show {
+        // HTMLElement::InvokePopover (html_element.cc:3191-3194).
+        ShowPopoverInternal(e, node, Some(invoker))?;
+    }
+    Ok(())
+}
+
 // Source: html_element.cc:1295-1372. Re-read the live attribute after any
 // beforetoggle listener has changed it; never restore a stale parsed type.
 pub fn UpdatePopoverAttribute(

@@ -608,6 +608,18 @@ impl<'listener, 'frame> DefaultActionsHost for PageEventDispatcher<'listener, 'f
     fn CloseDialog(&self, dialog: u64, result: Rc<[u16]>) {
         self.PopupLifecycle().CloseDialogForForm(dialog, &result);
     }
+    fn HandlePopoverInvokerCommand(
+        &self,
+        popover: u64,
+        invoker: u64,
+        action: interaction_default::core::html::popover_lifecycle::PopoverTriggerAction,
+    ) {
+        // The invoker's default action has no exception state: a lifecycle
+        // failure is an invariant breach of the popup owner.
+        self.PopupLifecycle()
+            .HandlePopoverInvokerCommand(popover, invoker, action)
+            .unwrap_or_else(|error| std::panic::panic_any(error));
+    }
     fn DispatchReadyStateChanged(&self) {
         let target = {
             let document = self.document.borrow().GetDocument().RootHandle();
@@ -924,19 +936,19 @@ impl SimulatedClickHost for PageEventDispatcher<'_, '_> {
         .unwrap_or(false)
     }
     fn SetActive(&self, node: &EventTargetRef, active: bool) {
-        // Element::SetActive (element.cc:13146-13193) on the Document's
-        // active_element_.
-        let Some(element) = node
-            .ToNode()
-            .and_then(|node| node.AsElement(self.document.borrow().GetDocument()))
-        else {
+        // Element::SetActive (element.cc:13146-13193): the element's own
+        // UserActionElementSet flag. EventDispatcher::DispatchSimulatedClick
+        // (event_dispatcher.cc) toggles only this flag; Document::
+        // active_element_ stays the pointer's frozen active chain.
+        let Some(target) = node.ToNode() else {
             return;
         };
-        let mut state = self.units.state.borrow_mut();
-        if active {
-            state.active_element = Some(element);
-        } else if state.active_element == Some(element) {
-            state.active_element = None;
+        let mut document = self.document.borrow_mut();
+        let document = document.GetDocumentMut();
+        if let Some(index) = target.Index(document) {
+            if document.Node(index).Type() == dom::persistent_document::DOMNodeType::kElement {
+                document.SetElementActive(index, active);
+            }
         }
     }
 }

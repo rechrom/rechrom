@@ -21,28 +21,49 @@ pub(super) fn HasActivationBehavior() -> bool {
 pub(super) fn HandleDefaultEvent(context: &InputTypeContext<'_>, node: u64, event: &DefaultEvent<'_>) {
     if event.IsType("DOMActivate") {
         let operations = ButtonFormDefaults { context, node };
-        if HTMLButtonElement::HandleFormDOMActivateWithOperations(&operations)
-            == ButtonFormDefaultResult::Handled
-        {
-            event.SetDefaultHandled();
+        match HTMLButtonElement::HandleFormDOMActivateWithOperations(&operations) {
+            ButtonFormDefaultResult::Handled => {
+                event.SetDefaultHandled();
+                return;
+            }
+            ButtonFormDefaultResult::Stop => return,
+            ButtonFormDefaultResult::Continue => {}
         }
+        // HandleCommandForActivation (html_button_element.cc:264-266): the
+        // command / commandfor invokers are not connected yet. A DOMActivate
+        // is no keyboard event, so HandleKeyboardActivation does not match
+        // and the HTMLFormControlElement tail runs (cc:269-272).
+        super::HandleFormControlPopoverTarget(context, node, event);
         return;
     }
+    HandleKeyboardActivation(context, node, event);
+}
+
+/// HTMLElement::HandleKeyboardActivation (html_element.cc:4208-4240) over
+/// the live element: HTMLButtonElement::DefaultEventHandler and
+/// HTMLSummaryElement::DefaultEventHandler (html_summary_element.cc:188-204)
+/// both call it. Returns the source's `true` (the event matched an
+/// activation key).
+pub(crate) fn HandleKeyboardActivation(
+    context: &InputTypeContext<'_>,
+    node: u64,
+    event: &DefaultEvent<'_>,
+) -> bool {
     let keyboard = ButtonKeyboard {
         context,
         node,
         event: *event,
     };
-    if HTMLElement::HandleKeyboardActivationWithOperations(
+    let result = HTMLElement::HandleKeyboardActivationWithOperations(
         &event.TypeName(),
         &event.Key(),
         event.CharCode() as i32,
         &keyboard,
-    )
-    .default_handled
-    {
+    );
+    if result.default_handled {
         event.SetDefaultHandled();
     }
+    result.matched
 }
 
 /// The form-activation facts of HTMLButtonElement::DefaultEventHandler
@@ -94,24 +115,25 @@ pub(crate) struct ButtonKeyboard<'a, 'b> {
     event: DefaultEvent<'a>,
 }
 impl ButtonKeyboard<'_, '_> {
-    // Element::SetActive: the Document's active (pressed) element.
+    // Element::SetActive (element.cc:13146-13193): the element's own
+    // UserActionElementSet flag, not Document::active_element_ (the frozen
+    // pointer active chain, document.cc:8977-9000). Writing the chain made a
+    // hover recompute between keydown and keyup (the fake mouse move with no
+    // button pressed, Document::UpdateActiveState(false, ...)) drop the
+    // keyboard activation, so a Space keyup under the mouse never clicked.
     pub(crate) fn SetActive(&self, active: bool) {
-        let Some(element) = self.context.Element(self.node) else {
-            return;
-        };
-        let mut state = self.context.interaction_state.borrow_mut();
-        if active {
-            state.active_element = Some(element);
-        } else if state.active_element == Some(element) {
-            state.active_element = None;
+        let mut document = self.context.document.borrow_mut();
+        let document = document.GetDocumentMut();
+        if let Some(index) = document.FindNodeById(self.node) {
+            document.SetElementActive(index, active);
         }
     }
+    // Element::IsActive (element.h): the same UserActionElementSet flag.
     pub(crate) fn IsActive(&self) -> bool {
-        self.context
-            .interaction_state
-            .borrow()
-            .active_element
-            .is_some_and(|element| element.Id() == self.node)
+        ReadNode(&self.context.document, self.node, |document, _, index| {
+            document.IsElementActive(index)
+        })
+        .unwrap_or(false)
     }
     // HTMLElement::DispatchSimulatedClick(&event).
     pub(crate) fn DispatchSimulatedClick(&self) {
