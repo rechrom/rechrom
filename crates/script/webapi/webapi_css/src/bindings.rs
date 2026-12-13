@@ -12,6 +12,7 @@
 //! ToV8 direction for the CSSOM objects a member returns.
 
 use std::cell::RefCell;
+use std::rc::Rc;
 
 use dom::dom_mutation::DOMMutation;
 use dom::DOM;
@@ -20,7 +21,8 @@ use webapi_bindings::idl::IDLOperation;
 
 use crate::css_style_declaration::{CSSOMDocument, CSSOMWorldSlot};
 use crate::doors::{
-    EmitStyleSheet, InvalidateStyle, ReadFontLoading, ReadUsedMetric, UpdateStyleForNode,
+    EmitStyleSheet, FontFaceHost, InvalidateStyle, ReadFontLoading, ReadUsedMetric,
+    UpdateStyleForNode,
 };
 use crate::style_sheet::StyleSheetRef;
 
@@ -48,6 +50,12 @@ pub enum CSSReceiver {
     /// The CSSStyleSheet interface object itself (`new CSSStyleSheet()`):
     /// the constructor runs on the current Document node `document`.
     StyleSheetConstructor { document: usize },
+    /// A FontFace, by its DOM owner's identity (the wrapper table holds the
+    /// `dom::font_loading::FontFace`).
+    FontFace { owner: u64 },
+    /// The FontFace interface object itself (`new FontFace(...)`,
+    /// [CallWith=ExecutionContext]: the Window's Document).
+    FontFaceConstructor,
 }
 
 /// The facade's wrapper store for the CSSOM objects a member returns
@@ -58,6 +66,17 @@ pub trait CSSWrappers {
     fn StyleSheet(&self, sheet: StyleSheetRef) -> HostObjectRef;
     fn RuleList(&self, sheet: StyleSheetRef) -> HostObjectRef;
     fn Rule(&self, sheet: StyleSheetRef, index: usize) -> HostObjectRef;
+    /// ToV8 of a FontFace: its one wrapper, which keeps the face alive.
+    fn FontFace(&self, face: &Rc<dom::font_loading::FontFace>) -> HostObjectRef;
+    /// V8FontFace::ToWrappable: the FontFace of wrapper `wrapper`, if it is
+    /// one.
+    fn FontFaceOf(&self, wrapper: u64) -> Option<Rc<dom::font_loading::FontFace>>;
+    /// The wrapped FontFace of DOM owner identity `owner`
+    /// (`CSSReceiver::FontFace`).
+    fn FontFaceByOwner(&self, owner: u64) -> Option<Rc<dom::font_loading::FontFace>>;
+    /// The FontFaceSet wrapper of the Document wrapper id `document`, once
+    /// document.fonts was read.
+    fn FontFaceSet(&self, document: u64) -> Option<HostObjectRef>;
 }
 
 /// The Page doors a CSS member may call (crate::doors), lent by the facade's
@@ -69,6 +88,9 @@ pub struct CSSDoors<'a> {
     pub update_style: Option<&'a mut UpdateStyleForNode>,
     pub read_metric: Option<&'a mut ReadUsedMetric>,
     pub read_font_loading: Option<&'a mut ReadFontLoading>,
+    /// The Document's font resources and FontFaceCache (FontFace /
+    /// FontFaceSet).
+    pub font_faces: Option<Rc<dyn FontFaceHost>>,
 }
 
 /// Everything a generated CSS member reaches for one dispatch. No document
@@ -107,6 +129,7 @@ pub fn Implements(interface: &str, receiver: &CSSReceiver) -> bool {
             | ("CSSRule" | "CSSStyleRule", CSSReceiver::Rule(..))
             | ("FontFaceSet", CSSReceiver::FontFaceSet { .. })
             | ("StyleSheetList", CSSReceiver::StyleSheetList { .. })
+            | ("FontFace", CSSReceiver::FontFace { .. } | CSSReceiver::FontFaceConstructor)
     )
 }
 
@@ -203,6 +226,22 @@ pub fn Dispatch(
         ("StyleSheetList", CSSReceiver::StyleSheetList { scope }) => {
             let mut binding = crate::style_sheet::StyleSheetListBinding { services, scope };
             crate::idl::DispatchStyleSheetList(&mut binding, operation, member, arguments)
+                .map(CSSOperation::Done)
+        }
+        ("FontFace", CSSReceiver::FontFace { owner }) => {
+            let mut binding = crate::font_face::FontFaceBinding {
+                services,
+                face: services.wrappers.FontFaceByOwner(owner),
+            };
+            crate::idl::DispatchFontFace(&mut binding, operation, member, arguments)
+                .map(CSSOperation::Done)
+        }
+        ("FontFace", CSSReceiver::FontFaceConstructor) => {
+            let mut binding = crate::font_face::FontFaceBinding {
+                services,
+                face: None,
+            };
+            crate::idl::DispatchFontFace(&mut binding, operation, member, arguments)
                 .map(CSSOperation::Done)
         }
         _ => None,

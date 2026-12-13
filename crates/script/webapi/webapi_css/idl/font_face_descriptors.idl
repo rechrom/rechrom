@@ -1,0 +1,28 @@
+// Copyright 2014 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+// Rechrom: copied from Chromium third_party/blink/renderer/core/css/
+// font_face_descriptors.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
+// webidl_codegen adaptations: CSSOMString is spelled DOMString (Blink's
+// CSSOMString typedef; css_om_string.idl is not copied), and the use
+// counters [MeasureAs=FontFace*Override] / [MeasureAs=FontFaceSizeAdjust]
+// on the override and sizeAdjust members are dropped (the generator takes
+// [MeasureAs] on interfaces and members only).
+
+// https://drafts.csswg.org/css-font-loading/#dictdef-fontfacedescriptors
+
+dictionary FontFaceDescriptors {
+    DOMString style = "normal";
+    DOMString weight = "normal";
+    DOMString stretch = "normal";
+    DOMString unicodeRange = "U+0-10FFFF";
+    DOMString variant = "normal";
+    DOMString featureSettings = "normal";
+    [RuntimeEnabled=FontVariationSettingsDescriptor] DOMString variationSettings = "normal";
+    DOMString display = "auto";
+    DOMString ascentOverride = "normal";
+    DOMString descentOverride = "normal";
+    DOMString lineGapOverride = "normal";
+    DOMString sizeAdjust = "100%";
+};

@@ -1420,8 +1420,8 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   getPropertyValue and SetPropertyInternal, which returns the
   InlineStyleChanged `DOMMutation` for the facade to emit),
   CSSStyleSheet / CSSRuleList / document.styleSheets / adoptedStyleSheets
-  (`style_sheet`), CSS.supports (`css_namespace`), FontFaceSet status
-  (`font_face_set`), SelectorQuery for querySelector / querySelectorAll /
+  (`style_sheet`), CSS.supports (`css_namespace`), FontFace (`font_face`)
+  and FontFaceSet (`font_face_set`), SelectorQuery for querySelector / querySelectorAll /
   matches / closest (`selector_query`) and the CSS declaration parse of a
   sampled Web Animations effect (`animation_sample`; the Animation /
   KeyframeEffect bindings stay bootstrap script in `webapi_bindings`).
@@ -2016,9 +2016,28 @@ Group 9 (routed, the last pending script):
   5155-5345; the WebGL2 offset overloads are commented out); drawBuffers is
   native over the engine's `DrawBuffers` (webgl2_rendering_context_base.cc:
   3330-3383). The non-standard `__snapshot` is gone (tests use readPixels).
-- FontFaceSet (`webapi_css::font_face_set`): check / load resolve the font
-  through the `font` shorthand parser (SyntaxError otherwise; no FontFace
-  objects are reachable, so check answers true and load resolves []);
+- FontFace (`webapi_css::font_face`, font_face.idl and
+  font_face_descriptors.idl): the generated FontFace wraps the Document's
+  face owner (`dom::font_loading::FontFace`; one wrapper per face in the
+  CSS wrapper table, which keeps the face alive). The constructor, the
+  descriptor attributes and status are native; creation (FontFace::Create:
+  a string source parsed as `src`, binary data decoded synchronously),
+  descriptor parsing and loading go through the Page's `FontFaceHost` door
+  (`webapi_css::doors`, implemented over the frame's
+  DocumentResourceFetcher in browser `frame_dom_host.rs`). `loaded` and
+  load() are host members: the area creates the promise with the realm
+  runtime and the DOM owner settles it from its load-status task
+  (FontFace::SetLoadStatus), the settlement running as a Window task.
+- FontFaceSet (`webapi_css::font_face_set`): the setlike is spelled out
+  (size / has / add / delete / clear and a value iterable) over the
+  Document's FontFaceSet owner (CSS-connected faces, then the added ones);
+  add / delete / clear publish the change to the font engine's
+  FontFaceCache through the `FontFaceHost` door (a loaded face joins it at
+  once, an unloaded one loads on text demand). check / load resolve the
+  font through the `font` shorthand parser (SyntaxError otherwise) and
+  select the faces per family as FontFaceCache::Get /
+  CSSSegmentedFontFace::Match / CheckFont do; load is a host member whose
+  LoadFontPromiseResolver resolves with the matched faces once loaded.
   `ready` is a host member over the Document's `FontFaceSetDocument`
   ReadyProperty, resolved in a Window task when
   `WebApiEngine::FontFaceSetDidLayout` (the Page's post-layout signal,

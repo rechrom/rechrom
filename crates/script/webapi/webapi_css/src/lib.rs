@@ -1,8 +1,8 @@
 //! WebAPI CSS area (Blink third_party/blink/renderer/core/css): the native
 //! implementations behind CSSStyleDeclaration (element.style and
 //! getComputedStyle), CSSStyleSheet / CSSRuleList / document.styleSheets /
-//! adoptedStyleSheets, the CSS namespace (CSS.supports), FontFaceSet
-//! (document.fonts.status) and SelectorQuery (querySelector*, matches,
+//! adoptedStyleSheets, the CSS namespace (CSS.supports), FontFace and
+//! FontFaceSet (document.fonts) and SelectorQuery (querySelector*, matches,
 //! closest). The facade (`webapi::dom_bindings::DOMJavaScriptBindings`) keeps
 //! the host-call dispatch entry points and calls into this package; the
 //! Page callbacks it needs are the typed doors in `doors`. The generated
@@ -21,6 +21,7 @@ pub mod css_namespace;
 pub mod css_wrappers;
 pub mod css_style_declaration;
 pub mod doors;
+pub mod font_face;
 pub mod font_face_set;
 pub mod idl;
 pub mod selector_query;

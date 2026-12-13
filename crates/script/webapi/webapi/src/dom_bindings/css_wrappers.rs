@@ -16,6 +16,9 @@ impl webapi_css::css_wrappers::CSSWindowStore for window_store::WindowWrapperSto
     fn PostWindowTask(&self, task: Box<dyn FnOnce(&mut dyn JavaScriptHostRuntime)>) -> bool {
         window_store::WindowWrapperStore::PostWindowTask(self, task)
     }
+    fn WindowTaskPoster(&self) -> webapi_css::font_face::WindowTaskPoster {
+        window_store::WindowWrapperStore::WindowTaskPoster(self)
+    }
 }
 
 /// This realm's CSS area state (field borrows, so the doors stay free).
@@ -40,6 +43,7 @@ fn Doors(host: &mut DOMBindingsHost) -> (Option<&webapi_css::css_style_declarati
         update_style: host.update_style.as_mut(),
         read_metric: host.read_metric.as_mut(),
         read_font_loading: host.read_font_loading.as_mut(),
+        font_faces: host.font_faces.clone(),
     };
     (host.cssom_document.as_ref(), doors)
 }
@@ -105,6 +109,56 @@ impl DOMJavaScriptBindings {
         let (cssom, doors) = Doors(&mut self.services.host);
         let operation = css_area!(self).ConstructStyleSheet(cssom, doors, arguments);
         self.FinishCSS(operation)
+    }
+
+    /// `new FontFace(...)` (`webapi_css::font_face`).
+    pub(super) fn ConstructFontFace(&mut self, arguments: &[HostValue]) -> HostResult {
+        let (cssom, doors) = Doors(&mut self.services.host);
+        let operation = css_area!(self).ConstructFontFace(cssom, doors, arguments);
+        self.FinishCSS(operation)
+    }
+
+    /// FontFace.loaded / FontFace.load() / FontFaceSet.load (host members
+    /// of the generated interfaces, `webapi_css::font_face`): the promise
+    /// the area settles when the faces finish loading. `None` when
+    /// `receiver` is no such wrapper.
+    pub(super) fn PrepareFontPromise(
+        &self,
+        receiver: HostObjectId,
+        member: &str,
+        getter: bool,
+        arguments: &[HostValue],
+    ) -> Option<HostContinuation> {
+        use webapi_css::css_wrappers::FontPromisePreparation;
+        let host = self.services.host.font_faces.clone();
+        let area = css_area!(self);
+        let preparation = match (getter, member) {
+            (true, "loaded") => FontPromisePreparation::Continuation(area.PrepareFontFaceLoaded(receiver)?),
+            (false, "load") => match area.PrepareFontFaceLoad(host.clone(), receiver) {
+                Some(continuation) => FontPromisePreparation::Continuation(continuation),
+                None => area.PrepareFontFaceSetLoad(host, receiver, arguments)?,
+            },
+            _ => return None,
+        };
+        Some(match preparation {
+            FontPromisePreparation::Continuation(continuation) => continuation,
+            // ScriptPromise::RejectWithDOMException.
+            FontPromisePreparation::Reject { name, message } => {
+                let thrown = self.CreateNativeDOMExceptionValues(
+                    HostValue::String(name.into()),
+                    HostValue::String(message),
+                );
+                Box::new(move |runtime| {
+                    webapi_bindings::host_result::ToResolvedPromise(
+                        HostResult {
+                            thrown: Some(thrown),
+                            ..Default::default()
+                        },
+                        runtime,
+                    )
+                })
+            }
+        })
     }
 
     /// CSSComputedStyleDeclaration's named property callbacks

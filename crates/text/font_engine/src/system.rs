@@ -22,6 +22,11 @@ pub use crate::system_fonts::FontCompletion;
 /// A document web font registered with the collector. Document resources
 /// build it.
 pub use crate::web_fonts::WebFontFace;
+/// The family match and FontSelectionAlgorithm weight rank of the
+/// FontFaceCache (core/css/font_face_cache.cc:203-254), which the Document's
+/// FontFaceSet::load / check select its faces with (dom's font_loading),
+/// as the engine selects the registered web fonts.
+pub use crate::resolver::{EqualFamilyName, FontWeightRank};
 /// Platform font settings the embedding queries once (FontCache statics on
 /// Windows: menu/caption/status fonts, ANSI code page, antialias/LCD).
 /// Style reads the system fonts, Raster the text rendering flags.

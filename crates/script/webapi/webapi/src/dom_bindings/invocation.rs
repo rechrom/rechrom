@@ -220,6 +220,35 @@ impl DOMJavaScriptBindings {
         // and the CSS area's promise-returning operations
         // (CSSStyleSheet.replace, FontFaceSet.load), whose value the area
         // answers and whose promise is ToResolvedPromise in the realm.
+        // FontFace.loaded / load() and FontFaceSet.load (host members whose
+        // promises the CSS area settles when the faces finish loading).
+        match webapi_bindings::wrapper_store::GeneratedCall::Read(call) {
+            Some(webapi_bindings::wrapper_store::GeneratedCall::Getter {
+                receiver,
+                interface: "FontFace",
+                member: "loaded",
+            }) => {
+                if let Some(continuation) = self
+                    .LocalHostObject(receiver)
+                    .and_then(|id| self.PrepareFontPromise(id, "loaded", true, &[]))
+                {
+                    return Some(continuation);
+                }
+            }
+            Some(webapi_bindings::wrapper_store::GeneratedCall::Operation {
+                receiver,
+                member: "load",
+                arguments,
+            }) => {
+                if let Some(continuation) = self
+                    .LocalHostObject(receiver)
+                    .and_then(|id| self.PrepareFontPromise(id, "load", false, arguments))
+                {
+                    return Some(continuation);
+                }
+            }
+            _ => {}
+        }
         match webapi_bindings::wrapper_store::GeneratedCall::Read(call) {
             Some(webapi_bindings::wrapper_store::GeneratedCall::Getter {
                 receiver,
