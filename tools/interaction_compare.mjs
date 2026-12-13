@@ -478,6 +478,8 @@ class RechromDriver {
     this.proc = spawn(this.exe, [
       "--headless", "--url", "about:blank", "--width", String(this.width), "--height", String(this.height),
       "--force-device-scale-factor", "1", "--devtools-port", "0", "--force-prefers-reduced-motion",
+      // Same as Edge below: instant user scrolls (Settings::ScrollAnimatorEnabled).
+      "--disable-smooth-scrolling",
     ], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, TEMP: scratch, TMP: scratch } });
     this.proc.stderr.pipe(this.stderr);
     this.base = await new Promise((resolve, reject) => {
@@ -618,11 +620,16 @@ class EdgeDriver {
     // Flags mirror tools/chrome_site_capture.mjs (software raster, sRGB,
     // DPR 1, reduced motion). Edge's Fluent overlay scrollbars are disabled so
     // scrollbars take layout space as Chromium's classic scrollbars do.
+    // --disable-smooth-scrolling: WebPreferences::enable_scroll_animator
+    // otherwise follows the OS (gfx::Animation::ScrollAnimationsEnabledBySystem,
+    // off in a remote session, on at a desktop console), and
+    // --force-prefers-reduced-motion does not turn it off. Both browsers get
+    // the switch so keyboard/wheel scrolls are instant and deterministic.
     this.proc = spawn(this.exe, [
       "--headless=new", "--remote-debugging-port=0", "--remote-allow-origins=*",
       `--user-data-dir=${this.profile}`, `--window-size=${this.width},${this.height}`,
       "--force-device-scale-factor=1", "--force-color-profile=srgb", "--disable-gpu",
-      "--force-prefers-reduced-motion",
+      "--force-prefers-reduced-motion", "--disable-smooth-scrolling",
       "--disable-features=msOverlayScrollbarWinStyle,msOverlayScrollbarWinStyleAnimation,OverlayScrollbar,msEdgeFluentOverlayScrollbar",
       "--disable-background-networking", "--disable-component-update", "--disable-default-apps",
       "--disable-extensions", "--disable-sync", "--no-first-run", "--no-default-browser-check",
