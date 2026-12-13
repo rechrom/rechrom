@@ -852,6 +852,11 @@ pub(super) struct PageSettings {
     pub(super) forced_colors: Cell<ForcedColors>,
     pub(super) interaction_text_settings:
         RefCell<Option<interaction::embedder::hit_test::InteractionTextSettings>>,
+    /// Settings::GetScrollAnimatorEnabled (settings.json5
+    /// scrollAnimatorEnabled, initial true), which
+    /// PaintLayerScrollableArea::ScrollAnimatorEnabled reads
+    /// (paint_layer_scrollable_area.cc:751-757).
+    pub(super) scroll_animator_enabled: Cell<bool>,
 }
 
 #[derive(Clone, Copy)]

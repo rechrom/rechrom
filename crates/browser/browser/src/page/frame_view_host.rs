@@ -156,6 +156,7 @@ fn PageView(frame: &LocalFrame) -> Option<PageViewState> {
         visual_viewport_size,
         page_focused: page.IsPageFocused(),
         has_begin_frame_source: page.has_begin_frame_source.get(),
+        scroll_animator_enabled: page.settings.scroll_animator_enabled.get(),
         accepts_load_drops,
         widget_screen: page.chrome_client.context_menu_widget_geometry.get().map(|widget| WidgetScreenGeometry {
             screen_origin_dip: widget.screen_origin_dip,

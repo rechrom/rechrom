@@ -43,6 +43,10 @@ pub enum PageHostInput {
         ui_locale: CString,
         smart_insert_delete_enabled: bool,
     },
+    /// Settings::SetScrollAnimatorEnabled from WebPreferences::
+    /// enable_scroll_animator (web_contents_impl.cc:3955-3958, applied by
+    /// web_view_impl.cc ApplyWebPreferences).
+    ScrollAnimatorEnabled(bool),
     /// The platform's date/time input locale data.
     TemporalInputLocale(interaction::embedder::forms::TemporalInputLocaleData),
     /// The native context-menu widget geometry (WebFrameWidgetImpl).
@@ -89,6 +93,9 @@ impl Page {
                 &ui_locale,
                 smart_insert_delete_enabled,
             ),
+            PageHostInput::ScrollAnimatorEnabled(enabled) => {
+                self.state.settings.scroll_animator_enabled.set(enabled)
+            }
             PageHostInput::TemporalInputLocale(locale) => self.SetTemporalInputLocale(locale),
             PageHostInput::ContextMenuWidgetGeometry(geometry) => {
                 return self.SetContextMenuWidgetGeometry(geometry);

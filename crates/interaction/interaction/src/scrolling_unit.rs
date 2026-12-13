@@ -298,10 +298,14 @@ impl LocalFrameScrollFrame for FrameScrollFrame {
     }
 
     fn ScrollAnimatorEnabled(&self) -> bool {
-        // Settings::ScrollAnimatorEnabled in a composited frame: the frame's
+        // PaintLayerScrollableArea::ScrollAnimatorEnabled
+        // (paint_layer_scrollable_area.cc:751-757): the frame's
+        // Settings::GetScrollAnimatorEnabled, in a composited frame whose
         // widget has a BeginFrame source (ChromeClient can schedule).
         (*self.doors.host)
-            .ReadFrameView(self.frame, |view| view.page.has_begin_frame_source)
+            .ReadFrameView(self.frame, |view| {
+                view.page.has_begin_frame_source && view.page.scroll_animator_enabled
+            })
             .unwrap_or(false)
     }
 
