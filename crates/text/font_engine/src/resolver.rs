@@ -194,7 +194,7 @@ impl<'a> FontRequest<'a> {
 
 // CSS family matching uses Unicode default case folding, like the Style-owned
 // feature-values registry. Keep the common ASCII case allocation-free.
-pub(crate) fn EqualFamilyName(left: &str, right: &str) -> bool {
+pub fn EqualFamilyName(left: &str, right: &str) -> bool {
     if left.is_ascii() && right.is_ascii() {
         return left.eq_ignore_ascii_case(right);
     }
@@ -904,7 +904,7 @@ impl FontResolver {
 // Blink FontSelectionAlgorithm / CSS Fonts weight matching is directional.
 // Above 500, prefer a heavier face before searching lighter weights; between
 // 400 and 500, first search upward through 500, then downward, then above 500.
-pub(crate) fn FontWeightRank(candidate: f64, requested: f64) -> (u8, f64) {
+pub fn FontWeightRank(candidate: f64, requested: f64) -> (u8, f64) {
     if requested < 400.0 {
         if candidate <= requested {
             (0, requested - candidate)

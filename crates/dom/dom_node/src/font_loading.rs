@@ -425,6 +425,66 @@ impl FontFaceSet {
             .cloned()
             .collect()
     }
+    /// FontFaceSet::size (font_face_set.cc:148-153): the CSS-connected and
+    /// the non-CSS-connected faces.
+    pub fn Size(&self) -> usize {
+        self.css_connected.borrow().len() + self.non_css_connected.borrow().len()
+    }
+    /// FontFaceCache::Get (font_face_cache.cc:203-214) with
+    /// FontSelectionQueryResult::GetOrCreate (226-254): of the faces of
+    /// `family` (FontFaceList order: CSS-connected first), those whose
+    /// selection capabilities are the best match for the request (the
+    /// FontSelectionAlgorithm slope, then weight rank the font engine's
+    /// FontFaceCache uses). Empty when the family has no face.
+    pub fn SegmentedFontFace(&self, family: &str, weight: f64, italic: bool) -> Vec<Rc<FontFace>> {
+        use font_engine::system::{EqualFamilyName, FontWeightRank};
+        let candidates: Vec<Rc<FontFace>> = self
+            .Snapshot()
+            .into_iter()
+            .filter(|face| EqualFamilyName(&face.Family().Utf8(), family))
+            .collect();
+        let rank = |face: &Rc<FontFace>| {
+            let (order, distance) = FontWeightRank(face.SelectionWeight(), weight);
+            (face.SelectionItalic() != italic, order, distance)
+        };
+        let Some(best) = candidates.iter().min_by(|a, b| {
+            rank(*a)
+                .partial_cmp(&rank(*b))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        }) else {
+            return Vec::new();
+        };
+        let key = (best.SelectionWeight(), best.SelectionItalic());
+        candidates
+            .iter()
+            .filter(|face| (face.SelectionWeight(), face.SelectionItalic()) == key)
+            .cloned()
+            .collect()
+    }
+    /// CSSSegmentedFontFace::Match (css_segmented_font_face.cc:180-187):
+    /// append the faces of `segmented` whose unicode ranges intersect `text`.
+    pub fn MatchSegmented(segmented: &[Rc<FontFace>], text: &[u16], faces: &mut Vec<Rc<FontFace>>) {
+        for face in segmented {
+            if FontFace::RangesIntersect(&face.UnicodeRanges(), text) {
+                faces.push(face.clone());
+            }
+        }
+    }
+    /// CSSSegmentedFontFace::CheckFont (css_segmented_font_face.cc:172-178):
+    /// false when a face of `segmented` covering `c` is not loaded.
+    pub fn CheckSegmented(segmented: &[Rc<FontFace>], c: u32) -> bool {
+        !segmented.iter().any(|face| {
+            face.LoadStatus() != FontFaceLoadStatus::Loaded
+                && FontFace::RangesContain(&face.UnicodeRanges(), c)
+        })
+    }
+    /// FontFaceSet::InActiveContext (font_face_set.h): the set's Document
+    /// still has its execution context.
+    pub fn InActiveContext(&self) -> bool {
+        self.context
+            .upgrade()
+            .is_some_and(|context| context.HasExecutionContext())
+    }
     pub fn AddCSSConnected(self: &Rc<Self>, face: Rc<FontFace>) {
         if !self.IsCSSConnected(&face) {
             self.css_connected.borrow_mut().push(face.clone());
@@ -676,6 +736,86 @@ impl FontFace {
             face.InitializeDescriptor(*id, value.clone());
         }
         Some(face)
+    }
+    /// The IDL attribute of descriptor `name` (its FontFaceDescriptors key):
+    /// FontFace::style() ... sizeAdjust() (font_face.cc:298-344), the
+    /// descriptor's CSS text or the IDL default.
+    pub fn DescriptorTextByName(&self, name: &str) -> Option<BlinkString> {
+        let id = FONT_FACE_DESCRIPTORS
+            .iter()
+            .find(|(_, key, _)| *key == name)?
+            .0;
+        Some(self.DescriptorText(id))
+    }
+    /// The weight of FontFace::GetFontSelectionCapabilities (font_face.cc:
+    /// 666-760) the FontFaceCache keys this face's CSSSegmentedFontFace by:
+    /// the font-weight descriptor's (first) number, `bold` 700, otherwise
+    /// `normal` 400. The font engine's rule metadata uses the same value.
+    pub fn SelectionWeight(&self) -> f64 {
+        use style_parser::css_value::CSSValuePayload as V;
+        fn FirstNumber(value: &Value) -> Option<f64> {
+            match value.Payload() {
+                V::kNumericLiteralClass(n) => Some(n.DoubleValue()),
+                V::kValueListClass(list) => list.values.first().and_then(|v| FirstNumber(v)),
+                _ => None,
+            }
+        }
+        let weight = self.Descriptor(D::FontWeight);
+        weight
+            .as_ref()
+            .and_then(|value| FirstNumber(value))
+            .unwrap_or_else(|| match weight.as_ref().map(|value| value.Payload()) {
+                Some(V::kIdentifierClass(v)) if v.0 == style_values::CSSValueID::kBold => 700.0,
+                _ => 400.0,
+            })
+    }
+    /// The slope of FontFace::GetFontSelectionCapabilities: any font-style
+    /// descriptor but `normal` / `auto` selects italic.
+    pub fn SelectionItalic(&self) -> bool {
+        use style_parser::css_value::CSSValuePayload as V;
+        self.Descriptor(D::FontStyle).is_some_and(|value| {
+            !matches!(value.Payload(), V::kIdentifierClass(v)
+                if matches!(v.0, style_values::CSSValueID::kNormal | style_values::CSSValueID::kAuto))
+        })
+    }
+    /// CSSFontFace::Ranges (core/css/css_font_face.h): the unicode-range
+    /// descriptor's ranges; empty when the face covers every code point.
+    pub fn UnicodeRanges(&self) -> Vec<(u32, u32)> {
+        use style_parser::css_value::CSSValuePayload as V;
+        let mut ranges = Vec::new();
+        if let Some(value) = self.Descriptor(D::UnicodeRange) {
+            if let V::kValueListClass(list) = value.Payload() {
+                for value in &list.values {
+                    if let V::kUnicodeRangeClass(range) = value.Payload() {
+                        ranges.push((range.from, range.to));
+                    }
+                }
+            }
+        }
+        // U+0-10FFFF is the entire range (UnicodeRangeSet::IsEntireRange).
+        if ranges.iter().any(|&(from, to)| from == 0 && to >= 0x10ffff) {
+            ranges.clear();
+        }
+        ranges
+    }
+    /// UnicodeRangeSet::Contains (platform/fonts/unicode_range_set.cc).
+    fn RangesContain(ranges: &[(u32, u32)], c: u32) -> bool {
+        ranges.is_empty() || ranges.iter().any(|&(from, to)| (from..=to).contains(&c))
+    }
+    /// UnicodeRangeSet::IntersectsWith (platform/fonts/unicode_range_set.cc:
+    /// 64-80): some code point of `text` is in the set (an empty text
+    /// intersects nothing).
+    fn RangesIntersect(ranges: &[(u32, u32)], text: &[u16]) -> bool {
+        if text.is_empty() {
+            return false;
+        }
+        if ranges.is_empty() {
+            return true;
+        }
+        char::decode_utf16(text.iter().copied()).any(|c| {
+            let c = c.map_or(0xfffd, |c| c as u32);
+            Self::RangesContain(ranges, c)
+        })
     }
     pub fn DescriptorText(&self, id: D) -> BlinkString {
         self.Descriptor(id)

@@ -69,30 +69,15 @@ fn FirstNumber(value: &values::Value) -> Option<f64> {
     }
 }
 fn Metadata(face: &Rc<DOMFontFace>, sources: &[FaceSource]) -> FontFaceTransportMetadata {
-    let weight = face
-        .Descriptor(D::FontWeight)
-        .as_ref()
-        .and_then(|value| FirstNumber(value))
-        .unwrap_or_else(
-            || match face.Descriptor(D::FontWeight).as_ref().map(|v| v.Payload()) {
-                Some(V::kIdentifierClass(v)) if v.0 == style_values::CSSValueID::kBold => 700.0,
-                _ => 400.0,
-            },
-        );
-    let italic=face.Descriptor(D::FontStyle).is_some_and(|v|!matches!(v.Payload(),V::kIdentifierClass(v)if matches!(v.0,style_values::CSSValueID::kNormal|style_values::CSSValueID::kAuto)));
-    let mut ranges = Vec::new();
-    if let Some(value) = face.Descriptor(D::UnicodeRange) {
-        if let V::kValueListClass(list) = value.Payload() {
-            for value in &list.values {
-                if let V::kUnicodeRangeClass(range) = value.Payload() {
-                    ranges.push(font_engine::description::FontUnicodeRange {
-                        start: range.from,
-                        end: range.to,
-                    });
-                }
-            }
-        }
-    }
+    // FontFace::GetFontSelectionCapabilities and CSSFontFace::Ranges, as the
+    // FontFaceSet's FontFaceCache selection reads them (dom font_loading).
+    let weight = face.SelectionWeight();
+    let italic = face.SelectionItalic();
+    let ranges = face
+        .UnicodeRanges()
+        .into_iter()
+        .map(|(start, end)| font_engine::description::FontUnicodeRange { start, end })
+        .collect();
     let mut features = Vec::new();
     if let Some(value) = face.Descriptor(D::FontFeatureSettings) {
         if let V::kValueListClass(list) = value.Payload() {
@@ -219,6 +204,48 @@ impl DocumentResourceFetcher {
             }
         }
         face
+    }
+    /// `new FontFace(family, source, descriptors)` from script: FontFace::
+    /// Create (font_face.cc:141-192) with the FontFaceDescriptors members by
+    /// their IDL names (`style`, `weight`, ...), each parsed by
+    /// FontFace::SetPropertyFromString in the constructor (font_face.cc:
+    /// 260-291). A string source is parsed as `src`; binary data is decoded
+    /// synchronously (FontFace::InitCSSFontFace, font_face.cc:996-1019).
+    pub fn CreateFontFaceFromIDL(
+        &self,
+        family: &str,
+        source: FontFaceSourceInput,
+        descriptors: &[(&str, &str)],
+    ) -> Rc<DOMFontFace> {
+        let descriptors: Vec<(D, BlinkString)> = descriptors
+            .iter()
+            .filter_map(|(name, value)| {
+                dom::font_loading::FONT_FACE_DESCRIPTORS
+                    .iter()
+                    .find(|(_, key, _)| key == name)
+                    .map(|(id, _, _)| (*id, BlinkString::from(*value)))
+            })
+            .collect();
+        self.CreateFontFace(
+            AtomicString::from_str(family),
+            source,
+            &descriptors,
+            CSPWorld::Main,
+        )
+    }
+    /// FontFaceSet::addForBinding / deleteForBinding / clearForBinding
+    /// (font_face_set.cc:62-124): after the Document's FontFaceSet changed
+    /// its non-CSS-connected faces, FontFaceCache::AddFontFace /
+    /// RemoveFontFace and CSSFontSelector::FontFaceInvalidated run in the
+    /// same call. A loaded face joins the font engine's FontFaceCache now, a
+    /// removed one leaves it, and every connected face is registered for
+    /// text demand (an unloaded face loads when layout uses it).
+    pub fn FontFaceSetMembershipChanged(&self, host: &dyn DocumentResourceHost) {
+        let mut client = super::FontCompletionClient { host };
+        for (owner, font) in self.CompleteFontResources() {
+            self.FontFaceCacheChanged(owner, font, &mut client);
+        }
+        self.PrepareFontFaces();
     }
     pub fn ImperativeLoadFontFace(&self, face: &Rc<DOMFontFace>) {
         self.document.borrow().GetDocument().FontLoading();

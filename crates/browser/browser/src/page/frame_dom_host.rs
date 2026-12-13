@@ -97,6 +97,12 @@ pub(super) fn FrameWindowDOMHost(
                     .is_some_and(|resources| resources.HasPendingFonts())
             })
         }),
+        // FontFace / FontFaceSet: the Document's resource fetcher creates,
+        // parses and loads faces and publishes the connected loaded ones to
+        // the font engine's FontFaceCache.
+        font_faces: Some(Rc::new(FrameFontFaceHost {
+            document: Rc::downgrade(&doc),
+        })),
         write_viewport_scroll: Some({
             let scroll = scroll.clone();
             Box::new(move |target_node_id, offset, behavior| {
@@ -309,6 +315,79 @@ pub(super) fn FrameWindowDOMHost(
             rects
         })),
         ..Default::default()
+    }
+}
+
+/// The FontFace services of one frame Document (`webapi::dom_bindings::
+/// FontFaceHost`): its DocumentResourceFetcher owns the CSSFontFace sources
+/// (RemoteFontFaceSource / BinaryDataFontFaceSource) and the publication of
+/// loaded connected faces to the font engine's FontFaceCache; the frame's
+/// resource host takes the lifecycle invalidation a FontFaceCache change
+/// reports (CSSFontSelector::FontFaceInvalidated).
+struct FrameFontFaceHost {
+    document: Weak<FrameDocument>,
+}
+
+impl FrameFontFaceHost {
+    fn Resources(&self) -> Option<(Rc<FrameDocument>, Rc<DocumentResourceFetcher>)> {
+        let document = self.document.upgrade()?;
+        let resources = document.Resources()?;
+        Some((document, resources))
+    }
+}
+
+impl webapi::dom_bindings::FontFaceHost for FrameFontFaceHost {
+    fn Create(
+        &self,
+        family: &str,
+        source: webapi::dom_bindings::FontFaceSourceInit,
+        descriptors: &[(&str, &str)],
+    ) -> Option<Rc<dom::font_loading::FontFace>> {
+        let (_, resources) = self.Resources()?;
+        let source = match source {
+            webapi::dom_bindings::FontFaceSourceInit::CSS(text) => {
+                document_resources::FontFaceSourceInput::CSS(foundation::String::from(text))
+            }
+            webapi::dom_bindings::FontFaceSourceInit::Binary(bytes) => {
+                document_resources::FontFaceSourceInput::Binary(bytes)
+            }
+        };
+        Some(resources.CreateFontFaceFromIDL(family, source, descriptors))
+    }
+    fn SetDescriptor(
+        &self,
+        face: &Rc<dom::font_loading::FontFace>,
+        name: &str,
+        value: &str,
+    ) -> Result<(), dom::font_loading::FontFaceError> {
+        let Some((_, resources)) = self.Resources() else {
+            return Err(dom::font_loading::FontFaceError {
+                name: "InvalidStateError",
+                message: foundation::String::from("The document has no font resources."),
+            });
+        };
+        resources.SetFontFaceDescriptor(face, name, &foundation::String::from(value))
+    }
+    fn Load(&self, face: &Rc<dom::font_loading::FontFace>) {
+        if let Some((_, resources)) = self.Resources() {
+            resources.ImperativeLoadFontFace(face);
+        }
+    }
+    fn LoadFonts(
+        &self,
+        faces: Vec<Rc<dom::font_loading::FontFace>>,
+        promise: Rc<dyn dom::font_loading::FontFaceArrayPromise>,
+    ) {
+        if let Some((_, resources)) = self.Resources() {
+            resources.LoadFontFaceArray(faces, promise);
+        }
+    }
+    fn FontFaceSetChanged(&self) {
+        if let Some((document, resources)) = self.Resources() {
+            resources.FontFaceSetMembershipChanged(&super::frame_resources::FrameResourceHost::For(
+                &document,
+            ));
+        }
     }
 }
 

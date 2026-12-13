@@ -12,9 +12,11 @@
 
 use crate::bindings::{CSSReceiver, CSSWrappers};
 use crate::style_sheet::StyleSheetRef;
-use javascript::javascript_runtime::HostObjectRef;
+use dom::font_loading::FontFace as DOMFontFace;
+use javascript::javascript_runtime::{HostObjectRef, HostValue};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 /// The native object a CSS wrapper id names. Elements are named by their
 /// wrapper id and resolved to an arena index on each call.
@@ -30,6 +32,9 @@ pub enum CSSWrapperKey {
     /// `styleSheets` of the Document or ShadowRoot wrapper id ([SameObject]
     /// StyleSheetList, TreeScope::StyleSheets).
     StyleSheetList(u64),
+    /// A FontFace (`new FontFace(...)` or a face of document.fonts) by its
+    /// DOM owner's identity (`dom::font_loading::FontFace::Owner`).
+    FontFace(u64),
 }
 
 #[derive(Default)]
@@ -39,6 +44,13 @@ pub struct CSSWrapperTable {
     /// The declaration wrappers whose interceptor object exists (the
     /// runtime keeps it as the id's wrapper once created).
     interceptors: HashSet<u64>,
+    /// The FontFace of each FontFace wrapper (the ScriptWrappable its V8
+    /// wrapper keeps alive), by DOM owner identity.
+    font_faces: HashMap<u64, Rc<DOMFontFace>>,
+    /// Each FontFace's `loaded` promise (FontFace::loaded_property_'s
+    /// promise in the main world), by DOM owner identity. Shared with the
+    /// continuations that create it.
+    loaded_promises: Rc<RefCell<HashMap<u64, HostValue>>>,
 }
 
 impl CSSWrapperTable {
@@ -84,7 +96,21 @@ impl CSSWrapperTable {
             CSSWrapperKey::StyleSheetList(scope) => {
                 node(scope).map(|scope| CSSReceiver::StyleSheetList { scope })
             }
+            CSSWrapperKey::FontFace(owner) => self
+                .font_faces
+                .contains_key(&owner)
+                .then_some(CSSReceiver::FontFace { owner }),
         })
+    }
+
+    /// The FontFace of FontFace wrapper key `owner`.
+    pub fn FontFace(&self, owner: u64) -> Option<Rc<DOMFontFace>> {
+        self.font_faces.get(&owner).cloned()
+    }
+
+    /// The shared cell of the FontFaces' `loaded` promises.
+    pub fn LoadedPromises(&self) -> Rc<RefCell<HashMap<u64, HostValue>>> {
+        self.loaded_promises.clone()
     }
 
     /// Bind wrapper `id` to `key` (FontFaceSet binds its EventTarget).
@@ -107,6 +133,7 @@ impl CSSWrapperTable {
             CSSWrapperKey::Rule(..) => "CSSStyleRule",
             CSSWrapperKey::FontFaceSet(_) => "FontFaceSet",
             CSSWrapperKey::StyleSheetList(_) => "StyleSheetList",
+            CSSWrapperKey::FontFace(_) => "FontFace",
         })
     }
 
@@ -140,6 +167,33 @@ impl CSSWrapperIds<'_> {
 }
 
 impl CSSWrappers for CSSWrapperIds<'_> {
+    fn FontFace(&self, face: &Rc<DOMFontFace>) -> HostObjectRef {
+        let owner = face.Owner().0;
+        self.table
+            .borrow_mut()
+            .font_faces
+            .entry(owner)
+            .or_insert_with(|| face.clone());
+        HostObjectRef {
+            id: self.Id(CSSWrapperKey::FontFace(owner)),
+        }
+    }
+    fn FontFaceOf(&self, wrapper: u64) -> Option<Rc<DOMFontFace>> {
+        let table = self.table.borrow();
+        match table.Key(wrapper)? {
+            CSSWrapperKey::FontFace(owner) => table.FontFace(owner),
+            _ => None,
+        }
+    }
+    fn FontFaceByOwner(&self, owner: u64) -> Option<Rc<DOMFontFace>> {
+        self.table.borrow().FontFace(owner)
+    }
+    fn FontFaceSet(&self, document: u64) -> Option<HostObjectRef> {
+        self.table
+            .borrow()
+            .Id(CSSWrapperKey::FontFaceSet(document))
+            .map(|id| HostObjectRef { id })
+    }
     fn StyleSheet(&self, sheet: StyleSheetRef) -> HostObjectRef {
         HostObjectRef {
             id: self.Id(CSSWrapperKey::StyleSheet(sheet)),
