@@ -366,6 +366,19 @@ impl DocumentStyleEngine {
             let mut child_custom = inherited_custom;
             let mut child_explicit = explicit;
             let mut child_subtree = subtree;
+            // TextControlInnerEditorElement::CustomStyleForLayoutObject
+            // (text_control_inner_elements.cc:133-140) builds the inner
+            // editor's style with CreateComputedStyleBuilderInheritingFrom
+            // its shadow host's ComputedStyle: inherited values (visibility,
+            // color, font, custom properties) come from the <input>, never
+            // from the -webkit-textfield-decoration-container holding it.
+            let parent_index = match element
+                .then(|| document.TextControlInnerEditorHost(index))
+                .flatten()
+            {
+                Some(host) if computed_style.contains_key(&host) => Some(host),
+                _ => parent_index,
+            };
             if element {
                 let old = document.ResolvedStyleFor(index);
                 // Element::RecalcOwnStyle only resolves with a stored parent
