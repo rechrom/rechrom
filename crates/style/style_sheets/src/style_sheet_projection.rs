@@ -38,10 +38,10 @@ impl CSSStyleSheetImportRequest {
     }
 
     pub fn Attach(&self, imported: &CSSStyleSheet) -> bool {
-        let Some(imported) = imported.ParsedBacking::<ParsedStyleSheet>() else {
+        let Some(parsed) = imported.ParsedBacking::<ParsedStyleSheet>() else {
             return false;
         };
-        self.rule.AttachImportedContents(imported.contents.clone());
+        self.rule.AttachImportedContents(parsed.contents.clone());
         self.rule.SetImportedFontFaces(imported.font_faces.clone());
         true
     }
