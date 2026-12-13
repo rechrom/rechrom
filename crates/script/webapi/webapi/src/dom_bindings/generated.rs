@@ -327,6 +327,9 @@ impl DOMJavaScriptBindings {
         if interface == "CSSStyleSheet" {
             return self.ConstructCSSStyleSheet(rest);
         }
+        if interface == "FontFace" {
+            return self.ConstructFontFace(rest);
+        }
         if let Some(result) = self.ConstructDOMObject(interface, rest) {
             return result;
         }

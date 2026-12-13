@@ -269,6 +269,14 @@ impl WindowWrapperStore {
     /// One task with the realm runtime on the Window's host task queue (the
     /// Page's timeout door); `false` before the door is bound.
     pub(super) fn PostWindowTask(&self, task: Box<dyn FnOnce(&mut dyn JavaScriptHostRuntime)>) -> bool { self.fetch.abort.PostTask(task) }
+    /// An owned PostWindowTask over this Window's store (none once the
+    /// Window is gone).
+    pub(super) fn WindowTaskPoster(&self) -> Rc<dyn Fn(Box<dyn FnOnce(&mut dyn JavaScriptHostRuntime)>) -> bool> {
+        let store = self.self_.clone();
+        Rc::new(move |task: Box<dyn FnOnce(&mut dyn JavaScriptHostRuntime)>| {
+            store.upgrade().is_some_and(|store| store.PostWindowTask(task))
+        })
+    }
 
     // ---- one-line entries the facade's routers call (event_listeners.rs,
     // css_wrappers.rs, host_graph.rs): events area (core/dom/events) ----

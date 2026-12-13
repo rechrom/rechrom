@@ -1098,6 +1098,11 @@ pub trait JavaScriptHostRuntime {
     fn ToString(&mut self, value: &HostValue) -> HostResult;
     /// Web IDL long conversion, preserving VM conversion exceptions.
     fn ToInt32(&mut self, value: &HostValue) -> HostResult;
+    /// ECMAScript ToNumber (v8::Value::ToNumber), running author valueOf /
+    /// toString: a `Number`, or the thrown exception. Blink's streams read a
+    /// queuing strategy's highWaterMark and a size() result through it
+    /// (core/streams/miscellaneous_operations.cc:63, 549).
+    fn ToNumber(&mut self, value: &HostValue) -> HostResult;
     fn SerializeForStorage(
         &mut self,
         value: &HostValue,

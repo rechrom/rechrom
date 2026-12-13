@@ -1,0 +1,80 @@
+//! Blink core/streams at 6c1d401f: ReadableStream with its default
+//! controller and default reader (readable_stream.cc,
+//! readable_stream_default_controller.cc, readable_stream_default_reader.cc,
+//! readable_stream_generic_reader.cc, queue_with_sizes.cc,
+//! miscellaneous_operations.cc) and the two queuing strategies
+//! (count_queuing_strategy.cc, byte_length_queuing_strategy.cc).
+//!
+//! The streams live in the fetch area, not an area of their own, because
+//! Response.body is a ReadableStream over the body (Body::body,
+//! BodyStreamBuffer) and an area names no other area
+//! (crates/script/webapi/README.md). Routed: the facade's
+//! `PrepareFetchMember` prepares the generated members and
+//! `window_fetch::WindowFetch::DispatchGenerated` runs [`DispatchStreams`]
+//! in the Window's ScriptState invocation (start / pull / cancel and size
+//! are author callbacks, read() and cancel() create promises), and
+//! [`queuing_strategy::DispatchQueuingStrategy`] with the call's runtime.
+//!
+//! Not translated: ReadableByteStreamController and ReadableStreamBYOBReader
+//! (a `type: "bytes"` source throws a TypeError; getReader({mode: "byob"})
+//! throws as SetUpBYOBReader does for a default stream), the async
+//! iterator, tee (TeeEngine), pipeTo / pipeThrough (no WritableStream /
+//! TransformStream), transfer, and the [ActiveScriptWrappable] root of a
+//! reader with pending read requests.
+
+mod binding;
+mod miscellaneous_operations;
+pub mod queuing_strategy;
+mod readable_stream;
+mod readable_stream_default_controller;
+mod readable_stream_default_reader;
+
+pub use readable_stream::{CreateBodyStream, LockAndDisturb, ReadableStream};
+
+use binding::StreamsBinding;
+use crate::wrapper_store::FetchBindingsHost;
+use interaction::script::ScriptInvocation;
+use javascript::javascript_runtime::{HostResult, HostValue};
+use webapi_bindings::idl::IDLOperation;
+
+/// Whether `interface` is one of the stream interfaces [`DispatchStreams`]
+/// selects.
+pub fn IsStreams(interface: &str) -> bool {
+    matches!(
+        interface,
+        "ReadableStream" | "ReadableStreamDefaultController" | "ReadableStreamDefaultReader"
+    )
+}
+
+/// Dispatch `member` of a stream interface on wrapper `receiver` (0 for a
+/// constructor) in the Window's ScriptState invocation `invocation`, then
+/// publish the Trace of the receiver and its stream. `None` when the
+/// interface binds no such member for `operation`.
+pub fn DispatchStreams(
+    store: &dyn FetchBindingsHost,
+    invocation: &dyn ScriptInvocation,
+    interface: &str,
+    receiver: u64,
+    operation: IDLOperation,
+    member: &str,
+    arguments: &[HostValue],
+) -> Option<HostResult> {
+    use crate::idl;
+    let mut binding = StreamsBinding {
+        store,
+        invocation,
+        receiver,
+    };
+    let result = match interface {
+        "ReadableStream" => idl::DispatchReadableStream(&mut binding, operation, member, arguments),
+        "ReadableStreamDefaultController" => {
+            idl::DispatchReadableStreamDefaultController(&mut binding, operation, member, arguments)
+        }
+        "ReadableStreamDefaultReader" => {
+            idl::DispatchReadableStreamDefaultReader(&mut binding, operation, member, arguments)
+        }
+        _ => None,
+    };
+    binding.TraceReceiver();
+    result
+}

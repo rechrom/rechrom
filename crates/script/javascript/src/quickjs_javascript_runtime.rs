@@ -3570,6 +3570,33 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
             },
         }
     }
+    fn ToNumber(&mut self, value: &HostValue) -> HostResult {
+        let _host_roots = match SynchronizeHostGraph(self.context, self.state) {
+            Ok(roots) => roots,
+            Err(error) => {
+                return HostResult {
+                    thrown: Some(HostValue::JavaScriptValue(JavaScriptValue::new_traced(
+                        error,
+                    ))),
+                    ..Default::default()
+                };
+            }
+        };
+        match to_js_value(self.context, self.state, value)
+            .and_then(|value| self.context.to_number(&value))
+        {
+            Ok(value) => HostResult {
+                value: HostValue::Number(value),
+                ..Default::default()
+            },
+            Err(error) => HostResult {
+                thrown: Some(HostValue::JavaScriptValue(JavaScriptValue::new_traced(
+                    error,
+                ))),
+                ..Default::default()
+            },
+        }
+    }
     fn SerializeForStorage(
         &mut self,
         value: &HostValue,

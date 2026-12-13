@@ -13,6 +13,7 @@ use javascript::javascript_runtime::{
 use webapi_bindings::idl::IDLOperation;
 
 use crate::blob::BlobBinding;
+use crate::body::ScriptStateScope;
 use crate::dom_url::URLBinding;
 use crate::form_data::FormDataBinding;
 use crate::promise::ScriptJSON;
@@ -41,6 +42,9 @@ pub struct BodyBindingContext<'a> {
     pub random_bytes: &'a dyn Fn(&mut [u8]),
     /// ExecutionContext::BaseURL (the Document's base URL).
     pub base_url: &'a str,
+    /// The Window's ScriptState invocation over the call's runtime (the
+    /// body stream's algorithms).
+    pub script: ScriptStateScope<'a>,
 }
 
 /// Dispatch `member` of `interface` on wrapper `receiver` (0 for a
@@ -64,6 +68,7 @@ pub fn DispatchBody(
         exception,
         random_bytes,
         base_url,
+        script,
     } = context;
     match interface {
         "Blob" | "File" => {
@@ -109,6 +114,7 @@ pub fn DispatchBody(
                 exception,
                 random_bytes,
                 base_url,
+                script,
                 receiver,
             },
             operation,
@@ -123,6 +129,7 @@ pub fn DispatchBody(
                 exception,
                 random_bytes,
                 base_url,
+                script,
                 receiver,
             },
             operation,

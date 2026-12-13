@@ -106,6 +106,8 @@ pub struct WindowFetchState {
     pub trusted_types: crate::trusted_types::TrustedTypesState,
     /// The Window's AbortSignal context.
     pub abort: crate::abort_context::AbortContextState,
+    /// The realm's queuing strategy size functions (core/streams).
+    pub queuing_strategies: crate::streams::queuing_strategy::QueuingStrategyState,
 }
 
 impl WindowFetchState {
@@ -391,6 +393,10 @@ pub trait WindowFetch: WindowFetchStore + Sized {
             self.DispatchMessagingGenerated(interface, receiver, operation, member, args, runtime)
         } else if crate::body_bindings::IsBody(interface) {
             self.DispatchBodyGenerated(interface, receiver, operation, member, args, runtime)
+        } else if crate::streams::IsStreams(interface)
+            || crate::streams::queuing_strategy::IsQueuingStrategy(interface)
+        {
+            self.DispatchStreamsGenerated(interface, receiver, operation, member, args, runtime)
         } else if crate::bindings::IsXMLHttpRequest(interface) {
             self.DispatchXMLHttpRequestGenerated(interface, receiver, operation, member, args, runtime)
         } else if crate::bindings::IsNavigation(interface) {
@@ -713,6 +719,9 @@ pub trait WindowFetch: WindowFetchStore + Sized {
         if interface == "FormData" && operation == IDLOperation::Construct {
             return Some(self.ConstructFormData(args, runtime));
         }
+        if interface == "Response" && operation == IDLOperation::Get && member == "body" {
+            return Some(self.ResponseBody(receiver, runtime));
+        }
         let json = self.ScriptJSON();
         let base_url = self.BaseURL();
         crate::body_bindings::DispatchBody(
@@ -723,6 +732,7 @@ pub trait WindowFetch: WindowFetchStore + Sized {
                 exception: &|name, message| self.Exception(name, message),
                 random_bytes: &RandomBytes,
                 base_url: &base_url,
+                script: &|runtime, callback| self.WithScriptInvocation(runtime, callback),
             },
             interface,
             receiver,
@@ -730,6 +740,110 @@ pub trait WindowFetch: WindowFetchStore + Sized {
             member,
             args,
         )
+    }
+
+    /// Response::body, Body::body (body.cc:377-392): null for a null body,
+    /// otherwise the BodyStreamBuffer's ReadableStream, created on the first
+    /// read over the body's bytes as one Uint8Array chunk
+    /// (`streams::CreateBodyStream`) and the same object afterwards.
+    fn ResponseBody(&self, receiver: u64, runtime: &mut dyn JavaScriptHostRuntime) -> HostResult {
+        let Some(response) = Native::<crate::response::Response>(self, receiver) else {
+            return HostResult::Failure(JavaScriptExceptionKind::kTypeError, "Illegal invocation");
+        };
+        let stream = match response.body.Stream() {
+            Some(stream) => stream,
+            None => {
+                let Some(buffer) = response.body.Buffer() else {
+                    return HostResult {
+                        value: HostValue::Null(JavaScriptNull),
+                        ..Default::default()
+                    };
+                };
+                let bytes = match buffer.ReadSync() {
+                    Ok(bytes) => bytes,
+                    Err(error) => return error.IntoHostResult(),
+                };
+                // The BytesConsumer's bytes reach the stream as a Uint8Array
+                // (an empty body enqueues nothing).
+                let chunk = if bytes.is_empty() {
+                    None
+                } else {
+                    let created = runtime.CreateTypedArray("Uint8Array", &bytes);
+                    if created.thrown.is_some() || created.exception.is_some() {
+                        return created;
+                    }
+                    Some(crate::script_value::value(created.value))
+                };
+                let mut created = None;
+                self.WithScriptInvocation(runtime, &mut |i| {
+                    let stream = crate::streams::CreateBodyStream(i, chunk.clone());
+                    i.TraceNativeObject(stream.clone());
+                    created = Some(stream);
+                });
+                let Some(stream) = created else {
+                    return HostResult::Failure(
+                        JavaScriptExceptionKind::kRuntimeError,
+                        "the Window's script state is unavailable",
+                    );
+                };
+                response.body.SetStream(stream.clone());
+                stream
+            }
+        };
+        // Response::Trace reaches the body's stream.
+        self.Trace(response);
+        let id = self.EnsureObject(stream);
+        HostResult {
+            value: self.NativeValue(id),
+            ..Default::default()
+        }
+    }
+
+    // ---- ReadableStream (core/streams) ----
+
+    /// One generated ReadableStream, ReadableStreamDefaultController,
+    /// ReadableStreamDefaultReader, CountQueuingStrategy or
+    /// ByteLengthQueuingStrategy member on wrapper `receiver` (0 for a
+    /// constructor): the stream algorithms run author callbacks and settle
+    /// promises in the Window's ScriptState invocation; a queuing
+    /// strategy creates its size function with the call's runtime.
+    fn DispatchStreamsGenerated(
+        &self,
+        interface: &str,
+        receiver: u64,
+        operation: IDLOperation,
+        member: &str,
+        args: &[HostValue],
+        runtime: &mut dyn JavaScriptHostRuntime,
+    ) -> Option<HostResult> {
+        if self.IsContextDestroyed() {
+            return Some(HostResult::Failure(
+                JavaScriptExceptionKind::kRuntimeError,
+                "the Window execution context is destroyed",
+            ));
+        }
+        if crate::streams::queuing_strategy::IsQueuingStrategy(interface) {
+            let mut binding = crate::streams::queuing_strategy::QueuingStrategyBinding {
+                state: &self.FetchState().queuing_strategies,
+                store: self,
+                runtime,
+                receiver,
+            };
+            return crate::streams::queuing_strategy::DispatchQueuingStrategy(
+                &mut binding,
+                interface,
+                operation,
+                member,
+                args,
+            );
+        }
+        let mut result = None;
+        self.WithScriptInvocation(runtime, &mut |invocation| {
+            result = crate::streams::DispatchStreams(
+                self, invocation, interface, receiver, operation, member, args,
+            );
+        });
+        result
     }
 
     // ---- XMLHttpRequest ----

@@ -37,8 +37,21 @@ enum FontFaceSetLoadStatus { "loading", "loaded" };
 [
     Exposed=(Window,Worker)
 ] interface FontFaceSet : EventTarget {
-    // Rechrom subset: the generator has no setlike.
-    // setlike<FontFace>;
+    // Rechrom: the generator has no setlike declarations, so
+    // `setlike<FontFace>` is spelled out as the members Web IDL 3.7.12 gives
+    // a setlike (size, has, add, delete, clear; Blink's FontFaceSet
+    // addForBinding / hasForBinding / deleteForBinding / clearForBinding,
+    // font_face_set.cc:62-153) plus a value iterable for keys / values /
+    // entries / forEach / @@iterator (FontFaceSet::CreateIterationSource,
+    // font_face_set.cc:335-354; a value iterable's entries and keys yield
+    // indices where a setlike's yield the faces). The original line:
+    //   setlike<FontFace>;
+    iterable<FontFace>;
+    readonly attribute unsigned long size;
+    boolean has(FontFace font);
+    FontFaceSet add(FontFace font);
+    boolean delete(FontFace font);
+    void clear();
 
     // events for when loading state changes
     attribute EventHandler onloading;

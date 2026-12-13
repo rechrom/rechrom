@@ -24,8 +24,11 @@ use javascript::javascript_runtime::{
 use webapi_bindings::host_result::{type_error, unhandled, value};
 use webapi_bindings::idl::{IDLOperation, IDLRegistry};
 
-use crate::bindings::{CSSBindingServices, CSSDoors, CSSOperation, CSSReceiver};
+use dom::font_loading::FontFace as DOMFontFace;
+
+use crate::bindings::{CSSBindingServices, CSSDoors, CSSOperation, CSSReceiver, CSSWrappers};
 use crate::css_style_declaration::{CSSOMDocument, CSSOMWorldSlot};
+use crate::doors::FontFaceHost;
 use crate::font_face_set::FontFaceSetDocument;
 use crate::wrapper_table::{CSSWrapperIds, CSSWrapperKey, CSSWrapperTable};
 
@@ -38,6 +41,19 @@ pub trait CSSWindowStore {
     fn WrapperValue(&self, id: u64) -> HostValue;
     /// One task with the realm runtime on the Window's host task queue.
     fn PostWindowTask(&self, task: Box<dyn FnOnce(&mut dyn JavaScriptHostRuntime)>) -> bool;
+    /// An owned PostWindowTask for later settlements (a font promise
+    /// settled when its faces finish loading); it posts nothing once the
+    /// Window is gone.
+    fn WindowTaskPoster(&self) -> crate::font_face::WindowTaskPoster;
+}
+
+/// A FontFace / FontFaceSet promise member prepared by the area: the
+/// continuation that creates the promise with the realm runtime, or the
+/// DOMException its promise rejects with at once (the facade creates the
+/// exception record).
+pub enum FontPromisePreparation {
+    Continuation(HostContinuation),
+    Reject { name: &'static str, message: String },
 }
 
 /// Whether `interface` is one of this area's generated interfaces.
@@ -350,11 +366,17 @@ impl CSSArea<'_> {
             Some(receiver) => receiver,
             None => return Some(Some(CSSOperation::Done(type_error("host object no longer exists")))),
         };
-        let interface = registry
-            .MostDerivedDeclaring(member, |entry| {
-                IsCSSInterface(entry.name) && crate::bindings::Implements(entry.name, &receiver)
-            })?
-            .name;
+        // An iterable's step (`__idlIterate`) is no declared member: it runs
+        // on the receiver's own interface (FontFaceSet).
+        let interface = if member == "__idlIterate" {
+            self.wrappers.borrow().InterfaceName(id)?
+        } else {
+            registry
+                .MostDerivedDeclaring(member, |entry| {
+                    IsCSSInterface(entry.name) && crate::bindings::Implements(entry.name, &receiver)
+                })?
+                .name
+        };
         Some(self.DispatchReceiver(cssom_document, doors, interface, receiver, operation, member, arguments))
     }
 
@@ -413,6 +435,120 @@ impl CSSArea<'_> {
             Some(operation) => operation,
             None => CSSOperation::Done(unhandled()),
         })
+    }
+
+    /// `new FontFace(family, source, descriptors)`
+    /// ([CallWith=ExecutionContext]: the Window's Document owns the face).
+    pub fn ConstructFontFace(
+        &self,
+        cssom_document: Option<&CSSOMDocument>,
+        doors: CSSDoors<'_>,
+        arguments: &[HostValue],
+    ) -> Option<CSSOperation> {
+        self.DispatchReceiver(
+            cssom_document,
+            doors,
+            "FontFace",
+            CSSReceiver::FontFaceConstructor,
+            IDLOperation::Construct,
+            "constructor",
+            arguments,
+        )
+    }
+
+    /// The face of FontFace wrapper `receiver` and the wrapper's value.
+    fn FontFaceReceiver(&self, receiver: u64) -> Option<(Rc<DOMFontFace>, HostValue)> {
+        let Some(Some(CSSReceiver::FontFace { owner })) = self.ReceiverOf(receiver) else {
+            return None;
+        };
+        let face = self.wrappers.borrow().FontFace(owner)?;
+        Some((face, self.store.WrapperValue(receiver)))
+    }
+
+    /// FontFace.loaded (a host member of the generated FontFace,
+    /// [CallWith=ScriptState] Promise<FontFace>): FontFace::
+    /// FontStatusPromise (font_face.cc:628-639), one promise per face.
+    pub fn PrepareFontFaceLoaded(&self, receiver: u64) -> Option<HostContinuation> {
+        let (face, face_value) = self.FontFaceReceiver(receiver)?;
+        let promises = self.wrappers.borrow().LoadedPromises();
+        let post = self.store.WindowTaskPoster();
+        Some(Box::new(move |runtime| {
+            crate::font_face::FontStatusPromise(runtime, &face, face_value, &promises, post)
+        }))
+    }
+
+    /// FontFace.load() (a host member, font_face.cc:641-647): the face's
+    /// sources start loading through the Document's resources (`host`),
+    /// and its loaded promise is returned.
+    pub fn PrepareFontFaceLoad(
+        &self,
+        host: Option<Rc<dyn FontFaceHost>>,
+        receiver: u64,
+    ) -> Option<HostContinuation> {
+        let (face, face_value) = self.FontFaceReceiver(receiver)?;
+        let promises = self.wrappers.borrow().LoadedPromises();
+        let post = self.store.WindowTaskPoster();
+        Some(Box::new(move |runtime| match host {
+            Some(host) => {
+                crate::font_face::Load(runtime, &*host, &face, face_value, &promises, post)
+            }
+            None => crate::font_face::FontStatusPromise(runtime, &face, face_value, &promises, post),
+        }))
+    }
+
+    /// FontFaceSet.load(font, text) (a host member, font_face_set.cc:
+    /// 193-230): a font that does not resolve rejects with SyntaxError;
+    /// otherwise the faces matching the font and text
+    /// (`font_face_set::MatchFontFaces`) load through a
+    /// LoadFontPromiseResolver, whose promise resolves with them once all
+    /// loaded (at once when none matched) or rejects with the first error.
+    /// `arguments` are the converted font and the optional text (" ").
+    pub fn PrepareFontFaceSetLoad(
+        &self,
+        host: Option<Rc<dyn FontFaceHost>>,
+        receiver: u64,
+        arguments: &[HostValue],
+    ) -> Option<FontPromisePreparation> {
+        let Some(Some(CSSReceiver::FontFaceSet { .. })) = self.ReceiverOf(receiver) else {
+            return None;
+        };
+        let text_of = |value: &HostValue| match value {
+            HostValue::String(text) => Some(text.clone()),
+            HostValue::String16(units) => Some(String::from_utf16_lossy(units)),
+            _ => None,
+        };
+        let font = arguments.first().and_then(text_of).unwrap_or_default();
+        let text = arguments.get(1).and_then(text_of).unwrap_or_else(|| " ".into());
+        let Some(resolved) = crate::font_face_set::ResolveFontStyle(&font) else {
+            return Some(FontPromisePreparation::Reject {
+                name: "SyntaxError",
+                message: format!("Could not resolve '{font}' as a font."),
+            });
+        };
+        let set = crate::font_face_set::DocumentFontFaceSet(self.document);
+        // !InActiveContext: an empty ScriptPromise (undefined).
+        if !set.InActiveContext() {
+            return Some(FontPromisePreparation::Continuation(Box::new(|_| {
+                value(HostValue::default())
+            })));
+        }
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let faces = crate::font_face_set::MatchFontFaces(&set, &resolved, &units);
+        let ids = self.Ids();
+        let values: Vec<HostValue> = faces
+            .iter()
+            .map(|face| self.store.WrapperValue(CSSWrappers::FontFace(&ids, face).id))
+            .collect();
+        let Some(host) = host else {
+            return Some(FontPromisePreparation::Reject {
+                name: "InvalidStateError",
+                message: "The document has no font resources.".into(),
+            });
+        };
+        let post = self.store.WindowTaskPoster();
+        Some(FontPromisePreparation::Continuation(Box::new(move |runtime| {
+            crate::font_face::LoadFonts(runtime, &*host, faces, HostValue::Array(values), post)
+        })))
     }
 
     /// `new CSSStyleSheet(options)` ([CallWith=Document]: the window's

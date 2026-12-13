@@ -94,11 +94,15 @@ pub trait ScriptInvocation {
     fn String(&self, value: &[u16]) -> Value;
     fn ToString(&self, value: &Value) -> Result<Vec<u16>, Value>;
     fn ToInt32(&self, value: &Value) -> Result<i32, Value>;
+    /// v8::Value::ToNumber (core/streams/miscellaneous_operations.cc:63,549).
+    fn ToNumber(&self, value: &Value) -> Result<f64, Value>;
     fn IsNull(&self, value: &Value) -> bool;
     fn IsCallable(&self, value: &Value) -> bool;
     fn IsObject(&self, value: &Value) -> bool;
     fn Get(&self, value: &Value, property: &str) -> Result<Value, Value>;
     fn TypeError(&self, message: &[u16]) -> Value;
+    /// A new RangeError (V8ThrowException::CreateRangeError).
+    fn RangeError(&self, message: &[u16]) -> Value;
     fn EvaluateClassicScript(&self, source: &[u16], base_url: &str) -> Result<Value, Value>;
     fn PrimitiveString(&self, value: &Value) -> Option<Vec<u16>>;
     fn DOMException(&self, name: &'static str, message: &str) -> Value;
@@ -206,6 +210,9 @@ impl ScriptInvocation for NoScriptInvocation<'_> {
     fn ToInt32(&self, _: &Value) -> Result<i32, Value> {
         Err(self.Unavailable("ToInt32"))
     }
+    fn ToNumber(&self, _: &Value) -> Result<f64, Value> {
+        Err(self.Unavailable("ToNumber"))
+    }
     fn IsNull(&self, value: &Value) -> bool {
         matches!(
             (value.as_ref() as &dyn Any).downcast_ref::<NoScriptValue>(),
@@ -226,6 +233,9 @@ impl ScriptInvocation for NoScriptInvocation<'_> {
     }
     fn TypeError(&self, _: &[u16]) -> Value {
         self.Unavailable("TypeError")
+    }
+    fn RangeError(&self, _: &[u16]) -> Value {
+        self.Unavailable("RangeError")
     }
     fn EventListenerInvoker(
         &self,

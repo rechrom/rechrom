@@ -136,6 +136,10 @@ pub struct DOMBindingsHost {
     /// JavaScript-only readiness guess. True means at least one selected face
     /// still has transport or decode work.
     pub read_font_loading: Option<webapi_css::doors::ReadFontLoading>,
+    /// FontFace / FontFaceSet's door to the Document's font resources and
+    /// FontFaceCache (`webapi_css::doors::FontFaceHost`): face creation,
+    /// descriptor parsing, loading and membership changes.
+    pub font_faces: Option<Rc<dyn webapi_css::doors::FontFaceHost>>,
     /// LocalFrame::GetEventHandlerRegistry: the frame's EventHandlerRegistry,
     /// which EventTarget::AddedEventListener / RemovedEventListener update
     /// (core/dom/events/event_target.cc). Standalone bindings own one.

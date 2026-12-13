@@ -565,8 +565,8 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   facade's `promise::ScriptJSON`. RequestInit / ResponseInit `body` is
   spelled `BodyInit?` (the fetch union without ReadableStream) instead
   of Blink's `any`. Not bound: Blob.stream / textStream / bytes,
-  File.lastModifiedDate, Body.formData / bytes / textStream and the
-  stream `body` attributes.
+  File.lastModifiedDate, Body.formData / bytes / textStream and
+  Request's stream `body` attribute (Response.body: see Streams below).
   Routing (phase B): the facade's `PrepareFetchMember` prepares the
   generated members of Blob, File, FormData, URL and URLSearchParams and
   `WindowWrapperStore::DispatchGenerated` runs `DispatchBody` with a
@@ -616,6 +616,45 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   validation); fetch() bodies are sent for Blob, FormData (multipart) and
   URLSearchParams, the response carries the transport's header list, and
   blob: URLs read the PublicURLManager registry.
+  Streams (routed, `streams`): `idl/` adds Chromium core/streams'
+  readable_stream, readable_stream_default_controller,
+  readable_stream_default_reader, readable_stream_generic_reader,
+  readable_stream_get_reader_options, readable_stream_read_result,
+  queuing_strategy_init, count_queuing_strategy and
+  byte_length_queuing_strategy `.idl` files. They live in this area, not
+  one of their own, because Response.body is a ReadableStream (an area
+  names no other area). `streams` translates readable_stream.cc (state
+  readable / closed / errored, [[disturbed]], Cancel, Close, Error,
+  FulfillReadRequest, LockAndDisturb, the constructor's InitInternal),
+  readable_stream_default_controller.cc (QueueWithSizes, close / enqueue /
+  error, desiredSize, ShouldCallPull / CallPullIfNeeded with [[pulling]] /
+  [[pullAgain]], the start and pull promise reactions, CancelSteps /
+  PullSteps), the default and generic reader (read requests, closed
+  promise, releaseLock, cancel) and miscellaneous_operations.cc
+  (PromiseCall, the underlying-source algorithms with the controller as
+  extra argument, StrategyUnpacker, size algorithms). The facade's
+  `PrepareFetchMember` prepares the generated members and
+  `WindowFetch::DispatchGenerated` runs `streams::DispatchStreams` in the
+  Window's ScriptState invocation (author start / pull / cancel / size
+  callbacks, promises and their reactions through `ScriptInvocation`,
+  which gained ToNumber and RangeError); each member and reaction
+  republishes the stream's Trace (stream -> controller, reader; their
+  queued chunks, algorithms, stored error and resolvers). Response.body is
+  a host member (`window_fetch::ResponseBody`): the body's stream is
+  created on first read with the body bytes as one Uint8Array chunk and
+  closed (BodyStreamBuffer), kept by the Body, and bodyUsed / the body
+  consumers follow body.cc's IsBodyUsed / IsBodyLocked /
+  RejectInvalidConsumption, locking and disturbing the stream when the
+  body is consumed. CountQueuingStrategy / ByteLengthQueuingStrategy keep
+  their highWaterMark and hand out the realm's one native size function.
+  Not translated: ReadableByteStreamController / ReadableStreamBYOBReader
+  (a `type: "bytes"` source throws a TypeError, a "byob" reader throws as
+  for a default stream, so Response.body is a default stream where Blink's
+  is a byte stream), the async iterator (the generator has no
+  async_iterable), tee, pipeTo / pipeThrough, transfer, the reader's
+  [ActiveScriptWrappable] root, Request.body (runtime-disabled
+  FetchUploadStreaming) and bodies made from a ReadableStream (`new
+  Response(stream)`: BodyInit has no ReadableStream member).
 - `webapi_dom` (wave R2): Blink core/dom native implementations, on the
   existing glue (no codegen yet). It holds the Node / CharacterData /
   ProcessingInstruction attribute reads (`node`), the Element (`element`)
@@ -655,10 +694,23 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   modules/canvas over the `canvas` engine facade. It holds HTMLCanvasElement
   width/height reflection (attribute parse, IDL getter, unsigned long setter
   conversion and the content-attribute `DOMMutation`) and getContext()
-  argument conversion (`html_canvas_element`). The 2D context,
-  Path2D and ImageData have no script binding yet (getContext('2d') stays
-  null); they belong here when bound. It depends on `webapi_bindings`,
-  `javascript`, `dom` and `canvas`. Wave B1 (routed by the facade, below):
+  argument conversion (`html_canvas_element`). The 2D context and
+  ImageData have no script binding yet (getContext('2d') stays null); they
+  belong here when bound. Path2D is bound (`path_2d`): `idl/` adds
+  Chromium's path_2d, canvas_path (the CanvasPath mixin) and the
+  core/geometry DOMMatrix2DInit / DOMPointInit dictionaries; Path2D objects
+  are native objects of the Window store (`Path2DObject`, a classed
+  interface) whose generated members and constructor the facade routes to
+  `path_2d::PreparePath2DMember` and whose brand check is
+  `path_2d::Implements`. `Path2DBinding` converts the (Path2D or DOMString)
+  union, DOMMatrixReadOnly::fromMatrix2D's validation and the roundRect
+  radii, and runs the canvas engine's Path2D / CanvasPath (moveTo ...
+  ellipse, roundRect, closePath, addPath; the string constructor is
+  BuildPathFromString over `foundation::svg_path_string_source`). Gap: an
+  object element of roundRect's radii sequence converts through the union's
+  number member (the sequence element wire carries no dictionary). It
+  depends on `webapi_bindings`, `javascript`, `dom`, `interaction` (the
+  store's native object trait) and `canvas`. Wave B1 (routed by the facade, below):
   `idl/` holds Chromium's html_canvas_element (toDataURL /
   toBlob commented out), html_canvas_element_module
   (transferControlToOffscreen commented out) and a
@@ -1407,8 +1459,8 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   getPropertyValue and SetPropertyInternal, which returns the
   InlineStyleChanged `DOMMutation` for the facade to emit),
   CSSStyleSheet / CSSRuleList / document.styleSheets / adoptedStyleSheets
-  (`style_sheet`), CSS.supports (`css_namespace`), FontFaceSet status
-  (`font_face_set`), SelectorQuery for querySelector / querySelectorAll /
+  (`style_sheet`), CSS.supports (`css_namespace`), FontFace (`font_face`)
+  and FontFaceSet (`font_face_set`), SelectorQuery for querySelector / querySelectorAll /
   matches / closest (`selector_query`) and the CSS declaration parse of a
   sampled Web Animations effect (`animation_sample`; the Animation /
   KeyframeEffect bindings stay bootstrap script in `webapi_bindings`).
@@ -2003,9 +2055,28 @@ Group 9 (routed, the last pending script):
   5155-5345; the WebGL2 offset overloads are commented out); drawBuffers is
   native over the engine's `DrawBuffers` (webgl2_rendering_context_base.cc:
   3330-3383). The non-standard `__snapshot` is gone (tests use readPixels).
-- FontFaceSet (`webapi_css::font_face_set`): check / load resolve the font
-  through the `font` shorthand parser (SyntaxError otherwise; no FontFace
-  objects are reachable, so check answers true and load resolves []);
+- FontFace (`webapi_css::font_face`, font_face.idl and
+  font_face_descriptors.idl): the generated FontFace wraps the Document's
+  face owner (`dom::font_loading::FontFace`; one wrapper per face in the
+  CSS wrapper table, which keeps the face alive). The constructor, the
+  descriptor attributes and status are native; creation (FontFace::Create:
+  a string source parsed as `src`, binary data decoded synchronously),
+  descriptor parsing and loading go through the Page's `FontFaceHost` door
+  (`webapi_css::doors`, implemented over the frame's
+  DocumentResourceFetcher in browser `frame_dom_host.rs`). `loaded` and
+  load() are host members: the area creates the promise with the realm
+  runtime and the DOM owner settles it from its load-status task
+  (FontFace::SetLoadStatus), the settlement running as a Window task.
+- FontFaceSet (`webapi_css::font_face_set`): the setlike is spelled out
+  (size / has / add / delete / clear and a value iterable) over the
+  Document's FontFaceSet owner (CSS-connected faces, then the added ones);
+  add / delete / clear publish the change to the font engine's
+  FontFaceCache through the `FontFaceHost` door (a loaded face joins it at
+  once, an unloaded one loads on text demand). check / load resolve the
+  font through the `font` shorthand parser (SyntaxError otherwise) and
+  select the faces per family as FontFaceCache::Get /
+  CSSSegmentedFontFace::Match / CheckFont do; load is a host member whose
+  LoadFontPromiseResolver resolves with the matched faces once loaded.
   `ready` is a host member over the Document's `FontFaceSetDocument`
   ReadyProperty, resolved in a Window task when
   `WebApiEngine::FontFaceSetDidLayout` (the Page's post-layout signal,

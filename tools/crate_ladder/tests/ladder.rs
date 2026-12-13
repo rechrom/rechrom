@@ -2948,7 +2948,7 @@ const FOUNDATION_MODULES: &[&str] = &[
     "pod_interval_tree", "qualified_name", "range_geometry", "rapidhash", 
     "resolved_underline_position", "scoped_refptr", "scrollbar_part", 
     "scrollbar_theme_settings", "shape_path", "string_statics", "string_view", 
-    "svg_path_byte_stream", "text", "text_decoration_geometry", "text_offset_map", 
+    "svg_path_byte_stream", "svg_path_string_source", "text", "text_decoration_geometry", "text_offset_map", 
     "text_position", "threading_traits", "touch_action", "transform_operation_type", 
     "transform_operations", "unicode", "unique_object_id", "unsupported_layout", 
     "values_equivalent", "vector_ext", "wtf_size_t", "wtf_uchar",

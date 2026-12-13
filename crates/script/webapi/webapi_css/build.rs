@@ -6,10 +6,12 @@
 // interfaces into $OUT_DIR/webidl.js.
 //
 // `native` members are implemented by this area (`bindings::Dispatch` over
-// a `CSSReceiver`); CSSStyleSheet.replace and FontFaceSet.load return their
-// value and the facade settles the promise with the realm runtime
-// (ToResolvedPromise), and `host` FontFaceSet.ready is the Document's
-// ReadyProperty (`font_face_set::FontFaceSetDocument`). Members in neither
+// a `CSSReceiver`); CSSStyleSheet.replace returns its value and the facade
+// settles the promise with the realm runtime (ToResolvedPromise), `host`
+// FontFaceSet.ready is the Document's ReadyProperty
+// (`font_face_set::FontFaceSetDocument`), and `host` FontFaceSet.load,
+// FontFace.load and FontFace.loaded are promises the area settles when the
+// faces finish loading (`font_face`). Members in neither
 // list are not exposed yet (StyleSheet href, media and disabled, whose
 // CSSOM state is not projected).
 use webidl_codegen::Binding;
@@ -60,10 +62,27 @@ fn main() {
             native: &["selectorText"],
             host: &[],
         },
+        // FontFaceSet's setlike members and check are native over the
+        // Document's FontFaceSet (dom font_loading); load and ready settle
+        // their promises later, so they are host members the facade
+        // prepares with the realm runtime (`font_face_set`).
         Binding {
             interface: "FontFaceSet",
-            native: &["status", "check", "load"],
-            host: &["ready"],
+            native: &["status", "check", "iterable", "size", "has", "add", "delete", "clear"],
+            host: &["ready", "load"],
+        },
+        // FontFace (font_face.cc): the constructor, the descriptor
+        // attributes and status are native (`font_face`); load() and the
+        // loaded promise are host members settled from the face's load.
+        Binding {
+            interface: "FontFace",
+            native: &[
+                "constructor", "family", "style", "weight", "stretch", "unicodeRange",
+                "variant", "featureSettings", "variationSettings", "display",
+                "ascentOverride", "descentOverride", "lineGapOverride", "sizeAdjust",
+                "status",
+            ],
+            host: &["load", "loaded"],
         },
         // The CSS namespace (css.idl, `css_namespace`): its operations
         // cross as `__idlStatic` calls.

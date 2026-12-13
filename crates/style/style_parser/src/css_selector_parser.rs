@@ -2583,6 +2583,7 @@ impl CSSSelectorParser {
                         | kPseudoMuted
                         | kPseudoModal
                         | kPseudoPopoverOpen
+                        | kPseudoDefined
                         | kPseudoDialogInTopLayer
                         | kPseudoPopoverInTopLayer
                         | kPseudoPlaceholderShown

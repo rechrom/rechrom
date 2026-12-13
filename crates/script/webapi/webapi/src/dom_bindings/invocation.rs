@@ -127,7 +127,7 @@ impl DOMJavaScriptBindings {
         }
         // The generated members on the Window store's wrappers, routed to
         // their areas: Storage, IdleDeadline and the Performance family
-        // (webapi_window), the GPU (webapi_webgpu).
+        // (webapi_window), the GPU (webapi_webgpu), Path2D (webapi_canvas).
         let local = |value: &HostValue| self.LocalHostObject(value);
         let store = &self.window_store;
         if let Some(continuation) = window_members::PrepareStorageMember(store, call, &local)
@@ -135,6 +135,7 @@ impl DOMJavaScriptBindings {
             .or_else(|| window_members::PreparePerformanceMember(store, call, &local))
             .or_else(|| webapi_webgpu::window_gpu::PrepareGPUMember(store, call, &local))
             .or_else(|| self.PrepareAnimationMember(call, &local))
+            .or_else(|| webapi_canvas::path_2d::PreparePath2DMember(&**store, call, &local))
         {
             return Some(continuation);
         }
@@ -219,6 +220,35 @@ impl DOMJavaScriptBindings {
         // and the CSS area's promise-returning operations
         // (CSSStyleSheet.replace, FontFaceSet.load), whose value the area
         // answers and whose promise is ToResolvedPromise in the realm.
+        // FontFace.loaded / load() and FontFaceSet.load (host members whose
+        // promises the CSS area settles when the faces finish loading).
+        match webapi_bindings::wrapper_store::GeneratedCall::Read(call) {
+            Some(webapi_bindings::wrapper_store::GeneratedCall::Getter {
+                receiver,
+                interface: "FontFace",
+                member: "loaded",
+            }) => {
+                if let Some(continuation) = self
+                    .LocalHostObject(receiver)
+                    .and_then(|id| self.PrepareFontPromise(id, "loaded", true, &[]))
+                {
+                    return Some(continuation);
+                }
+            }
+            Some(webapi_bindings::wrapper_store::GeneratedCall::Operation {
+                receiver,
+                member: "load",
+                arguments,
+            }) => {
+                if let Some(continuation) = self
+                    .LocalHostObject(receiver)
+                    .and_then(|id| self.PrepareFontPromise(id, "load", false, arguments))
+                {
+                    return Some(continuation);
+                }
+            }
+            _ => {}
+        }
         match webapi_bindings::wrapper_store::GeneratedCall::Read(call) {
             Some(webapi_bindings::wrapper_store::GeneratedCall::Getter {
                 receiver,
