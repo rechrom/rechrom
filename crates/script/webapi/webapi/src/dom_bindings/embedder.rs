@@ -586,6 +586,11 @@ impl DOMJavaScriptBindings {
         self.document.borrow().GetDocument().SetReadyState(state);
     }
 
+    /// Document::currentScript's element id (0 for none), to restore after a
+    /// nested script execution (Document::PopCurrentScript).
+    pub fn CurrentScriptId(&self) -> HostObjectId {
+        self.current_script
+    }
     pub fn SetCurrentScript(&mut self, id: HostObjectId) {
         if self.current_script != id {
             self.host_graph.SetRoot(self.current_script, 5, false);

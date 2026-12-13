@@ -52,6 +52,13 @@ pub struct DynamicScriptTasks {
     >,
     prepared_classic_sources: RefCell<HashMap<u64, io::Result<(String, String)>>>,
     registrations: RefCell<VecDeque<u64>>,
+    // ScriptLoader::PrepareScript's "immediately" scripts (inline classic,
+    // not parser-inserted), with the source text captured at preparation
+    // (script_loader.cc PrepareScript: source text is the child text
+    // content). The insertion's scoped emitter executes them right after
+    // the mutation (ExecuteImmediateScripts); an insertion without one
+    // posts them with the other prepared tasks.
+    immediate_scripts: RefCell<VecDeque<(u64, String)>>,
     pending_modules: RefCell<HashSet<u64>>,
     pending_host_errors:
         RefCell<Option<Rc<dyn Fn() -> Vec<javascript::javascript_runtime::JavaScriptException>>>>,
@@ -140,6 +147,7 @@ impl DynamicScriptTasks {
             render_blocking_scripts: RefCell::new(HashMap::new()),
             prepared_classic_sources: RefCell::new(HashMap::new()),
             registrations: RefCell::new(VecDeque::new()),
+            immediate_scripts: RefCell::new(VecDeque::new()),
             pending_modules: RefCell::new(HashSet::new()),
             pending_host_errors: RefCell::new(None),
         }
@@ -158,6 +166,7 @@ impl DynamicScriptTasks {
     }
     pub fn PendingLoads(&self) -> usize {
         self.resources.borrow().len()
+            + self.immediate_scripts.borrow().len()
             + self.pending_modules.borrow().len()
             + self.prepared_classic_sources.borrow().len()
     }
@@ -207,6 +216,17 @@ impl DynamicScriptTasks {
                 .map_or("", |a| a.value.as_str());
             if !src.is_empty() || !text.is_empty() {
                 self.started.borrow_mut().insert(id);
+                // script_loader.cc ScriptLoader::PrepareScript, step 31:
+                // a classic script without src that is not parser-inserted
+                // runs "immediately" (ScriptSchedulingType::kImmediate ->
+                // PendingScript::ExecuteScriptBlock), inside the insertion's
+                // post-insertion steps (HTMLScriptElement::
+                // DidNotifySubtreeInsertionsToDocument ->
+                // ScriptLoader::DidNotifySubtreeInsertionsToDocument).
+                if kind == Kind::Classic && src.is_empty() {
+                    self.immediate_scripts.borrow_mut().push_back((id, text));
+                    return Ok(());
+                }
                 if kind == Kind::Module {
                     if src.is_empty() {
                         self.modules.borrow().StartInlineScript(
@@ -497,6 +517,93 @@ impl DynamicScriptTasks {
             result.Succeeded(),
         );
     }
+    pub fn HasImmediateScripts(&self) -> bool {
+        !self.immediate_scripts.borrow().is_empty()
+    }
+
+    /// PendingScript::ExecuteScriptBlock (pending_script.cc) for the
+    /// "immediately" scripts the insertion just prepared, run by the
+    /// insertion's scoped emitter with the caller's host runtime once the
+    /// DOM mutation completed (ScriptLoader::PrepareScript step 31's
+    /// kImmediate: ScriptLoader::DidNotifySubtreeInsertionsToDocument runs
+    /// inside the insertion, before the inserting call returns). The script
+    /// is evaluated in its Window's `realm` with document.currentScript set
+    /// to the element and restored afterwards (PendingScript::
+    /// ExecuteScriptBlockInternal: Document::PushCurrentScript /
+    /// PopCurrentScript around ClassicScript::RunScript). The
+    /// microtask checkpoint is not performed: the inserting script is still
+    /// on the stack (HTML "clean up after running script"). An uncaught
+    /// exception is reported, never rethrown to the inserting caller; an
+    /// inline script fires no load event.
+    pub fn ExecuteImmediateScripts(
+        &self,
+        runtime: &mut dyn javascript::javascript_runtime::JavaScriptHostRuntime,
+        realm: &JavaScriptRealm,
+        report_error: &mut dyn FnMut(&javascript::javascript_runtime::JavaScriptException),
+    ) {
+        loop {
+            let Some((id, source)) = self.immediate_scripts.borrow_mut().pop_front() else {
+                break;
+            };
+            // A script already executed (or claimed by another route) is
+            // not run twice (ScriptLoader's already-started flag).
+            if !self.started.borrow_mut().ClaimExecution(id) {
+                continue;
+            }
+            // ExecuteScriptBlock step 1: a script moved out of its
+            // preparation-time Document, or removed, does not run.
+            let connected = {
+                let owner = self.document.borrow();
+                let tree = owner.GetDocument();
+                tree.FindNodeById(id).is_some_and(|index| {
+                    let mut root = index;
+                    while let Some(parent) = tree.Node(root).Parent() {
+                        root = parent;
+                    }
+                    root == tree.Root()
+                })
+            };
+            if !connected {
+                continue;
+            }
+            let mut trace = browser_tracing::span("javascript", "DynamicScriptExecute");
+            trace.set("script_node", id as f64);
+            trace.set("source_bytes", source.len() as f64);
+            trace.set("immediate", 1.0);
+            let previous_script = self.bindings.borrow().CurrentScriptId();
+            self.bindings.borrow_mut().SetCurrentScript(id);
+            let units: Vec<u16> = source.encode_utf16().collect();
+            let name = self.current_url.clone();
+            let mut exception = None;
+            let entered = runtime.WithRealm(realm, &mut |host| {
+                let result = host.EvaluateClassicScript(&units, &name);
+                exception = if let Some(thrown) = &result.thrown {
+                    let diagnostic = host.ExceptionMessage(thrown);
+                    let location = diagnostic.location;
+                    Some(javascript::javascript_runtime::JavaScriptException {
+                        message: String::from_utf16_lossy(&diagnostic.message),
+                        source_name: location
+                            .as_ref()
+                            .map_or_else(|| name.clone(), |location| location.source_name.clone()),
+                        line: location.as_ref().map_or(0, |location| location.line),
+                        column: location.as_ref().map_or(0, |location| location.column),
+                        ..Default::default()
+                    })
+                } else {
+                    result.exception
+                };
+            });
+            self.bindings.borrow_mut().SetCurrentScript(previous_script);
+            drop(trace);
+            if let Err(error) = entered {
+                report_error(&error);
+            }
+            if let Some(error) = &exception {
+                report_error(error);
+            }
+        }
+    }
+
     // cpp: browser/browser.cc:1599-1608
     // Flush after the outer host invocation releases its Window borrow. Loads
     // already began at the mutation point, before execution returns to JS.
@@ -505,6 +612,21 @@ impl DynamicScriptTasks {
         window: &Rc<RefCell<WindowJavaScriptBindings>>,
         client: Rc<RefCell<dyn ScriptLoadClient>>,
     ) {
+        // Immediate scripts whose insertion ran without a scoped emitter
+        // (no script runtime at the insertion point) keep the posted-task
+        // fallback, ahead of the scripts prepared after them.
+        {
+            let leftovers: Vec<u64> = self
+                .immediate_scripts
+                .borrow_mut()
+                .drain(..)
+                .map(|(id, _)| id)
+                .collect();
+            let mut registrations = self.registrations.borrow_mut();
+            for id in leftovers.into_iter().rev() {
+                registrations.push_front(id);
+            }
+        }
         loop {
             let Some(id) = self.registrations.borrow_mut().pop_front() else {
                 break;

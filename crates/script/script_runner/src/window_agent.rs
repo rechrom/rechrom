@@ -775,6 +775,14 @@ fn InstallScopedMutationEmitter(window: &Rc<LocalDOMWindow>) {
                 .interaction
                 .DrainPopupLifecycle(runtime)
                 .map_err(PopupMutationError)?;
+            // The insertion's post-insertion steps: inline classic scripts
+            // it connected run before the inserting call returns
+            // (ContainerNode::DidInsertNodeVector -> HTMLScriptElement::
+            // DidNotifySubtreeInsertionsToDocument -> ScriptLoader::
+            // PrepareScript, kImmediate).
+            if result.is_ok() {
+                window.ExecuteImmediateScripts(runtime);
+            }
             result
         }));
 }
