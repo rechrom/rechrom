@@ -370,6 +370,11 @@ impl DocumentLoaderNavigationState {
             .find(|(key, _)| key.eq_ignore_ascii_case("Content-Type"))
             .map(|(_, value)| value.clone());
     }
+    /// DocumentLoader::GetReferrer (document_loader.h): the committed
+    /// navigation's referrer, or the response's request referrer.
+    pub(crate) fn Referrer(&self) -> String {
+        self.referrer.borrow().clone()
+    }
     /// Loader commit installs one HistoryItem before parser/script exposure.
     /// Response and original Document origin are already committed here.
     pub(crate) fn InitializeForDocument(

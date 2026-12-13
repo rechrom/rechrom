@@ -133,6 +133,13 @@ fn main() {
             native: &["target", "sheet"],
             host: &[],
         },
+        // document_type.idl: the doctype node's name and identifiers
+        // (DocumentType::name / publicId / systemId) and ChildNode.
+        Binding {
+            interface: "DocumentType",
+            native: &["name", "publicId", "systemId", "remove", "before", "after", "replaceWith"],
+            host: &[],
+        },
         Binding {
             interface: "DocumentFragment",
             native: &[
@@ -173,6 +180,8 @@ fn main() {
                 // element; the setter runs as a `node_binding::NodeRequest`
                 // because it may create and insert that element first.
                 "title",
+                // Document::referrer: the DocumentLoader's referrer.
+                "referrer",
             ],
             host: &[
                 "queryCommandEnabled",

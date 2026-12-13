@@ -1633,6 +1633,29 @@ impl ProcessingInstructionImpl for NodeBinding<'_> {
     }
 }
 
+// ----------------------------------------------------------- DocumentType
+
+// document_type.cc DocumentType: name_, public_id_ and system_id_, which
+// the DOM keeps as the doctype node's name and its two identifier slots
+// (Document::CreateDocumentType: "public" then "system").
+impl DocumentTypeImpl for NodeBinding<'_> {
+    child_node_insertion!();
+    fn name(&self) -> IDLResult<DOMString> {
+        Ok(Text(self.Node().Name()))
+    }
+    fn publicId(&self) -> IDLResult<DOMString> {
+        Ok(Text(self.Node().Attributes().first().map_or("", |a| a.value.as_str())))
+    }
+    fn systemId(&self) -> IDLResult<DOMString> {
+        Ok(Text(self.Node().Attributes().get(1).map_or("", |a| a.value.as_str())))
+    }
+    // ChildNode::remove (node.cc Node::remove).
+    fn remove(&mut self) -> IDLResult<()> {
+        self.RemoveFromParent();
+        Ok(())
+    }
+}
+
 // ------------------------------------------------------- DocumentFragment
 
 impl DocumentFragmentImpl for NodeBinding<'_> {
@@ -1852,6 +1875,11 @@ impl DocumentImpl for NodeBinding<'_> {
             title: Self::StringValue(value),
         });
         Ok(())
+    }
+    // Document::referrer (document.cc): the DocumentLoader's referrer, ""
+    // without a loader or without a referrer (document.idl USVString).
+    fn referrer(&self) -> IDLResult<DOMString> {
+        Ok(Text(self.document.Referrer().to_owned()))
     }
     fn readyState(&self) -> IDLResult<DocumentReadyState> {
         Ok(match self.document.ReadyState().Name() {

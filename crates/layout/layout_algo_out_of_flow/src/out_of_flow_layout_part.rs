@@ -174,9 +174,17 @@ impl OOFCandidateStyleIterator {
     }
 
     // cpp: layoutng_out_of_flow/out_of_flow_layout_part.cc:266-287
+    // cpp: out_of_flow_layout_part.cc:251-273. Chromium reads
+    // GetPositionTryFallbacks() into position_try_fallbacks_ only under
+    // `if (element_)` ("Not all OOFs have an element"), and only an iterator holding them asks
+    // StyleEngine::UpdateStyleForOutOfFlow for a try style. This iterator has
+    // no element_ (the try-style resolution is not translated), so it takes
+    // that branch's other arm: no try options, the base style is the only
+    // candidate, and CalculateOffset keeps it (overflowing or not) exactly as
+    // when every fallback fails. A style with fallbacks must not be refused.
     fn Initialize(&mut self) {
         self.style_ = self.original_style_;
-        assert!(self.GetStyle().GetPositionTryFallbacks().Get().is_null());
+        self.position_try_fallbacks_ = std::ptr::null();
     }
     fn UpdateStyle(&mut self, try_fallback_index: Option<usize>, _initial_update: bool) {
         assert!(try_fallback_index.is_none());

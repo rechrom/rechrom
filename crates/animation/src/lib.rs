@@ -989,7 +989,7 @@ fn SampleKeyframes(
         } else {
             (progress - start_offset) / (end_offset - start_offset)
         };
-        let Some(value) = InterpolateCSSValue(start, end, interval.clamp(0.0, 1.0)) else {
+        let Some(value) = InterpolateCSSValue(&property, start, end, interval.clamp(0.0, 1.0)) else {
             unsupported.push(UnsupportedInterpolation {
                 node_id: effect.definition.key.node_id,
                 effect_id: effect.effect_id,
@@ -1218,9 +1218,23 @@ fn CompositorCurves(definition: &CSSAnimationDefinition) -> Option<Vec<Composito
     Some(curves)
 }
 
-fn InterpolateCSSValue(start: &str, end: &str, progress: f64) -> Option<String> {
+fn InterpolateCSSValue(property: &str, start: &str, end: &str, progress: f64) -> Option<String> {
     if start == end {
         return Some(start.to_owned());
+    }
+    // The numeric template splits a value at its <number> / <dimension> /
+    // <percentage> tokens only. Digits inside an ident (`--color-pulse-100`,
+    // `h1`), a hash (`#0a0`), a string or a url() belong to that token, as
+    // CSSTokenizer::ConsumeIdentLikeToken / ConsumeHashToken /
+    // ConsumeStringTokenUntil / ConsumeURLToken
+    // (core/css/parser/css_tokenizer.cc) consume them: interpolating such a
+    // digit run would write a different ident, colour or URL, or text that is
+    // no longer a valid declaration.
+    fn is_name_byte(byte: u8) -> bool {
+        byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'\\') || byte >= 0x80
+    }
+    fn is_name_start_byte(byte: u8) -> bool {
+        byte.is_ascii_alphabetic() || matches!(byte, b'_' | b'\\') || byte >= 0x80
     }
     fn parts(value: &str) -> Option<(Vec<&str>, Vec<f64>)> {
         let bytes = value.as_bytes();
@@ -1230,6 +1244,46 @@ fn InterpolateCSSValue(start: &str, end: &str, progress: f64) -> Option<String> 
         let mut index = 0;
         while index < bytes.len() {
             let start = index;
+            let byte = bytes[index];
+            // <string-token>: copied verbatim.
+            if matches!(byte, b'"' | b'\'') {
+                index += 1;
+                while index < bytes.len() && bytes[index] != byte {
+                    index += if bytes[index] == b'\\' { 2 } else { 1 };
+                }
+                index = (index + 1).min(bytes.len());
+                continue;
+            }
+            // <hash-token>: `#` and its name code points.
+            if byte == b'#' {
+                index += 1;
+                while index < bytes.len() && is_name_byte(bytes[index]) {
+                    index += 1;
+                }
+                continue;
+            }
+            // <ident-token> / <function-token> (`-` starts one when the
+            // next code point would start a name, css_tokenizer.cc
+            // NextCharsAreIdentifier). A url( token is copied to its `)`.
+            if is_name_start_byte(byte)
+                || (byte == b'-'
+                    && bytes
+                        .get(index + 1)
+                        .is_some_and(|&next| next == b'-' || is_name_start_byte(next)))
+            {
+                while index < bytes.len() && is_name_byte(bytes[index]) {
+                    index += if bytes[index] == b'\\' { 2 } else { 1 };
+                }
+                index = index.min(bytes.len());
+                if value[start..index].eq_ignore_ascii_case("url")
+                    && bytes.get(index) == Some(&b'(')
+                {
+                    while index < bytes.len() && bytes[index] != b')' {
+                        index += 1;
+                    }
+                }
+                continue;
+            }
             if matches!(bytes[index], b'+' | b'-') {
                 index += 1;
             }
@@ -1237,13 +1291,15 @@ fn InterpolateCSSValue(start: &str, end: &str, progress: f64) -> Option<String> 
             while index < bytes.len() && bytes[index].is_ascii_digit() {
                 index += 1;
             }
-            if index < bytes.len() && bytes[index] == b'.' {
+            // A `.` belongs to the number only when a digit follows it
+            // (css_tokenizer.cc TwoCharsAreValidEscape / ConsumeNumber).
+            if index + 1 < bytes.len() && bytes[index] == b'.' && bytes[index + 1].is_ascii_digit() {
                 index += 1;
                 while index < bytes.len() && bytes[index].is_ascii_digit() {
                     index += 1;
                 }
             }
-            if index == number_start || (index == number_start + 1 && bytes[number_start] == b'.') {
+            if index == number_start {
                 index = start + 1;
                 continue;
             }
@@ -1273,10 +1329,22 @@ fn InterpolateCSSValue(start: &str, end: &str, progress: f64) -> Option<String> 
     if start_literals != end_literals || start_numbers.len() != end_numbers.len() {
         return None;
     }
+    // CSSInterpolationTypesMap::Get (core/animation/css_interpolation_types_map.cc)
+    // gives the <integer> properties a CSSNumberInterpolationType with
+    // is_integer, whose CreateCSSValue rounds the interpolated number: an
+    // <integer> property never receives a fractional sample.
+    let round_to_integer = matches!(
+        property,
+        "orphans" | "widows" | "z-index" | "column-count" | "order"
+    );
     let mut output = String::new();
     for index in 0..start_numbers.len() {
         output.push_str(start_literals[index]);
-        let value = start_numbers[index] + (end_numbers[index] - start_numbers[index]) * progress;
+        let mut value =
+            start_numbers[index] + (end_numbers[index] - start_numbers[index]) * progress;
+        if round_to_integer {
+            value = value.round();
+        }
         output.push_str(&value.to_string());
     }
     output.push_str(start_literals.last().copied().unwrap_or_default());

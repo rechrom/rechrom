@@ -146,7 +146,10 @@ impl DOMJavaScriptBindings {
                 let id = self.document.borrow().GetDocument().Node(root).Id();
                 return Self::value(HostValue::Object(HostObjectRef { id }));
             }
-            if matches!(member, "window" | "self" | "parent" | "top") {
+            // DOMWindow::window / self / frames (dom_window.h: each returns
+            // self(), the Window's WindowProxy); parent / top without a
+            // Frame host (PrepareHostInvocation answers them with one).
+            if matches!(member, "window" | "self" | "frames" | "parent" | "top") {
                 return Self::value(HostValue::Object(HostObjectRef { id: 0 }));
             }
             if let Some(wrapper) = self.method_wrappers.get(member) {
