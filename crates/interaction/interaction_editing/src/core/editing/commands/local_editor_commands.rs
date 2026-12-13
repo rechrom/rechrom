@@ -628,13 +628,23 @@ impl<'d> dyn EditingEventDispatch + 'd {
         let Some(descriptor) = command.Descriptor() else {
             return Ok(false);
         };
-        if source == EditorCommandSource::kDom {
-            let can_execute = descriptor
-                .CanExecute(&editor_command_queries::CommandQuery(self), source)
-                .map_err(EditorCommandError::RequiredPort)?;
-            if !can_execute {
-                return Ok(false);
-            }
+        // editor_command.cc EditorCommand::Execute: `if
+        // (!CanExecute(triggering_event)) return false;` for every source. A
+        // key binding (kMenuOrKeyBinding) is gated too: MoveDown, MoveToEndOf
+        // Line, ... are EnabledInEditableTextOrCaretBrowsing, so an arrow,
+        // Home or End key over a caret in non-editable content is not handled
+        // by the Editor and reaches KeyboardEventManager's scroll default
+        // (keyboard_event_manager.cc DefaultKeyboardEventHandler). The
+        // enabled checks of a key binding first update the editing lifecycle
+        // (EnabledInEditableText: UpdateStyleAndLayout(kEditing)).
+        if source == EditorCommandSource::kMenuOrKeyBinding {
+            self.FrameSelection().PrepareEditing();
+        }
+        let can_execute = descriptor
+            .CanExecute(&editor_command_queries::CommandQuery(self), source)
+            .map_err(EditorCommandError::RequiredPort)?;
+        if !can_execute {
+            return Ok(false);
         }
         if descriptor.execute == F::ExecuteDefaultParagraphSeparator {
             use crate::core::editing::editor::EditorParagraphSeparator;
