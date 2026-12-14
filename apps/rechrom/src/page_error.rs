@@ -41,6 +41,44 @@ impl PageError {
         )
     }
 }
+/// A frame console message the embedder receives through
+/// WebLocalFrameClient::DidAddMessageToConsole (web_local_frame_client.h),
+/// which content logs (RenderFrameHostImpl::DidAddMessageToConsole) rather
+/// than treating as a page failure. Native and headless hosts write it as
+/// one `rechrom-console-message` JSON line on stderr.
+#[derive(Clone, Debug)]
+pub struct ConsoleMessage {
+    pub document: (u64, u64),
+    pub url: String,
+    /// mojom::ConsoleMessageSource, in CDP Log.LogEntry's spelling.
+    pub source: &'static str,
+    /// mojom::ConsoleMessageLevel, in CDP Log.LogEntry's spelling.
+    pub level: &'static str,
+    pub text: String,
+    /// ConsoleMessage's url: the resource it reports.
+    pub resource_url: Option<String>,
+}
+impl ConsoleMessage {
+    pub(crate) fn emit_stderr(&self) {
+        eprintln!(
+            "rechrom-console-message\t{}",
+            serde_json::json!({
+                "schema_version": 1,
+                "event": "ConsoleMessage",
+                "timestamp_unix_ms": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis(),
+                "pid": std::process::id(),
+                "view_id": self.document.0,
+                "document_generation": self.document.1,
+                "url": self.url,
+                "source": self.source,
+                "level": self.level,
+                "text": self.text,
+                "resource_url": self.resource_url,
+            })
+        );
+    }
+}
+
 #[derive(Debug)]
 struct PagePanic(String);
 impl fmt::Display for PagePanic {

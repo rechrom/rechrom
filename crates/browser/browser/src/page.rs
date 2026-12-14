@@ -691,7 +691,8 @@ pub trait WebLocalFrameClient {
     /// A failed subresource's console report: FrameConsole reaches
     /// chrome_client.h `ChromeClient::AddMessageToConsole`, which
     /// ChromeClientImpl hands to the frame's own client
-    /// (WebLocalFrameClient::DidAddMessageToConsole).
+    /// (WebLocalFrameClient::DidAddMessageToConsole): a network-source error
+    /// console message (frame_console.cc:102-155), not a page failure.
     fn DidFailResource(&mut self, _url: &str, _message: &str) {}
     /// An uncaught script error's console report, routed as DidFailResource
     /// (`ChromeClient::AddMessageToConsole` → the frame's
