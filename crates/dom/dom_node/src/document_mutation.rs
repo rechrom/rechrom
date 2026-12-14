@@ -153,6 +153,9 @@ pub fn ApplyDOMMutationInTurn(
         DOMMutationType::kCreateDocument
         | DOMMutationType::kCreateDocumentType
         | DOMMutationType::kCreateXMLDocument
+        // A DOMParser Document has no browsing context: its parse renders
+        // nothing and loads nothing.
+        | DOMMutationType::kParseFromString
         | DOMMutationType::kCreateElement
         | DOMMutationType::kCreateText
         | DOMMutationType::kCreateComment

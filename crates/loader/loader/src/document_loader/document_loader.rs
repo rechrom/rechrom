@@ -452,7 +452,10 @@ impl DocumentLoader {
         }
         self.navigation_state
             .InitializeForDocument(document, self.response.as_ref())?;
-        document.AttachDocumentLoader(self.navigation_state.Referrer());
+        document.AttachDocumentLoader(
+            self.navigation_state.Referrer(),
+            self.navigation_state.MimeType(),
+        );
         // DocumentInit::ComputeDocumentType cc:169-173 and Document::CreateParser
         // cc:3653-3685: the response owner selects SVG/XML before parsing bytes.
         let svg = self.response.as_ref().is_some_and(|head| {

@@ -314,6 +314,13 @@ pub fn ApplyMutation(
         DOMMutationType::kDeleteRangeContents => {
             crate::range::DeleteContents(&mut tree, mutation.range.as_ref().unwrap())?;
         }
+        // DOMParser::ParseFromStringWithoutTrustedTypes (dom_parser.cc:34-61):
+        // the lent parser service creates the Document and builds its tree
+        // (Document::SetContent); the new Document is detached, so nothing
+        // else happens to the tree.
+        DOMMutationType::kParseFromString => {
+            tree.Write(|d| parse_fragment(d, mutation))?;
+        }
         DOMMutationType::kInsertRangeNode => {
             crate::range::InsertNode(
                 &mut tree,

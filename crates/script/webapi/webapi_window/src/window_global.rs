@@ -263,11 +263,12 @@ impl WindowGlobalScope {
         }
         // A generated member of a Window-owned platform object without a
         // prepared continuation (a direct host call): navigate in place.
+        // The Window is borrowed here, so no script runs for the request.
         if let Some(operation) = self.DispatchWindowObject(call) {
             if let (Some(navigation), Some(navigator)) =
                 (operation.navigation, self.location_navigator.clone())
             {
-                navigator(navigation);
+                navigator(navigation, None);
             }
             return Some(operation.result);
         }
@@ -474,9 +475,9 @@ impl WindowGlobalScope {
         // leaves through the door once the Window's borrow is released.
         if let Some(operation) = self.DispatchWindowObject(call) {
             let navigator = self.location_navigator.clone();
-            return WindowPreparation::Continuation(Box::new(move |_| {
+            return WindowPreparation::Continuation(Box::new(move |runtime| {
                 if let (Some(navigation), Some(navigator)) = (operation.navigation, navigator) {
-                    navigator(navigation);
+                    navigator(navigation, Some(runtime));
                 }
                 operation.result
             }));

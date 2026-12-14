@@ -16,3 +16,5 @@ pub mod document_parser;
 pub mod xml_document_parser;
 
 pub mod markup_fragment;
+
+pub mod dom_parser;

@@ -1,13 +1,13 @@
-//! XMLSerializer and DOMImplementation (idl/xml_serializer.idl,
-//! dom_implementation.idl): Blink core/xml xml_serializer.cc and core/dom
-//! dom_implementation.cc at 6c1d401fcca5. DOMParser (idl/dom_parser.idl)
-//! is registered but not bound: parseFromString needs a detached Document
-//! parse the Page's HTML parser does not offer yet.
+//! XMLSerializer, DOMImplementation and DOMParser (idl/xml_serializer.idl,
+//! dom_implementation.idl, dom_parser.idl): Blink core/xml
+//! xml_serializer.cc, dom_parser.cc and core/dom dom_implementation.cc at
+//! 6c1d401fcca5.
 //!
 //! Their native owners live in the facade's wrapper store. Creating a
 //! document or doctype is one `DOMMutation` the facade emits after its
 //! borrow is released (`operations::Run`), as Document's other factories
-//! are.
+//! are; DOMParser's Document is parsed by the Page's parser service when
+//! its `kParseFromString` mutation is applied.
 
 use std::rc::Rc;
 
@@ -262,17 +262,70 @@ impl DOMImplementationImpl for DOMImplementationBinding<'_> {
     }
 }
 
+// ------------------------------------------------------------- DOMParser
+
+/// DOMParser (dom_parser.h): its window_ is the Window these bindings
+/// serve, so the owner holds nothing.
+pub struct DOMParserOwner;
+
+/// One generated DOMParser member on wrapper `receiver` (0 for the
+/// constructor). parseFromString records the one `kParseFromString`
+/// mutation that creates and parses the new Document.
+pub struct DOMParserBinding<'a> {
+    pub document: &'a Document,
+    pub store: &'a dyn DOMWrapperStore,
+    pub receiver: u64,
+    pub(crate) mutation: Option<DOMMutation>,
+}
+
+impl DOMParserImpl for DOMParserBinding<'_> {
+    // cpp: dom_parser.cc:75-76 DOMParser::DOMParser(script_state).
+    fn Constructor(&mut self) -> IDLResult<HostObjectRef> {
+        Ok(self.store.Wrap("DOMParser", Rc::new(DOMParserOwner)))
+    }
+
+    // cpp: dom_parser.cc:63-73 parseFromString (the Trusted Types check of
+    // the (DOMString or TrustedHTML) union ran in its conversion), then
+    // ParseFromStringWithoutTrustedTypes (dom_parser.cc:34-61): a new
+    // Document of the Window's agent, typed from `type`, whose content is
+    // `str` (Document::SetContentFromDOMParser) and whose MIME type is
+    // `type` (Document::SetMimeType). The Document is created in this
+    // arena by the `kParseFromString` mutation the Page's parser service
+    // applies; its id is the arena's next node id.
+    fn parseFromString(&mut self, markup: HostValue, r#type: SupportedType) -> IDLResult<HostObjectRef> {
+        NativeOf::<DOMParserOwner>(self.store, self.receiver)?;
+        let (text, units) = match markup {
+            HostValue::String(text) => (text, None),
+            HostValue::String16(units) => (String::from_utf16_lossy(&units), Some(units)),
+            _ => (String::new(), None),
+        };
+        let owner = self.document.Node(self.document.Root()).Id();
+        let id = self.document.NextNodeId();
+        self.mutation = Some(DOMMutation {
+            mutation_type: DOMMutationType::kParseFromString,
+            target_node_id: owner,
+            child_node_id: id,
+            name: r#type.AsStr().to_owned(),
+            value: text,
+            utf16_value: units,
+            ..Default::default()
+        });
+        Ok(HostObjectRef { id })
+    }
+}
+
 // ----------------------------------------------------------------- dispatch
 
 /// Whether `interface` is one of this module's interfaces.
 pub fn IsDOMParsing(interface: &str) -> bool {
-    matches!(interface, "XMLSerializer" | "DOMImplementation")
+    matches!(interface, "XMLSerializer" | "DOMImplementation" | "DOMParser")
 }
 
-/// Dispatch one generated XMLSerializer / DOMImplementation
+/// Dispatch one generated XMLSerializer / DOMImplementation / DOMParser
 /// member on wrapper `receiver` (0 for a constructor). A
-/// DOMImplementation factory answers `DOMOperation::Mutate` for the facade
-/// to emit after releasing its document borrow.
+/// DOMImplementation factory and DOMParser::parseFromString answer
+/// `DOMOperation::Mutate` for the facade to emit after releasing its
+/// document borrow.
 #[allow(clippy::too_many_arguments)]
 pub fn DispatchDOMParsing(
     document: &Document,
@@ -292,6 +345,26 @@ pub fn DispatchDOMParsing(
                 receiver,
             };
             done(DispatchXMLSerializer(&mut binding, operation, member, arguments))
+        }
+        "DOMParser" => {
+            let mut binding = DOMParserBinding {
+                document,
+                store,
+                receiver,
+                mutation: None,
+            };
+            let result = DispatchDOMParser(&mut binding, operation, member, arguments)?;
+            Some(match binding.mutation {
+                Some(mutation) if result.exception.is_none() && result.thrown.is_none() => {
+                    DOMOperation::Mutate {
+                        mutation,
+                        result,
+                        trace: true,
+                        catch_dom_exception: false,
+                    }
+                }
+                _ => DOMOperation::Done(result),
+            })
         }
         "DOMImplementation" => {
             let owner = match NativeOf::<DOMImplementationOwner>(store, receiver) {

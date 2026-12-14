@@ -600,6 +600,12 @@ pub struct HTMLConstructionSite<'a> {
     host_: Option<&'a mut dyn HTMLParserHost>,
     open_elements_: Vec<usize>,
     content_policy_: ParserContentPolicy,
+    /// The Document node the tree is built into (HTMLConstructionSite::
+    /// document_, html_construction_site.h:21-23) when it is not the arena's
+    /// frame Document: a DOMParser Document (Document::SetContent from
+    /// DOMParser::ParseFromStringWithoutTrustedTypes, dom_parser.cc:37-45),
+    /// a document of the same arena with no browsing context.
+    document_node_: Option<usize>,
 }
 
 impl<'a> HTMLConstructionSite<'a> {
@@ -617,7 +623,28 @@ impl<'a> HTMLConstructionSite<'a> {
             host_: Some(host),
             open_elements_: open_elements,
             content_policy_: content_policy,
+            document_node_: None,
         }
+    }
+
+    /// Build into the Document node `document` of this arena instead of the
+    /// frame Document (see `document_node_`).
+    pub(crate) fn SetDocumentNode(&mut self, document: usize) {
+        assert_eq!(self.document_.Node(document).Type(), DOMNodeType::kDocument);
+        self.document_node_ = Some(document);
+    }
+
+    /// The Document node the parser builds into (HTMLConstructionSite's
+    /// document_): the frame Document, or a DOMParser Document.
+    pub fn DocumentNode(&self) -> usize {
+        self.document_node_.unwrap_or_else(|| self.document_.Root())
+    }
+
+    /// The parse builds a Document without a browsing context (a DOMParser
+    /// Document): the frame Document's own state (its compatibility mode,
+    /// render-blocking body notice) is not this Document's.
+    pub fn BuildsDetachedDocument(&self) -> bool {
+        self.document_node_.is_some()
     }
 
     // cpp: html/parser/html_construction_site.h:21
@@ -631,6 +658,7 @@ impl<'a> HTMLConstructionSite<'a> {
             host_: host,
             open_elements_: Vec::new(),
             content_policy_: ParserContentPolicy::default(),
+            document_node_: None,
         }
     }
 
@@ -656,7 +684,7 @@ impl<'a> HTMLConstructionSite<'a> {
     // cpp: html/parser/html_construction_site.cc:219-226
     pub fn CurrentNode(&self) -> usize {
         let Some(&current) = self.open_elements_.last() else {
-            return self.document_.Root();
+            return self.DocumentNode();
         };
         self.document_.TemplateContents(current).unwrap_or(current)
     }
@@ -881,7 +909,7 @@ impl<'a> HTMLConstructionSite<'a> {
                     .open_elements_
                     .first()
                     .copied()
-                    .unwrap_or_else(|| self.document_.Root()),
+                    .unwrap_or_else(|| self.DocumentNode()),
                 before: None,
             };
         };

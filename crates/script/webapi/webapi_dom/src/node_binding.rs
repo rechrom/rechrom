@@ -1952,6 +1952,11 @@ impl DocumentImpl for NodeBinding<'_> {
     fn referrer(&self) -> IDLResult<DOMString> {
         Ok(Text(self.document.Referrer().to_owned()))
     }
+    // Document::contentType (document.cc:2048-2060) of this Document node:
+    // its MIME type (DOMParser's), its loader's, or SuggestedMIMEType.
+    fn contentType(&self) -> IDLResult<DOMString> {
+        Ok(Text(self.document.ContentType(self.index)))
+    }
     fn readyState(&self) -> IDLResult<DocumentReadyState> {
         Ok(match self.document.ReadyState().Name() {
             "loading" => DocumentReadyState::Loading,

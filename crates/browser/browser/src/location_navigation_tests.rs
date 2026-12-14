@@ -433,7 +433,7 @@ fn location_navigation_resolves_urls_and_preserves_outgoing_document() {
     let output = navigations.clone();
     window
         .borrow_mut()
-        .SetLocationNavigator(Rc::new(move |request| output.borrow_mut().push(request)));
+        .SetLocationNavigator(Rc::new(move |request, _runtime| output.borrow_mut().push(request)));
     let mut runtime = QuickJsJavaScriptRuntime::new();
     let realm = runtime.CreateRealm(engine.RealmGlobalHost());
     let bootstrap_errors = engine

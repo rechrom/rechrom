@@ -46,18 +46,38 @@ pub struct XMLDocumentParserState {
     // XmlReadState::last_event_position (xml_ffi.rs:29,94,217-223).
     // The input reader's current token position is a different source value.
     last_event_line: Rc<Cell<i32>>,
+    /// The Document node the tree is built into: the frame Document, or a
+    /// DOMParser Document of the same arena (`ForDocumentNode`).
+    document_node: usize,
+    detached_document: bool,
 }
 impl XMLDocumentParserState {
     pub fn new(document: &Document) -> Self {
+        Self::WithDocumentNode(document, None)
+    }
+
+    /// XMLDocumentParser for the XML Document node `target` of this arena, a
+    /// Document without a browsing context (DOMParser's XML Documents,
+    /// dom_parser.cc:37-45 -> Document::SetContent): its lifecycle names that
+    /// Document and is not installed as the frame Document's parser.
+    pub fn ForDocumentNode(document: &Document, target: usize) -> Self {
+        Self::WithDocumentNode(document, Some(target))
+    }
+
+    fn WithDocumentNode(document: &Document, target: Option<usize>) -> Self {
         let config = ParserConfig::new()
             .override_encoding(Some(Encoding::Utf8))
             .ignore_invalid_encoding_declarations(true)
             .ignore_comments(false)
             .ignore_end_of_stream(true)
             .allow_multiple_root_elements(false);
-        let lifecycle =
-            dom::document_parser_lifecycle::DocumentParserLifecycle::new(document.RootHandle());
-        document.InstallDocumentParser(lifecycle.clone());
+        let document_node = target.unwrap_or_else(|| document.Root());
+        let lifecycle = dom::document_parser_lifecycle::DocumentParserLifecycle::new(
+            document.NodeHandle(document_node),
+        );
+        if target.is_none() {
+            document.InstallDocumentParser(lifecycle.clone());
+        }
         let last_event_line = Rc::new(Cell::new(-1));
         lifecycle.BindSourceLine(dom_values::parser_source_line::ParserSourceLine::Borrow(
             &last_event_line,
@@ -67,7 +87,7 @@ impl XMLDocumentParserState {
             document: document.RootHandle(),
             reader: EventReader::new_with_config(Cursor::new(Vec::new()), config),
             namespaces: vec![],
-            stack: vec![document.Root()],
+            stack: vec![document_node],
             decoder: None,
             text: String::new(),
             leaf_text_node: None,
@@ -79,6 +99,8 @@ impl XMLDocumentParserState {
             failure: None,
             consumed: 0,
             last_event_line,
+            document_node,
+            detached_document: target.is_some(),
         }
     }
     pub fn SetTextEncoding(&mut self, label: &str) -> io::Result<()> {
@@ -284,12 +306,16 @@ impl XMLDocumentParserState {
                     let encoding = declaration
                         .filter(|bytes| bytes.windows(8).any(|window| window == b"encoding"))
                         .map_or("", |_| encoding.as_str());
-                    document.SetXMLDeclaration(
-                        version.as_str(),
-                        encoding,
-                        standalone,
-                        standalone.is_some() || declaration.is_some(),
-                    );
+                    // The arena keeps its frame Document's XML declaration
+                    // only; a DOMParser Document's is not stored yet.
+                    if !self.detached_document {
+                        document.SetXMLDeclaration(
+                            version.as_str(),
+                            encoding,
+                            standalone,
+                            standalone.is_some() || declaration.is_some(),
+                        );
+                    }
                 }
                 XmlEvent::StartElement {
                     name,
@@ -486,7 +512,7 @@ impl XMLDocumentParserState {
                         }
                     }
                     let node = document.CreateDocumentType(name, public_id, system_id);
-                    document.AppendChild(document.Root(), node);
+                    document.AppendChild(self.document_node, node);
                 }
                 XmlEvent::EndDocument => {
                     self.FlushText(document);

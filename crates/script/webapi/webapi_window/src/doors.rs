@@ -45,7 +45,13 @@ pub struct LocationNavigation {
 }
 /// Location::SetLocation's FrameLoader request (kStandard or
 /// kReplaceCurrentItem), delivered to Page as `WebApiEffect::Navigate`.
-pub type LocationNavigator = Rc<dyn Fn(LocationNavigation)>;
+/// `runtime` is the calling script's (the incumbent Window's ScriptState)
+/// when the setter runs outside the Window's borrow: LocalFrame::Navigate
+/// then runs FrameLoader::StartNavigation synchronously in it (navigate
+/// event, same-document commit; location.cc:335-342,
+/// frame_loader.cc:778-819).
+pub type LocationNavigator =
+    Rc<dyn Fn(LocationNavigation, Option<&mut dyn javascript::javascript_runtime::JavaScriptHostRuntime>)>;
 
 /// The animation-timeline tick ScriptedAnimationController issues before
 /// running frame callbacks (DOMHighResTimeStamp milliseconds).
