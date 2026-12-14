@@ -4076,6 +4076,24 @@ fn LogicalEffectContextOf(node: &PaintTreeNode<'_>, fragmentainer: u64) -> Optio
     })
 }
 
+/// Decision D2 applies to the out-of-flow box's own occurrence only.
+/// Source: paint_property_tree_builder.cc:3957-3978 (UpdatePaintOffset):
+/// only `object_.IsBoxModelObject()` with an absolute or fixed position
+/// switches to its containing-block context; its descendants inherit the
+/// box's own context. A line box item names its container as LayoutObject
+/// (fragment_item.cc:118-121, `layout_object_(line.ContainerLayoutObject())`)
+/// and a LayoutText shares its parent's ComputedStyle (text.cc:429-442,
+/// `layout_text->SetStyle(new_style)`), so neither may be taken as the
+/// out-of-flow object by its style: a line inside an out-of-flow box (its
+/// text, a ::before's generated content) would otherwise take the logical
+/// parent's effect and escape the box's own opacity or filter.
+fn IsOutOfFlowBoxOccurrence(fragment: &FragmentPaintData) -> bool {
+    fragment.ViewEstablishesPaintState()
+        && fragment
+            .GetLayoutObject()
+            .is_some_and(|object| object.StyleRef().HasOutOfFlowPosition())
+}
+
 
 // LayoutSVGHiddenContainer::Paint is a subtree boundary. Preserve its
 // descendants in immutable Layout snapshots for resource consumers, but do
@@ -6546,7 +6564,7 @@ impl PrePaintTreeWalk {
         &self,
         fragment: &FragmentPaintData,
     ) -> Option<LogicalEffectContext> {
-        if !fragment.GetLayoutObject().is_some_and(|object| object.StyleRef().HasOutOfFlowPosition()) {
+        if !IsOutOfFlowBoxOccurrence(fragment) {
             return None;
         }
         let logical_id = self.LogicalEffectOwnerId(fragment, &self.physical_ancestor_ids)?;
@@ -7145,7 +7163,7 @@ impl PrePaintTreeWalk {
             return;
         };
         let fragment = cursor.PaintData();
-        if fragment.GetLayoutObject().is_some_and(|object| object.StyleRef().HasOutOfFlowPosition()) {
+        if IsOutOfFlowBoxOccurrence(fragment) {
             if let Some(logical_id) = self
                 .LogicalEffectOwnerId(fragment, ancestors)
                 .filter(|id| self.logical_effects_changed.contains(id))
