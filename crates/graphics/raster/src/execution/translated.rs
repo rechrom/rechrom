@@ -1124,21 +1124,10 @@ impl font_engine::embedder::FontBackend for SkiaFontBackend {
         // generateFontMetrics (src/ports/SkScalerContext_win_dw.cpp:1848-1922)
         // reports fMaxCharWidth = fXMax - fXMin and no fAvgCharWidth itself.
         let (avg_char_width, max_char_width) = (metrics.fAvgCharWidth, metrics.fMaxCharWidth);
-        #[allow(unused_mut)]
-        let (mut ascent, mut descent, mut leading) =
-            (-metrics.fAscent, metrics.fDescent, metrics.fLeading);
-        // SkScalerContext_DW::generateFontMetrics
-        // (src/ports/SkScalerContext_win_dw.cpp) scales DWRITE_FONT_METRICS
-        // ascent, descent and lineGap by fTextSizeRender / designUnitsPerEm.
-        #[cfg(windows)]
-        if let Some((units_per_em, dw_ascent, dw_descent, dw_line_gap)) =
-            self.measuring.font_metrics
-        {
-            let scale = size / f32::from(units_per_em);
-            ascent = f32::from(dw_ascent) * scale;
-            descent = f32::from(dw_descent) * scale;
-            leading = f32::from(dw_line_gap) * scale;
-        }
+        // On Windows the strike's metrics already come from
+        // SkScalerContext_DW::generateFontMetrics (DWRITE_FONT_METRICS scaled
+        // by fTextSizeRender / designUnitsPerEm).
+        let (ascent, descent, leading) = (-metrics.fAscent, metrics.fDescent, metrics.fLeading);
         font_engine::embedder::FontBackendMetrics {
             avg_char_width,
             max_char_width,
