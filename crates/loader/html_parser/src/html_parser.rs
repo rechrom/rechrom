@@ -810,6 +810,12 @@ impl<'a> DocumentTreeBuilder<'a> {
                 self.active_formatting_elements_.remove(formatting_index);
                 return;
             }
+            // html_tree_builder.cc CallTheAdoptionAgency: a formatting
+            // element that is open but not in scope is a parse error and the
+            // token is ignored.
+            if !self.NodeInScope(formatting_element) {
+                return;
+            }
 
             let open = self.site_.OpenElements();
             let open_formatting = open
@@ -1396,9 +1402,18 @@ impl<'a> DocumentTreeBuilder<'a> {
 
     // html_element_stack.cc:47-82,421-431,477-479.
     fn HasInScope(&self, name: &str) -> bool {
+        self.InScopeMatching(|_, node| node.IsHTMLElement(name))
+    }
+
+    // html_element_stack.cc:421-431 InScope(Element*).
+    fn NodeInScope(&self, target: usize) -> bool {
+        self.InScopeMatching(|entry, _| entry == target)
+    }
+
+    fn InScopeMatching(&self, matches: impl Fn(usize, &DOMNode) -> bool) -> bool {
         for &entry in self.site_.OpenElements().iter().rev() {
             let node = self.site_.OwnerDocument().Node(entry);
-            if node.IsHTMLElement(name) {
+            if matches(entry, node) {
                 return true;
             }
             let marker = match node.Namespace() {
@@ -1421,6 +1436,65 @@ impl<'a> DocumentTreeBuilder<'a> {
             }
         }
         false
+    }
+
+    // html_tree_builder.cc:638-656 ProcessCloseWhenNestedTag: walk the stack
+    // of open elements from the current node; a matching item is closed with
+    // a fake end tag, and the walk stops at any special element other than
+    // address, div and p.
+    fn ProcessCloseWhenNestedTag(&mut self, close_names: &[&str]) {
+        let open = self.site_.OpenElements().to_vec();
+        for entry in open.into_iter().rev() {
+            let node = self.site_.OwnerDocument().Node(entry);
+            if node.Namespace() == DOMNamespace::kHTML && IsOneOf(node.Name(), close_names) {
+                // html_tree_builder.cc:2282-2300 ProcessEndTagForInBody (kLi,
+                // kDd, kDt): generate implied end tags except the item, then
+                // pop until it is popped.
+                let item_name = node.Name().to_owned();
+                self.GenerateImpliedEndTags(Some(&item_name));
+                self.site_.PopUntil(&item_name);
+                break;
+            }
+            if node.Type() == DOMNodeType::kDocumentFragment {
+                break;
+            }
+            if Self::IsSpecialNode(node)
+                && !(node.Namespace() == DOMNamespace::kHTML
+                    && IsOneOf(node.Name(), &["address", "div", "p"]))
+            {
+                break;
+            }
+        }
+        // html_tree_builder.cc:654 ProcessFakePEndTagIfPInButtonScope.
+        if self.HasInScope("p") {
+            self.site_.PopUntil("p");
+        }
+    }
+
+    // html_stack_item.h:118-165 HTMLStackItem::IsSpecialNode: the HTML
+    // special elements plus the MathML and SVG scope boundaries.
+    fn IsSpecialNode(node: &DOMNode) -> bool {
+        match node.Namespace() {
+            DOMNamespace::kHTML => IsSpecialElement(node.Name()),
+            DOMNamespace::kMathML => IsOneOf(
+                node.Name(),
+                &["mi", "mo", "mn", "ms", "mtext", "annotation-xml"],
+            ),
+            DOMNamespace::kSVG => IsOneOf(node.Name(), &["foreignObject", "desc", "title"]),
+            _ => false,
+        }
+    }
+
+    // html_formatting_element_list.cc:56-68 ClosestElementInScopeWithName:
+    // the last entry with `name` after the last marker.
+    fn ClosestActiveFormattingElementWithName(&self, name: &str) -> Option<usize> {
+        for entry in self.active_formatting_elements_.iter().rev() {
+            let node = (*entry)?;
+            if self.site_.OwnerDocument().Node(node).IsHTMLElement(name) {
+                return Some(node);
+            }
+        }
+        None
     }
 
     // cpp: html/html_parser.cc:744-756
@@ -1788,12 +1862,33 @@ impl<'a> DocumentTreeBuilder<'a> {
             }
             return;
         }
-        if name == "li" && self.HasInListItemScope("li") {
-            self.site_.PopUntil("li");
+        if name == "li" {
+            self.ProcessCloseWhenNestedTag(&["li"]);
         }
-        if (name == "dt" || name == "dd") && (self.HasInScope("dt") || self.HasInScope("dd")) {
-            self.site_
-                .PopUntil(if self.HasInScope("dt") { "dt" } else { "dd" });
+        if name == "dt" || name == "dd" {
+            self.ProcessCloseWhenNestedTag(&["dd", "dt"]);
+        }
+        // html_tree_builder.cc:977-990 (kA): an `a` still in the list of
+        // active formatting elements after the last marker is closed by a
+        // fake </a> (the adoption agency) and removed from both lists before
+        // the new `a` is inserted.
+        if name == "a" {
+            if let Some(active_a_tag) = self.ClosestActiveFormattingElementWithName("a") {
+                self.CallTheAdoptionAgency("a");
+                if let Some(index) = self.FormattingIterator(active_a_tag) {
+                    self.active_formatting_elements_.remove(index);
+                }
+                if self.site_.HasNodeInOpenElements(active_a_tag) {
+                    self.site_.RemoveFromOpenElements(active_a_tag);
+                }
+            }
+        }
+        // html_tree_builder.cc:1007-1015 (kNobr).
+        if name == "nobr" {
+            self.ReconstructActiveFormattingElements(foster_parent);
+            if self.HasInScope("nobr") {
+                self.CallTheAdoptionAgency("nobr");
+            }
         }
         if ClosesParagraph(&name) && self.HasInScope("p") {
             self.site_.PopUntil("p");
@@ -1936,6 +2031,23 @@ impl<'a> DocumentTreeBuilder<'a> {
         }
         if name == "head" {
             self.head_closed_ = true;
+        }
+        // html_tree_builder.cc:2282-2300: </li> closes only within list-item
+        // scope; </li>, </dd> and </dt> generate implied end tags except
+        // their own before popping.
+        if name == "li" {
+            if self.HasInListItemScope("li") {
+                self.GenerateImpliedEndTags(Some("li"));
+                self.site_.PopUntil("li");
+            }
+            return;
+        }
+        if name == "dd" || name == "dt" {
+            if self.HasInScope(&name) {
+                self.GenerateImpliedEndTags(Some(&name));
+                self.site_.PopUntil(&name);
+            }
+            return;
         }
         if self.HasInScope(&name) {
             self.site_.PopUntil(&name);
