@@ -2320,6 +2320,18 @@ pub enum LayoutMetric {
     /// pixels (Element::scrollLeft / scrollTop before unzooming).
     ScrollOffsetLeft,
     ScrollOffsetTop,
+    /// LayoutBox::MarginOutsets, unzoomed: the resolved margin
+    /// getComputedStyle reads (longhands_custom.cc:6796-6866).
+    MarginTop,
+    MarginRight,
+    MarginBottom,
+    MarginLeft,
+    /// LayoutBox::ComputedPaddingOutsets, unzoomed: the resolved padding
+    /// getComputedStyle reads (longhands_custom.cc:7964-8038).
+    PaddingTop,
+    PaddingRight,
+    PaddingBottom,
+    PaddingLeft,
 }
 impl TryFrom<&str> for LayoutMetric {
     type Error = ();
@@ -2346,6 +2358,14 @@ impl TryFrom<&str> for LayoutMetric {
             "maximumScrollTop" => MaximumScrollTop,
             "scrollOffsetLeft" => ScrollOffsetLeft,
             "scrollOffsetTop" => ScrollOffsetTop,
+            "marginTop" => MarginTop,
+            "marginRight" => MarginRight,
+            "marginBottom" => MarginBottom,
+            "marginLeft" => MarginLeft,
+            "paddingTop" => PaddingTop,
+            "paddingRight" => PaddingRight,
+            "paddingBottom" => PaddingBottom,
+            "paddingLeft" => PaddingLeft,
             _ => return Err(()),
         })
     }

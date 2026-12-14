@@ -14,7 +14,8 @@ use style_parser::{
 };
 use style_parser::css_values::{self as values, Value};
 pub use style_resolve::css_value_from_computed_style::{
-    CSSValueFromComputedStyle, ComputedStyleValueError, ComputedStyleValueOptions,
+    CSSValueFromComputedStyle, CSSValueFromComputedStyleWithLayoutObject,
+    ComputedStyleLayoutObject, ComputedStyleValueError, ComputedStyleValueOptions,
 };
 pub type ComputedPropertySet = MutableCSSPropertyValueSet;
 
@@ -94,6 +95,78 @@ impl<'a> CSSComputedStyleDeclaration<'a> {
         };
         CSSValueFromComputedStyle(property, style, self.options).map(Some)
     }
+    /// css_computed_style_declaration.cc:332-390 GetPropertyCSSValue for
+    /// script: the property is resolved against the element's layout
+    /// object facts (`None`: no layout object), then serialized as
+    /// GetPropertyValue does. An untranslated property serializes as "".
+    pub fn GetPropertyValue(
+        &self,
+        property: CSSPropertyID,
+        layout_object: Option<&ComputedStyleLayoutObject>,
+    ) -> String {
+        let Some(style) = self.style else {
+            return String::new();
+        };
+        if property == CSSPropertyID::kVariable {
+            return String::new();
+        }
+        CSSValueFromComputedStyleWithLayoutObject(property, style, layout_object, self.options)
+            .map(|value| value.CssText().Utf8())
+            .unwrap_or_default()
+    }
+    /// CSSProperty::IsLayoutDependent for the properties whose resolved
+    /// value reads the layout object (longhands_custom.cc Width/Height,
+    /// Margin*/Padding* IsLayoutDependent; shorthands through their
+    /// longhands): which facts the caller must supply.
+    pub fn LayoutObjectFactsFor(property: CSSPropertyID) -> LayoutObjectFacts {
+        use CSSPropertyID as P;
+        let longhands: &[CSSPropertyID] = match property {
+            P::kMargin | P::kPadding | P::kInset => {
+                style_model::property_metadata::ShorthandFor(property)
+            }
+            _ => std::slice::from_ref(&property),
+        };
+        let mut facts = LayoutObjectFacts::default();
+        for &id in longhands {
+            match id {
+                P::kWidth | P::kHeight | P::kInlineSize | P::kBlockSize => facts.used_size = true,
+                P::kMarginTop
+                | P::kMarginRight
+                | P::kMarginBottom
+                | P::kMarginLeft
+                | P::kMarginBlockStart
+                | P::kMarginBlockEnd
+                | P::kMarginInlineStart
+                | P::kMarginInlineEnd => facts.margin = true,
+                P::kPaddingTop
+                | P::kPaddingRight
+                | P::kPaddingBottom
+                | P::kPaddingLeft
+                | P::kPaddingBlockStart
+                | P::kPaddingBlockEnd
+                | P::kPaddingInlineStart
+                | P::kPaddingInlineEnd => facts.padding = true,
+                _ => {}
+            }
+        }
+        if matches!(property, P::kMarginBlock | P::kMarginInline) {
+            facts.margin = true;
+        }
+        if matches!(property, P::kPaddingBlock | P::kPaddingInline) {
+            facts.padding = true;
+        }
+        facts
+    }
+}
+
+/// Which ComputedStyleLayoutObject facts a property's resolved value reads.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct LayoutObjectFacts {
+    pub used_size: bool,
+    pub margin: bool,
+    pub padding: bool,
+}
+impl CSSComputedStyleDeclaration<'_> {
     pub fn GetFontSizeCSSValuePreferringKeyword(&self) -> Option<Rc<Value>> {
         let style = self.style?;
         let font = style.GetFontDescription();
