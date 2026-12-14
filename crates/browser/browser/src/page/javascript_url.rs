@@ -90,27 +90,17 @@ impl LocalFrame {
         {
             return;
         }
-        // The Document's Window. A child frame's initial empty Document
-        // gets its Window here if script never reached it before
-        // (LocalWindowProxy::Initialize); a Page without script has none and
-        // cannot execute the URL.
-        let window = match doc.Window() {
-            Some(window) => window,
-            None => match self.InitializeWindow(
-                doc,
-                None,
-                loader::document_loader::StaticDocumentWindowDisposition::NewWindow,
-            ) {
-                Ok(Some(window)) => {
-                    doc.SetWindow(window.clone());
-                    window
-                }
-                Ok(None) => return,
-                Err(error) => {
-                    eprintln!("rechrom-javascript-url-error\tWindow: {error}");
-                    return;
-                }
-            },
+        // The Document's Window. An initial empty Document (the main
+        // frame's or a child frame's) gets its Window here if script never
+        // reached it before (LocalWindowProxy::Initialize); a Page without
+        // script has none and cannot execute the URL.
+        let window = match self.EnsureDomWindow(doc) {
+            Ok(Some(window)) => window,
+            Ok(None) => return,
+            Err(error) => {
+                eprintln!("rechrom-javascript-url-error\tWindow: {error}");
+                return;
+            }
         };
         let had_navigation_before = self.Loader().HasProvisionalNavigation();
 

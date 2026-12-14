@@ -2821,6 +2821,17 @@ fn run_document(
         width_dip: params.system_cursor_size.width_dip as f32,
         height_dip: params.system_cursor_size.height_dip as f32,
     })?;
+    // The navigation's network request starts as soon as the Page's loader
+    // exists, before the compositor and frame-source setup below: the
+    // browser's NavigationRequest starts its fetch independently of renderer
+    // setup (NavigationRequest::BeginNavigation -> NavigationURLLoader::
+    // Start, content/browser/renderer_host/navigation_request.cc), and the
+    // response only commits in a later task turn of this loop.
+    page.Apply(browser::page::PageHostInput::LoadingWakeCallback(loading_wake_callback(
+        wake.clone(),
+    )))
+    .expect("page host input");
+    page.OpenRequest(&params.request, 16384, 4096)?;
     // LocalFrameView::BaseBackgroundColor is an embedding choice independent
     // of CSS. BrowserView paints the toolbar backdrop in its root Viz frame;
     // ordinary WebContents keep Page's default opaque white base.
@@ -2894,8 +2905,6 @@ fn run_document(
     page.Apply(browser::page::PageHostInput::BeginFrameSource(Some(source.clone()))).expect("page host input");
     // LayerTreeHost's first commit request.
     page.SetNeedsCompositorAnimate();
-    page.Apply(browser::page::PageHostInput::LoadingWakeCallback(loading_wake_callback(wake))).expect("page host input");
-    page.OpenRequest(&params.request, 16384, 4096)?;
     let mut patches = VecDeque::new();
     let mut completed_patch_revisions = std::collections::BTreeSet::new();
     let mut ready_embedder_revision = 0u64;

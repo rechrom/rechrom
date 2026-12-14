@@ -104,10 +104,9 @@ impl PageState {
     /// FrameLoader::Init on the frame's initial empty Document, the
     /// Document's install and the frame's Interaction attach), plus the host
     /// binding: the main frame's LocalFrameClientImpl wraps the host's
-    /// WebLocalFrameClient. A scripting Page's WindowAgent then creates the
-    /// main frame's initial Window (FrameLoader::Init's InitializeWindow for
-    /// the initial empty Document; a child frame's initial Window is created
-    /// when script first reaches it).
+    /// WebLocalFrameClient. The initial empty Document's Window, the main
+    /// frame's as a child frame's, is created when script first reaches it
+    /// (LocalFrame::EnsureDomWindow) or by the first commit.
     pub(super) fn WithEngines(
         resource_engine: Rc<ResourceFetcher>,
         paint_engine: paint::PaintEngine,
@@ -260,21 +259,20 @@ impl PageState {
         main_frame.View().layout_size.set(main_layout_size);
         main_frame.View().layout_viewport.set(main_layout_viewport);
         let web_client: Rc<RefCell<dyn WebLocalFrameClient>> = client;
-        let main = main_frame
+        // The initial empty Document's Window is not created here: Blink
+        // initializes a Window's script context only when script first
+        // needs it (WindowProxy::InitializeIfNeeded, window_proxy.cc:151-156;
+        // LocalWindowProxy::UpdateDocument skips an uninitialized context,
+        // local_window_proxy.cc:537-541). A navigation's commit then creates
+        // the committed Document's Window (DocumentLoader::InitializeWindow),
+        // so a new Page bootstraps the WebIDL realm once, not once for
+        // about:blank and again for the committed Document. Script that
+        // reaches the initial empty Document first (an embedder evaluation,
+        // a javascript: URL) creates its Window through
+        // LocalFrame::EnsureDomWindow.
+        main_frame
             .InitMainFrame(resource_engine, web_client)
             .unwrap_or_else(|error| panic!("main LocalFrame initialization: {error:?}"));
-        if state.window_agent.is_some() {
-            let window = main_frame
-                .InitializeWindow(
-                    &main,
-                    None,
-                    loader::document_loader::StaticDocumentWindowDisposition::NewWindow,
-                )
-                .unwrap_or_else(|error| panic!("initial main-frame Window: {error}"));
-            if let Some(window) = window {
-                main.SetWindow(window);
-            }
-        }
         state
     }
 

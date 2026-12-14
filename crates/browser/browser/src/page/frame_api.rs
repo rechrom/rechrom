@@ -54,8 +54,9 @@ impl LocalFrame {
         self.runtime.borrow().clone()
     }
     /// LocalFrame::DomWindow(): the Window of the frame's current Document
-    /// (None on a scriptless Page, and for a child frame's initial empty
-    /// Document until script first reaches its Window).
+    /// (None on a scriptless Page, and for an initial empty Document, the
+    /// main frame's or a child frame's, until script first reaches its
+    /// Window: LocalFrame::EnsureDomWindow).
     pub(crate) fn DomWindow(&self) -> Option<Rc<LocalDOMWindow>> {
         self.runtime.borrow().as_ref().and_then(|runtime| runtime.Window())
     }

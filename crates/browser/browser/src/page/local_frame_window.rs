@@ -52,6 +52,31 @@ impl LocalFrame {
         Ok(Some(window))
     }
 
+    /// WindowProxy::InitializeIfNeeded (window_proxy.cc:151-156) from a host
+    /// task, outside any running script: the Window of the frame's Document
+    /// `doc`, created the first time script needs it. Blink creates a
+    /// Window's V8 context lazily (LocalWindowProxy::UpdateDocument returns
+    /// early while the context is uninitialized, local_window_proxy.cc:
+    /// 537-541), so an initial empty Document that never runs script never
+    /// pays for one. None on a Page without script.
+    pub(super) fn EnsureDomWindow(
+        self: &Rc<Self>,
+        doc: &Rc<FrameDocument>,
+    ) -> io::Result<Option<Rc<LocalDOMWindow>>> {
+        if let Some(window) = doc.Window() {
+            return Ok(Some(window));
+        }
+        let window = self.InitializeWindow(
+            doc,
+            None,
+            loader::document_loader::StaticDocumentWindowDisposition::NewWindow,
+        )?;
+        if let Some(window) = &window {
+            doc.SetWindow(window.clone());
+        }
+        Ok(window)
+    }
+
     /// LocalWindowProxy::Initialize for a frame whose Window a WindowProxy
     /// or contentDocument access needs before its commit created one: the
     /// Agent creates and bootstraps it in the host runtime the caller holds.

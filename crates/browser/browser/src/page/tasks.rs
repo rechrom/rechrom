@@ -36,7 +36,16 @@ impl Page {
         if inspector {
             self.PumpLoading()?;
         }
-        let Some(window) = self.MainFrame().DomWindow() else {
+        // ScriptController::ExecuteScriptInMainWorld reaches the main
+        // world's WindowProxy, which initializes the Window's context if no
+        // script ran in it yet (WindowProxy::InitializeIfNeeded): the main
+        // frame's initial empty Document has no Window until then.
+        let main = self.MainFrame();
+        let window = match main.CurrentDocument() {
+            Some(doc) => main.EnsureDomWindow(&doc)?,
+            None => None,
+        };
+        let Some(window) = window else {
             return Ok(JavaScriptResult::Failure(
                 javascript::javascript_runtime::JavaScriptExceptionKind::kRuntimeError,
                 "No JavaScript runtime",
