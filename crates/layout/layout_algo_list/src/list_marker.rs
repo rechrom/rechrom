@@ -167,10 +167,59 @@ impl ListMarker {
         self.GetContentChild(marker)
     }
 
-    // cpp: layoutng_list/list_marker.h:93-93
-    // cpp: layoutng_list/list_marker_core.cc:59-63
-    fn UpdateMarkerText(&mut self, _marker: &mut LayoutObject) -> ! {
-        panic!("C++ NOTREACHED: standalone generated marker text is already resolved")
+    // cpp: core/layout/list/list_marker.cc:147-157
+    // The marker's text child content is written by the DOM's
+    // LayoutTreeBuilder (MarkerText's string); this resolves the text type
+    // MarkerText returns for it.
+    fn UpdateMarkerText(&mut self, marker: &mut LayoutObject) {
+        let list_item = self.ListItem(marker);
+        self.marker_text_type_ = if list_item.is_null() {
+            MarkerTextType::kNotText
+        } else {
+            Self::MarkerTextTypeFor(marker.StyleRef(), unsafe { &*list_item }.StyleRef())
+        };
+    }
+
+    /// The MarkerTextType ListMarker::MarkerText returns for these styles
+    /// (core/layout/list/list_marker.cc:159-215).
+    fn MarkerTextTypeFor(marker_style: &ComputedStyle, list_item_style: &ComputedStyle) -> MarkerTextType {
+        if !marker_style.ContentBehavesAsNormal() || list_item_style.GeneratesMarkerImage() {
+            return MarkerTextType::kNotText;
+        }
+        match Self::GetListStyleCategory(list_item_style) {
+            ListStyleCategory::kNone => MarkerTextType::kNotText,
+            ListStyleCategory::kStaticString => MarkerTextType::kStatic,
+            ListStyleCategory::kSymbol => MarkerTextType::kSymbolValue,
+            ListStyleCategory::kLanguage => MarkerTextType::kOrdinalValue,
+        }
+    }
+
+    /// Classify the marker's text when its object is created over an
+    /// already-built text child (UpdateMarkerContentIfNeeded followed by
+    /// UpdateMarkerText, list_marker.cc:147-157,267-335).
+    pub fn ResolveMarkerTextType(&mut self, marker_style: &ComputedStyle, list_item_style: &ComputedStyle) {
+        self.marker_text_type_ = Self::MarkerTextTypeFor(marker_style, list_item_style);
+    }
+
+    // cpp: core/layout/list/list_marker.cc:469-483
+    // CounterStyle::RendersAsSymbolMarker is true for the predefined disc,
+    // circle, square and disclosure-open/closed styles. The disclosure
+    // triangles stay in the language category here until the symbol painter
+    // (TextFragmentPainter PaintSymbol's disclosure path) is translated;
+    // otherwise they would be laid out as spaces and painted as a disc.
+    pub fn GetListStyleCategory(style: &ComputedStyle) -> ListStyleCategory {
+        let list_style = style.ListStyleType().Get();
+        let Some(list_style) = (unsafe { list_style.as_ref() }) else {
+            return ListStyleCategory::kNone;
+        };
+        if list_style.IsString() {
+            return ListStyleCategory::kStaticString;
+        }
+        let name = list_style.GetCounterStyleName();
+        if *name == *keywords::kDisc || *name == *keywords::kCircle || *name == *keywords::kSquare {
+            return ListStyleCategory::kSymbol;
+        }
+        ListStyleCategory::kLanguage
     }
 
     // cpp: layoutng_list/list_marker.h:40-44
@@ -179,15 +228,6 @@ impl ListMarker {
         if self.marker_text_type_ == MarkerTextType::kUnresolved {
             self.UpdateMarkerText(marker);
         }
-    }
-
-    // cpp: layoutng_list/list_marker.h:49-56
-    pub fn SetStandaloneSymbolMarker(&mut self, symbol: bool) {
-        self.marker_text_type_ = if symbol {
-            MarkerTextType::kSymbolValue
-        } else {
-            MarkerTextType::kStatic
-        };
     }
 
     // cpp: layoutng_list/list_marker.h:67-68

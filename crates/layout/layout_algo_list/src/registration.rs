@@ -74,18 +74,17 @@ fn CreateListObject(creation: &LayoutObjectCreation<'_>, _style: &ComputedStyle)
         } else {
             MakeGarbageCollected(LayoutOutsideListMarker::new(element)) as *mut LayoutObject
         };
-        if creation.style_generated {
-            let parent = parent.expect("a generated list marker attaches under its list item");
-            let list_style_type = parent.StyleRef().ListStyleType().Get();
-            let symbol = unsafe { list_style_type.as_ref() }.is_some_and(|style| {
-                style.IsCounterStyle()
-                    && matches!(
-                        style.GetCounterStyleName().Utf8().as_str(),
-                        "disc" | "circle" | "square"
-                    )
-            });
+        // ListMarker::UpdateMarkerContentIfNeeded + UpdateMarkerText
+        // (list_marker.cc:147-215,267-335): the ::marker box is not
+        // style-generated (it carries its PseudoElement node), and its text
+        // child is built by the DOM's LayoutTreeBuilder already resolved, so
+        // the marker's text type is classified here from the same styles
+        // MarkerText reads. Without it a disc/circle/square marker stayed
+        // kNotText, SymbolMarkerLayoutText returned null and the bullet was
+        // shaped and painted as a font glyph instead of PaintSymbol's shape.
+        if let Some(parent) = parent {
             let marker_data = ListMarker::GetMut(marker);
-            unsafe { &mut *marker_data }.SetStandaloneSymbolMarker(symbol);
+            unsafe { &mut *marker_data }.ResolveMarkerTextType(_style, parent.StyleRef());
         }
         return marker;
     }
