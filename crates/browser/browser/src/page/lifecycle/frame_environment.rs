@@ -14,17 +14,19 @@ use super::*;
 use layout::mutation::LayoutMutation;
 use layout::values::{FrameEnvironment, Size, ViewportGeometry};
 use super::super::local_frame::{LocalFrame, LocalFrameView};
+use style::media_queries::web_preferences::PointerDeviceSettings;
 
 /// MediaValues' frame facts (media_values.cc MediaValues::Calculate*) of the
-/// frame `view` under the Page's `environment` and its color-scheme and
-/// forced-colors settings. StyleEngine computes its MediaValuesCachedData
-/// and LayoutTheme metrics from them (`StyleMutation::FrameMediaChanged`,
-/// MediaValuesCachedData::FromFrame).
+/// frame `view` under the Page's `environment` and its color-scheme,
+/// forced-colors and pointer-device settings. StyleEngine computes its
+/// MediaValuesCachedData and LayoutTheme metrics from them
+/// (`StyleMutation::FrameMediaChanged`, MediaValuesCachedData::FromFrame).
 pub(crate) fn FrameMediaFactsFor(
     view: &LocalFrameView,
     environment: &FrameEnvironment,
     preferred_color_scheme: style::PreferredColorScheme,
     forced_colors: style::media_queries::forced_colors::ForcedColors,
+    pointer_device: PointerDeviceSettings,
 ) -> style::media_queries::FrameMediaFacts {
     MediaFactsForLayoutSize(
         view.layout_size.get(),
@@ -32,6 +34,7 @@ pub(crate) fn FrameMediaFactsFor(
         environment,
         preferred_color_scheme,
         forced_colors,
+        pointer_device,
     )
 }
 
@@ -43,6 +46,7 @@ pub(crate) fn MediaFactsForLayoutSize(
     environment: &FrameEnvironment,
     preferred_color_scheme: style::PreferredColorScheme,
     forced_colors: style::media_queries::forced_colors::ForcedColors,
+    pointer_device: PointerDeviceSettings,
 ) -> style::media_queries::FrameMediaFacts {
     let scrollbar_theme = environment.scrollbar_theme.as_ref();
     style::media_queries::FrameMediaFacts {
@@ -56,6 +60,7 @@ pub(crate) fn MediaFactsForLayoutSize(
         preferred_color_scheme,
         forced_colors,
         prefers_reduced_motion: environment.prefers_reduced_motion,
+        pointer_device,
         scrollbar_theme_auto_thickness: scrollbar_theme.map_or(0, |theme| theme.auto_thickness),
         scrollbar_theme_thin_thickness: scrollbar_theme.map_or(0, |theme| theme.thin_thickness),
         scrollbar_theme_uses_overlay_scrollbars: scrollbar_theme
@@ -217,6 +222,7 @@ impl FrameDocument {
             &page.FrameEnvironment(),
             page.settings.preferred_color_scheme.get(),
             page.settings.forced_colors.get(),
+            page.settings.pointer_device.get(),
         )
     }
     /// The FontCache this Document's CSSFontSelector asks (its own for the
@@ -237,6 +243,7 @@ impl LocalFrame {
             &page.FrameEnvironment(),
             page.settings.preferred_color_scheme.get(),
             page.settings.forced_colors.get(),
+            page.settings.pointer_device.get(),
         )))
     }
 }

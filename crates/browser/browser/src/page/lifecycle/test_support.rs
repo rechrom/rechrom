@@ -27,6 +27,16 @@ pub(crate) fn BareFixtureHost(width: f64, height: f64) -> PageHostEnvironment {
         layout_size: layout::values::Size { width, height },
         viewport: None,
         fonts: Vec::new().into(),
+        // A fixed fine, hover-capable pointer and no touch screen, as
+        // ui::ScopedSetPointerAndHoverTypesForTesting pins the host's
+        // devices (ui/base/pointer/pointer_device.h).
+        pointer_device: style::media_queries::web_preferences::PointerDeviceSettings {
+            primary_pointer_type: PointerType::kPointerFineType,
+            available_pointer_types: PointerType::kPointerFineType as i32,
+            primary_hover_type: HoverType::kHoverHoverType,
+            available_hover_types: HoverType::kHoverHoverType as i32,
+            max_touch_points: 0,
+        },
     }
 }
 
@@ -255,6 +265,7 @@ fn FixtureMediaFacts(
         &constraints.environment,
         preferred_color_scheme,
         forced_colors,
+        constraints.pointer_device,
     )
 }
 

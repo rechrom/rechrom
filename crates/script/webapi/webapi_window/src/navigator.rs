@@ -19,6 +19,9 @@ pub struct NavigatorBinding<'a> {
     pub user_agent: &'a str,
     /// The Window's current Document, if it has one.
     pub document: Option<&'a dyn crate::doors::WindowDocument>,
+    /// The frame's Settings::GetMaxTouchPoints (the host's
+    /// WebPreferences::pointer_events_max_touch_points).
+    pub max_touch_points: i32,
 }
 
 impl NavigatorImpl for NavigatorBinding<'_> {
@@ -91,9 +94,11 @@ impl NavigatorImpl for NavigatorBinding<'_> {
     fn pdfViewerEnabled(&self) -> IDLResult<bool> {
         Ok(false)
     }
-    // NavigatorEvents::maxTouchPoints: no touch screen is injected.
+    // NavigatorEvents::maxTouchPoints (navigator_events.cc:40-42): the
+    // frame's Settings::GetMaxTouchPoints, which the Page injects into the
+    // Window (`WebApiMutation::SetPointerDeviceSettings`).
     fn maxTouchPoints(&self) -> IDLResult<i32> {
-        Ok(0)
+        Ok(self.max_touch_points)
     }
 }
 

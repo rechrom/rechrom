@@ -141,6 +141,9 @@ pub(super) type WeakPage = Weak<PageState>;
 pub(super) struct FrameStyleEnvironment {
     pub(super) preferred_color_scheme: PreferredColorScheme,
     pub(super) forced_colors: ForcedColors,
+    /// Settings' pointer and hover types (MediaValues::
+    /// CalculatePrimaryPointerType and friends).
+    pub(super) pointer_device: style::media_queries::web_preferences::PointerDeviceSettings,
     /// The main frame's current Document, whose CSSFontSelector every
     /// child Document shares.
     pub(super) main_document: Rc<FrameDocument>,
@@ -187,6 +190,7 @@ impl PageState {
         FrameStyleEnvironment {
             preferred_color_scheme: self.settings.preferred_color_scheme.get(),
             forced_colors: self.settings.forced_colors.get(),
+            pointer_device: self.settings.pointer_device.get(),
             frame_environment: self.FrameEnvironment(),
             main_document: self
                 .MainFrame()

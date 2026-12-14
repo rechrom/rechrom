@@ -957,6 +957,7 @@ impl LocalFrame {
                     &environment,
                     page.settings.preferred_color_scheme.get(),
                     page.settings.forced_colors.get(),
+                    page.settings.pointer_device.get(),
                 );
                 let _ = style.Apply(
                     &mut document.borrow_mut(),

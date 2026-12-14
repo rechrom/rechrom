@@ -90,6 +90,7 @@ impl FrameDocument {
             &environment.frame_environment,
             environment.preferred_color_scheme,
             environment.forced_colors,
+            environment.pointer_device,
         );
         let invalidation = self.style.borrow_mut().Apply(
             &mut self.document.borrow_mut(),

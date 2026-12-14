@@ -864,6 +864,12 @@ pub(super) struct PageSettings {
     /// PaintLayerScrollableArea::ScrollAnimatorEnabled reads
     /// (paint_layer_scrollable_area.cc:751-757).
     pub(super) scroll_animator_enabled: Cell<bool>,
+    /// Settings::GetPrimaryPointerType / GetAvailablePointerTypes /
+    /// GetPrimaryHoverType / GetAvailableHoverTypes / GetMaxTouchPoints,
+    /// which WebViewImpl::ApplyWebPreferences copies from the host's
+    /// WebPreferences (SlowWebPreferenceCache, slow_web_preference_cache.cc:
+    /// 179-186). MediaValues and NavigatorEvents::maxTouchPoints read them.
+    pub(super) pointer_device: Cell<style::media_queries::web_preferences::PointerDeviceSettings>,
 }
 
 #[derive(Clone, Copy)]

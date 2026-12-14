@@ -34,6 +34,9 @@ pub enum WebApiMutation {
     SetPreferredColorScheme(style::PreferredColorScheme),
     SetPrefersReducedMotion(bool),
     SetForcedColors(style::media_queries::forced_colors::ForcedColors),
+    /// Settings' pointer and hover types and maxTouchPoints (WebViewImpl::
+    /// ApplyWebPreferences).
+    SetPointerDeviceSettings(style::media_queries::web_preferences::PointerDeviceSettings),
     SetBeginFrameSource(Option<Arc<dyn BeginFrameSource>>),
     SetDocumentReadyState(String),
 }
@@ -436,6 +439,10 @@ impl WebApiEngine {
             }
             WebApiMutation::SetForcedColors(forced_colors) => {
                 self.window.borrow_mut().SetForcedColors(forced_colors);
+                self.MediaFeaturesChanged();
+            }
+            WebApiMutation::SetPointerDeviceSettings(settings) => {
+                self.window.borrow_mut().SetPointerDeviceSettings(settings);
                 self.MediaFeaturesChanged();
             }
             WebApiMutation::SetBeginFrameSource(source) => {
