@@ -1935,6 +1935,13 @@ impl<'d> StyleResolver<'d> {
         {
             state.builder.SetForcesStackingContext(true);
         }
+        // style_adjuster.cc AdjustComputedStyle: resolve conflicting
+        // overflow-x / overflow-y values right after the stacking context.
+        if state.builder.OverflowX() != style_values::EOverflow::kVisible
+            || state.builder.OverflowY() != style_values::EOverflow::kVisible
+        {
+            crate::style_adjuster::AdjustOverflow(&mut state.builder);
+        }
         // style_adjuster.cc:1314-1321: finalize each image layer's shorter
         // longhand lists before forced colors and style publication.
         state.builder.AdjustBackgroundLayers();

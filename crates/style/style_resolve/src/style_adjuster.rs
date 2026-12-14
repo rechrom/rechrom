@@ -46,6 +46,61 @@ pub fn AdjustStyleForZIndex(builder: &mut ComputedStyleBuilder, layout_parent: &
     }
 }
 
+// cpp: style_adjuster.cc IsOverflowClipOrVisible (anonymous namespace).
+fn IsOverflowClipOrVisible(overflow: style_values::EOverflow) -> bool {
+    overflow == style_values::EOverflow::kClip || overflow == style_values::EOverflow::kVisible
+}
+
+/// cpp: style_adjuster.cc StyleAdjuster::AdjustOverflow, called from
+/// AdjustComputedStyle when either axis is not `visible`. A scrolling value on
+/// one axis turns `visible` on the other into `auto` and `clip` into `hidden`
+/// (css-overflow-3: visible/clip only combine with visible/clip); tables keep
+/// only hidden/visible, both axes alike; `overlay` is a legacy alias of auto.
+/// SingleAxisScrollContainers is disabled at the pinned revision.
+pub fn AdjustOverflow(builder: &mut ComputedStyleBuilder) {
+    use style_values::EOverflow;
+    debug_assert!(
+        builder.OverflowX() != EOverflow::kVisible || builder.OverflowY() != EOverflow::kVisible
+    );
+    let overflow_is_clip_or_visible =
+        IsOverflowClipOrVisible(builder.OverflowY()) && IsOverflowClipOrVisible(builder.OverflowX());
+    if !overflow_is_clip_or_visible && builder.IsDisplayTable() {
+        if builder.OverflowX() != EOverflow::kHidden {
+            builder.SetOverflowX(EOverflow::kVisible);
+        }
+        if builder.OverflowY() != EOverflow::kHidden {
+            builder.SetOverflowY(EOverflow::kVisible);
+        }
+        if builder.OverflowX() == EOverflow::kVisible {
+            builder.SetOverflowY(EOverflow::kVisible);
+        } else if builder.OverflowY() == EOverflow::kVisible {
+            builder.SetOverflowX(EOverflow::kVisible);
+        }
+    } else if !IsOverflowClipOrVisible(builder.OverflowY()) {
+        if builder.OverflowX() == EOverflow::kVisible {
+            builder.SetOverflowX(EOverflow::kAuto);
+        } else if builder.OverflowX() == EOverflow::kClip
+            && !foundation::RuntimeEnabledFeatures::SingleAxisScrollContainersEnabled()
+        {
+            builder.SetOverflowX(EOverflow::kHidden);
+        }
+    } else if !IsOverflowClipOrVisible(builder.OverflowX()) {
+        if builder.OverflowY() == EOverflow::kVisible {
+            builder.SetOverflowY(EOverflow::kAuto);
+        } else if builder.OverflowY() == EOverflow::kClip
+            && !foundation::RuntimeEnabledFeatures::SingleAxisScrollContainersEnabled()
+        {
+            builder.SetOverflowY(EOverflow::kHidden);
+        }
+    }
+    if builder.OverflowY() == EOverflow::kOverlay {
+        builder.SetOverflowY(EOverflow::kAuto);
+    }
+    if builder.OverflowX() == EOverflow::kOverlay {
+        builder.SetOverflowX(EOverflow::kAuto);
+    }
+}
+
 /// cpp: style_adjuster.cc:410-431. TextControlInnerEditorElement's custom
 /// style calls the editing-only adjustment after installing its user-modify
 /// value, independently of the resolver's full element adjustment.
