@@ -106,6 +106,8 @@ pub struct DOMBindingsHost {
     /// None means this used metric is not applicable (for example CSS width
     /// on a non-replaced inline); CSSOM then serializes the computed value.
     pub read_metric: Option<webapi_dom::doors::ReadUsedMetric>,
+    /// getComputedStyle of a custom property: Style's computed `--name`.
+    pub read_custom_property: Option<webapi_css::doors::ReadComputedCustomProperty>,
     /// HTMLElement.innerText's getter: the Page's ElementInnerTextCollector
     /// over the layout tree (`webapi_html::doors::ReadInnerText`).
     pub read_inner_text: Option<webapi_html::doors::ReadInnerText>,

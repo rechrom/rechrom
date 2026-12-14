@@ -158,6 +158,21 @@ pub(super) fn FrameWindowDOMHost(
                 heap_scope.DeferCollection();
             })
         }),
+        // CSSComputedStyleDeclaration of a custom property (after the
+        // update_style door ran): the element's computed StyleVariables.
+        read_custom_property: Some({
+            let doc = doc.clone();
+            Box::new(move |element: dom::Element, name: &str| {
+                let document = doc.document.borrow();
+                let style = doc.style.borrow();
+                let value = style.Query().ComputedCustomPropertyValue(
+                    document.GetDocument(),
+                    element.Id(),
+                    name,
+                );
+                value
+            })
+        }),
         // CSSStyleSheet::insertRule / deleteRule on a document-owned sheet:
         // the frame's ResourceFetcher commits the sheet into its Document
         // (font faces and URLs resolved against the Document's base URL).

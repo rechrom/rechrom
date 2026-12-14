@@ -23,6 +23,13 @@ pub type UpdateStyleForNode = Box<dyn FnMut(dom::Node)>;
 /// CSSOM then serializes the computed value.
 pub type ReadUsedMetric = Box<dyn FnMut(dom::Element, &str) -> Option<f64>>;
 
+/// CSSComputedStyleDeclaration::GetPropertyCSSValue of a custom property
+/// (CustomProperty::CSSValueFromComputedStyleInternal): the element's
+/// computed value of `--name`, serialized; `None` when it has none. Blink
+/// reads the StyleVariables on the element's ComputedStyle; here Style keeps
+/// them per element, so the Page answers from `StyleEngine::Query`.
+pub type ReadComputedCustomProperty = Box<dyn FnMut(dom::Element, &str) -> Option<String>>;
+
 /// A constructed stylesheet's contents or a TreeScope's adoptedStyleSheets
 /// changed without a DOM node mutation (Document::StyleEngine
 /// AdoptedStyleSheetAdded/Removed, CSSStyleSheet::DidMutate): the Page

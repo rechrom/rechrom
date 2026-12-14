@@ -17,7 +17,7 @@ use webapi_bindings::idl::{DOMString, IDLException, IDLResult};
 use crate::bindings::CSSBindingServices;
 use crate::idl::CSSStyleDeclarationImpl;
 
-use crate::doors::{ReadUsedMetric, UpdateStyleForNode};
+use crate::doors::{ReadComputedCustomProperty, ReadUsedMetric, UpdateStyleForNode};
 
 /// CSSComputedStyleDeclaration::GetPropertyValue for one CSS property name
 /// of the element at arena index `node`. Always `Some`; the option
@@ -36,6 +36,7 @@ pub fn GetPropertyValue(
     property: &str,
     update_style: Option<&mut UpdateStyleForNode>,
     read_metric: Option<&mut ReadUsedMetric>,
+    read_custom_property: Option<&mut ReadComputedCustomProperty>,
 ) -> Option<HostResult> {
     use style::queries::{
         CSSComputedStyleDeclaration, ComputedStyleLayoutObject, ComputedStyleValueOptions,
@@ -48,14 +49,19 @@ pub fn GetPropertyValue(
         let handle = document_owner.borrow().GetDocument().NodeHandle(node);
         update(handle);
     }
-    // Custom properties: the computed token stream kept with the style.
+    // Custom properties (CustomProperty::CSSValueFromComputedStyleInternal):
+    // the element's computed variable, from Style's StyleVariables owner.
+    // The name must be a valid custom property name (CssPropertyID).
     if property.starts_with("--") {
-        let document = document_owner.borrow();
-        let value = document
-            .GetDocument()
-            .ResolvedStyleFor(node)
-            .and_then(|resolved| resolved.custom_properties.get(property).cloned().flatten())
-            .unwrap_or_default();
+        let element = document_owner.borrow().GetDocument().ElementHandle(node);
+        let value = match (
+            style::CSSOMPropertyID(property) == Some(style_values::CSSPropertyID::kVariable),
+            read_custom_property,
+            element,
+        ) {
+            (true, Some(read), Some(element)) => read(element, property).unwrap_or_default(),
+            _ => String::new(),
+        };
         return Some(host_value(HostValue::String(value)));
     }
     // CSSComputedStyleDeclaration::GetPropertyValue: CssPropertyID of the
@@ -176,6 +182,7 @@ impl<'s, 'a> ComputedStyleDeclarationBinding<'s, 'a> {
             property,
             doors.update_style.as_deref_mut(),
             doors.read_metric.as_deref_mut(),
+            doors.read_custom_property.as_deref_mut(),
         )
         .map(|result| result.value)
         {
@@ -291,6 +298,8 @@ pub fn ComputedStyleNamedProperty(
                 &property.name,
                 update_style,
                 read_metric,
+                // Named properties never name a custom property.
+                None,
             )
             .unwrap_or_else(unhandled)
         }
