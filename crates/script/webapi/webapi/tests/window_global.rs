@@ -203,7 +203,7 @@ fn composed_window_bootstrap_url_globals_and_tasks() {
         r#"
         if (document.location !== location || location.href !== document.URL || document.documentURI !== location.href) throw Error('document location identity');
         if (location.origin !== 'https://www.example.test' || location.host !== 'www.example.test' || location.port !== '') throw Error('default port');
-        if (navigator.userAgent !== 'Mozilla/5.0 TEST' || navigator.appVersion !== '5.0 TEST' || navigator.platform !== 'MacIntel' || navigator.language !== 'en-US' || navigator.vendor !== 'Google Inc.' || !navigator.onLine || navigator.maxTouchPoints !== 0) throw Error('navigator');
+        if (navigator.userAgent !== 'Mozilla/5.0 TEST' || navigator.appVersion !== '5.0 TEST' || !['MacIntel', 'Win32'].includes(navigator.platform) && !navigator.platform.startsWith('Linux ') || navigator.language !== 'en-US' || navigator.vendor !== 'Google Inc.' || !navigator.onLine || navigator.maxTouchPoints !== 0) throw Error('navigator');
         if (navigator.cookieEnabled || document.cookie !== '' || navigator.plugins.length !== 0 || navigator.mimeTypes.item(0) !== null) throw Error('cookie-disabled source');
         if (innerWidth !== 1024 || outerHeight !== 768 || devicePixelRatio !== 2 || screen.width !== 1024 || screen.colorDepth !== 24) throw Error('viewport');
         if (!matchMedia('(1000px < width <= 1024px) and (resolution: 192dpi)').matches) throw Error('typed media range/resolution');

@@ -17,6 +17,19 @@ pub struct HTTPTransportOptions {
     pub cookie_store: Option<std::sync::Arc<crate::cookies::CookieMonster>>,
 }
 
+// cpp: components/embedder_support/user_agent_utils.cc:301-328
+// GetUnifiedPlatform: the frozen OS token of the reduced User-Agent.
+#[allow(non_snake_case)]
+fn GetUnifiedPlatform() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "Macintosh; Intel Mac OS X 10_15_7"
+    } else if cfg!(target_os = "windows") {
+        "Windows NT 10.0; Win64; x64"
+    } else {
+        "X11; Linux x86_64"
+    }
+}
+
 impl Default for HTTPTransportOptions {
     fn default() -> Self {
         Self {
@@ -32,12 +45,13 @@ impl Default for HTTPTransportOptions {
             max_response_bytes: 64 * 1024 * 1024,
             max_parallel_requests: 8,
             max_retries: 1,
-            user_agent: concat!(
-                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) ",
-                "AppleWebKit/537.36 (KHTML, like Gecko) ",
-                "Chrome/154.0.0.0 Safari/537.36"
-            )
-            .to_owned(),
+            // embedder_support::BuildUserAgentFromOSAndProduct(
+            // GetUnifiedPlatform(), product) (user_agent_utils.cc:301-328,
+            // 841): the reduced platform token of the OS Rechrom runs on.
+            user_agent: format!(
+                "Mozilla/5.0 ({}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Safari/537.36",
+                GetUnifiedPlatform()
+            ),
             accept_language: "en-US,en;q=0.9".to_owned(),
             // A fresh in-memory store per set of options: the Page that
             // builds its loader and XHR transport from them owns it.

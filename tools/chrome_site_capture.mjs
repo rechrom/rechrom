@@ -273,10 +273,17 @@ try {
   if (dumpLayerCommands) {
     await cdp.request("LayerTree.enable", {}, sessionId);
   }
+  // Rechrom's User-Agent and navigator.platform for this host OS
+  // (GetUnifiedPlatform / NavigatorID::platform).
+  const [uaPlatform, navigatorPlatform] = process.platform === "darwin"
+    ? ["Macintosh; Intel Mac OS X 10_15_7", "MacIntel"]
+    : process.platform === "win32"
+      ? ["Windows NT 10.0; Win64; x64", "Win32"]
+      : ["X11; Linux x86_64", "Linux x86_64"];
   await cdp.request("Network.setUserAgentOverride", {
-    userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Safari/537.36",
+    userAgent: `Mozilla/5.0 (${uaPlatform}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Safari/537.36`,
     acceptLanguage: "en-US,en;q=0.9",
-    platform: "MacIntel",
+    platform: navigatorPlatform,
   }, sessionId);
   await cdp.request("Emulation.setDeviceMetricsOverride", {
     width, height, deviceScaleFactor: dpr, mobile: false,

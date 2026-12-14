@@ -60,8 +60,16 @@ impl NavigatorImpl for NavigatorBinding<'_> {
             .into_owned(),
         ))
     }
+    // navigator_id.cc:61-84 NavigatorID::platform: "MacIntel" on Mac,
+    // "Win32" on Windows, uname's "<sysname> <machine>" elsewhere.
     fn platform(&self) -> IDLResult<DOMString> {
-        text("MacIntel")
+        if cfg!(target_os = "macos") {
+            text("MacIntel")
+        } else if cfg!(target_os = "windows") {
+            text("Win32")
+        } else {
+            text(&format!("Linux {}", std::env::consts::ARCH))
+        }
     }
     fn product(&self) -> IDLResult<DOMString> {
         text("Gecko")
