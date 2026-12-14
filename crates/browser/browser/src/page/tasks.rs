@@ -141,6 +141,12 @@ impl Page {
                 )?,
                 _ => false,
             };
+            // Document::ExecuteJavaScriptUrls, the main frame's kNetworking
+            // task (each child frame's runs in its loader task turn).
+            let main_frame = self.MainFrame().clone();
+            if main_frame.HasPendingJavaScriptUrls() {
+                main_frame.ExecuteJavaScriptUrls();
+            }
             // One task turn of every frame's Window, in frame tree order.
             for frame in self.state.FrameTree().FramesInTreeOrder() {
                 let Some(window) = frame.DomWindow() else {

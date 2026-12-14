@@ -484,21 +484,39 @@ impl FrameLoader {
         }
     }
 
-    /// FrameLoader::AllowRequestForThisFrame (frame_loader.cc:601-631) over
-    /// the requesting Document's origin: a javascript: URL is the Window's
-    /// ScriptController capability, never admitted here; any other URL must
-    /// be displayable by the origin (SecurityOrigin::CanDisplay, with a blob
-    /// URL's registered origin).
+    /// FrameLoader::AllowRequestForThisFrame (frame_loader.cc:600-630) over
+    /// the requesting Document's origin: a javascript: URL needs the origin
+    /// Window's AllowInlineJavascriptUrl (its CSP over the decoded URL) and
+    /// an owner whose sandbox keeps the origin; then, as any other URL, it
+    /// must be displayable by the origin (SecurityOrigin::CanDisplay, with a
+    /// blob URL's registered origin).
     pub fn AllowRequestForThisFrame(
         origin: &SecurityOrigin,
         url: &DocumentURLValue,
         public_urls: &PublicURLManager,
+        origin_csp: &dyn weborigin::content_security_policy::CSPRequestPolicy,
+        owner_sandbox: weborigin::security::SandboxFlags,
     ) -> bool {
         let Some(url) = url.ParsedURL() else {
             return true;
         };
         if url.scheme() == "javascript" {
-            return false;
+            // LocalDOMWindow::AllowInlineJavascriptUrl
+            // (local_dom_window.cc): the main world's CSP over the
+            // decoded URL.
+            if !origin_csp
+                .AllowInlineNavigation(
+                    &DecodeJavaScriptURL(url.as_str()),
+                    weborigin::content_security_policy::CSPWorld::Main,
+                    Default::default(),
+                )
+                .allowed
+            {
+                return false;
+            }
+            if owner_sandbox.Contains(weborigin::security::SandboxFlags::ORIGIN) {
+                return false;
+            }
         }
         origin.CanDisplay(url, public_urls.OriginForURL(url.as_str()).as_ref())
     }
@@ -919,6 +937,30 @@ pub fn ChildFrameDocumentRequest(navigation: &FrameOwnerNavigation) -> URLReques
         destination: RequestDestination::kDocument,
         ..Default::default()
     }
+}
+
+/// DecodeURLEscapeSequences(url, DecodeURLMode::kUTF8OrIsomorphic) of a
+/// javascript: URL (LocalDOMWindow::CheckAndGetJavascriptUrl and
+/// AllowInlineJavascriptUrl, local_dom_window.cc): percent escapes decoded as
+/// UTF-8, or byte-per-character when the decoded bytes are not UTF-8.
+pub fn DecodeJavaScriptURL(url: &str) -> String {
+    let bytes = url.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        let hex = |b: u8| (b as char).to_digit(16);
+        if bytes[index] == b'%' && index + 2 < bytes.len() {
+            if let (Some(high), Some(low)) = (hex(bytes[index + 1]), hex(bytes[index + 2])) {
+                decoded.push((high * 16 + low) as u8);
+                index += 3;
+                continue;
+            }
+        }
+        decoded.push(bytes[index]);
+        index += 1;
+    }
+    String::from_utf8(decoded)
+        .unwrap_or_else(|error| error.into_bytes().iter().map(|&b| b as char).collect())
 }
 
 /// The body of an about: child navigation: an `about:srcdoc` commit parses
