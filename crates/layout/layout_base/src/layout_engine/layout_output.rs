@@ -2678,13 +2678,19 @@ impl<'a> LayoutNode<'a> {
         quads
     }
 
-    /// Element::ClientQuads cc3337-3372 (HTML branch), and
+    /// Element::ClientQuads cc3337-3372 (the SVG branch, then the HTML one), and
     /// GetBoundingClientRectNoLifecycleUpdate cc3443-3467. This query borrows
     /// the original object's virtual AbsoluteQuads; it does not walk/copy the
     /// fragment tree through the legacy CSSOM ClientRects projection.
     pub fn HTMLBoundingClientRectNoLifecycleUpdate(&self, absolute_zoom: f32) -> gfx::RectF {
         let mut bounds = gfx::RectF::default();
-        if self.object.IsBoxModelObject() || self.object.IsBR() {
+        if let Some(quads) =
+            layout_fragment_fragment_client_rect_queries::svg_client_quads(self)
+        {
+            for quad in quads {
+                bounds.Union(quad.BoundingBox());
+            }
+        } else if self.object.IsBoxModelObject() || self.object.IsBR() {
             for quad in self.AbsoluteQuads() {
                 bounds.Union(quad.BoundingBox());
             }

@@ -154,16 +154,78 @@ pub(super) fn transform_to_root(
     Some(world)
 }
 
+/// SVGGraphicsElement::IsNonRendered, svg_graphics_element.cc: the object or
+/// an ancestor up to the LayoutSVGRoot is a LayoutSVGHiddenContainer.
+fn is_non_rendered(mut object: *const LayoutObject) -> bool {
+    while let Some(current) = unsafe { object.as_ref() } {
+        if current.IsSVGHiddenContainer() {
+            return true;
+        }
+        if current.IsSVGRoot() {
+            break;
+        }
+        object = current.Parent().cast_const();
+    }
+    false
+}
+
+/// Element::ClientQuads's SVG branch, element.cc:3342-3364: an SVG element
+/// whose object is neither the LayoutSVGRoot nor a LayoutSVGForeignObject
+/// answers with its ObjectBoundingBox mapped by LocalToAbsoluteQuad (the SVG
+/// local-to-parent transforms, the root's LocalToBorderBoxTransform, then the
+/// CSS container chain; SVGLayoutSupport::MapLocalToAncestor), and nothing
+/// unless it is a rendered SVGGraphicsElement. `None`: not this branch; the
+/// root and foreignObject take the AbsoluteQuads path.
+pub(super) fn svg_client_quads(node: &LayoutNode<'_>) -> Option<Vec<gfx::QuadF>> {
+    let object = node.object;
+    // DynamicTo<SVGElement>(this): an element's own SVG LayoutObject (never
+    // its SVG inline text), other than the root and foreignObject.
+    if !object.IsSVGChild() || object.IsSVGForeignObject() || object.IsText() {
+        return None;
+    }
+    let _scope = LayoutPassScope::new(
+        &node.output.engine.algorithms_,
+        &node.output.engine.objects_,
+    );
+    let mut quads = Vec::new();
+    // DynamicTo<SVGGraphicsElement>(this). Every SVG object class that is
+    // not a graphics element's (resources, gradient stops) is a hidden
+    // container or inside one, so without a leased Document the
+    // IsNonRendered walk alone gives the same answer.
+    let graphics = object
+        .GetNode()
+        .map_or(true, |node| node.Data().IsSVGGraphicsElement());
+    if graphics && !is_non_rendered(object as *const LayoutObject) {
+        quads.push(object.LocalToAbsoluteQuad(
+            &gfx::QuadF::from(object.ObjectBoundingBox()),
+            crate::internal::map_coordinates_flags::MapCoordinatesFlags::default(),
+        ));
+    }
+    Some(quads)
+}
+
 #[inline(never)]
 pub(super) fn client_rects(node: &LayoutNode<'_>) -> Vec<LayoutRect> {
+    if let Some(quads) = svg_client_quads(node) {
+        // Element::GetClientRectsNoAdjustment: each quad's bounding box.
+        return quads
+            .into_iter()
+            .map(|quad| {
+                let rect = quad.BoundingBox();
+                LayoutRect {
+                    x: rect.x() as f64,
+                    y: rect.y() as f64,
+                    width: rect.width() as f64,
+                    height: rect.height() as f64,
+                }
+            })
+            .collect();
+    }
     let _scope = LayoutPassScope::new(
         &node.output.engine.algorithms_,
         &node.output.engine.objects_,
     );
     let mut trace = crate::layout_commit::fragment_trace::client_rects();
-    if node.object.IsSVGHiddenContainer() {
-        return Vec::new();
-    }
     let mut rects = Vec::new();
     if node.object.IsLayoutInline() && !node.object.IsSVG() {
         let inline = unsafe { &*DynamicTo::<LayoutInline>(node.object as *const _) };
