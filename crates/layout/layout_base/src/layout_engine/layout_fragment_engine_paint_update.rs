@@ -45,6 +45,9 @@ impl LayoutEngine {
         self.published_result_stale_ = false;
         self.fragments = Some(fragments);
         self.output_kind = LayoutUpdateKind::Paint;
+        // The next PrePaint visit reads the LayoutObject dirty bits of this
+        // publication (pre_paint_tree_walk.cc:418-436).
+        PaintFragmentCursor::AdvancePrePaintInvalidationEpoch();
         trace.set("published", 1.0);
         true
     }

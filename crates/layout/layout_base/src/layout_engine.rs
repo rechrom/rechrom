@@ -709,6 +709,15 @@ impl LayoutEngine {
         let applied = self.apply_mutation(mutation);
         if applied {
             self.provisional_result_settled_ = false;
+            // Source: core/paint/pre_paint_tree_walk.cc:418-436. PrePaint
+            // reads each LayoutObject's dirty bits live when it reaches the
+            // object; an accepted input set them in place (SetStyle ->
+            // SetShouldDoFullPaintInvalidation, SetNeedsPaintPropertyUpdate,
+            // ...). The per-visit read cache must not answer with the bits a
+            // walk read before this input, or a paint-only change on a
+            // layout-clean result (no relayout, no republication) is skipped
+            // with its clean ancestors (CanSkipSubtree).
+            PaintFragmentCursor::AdvancePrePaintInvalidationEpoch();
         }
         applied
     }

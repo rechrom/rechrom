@@ -99,6 +99,10 @@ pub(super) fn publish_layout_output(
     }
     engine.published_result_stale_ = false;
     engine.fragments = Some(fragments);
+    // Layout set dirty bits on the LayoutObjects it laid out; the next
+    // PrePaint visit reads them (pre_paint_tree_walk.cc:418-436), also on
+    // the slots of reused fragments.
+    PaintFragmentCursor::AdvancePrePaintInvalidationEpoch();
     // FrameSelection::DidLayout -> UpdateAppearance (frame_selection.cc:
     // 1254-1261): offsets are recomputed against the new native OffsetMapping.
     if let Some(tree) = engine.tree_.as_ref() {
