@@ -694,7 +694,9 @@ impl FrameTree {
     pub(super) fn HasPendingNavigations(&self) -> bool {
         self.frames.borrow().values().any(|frame| {
             let loader = frame.Loader();
-            loader.HasProvisionalNavigation() || loader.IsLoading()
+            loader.HasProvisionalNavigation()
+                || loader.IsLoading()
+                || frame.HasPendingJavaScriptUrls()
         })
     }
     /// One host task turn of every child frame's FrameLoader, in frame-tree
@@ -705,6 +707,10 @@ impl FrameTree {
     pub(super) fn RunChildLoaderTaskTurns(&self, milliseconds: f64) -> io::Result<()> {
         // FramesInTreeOrder starts at the main frame.
         for frame in self.FramesInTreeOrder().into_iter().skip(1) {
+            // Document::ExecuteJavaScriptUrls, the frame's kNetworking task.
+            if frame.HasPendingJavaScriptUrls() {
+                frame.ExecuteJavaScriptUrls();
+            }
             let loader = frame.Loader().clone();
             let active = loader.HasProvisionalNavigation() || loader.Query().HasCommittedDocument();
             if active {
@@ -730,6 +736,18 @@ impl LocalFrame {
         if self.state.Lifecycle().GetState()
             != dom::frame_lifecycle::FrameLifecycleState::Attached
         {
+            return;
+        }
+        // FrameLoader::StartNavigation's javascript: branch
+        // (frame_loader.cc:880-911): evaluated in this frame, never sent to
+        // the browser. Under any policy but the current tab it does nothing.
+        if super::javascript_url::IsJavaScriptURL(&request.request.url) {
+            if request.host.as_ref().is_none_or(|host| {
+                host.policy
+                    == interaction::embedder::navigation::NavigationPolicy::kNavigationPolicyCurrentTab
+            }) {
+                self.ProcessJavaScriptUrl(&request.request.url);
+            }
             return;
         }
         self.Client().BeginNavigation(request, load_type);
@@ -776,6 +794,13 @@ impl LocalFrame {
     /// the owner's request, and the frame's FrameLoader records the
     /// provisional navigation for its next task turn.
     pub(super) fn StartOwnerNavigation(&self, mut navigation: FrameOwnerNavigation) {
+        // FrameLoader::StartNavigation's javascript: branch
+        // (frame_loader.cc:880-911): the owner's javascript: src runs in this
+        // frame's Document; no provisional load or load-event delay starts.
+        if super::javascript_url::IsJavaScriptURL(navigation.request.url.AsStr()) {
+            self.ProcessJavaScriptUrl(navigation.request.url.AsStr());
+            return;
+        }
         let loader = self.Loader();
         let parent = self.owner_document.upgrade();
         if !loader.HasParentLoadEventDelay() {

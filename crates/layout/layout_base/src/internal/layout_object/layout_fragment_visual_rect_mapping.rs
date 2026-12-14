@@ -11,12 +11,29 @@ impl LayoutObject {
         flags: VisualRectFlags,
     ) -> bool {
         self.CheckIsNotDestroyed();
-        // These are owning-class virtuals. SVG has separate source overrides;
-        // it must not silently inherit HTML box geometry through this dispatch.
-        if self.IsSVGChild() {
-            std::panic::panic_any(foundation::UnsupportedLayout::new(
-                "SVG visual-rect mapping override is not installed",
-            ));
+        // These are owning-class virtuals. LayoutSVGModelObject and
+        // LayoutSVGBlock override it (layout_svg_model_object.cc:110-122,
+        // layout_svg_block.cc:191-207) with SVGLayoutSupport's mapping, owned
+        // by the SVG package; LayoutSVGInline and LayoutSVGInlineText keep the
+        // LayoutInline / LayoutText bodies below.
+        if self.IsSVGChild()
+            && !matches!(
+                self.RuntimeClass(),
+                LayoutObjectClass::SvgInline
+                    | LayoutObjectClass::SvgTSpan
+                    | LayoutObjectClass::SvgTextPath
+                    | LayoutObjectClass::SvgInlineText
+            )
+        {
+            let algorithms = crate::internal::layout_pass_scope::LayoutPassScope::Algorithms();
+            let Some(map) =
+                unsafe { algorithms.as_ref() }.and_then(|a| a.svg_support.map_to_visual_rect)
+            else {
+                std::panic::panic_any(foundation::UnsupportedLayout::new(
+                    "SVG visual-rect mapping override is not installed",
+                ));
+            };
+            return map(self, ancestor, state, flags);
         }
         let view = DynamicTo::<LayoutView>(self as *const LayoutObject);
         if !view.is_null() {

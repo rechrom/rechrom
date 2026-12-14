@@ -338,6 +338,17 @@ pub struct SvgLayoutSupport {
             Option<gfx::RectF>,
         ),
     >,
+    // LayoutSVGModelObject / LayoutSVGBlock overrides of the
+    // LayoutObject::MapToVisualRectInAncestorSpaceInternal virtual
+    // (layout_svg_model_object.cc:110-122, layout_svg_block.cc:191-207).
+    pub map_to_visual_rect: Option<
+        fn(
+            &LayoutObject,
+            *const super::layout_box_model_object::LayoutBoxModelObject,
+            &mut foundation::TransformState,
+            foundation::graphics_types::graphics::visual_rect_flags::VisualRectFlags,
+        ) -> bool,
+    >,
     // Rust callback for the C++ LayoutObject::UpdateSVGLayout virtual override.
     pub update_object: Option<fn(&mut LayoutObject, &SVGLayoutInfo) -> SVGLayoutResult>,
     pub root_natural_dimensions: Option<fn(&LayoutObject) -> PhysicalNaturalSizingInfo>,

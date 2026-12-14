@@ -364,6 +364,9 @@ impl LayoutEngine {
             cache.valid = false;
             return Ok(result);
         };
+        // SVG children map through SVGLayoutSupport, whose filter bounds read
+        // their SVG resources through the same native tree borrow.
+        let _svg_resources = crate::internal::layout_pass_scope::SVGResourceTreeScope::new(Some(tree));
         let Some(target) = tree.GetLayoutObjectForNode(target_id) else {
             cache.valid = false;
             return Ok(result);

@@ -26,6 +26,8 @@ struct LocalFrameOwnerLoadingServices {
     parent_identity: u64,
     has_origin_window: bool,
     public_urls: Rc<dom::public_url_manager::PublicURLManager>,
+    /// The origin Window's CSP (LocalDOMWindow::AllowInlineJavascriptUrl).
+    csp: std::sync::Arc<dom::content_security_policy::DocumentContentSecurityPolicy>,
     intersection_target: Rc<dyn intersection_observer::IntersectionObserverTarget>,
 }
 impl FrameOwnerLoadingClient for LocalFrameOwnerLoadingClient {
@@ -78,6 +80,7 @@ impl FrameOwnerLoadingClient for LocalFrameOwnerLoadingClient {
             parent_identity: self.parent,
             has_origin_window: document.HasDOMWindow(),
             public_urls: document.SecurityContext().PublicURLManager().clone(),
+            csp: document.ContentSecurityPolicy(),
             intersection_target: target,
         }))
     }
@@ -201,16 +204,15 @@ impl FrameOwnerLoadingServices for LocalFrameOwnerLoadingServices {
         if child.parent != self.parent_identity || child.State().Owner() != Some(navigation.owner) {
             return Err(FrameOwnerLoadError::RequestAdmission);
         }
-        // Inline Javascript URL admission is Window/ScriptController's source
-        // capability; neither CSP nor sandbox is bypassed here.
-        if !loader::FrameLoader::AllowRequestForThisFrame(
+        // A refused request is no navigation (html_frame_owner_element.cc
+        // LoadOrRedirectSubframe returns false), not a load failure.
+        Ok(loader::FrameLoader::AllowRequestForThisFrame(
             &self.origin,
             &navigation.request.url,
             &self.public_urls,
-        ) {
-            return Err(FrameOwnerLoadError::RequestAdmission);
-        }
-        Ok(true)
+            &*self.csp,
+            navigation.policy.sandbox,
+        ))
     }
 }
 struct NativeLazyLoadFrameClient {

@@ -1348,6 +1348,7 @@ mod local_frame_client;
 mod local_frame_intersection;
 mod local_frame_scroll;
 mod local_frame_window;
+mod javascript_url;
 mod native_drag;
 pub use interaction::output::ChromeEffect as EventHandlerChromeEffect;
 pub use script_runner::navigation_window::RestoreHistoryRequest;
