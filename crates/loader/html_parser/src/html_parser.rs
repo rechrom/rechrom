@@ -1683,9 +1683,20 @@ impl<'a> DocumentTreeBuilder<'a> {
         head
     }
 
+    // html_tree_builder.cc DefaultForBeforeHead (ProcessFakeStartTag(kHead)):
+    // content that leaves the "before head" insertion mode of a document
+    // first inserts an implied head element; the "in head" default then
+    // pops it again. Fragment parsing never creates one.
+    fn EnsureImpliedHead(&mut self) {
+        if self.fragment_context_.is_none() && self.head_.is_none() && self.body_.is_none() {
+            self.EnsureHead();
+        }
+    }
+
     // cpp: html/html_parser.cc:805-820
     fn EnsureBody(&mut self) -> usize {
         self.EnsureHtml();
+        self.EnsureImpliedHead();
         if self.site_.HasInOpenElements("head") {
             self.site_.PopUntil("head");
         }
@@ -1854,6 +1865,7 @@ impl<'a> DocumentTreeBuilder<'a> {
         }
         if self.fragment_context_.is_none() && name == "body" {
             self.EnsureHtml();
+            self.EnsureImpliedHead();
             if self.body_.is_none() {
                 if self.site_.HasInOpenElements("head") {
                     self.site_.PopUntil("head");
@@ -1874,6 +1886,7 @@ impl<'a> DocumentTreeBuilder<'a> {
         }
         if self.fragment_context_.is_none() && name == "frameset" && self.body_.is_none() {
             self.EnsureHtml();
+            self.EnsureImpliedHead();
             if self.site_.HasInOpenElements("head") {
                 self.site_.PopUntil("head");
             }
