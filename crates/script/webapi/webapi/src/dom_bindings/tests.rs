@@ -264,8 +264,8 @@
             check(missing.complete === false && missing.naturalWidth === 0 && missing.naturalHeight === 0 && missing.currentSrc === 'x.png' && blank.complete === true, 'unloaded images');
             const template = document.getElementById('tpl');
             check(template.content.nodeType === 11 && template.content.ownerDocument === document && template.textContent === '', 'template ownership');
-            check(template.innerHTML === '<span data-quote="&quot;&amp;&lt;>">nested &amp;&lt;&gt;</span><!-- c --><br>', 'template serialization');
-            check(template.outerHTML === '<template id="tpl"><span data-quote="&quot;&amp;&lt;>">nested &amp;&lt;&gt;</span><!-- c --><br></template>', 'outerHTML serializes the element and template contents');
+            check(template.innerHTML === '<span data-quote="&quot;&amp;&lt;&gt;">nested &amp;&lt;&gt;</span><!-- c --><br>', 'template serialization');
+            check(template.outerHTML === '<template id="tpl"><span data-quote="&quot;&amp;&lt;&gt;">nested &amp;&lt;&gt;</span><!-- c --><br></template>', 'outerHTML serializes the element and template contents');
             check(document.getElementById('vector').outerHTML === '<svg id="vector"></svg>', 'SVG outerHTML serialization');
             check(document.getElementById('vector').namespaceURI === 'http://www.w3.org/2000/svg', 'SVG namespace');
             box.setAttribute('rounded', 1.23456789); box.setAttribute('scientific', 1000000); box.setAttribute('large-fixed', 100000); box.setAttribute('infinity', Infinity);
