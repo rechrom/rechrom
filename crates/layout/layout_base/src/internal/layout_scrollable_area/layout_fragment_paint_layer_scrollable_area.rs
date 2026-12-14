@@ -13,6 +13,7 @@ use layout_style::style::computed_style::ComputedStyle;
 use layout_style::style::computed_style_constants::ScrollbarGutter;
 
 use super::super::layout_box::LayoutBox;
+use super::super::layout_input_types::ScrollbarColors;
 use super::super::layout_object::LayoutObject;
 use super::super::map_coordinates_flags::MapCoordinatesFlags;
 use super::super::scroll_anchor::ScrollAnchor;
@@ -595,6 +596,26 @@ impl PaintLayerScrollableArea {
     pub fn IsGlobalRootNonOverlayScroller(&self) -> bool {
         let box_ = unsafe { &*self.GetLayoutBox() };
         box_.IsGlobalRootScroller() && !box_.ScrollbarThemeForLayout().uses_overlay_scrollbars
+    }
+
+    // Source: core/paint/paint_layer_scrollable_area.cc:1321-1347, as a
+    // "is dark" bool (mojom::blink::ColorScheme::kDark).
+    // TODO: the global-root, normal-color-scheme-flags branch also returns
+    // dark when Document::GetPreferredColorScheme() and
+    // Settings::GetPreferredRootScrollbarColorScheme() are both dark
+    // (lines 1333-1344); Layout does not carry the browser's root-scrollbar
+    // preference yet, so that branch keeps the box's used color scheme.
+    pub fn UsedColorSchemeScrollbarsIsDark(&self) -> bool {
+        unsafe { &*self.GetLayoutBox() }.StyleRef().DarkColorScheme()
+    }
+
+    /// The ColorProvider scrollbar colors of this area's classic scrollbars
+    /// and scroll corner: Scrollbar::GetColorProvider(UsedColorScheme())
+    /// (scrollbar.cc:961-968; scrollbar_theme_aura.cc:297-305).
+    pub fn ScrollbarColors(&self) -> &ScrollbarColors {
+        unsafe { &*self.GetLayoutBox() }
+            .ScrollbarThemeForLayout()
+            .ColorsForScheme(self.UsedColorSchemeScrollbarsIsDark())
     }
 
     // Source: core/paint/paint_layer_scrollable_area.cc:1349-1369.

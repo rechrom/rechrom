@@ -394,7 +394,8 @@ pub mod style_projection;
 pub use internal::form_control_types::{AutofillState, FormControlType};
 pub use internal::layout_algorithm_set::LayoutAlgorithmSet;
 pub use internal::layout_input_types::{
-    Color, ControlThemeMetrics, IntSize, ScrollbarThemeMetrics,
+    Color, ControlThemeMetrics, IntSize, ScrollbarColors, ScrollbarPartState,
+    ScrollbarThemeMetrics,
 };
 pub use internal::layout_object_factory_set::LayoutObjectFactorySet;
 pub use internal::scrollbar_mode::mojom;

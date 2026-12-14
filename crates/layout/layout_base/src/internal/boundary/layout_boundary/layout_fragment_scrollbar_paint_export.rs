@@ -8,6 +8,7 @@
 use super::*;
 use crate::internal::layout_scrollable_area::ResizerHitTestType;
 use crate::internal::scrollbar_orientation::ScrollbarOrientation;
+use foundation::scrollbar_part::ScrollbarPart;
 
 // Package-boundary projection of the source overflow-control state from
 // core/paint/paint_layer_scrollable_area.cc:2141-2184,2283-2308 and the
@@ -85,6 +86,21 @@ pub(crate) fn LiveScrollbarPaintAxis(
     let scrollbar = unsafe { scrollbar.as_ref() }?;
     let frame = scrollbar.FrameRect();
     let client = scrollbar.DisplayItemClient();
+    // ScrollbarThemeAura paints every part with
+    // scrollbar.GetColorProvider(scrollbar.UsedColorScheme())
+    // (scrollbar_theme_aura.cc:268-364). The track is always painted in the
+    // normal state (lines 275-277); the thumb with GetStateForPart(kThumbPart)
+    // (lines 359-363; classic scrollbars are never in Fluent minimal mode);
+    // each button with ButtonPartPaintingParams' state (lines 88-105).
+    let colors = area.ScrollbarColors();
+    // NativeThemeFluent::PaintScrollbarTrack: kColorWebNativeControlScrollbarTrack
+    // (native_theme_fluent.cc:321-324).
+    let track_color = colors.track;
+    let thumb_color = colors.ThumbColor(scrollbar.GetStateForPart(ScrollbarPart::kThumbPart), false);
+    let back_button_color =
+        colors.ArrowBackgroundColor(scrollbar.ButtonPaintState(ScrollbarPart::kBackButtonStartPart));
+    let forward_button_color =
+        colors.ArrowBackgroundColor(scrollbar.ButtonPaintState(ScrollbarPart::kForwardButtonEndPart));
     let mut axis = ScrollbarPaintAxis {
         compositor_element_id: foundation::CompositorElementIdFromUniqueObjectId(
             layout_box.UniqueId(),
@@ -102,6 +118,10 @@ pub(crate) fn LiveScrollbarPaintAxis(
         left_side_vertical: !horizontal && area.ShouldPlaceVerticalScrollbarOnLeft(),
         painted_opacity: area.ScrollbarPaintedOpacity(orientation),
         painted_thumb_width: area.ScrollbarPaintedThumbWidth(scrollbar),
+        track_color,
+        thumb_color,
+        back_button_color,
+        forward_button_color,
         track_offset: Offset {
             x: frame.x() as f64,
             y: frame.y() as f64,
@@ -144,10 +164,14 @@ pub(crate) fn ExportScrollbarPaintData(
         resizer_on_left: vertical_on_left,
         resizer_paint_scale: area.ScaleFromDIP(),
         needs_scroll_corner: area.NeedsScrollCorner(),
-        track_color: theme.track_color,
-        thumb_color: theme.thumb_color,
-        button_color: theme.button_color,
-        corner_color: theme.corner_color,
+        // The area's ColorProvider colors in the normal state; each axis
+        // carries its own per-part state colors.
+        track_color: area.ScrollbarColors().track,
+        thumb_color: area.ScrollbarColors().thumb,
+        button_color: area.ScrollbarColors().track,
+        // NativeThemeFluent::PaintScrollbarCorner:
+        // kColorWebNativeControlScrollbarCorner (native_theme_fluent.cc:327-337).
+        corner_color: area.ScrollbarColors().corner,
         ..ScrollbarPaintData::default()
     };
     let corner_rect = area.ScrollCornerRect();

@@ -233,7 +233,8 @@ pub mod values {
     };
     // Read by browser, document_image, dom, rechrom_app and tests.
     pub use layout_base::internal::layout_input_types::{
-        Color, ControlThemeMetrics, IntSize, ScrollbarThemeMetrics,
+        Color, ControlThemeMetrics, IntSize, ScrollbarColors, ScrollbarPartState,
+        ScrollbarThemeMetrics,
     };
     // Read by dom (LayoutTreeBuilder style and resource bindings).
     pub use layout_style_paint::style_paint_values::StyleColor;

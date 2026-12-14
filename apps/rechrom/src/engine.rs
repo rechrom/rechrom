@@ -409,9 +409,13 @@ pub fn spawn(
 /// 448-454); MinimumThumbLength is the thumb part length, 17
 /// (scrollbar_theme_aura.cc:192-204, native_theme_fluent.cc:79-81); it has
 /// arrow buttons and is not a solid-color theme.
+/// The colors are the default light/dark Fluent ColorProvider values
+/// (ScrollbarColors::FluentLight/FluentDark: fluent_ui_color_mixer.cc:16-37,
+/// color_provider_utils.cc:527-542).
 /// TODO: Fluent's 18 px button length (native_theme_fluent.h:39), thumb
-/// inset/radius and ColorProvider colors are not carried by
-/// ScrollbarThemeMetrics yet; buttons stay square and colors the defaults.
+/// inset/radius, the Segoe Fluent Icons arrow glyphs and the forced-colors
+/// ColorProvider are not carried by ScrollbarThemeMetrics yet; buttons stay
+/// square solid arrow-background boxes.
 ///
 /// macOS keeps the established ScrollbarThemeMac metrics.
 fn configure_platform_scrollbar_theme(metrics: &mut layout::values::ScrollbarThemeMetrics) {

@@ -318,8 +318,8 @@ impl<'n, 'f, 'c, 'o> ScrollableAreaPainter<'n, 'f, 'c, 'o> {
                         width: axis.thumb_size.width,
                         height: axis.thumb_size.height,
                     },
-                    thumb_color: theme.thumb_color,
-                    track_color: theme.track_color,
+                    thumb_color: axis.thumb_color,
+                    track_color: axis.track_color,
                     painted_opacity: axis.painted_opacity,
                     painted_thumb_width: axis.painted_thumb_width,
                     is_solid_color: theme.is_solid_color,
@@ -345,7 +345,7 @@ impl<'n, 'f, 'c, 'o> ScrollableAreaPainter<'n, 'f, 'c, 'o> {
                     phase: info.phase,
                     node_id: fragment.ViewNodeId(),
                     rect: visual_rect,
-                    color: theme.track_color,
+                    color: axis.track_color,
                     horizontal: axis.horizontal,
                     ..Default::default()
                 },
@@ -358,7 +358,7 @@ impl<'n, 'f, 'c, 'o> ScrollableAreaPainter<'n, 'f, 'c, 'o> {
                         phase: info.phase,
                         node_id: fragment.ViewNodeId(),
                         rect: AbsoluteRoundedRect(self.node, axis.thumb_offset, axis.thumb_size),
-                        color: theme.thumb_color,
+                        color: axis.thumb_color,
                         horizontal: axis.horizontal,
                         ..Default::default()
                     },
@@ -394,7 +394,7 @@ impl<'n, 'f, 'c, 'o> ScrollableAreaPainter<'n, 'f, 'c, 'o> {
                         phase: info.phase,
                         node_id: fragment.ViewNodeId(),
                         rect: AbsoluteRoundedRect(self.node, axis.track_offset, button_size),
-                        color: theme.button_color,
+                        color: axis.back_button_color,
                         horizontal: axis.horizontal,
                         at_start: true,
                         ..Default::default()
@@ -407,7 +407,7 @@ impl<'n, 'f, 'c, 'o> ScrollableAreaPainter<'n, 'f, 'c, 'o> {
                         phase: info.phase,
                         node_id: fragment.ViewNodeId(),
                         rect: AbsoluteRoundedRect(self.node, end_offset, button_size),
-                        color: theme.button_color,
+                        color: axis.forward_button_color,
                         horizontal: axis.horizontal,
                         ..Default::default()
                     },
@@ -458,7 +458,7 @@ impl<'n, 'f, 'c, 'o> ScrollableAreaPainter<'n, 'f, 'c, 'o> {
                     phase: info.phase,
                     node_id: fragment.ViewNodeId(),
                     rect: corner_rect,
-                    color: theme.corner_color,
+                    color: controls.ScrollCornerColor(),
                     ..Default::default()
                 },
                 self.node,

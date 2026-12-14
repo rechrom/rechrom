@@ -617,6 +617,17 @@ pub struct ScrollbarPaintAxis {
     pub painted_opacity: f32,
     /// Current NSScrollerImp track-box width (12/10 while unexpanded).
     pub painted_thumb_width: i32,
+    /// The colors WebThemeEngine paints this scrollbar's parts with, read
+    /// from Scrollbar::GetColorProvider(UsedColorScheme()) for each part's
+    /// state (scrollbar_theme_aura.cc:268-364, 499-505;
+    /// native_theme_fluent.cc:140-152,262-325).
+    pub track_color: PaintColor,
+    pub thumb_color: PaintColor,
+    /// Arrow-button background of the back (up/left) and forward
+    /// (down/right) buttons (NativeThemeFluent::PaintArrowButton,
+    /// native_theme_fluent.cc:225-230).
+    pub back_button_color: PaintColor,
+    pub forward_button_color: PaintColor,
 }
 
 // cpp: layoutng_fragment_tree/fragment_tree.h:230-248

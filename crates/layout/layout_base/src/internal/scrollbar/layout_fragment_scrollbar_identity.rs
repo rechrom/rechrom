@@ -3,7 +3,7 @@
 
 #![allow(non_snake_case)]
 
-use super::super::layout_input_types::ScrollbarThemeMetrics;
+use super::super::layout_input_types::{ScrollbarPartState, ScrollbarThemeMetrics};
 use super::super::layout_object::LayoutObject;
 use super::super::layout_scrollable_area::PaintLayerScrollableArea;
 use super::super::scrollbar_orientation::ScrollbarOrientation;
@@ -537,6 +537,44 @@ impl Traceable for ScrollingBackgroundDisplayItemClient {
 }
 
 impl Scrollbar {
+    // Source: core/scroll/scrollbar.cc:156-176 Scrollbar::GetStateForPart.
+    // TODO: the hovered state is also dropped when Settings'
+    // GetAvailableHoverTypes() lacks kHoverHoverType (lines 163-172); Layout
+    // does not carry the available hover types, so hover is assumed.
+    pub fn GetStateForPart(&self, part: ScrollbarPart) -> ScrollbarPartState {
+        if !self.Enabled() {
+            return ScrollbarPartState::kDisabled;
+        }
+        if part == self.pressed_part.get() {
+            return ScrollbarPartState::kPressed;
+        }
+        if part == self.hovered_part.get() {
+            return ScrollbarPartState::kHovered;
+        }
+        ScrollbarPartState::kNormal
+    }
+
+    // Source: core/scroll/scrollbar_theme_aura.cc:88-105
+    // ButtonPartPaintingParams: the back button is disabled at position <= 0
+    // and the forward button at position >= Maximum(); otherwise the part's
+    // GetStateForPart.
+    pub fn ButtonPaintState(&self, part: ScrollbarPart) -> ScrollbarPartState {
+        let state = self.GetStateForPart(part);
+        let position = self.CurrentPos();
+        if part == ScrollbarPart::kBackButtonStartPart {
+            return if position <= 0.0 {
+                ScrollbarPartState::kDisabled
+            } else {
+                state
+            };
+        }
+        if position >= self.Maximum() as f32 {
+            ScrollbarPartState::kDisabled
+        } else {
+            state
+        }
+    }
+
     // Source: core/scroll/scrollbar.h:104,122; retained on this native owner.
     pub fn HoveredPart(&self) -> super::super::scrollbar_part::ScrollbarPart {
         self.hovered_part.get()

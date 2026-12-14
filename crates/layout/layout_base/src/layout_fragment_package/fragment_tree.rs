@@ -2479,6 +2479,14 @@ impl<'a> OverflowControlsPaintView<'a> {
         self.area.HasOverlayScrollbars()
     }
 
+    /// NativeThemeFluent::PaintScrollbarCorner's color:
+    /// kColorWebNativeControlScrollbarCorner of the area's
+    /// GetColorProvider(UsedColorSchemeScrollbars())
+    /// (native_theme_fluent.cc:327-337; scrollbar_theme.cc PaintScrollCorner).
+    pub fn ScrollCornerColor(&self) -> crate::internal::layout_input_types::Color {
+        self.area.ScrollbarColors().corner
+    }
+
     /// ScrollbarTheme::UsesSolidColorThumb() of the theme Blink selects for
     /// this box: ScrollbarThemeFluent returns true
     /// (scrollbar_theme_fluent.h:39); ScrollbarThemeAura and the macOS theme
