@@ -295,11 +295,18 @@ impl LocalFrameFocus {
 
     // --- LocalFrame / Page leaves of focus navigation. ---
 
-    /// LocalFrame::View() is live: the frame's view serves focus navigation
-    /// once its Document is active and laid out.
+    /// LocalFrame::View() is live. Blink creates the LocalFrameView when the
+    /// Document commits (LocalFrame::CreateView from
+    /// LocalFrameClientImpl::TransitionToCommittedForNewPage), before its
+    /// first layout, so FocusController::FocusHasChanged
+    /// (focus_controller.cc:1953-1976) and SetFocusedFrame
+    /// (focus_controller.cc:1784-1855) reach the frame's FrameSelection as
+    /// soon as the Document is active. Waiting for a layout result here
+    /// dropped Selection().SetFrameIsFocused(true) when the page was focused
+    /// before its first lifecycle, so :focus and :focus-visible
+    /// (SelectorChecker IsFrameFocused) never matched afterwards.
     pub fn HasView(&self) -> bool {
-        self.ReadView(|view| view.view.has_view && view.LayoutOutput().is_some())
-            .unwrap_or(false)
+        self.ReadView(|view| view.view.has_view).unwrap_or(false)
     }
 
     /// Page::Paused. Rechrom has no Page pauser (no nested message loop or
