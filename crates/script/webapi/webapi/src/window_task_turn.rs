@@ -21,6 +21,10 @@ use webapi_window::task_queue::{HostTaskCallback, HostTaskReadiness, HostTaskRea
 use webapi_window::timers::Timer;
 use webapi_window::window_global::WindowTimerTask;
 
+/// The round-robin task sources: network, host tasks, timers (DOMTimer and
+/// the animation frame fallback) and the kIdleTask timeout tasks.
+const TASK_SOURCES: usize = 4;
+
 enum Task {
     /// A native XMLHttpRequest's or fetch()'s loader completion.
     NativeNetwork(NativeCompletion),
@@ -157,8 +161,8 @@ impl WindowJavaScriptBindings {
             }
             let next_source = window.borrow().next_task_source;
             let mut selected = None;
-            for attempt in 0..3 {
-                let source = (next_source + attempt) % 3;
+            for attempt in 0..TASK_SOURCES {
+                let source = (next_source + attempt) % TASK_SOURCES;
                 selected = match source {
                     0 => window.borrow_mut().take_network(),
                     1 => {
@@ -193,16 +197,26 @@ impl WindowJavaScriptBindings {
                         }
                         task
                     }
-                    _ => window.borrow_mut().take_timer(),
+                    2 => window.borrow_mut().take_timer(),
+                    // The requestIdleCallback timeout task: Blink posts it as
+                    // an ordinary delayed task on the kIdleTask task runner
+                    // (scripted_idle_task_controller.cc:211-220), so once due
+                    // it competes with the other task sources instead of
+                    // waiting for an idle period.
+                    _ => window
+                        .borrow_mut()
+                        .scope
+                        .TakeIdleTask(false)
+                        .map(Task::Idle),
                 };
                 if selected.is_some() {
-                    window.borrow_mut().next_task_source = (source + 1) % 3;
+                    window.borrow_mut().next_task_source = (source + 1) % TASK_SOURCES;
                     break;
                 }
             }
             if selected.is_none() {
-                // Nothing else is runnable: an idle period (or a due
-                // idle timeout task).
+                // Nothing else is runnable: an idle period
+                // (ThreadScheduler::PostIdleTask's scheduler idle task).
                 selected = window.borrow_mut().scope.TakeIdleTask(true).map(Task::Idle);
             }
             if let Some(task) = selected {
