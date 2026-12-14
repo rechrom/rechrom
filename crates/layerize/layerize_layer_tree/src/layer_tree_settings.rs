@@ -337,6 +337,12 @@ pub fn GenerateLayerTreeSettings(
     // layer_tree_settings.cc:331-338. Apple platforms enable root elastic
     // overscroll; the compositor keeps the live helper/controller state.
     settings.enable_elastic_overscroll_on_root = cfg!(target_vendor = "apple");
+    // Source: layer_tree_settings.cc:456 enable_fluent_scrollbar =
+    // ui::IsFluentScrollbarEnabled(), true on Windows and Linux
+    // (native_theme_features.cc:68-75). PaintedScrollbarLayerImpl rounds the
+    // solid-color Fluent thumb with it (painted_scrollbar_layer_impl.cc:
+    // 134-147).
+    settings.enable_fluent_scrollbar = cfg!(any(target_os = "windows", target_os = "linux"));
     // Source: third_party/blink/renderer/platform/widget/compositing/
     //         layer_tree_settings.cc:245-274. macOS uses 512 px tiles on
     // high-DPI displays. This is selected from the initial DSF, independent

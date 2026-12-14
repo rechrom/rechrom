@@ -14,10 +14,27 @@ pub struct NativeScrollbarGeometry {
     pub thumb_position: i32,
     pub thumb_length: i32,
     pub has_buttons: bool,
+    /// ScrollbarTheme::ThumbRect, the rect the theme paints the thumb in and
+    /// cc's ScrollbarLayerDelegate::ThumbRect reads
+    /// (scrollbar_layer_delegate.cc:89-93). ScrollbarThemeFluent narrows it
+    /// to the thumb thickness and centers it across the track
+    /// (scrollbar_theme_fluent.cc:62-90); hit testing keeps SplitTrack's
+    /// full-thickness `thumb_rect` (scrollbar_theme.cc:69-96).
+    pub painted_thumb_rect: gfx::Rect,
     before: gfx::Rect,
     after: gfx::Rect,
-    back_button: gfx::Rect,
-    forward_button: gfx::Rect,
+    /// ScrollbarTheme::BackButtonRect / ForwardButtonRect.
+    pub back_button: gfx::Rect,
+    pub forward_button: gfx::Rect,
+}
+
+/// ScrollbarThemeAura::Proportion (scrollbar_theme_aura.cc:59-62,448-454).
+fn Proportion(width: style_values::EScrollbarWidth) -> f32 {
+    match width {
+        style_values::EScrollbarWidth::kNone => 0.0,
+        style_values::EScrollbarWidth::kThin => 2.0 / 3.0,
+        style_values::EScrollbarWidth::kAuto => 1.0,
+    }
 }
 #[derive(Clone, Copy)]
 pub struct NativeScrollbarScrollState {
@@ -40,8 +57,17 @@ impl Scrollbar {
                 (r.y(), r.height())
             }
         };
-        let (track, constrained, before, thumb, after, back_button, forward_button, has_buttons) =
-            if let Some(custom) = unsafe { self.custom.get().Get().as_ref() } {
+        let (
+            track,
+            constrained,
+            before,
+            thumb,
+            after,
+            back_button,
+            forward_button,
+            has_buttons,
+            painted_thumb,
+        ) = if let Some(custom) = unsafe { self.custom.get().Get().as_ref() } {
                 let track = custom.ThemeTrackRect();
                 let constrained = custom.ConstrainTrackRect(&track);
                 let (_, before, thumb, after) = custom.SplitTrack(
@@ -70,6 +96,7 @@ impl Scrollbar {
                     back,
                     forward,
                     buttons <= axis(frame).1,
+                    thumb,
                 )
             } else {
                 let (start, length) = axis(frame);
@@ -78,10 +105,27 @@ impl Scrollbar {
                 } else {
                     frame.width()
                 };
-                let button = if self.ThemeMetrics().has_buttons {
-                    cross.min(length / 2)
-                } else {
+                let metrics = self.ThemeMetrics();
+                let button = if !metrics.has_buttons {
                     0
+                } else if metrics.uses_fluent_scrollbars {
+                    // ScrollbarThemeFluent::ButtonSize
+                    // (scrollbar_theme_fluent.cc:92-114): the desired length
+                    // is scrollbar_button_length_ * Proportion * ScaleFromDIP;
+                    // a frame too short for two buttons splits in half.
+                    // Rechrom's scrollbar thickness (ScrollbarThemeThickness)
+                    // carries no ScaleFromDIP factor, so neither does this.
+                    let desired = (metrics.fluent_button_length as f32
+                        * Proportion(self.CSSScrollbarWidth()))
+                    .round() as i32;
+                    if length < 2 * desired {
+                        length / 2
+                    } else {
+                        desired
+                    }
+                } else {
+                    // ScrollbarThemeAura::ButtonSize (scrollbar_theme_aura.cc:467-483).
+                    cross.min(length / 2)
                 };
                 let back = if button == 0 {
                     gfx::Rect::default()
@@ -169,6 +213,47 @@ impl Scrollbar {
                     );
                     (before, thumb, after)
                 };
+                // ScrollbarThemeFluent::ThumbRect (scrollbar_theme_fluent.cc:
+                // 62-90): ScrollbarTheme::ThumbRect is empty without a thumb
+                // (scrollbar_theme.cc:235-246); otherwise the thumb takes
+                // ThumbThickness across the track (an even difference from
+                // the track thickness, lines 143-155) and is centered,
+                // Offset truncating the float offset to int.
+                let painted_thumb = if thumb_length <= 0 {
+                    gfx::Rect::default()
+                } else if metrics.uses_fluent_scrollbars {
+                    let width = self.CSSScrollbarWidth();
+                    let raw_thickness = (metrics.fluent_thumb_thickness as f32
+                        * Proportion(width))
+                    .round() as i32;
+                    let scrollbar_thickness =
+                        layout_style_paint::scrollbar_metrics::ScrollbarThemeThickness(
+                            metrics, width,
+                        );
+                    let thumb_thickness =
+                        raw_thickness - ((scrollbar_thickness - raw_thickness) % 2);
+                    let track_cross = if horizontal {
+                        track.height()
+                    } else {
+                        track.width()
+                    };
+                    let offset_from_viewport = (track_cross - thumb_thickness) as f32 / 2.0;
+                    let delta = (track_cross as f32 - thumb_thickness as f32 - offset_from_viewport)
+                        as i32;
+                    if horizontal {
+                        gfx::Rect::new(
+                            gfx::Point::new(thumb.x(), thumb.y() + delta),
+                            gfx::Size::new(thumb.width(), thumb_thickness),
+                        )
+                    } else {
+                        gfx::Rect::new(
+                            gfx::Point::new(thumb.x() + delta, thumb.y()),
+                            gfx::Size::new(thumb_thickness, thumb.height()),
+                        )
+                    }
+                } else {
+                    thumb
+                };
                 (
                     track,
                     track,
@@ -177,7 +262,8 @@ impl Scrollbar {
                     after,
                     back,
                     forward,
-                    self.ThemeMetrics().has_buttons,
+                    metrics.has_buttons,
+                    painted_thumb,
                 )
             };
         NativeScrollbarGeometry {
@@ -189,6 +275,7 @@ impl Scrollbar {
             thumb_position: axis(thumb).0 - axis(constrained).0,
             thumb_length: axis(thumb).1,
             has_buttons,
+            painted_thumb_rect: painted_thumb,
             before,
             after,
             back_button,

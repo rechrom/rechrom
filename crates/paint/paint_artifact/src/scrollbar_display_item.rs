@@ -9,6 +9,7 @@ use foundation::{
     CompositorElementId, CompositorElementIdNamespace, NamespaceFromCompositorElementId,
 };
 use paint_input_types::layout_input_types::Color;
+pub use paint_input_types::layout_input_types::ScrollbarArrowButtonPaint;
 use crate::PaintHitTestOpaqueness;
 use crate::{paint_property_tree::TransformPaintPropertyNode, PaintRect};
 
@@ -20,8 +21,23 @@ use crate::{RecordedDisplayItem, RecordedDisplayItemKind};
 #[derive(Clone, Debug, PartialEq)]
 pub struct ScrollbarDisplayItemData {
     pub element_id: CompositorElementId,
+    /// ScrollbarLayerDelegate::TrackRect: ScrollbarTheme::TrackRect (the
+    /// space between the buttons) relative to the scrollbar
+    /// (scrollbar_layer_delegate.cc:95-99).
     pub track_rect: PaintRect,
+    /// ScrollbarLayerDelegate::ThumbRect: ScrollbarTheme::ThumbRect relative
+    /// to the scrollbar (scrollbar_layer_delegate.cc:89-93).
     pub thumb_rect: PaintRect,
+    /// The arrow buttons ScrollbarLayerDelegate::PaintTrackAndButtons paints
+    /// (ScrollbarTheme::PaintTrackAndButtons -> ScrollbarThemeAura::
+    /// PaintButton -> NativeThemeFluent::PaintArrowButton), relative to the
+    /// scrollbar; empty without buttons.
+    pub back_button: ScrollbarArrowButtonPaint,
+    pub forward_button: ScrollbarArrowButtonPaint,
+    /// ui::IsFluentScrollbarEnabled() as cc reads it: the Fluent thumb is
+    /// centered across the track and drawn with a rounded mask
+    /// (painted_scrollbar_layer_impl.cc:134-147,319-335).
+    pub uses_fluent_scrollbars: bool,
     pub thumb_color: Color,
     /// ScrollbarTheme track color: the track part PaintTrackAndButtons
     /// paints (ScrollbarThemeAura/Fluent PaintTrackBackground through the
@@ -140,6 +156,9 @@ mod tests {
             element_id: CompositorElementIdFromUniqueObjectId(9, namespace),
             track_rect: Default::default(),
             thumb_rect: Default::default(),
+            back_button: Default::default(),
+            forward_button: Default::default(),
+            uses_fluent_scrollbars: false,
             thumb_color: Color {
                 red: 0.1,
                 green: 0.2,

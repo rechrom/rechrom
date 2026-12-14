@@ -175,7 +175,7 @@ pub use recorded_display_item::{
 };
 pub use scoped_effectively_invisible::ScopedEffectivelyInvisible;
 pub use scoped_paint_chunk_properties::ScopedPaintChunkProperties;
-pub use scrollbar_display_item::ScrollbarDisplayItemData;
+pub use scrollbar_display_item::{ScrollbarArrowButtonPaint, ScrollbarDisplayItemData};
 pub use subsequence_recorder::SubsequenceRecorder;
 
 // --- Reuse counters (former paint_reuse). ---

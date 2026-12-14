@@ -412,10 +412,15 @@ pub fn spawn(
 /// The colors are the default light/dark Fluent ColorProvider values
 /// (ScrollbarColors::FluentLight/FluentDark: fluent_ui_color_mixer.cc:16-37,
 /// color_provider_utils.cc:527-542).
-/// TODO: Fluent's 18 px button length (native_theme_fluent.h:39), thumb
-/// inset/radius, the Segoe Fluent Icons arrow glyphs and the forced-colors
-/// ColorProvider are not carried by ScrollbarThemeMetrics yet; buttons stay
-/// square solid arrow-background boxes.
+/// ScrollbarThemeFluent's own geometry: scrollbar_button_length_ is the
+/// kPartScrollbarUpArrow height, kScrollbarButtonSideLength 18, and
+/// scrollbar_thumb_thickness_ the kPartScrollbarVerticalThumb width, 9
+/// (scrollbar_theme_fluent.cc:26-40, native_theme_fluent.h:35-39,
+/// native_theme_fluent.cc:75-81).
+/// TODO: the Segoe Fluent Icons arrow glyphs (native_theme_fluent.cc:
+/// 235-255) and the forced-colors ColorProvider are not connected; arrows
+/// use NativeThemeFluent's typeface-unavailable triangle branch, so
+/// arrow_icons_available is false.
 ///
 /// macOS keeps the established ScrollbarThemeMac metrics.
 fn configure_platform_scrollbar_theme(metrics: &mut layout::values::ScrollbarThemeMetrics) {
@@ -430,6 +435,10 @@ fn configure_platform_scrollbar_theme(metrics: &mut layout::values::ScrollbarThe
             uses_overlay_scrollbars: false,
             is_solid_color: false,
             uses_macos_painted_scrollbars: false,
+            uses_fluent_scrollbars: true,
+            fluent_thumb_thickness: 9,
+            fluent_button_length: 18,
+            arrow_icons_available: false,
             ..layout::values::ScrollbarThemeMetrics::default()
         };
     }

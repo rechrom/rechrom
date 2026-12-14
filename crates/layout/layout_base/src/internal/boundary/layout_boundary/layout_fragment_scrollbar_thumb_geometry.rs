@@ -14,14 +14,32 @@ pub(super) fn SetScrollbarThumb(axis: &mut ScrollbarPaintAxis, scrollbar: &Scrol
     // ThumbPosition preserves ScrollbarTheme's saturated/truncated position.
     let geometry = scrollbar.ThemeGeometryAt(scrollbar.CurrentPos());
     axis.has_buttons = geometry.has_buttons;
+    // The theme paints the thumb in ScrollbarTheme::ThumbRect (Fluent's
+    // inset rect, scrollbar_theme_fluent.cc:62-90), and cc's
+    // ScrollbarLayerDelegate::ThumbRect reads the same rect.
+    let thumb = geometry.painted_thumb_rect;
     axis.thumb_offset = Offset {
-        x: geometry.thumb_rect.x() as f64,
-        y: geometry.thumb_rect.y() as f64,
+        x: thumb.x() as f64,
+        y: thumb.y() as f64,
     };
     axis.thumb_size = Size {
-        width: geometry.thumb_rect.width() as f64,
-        height: geometry.thumb_rect.height() as f64,
+        width: thumb.width() as f64,
+        height: thumb.height() as f64,
     };
+    let offset = |rect: gfx::Rect| Offset {
+        x: rect.x() as f64,
+        y: rect.y() as f64,
+    };
+    let size = |rect: gfx::Rect| Size {
+        width: rect.width() as f64,
+        height: rect.height() as f64,
+    };
+    axis.theme_track_offset = offset(geometry.track_rect);
+    axis.theme_track_size = size(geometry.track_rect);
+    axis.back_button.offset = offset(geometry.back_button);
+    axis.back_button.size = size(geometry.back_button);
+    axis.forward_button.offset = offset(geometry.forward_button);
+    axis.forward_button.size = size(geometry.forward_button);
 }
 
 #[cfg(test)]

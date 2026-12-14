@@ -628,6 +628,17 @@ pub struct ScrollbarPaintAxis {
     /// native_theme_fluent.cc:225-230).
     pub back_button_color: PaintColor,
     pub forward_button_color: PaintColor,
+    /// ScrollbarTheme::TrackRect (scrollbar_theme_aura.cc:177-190): the
+    /// space between the buttons, in the same owner space as `track_offset`
+    /// (which is the scrollbar's frame rect). cc reads it as
+    /// ScrollbarLayerDelegate::TrackRect (scrollbar_layer_delegate.cc:95-99).
+    pub theme_track_offset: LayoutOffset,
+    pub theme_track_size: LayoutSize,
+    /// The back (up/left) and forward (down/right) arrow buttons as
+    /// ScrollbarThemeAura::PaintButton hands them to NativeThemeFluent
+    /// (scrollbar_theme_aura.cc:308-339); empty without buttons.
+    pub back_button: paint_input_types::layout_input_types::ScrollbarArrowButtonPaint,
+    pub forward_button: paint_input_types::layout_input_types::ScrollbarArrowButtonPaint,
 }
 
 // cpp: layoutng_fragment_tree/fragment_tree.h:230-248

@@ -213,13 +213,59 @@ impl PaintedScrollbarLayerImpl {
         );
     }
 
+    // Source: painted_scrollbar_layer_impl.cc:319-335 CenterSolidColorThumb:
+    // the thumb (ThumbThickness wide) is offset by half the difference to
+    // the track thickness.
+    fn CenterSolidColorThumb(&self, base: &ScrollbarLayerImplBase, thumb: Rect) -> Rect {
+        debug_assert!(self.thumb_color_.is_some());
+        let horizontal = base.orientation() == ScrollbarOrientation::kHorizontal;
+        let track_thickness = if horizontal {
+            self.track_rect_.height()
+        } else {
+            self.track_rect_.width()
+        };
+        let thumb_offset = ((track_thickness - self.thumb_thickness_) as f32 / 2.0) as i32;
+        if horizontal {
+            Rect::FromXYWH(thumb.x(), thumb.y() + thumb_offset, thumb.width(), thumb.height())
+        } else {
+            let dx = if base.is_left_side_vertical_scrollbar() {
+                -thumb_offset
+            } else {
+                thumb_offset
+            };
+            Rect::FromXYWH(thumb.x() + dx, thumb.y(), thumb.width(), thumb.height())
+        }
+    }
+
+    // Source: painted_scrollbar_layer_impl.cc:337-349 ExpandSolidColorThumb:
+    // the hit-testable thumb spans BackTrackRect across the track. The back
+    // track shares the track rect's cross extent (ScrollbarTheme::SplitTrack,
+    // scrollbar_theme.cc:248-277), which this layer holds as track_rect_.
+    fn ExpandSolidColorThumb(&self, base: &ScrollbarLayerImplBase, thumb: Rect) -> Rect {
+        debug_assert!(self.thumb_color_.is_some());
+        if base.orientation() == ScrollbarOrientation::kHorizontal {
+            return Rect::FromXYWH(
+                thumb.x(),
+                self.track_rect_.y(),
+                thumb.width(),
+                self.track_rect_.height(),
+            );
+        }
+        Rect::FromXYWH(
+            self.track_rect_.x(),
+            thumb.y(),
+            self.track_rect_.width(),
+            thumb.height(),
+        )
+    }
+
     // Source: cc/layers/painted_scrollbar_layer_impl.cc AppendThumbQuads.
     fn AppendThumbQuads(
         &mut self,
         pass: &mut crate::runtime::frame::CompositorRenderPass<viz_common::SoftwareFrameValues>,
         c: &mut LayerImplContext<'_>,
     ) {
-        let thumb = self.base_.ComputeThumbQuadRect(self, c);
+        let thumb = <Self as ScrollbarLayerImplVirtual>::ComputeThumbQuadRect(self, &self.base_, c);
         let visible = self
             .base()
             .draw_properties()
@@ -231,9 +277,7 @@ impl PaintedScrollbarLayerImpl {
         if let Some(color) = self.thumb_color_ {
             // A solid-color (Fluent) thumb: one SolidColorDrawQuad over the
             // thumb rect. The thumb shared quad state is non-opaque so the
-            // track is not occluded by it. Chromium also rounds the Fluent
-            // thumb with a mask filter (radius = thumb thickness); Rechrom's
-            // quad keeps square corners.
+            // track is not occluded by it.
             let state = pass.CreateAndAppendSharedQuadState();
             self.base().PopulateScaledSharedQuadState(
                 pass.SharedQuadStateMutable(state),
@@ -241,6 +285,38 @@ impl PaintedScrollbarLayerImpl {
                 false,
                 c,
             );
+            // painted_scrollbar_layer_impl.cc:134-147: outside web tests a
+            // Fluent thumb is rounded by a mask filter whose radius is the
+            // thumb thickness (gfx::RRectF clamps it to half the shorter
+            // side, as SkRRect::setRectXY does), mapped into target space.
+            if !self.base_.is_web_test() && self.base_.IsFluentScrollbarEnabled(c) {
+                let radius = if self.base_.orientation() == ScrollbarOrientation::kHorizontal {
+                    thumb.height()
+                } else {
+                    thumb.width()
+                } as f32;
+                let rect = RectF::FromXYWH(
+                    thumb.x() as f32,
+                    thumb.y() as f32,
+                    thumb.width() as f32,
+                    thumb.height() as f32,
+                );
+                let clamped = radius.min(rect.width() / 2.0).min(rect.height() / 2.0).max(0.0);
+                let corner = layerize_commit::geometry::Vector2dF::new(clamped, clamped);
+                let mut info = layerize_commit::property_types::MaskFilterInfo {
+                    rounded_corner_bounds: layerize_commit::geometry::RRectF {
+                        rect,
+                        corner_radii: [corner; 4],
+                    },
+                    gradient_mask: None,
+                    clip_id: None,
+                };
+                self.base()
+                    .draw_properties()
+                    .target_space_transform
+                    .ApplyMaskFilterInfo(&mut info);
+                pass.SharedQuadStateMutable(state).mask_filter_info = info;
+            }
             let scaled =
                 layerize_commit::geometry::ScaleToEnclosingRect(thumb, self.internal_contents_scale_);
             let scaled_visible = layerize_commit::geometry::ScaleToEnclosingRect(
@@ -326,6 +402,43 @@ impl ScrollbarLayerImplVirtual
     }
     fn IsThumbResizable(&self) -> bool {
         false
+    }
+    // Source: painted_scrollbar_layer_impl.cc:293-299 ComputeThumbQuadRect.
+    fn ComputeThumbQuadRect(
+        &self,
+        base: &ScrollbarLayerImplBase,
+        c: &dyn ScrollbarGeometryRead,
+    ) -> Rect {
+        let thumb = base.ComputeThumbQuadRect(self, c);
+        if self.thumb_color_.is_some() {
+            self.CenterSolidColorThumb(base, thumb)
+        } else {
+            thumb
+        }
+    }
+    // Source: painted_scrollbar_layer_impl.cc:301-306.
+    fn ComputeHitTestableThumbQuadRect(
+        &self,
+        base: &ScrollbarLayerImplBase,
+        c: &dyn ScrollbarGeometryRead,
+    ) -> Rect {
+        if self.thumb_color_.is_some() {
+            return self.ExpandSolidColorThumb(base, self.ComputeThumbQuadRect(base, c));
+        }
+        base.ComputeHitTestableThumbQuadRect(self, c)
+    }
+    // Source: painted_scrollbar_layer_impl.cc:308-317.
+    fn ComputeHitTestableExpandedThumbQuadRect(
+        &self,
+        base: &ScrollbarLayerImplBase,
+        c: &dyn ScrollbarGeometryRead,
+    ) -> Rect {
+        let thumb = base.ComputeHitTestableExpandedThumbQuadRect(self, c);
+        if self.thumb_color_.is_some() {
+            self.ExpandSolidColorThumb(base, self.CenterSolidColorThumb(base, thumb))
+        } else {
+            thumb
+        }
     }
     fn GetScrollbarAnimator(&self, _c: &dyn ScrollbarGeometryStyle) -> ScrollbarAnimator {
         ScrollbarAnimator::NO_ANIMATOR

@@ -9,6 +9,9 @@ use super::*;
 use crate::internal::layout_scrollable_area::ResizerHitTestType;
 use crate::internal::scrollbar_orientation::ScrollbarOrientation;
 use foundation::scrollbar_part::ScrollbarPart;
+use paint_input_types::layout_input_types::{
+    ArrowRectF, FluentArrowRect, PathForArrow, ScrollbarArrowPart,
+};
 
 // Package-boundary projection of the source overflow-control state from
 // core/paint/paint_layer_scrollable_area.cc:2141-2184,2283-2308 and the
@@ -133,6 +136,59 @@ pub(crate) fn LiveScrollbarPaintAxis(
         ..ScrollbarPaintAxis::default()
     };
     SetScrollbarThumb(&mut axis, scrollbar);
+    // ScrollbarThemeAura::PaintButton (scrollbar_theme_aura.cc:308-339)
+    // paints each button in ButtonPartPaintingParams' part and state
+    // (lines 88-105) through NativeThemeFluent::PaintArrowButton
+    // (native_theme_fluent.cc:154-260): the arrow-background rect, then the
+    // arrow in GetScrollbarArrowForegroundColor (native_theme_base.cc:467-481).
+    let theme = scrollbar.ThemeMetrics();
+    for (button, part, arrow_part) in [
+        (
+            &mut axis.back_button,
+            ScrollbarPart::kBackButtonStartPart,
+            if horizontal {
+                ScrollbarArrowPart::kScrollbarLeftArrow
+            } else {
+                ScrollbarArrowPart::kScrollbarUpArrow
+            },
+        ),
+        (
+            &mut axis.forward_button,
+            ScrollbarPart::kForwardButtonEndPart,
+            if horizontal {
+                ScrollbarArrowPart::kScrollbarRightArrow
+            } else {
+                ScrollbarArrowPart::kScrollbarDownArrow
+            },
+        ),
+    ] {
+        let state = scrollbar.ButtonPaintState(part);
+        button.background = colors.ArrowBackgroundColor(state);
+        button.foreground = colors.ArrowForegroundColor(state);
+        button.arrow = None;
+        if theme.uses_fluent_scrollbars && button.size.width > 0.0 && button.size.height > 0.0 {
+            // TODO: the Segoe Fluent Icons glyph branch
+            // (native_theme_fluent.cc:235-255) needs a text blob in the
+            // scrollbar painters; Rechrom paints the typeface-unavailable
+            // triangle branch (lines 256-259) and reports
+            // arrow_icons_available accordingly.
+            let rect = FluentArrowRect(
+                ArrowRectF {
+                    x: button.offset.x as f32,
+                    y: button.offset.y as f32,
+                    width: button.size.width as f32,
+                    height: button.size.height as f32,
+                },
+                arrow_part,
+                state,
+                theme.arrow_icons_available,
+            );
+            button.arrow = Some(PathForArrow(rect, arrow_part).map(|(x, y)| Offset {
+                x: x as f64,
+                y: y as f64,
+            }));
+        }
+    }
     Some(axis)
 }
 

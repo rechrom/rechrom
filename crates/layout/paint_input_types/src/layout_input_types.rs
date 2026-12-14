@@ -29,6 +29,26 @@ pub struct ScrollbarThemeMetrics {
     /// The web ColorProvider's scrollbar colors for the dark color scheme
     /// (Scrollbar::GetColorProvider(kDark), scrollbar.cc).
     pub dark_colors: ScrollbarColors,
+    /// ScrollbarTheme::UsesFluentScrollbars(): the native theme is
+    /// ScrollbarThemeFluent (scrollbar_theme_aura.cc:109-120,
+    /// scrollbar_theme_fluent.cc:120-122), whose ButtonSize and ThumbRect
+    /// override ScrollbarThemeAura's.
+    pub uses_fluent_scrollbars: bool,
+    /// ScrollbarThemeFluent::scrollbar_thumb_thickness_: the web theme
+    /// engine's kPartScrollbarVerticalThumb width
+    /// (scrollbar_theme_fluent.cc:28-30); NativeThemeFluent reports 9
+    /// (native_theme_fluent.cc:79-81).
+    pub fluent_thumb_thickness: i32,
+    /// ScrollbarThemeFluent::scrollbar_button_length_: the web theme engine's
+    /// kPartScrollbarUpArrow height (scrollbar_theme_fluent.cc:34-39);
+    /// NativeThemeFluent::kScrollbarButtonSideLength 18
+    /// (native_theme_fluent.h:38-39, native_theme_fluent.cc:75-77).
+    pub fluent_button_length: i32,
+    /// NativeThemeFluent::GetArrowIconsAvailable(): the "Segoe Fluent Icons"
+    /// typeface matched (native_theme_fluent.cc:60-62,339-345). When false,
+    /// arrows are NativeThemeBase::PaintArrow triangles
+    /// (native_theme_fluent.cc:256-259).
+    pub arrow_icons_available: bool,
 }
 
 impl ScrollbarThemeMetrics {
@@ -59,8 +79,155 @@ impl Default for ScrollbarThemeMetrics {
             should_disable_invisible_scrollbars: true,
             light_colors: ScrollbarColors::FluentLight(),
             dark_colors: ScrollbarColors::FluentDark(),
+            uses_fluent_scrollbars: false,
+            fluent_thumb_thickness: 0,
+            fluent_button_length: 0,
+            arrow_icons_available: false,
         }
     }
+}
+
+/// The arrow parts of NativeTheme (native_theme.h kScrollbarDownArrow ...
+/// kScrollbarUpArrow).
+#[repr(C)]
+#[allow(non_camel_case_types)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ScrollbarArrowPart {
+    kScrollbarDownArrow,
+    kScrollbarLeftArrow,
+    kScrollbarRightArrow,
+    #[default]
+    kScrollbarUpArrow,
+}
+
+/// One classic arrow button as NativeThemeFluent::PaintArrowButton paints it
+/// (native_theme_fluent.cc:154-260), resolved for the button's
+/// ButtonPartPaintingParams state (scrollbar_theme_aura.cc:88-105): the
+/// background rect and color, and the arrow triangle and color. All
+/// coordinates are in the scrollbar owner's space, like the track.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ScrollbarArrowButtonPaint {
+    pub offset: foundation::LayoutOffset,
+    pub size: foundation::LayoutSize,
+    pub background: Color,
+    pub foreground: Color,
+    /// NativeThemeBase::PathForArrow over NativeThemeFluent::GetArrowRect
+    /// (native_theme_base.cc:500-538, native_theme_fluent.cc:83-123): a
+    /// closed triangle, filled without anti-aliasing. None when the theme
+    /// paints no arrow (a non-Fluent theme or an empty button).
+    pub arrow: Option<[foundation::LayoutOffset; 3]>,
+}
+
+/// The gfx::RectF arithmetic NativeThemeFluent's arrow geometry runs on.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ArrowRectF {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+impl ArrowRectF {
+    // gfx::RectF::ClampToCenteredSize (ui/gfx/geometry/rect_f.cc).
+    fn ClampToCenteredSize(&mut self, width: f32, height: f32) {
+        let new_width = self.width.min(width);
+        let new_height = self.height.min(height);
+        self.x += (self.width - new_width) / 2.0;
+        self.y += (self.height - new_height) / 2.0;
+        self.width = new_width;
+        self.height = new_height;
+    }
+}
+
+/// NativeThemeFluent::kScrollbarButtonSideLength (native_theme_fluent.h:39).
+#[allow(non_upper_case_globals)]
+pub const kFluentScrollbarButtonSideLength: i32 = 18;
+
+/// NativeThemeFluent::GetArrowRect (native_theme_fluent.cc:83-123).
+pub fn FluentArrowRect(
+    rect: ArrowRectF,
+    part: ScrollbarArrowPart,
+    state: ScrollbarPartState,
+    arrow_icons_available: bool,
+) -> ArrowRectF {
+    let mut unscaled_arrow_side = 9;
+    if state == ScrollbarPartState::kPressed {
+        unscaled_arrow_side = if arrow_icons_available { 8 } else { 7 };
+    }
+    let min_rect_side = rect.width.min(rect.height) as i32;
+    let max_rect_side = rect.width.max(rect.height) as i32;
+    let scale_factor = max_rect_side as f32 / kFluentScrollbarButtonSideLength as f32;
+    // base::ClampCeil.
+    let mut arrow_side = (unscaled_arrow_side as f32 * scale_factor).ceil() as i32;
+    let mut arrow_rect = rect;
+    if arrow_icons_available {
+        arrow_rect.ClampToCenteredSize(arrow_side as f32, arrow_side as f32);
+    } else {
+        // C++ `%` keeps the dividend's sign, as Rust's does.
+        arrow_side += (min_rect_side - arrow_side) % 2;
+        arrow_rect.ClampToCenteredSize(arrow_side as f32, arrow_side as f32);
+        arrow_rect.x = arrow_rect.x.floor();
+        arrow_rect.y = arrow_rect.y.floor();
+    }
+    let unscaled_offset = if matches!(
+        part,
+        ScrollbarArrowPart::kScrollbarUpArrow | ScrollbarArrowPart::kScrollbarLeftArrow
+    ) {
+        -1.0
+    } else {
+        1.0f32
+    };
+    // std::round: half away from zero, as f32::round.
+    let offset = (unscaled_offset * scale_factor).round();
+    if matches!(
+        part,
+        ScrollbarArrowPart::kScrollbarUpArrow | ScrollbarArrowPart::kScrollbarDownArrow
+    ) {
+        arrow_rect.y += offset;
+    } else {
+        arrow_rect.x += offset;
+    }
+    arrow_rect
+}
+
+/// NativeThemeBase::PathForArrow (native_theme_base.cc:510-538): the three
+/// points of the closed arrow triangle.
+pub fn PathForArrow(rect: ArrowRectF, part: ScrollbarArrowPart) -> [(f32, f32); 3] {
+    // base::ClampRound rounds half away from zero.
+    let mut points = if matches!(
+        part,
+        ScrollbarArrowPart::kScrollbarUpArrow | ScrollbarArrowPart::kScrollbarDownArrow
+    ) {
+        // Draw up-pointing arrow.
+        let arrow_height = rect.height.round() as i32 / 2 + 1;
+        let start = (rect.x, rect.y + rect.height - (arrow_height / 2) as f32 + 1.0);
+        let second = (start.0 + rect.width, start.1);
+        let third = (second.0 - rect.width / 2.0, second.1 - arrow_height as f32);
+        [start, second, third]
+    } else {
+        // Draw right-pointing arrow.
+        let arrow_width = rect.width.round() as i32 / 2 + 1;
+        let start = (rect.x + (arrow_width / 2) as f32, rect.y);
+        let second = (start.0, start.1 + rect.height);
+        let third = (second.0 + arrow_width as f32, second.1 - rect.height / 2.0);
+        [start, second, third]
+    };
+    // Mirror the above path for down/left about the rect's center.
+    if matches!(
+        part,
+        ScrollbarArrowPart::kScrollbarDownArrow | ScrollbarArrowPart::kScrollbarLeftArrow
+    ) {
+        let vertical = part == ScrollbarArrowPart::kScrollbarDownArrow;
+        let center = (rect.x + rect.width / 2.0, rect.y + rect.height / 2.0);
+        for point in &mut points {
+            if vertical {
+                point.1 = 2.0 * center.1 - point.1;
+            } else {
+                point.0 = 2.0 * center.0 - point.0;
+            }
+        }
+    }
+    points
 }
 
 /// NativeTheme::State, the state WebThemeEngine paints a scrollbar part in

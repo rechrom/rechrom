@@ -593,6 +593,9 @@ fn ScrollbarLayerInputChange(
         || old.painted_thumb_width != new.painted_thumb_width
         || old.is_solid_color != new.is_solid_color
         || old.uses_macos_painted_scrollbars != new.uses_macos_painted_scrollbars
+        || old.uses_fluent_scrollbars != new.uses_fluent_scrollbars
+        || old.back_button != new.back_button
+        || old.forward_button != new.forward_button
     {
         return Some(ScrollbarInputChange::Appearance);
     }

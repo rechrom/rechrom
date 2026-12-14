@@ -12,7 +12,8 @@ use paint_artifact::paint_property_tree::{PropertyTreeState, TransformPaintPrope
 use layout::result::{OverflowControlsPaintView, ScrollbarPaintAxis};
 use layout::values::ResizerHitTestType;
 use paint_input_types::layout_input::{Offset, PaintPathCommand, PaintPathVerb, Size};
-use paint_input_types::layout_input_types::Color;
+use paint_input_types::layout_input_types::{Color, ScrollbarArrowButtonPaint};
+use paint_input_types::paint_input::{PaintCornerRadii, PaintCornerRadius};
 
 use crate::paint_object::FragmentPaintOffset;
 use crate::box_painter_base::IsVisible;
@@ -119,6 +120,22 @@ fn ScrollbarHitTestOpaqueness(
             crate::paint_engine::PaintHitTestOpaqueness::Opaque
         }
         value => value,
+    }
+}
+
+// A button in the scrollbar's own space, as cc's ScrollbarLayerDelegate
+// reads the theme rects (offset by -scrollbar.Location(),
+// scrollbar_layer_delegate.cc:117-131) and PaintTrackAndButtons paints
+// into the layer's bounds.
+fn RelativeToScrollbar(button: &ScrollbarArrowButtonPaint, origin: Offset) -> ScrollbarArrowButtonPaint {
+    let relative = |p: Offset| Offset {
+        x: p.x - origin.x,
+        y: p.y - origin.y,
+    };
+    ScrollbarArrowButtonPaint {
+        offset: relative(button.offset),
+        arrow: button.arrow.map(|arrow| arrow.map(relative)),
+        ..*button
     }
 }
 
@@ -306,12 +323,19 @@ impl<'n, 'f, 'c, 'o> ScrollableAreaPainter<'n, 'f, 'c, 'o> {
                 Some(scroll_translation.clone()),
                 crate::paint_engine::ScrollbarDisplayItemData {
                     element_id: axis.compositor_element_id,
+                    // ScrollbarLayerDelegate::TrackRect / ThumbRect /
+                    // Back/ForwardButtonRect: the theme rects offset by
+                    // -scrollbar.Location() (scrollbar_layer_delegate.cc:
+                    // 89-131).
                     track_rect: PaintRect {
-                        x: 0.0,
-                        y: 0.0,
-                        width: axis.track_size.width,
-                        height: axis.track_size.height,
+                        x: axis.theme_track_offset.x - axis.track_offset.x,
+                        y: axis.theme_track_offset.y - axis.track_offset.y,
+                        width: axis.theme_track_size.width,
+                        height: axis.theme_track_size.height,
                     },
+                    back_button: RelativeToScrollbar(&axis.back_button, axis.track_offset),
+                    forward_button: RelativeToScrollbar(&axis.forward_button, axis.track_offset),
+                    uses_fluent_scrollbars: theme.uses_fluent_scrollbars,
                     thumb_rect: PaintRect {
                         x: axis.thumb_offset.x - axis.track_offset.x,
                         y: axis.thumb_offset.y - axis.track_offset.y,
@@ -352,67 +376,115 @@ impl<'n, 'f, 'c, 'o> ScrollableAreaPainter<'n, 'f, 'c, 'o> {
                 self.node,
             );
             if axis.thumb_size.width > 0.0 && axis.thumb_size.height > 0.0 {
-                self.context.borrow_mut().Append(
-                    DisplayItem {
-                        r#type: DisplayItemType::kDrawScrollbarThumb,
-                        phase: info.phase,
-                        node_id: fragment.ViewNodeId(),
-                        rect: AbsoluteRoundedRect(self.node, axis.thumb_offset, axis.thumb_size),
-                        color: axis.thumb_color,
-                        horizontal: axis.horizontal,
-                        ..Default::default()
-                    },
-                    self.node,
-                );
+                let rect = AbsoluteRoundedRect(self.node, axis.thumb_offset, axis.thumb_size);
+                if theme.uses_fluent_scrollbars {
+                    // NativeThemeFluent::PaintScrollbarThumb
+                    // (native_theme_fluent.cc:262-282): an anti-aliased
+                    // SkRRect::MakeRectXY(rect, 999, 999), whose radii
+                    // SkRRect scales down to half the shorter side.
+                    let radius = rect.width.min(rect.height) / 2.0;
+                    let corner = PaintCornerRadius {
+                        x: radius,
+                        y: radius,
+                    };
+                    self.context.borrow_mut().Append(
+                        DisplayItem {
+                            r#type: DisplayItemType::kDrawRoundedRect,
+                            phase: info.phase,
+                            node_id: fragment.ViewNodeId(),
+                            rect,
+                            color: axis.thumb_color,
+                            corner_radius: radius,
+                            corner_radii: PaintCornerRadii {
+                                top_left: corner,
+                                top_right: corner,
+                                bottom_right: corner,
+                                bottom_left: corner,
+                            },
+                            antialias: true,
+                            ..Default::default()
+                        },
+                        self.node,
+                    );
+                } else {
+                    self.context.borrow_mut().Append(
+                        DisplayItem {
+                            r#type: DisplayItemType::kDrawScrollbarThumb,
+                            phase: info.phase,
+                            node_id: fragment.ViewNodeId(),
+                            rect,
+                            color: axis.thumb_color,
+                            horizontal: axis.horizontal,
+                            ..Default::default()
+                        },
+                        self.node,
+                    );
+                }
             }
             if axis.has_buttons {
-                let extent = if axis.horizontal {
-                    axis.track_size.height
-                } else {
-                    axis.track_size.width
-                };
-                let button_size = if axis.horizontal {
-                    Size {
-                        width: extent,
-                        height: axis.track_size.height,
+                // ScrollbarThemeAura::PaintButton over BackButtonRect and
+                // ForwardButtonRect (scrollbar_theme_aura.cc:158-175,
+                // 308-339) -> NativeThemeFluent::PaintArrowButton
+                // (native_theme_fluent.cc:154-260): the non-overlay button
+                // background is a plain rect, then the arrow.
+                let origin = AbsoluteRoundedRect(self.node, Offset::default(), Size::default());
+                for (button, at_start) in [(&axis.back_button, true), (&axis.forward_button, false)]
+                {
+                    if button.size.width <= 0.0 || button.size.height <= 0.0 {
+                        continue;
                     }
-                } else {
-                    Size {
-                        width: axis.track_size.width,
-                        height: extent,
-                    }
-                };
-                let mut end_offset = axis.track_offset;
-                if axis.horizontal {
-                    end_offset.x += axis.track_size.width - extent;
-                } else {
-                    end_offset.y += axis.track_size.height - extent;
+                    let rect = AbsoluteRoundedRect(self.node, button.offset, button.size);
+                    self.context.borrow_mut().Append(
+                        DisplayItem {
+                            r#type: DisplayItemType::kDrawScrollbarButton,
+                            phase: info.phase,
+                            node_id: fragment.ViewNodeId(),
+                            rect,
+                            color: button.background,
+                            horizontal: axis.horizontal,
+                            at_start,
+                            ..Default::default()
+                        },
+                        self.node,
+                    );
+                    let Some(arrow) = button.arrow else {
+                        continue;
+                    };
+                    // NativeThemeBase::PaintArrow (native_theme_base.cc:
+                    // 500-508): drawPath with default (non-anti-aliased)
+                    // flags in the arrow foreground color.
+                    let point = |p: Offset| Offset {
+                        x: origin.x + p.x,
+                        y: origin.y + p.y,
+                    };
+                    let path = [
+                        (PaintPathVerb::kMoveTo, point(arrow[0])),
+                        (PaintPathVerb::kLineTo, point(arrow[1])),
+                        (PaintPathVerb::kLineTo, point(arrow[2])),
+                        (PaintPathVerb::kClose, point(arrow[0])),
+                    ]
+                    .into_iter()
+                    .map(|(verb, point)| PaintPathCommand {
+                        verb,
+                        point,
+                        ..PaintPathCommand::default()
+                    })
+                    .collect();
+                    self.context.borrow_mut().Append(
+                        DisplayItem {
+                            r#type: DisplayItemType::kDrawPath,
+                            phase: info.phase,
+                            node_id: fragment.ViewNodeId(),
+                            rect,
+                            color: button.foreground,
+                            line_style: paint_input_types::layout_input::BorderLineStyle::kSolid,
+                            path,
+                            antialias: false,
+                            ..Default::default()
+                        },
+                        self.node,
+                    );
                 }
-                self.context.borrow_mut().Append(
-                    DisplayItem {
-                        r#type: DisplayItemType::kDrawScrollbarButton,
-                        phase: info.phase,
-                        node_id: fragment.ViewNodeId(),
-                        rect: AbsoluteRoundedRect(self.node, axis.track_offset, button_size),
-                        color: axis.back_button_color,
-                        horizontal: axis.horizontal,
-                        at_start: true,
-                        ..Default::default()
-                    },
-                    self.node,
-                );
-                self.context.borrow_mut().Append(
-                    DisplayItem {
-                        r#type: DisplayItemType::kDrawScrollbarButton,
-                        phase: info.phase,
-                        node_id: fragment.ViewNodeId(),
-                        rect: AbsoluteRoundedRect(self.node, end_offset, button_size),
-                        color: axis.forward_button_color,
-                        horizontal: axis.horizontal,
-                        ..Default::default()
-                    },
-                    self.node,
-                );
             }
             self.context.borrow_mut().EndDrawingRecorder();
         };

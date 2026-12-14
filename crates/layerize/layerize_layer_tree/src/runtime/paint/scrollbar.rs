@@ -16,6 +16,12 @@ pub struct Scrollbar {
     overlay: bool,
     track: Rect,
     thumb: Rect,
+    /// ScrollbarTheme::BackButtonRect / ForwardButtonRect with the arrow
+    /// NativeThemeFluent::PaintArrowButton paints in each, relative to the
+    /// scrollbar (scrollbar_layer_delegate.cc:117-131).
+    back_button: paint_artifact::ScrollbarArrowButtonPaint,
+    forward_button: paint_artifact::ScrollbarArrowButtonPaint,
+    uses_fluent_scrollbars: bool,
     thumb_color: Color4f,
     track_color: Color4f,
     painted_opacity: f32,
@@ -52,6 +58,9 @@ impl Scrollbar {
             overlay: value.overlay,
             track: rect(value.track_rect),
             thumb: rect(value.thumb_rect),
+            back_button: value.back_button,
+            forward_button: value.forward_button,
+            uses_fluent_scrollbars: value.uses_fluent_scrollbars,
             thumb_color: Color4f {
                 red: value.thumb_color.red,
                 green: value.thumb_color.green,
@@ -85,11 +94,22 @@ impl Scrollbar {
         let repaint = self.thumb_needs_repaint
             || self.painted_thumb_width != next.painted_thumb_width
             || self.thumb_color != next.thumb_color;
-        if !repaint || next.thumb_needs_repaint {
+        // A changed button part (its painting state or geometry) is a
+        // track-and-buttons invalidation of the live adapter
+        // (ScrollbarThemeAura::PartsToInvalidateOnThumbPositionChange,
+        // scrollbar_theme_aura.cc:388-401).
+        let repaint_track = self.track_and_buttons_need_repaint
+            || self.back_button != next.back_button
+            || self.forward_button != next.forward_button
+            || self.track != next.track;
+        if (!repaint || next.thumb_needs_repaint)
+            && (!repaint_track || next.track_and_buttons_need_repaint)
+        {
             return next;
         }
         let mut updated = (*next).clone();
-        updated.thumb_needs_repaint = true;
+        updated.thumb_needs_repaint |= repaint;
+        updated.track_and_buttons_need_repaint |= repaint_track;
         Arc::new(updated)
     }
 
@@ -114,6 +134,32 @@ impl Scrollbar {
         updated.thumb_needs_repaint |= repaint;
         updated
     }
+}
+
+fn ButtonRect(button: &paint_artifact::ScrollbarArrowButtonPaint) -> Rect {
+    Rect::FromXYWH(
+        button.offset.x.round() as i32,
+        button.offset.y.round() as i32,
+        button.size.width.round() as i32,
+        button.size.height.round() as i32,
+    )
+}
+
+/// The button's (background, arrow foreground) colors.
+fn ButtonColors(button: &paint_artifact::ScrollbarArrowButtonPaint) -> (Color4f, Color4f) {
+    let background = Color4f {
+        red: button.background.red,
+        green: button.background.green,
+        blue: button.background.blue,
+        alpha: button.background.alpha,
+    };
+    let foreground = Color4f {
+        red: button.foreground.red,
+        green: button.foreground.green,
+        blue: button.foreground.blue,
+        alpha: button.foreground.alpha,
+    };
+    (background, foreground)
 }
 
 /// Transparent N32-premultiplied bitmap used by PaintedScrollbarLayer's
@@ -161,6 +207,79 @@ impl ScrollbarCanvas {
         for target in self.pixels.chunks_exact_mut(4) {
             target.copy_from_slice(&pixel);
         }
+    }
+
+    /// Writes one premultiplied pixel of `color` (source-over is a plain
+    /// store for the opaque theme colors; translucent ones blend).
+    fn BlendPixel(&mut self, px: i32, py: i32, color: Color4f) {
+        let alpha = color.alpha.clamp(0.0, 1.0);
+        let offset = (py as usize * self.pixel_size.width() as usize + px as usize) * 4;
+        let source = [color.blue, color.green, color.red];
+        for (index, value) in source.into_iter().enumerate() {
+            let dst = self.pixels[offset + index] as f32 / 255.0;
+            let out = value.clamp(0.0, 1.0) * alpha + dst * (1.0 - alpha);
+            self.pixels[offset + index] = (out * 255.0).round() as u8;
+        }
+        let dst_alpha = self.pixels[offset + 3] as f32 / 255.0;
+        self.pixels[offset + 3] = ((alpha + dst_alpha * (1.0 - alpha)) * 255.0).round() as u8;
+    }
+
+    /// A non-anti-aliased SkCanvas fill of a logical-space polygon under the
+    /// raster scale (RasterizeScrollbarPart scales the canvas by the
+    /// internal contents scale, painted_scrollbar_layer.cc:322-361): a
+    /// device pixel is covered when its center lies inside.
+    fn FillPolygon(&mut self, points: &[(f32, f32)], color: Color4f) {
+        let logical_w = self.logical_size.width().max(0) as f32;
+        let logical_h = self.logical_size.height().max(0) as f32;
+        if logical_w == 0.0 || logical_h == 0.0 || points.len() < 3 {
+            return;
+        }
+        let sx = self.pixel_size.width() as f32 / logical_w;
+        let sy = self.pixel_size.height() as f32 / logical_h;
+        let device: Vec<(f32, f32)> = points.iter().map(|(x, y)| (x * sx, y * sy)).collect();
+        let (mut min_x, mut min_y, mut max_x, mut max_y) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+        for (x, y) in &device {
+            min_x = min_x.min(*x);
+            min_y = min_y.min(*y);
+            max_x = max_x.max(*x);
+            max_y = max_y.max(*y);
+        }
+        let x0 = (min_x.floor() as i32).max(0);
+        let y0 = (min_y.floor() as i32).max(0);
+        let x1 = (max_x.ceil() as i32).min(self.pixel_size.width());
+        let y1 = (max_y.ceil() as i32).min(self.pixel_size.height());
+        for py in y0..y1 {
+            let cy = py as f32 + 0.5;
+            for px in x0..x1 {
+                let cx = px as f32 + 0.5;
+                // Non-zero winding of the closed polygon at the center.
+                let mut winding = 0;
+                for index in 0..device.len() {
+                    let (ax, ay) = device[index];
+                    let (bx, by) = device[(index + 1) % device.len()];
+                    let cross = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay);
+                    if ay <= cy {
+                        if by > cy && cross > 0.0 {
+                            winding += 1;
+                        }
+                    } else if by <= cy && cross < 0.0 {
+                        winding -= 1;
+                    }
+                }
+                if winding != 0 {
+                    self.BlendPixel(px, py, color);
+                }
+            }
+        }
+    }
+
+    fn FillRect(&mut self, rect: Rect, color: Color4f) {
+        let (x, y) = (rect.x() as f32, rect.y() as f32);
+        let (r, b) = (
+            (rect.x() + rect.width()) as f32,
+            (rect.y() + rect.height()) as f32,
+        );
+        self.FillPolygon(&[(x, y), (r, y), (r, b), (x, b)], color);
     }
 
     // Source: ui/native_theme/native_theme_mac.mm:142-181. Coverage sampling
@@ -284,11 +403,13 @@ impl ScrollbarContract<ScrollbarCanvas> for Scrollbar {
     fn TrackRect(&self) -> Rect {
         self.track
     }
+    // ScrollbarLayerDelegate::BackButtonRect / ForwardButtonRect
+    // (scrollbar_layer_delegate.cc:117-131).
     fn BackButtonRect(&self) -> Rect {
-        Rect::default()
+        ButtonRect(&self.back_button)
     }
     fn ForwardButtonRect(&self) -> Rect {
-        Rect::default()
+        ButtonRect(&self.forward_button)
     }
     fn Opacity(&self) -> f32 {
         self.painted_opacity
@@ -336,6 +457,24 @@ impl ScrollbarContract<ScrollbarCanvas> for Scrollbar {
     fn PaintTrackAndButtons(&mut self, canvas: &mut ScrollbarCanvas, _rect: &Rect) {
         if !self.uses_macos_painted_scrollbars && !self.overlay {
             canvas.FillSolid(self.track_color);
+            // ScrollbarTheme::PaintTrackBackgroundAndButtons then paints each
+            // button through ScrollbarThemeAura::PaintButton ->
+            // NativeThemeFluent::PaintArrowButton (native_theme_fluent.cc:
+            // 154-260): a plain non-overlay background rect, then the
+            // NativeThemeBase::PaintArrow triangle (native_theme_base.cc:
+            // 500-508) without anti-aliasing.
+            for button in [self.back_button, self.forward_button] {
+                let rect = ButtonRect(&button);
+                if rect.IsEmpty() {
+                    continue;
+                }
+                let (background, foreground) = ButtonColors(&button);
+                canvas.FillRect(rect, background);
+                if let Some(arrow) = button.arrow {
+                    let points = arrow.map(|p| (p.x as f32, p.y as f32));
+                    canvas.FillPolygon(&points, foreground);
+                }
+            }
         }
         self.track_and_buttons_need_repaint = false;
     }
