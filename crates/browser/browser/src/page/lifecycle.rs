@@ -58,22 +58,111 @@ impl dom::document_lifecycle::DocumentUpdateHost for FrameLifecycleHost {
             Self::UpdateStyleAndLayoutForFrame(&frame);
         }
     }
-    // Document::UpdateStyleAndLayoutForNode (document.cc): a detached node
-    // has no LayoutObject and must not flush its Document's lifecycle.
+    // Document::UpdateStyleAndLayoutForNode (document.cc:2982-2994): a
+    // detached node has no LayoutObject and must not flush its Document's
+    // lifecycle; a connected one is laid out inside a
+    // DisplayLockUtilities::ScopedForcedUpdate(node, kLayout), so geometry
+    // read inside a locked subtree (content-visibility: hidden, the closed
+    // <details> content slot) is computed as in Chromium.
     fn UpdateStyleAndLayoutForNode(&self, node_id: u64) {
         let Some((frame, doc)) = self.CurrentOwners() else {
             return;
         };
-        let connected = {
-            let owner = doc.document.borrow();
-            let tree = owner.GetDocument();
-            tree.IsActive()
-                && tree
-                    .FindNodeById(node_id)
-                    .is_some_and(|index| tree.IsConnectedToDocument(index))
+        let Some(scopes) = BeginForcedUpdateForNode(&frame, &doc, node_id, DisplayLockForcedPhase::Layout)
+        else {
+            return;
         };
-        if connected {
-            Self::UpdateStyleAndLayoutForFrame(&frame);
+        Self::UpdateStyleAndLayoutForFrame(&frame);
+        EndForcedUpdate(&frame, scopes);
+    }
+}
+
+use dom::persistent_document::{DisplayLockForcedEffect, DisplayLockForcedPhase, DisplayLockForcedScopeHandle};
+
+/// The forced scopes of one DisplayLockUtilities::ScopedForcedUpdate: the
+/// node's own Document's and, for a node in a child frame, the
+/// `parent_frame_impl_` scope over the frame owner element in the parent's
+/// Document (display_lock_utilities.cc:394-444, 456-474).
+pub(super) struct ForcedUpdateScopes(Vec<(Rc<FrameDocument>, DisplayLockForcedScopeHandle)>);
+
+/// DisplayLockUtilities::ScopedForcedUpdate::Impl::Impl(node, phase,
+/// include_self = false, only_cv_auto = false, emit_warnings = true)
+/// (display_lock_utilities.cc:394-444). `None` when `node_id` is not
+/// connected to `doc`'s active Document (Node::InActiveDocument).
+///
+/// The forced-render warning is issued only when the V8 isolate is in a
+/// context (display_lock_context.cc:504-511); this door does not carry that
+/// fact, so no warning is requested.
+#[allow(non_snake_case)]
+pub(super) fn BeginForcedUpdateForNode(
+    frame: &LocalFrame,
+    doc: &Rc<FrameDocument>,
+    node_id: u64,
+    phase: DisplayLockForcedPhase,
+) -> Option<ForcedUpdateScopes> {
+    let scope = {
+        let mut owner = doc.document.borrow_mut();
+        let document = owner.GetDocumentMut();
+        let index = document
+            .FindNodeById(node_id)
+            .filter(|&index| document.IsActive() && document.IsConnectedToDocument(index))?;
+        document.BeginNodeDisplayLockForcedScope(Some(index), phase, false, false, true, false)
+    };
+    let mut scopes = vec![(Rc::clone(doc), scope)];
+    // parent_frame_impl_ = Impl(owner_node, phase, /*include_self=*/true),
+    // repeated up the frame chain by that Impl's own constructor.
+    let mut child = frame.Parent().zip(frame.state.Owner());
+    while let Some((parent, owner_element)) = child {
+        let Some(parent_doc) = parent.CurrentDocument() else {
+            break;
+        };
+        let scope = {
+            let mut owner = parent_doc.document.borrow_mut();
+            let document = owner.GetDocumentMut();
+            let Some(index) = document.FindNodeById(owner_element.Id()) else {
+                break;
+            };
+            document.BeginNodeDisplayLockForcedScope(Some(index), phase, true, false, true, false)
+        };
+        scopes.push((Rc::clone(&parent_doc), scope));
+        child = parent.Parent().zip(parent.state.Owner());
+    }
+    Some(ForcedUpdateScopes(scopes))
+}
+
+/// ScopedForcedUpdate::Impl::Destroy (display_lock_utilities.cc:456-474):
+/// end each scope, then run what its contexts asked for once no Document is
+/// borrowed: DisplayLockContext::NotifyForcedUpdateScopeEnded's
+/// LocalFrameView::RemoveAllPendingUpdates (display_lock_context.cc:545-555)
+/// and DocumentSpeculationRules::DisplayLockedRootsForceUpdateEnded on an
+/// existing rules supplement.
+#[allow(non_snake_case)]
+pub(super) fn EndForcedUpdate(frame: &LocalFrame, scopes: ForcedUpdateScopes) {
+    for (doc, scope) in scopes.0 {
+        let (effects, rules) = {
+            let mut owner = doc.document.borrow_mut();
+            let document = owner.GetDocumentMut();
+            document.EndDisplayLockForcedUpdate(scope);
+            (
+                document.TakeDisplayLockForcedEffects(),
+                document.ExistingDocumentSpeculationRules(),
+            )
+        };
+        for effect in effects {
+            match effect {
+                DisplayLockForcedEffect::RemoveAllPendingUpdates => {
+                    if let Some(page) = frame.Page() {
+                        let _ = page.ApplyPaintMutation(paint::PaintMutation::CancelDeferredPropertyUpdates);
+                    }
+                }
+                DisplayLockForcedEffect::NotifyExistingSpeculationRules { roots } => {
+                    if let Some(rules) = rules.as_ref() {
+                        rules.DisplayLockedRootsForceUpdateEnded(&roots);
+                    }
+                }
+                // No console door from the Page to the Document's console.
+                DisplayLockForcedEffect::ForcedRenderWarning { .. } => {}
+            }
         }
     }
 }
