@@ -587,7 +587,30 @@ fn BackgroundUsesContentBox(fragment: &FragmentPaintData) -> bool {
 }
 
 fn BackgroundPaintsInContentsSpace(fragment: &FragmentPaintData) -> bool {
-    HasEffectiveBackground(fragment) && SourceBackgroundPaintLocation(fragment).PaintsContents()
+    HasEffectiveBackground(fragment)
+        && (SourceBackgroundPaintLocation(fragment).PaintsContents()
+            || ViewBackgroundPaintsInContentsSpace(fragment))
+}
+
+/// Whether the LayoutView's background is recorded in its scrolling contents
+/// space. Chromium's LayoutBox::ComputeBackgroundPaintLocation returns
+/// kBackgroundPaintInContentsSpace for a LayoutView that needs a root element
+/// group or runs with LCDTextPreference::kStronglyPreferred
+/// (layout_box.cc:4058-4075), and ViewPainter then records the root backdrop
+/// and root element group with the document rect under the scrolling
+/// background client (view_painter.cc:137-147). Rechrom's ViewPainter always
+/// records them that way for a view with a scrollable area
+/// (box_fragment_painter.rs ViewContentsBackgroundClient), so the view's
+/// background must invalidate as a contents-space background: a grown
+/// document rect is an incremental invalidation of the scrolling background
+/// client (box_paint_invalidator.cc:351-372,385-397). Without it the cached
+/// document background keeps its old rect, and the scrolling contents layer
+/// loses contents_opaque and LCD text below it.
+fn ViewBackgroundPaintsInContentsSpace(fragment: &FragmentPaintData) -> bool {
+    fragment.GetLayoutObject().is_some_and(LayoutObject::IsLayoutView)
+        && fragment
+            .ViewScrollContainer()
+            .is_some_and(|scroll| scroll.scrolling_background_client_id != 0)
 }
 
 fn BackgroundPaintsInBorderBoxSpace(fragment: &FragmentPaintData) -> bool {
