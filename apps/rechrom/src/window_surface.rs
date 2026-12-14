@@ -114,7 +114,9 @@ impl DisplayTarget {
             Self::Window(target) => crate::primary_clipboard::PrimaryClipboard::for_window(
                 target.surface.window().clone(),
             ),
-            Self::Offscreen { .. } => crate::primary_clipboard::PrimaryClipboard::unavailable(),
+            // Headless: components/headless/clipboard/headless_clipboard.cc
+            // installs an in-process ui::ClipboardNonBacked.
+            Self::Offscreen { .. } => crate::primary_clipboard::PrimaryClipboard::headless(),
         }
     }
 

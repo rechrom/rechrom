@@ -4,6 +4,11 @@ use interaction::embedder::editing::{ClipboardHost, ClipboardHostError, PrimaryC
 use std::sync::Arc;
 
 pub(crate) struct PrimaryClipboard {
+    /// components/headless/clipboard/headless_clipboard.cc: a headless
+    /// browser installs ui::ClipboardNonBacked, an in-process store
+    /// independent of any platform clipboard. When present it answers every
+    /// read and write.
+    non_backed: Option<non_backed::ClipboardNonBacked>,
     #[cfg(target_os = "linux")]
     backend: Backend,
     #[cfg(target_os = "windows")]
@@ -22,8 +27,29 @@ enum Backend {
     },
 }
 impl PrimaryClipboard {
+    /// headless_clipboard.cc `SetHeadlessClipboardForCurrentThread`: one
+    /// in-memory clipboard for the whole headless browser process, shared by
+    /// every Page as the browser-side ui::Clipboard is.
+    pub(crate) fn headless() -> Arc<Self> {
+        static HEADLESS: std::sync::OnceLock<Arc<PrimaryClipboard>> = std::sync::OnceLock::new();
+        HEADLESS
+            .get_or_init(|| {
+                Arc::new(Self {
+                    non_backed: Some(non_backed::ClipboardNonBacked::default()),
+                    #[cfg(target_os = "linux")]
+                    backend: Backend::Unavailable,
+                    #[cfg(target_os = "windows")]
+                    owner: None,
+                    #[cfg(target_os = "windows")]
+                    _window: None,
+                })
+            })
+            .clone()
+    }
+    #[cfg_attr(any(target_os = "linux", target_os = "windows"), allow(dead_code))]
     pub(crate) fn unavailable() -> Arc<Self> {
         Arc::new(Self {
+            non_backed: None,
             #[cfg(target_os = "linux")]
             backend: Backend::Unavailable,
             #[cfg(target_os = "windows")]
@@ -50,7 +76,10 @@ impl PrimaryClipboard {
                 }
                 _ => Backend::Unavailable,
             };
-            Arc::new(Self { backend })
+            Arc::new(Self {
+                non_backed: None,
+                backend,
+            })
         }
         #[cfg(target_os = "windows")]
         {
@@ -60,6 +89,7 @@ impl PrimaryClipboard {
                 _ => None,
             };
             Arc::new(Self {
+                non_backed: None,
                 owner,
                 _window: Some(window),
             })
@@ -75,6 +105,9 @@ impl PrimaryClipboard {
 }
 impl ClipboardHost for PrimaryClipboard {
     fn ReadClipboard(&self) -> Result<PrimaryClipboardSnapshot, ClipboardHostError> {
+        if let Some(store) = &self.non_backed {
+            return Ok(store.Read());
+        }
         #[cfg(target_os = "macos")]
         {
             return standard::read();
@@ -105,6 +138,10 @@ impl ClipboardHost for PrimaryClipboard {
         &self,
         snapshot: &PrimaryClipboardSnapshot,
     ) -> Result<(), ClipboardHostError> {
+        if let Some(store) = &self.non_backed {
+            store.Write(snapshot);
+            return Ok(());
+        }
         #[cfg(target_os = "macos")]
         {
             return standard::write(snapshot);
@@ -341,5 +378,6 @@ mod x11;
 mod formats;
 #[cfg(target_os = "linux")]
 mod linux;
+mod non_backed;
 #[cfg(target_os = "windows")]
 mod windows;

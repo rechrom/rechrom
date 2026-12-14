@@ -174,10 +174,11 @@ impl<'a> ClipboardCommandsOwner<'a> {
         };
         transfer.SetAccessPolicyNumb();
         if let Some(snapshot) = snapshot {
-            self.dispatcher
-                .FrameSelection()
-                .WriteClipboard(&snapshot)
-                .map_err(|_| "ClipboardHost event write")?;
+            // clipboard_commands.cc:257-260 WriteDataObject + CommitWrite: a
+            // one-way ClipboardHost message (system_clipboard.cc CommitWrite
+            // returns early when the host is unbound). A host failure never
+            // reaches the event or the command.
+            let _ = self.dispatcher.FrameSelection().WriteClipboard(&snapshot);
         }
         Ok(!cancelled)
     }
@@ -464,7 +465,11 @@ impl ClipboardCommandsOwner<'_> {
             })
         };
         let text = String::from_utf16_lossy(&text);
-        frame
+        // clipboard_commands.cc:338-348 WriteSelectionToClipboard returns void:
+        // SystemClipboard::WriteHTML / WritePlainText / CommitWrite are one-way
+        // ClipboardHost messages, so execCommand('copy') never fails on the
+        // host's result.
+        let _ = frame
             .WriteClipboard(&PrimaryClipboardSnapshot {
                 plain_text: if in_control {
                     text
@@ -474,8 +479,8 @@ impl ClipboardCommandsOwner<'_> {
                 html,
                 smart_replace: self.Smart(),
                 ..Default::default()
-            })
-            .map_err(|_| "ClipboardHost selection write")
+            });
+        Ok(())
     }
     pub(crate) fn DispatchBeforeCut(&self) -> Result<bool, &'static str> {
         Ok(self.DispatchInput(InputType::kDeleteByCut, None))
