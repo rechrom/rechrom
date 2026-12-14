@@ -78,7 +78,12 @@ if (journeyDir) {
     if (now === undefined) {
       regressions.push(`journey ${site}: missing from run (baseline ${was})`);
     } else if (RANK[now] > RANK[was]) {
-      regressions.push(`journey ${site}: ${was} -> ${now}`);
+      // A site listed as nondeterministic (random content per load, or a
+      // host-environment input Edge reads) is reported, not failed; a site
+      // joins the list only after a rerun showed Rechrom itself unchanged.
+      const flaky = (baseline.flaky || {})[site];
+      if (flaky) improvements.push(`journey ${site}: ${was} -> ${now} (nondeterministic: ${flaky})`);
+      else regressions.push(`journey ${site}: ${was} -> ${now}`);
     } else if (RANK[now] < RANK[was]) {
       improvements.push(`journey ${site}: ${was} -> ${now}`);
     }

@@ -1,109 +1,113 @@
 {
-  "journey": {
-    "apple": "interaction-diff",
-    "archive-org": "layout-diff",
-    "bbc-news": "interaction-diff",
-    "bing": "interaction-diff",
-    "books-toscrape": "pixel-diff",
-    "chrome-devtools": "interaction-diff",
-    "craigslist": "layout-diff",
-    "crates-io-serde": "interaction-diff",
-    "docs-rs-serde": "interaction-diff",
-    "duckduckgo": "interaction-diff",
-    "example": "layout-diff",
-    "excalidraw": "interaction-diff",
-    "git-docs": "interaction-diff",
-    "github-repo": "interaction-diff",
-    "gov-uk": "interaction-diff",
-    "guardian": "interaction-diff",
-    "hacker-news": "pixel-diff",
-    "lobsters": "layout-diff",
-    "mdn-details": "interaction-diff",
-    "microsoft": "interaction-diff",
-    "mit": "layout-diff",
-    "mozilla": "interaction-diff",
-    "nodejs": "interaction-diff",
-    "npr": "interaction-diff",
-    "python-docs": "pixel-diff",
-    "python-org": "interaction-diff",
-    "rust-book": "layout-diff",
-    "rust-lang": "layout-diff",
-    "sqlite": "layout-diff",
-    "stackoverflow": "interaction-diff",
-    "stripe": "interaction-diff",
-    "todomvc": "pixel-diff",
-    "usa-gov": "layout-diff",
-    "vimeo": "interaction-diff",
-    "w3c": "pixel-diff",
-    "weather-gov": "layout-diff",
-    "wikipedia-browser": "interaction-diff",
-    "wikipedia-portal": "interaction-diff"
-  },
-  "fixtures": {
-    "form_controls": {
-      "state": 0,
-      "events": 2,
-      "errors": 0
-    },
-    "contenteditable": {
-      "state": 0,
-      "events": 0,
-      "errors": 0
-    },
-    "details": {
-      "state": 0,
-      "events": 0,
-      "errors": 0
-    },
-    "links_anchors": {
-      "state": 0,
-      "events": 0,
-      "errors": 0
-    },
-    "nested_scroll": {
-      "state": 0,
-      "events": 0,
-      "errors": 1
-    },
-    "sticky": {
-      "state": 0,
-      "events": 0,
-      "errors": 0
-    },
-    "iframe": {
-      "state": 0,
-      "events": 7,
-      "errors": 0
-    },
-    "dialog": {
-      "state": 1,
-      "events": 2,
-      "errors": 0
-    },
-    "popover": {
-      "state": 0,
-      "events": 2,
-      "errors": 0
-    },
-    "selection": {
-      "state": 0,
-      "events": 0,
-      "errors": 0
-    },
-    "keyboard_focus": {
-      "state": 0,
-      "events": 0,
-      "errors": 0
-    },
-    "keyboard_scroll": {
-      "state": 0,
-      "events": 0,
-      "errors": 0
-    },
-    "hover_active": {
-      "state": 0,
-      "events": 0,
-      "errors": 0
-    }
-  }
+    "journey":  {
+                    "apple":  "interaction-diff",
+                    "archive-org":  "layout-diff",
+                    "bbc-news":  "interaction-diff",
+                    "bing":  "interaction-diff",
+                    "books-toscrape":  "pixel-diff",
+                    "chrome-devtools":  "interaction-diff",
+                    "craigslist":  "layout-diff",
+                    "crates-io-serde":  "interaction-diff",
+                    "docs-rs-serde":  "interaction-diff",
+                    "duckduckgo":  "interaction-diff",
+                    "example":  "layout-diff",
+                    "excalidraw":  "interaction-diff",
+                    "git-docs":  "interaction-diff",
+                    "github-repo":  "interaction-diff",
+                    "gov-uk":  "interaction-diff",
+                    "guardian":  "interaction-diff",
+                    "hacker-news":  "pixel-diff",
+                    "lobsters":  "layout-diff",
+                    "mdn-details":  "interaction-diff",
+                    "microsoft":  "interaction-diff",
+                    "mit":  "layout-diff",
+                    "mozilla":  "interaction-diff",
+                    "nodejs":  "interaction-diff",
+                    "npr":  "interaction-diff",
+                    "python-docs":  "pixel-diff",
+                    "python-org":  "interaction-diff",
+                    "rust-book":  "layout-diff",
+                    "rust-lang":  "layout-diff",
+                    "sqlite":  "layout-diff",
+                    "stackoverflow":  "interaction-diff",
+                    "stripe":  "interaction-diff",
+                    "todomvc":  "pixel-diff",
+                    "usa-gov":  "layout-diff",
+                    "vimeo":  "interaction-diff",
+                    "w3c":  "pixel-diff",
+                    "weather-gov":  "layout-diff",
+                    "wikipedia-browser":  "interaction-diff",
+                    "wikipedia-portal":  "interaction-diff"
+                },
+    "fixtures":  {
+                     "form_controls":  {
+                                           "state":  0,
+                                           "events":  2,
+                                           "errors":  0
+                                       },
+                     "contenteditable":  {
+                                             "state":  0,
+                                             "events":  0,
+                                             "errors":  0
+                                         },
+                     "details":  {
+                                     "state":  0,
+                                     "events":  0,
+                                     "errors":  0
+                                 },
+                     "links_anchors":  {
+                                           "state":  0,
+                                           "events":  0,
+                                           "errors":  0
+                                       },
+                     "nested_scroll":  {
+                                           "state":  0,
+                                           "events":  0,
+                                           "errors":  1
+                                       },
+                     "sticky":  {
+                                    "state":  0,
+                                    "events":  0,
+                                    "errors":  0
+                                },
+                     "iframe":  {
+                                    "state":  0,
+                                    "events":  7,
+                                    "errors":  0
+                                },
+                     "dialog":  {
+                                    "state":  1,
+                                    "events":  2,
+                                    "errors":  0
+                                },
+                     "popover":  {
+                                     "state":  0,
+                                     "events":  2,
+                                     "errors":  0
+                                 },
+                     "selection":  {
+                                       "state":  0,
+                                       "events":  0,
+                                       "errors":  0
+                                   },
+                     "keyboard_focus":  {
+                                            "state":  0,
+                                            "events":  0,
+                                            "errors":  0
+                                        },
+                     "keyboard_scroll":  {
+                                             "state":  0,
+                                             "events":  0,
+                                             "errors":  0
+                                         },
+                     "hover_active":  {
+                                          "state":  0,
+                                          "events":  0,
+                                          "errors":  0
+                                      }
+                 },
+    "flaky":  {
+                  "w3c":  "member logos are chosen at random per load (row height follows the logo aspect ratio)",
+                  "craigslist":  "Edge reads the host touch digitizer (RDP); site branches on maxTouchPoints"
+              }
 }
