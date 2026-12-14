@@ -21,8 +21,8 @@ use webapi_bindings::idl::IDLOperation;
 
 use crate::css_style_declaration::{CSSOMDocument, CSSOMWorldSlot};
 use crate::doors::{
-    EmitStyleSheet, FontFaceHost, InvalidateStyle, ReadFontLoading, ReadUsedMetric,
-    UpdateStyleForNode,
+    EmitStyleSheet, FontFaceHost, InvalidateStyle, ReadComputedCustomProperty, ReadFontLoading,
+    ReadUsedMetric, UpdateStyleForNode,
 };
 use crate::style_sheet::StyleSheetRef;
 
@@ -87,6 +87,7 @@ pub struct CSSDoors<'a> {
     pub emit_style_sheet: Option<&'a mut EmitStyleSheet>,
     pub update_style: Option<&'a mut UpdateStyleForNode>,
     pub read_metric: Option<&'a mut ReadUsedMetric>,
+    pub read_custom_property: Option<&'a mut ReadComputedCustomProperty>,
     pub read_font_loading: Option<&'a mut ReadFontLoading>,
     /// The Document's font resources and FontFaceCache (FontFace /
     /// FontFaceSet).

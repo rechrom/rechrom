@@ -51,14 +51,54 @@ fn List(items: Vec<Rc<Value>>) -> Rc<Value> {
     values::list(items, values::ListSeparator::Space)
 }
 
+/// The LayoutObject facts the layout-dependent properties read: Blink's
+/// CSSProperty::CSSValueFromComputedStyle takes the element's
+/// `layout_object` (css_computed_style_declaration.cc:340-390); this value
+/// carries what those longhands read from it, in CSS px already divided by
+/// EffectiveZoom. `None` / an absent field is Blink's null layout object
+/// (or a non-box one).
+#[derive(Clone, Debug, Default)]
+pub struct ComputedStyleLayoutObject {
+    /// LayoutGrid::TrackSizesForComputedStyle of a laid-out grid
+    /// container: columns, rows.
+    pub grid_column_tracks: Option<Vec<f64>>,
+    pub grid_row_tracks: Option<Vec<f64>>,
+    /// ComputedStyleUtils::UsedBoxSize, computed_style_utils.cc:2360-2391:
+    /// width, height.
+    pub used_size: Option<[f64; 2]>,
+    /// LayoutBox::MarginOutsets: top, right, bottom, left.
+    pub margin_outsets: Option<[f64; 4]>,
+    /// LayoutBox::ComputedPaddingOutsets: top, right, bottom, left.
+    pub padding_outsets: Option<[f64; 4]>,
+}
+
+fn UnzoomedPixels(value: f64) -> Rc<Value> {
+    values::numeric(value, UnitType::kPixels)
+}
+
 pub fn CSSValueFromComputedStyle(
     property: P,
     style: &ComputedStyle,
     options: ComputedStyleValueOptions,
 ) -> Result<Rc<Value>, ComputedStyleValueError> {
+    CSSValueFromComputedStyleWithLayoutObject(property, style, None, options)
+}
+
+/// CSSProperty::CSSValueFromComputedStyle with the element's layout object
+/// facts (longhands_custom.cc / shorthands_custom.cc
+/// CSSValueFromComputedStyleInternal).
+pub fn CSSValueFromComputedStyleWithLayoutObject(
+    property: P,
+    style: &ComputedStyle,
+    layout_object: Option<&ComputedStyleLayoutObject>,
+    options: ComputedStyleValueOptions,
+) -> Result<Rc<Value>, ComputedStyleValueError> {
     // CSSProperty::CSSValueFromComputedStyle cc60-67 resolves logical and
     // surrogate properties against this exact style's writing direction.
     let property = crate::longhand_dispatch::ResolvePhysical(property, style.GetWritingDirection());
+    if let Some(value) = BoxModelValue(property, style, layout_object, options)? {
+        return Ok(value);
+    }
     Ok(match property {
         P::kBackfaceVisibility => Ident(
             if style.BackfaceVisibility() == style_values::EBackfaceVisibility::kHidden {
@@ -433,7 +473,8 @@ pub fn CSSValueFromComputedStyle(
         P::kTextDecoration => {
             let mut list = Vec::new();
             for &id in style_model::property_metadata::ShorthandFor(P::kTextDecoration) {
-                let value = CSSValueFromComputedStyle(id, style, options)?;
+                let value =
+                    CSSValueFromComputedStyleWithLayoutObject(id, style, layout_object, options)?;
                 let keyword = if let CSSValuePayload::kIdentifierClass(value) = value.Payload() {
                     Some(value.0)
                 } else {
@@ -543,4 +584,307 @@ fn DisplayValue(style: &ComputedStyle) -> Result<Rc<Value>, ComputedStyleValueEr
         }
     };
     Ok(List(ids.iter().copied().map(Ident).collect()))
+}
+
+/// The box-model, flex and sides-shorthand properties (Blink
+/// longhands_custom.cc / shorthands_custom.cc CSSValueFromComputedStyleInternal,
+/// line ranges per arm). `Ok(None)` leaves the property to the main dispatch.
+fn BoxModelValue(
+    property: P,
+    style: &ComputedStyle,
+    layout_object: Option<&ComputedStyleLayoutObject>,
+    options: ComputedStyleValueOptions,
+) -> Result<Option<Rc<Value>>, ComputedStyleValueError> {
+    use foundation::Length;
+    let side = |property: P| match property {
+        P::kMarginTop | P::kPaddingTop | P::kTop => 0,
+        P::kMarginRight | P::kPaddingRight | P::kRight => 1,
+        P::kMarginBottom | P::kPaddingBottom | P::kBottom => 2,
+        _ => 3,
+    };
+    Ok(Some(match property {
+        // longhands_custom.cc:12417-12430 (Width), 5232-5245 (Height):
+        // the resolved value is the layout object's UsedBoxSize.
+        P::kWidth | P::kHeight => {
+            let width = property == P::kWidth;
+            match layout_object.and_then(|object| object.used_size) {
+                Some(size) if Resolved(options) => UnzoomedPixels(size[!width as usize]),
+                _ => utils::ZoomAdjustedPixelValueForLength(
+                    if width { style.Width() } else { style.Height() },
+                    style,
+                ),
+            }
+        }
+        // longhands_custom.cc:7189-7234 (MinHeight, MinWidth);
+        // computed_style_utils.cc:750-756 MinWidthOrMinHeightAuto.
+        P::kMinWidth | P::kMinHeight => {
+            let length: &Length = if property == P::kMinWidth {
+                style.MinWidth()
+            } else {
+                style.MinHeight()
+            };
+            if length.IsAuto() {
+                if !Resolved(options)
+                    || (style.IsFlexOrGridOrCustomItem() && !style.IsEnsuredInDisplayNone())
+                {
+                    Ident(V::kAuto)
+                } else {
+                    utils::ZoomAdjustedPixelValue(0.0, style)
+                }
+            } else {
+                utils::ZoomAdjustedPixelValueForLength(length, style)
+            }
+        }
+        // longhands_custom.cc:7140-7170 (MaxHeight, MaxWidth).
+        P::kMaxWidth | P::kMaxHeight => {
+            let length: &Length = if property == P::kMaxWidth {
+                style.MaxWidth()
+            } else {
+                style.MaxHeight()
+            };
+            if length.IsNone() {
+                Ident(V::kNone)
+            } else {
+                utils::ZoomAdjustedPixelValueForLength(length, style)
+            }
+        }
+        // longhands_custom.cc:6796-6866 (MarginLeft..MarginTop): a box's
+        // non-fixed margin resolves to LayoutBox::MarginOutsets.
+        P::kMarginTop | P::kMarginRight | P::kMarginBottom | P::kMarginLeft => {
+            let length: &Length = match property {
+                P::kMarginTop => style.MarginTop(),
+                P::kMarginRight => style.MarginRight(),
+                P::kMarginBottom => style.MarginBottom(),
+                _ => style.MarginLeft(),
+            };
+            match layout_object.and_then(|object| object.margin_outsets) {
+                Some(outsets) if !length.IsFixed() => UnzoomedPixels(outsets[side(property)]),
+                _ => utils::ZoomAdjustedPixelValueForLength(length, style),
+            }
+        }
+        // longhands_custom.cc:7964-8038 (PaddingLeft..PaddingTop): a box's
+        // non-fixed padding resolves to LayoutBox::ComputedPaddingOutsets.
+        P::kPaddingTop | P::kPaddingRight | P::kPaddingBottom | P::kPaddingLeft => {
+            let length: &Length = match property {
+                P::kPaddingTop => style.PaddingTop(),
+                P::kPaddingRight => style.PaddingRight(),
+                P::kPaddingBottom => style.PaddingBottom(),
+                _ => style.PaddingLeft(),
+            };
+            match layout_object.and_then(|object| object.padding_outsets) {
+                Some(outsets) if !length.IsFixed() => UnzoomedPixels(outsets[side(property)]),
+                _ => utils::ZoomAdjustedPixelValueForLength(length, style),
+            }
+        }
+        // longhands_custom.cc:10387-10394 (Top, and Left/Right/Bottom);
+        // computed_style_utils.cc:758-800 ValueForPositionOffset: the
+        // computed value without a positioned layout object, for the
+        // computed phase and for fixed offsets.
+        P::kTop | P::kRight | P::kBottom | P::kLeft => {
+            let length: &Length = match property {
+                P::kTop => style.Top(),
+                P::kRight => style.Right(),
+                P::kBottom => style.Bottom(),
+                _ => style.Left(),
+            };
+            let positioned = style.GetPosition() != style_values::EPosition::kStatic;
+            if layout_object.is_some() && positioned && Resolved(options) && !length.IsFixed() {
+                // LayoutBox::OutOfFlowInsetsForGetComputedStyle and the
+                // relative/sticky offsets are not carried yet.
+                return Err(ComputedStyleValueError::UnsupportedProperty(property));
+            }
+            utils::ZoomAdjustedPixelValueForLength(length, style)
+        }
+        // GridTemplateColumns/Rows::CSSValueFromComputedStyleInternal;
+        // computed_style_utils.cc:2121-2246 ValueForGridTrackList. A grid
+        // container's resolved value is its used track sizes in px. The
+        // named-line collectors, subgrid listing and the computed-value
+        // serialization are not translated yet: those stay unsupported.
+        P::kGridTemplateColumns | P::kGridTemplateRows => {
+            let columns = property == P::kGridTemplateColumns;
+            let computed = if columns {
+                style.GridTemplateColumns()
+            } else {
+                style.GridTemplateRows()
+            };
+            let container_tracks = layout_object.and_then(|object| {
+                if columns {
+                    object.grid_column_tracks.as_ref()
+                } else {
+                    object.grid_row_tracks.as_ref()
+                }
+            });
+            let track_list = computed.GetTrackList();
+            if computed.IsSubgriddedAxis() {
+                return Err(ComputedStyleValueError::UnsupportedProperty(property));
+            }
+            let is_track_list_empty = track_list.RepeaterCount() == 0
+                && container_tracks.is_none_or(|tracks| tracks.is_empty());
+            if is_track_list_empty || track_list.HasIntrinsicSizedRepeater() {
+                Ident(V::kNone)
+            } else {
+                match container_tracks {
+                    Some(tracks)
+                        if computed.GetOrderedNamedGridLines().empty()
+                            && computed.GetOrderedAutoRepeatNamedGridLines().empty() =>
+                    {
+                        List(tracks.iter().map(|&size| UnzoomedPixels(size)).collect())
+                    }
+                    _ => return Err(ComputedStyleValueError::UnsupportedProperty(property)),
+                }
+            }
+        }
+        // longhands_custom.cc:12710-12720.
+        P::kZIndex => {
+            if style.HasAutoZIndex() {
+                Ident(V::kAuto)
+            } else {
+                values::numeric(style.ZIndex() as f64, UnitType::kInteger)
+            }
+        }
+        // longhands_custom.cc:11025-11031; css_identifier_value_mappings.h
+        // CSSIdentifierValue(AppearanceValue).
+        P::kAppearance => {
+            use layout_style::style::appearance::AppearanceValue as A;
+            Ident(match style.Appearance() {
+                A::kNone => V::kNone,
+                A::kAuto => V::kAuto,
+                A::kCheckbox => V::kCheckbox,
+                A::kRadio => V::kRadio,
+                A::kButton => V::kButton,
+                A::kListbox => V::kListbox,
+                A::kMediaControl => V::kInternalMediaControl,
+                A::kMenulist => V::kMenulist,
+                A::kMenulistButton => V::kMenulistButton,
+                A::kMeter => V::kMeter,
+                A::kProgressBar => V::kProgressBar,
+                A::kSliderVertical => V::kSliderVertical,
+                A::kSearchField => V::kSearchfield,
+                A::kTextField => V::kTextfield,
+                A::kTextArea => V::kTextarea,
+                A::kBaseSelect => V::kBaseSelect,
+                A::kBase => V::kBase,
+                // Internal part appearances have no CSS keyword (NOTREACHED).
+                _ => return Err(ComputedStyleValueError::UnsupportedProperty(property)),
+            })
+        }
+        // longhands_custom.cc:4276-4300.
+        P::kFlexWrap => {
+            use layout_style::style::computed_style_constants::FlexWrapMode as W;
+            let data = style.FlexWrap();
+            match (data.IsBalanced(), data.GetWrapMode()) {
+                (false, W::kNowrap) => Ident(V::kNowrap),
+                (false, W::kWrap) => Ident(V::kWrap),
+                (false, W::kWrapReverse) => Ident(V::kWrapReverse),
+                (true, W::kWrapReverse) => List(vec![Ident(V::kWrapReverse), Ident(V::kBalance)]),
+                (true, _) => Ident(V::kBalance),
+            }
+        }
+        // longhands_custom.cc:8626-8632 (RowGap), 2605-2611 (ColumnGap);
+        // computed_style_utils.cc:4951-4958 ValueForGapLength.
+        P::kRowGap | P::kColumnGap => {
+            let gap = if property == P::kRowGap {
+                style.RowGap()
+            } else {
+                style.ColumnGap()
+            };
+            match gap {
+                None => Ident(V::kNormal),
+                Some(length) => utils::ZoomAdjustedPixelValueForLength(length, style),
+            }
+        }
+        // shorthands_custom.cc:4318 (Margin), 4591 (Padding), 4115 (Inset),
+        // 1137 (BorderWidth), 1097 (BorderStyle), 706 (BorderColor), 4973
+        // (ScrollMargin), 5033 (ScrollPadding):
+        // computed_style_utils.cc:4696-4740 ValuesForSidesShorthand.
+        P::kMargin
+        | P::kPadding
+        | P::kInset
+        | P::kBorderWidth
+        | P::kBorderStyle
+        | P::kBorderColor
+        | P::kScrollMargin
+        | P::kScrollPadding => {
+            let longhands = style_model::property_metadata::ShorthandFor(property);
+            let mut sides = Vec::with_capacity(4);
+            for &id in &longhands[..4] {
+                sides.push(CSSValueFromComputedStyleWithLayoutObject(
+                    id,
+                    style,
+                    layout_object,
+                    options,
+                )?);
+            }
+            let (top, right, bottom, left) = (&sides[0], &sides[1], &sides[2], &sides[3]);
+            let show_left = **right != **left;
+            let show_bottom = **top != **bottom || show_left;
+            let show_right = **top != **right || show_bottom;
+            let mut list = vec![top.clone()];
+            if show_right {
+                list.push(right.clone());
+            }
+            if show_bottom {
+                list.push(bottom.clone());
+            }
+            if show_left {
+                list.push(left.clone());
+            }
+            List(list)
+        }
+        // shorthands_custom.cc:3043-3050 (Flex):
+        // computed_style_utils.cc:4091-4105 ValuesForShorthandProperty.
+        P::kFlex => {
+            let mut list = Vec::new();
+            for &id in style_model::property_metadata::ShorthandFor(property) {
+                list.push(CSSValueFromComputedStyleWithLayoutObject(
+                    id,
+                    style,
+                    layout_object,
+                    options,
+                )?);
+            }
+            List(list)
+        }
+        // shorthands_custom.cc:3604-3611 (Gap):
+        // computed_style_utils.cc:4356-4370 ValuesForGapShorthand.
+        P::kGap => {
+            let longhands = style_model::property_metadata::ShorthandFor(property);
+            Rc::new(Value::new(CSSValuePayload::kValuePairClass(values::CSSValuePair {
+                first: CSSValueFromComputedStyleWithLayoutObject(
+                    longhands[0],
+                    style,
+                    layout_object,
+                    options,
+                )?,
+                second: CSSValueFromComputedStyleWithLayoutObject(
+                    longhands[1],
+                    style,
+                    layout_object,
+                    options,
+                )?,
+                drop_identical: true,
+            })))
+        }
+        // shorthands_custom.cc:4515-4527 (Overflow).
+        P::kOverflow => {
+            let x = CSSValueFromComputedStyleWithLayoutObject(
+                P::kOverflowX,
+                style,
+                layout_object,
+                options,
+            )?;
+            let y = CSSValueFromComputedStyleWithLayoutObject(
+                P::kOverflowY,
+                style,
+                layout_object,
+                options,
+            )?;
+            let mut list = vec![x.clone()];
+            if *x != *y {
+                list.push(y);
+            }
+            List(list)
+        }
+        _ => return Ok(None),
+    }))
 }

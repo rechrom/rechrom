@@ -44,6 +44,14 @@ fn CreateGridObjectVirtuals() -> GridObjectVirtuals {
             unsafe { &*(o as *const LayoutBox).cast::<LayoutGrid>() }
                 .AdjustOutOfFlowContainingBlockForAnchor(data, style, padding, query)
         },
+        track_sizes_for_computed_style: |o, columns| {
+            use layout_style::style::grid_enums::GridTrackSizingDirection::{kForColumns, kForRows};
+            let grid = unsafe { &*o.cast::<LayoutGrid>() };
+            if grid.LayoutData().is_null() {
+                return None;
+            }
+            Some(grid.TrackSizesForComputedStyle(if columns { kForColumns } else { kForRows }))
+        },
     }
 }
 // cpp: layoutng_grid/assembly.h:3-3

@@ -2623,6 +2623,17 @@ fn grid_virtuals(object: *const LayoutObject) -> GridObjectVirtuals {
         .grid_virtuals
         .expect("grid virtual dispatch is not registered")
 }
+/// LayoutGrid::TrackSizesForComputedStyle (layout_grid.cc:281-320) of a
+/// grid container; `None` for any other object or before grid layout.
+pub(crate) fn GridTrackSizesForComputedStyle(
+    object: *const LayoutObject,
+    columns: bool,
+) -> Option<Vec<foundation::LayoutUnit>> {
+    if class(object) != LayoutObjectClass::Grid {
+        return None;
+    }
+    (grid_virtuals(object).track_sizes_for_computed_style)(object, columns)
+}
 // cpp: layoutng_grid/layout_grid.h:102-105
 pub extern "Rust" fn DispatchLayoutObjectIsLayoutGrid(object: *const LayoutObject) -> bool {
     class(object) == LayoutObjectClass::Grid

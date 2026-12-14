@@ -148,6 +148,33 @@ impl<'a> StyleQuery<'a> {
         }
     }
 
+    /// CustomProperty::CSSValueFromComputedStyleInternal
+    /// (core/css/properties/longhands/custom_property.cc): the computed value
+    /// of custom property `name` on the element `id`, serialized as
+    /// getComputedStyle returns it: a registered property's typed value, else
+    /// the substituted token stream (CSSUnparsedDeclarationValue over
+    /// CSSVariableData::Serialize). `None`: the property has no value.
+    /// Blink reads ComputedStyle's StyleVariables; this engine keeps that
+    /// owner per element beside the style, with the inherited values shared.
+    pub fn ComputedCustomPropertyValue(
+        self,
+        document: &Document,
+        id: u64,
+        name: &str,
+    ) -> Option<std::string::String> {
+        let mut index = document.FindNodeById(id)?;
+        let custom = loop {
+            if let Some(custom) = self.engine.custom_properties.get(&index) {
+                break custom;
+            }
+            index = FlatTreeStyleParentElement(document, index)?;
+        };
+        if let Some(value) = custom.registered_values.get(name) {
+            return Some(value.CssText().Utf8());
+        }
+        custom.Get(name).map(|data| data.Serialize().Utf8())
+    }
+
     pub fn CustomPropertyMemoryDiagnostics(self) -> CustomPropertyMemoryDiagnostics {
         let mut stats = CustomPropertyMemoryDiagnostics {
             node_entries: self.engine.custom_properties.len(),

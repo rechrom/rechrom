@@ -42,6 +42,7 @@ fn Doors(host: &mut DOMBindingsHost) -> (Option<&webapi_css::css_style_declarati
         emit_style_sheet: host.emit_style_sheet.as_mut(),
         update_style: host.update_style.as_mut(),
         read_metric: host.read_metric.as_mut(),
+        read_custom_property: host.read_custom_property.as_mut(),
         read_font_loading: host.read_font_loading.as_mut(),
         font_faces: host.font_faces.clone(),
     };

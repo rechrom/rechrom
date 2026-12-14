@@ -77,13 +77,58 @@ pub(super) fn metric(node: &LayoutNode<'_>, metric: LayoutMetric) -> Option<f64>
             OffsetHeight => Some(integer(bounds.size.height.ToDouble())),
             OffsetLeft => Some(integer(bounds.offset.left.ToDouble())),
             OffsetTop => Some(integer(bounds.offset.top.ToDouble())),
-            ContentWidth | ContentHeight | BorderBoxWidth | BorderBoxHeight => None,
+            // Not a LayoutBox: getComputedStyle keeps the computed value.
+            ContentWidth | ContentHeight | BorderBoxWidth | BorderBoxHeight | MarginTop
+            | MarginRight | MarginBottom | MarginLeft | PaddingTop | PaddingRight
+            | PaddingBottom | PaddingLeft | GridTrackCount { .. } | GridTrackSize { .. } => None,
             _ => Some(0.),
+        };
+    }
+    // computed_style_utils.cc:2121-2246 ValueForGridTrackList: a grid
+    // container's resolved track list is its used track sizes.
+    if let GridTrackCount { columns } | GridTrackSize { columns, .. } = metric {
+        let sizes = crate::block_virtual_dispatch::GridTrackSizesForComputedStyle(
+            node.object as *const LayoutObject,
+            columns,
+        )?;
+        return match metric {
+            GridTrackSize { index, .. } => sizes.get(index).map(|size| unzoom(size.ToDouble())),
+            _ => Some(sizes.len() as f64),
         };
     }
     let Some(box_) = (unsafe { DynamicTo::<LayoutBox>(node.object as *const _).as_ref() }) else {
         return Some(0.);
     };
+    // longhands_custom.cc:6796-6866 / 7964-8038: MarginOutsets and
+    // ComputedPaddingOutsets of the box, divided by EffectiveZoom
+    // (ZoomAdjustedPixelValue).
+    match metric {
+        MarginTop | MarginRight | MarginBottom | MarginLeft => {
+            let margins = box_.MarginOutsets();
+            return Some(unzoom(
+                match metric {
+                    MarginTop => margins.top,
+                    MarginRight => margins.right,
+                    MarginBottom => margins.bottom,
+                    _ => margins.left,
+                }
+                .ToDouble(),
+            ));
+        }
+        PaddingTop | PaddingRight | PaddingBottom | PaddingLeft => {
+            let padding = box_.ComputedPaddingOutsets();
+            return Some(unzoom(
+                match metric {
+                    PaddingTop => padding.top,
+                    PaddingRight => padding.right,
+                    PaddingBottom => padding.bottom,
+                    _ => padding.left,
+                }
+                .ToDouble(),
+            ));
+        }
+        _ => {}
+    }
     let Some(fragment) = box_.PhysicalFragments().into_iter().next() else {
         return Some(0.);
     };
@@ -185,6 +230,10 @@ pub(super) fn metric(node: &LayoutNode<'_>, metric: LayoutMetric) -> Option<f64>
                     offset.y()
                 })
             }),
+        MarginTop | MarginRight | MarginBottom | MarginLeft | PaddingTop | PaddingRight
+        | PaddingBottom | PaddingLeft | GridTrackCount { .. } | GridTrackSize { .. } => {
+            unreachable!("answered above")
+        }
     })
 }
 

@@ -2320,12 +2320,42 @@ pub enum LayoutMetric {
     /// pixels (Element::scrollLeft / scrollTop before unzooming).
     ScrollOffsetLeft,
     ScrollOffsetTop,
+    /// LayoutBox::MarginOutsets, unzoomed: the resolved margin
+    /// getComputedStyle reads (longhands_custom.cc:6796-6866).
+    MarginTop,
+    MarginRight,
+    MarginBottom,
+    MarginLeft,
+    /// LayoutBox::ComputedPaddingOutsets, unzoomed: the resolved padding
+    /// getComputedStyle reads (longhands_custom.cc:7964-8038).
+    PaddingTop,
+    PaddingRight,
+    PaddingBottom,
+    PaddingLeft,
+    /// LayoutGrid::TrackSizesForComputedStyle, the used track sizes
+    /// grid-template-columns/rows resolve to (computed_style_utils.cc:
+    /// 2121-2246): their count ("gridColumnTrackCount", "gridRowTrackCount";
+    /// `None` when the box is not a laid-out grid container) and one size,
+    /// unzoomed ("gridColumnTrack:<index>", "gridRowTrack:<index>").
+    GridTrackCount { columns: bool },
+    GridTrackSize { columns: bool, index: usize },
 }
 impl TryFrom<&str> for LayoutMetric {
     type Error = ();
     fn try_from(name: &str) -> Result<Self, ()> {
         use LayoutMetric::*;
+        if let Some((axis, index)) = name.split_once(':') {
+            let columns = match axis {
+                "gridColumnTrack" => true,
+                "gridRowTrack" => false,
+                _ => return Err(()),
+            };
+            let index = index.parse().map_err(|_| ())?;
+            return Ok(GridTrackSize { columns, index });
+        }
         Ok(match name {
+            "gridColumnTrackCount" => GridTrackCount { columns: true },
+            "gridRowTrackCount" => GridTrackCount { columns: false },
             "offsetWidth" => OffsetWidth,
             "offsetHeight" => OffsetHeight,
             "offsetLeft" => OffsetLeft,
@@ -2346,6 +2376,14 @@ impl TryFrom<&str> for LayoutMetric {
             "maximumScrollTop" => MaximumScrollTop,
             "scrollOffsetLeft" => ScrollOffsetLeft,
             "scrollOffsetTop" => ScrollOffsetTop,
+            "marginTop" => MarginTop,
+            "marginRight" => MarginRight,
+            "marginBottom" => MarginBottom,
+            "marginLeft" => MarginLeft,
+            "paddingTop" => PaddingTop,
+            "paddingRight" => PaddingRight,
+            "paddingBottom" => PaddingBottom,
+            "paddingLeft" => PaddingLeft,
             _ => return Err(()),
         })
     }
