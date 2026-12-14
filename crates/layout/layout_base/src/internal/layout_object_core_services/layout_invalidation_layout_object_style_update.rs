@@ -43,6 +43,31 @@ impl LayoutObject {
         LayoutObjectSetStyleWithChanges(self, style, apply_changes, None)
     }
 
+    /// Source: core/css/style_engine.cc:4240-4268
+    /// (StyleEngine::ViewportDefiningElementDidChange). Chromium forces
+    /// `SetStyle(ComputedStyleBuilder(StyleRef()).TakeStyle())` so that
+    /// StyleDidChange re-derives IsScrollContainer() and updates the
+    /// PaintLayer and its PaintLayerScrollableArea although the style values
+    /// are unchanged. The clone has equal values, so its
+    /// VisualInvalidationDiff is empty; Rechrom keeps the element's shared
+    /// ComputedStyle owner (one owner for Element and LayoutObject) and runs
+    /// the same StyleWillChange / StyleDidChange chain with that owner as
+    /// both the old and the new style and an empty difference.
+    #[inline(never)]
+    pub(crate) fn ReapplyStyleForViewportDefiningElementChange(&mut self) {
+        self.CheckIsNotDestroyed();
+        let style = self.StylePtr();
+        if style.is_null() {
+            return;
+        }
+        let difference = StyleDifference::default();
+        let mut context = StyleChangeContext::default();
+        unsafe {
+            DispatchLayoutObjectStyleWillChange(self, difference, style, &*style, &mut context);
+            DispatchLayoutObjectStyleDidChange(self, difference, style, &*style, &context);
+        }
+    }
+
     /// LayoutObject::SetStyle for a retained-object restyle whose caller has
     /// already computed `ComputedStyleBase::FieldInvalidationDiff` for this
     /// style replacement (old canonical style -> new canonical style; the

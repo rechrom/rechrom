@@ -3781,15 +3781,18 @@ fn ResolveMaskLayers(
                 ..Default::default()
             };
             if let Some(graph) = reference.graph.as_deref() {
-                use paint_input_types::paint_input::SvgMaskUnits;
-                if IsSvgEffectChild(fragment.paint.SourceKind())
-                    && fragment.GetLayoutObject().and_then(LayoutObject::PaintSvgShape).is_none()
-                    && (graph.mask_units == SvgMaskUnits::kObjectBoundingBox
-                        || graph.content_units == SvgMaskUnits::kObjectBoundingBox)
-                {
-                    resolved.source_error =
-                        Some("SVG group object bounding box for local mask".into());
-                }
+                // Source: core/paint/svg_mask_painter.cc (SVGMaskPainter::
+                // Paint) and core/layout/svg/svg_resources.cc
+                // (SVGResources::ReferenceBoxForEffects): the reference box
+                // of a masked SVG child is its ObjectBoundingBox, for a
+                // container LayoutSVGContainer::ObjectBoundingBox (the union
+                // of its children). `object` above is that box
+                // (ClipPathReferenceRect kFillBox reads
+                // LayoutObject::PaintSvgObjectBoundingBox), so
+                // objectBoundingBox maskUnits / maskContentUnits resolve
+                // against it for groups as for shapes
+                // (LayoutSVGResourceMasker::ResourceBoundingBox; an empty
+                // box yields an empty mask region, as in Chromium).
                 if resolved.source_error.is_none() {
                     if let Some(viewport) = reference.viewport {
                         let zoom = if IsSvgEffectChild(fragment.paint.SourceKind()) {

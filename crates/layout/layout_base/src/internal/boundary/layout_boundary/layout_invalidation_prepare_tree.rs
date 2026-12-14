@@ -381,9 +381,14 @@ fn install_document_layout_facts(
                 node,
             ));
             if let Some(box_) = unsafe { box_.as_mut() } {
-                box_.UpdateFromStyle();
-                let axes = box_.ComputeOverflowClipAxes();
-                box_.SetOverflowClipAxes(axes);
+                // Source: core/css/style_engine.cc:4253-4266. Chromium forces
+                // a full SetStyle so StyleDidChange re-runs UpdateFromStyle
+                // (HasNonVisibleOverflow) AND updates the PaintLayer and its
+                // PaintLayerScrollableArea. Only re-running UpdateFromStyle
+                // flipped IsScrollContainer() without creating the area,
+                // which NeedsScrollAndScrollTranslation CHECKs
+                // (paint_property_tree_builder.cc:515-516).
+                box_.ReapplyStyleForViewportDefiningElementChange();
                 box_.SetNeedsLayoutAndIntrinsicWidthsRecalc(&raw const kStyleChange);
             }
         }
