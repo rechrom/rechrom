@@ -1016,16 +1016,73 @@ impl<'n, 'f, 'c, 'o> BoxBorderPainter<'n, 'f, 'c, 'o> {
                 height,
             },
         ];
-        for (edge, edge_width) in widths.iter().enumerate() {
-            if *edge_width <= 0.0
-                || matches!(
+        // BorderEdge::ShouldRender (border_edge.cc): present, non-zero width,
+        // a rendering style and a non-transparent color.
+        let should_render = |edge: usize| {
+            widths[edge] > 0.0
+                && !matches!(
                     style.BorderStyles()[edge],
                     BorderLineStyle::kNone | BorderLineStyle::kHidden
                 )
-                || !border_has_alpha(edge)
-            {
-                continue;
+                && border_has_alpha(edge)
+        };
+        // ComplexBorderInfo (box_border_painter.cc:1168-1205) paints the
+        // visible sides sorted by alpha, style priority, then side priority;
+        // PaintOpacityGroup (1549-1551) treats missing and transparent edges
+        // as completed for the overdraw logic.
+        let mut paint_order: Vec<usize> = (0..4).filter(|edge| should_render(*edge)).collect();
+        paint_order.sort_by(|&a, &b| {
+            raw_border_color(a)
+                .alpha
+                .partial_cmp(&raw_border_color(b).alpha)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then(
+                    BorderStylePriority(style.BorderStyles()[a])
+                        .cmp(&BorderStylePriority(style.BorderStyles()[b])),
+                )
+                .then(BORDER_SIDE_PRIORITY[a].cmp(&BORDER_SIDE_PRIORITY[b]))
+        });
+        let mut completed_edges = [
+            !should_render(0),
+            !should_render(1),
+            !should_render(2),
+            !should_render(3),
+        ];
+        // BoxBorderPainter::ComputeMiter (box_border_painter.cc:1683-1712).
+        let compute_miter = |edge: usize, adjacent: usize, completed: &[bool; 4]| {
+            // No miters for missing edges (BorderEdge::UsedWidth).
+            if widths[adjacent] <= 0.0 {
+                return BorderMiter::kNoMiter;
             }
+            let adjacent_style = style.BorderStyles()[adjacent];
+            // WillOverdraw: the adjacent side is still to be drawn and fills
+            // the border area, so it overdraws this corner.
+            if !completed[adjacent] && BorderStyleFillsBorderArea(adjacent_style) {
+                return BorderMiter::kNoMiter;
+            }
+            // ColorsMatchAtCorner (2485-2495): a present but transparent
+            // adjacent edge never matches, so a lone visible side is still
+            // mitered against it (the CSS triangle).
+            let colors_match = should_render(adjacent)
+                && raw_border_color(edge) == raw_border_color(adjacent)
+                && !BorderStyleHasUnmatchedColorsAtCorner(style.BorderStyles()[edge], edge, adjacent);
+            if !colors_match {
+                return BorderMiter::kSoftMiter;
+            }
+            if BorderStylesRequireMiter(edge, adjacent, style.BorderStyles()[edge], adjacent_style) {
+                return BorderMiter::kHardMiter;
+            }
+            BorderMiter::kNoMiter
+        };
+        for edge in paint_order {
+            let edge_width = &widths[edge];
+            // PaintOneBorderSide (box_border_painter.cc:1728-1783): adjacent
+            // sides are (left, right) for top/bottom and (top, bottom) for
+            // left/right.
+            let (adjacent1, adjacent2) = if edge == 0 || edge == 2 { (3, 1) } else { (0, 2) };
+            let miter1 = compute_miter(edge, adjacent1, &completed_edges);
+            let miter2 = compute_miter(edge, adjacent2, &completed_edges);
+            completed_edges[edge] = true;
             if !IsVisible(self.node, &rects[edge]) {
                 continue;
             }
@@ -1163,6 +1220,89 @@ impl<'n, 'f, 'c, 'o> BoxBorderPainter<'n, 'f, 'c, 'o> {
                 }
                 continue;
             }
+            // DrawLineForBoxSide -> DrawSolidBoxSide (box_border_painter.cc:
+            // 862-919,921-979): with a miter on either end the solid, inset
+            // or outset side is filled as an antialiased quad whose mitered
+            // ends step in by the adjacent widths. A hard miter clips with
+            // ClipBorderSidePolygon (2038) in Chromium; for a straight side
+            // that polygon's diagonal is the same quad edge, drawn without
+            // antialiasing (MitersRequireClipping, 1714-1726).
+            if miter1 != BorderMiter::kNoMiter || miter2 != BorderMiter::kNoMiter {
+                let adjacent_width1 = if miter1 != BorderMiter::kNoMiter {
+                    widths[adjacent1]
+                } else {
+                    0.0
+                };
+                let adjacent_width2 = if miter2 != BorderMiter::kNoMiter {
+                    widths[adjacent2]
+                } else {
+                    0.0
+                };
+                let side_rect = rects[edge];
+                let (x1, y1) = (side_rect.x, side_rect.y);
+                let (x2, y2) = (side_rect.x + side_rect.width, side_rect.y + side_rect.height);
+                let point = |x: f64, y: f64| Offset { x, y };
+                let quad = match edge {
+                    0 => [
+                        point(x1, y1),
+                        point(x1 + adjacent_width1, y2),
+                        point(x2 - adjacent_width2, y2),
+                        point(x2, y1),
+                    ],
+                    2 => [
+                        point(x1 + adjacent_width1, y1),
+                        point(x1, y2),
+                        point(x2, y2),
+                        point(x2 - adjacent_width2, y1),
+                    ],
+                    3 => [
+                        point(x1, y1),
+                        point(x1, y2),
+                        point(x2, y2 - adjacent_width2),
+                        point(x2, y1 + adjacent_width1),
+                    ],
+                    _ => [
+                        point(x1, y1 + adjacent_width1),
+                        point(x1, y2 - adjacent_width2),
+                        point(x2, y2),
+                        point(x2, y1),
+                    ],
+                };
+                let path = [
+                    PaintPathVerb::kMoveTo,
+                    PaintPathVerb::kLineTo,
+                    PaintPathVerb::kLineTo,
+                    PaintPathVerb::kLineTo,
+                ]
+                .into_iter()
+                .zip(quad)
+                .map(|(verb, point)| PaintPathCommand {
+                    verb,
+                    point,
+                    ..Default::default()
+                })
+                .chain(std::iter::once(PaintPathCommand {
+                    verb: PaintPathVerb::kClose,
+                    ..Default::default()
+                }))
+                .collect();
+                self.context.borrow_mut().Append(
+                    DisplayItem {
+                        r#type: DisplayItemType::kDrawPath,
+                        phase,
+                        node_id: fragment.ViewNodeId(),
+                        rect: side_rect,
+                        color: styled_border_color(edge, line_style),
+                        line_style: BorderLineStyle::kSolid,
+                        path,
+                        antialias: miter1 != BorderMiter::kHardMiter
+                            && miter2 != BorderMiter::kHardMiter,
+                        ..Default::default()
+                    },
+                    self.node,
+                );
+                continue;
+            }
             self.context.borrow_mut().Append(
                 DisplayItem {
                     r#type: DisplayItemType::kDrawRect,
@@ -1249,6 +1389,83 @@ impl<'n, 'f, 'c, 'o> BoxBorderPainter<'n, 'f, 'c, 'o> {
             }
         }
     }
+}
+
+// cpp: paint/box_border_painter.h MiterType
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BorderMiter {
+    kNoMiter,
+    kSoftMiter,
+    kHardMiter,
+}
+
+// cpp: paint/box_border_painter.cc:370-375 kSidePriority, indexed by
+// BoxSide (top, right, bottom, left).
+const BORDER_SIDE_PRIORITY: [u8; 4] = [0, 2, 1, 3];
+
+// cpp: paint/box_border_painter.cc:355-366 kStylePriority
+fn BorderStylePriority(style: BorderLineStyle) -> u8 {
+    match style {
+        BorderLineStyle::kNone | BorderLineStyle::kHidden => 0,
+        BorderLineStyle::kDotted | BorderLineStyle::kDashed | BorderLineStyle::kDouble => 1,
+        BorderLineStyle::kInset
+        | BorderLineStyle::kGroove
+        | BorderLineStyle::kOutset
+        | BorderLineStyle::kRidge => 2,
+        BorderLineStyle::kSolid => 3,
+    }
+}
+
+// cpp: paint/box_border_painter.cc:64-67
+fn BorderStyleFillsBorderArea(style: BorderLineStyle) -> bool {
+    !matches!(
+        style,
+        BorderLineStyle::kDotted | BorderLineStyle::kDashed | BorderLineStyle::kDouble
+    )
+}
+
+fn BorderStyleIsDottedOrDashed(style: BorderLineStyle) -> bool {
+    matches!(style, BorderLineStyle::kDotted | BorderLineStyle::kDashed)
+}
+
+// cpp: paint/box_border_painter.cc:81-97. Sides are BoxSide indices
+// (top 0, right 1, bottom 2, left 3).
+fn BorderStyleHasUnmatchedColorsAtCorner(style: BorderLineStyle, side: usize, adjacent: usize) -> bool {
+    if matches!(
+        style,
+        BorderLineStyle::kInset
+            | BorderLineStyle::kGroove
+            | BorderLineStyle::kRidge
+            | BorderLineStyle::kOutset
+    ) {
+        let pair = (side.min(adjacent), side.max(adjacent));
+        return pair == (0, 1) || pair == (2, 3);
+    }
+    false
+}
+
+// cpp: paint/box_border_painter.cc:117-135
+fn BorderStylesRequireMiter(
+    side: usize,
+    adjacent: usize,
+    style: BorderLineStyle,
+    adjacent_style: BorderLineStyle,
+) -> bool {
+    if style == BorderLineStyle::kDouble
+        || matches!(
+            adjacent_style,
+            BorderLineStyle::kDouble | BorderLineStyle::kGroove | BorderLineStyle::kRidge
+        )
+    {
+        return true;
+    }
+    if BorderStyleIsDottedOrDashed(style) != BorderStyleIsDottedOrDashed(adjacent_style) {
+        return true;
+    }
+    if style != adjacent_style {
+        return true;
+    }
+    BorderStyleHasUnmatchedColorsAtCorner(style, side, adjacent)
 }
 
 // cpp: paint/box_border_painter.cc:612-615
