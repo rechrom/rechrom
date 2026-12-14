@@ -1105,8 +1105,22 @@ impl PictureLayerImpl {
         if !c.tree.IsSyncTree() {
             return;
         }
-        self.state_.lcd_text_disallowed_reason_ =
-            self.ComputeLCDTextDisallowedReason(aligns, &c.BaseContext());
+        let reason = self.ComputeLCDTextDisallowedReason(aligns, &c.BaseContext());
+        if reason != self.state_.lcd_text_disallowed_reason_ && browser_tracing::enabled() {
+            // Diagnostic only: which cc rule decides a layer's LCD text
+            // (the reason cc's LayerTreeImpl::AsValueInto reports).
+            browser_tracing::instant_with_text(
+                "compositor.tile",
+                "Compositor.Tile.LCDTextDisallowedReason",
+                reason.as_str(),
+                &[
+                    ("layer", f64::from(self.base_.base().id())),
+                    ("reason", f64::from(reason as u8)),
+                    ("aligns", f64::from(u8::from(aligns))),
+                ],
+            );
+        }
+        self.state_.lcd_text_disallowed_reason_ = reason;
     }
     // Source: cc/layers/picture_layer_impl.cc:706-758.
     // Source: cc/layers/picture_layer_impl.h:279-280.
