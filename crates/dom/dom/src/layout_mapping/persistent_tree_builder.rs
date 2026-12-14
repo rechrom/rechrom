@@ -1033,6 +1033,13 @@ fn AppendSelectedChildren<'a>(
         // Element::AttachLayoutTree redirects only this area's attachment; its
         // DOM/flat-tree parent still supplies style and metadata relationships.
         let parent = tree.OverscrollAreaParent(node.Id()).unwrap_or(parent);
+        // LayoutTreeBuilder::ShouldCreateLayoutObject (layout_tree_builder.h):
+        // no LayoutObject is created under a parent that cannot have children
+        // (LayoutObject::CanHaveChildren: LayoutSVGShape, LayoutReplaced, a
+        // table column, ...), for element and text children alike.
+        if !unsafe { &*parent }.CanHaveChildren() {
+            continue;
+        }
 
         if node.Type() == DOMNodeType::kText {
             // SVG character data creates layout text only in SVG text-content
