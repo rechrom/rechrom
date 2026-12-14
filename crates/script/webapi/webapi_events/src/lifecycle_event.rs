@@ -15,11 +15,12 @@ use interaction::events::EventPhase;
 /// Creates the trusted Blink Event of a document lifecycle step, as
 /// Document / LocalDOMWindow / ScriptLoader create it:
 /// Event::CreateBubble(kDOMContentLoaded), and Event::Create for
-/// readystatechange and load.
+/// readystatechange, load and a script element's error
+/// (ScriptElementBase::DispatchErrorEvent).
 pub fn CreateLifecycleEvent(clock: &dyn EventClock, event_type: &str) -> EventRef {
     assert!(matches!(
         event_type,
-        "DOMContentLoaded" | "readystatechange" | "load"
+        "DOMContentLoaded" | "readystatechange" | "load" | "error"
     ));
     let timestamp = clock.Now();
     let mut native = NativeEvent::new(

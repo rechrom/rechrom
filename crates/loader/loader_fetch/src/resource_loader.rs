@@ -384,6 +384,7 @@ impl ResourceLoader {
         if shared.status != ResourceLoadStatus::kLoading {
             return true;
         }
+        let mut http_error_facts = None;
         let response_end = match shared
             .operation
             .as_mut()
@@ -396,8 +397,31 @@ impl ResourceLoader {
                     info.ResponseReceived(&response);
                 }
                 let response_end = response.response_end;
-                shared.result.response = Some(response);
-                shared.status = ResourceLoadStatus::kComplete;
+                // ResourceLoader::DidReceiveResponse (resource_loader.cc:
+                // 1020-1024): an HTTP status >= 400 is a load error,
+                // ResourceError::HttpError, unless the resource
+                // ShouldIgnoreHTTPStatusCodeErrors (resource.h:203).
+                let ignores_status = shared
+                    .request
+                    .as_ref()
+                    .is_none_or(|request| ShouldIgnoreHTTPStatusCodeErrors(request.destination));
+                if response.status_code >= 400 && !ignores_status {
+                    shared.result.error = format!(
+                        "net::ERR_HTTP_RESPONSE_CODE_FAILURE: HTTP {} for {}",
+                        response.status_code, response.final_url
+                    );
+                    // The timing entry below still reports the response's
+                    // status (HandleLoaderError keeps the received response).
+                    http_error_facts = Some((
+                        u16::try_from(response.status_code).unwrap_or(0),
+                        response.mime_type.to_string(),
+                        response.body.len() as u64,
+                    ));
+                    shared.status = ResourceLoadStatus::kFailed;
+                } else {
+                    shared.result.response = Some(response);
+                    shared.status = ResourceLoadStatus::kComplete;
+                }
                 response_end
             }
             Err(error) => {
@@ -409,7 +433,7 @@ impl ResourceLoader {
         let failed = shared.status == ResourceLoadStatus::kFailed;
         let response_facts = shared.result.response.as_ref().map(|response| {
             (u16::try_from(response.status_code).unwrap_or(0), response.mime_type.to_string(), response.body.len() as u64)
-        });
+        }).or(http_error_facts);
         let timing = shared.timing.take().zip(shared.request.clone());
         let operation = shared.operation.take();
         drop(shared);
@@ -466,6 +490,27 @@ impl ResourceLoader {
 
     pub fn Cancel(&mut self) {
         self.cancelled = true;
+    }
+}
+
+/// Resource::ShouldIgnoreHTTPStatusCodeErrors (resource.h:203) of the Blink
+/// Resource subclass a destination is fetched as. The base Resource, and so
+/// ScriptResource, CSSStyleSheetResource and FontResource, returns false;
+/// ImageResource (image_resource.h:105) and RawResource (raw_resource.h:109:
+/// fetch, XHR, beacons and TextTrackLoader's text track fetch) return true.
+/// Documents and media are not Resources: their owners judge the status.
+fn ShouldIgnoreHTTPStatusCodeErrors(destination: loader_network::RequestDestination) -> bool {
+    use loader_network::RequestDestination;
+    match destination {
+        RequestDestination::kScript | RequestDestination::kStyleSheet | RequestDestination::kFont => {
+            false
+        }
+        RequestDestination::kDocument
+        | RequestDestination::kImage
+        | RequestDestination::kVideo
+        | RequestDestination::kTrack
+        | RequestDestination::kFetch
+        | RequestDestination::kReport => true,
     }
 }
 

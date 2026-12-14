@@ -400,13 +400,17 @@ impl DynamicScriptTasks {
         Ok((DecodeText(&response)?, name))
     }
     // cpp: browser/browser.cc:1615-1643
+    /// Returns the event PendingScript::ExecuteScriptBlockInternal
+    /// (pending_script.cc:233-238, 336-338) fires at the element afterwards:
+    /// error for a null script (failed fetch), load for an external script
+    /// that ran, none for an inline one.
     fn RunScript(
         &self,
         id: u64,
         runtime: &mut dyn JavaScriptRuntime,
         realm: &JavaScriptRealm,
         client: &Rc<RefCell<dyn ScriptLoadClient>>,
-    ) {
+    ) -> Option<&'static str> {
         self.started.borrow_mut().insert(id);
         self.pending_modules.borrow_mut().remove(&id);
         self.render_blocking_scripts.borrow_mut().remove(&id);
@@ -424,11 +428,11 @@ impl DynamicScriptTasks {
                 Ok(module) => Some(module),
                 Err(document_resources::ModuleLoadError::Compilation(error)) => {
                     client.borrow_mut().DidReportScriptError(&error);
-                    return;
+                    return external.then_some("load");
                 }
                 Err(document_resources::ModuleLoadError::Resource { url, message }) => {
                     client.borrow_mut().DidFailResource(&url, &message);
-                    return;
+                    return Some("error");
                 }
             }
         } else {
@@ -444,7 +448,7 @@ impl DynamicScriptTasks {
                     client
                         .borrow_mut()
                         .DidFailResource(&self.current_url, &error.to_string());
-                    return;
+                    return Some("error");
                 }
             }
         };
@@ -520,6 +524,7 @@ impl DynamicScriptTasks {
             &name,
             result.Succeeded(),
         );
+        (external && kind != Kind::Skip).then_some("load")
     }
     pub fn HasImmediateScripts(&self) -> bool {
         !self.immediate_scripts.borrow().is_empty()
@@ -649,13 +654,15 @@ impl DynamicScriptTasks {
                         service.pending_modules.borrow_mut().remove(&id);
                         return;
                     }
-                    service.RunScript(id, runtime, realm, &client);
-                    // DynamicScript load dispatch bypasses Interaction's full
-                    // EventDispatcher because Open still owns this parser task.
-                    // One Blink Event (ScriptLoader's Event::Create(kLoad)) is
-                    // what EventTarget listener selection and the JavaScript
-                    // wrapper consume.
-                    let event = service.bindings.borrow().CreateLifecycleEvent("load");
+                    let Some(event_name) = service.RunScript(id, runtime, realm, &client) else {
+                        return;
+                    };
+                    // DynamicScript load/error dispatch bypasses Interaction's
+                    // full EventDispatcher because Open still owns this parser
+                    // task. One Blink Event (ScriptElementBase's
+                    // Event::Create(kLoad|kError)) is what EventTarget listener
+                    // selection and the JavaScript wrapper consume.
+                    let event = service.bindings.borrow().CreateLifecycleEvent(event_name);
                     service.bindings.borrow().PrepareLifecycleEventInvocation(
                         &event,
                         EventPhase::kAtTarget,
