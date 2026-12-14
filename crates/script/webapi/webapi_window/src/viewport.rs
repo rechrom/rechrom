@@ -53,28 +53,23 @@ impl WindowViewport {
 
     /// MediaQueryMatcher::Evaluate (core/css/media_query_matcher.cc): a
     /// parsed media query set against this Window's media values.
+    /// Blink evaluates MediaValues::CreateDynamicIfFrameExists over the
+    /// frame, the same MediaValues::Calculate* readers Style's
+    /// MediaValuesCachedData(Document&) uses; build the values through that
+    /// one constructor (FromFrame) so script and style agree on every
+    /// feature (pointer, hover, scripting, ...).
     pub fn Evaluate(&self, queries: &MediaQuerySet) -> bool {
         use style::media_queries::MediaQueryEvaluator;
-        use style::media_queries::{MediaValuesCached, MediaValuesCachedData};
-        let values = MediaValuesCached::new(&MediaValuesCachedData {
+        use style::media_queries::{FrameMediaFacts, MediaValuesCached, MediaValuesCachedData};
+        let values = MediaValuesCached::new(&MediaValuesCachedData::FromFrame(&FrameMediaFacts {
             viewport_width: self.width,
             viewport_height: self.height,
-            small_viewport_width: self.width,
-            small_viewport_height: self.height,
-            large_viewport_width: self.width,
-            large_viewport_height: self.height,
-            dynamic_viewport_width: self.width,
-            dynamic_viewport_height: self.height,
-            device_width: self.width as i32,
-            device_height: self.height as i32,
             device_pixel_ratio: self.scale as f32,
-            media_type: foundation::String::from("screen"),
             preferred_color_scheme: self.preferred_color_scheme,
             prefers_reduced_motion: self.prefers_reduced_motion,
             forced_colors: self.forced_colors,
-            scripting: style::media_queries::scripting::Scripting::kEnabled,
             ..Default::default()
-        });
+        }));
         MediaQueryEvaluator::new(&values).Eval(queries)
     }
 }
