@@ -834,6 +834,7 @@ fn replay_element(
             &mut RasterPlaybackParams {
                 raster_inducing_scroll_offsets: None,
                 image_provider: Some(&mut provider),
+                save_layer_alpha_should_preserve_lcd_text: None,
             },
             true,
             None,

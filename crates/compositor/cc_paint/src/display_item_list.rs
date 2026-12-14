@@ -73,6 +73,7 @@ impl DisplayItemList {
         let mut params = RasterPlaybackParams {
             raster_inducing_scroll_offsets: scrolls,
             image_provider: None,
+            save_layer_alpha_should_preserve_lcd_text: None,
         };
         self.RasterWithParams(canvas, &mut params);
     }

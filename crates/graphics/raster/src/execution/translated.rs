@@ -4359,6 +4359,9 @@ struct TranslatedCanvas<'target, 'pixels> {
     opacity: f32,
     trace_pixel: Option<(i32, i32, i32, i32)>,
     trace_op_index: usize,
+    // PlaybackParams::save_layer_alpha_should_preserve_lcd_text of the
+    // recorded SaveLayerAlphaOp execute() is replaying (paint_op.cc:1846-1850).
+    save_layer_alpha_preserves_lcd_text: bool,
     canvas_snapshots: Option<
         &'target std::collections::BTreeMap<
             u32,
@@ -4381,8 +4384,29 @@ impl<'target, 'pixels> TranslatedCanvas<'target, 'pixels> {
             opacity,
             trace_pixel: None,
             trace_op_index: 0,
+            save_layer_alpha_preserves_lcd_text: false,
             canvas_snapshots: None,
         }
+    }
+
+    /// Source: cc/paint/paint_op.cc:1833-1851 (SaveLayerAlphaOp::Raster). When
+    /// the enclosing PaintOpBuffer::Playback decided the layer may keep LCD
+    /// text, the layer starts from the pixels below it and keeps the
+    /// surface's pixel geometry, so its text rasterizes with subpixel AA.
+    fn save_layer_alpha(
+        &mut self,
+        bounds: Option<&SkRect>,
+        paint: &SkPaint,
+        preserve_lcd_text: bool,
+    ) -> Result<i32, skia::RasterError> {
+        use skia::src::core::SkCanvas::{SaveLayerFlagsSet, SaveLayerRec};
+        if !preserve_lcd_text {
+            return self.target.save_layer(bounds, Some(paint));
+        }
+        let flags = SaveLayerFlagsSet::kPreserveLCDText_SaveLayerFlag as u32
+            | SaveLayerFlagsSet::kInitWithPrevious_SaveLayerFlag as u32;
+        self.target
+            .save_layer_rec(&SaveLayerRec::new(bounds, Some(paint), flags))
     }
 
     fn with_trace_pixel(mut self, global_x: i32, global_y: i32, x: i32, y: i32) -> Self {
@@ -4790,6 +4814,11 @@ impl<'target, 'pixels> TranslatedCanvas<'target, 'pixels> {
         if item.r#type != paint_artifact::paint_op::PaintOpType::kSaveLayerFilter
             || item.canonical_filters.is_empty()
         {
+            let preserve_lcd_text = command.r#type == CommandKind::kSaveLayerAlpha
+                && params
+                    .as_deref()
+                    .and_then(|params| params.save_layer_alpha_should_preserve_lcd_text)
+                    == Some(true);
             if command.image_orientation == ImageOrientation::kDefault {
                 let provider_result = record.zip(params).and_then(|(record, params)| {
                     params
@@ -4814,7 +4843,9 @@ impl<'target, 'pixels> TranslatedCanvas<'target, 'pixels> {
                     Some(Ok(false)) | None => {}
                 }
             }
+            self.save_layer_alpha_preserves_lcd_text = preserve_lcd_text;
             self.execute(&command, resources);
+            self.save_layer_alpha_preserves_lcd_text = false;
             return;
         }
         if self.error.is_some() {
@@ -6397,8 +6428,9 @@ impl<'target, 'pixels> TranslatedCanvas<'target, 'pixels> {
                 }
                 let bounds =
                     (item.rect.width > 0. && item.rect.height > 0.).then(|| rect(item.rect));
-                self.target
-                    .save_layer(bounds.as_ref(), Some(&paint))
+                let preserve_lcd_text = item.r#type == CommandKind::kSaveLayerAlpha
+                    && self.save_layer_alpha_preserves_lcd_text;
+                self.save_layer_alpha(bounds.as_ref(), &paint, preserve_lcd_text)
                     .map(|_| {
                         self.depth += 1;
                     })
@@ -6742,6 +6774,22 @@ impl CpuPaintCanvas for TranslatedCanvas<'_, '_> {
         if local_ctm {
             self.simple(CommandKind::kSave);
         }
+        // Source: cc/paint/paint_op_buffer.cc:375-398. A SaveLayerAlphaOp in
+        // this buffer keeps LCD text when the buffer draws text, none of its
+        // ops has an effect that breaks LCD text inside such a layer, the
+        // enclosing playback did not already rule it out and the canvas has a
+        // known pixel geometry. Nested buffers decide again from their own
+        // metadata, as new_params does.
+        let save_layer_alpha_should_preserve_lcd_text = params
+            .save_layer_alpha_should_preserve_lcd_text
+            .unwrap_or(true)
+            && buffer.has_draw_text_ops()
+            && !buffer.has_effects_preventing_lcd_text_for_save_layer_alpha()
+            && self.target.surface_props().pixelGeometry()
+                != SkPixelGeometry::kUnknown_SkPixelGeometry;
+        let enclosing_save_layer_alpha_should_preserve_lcd_text = params
+            .save_layer_alpha_should_preserve_lcd_text
+            .replace(save_layer_alpha_should_preserve_lcd_text);
         use paint_artifact::cc::paint::paint_op_buffer_iterator::{FoldedOp, PlaybackFoldingIterator};
         for item in PlaybackFoldingIterator::new(buffer, offsets) {
             if self.error.is_some() {
@@ -7175,7 +7223,9 @@ impl CpuPaintCanvas for TranslatedCanvas<'_, '_> {
                         let bounds = bounds.map(|value| {
                             SkRect::MakeLTRB(value.x(), value.y(), value.right(), value.bottom())
                         });
-                        match self.target.save_layer(bounds.as_ref(), Some(&paint)) {
+                        let preserve_lcd_text =
+                            params.save_layer_alpha_should_preserve_lcd_text == Some(true);
+                        match self.save_layer_alpha(bounds.as_ref(), &paint, preserve_lcd_text) {
                             Ok(_) => self.depth += 1,
                             Err(error) => {
                                 self.error.get_or_insert(raster_error(
@@ -7345,6 +7395,10 @@ impl CpuPaintCanvas for TranslatedCanvas<'_, '_> {
                 }
             }
         }
+        // new_params is a copy in the source: the enclosing playback keeps
+        // its own decision.
+        params.save_layer_alpha_should_preserve_lcd_text =
+            enclosing_save_layer_alpha_should_preserve_lcd_text;
         // Cleanup must continue after a replay error. Calling `simple()` here
         // would hit execute()'s error guard without reducing `depth`, leaving
         // this loop permanently live on an unsupported paint operation.
@@ -7377,6 +7431,7 @@ pub fn ReplayDisplayItemListIntoTranslatedTarget(
         &mut RasterPlaybackParams {
             raster_inducing_scroll_offsets: Some(scrolls),
             image_provider: None,
+            save_layer_alpha_should_preserve_lcd_text: None,
         },
     );
     replay.unwind_to_depth(0);
@@ -7710,6 +7765,7 @@ impl RasterBackend for TranslatedSkiaBackend {
             let mut params = RasterPlaybackParams {
                 raster_inducing_scroll_offsets: Some(request.raster_inducing_scroll_offsets),
                 image_provider: Some(request.image_provider),
+                save_layer_alpha_should_preserve_lcd_text: None,
             };
             let mut replay_trace =
                 browser_tracing::span("raster.detail", "Raster.ReplayDisplayList");

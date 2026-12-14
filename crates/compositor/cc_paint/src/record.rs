@@ -296,12 +296,18 @@ pub trait CpuPaintCanvas {
 pub struct RasterPlaybackParams<'a> {
     pub raster_inducing_scroll_offsets: Option<&'a ScrollOffsetMap>,
     pub image_provider: Option<&'a mut dyn super::CpuImageProvider>,
+    /// Source: cc/paint/paint_op_buffer.h:88. Unset at the top-level
+    /// playback; PaintOpBuffer::Playback (paint_op_buffer.cc:375-398) sets
+    /// it for the ops it replays and SaveLayerAlphaOp::Raster
+    /// (paint_op.cc:1833-1851) reads it.
+    pub save_layer_alpha_should_preserve_lcd_text: Option<bool>,
 }
 impl Default for RasterPlaybackParams<'_> {
     fn default() -> Self {
         Self {
             raster_inducing_scroll_offsets: None,
             image_provider: None,
+            save_layer_alpha_should_preserve_lcd_text: None,
         }
     }
 }

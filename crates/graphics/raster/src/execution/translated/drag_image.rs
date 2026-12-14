@@ -318,6 +318,7 @@ pub(super) fn RasterDragImage(
                 &mut RasterPlaybackParams {
                     raster_inducing_scroll_offsets: None,
                     image_provider: Some(&mut provider),
+                    save_layer_alpha_should_preserve_lcd_text: None,
                 },
                 true,
                 None,
