@@ -406,9 +406,18 @@ impl ResourceLoader {
                     .as_ref()
                     .is_none_or(|request| ShouldIgnoreHTTPStatusCodeErrors(request.destination));
                 if response.status_code >= 400 && !ignores_status {
+                    // The failure's only report is the network-source console
+                    // error FrameConsole::ReportResourceResponseReceived
+                    // (frame_console.cc:102-119) adds for the response:
+                    // ResourceError::HttpError is a cancellation
+                    // (resource_error.cc:91-95), which
+                    // FrameConsole::DidFailLoading (frame_console.cc:125)
+                    // does not report. Gap: URLResponse carries no
+                    // HttpStatusText, so the parentheses stay empty, as they
+                    // are for every HTTP/2 and HTTP/3 response.
                     shared.result.error = format!(
-                        "net::ERR_HTTP_RESPONSE_CODE_FAILURE: HTTP {} for {}",
-                        response.status_code, response.final_url
+                        "Failed to load resource: the server responded with a status of {} ()",
+                        response.status_code
                     );
                     // The timing entry below still reports the response's
                     // status (HandleLoaderError keeps the received response).

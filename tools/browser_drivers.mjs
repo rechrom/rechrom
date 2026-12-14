@@ -203,15 +203,29 @@ export class RechromDriver {
     const r = await this.api("Page.captureScreenshot", {});
     return Buffer.from(r.data, "base64");
   }
-  // Page errors and panics written to stderr since the last call.
+  // Page errors and panics written to stderr since the last call, plus
+  // error-level console messages (`rechrom-console-message` lines, the
+  // embedder's WebLocalFrameClient::DidAddMessageToConsole), shaped as
+  // EdgeDriver records Log.entryAdded errors so both compare by text.
   takeErrors() {
     try {
       const buf = fs.readFileSync(this.stderrPath);
       const text = buf.subarray(this.stderrOffset).toString("utf8");
       this.stderrOffset = buf.length;
-      return text.split(/\r?\n/)
-        .filter(l => /panic|rechrom-page-error|BorrowMutError|already borrowed/.test(l))
-        .map(l => ({ source: "stderr", text: l.slice(0, 400) }));
+      const errors = [];
+      for (const l of text.split(/\r?\n/)) {
+        const logged = l.match(/^rechrom-console-message\t(.*)$/);
+        if (logged) {
+          let entry = null;
+          try { entry = JSON.parse(logged[1]); } catch {}
+          if (entry?.level === "error") {
+            errors.push({ source: `log:${entry.source}`, text: String(entry.text || "").slice(0, 300) });
+          }
+        } else if (/panic|rechrom-page-error|BorrowMutError|already borrowed/.test(l)) {
+          errors.push({ source: "stderr", text: l.slice(0, 400) });
+        }
+      }
+      return errors;
     } catch { return []; }
   }
   async close() {

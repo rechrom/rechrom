@@ -5,7 +5,7 @@ use crate::{
     begin_frame_source::BeginFrame,
     engine::{ResizeRequest, Viewport},
     page_dom::{chrome_hover_chain, element_id, find_id, set_hover_class},
-    page_error::{error_kind, panic_error, PageError},
+    page_error::{error_kind, panic_error, ConsoleMessage, PageError},
     page_presentation::{
         ContentFrameProvenance, Document, FrameProvenance, PageFrame, ResizeProvenance,
     },
@@ -863,6 +863,36 @@ impl ErrorReporter {
             );
         }
         (self.events)(self.document, Event::Error(error));
+    }
+    /// WebLocalFrameClient::DidAddMessageToConsole: logged by the embedder,
+    /// never a PageError.
+    fn console_message(
+        &self,
+        source: &'static str,
+        level: &'static str,
+        text: String,
+        resource_url: Option<String>,
+    ) {
+        let message = ConsoleMessage {
+            document: self.document,
+            url: self.url.lock().unwrap().clone(),
+            source,
+            level,
+            text,
+            resource_url,
+        };
+        if browser_tracing::enabled() {
+            browser_tracing::instant_with_text(
+                "console",
+                "ConsoleMessage",
+                &format!("{source} {level}: {}", message.text),
+                &[
+                    ("view_id", self.document.0 as f64),
+                    ("document_generation", self.document.1 as f64),
+                ],
+            );
+        }
+        message.emit_stderr();
     }
     fn terminal(&self, stage: &'static str, error: io::Error) {
         let mut event = self.event(stage, error_kind(&error), error.to_string(), None);
@@ -2687,12 +2717,24 @@ impl WebLocalFrameClient for Client {
         );
     }
     fn DidFailResource(&mut self, url: &str, message: &str) {
-        self.reporter.emit(self.reporter.event(
-            "resource",
-            "error",
-            message.into(),
-            Some(url.into()),
-        ));
+        // A failed subresource is reported only as a network-source error
+        // ConsoleMessage: FrameConsole::ReportResourceResponseReceived
+        // (frame_console.cc:102-119) for an HTTP status >= 400, whose text
+        // the ResourceLoader already carries, and FrameConsole::DidFailLoading
+        // (frame_console.cc:121-155) otherwise: "Failed to load resource"
+        // plus the error's description, never for a cancellation.
+        if message == "resource load cancelled" {
+            return;
+        }
+        let text = if message.starts_with("Failed to load resource") {
+            message.to_owned()
+        } else if message.is_empty() {
+            "Failed to load resource".to_owned()
+        } else {
+            format!("Failed to load resource: {message}")
+        };
+        self.reporter
+            .console_message("network", "error", text, Some(url.into()));
     }
     fn DidReportScriptError(
         &mut self,
