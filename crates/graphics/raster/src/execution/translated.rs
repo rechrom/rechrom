@@ -862,17 +862,42 @@ fn ConfigureAppleFont(font: &mut SkFont, smoothing: FontSmoothing) {
 /// The system text rendering preferences FontCache stores on Windows
 /// (font_cache.h:173-181: AntialiasedTextEnabled / LcdTextEnabled), which
 /// FontPlatformData::QuerySystemForRenderStyle (font_platform_data_win.cc:
-/// 80-102) turns into the SkFont edging. The embedding supplies them when it
-/// builds the raster backends, from the same renderer preferences it sends to
-/// FontEngine. Only Windows reads them; macOS follows
+/// 80-102) turns into the SkFont edging, plus the text gamma, contrast and LCD
+/// subpixel order WebViewImpl::UpdateFontRenderingFromRendererPrefs hands
+/// skia::LegacyDisplayGlobals::SetCachedParams (web_view_impl.cc:3649-3652),
+/// which every raster surface's SkSurfaceProps carries
+/// (skia/ext/legacy_display_globals.cc:61-91). The embedding supplies them
+/// when it builds the raster backends, from the same renderer preferences it
+/// sends to FontEngine. Only Windows reads the edging inputs; macOS follows
 /// `-webkit-font-smoothing` (font_platform_data_mac.mm) and the other hosts
 /// keep their own render style.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FontRenderSettings {
     /// Renderer preference `should_antialias_text`.
     pub antialiased_text_enabled: bool,
     /// Renderer preference `subpixel_rendering != SUBPIXEL_RENDERING_NONE`.
     pub lcd_text_enabled: bool,
+    /// Renderer preference `subpixel_rendering == SUBPIXEL_RENDERING_BGR`
+    /// (FontRenderParams::SubpixelRenderingToSkiaPixelGeometry).
+    pub lcd_bgr_order: bool,
+    /// Renderer preferences `text_contrast` / `text_gamma`
+    /// (gfx::FontRenderParams; SK_GAMMA_CONTRAST / SK_GAMMA_EXPONENT unless
+    /// the Windows Avalon.Graphics registry settings exist).
+    pub text_contrast: f32,
+    pub text_gamma: f32,
+}
+
+impl Default for FontRenderSettings {
+    /// ui/gfx/font_render_params.h:73-78 defaults.
+    fn default() -> Self {
+        Self {
+            antialiased_text_enabled: false,
+            lcd_text_enabled: false,
+            lcd_bgr_order: false,
+            text_contrast: skia::include::core::SkTypes::SK_GAMMA_CONTRAST,
+            text_gamma: skia::include::core::SkTypes::SK_GAMMA_EXPONENT,
+        }
+    }
 }
 
 /// Source: third_party/blink/renderer/platform/fonts/win/font_platform_data_win.cc
@@ -897,152 +922,6 @@ fn ConfigureWindowsFont(font: &mut SkFont, settings: FontRenderSettings) {
     }
     // !avoid_embedded_bitmaps_ for every face this host selects.
     font.setEmbeddedBitmaps(true);
-}
-
-/// The face tables SkScalerContext_DW reads to choose its measuring mode
-/// (src/ports/SkScalerContext_win_dw.cpp:157-271 get_gasp_range,
-/// is_gridfit_only and has_bitmap_strike; :410-425 the CBDT override).
-///
-/// Chromium's Windows faces are DirectWrite typefaces, whose scaler measures
-/// advances in DWRITE_MEASURING_MODE_NATURAL (unhinted, fractional) for every
-/// anti-aliased strike that is not an embedded bi-level bitmap strike, and in
-/// GDI_CLASSIC (hinted, whole-pixel) otherwise. This host rasterizes the same
-/// faces through Skia's Fontations typeface, whose scaler instead hints the
-/// advances of every hinted strike unless linear metrics are requested
-/// (SkTypeface_fontations.cpp generateMetrics). The facts are read once per
-/// face so each strike can request linear metrics exactly where DirectWrite
-/// measures NATURAL.
-#[cfg(windows)]
-#[derive(Clone, Default)]
-struct DirectWriteMeasuringFacts {
-    /// gasp version and its (rangeMaxPPEM, rangeGaspBehavior) records.
-    gasp: Option<(u16, Vec<(u16, u16)>)>,
-    /// Square EBLC bitmap strikes covering at least four glyphs, then EBSC
-    /// scaled strikes, as has_bitmap_strike walks them.
-    eblc_ppems: Option<Vec<u8>>,
-    ebsc_ppems: Option<Vec<u8>>,
-    has_cbdt: bool,
-}
-
-#[cfg(windows)]
-impl DirectWriteMeasuringFacts {
-    fn New(bytes: &[u8], face_index: u32) -> Self {
-        let be16 = |table: &[u8], at: usize| {
-            table
-                .get(at..at + 2)
-                .map(|bytes| u16::from_be_bytes([bytes[0], bytes[1]]))
-        };
-        let be32 = |table: &[u8], at: usize| {
-            table
-                .get(at..at + 4)
-                .map(|bytes| u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
-        };
-        // get_gasp_range (SkScalerContext_win_dw.cpp:157-197).
-        let gasp = sfnt_face_table(bytes, face_index, b"gasp").and_then(|gasp| {
-            let version = be16(gasp, 0)?;
-            if version > 1 {
-                return None;
-            }
-            let count = usize::from(be16(gasp, 2)?);
-            if count > 1024 || gasp.len() < 4 + count * 4 {
-                return None;
-            }
-            let ranges = (0..count)
-                .map(|index| {
-                    let at = 4 + index * 4;
-                    (be16(gasp, at).unwrap_or(0), be16(gasp, at + 2).unwrap_or(0))
-                })
-                .collect();
-            Some((version, ranges))
-        });
-        // has_bitmap_strike (SkScalerContext_win_dw.cpp:206-262): EBLC and
-        // EBSC version 2.0, at most 1024 sizes.
-        let strikes = |tag: &[u8; 4], record: usize, ppem_at: usize, eblc: bool| {
-            sfnt_face_table(bytes, face_index, tag).and_then(|table| {
-                if be32(table, 0)? != 0x0002_0000 {
-                    return None;
-                }
-                let count = be32(table, 4)? as usize;
-                if count > 1024 || table.len() < 8 + count * record {
-                    return None;
-                }
-                Some(
-                    (0..count)
-                        .filter_map(|index| {
-                            let entry = &table[8 + index * record..8 + (index + 1) * record];
-                            let (ppem_x, ppem_y) = (entry[ppem_at], entry[ppem_at + 1]);
-                            // BitmapSizeTable start/endGlyphIndex at 40/42.
-                            let enough_glyphs = !eblc || {
-                                let start = u32::from(be16(entry, 40).unwrap_or(0));
-                                let end = u32::from(be16(entry, 42).unwrap_or(0));
-                                end >= start + 3
-                            };
-                            (ppem_x == ppem_y && enough_glyphs).then_some(ppem_x)
-                        })
-                        .collect::<Vec<u8>>(),
-                )
-            })
-        };
-        Self {
-            gasp,
-            eblc_ppems: strikes(b"EBLC", 48, 44, true),
-            ebsc_ppems: strikes(b"EBSC", 28, 24, false),
-            has_cbdt: sfnt_face_table(bytes, face_index, b"CBDT").is_some(),
-        }
-    }
-
-    /// get_gasp_range: the (min, max, version, flags) record containing size.
-    fn GaspRange(&self, size: i32) -> Option<(i32, i32, u16, u16)> {
-        let (version, ranges) = self.gasp.as_ref()?;
-        let mut min_ppem = -1;
-        for &(max_ppem, flags) in ranges {
-            let max_ppem = i32::from(max_ppem);
-            if min_ppem < size && size <= max_ppem {
-                return Some((min_ppem + 1, max_ppem, *version, flags));
-            }
-            min_ppem = max_ppem;
-        }
-        None
-    }
-
-    /// has_bitmap_strike over the inclusive ppem range.
-    fn HasBitmapStrike(&self, min: i32, max: i32) -> bool {
-        let Some(eblc) = &self.eblc_ppems else {
-            return false;
-        };
-        let in_range = |ppem: &u8| (min..=max).contains(&i32::from(*ppem));
-        eblc.iter().any(in_range)
-            || self
-                .ebsc_ppems
-                .as_ref()
-                .is_some_and(|ebsc| ebsc.iter().any(in_range))
-    }
-
-    /// SkScalerContext_DW::SkScalerContext_DW (SkScalerContext_win_dw.cpp:
-    /// 301-427): whether the strike's fMeasuringMode is
-    /// DWRITE_MEASURING_MODE_NATURAL. Embedded bitmaps are always requested
-    /// by ConfigureWindowsFont, and an aliased edging is the kBW mask.
-    fn MeasuresNatural(&self, text_size: f32, settings: FontRenderSettings) -> bool {
-        // gasp GridfitMask (SkOTTable_gasp.h): gridfit alone.
-        const GRIDFIT_ONLY: u16 = 0x0001;
-        let mut gdi_text_size = (text_size * 64.0).round() / 64.0;
-        if gdi_text_size == 0.0 {
-            gdi_text_size = 1.0;
-        }
-        let bitmap_ppem = gdi_text_size.trunc() as i32;
-        let (mut min, mut max) = (bitmap_ppem, bitmap_ppem);
-        if let Some((range_min, range_max, _, flags)) = self.GaspRange(bitmap_ppem) {
-            if flags == GRIDFIT_ONLY {
-                (min, max) = (range_min, range_max);
-            }
-        }
-        let treat_like_bitmap = self.HasBitmapStrike(min, max);
-        // The kBW_Format and bitmap branches measure GDI_CLASSIC; every other
-        // branch measures NATURAL.
-        let natural = settings.antialiased_text_enabled && !treat_like_bitmap;
-        // The GDI measuring modes are not used with CBDT fonts.
-        natural || self.has_cbdt
-    }
 }
 
 /// Source: third_party/blink/renderer/platform/fonts/simple_font_data.cc and
@@ -1088,14 +967,12 @@ struct SkiaFontBackend {
     typeface: Option<skia::src::core::SkTypeface::SkTypefaceRef>,
     size_dependent_typefaces:
         Arc<std::sync::Mutex<Vec<(u32, skia::src::core::SkTypeface::SkTypefaceRef)>>>,
-    #[cfg(windows)]
-    measuring: Arc<DirectWriteMeasuringFacts>,
 }
 
 #[cfg(any(target_vendor = "apple", windows))]
 impl SkiaFontBackend {
     fn CreateTypeface(
-        bytes: &[u8],
+        bytes: &font_engine::embedder::SharedFontBytes,
         face_index: u32,
         resolved_family: &str,
         variations: &[font_engine::description::FontVariation],
@@ -1115,8 +992,10 @@ impl SkiaFontBackend {
             resolved_family,
             weight: 400.0,
             italic: false,
-            bytes: &bytes,
-            bytes_owner: None,
+            bytes: &bytes[..],
+            // The typeface shares the selected face's bytes (FontPlatformData
+            // retains its SkTypeface over the same font data).
+            bytes_owner: Some(Arc::new(bytes.clone())),
             face_index,
             variations: Vec::new(),
         };
@@ -1136,11 +1015,7 @@ impl SkiaFontBackend {
         let size_dependent = sfnt_face_table(&bytes, face_index, b"hvgl").is_some();
         let typeface = (!size_dependent)
             .then(|| Self::CreateTypeface(&bytes, face_index, &resolved_family, &variations, 12.0));
-        #[cfg(windows)]
-        let measuring = Arc::new(DirectWriteMeasuringFacts::New(&bytes, face_index));
         Self {
-            #[cfg(windows)]
-            measuring,
             render_settings,
             bytes,
             face_index,
@@ -1183,13 +1058,10 @@ impl SkiaFontBackend {
         font.setSkewX(if synthetic_italic { -0.25 } else { 0.0 });
         #[cfg(target_vendor = "apple")]
         ConfigureAppleFont(&mut font, FontSmoothing::kAuto);
+        // The Windows strike is the DirectWrite typeface's SkScalerContext_DW,
+        // which selects its own NATURAL / GDI_CLASSIC measuring mode.
         #[cfg(windows)]
-        {
-            ConfigureWindowsFont(&mut font, self.render_settings);
-            // Measure as SkScalerContext_DW would for this strike: NATURAL
-            // measuring is Fontations' linear (unhinted) advance.
-            font.setLinearMetrics(self.measuring.MeasuresNatural(size, self.render_settings));
-        }
+        ConfigureWindowsFont(&mut font, self.render_settings);
         font
     }
 }
@@ -1248,15 +1120,9 @@ impl font_engine::embedder::FontBackend for SkiaFontBackend {
             .expect("Skia font strike metrics must be available");
         let mut underline_position = 0.0;
         let mut underline_thickness = 0.0;
-        // Chromium's Windows strike is SkScalerContext_DW, whose
-        // generateFontMetrics (src/ports/SkScalerContext_win_dw.cpp:1893-1915)
-        // sets fMaxCharWidth = fXMax - fXMin from the font's glyph box or
-        // head table and never sets fAvgCharWidth. Rechrom's Windows strike
-        // is Fontations (avg from OS/2, max from hhea), so report the DW
-        // values SimpleFontData::PlatformInit reads on Windows.
-        #[cfg(windows)]
-        let (avg_char_width, max_char_width) = (0.0, metrics.fXMax - metrics.fXMin);
-        #[cfg(not(windows))]
+        // On Windows the strike is SkScalerContext_DW, whose
+        // generateFontMetrics (src/ports/SkScalerContext_win_dw.cpp:1848-1922)
+        // reports fMaxCharWidth = fXMax - fXMin and no fAvgCharWidth itself.
         let (avg_char_width, max_char_width) = (metrics.fAvgCharWidth, metrics.fMaxCharWidth);
         font_engine::embedder::FontBackendMetrics {
             avg_char_width,
@@ -1392,8 +1258,6 @@ impl font_engine::embedder::FontBackend for SkiaFontBackend {
         // the same CTFont here blocks first layout on another full font open.
         if variations == self.variations {
             return Arc::new(Self {
-                #[cfg(windows)]
-                measuring: self.measuring.clone(),
                 render_settings: self.render_settings,
                 bytes: self.bytes.clone(),
                 face_index: self.face_index,
@@ -1413,12 +1277,102 @@ impl font_engine::embedder::FontBackend for SkiaFontBackend {
     }
 }
 
-/// Off Apple platforms the raster face is Skia's Fontations typeface
+/// The face's bytes as SkData: the retained owner is shared, as an SkTypeface
+/// keeps its font data; unowned bytes are copied.
+#[cfg(windows)]
+fn font_face_data(face: &command::FontFace<'_>) -> Arc<skia::src::core::SkData::SkData> {
+    use skia::src::core::SkData::SkData;
+    let Some(owner) = face.shared_bytes() else {
+        return unsafe { SkData::MakeWithCopy(face.bytes.as_ptr(), face.bytes.len()) };
+    };
+    unsafe extern "C" fn release(_bytes: *const u8, context: *mut core::ffi::c_void) {
+        unsafe {
+            drop(Box::from_raw(
+                context.cast::<Arc<dyn AsRef<[u8]> + Send + Sync>>(),
+            ));
+        }
+    }
+    let context = Box::into_raw(Box::new(owner.clone()));
+    unsafe { SkData::MakeWithProc(face.bytes.as_ptr(), face.bytes.len(), Some(release), context.cast()) }
+}
+
+/// Which backend Blink's WebFontTypefaceFactory::CreateTypeface instantiates
+/// a face with on Windows (third_party/blink/renderer/platform/fonts/
+/// web_font_typeface_factory.cc:136-229, FontFormatCheck in
+/// opentype/font_format_check.cc): CBDT/CBLC, COLRv1, sbix, CFF2 and avar2
+/// fonts go to Fontations; every other face (conventional, variable, COLRv0)
+/// to the system DirectWrite font manager. Rechrom's raster receives system
+/// and web faces alike as bytes, so the same rule selects both.
+#[cfg(windows)]
+fn WindowsPrefersFontations(bytes: &[u8], face_index: u32) -> bool {
+    let table = |tag: &[u8; 4]| sfnt_face_table(bytes, face_index, tag);
+    let be16 = |table: &[u8], at: usize| {
+        table
+            .get(at..at + 2)
+            .map(|value| u16::from_be_bytes([value[0], value[1]]))
+    };
+    let is_cbdt_cblc = table(b"CBDT").is_some() && table(b"CBLC").is_some();
+    let is_colrv1 = table(b"COLR").and_then(|colr| be16(colr, 0)) == Some(1);
+    let is_sbix = table(b"sbix").is_some();
+    let is_cff2 = table(b"CFF2").is_some();
+    let is_avar2 = table(b"avar").and_then(|avar| be16(avar, 0)) == Some(2);
+    is_cbdt_cblc || is_colrv1 || is_sbix || is_cff2 || is_avar2
+}
+
+/// On Windows the raster face is Skia's DirectWrite typeface
+/// (src/ports/SkTypeface_win_dw.cpp DWriteFontTypeface::MakeFromStream, as
+/// SkFontMgr_DirectWrite::onMakeFromStreamIndex reaches it), built from the
+/// selected face's bytes with its collection index and the requested
+/// variation design coordinates; the formats Blink sends to Fontations on
+/// Windows use Skia's Fontations typeface. A face DirectWrite rejects falls
+/// back to Fontations rather than failing the draw.
+#[cfg(windows)]
+fn create_raster_typeface(
+    _item: &DrawCommand,
+    face: &command::FontFace<'_>,
+    variations: &[command::FontVariation],
+) -> io::Result<skia::src::core::SkTypeface::SkTypefaceRef> {
+    use skia::include::core::SkFontArguments::{Coordinate, VariationPosition};
+    if face.bytes.is_empty() {
+        return Err(io::Error::other("translated glyph font has no bytes"));
+    }
+    let data = font_face_data(face);
+    let coordinates: Vec<Coordinate> = variations
+        .iter()
+        .map(|variation| Coordinate {
+            axis: variation.tag,
+            value: variation.value,
+        })
+        .collect();
+    let mut arguments = SkFontArguments::new();
+    arguments.setVariationDesignPosition(VariationPosition {
+        coordinates: coordinates.as_ptr(),
+        coordinateCount: coordinates.len() as i32,
+    });
+    if !WindowsPrefersFontations(face.bytes, face.face_index) {
+        // DirectWrite's collection index is the face index alone; a named
+        // instance arrives as explicit variation coordinates.
+        arguments.setCollectionIndex((face.face_index & 0xffff) as i32);
+        if let Some(typeface) =
+            skia::src::ports::SkTypeface_win_dw::DWriteFontTypeface::MakeFromData(
+                data.clone(),
+                &arguments,
+            )
+        {
+            return Ok(typeface);
+        }
+    }
+    arguments.setCollectionIndex(face.face_index as i32);
+    skia::src::ports::SkTypeface_fontations::SkTypeface_Make_Fontations(data, &arguments)
+        .ok_or_else(|| io::Error::other("translated Fontations typeface creation failed"))
+}
+
+/// Off Apple and Windows platforms the raster face is Skia's Fontations typeface
 /// (src/ports/SkTypeface_fontations.cpp, SkTypeface_Make_Fontations), built
 /// from the exact face bytes with the face's collection index and the
 /// requested variation design coordinates, as Chromium's
 /// FontPlatformData::CreateSkFont configures a typeface's variations.
-#[cfg(not(target_vendor = "apple"))]
+#[cfg(not(any(target_vendor = "apple", windows)))]
 fn create_raster_typeface(
     _item: &DrawCommand,
     face: &command::FontFace<'_>,
@@ -1479,16 +1433,20 @@ fn pixel_format(format: SharedImageFormat) -> io::Result<PixelFormat> {
 }
 
 /// Source: cc/raster/raster_buffer_provider.cc:68-72 and
-/// skia/ext/legacy_display_globals.cc:61-73. TileManager's LCD eligibility is
-/// surface metadata: unknown geometry disables LCD masks, while eligible
-/// playback uses Chromium's default horizontal RGB display geometry.
-fn raster_surface_props(use_lcd_text: bool) -> SkSurfaceProps {
-    let geometry = if use_lcd_text {
-        SkPixelGeometry::kRGB_H_SkPixelGeometry
-    } else {
+/// skia/ext/legacy_display_globals.cc:61-91 (ComputeSurfaceProps). TileManager's
+/// LCD eligibility is surface metadata: unknown geometry disables LCD masks,
+/// while eligible playback uses the display's subpixel order
+/// (FontRenderParams::SubpixelRenderingToSkiaPixelGeometry, horizontal RGB or
+/// BGR). Both carry the cached text contrast and gamma.
+fn raster_surface_props(use_lcd_text: bool, settings: &FontRenderSettings) -> SkSurfaceProps {
+    let geometry = if !use_lcd_text {
         SkPixelGeometry::kUnknown_SkPixelGeometry
+    } else if settings.lcd_bgr_order {
+        SkPixelGeometry::kBGR_H_SkPixelGeometry
+    } else {
+        SkPixelGeometry::kRGB_H_SkPixelGeometry
     };
-    SkSurfaceProps::with_flags(0, geometry)
+    SkSurfaceProps::new(0, geometry, settings.text_contrast, settings.text_gamma)
 }
 
 /// Source: ui/gfx/color_space.cc:711-786 and
@@ -7485,7 +7443,7 @@ fn rasterize_paint_ops_into(
     let swap_to_rgba = picture_layer_tile
         && skia::include::core::SkColorType::kN32_SkColorType
             == SkColorType::kBGRA_8888_SkColorType;
-    let surface_props = raster_surface_props(false);
+    let surface_props = raster_surface_props(false, &FontRenderSettings::default());
     let target = if picture_layer_tile {
         RasterTarget::new_with_color_space(
             &mut pixels,
@@ -7669,7 +7627,7 @@ impl RasterBackend for TranslatedSkiaBackend {
         let format = pixel_format(target.format())?;
         let color_space = target_color_space(target.color_space())?;
         let row_bytes = target.row_bytes();
-        let surface_props = raster_surface_props(request.use_lcd_text);
+        let surface_props = raster_surface_props(request.use_lcd_text, &self.font_render_settings);
         let mut target = RasterTarget::new_with_color_space(
             target.pixels_mut(),
             size.width(),
@@ -7861,11 +7819,11 @@ mod tests {
     #[test]
     fn raster_surface_props_follow_chromium_lcd_selection() {
         assert_eq!(
-            raster_surface_props(false).pixelGeometry(),
+            raster_surface_props(false, &FontRenderSettings::default()).pixelGeometry(),
             SkPixelGeometry::kUnknown_SkPixelGeometry
         );
         assert_eq!(
-            raster_surface_props(true).pixelGeometry(),
+            raster_surface_props(true, &FontRenderSettings::default()).pixelGeometry(),
             SkPixelGeometry::kRGB_H_SkPixelGeometry
         );
     }
