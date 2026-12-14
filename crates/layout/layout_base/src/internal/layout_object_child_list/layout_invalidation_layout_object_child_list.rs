@@ -37,6 +37,21 @@ fn InvalidateInlineItems(object: *mut LayoutObject) {
     unsafe { &mut *object }.SetIsInLayoutNGInlineFormattingContext(false);
 }
 
+/// Rechrom-only: tell the owner's LayoutView that its object topology
+/// changed, so caches keyed on LayoutObject addresses (the layout boundary
+/// object index) are rebuilt from the live tree. Chromium clears its
+/// LocalFrameView per-object members from LayoutObject::WillBeDestroyed /
+/// WillBeRemovedFromTree (layout_object.cc:4072-4126,4199-4235); every
+/// rooted object leaves the tree through RemoveChildNode before it is
+/// destroyed (LayoutObject::WillBeDestroyed -> Remove()).
+#[inline]
+fn DidChangeLayoutTreeTopology(owner: *mut LayoutObject) {
+    let view = unsafe { &*owner }.View();
+    if let Some(view) = unsafe { view.as_ref() } {
+        view.DidChangeLayoutTreeTopology();
+    }
+}
+
 // cpp: layoutng/internal/layout_object_child_list.h:38-73
 pub struct LayoutObjectChildList {
     first_child_: Member<LayoutObject>,
@@ -106,6 +121,7 @@ impl LayoutObjectChildList {
             self.first_child_ = Member::from_ptr(new_child);
         }
         self.last_child_ = Member::from_ptr(new_child);
+        DidChangeLayoutTreeTopology(owner);
     }
 
     // cpp: layoutng/internal/layout_object_child_list.h:50-52
@@ -160,6 +176,7 @@ impl LayoutObjectChildList {
         unsafe { &mut *old_child }.SetPreviousSibling(std::ptr::null_mut());
         unsafe { &mut *old_child }.SetNextSibling(std::ptr::null_mut());
         unsafe { &mut *old_child }.SetParent(std::ptr::null_mut());
+        DidChangeLayoutTreeTopology(owner);
         let consumes_notification = unsafe { &*old_child }.ConsumesSubtreeChangeNotification();
         unsafe { &mut *old_child }
             .RegisterSubtreeChangeListenerOnDescendants(consumes_notification);
@@ -222,6 +239,7 @@ impl LayoutObjectChildList {
             unsafe { &mut *new_child }.SetPreviousSibling(self.LastChild());
             self.last_child_ = Member::from_ptr(new_child);
         }
+        DidChangeLayoutTreeTopology(owner);
 
         if unsafe { &*new_child }.IsInLayoutNGInlineFormattingContext() {
             InvalidateInlineItems(new_child);

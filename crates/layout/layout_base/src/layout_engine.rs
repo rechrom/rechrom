@@ -647,6 +647,11 @@ impl LayoutEngine {
     fn CachedScrollIndexObjects(
         &mut self,
     ) -> Option<(Arc<Vec<*mut LayoutObject>>, Arc<Vec<*mut LayoutObject>>)> {
+        // An index built before an object left the tree names destroyed
+        // objects: drop it so the scroll index walks the live tree instead.
+        if let Some(tree) = self.tree_.as_mut() {
+            self.boundary_cache_.ValidateTopology(tree.RootMut());
+        }
         EnsureBoundaryStyleIndices(&mut self.boundary_cache_);
         (!self.boundary_cache_.source_objects.is_empty()).then(|| {
             (

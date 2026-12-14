@@ -212,6 +212,17 @@ pub struct LayoutView {
     // PaintLayerScrollableArea (LocalFrameView::LayoutViewport). Identity
     // only; the node itself is read through the lease.
     document_element_: Cell<Option<dom_node::Node>>,
+    // Rechrom-only: bumped by LayoutObjectChildList whenever an object is
+    // inserted into or removed from this view's tree (and so before any
+    // rooted object is destroyed: LayoutObject::WillBeDestroyed -> Remove()).
+    // Chromium has no document-order object index; per-object lists it does
+    // keep on LocalFrameView drop their entry in WillBeDestroyed /
+    // WillBeRemovedFromTree (layout_object.cc:4072-4126,4199-4235). The
+    // layout boundary cache keys its LayoutObject index on this version, so a
+    // removal it was not told about (anonymous wrapper cleanup on SetStyle,
+    // UpdateFromElement, child normalization) rebuilds the index from the
+    // live tree instead of reading a destroyed object.
+    layout_tree_topology_version_: Cell<u64>,
 }
 
 // cpp: layoutng/internal/layout_view.h:437-442
@@ -283,6 +294,7 @@ impl LayoutView {
             background_attachment_fixed_objects_: Default::default(),
             scroll_event_queue_: Default::default(),
             document_element_: Cell::new(None),
+            layout_tree_topology_version_: Cell::new(0),
         };
         view.SetRuntimeClass(super::layout_object::LayoutObjectClass::View);
         view.SetInline(false);
@@ -295,6 +307,19 @@ impl LayoutView {
         view.SetIsEffectiveRootScroller(true);
         view.SetIsGlobalRootScroller(true);
         view
+    }
+
+    /// Rechrom-only: the version of this view's object topology (see
+    /// `layout_tree_topology_version_`).
+    pub fn LayoutTreeTopologyVersion(&self) -> u64 {
+        self.layout_tree_topology_version_.get()
+    }
+
+    /// Rechrom-only: an object was inserted into or removed from this view's
+    /// tree (LayoutObjectChildList::InsertChildNode / RemoveChildNode).
+    pub fn DidChangeLayoutTreeTopology(&self) {
+        self.layout_tree_topology_version_
+            .set(self.layout_tree_topology_version_.get().wrapping_add(1));
     }
 
     /// Record Document::documentElement() for this attach (see

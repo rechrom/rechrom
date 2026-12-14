@@ -43,9 +43,36 @@ pub struct LayoutBoundaryCache {
     /// `style_sources` / `sticky_objects` predate a compatible style
     /// replacement and must be rebuilt before their next read.
     pub(crate) style_indices_stale: bool,
+    /// The LayoutView topology version `objects` was indexed at
+    /// (LayoutView::LayoutTreeTopologyVersion).
+    pub(crate) topology_version: u64,
+}
+
+/// The topology version of the LayoutView rooting `root`'s tree, or 0 for a
+/// tree without a LayoutView root.
+pub(crate) fn LayoutTreeTopologyVersion(root: &LayoutObject) -> u64 {
+    let view = root.View();
+    unsafe { view.as_ref() }.map_or(0, |view| view.LayoutTreeTopologyVersion())
 }
 
 impl LayoutBoundaryCache {
+    /// Drop the LayoutObject index when the live tree gained or lost an
+    /// object since it was built. Removals that did not come through a
+    /// LayoutTreeBuilder transaction (anonymous wrapper cleanup on SetStyle,
+    /// UpdateFromElement, child normalization) never call ClearTopology;
+    /// without this check the index keeps the destroyed objects' addresses
+    /// and the next publication reads freed memory. Chromium has no such
+    /// index; its per-object lists drop an object in
+    /// LayoutObject::WillBeDestroyed (layout_object.cc:4072-4126).
+    pub(crate) fn ValidateTopology(&mut self, root: &LayoutObject) {
+        if self.objects.is_empty() {
+            return;
+        }
+        if self.topology_version != LayoutTreeTopologyVersion(root) {
+            self.ClearTopology();
+        }
+    }
+
     /// A LayoutTreeBuilder transaction (insert, remove, reattach) changes the
     /// document-order object graph, so every index keyed by LayoutObject or
     /// ComputedStyle address is dropped. Chromium does not discard the

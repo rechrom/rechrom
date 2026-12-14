@@ -46,7 +46,9 @@ pub(super) fn install_layout_result_paint_state(
     // FragmentData, as Chromium's FragmentData does
     // (core/paint/fragment_data.h), so nothing is seeded or moved.
     let retained_paint_state = !result_changed && cache.fragment_paint_state.is_some();
-    // A topology mutation cleared the object index.
+    // A topology mutation cleared the object index; so does an object
+    // inserted or removed outside a LayoutTreeBuilder transaction.
+    cache.ValidateTopology(root);
     let objects_rebuilt = cache.objects.is_empty();
     if objects_rebuilt {
         let _phase = crate::layout_commit::fragment_trace::span(

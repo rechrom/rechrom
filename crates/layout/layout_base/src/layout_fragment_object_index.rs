@@ -18,10 +18,12 @@ pub(crate) fn ensure_layout_boundary_object_index(
     root: &mut LayoutObject,
     cache: &mut LayoutBoundaryCache,
 ) {
+    cache.ValidateTopology(root);
     if !cache.objects.is_empty() {
         return;
     }
 
+    cache.topology_version = crate::layout_boundary_support::LayoutTreeTopologyVersion(root);
     let mut logical_order = 0;
     let mut source_objects = Vec::new();
     let mut sticky_objects = Vec::new();
