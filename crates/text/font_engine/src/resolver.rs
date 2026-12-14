@@ -194,6 +194,12 @@ impl<'a> FontRequest<'a> {
 
 // CSS family matching uses Unicode default case folding, like the Style-owned
 // feature-values registry. Keep the common ASCII case allocation-free.
+/// The user's preferred standard font (`-webkit-standard`, Settings'
+/// standard font family). Style expresses the standard setting as the
+/// generic serif family (style_builder.rs SetInitialStandardFontFamily), and
+/// the font host resolves it to the platform default.
+pub(crate) const STANDARD_FONT_FAMILY: &str = "serif";
+
 pub fn EqualFamilyName(left: &str, right: &str) -> bool {
     if left.is_ascii() && right.is_ascii() {
         return left.eq_ignore_ascii_case(right);
@@ -1091,6 +1097,13 @@ fn OrderFontFaces(
     };
     for family in request.families {
         append_best_face(family, Some(family), &mut order, &mut selected);
+    }
+    // cpp: font_fallback_list.cc FontFallbackList::GetFontData. Once every
+    // family is scanned the user's preferred standard font
+    // (-webkit-standard) is the next font of the group: the primary font when
+    // no listed family matched, and the first fallback otherwise.
+    if !request.families.is_empty() {
+        append_best_face(STANDARD_FONT_FAMILY, None, &mut order, &mut selected);
     }
     if request.families.is_empty() && !faces[0].family.is_empty() {
         append_best_face(&faces[0].family, None, &mut order, &mut selected);
