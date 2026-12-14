@@ -859,7 +859,12 @@ swap/present are host responsibilities.
 - **`raster`**: input is raster work selected by Compositor (moved, records
   shared by `Arc`); output is raster resources and typed completions. Owns the
   backend-neutral raster-command vocabulary, Skia replay (typefaces through
-  CoreText on Apple, Fontations elsewhere) and tile pixel resources. Never
+  CoreText on Apple, DirectWrite on Windows, Fontations elsewhere; on
+  Windows the CBDT/CBLC, COLRv1, sbix, CFF2 and avar2 faces Blink's
+  WebFontTypefaceFactory sends to Fontations use Fontations too) and tile
+  pixel resources. Text gamma, contrast and LCD order reach every raster
+  surface's SkSurfaceProps from the embedding's `FontRenderSettings`
+  (skia::LegacyDisplayGlobals). Never
   owns layerization, layers, tilings, tile priority, activation, DOM, Style,
   Layout, Paint, Page, Viz or the native window. Among cc packages it names
   only `cc_raster` (the interfaces it implements) and `cc_paint` (the records

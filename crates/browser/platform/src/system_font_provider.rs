@@ -56,13 +56,30 @@ pub fn PlatformSystemFontSettings() -> &'static font_engine::system::SystemFontS
 }
 
 /// FontPlatformData::QuerySystemForRenderStyle's inputs
-/// (font_platform_data_win.cc:80-102) as Raster's font render setting.
+/// (font_platform_data_win.cc:80-102) as Raster's font render setting, with
+/// the LCD order, text contrast and gamma WebViewImpl hands
+/// skia::LegacyDisplayGlobals (web_view_impl.cc:3649-3652). Off Windows the
+/// latter keep Skia's compiled defaults, as Chromium's renderer preferences do
+/// there (gfx::FontRenderParams defaults, font_render_params.h:73-78).
 pub fn PlatformFontRenderSettings() -> raster::FontRenderSettings {
     let settings = PlatformSystemFontSettings();
-    raster::FontRenderSettings {
+    #[allow(unused_mut)]
+    let mut render = raster::FontRenderSettings {
         antialiased_text_enabled: settings.AntialiasedTextEnabled(),
         lcd_text_enabled: settings.LcdTextEnabled(),
+        ..raster::FontRenderSettings::default()
+    };
+    #[cfg(target_os = "windows")]
+    {
+        static TEXT: std::sync::OnceLock<windows::TextRenderParams> = std::sync::OnceLock::new();
+        let text = TEXT.get_or_init(windows::QueryTextRenderParams);
+        render.lcd_bgr_order = text.lcd_bgr_order;
+        if let Some((contrast, gamma)) = text.contrast_and_gamma {
+            render.text_contrast = contrast;
+            render.text_gamma = gamma;
+        }
     }
+    render
 }
 
 #[derive(Clone, Debug, PartialEq)]

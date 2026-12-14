@@ -3,7 +3,8 @@
 //! fallback as Chromium's FontCache::GetDWriteFallbackFamily uses it
 //! (font_cache_skia_win.cc, Chromium 6c1d401f). Only platform metadata is
 //! queried here: the installed file and face index are opened separately by
-//! OpenFace and rendered by the Fontations typeface.
+//! OpenFace and rendered by Skia's DirectWrite typeface in Raster
+//! (skia src/ports/SkTypeface_win_dw.rs).
 //!
 //! The system menu/small-caption/status fonts are read as ui/gfx/win/
 //! system_fonts_win.cc does into the typed SystemFontSettings, the renderer
@@ -1056,7 +1057,7 @@ pub(super) fn QuerySystemFontSettings() -> font_engine::system::SystemFontSettin
         // from gfx::GetFontRenderParams, applied by WebViewImpl.
         let params = QueryFontRenderParams();
         settings.antialiased_text_enabled = params.antialiasing;
-        settings.lcd_text_enabled = params.subpixel_rendering;
+        settings.lcd_text_enabled = params.subpixel_rendering != SubpixelRendering::None;
         // FontCache's EnsureMinimumFontHeightIfNeeded reads GetACP in the
         // renderer; FontEngine makes no platform query, so it travels here.
         settings.ansi_code_page = GetACP();
@@ -1097,7 +1098,7 @@ pub(super) fn QuerySystemFontSettings() -> font_engine::system::SystemFontSettin
     settings
 }
 
-// --- ui/gfx/font_render_params_win.cc ---------------------------------------
+// --- ui/gfx/font_render_params_win.cc, ui/gfx/font_util_win.cc ---------------
 
 const SPI_GETFONTSMOOTHING: u32 = 0x004a;
 const SPI_GETFONTSMOOTHINGTYPE: u32 = 0x200a;
@@ -1106,16 +1107,141 @@ const FE_FONTSMOOTHINGCLEARTYPE: u32 = 0x0002;
 const FE_FONTSMOOTHINGORIENTATIONBGR: u32 = 0x0000;
 const FE_FONTSMOOTHINGORIENTATIONRGB: u32 = 0x0001;
 
+/// gfx::FontRenderParams::SubpixelRendering on Windows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SubpixelRendering {
+    None,
+    Rgb,
+    Bgr,
+}
+
 struct FontRenderParams {
     antialiasing: bool,
-    /// subpixel_rendering != SUBPIXEL_RENDERING_NONE.
-    subpixel_rendering: bool,
+    subpixel_rendering: SubpixelRendering,
+}
+
+#[repr(C)]
+struct DISPLAY_DEVICEW {
+    cb: u32,
+    DeviceName: [u16; 32],
+    DeviceString: [u16; 128],
+    StateFlags: u32,
+    DeviceID: [u16; 128],
+    DeviceKey: [u16; 128],
+}
+const DISPLAY_DEVICE_PRIMARY_DEVICE: u32 = 0x0000_0004;
+const HKEY_CURRENT_USER: isize = 0x8000_0001_u32 as i32 as isize;
+const KEY_READ: u32 = 0x0002_0019;
+const RRF_RT_REG_DWORD: u32 = 0x0000_0010;
+
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn EnumDisplayDevicesW(
+        device: PCWSTR,
+        index: u32,
+        display_device: *mut DISPLAY_DEVICEW,
+        flags: u32,
+    ) -> BOOL;
+}
+
+#[link(name = "advapi32")]
+unsafe extern "system" {
+    fn RegOpenKeyExW(
+        key: isize,
+        sub_key: PCWSTR,
+        options: u32,
+        sam_desired: u32,
+        result: *mut isize,
+    ) -> i32;
+    fn RegGetValueW(
+        key: isize,
+        sub_key: PCWSTR,
+        value: PCWSTR,
+        flags: u32,
+        kind: *mut u32,
+        data: *mut c_void,
+        data_size: *mut u32,
+    ) -> i32;
+    fn RegCloseKey(key: isize) -> i32;
+}
+
+/// An open HKEY (base::win::RegKey), closed on drop.
+struct RegKey(isize);
+
+impl RegKey {
+    fn ReadValueDW(&self, name: &str) -> Option<u32> {
+        let name = wide(name);
+        let mut value = 0u32;
+        let mut size = std::mem::size_of::<u32>() as u32;
+        let status = unsafe {
+            RegGetValueW(
+                self.0,
+                std::ptr::null(),
+                name.as_ptr(),
+                RRF_RT_REG_DWORD,
+                std::ptr::null_mut(),
+                (&mut value as *mut u32).cast(),
+                &mut size,
+            )
+        };
+        (status == 0).then_some(value)
+    }
+}
+
+impl Drop for RegKey {
+    fn drop(&mut self) {
+        unsafe {
+            RegCloseKey(self.0);
+        }
+    }
+}
+
+// Source: ui/gfx/font_util_win.cc:55-70 (FontUtilWin::GetTextSettingsRegistryKey):
+// HKCU\SOFTWARE\Microsoft\Avalon.Graphics\<primary display device base name>.
+fn GetTextSettingsRegistryKey() -> Option<RegKey> {
+    unsafe {
+        let mut display_device: DISPLAY_DEVICEW = std::mem::zeroed();
+        display_device.cb = std::mem::size_of::<DISPLAY_DEVICEW>() as u32;
+        let mut index = 0;
+        while EnumDisplayDevicesW(std::ptr::null(), index, &mut display_device, 0) != 0 {
+            index += 1;
+            // TODO(scottmg): We only support the primary device currently.
+            if display_device.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE == 0 {
+                continue;
+            }
+            let length = display_device
+                .DeviceName
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(display_device.DeviceName.len());
+            let name = String::from_utf16_lossy(&display_device.DeviceName[..length]);
+            // base::FilePath::BaseName of "\\.\DISPLAY1".
+            let trimmed = name.rsplit(['\\', '/']).next().unwrap_or(&name);
+            let path = wide(&format!("SOFTWARE\\Microsoft\\Avalon.Graphics\\{trimmed}"));
+            let mut key = 0isize;
+            if RegOpenKeyExW(HKEY_CURRENT_USER, path.as_ptr(), 0, KEY_READ, &mut key) == 0 {
+                return Some(RegKey(key));
+            }
+            return None;
+        }
+    }
+    None
 }
 
 // Source: font_render_params_win.cc:31-61 (GetSubpixelRenderingGeometry).
-// The per-display Avalon.Graphics PixelStructure registry override that
-// precedes the system orientation is not read.
-unsafe fn GetSubpixelRenderingGeometry() -> bool {
+unsafe fn GetSubpixelRenderingGeometry() -> SubpixelRendering {
+    if let Some(key) = GetTextSettingsRegistryKey() {
+        if let Some(pixel_structure) = key.ReadValueDW("PixelStructure") {
+            return match pixel_structure {
+                0 => SubpixelRendering::None,
+                1 => SubpixelRendering::Rgb,
+                2 => SubpixelRendering::Bgr,
+                // TODO(kschmi): Determine usage of this fallback and remove if it's not
+                // hit.
+                _ => SubpixelRendering::None,
+            };
+        }
+    }
     let mut structure = 0u32;
     unsafe {
         if SystemParametersInfoW(
@@ -1125,21 +1251,22 @@ unsafe fn GetSubpixelRenderingGeometry() -> bool {
             0,
         ) != 0
         {
-            return matches!(
-                structure,
-                FE_FONTSMOOTHINGORIENTATIONRGB | FE_FONTSMOOTHINGORIENTATIONBGR
-            );
+            match structure {
+                FE_FONTSMOOTHINGORIENTATIONRGB => return SubpixelRendering::Rgb,
+                FE_FONTSMOOTHINGORIENTATIONBGR => return SubpixelRendering::Bgr,
+                _ => {}
+            }
         }
     }
     // No explicit ClearType settings, default to none.
-    false
+    SubpixelRendering::None
 }
 
 // Source: font_render_params_win.cc:74-97 (CachedFontRenderParams::GetParams).
 unsafe fn QueryFontRenderParams() -> FontRenderParams {
     let mut params = FontRenderParams {
         antialiasing: false,
-        subpixel_rendering: false,
+        subpixel_rendering: SubpixelRendering::None,
     };
     unsafe {
         let mut enabled: BOOL = 0;
@@ -1157,6 +1284,43 @@ unsafe fn QueryFontRenderParams() -> FontRenderParams {
         }
     }
     params
+}
+
+/// The renderer preferences skia::LegacyDisplayGlobals::SetCachedParams
+/// receives on Windows (font_render_params_win.cc:98-109): the LCD subpixel
+/// order and, under the default-enabled kUseGammaContrastRegistrySettings,
+/// the text contrast and gamma of FontUtilWin::GetTextParameters
+/// (font_util_win.cc:25-52). Contrast and gamma come from DirectWrite's
+/// default IDWriteRenderingParams only when the Avalon.Graphics registry key
+/// exists; otherwise they stay Skia's compiled defaults (None here).
+pub(super) struct TextRenderParams {
+    pub lcd_bgr_order: bool,
+    pub contrast_and_gamma: Option<(f32, f32)>,
+}
+
+pub(super) fn QueryTextRenderParams() -> TextRenderParams {
+    let lcd_bgr_order = unsafe { QueryFontRenderParams() }.subpixel_rendering == SubpixelRendering::Bgr;
+    let contrast_and_gamma = GetTextSettingsRegistryKey().and_then(|_key| unsafe {
+        let mut factory = std::ptr::null_mut();
+        if DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, &IID_IDWriteFactory2, &mut factory) < 0 {
+            return None;
+        }
+        let factory = Com::new(factory)?;
+        // IDWriteFactory::CreateRenderingParams (dwrite.h vtable slot 10).
+        let create_rendering_params: MethodOut = factory.slot(10);
+        let params = factory.out(|out| create_rendering_params(factory.0, out))?;
+        let get_gamma: Method0<f32> = params.slot(3);
+        let get_enhanced_contrast: Method0<f32> = params.slot(4);
+        // SkSurfaceProps contrast [0, 1] and gamma [0, 4) (FontUtilWin::
+        // ClampContrast / ClampGamma).
+        let contrast = get_enhanced_contrast(params.0).clamp(0.0, 1.0);
+        let gamma = get_gamma(params.0).clamp(0.0, 4.0 - f32::EPSILON);
+        Some((contrast, gamma))
+    });
+    TextRenderParams {
+        lcd_bgr_order,
+        contrast_and_gamma,
+    }
 }
 
 #[cfg(test)]

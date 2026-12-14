@@ -219,6 +219,12 @@ pub mod src {
         pub mod SkScalerContext_mac_ct;
         #[cfg(target_vendor = "apple")]
         pub mod SkTypeface_mac_ct;
+        // Skia's Windows font port: the DirectWrite typeface and scaler
+        // Chromium rasterizes Windows text with.
+        #[cfg(windows)]
+        pub mod SkScalerContext_win_dw;
+        #[cfg(windows)]
+        pub mod SkTypeface_win_dw;
     }
     pub mod sksl {
         pub mod codegen {
@@ -779,6 +785,13 @@ pub mod src {
             pub mod SkCTFont;
             pub mod SkCTFontCreateExactCopy;
             pub mod SkUniqueCFRef;
+        }
+        #[cfg(windows)]
+        pub mod win {
+            pub mod SkDWrite;
+            pub mod SkDWriteFontFileStream;
+            pub mod SkDWriteGeometrySink;
+            pub mod SkTScopedComPtr;
         }
         pub mod SkDashPath;
         pub mod SkDashPathPriv;
