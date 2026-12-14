@@ -51,6 +51,20 @@ pub enum PaintMutation {
     /// immediately before that Update, with the retained-geometry proof in
     /// hand (Layout's ScrollLayoutUpdate::RetainedGeometry).
     ScrollOffsetChanged,
+    /// The same PaintLayerScrollableArea::UpdateScrollOffset for an offset
+    /// cc already applied: LayerTreeHost::ApplyCompositorChanges ->
+    /// ScrollableArea::SetScrollOffset(kCompositor), which also marks the
+    /// paint properties (paint_layer_scrollable_area.cc:447-449). `scrollers`
+    /// are the DOM node ids of the areas whose offsets cc moved. The next
+    /// `PaintEngine::Update` updates only their ScrollTranslation nodes in
+    /// place (PaintPropertyTreeBuilder::UpdateScrollTranslation, then
+    /// DirectlyUpdateScrollOffsetTransform, paint_property_tree_builder.cc:
+    /// 3769-3828): the scroll invalidates no paint
+    /// (InvalidatePaintForScrollOffsetChange is a no-op for composited
+    /// scrolling), so no retained-coverage proof and no walk runs. When the
+    /// direct update cannot bind an area it falls back to
+    /// `ScrollOffsetChanged`'s path.
+    CompositorScrollOffsetChanged { scrollers: Vec<u64> },
     /// VisualViewport setters mark needs_paint_property_update_ (core/frame/visual_viewport.cc:409,436,614,633,654);
     /// PrePaint pulls it (visual_viewport.cc:145). Replaces SetVisualViewportState.
     VisualViewportChanged(paint_artifact::PaintVisualViewportState),

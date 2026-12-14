@@ -275,9 +275,16 @@ impl PageState {
         // UpdateScrollOffset marks the paint properties for every scroll
         // type (paint_layer_scrollable_area.cc:447-449), and main-thread
         // readers of the property trees (hit testing, GeometryMapper) see
-        // the new offset only after PrePaint applied it.
-        let _ = compositor_owned;
-        let _consumed_by_paint = self.ApplyPaintMutation(paint::PaintMutation::ScrollOffsetChanged);
+        // the new offset only after PrePaint applied it. A composited scroll
+        // invalidates no paint, so Paint updates only those translations
+        // (DirectlyUpdateScrollOffsetTransform); a main-thread offset may
+        // need the retained-coverage repaint proof.
+        let mutation = if compositor_owned {
+            paint::PaintMutation::CompositorScrollOffsetChanged { scrollers }
+        } else {
+            paint::PaintMutation::ScrollOffsetChanged
+        };
+        let _consumed_by_paint = self.ApplyPaintMutation(mutation);
     }
 
     /// `doc`'s resident layout result is current for `purpose`: still

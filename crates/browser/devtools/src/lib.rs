@@ -1143,7 +1143,9 @@ pub fn analyze_snapshot(snapshot: &Snapshot) -> Value {
                 && span.fields.get("scroll_records_reused") == Some(&1.0))
                 || (matches!(
                     span.name.as_str(),
-                    "Page.ApplyPendingScrollUpdates" | "PaintEngine.TryUpdateScrollProperties"
+                    "Page.ApplyPendingScrollUpdates"
+                        | "PaintEngine.TryUpdateScrollProperties"
+                        | "PaintEngine.DirectlyUpdateCompositorScrollOffsets"
                 ) && span.fields.get("records_reused") == Some(&1.0));
         }
         if span.incomplete {

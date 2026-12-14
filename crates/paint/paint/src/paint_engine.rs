@@ -1065,6 +1065,10 @@ pub struct PaintEngine {
     /// direct scroll-translation update (paint_property_tree_builder.cc:
     /// 3769-3828). Consumed by that Update.
     scroll_offset_changed: bool,
+    /// `PaintMutation::CompositorScrollOffsetChanged`: the scrollers whose
+    /// offsets cc already applied. The next Update updates their scroll
+    /// translations directly. Consumed by that Update.
+    compositor_scrollers: Vec<u64>,
     /// LocalFrameView's base background facts
     /// (`PaintMutation::SetBaseBackgroundColor`) applied to the document
     /// resources each recording publishes.
@@ -1479,6 +1483,7 @@ impl PaintEngine {
             .take()
             .filter(|prepared| prepared.source.PtrEq(&layout.PaintLease()));
         let scroll_offset_changed = std::mem::take(&mut self.scroll_offset_changed);
+        let compositor_scrollers = std::mem::take(&mut self.compositor_scrollers);
         match until {
             Until::PrePaint => {
                 // A read barrier: the walk is not retained for a Paint.
@@ -1493,6 +1498,7 @@ impl PaintEngine {
                     document,
                     retained,
                     scroll_offset_changed,
+                    &compositor_scrollers,
                     true,
                     &mut result,
                 );
@@ -1509,6 +1515,7 @@ impl PaintEngine {
                         document,
                         retained,
                         scroll_offset_changed,
+                        &compositor_scrollers,
                         false,
                         &mut result,
                     );
@@ -1593,9 +1600,25 @@ impl PaintEngine {
         document: Option<canvas::CanvasDocumentIdentity>,
         retained: Option<PreparedPrePaint>,
         scroll_offset_changed: bool,
+        compositor_scrollers: &[u64],
         holds_cycle: bool,
         result: &mut PaintUpdateResult,
     ) -> bool {
+        // An offset cc already applied: PrePaint's UpdateScrollTranslation
+        // updates the ScrollTranslation in place and
+        // DirectlyUpdateScrollOffsetTransform finds cc's value current
+        // (paint_property_tree_builder.cc:3769-3828); a composited scroll
+        // invalidates no paint, so nothing is recorded. A main-thread offset
+        // pending in the same update takes the retained path below, which
+        // also covers these scrollers.
+        if !scroll_offset_changed && !compositor_scrollers.is_empty() {
+            let update = self.DirectlyUpdateCompositorScrollOffsets(layout, compositor_scrollers);
+            if update.is_ok() {
+                result.scroll_update = Some(update);
+                return false;
+            }
+        }
+        let scroll_offset_changed = scroll_offset_changed || !compositor_scrollers.is_empty();
         if scroll_offset_changed {
             // A scroll offset marks paint properties dirty
             // (PaintLayerScrollableArea::UpdateScrollOffset,
@@ -1807,6 +1830,55 @@ impl PaintEngine {
         result
     }
 
+    /// The scroll-translation update of offsets cc already applied
+    /// (`PaintMutation::CompositorScrollOffsetChanged`). Chromium's
+    /// PaintLayerScrollableArea::UpdateScrollOffset marks the box for a paint
+    /// property update for every scroll type (paint_layer_scrollable_area.cc:
+    /// 447-449) and, for composited scrolling, invalidates no paint; PrePaint
+    /// then rewrites the ScrollTranslation in place and
+    /// DirectlyUpdateScrollOffsetTransform keeps PaintArtifactCompositor off
+    /// the full update (paint_property_tree_builder.cc:3769-3828). Each
+    /// scroller's ScrollTranslation is reached in O(1) through its own box
+    /// (PaintLayerScrollableArea::FromNode); no fragment is walked, no
+    /// retained coverage is captured and nothing is recorded. A rejection
+    /// changes nothing.
+    fn DirectlyUpdateCompositorScrollOffsets(
+        &mut self,
+        layout_output: &layout::result::LayoutPaintOutput<'_>,
+        scrollers: &[u64],
+    ) -> Result<
+        crate::scroll_paint_update::ScrollPropertyUpdate,
+        crate::scroll_paint_update::ScrollPaintInvalidation,
+    > {
+        let mut trace = browser_tracing::span("paint", "PaintEngine.DirectlyUpdateCompositorScrollOffsets");
+        trace.set("scrollers", scrollers.len() as f64);
+        if self.persistent_data.GetPaintArtifact().is_none() {
+            trace.set("updated", 0.0);
+            return Err(crate::scroll_paint_update::ScrollPaintInvalidation::MissingCoverage);
+        }
+        let result = crate::scroll_paint_update::DirectlyUpdateCompositorScrollTranslations(
+            layout_output,
+            scrollers,
+            &mut self.pre_paint,
+        );
+        trace.set("updated", result.is_ok() as u8 as f64);
+        trace.set("records_reused", result.is_ok() as u8 as f64);
+        if result.is_ok() {
+            let generation = self.pre_paint.property_node_store.CompositorUpdateGeneration();
+            let cause = self.pre_paint.property_node_store.CompositorUpdateCause();
+            if let Some(artifact) = self
+                .persistent_data
+                .GetPaintArtifactMut()
+                .filter(|artifact| artifact.property_tree_update_generation != generation)
+            {
+                let artifact = Arc::make_mut(artifact);
+                artifact.property_tree_update_generation = generation;
+                artifact.property_tree_update_cause = cause;
+            }
+        }
+        result
+    }
+
     /// End of the PaintController cycle: complete client validation and
     /// publish an immutable output (PaintController::~PaintController /
     /// CommitNewDisplayItems, paint_controller.cc:127-143;
@@ -2008,6 +2080,17 @@ impl PaintEngine {
                 // scroll translation for update; the next Update applies it
                 // directly before any walk.
                 self.scroll_offset_changed = true;
+                LifecycleInvalidation::PAINT
+            }
+            PaintMutation::CompositorScrollOffsetChanged { scrollers } => {
+                // The same SetNeedsPaintPropertyUpdate for an offset cc
+                // already applied; the next Update updates the translations
+                // directly.
+                for scroller in scrollers {
+                    if !self.compositor_scrollers.contains(&scroller) {
+                        self.compositor_scrollers.push(scroller);
+                    }
+                }
                 LifecycleInvalidation::PAINT
             }
             PaintMutation::VisualViewportChanged(state) => {

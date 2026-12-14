@@ -973,6 +973,66 @@ fn state_cache_key(state: &PropertyTreeState) -> (usize, usize, usize) {
     )
 }
 
+/// PaintPropertyTreeBuilder::UpdateScrollTranslation for scroll offsets cc
+/// already applied (paint_property_tree_builder.cc:3769-3828): each
+/// scroller's existing ScrollTranslation takes the offset Layout's
+/// ScrollableArea holds, in place (Chromium `Node::Update`), so main-thread
+/// readers (hit testing, GeometryMapper) map through it. A composited scroll
+/// invalidates no paint (PaintLayerScrollableArea::
+/// InvalidatePaintForScrollOffsetChange), so no coverage is proved and
+/// nothing is recorded.
+///
+/// Rejected, changing nothing, when an area has no ScrollTranslation slot
+/// (the ordinary walk creates it) or when the property tree carries a
+/// StickyTranslation: Chromium's InvalidatePaintForStickyDescendants
+/// (paint_layer_scrollable_area.cc:2417-2440) marks the sticky descendants
+/// for a PrePaint visit, which the retained path performs.
+pub fn DirectlyUpdateCompositorScrollTranslations(
+    layout: &layout::result::LayoutPaintOutput<'_>,
+    scrollers: &[u64],
+    prepaint: &mut PrePaintTreeWalk,
+) -> Result<ScrollPropertyUpdate, ScrollPaintInvalidation> {
+    use ScrollPaintInvalidation::*;
+    let store = &prepaint.property_node_store;
+    let sticky = store.sticky_offsets();
+    if !sticky.is_empty() {
+        return Err(PropertyChanged);
+    }
+    let mut offsets = store.scroll_offsets();
+    let mut changed = false;
+    for &scroller in scrollers {
+        // GetScrollerObjectForNode: the document element's area is the
+        // LayoutView's.
+        let Some(cursor) = layout.ScrollerPaintCursor(scroller) else {
+            return Err(FragmentChanged);
+        };
+        let f = cursor.PaintData();
+        let owner = PaintPropertyOwner::Fragment {
+            client: f.paint.DisplayItemClientId(),
+            fragment: f.ViewDisplayItemFragment(),
+        };
+        let Some(slot) = offsets.get_mut(&owner) else {
+            return Err(PropertyChanged);
+        };
+        // The value the retained path binds to the same slot
+        // (collect_current_fragments).
+        let position = f
+            .ViewScrollContainer()
+            .map_or(f.paint.ScrollOffset(), |scroll| scroll.scroll_position);
+        changed |= *slot != position;
+        *slot = position;
+    }
+    if !changed {
+        return Ok(ScrollPropertyUpdate::default());
+    }
+    let updates = store
+        .retained_scroll_update(&offsets, &sticky)
+        .ok_or(PropertyChanged)?;
+    let store = &mut prepaint.property_node_store;
+    paint_artifact::property_cell::with_writer(|writer| store.ApplyRetainedScrollUpdate(writer, &updates));
+    Ok(ScrollPropertyUpdate::default())
+}
+
 /// Retained records require the source unchanged-layout proof and prove
 /// current coverage and real property/scrollbar semantics before publication.
 /// Rejection leaves the artifact untouched and requests ordinary paint.
