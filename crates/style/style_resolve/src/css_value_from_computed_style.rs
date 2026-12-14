@@ -57,8 +57,12 @@ fn List(items: Vec<Rc<Value>>) -> Rc<Value> {
 /// carries what those longhands read from it, in CSS px already divided by
 /// EffectiveZoom. `None` / an absent field is Blink's null layout object
 /// (or a non-box one).
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct ComputedStyleLayoutObject {
+    /// LayoutGrid::TrackSizesForComputedStyle of a laid-out grid
+    /// container: columns, rows.
+    pub grid_column_tracks: Option<Vec<f64>>,
+    pub grid_row_tracks: Option<Vec<f64>>,
     /// ComputedStyleUtils::UsedBoxSize, computed_style_utils.cc:2360-2391:
     /// width, height.
     pub used_size: Option<[f64; 2]>,
@@ -690,6 +694,45 @@ fn BoxModelValue(
                 return Err(ComputedStyleValueError::UnsupportedProperty(property));
             }
             utils::ZoomAdjustedPixelValueForLength(length, style)
+        }
+        // GridTemplateColumns/Rows::CSSValueFromComputedStyleInternal;
+        // computed_style_utils.cc:2121-2246 ValueForGridTrackList. A grid
+        // container's resolved value is its used track sizes in px. The
+        // named-line collectors, subgrid listing and the computed-value
+        // serialization are not translated yet: those stay unsupported.
+        P::kGridTemplateColumns | P::kGridTemplateRows => {
+            let columns = property == P::kGridTemplateColumns;
+            let computed = if columns {
+                style.GridTemplateColumns()
+            } else {
+                style.GridTemplateRows()
+            };
+            let container_tracks = layout_object.and_then(|object| {
+                if columns {
+                    object.grid_column_tracks.as_ref()
+                } else {
+                    object.grid_row_tracks.as_ref()
+                }
+            });
+            let track_list = computed.GetTrackList();
+            if computed.IsSubgriddedAxis() {
+                return Err(ComputedStyleValueError::UnsupportedProperty(property));
+            }
+            let is_track_list_empty = track_list.RepeaterCount() == 0
+                && container_tracks.is_none_or(|tracks| tracks.is_empty());
+            if is_track_list_empty || track_list.HasIntrinsicSizedRepeater() {
+                Ident(V::kNone)
+            } else {
+                match container_tracks {
+                    Some(tracks)
+                        if computed.GetOrderedNamedGridLines().empty()
+                            && computed.GetOrderedAutoRepeatNamedGridLines().empty() =>
+                    {
+                        List(tracks.iter().map(|&size| UnzoomedPixels(size)).collect())
+                    }
+                    _ => return Err(ComputedStyleValueError::UnsupportedProperty(property)),
+                }
+            }
         }
         // longhands_custom.cc:12710-12720.
         P::kZIndex => {

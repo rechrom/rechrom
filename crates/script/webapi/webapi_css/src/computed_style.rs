@@ -67,7 +67,7 @@ pub fn GetPropertyValue(
         return empty();
     };
     let facts = CSSComputedStyleDeclaration::LayoutObjectFactsFor(id);
-    let layout_dependent = facts.used_size || facts.margin || facts.padding;
+    let layout_dependent = facts.Any();
     trace.set("layout_dependent", layout_dependent as u8 as f64);
     // GetPropertyCSSValue updates style and any required layout before
     // borrowing the current computed style. No document borrow may survive
@@ -121,6 +121,17 @@ pub fn GetPropertyValue(
             if facts.padding {
                 object.padding_outsets =
                     sides(["paddingTop", "paddingRight", "paddingBottom", "paddingLeft"]);
+            }
+            // LayoutGrid::TrackSizesForComputedStyle, one track per read.
+            let mut tracks = |axis: &str| -> Option<Vec<f64>> {
+                let count = read(format!("{axis}Count").as_str())? as usize;
+                (0..count).map(|index| read(format!("{axis}:{index}").as_str())).collect()
+            };
+            if facts.grid_columns {
+                object.grid_column_tracks = tracks("gridColumnTrack");
+            }
+            if facts.grid_rows {
+                object.grid_row_tracks = tracks("gridRowTrack");
             }
             layout_object = Some(object);
         }

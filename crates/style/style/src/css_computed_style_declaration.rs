@@ -146,6 +146,10 @@ impl<'a> CSSComputedStyleDeclaration<'a> {
                 | P::kPaddingBlockEnd
                 | P::kPaddingInlineStart
                 | P::kPaddingInlineEnd => facts.padding = true,
+                // GridTemplateColumns/Rows::IsLayoutDependent: a grid
+                // container resolves to its used track sizes.
+                P::kGridTemplateColumns => facts.grid_columns = true,
+                P::kGridTemplateRows => facts.grid_rows = true,
                 _ => {}
             }
         }
@@ -165,6 +169,13 @@ pub struct LayoutObjectFacts {
     pub used_size: bool,
     pub margin: bool,
     pub padding: bool,
+    pub grid_columns: bool,
+    pub grid_rows: bool,
+}
+impl LayoutObjectFacts {
+    pub fn Any(&self) -> bool {
+        self.used_size || self.margin || self.padding || self.grid_columns || self.grid_rows
+    }
 }
 impl CSSComputedStyleDeclaration<'_> {
     pub fn GetFontSizeCSSValuePreferringKeyword(&self) -> Option<Rc<Value>> {

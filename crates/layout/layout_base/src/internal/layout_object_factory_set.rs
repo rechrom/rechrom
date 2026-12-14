@@ -222,6 +222,10 @@ pub struct GridObjectVirtuals {
         &layout_geometry::geometry::logical_rect::LogicalRect,
         &LayoutBox,
     ) -> layout_geometry::geometry::logical_rect::LogicalRect,
+    /// LayoutGrid::TrackSizesForComputedStyle (layout_grid.cc:281-320) for
+    /// columns (`true`) or rows; `None` without grid layout data.
+    pub track_sizes_for_computed_style:
+        fn(*const LayoutObject, bool) -> Option<Vec<foundation::LayoutUnit>>,
 }
 
 // LayoutObject::StitchedRowGapIndex, overridden by LayoutFlexibleBox and

@@ -80,8 +80,20 @@ pub(super) fn metric(node: &LayoutNode<'_>, metric: LayoutMetric) -> Option<f64>
             // Not a LayoutBox: getComputedStyle keeps the computed value.
             ContentWidth | ContentHeight | BorderBoxWidth | BorderBoxHeight | MarginTop
             | MarginRight | MarginBottom | MarginLeft | PaddingTop | PaddingRight
-            | PaddingBottom | PaddingLeft => None,
+            | PaddingBottom | PaddingLeft | GridTrackCount { .. } | GridTrackSize { .. } => None,
             _ => Some(0.),
+        };
+    }
+    // computed_style_utils.cc:2121-2246 ValueForGridTrackList: a grid
+    // container's resolved track list is its used track sizes.
+    if let GridTrackCount { columns } | GridTrackSize { columns, .. } = metric {
+        let sizes = crate::block_virtual_dispatch::GridTrackSizesForComputedStyle(
+            node.object as *const LayoutObject,
+            columns,
+        )?;
+        return match metric {
+            GridTrackSize { index, .. } => sizes.get(index).map(|size| unzoom(size.ToDouble())),
+            _ => Some(sizes.len() as f64),
         };
     }
     let Some(box_) = (unsafe { DynamicTo::<LayoutBox>(node.object as *const _).as_ref() }) else {
@@ -219,7 +231,9 @@ pub(super) fn metric(node: &LayoutNode<'_>, metric: LayoutMetric) -> Option<f64>
                 })
             }),
         MarginTop | MarginRight | MarginBottom | MarginLeft | PaddingTop | PaddingRight
-        | PaddingBottom | PaddingLeft => unreachable!("answered above"),
+        | PaddingBottom | PaddingLeft | GridTrackCount { .. } | GridTrackSize { .. } => {
+            unreachable!("answered above")
+        }
     })
 }
 
