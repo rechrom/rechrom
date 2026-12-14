@@ -316,6 +316,22 @@ impl FrameSelection {
         }
         self.FocusedOrActiveStateChanged();
     }
+    /// Blink's FrameSelection belongs to the LocalFrame and keeps `focused_`
+    /// across navigations (FrameSelection::DidAttachDocument,
+    /// frame_selection.cc, leaves it alone), and the new Document's
+    /// SelectorChecker reads FrameIsFocusedAndActive live (IsFrameFocused,
+    /// selector_checker.cc). Here each Document binds its own FrameSelection
+    /// and StyleEngine, so the Document attached to an already focused frame
+    /// takes the frame's focus and hands the same two values to its
+    /// StyleEngine. FocusController::SetFocusedFrame returns early for the
+    /// same frame (focus_controller.cc:1784-1790), so nothing else would.
+    /// Only the transfer is made: no style/layout update runs at attach.
+    pub fn DidAttachDocumentInFrame(&self, frame_is_focused: bool) {
+        self.focused_.set(frame_is_focused);
+        let effects = self.FocusEffects();
+        let page_active = effects.PageIsActive();
+        effects.PublishFocusState(frame_is_focused && page_active, page_active);
+    }
     pub fn SetSelectionFromNone(&self) {
         let effects = self.FocusEffects();
         effects.DocumentLifecycle().UpdateStyleAndLayout();

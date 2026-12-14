@@ -1114,6 +1114,11 @@ impl PageFrameSelection {
     pub fn PageActivationChanged(&self) {
         self.frame.PageActivationChanged();
     }
+    /// FrameSelection::DidAttachDocumentInFrame: the new Document takes the
+    /// frame's focus state.
+    pub fn DidAttachDocumentInFrame(&self, frame_is_focused: bool) {
+        self.frame.DidAttachDocumentInFrame(frame_is_focused);
+    }
     /// LocalFrame::PositionForPoint borrows this same resident host query
     /// without changing FrameSelection during drag-target updates.
     pub fn CaretSelectionForViewportPoint(&self, point: (i32, i32)) -> Option<DOMSelection> {

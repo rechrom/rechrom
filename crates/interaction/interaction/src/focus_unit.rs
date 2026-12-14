@@ -143,10 +143,20 @@ impl FocusUnit {
         ) {
             return false;
         }
-        if frame == attachment.host.Root() {
-            let controller = page.Controller();
-            if controller.FocusedFrameIncludingRemote().is_none() {
-                controller.SetFocusedFrame(Some(focus_frame), false);
+        let controller = page.Controller();
+        if frame == attachment.host.Root() && controller.FocusedFrameIncludingRemote().is_none() {
+            controller.SetFocusedFrame(Some(focus_frame.clone()), false);
+        }
+        // The frame's FrameSelection keeps its focus across the Document
+        // change (Blink's FrameSelection lives on the LocalFrame); the new
+        // Document's FrameSelection and StyleEngine take it here.
+        let frame_is_focused = controller.IsFocused()
+            && controller
+                .FocusedFrame()
+                .is_some_and(|focused| Rc::ptr_eq(&focused, &focus_frame));
+        if frame_is_focused {
+            if let Some(selection) = interaction.units.editing.FrameSelection() {
+                selection.DidAttachDocumentInFrame(true);
             }
         }
         true
