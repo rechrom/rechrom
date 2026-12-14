@@ -2327,7 +2327,13 @@ impl DocumentQueue {
                 Command::CollectLayoutHeap | Command::CollectJavaScriptHeap => {
                     TaskPriority::Background
                 }
-                Command::Task | Command::Wake | Command::Evaluate { .. } => TaskPriority::Normal,
+                Command::Task | Command::Wake => TaskPriority::Normal,
+                // InspectorTaskRunner::AppendTask (inspector_task_runner.cc)
+                // runs protocol commands as V8 interrupts and on the
+                // kInternalInspector task runner (kHighestPriority): a
+                // DevTools evaluate never waits behind the page's own queued
+                // loading work.
+                Command::Evaluate { .. } => TaskPriority::UserBlocking,
                 _ => TaskPriority::UserBlocking,
             };
             self.post_task(command, priority, None, now);
