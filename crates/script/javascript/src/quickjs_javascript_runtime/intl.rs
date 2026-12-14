@@ -1,8 +1,10 @@
 //! ICU4X-backed Locale service shared with the browser, without OS lookups.
 //! Locale and formatter host services use the same ICU locale data.
 use super::adapter::*;
+use super::IntlEnvironment;
 use icu_locale::{Locale, LocaleExpander};
 mod format;
+mod zone;
 
 fn locale(ctx: &mut Context, _: &Value, args: &[Value], _: i32) -> JsResult<Value> {
     let tag = ctx.to_rust_string(args.first().unwrap_or(&Value::Undefined))?;
@@ -38,7 +40,7 @@ fn locale(ctx: &mut Context, _: &Value, args: &[Value], _: i32) -> JsResult<Valu
     Ok(Value::Object(out))
 }
 
-pub(super) fn install(ctx: &mut Context) -> JsResult<()> {
+pub(super) fn install(ctx: &mut Context, environment: &IntlEnvironment) -> JsResult<()> {
     let service = Value::Object(ctx.new_callback_function(locale, "locale", 2, 0));
     let factory = ctx.eval(r#"(service=>{
         const records=new WeakMap();
@@ -63,5 +65,8 @@ pub(super) fn install(ctx: &mut Context) -> JsResult<()> {
     ctx.define_value(&intl, "Locale", constructor, PropFlags::C_W);
     let global = ctx.global();
     ctx.define_value(&global, "Intl", Value::Object(intl), PropFlags::C_W);
-    format::install(ctx)
+    // V8 Intl::DefaultTimeZone: ICU's host zone, which the embedding
+    // samples from the OS and hands over as a typed value.
+    let default_time_zone = zone::ResolveHostDefault(environment.default_time_zone.as_ref());
+    format::install(ctx, &default_time_zone)
 }

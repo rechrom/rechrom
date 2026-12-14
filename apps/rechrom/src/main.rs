@@ -20,6 +20,7 @@ mod display;
 mod engine;
 mod headless;
 mod high_resolution_timer;
+mod host_time_zone;
 mod input;
 mod input_surface_routing;
 mod interaction_text_settings;

@@ -526,7 +526,13 @@ pub(crate) fn create_document(
         Some(browser::page::ScriptEnvironment {
             // This embedding owns a 16 MiB thread. The unoptimized translated
             // VM uses about 87 KiB per call; retain 8 MiB for host/layout frames.
-            runtime: Box::new(javascript::quickjs_javascript_runtime::QuickJsJavaScriptRuntime::with_max_stack_size(8 * 1024 * 1024)),
+            // The OS default time zone reaches ECMA-402 as a typed value.
+            runtime: Box::new(
+                javascript::quickjs_javascript_runtime::QuickJsJavaScriptRuntime::with_max_stack_size(8 * 1024 * 1024)
+                    .with_intl_environment(javascript::quickjs_javascript_runtime::IntlEnvironment {
+                        default_time_zone: crate::host_time_zone::current(),
+                    }),
+            ),
             xhr: loader::fetch::xhr_transport::CreateHTTPXMLHttpRequestTransport(&options)?,
             user_agent: options.user_agent,
         })
