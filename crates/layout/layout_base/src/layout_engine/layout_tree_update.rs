@@ -273,10 +273,21 @@ impl<'a> LayoutTreeBuilder<'a> {
         style: &StyleComputedStyle,
         resources: &crate::style_projection::StyleResourceBindings<'_>,
         image_resource_id: Option<u64>,
+        style_image: *mut layout_style::style::style_image::StyleImage,
+        list_marker_image: bool,
         debug_name: String,
     ) -> &mut LayoutObject {
         self.tree
-            .AddGeneratedReplaced(parent, id, style, resources, image_resource_id, debug_name)
+            .AddGeneratedReplaced(
+                parent,
+                id,
+                style,
+                resources,
+                image_resource_id,
+                style_image,
+                list_marker_image,
+                debug_name,
+            )
             .WithHitTestNodeOwner(self.hit_test_owner)
     }
 

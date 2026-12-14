@@ -512,6 +512,8 @@ impl LayoutObjectTree {
         style: &StyleComputedStyle,
         resources: &StyleResourceBindings<'_>,
         image_resource_id: Option<u64>,
+        style_image: *mut layout_style::style::style_image::StyleImage,
+        list_marker_image: bool,
         debug_name: String,
     ) -> &mut LayoutObject {
         let object = unsafe { &mut *self.storage_ }.Create(
@@ -525,6 +527,20 @@ impl LayoutObjectTree {
             true,
             None,
         );
+        // cpp: core/style/content_data.cc ImageContentData::CreateLayoutObject:
+        // the generated LayoutImage's resource is a LayoutImageResourceStyleImage
+        // over the content's StyleImage; its natural size follows that image
+        // (LayoutImage::ImageChanged -> UpdateNaturalSizeIfNeeded, then
+        // LayoutReplaced::NaturalSizeChanged when it changed).
+        let image = DynamicTo::<crate::internal::layout_replaced::LayoutInputReplaced>(object);
+        if !image.is_null()
+            && !style_image.is_null()
+            && unsafe { &*image }.SetStyleImage(style_image, list_marker_image)
+        {
+            unsafe { &mut *object }.SetNeedsLayoutAndIntrinsicWidthsRecalcAndFullPaintInvalidation(
+                &raw const crate::internal::layout_invalidation_reason::kSizeChanged,
+            );
+        }
         unsafe { &mut *object }
     }
 

@@ -576,6 +576,9 @@ pub fn LayoutInputReplacedGetNaturalDimensions(
     this: &LayoutInputReplaced,
 ) -> PhysicalNaturalSizingInfo {
     this.CheckIsNotDestroyed();
+    if this.IsListMarkerImage() {
+        return this.ListMarkerImageNaturalDimensions();
+    }
     this.NaturalDimensions()
 }
 

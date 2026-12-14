@@ -992,6 +992,11 @@ pub enum PseudoContent {
         natural_height: Option<f64>,
         resolution_scale: f64,
         known_to_be_opaque: bool,
+        /// ImageContentData's StyleImage, owned by the pseudo element's
+        /// `computed_style_owner` ContentData. ImageContentData::
+        /// CreateLayoutObject hands it to the generated LayoutImage as its
+        /// LayoutImageResourceStyleImage (core/style/content_data.cc).
+        style_image: *mut layout_style::style::style_image::StyleImage,
     },
 }
 
@@ -1019,6 +1024,7 @@ impl PartialEq for PseudoContent {
                     natural_height: a_height,
                     resolution_scale: a_scale,
                     known_to_be_opaque: a_opaque,
+                    style_image: a_image,
                 },
                 Self::Image {
                     resource_id: b_id,
@@ -1027,6 +1033,7 @@ impl PartialEq for PseudoContent {
                     natural_height: b_height,
                     resolution_scale: b_scale,
                     known_to_be_opaque: b_opaque,
+                    style_image: b_image,
                 },
             ) => {
                 a_id == b_id
@@ -1035,6 +1042,7 @@ impl PartialEq for PseudoContent {
                     && a_height == b_height
                     && a_scale == b_scale
                     && a_opaque == b_opaque
+                    && std::ptr::eq(*a_image, *b_image)
             }
             _ => false,
         }
