@@ -922,6 +922,10 @@ struct DirectWriteMeasuringFacts {
     eblc_ppems: Option<Vec<u8>>,
     ebsc_ppems: Option<Vec<u8>>,
     has_cbdt: bool,
+    /// DWRITE_FONT_METRICS (designUnitsPerEm, ascent, descent, lineGap) in
+    /// font design units, as IDWriteFontFace::GetMetrics derives them from
+    /// the face's OS/2 and hhea tables.
+    font_metrics: Option<(u16, u16, u16, u16)>,
 }
 
 #[cfg(windows)]
@@ -983,11 +987,46 @@ impl DirectWriteMeasuringFacts {
                 )
             })
         };
+        // IDWriteFontFace::GetMetrics: ascent/descent are OS/2 usWinAscent /
+        // usWinDescent (sTypoAscender / -sTypoDescender / sTypoLineGap when
+        // fsSelection sets USE_TYPO_METRICS, bit 7); the line gap is the part
+        // of the hhea line spacing (ascender - descender + lineGap) beyond
+        // winAscent + winDescent. Fontations' strike reports the hhea values
+        // instead, which differ for faces such as Segoe UI Emoji.
+        let font_metrics = (|| {
+            let head = sfnt_face_table(bytes, face_index, b"head")?;
+            let os2 = sfnt_face_table(bytes, face_index, b"OS/2")?;
+            let units_per_em = be16(head, 18)?;
+            let fs_selection = be16(os2, 62)?;
+            if fs_selection & (1 << 7) != 0 {
+                let typo_ascender = be16(os2, 68)? as i16;
+                let typo_descender = be16(os2, 70)? as i16;
+                let typo_line_gap = be16(os2, 72)? as i16;
+                return Some((
+                    units_per_em,
+                    typo_ascender.max(0) as u16,
+                    (-i32::from(typo_descender)).clamp(0, i32::from(u16::MAX)) as u16,
+                    typo_line_gap.max(0) as u16,
+                ));
+            }
+            let win_ascent = be16(os2, 74)?;
+            let win_descent = be16(os2, 76)?;
+            let line_gap = sfnt_face_table(bytes, face_index, b"hhea").map_or(0, |hhea| {
+                let ascender = i32::from(be16(hhea, 4).unwrap_or(0) as i16);
+                let descender = i32::from(be16(hhea, 6).unwrap_or(0) as i16);
+                let hhea_line_gap = i32::from(be16(hhea, 8).unwrap_or(0) as i16);
+                (ascender - descender + hhea_line_gap
+                    - (i32::from(win_ascent) + i32::from(win_descent)))
+                .clamp(0, i32::from(u16::MAX)) as u16
+            });
+            (units_per_em != 0).then_some((units_per_em, win_ascent, win_descent, line_gap))
+        })();
         Self {
             gasp,
             eblc_ppems: strikes(b"EBLC", 48, 44, true),
             ebsc_ppems: strikes(b"EBSC", 28, 24, false),
             has_cbdt: sfnt_face_table(bytes, face_index, b"CBDT").is_some(),
+            font_metrics,
         }
     }
 
@@ -1258,14 +1297,29 @@ impl font_engine::embedder::FontBackend for SkiaFontBackend {
         let (avg_char_width, max_char_width) = (0.0, metrics.fXMax - metrics.fXMin);
         #[cfg(not(windows))]
         let (avg_char_width, max_char_width) = (metrics.fAvgCharWidth, metrics.fMaxCharWidth);
+        #[allow(unused_mut)]
+        let (mut ascent, mut descent, mut leading) =
+            (-metrics.fAscent, metrics.fDescent, metrics.fLeading);
+        // SkScalerContext_DW::generateFontMetrics
+        // (src/ports/SkScalerContext_win_dw.cpp) scales DWRITE_FONT_METRICS
+        // ascent, descent and lineGap by fTextSizeRender / designUnitsPerEm.
+        #[cfg(windows)]
+        if let Some((units_per_em, dw_ascent, dw_descent, dw_line_gap)) =
+            self.measuring.font_metrics
+        {
+            let scale = size / f32::from(units_per_em);
+            ascent = f32::from(dw_ascent) * scale;
+            descent = f32::from(dw_descent) * scale;
+            leading = f32::from(dw_line_gap) * scale;
+        }
         font_engine::embedder::FontBackendMetrics {
             avg_char_width,
             max_char_width,
             x_min: metrics.fXMin,
             x_max: metrics.fXMax,
-            ascent: -metrics.fAscent,
-            descent: metrics.fDescent,
-            leading: metrics.fLeading,
+            ascent,
+            descent,
+            leading,
             x_height: metrics.fXHeight,
             cap_height: metrics.fCapHeight,
             has_underline_position: metrics.hasUnderlinePosition(&mut underline_position),
