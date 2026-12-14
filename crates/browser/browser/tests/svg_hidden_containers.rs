@@ -269,11 +269,14 @@ fn hidden_svg_subtrees_never_paint_or_hit_and_stay_hidden_after_mutations() {
             "style",
             "opacity:0.5;fill:green;transform:translate(5px,5px)",
         );
+        // The mutations dirty the hidden subtree, so PrePaint visits it and
+        // Paint commits a new artifact whose cached items are moved out of
+        // the old one (PaintController::CommitNewDisplayItems), as in
+        // Chromium; only the current artifact is replayable.
         assert_eq!(
             pixels(&page, &page.CurrentPaintArtifact().unwrap()),
             old_pixels
         );
-        assert_eq!(pixels(&page, &old), old_pixels);
         // As above: the LayoutSVGShape's retained shape is read through its
         // element (LayoutObject::GetNode), which needs the Document lease.
         let _lease = page.LeaseLayoutDocument();
