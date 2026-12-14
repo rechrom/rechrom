@@ -403,9 +403,12 @@ impl PaintLayerScrollableArea {
         }
     }
 
-    // Source: core/scroll/scrollable_area.h:419-421.
+    // Source: core/scroll/scrollable_area.cc:888-890. The field starts true
+    // (scrollable_area.cc:119), so only overlay scrollbars can be hidden;
+    // classic scrollbars are never force-disabled by
+    // UpdateScrollbarEnabledState.
     pub fn ScrollbarsHiddenIfOverlay(&self) -> bool {
-        self.scrollbars_hidden_if_overlay_
+        self.HasOverlayScrollbars() && self.scrollbars_hidden_if_overlay_
     }
 
     // Source: core/scroll/scrollable_area.cc:911-932. The compositor passes the
