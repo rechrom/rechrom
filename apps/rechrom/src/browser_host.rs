@@ -105,6 +105,9 @@ struct Host {
     text_settings: crate::interaction_text_settings::InteractionTextSettings,
     font_backend_factory: browser::BrowserFontBackendFactory,
     primary_clipboard: Arc<crate::primary_clipboard::PrimaryClipboard>,
+    // The profile's cookie store (StoragePartition NetworkContext), shared
+    // by every Page this browser creates.
+    cookie_store: Arc<loader::network::cookies::CookieMonster>,
     native_drag_window: bool,
     tabstrip: String,
     tabstrip_ids: Vec<u64>,
@@ -401,6 +404,8 @@ pub(crate) fn spawn(
         .GetFrameSource(0)?
         .SetClient(Arc::new(|_| {}))?;
     let primary_clipboard = target.primary_clipboard();
+    // One profile, one cookie store for the browser's lifetime.
+    let cookie_store = Arc::new(loader::network::cookies::CookieMonster::new());
     let native_drag_window = target.is_window();
     let frames = window_runtime::spawn(
         config,
@@ -459,6 +464,7 @@ pub(crate) fn spawn(
         text_settings: text_settings.clone(),
         font_backend_factory: font_backend_factory.clone(),
         primary_clipboard: primary_clipboard.clone(),
+        cookie_store: cookie_store.clone(),
         native_drag_window,
         threads: threads.clone(),
         // BrowserView owns the tab-strip/navigation backdrops in the root Viz
@@ -504,6 +510,7 @@ pub(crate) fn spawn(
                 text_settings,
                 font_backend_factory,
                 primary_clipboard,
+                cookie_store,
                 native_drag_window,
                 tabstrip,
                 tabstrip_ids,
@@ -635,6 +642,7 @@ impl Host {
             text_settings: self.text_settings.clone(),
             font_backend_factory: self.font_backend_factory.clone(),
             primary_clipboard: self.primary_clipboard.clone(),
+            cookie_store: self.cookie_store.clone(),
             native_drag_window: self.native_drag_window,
             threads: self.threads.clone(),
             controls,

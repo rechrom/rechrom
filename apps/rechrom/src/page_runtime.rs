@@ -663,6 +663,11 @@ pub(crate) struct Params {
     pub text_settings: crate::interaction_text_settings::InteractionTextSettings,
     pub font_backend_factory: browser::BrowserFontBackendFactory,
     pub primary_clipboard: Arc<crate::primary_clipboard::PrimaryClipboard>,
+    /// The profile's cookie store (StoragePartition's NetworkContext
+    /// URLRequestContext::cookie_store), shared by every Page the browser
+    /// creates, so a navigation's new Page sees the cookies earlier Pages
+    /// stored.
+    pub cookie_store: Arc<loader::network::cookies::CookieMonster>,
     pub native_drag_window: bool,
     pub threads: browser::page::PageThreads,
     pub transparent: bool,
@@ -2806,6 +2811,7 @@ fn run_document(
         params.prefers_reduced_motion,
         &params.text_settings,
         params.font_backend_factory.clone(),
+        params.cookie_store.clone(),
         client,
         threads,
     )?;
