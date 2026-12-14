@@ -2166,6 +2166,27 @@ impl JavaScriptRuntime for QuickJsJavaScriptRuntime {
             worker.set_wake(wake);
         }
     }
+    fn EnsureModuleResolver(
+        &mut self,
+        realm: &JavaScriptRealm,
+        resolver: Rc<dyn JavaScriptModuleResolver>,
+    ) {
+        if !self.realms.borrow().contains(realm) {
+            return;
+        }
+        realm
+            .WithImplementation::<QuickJsRealm, _>(|r| {
+                r.context.ensure_module_loader(|| {
+                    Box::new(Loader {
+                        host: Some(resolver),
+                        sources: HashMap::new(),
+                        resolutions: HashMap::new(),
+                        compiled: HashMap::new(),
+                    })
+                })
+            })
+            .expect("invalid QuickJS realm")
+    }
     fn EvaluateCompiledModule(
         &mut self,
         realm: &JavaScriptRealm,

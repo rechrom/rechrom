@@ -2577,6 +2577,22 @@ impl Context {
         }
         data.pending_dynamic_imports.borrow_mut().extend(remaining);
     }
+    /// Install `loader` as the realm's module loader unless one is installed
+    /// (a module evaluation's loader stays: it carries that graph's caches).
+    pub fn ensure_module_loader(&mut self, loader: impl FnOnce() -> Box<dyn ModuleLoader>) {
+        if self.data().loader.borrow().is_some() {
+            return;
+        }
+        self.data().loader.replace(Some(loader()));
+        unsafe {
+            JS_SetModuleLoaderFunc(
+                self.owner.rt,
+                Some(module_normalize),
+                Some(module_load),
+                self.owner.callbacks.cast(),
+            );
+        }
+    }
     pub fn with_module_loader<R>(
         &mut self,
         loader: Box<dyn ModuleLoader>,

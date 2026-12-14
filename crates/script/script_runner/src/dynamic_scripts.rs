@@ -473,6 +473,10 @@ impl DynamicScriptTasks {
         // Incrementer).
         let ignore_destructive_writes = external
             .then(|| self.document.borrow().GetDocument().EnterIgnoreDestructiveWrite());
+        // The realm's Modulator serves import() from classic scripts too.
+        let modulator: Rc<dyn javascript::javascript_runtime::JavaScriptModuleResolver> =
+            self.modules.borrow().clone();
+        runtime.EnsureModuleResolver(realm, modulator);
         let result = match kind {
             Kind::Classic => runtime.Evaluate(realm, &source, &name),
             Kind::Skip => Default::default(),

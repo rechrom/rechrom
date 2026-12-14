@@ -12,7 +12,9 @@ use html_parser::document_parser::DocumentParser;
 use html_parser::html_parser::{HTMLParserStatus, ParserScript};
 use html_parser::html_parser_host::ParserElementPhase;
 use html_parser::{HTMLParserHost, ParserElementEvent};
-use javascript::javascript_runtime::{JavaScriptException, JavaScriptRealm, JavaScriptRuntime};
+use javascript::javascript_runtime::{
+    JavaScriptException, JavaScriptModuleResolver, JavaScriptRealm, JavaScriptRuntime,
+};
 use loader::fetch::ResourceFetcher;
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
@@ -1357,6 +1359,9 @@ impl ScriptScheduler {
         trace.set("parser_blocking", parser_blocking as u8 as f64);
         trace.set("bytes", source.len() as f64);
         trace.set("external", (!current.src.is_empty()) as u8 as f64);
+        // The realm's Modulator serves import() from classic scripts too.
+        let modulator: Rc<dyn JavaScriptModuleResolver> = self.resources.borrow().modules.clone();
+        runtime.EnsureModuleResolver(realm, modulator);
         let result = if module {
             let modules = self.resources.borrow().modules.clone();
             self.tasks.ExecuteModule(
@@ -1599,6 +1604,7 @@ impl ScriptScheduler {
         budget: usize,
     ) -> usize {
         let modules = self.resources.borrow().modules.clone();
+        runtime.EnsureModuleResolver(realm, modules.clone());
         modules.Pump(runtime, realm, budget)
     }
     pub fn HasPendingDynamicScripts(&self) -> bool {

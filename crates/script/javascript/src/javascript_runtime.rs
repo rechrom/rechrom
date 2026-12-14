@@ -1389,6 +1389,17 @@ pub trait JavaScriptRuntime {
     /// A worker may invoke only this Send + Sync host work notification; it
     /// must never borrow a realm, run JS, or run a microtask in the callback.
     fn SetModuleCompilationWake(&mut self, _wake: Option<JavaScriptModuleCompilationWake>) {}
+    /// Modulator::From(script_state): the realm's module map, which serves
+    /// `import()` from any script of the realm, classic ones included
+    /// (V8's HostImportModuleDynamically callback reaches the Modulator of
+    /// the current context, modulator.cc / dynamic_module_resolver.cc). The
+    /// realm keeps a resolver a module evaluation already installed.
+    fn EnsureModuleResolver(
+        &mut self,
+        _realm: &JavaScriptRealm,
+        _resolver: Rc<dyn JavaScriptModuleResolver>,
+    ) {
+    }
     fn EvaluateCompiledModule(
         &mut self,
         _realm: &JavaScriptRealm,
