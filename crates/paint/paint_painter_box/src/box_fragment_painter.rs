@@ -1270,8 +1270,11 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                             ),
                         };
                         if let Some(rect) = rect {
-                            let id = CanvasBackgroundDisplayItemId(
+                            // view_painter.cc:207-212: the chunk is keyed by
+                            // the scrolling background client.
+                            let id = CanvasBackgroundDisplayItemIdForClient(
                                 self.node,
+                                scroll.scrolling_background_client_id,
                                 DisplayItemIdType::kDocumentBackground,
                                 0,
                             );
@@ -2771,6 +2774,48 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
         self.PaintRootGroupWithRect(phase, &std::cell::OnceCell::new());
     }
 
+    /// The DisplayItemClient of the LayoutView's contents-space background
+    /// records, with its id. Source: view_painter.cc:137-147: in the
+    /// contents-space pass ViewPainter records the root backdrop, the root
+    /// element group and the background hit-test data under
+    /// PaintLayerScrollableArea::GetScrollingBackgroundDisplayItemClient(),
+    /// the client BoxPaintInvalidator::InvalidateBackground invalidates when
+    /// the document rect changes (box_paint_invalidator.cc:351-372,385-397).
+    /// Rechrom's ViewPainter records the view background in contents space
+    /// whenever the view has a scrollable area (prepaint
+    /// ViewBackgroundPaintsInContentsSpace); a view without one keeps the
+    /// LayoutView client, as Chromium's border-box pass does.
+    fn ViewContentsBackgroundClient(&self) -> (u64, crate::paint_chunker::DisplayItemClientInfo) {
+        let fragment = self
+            .node
+            .Fragment()
+            .expect("root paint tree node has a fragment");
+        let scrolling = fragment.ViewScrollContainer().and_then(|scroll| {
+            let client =
+                crate::paint_chunker::DisplayItemClientInfo::from_scrolling_background(fragment)?;
+            Some((scroll.scrolling_background_client_id, client))
+        });
+        match scrolling {
+            Some((client_id, client)) => {
+                self.context.borrow_mut().RegisterAuxiliaryClient(
+                    client_id,
+                    fragment.paint.DisplayItemClientOwnerNodeId(),
+                    || {
+                        std::sync::Arc::from(format!(
+                            "{} scrolling background",
+                            fragment.paint.DisplayItemClientDebugName()
+                        ))
+                    },
+                );
+                (client_id, client)
+            }
+            None => (
+                fragment.paint.DisplayItemClientId(),
+                crate::paint_chunker::DisplayItemClientInfo::from_fragment(fragment),
+            ),
+        }
+    }
+
     /// PaintRootGroup with ViewPainter's pixel-snapped background rect
     /// (view_painter.cc:34-73,152) computed at most once per
     /// PaintBoxDecorationBackground and shared with the canvas record.
@@ -2796,9 +2841,15 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
         if rect.width <= 0.0 || rect.height <= 0.0 || !self.IsVisible(&rect) {
             return;
         }
-        let id =
-            CanvasBackgroundDisplayItemId(self.node, DisplayItemIdType::kDocumentRootBackdrop, 0);
-        let client = crate::paint_chunker::DisplayItemClientInfo::from_fragment(fragment);
+        // view_painter.cc:137-147,200-202: the root group of the contents-space
+        // pass is recorded under the scrolling background client.
+        let (client_id, client) = self.ViewContentsBackgroundClient();
+        let id = CanvasBackgroundDisplayItemIdForClient(
+            self.node,
+            client_id,
+            DisplayItemIdType::kDocumentRootBackdrop,
+            0,
+        );
         let _properties = paint_artifact::ScopedPaintChunkProperties::with_client(
             self.context,
             FragmentContentsProperties(self.node, self.fragment_data),
@@ -2806,7 +2857,7 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
             client,
         );
         // Source: view_painter.cc:60-70. The root backdrop is a cached
-        // DrawingDisplayItem of the LayoutView client, recorded only when the
+        // DrawingDisplayItem of the background client, recorded only when the
         // client was invalidated.
         if self
             .context
@@ -3482,10 +3533,20 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
         } else {
             DisplayItemIdType::kDocumentBackground
         };
-        let id = CanvasBackgroundDisplayItemId(self.node, item_type, 0);
-        let client = crate::paint_chunker::DisplayItemClientInfo::from_fragment(fragment);
+        // Source: view_painter.cc:135-147. The contents-space document
+        // background belongs to the scrolling background client; the fixed
+        // (border-box space) one to the LayoutView.
+        let (client_id, client) = if fixed {
+            (
+                fragment.paint.DisplayItemClientId(),
+                crate::paint_chunker::DisplayItemClientInfo::from_fragment(fragment),
+            )
+        } else {
+            self.ViewContentsBackgroundClient()
+        };
+        let id = CanvasBackgroundDisplayItemIdForClient(self.node, client_id, item_type, 0);
         // Source: view_painter.cc:265-279 (PaintRootElementGroup). A valid
-        // LayoutView client reuses its previous document background record.
+        // background client reuses its previous document background record.
         if self
             .context
             .borrow_mut()
@@ -7044,12 +7105,29 @@ fn CanvasBackgroundDisplayItemId(
     let fragment = node
         .Fragment()
         .expect("paint tree node has a fragment");
+    CanvasBackgroundDisplayItemIdForClient(
+        node,
+        fragment.paint.DisplayItemClientId(),
+        item_type,
+        layer_ordinal,
+    )
+}
+
+/// CanvasBackgroundDisplayItemId recorded under `client_id`, the LayoutView's
+/// own client or its scrolling background client
+/// (ViewContentsBackgroundClient).
+fn CanvasBackgroundDisplayItemIdForClient(
+    node: PaintObject<'_, '_>,
+    client_id: u64,
+    item_type: DisplayItemIdType,
+    layer_ordinal: usize,
+) -> DisplayItemId {
     // LayoutView never fragments. Use ScopedDisplayItemFragment's occurrence
     // field to give each independently transformed canvas layer a stable
     // semantic record identity while retaining the source LayoutView client.
     let occurrence = u32::try_from(layer_ordinal).expect("canvas layer count must fit u32");
     DisplayItemId {
-        client_id: fragment.paint.DisplayItemClientId(),
+        client_id,
         r#type: item_type,
         fragment: node
             .DisplayItemFragment()
