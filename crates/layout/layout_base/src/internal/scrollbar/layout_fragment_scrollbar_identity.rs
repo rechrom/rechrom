@@ -427,24 +427,9 @@ impl Scrollbar {
             position >= self.Maximum() as f32
         };
         if at_limit {
-            ScrollbarPartState::Disabled
+            ScrollbarPartState::kDisabled
         } else {
             state
-        }
-    }
-
-    // Source: core/scroll/scrollbar.cc:156-176 GetStateForPart. The Page's
-    // available hover types are not carried here; hover is treated as
-    // available, as on desktop.
-    fn GetStateForPart(&self, part: ScrollbarPart) -> ScrollbarPartState {
-        if !self.Enabled() {
-            ScrollbarPartState::Disabled
-        } else if part == self.pressed_part.get() {
-            ScrollbarPartState::Pressed
-        } else if part == self.hovered_part.get() {
-            ScrollbarPartState::Hover
-        } else {
-            ScrollbarPartState::Normal
         }
     }
 
@@ -460,16 +445,6 @@ enum ScrollbarThemeKind {
     Aura,
     Overlay,
     Mac,
-}
-
-// The WebThemeEngine::State values GetStateForPart returns
-// (kStateDisabled, kStateHover, kStateNormal, kStatePressed).
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ScrollbarPartState {
-    Disabled,
-    Hover,
-    Normal,
-    Pressed,
 }
 
 impl Traceable for Scrollbar {
