@@ -16,6 +16,7 @@ mod http;
 mod memory;
 mod metadata;
 mod ready;
+mod network_utils;
 mod sec_header_helpers;
 mod url_loader;
 

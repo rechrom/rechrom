@@ -55,6 +55,7 @@ impl PendingHTTPBody {
                 headers: {
                     let mut headers = request.headers.clone();
                     crate::sec_header_helpers::SetFetchMetadataHeaders(request, &mut headers);
+                    crate::network_utils::SetAcceptHeader(request, &mut headers);
                     headers
                 },
                 priority: PriorityFor(request.destination, request.defer, request.script_type),
