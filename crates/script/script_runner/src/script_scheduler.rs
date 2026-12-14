@@ -1307,14 +1307,39 @@ impl ScriptScheduler {
         self.render_blocking_scripts.remove(&script.node_id);
         let descriptor = self.descriptor(parser.as_deref_mut(), script)?;
         let module_source = if Self::module(&descriptor, runtime) {
-            match self.resources.borrow().modules.ScriptModule(script.node_id) {
+            // No resources borrow survives into the element's listeners.
+            let module = self.resources.borrow().modules.ScriptModule(script.node_id);
+            match module {
                 Ok(module) => Some(module),
                 Err(document_resources::ModuleLoadError::Compilation(error)) => {
                     client.DidReportScriptError(&error);
+                    // A module script whose record holds a parse error is
+                    // still a script: RunScript reports it and an external
+                    // one fires load (pending_script.cc:336-338).
+                    if !descriptor.src.is_empty() {
+                        self.DispatchScriptElementEvent(
+                            parser.as_deref_mut(),
+                            script,
+                            "load",
+                            runtime,
+                            realm,
+                            client,
+                        );
+                    }
                     return Ok(());
                 }
                 Err(document_resources::ModuleLoadError::Resource { url, message }) => {
                     client.DidFailResource(&url, &message);
+                    // PendingScript::ExecuteScriptBlockInternal
+                    // (pending_script.cc:233-238): a null script fires error.
+                    self.DispatchScriptElementEvent(
+                        parser.as_deref_mut(),
+                        script,
+                        "error",
+                        runtime,
+                        realm,
+                        client,
+                    );
                     return Ok(());
                 }
             }
@@ -1328,8 +1353,26 @@ impl ScriptScheduler {
                 Ok(source) => source,
                 Err(error) => {
                     self.script_resources.remove(&script.node_id);
-                    client
-                        .DidFailResource(&self.resources.borrow().current_url, &error.to_string());
+                    let url = if descriptor.src.is_empty() {
+                        self.resources.borrow().current_url.clone()
+                    } else {
+                        ResolveUrl(&self.resources.borrow().base_url, &descriptor.src)
+                            .unwrap_or_else(|_| descriptor.src.clone())
+                    };
+                    client.DidFailResource(&url, &error.to_string());
+                    // ClassicPendingScript::GetSource returns null for
+                    // kErrorOccurred (classic_pending_script.cc:554-560), and
+                    // PendingScript::ExecuteScriptBlockInternal
+                    // (pending_script.cc:233-238) fires error, never load,
+                    // without evaluating.
+                    self.DispatchScriptElementEvent(
+                        parser.as_deref_mut(),
+                        script,
+                        "error",
+                        runtime,
+                        realm,
+                        client,
+                    );
                     return Ok(());
                 }
             }
@@ -1365,7 +1408,7 @@ impl ScriptScheduler {
         let result = if module {
             let modules = self.resources.borrow().modules.clone();
             self.tasks.ExecuteModule(
-                parser,
+                parser.as_deref_mut(),
                 script,
                 module_source.as_ref().unwrap().module.as_ref().unwrap(),
                 &source_name,
@@ -1389,7 +1432,7 @@ impl ScriptScheduler {
             )
         } else {
             self.tasks.ExecuteNonBlocking(
-                parser,
+                parser.as_deref_mut(),
                 script,
                 &source,
                 &source_name,
@@ -1413,7 +1456,66 @@ impl ScriptScheduler {
         }
         client.DidExecuteScript(script, &source_name, result.Succeeded());
         self.ReportHostErrors(client);
+        // PendingScript::ExecuteScriptBlockInternal (pending_script.cc:
+        // 336-338): a script from an external file fires load at its element
+        // after it ran.
+        if !current.src.is_empty() {
+            self.DispatchScriptElementEvent(parser, script, "load", runtime, realm, client);
+        }
         Ok(())
+    }
+    /// ScriptElementBase::DispatchErrorEvent / DispatchLoadEvent
+    /// (HTMLScriptElement: DispatchEvent(*Event::Create(kError|kLoad))), as
+    /// PendingScript::ExecuteScriptBlockInternal (pending_script.cc:233-238,
+    /// 336-338) fires them on a parser-inserted script: a simple, non-bubbling
+    /// event at the element. While the parser owns the arena the Document is
+    /// lent back to the DOM owner for the listeners, as script execution does.
+    fn DispatchScriptElementEvent(
+        &self,
+        parser: Option<&mut DocumentParser<'_, '_>>,
+        script: ParserScript,
+        name: &str,
+        runtime: &mut dyn JavaScriptRuntime,
+        realm: &JavaScriptRealm,
+        client: &mut dyn ScriptLoadClient,
+    ) {
+        let mut dispatch = || {
+            let event = self.bindings.borrow().CreateLifecycleEvent(name);
+            self.bindings.borrow().PrepareLifecycleEventInvocation(
+                &event,
+                EventPhase::kAtTarget,
+                false,
+            );
+            DOMJavaScriptBindings::DispatchEventListeners(
+                &self.bindings,
+                &EventListenerInvocation {
+                    event: &event,
+                    target_node_id: script.node_id,
+                    current_target_node_id: script.node_id,
+                    phase: EventPhase::kAtTarget,
+                    capture_listeners: false,
+                    focused_node_id: None,
+                },
+                runtime,
+                realm,
+                &mut |error| {
+                    self.ReportHostErrors(client);
+                    client.DidReportScriptError(error);
+                },
+            );
+            self.bindings.borrow().FinishLifecycleEvent(&event);
+            runtime.PerformMicrotaskCheckpoint();
+            for error in runtime.TakePendingExceptions(realm) {
+                client.DidReportScriptError(&error);
+            }
+            self.ReportHostErrors(client);
+        };
+        if let Some(parser) = parser {
+            let document = self.document.clone();
+            parser.WithDocument(|tree| DOM::WithDocument(&document, tree, dispatch));
+        } else {
+            dispatch();
+        }
     }
     // cpp: browser/browser.cc:1501-1532
     pub fn DispatchLifecycleEvent(
