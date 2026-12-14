@@ -9,10 +9,21 @@ foundation = { path = "../../base/foundation" }
 executor = { path = "../../base/executor" }
 browser_tracing = { path = "../../base/tracing" }
 icu_locale = "2.3"
-icu_decimal = { version = "2.3", features = ["ryu"] }
+icu_decimal = { version = "2.3", features = ["ryu", "unstable"] }
 icu_datetime = "2.3"
 icu_plurals = "2.3"
 icu_provider = "2.3"
+# ECMA-402 services beyond number/date/plural (V8 js-collator.cc,
+# js-list-format.cc, js-relative-time-format.cc, js-display-names.cc, time
+# zones). Pinned to the ICU4X 2.3 line the other icu_* crates use.
+icu_calendar = "~2.3"
+icu_time = "~2.3"
+icu_collator = "~2.3"
+icu_list = "~2.3"
+icu_experimental = "~0.6"
+# IANA transition rules for UTC offsets; the tz database is bundled so no
+# engine code reads the host zoneinfo.
+jiff = { version = "1.1", default-features = false, features = ["std", "tzdb-bundle-always"] }
 fixed_decimal = { version = "0.7", features = ["ryu"] }
 writeable = "0.6"
 quickjs = { path = "../quickjs" }

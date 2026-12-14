@@ -142,6 +142,32 @@ struct Hooks {
     // Host calls in progress on this Agent (a host call can run script that
     // calls the host again).
     host_call_depth: Cell<usize>,
+    // The Agent's ECMA-402 host facts; child realms share them.
+    intl: Rc<IntlEnvironment>,
+}
+
+/// The host's default time zone as the platform names it. ICU's
+/// TimeZone::detectHostTimeZone reads it from the OS for V8's
+/// Intl::DefaultTimeZone; here the embedding samples it and the runtime maps
+/// it to a CLDR/IANA zone without touching the OS.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HostTimeZone {
+    /// An IANA id (TZ, /etc/localtime, CFTimeZone): "America/New_York".
+    Iana(String),
+    /// A Windows registry zone key (DYNAMIC_TIME_ZONE_INFORMATION::
+    /// TimeZoneKeyName) and the user's region, mapped through CLDR's
+    /// windowsZones as ICU's uprv_detectWindowsTimeZone does.
+    Windows {
+        key_name: String,
+        region: Option<String>,
+    },
+}
+
+/// Platform facts the ECMA-402 implementation needs from the embedding.
+#[derive(Clone, Debug, Default)]
+pub struct IntlEnvironment {
+    /// None means UTC, as ICU falls back when detection fails.
+    pub default_time_zone: Option<HostTimeZone>,
 }
 /// One host call in progress (`Hooks::host_call_depth`).
 struct HostCallScope(Rc<Hooks>);
@@ -232,6 +258,7 @@ pub struct QuickJsJavaScriptRuntime {
     module_worker_unavailable: bool,
     prepared_classic_scripts: Vec<PreparedClassicScript>,
     module_compilation_wake: Option<JavaScriptModuleCompilationWake>,
+    intl: Rc<IntlEnvironment>,
 }
 
 struct QuickJsModuleCompilationJob {
@@ -249,10 +276,17 @@ impl Default for QuickJsJavaScriptRuntime {
             module_worker_unavailable: false,
             prepared_classic_scripts: Vec::new(),
             module_compilation_wake: None,
+            intl: Default::default(),
         }
     }
 }
 impl QuickJsJavaScriptRuntime {
+    /// The platform facts ECMA-402 reads (the host default time zone);
+    /// realms created afterwards see them.
+    pub fn with_intl_environment(mut self, environment: IntlEnvironment) -> Self {
+        self.intl = Rc::new(environment);
+        self
+    }
     pub fn new() -> Self {
         Self::default()
     }
@@ -273,6 +307,7 @@ impl QuickJsJavaScriptRuntime {
             module_worker_unavailable: false,
             prepared_classic_scripts: Vec::new(),
             module_compilation_wake: None,
+            intl: Default::default(),
         }
     }
 }
@@ -1578,6 +1613,7 @@ fn create_realm(
     host: Rc<RefCell<dyn JavaScriptHostBindings>>,
     realms: &Rc<RefCell<Vec<JavaScriptRealm>>>,
     shared_hooks: Option<Rc<Hooks>>,
+    intl: Rc<IntlEnvironment>,
 ) -> JavaScriptRealm {
     let profiling = browser_tracing::profile_input();
     let realm_started = profiling.then(std::time::Instant::now);
@@ -1593,11 +1629,12 @@ fn create_realm(
     let hooks = shared_hooks.unwrap_or_else(|| {
         Rc::new(Hooks {
             task_tracker: Some(context.task_attribution_tracker()),
+            intl,
             ..Default::default()
         })
     });
     context.set_rejection_tracker(Some(Box::new(Tracker(hooks.clone()))));
-    intl::install(&mut context).expect("ICU Locale installation");
+    intl::install(&mut context, &hooks.intl).expect("ICU Locale installation");
     console::install(&mut context).expect("console installation");
     regexp::install(&mut context).expect("RegExp legacy state installation");
     array_from_async::install(&mut context).expect("Array.fromAsync installation");
@@ -1904,6 +1941,7 @@ impl JavaScriptRuntime for QuickJsJavaScriptRuntime {
             host,
             &self.realms,
             None,
+            self.intl.clone(),
         )
     }
 
@@ -2718,7 +2756,8 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
             self.context.new_child(),
             host,
             &realms,
-            Some(hooks),
+            Some(hooks.clone()),
+            hooks.intl.clone(),
         ))
     }
     fn WithRealm(
