@@ -16,7 +16,7 @@
     "github-repo": "interaction-diff",
     "gov-uk": "layout-diff",
     "guardian": "interaction-diff",
-    "hacker-news": "pixel-diff",
+    "hacker-news": "pass",
     "lobsters": "layout-diff",
     "mdn-details": "interaction-diff",
     "microsoft": "interaction-diff",
@@ -35,9 +35,9 @@
     "usa-gov": "layout-diff",
     "vimeo": "interaction-diff",
     "w3c": "layout-diff",
-    "weather-gov": "layout-diff",
-    "wikipedia-browser": "layout-diff",
-    "wikipedia-portal": "interaction-diff"
+    "weather-gov": "pixel-diff",
+    "wikipedia-browser": "interaction-diff",
+    "wikipedia-portal": "layout-diff"
   },
   "fixtures": {
     "form_controls": {
@@ -108,6 +108,7 @@
   },
   "flaky": {
     "w3c": "member logos are chosen at random per load (row height follows the logo aspect ratio)",
-    "craigslist": "Edge reads the host touch digitizer (RDP); site branches on maxTouchPoints"
+    "craigslist": "Edge reads the host touch digitizer (RDP); site branches on maxTouchPoints",
+    "wikipedia-browser": "load-speed dependent: Vector search upgrade and same-URL reload are read before Rechrom finishes loading (Window bootstrap runs twice ~255 ms each, parse ~5 s vs Edge ~250 ms); navigation order matches Chromium"
   }
 }
