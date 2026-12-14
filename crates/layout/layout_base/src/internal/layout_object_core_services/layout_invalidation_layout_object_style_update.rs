@@ -190,14 +190,37 @@ impl LayoutObject {
     pub fn StyleDidChange(
         &mut self,
         difference: StyleDifference,
-        _old_style: *const ComputedStyle,
-        _new_style: &ComputedStyle,
+        old_style: *const ComputedStyle,
+        new_style: &ComputedStyle,
         _context: &StyleChangeContext,
     ) {
         self.CheckIsNotDestroyed();
         debug_assert!(!difference.NeedsFullLayout());
         if difference.disable_scroll_anchoring() {
             self.SetScrollAnchorDisablingStyleChanged(true);
+        }
+        // Source: core/layout/layout_object.cc:3425-3433. A changed
+        // background color or background layer list fully invalidates the
+        // background in both paint spaces. For the LayoutView this is how a
+        // root/body background change reaches the canvas background:
+        // StyleResolver::PropagateStyleToViewport copies it into the viewport
+        // style, LayoutView::SetStyle lands here, and
+        // BoxPaintInvalidator::InvalidateBackground then invalidates the
+        // scrolling background client ViewPainter records the contents-space
+        // document background under (box_paint_invalidator.cc:376-406,
+        // view_painter.cc:135-147). The object's own kStyle invalidation
+        // alone reaches only the LayoutView client.
+        if difference.NeedsNormalPaintInvalidation() && !old_style.is_null() {
+            use layout_style_paint::visited_dependent_color::{
+                ColorLonghand, VisitedDependentColor,
+            };
+            let old = unsafe { &*old_style };
+            if VisitedDependentColor(old, ColorLonghand::kBackgroundColor, None)
+                != VisitedDependentColor(new_style, ColorLonghand::kBackgroundColor, None)
+                || old.BackgroundLayers() != new_style.BackgroundLayers()
+            {
+                self.SetBackgroundNeedsFullPaintInvalidation();
+            }
         }
     }
 
