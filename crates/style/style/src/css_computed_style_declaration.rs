@@ -150,6 +150,8 @@ impl<'a> CSSComputedStyleDeclaration<'a> {
                 // container resolves to its used track sizes.
                 P::kGridTemplateColumns => facts.grid_columns = true,
                 P::kGridTemplateRows => facts.grid_rows = true,
+                // Top/Right/Bottom/Left::IsLayoutDependent: a positioned box.
+                P::kTop | P::kRight | P::kBottom | P::kLeft => facts.position_offset = true,
                 _ => {}
             }
         }
@@ -171,10 +173,16 @@ pub struct LayoutObjectFacts {
     pub padding: bool,
     pub grid_columns: bool,
     pub grid_rows: bool,
+    pub position_offset: bool,
 }
 impl LayoutObjectFacts {
     pub fn Any(&self) -> bool {
-        self.used_size || self.margin || self.padding || self.grid_columns || self.grid_rows
+        self.used_size
+            || self.margin
+            || self.padding
+            || self.grid_columns
+            || self.grid_rows
+            || self.position_offset
     }
 }
 impl CSSComputedStyleDeclaration<'_> {
