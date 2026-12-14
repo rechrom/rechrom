@@ -24,6 +24,7 @@ mod svg_container_layout;
 mod svg_viewport;
 
 mod svg_text_visual_rect;
+mod svg_visual_rect_mapping;
 
 pub mod layout_svg_resource_container;
 pub mod layout_svg_resource_filter;

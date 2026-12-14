@@ -439,6 +439,8 @@ pub fn Register(registry: &mut LayoutRegistry) {
             .VisualOverflowRectIncludingFilters()
     });
     registry.algorithms.svg_support.update_object = Some(UpdateSvgObjectLayout);
+    registry.algorithms.svg_support.map_to_visual_rect =
+        Some(crate::svg_visual_rect_mapping::MapToVisualRectInAncestorSpaceInternal);
     registry.algorithms.svg_support.local_to_parent_transform = Some(SvgLocalToParentTransform);
     registry.algorithms.svg_support.paint_geometry = Some(SvgPaintGeometry);
     registry.algorithms.svg_support.text_object_bounding_box =
