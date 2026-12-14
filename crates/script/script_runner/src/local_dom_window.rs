@@ -825,6 +825,9 @@ pub struct WindowEnvironment {
     pub preferred_color_scheme: Option<style::PreferredColorScheme>,
     pub forced_colors: Option<style::media_queries::forced_colors::ForcedColors>,
     pub prefers_reduced_motion: Option<bool>,
+    /// The Page's pointer-device Settings (pointer and hover media
+    /// features, NavigatorEvents::maxTouchPoints).
+    pub pointer_device: Option<style::media_queries::web_preferences::PointerDeviceSettings>,
 }
 
 /// Apply the frame's environment to a new Window.
@@ -842,6 +845,9 @@ pub(crate) fn ApplyWindowEnvironment(web_api: &WebApiEngine, environment: Window
     }
     if let Some(forced) = environment.forced_colors {
         web_api.ApplyMutation(WebApiMutation::SetForcedColors(forced));
+    }
+    if let Some(settings) = environment.pointer_device {
+        web_api.ApplyMutation(WebApiMutation::SetPointerDeviceSettings(settings));
     }
 }
 

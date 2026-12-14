@@ -121,6 +121,7 @@ impl PageState {
             layout_size: main_layout_size,
             viewport: main_layout_viewport,
             fonts: platform_fonts,
+            pointer_device,
         } = host;
         let preferred_color_scheme = if environment.preferred_color_scheme == 1 {
             PreferredColorScheme::kDark
@@ -200,6 +201,9 @@ impl PageState {
                 // values.
                 interaction_text_settings: RefCell::new(None),
                 scroll_animator_enabled: Cell::new(true),
+                // WebViewImpl::ApplyWebPreferences: the host's pointer and
+                // hover types and touch points.
+                pointer_device: Cell::new(pointer_device),
             },
             interaction_engine,
             paint_engine: RefCell::new(paint_engine),

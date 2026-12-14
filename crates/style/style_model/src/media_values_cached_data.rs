@@ -7,7 +7,9 @@ use super::navigation_controls::NavigationControls;
 use super::preferred_color_scheme::PreferredColorScheme;
 use super::preferred_contrast::PreferredContrast;
 use super::scripting::Scripting;
-use super::web_preferences::{HoverType, OutputDeviceUpdateAbilityType, PointerType};
+use super::web_preferences::{
+    HoverType, OutputDeviceUpdateAbilityType, PointerDeviceSettings, PointerType,
+};
 use super::window_show_state::WindowShowState;
 use foundation::{String, WritingMode};
 
@@ -195,6 +197,11 @@ pub struct FrameMediaFacts {
     pub preferred_color_scheme: PreferredColorScheme,
     pub forced_colors: ForcedColors,
     pub prefers_reduced_motion: bool,
+    /// CalculatePrimaryPointerType / CalculateAvailablePointerTypes /
+    /// CalculatePrimaryHoverType / CalculateAvailableHoverTypes
+    /// (media_values.cc:352-383): the Page's Settings, which WebViewImpl
+    /// copies from the host's WebPreferences.
+    pub pointer_device: PointerDeviceSettings,
     /// The scrollbar theme facts PaintLayerScrollableArea::
     /// ComputeScrollbarWidthsForViewportUnits reads while root style is
     /// resolved (ScrollbarTheme::ScrollbarThickness / UsesOverlayScrollbars).
@@ -222,6 +229,7 @@ impl Default for FrameMediaFacts {
             preferred_color_scheme: PreferredColorScheme::kLight,
             forced_colors: ForcedColors::kNone,
             prefers_reduced_motion: false,
+            pointer_device: PointerDeviceSettings::default(),
             scrollbar_theme_auto_thickness: 0,
             scrollbar_theme_thin_thickness: 0,
             scrollbar_theme_uses_overlay_scrollbars: false,
@@ -264,12 +272,12 @@ impl MediaValuesCachedData {
             // CalculateScripting: script is enabled in every Rechrom frame.
             scripting: Scripting::kEnabled,
             // CalculatePrimaryPointerType / CalculateAvailablePointerTypes /
-            // CalculatePrimaryHoverType / CalculateAvailableHoverTypes read
-            // the desktop WebPreferences: a fine pointer that can hover.
-            primary_pointer_type: PointerType::kPointerFineType,
-            available_pointer_types: PointerType::kPointerFineType as i32,
-            primary_hover_type: HoverType::kHoverHoverType,
-            available_hover_types: HoverType::kHoverHoverType as i32,
+            // CalculatePrimaryHoverType / CalculateAvailableHoverTypes
+            // (media_values.cc:352-383) read the frame's Settings.
+            primary_pointer_type: frame.pointer_device.primary_pointer_type,
+            available_pointer_types: frame.pointer_device.available_pointer_types,
+            primary_hover_type: frame.pointer_device.primary_hover_type,
+            available_hover_types: frame.pointer_device.available_hover_types,
             scrollbar_theme_auto_thickness: frame.scrollbar_theme_auto_thickness,
             scrollbar_theme_thin_thickness: frame.scrollbar_theme_thin_thickness,
             scrollbar_theme_uses_overlay_scrollbars: frame

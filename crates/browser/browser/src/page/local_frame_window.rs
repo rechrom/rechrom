@@ -128,6 +128,7 @@ impl LocalFrame {
                 preferred_color_scheme: Some(page.settings.preferred_color_scheme.get()),
                 forced_colors: Some(page.settings.forced_colors.get()),
                 prefers_reduced_motion: None,
+                pointer_device: Some(page.settings.pointer_device.get()),
             }
         };
         let kill_ring = page.chrome_client.kill_ring.borrow().clone();

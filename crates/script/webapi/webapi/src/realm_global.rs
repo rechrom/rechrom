@@ -235,6 +235,14 @@ impl WindowJavaScriptBindings {
     ) {
         self.scope.viewport.forced_colors = forced_colors;
     }
+    /// The frame's pointer-device Settings (WebViewImpl::
+    /// ApplyWebPreferences from the host's WebPreferences).
+    pub fn SetPointerDeviceSettings(
+        &mut self,
+        settings: style::media_queries::web_preferences::PointerDeviceSettings,
+    ) {
+        self.scope.viewport.pointer_device = settings;
+    }
     pub fn BootstrapSource() -> String {
         crate::WindowBootstrapSource()
     }

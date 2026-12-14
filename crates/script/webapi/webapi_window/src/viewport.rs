@@ -6,6 +6,7 @@
 //! platform APIs; Page injects every value through `WebApiMutation`.
 
 use style::media_queries::forced_colors::ForcedColors;
+use style::media_queries::web_preferences::PointerDeviceSettings;
 use style::PreferredColorScheme;
 
 /// A parsed media query list (core/css/media_list.h MediaQuerySet), as
@@ -22,6 +23,9 @@ pub struct WindowViewport {
     pub preferred_color_scheme: PreferredColorScheme,
     pub prefers_reduced_motion: bool,
     pub forced_colors: ForcedColors,
+    /// The frame's pointer-device Settings (primary/available pointer and
+    /// hover types, maxTouchPoints), injected by the Page.
+    pub pointer_device: PointerDeviceSettings,
 }
 
 impl Default for WindowViewport {
@@ -33,6 +37,7 @@ impl Default for WindowViewport {
             preferred_color_scheme: PreferredColorScheme::kLight,
             prefers_reduced_motion: false,
             forced_colors: ForcedColors::kNone,
+            pointer_device: PointerDeviceSettings::default(),
         }
     }
 }
@@ -68,6 +73,7 @@ impl WindowViewport {
             preferred_color_scheme: self.preferred_color_scheme,
             prefers_reduced_motion: self.prefers_reduced_motion,
             forced_colors: self.forced_colors,
+            pointer_device: self.pointer_device,
             ..Default::default()
         }));
         MediaQueryEvaluator::new(&values).Eval(queries)

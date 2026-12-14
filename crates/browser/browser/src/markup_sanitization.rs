@@ -107,6 +107,8 @@ impl MarkupSanitizationLifecycle for StagingLifecycle {
                 &self.environment,
                 style::PreferredColorScheme::kLight,
                 style::media_queries::forced_colors::ForcedColors::kNone,
+                // The staging Page's default Settings (no pointer devices).
+                style::media_queries::web_preferences::PointerDeviceSettings::default(),
             );
             let mut style = self.style.borrow_mut();
             // LayoutTheme's metrics and the frame's MediaValues; the staging

@@ -242,6 +242,29 @@ pub struct PageHostEnvironment {
     /// FontCache's platform faces (the emergency last-resort face until the
     /// host resolves platform matches).
     pub fonts: FontFaceCatalog,
+    /// The host's pointer-device WebPreferences (primary and available
+    /// pointer and hover types, max touch points), which WebViewImpl copies
+    /// into the Page's Settings.
+    pub pointer_device: style::media_queries::web_preferences::PointerDeviceSettings,
+}
+
+/// SlowWebPreferenceCache::Update's pointer fields
+/// (content/browser/web_contents/slow_web_preference_cache.cc:179-186): the
+/// host's available pointer and hover types (ui::
+/// GetAvailablePointerAndHoverTypes), the primary types chosen from them
+/// (ui::GetPrimaryPointerType / GetPrimaryHoverType) and ui::MaxTouchPoints,
+/// each asked of the platform's ui/base/pointer implementation.
+pub fn LoadPointerDeviceSettings() -> style::media_queries::web_preferences::PointerDeviceSettings {
+    use platform::pointer_device as ui;
+    use style::media_queries::web_preferences::{HoverType, PointerDeviceSettings, PointerType};
+    let (available_pointer_types, available_hover_types) = ui::GetAvailablePointerAndHoverTypes();
+    PointerDeviceSettings {
+        primary_pointer_type: PointerType::FromUiPointerType(ui::GetPrimaryPointerType()),
+        available_pointer_types,
+        primary_hover_type: HoverType::FromUiHoverType(ui::GetPrimaryHoverType()),
+        available_hover_types,
+        max_touch_points: ui::MaxTouchPoints(),
+    }
 }
 
 /// Host viewport, system fonts and theme inputs shared by Page and
@@ -263,6 +286,7 @@ pub fn CreatePageHostEnvironmentWithFontBackendFactory(
         },
         viewport: Some(CreateViewportGeometry(width, height)),
         fonts: CreatePlatformFontCatalog(),
+        pointer_device: LoadPointerDeviceSettings(),
     }
 }
 

@@ -176,6 +176,7 @@ impl WindowGlobalScope {
             navigation_type: self.performance_timing.PerformanceNavigationType(),
             redirect_count: self.performance_timing.RedirectCount(),
             document: self.document.as_deref(),
+            max_touch_points: self.viewport.pointer_device.max_touch_points,
         }
     }
 
