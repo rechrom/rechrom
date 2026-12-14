@@ -1004,10 +1004,10 @@ impl SkTypefaceVirtuals for DWriteFontTypeface {
 
     // Source: src/ports/SkTypeface_win_dw.cpp:536-542
     fn onIsSyntheticBold(&self) -> bool {
-        unsafe { self.face().GetSimulations() } & DWRITE_FONT_SIMULATIONS_BOLD != 0
+        (unsafe { self.face().GetSimulations() } & DWRITE_FONT_SIMULATIONS_BOLD) != 0
     }
     fn onIsSyntheticOblique(&self) -> bool {
-        unsafe { self.face().GetSimulations() } & DWRITE_FONT_SIMULATIONS_OBLIQUE != 0
+        (unsafe { self.face().GetSimulations() } & DWRITE_FONT_SIMULATIONS_OBLIQUE) != 0
     }
 
     // Source: src/ports/SkTypeface_win_dw.cpp:341-367 onGetFontDescriptor.
