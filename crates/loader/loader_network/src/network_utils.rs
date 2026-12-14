@@ -18,14 +18,14 @@ use crate::{RequestDestination, URLRequest};
 // content_constants_internal.h:32-35 (ENABLE_DAV1D_DECODER: the AVIF codec
 // is built in; JXL is not). Signed exchanges are not handled, so
 // FrameAcceptHeaderValue appends no kAcceptHeaderSignedExchangeSuffix.
-const kFrameAcceptHeaderValue: &str =
+const FRAME_ACCEPT_HEADER_VALUE: &str =
     "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8";
 // network_utils.cc:21.
-const kStylesheetAcceptHeader: &str = "text/css,*/*;q=0.1";
+const STYLESHEET_ACCEPT_HEADER: &str = "text/css,*/*;q=0.1";
 // network_utils.cc:39-56 ImageAcceptHeader (ENABLE_DAV1D_DECODER).
-const kImageAcceptHeader: &str = "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8";
+const IMAGE_ACCEPT_HEADER: &str = "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8";
 // services/network/public/cpp/constants.cc:26.
-const kDefaultAcceptHeaderValue: &str = "*/*";
+const DEFAULT_ACCEPT_HEADER_VALUE: &str = "*/*";
 
 fn SetHeader(headers: &mut Vec<(String, String)>, name: &str, value: &str) {
     headers.retain(|(existing, _)| !existing.eq_ignore_ascii_case(name));
@@ -45,15 +45,15 @@ pub(crate) fn SetAcceptHeader(request: &URLRequest, headers: &mut Vec<(String, S
     if request.navigation.is_some()
         || (request.destination == RequestDestination::kDocument && request.fetch.is_none())
     {
-        SetHeader(headers, "Accept", kFrameAcceptHeaderValue);
+        SetHeader(headers, "Accept", FRAME_ACCEPT_HEADER_VALUE);
         return;
     }
     // network_utils.cc:58-94 SetAcceptHeader / GetAcceptHeaderForDestination:
     // a style destination always takes its value; the others keep a
     // script-supplied Accept (XHR, fetch).
     match request.destination {
-        RequestDestination::kStyleSheet => SetHeader(headers, "Accept", kStylesheetAcceptHeader),
-        RequestDestination::kImage => SetHeaderIfMissing(headers, "Accept", kImageAcceptHeader),
-        _ => SetHeaderIfMissing(headers, "Accept", kDefaultAcceptHeaderValue),
+        RequestDestination::kStyleSheet => SetHeader(headers, "Accept", STYLESHEET_ACCEPT_HEADER),
+        RequestDestination::kImage => SetHeaderIfMissing(headers, "Accept", IMAGE_ACCEPT_HEADER),
+        _ => SetHeaderIfMissing(headers, "Accept", DEFAULT_ACCEPT_HEADER_VALUE),
     }
 }
