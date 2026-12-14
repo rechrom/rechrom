@@ -1550,7 +1550,7 @@ impl<'a> DocumentTreeBuilder<'a> {
                 // kDd, kDt): generate implied end tags except the item, then
                 // pop until it is popped.
                 let item_name = node.Name().to_owned();
-                self.GenerateImpliedEndTags(Some(&item_name));
+                self.GenerateImpliedEndTags(Some(item_name.as_str()));
                 self.site_.PopUntil(&item_name);
                 break;
             }
@@ -2163,7 +2163,7 @@ impl<'a> DocumentTreeBuilder<'a> {
         }
         if name == "dd" || name == "dt" {
             if self.HasInScope(&name) {
-                self.GenerateImpliedEndTags(Some(&name));
+                self.GenerateImpliedEndTags(Some(name.as_str()));
                 self.site_.PopUntil(&name);
             }
             return;
