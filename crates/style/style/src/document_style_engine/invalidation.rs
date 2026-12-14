@@ -1175,9 +1175,10 @@ impl DocumentStyleEngine {
         }
     }
 
-    // cpp: StyleEngine::InvalidateElementAffectedByHas. Non-subject Has
-    // schedules the compiled kPseudoHas descendant sets on the affected
-    // anchor, rather than promoting the complete document to style recalc.
+    // cpp: StyleEngine::InvalidateElementAffectedByHas (style_engine.cc:
+    // 1511-1543). Non-subject Has schedules the compiled kPseudoHas
+    // descendant and sibling sets on the affected anchor, rather than
+    // promoting the complete document to style recalc.
     pub(super) fn InvalidateNonSubjectHas(
         &self,
         document: &Document,
@@ -1189,6 +1190,7 @@ impl DocumentStyleEngine {
         };
         use dom::persistent_document::StyleChangeType;
         let mut descendants = Vec::new();
+        let mut siblings = Vec::new();
         for (sheet_index, (sheet, _)) in self.active_sheets.iter().enumerate() {
             let Some(rules) = self
                 .translated_rule_sets
@@ -1237,8 +1239,15 @@ impl DocumentStyleEngine {
             {
                 descendants.push(set.clone());
             }
+            // RuleFeatureSet::CollectInvalidationSetsForPseudoClass
+            // (kPseudoHas) also yields the sibling set of a :has() compound
+            // followed by `+` / `~`; the invalidator applies it to the
+            // anchor's following siblings.
+            if let Some(set) = &features.has_sibling_invalidation {
+                siblings.push(set.clone());
+            }
         }
-        if descendants.is_empty() {
+        if descendants.is_empty() && siblings.is_empty() {
             return;
         }
         let mut pending =
@@ -1246,7 +1255,7 @@ impl DocumentStyleEngine {
         pending.ScheduleInvalidationSetsForNode(
             &InvalidationLists {
                 descendants,
-                siblings: Vec::new(),
+                siblings,
             },
             anchor,
             document,

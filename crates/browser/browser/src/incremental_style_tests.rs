@@ -1211,18 +1211,22 @@ fn bounded_has_nonlocal_and_unknown_grammar_still_recalculates_the_root() {
             assert_eq!(width(owner.GetDocument(), a), Some(88.));
             assert_full_recalc_equal(&mut owner);
         }
-        // A non-subject :has (`+ .box` after the anchor) keeps Rechrom's
-        // conservative whole-document route (RuleFeatureSet
-        // non_descendant_has_invalidation).
+        // A non-subject :has (`+ .box` after the anchor) schedules the :has
+        // sibling invalidation set on the anchor #a
+        // (RuleInvalidationDataVisitor::UpdateFeaturesFromCombinator,
+        // StyleEngine::InvalidateElementAffectedByHas): only its next .box
+        // sibling #b is recalculated, not the whole document.
         {
             let selector = ".box:has(.active) + .box";
             let mut owner = fixture(&format!("{selector}{{width:88px}}.box{{width:10px}}"));
             attribute(&mut owner, "leaf", "class", "active");
             update(&mut owner);
             assert!(
-                owner.GetDocument().StyleState().stats.resolved_nodes > 2,
+                owner.GetDocument().StyleState().stats.resolved_nodes <= 2,
                 "{selector}"
             );
+            let b = element(owner.GetDocument(), "b");
+            assert_eq!(width(owner.GetDocument(), b), Some(88.), "{selector}");
             assert_full_recalc_equal(&mut owner);
         }
         // The fixture has no doctype (quirks mode), which only folds class

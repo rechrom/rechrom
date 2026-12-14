@@ -27,7 +27,19 @@ pub struct AttributeInvalidation {
 #[derive(Default)]
 pub struct RuleFeatureSet {
     pub uses_window_inactive_selector: bool,
+    /// A non-subject :has() this set cannot express as a descendant or
+    /// sibling invalidation set (inside @scope, under a shadow combinator,
+    /// in a nested complex selector or :nth-child(of :has)); the owner keeps
+    /// its conservative whole-document route for it.
     pub non_descendant_has_invalidation: bool,
+    /// The sibling half of RuleInvalidationData::pseudo_invalidation_sets_
+    /// for CSSSelector::kPseudoHas (rule_invalidation_data_visitor.cc:
+    /// 590-640 UpdateFeaturesFromCombinator, 925-993
+    /// AddFeaturesToInvalidationSetsForSimpleSelector): a :has() compound
+    /// followed by `+` / `~` invalidates the anchor's following siblings
+    /// that carry the features of the last compound in that adjacent chain,
+    /// or their descendants with the subject's features.
+    pub has_sibling_invalidation: Option<crate::invalidation::invalidation_set::InvalidationSetRef>,
     pub attribute_invalidation: HashMap<AttributeInvalidationKey, AttributeInvalidation>,
     /// RuleInvalidationData::{classes,ids,attributes}_in_has_argument_
     /// (rule_invalidation_data.h): the keys a :has() argument names. A class,
@@ -159,18 +171,140 @@ fn non_descendant_user_action_selector(selector: CSSSelectorComplex<'_>) -> bool
     })
 }
 
-fn non_descendant_has_selector(selector: CSSSelectorComplex<'_>) -> bool {
+/// RuleInvalidationDataVisitor::AddFeaturesToInvalidationSets
+/// (rule_invalidation_data_visitor.cc:861-890) for the :has() pseudo-class
+/// of each compound. Walking from the subject, UpdateFeaturesFromCombinator
+/// (590-640) takes the features of the compound right of the first adjacent
+/// combinator as the sibling features, counts `+` into
+/// max_direct_adjacent_selectors (`~` makes it unbounded) and clears them at
+/// the next descendant or child combinator. A :has() compound reached with
+/// sibling features gets a sibling invalidation set
+/// (AddFeaturesToInvalidationSetsForSimpleSelector, 966-990): it invalidates
+/// a matching following sibling itself when the sibling features are the
+/// subject's, else that sibling's descendants with the subject's features.
+/// A :has() compound reached without them is covered by the descendant set
+/// `pseudo_state_invalidation[kPseudoHas]`. Returns false when :has() sits
+/// where neither set reaches the subject: in a nested complex selector, in
+/// :nth-child(of ...), or left of a shadow combinator.
+fn collect_has_sibling_features(
+    features: &mut RuleFeatureSet,
+    selector: CSSSelectorComplex<'_>,
+) -> bool {
     use crate::css_selector::RelationType::*;
-    selector.SimpleSelectors().any(|simple| {
-        matches!(simple.Relation(), kDirectAdjacent | kIndirectAdjacent | kShadowSlot | kShadowPart)
-            || (matches!(simple.GetPseudoType(), PseudoType::kPseudoNthChild | PseudoType::kPseudoNthLastChild)
-                && simple.SelectorListOrParent().is_some_and(|list| list.ComplexSelectors()
-                    .any(|nested| user_action_features(nested).0.contains(&PseudoType::kPseudoHas))))
-            // The relative selector inside :has controls ancestor traversal,
-            // not the descendant subjects scheduled from this Has anchor.
-            || (simple.GetPseudoType() != PseudoType::kPseudoHas
-                && simple.SelectorListOrParent().is_some_and(|list| list.ComplexSelectors().any(non_descendant_has_selector)))
-    })
+    use crate::invalidation::invalidation_set::{InvalidationSet, SiblingInvalidationSet};
+    fn in_compound(relation: crate::css_selector::RelationType) -> bool {
+        matches!(relation, kSubSelector | kPseudoChild)
+    }
+    // Some(true) when the compound starting at `compound` holds :has(),
+    // directly or in a single-compound argument (`:not(:has(.x))`, a nesting
+    // parent `.a:has(.x)`); None when a nested argument places :has() behind
+    // its own combinator or under :nth-child(of ...).
+    fn compound_has(compound: CSSSelectorComplex<'_>) -> Option<bool> {
+        let mut found = false;
+        let mut cursor = Some(compound);
+        while let Some(current) = cursor {
+            let simple = current.First();
+            if simple.GetPseudoType() == PseudoType::kPseudoHas {
+                found = true;
+            } else if let Some(list) = simple.SelectorListOrParent() {
+                for nested in list.ComplexSelectors() {
+                    if !user_action_features(nested)
+                        .0
+                        .contains(&PseudoType::kPseudoHas)
+                    {
+                        continue;
+                    }
+                    if matches!(
+                        simple.GetPseudoType(),
+                        PseudoType::kPseudoNthChild | PseudoType::kPseudoNthLastChild
+                    ) || nested
+                        .SimpleSelectors()
+                        .any(|nested_simple| !in_compound(nested_simple.Relation()))
+                    {
+                        return None;
+                    }
+                    found = true;
+                }
+            }
+            if !in_compound(simple.Relation()) {
+                break;
+            }
+            cursor = current.NextSimpleSelector();
+        }
+        Some(found)
+    }
+    // The compound whose features the invalidated siblings carry, and
+    // whether it is the subject (sibling_features == &descendant_features).
+    let mut sibling: Option<(CSSSelectorComplex<'_>, bool)> = None;
+    let mut max_direct_adjacent = 0u32;
+    let mut is_subject = true;
+    let mut compound = Some(selector);
+    while let Some(start) = compound {
+        let Some(has) = compound_has(start) else {
+            return false;
+        };
+        if has && !is_subject {
+            if let Some((sibling_compound, sibling_is_subject)) = sibling {
+                let set = SiblingInvalidationSet::Create(None);
+                {
+                    let mut value = set.borrow_mut();
+                    collect_user_action_subject(&mut value, sibling_compound);
+                    value.UpdateMaxDirectAdjacentSelectors(max_direct_adjacent);
+                    if sibling_is_subject {
+                        value.SetInvalidatesSelf();
+                    } else {
+                        collect_user_action_subject(&mut value.EnsureSiblingDescendants(), selector);
+                    }
+                }
+                match features.has_sibling_invalidation.clone() {
+                    Some(existing) => InvalidationSet::CombineSets(&existing, &set),
+                    None => features.has_sibling_invalidation = Some(set),
+                }
+            }
+        }
+        // The last simple selector of this compound carries the combinator
+        // to the next compound (last_in_compound->Relation()).
+        let mut last = start;
+        while in_compound(last.Relation()) {
+            match last.NextSimpleSelector() {
+                Some(next) => last = next,
+                None => break,
+            }
+        }
+        let next = last.NextSimpleSelector();
+        if let Some(next) = next {
+            match last.Relation() {
+                relation @ (kDirectAdjacent | kIndirectAdjacent) => {
+                    if sibling.is_none() {
+                        sibling = Some((start, is_subject));
+                        max_direct_adjacent = 0;
+                    }
+                    if max_direct_adjacent != SiblingInvalidationSet::kDirectAdjacentMax {
+                        if relation == kDirectAdjacent {
+                            max_direct_adjacent += 1;
+                        } else {
+                            max_direct_adjacent = SiblingInvalidationSet::kDirectAdjacentMax;
+                        }
+                    }
+                }
+                kDescendant | kChild => sibling = None,
+                // A shadow combinator crosses a tree boundary these sets do
+                // not follow from a :has() anchor further left.
+                _ => {
+                    if user_action_features(next)
+                        .0
+                        .contains(&PseudoType::kPseudoHas)
+                    {
+                        return false;
+                    }
+                    sibling = None;
+                }
+            }
+        }
+        is_subject = false;
+        compound = next;
+    }
+    true
 }
 
 // cpp: RuleInvalidationDataVisitor::AddFeaturesToInvalidationSets and
@@ -313,7 +447,7 @@ fn collect_user_action_features(
     let mut pseudos = user_action_features(selector).1;
     if pseudos.contains(&PseudoType::kPseudoHas) {
         features.non_descendant_has_invalidation |=
-            scope.is_some() || non_descendant_has_selector(selector);
+            scope.is_some() || !collect_has_sibling_features(features, selector);
     }
     if non_descendant_user_action_selector(selector) {
         features
