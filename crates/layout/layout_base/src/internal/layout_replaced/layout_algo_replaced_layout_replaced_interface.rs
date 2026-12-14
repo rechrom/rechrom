@@ -296,6 +296,17 @@ pub struct LayoutInputReplaced {
     natural_dimensions_: RefCell<PhysicalNaturalSizingInfo>,
     image_device_pixel_ratio_: Cell<f32>,
     is_generated_content_: Cell<bool>,
+    // cpp: core/layout/layout_image_resource_style_image.h:66 style_image_.
+    // ImageContentData::CreateLayoutObject (core/style/content_data.cc)
+    // installs a LayoutImageResourceStyleImage over the content's StyleImage;
+    // generated content (and list-marker images) size from it. The image is
+    // owned by the ContentData / ListStyleImage of this object's own style,
+    // and the tree builder installs it again whenever that style changes.
+    style_image_: Cell<*mut layout_style::style::style_image::StyleImage>,
+    // ListMarker::UpdateMarkerImage creates a LayoutListMarkerImage
+    // (core/layout/list/layout_list_marker_image.h) for a list-style-image;
+    // Rechrom keeps the class as this flag on the one LayoutImage type.
+    is_list_marker_image_: Cell<bool>,
     did_increment_visually_non_empty_pixel_count_: Cell<bool>,
     cached_resource_priority_: Cell<Option<ResourcePriority>>,
     cached_speculative_decode_size_: Cell<gfx::Size>,
@@ -330,6 +341,8 @@ impl LayoutInputReplaced {
             // content sets it through SetIsGeneratedContent right after
             // construction (ImageContentData::CreateLayoutObject).
             is_generated_content_: Cell::new(false),
+            style_image_: Cell::new(std::ptr::null_mut()),
+            is_list_marker_image_: Cell::new(false),
             did_increment_visually_non_empty_pixel_count_: Cell::new(false),
             cached_resource_priority_: Cell::new(None),
             cached_speculative_decode_size_: Cell::new(gfx::Size::default()),
@@ -390,6 +403,10 @@ impl LayoutInputReplaced {
     // no natural size.
     pub fn UpdateNaturalDimensionsFromElementInput(&self) {
         self.CheckIsNotDestroyed();
+        if !self.style_image_.get().is_null() {
+            self.UpdateNaturalDimensionsFromStyleImage();
+            return;
+        }
         let resource = self.ImageResource();
         if resource.ErrorOccurred() {
             return;
@@ -428,6 +445,82 @@ impl LayoutInputReplaced {
             sizing_info.aspect_ratio = sizing_info.size;
         }
         *self.natural_dimensions_.borrow_mut() = sizing_info;
+    }
+    // cpp: core/style/content_data.cc ImageContentData::CreateLayoutObject
+    // (`SetImageResource(MakeGarbageCollected<LayoutImageResourceStyleImage>
+    // (image_))`), then LayoutImage::UpdateNaturalSizeIfNeeded. Returns
+    // whether the natural dimensions changed.
+    pub fn SetStyleImage(
+        &self,
+        image: *mut layout_style::style::style_image::StyleImage,
+        list_marker_image: bool,
+    ) -> bool {
+        self.CheckIsNotDestroyed();
+        self.style_image_.set(image);
+        self.is_list_marker_image_.set(list_marker_image);
+        let previous = self.natural_dimensions_.borrow().clone();
+        self.UpdateNaturalDimensionsFromElementInput();
+        *self.natural_dimensions_.borrow() != previous
+    }
+    // cpp: core/layout/layout_image.cc:208-221 UpdateNaturalSizeIfNeeded over
+    // a LayoutImageResourceStyleImage
+    // (layout_image_resource_style_image.h:46-52,
+    // layout_image_resource_style_image.cc:79-92): a StyleImage that cannot
+    // render yet "represents nothing" (0x0); otherwise the natural sizing
+    // comes from StyleImage::GetNaturalSizingInfo at the effective zoom with
+    // the forced orientation. An error keeps the previous dimensions.
+    pub fn IsListMarkerImage(&self) -> bool {
+        self.CheckIsNotDestroyed();
+        self.is_list_marker_image_.get()
+    }
+    // cpp: core/layout/list/layout_list_marker_image.cc:20-48
+    // LayoutListMarkerImage::GetNaturalDimensions: an image without natural
+    // width and height takes its concrete object size against a default
+    // object size of (ascent/2 x ascent/2).
+    pub fn ListMarkerImageNaturalDimensions(&self) -> PhysicalNaturalSizingInfo {
+        let sizing_info = self.NaturalDimensions();
+        if !sizing_info.size.IsEmpty() {
+            return sizing_info;
+        }
+        let style = self.StyleRef();
+        let natural_dimensions = unsafe { self.style_image_.get().as_ref() }.map_or_else(
+            PhysicalNaturalSizingInfo::None,
+            |image| {
+                let orientation = image.ForceOrientationIfNecessary(style.ImageOrientation());
+                PhysicalNaturalSizingInfo::FromSizingInfo(
+                    &image.GetNaturalSizingInfo(style.EffectiveZoom(), orientation),
+                )
+            },
+        );
+        // LayoutListMarkerImage::DefaultSize.
+        let default_size = unsafe { style.GetFont().as_ref() }
+            .and_then(|font| unsafe { font.PrimaryFont().as_ref() })
+            .map_or_else(
+                || PhysicalSize::new(LayoutUnit::from_signed(300), LayoutUnit::from_signed(150)),
+                |font_data| {
+                    let bullet_width =
+                        LayoutUnit::from_f64(f64::from(font_data.GetFontMetrics().Ascent()) / 2.0);
+                    PhysicalSize::new(bullet_width, bullet_width)
+                },
+            );
+        PhysicalNaturalSizingInfo::MakeFixed(&ConcreteObjectSizePhysical(
+            &natural_dimensions,
+            &default_size,
+        ))
+    }
+    fn UpdateNaturalDimensionsFromStyleImage(&self) {
+        let image = unsafe { &*self.style_image_.get() };
+        let mut new_natural_dimensions = PhysicalNaturalSizingInfo::default();
+        if image.CanRender() {
+            let style = self.StyleRef();
+            let orientation = image.ForceOrientationIfNecessary(style.ImageOrientation());
+            new_natural_dimensions = PhysicalNaturalSizingInfo::FromSizingInfo(
+                &image.GetNaturalSizingInfo(style.EffectiveZoom(), orientation),
+            );
+        }
+        if !image.ErrorOccurred() {
+            *self.natural_dimensions_.borrow_mut() = new_natural_dimensions;
+        }
     }
     // cpp: core/layout/layout_image.h:74-90
     pub fn SetIsGeneratedContent(&self, generated: bool) {

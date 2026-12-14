@@ -1448,7 +1448,8 @@ impl DocumentStyleEngine {
                 text.push_str(&value);
                 projected_content.push(PseudoContent::Text(value));
             } else if data_ref.IsImage() {
-                let image = unsafe { &*(data as *const ImageContentData) }.GetImage();
+                let style_image = unsafe { &*(data as *const ImageContentData) }.GetImage();
+                let image = style_image;
                 if let Some(image) = unsafe { image.as_ref() }.and_then(FetchedImage) {
                     let respect_orientation = computed_style.ImageOrientation();
                     let (natural_width, natural_height) = image
@@ -1461,6 +1462,7 @@ impl DocumentStyleEngine {
                         natural_height,
                         resolution_scale: image.ResolutionScale(),
                         known_to_be_opaque: image.StyleImage().KnownToBeOpaque(computed_style),
+                        style_image,
                     });
                 } else if let Some(shader) = unsafe { image.as_ref() }.and_then(|image| {
                     layout_style_paint::style_paint_values::ComputeGeneratedImageShader(
@@ -1475,6 +1477,7 @@ impl DocumentStyleEngine {
                         natural_height: None,
                         resolution_scale: 1.0,
                         known_to_be_opaque: false,
+                        style_image,
                     });
                 }
             }

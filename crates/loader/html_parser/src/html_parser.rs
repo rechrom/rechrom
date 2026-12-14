@@ -504,6 +504,105 @@ fn IdentifierToUtf8(value: &[u16]) -> String {
     BlinkString::from_utf16(value).Utf8()
 }
 
+// cpp: core/html/parser/html_construction_site.cc
+// HTMLConstructionSite::SetCompatibilityModeFromDoctype. Quirks for a
+// non-html doctype name or a legacy public/system identifier, limited quirks
+// for XHTML 1.0 Frameset/Transitional and HTML 4.01 Frameset/Transitional
+// with a system identifier, no quirks otherwise.
+fn CompatibilityModeFromDoctype(
+    is_html: bool,
+    public_id: &str,
+    system_id: &str,
+) -> CompatibilityMode {
+    fn starts_with_ignoring_ascii_case(value: &str, prefix: &str) -> bool {
+        value.len() >= prefix.len()
+            && value.as_bytes()[..prefix.len()].eq_ignore_ascii_case(prefix.as_bytes())
+    }
+    const QUIRKS_PUBLIC_ID_PREFIXES: &[&str] = &[
+        "+//Silmaril//dtd html Pro v0r11 19970101//",
+        "-//AdvaSoft Ltd//DTD HTML 3.0 asWedit + extensions//",
+        "-//AS//DTD HTML 3.0 asWedit + extensions//",
+        "-//IETF//DTD HTML 2.0 Level 1//",
+        "-//IETF//DTD HTML 2.0 Level 2//",
+        "-//IETF//DTD HTML 2.0 Strict Level 1//",
+        "-//IETF//DTD HTML 2.0 Strict Level 2//",
+        "-//IETF//DTD HTML 2.0 Strict//",
+        "-//IETF//DTD HTML 2.0//",
+        "-//IETF//DTD HTML 2.1E//",
+        "-//IETF//DTD HTML 3.0//",
+        "-//IETF//DTD HTML 3.2 Final//",
+        "-//IETF//DTD HTML 3.2//",
+        "-//IETF//DTD HTML 3//",
+        "-//IETF//DTD HTML Level 0//",
+        "-//IETF//DTD HTML Level 1//",
+        "-//IETF//DTD HTML Level 2//",
+        "-//IETF//DTD HTML Level 3//",
+        "-//IETF//DTD HTML Strict Level 0//",
+        "-//IETF//DTD HTML Strict Level 1//",
+        "-//IETF//DTD HTML Strict Level 2//",
+        "-//IETF//DTD HTML Strict Level 3//",
+        "-//IETF//DTD HTML Strict//",
+        "-//IETF//DTD HTML//",
+        "-//Metrius//DTD Metrius Presentational//",
+        "-//Microsoft//DTD Internet Explorer 2.0 HTML Strict//",
+        "-//Microsoft//DTD Internet Explorer 2.0 HTML//",
+        "-//Microsoft//DTD Internet Explorer 2.0 Tables//",
+        "-//Microsoft//DTD Internet Explorer 3.0 HTML Strict//",
+        "-//Microsoft//DTD Internet Explorer 3.0 HTML//",
+        "-//Microsoft//DTD Internet Explorer 3.0 Tables//",
+        "-//Netscape Comm. Corp.//DTD HTML//",
+        "-//Netscape Comm. Corp.//DTD Strict HTML//",
+        "-//O'Reilly and Associates//DTD HTML 2.0//",
+        "-//O'Reilly and Associates//DTD HTML Extended 1.0//",
+        "-//O'Reilly and Associates//DTD HTML Extended Relaxed 1.0//",
+        "-//SoftQuad Software//DTD HoTMetaL PRO 6.0::19990601::extensions to HTML 4.0//",
+        "-//SoftQuad//DTD HoTMetaL PRO 4.0::19971010::extensions to HTML 4.0//",
+        "-//Spyglass//DTD HTML 2.0 Extended//",
+        "-//SQ//DTD HTML 2.0 HoTMetaL + extensions//",
+        "-//Sun Microsystems Corp.//DTD HotJava HTML//",
+        "-//Sun Microsystems Corp.//DTD HotJava Strict HTML//",
+        "-//W3C//DTD HTML 3 1995-03-24//",
+        "-//W3C//DTD HTML 3.2 Draft//",
+        "-//W3C//DTD HTML 3.2 Final//",
+        "-//W3C//DTD HTML 3.2//",
+        "-//W3C//DTD HTML 3.2S Draft//",
+        "-//W3C//DTD HTML 4.0 Frameset//",
+        "-//W3C//DTD HTML 4.0 Transitional//",
+        "-//W3C//DTD HTML Experimental 19960712//",
+        "-//W3C//DTD HTML Experimental 970421//",
+        "-//W3C//DTD W3 HTML//",
+        "-//W3O//DTD W3 HTML 3.0//",
+        "-//WebTechs//DTD Mozilla HTML 2.0//",
+        "-//WebTechs//DTD Mozilla HTML//",
+    ];
+    if !is_html
+        || QUIRKS_PUBLIC_ID_PREFIXES
+            .iter()
+            .any(|prefix| starts_with_ignoring_ascii_case(public_id, prefix))
+        || public_id.eq_ignore_ascii_case("-//W3O//DTD W3 HTML Strict 3.0//EN//")
+        || public_id.eq_ignore_ascii_case("-/W3C/DTD HTML 4.0 Transitional/EN")
+        || public_id.eq_ignore_ascii_case("HTML")
+        || system_id
+            .eq_ignore_ascii_case("http://www.ibm.com/data/dtd/v11/ibmxhtml1-transitional.dtd")
+        || (system_id.is_empty()
+            && starts_with_ignoring_ascii_case(public_id, "-//W3C//DTD HTML 4.01 Frameset//"))
+        || (system_id.is_empty()
+            && starts_with_ignoring_ascii_case(public_id, "-//W3C//DTD HTML 4.01 Transitional//"))
+    {
+        return CompatibilityMode::kQuirks;
+    }
+    if starts_with_ignoring_ascii_case(public_id, "-//W3C//DTD XHTML 1.0 Frameset//")
+        || starts_with_ignoring_ascii_case(public_id, "-//W3C//DTD XHTML 1.0 Transitional//")
+        || (!system_id.is_empty()
+            && starts_with_ignoring_ascii_case(public_id, "-//W3C//DTD HTML 4.01 Frameset//"))
+        || (!system_id.is_empty()
+            && starts_with_ignoring_ascii_case(public_id, "-//W3C//DTD HTML 4.01 Transitional//"))
+    {
+        return CompatibilityMode::kLimitedQuirks;
+    }
+    CompatibilityMode::kNoQuirks
+}
+
 // cpp: html/html_parser.cc:225-233
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TableMode {
@@ -808,6 +907,12 @@ impl<'a> DocumentTreeBuilder<'a> {
                 .expect("formatting entry must contain a node");
             if !self.site_.HasNodeInOpenElements(formatting_element) {
                 self.active_formatting_elements_.remove(formatting_index);
+                return;
+            }
+            // html_tree_builder.cc CallTheAdoptionAgency: a formatting
+            // element that is open but not in scope is a parse error and the
+            // token is ignored.
+            if !self.NodeInScope(formatting_element) {
                 return;
             }
 
@@ -1396,9 +1501,18 @@ impl<'a> DocumentTreeBuilder<'a> {
 
     // html_element_stack.cc:47-82,421-431,477-479.
     fn HasInScope(&self, name: &str) -> bool {
+        self.InScopeMatching(|_, node| node.IsHTMLElement(name))
+    }
+
+    // html_element_stack.cc:421-431 InScope(Element*).
+    fn NodeInScope(&self, target: usize) -> bool {
+        self.InScopeMatching(|entry, _| entry == target)
+    }
+
+    fn InScopeMatching(&self, matches: impl Fn(usize, &DOMNode) -> bool) -> bool {
         for &entry in self.site_.OpenElements().iter().rev() {
             let node = self.site_.OwnerDocument().Node(entry);
-            if node.IsHTMLElement(name) {
+            if matches(entry, node) {
                 return true;
             }
             let marker = match node.Namespace() {
@@ -1421,6 +1535,65 @@ impl<'a> DocumentTreeBuilder<'a> {
             }
         }
         false
+    }
+
+    // html_tree_builder.cc:638-656 ProcessCloseWhenNestedTag: walk the stack
+    // of open elements from the current node; a matching item is closed with
+    // a fake end tag, and the walk stops at any special element other than
+    // address, div and p.
+    fn ProcessCloseWhenNestedTag(&mut self, close_names: &[&str]) {
+        let open = self.site_.OpenElements().to_vec();
+        for entry in open.into_iter().rev() {
+            let node = self.site_.OwnerDocument().Node(entry);
+            if node.Namespace() == DOMNamespace::kHTML && IsOneOf(node.Name(), close_names) {
+                // html_tree_builder.cc:2282-2300 ProcessEndTagForInBody (kLi,
+                // kDd, kDt): generate implied end tags except the item, then
+                // pop until it is popped.
+                let item_name = node.Name().to_owned();
+                self.GenerateImpliedEndTags(Some(item_name.as_str()));
+                self.site_.PopUntil(&item_name);
+                break;
+            }
+            if node.Type() == DOMNodeType::kDocumentFragment {
+                break;
+            }
+            if Self::IsSpecialNode(node)
+                && !(node.Namespace() == DOMNamespace::kHTML
+                    && IsOneOf(node.Name(), &["address", "div", "p"]))
+            {
+                break;
+            }
+        }
+        // html_tree_builder.cc:654 ProcessFakePEndTagIfPInButtonScope.
+        if self.HasInScope("p") {
+            self.site_.PopUntil("p");
+        }
+    }
+
+    // html_stack_item.h:118-165 HTMLStackItem::IsSpecialNode: the HTML
+    // special elements plus the MathML and SVG scope boundaries.
+    fn IsSpecialNode(node: &DOMNode) -> bool {
+        match node.Namespace() {
+            DOMNamespace::kHTML => IsSpecialElement(node.Name()),
+            DOMNamespace::kMathML => IsOneOf(
+                node.Name(),
+                &["mi", "mo", "mn", "ms", "mtext", "annotation-xml"],
+            ),
+            DOMNamespace::kSVG => IsOneOf(node.Name(), &["foreignObject", "desc", "title"]),
+            _ => false,
+        }
+    }
+
+    // html_formatting_element_list.cc:56-68 ClosestElementInScopeWithName:
+    // the last entry with `name` after the last marker.
+    fn ClosestActiveFormattingElementWithName(&self, name: &str) -> Option<usize> {
+        for entry in self.active_formatting_elements_.iter().rev() {
+            let node = (*entry)?;
+            if self.site_.OwnerDocument().Node(node).IsHTMLElement(name) {
+                return Some(node);
+            }
+        }
+        None
     }
 
     // cpp: html/html_parser.cc:744-756
@@ -1510,9 +1683,20 @@ impl<'a> DocumentTreeBuilder<'a> {
         head
     }
 
+    // html_tree_builder.cc DefaultForBeforeHead (ProcessFakeStartTag(kHead)):
+    // content that leaves the "before head" insertion mode of a document
+    // first inserts an implied head element; the "in head" default then
+    // pops it again. Fragment parsing never creates one.
+    fn EnsureImpliedHead(&mut self) {
+        if self.fragment_context_.is_none() && self.head_.is_none() && self.body_.is_none() {
+            self.EnsureHead();
+        }
+    }
+
     // cpp: html/html_parser.cc:805-820
     fn EnsureBody(&mut self) -> usize {
         self.EnsureHtml();
+        self.EnsureImpliedHead();
         if self.site_.HasInOpenElements("head") {
             self.site_.PopUntil("head");
         }
@@ -1574,11 +1758,18 @@ impl<'a> DocumentTreeBuilder<'a> {
             IdentifierToUtf8(token.SystemIdentifier()),
         );
         self.site_.OwnerDocumentMut().AppendChild(root, doctype);
-        if token.ForceQuirks() || self.site_.OwnerDocument().Node(doctype).Name() != "html" {
-            self.site_
-                .OwnerDocumentMut()
-                .SetCompatibilityMode(CompatibilityMode::kQuirks);
-        }
+        // html_construction_site.cc InsertDoctype: a force-quirks token sets
+        // quirks mode, otherwise SetCompatibilityModeFromDoctype.
+        let mode = if token.ForceQuirks() {
+            CompatibilityMode::kQuirks
+        } else {
+            CompatibilityModeFromDoctype(
+                self.site_.OwnerDocument().Node(doctype).Name() == "html",
+                &IdentifierToUtf8(token.PublicIdentifier()),
+                &IdentifierToUtf8(token.SystemIdentifier()),
+            )
+        };
+        self.site_.OwnerDocumentMut().SetCompatibilityMode(mode);
     }
 
     // cpp: html/html_parser.cc:844-1006
@@ -1674,6 +1865,7 @@ impl<'a> DocumentTreeBuilder<'a> {
         }
         if self.fragment_context_.is_none() && name == "body" {
             self.EnsureHtml();
+            self.EnsureImpliedHead();
             if self.body_.is_none() {
                 if self.site_.HasInOpenElements("head") {
                     self.site_.PopUntil("head");
@@ -1694,6 +1886,7 @@ impl<'a> DocumentTreeBuilder<'a> {
         }
         if self.fragment_context_.is_none() && name == "frameset" && self.body_.is_none() {
             self.EnsureHtml();
+            self.EnsureImpliedHead();
             if self.site_.HasInOpenElements("head") {
                 self.site_.PopUntil("head");
             }
@@ -1788,12 +1981,33 @@ impl<'a> DocumentTreeBuilder<'a> {
             }
             return;
         }
-        if name == "li" && self.HasInListItemScope("li") {
-            self.site_.PopUntil("li");
+        if name == "li" {
+            self.ProcessCloseWhenNestedTag(&["li"]);
         }
-        if (name == "dt" || name == "dd") && (self.HasInScope("dt") || self.HasInScope("dd")) {
-            self.site_
-                .PopUntil(if self.HasInScope("dt") { "dt" } else { "dd" });
+        if name == "dt" || name == "dd" {
+            self.ProcessCloseWhenNestedTag(&["dd", "dt"]);
+        }
+        // html_tree_builder.cc:977-990 (kA): an `a` still in the list of
+        // active formatting elements after the last marker is closed by a
+        // fake </a> (the adoption agency) and removed from both lists before
+        // the new `a` is inserted.
+        if name == "a" {
+            if let Some(active_a_tag) = self.ClosestActiveFormattingElementWithName("a") {
+                self.CallTheAdoptionAgency("a");
+                if let Some(index) = self.FormattingIterator(active_a_tag) {
+                    self.active_formatting_elements_.remove(index);
+                }
+                if self.site_.HasNodeInOpenElements(active_a_tag) {
+                    self.site_.RemoveFromOpenElements(active_a_tag);
+                }
+            }
+        }
+        // html_tree_builder.cc:1007-1015 (kNobr).
+        if name == "nobr" {
+            self.ReconstructActiveFormattingElements(foster_parent);
+            if self.HasInScope("nobr") {
+                self.CallTheAdoptionAgency("nobr");
+            }
         }
         if ClosesParagraph(&name) && self.HasInScope("p") {
             self.site_.PopUntil("p");
@@ -1936,6 +2150,23 @@ impl<'a> DocumentTreeBuilder<'a> {
         }
         if name == "head" {
             self.head_closed_ = true;
+        }
+        // html_tree_builder.cc:2282-2300: </li> closes only within list-item
+        // scope; </li>, </dd> and </dt> generate implied end tags except
+        // their own before popping.
+        if name == "li" {
+            if self.HasInListItemScope("li") {
+                self.GenerateImpliedEndTags(Some("li"));
+                self.site_.PopUntil("li");
+            }
+            return;
+        }
+        if name == "dd" || name == "dt" {
+            if self.HasInScope(&name) {
+                self.GenerateImpliedEndTags(Some(name.as_str()));
+                self.site_.PopUntil(&name);
+            }
+            return;
         }
         if self.HasInScope(&name) {
             self.site_.PopUntil(&name);

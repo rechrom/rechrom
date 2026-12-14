@@ -666,6 +666,7 @@ fn AppendListMarker(
                         PseudoContent::Image {
                             resource_id,
                             shader,
+                            style_image,
                             ..
                         } if *resource_id != 0 || shader.is_some() => {
                             // ImageContentData::CreateLayoutObject: the
@@ -679,6 +680,8 @@ fn AppendListMarker(
                                 marker_style,
                                 &image_resources,
                                 (*resource_id != 0).then_some(*resource_id),
+                                *style_image,
+                                false,
                                 format!("{name}-image-{ordinal}"),
                             );
                         }
@@ -688,12 +691,16 @@ fn AppendListMarker(
             } else if let Some(image) = marker_image {
                 let image_resources =
                     layout::values::StyleResourceBindings::FromParts(&image.shader);
+                // ListMarker::UpdateMarkerImage: a LayoutListMarkerImage over
+                // the list-style-image StyleImage.
                 tree.AddGeneratedReplacedFromStyle(
                     unsafe { &mut *marker },
                     id | bits.image_bit,
                     marker_style,
                     &image_resources,
                     (image.resource_id != 0).then_some(image.resource_id),
+                    marker_style.ListStyleImage().Get(),
+                    true,
                     format!("{name}-image"),
                 );
             } else {
@@ -969,6 +976,7 @@ fn AppendPseudoElement(
                 PseudoContent::Image {
                     resource_id,
                     shader,
+                    style_image,
                     ..
                 } if *resource_id != 0 || shader.is_some() => {
                     // ImageContentData::CreateLayoutObject: the generated
@@ -983,6 +991,8 @@ fn AppendPseudoElement(
                         source,
                         &image_resources,
                         (*resource_id != 0).then_some(*resource_id),
+                        *style_image,
+                        false,
                         format!("{name}-image-{ordinal}"),
                     );
                 }

@@ -618,7 +618,18 @@ impl FontEngine {
             let locale = description.LocaleOrDefault().Ascii();
             let weight = description.Weight().ToFloat() as f64;
             let italic = description.Style().ToFloat() != 0.;
-            for (family, generic) in &families {
+            // font_fallback_list.cc FontFallbackList::GetFontData: once every
+            // family is scanned, the user's preferred standard font
+            // (-webkit-standard) ends the font group, so it is resolved for
+            // every description.
+            let mut font_group_families = families.clone();
+            if !font_group_families
+                .iter()
+                .any(|(name, _)| EqualFamilyName(name, crate::resolver::STANDARD_FONT_FAMILY))
+            {
+                font_group_families.push((crate::resolver::STANDARD_FONT_FAMILY.to_owned(), true));
+            }
+            for (family, generic) in &font_group_families {
                 if self
                     .faces
                     .iter()

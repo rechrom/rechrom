@@ -335,29 +335,6 @@ fn install_document_layout_facts(
         .and_then(|attachment| attachment.document_facts.as_deref())
         .and_then(|facts| facts.viewport_defining_element);
     let viewport_defining_element = ViewportDefiningElement();
-    if previous_viewport_defining_element != viewport_defining_element {
-        // The former and new propagated owners change clipping and
-        // scrollable-area ownership even if their styles are unchanged.
-        let document_element = DocumentElement().map(|element| element.Handle());
-        for node in [
-            document_element,
-            previous_viewport_defining_element,
-            viewport_defining_element,
-        ]
-        .into_iter()
-        .flatten()
-        {
-            let box_ = DynamicTo::<LayoutBox>(crate::internal::layout_object::LayoutObjectForNode(
-                node,
-            ));
-            if let Some(box_) = unsafe { box_.as_mut() } {
-                box_.UpdateFromStyle();
-                let axes = box_.ComputeOverflowClipAxes();
-                box_.SetOverflowClipAxes(axes);
-                box_.SetNeedsLayoutAndIntrinsicWidthsRecalc(&raw const kStyleChange);
-            }
-        }
-    }
     root.AttachmentMut().document_facts = Some(Box::new(
         crate::internal::layout_object::DocumentLayoutFacts {
             compatibility_mode: input.compatibility_mode,
@@ -383,6 +360,34 @@ fn install_document_layout_facts(
             prepared: true,
         },
     ));
+    if previous_viewport_defining_element != viewport_defining_element {
+        // The former and new propagated owners change clipping and
+        // scrollable-area ownership even if their styles are unchanged.
+        // Their UpdateFromStyle reads Document::ViewportDefiningElement()
+        // (LayoutBlock::AllowsNonVisibleOverflow, layout_block.cc), so it
+        // runs after the new facts are installed; with the previous facts
+        // a body whose overflow propagates to the viewport stayed a scroll
+        // container (and a formatting-context root) after the first load.
+        let document_element = DocumentElement().map(|element| element.Handle());
+        for node in [
+            document_element,
+            previous_viewport_defining_element,
+            viewport_defining_element,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let box_ = DynamicTo::<LayoutBox>(crate::internal::layout_object::LayoutObjectForNode(
+                node,
+            ));
+            if let Some(box_) = unsafe { box_.as_mut() } {
+                box_.UpdateFromStyle();
+                let axes = box_.ComputeOverflowClipAxes();
+                box_.SetOverflowClipAxes(axes);
+                box_.SetNeedsLayoutAndIntrinsicWidthsRecalc(&raw const kStyleChange);
+            }
+        }
+    }
 }
 
 /// Document::documentElement under the Document lease (an HTML document's

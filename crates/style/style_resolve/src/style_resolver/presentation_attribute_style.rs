@@ -17,6 +17,35 @@ use crate::css_primitive_value::UnitType;
 use crate::css_value::CSSValuePayload;
 use foundation::Length;
 
+/// cpp: core/html/parser/html_parser_idioms.cc ParseDimensionValue, as
+/// HTMLElement::ApplyAspectRatioToStyle uses it: leading HTML whitespace,
+/// then a non-negative number; a following `%` (percentage) or `*`
+/// (relative) makes the dimension non-absolute.
+fn HTMLAbsoluteDimension(value: &str) -> Option<f64> {
+    let value = value.trim_start_matches(|character: char| character.is_ascii_whitespace());
+    let bytes = value.as_bytes();
+    let mut end = 0;
+    while end < bytes.len() && bytes[end].is_ascii_digit() {
+        end += 1;
+    }
+    let integer_end = end;
+    if end < bytes.len() && bytes[end] == b'.' {
+        end += 1;
+        while end < bytes.len() && bytes[end].is_ascii_digit() {
+            end += 1;
+        }
+    }
+    if integer_end == 0 && end <= 1 {
+        return None;
+    }
+    let number = value[..end].trim_end_matches('.').parse::<f64>().ok()?;
+    let rest = value[end..].trim_start_matches(|character: char| character.is_ascii_whitespace());
+    if rest.starts_with('%') || rest.starts_with('*') {
+        return None;
+    }
+    number.is_finite().then_some(number)
+}
+
 /// The MathMLElement::AddMath*IfNeeded properties StyleResolver selects in
 /// ApplyMathMLCustomStyleProperties.
 #[derive(Clone, Copy)]
@@ -202,6 +231,7 @@ impl<'d> StyleResolver<'d> {
         element_name: &str,
         attribute_name: &str,
         value: &str,
+        other_attribute: &dyn Fn(&str) -> Option<String>,
         properties: &Rc<CSSPropertyValueSetRuleHandle>,
     ) {
         let length = |this: &Self, property, percentages, zero| {
@@ -556,13 +586,36 @@ impl<'d> StyleResolver<'d> {
         }
 
         if element_name == "img" {
+            // cpp: core/html/html_image_element.cc
+            // HTMLImageElement::CollectStyleForPresentationAttribute: each of
+            // width/height also maps both attributes to `aspect-ratio: auto
+            // w / h` (HTMLElement::ApplyAspectRatioToStyle) when the other one
+            // is present.
+            let aspect_ratio = |this: &Self, width: &str, height: &str| {
+                let (Some(width), Some(height)) =
+                    (HTMLAbsoluteDimension(width), HTMLAbsoluteDimension(height))
+                else {
+                    return;
+                };
+                this.AddPresentationAttributeProperty(
+                    properties,
+                    CSSPropertyID::kAspectRatio,
+                    &format!("auto {width} / {height}"),
+                );
+            };
             match attribute_name {
                 "width" => {
                     length(self, CSSPropertyID::kWidth, true, true);
+                    if let Some(height) = other_attribute("height") {
+                        aspect_ratio(self, value, &height);
+                    }
                     return;
                 }
                 "height" => {
                     length(self, CSSPropertyID::kHeight, true, true);
+                    if let Some(width) = other_attribute("width") {
+                        aspect_ratio(self, &width, value);
+                    }
                     return;
                 }
                 "vspace" => {
@@ -857,6 +910,12 @@ impl<'d> StyleResolver<'d> {
                     node.Name(),
                     &attribute.local_name,
                     &attribute.value,
+                    &|name| {
+                        node.AttributesWithoutUpdate()
+                            .iter()
+                            .find(|other| other.namespace_uri.is_empty() && other.local_name == name)
+                            .map(|other| other.value.to_string())
+                    },
                     &properties,
                 );
             }
