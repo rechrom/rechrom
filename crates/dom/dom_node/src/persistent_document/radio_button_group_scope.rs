@@ -85,8 +85,22 @@ impl PersistentDocument {
     /// Called by the DOM's form/ID/tree mutation producer, never by an event
     /// query. Unchanged members retain their group and last-focus identity.
     /// FormObserverElements is the existing retained listed-control index.
+    ///
+    /// Blink touches radio groups only from the inserted/removed input's own
+    /// InsertedInto / RemovedFrom / attribute / form-owner hooks
+    /// (html_input_element.cc:1897-2023, radio_button_group_scope.cc:
+    /// 207-262); an unrelated tree change visits no radio. This conservative
+    /// index runs on every children change, so it first keeps only the inputs
+    /// whose membership, required flag or checkedness disagrees with their
+    /// group (normally none), and orders only those in tree order. Processing
+    /// one of them never makes a consistent input inconsistent: it only
+    /// unchecks the group's previous checked button, which stays consistent.
     pub(super) fn SynchronizeRadioGroups(&mut self) {
         let mut inputs = self.FormObserverElements();
+        inputs.retain(|&input| self.RadioInputNeedsSynchronization(input));
+        if inputs.is_empty() {
+            return;
+        }
         inputs.sort_by(|a, b| {
             // TreeScope survives detachment, while boundary-point ordering
             // requires both nodes to be in the same current ordinary tree.
@@ -110,6 +124,26 @@ impl PersistentDocument {
         for input in inputs {
             self.SynchronizeRadioInput(input);
         }
+    }
+    /// Whether SynchronizeRadioInput would change anything for `input`: the
+    /// same predicates it evaluates, read without mutation.
+    fn RadioInputNeedsSynchronization(&self, input: usize) -> bool {
+        let previous = self.radio_memberships.get(&input);
+        if previous.is_none() && self.InputType(input) != Some(DOMInputType::kRadio) {
+            return false;
+        }
+        let next = self.RadioMembershipKey(input);
+        if previous != next.as_ref() {
+            return true;
+        }
+        let Some(key) = next else {
+            return false;
+        };
+        let Some(group) = self.radio_groups.get(&key) else {
+            return true;
+        };
+        group.members.get(&input) != Some(&self.IsRequiredFormControl(input))
+            || (group.checked_button == Some(input)) != self.ControlChecked(input)
     }
     /// HTMLInputElement name/type/form/checked/required mutation is a single
     /// element transaction; it never visits unrelated controls.
