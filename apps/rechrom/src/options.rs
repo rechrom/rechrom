@@ -1,7 +1,7 @@
 use std::{
     io,
     path::Path,
-    sync::atomic::{AtomicU8, Ordering},
+    sync::atomic::{AtomicBool, AtomicU8, Ordering},
 };
 
 // The process command line's smooth-scrolling switches, read as Chromium's
@@ -21,6 +21,20 @@ static SMOOTH_SCROLLING: AtomicU8 = AtomicU8::new(SMOOTH_SCROLLING_DEFAULT);
 /// is not queried yet; without a switch the embedding keeps animating.
 pub(crate) fn scroll_animator_enabled() -> bool {
     SMOOTH_SCROLLING.load(Ordering::Relaxed) != SMOOTH_SCROLLING_DISABLE
+}
+
+// The process command line's `--headless` switch, read as
+// embedder_support::GetUserAgentInternal reads
+// base::CommandLine::ForCurrentProcess()->HasSwitch(kHeadless).
+static HEADLESS_SWITCH: AtomicBool = AtomicBool::new(false);
+
+/// components/embedder_support/user_agent_utils.cc:216-220
+/// GetUserAgentInternal: with `--headless` the product token becomes
+/// "HeadlessChrome/<version>" (`product.insert(0, "Headless")`), so the
+/// User-Agent header and navigator.userAgent name the headless browser as
+/// Chromium's headless mode does.
+pub(crate) fn has_headless_switch() -> bool {
+    HEADLESS_SWITCH.load(Ordering::Relaxed)
 }
 
 pub struct Options {
@@ -72,7 +86,10 @@ impl Options {
                 }
                 "--width" => options.width = parse_number(args.next(), "width")?,
                 "--height" => options.height = parse_number(args.next(), "height")?,
-                "--headless" => options.headless = true,
+                "--headless" => {
+                    options.headless = true;
+                    HEADLESS_SWITCH.store(true, Ordering::Relaxed);
+                }
                 "--force-device-scale-factor" => {
                     options.device_scale_factor = parse_number(args.next(), "device scale factor")?
                 }

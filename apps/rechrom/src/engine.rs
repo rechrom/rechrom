@@ -459,10 +459,17 @@ pub(crate) fn create_document(
     prefers_reduced_motion: bool,
     text_settings: &crate::interaction_text_settings::InteractionTextSettings,
     font_backend_factory: browser::BrowserFontBackendFactory,
+    cookie_store: std::sync::Arc<loader::network::cookies::CookieMonster>,
     client: Rc<RefCell<dyn PageClient>>,
     threads: browser::page::PageThreads,
 ) -> io::Result<Page> {
     let mut options = loader::network::DefaultURLLoaderOptions::default();
+    // One cookie store per profile: StoragePartitionImpl's NetworkContext
+    // owns the URLRequestContext whose cookie_store every renderer's
+    // RestrictedCookieManager and every URLLoader of that partition use
+    // (services/network/network_context.cc). A navigation's new Page reads
+    // and writes the same store as the Page it replaces.
+    options.cookie_store = Some(cookie_store);
     // Keep the process-wide admission window bounded. Letting every discovered
     // subresource enter one HTTP/2 connection at once can exhaust the peer's
     // active stream window: late critical resources receive headers but never
@@ -470,6 +477,12 @@ pub(crate) fn create_document(
     // fonts and render-blocking CSS still bypass ordinary scripts and media.
     options.max_parallel_requests = 32;
     options.trace_requests = std::env::var_os("BROWSER_APP_TRACE_NETWORK").is_some();
+    // embedder_support::GetUserAgentInternal (user_agent_utils.cc:216-220):
+    // `if (HasSwitch(kHeadless)) product.insert(0, "Headless");`. The same
+    // string reaches the loader, XHR and navigator.userAgent below.
+    if crate::options::has_headless_switch() {
+        options.user_agent = options.user_agent.replacen(" Chrome/", " HeadlessChrome/", 1);
+    }
     let loader = Rc::new(RefCell::new(loader::network::DefaultURLLoader::new(
         options.clone(),
     )?));
