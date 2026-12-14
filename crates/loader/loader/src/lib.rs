@@ -29,10 +29,11 @@ pub mod fetch {
 }
 
 /// services/network and net as the embedding names them: URL requests and
-/// loaders, fetch security policy and content disposition.
+/// loaders, fetch security policy, content disposition and the cookie store
+/// (net/cookies, RestrictedCookieManager).
 pub mod network {
     pub use loader_network::{
-        fetch_policy, net_filename, DefaultURLLoader, DefaultURLLoaderOptions,
+        cookies, fetch_policy, net_filename, DefaultURLLoader, DefaultURLLoaderOptions,
         FetchCredentialsMode, FetchKeepaliveMetricsSnapshot, FetchMode, FetchOrigin,
         FetchRedirectMode, NetworkFetchOptions, ReferrerPolicy, RequestDefer, RequestDestination,
         ResourceLoadPriority, ScriptType, URLLoadEvent, URLLoadOperation, URLLoader, URLRequest,

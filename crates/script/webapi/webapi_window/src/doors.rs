@@ -99,6 +99,16 @@ pub trait WindowDocument {
     /// Document::setDomain's write once the Window checked the new value
     /// against its Location (SecurityOrigin::SetDomainFromDOM).
     fn SetDomain(&self, domain: String);
+    /// Document::cookie (document.cc:6846-6874): the CookieJar's cookie
+    /// string, or the SecurityError a Document whose origin cannot access
+    /// cookies throws.
+    fn Cookie(&self) -> javascript::javascript_runtime::HostResult;
+    /// Document::setCookie (document.cc:6876-6901): CookieJar::SetCookie, or
+    /// the same SecurityError.
+    fn SetCookie(&self, value: &str) -> javascript::javascript_runtime::HostResult;
+    /// Document::CookiesEnabled (document.cc:6903-6910), which
+    /// NavigatorCookies::cookieEnabled reads.
+    fn CookiesEnabled(&self) -> bool;
 }
 
 /// LocalDOMWindow updates style/layout before reading the layout viewport;

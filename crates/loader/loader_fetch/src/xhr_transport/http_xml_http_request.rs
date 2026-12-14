@@ -48,6 +48,9 @@ pub fn StartHTTPXMLHttpRequest(
 
 struct Transport {
     transport: HTTPRequestTransport,
+    /// The options' cookie store, shared with every transport built from
+    /// the same options.
+    cookie_store: Option<std::sync::Arc<loader_network::cookies::CookieMonster>>,
 }
 // cpp: xhr_transport/http_xml_http_request.cc:39-59
 impl XMLHttpRequestTransport for Transport {
@@ -59,6 +62,13 @@ impl XMLHttpRequestTransport for Transport {
             request: self.transport.Start(&HTTPRequest(request))?,
         }))
     }
+    fn RestrictedCookieManager(
+        &self,
+    ) -> Option<loader_network::cookies::RestrictedCookieManager> {
+        self.cookie_store
+            .clone()
+            .map(loader_network::cookies::RestrictedCookieManager::new)
+    }
 }
 
 // cpp: xhr_transport/http_xml_http_request.cc:33-38,63-64
@@ -68,6 +78,7 @@ pub fn CreateHTTPXMLHttpRequestTransport(
 ) -> io::Result<Box<dyn XMLHttpRequestTransport>> {
     Ok(Box::new(Transport {
         transport: HTTPRequestTransport::new(defaults.clone())?,
+        cookie_store: defaults.cookie_store.clone(),
     }))
 }
 

@@ -663,6 +663,9 @@ pub(crate) async fn fetch_response(
     let lna_pending =
         Arc::new(crate::http_transport::local_network_access::LocalNetworkPermissionPending::default());
     let mut tainted_origin = false;
+    // Whether the current hop's Cookie header came from the cookie store
+    // (each hop's URLRequestHttpJob builds its own).
+    let mut store_cookie_header = false;
     for redirects in 0..=10 {
         if let Some(fetch) = &request.fetch {
             // FetchContext::CanRequest and KeepAliveURLLoader's retained
@@ -809,6 +812,44 @@ pub(crate) async fn fetch_response(
                     && !tainted_origin
                     && fetch.requestor_origin.IsSameOrigin(url.as_str()))
         });
+        // URLRequestHttpJob::AddCookieHeaderAndStart / SetCookieHeaderAndStart
+        // (url_request_http_job.cc:799-871): each hop asks the context's
+        // cookie store for the URL's cookies and sets the Cookie header,
+        // unless the request may not carry credentials
+        // (LOAD_DO_NOT_SEND_COOKIES). The same-site context compares the URL
+        // with the requestor's site; a request without fetch options (a
+        // navigation or document-initiated load) is treated as same-site,
+        // since its SiteForCookies is not carried here.
+        let cookie_options = crate::cookies::CookieOptions::ForHTTP(
+            match request.fetch.as_ref().map(|fetch| &fetch.requestor_origin) {
+                Some(crate::http_transport::FetchOrigin::Tuple { scheme, host, .. }) => {
+                    crate::cookies::ComputeSameSiteContext(
+                        url.as_str(),
+                        Some((scheme.as_str(), host.as_str())),
+                    )
+                }
+                Some(crate::http_transport::FetchOrigin::Opaque(_)) => {
+                    crate::cookies::SameSiteCookieContext::CrossSite
+                }
+                None => crate::cookies::SameSiteCookieContext::SameSiteStrict,
+            },
+        );
+        if store_cookie_header {
+            headers.remove(header::COOKIE);
+            store_cookie_header = false;
+        }
+        if credentials_allowed {
+            if let Some(store) = &options.cookie_store {
+                let cookies = store.GetCookieListWithOptions(&url, &cookie_options);
+                if !cookies.is_empty() {
+                    let cookie_line = crate::cookies::CanonicalCookie::BuildCookieLine(&cookies);
+                    if let Ok(value) = HeaderValue::from_bytes(cookie_line.as_bytes()) {
+                        headers.insert(header::COOKIE, value);
+                        store_cookie_header = true;
+                    }
+                }
+            }
+        }
         if credentials_allowed
             && !url.username().is_empty()
             && !headers.contains_key(header::AUTHORIZATION)
@@ -870,6 +911,32 @@ pub(crate) async fn fetch_response(
                 options,
             )
             .await?;
+        // URLRequestHttpJob::SaveCookiesAndNotifyHeadersComplete
+        // (url_request_http_job.cc:1001-1129): every Set-Cookie line of this
+        // response, redirects included, is created against the request URL
+        // with the Date header as the server time and stored, unless the
+        // request may not carry credentials (LOAD_DO_NOT_SAVE_COOKIES).
+        if credentials_allowed {
+            if let Some(store) = &options.cookie_store {
+                let server_time = response
+                    .headers()
+                    .get(header::DATE)
+                    .and_then(|value| value.to_str().ok())
+                    .and_then(crate::cookies::ParseCookieExpirationTime);
+                for value in response.headers().get_all(header::SET_COOKIE) {
+                    let cookie_line = String::from_utf8_lossy(value.as_bytes());
+                    if let Some(cookie) = crate::cookies::CanonicalCookie::Create(
+                        &url,
+                        &cookie_line,
+                        store.CurrentTime(),
+                        server_time,
+                        crate::cookies::CookieSourceType::HTTP,
+                    ) {
+                        store.SetCanonicalCookie(cookie, &url, &cookie_options);
+                    }
+                }
+            }
+        }
         if options.trace_requests {
             eprintln!(
                 "HTTP headers {:?} {} {}",

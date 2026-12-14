@@ -10,6 +10,11 @@ pub struct HTTPTransportOptions {
     pub max_retries: usize,
     pub user_agent: String,
     pub accept_language: String,
+    /// The network context's cookie store (URLRequestContext::cookie_store,
+    /// one per profile's NetworkContext). Every transport and XHR transport
+    /// built from clones of these options shares it; `None` is a context
+    /// without a cookie store (URLRequestHttpJob sends and saves none).
+    pub cookie_store: Option<std::sync::Arc<crate::cookies::CookieMonster>>,
 }
 
 impl Default for HTTPTransportOptions {
@@ -34,6 +39,9 @@ impl Default for HTTPTransportOptions {
             )
             .to_owned(),
             accept_language: "en-US,en;q=0.9".to_owned(),
+            // A fresh in-memory store per set of options: the Page that
+            // builds its loader and XHR transport from them owns it.
+            cookie_store: Some(std::sync::Arc::new(crate::cookies::CookieMonster::new())),
         }
     }
 }

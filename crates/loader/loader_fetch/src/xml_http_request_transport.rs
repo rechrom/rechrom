@@ -30,6 +30,16 @@ pub trait XMLHttpRequestTransport {
         &mut self,
         request: &XMLHttpRequestData,
     ) -> io::Result<Box<dyn XMLHttpRequestOperation>>;
+    /// The network context this transport's URLLoaderFactory belongs to also
+    /// hands each frame its RestrictedCookieManager
+    /// (NetworkContext::GetRestrictedCookieManager, bound by
+    /// Document::SetCookieManager for core/loader/cookie_jar.cc). `None`: a
+    /// context without a cookie store, whose documents see cookies disabled.
+    fn RestrictedCookieManager(
+        &self,
+    ) -> Option<loader_network::cookies::RestrictedCookieManager> {
+        None
+    }
 }
 
 /// One Page's transport service shared by each of its windows: every
@@ -45,5 +55,10 @@ impl XMLHttpRequestTransport for SharedXMLHttpRequestTransport {
         request: &XMLHttpRequestData,
     ) -> io::Result<Box<dyn XMLHttpRequestOperation>> {
         self.0.borrow_mut().Start(request)
+    }
+    fn RestrictedCookieManager(
+        &self,
+    ) -> Option<loader_network::cookies::RestrictedCookieManager> {
+        self.0.borrow().RestrictedCookieManager()
     }
 }

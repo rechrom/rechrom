@@ -17,6 +17,8 @@ fn text(value: &str) -> IDLResult<DOMString> {
 /// The Window's Navigator for a Window whose user agent is `user_agent`.
 pub struct NavigatorBinding<'a> {
     pub user_agent: &'a str,
+    /// The Window's current Document, if it has one.
+    pub document: Option<&'a dyn crate::doors::WindowDocument>,
 }
 
 impl NavigatorImpl for NavigatorBinding<'_> {
@@ -31,9 +33,10 @@ impl NavigatorImpl for NavigatorBinding<'_> {
     fn vendor(&self) -> IDLResult<DOMString> {
         text("Google Inc.")
     }
-    // NavigatorCookies::cookieEnabled: the Window has no cookie store.
+    // navigator_cookies.cc NavigatorCookies::cookieEnabled: false without a
+    // Window document, else Document::CookiesEnabled.
     fn cookieEnabled(&self) -> IDLResult<bool> {
-        Ok(false)
+        Ok(self.document.is_some_and(|document| document.CookiesEnabled()))
     }
     // navigator_id.cc: appCodeName / appName / product are constants.
     fn appCodeName(&self) -> IDLResult<DOMString> {

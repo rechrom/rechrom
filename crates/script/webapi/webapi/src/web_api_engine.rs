@@ -54,6 +54,10 @@ pub struct WebApiEngine {
     dom: Rc<RefCell<DOMJavaScriptBindings>>,
     window: Rc<RefCell<WindowJavaScriptBindings>>,
     emit_effect: Rc<dyn Fn(WebApiEffect)>,
+    /// The frame's RestrictedCookieManager from the network context its
+    /// XMLHttpRequest transport belongs to; each Document's CookieJar uses
+    /// it (Document::SetCookieManager).
+    cookies: Option<loader::network::cookies::RestrictedCookieManager>,
 }
 
 impl WebApiEngine {
@@ -101,6 +105,7 @@ impl WebApiEngine {
             dom_host,
         )));
         let animation_effects = emit_effect.clone();
+        let cookies = xhr.RestrictedCookieManager();
         let window = Rc::new(RefCell::new(
             WindowJavaScriptBindings::WithPerformanceTiming(
                 dom.clone(),
@@ -113,10 +118,11 @@ impl WebApiEngine {
             ),
         ));
         let navigation_effects = emit_effect.clone();
-        // The Window's current Document (its viewport scroll and domain).
+        // The Window's current Document (its viewport scroll, domain and
+        // cookies).
         window
             .borrow_mut()
-            .BindDocument(crate::dom_bindings::WindowDocumentHandle(&dom));
+            .BindDocument(crate::dom_bindings::WindowDocumentHandle(&dom, cookies.clone()));
         // The Window's Performance lives in its wrapper store: the clock,
         // the Event Timing feed and the realm global's `performance`.
         dom.borrow().BindPerformance(window.borrow().PerformanceTiming());
@@ -151,6 +157,7 @@ impl WebApiEngine {
             dom,
             window,
             emit_effect,
+            cookies,
         }
     }
     /// Prepare a new Document binding without constructing another Window or
@@ -177,6 +184,7 @@ impl WebApiEngine {
             dom,
             window: previous.window.clone(),
             emit_effect,
+            cookies: previous.cookies.clone(),
         }
     }
     pub fn PrepareHostObjectNamespaceForReuse(
@@ -205,7 +213,7 @@ impl WebApiEngine {
         let mut window = self.window.borrow_mut();
         window.InstallDocumentForReuse(
             self.dom.clone(),
-            crate::dom_bindings::WindowDocumentHandle(&self.dom),
+            crate::dom_bindings::WindowDocumentHandle(&self.dom, self.cookies.clone()),
             &namespace,
             url,
         );

@@ -77,6 +77,9 @@ pub struct WindowObjects<'a> {
     /// committed navigation: `WindowPerformanceTiming`).
     pub navigation_type: u16,
     pub redirect_count: u16,
+    /// The Window's current Document (NavigatorCookies::cookieEnabled asks
+    /// its CookieJar).
+    pub document: Option<&'a dyn crate::doors::WindowDocument>,
 }
 
 /// One generated member's answer: its result, and the navigation
@@ -117,6 +120,7 @@ pub fn Dispatch(
         NAVIGATOR => done(idl::DispatchNavigator(
             &mut NavigatorBinding {
                 user_agent: objects.user_agent,
+                document: objects.document,
             },
             operation,
             member,

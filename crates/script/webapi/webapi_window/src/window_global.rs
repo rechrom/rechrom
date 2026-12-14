@@ -175,6 +175,7 @@ impl WindowGlobalScope {
             time_origin: self.performance_timing.TimeOrigin(),
             navigation_type: self.performance_timing.PerformanceNavigationType(),
             redirect_count: self.performance_timing.RedirectCount(),
+            document: self.document.as_deref(),
         }
     }
 
@@ -365,9 +366,15 @@ impl WindowGlobalScope {
                     "URL" | "documentURI" => {
                         return Some(string(self.location.Href().to_owned()))
                     }
-                    // Document::cookie (document.cc:6846-6874) with cookies
-                    // disabled.
-                    "cookie" => return Some(string("")),
+                    // Document::cookie (document.cc:6846-6874) through the
+                    // current Document's CookieJar.
+                    "cookie" => {
+                        return Some(
+                            self.document
+                                .as_ref()
+                                .map_or_else(|| string(""), |document| document.Cookie()),
+                        );
+                    }
                     // Document::domain (document.cc:6928-6932) through the
                     // current Document.
                     "domain" => {
@@ -382,10 +389,31 @@ impl WindowGlobalScope {
             }
         }
         if call.operation == HostOperation::kSet && receiver == self.document_id {
-            // Document::setCookie (document.cc:6876-6926) with cookies
-            // disabled: ignored.
+            // Document::setCookie (document.cc:6876-6901) through the current
+            // Document's CookieJar. The IDL attribute is a DOMString: a
+            // primitive value converts with ToString.
             if name == "cookie" {
-                return Some(HostResult::default());
+                let Some(document) = self.document.as_ref() else {
+                    return Some(HostResult::default());
+                };
+                let value = match args.first() {
+                    Some(HostValue::String(text)) => text.clone(),
+                    Some(HostValue::String16(units)) => String::from_utf16_lossy(units),
+                    Some(HostValue::Number(number)) => {
+                        if number.is_infinite() {
+                            (if *number > 0.0 { "Infinity" } else { "-Infinity" }).to_owned()
+                        } else if number.fract() == 0.0 && number.abs() < 1e21 {
+                            format!("{}", *number as i64)
+                        } else {
+                            number.to_string()
+                        }
+                    }
+                    Some(HostValue::Boolean(flag)) => flag.to_string(),
+                    Some(HostValue::Null(_)) => "null".to_owned(),
+                    Some(HostValue::Undefined(_)) | None => "undefined".to_owned(),
+                    Some(_) => return Some(type_error("Invalid document.cookie value")),
+                };
+                return Some(document.SetCookie(&value));
             }
             // Document::setDomain (document.cc:6934-...): the new value must
             // be the Location's host or one of its suffixes.
