@@ -699,9 +699,7 @@ impl<'a> DocumentTreeBuilder<'a> {
                         self.in_initial_insertion_mode_ = false;
                     }
                     _ => {
-                        self.site_
-                            .OwnerDocumentMut()
-                            .SetCompatibilityMode(CompatibilityMode::kQuirks);
+                        self.SetQuirksMode();
                         self.in_initial_insertion_mode_ = false;
                     }
                 }
@@ -1705,7 +1703,7 @@ impl<'a> DocumentTreeBuilder<'a> {
             while self.site_.CurrentElement() != self.html_ {
                 self.site_.Pop();
             }
-            if self.fragment_context_.is_none() {
+            if self.fragment_context_.is_none() && !self.site_.BuildsDetachedDocument() {
                 self.site_.OwnerDocument().WillInsertBody();
             }
             self.body_ = Some(self.site_.InsertElement(
@@ -1751,7 +1749,7 @@ impl<'a> DocumentTreeBuilder<'a> {
         if self.fragment_context_.is_some() {
             return;
         }
-        let root = self.site_.OwnerDocument().Root();
+        let root = self.site_.DocumentNode();
         let doctype = self.site_.OwnerDocumentMut().CreateDocumentType(
             BufferToUtf8(token.GetName()),
             IdentifierToUtf8(token.PublicIdentifier()),
@@ -1759,7 +1757,9 @@ impl<'a> DocumentTreeBuilder<'a> {
         );
         self.site_.OwnerDocumentMut().AppendChild(root, doctype);
         // html_construction_site.cc InsertDoctype: a force-quirks token sets
-        // quirks mode, otherwise SetCompatibilityModeFromDoctype.
+        // quirks mode, otherwise SetCompatibilityModeFromDoctype. The arena
+        // keeps one compatibility mode, its frame Document's; a DOMParser
+        // Document's own mode is not stored yet, so its parse never writes it.
         let mode = if token.ForceQuirks() {
             CompatibilityMode::kQuirks
         } else {
@@ -1769,7 +1769,22 @@ impl<'a> DocumentTreeBuilder<'a> {
                 &IdentifierToUtf8(token.SystemIdentifier()),
             )
         };
-        self.site_.OwnerDocumentMut().SetCompatibilityMode(mode);
+        if !self.site_.BuildsDetachedDocument() {
+            self.site_.OwnerDocumentMut().SetCompatibilityMode(mode);
+        }
+    }
+
+    /// Document::SetCompatibilityMode(kQuirksMode) of the Document being
+    /// built. The arena keeps one compatibility mode, its frame Document's;
+    /// a DOMParser Document's own mode is not stored yet, so its parse never
+    /// writes the frame Document's.
+    fn SetQuirksMode(&mut self) {
+        if self.site_.BuildsDetachedDocument() {
+            return;
+        }
+        self.site_
+            .OwnerDocumentMut()
+            .SetCompatibilityMode(CompatibilityMode::kQuirks);
     }
 
     // cpp: html/html_parser.cc:844-1006
@@ -1873,7 +1888,11 @@ impl<'a> DocumentTreeBuilder<'a> {
                 while self.site_.CurrentElement() != self.html_ {
                     self.site_.Pop();
                 }
-                self.site_.OwnerDocument().WillInsertBody();
+                // The render-blocking body notice is the frame Document's
+                // (HTMLConstructionSite::InsertHTMLBodyElement).
+                if !self.site_.BuildsDetachedDocument() {
+                    self.site_.OwnerDocument().WillInsertBody();
+                }
                 self.body_ = Some(
                     self.site_
                         .InsertElementFromToken(token, DOMNamespace::kHTML),
@@ -2659,16 +2678,33 @@ impl<'a> HTMLDocumentParserStorage<'a> {
         host: &'a mut dyn HTMLParserHost,
         fragment_context: Option<usize>,
     ) -> Self {
-        let lifecycle =
-            dom::document_parser_lifecycle::DocumentParserLifecycle::new(document.RootHandle());
-        if fragment_context.is_none() {
+        Self::WithDocumentNode(document, host, fragment_context, None)
+    }
+
+    /// The parser of the Document node `document_node` when it is not the
+    /// arena's frame Document (a DOMParser Document): its lifecycle names
+    /// that Document and is not installed as the frame Document's parser.
+    fn WithDocumentNode(
+        document: &'a mut PersistentDocument,
+        host: &'a mut dyn HTMLParserHost,
+        fragment_context: Option<usize>,
+        document_node: Option<usize>,
+    ) -> Self {
+        let lifecycle = dom::document_parser_lifecycle::DocumentParserLifecycle::new(
+            document_node.map_or_else(|| document.RootHandle(), |node| document.NodeHandle(node)),
+        );
+        if fragment_context.is_none() && document_node.is_none() {
             document.InstallDocumentParser(lifecycle.clone());
         }
         let input = SegmentedString::default();
         lifecycle.BindSourceLine(input.CurrentLineHandle());
+        let mut tree_builder = DocumentTreeBuilder::new(document, host, fragment_context);
+        if let Some(node) = document_node {
+            tree_builder.site_.SetDocumentNode(node);
+        }
         Self {
             lifecycle,
-            tree_builder: DocumentTreeBuilder::new(document, host, fragment_context),
+            tree_builder,
             input,
             tokenizer: HTMLTokenizer::new(HTMLParserOptions::default()),
             input_finished: false,
@@ -3166,6 +3202,35 @@ pub fn ParseHTMLBytes(html: &[u8]) -> DOM {
         }
     }
     owner
+}
+
+/// Document::SetContent (document.cc:1957-1976: open(), the parser's
+/// Append(content), close()) for the HTML Document node `target` of this
+/// arena, a Document without a browsing context: DOMParser::
+/// ParseFromStringWithoutTrustedTypes's text/html Document (dom_parser.cc:
+/// 37-45 -> Document::SetContentFromDOMParser's full-parser path,
+/// document.cc:1978-2024). The tree is built into `target`, not the frame
+/// Document. Its scripts never run (no ScriptRunner serves a Document
+/// without a Window): the parser resumes at once after each one.
+pub fn ParseHTMLIntoDocument(document: &mut PersistentDocument, target: usize, html: &[u16]) {
+    foundation::InitStringStatics();
+    let mut host = InertHTMLParserHost;
+    let mut parser = HTMLDocumentParser {
+        storage_: Box::new(HTMLDocumentParserStorage::WithDocumentNode(
+            document,
+            &mut host,
+            None,
+            Some(target),
+        )),
+    };
+    parser.AppendUTF16(html);
+    parser.FinishInput();
+    while !parser.IsFinished() {
+        let result = parser.Pump(usize::MAX);
+        if result.status == HTMLParserStatus::kWaitingForScript {
+            parser.ResumeAfterScript();
+        }
+    }
 }
 
 // cpp: html/html_parser.h:79-82

@@ -24,6 +24,7 @@ use javascript::{
     },
     script_engine::ScriptSource,
 };
+use interaction::script::ScriptInvocation;
 use std::{cell::RefCell, rc::Rc, sync::Arc, time::Instant};
 use loader::fetch::xhr_transport::XMLHttpRequestTransport;
 
@@ -42,11 +43,59 @@ pub enum WebApiMutation {
 }
 
 /// Work made observable outside the JavaScript/Web API boundary.
-#[derive(Clone, Debug)]
-pub enum WebApiEffect {
+#[derive(Clone)]
+pub enum WebApiEffect<'a> {
     DocumentMutation(DOMMutation),
-    Navigate(LocationNavigation),
+    /// Location::SetLocation's LocalFrame::Navigate (location.cc:335-342),
+    /// with the calling script's invocation (the incumbent Window's
+    /// ScriptState) when the setter ran in one: FrameLoader::StartNavigation
+    /// then decides same-document vs cross-document and dispatches the
+    /// navigate event synchronously in it (frame_loader.cc:778-819, 925-938).
+    Navigate(LocationNavigation, Option<&'a dyn ScriptInvocation>),
     AnimationTick { monotonic_time_ms: f64 },
+}
+
+impl std::fmt::Debug for WebApiEffect<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::DocumentMutation(mutation) => {
+                f.debug_tuple("DocumentMutation").field(mutation).finish()
+            }
+            Self::Navigate(navigation, invocation) => f
+                .debug_tuple("Navigate")
+                .field(navigation)
+                .field(&invocation.is_some())
+                .finish(),
+            Self::AnimationTick { monotonic_time_ms } => f
+                .debug_struct("AnimationTick")
+                .field("monotonic_time_ms", monotonic_time_ms)
+                .finish(),
+        }
+    }
+}
+
+/// The Location navigator door of a Window whose Document bindings are
+/// `dom`: with the calling script's runtime, the request runs inside that
+/// Window's ScriptState (`RunNavigationInvocation`); without one it is
+/// handed on as a plain request.
+fn LocationNavigator(
+    dom: &Rc<RefCell<DOMJavaScriptBindings>>,
+    effects: Rc<dyn Fn(WebApiEffect)>,
+) -> webapi_window::doors::LocationNavigator {
+    let dom = Rc::downgrade(dom);
+    Rc::new(move |navigation, runtime| {
+        match (runtime, dom.upgrade()) {
+            (Some(runtime), Some(dom)) => {
+                let mut navigation = Some(navigation);
+                DOMJavaScriptBindings::RunNavigationInvocation(&dom, runtime, &mut |invocation| {
+                    if let Some(navigation) = navigation.take() {
+                        effects(WebApiEffect::Navigate(navigation, Some(invocation)));
+                    }
+                });
+            }
+            _ => effects(WebApiEffect::Navigate(navigation, None)),
+        }
+    })
 }
 
 /// Owns the document's DOM and Window host objects.
@@ -153,9 +202,7 @@ impl WebApiEngine {
         window.borrow_mut().BindXMLHttpRequestCompletion(completion);
         window
             .borrow_mut()
-            .SetLocationNavigator(Rc::new(move |navigation| {
-                navigation_effects(WebApiEffect::Navigate(navigation));
-            }));
+            .SetLocationNavigator(LocationNavigator(&dom, navigation_effects));
         Self {
             dom,
             window,
@@ -220,10 +267,7 @@ impl WebApiEngine {
             &namespace,
             url,
         );
-        let effects = self.emit_effect.clone();
-        window.SetLocationNavigator(Rc::new(move |navigation| {
-            effects(WebApiEffect::Navigate(navigation))
-        }));
+        window.SetLocationNavigator(LocationNavigator(&self.dom, self.emit_effect.clone()));
         let effects = self.emit_effect.clone();
         window.SetAnimationTick(Box::new(move |monotonic_time_ms| {
             effects(WebApiEffect::AnimationTick { monotonic_time_ms })

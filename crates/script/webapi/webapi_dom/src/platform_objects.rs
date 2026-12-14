@@ -54,6 +54,7 @@ const DOM_OBJECT_INTERFACES: &[&str] = &[
     "MutationRecord",
     "XMLSerializer",
     "DOMImplementation",
+    "DOMParser",
     "StaticRange",
     "Selection",
     "IntersectionObserver",
@@ -279,7 +280,7 @@ impl<'a, S: DOMObjectStore + ObserverHost> DOMArea<'a, S> {
                 let host: Rc<dyn ObserverHost> = self.store.clone();
                 crate::observers::DispatchObserver(&host, interface, receiver, operation, member, arguments)
             }
-            "XMLSerializer" | "DOMImplementation" => {
+            "XMLSerializer" | "DOMImplementation" | "DOMParser" => {
                 let dom_operation = {
                     let owner = self.document.borrow();
                     crate::dom_parsing::DispatchDOMParsing(
@@ -381,7 +382,12 @@ impl<'a, S: DOMObjectStore + ObserverHost> DOMArea<'a, S> {
         }
         if !matches!(
             interface,
-            "MutationObserver" | "XMLSerializer" | "StaticRange" | "IntersectionObserver" | "ResizeObserver"
+            "MutationObserver"
+                | "XMLSerializer"
+                | "DOMParser"
+                | "StaticRange"
+                | "IntersectionObserver"
+                | "ResizeObserver"
         ) {
             return None;
         }

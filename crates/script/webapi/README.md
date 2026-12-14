@@ -883,8 +883,8 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   tree_walker, node_iterator, node_filter, mutation_observer (+ _init),
   mutation_record, xml_serializer, dom_parser, dom_implementation,
   selection, static_range (+ _init) and shadow_root (+ _init) `.idl`
-  files (headers name the adaptations); build.rs binds all of them but
-  DOMParser. Natives: `traversal` (TreeWalker / NodeIterator over the
+  files (headers name the adaptations); build.rs binds all of them.
+  Natives: `traversal` (TreeWalker / NodeIterator over the
   DOM-owned `dom::DOMNodeIteratorHandle`, which
   Document::NodeWillBeRemoved moves; the filter runs through
   `NodeFilterHost`), `mutation_observer_binding` (over
@@ -913,9 +913,10 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   implementation blocks, the window_webidl.js Selection and the facade's
   `__mutation*` / `__selection*` arms are gone; NodeFilter's constants
   object stays script (the generator binds a callback interface only as an
-  argument type). DOMParser stays unbound: parseFromString needs a
-  detached Document parse (Document::SetContentFromDOMParser) that the
-  Page's HTML parser does not offer. Behaviour changes (Blink-correct):
+  argument type). DOMParser is bound since: parseFromString records a
+  `kParseFromString` mutation whose new Document the Page's parser service
+  (`html_parser::dom_parser`) builds in the same arena (Document::
+  SetContentFromDOMParser). Behaviour changes (Blink-correct):
   NodeIterator, Selection's full DomSelection surface (extend,
   setBaseAndExtent, containsNode, collapseToStart / End, direction, ...),
   DOMImplementation.createDocumentType / createDocument / hasFeature,

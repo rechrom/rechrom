@@ -234,10 +234,17 @@ pub fn CreateFragmentFromMarkupWithContextAndHost(
 /// The innerHTML fragment parser lent to `dom::document_mutation`'s
 /// `ApplyDOMMutation` (and `tree_mutation::ApplyMutation`) for
 /// `kSetInnerHTML`; returns the insertion target and the parsed fragment.
+/// It is the same lent parser service for `kParseFromString` (DOMParser's
+/// whole-Document parse, `crate::dom_parser`), which returns the new
+/// Document as both.
 pub fn ParseInnerHTMLFragment(
     document: &mut PersistentDocument,
     mutation: &DOMMutation,
 ) -> Result<(usize, usize), DOMMutationError> {
+    if mutation.mutation_type == dom::dom_mutation::DOMMutationType::kParseFromString {
+        let created = crate::dom_parser::ParseFromString(document, mutation)?;
+        return Ok((created, created));
+    }
     let Some(mut target) = document.FindNodeById(mutation.target_node_id) else {
         return Err(DOMException {
             kind: DOMExceptionKind::InvalidArgument,

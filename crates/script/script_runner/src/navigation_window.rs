@@ -124,6 +124,33 @@ impl NavigationWindowEnvironment {
         }), None);
         true
     }
+    /// Location::SetLocation's request (location.cc:335-342: a
+    /// FrameLoadRequest from the incumbent Window with kFrameNavigation as
+    /// its client navigation reason) through LocalFrame::Navigate into
+    /// FrameLoader::StartNavigation (frame_loader.cc:699-819), run inside the
+    /// calling script's `invocation`: a URL that differs from the Document's
+    /// only in its fragment commits in this Document
+    /// (DocumentLoader::CommitSameDocumentNavigation: history entry,
+    /// hashchange, :target, fragment scroll and focus); any other URL
+    /// dispatches the navigate event and starts a cross-document load.
+    pub fn NavigateForLocation(
+        &self,
+        invocation: &dyn ScriptInvocation,
+        url: &str,
+        load: FrameLoadType,
+    ) {
+        if !self.Live() {
+            return;
+        }
+        let request = NavigationApiEnvironment::CreateFrameLoadRequest(self, invocation, url);
+        request.client_navigation_reason.set(
+            interaction::embedder::navigation::ClientNavigationReason::FrameNavigation,
+        );
+        // Blink: FrameLoader::StartNavigation's SetRequestContextFrameType
+        // (frame_loader.cc:845-847: kTopLevel for the main frame).
+        request.SetFrameType(self.IsRoot());
+        NavigationApiEnvironment::Navigate(self, invocation, request, load);
+    }
     pub fn TraverseToHistoryEntry(&self, key: &str) -> bool {
         if !self.Live() || !self.Api().Entries().iter().any(|entry| entry.Key() == key) {
             return false;

@@ -39,7 +39,7 @@ pub const CLASSED_INTERFACES: &[&str] = &[
     "DOMMatrixReadOnly", "DOMMatrix", "DOMPointReadOnly", "DOMPoint",
     "DOMTokenList", "ValidityState", "ElementInternals", "CustomStateSet", "TreeWalker",
     "NodeIterator", "MutationObserver", "MutationRecord", "XMLSerializer",
-    "DOMImplementation", "StaticRange", "Selection", "IntersectionObserver",
+    "DOMParser", "DOMImplementation", "StaticRange", "Selection", "IntersectionObserver",
     "IntersectionObserverEntry", "ResizeObserver", "ResizeObserverEntry",
     "ResizeObserverSize", "MessageChannel", "MessagePort", "MessageEvent", "Storage",
     "IdleDeadline", "Performance", "PerformanceEntry", "PerformanceMark", "PerformanceMeasure",

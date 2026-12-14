@@ -117,7 +117,24 @@ pub enum DOMMutationType {
     /// is inserted by Element::InsertAdjacent (element.cc:9817-9853). Needs
     /// the Page HTML fragment parser.
     kInsertAdjacentHTML,
+    /// DOMParser::ParseFromStringWithoutTrustedTypes (Chromium core/xml/
+    /// dom_parser.cc:34-61 at 6c1d401f): the document `target_node_id`
+    /// allocates Document `child_node_id` of the SupportedType `name`
+    /// (DocumentInit::WithTypeFrom: an HTMLDocument for text/html, an
+    /// XMLDocument otherwise), parses `value` into it (Document::
+    /// SetContentFromDOMParser -> SetContent) and sets its MIME type
+    /// (Document::SetMimeType). Needs the Page HTML / XML parser service.
+    kParseFromString,
 }
+
+/// The DOMParser SupportedType values (dom_parser.idl SupportedType).
+pub const DOM_PARSER_SUPPORTED_TYPES: [&str; 5] = [
+    "text/html",
+    "text/xml",
+    "application/xml",
+    "application/xhtml+xml",
+    "image/svg+xml",
+];
 
 /// One argument of the ParentNode / ChildNode insertion methods after its
 /// IDL conversion: a node (by id) or a string that becomes a Text node.
@@ -241,6 +258,23 @@ pub(crate) fn ValidateDOMMutation(
                 return Err(DOMException {
                     kind: DOMExceptionKind::InvalidArgument,
                     message: "invalid node allocation mutation",
+                });
+            }
+        }
+        DOMMutationType::kParseFromString => {
+            if document.Node(target).Type() != DOMNodeType::kDocument
+                || mutation.child_node_id != document.NextNodeId()
+                || !DOM_PARSER_SUPPORTED_TYPES.contains(&mutation.name.as_str())
+            {
+                return Err(DOMException {
+                    kind: DOMExceptionKind::InvalidArgument,
+                    message: "invalid DOMParser document mutation",
+                });
+            }
+            if !allow_fragment_parser {
+                return Err(DOMException {
+                    kind: DOMExceptionKind::LogicError,
+                    message: "parseFromString mutation requires the Page document parser service",
                 });
             }
         }
@@ -1031,7 +1065,8 @@ pub fn TryApplyDOMMutations(
             }
             DOMMutationType::kSetInnerHTML
             | DOMMutationType::kSetOuterHTML
-            | DOMMutationType::kInsertAdjacentHTML => {}
+            | DOMMutationType::kInsertAdjacentHTML
+            | DOMMutationType::kParseFromString => {}
             DOMMutationType::kReplaceChild => {
                 crate::tree_mutation::ReplaceChild(document, target, mutation)?;
             }
@@ -1245,6 +1280,7 @@ pub fn DOMMutationTypeName(mutation_type: DOMMutationType) -> &'static str {
         DOMMutationType::kCreateXMLDocument => "create-xml-document",
         DOMMutationType::kSplitText => "split-text",
         DOMMutationType::kInsertAdjacentHTML => "insert-adjacent-html",
+        DOMMutationType::kParseFromString => "parse-from-string",
     }
 }
 

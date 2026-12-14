@@ -96,7 +96,13 @@ struct PreparedWindow {
     script_client: Rc<RefCell<dyn ScriptLoadClient>>,
     frame_loader: Rc<loader::FrameLoader>,
     did_create_window: Option<Box<dyn FnOnce(&Rc<LocalDOMWindow>)>>,
+    /// The Window's navigation owner, set once FinishWindow creates (or
+    /// rebinds) it; the Window's effect route navigates through it.
+    navigation_slot: NavigationSlot,
 }
+
+/// The Window's navigation owner as its effect route reaches it.
+type NavigationSlot = Rc<OnceCell<Weak<NavigationWindowEnvironment>>>;
 
 /// The lifetime lease the original DOM binding retains on its Window's
 /// owners (the Document, its interaction services and its executor), so a
@@ -380,7 +386,8 @@ impl WindowAgent {
             bind_interaction,
             did_create_window,
         } = init;
-        let effects = WindowEffects(frame, document);
+        let navigation_slot: NavigationSlot = Rc::new(OnceCell::new());
+        let effects = WindowEffects(frame, document, navigation_slot.clone());
         let (web_api, timing) = match reuse {
             Some(previous) => (
                 self.factory
@@ -426,6 +433,7 @@ impl WindowAgent {
             script_client,
             frame_loader,
             did_create_window,
+            navigation_slot,
         }
     }
 
@@ -458,6 +466,7 @@ impl WindowAgent {
             script_client,
             frame_loader,
             did_create_window,
+            navigation_slot,
         } = prepared;
         // One realm per Document executor: the main frame's Window binds
         // the Agent's main realm weakly, a child Window holds its realm.
@@ -503,6 +512,7 @@ impl WindowAgent {
                 navigation
             }
         };
+        let _ = navigation_slot.set(Rc::downgrade(&navigation));
         web_api
             .DOMBindings()
             .borrow_mut()
@@ -684,10 +694,11 @@ impl WindowAgent {
 fn WindowEffects(
     frame: &Weak<dyn DOMWindowFrame>,
     document: &Rc<DocumentEngine>,
+    navigation_slot: NavigationSlot,
 ) -> Rc<dyn Fn(WebApiEffect)> {
     let frame = frame.clone();
     let original = document.clone();
-    Rc::new(move |effect: WebApiEffect| {
+    Rc::new(move |effect: WebApiEffect<'_>| {
         let active = frame
             .upgrade()
             .filter(|_| original.borrow().GetDocument().IsActive());
@@ -702,15 +713,32 @@ fn WindowEffects(
                         .unwrap_or_else(|error| std::panic::panic_any(error));
                 }
             },
-            WebApiEffect::Navigate(navigation) => {
-                // Location's navigation: LocalFrame::StartNavigation of the
-                // Window's frame, with the Location's referrer.
+            WebApiEffect::Navigate(navigation, invocation) => {
+                // Location::SetLocation's LocalFrame::Navigate
+                // (location.cc:335-342) of the Window's frame.
                 if let Some(frame) = active {
                     let load = if navigation.replace_history {
                         FrameLoadType::ReplaceCurrentItem
                     } else {
                         FrameLoadType::Standard
                     };
+                    // Inside the calling script: FrameLoader::StartNavigation
+                    // through the Window's navigation owner, which commits a
+                    // fragment navigation in the same Document
+                    // (frame_loader.cc:778-819) and dispatches the navigate
+                    // event before a cross-document one (:925-938), as an
+                    // anchor's navigation does.
+                    let window = navigation_slot
+                        .get()
+                        .and_then(Weak::upgrade)
+                        .filter(|window| {
+                            window.Live() && Rc::ptr_eq(&window.Document(), &original)
+                        });
+                    if let (Some(invocation), Some(window)) = (invocation, window) {
+                        window.NavigateForLocation(invocation, &navigation.url, load);
+                        return;
+                    }
+                    // No script invocation: the plain request.
                     frame.StartNavigation(
                         None,
                         URLRequest {

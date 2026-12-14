@@ -236,6 +236,8 @@ fn main() {
                 "title",
                 // Document::referrer: the DocumentLoader's referrer.
                 "referrer",
+                // Document::contentType (document.cc:2048-2060).
+                "contentType",
             ],
             host: &[
                 "queryCommandEnabled",
@@ -380,9 +382,14 @@ fn main() {
                 native: &["constructor", "serializeToString"],
                 host: &[],
             },
-            // DOMParser stays unbound: parseFromString needs a detached
-            // Document parse (Document::SetContentFromDOMParser) that the
-            // Page's HTML parser does not offer yet.
+            // DOMParser::parseFromString records the new Document's
+            // `kParseFromString` mutation, which the Page applies with its
+            // HTML / XML parser service (dom_parser.cc:34-61).
+            Binding {
+                interface: "DOMParser",
+                native: &["constructor", "parseFromString"],
+                host: &[],
+            },
             Binding {
                 interface: "DOMImplementation",
                 native: &["createDocumentType", "createDocument", "createHTMLDocument", "hasFeature"],

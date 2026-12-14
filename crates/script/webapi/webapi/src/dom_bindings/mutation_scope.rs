@@ -59,6 +59,7 @@ impl DOMJavaScriptBindings {
                 member,
                 "__domAttributeSet"
                     | "createHTMLDocument"
+                    | "parseFromString"
                     | "cloneNode"
                     | "importNode"
                     | "createElement"

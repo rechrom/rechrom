@@ -61,6 +61,13 @@ pub(crate) struct DocumentMetadata {
     encoding: DocumentTextEncoding,
     loader_attached: bool,
     loader_referrer: String,
+    /// DocumentLoader::MimeType of the attached loader (the committed
+    /// response's MIME type), which Document::contentType reads through
+    /// Loader().
+    loader_mime_type: String,
+    /// Document::mime_type_ (Document::SetMimeType, document.cc:2044-2046):
+    /// DOMParser's SupportedType for its Documents.
+    mime_type: Option<String>,
     has_dom_window: bool,
     loader_load_timing:
         Option<std::rc::Rc<crate::render_blocking_resource_manager::RenderBlockingLoadTiming>>,
@@ -144,13 +151,69 @@ impl PersistentDocument {
     /// loader installs it when it binds the parser to this exact resident arena.
     /// `referrer` is the loader's DocumentLoader::GetReferrer (the
     /// navigation's referrer, document_loader.h), which Document::referrer
-    /// reads through Loader().
-    pub fn AttachDocumentLoader(&mut self, referrer: String) {
+    /// reads through Loader(); `mime_type` its DocumentLoader::MimeType,
+    /// which Document::contentType reads.
+    pub fn AttachDocumentLoader(&mut self, referrer: String, mime_type: String) {
         assert_eq!(self.Node(self.Root()).Type(), DOMNodeType::kDocument);
         let id = self.Node(self.Root()).Id();
         let metadata = self.document_metadata.entry(id).or_default();
         metadata.loader_attached = true;
         metadata.loader_referrer = referrer;
+        metadata.loader_mime_type = mime_type;
+    }
+    /// Document::SetMimeType (document.cc:2044-2046) of the Document node
+    /// `document`.
+    pub fn SetMimeType(&mut self, document: usize, mime_type: String) {
+        assert_eq!(self.Node(document).Type(), DOMNodeType::kDocument);
+        let id = self.Node(document).Id();
+        self.document_metadata.entry(id).or_default().mime_type = Some(mime_type);
+    }
+    /// Document::contentType (document.cc:2048-2060) of the Document node
+    /// `document`: its mime_type_, else its loader's MIME type (only the
+    /// frame Document has a loader), else SuggestedMIMEType, else
+    /// application/xml.
+    pub fn ContentType(&self, document: usize) -> String {
+        let metadata = self.document_metadata.get(&self.Node(document).Id());
+        if let Some(mime_type) = metadata
+            .and_then(|data| data.mime_type.as_deref())
+            .filter(|mime_type| !mime_type.is_empty())
+        {
+            return mime_type.to_owned();
+        }
+        // Loader(): the frame Document's DocumentLoader. A loader that has
+        // no committed response MIME type yet falls through to the
+        // suggestion rather than an empty string.
+        if let Some(data) = metadata.filter(|data| {
+            document == self.Root() && data.loader_attached && !data.loader_mime_type.is_empty()
+        }) {
+            return data.loader_mime_type.clone();
+        }
+        let suggested = self.SuggestedMIMEType(document);
+        if suggested.is_empty() {
+            "application/xml".to_owned()
+        } else {
+            suggested.to_owned()
+        }
+    }
+    /// Document::SuggestedMIMEType (document.cc:2026-2042): an XMLDocument's
+    /// XHTML / SVG / XML type, text/xml for a standalone declaration, text/html
+    /// for an HTMLDocument. The loader fallback is ContentType's.
+    pub fn SuggestedMIMEType(&self, document: usize) -> &'static str {
+        match self.DocumentType(document) {
+            DOMDocumentType::kSVG => return "image/svg+xml",
+            DOMDocumentType::kXML => return "application/xml",
+            DOMDocumentType::kHTML => {}
+        }
+        // xmlStandalone(): the frame Document's XML declaration (the arena
+        // keeps the frame Document's only).
+        if document == self.Root()
+            && self
+                .XMLDeclaration()
+                .is_some_and(|declaration| declaration.standalone == Some(true))
+        {
+            return "text/xml";
+        }
+        "text/html"
     }
     pub fn HasDocumentLoader(&self) -> bool {
         self.document_metadata

@@ -147,11 +147,14 @@ impl Location {
                 );
             };
             if let Some(navigator) = navigator {
-                navigator(LocationNavigation {
-                    url: url.into(),
-                    referrer,
-                    replace_history,
-                });
+                navigator(
+                    LocationNavigation {
+                        url: url.into(),
+                        referrer,
+                        replace_history,
+                    },
+                    Some(runtime),
+                );
             }
             HostResult::default()
         })
