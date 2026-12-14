@@ -186,6 +186,25 @@ impl ShadowRootImpl for NodeBinding<'_> {
         })
     }
 
+    // DocumentOrShadowRoot::activeElement on a ShadowRoot (tree_scope.cc
+    // TreeScope::AdjustedFocusedElement -> AdjustedElement): the
+    // Document's focused element (Element::IsFocused, the user-action
+    // focused flag) retargeted to this root's tree scope through its shadow
+    // hosts; null when the focused element is not in this scope's
+    // shadow-including subtree. A ShadowRoot has no body fallback.
+    fn activeElement(&self) -> IDLResult<Option<HostObjectRef>> {
+        let Some(focused) = self.document.FocusedUserActionElements().next() else {
+            return Ok(None);
+        };
+        let focused = self.document.Node(focused).Id();
+        Ok(self
+            .document
+            .AdjustedFocusedElementForTreeScope(focused, self.index)
+            .map(|element| HostObjectRef {
+                id: self.document.Node(element).Id(),
+            }))
+    }
+
     fn setReferenceTarget(&mut self, value: Option<DOMString>) -> IDLResult<()> {
         let argument = value.map_or(HostValue::Null(Default::default()), |value| {
             HostValue::String(value.ToText())

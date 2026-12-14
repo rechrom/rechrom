@@ -413,7 +413,7 @@ fn main() {
                 interface: "ShadowRoot",
                 native: &[
                     "mode", "host", "innerHTML", "delegatesFocus", "slotAssignment",
-                    "serializable", "clonable", "referenceTarget",
+                    "serializable", "clonable", "referenceTarget", "activeElement",
                 ],
                 host: &[],
             },
