@@ -99,8 +99,11 @@ if (fixturesDir) {
       regressions.push(`fixture ${id}: missing from run`);
       continue;
     }
+    const flaky = (baseline.flaky_fixtures || {})[id];
     for (const key of ["state", "events", "errors"]) {
-      if (now[key] > was[key]) regressions.push(`fixture ${id}: ${key} ${was[key]} -> ${now[key]}`);
+      if (now[key] > was[key] && flaky && flaky.keys.includes(key))
+        improvements.push(`fixture ${id}: ${key} ${was[key]} -> ${now[key]} (nondeterministic: ${flaky.reason})`);
+      else if (now[key] > was[key]) regressions.push(`fixture ${id}: ${key} ${was[key]} -> ${now[key]}`);
       else if (now[key] < was[key]) improvements.push(`fixture ${id}: ${key} ${was[key]} -> ${now[key]}`);
     }
   }

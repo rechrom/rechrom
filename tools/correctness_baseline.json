@@ -10,7 +10,7 @@
     "crates-io-serde": "interaction-diff",
     "docs-rs-serde": "layout-diff",
     "duckduckgo": "interaction-diff",
-    "example": "layout-diff",
+    "example": "pass",
     "excalidraw": "interaction-diff",
     "git-docs": "interaction-diff",
     "github-repo": "interaction-diff",
@@ -31,13 +31,13 @@
     "sqlite": "layout-diff",
     "stackoverflow": "interaction-diff",
     "stripe": "interaction-diff",
-    "todomvc": "pixel-diff",
+    "todomvc": "pass",
     "usa-gov": "layout-diff",
     "vimeo": "interaction-diff",
     "w3c": "layout-diff",
     "weather-gov": "pixel-diff",
     "wikipedia-browser": "interaction-diff",
-    "wikipedia-portal": "layout-diff"
+    "wikipedia-portal": "pixel-diff"
   },
   "fixtures": {
     "form_controls": {
@@ -67,7 +67,7 @@
     },
     "sticky": {
       "state": 0,
-      "events": 0,
+      "events": 1,
       "errors": 0
     },
     "iframe": {
@@ -110,5 +110,13 @@
     "w3c": "member logos are chosen at random per load (row height follows the logo aspect ratio)",
     "craigslist": "Edge reads the host touch digitizer (RDP); site branches on maxTouchPoints",
     "wikipedia-browser": "load-speed dependent: Vector search upgrade and same-URL reload are read before Rechrom finishes loading (Window bootstrap runs twice ~255 ms each, parse ~5 s vs Edge ~250 ms); navigation order matches Chromium"
+  },
+  "flaky_fixtures": {
+    "sticky": {
+      "keys": [
+        "events"
+      ],
+      "reason": "each wheel tick is its own gesture and is hit-tested after the previous tick scrolled; which .block it lands on depends on main-thread scroll timing in both browsers (differs on random steps, also across Edge runs)"
+    }
   }
 }
