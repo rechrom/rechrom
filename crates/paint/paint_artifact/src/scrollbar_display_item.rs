@@ -9,7 +9,9 @@ use foundation::{
     CompositorElementId, CompositorElementIdNamespace, NamespaceFromCompositorElementId,
 };
 use paint_input_types::layout_input_types::Color;
-pub use paint_input_types::layout_input_types::ScrollbarArrowButtonPaint;
+pub use paint_input_types::layout_input_types::{
+    ScrollbarArrowButtonPaint, ScrollbarArrowGlyphPaint,
+};
 use crate::PaintHitTestOpaqueness;
 use crate::{paint_property_tree::TransformPaintPropertyNode, PaintRect};
 

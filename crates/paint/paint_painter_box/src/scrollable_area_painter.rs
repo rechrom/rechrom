@@ -12,7 +12,9 @@ use paint_artifact::paint_property_tree::{PropertyTreeState, TransformPaintPrope
 use layout::result::{OverflowControlsPaintView, ScrollbarPaintAxis};
 use layout::values::ResizerHitTestType;
 use paint_input_types::layout_input::{Offset, PaintPathCommand, PaintPathVerb, Size};
-use paint_input_types::layout_input_types::{Color, ScrollbarArrowButtonPaint};
+use paint_input_types::layout_input_types::{
+    Color, ScrollbarArrowButtonPaint, ScrollbarArrowGlyphPaint,
+};
 use paint_input_types::paint_input::{PaintCornerRadii, PaintCornerRadius};
 
 use crate::paint_object::FragmentPaintOffset;
@@ -135,6 +137,10 @@ fn RelativeToScrollbar(button: &ScrollbarArrowButtonPaint, origin: Offset) -> Sc
     ScrollbarArrowButtonPaint {
         offset: relative(button.offset),
         arrow: button.arrow.map(|arrow| arrow.map(relative)),
+        arrow_glyph: button.arrow_glyph.map(|glyph| ScrollbarArrowGlyphPaint {
+            origin: relative(glyph.origin),
+            ..glyph
+        }),
         ..*button
     }
 }
@@ -447,6 +453,41 @@ impl<'n, 'f, 'c, 'o> ScrollableAreaPainter<'n, 'f, 'c, 'o> {
                         },
                         self.node,
                     );
+                    if let Some(glyph) = button.arrow_glyph {
+                        // NativeThemeFluent::PaintArrowButton's icon branch
+                        // (native_theme_fluent.cc:235-255): drawTextBlob of
+                        // the kCodePointMap glyph of the Segoe Fluent Icons
+                        // typeface at (bounding_rect.x(),
+                        // bounding_rect.bottom()), SkFont size
+                        // bounding_rect.width() with kAntiAlias edging, in the
+                        // arrow foreground color. The glyph run names the
+                        // theme typeface itself, as the DrawTextBlobOp's blob
+                        // refs it; Raster draws it through its Skia text path.
+                        self.context.borrow_mut().Append(
+                            DisplayItem {
+                                r#type: DisplayItemType::kDrawGlyphRun,
+                                phase: info.phase,
+                                node_id: fragment.ViewNodeId(),
+                                rect,
+                                color: button.foreground,
+                                typeface: Some(glyph.typeface.Typeface()),
+                                font_size: glyph.size,
+                                font_smoothing: foundation::FontSmoothing::kAntialiased,
+                                text_blob_origin: Offset {
+                                    x: origin.x + glyph.origin.x,
+                                    y: origin.y + glyph.origin.y,
+                                },
+                                glyphs: Arc::new(vec![paint_input_types::PaintGlyph {
+                                    id: u32::from(glyph.GlyphId()),
+                                    ..Default::default()
+                                }]),
+                                antialias: true,
+                                ..Default::default()
+                            },
+                            self.node,
+                        );
+                        continue;
+                    }
                     let Some(arrow) = button.arrow else {
                         continue;
                     };

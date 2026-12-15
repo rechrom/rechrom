@@ -795,6 +795,16 @@ fn raster_typeface(
     resources: &ResourceContext<'_>,
     cache: Option<&TypefaceCache>,
 ) -> io::Result<skia::src::core::SkTypeface::SkTypefaceRef> {
+    // A glyph run naming its own typeface (a DrawTextBlobOp's blob refs its
+    // SkTypeface; NativeThemeFluent's arrow icon, native_theme_fluent.cc:
+    // 246-255) is made from that face, not looked up in the catalog.
+    if let Some(typeface) = item.typeface.as_ref() {
+        let face = typeface.Face();
+        if let Some(cache) = cache {
+            return cache.GetOrCreate(item, &face);
+        }
+        return create_raster_typeface(item, &face, &item.font_variations);
+    }
     let catalog = resources
         .resources
         .as_ref()
@@ -6566,18 +6576,32 @@ impl<'target, 'pixels> TranslatedCanvas<'target, 'pixels> {
                 let mut font = SkFont::with_size(Some(typeface), item.font_size as f32);
                 font.setEmbolden(item.synthetic_bold);
                 font.setSkewX(if item.synthetic_italic { -0.25 } else { 0.0 });
-                #[cfg(target_vendor = "apple")]
-                ConfigureAppleFont(&mut font, item.font_smoothing);
-                #[cfg(windows)]
-                ConfigureWindowsFont(&mut font, self.font_render_settings);
-                #[cfg(not(any(target_vendor = "apple", windows)))]
-                {
-                    font.setSubpixel(item.font_smoothing == FontSmoothing::kSubpixelAntialiased);
-                    font.setEdging(match item.font_smoothing {
-                        FontSmoothing::kNone => Edging::kAlias,
-                        FontSmoothing::kSubpixelAntialiased => Edging::kSubpixelAntiAlias,
-                        FontSmoothing::kAuto | FontSmoothing::kAntialiased => Edging::kAntiAlias,
-                    });
+                if item.typeface.is_some() {
+                    // A typeface the painter named carries its own SkFont
+                    // setup, not a document font's render style:
+                    // NativeThemeFluent::PaintArrowButton sets kAntiAlias
+                    // edging and subpixel positioning (native_theme_fluent.cc:
+                    // 246-248).
+                    font.setEdging(Edging::kAntiAlias);
+                    font.setSubpixel(true);
+                } else {
+                    #[cfg(target_vendor = "apple")]
+                    ConfigureAppleFont(&mut font, item.font_smoothing);
+                    #[cfg(windows)]
+                    ConfigureWindowsFont(&mut font, self.font_render_settings);
+                    #[cfg(not(any(target_vendor = "apple", windows)))]
+                    {
+                        font.setSubpixel(
+                            item.font_smoothing == FontSmoothing::kSubpixelAntialiased,
+                        );
+                        font.setEdging(match item.font_smoothing {
+                            FontSmoothing::kNone => Edging::kAlias,
+                            FontSmoothing::kSubpixelAntialiased => Edging::kSubpixelAntiAlias,
+                            FontSmoothing::kAuto | FontSmoothing::kAntialiased => {
+                                Edging::kAntiAlias
+                            }
+                        });
+                    }
                 }
                 let glyphs = item
                     .glyphs

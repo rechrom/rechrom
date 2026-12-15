@@ -11,7 +11,8 @@ use crate::internal::scrollbar::Scrollbar;
 use crate::internal::scrollbar_orientation::ScrollbarOrientation;
 use foundation::scrollbar_part::ScrollbarPart;
 use paint_input_types::layout_input_types::{
-    ArrowRectF, FluentArrowRect, PathForArrow, ScrollbarArrowPart, ScrollbarColorOverrides,
+    ArrowRectF, FluentArrowRect, PathForArrow, ScrollbarArrowGlyphPaint, ScrollbarArrowPart,
+    ScrollbarColorOverrides,
 };
 
 // Package-boundary projection of the source overflow-control state from
@@ -178,12 +179,8 @@ pub(crate) fn LiveScrollbarPaintAxis(
         button.background = colors.ArrowBackgroundColorWith(state, &overrides);
         button.foreground = colors.ArrowForegroundColorWith(button.background, state, &overrides);
         button.arrow = None;
+        button.arrow_glyph = None;
         if theme.uses_fluent_scrollbars && button.size.width > 0.0 && button.size.height > 0.0 {
-            // TODO: the Segoe Fluent Icons glyph branch
-            // (native_theme_fluent.cc:235-255) needs a text blob in the
-            // scrollbar painters; Rechrom paints the typeface-unavailable
-            // triangle branch (lines 256-259) and reports
-            // arrow_icons_available accordingly.
             let rect = FluentArrowRect(
                 ArrowRectF {
                     x: button.offset.x as f32,
@@ -193,12 +190,28 @@ pub(crate) fn LiveScrollbarPaintAxis(
                 },
                 arrow_part,
                 state,
-                theme.arrow_icons_available,
+                theme.ArrowIconsAvailable(),
             );
-            button.arrow = Some(PathForArrow(rect, arrow_part).map(|(x, y)| Offset {
-                x: x as f64,
-                y: y as f64,
-            }));
+            if let Some(typeface) = theme.arrow_icon_typeface {
+                // native_theme_fluent.cc:235-255: the kCodePointMap glyph as
+                // a text blob at (bounding_rect.x(), bounding_rect.bottom())
+                // with SkFont size bounding_rect.width().
+                button.arrow_glyph = Some(ScrollbarArrowGlyphPaint {
+                    typeface,
+                    part: arrow_part,
+                    origin: Offset {
+                        x: rect.x as f64,
+                        y: (rect.y + rect.height) as f64,
+                    },
+                    size: rect.width as f64,
+                });
+            } else {
+                // native_theme_fluent.cc:256-259: NativeThemeBase::PaintArrow.
+                button.arrow = Some(PathForArrow(rect, arrow_part).map(|(x, y)| Offset {
+                    x: x as f64,
+                    y: y as f64,
+                }));
+            }
         }
     }
     Some(axis)

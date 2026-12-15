@@ -417,10 +417,11 @@ pub fn spawn(
 /// scrollbar_thumb_thickness_ the kPartScrollbarVerticalThumb width, 9
 /// (scrollbar_theme_fluent.cc:26-40, native_theme_fluent.h:35-39,
 /// native_theme_fluent.cc:75-81).
-/// TODO: the Segoe Fluent Icons arrow glyphs (native_theme_fluent.cc:
-/// 235-255) and the forced-colors ColorProvider are not connected; arrows
-/// use NativeThemeFluent's typeface-unavailable triangle branch, so
-/// arrow_icons_available is false.
+/// The arrow icon typeface is NativeThemeFluent::GetArrowIconTypeface's
+/// "Segoe Fluent Icons" match (native_theme_fluent.cc:339-345), found through
+/// the platform font service; without it (Linux, older Windows) arrows are
+/// the triangle branch (lines 256-259).
+/// TODO: the forced-colors ColorProvider is not connected.
 ///
 /// macOS keeps the established ScrollbarThemeMac metrics.
 fn configure_platform_scrollbar_theme(metrics: &mut layout::values::ScrollbarThemeMetrics) {
@@ -438,12 +439,44 @@ fn configure_platform_scrollbar_theme(metrics: &mut layout::values::ScrollbarThe
             uses_fluent_scrollbars: true,
             fluent_thumb_thickness: 9,
             fluent_button_length: 18,
-            arrow_icons_available: false,
+            arrow_icon_typeface: FluentArrowIconTypeface(),
             ..layout::values::ScrollbarThemeMetrics::default()
         };
     }
     #[cfg(target_os = "macos")]
     let _ = metrics;
+}
+
+/// NativeThemeFluent::GetArrowIconTypeface (native_theme_fluent.cc:339-345):
+/// matched once and kept for the process, as the NativeTheme singleton keeps
+/// typeface_, with the glyphs of the kCodePointMap code points PaintArrowButton
+/// draws (lines 236-241).
+#[cfg(not(target_os = "macos"))]
+#[allow(non_snake_case)]
+fn FluentArrowIconTypeface() -> Option<&'static layout::values::ScrollbarArrowIconTypeface> {
+    use layout::values::{ScrollbarArrowIconTypeface, ScrollbarArrowPart};
+    static TYPEFACE: std::sync::OnceLock<Option<ScrollbarArrowIconTypeface>> =
+        std::sync::OnceLock::new();
+    TYPEFACE
+        .get_or_init(|| {
+            let face =
+                platform::system_font_provider::MatchFamilyStyle(ScrollbarArrowIconTypeface::kFamily)?;
+            // Indexed by ScrollbarArrowPart, as ScrollbarArrowIconTypeface::glyphs.
+            let characters = [
+                ScrollbarArrowPart::kScrollbarDownArrow,
+                ScrollbarArrowPart::kScrollbarLeftArrow,
+                ScrollbarArrowPart::kScrollbarRightArrow,
+                ScrollbarArrowPart::kScrollbarUpArrow,
+            ]
+            .map(ScrollbarArrowIconTypeface::CodePoint);
+            let glyphs =
+                platform::system_font_provider::CharactersToGlyphs(&face, &characters)?;
+            Some(ScrollbarArrowIconTypeface {
+                face,
+                glyphs: [glyphs[0], glyphs[1], glyphs[2], glyphs[3]],
+            })
+        })
+        .as_ref()
 }
 
 fn configure_scrollbar_mode(

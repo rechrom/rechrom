@@ -743,6 +743,8 @@ pub struct DrawCommand {
     pub opacity: f32,
     pub transform: TransformMatrix,
     pub font_face_index: u32,
+    /// A glyph run's own typeface, replacing `font_face_index`.
+    pub typeface: Option<DirectTypeface>,
     pub font_variations: Vec<FontVariation>,
     pub font_size: f64,
     pub text_line_top: f64,
@@ -814,6 +816,7 @@ impl Default for DrawCommand {
             opacity: 1.0,
             transform: TransformMatrix::default(),
             font_face_index: 0,
+            typeface: None,
             font_variations: Vec::new(),
             font_size: 16.0,
             text_line_top: 0.0,
@@ -843,6 +846,40 @@ pub struct FontFace<'a> {
     pub bytes_owner: Option<std::sync::Arc<dyn AsRef<[u8]> + Send + Sync>>,
     pub face_index: u32,
     pub variations: Vec<FontVariation>,
+}
+/// A typeface a glyph command names itself instead of through the resource
+/// catalog, as a cc DrawTextBlobOp's SkTextBlob refs its SkTypeface: a
+/// process-lifetime platform face the embedding matched (NativeThemeFluent's
+/// arrow icon typeface, native_theme_fluent.cc:246-255,339-345). Identity is
+/// the face's bytes and collection index.
+#[derive(Clone)]
+pub struct DirectTypeface {
+    pub family: &'static str,
+    pub resolved_family: &'static str,
+    pub weight: f64,
+    pub italic: bool,
+    pub bytes: &'static [u8],
+    pub bytes_owner: std::sync::Arc<dyn AsRef<[u8]> + Send + Sync>,
+    pub face_index: u32,
+}
+impl DirectTypeface {
+    pub fn Face(&self) -> FontFace<'static> {
+        FontFace {
+            family: self.family,
+            resolved_family: self.resolved_family,
+            weight: self.weight,
+            italic: self.italic,
+            bytes: self.bytes,
+            bytes_owner: Some(self.bytes_owner.clone()),
+            face_index: self.face_index,
+            variations: Vec::new(),
+        }
+    }
+}
+impl PartialEq for DirectTypeface {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self.bytes, other.bytes) && self.face_index == other.face_index
+    }
 }
 impl FontFace<'_> {
     #[doc(hidden)]

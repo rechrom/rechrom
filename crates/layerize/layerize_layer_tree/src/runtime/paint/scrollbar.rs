@@ -3,6 +3,25 @@ use crate::{
     cc::input::scrollbar::{Insets, Scrollbar as ScrollbarContract, ScrollbarOrientation},
 };
 use compositor_values::color4f::Color4f;
+use skia::{
+    include::core::{
+        SkFontArguments::SkFontArguments, SkFontTypes::SkTextEncoding,
+        SkPathTypes::SkPathFillType,
+    },
+    raster_target::{PixelFormat, RasterTarget},
+    src::core::{
+        SkColor::SkColor4f,
+        SkData::SkData,
+        SkFont::{Edging, SkFont},
+        SkPaint::SkPaint,
+        SkPathBuilder::SkPathBuilder,
+        SkPoint::SkPoint,
+        SkRRect::SkRRect,
+        SkRect::SkRect,
+        SkTextBlob::SkTextBlob,
+        SkTypeface::SkTypefaceRef,
+    },
+};
 use std::sync::Arc;
 
 /// The retained Blink ScrollbarDisplayItem inputs consumed by cc's native
@@ -162,9 +181,11 @@ fn ButtonColors(button: &paint_artifact::ScrollbarArrowButtonPaint) -> (Color4f,
     (background, foreground)
 }
 
-/// Transparent N32-premultiplied bitmap used by PaintedScrollbarLayer's
-/// source-shaped RasterizeScrollbarPart operation. The byte order is native
-/// little-endian BGRA, matching Skia's N32 upload on the supported mac host.
+/// The N32 SkBitmap and SkiaPaintCanvas of PaintedScrollbarLayer::
+/// RasterizeScrollbarPart (painted_scrollbar_layer.cc:322-361): the part is
+/// painted through Skia into a premultiplied bitmap cleared transparent,
+/// under a canvas scaled from the part's layer size to its content size. The
+/// byte order is Skia's N32 (BGRA on the supported little-endian hosts).
 pub struct ScrollbarCanvas {
     logical_size: Size,
     pixel_size: Size,
@@ -172,6 +193,9 @@ pub struct ScrollbarCanvas {
 }
 
 impl ScrollbarCanvas {
+    /// SkBitmap::tryAllocN32Pixels then canvas.clear(SkColors::kTransparent)
+    /// (painted_scrollbar_layer.cc:333-350): the zeroed allocation is the
+    /// cleared bitmap.
     pub fn new(logical_size: Size, pixel_size: Size) -> Self {
         let len = pixel_size.width().max(0) as usize * pixel_size.height().max(0) as usize * 4;
         Self {
@@ -193,171 +217,199 @@ impl ScrollbarCanvas {
         self.pixel_size.width().max(0) as usize * 4
     }
 
-    /// Fills the whole part bitmap with `color`, premultiplied into the
-    /// canvas' native BGRA order.
-    fn FillSolid(&mut self, color: Color4f) {
-        let alpha = color.alpha.clamp(0.0, 1.0);
-        let channel = |value: f32| (value.clamp(0.0, 1.0) * alpha * 255.0).round() as u8;
-        let pixel = [
-            channel(color.blue),
-            channel(color.green),
-            channel(color.red),
-            (alpha * 255.0).round() as u8,
-        ];
-        for target in self.pixels.chunks_exact_mut(4) {
-            target.copy_from_slice(&pixel);
-        }
-    }
-
-    /// Writes one premultiplied pixel of `color` (source-over is a plain
-    /// store for the opaque theme colors; translucent ones blend).
-    fn BlendPixel(&mut self, px: i32, py: i32, color: Color4f) {
-        let alpha = color.alpha.clamp(0.0, 1.0);
-        let offset = (py as usize * self.pixel_size.width() as usize + px as usize) * 4;
-        let source = [color.blue, color.green, color.red];
-        for (index, value) in source.into_iter().enumerate() {
-            let dst = self.pixels[offset + index] as f32 / 255.0;
-            let out = value.clamp(0.0, 1.0) * alpha + dst * (1.0 - alpha);
-            self.pixels[offset + index] = (out * 255.0).round() as u8;
-        }
-        let dst_alpha = self.pixels[offset + 3] as f32 / 255.0;
-        self.pixels[offset + 3] = ((alpha + dst_alpha * (1.0 - alpha)) * 255.0).round() as u8;
-    }
-
-    /// A non-anti-aliased SkCanvas fill of a logical-space polygon under the
-    /// raster scale (RasterizeScrollbarPart scales the canvas by the
-    /// internal contents scale, painted_scrollbar_layer.cc:322-361): a
-    /// device pixel is covered when its center lies inside.
-    fn FillPolygon(&mut self, points: &[(f32, f32)], color: Color4f) {
-        let logical_w = self.logical_size.width().max(0) as f32;
-        let logical_h = self.logical_size.height().max(0) as f32;
-        if logical_w == 0.0 || logical_h == 0.0 || points.len() < 3 {
+    /// Runs `paint` on the SkCanvas over the bitmap, scaled by
+    /// content size / layer size (painted_scrollbar_layer.cc:352-355), as
+    /// RasterizeScrollbarPart runs the part's paint function.
+    fn Paint(&mut self, paint: impl FnOnce(&mut RasterTarget<'_>)) {
+        let logical_w = self.logical_size.width();
+        let logical_h = self.logical_size.height();
+        let (width, height) = (self.pixel_size.width(), self.pixel_size.height());
+        if logical_w <= 0 || logical_h <= 0 || width <= 0 || height <= 0 {
             return;
         }
-        let sx = self.pixel_size.width() as f32 / logical_w;
-        let sy = self.pixel_size.height() as f32 / logical_h;
-        let device: Vec<(f32, f32)> = points.iter().map(|(x, y)| (x * sx, y * sy)).collect();
-        let (mut min_x, mut min_y, mut max_x, mut max_y) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
-        for (x, y) in &device {
-            min_x = min_x.min(*x);
-            min_y = min_y.min(*y);
-            max_x = max_x.max(*x);
-            max_y = max_y.max(*y);
-        }
-        let x0 = (min_x.floor() as i32).max(0);
-        let y0 = (min_y.floor() as i32).max(0);
-        let x1 = (max_x.ceil() as i32).min(self.pixel_size.width());
-        let y1 = (max_y.ceil() as i32).min(self.pixel_size.height());
-        for py in y0..y1 {
-            let cy = py as f32 + 0.5;
-            for px in x0..x1 {
-                let cx = px as f32 + 0.5;
-                // Non-zero winding of the closed polygon at the center.
-                let mut winding = 0;
-                for index in 0..device.len() {
-                    let (ax, ay) = device[index];
-                    let (bx, by) = device[(index + 1) % device.len()];
-                    let cross = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay);
-                    if ay <= cy {
-                        if by > cy && cross > 0.0 {
-                            winding += 1;
-                        }
-                    } else if by <= cy && cross < 0.0 {
-                        winding -= 1;
-                    }
-                }
-                if winding != 0 {
-                    self.BlendPixel(px, py, color);
-                }
-            }
-        }
-    }
-
-    fn FillRect(&mut self, rect: Rect, color: Color4f) {
-        let (x, y) = (rect.x() as f32, rect.y() as f32);
-        let (r, b) = (
-            (rect.x() + rect.width()) as f32,
-            (rect.y() + rect.height()) as f32,
+        let row_bytes = self.row_bytes();
+        let Ok(mut canvas) = RasterTarget::new(
+            &mut self.pixels,
+            width,
+            height,
+            row_bytes,
+            PixelFormat::Bgra8888,
+            None,
+        ) else {
+            return;
+        };
+        canvas.scale(
+            width as f32 / logical_w as f32,
+            height as f32 / logical_h as f32,
         );
-        self.FillPolygon(&[(x, y), (r, y), (r, b), (x, b)], color);
+        paint(&mut canvas);
+        let _ = canvas.finish();
     }
+}
 
-    // Source: ui/native_theme/native_theme_mac.mm:142-181. Coverage sampling
-    // stands in for Skia's antialiasing while retaining the same rounded bounds.
-    fn DrawMacScrollbarThumb(
-        &mut self,
-        orientation: ScrollbarOrientation,
-        left_side_vertical: bool,
-        track_box_width: i32,
-    ) {
-        let logical_w = self.logical_size.width().max(0) as f32;
-        let logical_h = self.logical_size.height().max(0) as f32;
-        if logical_w == 0.0 || logical_h == 0.0 || track_box_width <= 0 {
-            return;
-        }
-        let track = track_box_width as f32;
-        let (mut x, mut y, mut w, mut h) = match orientation {
-            ScrollbarOrientation::kHorizontal => (0.0, logical_h - track, logical_w, track),
-            ScrollbarOrientation::kVertical if left_side_vertical => (0.0, 0.0, track, logical_h),
-            ScrollbarOrientation::kVertical => (logical_w - track, 0.0, track, logical_h),
-        };
-        let base = 2.0;
-        let (top, left, bottom, right) = match orientation {
-            ScrollbarOrientation::kHorizontal => (base + 1.0, base, base, base),
-            ScrollbarOrientation::kVertical => (base, base + 1.0, base, base),
-        };
-        x += left;
-        y += top;
-        w = (w - left - right).max(0.0);
-        h = (h - top - bottom).max(0.0);
-        if w == 0.0 || h == 0.0 {
-            return;
-        }
-        let radius = w.min(h) * 0.5;
-        let sx = self.pixel_size.width() as f32 / logical_w;
-        let sy = self.pixel_size.height() as f32 / logical_h;
-        let samples = [
-            (0.125f32, 0.125f32),
-            (0.375, 0.125),
-            (0.625, 0.125),
-            (0.875, 0.125),
-            (0.125, 0.375),
-            (0.375, 0.375),
-            (0.625, 0.375),
-            (0.875, 0.375),
-            (0.125, 0.625),
-            (0.375, 0.625),
-            (0.625, 0.625),
-            (0.875, 0.625),
-            (0.125, 0.875),
-            (0.375, 0.875),
-            (0.625, 0.875),
-            (0.875, 0.875),
-        ];
-        let cx0 = x + radius;
-        let cx1 = x + w - radius;
-        let cy0 = y + radius;
-        let cy1 = y + h - radius;
-        for py in 0..self.pixel_size.height().max(0) {
-            for px in 0..self.pixel_size.width().max(0) {
-                let mut covered = 0u8;
-                for (ox, oy) in samples {
-                    let lx = (px as f32 + ox) / sx;
-                    let ly = (py as f32 + oy) / sy;
-                    let qx = lx.clamp(cx0, cx1);
-                    let qy = ly.clamp(cy0, cy1);
-                    if (lx - qx) * (lx - qx) + (ly - qy) * (ly - qy) <= radius * radius {
-                        covered += 1;
-                    }
-                }
-                if covered != 0 {
-                    let alpha = ((128u16 * covered as u16 + 8) / 16) as u8;
-                    let offset = (py as usize * self.pixel_size.width() as usize + px as usize) * 4;
-                    self.pixels[offset + 3] = alpha;
-                }
+fn Flags(color: Color4f, antialias: bool) -> SkPaint {
+    let mut flags = SkPaint::default();
+    flags.setColor4f(
+        &SkColor4f {
+            fR: color.red,
+            fG: color.green,
+            fB: color.blue,
+            fA: color.alpha,
+        },
+        None,
+    );
+    flags.setAntiAlias(antialias);
+    flags
+}
+
+fn SkRectFromRect(rect: Rect) -> SkRect {
+    SkRect::MakeXYWH(
+        rect.x() as f32,
+        rect.y() as f32,
+        rect.width() as f32,
+        rect.height() as f32,
+    )
+}
+
+/// canvas->drawRect / drawIRect with default (non-anti-aliased) PaintFlags.
+fn DrawRect(canvas: &mut RasterTarget<'_>, rect: Rect, color: Color4f) {
+    let _ = unsafe { canvas.draw_rect(&SkRectFromRect(rect), &Flags(color, false)) };
+}
+
+/// NativeThemeBase::PaintArrow (native_theme_base.cc:500-508): drawPath of
+/// the PathForArrow triangle with default (non-anti-aliased) PaintFlags.
+fn DrawArrowTriangle(canvas: &mut RasterTarget<'_>, points: [(f32, f32); 3], color: Color4f) {
+    let mut builder = SkPathBuilder::with_fill_type(SkPathFillType::kWinding);
+    builder.moveToXY(points[0].0, points[0].1);
+    builder.lineToXY(points[1].0, points[1].1);
+    builder.lineToXY(points[2].0, points[2].1);
+    builder.close();
+    let path = builder.detach(None);
+    let _ = unsafe { canvas.draw_path(&path, &Flags(color, false)) };
+}
+
+/// The SkTypeface NativeThemeFluent::GetArrowIconTypeface matched
+/// (native_theme_fluent.cc:339-345), made from the face the embedding's
+/// platform font manager matched as SkFontMgr::makeFromData makes one: the
+/// DirectWrite typeface on Windows (SkFontMgr_DirectWrite ->
+/// DWriteFontTypeface::MakeFromStream), Fontations elsewhere. Kept per
+/// thread for the process-lifetime face, as NativeThemeFluent caches
+/// typeface_; `key` is the face's identity.
+fn ArrowIconTypeface(key: usize, bytes: &[u8], face_index: u32) -> Option<SkTypefaceRef> {
+    thread_local! {
+        static TYPEFACE: std::cell::RefCell<Option<(usize, Option<SkTypefaceRef>)>> =
+            const { std::cell::RefCell::new(None) };
+    }
+    TYPEFACE.with(|cached| {
+        if let Some((cached_key, typeface)) = cached.borrow().as_ref() {
+            if *cached_key == key {
+                return typeface.clone();
             }
         }
+        if bytes.is_empty() {
+            return None;
+        }
+        let data = unsafe { SkData::MakeWithCopy(bytes.as_ptr(), bytes.len()) };
+        let mut arguments = SkFontArguments::new();
+        #[cfg(windows)]
+        let typeface = {
+            arguments.setCollectionIndex((face_index & 0xffff) as i32);
+            skia::src::ports::SkTypeface_win_dw::DWriteFontTypeface::MakeFromData(
+                data.clone(),
+                &arguments,
+            )
+        };
+        #[cfg(not(windows))]
+        let typeface = None;
+        let typeface = typeface.or_else(|| {
+            arguments.setCollectionIndex(face_index as i32);
+            skia::src::ports::SkTypeface_fontations::SkTypeface_Make_Fontations(data, &arguments)
+        });
+        *cached.borrow_mut() = Some((key, typeface.clone()));
+        typeface
+    })
+}
+
+/// NativeThemeFluent::PaintArrowButton's icon branch (native_theme_fluent.cc:
+/// 243-255): `SkFont font(typeface, bounding_rect.width())` with kAntiAlias
+/// edging and subpixel positioning, then `canvas->drawTextBlob(
+/// SkTextBlob::MakeFromString(code point, font), bounding_rect.x(),
+/// bounding_rect.bottom(), fg_flags)` with anti-aliased fg_flags.
+fn DrawArrowGlyph(
+    canvas: &mut RasterTarget<'_>,
+    glyph: &paint_artifact::ScrollbarArrowGlyphPaint,
+    color: Color4f,
+) {
+    let face = &glyph.typeface.face;
+    let bytes: &[u8] = &face.bytes;
+    let key = glyph.typeface as *const _ as usize;
+    let Some(typeface) = ArrowIconTypeface(key, bytes, face.face_index) else {
+        return;
+    };
+    let mut font = SkFont::with_size(Some(typeface), glyph.size as f32);
+    font.setEdging(Edging::kAntiAlias);
+    font.setSubpixel(true);
+    let mut text = [0u8; 4];
+    let text = glyph.CodePoint().encode_utf8(&mut text);
+    let Ok(blob) = (unsafe {
+        SkTextBlob::MakeFromText(
+            text.as_ptr().cast(),
+            text.len(),
+            &font,
+            SkTextEncoding::kUTF8,
+        )
+    }) else {
+        return;
+    };
+    let origin = SkPoint {
+        fX: glyph.origin.x as f32,
+        fY: glyph.origin.y as f32,
+    };
+    let _ = unsafe { canvas.draw_text_blob(&blob, origin, &Flags(color, true)) };
+}
+
+// Source: ui/native_theme/native_theme_mac.mm:142-181: the thumb is an
+// anti-aliased rounded rect inset from the track box.
+fn DrawMacScrollbarThumb(
+    canvas: &mut RasterTarget<'_>,
+    logical_size: Size,
+    orientation: ScrollbarOrientation,
+    left_side_vertical: bool,
+    track_box_width: i32,
+) {
+    let logical_w = logical_size.width().max(0) as f32;
+    let logical_h = logical_size.height().max(0) as f32;
+    if logical_w == 0.0 || logical_h == 0.0 || track_box_width <= 0 {
+        return;
     }
+    let track = track_box_width as f32;
+    let (mut x, mut y, mut w, mut h) = match orientation {
+        ScrollbarOrientation::kHorizontal => (0.0, logical_h - track, logical_w, track),
+        ScrollbarOrientation::kVertical if left_side_vertical => (0.0, 0.0, track, logical_h),
+        ScrollbarOrientation::kVertical => (logical_w - track, 0.0, track, logical_h),
+    };
+    let base = 2.0;
+    let (top, left, bottom, right) = match orientation {
+        ScrollbarOrientation::kHorizontal => (base + 1.0, base, base, base),
+        ScrollbarOrientation::kVertical => (base, base + 1.0, base, base),
+    };
+    x += left;
+    y += top;
+    w = (w - left - right).max(0.0);
+    h = (h - top - bottom).max(0.0);
+    if w == 0.0 || h == 0.0 {
+        return;
+    }
+    let radius = w.min(h) * 0.5;
+    let rrect = SkRRect::MakeRectXY(&SkRect::MakeXYWH(x, y, w, h), radius, radius);
+    // Black at alpha 0x80.
+    let color = Color4f {
+        red: 0.0,
+        green: 0.0,
+        blue: 0.0,
+        alpha: 128.0 / 255.0,
+    };
+    let _ = unsafe { canvas.draw_rrect(&rrect, &Flags(color, true)) };
 }
 
 impl ScrollbarContract<ScrollbarCanvas> for Scrollbar {
@@ -430,20 +482,25 @@ impl ScrollbarContract<ScrollbarCanvas> for Scrollbar {
     fn TrackAndButtonsNeedRepaint(&self) -> bool {
         self.track_and_buttons_need_repaint
     }
-    fn PaintThumb(&mut self, canvas: &mut ScrollbarCanvas, _rect: &Rect) {
+    fn PaintThumb(&mut self, canvas: &mut ScrollbarCanvas, rect: &Rect) {
         if self.uses_macos_painted_scrollbars {
-            canvas.DrawMacScrollbarThumb(
+            let logical_size = canvas.logical_size;
+            let (orientation, left_side_vertical, width) = (
                 self.orientation,
                 self.left_side_vertical,
                 self.painted_thumb_width,
             );
+            canvas.Paint(|canvas| {
+                DrawMacScrollbarThumb(canvas, logical_size, orientation, left_side_vertical, width)
+            });
         } else if !self.is_solid_color {
             // ScrollbarThemeAura::PaintThumb (scrollbar_theme_aura.cc, also
             // ScrollbarThemeFluent's): the WebThemeEngine thumb part over the
             // thumb rect. Rechrom's non-mac web theme carries that part as
             // the theme's thumb color, as the non-composited
             // ScrollableAreaPainter records it.
-            canvas.FillSolid(self.thumb_color);
+            let (rect, color) = (*rect, self.thumb_color);
+            canvas.Paint(|canvas| DrawRect(canvas, rect, color));
         }
         // scrollbar_layer_delegate.cc:205-216.
         self.thumb_needs_repaint = false;
@@ -454,27 +511,39 @@ impl ScrollbarContract<ScrollbarCanvas> for Scrollbar {
     // scrollbars uninset). Rechrom's non-mac web theme carries the track part
     // as the theme's track color, as the non-composited ScrollableAreaPainter
     // records it; the macOS theme paints no track here.
-    fn PaintTrackAndButtons(&mut self, canvas: &mut ScrollbarCanvas, _rect: &Rect) {
+    fn PaintTrackAndButtons(&mut self, canvas: &mut ScrollbarCanvas, rect: &Rect) {
         if !self.uses_macos_painted_scrollbars && !self.overlay {
-            canvas.FillSolid(self.track_color);
-            // ScrollbarTheme::PaintTrackBackgroundAndButtons then paints each
-            // button through ScrollbarThemeAura::PaintButton ->
-            // NativeThemeFluent::PaintArrowButton (native_theme_fluent.cc:
-            // 154-260): a plain non-overlay background rect, then the
-            // NativeThemeBase::PaintArrow triangle (native_theme_base.cc:
-            // 500-508) without anti-aliasing.
-            for button in [self.back_button, self.forward_button] {
-                let rect = ButtonRect(&button);
-                if rect.IsEmpty() {
-                    continue;
+            let (track_rect, track_color) = (*rect, self.track_color);
+            let buttons = [self.back_button, self.forward_button];
+            canvas.Paint(|canvas| {
+                // NativeThemeFluent::PaintScrollbarTrack
+                // (native_theme_fluent.cc:327-337): drawIRect of the track.
+                DrawRect(canvas, track_rect, track_color);
+                // ScrollbarTheme::PaintTrackBackgroundAndButtons then paints
+                // each button through ScrollbarThemeAura::PaintButton ->
+                // NativeThemeFluent::PaintArrowButton (native_theme_fluent.cc:
+                // 154-260): a plain non-overlay background rect, then the
+                // Segoe Fluent Icons glyph when the typeface was matched
+                // (lines 235-255), else the NativeThemeBase::PaintArrow
+                // triangle (lines 256-259).
+                for button in buttons {
+                    let rect = ButtonRect(&button);
+                    if rect.IsEmpty() {
+                        continue;
+                    }
+                    let (background, foreground) = ButtonColors(&button);
+                    DrawRect(canvas, rect, background);
+                    if let Some(glyph) = button.arrow_glyph.as_ref() {
+                        DrawArrowGlyph(canvas, glyph, foreground);
+                    } else if let Some(arrow) = button.arrow {
+                        DrawArrowTriangle(
+                            canvas,
+                            arrow.map(|p| (p.x as f32, p.y as f32)),
+                            foreground,
+                        );
+                    }
                 }
-                let (background, foreground) = ButtonColors(&button);
-                canvas.FillRect(rect, background);
-                if let Some(arrow) = button.arrow {
-                    let points = arrow.map(|p| (p.x as f32, p.y as f32));
-                    canvas.FillPolygon(&points, foreground);
-                }
-            }
+            });
         }
         self.track_and_buttons_need_repaint = false;
     }
@@ -525,7 +594,10 @@ mod tests {
     #[test]
     fn mac_vertical_thumb_matches_native_theme_insets_at_two_x() {
         let mut canvas = ScrollbarCanvas::new(Size::new(16, 40), Size::new(32, 80));
-        canvas.DrawMacScrollbarThumb(ScrollbarOrientation::kVertical, false, 12);
+        let logical_size = canvas.logical_size;
+        canvas.Paint(|canvas| {
+            DrawMacScrollbarThumb(canvas, logical_size, ScrollbarOrientation::kVertical, false, 12)
+        });
 
         let row = 40usize;
         let visible_columns = (0..32usize)
