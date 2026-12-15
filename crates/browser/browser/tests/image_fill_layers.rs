@@ -584,11 +584,15 @@ fn svg_container_resize_without_viewbox_preserves_fixed_units_and_resolves_perce
         assert_fulfilled(&page.CurrentPaintArtifact().unwrap());
         let actual = pixels(&page);
         assert_eq!(actual[5 * 320 + 5].to_ne_bytes(), [255, 0, 0, 255]);
+        // SVGSVGElement::ShouldSynthesizeViewBox (svg_svg_element.cc:619-645):
+        // an SVG image root without a viewBox gets one from its width and
+        // height, so its content scales with the 2x container.
         assert_eq!(
             actual[5 * 320 + 15].to_ne_bytes(),
-            [255, 255, 255, 255],
-            "fixed user units do not stretch with the container"
+            [255, 0, 0, 255],
+            "the synthesized viewBox scales user units with the container"
         );
+        assert_eq!(actual[5 * 320 + 25].to_ne_bytes(), [255, 255, 255, 255]);
         assert_eq!(
             actual[45 * 320 + 25].to_ne_bytes(),
             [0, 0, 255, 255],
