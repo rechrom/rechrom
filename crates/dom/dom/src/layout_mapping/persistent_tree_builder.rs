@@ -1432,15 +1432,43 @@ fn AppendSelectedChildren<'a>(
                 );
             }
         }
-        if menu {
-            let mut inner_builder = ComputedStyleBuilder::from_style(attached_style);
-            inner_builder.SetDisplay(style_values::EDisplay::kBlock);
-            inner_builder.SetFlexGrow(1.0);
-            inner_builder.SetFlexShrink(1.0);
-            inner_builder.SetMinWidth(&foundation::Length::Fixed(0.0));
-            inner_builder.SetOverflowX(style_values::EOverflow::kHidden);
-            inner_builder.SetOverflowY(style_values::EOverflow::kHidden);
-            let inner_style = inner_builder.TakeStyle();
+        // MenuListSelectType::CreateShadowSubtree (select_type.cc:593-652)
+        // owns a real MenuListInnerElement whose LayoutObject takes the style
+        // MenuListInnerElement::CustomStyleForLayoutObject resolved
+        // (menu_list_inner_element.cc:22-127, computed in Style recalc): an
+        // anonymous style inheriting from the select, never a copy of the
+        // select's own box style (its padding, border and background belong
+        // to the select box only).
+        let menu_inner_style = if menu {
+            match document
+                .SelectInnerElement(child)
+                .and_then(|inner| document.ResolvedStyleFor(inner))
+            {
+                Some(inner_resolved) if !inner_resolved.generates_box => None,
+                Some(inner_resolved) => Some(
+                    unsafe { inner_resolved.computed_style_owner.Get().as_ref() }
+                        .expect("resolved select inner style must be owned")
+                        as *const StyleComputedStyle,
+                ),
+                None => {
+                    let mut inner_builder =
+                        layout_style::style::anonymous_style::CreateAnonymousStyleBuilderWithDisplay(
+                            attached_style,
+                            style_values::EDisplay::kBlock,
+                            attached_style.AppliedTextDecorations() as *const _ as *mut _,
+                        );
+                    inner_builder.SetFlexGrow(1.0);
+                    inner_builder.SetFlexShrink(1.0);
+                    inner_builder.SetMinWidth(&foundation::Length::Fixed(0.0));
+                    inner_builder.SetOverflowX(style_values::EOverflow::kHidden);
+                    inner_builder.SetOverflowY(style_values::EOverflow::kHidden);
+                    Some(inner_builder.TakeStyle() as *const StyleComputedStyle)
+                }
+            }
+        } else {
+            None
+        };
+        if let Some(inner_style) = menu_inner_style {
             let inner = tree.AddBoxFromStyle(
                 unsafe { &mut *object },
                 node.Id() | (1 << 52),
