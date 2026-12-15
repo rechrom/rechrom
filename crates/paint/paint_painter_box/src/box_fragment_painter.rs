@@ -1456,6 +1456,8 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                         );
                     if paints_contents {
                         self.PaintContentsBackground(paint_info);
+                    } else if !fragment.paint.IsLayoutView() {
+                        self.RecordScrollingContentsHitTestData(paint_info);
                     }
                     if decoration_data.ShouldPaintGapDecorations() {
                         self.PaintGapRules(phase);
@@ -3474,6 +3476,58 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                 client,
             );
         }
+        self.RecordHitTestDataForClient(
+            paint_info,
+            snapped_border_rect,
+            scroll.scrolling_background_client_id,
+            client,
+        );
+    }
+
+    /// The contents-space PaintObject pass of a scroll container whose
+    /// background paints only in border-box space (box_fragment_painter.cc:
+    /// 733-750 calls PaintObject with SetSkipsBackground(true) and
+    /// SetIsPaintingBackgroundInContentsSpace(true) whenever
+    /// LayoutBox::ScrollsOverflow()). PaintBoxDecorationBackground then skips
+    /// the drawing and the region-capture data (:1418-1429) but still records
+    /// the scrolling contents' hit-test data over the whole
+    /// ScrollableOverflowRect expanded by the borders, with the scrolling
+    /// background client (:1392-1410, :1440-1444). That record starts the
+    /// scrolling contents' first chunk, so the chunk's bounds cover the
+    /// scrolling contents and PendingLayer::CanMerge sees the text painted
+    /// after it as not known to be on an opaque background unless the layer's
+    /// opaque rect covers the whole scroller (pending_layer.cc:313-335).
+    /// The caller has entered ScopedBoxContentsPaintState.
+    fn RecordScrollingContentsHitTestData(&self, paint_info: &PaintInfo<'c, 'o>) {
+        let fragment = self
+            .node
+            .Fragment()
+            .expect("paint tree node has a fragment");
+        let Some(scroll) = fragment.ViewScrollContainer() else {
+            return;
+        };
+        let Some(client) =
+            crate::paint_chunker::DisplayItemClientInfo::from_scrolling_background(fragment)
+        else {
+            return;
+        };
+        let border_rect = ContentsBackgroundBorderRect(self.node, self.fragment_data, self.painters);
+        let snapped_border_rect = self.PixelSnappedRect(&border_rect);
+        // PaintController::RecordHitTestData (paint_controller.cc) ignores an
+        // empty rect.
+        if snapped_border_rect.width <= 0.0 || snapped_border_rect.height <= 0.0 {
+            return;
+        }
+        self.context.borrow_mut().RegisterAuxiliaryClient(
+            scroll.scrolling_background_client_id,
+            fragment.paint.DisplayItemClientOwnerNodeId(),
+            || {
+                std::sync::Arc::from(format!(
+                    "{} scrolling background",
+                    fragment.paint.DisplayItemClientDebugName()
+                ))
+            },
+        );
         self.RecordHitTestDataForClient(
             paint_info,
             snapped_border_rect,
