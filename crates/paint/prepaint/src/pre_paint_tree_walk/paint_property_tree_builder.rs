@@ -526,9 +526,14 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
             for (role, property_matrix) in operations.iter() {
                 let (role, property_matrix) = (role, *property_matrix);
                 let id = self.walk.RegisterProperty(fragment, *role);
+                let reasons = CompositingReasonFinder::TransformReasons(fragment, *role, false);
                 // The constraint conversion runs only while the
-                // StickyTranslation node itself is built.
-                let sticky_constraint = (*role == PaintPropertyRole::StickyTranslation)
+                // StickyTranslation node itself is built, and only for a
+                // directly composited sticky translation
+                // (paint_property_tree_builder.cc UpdateStickyTranslation:
+                // `if (!state.direct_compositing_reasons.empty())`).
+                let sticky_constraint = (*role == PaintPropertyRole::StickyTranslation
+                    && !reasons.IsEmpty())
                     .then(|| source_object.and_then(LayoutObject::StickyPaintConstraint))
                     .flatten();
                 let mut parent_transform = node.properties.nodes.transform.clone();
@@ -560,11 +565,6 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                         geometry.sticky_pixel_snap_offset,
                     );
                 }
-                let reasons = CompositingReasonFinder::TransformReasons(
-                    fragment,
-                    *role,
-                    compositor.sticky_constraint.is_some(),
-                );
                 if matches!(
                     role,
                     PaintPropertyRole::Transform

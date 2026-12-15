@@ -60,6 +60,17 @@ impl LayoutObject {
             .is_some_and(LayoutBoxModelObject::HasStickyConstraints)
     }
 
+    /// StickyPositionScrollingConstraints::HasScrollDependentOffset of the
+    /// sticky box's live constraints, the condition under which
+    /// CompositingReasonsForScrollDependentPosition
+    /// (compositing_reason_finder.cc:325-333) gives kStickyPosition.
+    pub fn HasStickyScrollDependentOffset(&self) -> bool {
+        self.StickyBoxModel().is_some_and(|box_model| {
+            box_model.HasStickyConstraints()
+                && box_model.StickyConstraints().HasScrollDependentOffset()
+        })
+    }
+
     /// The compositor's sticky constraint basis (CompositorStickyConstraint,
     /// paint_property_tree_builder.cc:941-1003) converted from the box's
     /// StickyPositionScrollingConstraints. Call it only where the
