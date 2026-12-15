@@ -16,6 +16,10 @@ pub fn Register(registry: &mut PainterRegistry) {
     // fieldset_painter.cc), which BoxFragmentPainter dispatches to and
     // BoxPainterBase::DecorationRect reads.
     registry.paint_theme = |node, info| ThemePainter::new(node, info.context).Paint(info);
+    registry.paint_theme_border_only =
+        |node, info| ThemePainter::new(node, info.context).PaintBorderOnly(info);
+    registry.paint_theme_decorations =
+        |node, info| ThemePainter::new(node, info.context).PaintDecorations(info);
     registry.fieldset_decoration_rect = |node| FieldsetPainter::DecorationRect(node);
     registry.paint_fieldset_box_decoration_background = |node, info, decoration_data| {
         FieldsetPainter::new(node, info.context).PaintBoxDecorationBackground(info, decoration_data)

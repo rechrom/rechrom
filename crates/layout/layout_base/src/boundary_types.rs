@@ -700,6 +700,12 @@ pub struct FormControlPaintData {
     pub autofilled: bool,
     pub value_ratio: Option<f64>,
     pub accent_color: PaintColor,
+    /// LayoutThemeDefault::ClampedMenuListArrowPaddingSize and
+    /// MenuListArrowWidthInDIP (layout_theme_default.cc:91-121), which
+    /// ThemePainterDefault::SetupMenuListArrow reads
+    /// (theme_painter_default.cc:545-604).
+    pub menu_list_arrow_padding_size: f32,
+    pub menu_list_arrow_width_in_dip: i32,
 }
 
 impl Default for FormControlPaintData {
@@ -724,6 +730,8 @@ impl Default for FormControlPaintData {
                 blue: 1.0,
                 alpha: 1.0,
             },
+            menu_list_arrow_padding_size: 15.0,
+            menu_list_arrow_width_in_dip: 15,
         }
     }
 }

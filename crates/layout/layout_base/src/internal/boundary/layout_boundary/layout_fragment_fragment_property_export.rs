@@ -1149,14 +1149,37 @@ pub(crate) fn LiveFormControl(
             // OutlinePainter uses the computed outline, including the UA
             // :focus-visible rule; focus alone must not override outline:none
             // or add an auto ring alongside an author's non-auto outline.
-            control.auto_focus_ring = focused
-                && appearance == AppearanceValue::kNone
-                && layout_style.HasOutline()
-                && layout_style.OutlineStyleIsAuto();
+            // ThemePainter paints no focus indication (theme_painter_
+            // default.cc), so a control with an appearance takes the same
+            // outline path.
+            control.auto_focus_ring =
+                focused && layout_style.HasOutline() && layout_style.OutlineStyleIsAuto();
             control.autofilled = element.GetAutofillState() != dom_node::DOMAutofillState::kNotFilled;
             control.value_ratio = (control.r#type
                 == Some(crate::internal::form_control_types::FormControlType::kInputRange))
             .then(|| element.RatioValue());
+        }
+        // ThemePainterDefault::SetupMenuListArrow's LayoutThemeDefault reads
+        // (layout_theme_default.cc:91-121).
+        if matches!(
+            appearance,
+            AppearanceValue::kMenulist | AppearanceValue::kMenulistButton
+        ) {
+            use layout_style::style::menu_list_inner_style::{
+                MenuListNativeThemeMetrics, MenuListPopupTheme,
+            };
+            let metrics = MenuListNativeThemeMetrics {
+                scrollbar_up_arrow_width_dip: object
+                    .ControlThemeForLayout()
+                    .scrollbar_up_arrow
+                    .map_or(0, |size| size.width),
+                window_to_viewport_scale: object.DevicePixelRatioForLayout() as f32,
+            };
+            control.menu_list_arrow_width_in_dip = MenuListPopupTheme::MenuListArrowWidthInDIP(metrics);
+            control.menu_list_arrow_padding_size = MenuListPopupTheme::ClampedMenuListArrowPaddingSize(
+                layout_style.EffectiveZoom(),
+                metrics,
+            );
         }
         if !layout_style.AccentColor().IsAutoColor() {
             control.accent_color = layout_style_paint::style_paint_values::StyleColor(

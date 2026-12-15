@@ -28141,18 +28141,17 @@
         {
           "status": "translated",
           "lines": [
-            [95, 170]
+            [95, 300]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/boundary_types.rs; crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/paint/paint_record/src/theme_painter.rs",
-          "note": "Layout exports the effective appearance plus resolved form-control state, and Paint routes checkbox, radio, button, spin-button, menulist, progress, slider track/thumb, text-field/area/search and cancel-button appearances to resident control drawing under the box-decoration record. The Rust painter is a value-based dispatcher rather than a virtual platform theme; exact visual implementation differences are assigned to ThemePainterDefault below."
+          "rust": "crates/layout/layout_base/src/boundary_types.rs; crates/layout/layout_base/src/internal/boundary/layout_boundary/layout_fragment_fragment_property_export.rs; crates/paint/paint_painter_box/src/box_fragment_painter.rs; crates/paint/paint_painter_forms/src/theme_painter.rs",
+          "note": "ThemePainter::Paint, PaintBorderOnly and PaintDecorations keep Chromium's return-to-CSS contract; BoxFragmentPainter::PaintCssBoxDecoration consults them in PaintBoxDecorationBackgroundWithRectImpl order (theme, CSS background, decorations, CSS border). Use counters are not recorded."
         },
         {
           "status": "unsupported",
           "lines": [
-            [171, 300],
             [304, 422]
           ],
-          "note": "Media appearances, menulist-button/listbox CSS fallbacks, the independent PaintBorderOnly and PaintDecorations decisions, unsupported-appearance border policy and the menu-list decoration phase are not preserved by the single theme-owns-decoration branch. Slider datalist ticks are absent: Paint receives no datalist options, sanitized numeric values, UA shadow track/thumb geometry or hover-capability/runtime-feature facts, so it cannot position writing-mode/direction-aware tick marks or apply source color and auto-dark-mode."
+          "note": "Slider datalist ticks are absent: Paint receives no datalist options, sanitized numeric values or UA shadow track/thumb geometry."
         },
         {
           "status": "not_applicable",
@@ -28206,23 +28205,24 @@
           "status": "translated",
           "lines": [
             [61, 80],
-            [88, 91],
-            [209, 219],
-            [805, 817]
+            [88, 165],
+            [268, 323],
+            [330, 604],
+            [805, 817],
+            [909, 925]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/paint/paint_record/src/theme_painter.rs",
-          "note": "The source control boundary exports checked/indeterminate and disabled-before-active-before-hover state, determinate value ratio is converted into a writing-direction-aware value bar, and text-area/search-field share the text-field branch. These are the state/geometry subsets independent of the unavailable native theme engine."
+          "rust": "crates/layout/layout_base/src/internal/boundary/layout_boundary/layout_fragment_fragment_property_export.rs; crates/paint/paint_painter_forms/src/theme_painter.rs",
+          "note": "Checkbox, radio, button, text field/area/search, menulist and menulist-button build Chromium's extra params (state, used color scheme, accent color with transparent composition and contrast-driven scheme flip, zoom, SetupMenuListArrow geometry) and paint through the NativeThemeBase translation (ui/native_theme/native_theme_base.cc PaintCheckbox/PaintRadio/PaintCheckboxRadioCommon/PaintButton/PaintTextField/PaintMenuList/PaintLightenLayer) with the Blink default kColorWebNativeControl* colors (ui/color/color_provider_utils.cc)."
         },
         {
           "status": "unsupported",
           "lines": [
             [81, 87],
-            [93, 207],
-            [221, 323],
-            [330, 803],
-            [819, 925]
+            [167, 257],
+            [606, 803],
+            [819, 907]
           ],
-          "note": "The custom vector control facsimile is not Chromium's WebThemeEngine implementation. It lacks hover-device gating, platform color-provider parts, used color scheme/forced-colors/preferred-contrast inputs, contrast-driven scheme flipping, system-accent privacy and web-app/profile restrictions, transparent-accent composition and clamping, exact zoom transforms, UA shadow thumb geometry, indeterminate progress animation and direction-flipping scopes. Native checkbox/radio/button/field/menu/slider/spin/progress parameter packets and return-to-CSS conditions are therefore unsupported. Search cancel uses drawn geometry instead of Chromium's size/centering plus pressed/dark/high-contrast resource images."
+          "note": "Hover-device gating, forced colors, preferred contrast and the system accent color are not applied. Slider track/thumb, inner spin button, progress bar and search cancel still use the pre-translation drawing: Paint does not receive the UA shadow thumb position, spin up/down state, LayoutProgress value/animation or the cancel resource images."
         },
         {
           "status": "not_applicable",

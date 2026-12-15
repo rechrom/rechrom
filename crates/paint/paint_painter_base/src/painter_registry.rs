@@ -175,8 +175,16 @@ pub struct PainterRegistry {
     pub paint_svg_shape: PaintObjectFn,
 
     // --- Other painter families BoxFragmentPainter dispatches to.
-    /// ThemePainter::Paint; true when the theme painted the decoration.
+    /// ThemePainter::Paint (theme_painter.cc:94-207); true when the box
+    /// still needs CSS background painting (and PaintBorderOnly), false when
+    /// the theme painted the control.
     pub paint_theme: PaintObjectPredicateFn,
+    /// ThemePainter::PaintBorderOnly (theme_painter.cc:209-265); true when
+    /// the box still needs CSS border painting.
+    pub paint_theme_border_only: PaintObjectPredicateFn,
+    /// ThemePainter::PaintDecorations (theme_painter.cc:267-300), painted
+    /// after the CSS background of a control the theme did not paint.
+    pub paint_theme_decorations: PaintObjectPredicateFn,
     /// TablePainter::PaintColumnBackgrounds.
     pub paint_table_column_backgrounds: PaintObjectFn,
     /// TablePainter::PaintCollapsedBorders.
@@ -275,6 +283,8 @@ impl PainterRegistry {
         },
         paint_svg_shape: |_, _| unregistered_object("paint_svg_shape"),
         paint_theme: |_, _| unregistered_object("paint_theme"),
+        paint_theme_border_only: |_, _| unregistered_object("paint_theme_border_only"),
+        paint_theme_decorations: |_, _| unregistered_object("paint_theme_decorations"),
         paint_table_column_backgrounds: |_, _| {
             unregistered_object("paint_table_column_backgrounds")
         },
