@@ -111,6 +111,7 @@ impl LayoutSVGRoot {
             let child = unsafe { &*child };
             child.IsSVGText()
                 || child.IsSVGShape()
+                || child.IsSVGImage()
                 || child.IsSVGContainer()
                 || child.IsSVGForeignObject()
         }

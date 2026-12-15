@@ -38,6 +38,7 @@ use crate::layout_svg_root::{
     QuerySvgRootSizing, SvgRootAddChild, SvgRootChildren, SvgRootLayout, SvgRootNaturalDimensions,
     SvgRootRemoveChild,
 };
+use crate::layout_svg_image::LayoutSVGImage;
 use crate::layout_svg_shape::LayoutSVGShape;
 use crate::layout_svg_text::{
     LayoutSVGText, SvgTextAddChild, SvgTextInsertedIntoTree, SvgTextRemoveChild,
@@ -117,6 +118,8 @@ fn CreateSvgObject(creation: &LayoutObjectCreation<'_>, _style: &ComputedStyle) 
             panic!("SVG textPath must be a descendant of SVG text");
         }
         NodeKind::kSvgShape => MakeGarbageCollected(LayoutSVGShape::new(element)).cast(),
+        // SVGImageElement::CreateLayoutObject (svg_image_element.cc).
+        NodeKind::kSvgImage => MakeGarbageCollected(LayoutSVGImage::new(element)).cast(),
         other => panic!("unsupported SVG node kind: {other:?}"),
     }
 }
@@ -205,6 +208,10 @@ fn UpdateSvgObjectLayout(object: &mut LayoutObject, info: &SVGLayoutInfo) -> SVG
         }
         LayoutObjectClass::SvgShape => {
             unsafe { &mut *(object as *mut LayoutObject).cast::<LayoutSVGShape>() }
+                .UpdateSVGLayout(info)
+        }
+        LayoutObjectClass::SvgImage => {
+            unsafe { &mut *(object as *mut LayoutObject).cast::<LayoutSVGImage>() }
                 .UpdateSVGLayout(info)
         }
         LayoutObjectClass::SvgText => {
@@ -389,6 +396,8 @@ pub fn Register(registry: &mut LayoutRegistry) {
     registry.objects.svg_group_add_child = Some(SvgGroupAddChild);
     registry.objects.svg_shape_style_did_change =
         Some(crate::layout_svg_shape::SvgShapeStyleDidChange);
+    registry.objects.svg_image_style_did_change =
+        Some(crate::layout_svg_image::SvgImageStyleDidChange);
     registry.objects.svg_container_style_did_change =
         Some(crate::layout_svg_group::SvgContainerStyleDidChange);
     registry.objects.svg_is_child_allowed = Some(SvgIsChildAllowed);
@@ -417,6 +426,16 @@ pub fn Register(registry: &mut LayoutRegistry) {
             return None;
         }
         unsafe { &*(object as *const LayoutObject).cast::<LayoutSVGShape>() }.RetainedShape()
+    });
+    registry.algorithms.svg_support.retained_image = Some(|object| {
+        if !object.IsSVGImage() {
+            return None;
+        }
+        Some(unsafe { &*(object as *const LayoutObject).cast::<LayoutSVGImage>() }.PaintData())
+    });
+    registry.algorithms.svg_support.image_changed = Some(|object| {
+        assert!(object.IsSVGImage());
+        unsafe { &mut *(object as *mut LayoutObject).cast::<LayoutSVGImage>() }.ImageChanged()
     });
     registry
         .algorithms
@@ -491,6 +510,7 @@ fn SvgLocalToParentTransform(
             unsafe { &*(object as *const LayoutObject).cast::<LayoutSVGRoot>() }.ContentTransform()
         }
         LayoutObjectClass::SvgShape
+        | LayoutObjectClass::SvgImage
         | LayoutObjectClass::SvgText
         | LayoutObjectClass::SvgHiddenContainer
         | LayoutObjectClass::SvgResourceClipper
@@ -514,6 +534,17 @@ fn SvgPaintGeometry(
         // PaintPropertyTreeBuilder's NeedsTransformForSVGChild, an identity
         // transform needs no SVG local Transform node.
         LayoutObjectClass::SvgShape => {
+            let transform = SvgLocalToParentTransform(object);
+            (
+                (!transform.IsIdentity()).then(|| crate::svg_viewport::Matrix(transform)),
+                None,
+                Some(crate::svg_resources::DecoratedBoundingBox(object)),
+            )
+        }
+        // LayoutSVGImage::LocalSVGTransform and
+        // VisualRectInLocalSVGCoordinates (its object bounding box,
+        // layout_svg_image.h).
+        LayoutObjectClass::SvgImage => {
             let transform = SvgLocalToParentTransform(object);
             (
                 (!transform.IsIdentity()).then(|| crate::svg_viewport::Matrix(transform)),

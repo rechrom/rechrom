@@ -64,6 +64,7 @@ use prepaint::{paint_shader_resolver, pre_paint_tree_walk};
 pub mod registration;
 mod scoped_svg_paint_state;
 mod svg_container_painter;
+mod svg_image_painter;
 mod svg_mask_painter;
 mod svg_model_object_painter;
 mod svg_object_painter;

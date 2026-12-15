@@ -27188,12 +27188,18 @@
       "path": "third_party/blink/renderer/core/paint/svg_image_painter.cc",
       "mappings": [
         {
-          "status": "unsupported",
+          "status": "translated",
           "lines": [
-            [27, 37],
             [40, 171]
           ],
-          "note": "Rechrom decodes SVG documents used as CSS/HTML image resources, but it does not construct a LayoutSVGImage for an authored SVG <image> element or export that element's href resource, object bounding box, animated preserveAspectRatio, decoding mode, local SVG transform and visual rect. Without that source object, Paint cannot safely reuse the ordinary replaced-image path for paint-behavior admission, privacy checks, transformed culling, scoped SVG effects, hit-test/region metadata, oriented source cropping, viewport sizing, timing or outline recording. Existing image auto-dark classification remains available once this missing DOM/Layout boundary is implemented."
+          "note": "crates/paint/paint_painter_svg/src/svg_image_painter.rs (SVGImagePainter::Paint / PaintForeground, SVGPreserveAspectRatio::TransformRect) over the LayoutSVGImage paint data (crates/layout/layout_algo_svg/src/layout_svg_image.rs). The transformed cull-rect test is not recorded."
+        },
+        {
+          "status": "unsupported",
+          "lines": [
+            [27, 37]
+          ],
+          "note": "Paint timing (PaintTimingDetector::NotifyImagePaint) is not recorded for SVG <image>."
         },
         {
           "status": "not_applicable",
@@ -27212,11 +27218,11 @@
       "path": "third_party/blink/renderer/core/paint/svg_image_painter.h",
       "mappings": [
         {
-          "status": "unsupported",
+          "status": "translated",
           "lines": [
             [16, 31]
           ],
-          "note": "The SVG <image> painter, its foreground operation and image-viewport sizing entry point have no backing LayoutSVGImage in the current DOM/Layout tree. Document-image SVG decoding is a different resource path and cannot substitute for the missing element painter."
+          "note": "crates/paint/paint_painter_svg/src/svg_image_painter.rs SVGImagePainter."
         },
         {
           "status": "not_applicable",

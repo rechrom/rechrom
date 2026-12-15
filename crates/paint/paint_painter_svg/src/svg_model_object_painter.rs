@@ -223,6 +223,7 @@ impl<'c, 'o> SVGDrawingRecorder<'c, 'o> {
         if !matches!(
             fragment.paint.SourceKind(),
             layout::values::NodeKind::kSvgShape
+                | layout::values::NodeKind::kSvgImage
                 | layout::values::NodeKind::kSvgText
                 | layout::values::NodeKind::kSvgInline
                 | layout::values::NodeKind::kSvgTSpan

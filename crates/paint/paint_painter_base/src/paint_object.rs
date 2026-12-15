@@ -64,6 +64,7 @@ fn IsSvgChildWithoutPaintLayer(kind: layout::values::NodeKind) -> bool {
             | NodeKind::kSvgTSpan
             | NodeKind::kSvgTextPath
             | NodeKind::kSvgShape
+            | NodeKind::kSvgImage
     )
 }
 

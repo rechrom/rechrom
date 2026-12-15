@@ -52,6 +52,19 @@ fn DecodeBase64Data(input: &[u8], limit: usize) -> io::Result<Vec<u8>> {
     Ok(output)
 }
 
+/// A data: URL served as static data, without a URL loader:
+/// ResourceFetcher::CreateResourceForStaticData parses it with
+/// network_utils::ParseDataURL (platform/loader/fetch/resource_fetcher.cc:
+/// 1020-1118). Returns the body and its MIME type.
+pub fn DecodeStaticDataURL(url: &str, limit: usize) -> io::Result<(Vec<u8>, String)> {
+    let request = URLRequest {
+        url: url.to_owned(),
+        ..Default::default()
+    };
+    let response = DecodeDataURL(&request, limit)?;
+    Ok((response.body, response.mime_type))
+}
+
 // cpp: resource_loader/default_resource_loader.cc:178-224
 pub(crate) fn DecodeDataURL(request: &URLRequest, limit: usize) -> io::Result<URLResponse> {
     let url = request

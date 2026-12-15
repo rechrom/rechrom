@@ -170,6 +170,24 @@ impl Default for SvgShapeData {
     }
 }
 
+/// What SVGImagePainter reads from its LayoutSVGImage
+/// (core/paint/svg_image_painter.cc:40-171): the LayoutImageResource's image
+/// (`ImageResource()->HasImage()`, here the Document's image catalog id the
+/// element's href resolved to), `ObjectBoundingBox()` in local SVG user
+/// space, and the element's `preserveAspectRatio` (align/meetOrSlice in the
+/// SvgViewBoxData encoding: align -1/0/1 for Min/Mid/Max).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SvgImagePaintData {
+    pub resource_id: Option<u64>,
+    pub bounds_offset: Offset,
+    pub bounds_width: f64,
+    pub bounds_height: f64,
+    pub preserve_none: bool,
+    pub slice: bool,
+    pub align_x: i8,
+    pub align_y: i8,
+}
+
 // cpp: layoutng/internal/layout_input.h:720-732
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct SvgViewBoxData {

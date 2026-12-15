@@ -134,6 +134,9 @@ fn IsGeometryPresentationAttribute(
 ) -> bool {
     match document.Node(index).Name() {
         "rect" => matches!(name, "x" | "y" | "width" | "height" | "rx" | "ry"),
+        // SVGImageElement's x/y/width/height SVGAnimatedLengths carry
+        // CSSPropertyID::kX/kY/kWidth/kHeight (svg_image_element.cc:36-68).
+        "image" => matches!(name, "x" | "y" | "width" | "height"),
         "circle" => matches!(name, "cx" | "cy" | "r"),
         "ellipse" => matches!(name, "cx" | "cy" | "rx" | "ry"),
         "use" => matches!(name, "x" | "y"),

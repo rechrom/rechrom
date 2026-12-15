@@ -322,12 +322,27 @@ fn notify_resource_image_clients(
         && attached_resources
             .and_then(|resources| resources.image_resource_id)
             .is_some_and(|id| images.contains(&id));
+    // LayoutSVGImage::ImageChanged (layout_svg_image.cc:249-262): its
+    // LayoutImageResource is the SVGImageLoader's content for the element's
+    // href, so the changed entry may be the first image it resolves. The
+    // LayoutSVGImage relayouts only when its object size changes.
+    let svg_image_changed = current.IsSVGImage()
+        && current
+            .SVGImageResource()
+            .is_some_and(|image| images.contains(&image.id));
+    if svg_image_changed {
+        let image_changed = crate::internal::layout_pass_scope::LayoutPassScope::ResidentSvgSupport()
+            .image_changed
+            .expect("LayoutSVGImage::ImageChanged is installed with the SVG objects");
+        image_changed(unsafe { &mut *object });
+    }
     // Rechrom has no separate LayoutListMarkerImage class (its dispatch is
     // untranslated); the list marker object carries the list-style-image
     // that ListMarker::ListStyleImageChanged repaints.
     let marker = current.IsListMarker()
         && style_image_matches(current.StyleRef().ListStyleImage().Get(), &matches);
-    let mut changed = notify_image_changed(root, object, &matches, content || marker);
+    let mut changed =
+        notify_image_changed(root, object, &matches, content || marker) || svg_image_changed;
     if let Some(video) = current.GetNode().filter(|node| node.IsVideoElement()) {
         // Source: core/html/media/html_media_element.cc:4142-4149
         // HTMLMediaElement::Repaint. A new video frame is a new catalog entry

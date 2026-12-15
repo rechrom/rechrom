@@ -173,6 +173,8 @@ pub struct PainterRegistry {
     pub svg_root_should_paint_subtree: PaintObjectPredicateFn,
     /// SVGShapePainter::Paint.
     pub paint_svg_shape: PaintObjectFn,
+    /// SVGImagePainter::Paint (svg_image_painter.cc:40-92).
+    pub paint_svg_image: PaintObjectFn,
 
     // --- Other painter families BoxFragmentPainter dispatches to.
     /// ThemePainter::Paint (theme_painter.cc:94-207); true when the box
@@ -282,6 +284,7 @@ impl PainterRegistry {
             unregistered_object("svg_root_should_paint_subtree")
         },
         paint_svg_shape: |_, _| unregistered_object("paint_svg_shape"),
+        paint_svg_image: |_, _| unregistered_object("paint_svg_image"),
         paint_theme: |_, _| unregistered_object("paint_theme"),
         paint_theme_border_only: |_, _| unregistered_object("paint_theme_border_only"),
         paint_theme_decorations: |_, _| unregistered_object("paint_theme_decorations"),

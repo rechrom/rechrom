@@ -9,6 +9,7 @@ use paint_painter_base::PainterRegistry;
 
 use crate::scoped_svg_paint_state::ScopedSVGPaintState;
 use crate::svg_container_painter::SVGContainerPainter;
+use crate::svg_image_painter::SVGImagePainter;
 use crate::svg_model_object_painter::SVGModelObjectPainter;
 use crate::svg_root_painter::SVGRootPainter;
 use crate::svg_shape_painter::SVGShapePainter;
@@ -37,4 +38,5 @@ pub fn Register(registry: &mut PainterRegistry) {
     registry.svg_root_should_paint_subtree =
         |node, info| SVGRootPainter::ShouldPaintSubtree(node, info);
     registry.paint_svg_shape = |node, info| SVGShapePainter::new(node, info.context).Paint(info);
+    registry.paint_svg_image = |node, info| SVGImagePainter::new(node, info.context).Paint(info);
 }

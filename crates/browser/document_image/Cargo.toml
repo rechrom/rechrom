@@ -11,6 +11,9 @@ cssom = { path = "../../dom/cssom" }
 dom = { path = "../../dom/dom" }
 html_parser = { path = "../../loader/html_parser" }
 image_resource = { path = "../../base/image_resource" }
+# The isolated page's image decoding of its nested static-data images
+# (ImageResource -> ImageDecoder::Create, platform/image-decoders).
+image_decoders = { path = "../../loader/image_decoders" }
 layout = { path = "../../layout/layout" }
 layout_style = { path = "../../layout/layout_style" }
 paint = { path = "../../paint/paint" }

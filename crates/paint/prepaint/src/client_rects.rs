@@ -224,7 +224,10 @@ fn ResolveFlatChildGeometryOrigin(
     if child.paint.HasSource()
         && matches!(
             child.paint.SourceKind(),
-            NodeKind::kSvgShape | NodeKind::kSvgGroup | NodeKind::kSvgViewportContainer
+            NodeKind::kSvgShape
+                | NodeKind::kSvgImage
+                | NodeKind::kSvgGroup
+                | NodeKind::kSvgViewportContainer
         )
     {
         Offset {

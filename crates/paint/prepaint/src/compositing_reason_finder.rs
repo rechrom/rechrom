@@ -168,6 +168,7 @@ impl CompositingReasonFinder {
                 | NodeKind::kSvgTSpan
                 | NodeKind::kSvgTextPath
                 | NodeKind::kSvgShape
+                | NodeKind::kSvgImage
         );
         let supports_transform_animation = if is_svg_child {
             !fragment.GetLayoutObject().is_some_and(LayoutObject::IsSVGHiddenContainer)

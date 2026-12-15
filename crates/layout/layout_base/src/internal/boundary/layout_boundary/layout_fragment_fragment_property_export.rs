@@ -1266,6 +1266,22 @@ pub(crate) fn LiveSvgShape(
     )
 }
 
+/// LayoutSVGImage's paint inputs (svg_image_painter.cc:40-171); `None` for
+/// any other object.
+pub(crate) fn LiveSvgImage(
+    object: &LayoutObject,
+) -> Option<Option<crate::internal::layout_input::SvgImagePaintData>> {
+    let element = LiveSourceElement(object)?;
+    if element.is_none() || !object.IsSVGImage() {
+        return Some(None);
+    }
+    Some(
+        crate::internal::layout_pass_scope::LayoutPassScope::ResidentSvgSupport()
+            .retained_image
+            .and_then(|query| query(object)),
+    )
+}
+
 pub(crate) fn LiveSvgPaintGeometry(
     object: &LayoutObject,
 ) -> Option<(

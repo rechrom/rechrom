@@ -121,6 +121,7 @@ pub extern "Rust" fn DispatchLayoutObjectIsBox(object: *const LayoutObject) -> b
             | LayoutObjectClass::SvgResourceClipper
             | LayoutObjectClass::SvgForeignObject
             | LayoutObjectClass::SvgShape
+            | LayoutObjectClass::SvgImage
             | LayoutObjectClass::SvgText
             | LayoutObjectClass::Replaced
             | LayoutObjectClass::SvgRoot
@@ -171,6 +172,7 @@ pub extern "Rust" fn DispatchLayoutObjectIsLayoutBlock(object: *const LayoutObje
             | LayoutObjectClass::SvgResourceClipper
             | LayoutObjectClass::SvgForeignObject
             | LayoutObjectClass::SvgShape
+            | LayoutObjectClass::SvgImage
             | LayoutObjectClass::SvgText
             | LayoutObjectClass::View
     )
@@ -202,6 +204,7 @@ pub extern "Rust" fn DispatchLayoutObjectIsLayoutBlockFlow(object: *const Layout
             | LayoutObjectClass::SvgResourceClipper
             | LayoutObjectClass::SvgForeignObject
             | LayoutObjectClass::SvgShape
+            | LayoutObjectClass::SvgImage
             | LayoutObjectClass::SvgText
             | LayoutObjectClass::View
     )
@@ -527,6 +530,7 @@ pub extern "Rust" fn DispatchLayoutObjectIsSVG(object: *const LayoutObject) -> b
             | LayoutObjectClass::SvgResourceMarker
             | LayoutObjectClass::SvgResourceClipper
             | LayoutObjectClass::SvgShape
+            | LayoutObjectClass::SvgImage
             | LayoutObjectClass::SvgRoot
             | LayoutObjectClass::SvgForeignObject
             | LayoutObjectClass::SvgInline
@@ -589,12 +593,9 @@ pub extern "Rust" fn DispatchLayoutObjectIsSVGShape(object: *const LayoutObject)
     class(object) == LayoutObjectClass::SvgShape
 }
 
-// The authored SVG <image> layout object is not installed by the current
-// factory set. Keep the virtual result false until that concrete source class
-// is connected; document-image SVG decoding is a separate resource path.
+// core/layout/svg/layout_svg_image.h IsSVGImage / IsOfType(kLayoutObjectSVGImage).
 pub extern "Rust" fn DispatchLayoutObjectIsSVGImage(object: *const LayoutObject) -> bool {
-    class(object);
-    false
+    class(object) == LayoutObjectClass::SvgImage
 }
 
 pub extern "Rust" fn DispatchLayoutObjectIsSVGRoot(object: *const LayoutObject) -> bool {
@@ -742,7 +743,7 @@ pub extern "Rust" fn DispatchLayoutObjectCanHaveChildren(object: *const LayoutOb
 
     if matches!(
         class(object),
-        LayoutObjectClass::Replaced | LayoutObjectClass::SvgShape
+        LayoutObjectClass::Replaced | LayoutObjectClass::SvgShape | LayoutObjectClass::SvgImage
     ) {
         false
     } else {
@@ -891,6 +892,7 @@ pub extern "Rust" fn DispatchLayoutObjectIsEligibleForPaintOrLayoutContainment(
             | LayoutObjectClass::SvgResourceClipper
             | LayoutObjectClass::SvgForeignObject
             | LayoutObjectClass::SvgShape
+            | LayoutObjectClass::SvgImage
             | LayoutObjectClass::SvgText
             | LayoutObjectClass::Replaced
             | LayoutObjectClass::SvgRoot
@@ -923,6 +925,7 @@ pub extern "Rust" fn DispatchLayoutObjectIsInitialLetterBox(object: *const Layou
         | LayoutObjectClass::SvgResourceClipper
         | LayoutObjectClass::SvgForeignObject
         | LayoutObjectClass::SvgShape
+        | LayoutObjectClass::SvgImage
         | LayoutObjectClass::SvgText
         | LayoutObjectClass::View => {
             unsafe { &*object.cast::<LayoutBlockFlow>() }.IsInitialLetterBox()
@@ -966,6 +969,7 @@ pub extern "Rust" fn DispatchLayoutObjectIsValidColumnSpannerInTree(
         | LayoutObjectClass::SvgResourceClipper
         | LayoutObjectClass::SvgForeignObject
         | LayoutObjectClass::SvgShape
+        | LayoutObjectClass::SvgImage
         | LayoutObjectClass::SvgText
         | LayoutObjectClass::Replaced
         | LayoutObjectClass::SvgRoot
@@ -1138,6 +1142,7 @@ pub extern "Rust" fn DispatchLayoutObjectVirtualChildren(
         | LayoutObjectClass::SvgResourceClipper
         | LayoutObjectClass::SvgForeignObject
         | LayoutObjectClass::SvgShape
+        | LayoutObjectClass::SvgImage
         | LayoutObjectClass::SvgText
         | LayoutObjectClass::View => {
             unsafe { &*object.cast::<LayoutBlock>() }.VirtualChildrenBase()
@@ -1197,6 +1202,7 @@ pub extern "Rust" fn DispatchLayoutObjectGetName(object: *const LayoutObject) ->
         LayoutObjectClass::SvgViewportContainer => "LayoutSVGViewportContainer",
         LayoutObjectClass::SvgForeignObject => "LayoutSVGForeignObject",
         LayoutObjectClass::SvgShape => "LayoutSVGShape",
+        LayoutObjectClass::SvgImage => "LayoutSVGImage",
         LayoutObjectClass::SvgRoot => "LayoutSVGRoot",
         LayoutObjectClass::Fieldset => "LayoutFieldset",
         LayoutObjectClass::Replaced if unsafe { &*object }.IsVideo() => "LayoutVideo",
@@ -1256,6 +1262,7 @@ pub extern "Rust" fn DispatchLayoutBlockFlowCreatesNewFormattingContext(
             | LayoutObjectClass::SvgResourceClipper
             | LayoutObjectClass::SvgForeignObject
             | LayoutObjectClass::SvgShape
+            | LayoutObjectClass::SvgImage
             | LayoutObjectClass::SvgText
     ) {
         return true;
@@ -1296,6 +1303,7 @@ pub extern "Rust" fn LayoutBoxCreatesNewFormattingContextProvider(box_: &LayoutB
         | LayoutObjectClass::SvgResourceClipper
         | LayoutObjectClass::SvgForeignObject
         | LayoutObjectClass::SvgShape
+        | LayoutObjectClass::SvgImage
         | LayoutObjectClass::SvgText => true,
         LayoutObjectClass::BlockFlow
         | LayoutObjectClass::ListItem
@@ -1339,6 +1347,7 @@ pub extern "Rust" fn LayoutBoxIsFragmentationContextRootProvider(box_: &LayoutBo
         | LayoutObjectClass::SvgResourceClipper
         | LayoutObjectClass::SvgForeignObject
         | LayoutObjectClass::SvgShape
+        | LayoutObjectClass::SvgImage
         | LayoutObjectClass::SvgText => {
             unsafe { &*object.cast::<LayoutBlockFlow>() }.IsFragmentationContextRootBase()
         }
@@ -1486,6 +1495,7 @@ fn IsLayoutBlockClass(runtime_class: LayoutObjectClass) -> bool {
             | LayoutObjectClass::SvgResourceClipper
             | LayoutObjectClass::SvgForeignObject
             | LayoutObjectClass::SvgShape
+            | LayoutObjectClass::SvgImage
             | LayoutObjectClass::SvgText
             | LayoutObjectClass::View
     )
@@ -1925,6 +1935,18 @@ pub extern "Rust" fn DispatchLayoutObjectStyleDidChange(
                 context,
             );
         }
+        LayoutObjectClass::SvgImage => {
+            let update = unsafe { LayoutObjectFactoryScope::Objects().as_ref() }
+                .and_then(|f| f.svg_image_style_did_change)
+                .expect("LayoutSVGImage owns its style lifecycle");
+            update(
+                unsafe { &mut *object.cast::<LayoutBlockFlow>() },
+                difference,
+                old_style,
+                new_style,
+                context,
+            );
+        }
         LayoutObjectClass::SvgForeignObject | LayoutObjectClass::SvgText => {
             unsafe { &mut *object.cast::<LayoutBlockFlow>() }
                 .StyleDidChange(difference, old_style, new_style, context)
@@ -2022,6 +2044,7 @@ pub extern "Rust" fn DispatchLayoutObjectWillBeDestroyed(object: *mut LayoutObje
         | LayoutObjectClass::SvgResourceClipper
         | LayoutObjectClass::SvgForeignObject
         | LayoutObjectClass::SvgShape
+        | LayoutObjectClass::SvgImage
         | LayoutObjectClass::SvgText
         | LayoutObjectClass::Block
         | LayoutObjectClass::FlexibleBox => {
@@ -2099,6 +2122,7 @@ pub extern "Rust" fn DispatchLayoutObjectRemoveChild(
         | LayoutObjectClass::SvgResourceClipper
         | LayoutObjectClass::SvgForeignObject
         | LayoutObjectClass::SvgShape
+        | LayoutObjectClass::SvgImage
         | LayoutObjectClass::View => {
             unsafe { &mut *object.cast::<LayoutBlockFlow>() }.RemoveChildBase(old_child)
         }
@@ -2143,6 +2167,7 @@ pub extern "Rust" fn DispatchLayoutBoxModelObjectCanMergeWith(
         | LayoutObjectClass::SvgResourceClipper
         | LayoutObjectClass::SvgForeignObject
         | LayoutObjectClass::SvgShape
+        | LayoutObjectClass::SvgImage
         | LayoutObjectClass::SvgText
         | LayoutObjectClass::View => {
             unsafe { &*owner.cast::<LayoutBlockFlow>() }.CanMergeWithBase(other)
@@ -2188,6 +2213,7 @@ pub extern "Rust" fn LayoutBoxCreateAnonymousBoxWithSameTypeAsProvider(
         | LayoutObjectClass::SvgResourceClipper
         | LayoutObjectClass::SvgForeignObject
         | LayoutObjectClass::SvgShape
+        | LayoutObjectClass::SvgImage
         | LayoutObjectClass::SvgText
         | LayoutObjectClass::View => unsafe { &*(box_ as *const LayoutBox as *const LayoutBlock) }
             .CreateAnonymousBoxWithSameTypeAs(parent),
@@ -2302,6 +2328,7 @@ fn is_box_class(class: LayoutObjectClass) -> bool {
             | LayoutObjectClass::SvgResourceClipper
             | LayoutObjectClass::SvgForeignObject
             | LayoutObjectClass::SvgShape
+            | LayoutObjectClass::SvgImage
             | LayoutObjectClass::SvgText
             | LayoutObjectClass::Replaced
             | LayoutObjectClass::SvgRoot
@@ -2350,6 +2377,7 @@ pub extern "Rust" fn DispatchLayoutBoxModelUpdateFromStyle(object: *mut LayoutBo
         | LayoutObjectClass::SvgResourceClipper
         | LayoutObjectClass::SvgForeignObject
         | LayoutObjectClass::SvgShape
+        | LayoutObjectClass::SvgImage
         | LayoutObjectClass::SvgText => {
             unsafe { &mut *object.cast::<LayoutBox>() }.UpdateFromStyle()
         }
@@ -2536,6 +2564,7 @@ pub extern "Rust" fn DispatchLayoutObjectRespectsCSSOverflow(object: &LayoutObje
         | LayoutObjectClass::SvgResourceClipper
         | LayoutObjectClass::SvgForeignObject
         | LayoutObjectClass::SvgShape
+        | LayoutObjectClass::SvgImage
         | LayoutObjectClass::SvgText
         | LayoutObjectClass::View => {
             unsafe { &*(object as *const LayoutObject as *const LayoutBlock) }.RespectsCSSOverflow()
@@ -2708,6 +2737,7 @@ pub extern "Rust" fn DispatchLayoutObjectQuadsInAncestorInternal(
         LayoutObjectClass::SvgGroup
         | LayoutObjectClass::SvgViewportContainer
         | LayoutObjectClass::SvgShape
+        | LayoutObjectClass::SvgImage
         | LayoutObjectClass::SvgText
         | LayoutObjectClass::SvgInline
         | LayoutObjectClass::SvgTSpan

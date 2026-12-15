@@ -664,6 +664,7 @@ fn IsSvgHitObject(kind: NodeKind) -> bool {
             | NodeKind::kSvgTSpan
             | NodeKind::kSvgTextPath
             | NodeKind::kSvgShape
+            | NodeKind::kSvgImage
             | NodeKind::kSvgViewportContainer
     )
 }

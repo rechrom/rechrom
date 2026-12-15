@@ -317,6 +317,12 @@ pub struct SvgLayoutSupport {
     pub stroke_bounding_box: Option<fn(&LayoutObject) -> gfx::RectF>,
     pub retained_shape:
         Option<fn(&LayoutObject) -> Option<&std::sync::Arc<super::layout_input::SvgShapeData>>>,
+    /// LayoutSVGImage's paint inputs (image resource, ObjectBoundingBox,
+    /// preserveAspectRatio) that SVGImagePainter reads.
+    pub retained_image: Option<fn(&LayoutObject) -> Option<super::layout_input::SvgImagePaintData>>,
+    /// LayoutSVGImage::ImageChanged (layout_svg_image.cc:249-262), the
+    /// ImageResourceObserver notification of its LayoutImageResource.
+    pub image_changed: Option<fn(&mut LayoutObject)>,
 
     pub performance_owner: Option<&'static str>,
     // Pure object geometry used by PhysicalBoxFragment outline collection.

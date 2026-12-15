@@ -33,7 +33,8 @@ pub mod fetch {
 /// (net/cookies, RestrictedCookieManager).
 pub mod network {
     pub use loader_network::{
-        cookies, fetch_policy, net_filename, DefaultURLLoader, DefaultURLLoaderOptions,
+        cookies, fetch_policy, net_filename, DecodeStaticDataURL, DefaultURLLoader,
+        DefaultURLLoaderOptions,
         FetchCredentialsMode, FetchKeepaliveMetricsSnapshot, FetchMode, FetchOrigin,
         FetchRedirectMode, NetworkFetchOptions, ReferrerPolicy, RequestDefer, RequestDestination,
         ResourceLoadPriority, ScriptType, URLLoadEvent, URLLoadOperation, URLLoader, URLRequest,

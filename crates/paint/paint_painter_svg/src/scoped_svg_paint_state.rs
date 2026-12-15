@@ -54,6 +54,7 @@ impl ScopedSVGPaintState {
                 | NodeKind::kSvgTSpan
                 | NodeKind::kSvgTextPath
                 | NodeKind::kSvgShape
+                | NodeKind::kSvgImage
                 | NodeKind::kSvgViewportContainer
         )
     }
