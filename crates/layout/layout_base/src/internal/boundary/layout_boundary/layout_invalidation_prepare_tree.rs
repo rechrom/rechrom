@@ -118,6 +118,15 @@ fn text_layout_parent(text: &LayoutObject) -> *mut LayoutObject {
     std::ptr::null_mut()
 }
 
+/// Text::RecalcTextStyle (core/dom/text.cc) gives a Text node's LayoutText its
+/// layout parent's style. LayoutBR and LayoutWordBreak are LayoutText
+/// subclasses created for elements (<br>, <wbr>): LayoutTreeBuilderForElement
+/// gives them the element's own ComputedStyle (e.g. clear), which must
+/// survive font rebinding like any element's.
+fn IsTextNodeObject(object: &LayoutObject) -> bool {
+    object.IsText() && object.SourceKind() == Some(NodeKind::kText)
+}
+
 #[inline(never)]
 fn rebind_targeted_font(object: *mut LayoutObject) -> bool {
     let current = unsafe { &mut *object };
@@ -128,7 +137,7 @@ fn rebind_targeted_font(object: *mut LayoutObject) -> bool {
     // PreservePaintOnlyFontBinding): the binding is current, so neither a
     // re-resolution nor a kFontsChanged layout is due. Any layout the style
     // change itself needs was marked by LayoutObject::SetStyle.
-    if !current.IsText()
+    if !IsTextNodeObject(current)
         && binding_clean
         && current.AttachedFirstLineStyle().is_null()
         && !previous_font.is_null()
@@ -136,7 +145,7 @@ fn rebind_targeted_font(object: *mut LayoutObject) -> bool {
     {
         return false;
     }
-    if current.IsText() {
+    if IsTextNodeObject(current) {
         let logical_parent = text_layout_parent(current);
         if !logical_parent.is_null() {
             let layout_parent = unsafe { &mut *logical_parent };
@@ -229,7 +238,7 @@ fn rebind_fonts_from_constraint_space(root: &mut LayoutObject, only_dirty: bool)
                     rebound.insert(object);
                 }
             }
-        } else if current.IsText() {
+        } else if IsTextNodeObject(current) {
             let logical_parent = text_layout_parent(current);
             if !logical_parent.is_null() {
                 let layout_parent = unsafe { &mut *logical_parent };
