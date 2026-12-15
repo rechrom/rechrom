@@ -6811,6 +6811,66 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
             append_ring(third, 0.0);
             return;
         }
+        if outline_style == BorderLineStyle::kSolid {
+            // BoxBorderPainter::PaintSingleRectOutline (outline_painter.cc:
+            // 1027-1034): the outline is painted as a border box whose outer
+            // rect is the outline rect outset by offset + width, pixel
+            // snapped (ContouredBorderGeometry::PixelSnappedContouredBorder),
+            // with the inner edge the snapped outer rect inset by the
+            // (integer) outline width; a solid border fills that ring.
+            let outer = self.PixelSnappedRect(&ExpandedOutlineRect(
+                &source_box,
+                horizontal_offset + outline_width,
+                vertical_offset + outline_width,
+            ));
+            let inner = PaintRect {
+                x: outer.x + outline_width,
+                y: outer.y + outline_width,
+                width: (outer.width - 2.0 * outline_width).max(0.0),
+                height: (outer.height - 2.0 * outline_width).max(0.0),
+            };
+            let outer_radii = ExpandCornerRadiiAxes(
+                border_radii,
+                horizontal_offset + outline_width,
+                vertical_offset + outline_width,
+                Size {
+                    width: outer.width,
+                    height: outer.height,
+                },
+            );
+            let inner_radii = ExpandCornerRadiiAxes(
+                border_radii,
+                horizontal_offset,
+                vertical_offset,
+                Size {
+                    width: inner.width,
+                    height: inner.height,
+                },
+            );
+            self.context.borrow_mut().Append(
+                DisplayItem {
+                    r#type: DisplayItemType::kDrawDoubleRoundedRect,
+                    phase,
+                    node_id: fragment.ViewNodeId(),
+                    rect: outer,
+                    inner_rect: inner,
+                    color: outline_color,
+                    line_style: BorderLineStyle::kSolid,
+                    corner_radius: crate::contoured_border_geometry::UniformCornerRadius(
+                        &outer_radii,
+                    ),
+                    inner_corner_radius: crate::contoured_border_geometry::UniformCornerRadius(
+                        &inner_radii,
+                    ),
+                    corner_radii: outer_radii,
+                    inner_corner_radii: inner_radii,
+                    antialias: true,
+                    ..Default::default()
+                },
+                self.node,
+            );
+            return;
+        }
         let outline_radii = ExpandCornerRadiiAxes(
             border_radii,
             center_outset_x,
