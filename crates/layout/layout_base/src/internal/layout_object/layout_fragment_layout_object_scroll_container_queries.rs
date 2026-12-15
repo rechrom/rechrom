@@ -25,6 +25,13 @@ impl LayoutObject {
         if self.IsSVGContainer() && !self.IsSVGForeignObject() {
             return false;
         }
+        // LayoutSVGImage and LayoutSVGShape are LayoutSVGModelObjects in
+        // Chromium (layout_svg_image.h, layout_svg_shape.h), never a
+        // LayoutBox, so svg.css's `image { overflow: hidden }` cannot make
+        // them scroll containers either.
+        if self.IsSVGImage() || self.IsSVGShape() {
+            return false;
+        }
         // The LayoutView is always the viewport scroll owner, including when
         // the propagated CSS overflow (StyleResolver::PropagateStyleToViewport)
         // is hidden.

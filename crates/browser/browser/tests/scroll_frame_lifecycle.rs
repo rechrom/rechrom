@@ -253,10 +253,12 @@ fn root_sticky_fixed_and_clipped_pixels_follow_scroll_and_return() {
                     checked += 1;
                 }
             }
-            assert!(
-                checked >= 2,
-                "both root and fixed-parent sticky transforms must be published"
-            );
+            // CompositingReasonFinder gives kStickyPosition only for a
+            // scroll-dependent offset (compositing_reason_finder.cc:325-333;
+            // StickyPositionScrollingConstraints::HasScrollDependentOffset);
+            // the sticky inside the fixed parent is fixed to the view, so
+            // only the root sticky publishes a constraint.
+            assert_eq!(checked, 1, "only the root sticky transform has a scroll-dependent constraint");
             drop(artifact_ref);
             let output = pixels(&mut page);
             assert_eq!(output[10 * 300 + 50].to_ne_bytes(), [255, 255, 0, 255]);
