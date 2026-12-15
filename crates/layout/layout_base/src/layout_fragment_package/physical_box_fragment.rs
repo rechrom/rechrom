@@ -2200,7 +2200,17 @@ impl PhysicalBoxFragment {
                 let child_layout_object = child_fragment.MutableOwnerLayoutBox();
                 debug_assert!(!child_layout_object.is_null());
                 debug_assert!(!unsafe { &*child_layout_object }.CanUseFragmentsForVisualOverflow());
-                unsafe { &mut *child_layout_object }.RecalcVisualOverflow();
+                // physical_box_fragment.cc:1088 calls the virtual
+                // LayoutObject::RecalcVisualOverflow (layout_object.h:2170).
+                // Through `*mut LayoutBox`
+                // Deref resolves to the non-virtual LayoutBoxModelObject
+                // method, which skips LayoutReplaced's override
+                // (layout_replaced.cc:RecalcVisualOverflow: ClearVisualOverflow
+                // + AddVisualEffectOverflow), leaving a block-level image's
+                // box-shadow/outline ink overflow stale after a paint-only
+                // restyle. Enter through the LayoutObject vtable dispatch.
+                unsafe { &mut *child_layout_object.cast::<LayoutObject>() }
+                    .RecalcVisualOverflow();
                 child_rect = unsafe { &*child_layout_object }.VisualOverflowRect();
             }
             child_rect.offset += child.offset;
