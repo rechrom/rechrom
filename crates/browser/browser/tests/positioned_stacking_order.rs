@@ -244,8 +244,10 @@ fn positioned_descendant_background_text_and_outline_cover_later_auto_layer() {
             .items
             .iter()
             .position(|item| {
+                // OutlinePainter paints a solid single-rect outline as a
+                // snapped border ring (outline_painter.cc:1027-1034).
                 item.node_id == front
-                    && item.r#type == paint::artifact::DisplayItemType::kStrokeRect
+                    && item.r#type == paint::artifact::DisplayItemType::kDrawDoubleRoundedRect
             })
             .unwrap();
         let glyph = artifact
