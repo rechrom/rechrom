@@ -4,7 +4,7 @@
     "archive-org": "layout-diff",
     "bbc-news": "interaction-diff",
     "bing": "interaction-diff",
-    "books-toscrape": "pixel-diff",
+    "books-toscrape": "pass",
     "chrome-devtools": "interaction-diff",
     "craigslist": "layout-diff",
     "crates-io-serde": "interaction-diff",
@@ -34,7 +34,7 @@
     "todomvc": "pass",
     "usa-gov": "layout-diff",
     "vimeo": "interaction-diff",
-    "w3c": "layout-diff",
+    "w3c": "pixel-diff",
     "weather-gov": "pixel-diff",
     "wikipedia-browser": "interaction-diff",
     "wikipedia-portal": "pixel-diff"
