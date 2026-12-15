@@ -227,32 +227,15 @@ pub(super) fn AttachmentChildren(
     document: &Document,
     index: usize,
 ) -> std::borrow::Cow<'_, [usize]> {
-    // cpp: html_details_element.cc:80-147. Blink's manually assigned UA
-    // shadow slots render the first <summary> before the details-content slot.
-    // A closed content slot is display-locked, so its assigned descendants do
-    // not enter layout. Keep that attachment behavior at this boundary until
-    // the UA slot nodes themselves are projected by the DOM owner.
+    // cpp: html_details_element.cc:72-117,129-147. <details> has no special
+    // case in LayoutTreeBuilder: its UA shadow root (the details-summary slot,
+    // display: contents, then the details-content slot, display: block with
+    // content-visibility: hidden while closed) is attached through the flat
+    // tree like an author shadow root. The closed content slot is a locked
+    // LayoutBlockFlow whose assigned descendants keep their LayoutObjects, so
+    // a ScopedForcedUpdate (getBoundingClientRect, offset*) lays them out.
     if document.Node(index).IsHTMLElement("details") {
-        let children = document.FlatTreeChildren(index);
-        if let Some((summary_position, summary)) = children
-            .iter()
-            .copied()
-            .enumerate()
-            .find(|(_, child)| document.Node(*child).IsHTMLElement("summary"))
-        {
-            if document.Node(index).FindAttribute("open").is_none() {
-                return std::borrow::Cow::Owned(vec![summary]);
-            }
-            if summary_position != 0 {
-                let mut assigned = Vec::with_capacity(children.len());
-                assigned.push(summary);
-                assigned.extend(children.iter().copied().enumerate().filter_map(
-                    |(position, child)| (position != summary_position).then_some(child),
-                ));
-                return std::borrow::Cow::Owned(assigned);
-            }
-            return children;
-        }
+        return document.FlatTreeChildren(index);
     }
     if !document.Node(index).IsElement("use", DOMNamespace::kSVG)
         && !(document.InputType(index) == Some(DOMInputType::kImage)
