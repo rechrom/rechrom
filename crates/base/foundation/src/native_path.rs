@@ -39,6 +39,11 @@ pub trait NativePath: Send + Sync {
     ) -> std::sync::Arc<dyn NativePath>;
     fn CountVerbs(&self) -> i32;
     fn BoundingRect(&self) -> RectF;
+    /// platform/geometry/path.cc:153 Path::TightBoundingRect
+    /// (SkPath::computeTightBounds): curve extrema, not control points.
+    fn TightBoundingRect(&self) -> RectF {
+        self.BoundingRect()
+    }
     fn StrokeBoundingRect(&self, stroke: StrokeData) -> RectF;
     fn Contains(&self, point: PointF, rule: WindRule) -> bool;
     fn Intersects(&self, quad: &QuadF, rule: WindRule) -> bool;

@@ -148,6 +148,9 @@ impl NativePath for SvgPath {
     fn BoundingRect(&self) -> RectF {
         rect(self.0.getBounds())
     }
+    fn TightBoundingRect(&self) -> RectF {
+        rect(&self.0.computeTightBounds())
+    }
     fn StrokeBoundingRect(&self, data: StrokeData) -> RectF {
         let mut stroke = SkStrokeRec::new(InitStyle::kFill_InitStyle);
         // platform/geometry/path.cc:161-165 uses reduced precision for

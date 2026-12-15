@@ -124,9 +124,11 @@ impl LayoutSVGShape {
                 gfx::SizeF::new(shape.bounds_width as f32, shape.bounds_height as f32),
             );
         }
+        // layout_svg_path.cc:114-121 LayoutSVGPath::UpdateShapeFromElement:
+        // the fill bounding box is the path's TightBoundingRect.
         self.path
             .as_ref()
-            .map_or_else(gfx::RectF::default, |p| p.BoundingRect())
+            .map_or_else(gfx::RectF::default, |p| p.TightBoundingRect())
     }
     /// Chromium layout_svg_shape.cc:233-256: stroke bounds ignore dashes,
     /// union the fill bounds, and use the platform Path stroke operation.

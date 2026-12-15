@@ -1015,6 +1015,7 @@ dependencies = [
  "foundation",
  "gfx",
  "html_parser",
+ "image_decoders",
  "image_resource",
  "layout",
  "layout_style",
