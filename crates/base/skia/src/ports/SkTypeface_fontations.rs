@@ -3,10 +3,11 @@
 //! the Fontations Rust libraries (skrifa / read-fonts), through the bridge in
 //! src/ports/fontations.
 //!
-//! Phase 1 maps outline glyphs: typeface identity, metrics, names, tables,
-//! variations and the scaler context's outline/hinting path. COLRv0/v1 and
-//! embedded-bitmap glyphs (colr.rs, bitmap.rs, ColorPainter, BoundsPainter)
-//! are not mapped yet; until then such glyphs take the outline path.
+//! Maps typeface identity, metrics, names, tables, variations, the scaler
+//! context's outline/hinting path and COLRv0/COLRv1 color glyphs (colr.rs,
+//! sk_fontations::ColorPainter and BoundsPainter, drawn as ARGB32 masks or
+//! glyph drawables). Embedded-bitmap glyphs (bitmap.rs) are not mapped yet;
+//! until then such glyphs take the outline path.
 #![allow(non_snake_case)]
 
 use crate::include::core::SkFontArguments::{Coordinate, SkFontArguments, VariationPosition};
@@ -14,7 +15,19 @@ use crate::include::core::SkFontMetrics::SkFontMetrics;
 use crate::include::core::SkFontParameters::Axis;
 use crate::include::core::SkFontStyle::{SkFontStyle, Slant};
 use crate::include::core::SkFontTypes::SkFontHinting;
+use crate::include::core::SkRefCnt::{sk_sp, SkRefCnt, SkRefCntBase, SkRefCntObject};
+use crate::include::core::SkTileMode::SkTileMode;
+use crate::include::effects::SkGradient::{
+    ColorSpace as GradientColorSpace, Colors, HueMethod, InPremul, Interpolation, LinearGradient,
+    SkGradient, SweepGradient, TwoPointConicalGradient,
+};
+use crate::src::core::SkBlendMode::SkBlendMode;
+use crate::src::core::SkCanvas::SkCanvas;
+use crate::src::core::SkColor::{SkColor4f, SkColors};
 use crate::src::core::SkData::SkData;
+use crate::src::core::SkDrawable::{SkDrawable, SkDrawableState};
+use crate::src::core::SkPaint::SkPaint;
+use crate::src::core::SkRect::SkRect;
 use crate::src::core::SkGlyph::SkGlyph;
 use crate::src::core::SkMask::Format;
 use crate::src::core::SkMatrix::SkMatrix;
@@ -27,13 +40,16 @@ use crate::src::core::SkTypeface::{SkTypeface, SkTypefaceRef, SkTypefaceVirtuals
 use crate::src::ports::fontations as fontations_ffi;
 use fontations_ffi::ffi::{
     AutoHintingControl, AxisWrapper as _, BridgeFontStyle, BridgeLocalizedName,
-    BridgeScalerMetrics, FfiPoint, OutlineFormat, SkiaDesignCoordinate,
+    BridgeScalerMetrics, ClipBox, ColorPainterWrapper, ColorStop, FfiPoint, FillLinearParams,
+    FillRadialParams, FillSweepParams, OutlineFormat, SkiaDesignCoordinate,
+    Transform as FfiTransform,
 };
 use fontations_ffi::{
-    BridgeFontRef, BridgeGlyphStyles, BridgeHintingInstance, BridgeLocalizedStrings,
-    BridgeMappingIndex, BridgeNormalizedCoords, BridgeOutlineCollection,
+    BridgeColorStops, BridgeFontRef, BridgeGlyphStyles, BridgeHintingInstance,
+    BridgeLocalizedStrings, BridgeMappingIndex, BridgeNormalizedCoords, BridgeOutlineCollection,
 };
 use std::ffi::c_void;
+use std::pin::Pin;
 use std::ptr::NonNull;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -107,6 +123,39 @@ fn make_normalized_coords(
     variationPosition: &VariationPosition,
 ) -> Box<BridgeNormalizedCoords> {
     fontations_ffi::resolve_into_normalized_coords(bridgeFontRef, coordinates(variationPosition))
+}
+
+// Source: src/ports/SkTypeface_fontations.cpp:222-226 and 1027-1031: the
+// SkFontArguments palette overrides as the bridge's PaletteOverride slice (the
+// source reinterpret_casts the layout-identical structs) resolved against the
+// font's CPAL palette.
+fn resolve_palette_for_arguments(bridgeFontRef: &BridgeFontRef, args: &SkFontArguments) -> Vec<u32> {
+    let argPalette = args.getPalette();
+    let paletteOverrides: Vec<fontations_ffi::ffi::PaletteOverride> =
+        if argPalette.overrides.is_null() || argPalette.overrideCount <= 0 {
+            Vec::new()
+        } else {
+            unsafe { std::slice::from_raw_parts(argPalette.overrides, argPalette.overrideCount as usize) }
+                .iter()
+                .map(|entry| fontations_ffi::ffi::PaletteOverride { index: entry.index, color_8888: entry.color })
+                .collect()
+        };
+    fontations_ffi::resolve_palette(bridgeFontRef, argPalette.index as u16, &paletteOverrides)
+}
+
+// Source: src/ports/SkTypeface_fontations.cpp:96-106
+fn SkMatrixFromFontationsTransform(transformArg: &fontations_ffi::ffi::Transform) -> SkMatrix {
+    SkMatrix::MakeAll(
+        transformArg.xx,
+        -transformArg.xy,
+        transformArg.dx,
+        -transformArg.yx,
+        transformArg.yy,
+        -transformArg.dy,
+        0.0,
+        0.0,
+        1.0,
+    )
 }
 
 // Source: src/ports/SkTypeface_fontations.cpp:108-108
@@ -262,9 +311,8 @@ impl SkTypeface_Fontations {
         // Container for precomputed work for autohinting, see Skrifa's GlyphStyles.
         let glyphStyles = fontations_ffi::get_bridge_glyph_styles();
 
-        // Source: src/ports/SkTypeface_fontations.cpp:222-226: resolve_palette
-        // (colr.rs) is not mapped yet; outline glyphs use no palette.
-        let palette: Vec<u32> = Vec::new();
+        // Source: src/ports/SkTypeface_fontations.cpp:222-226
+        let palette = resolve_palette_for_arguments(&bridgeFontRef, args);
 
         Some(crate::include::core::SkRefCnt::sk_sp::new(SkTypeface::new(
             style,
@@ -368,7 +416,12 @@ impl SkTypefaceVirtuals for SkTypeface_Fontations {
         }
 
         // TODO(skbug.com/330149870): Palette differences are not fused, see DWrite backend impl.
-        // resolve_palette (colr.rs) is not mapped yet, so the palette is always empty here.
+        // Source: src/ports/SkTypeface_fontations.cpp:1026-1036
+        let newPalette = resolve_palette_for_arguments(&self.fBridgeFontRef, args);
+        if self.fPalette != newPalette {
+            return Self::MakeFromData(self.fFontData.clone(), &fusedArgs);
+        }
+
         Some(owner.clone())
     }
 
@@ -832,6 +885,846 @@ impl SkFontationsScalerContext {
             modified: !self.fRemainingMatrix.isIdentity(),
         })
     }
+
+    // Source: src/ports/SkTypeface_fontations.cpp:853-873
+    /// Safety: canvas is a live pinned Canvas under the caller's exclusive
+    /// raw drawing lease for the whole call.
+    unsafe fn drawCOLRGlyph(
+        &self,
+        glyphId: u16,
+        foregroundColor: u32,
+        canvas: NonNull<SkCanvas<'_>>,
+    ) -> Result<bool, crate::RasterError> {
+        let real = self.real();
+        let upem = fontations_ffi::units_per_em_or_zero(real.getBridgeFontRef());
+        if upem == 0 {
+            return Ok(false);
+        }
+
+        let mut scalerMatrix = self.fBase.getRec().get_single_matrix();
+        // SkAutoCanvasRestore autoRestore(canvas, true /* doSave */);
+        let saveCount = unsafe { Pin::new_unchecked(&mut *canvas.as_ptr()).save() };
+
+        // Scale down so that COLR operations can happen in glyph coordinates.
+        let upemToPpem = SkMatrix::Scale(1.0 / f32::from(upem), 1.0 / f32::from(upem));
+        scalerMatrix.preConcat(&upemToPpem);
+        unsafe { Pin::new_unchecked(&mut *canvas.as_ptr()).concat(&scalerMatrix) };
+        let mut colorPainter = ColorPainter::new(
+            self,
+            canvas,
+            real.getPalette(),
+            foregroundColor,
+            Format::kBW_Format != self.fBase.getRec().fMaskFormat,
+            upem,
+        );
+        let result = fontations_ffi::draw_colr_glyph(
+            real.getBridgeFontRef(),
+            real.getBridgeNormalizedCoords(),
+            glyphId,
+            &mut colorPainter,
+        );
+        let painted = colorPainter.fResult.take();
+        let restored = unsafe { SkCanvas::restoreToCount_raw(canvas, saveCount) };
+        if let Some(error) = painted {
+            return Err(error);
+        }
+        restored?;
+        Ok(result)
+    }
+}
+
+// Source: src/ports/SkTypeface_fontations.cpp:876-898 (GlyphDrawable and
+// ColrGlyphDrawable). As in the source, the drawable keeps a raw pointer to
+// the scaler context that created it, which outlives the glyph's drawable.
+struct ColrGlyphDrawable {
+    fSelf: NonNull<SkFontationsScalerContext>,
+    // The glyph copy reduced to what the drawable reads: its id and rect.
+    fGlyphId: u16,
+    fGlyphRect: SkRect,
+    inherited: SkDrawableState,
+    fRefCnt: SkRefCnt,
+}
+
+unsafe impl SkRefCntObject for ColrGlyphDrawable {
+    fn internal_dispose_raw_proc(&self) -> crate::include::core::SkRefCnt::SkRawDisposeProc {
+        crate::include::core::SkRefCnt::SkRefCntDispose::<Self>
+    }
+    fn ref_cnt_base(&self) -> &SkRefCntBase {
+        self.fRefCnt.ref_cnt_base()
+    }
+    fn ref_(&self) {
+        self.fRefCnt.ref_();
+    }
+}
+
+impl SkDrawable for ColrGlyphDrawable {
+    fn drawable_state(&self) -> &SkDrawableState {
+        &self.inherited
+    }
+    fn onGetBounds(&self) -> SkRect {
+        self.fGlyphRect
+    }
+    fn onApproximateBytesUsed(&self) -> usize {
+        std::mem::size_of::<ColrGlyphDrawable>()
+    }
+    unsafe fn onDraw(&self, canvas: NonNull<SkCanvas<'_>>) -> Result<(), crate::RasterError> {
+        // maybeShowTextBlitCoverage
+        if kSkShowTextBlitCoverage {
+            let mut paint = SkPaint::default();
+            paint.setColor(0x3300FF00);
+            paint.setStyle(crate::src::core::SkPaint::Style::kFill_Style);
+            unsafe { SkCanvas::drawRect_raw(canvas, &self.onGetBounds(), &paint) }?;
+        }
+        let context = unsafe { self.fSelf.as_ref() };
+        unsafe { context.drawCOLRGlyph(self.fGlyphId, context.fBase.getRec().fForegroundColor, canvas) }?;
+        Ok(())
+    }
+}
+
+// Source: src/ports/SkTypeface_fontations.cpp:1185
+const kForegroundColorPaletteIndex: u16 = 0xFFFF;
+
+// Source: src/ports/SkTypeface_fontations.cpp:1187-1212
+fn populateStopsAndColors(
+    dest_stops: &mut Vec<f32>,
+    dest_colors: &mut Vec<SkColor4f>,
+    palette: &[u32],
+    foregroundColor: u32,
+    color_stops: &mut BridgeColorStops<'_>,
+) {
+    debug_assert!(dest_stops.is_empty());
+    debug_assert!(dest_colors.is_empty());
+    let num_color_stops = fontations_ffi::num_color_stops(color_stops);
+    dest_stops.reserve(num_color_stops);
+    dest_colors.reserve(num_color_stops);
+
+    let mut color_stop = ColorStop::default();
+    while fontations_ffi::next_color_stop(color_stops, &mut color_stop) {
+        dest_stops.push(color_stop.stop);
+        let mut dest_color = if color_stop.palette_index == kForegroundColorPaletteIndex {
+            SkColor4f::FromColor(foregroundColor)
+        } else if usize::from(color_stop.palette_index) >= palette.len() {
+            SkColors::kMagenta
+        } else {
+            SkColor4f::FromColor(palette[usize::from(color_stop.palette_index)])
+        };
+        dest_color.fA *= color_stop.alpha;
+        dest_colors.push(dest_color);
+    }
+}
+
+// Source: src/ports/SkTypeface_fontations.cpp:1214-1231
+fn lerpSkColor(c0: SkColor4f, c1: SkColor4f, t: f32) -> SkColor4f {
+    // Due to the floating point calculation in the caller, when interpolating between very
+    // narrow stops, we may get values outside the interpolation range, guard against these.
+    if t < 0.0 {
+        return c0;
+    }
+    if t > 1.0 {
+        return c1;
+    }
+
+    let mut l = c0;
+    for i in 0..4 {
+        l.vec_mut()[i] = c0.vec()[i] + (c1.vec()[i] - c0.vec()[i]) * t;
+    }
+    l
+}
+
+// Source: src/ports/SkTypeface_fontations.cpp:1233-1233
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TruncateStops {
+    TruncateStart,
+    TruncateEnd,
+}
+
+// Source: src/ports/SkTypeface_fontations.cpp:1235-1265
+// Truncate a vector of color stops at a previously computed stop position and insert at that
+// position the color interpolated between the surrounding stops.
+fn truncateToStopInterpolating(
+    zeroRadiusStop: f32,
+    colors: &mut Vec<SkColor4f>,
+    stops: &mut Vec<f32>,
+    truncateStops: TruncateStops,
+) {
+    if stops.len() <= 1 || zeroRadiusStop < stops[0] || stops[stops.len() - 1] < zeroRadiusStop {
+        return;
+    }
+
+    let afterIndex = if truncateStops == TruncateStops::TruncateStart {
+        // std::lower_bound
+        stops.partition_point(|stop| *stop < zeroRadiusStop)
+    } else {
+        // std::upper_bound
+        stops.partition_point(|stop| *stop <= zeroRadiusStop)
+    };
+    // The source indexes stops[afterIndex - 1] and stops[afterIndex] unchecked; keep both
+    // in range where the bound lands on the first or past the last stop.
+    let afterIndex = afterIndex.clamp(1, stops.len() - 1);
+
+    let t = (zeroRadiusStop - stops[afterIndex - 1]) / (stops[afterIndex] - stops[afterIndex - 1]);
+    let lerpColor = lerpSkColor(colors[afterIndex - 1], colors[afterIndex], t);
+
+    if truncateStops == TruncateStops::TruncateStart {
+        stops.drain(0..afterIndex);
+        colors.drain(0..afterIndex);
+        stops.insert(0, 0.0);
+        colors.insert(0, lerpColor);
+    } else {
+        stops.truncate(afterIndex);
+        colors.truncate(afterIndex);
+        stops.push(1.0);
+        colors.push(lerpColor);
+    }
+}
+
+// Source: src/ports/SkTypeface_fontations.cpp:1267-1329
+// https://learn.microsoft.com/en-us/typography/opentype/spec/colr#format-32-paintcomposite
+fn ToSkBlendMode(colrV1CompositeMode: u16) -> SkBlendMode {
+    match colrV1CompositeMode {
+        0 => SkBlendMode::kClear,
+        1 => SkBlendMode::kSrc,
+        2 => SkBlendMode::kDst,
+        3 => SkBlendMode::kSrcOver,
+        4 => SkBlendMode::kDstOver,
+        5 => SkBlendMode::kSrcIn,
+        6 => SkBlendMode::kDstIn,
+        7 => SkBlendMode::kSrcOut,
+        8 => SkBlendMode::kDstOut,
+        9 => SkBlendMode::kSrcATop,
+        10 => SkBlendMode::kDstATop,
+        11 => SkBlendMode::kXor,
+        12 => SkBlendMode::kPlus,
+        13 => SkBlendMode::kScreen,
+        14 => SkBlendMode::kOverlay,
+        15 => SkBlendMode::kDarken,
+        16 => SkBlendMode::kLighten,
+        17 => SkBlendMode::kColorDodge,
+        18 => SkBlendMode::kColorBurn,
+        19 => SkBlendMode::kHardLight,
+        20 => SkBlendMode::kSoftLight,
+        21 => SkBlendMode::kDifference,
+        22 => SkBlendMode::kExclusion,
+        23 => SkBlendMode::kMultiply,
+        24 => SkBlendMode::kHue,
+        25 => SkBlendMode::kSaturation,
+        26 => SkBlendMode::kColor,
+        27 => SkBlendMode::kLuminosity,
+        _ => SkBlendMode::kDst,
+    }
+}
+
+// Source: src/ports/SkTypeface_fontations.cpp:1331-1340
+fn ToSkTileMode(extendMode: u8) -> SkTileMode {
+    match extendMode {
+        1 => SkTileMode::kRepeat,
+        2 => SkTileMode::kMirror,
+        _ => SkTileMode::kClamp,
+    }
+}
+
+// Source: src/ports/SkTypeface_fontations.cpp:1437-1439 (and 1594-1596,
+// 1654-1656): COLR gradients interpolate unpremultiplied in sRGB.
+fn colrGradient<'a>(colors: &'a [SkColor4f], stops: &'a [f32], tileMode: SkTileMode) -> SkGradient<'a> {
+    SkGradient::new(
+        Colors::new(colors, stops, tileMode, None),
+        Interpolation {
+            fInPremul: InPremul::kNo,
+            fColorSpace: GradientColorSpace::kSRGB,
+            fHueMethod: HueMethod::kShorter,
+        },
+    )
+}
+
+const SK_ColorBLACK: u32 = 0xFF000000;
+const SK_ColorTRANSPARENT: u32 = 0x00000000;
+
+// Source: src/ports/SkTypeface_fontations_priv.h:48-123 and
+// src/ports/SkTypeface_fontations.cpp:1343-1692 (sk_fontations::ColorPainter).
+// The source's void canvas calls cannot fail; Rechrom's raster calls return a
+// RasterError, so the first one is kept in fResult for drawCOLRGlyph to report.
+struct ColorPainter<'a, 'c> {
+    fScalerContext: &'a SkFontationsScalerContext,
+    fCanvas: NonNull<SkCanvas<'c>>,
+    fPalette: &'a [u32],
+    fForegroundColor: u32,
+    fAntialias: bool,
+    fUpem: u16,
+    fResult: Option<crate::RasterError>,
+}
+
+impl<'a, 'c> ColorPainter<'a, 'c> {
+    // Source: src/ports/SkTypeface_fontations.cpp:1343-1354
+    fn new(
+        scaler_context: &'a SkFontationsScalerContext,
+        canvas: NonNull<SkCanvas<'c>>,
+        palette: &'a [u32],
+        foregroundColor: u32,
+        antialias: bool,
+        upem: u16,
+    ) -> Self {
+        Self {
+            fScalerContext: scaler_context,
+            fCanvas: canvas,
+            fPalette: palette,
+            fForegroundColor: foregroundColor,
+            fAntialias: antialias,
+            fUpem: upem,
+            fResult: None,
+        }
+    }
+
+    /// The canvas drawCOLRGlyph lends for the whole traversal.
+    fn canvas(&mut self) -> Pin<&mut SkCanvas<'c>> {
+        unsafe { Pin::new_unchecked(&mut *self.fCanvas.as_ptr()) }
+    }
+
+    fn record(&mut self, result: Result<(), crate::RasterError>) {
+        if let Err(error) = result {
+            if self.fResult.is_none() {
+                self.fResult = Some(error);
+            }
+        }
+    }
+
+    fn drawPaint(&mut self, paint: &SkPaint) {
+        let result = unsafe { SkCanvas::drawPaint_raw(self.fCanvas, paint) };
+        self.record(result);
+    }
+
+    fn drawPath(&mut self, path: &SkPath, paint: &SkPaint) {
+        let result = unsafe { SkCanvas::drawPath_raw(self.fCanvas, path, paint) };
+        self.record(result);
+    }
+
+    fn restore(&mut self) {
+        let result = unsafe { SkCanvas::restore_raw(self.fCanvas) };
+        self.record(result);
+    }
+
+    fn unhintedPath(&self, glyph_id: u16) -> Option<SkPath> {
+        let mut scalerMetrics = BridgeScalerMetrics::default();
+        self.fScalerContext.generatePathForGlyphId(
+            glyph_id,
+            f32::from(self.fUpem),
+            &fontations_ffi::no_hinting_instance(),
+            &mut scalerMetrics,
+        )
+    }
+
+    // Source: src/ports/SkTypeface_fontations.cpp:1380-1393
+    fn configure_solid_paint(&self, palette_index: u16, alpha: f32, paint: &mut SkPaint) {
+        paint.setAntiAlias(self.fAntialias);
+        let mut color = if palette_index == kForegroundColorPaletteIndex {
+            SkColor4f::FromColor(self.fForegroundColor)
+        } else if usize::from(palette_index) >= self.fPalette.len() {
+            SkColors::kMagenta
+        } else {
+            SkColor4f::FromColor(self.fPalette[usize::from(palette_index)])
+        };
+        color.fA *= alpha;
+        paint.setShader(None);
+        paint.setColor4f(&color, None);
+    }
+
+    // Source: src/ports/SkTypeface_fontations.cpp:1412-1446
+    fn configure_linear_paint(
+        &mut self,
+        linear_params: &FillLinearParams,
+        bridge_stops: &mut BridgeColorStops<'_>,
+        extend_mode: u8,
+        paint: &mut SkPaint,
+        paintTransform: Option<&SkMatrix>,
+    ) {
+        paint.setAntiAlias(self.fAntialias);
+
+        let mut stops: Vec<f32> = Vec::new();
+        let mut colors: Vec<SkColor4f> = Vec::new();
+
+        populateStopsAndColors(&mut stops, &mut colors, self.fPalette, self.fForegroundColor, bridge_stops);
+
+        if stops.len() == 1 {
+            paint.setColor4f(&colors[0], None);
+            return;
+        }
+
+        let linePositions = [
+            SkPoint::make(linear_params.x0, -linear_params.y0),
+            SkPoint::make(linear_params.x1, -linear_params.y1),
+        ];
+        let tileMode = ToSkTileMode(extend_mode);
+
+        let shader = LinearGradient(
+            Some(&linePositions),
+            &colrGradient(&colors, &stops, tileMode),
+            paintTransform,
+        );
+
+        debug_assert!(shader.is_some());
+        // An opaque color is needed to ensure the gradient is not modulated by alpha.
+        paint.setColor(SK_ColorBLACK);
+        paint.setShader(shader);
+    }
+
+    // Source: src/ports/SkTypeface_fontations.cpp:1474-1598
+    fn configure_radial_paint(
+        &mut self,
+        fill_radial_params: &FillRadialParams,
+        bridge_stops: &mut BridgeColorStops<'_>,
+        extend_mode: u8,
+        paint: &mut SkPaint,
+        paintTransform: Option<&SkMatrix>,
+    ) {
+        paint.setAntiAlias(self.fAntialias);
+
+        let mut start = SkPoint::make(fill_radial_params.x0, -fill_radial_params.y0);
+        let mut end = SkPoint::make(fill_radial_params.x1, -fill_radial_params.y1);
+
+        let mut startRadius = fill_radial_params.r0;
+        let mut endRadius = fill_radial_params.r1;
+
+        let mut stops: Vec<f32> = Vec::new();
+        let mut colors: Vec<SkColor4f> = Vec::new();
+
+        populateStopsAndColors(&mut stops, &mut colors, self.fPalette, self.fForegroundColor, bridge_stops);
+
+        // Draw single color if there's only one stop.
+        if stops.len() == 1 {
+            paint.setColor4f(&colors[0], None);
+            self.drawPaint(paint);
+            return;
+        }
+
+        let tileMode = ToSkTileMode(extend_mode);
+
+        // For negative radii, interpolation is needed to prepare parameters suitable
+        // for invoking the shader. Implementation below as resolution discussed in
+        // https://github.com/googlefonts/colr-gradients-spec/issues/367.
+        // Truncate to manually interpolated color for tile mode clamp, otherwise
+        // calculate positive projected circles.
+        if startRadius < 0.0 || endRadius < 0.0 {
+            if startRadius == endRadius && startRadius < 0.0 {
+                paint.setColor(SK_ColorTRANSPARENT);
+                // return true;
+                return;
+            }
+
+            if tileMode == SkTileMode::kClamp {
+                let startToEnd = end - start;
+                let radiusDiff = endRadius - startRadius;
+                let mut zeroRadiusStop = 0.0f32;
+                let mut truncateSide = TruncateStops::TruncateStart;
+                if startRadius < 0.0 {
+                    truncateSide = TruncateStops::TruncateStart;
+
+                    // Compute color stop position where radius is = 0.  After the scaling
+                    // of stop positions to the normal 0,1 range that we have done above,
+                    // the size of the radius as a function of the color stops is: r(x) = r0
+                    // + x*(r1-r0) Solving this function for r(x) = 0, we get: x = -r0 /
+                    // (r1-r0)
+                    zeroRadiusStop = -startRadius / (endRadius - startRadius);
+                    startRadius = 0.0;
+                    let mut startEndDiff = end - start;
+                    startEndDiff.scale(zeroRadiusStop);
+                    start = start + startEndDiff;
+                }
+
+                if endRadius < 0.0 {
+                    truncateSide = TruncateStops::TruncateEnd;
+                    zeroRadiusStop = -startRadius / (endRadius - startRadius);
+                    endRadius = 0.0;
+                    let mut startEndDiff = end - start;
+                    startEndDiff.scale(1.0 - zeroRadiusStop);
+                    end = end - startEndDiff;
+                }
+
+                if !(startRadius == 0.0 && endRadius == 0.0) {
+                    truncateToStopInterpolating(zeroRadiusStop, &mut colors, &mut stops, truncateSide);
+                } else {
+                    // If both radii have become negative and where clamped to 0, we need to
+                    // produce a single color cone, otherwise the shader colors the whole
+                    // plane in a single color when two radii are specified as 0.
+                    if radiusDiff > 0.0 {
+                        end = start + startToEnd;
+                        endRadius = radiusDiff;
+                        colors.drain(0..colors.len() - 1);
+                        stops.drain(0..stops.len() - 1);
+                    } else {
+                        start -= startToEnd;
+                        startRadius = -radiusDiff;
+                        colors.truncate(1);
+                        stops.truncate(1);
+                    }
+                }
+            } else if startRadius < 0.0 || endRadius < 0.0 {
+                let roundIntegerMultiple = |factorZeroCrossing: f32, tileMode: SkTileMode| -> i32 {
+                    let mut roundedMultiple = if factorZeroCrossing > 0.0 {
+                        factorZeroCrossing.ceil() as i32
+                    } else {
+                        (factorZeroCrossing.floor() - 1.0) as i32
+                    };
+                    if tileMode == SkTileMode::kMirror && roundedMultiple % 2 != 0 {
+                        roundedMultiple += if roundedMultiple < 0 { -1 } else { 1 };
+                    }
+                    roundedMultiple
+                };
+
+                let mut startToEnd = end - start;
+                let radiusDiff = endRadius - startRadius;
+                let factorZeroCrossing = startRadius / (startRadius - endRadius);
+                let inRange = 0.0 <= factorZeroCrossing && factorZeroCrossing <= 1.0;
+                let direction = if inRange && radiusDiff < 0.0 { -1.0f32 } else { 1.0f32 };
+                let circleProjectionFactor =
+                    roundIntegerMultiple(factorZeroCrossing * direction, tileMode) as f32;
+                startToEnd.scale(circleProjectionFactor);
+                startRadius += circleProjectionFactor * radiusDiff;
+                endRadius += circleProjectionFactor * radiusDiff;
+                start += startToEnd;
+                end += startToEnd;
+            }
+        }
+
+        // An opaque color is needed to ensure the gradient is not modulated by alpha.
+        paint.setColor(SK_ColorBLACK);
+
+        paint.setShader(TwoPointConicalGradient(
+            start,
+            startRadius,
+            end,
+            endRadius,
+            &colrGradient(&colors, &stops, tileMode),
+            paintTransform,
+        ));
+    }
+
+    // Source: src/ports/SkTypeface_fontations.cpp:1626-1658
+    fn configure_sweep_paint(
+        &mut self,
+        sweep_params: &FillSweepParams,
+        bridge_stops: &mut BridgeColorStops<'_>,
+        extend_mode: u8,
+        paint: &mut SkPaint,
+        paintTransform: Option<&SkMatrix>,
+    ) {
+        paint.setAntiAlias(self.fAntialias);
+
+        let center = SkPoint::make(sweep_params.x0, -sweep_params.y0);
+
+        let mut stops: Vec<f32> = Vec::new();
+        let mut colors: Vec<SkColor4f> = Vec::new();
+
+        populateStopsAndColors(&mut stops, &mut colors, self.fPalette, self.fForegroundColor, bridge_stops);
+
+        if stops.len() == 1 {
+            paint.setColor4f(&colors[0], None);
+            self.drawPaint(paint);
+            return;
+        }
+
+        // An opaque color is needed to ensure the gradient is not modulated by alpha.
+        paint.setColor(SK_ColorBLACK);
+        let tileMode = ToSkTileMode(extend_mode);
+
+        paint.setColor(SK_ColorBLACK);
+        paint.setShader(SweepGradient(
+            center,
+            sweep_params.start_angle,
+            sweep_params.end_angle,
+            &colrGradient(&colors, &stops, tileMode),
+            paintTransform,
+        ));
+    }
+}
+
+impl ColorPainterWrapper for ColorPainter<'_, '_> {
+    // Source: src/ports/SkTypeface_fontations_priv.h:59-59
+    fn is_bounds_mode(&mut self) -> bool {
+        false
+    }
+
+    // Source: src/ports/SkTypeface_fontations.cpp:1356-1359
+    fn push_transform(&mut self, transform_arg: &FfiTransform) {
+        unsafe {
+            self.canvas().save();
+            self.canvas().concat(&SkMatrixFromFontationsTransform(transform_arg));
+        }
+    }
+
+    // Source: src/ports/SkTypeface_fontations.cpp:1361-1361
+    fn pop_transform(&mut self) {
+        self.restore();
+    }
+
+    // Source: src/ports/SkTypeface_fontations.cpp:1363-1370
+    fn push_clip_glyph(&mut self, glyph_id: u16) {
+        unsafe { self.canvas().save() };
+        let path = self.unhintedPath(glyph_id).unwrap_or_default();
+        let antialias = self.fAntialias;
+        unsafe { self.canvas().clipPath_intersect(&path, antialias) };
+    }
+
+    // Source: src/ports/SkTypeface_fontations.cpp:1372-1376
+    fn push_clip_rectangle(&mut self, x_min: f32, y_min: f32, x_max: f32, y_max: f32) {
+        unsafe { self.canvas().save() };
+        let clipRect = SkRect::MakeLTRB(x_min, -y_min, x_max, -y_max);
+        let antialias = self.fAntialias;
+        unsafe { self.canvas().clipRect_intersect(&clipRect, antialias) };
+    }
+
+    // Source: src/ports/SkTypeface_fontations.cpp:1378-1378
+    fn pop_clip(&mut self) {
+        self.restore();
+    }
+
+    // Source: src/ports/SkTypeface_fontations.cpp:1395-1399
+    fn fill_solid(&mut self, palette_index: u16, alpha: f32) {
+        let mut paint = SkPaint::default();
+        self.configure_solid_paint(palette_index, alpha, &mut paint);
+        self.drawPaint(&paint);
+    }
+
+    // Source: src/ports/SkTypeface_fontations.cpp:1448-1456
+    fn fill_linear(
+        &mut self,
+        linear_params: &FillLinearParams,
+        bridge_stops: &mut BridgeColorStops<'_>,
+        extend_mode: u8,
+    ) {
+        let mut paint = SkPaint::default();
+
+        self.configure_linear_paint(linear_params, bridge_stops, extend_mode, &mut paint, None);
+
+        self.drawPaint(&paint);
+    }
+
+    // Source: src/ports/SkTypeface_fontations.cpp:1600-1608
+    fn fill_radial(
+        &mut self,
+        fill_radial_params: &FillRadialParams,
+        bridge_stops: &mut BridgeColorStops<'_>,
+        extend_mode: u8,
+    ) {
+        let mut paint = SkPaint::default();
+
+        self.configure_radial_paint(fill_radial_params, bridge_stops, extend_mode, &mut paint, None);
+
+        self.drawPaint(&paint);
+    }
+
+    // Source: src/ports/SkTypeface_fontations.cpp:1660-1668
+    fn fill_sweep(
+        &mut self,
+        sweep_params: &FillSweepParams,
+        bridge_stops: &mut BridgeColorStops<'_>,
+        extend_mode: u8,
+    ) {
+        let mut paint = SkPaint::default();
+
+        self.configure_sweep_paint(sweep_params, bridge_stops, extend_mode, &mut paint, None);
+
+        self.drawPaint(&paint);
+    }
+
+    // Source: src/ports/SkTypeface_fontations.cpp:1401-1410
+    fn fill_glyph_solid(&mut self, glyph_id: u16, palette_index: u16, alpha: f32) {
+        if let Some(path) = self.unhintedPath(glyph_id) {
+            let mut paint = SkPaint::default();
+            self.configure_solid_paint(palette_index, alpha, &mut paint);
+            self.drawPath(&path, &paint);
+        }
+    }
+
+    // Source: src/ports/SkTypeface_fontations.cpp:1458-1472
+    fn fill_glyph_linear(
+        &mut self,
+        glyph_id: u16,
+        transform: &FfiTransform,
+        linear_params: &FillLinearParams,
+        bridge_stops: &mut BridgeColorStops<'_>,
+        extend_mode: u8,
+    ) {
+        if let Some(path) = self.unhintedPath(glyph_id) {
+            let mut paint = SkPaint::default();
+            let paintTransform = SkMatrixFromFontationsTransform(transform);
+            self.configure_linear_paint(linear_params, bridge_stops, extend_mode, &mut paint, Some(&paintTransform));
+            self.drawPath(&path, &paint);
+        }
+    }
+
+    // Source: src/ports/SkTypeface_fontations.cpp:1610-1624
+    fn fill_glyph_radial(
+        &mut self,
+        glyph_id: u16,
+        transform: &FfiTransform,
+        fill_radial_params: &FillRadialParams,
+        bridge_stops: &mut BridgeColorStops<'_>,
+        extend_mode: u8,
+    ) {
+        if let Some(path) = self.unhintedPath(glyph_id) {
+            let mut paint = SkPaint::default();
+            let paintTransform = SkMatrixFromFontationsTransform(transform);
+            self.configure_radial_paint(
+                fill_radial_params,
+                bridge_stops,
+                extend_mode,
+                &mut paint,
+                Some(&paintTransform),
+            );
+            self.drawPath(&path, &paint);
+        }
+    }
+
+    // Source: src/ports/SkTypeface_fontations.cpp:1670-1684
+    fn fill_glyph_sweep(
+        &mut self,
+        glyph_id: u16,
+        transform: &FfiTransform,
+        sweep_params: &FillSweepParams,
+        bridge_stops: &mut BridgeColorStops<'_>,
+        extend_mode: u8,
+    ) {
+        if let Some(path) = self.unhintedPath(glyph_id) {
+            let mut paint = SkPaint::default();
+            let paintTransform = SkMatrixFromFontationsTransform(transform);
+            self.configure_sweep_paint(sweep_params, bridge_stops, extend_mode, &mut paint, Some(&paintTransform));
+            self.drawPath(&path, &paint);
+        }
+    }
+
+    // Source: src/ports/SkTypeface_fontations.cpp:1686-1690
+    fn push_layer(&mut self, compositeMode: u8) {
+        let mut paint = SkPaint::default();
+        paint.setBlendMode(ToSkBlendMode(u16::from(compositeMode)));
+        let result = unsafe { self.canvas().saveLayer_bounds(None, Some(&paint)) }.map(|_| ());
+        self.record(result);
+    }
+
+    // Source: src/ports/SkTypeface_fontations.cpp:1692-1692
+    fn pop_layer(&mut self) {
+        self.restore();
+    }
+}
+
+// Source: src/ports/SkTypeface_fontations_priv.h:125-183 and
+// src/ports/SkTypeface_fontations.cpp:1694-1759 (sk_fontations::BoundsPainter):
+// tracks transforms and clips to compute a bounding box without drawing pixels.
+struct BoundsPainter<'a> {
+    fScalerContext: &'a SkFontationsScalerContext,
+    fMatrixStack: Vec<SkMatrix>,
+    fUpem: u16,
+    fBounds: SkRect,
+}
+
+impl<'a> BoundsPainter<'a> {
+    // Source: src/ports/SkTypeface_fontations.cpp:1694-1700
+    fn new(scaler_context: &'a SkFontationsScalerContext, initialTransfom: SkMatrix, upem: u16) -> Self {
+        Self {
+            fScalerContext: scaler_context,
+            fMatrixStack: vec![initialTransfom],
+            fUpem: upem,
+            fBounds: SkRect::MakeEmpty(),
+        }
+    }
+
+    // Source: src/ports/SkTypeface_fontations.cpp:1702-1702
+    fn getBoundingBox(&self) -> SkRect {
+        self.fBounds
+    }
+
+    fn top(&self) -> &SkMatrix {
+        self.fMatrixStack.last().expect("BoundsPainter keeps its initial transform")
+    }
+}
+
+impl ColorPainterWrapper for BoundsPainter<'_> {
+    // Source: src/ports/SkTypeface_fontations_priv.h:136-136
+    fn is_bounds_mode(&mut self) -> bool {
+        true
+    }
+
+    // Source: src/ports/SkTypeface_fontations.cpp:1705-1709
+    fn push_transform(&mut self, transform_arg: &FfiTransform) {
+        let mut newTop = self.top().clone();
+        newTop.preConcat(&SkMatrixFromFontationsTransform(transform_arg));
+        self.fMatrixStack.push(newTop);
+    }
+
+    // Source: src/ports/SkTypeface_fontations.cpp:1710-1712
+    fn pop_transform(&mut self) {
+        self.fMatrixStack.pop();
+    }
+
+    // Source: src/ports/SkTypeface_fontations.cpp:1714-1723
+    fn push_clip_glyph(&mut self, glyph_id: u16) {
+        let mut scalerMetrics = BridgeScalerMetrics::default();
+        if let Some(path) = self.fScalerContext.generatePathForGlyphId(
+            glyph_id,
+            f32::from(self.fUpem),
+            &fontations_ffi::no_hinting_instance(),
+            &mut scalerMetrics,
+        ) {
+            if let Some(newpath) = path.tryMakeTransform(self.top()) {
+                let bounds = *newpath.getBounds();
+                self.fBounds.join(&bounds);
+            }
+        }
+    }
+
+    // Source: src/ports/SkTypeface_fontations.cpp:1725-1728
+    fn push_clip_rectangle(&mut self, x_min: f32, y_min: f32, x_max: f32, y_max: f32) {
+        let clipRect = SkRect::MakeLTRB(x_min, -y_min, x_max, -y_max);
+        let mapped = self.top().mapRect_value(&clipRect);
+        self.fBounds.join(&mapped);
+    }
+
+    // Source: src/ports/SkTypeface_fontations_priv.h:141-156 (empty overrides)
+    fn pop_clip(&mut self) {}
+    fn fill_solid(&mut self, _palette_index: u16, _alpha: f32) {}
+    fn fill_radial(&mut self, _: &FillRadialParams, _: &mut BridgeColorStops<'_>, _: u8) {}
+    fn fill_linear(&mut self, _: &FillLinearParams, _: &mut BridgeColorStops<'_>, _: u8) {}
+    fn fill_sweep(&mut self, _: &FillSweepParams, _: &mut BridgeColorStops<'_>, _: u8) {}
+    fn push_layer(&mut self, _: u8) {}
+    fn pop_layer(&mut self) {}
+
+    // Source: src/ports/SkTypeface_fontations.cpp:1730-1759: stubs for the
+    // optimized calls forward to push_clip_glyph(), as only the bounds matter.
+    fn fill_glyph_solid(&mut self, glyph_id: u16, _: u16, _: f32) {
+        self.push_clip_glyph(glyph_id);
+        self.pop_clip();
+    }
+    fn fill_glyph_radial(
+        &mut self,
+        glyph_id: u16,
+        _: &FfiTransform,
+        _: &FillRadialParams,
+        _: &mut BridgeColorStops<'_>,
+        _: u8,
+    ) {
+        self.push_clip_glyph(glyph_id);
+        self.pop_clip();
+    }
+    fn fill_glyph_linear(
+        &mut self,
+        glyph_id: u16,
+        _: &FfiTransform,
+        _: &FillLinearParams,
+        _: &mut BridgeColorStops<'_>,
+        _: u8,
+    ) {
+        self.push_clip_glyph(glyph_id);
+        self.pop_clip();
+    }
+    fn fill_glyph_sweep(
+        &mut self,
+        glyph_id: u16,
+        _: &FfiTransform,
+        _: &FillSweepParams,
+        _: &mut BridgeColorStops<'_>,
+        _: u8,
+    ) {
+        self.push_clip_glyph(glyph_id);
+        self.pop_clip();
+    }
 }
 
 impl crate::src::core::SkScalerContext::SkScalerContextVirtual for SkFontationsScalerContext {
@@ -842,8 +1735,9 @@ impl crate::src::core::SkScalerContext::SkScalerContextVirtual for SkFontationsS
         &mut self.fBase
     }
 
-    // Source: src/ports/SkTypeface_fontations.cpp:527-720 (outline branch; the
-    // COLR and bitmap branches await colr.rs/bitmap.rs).
+    // Source: src/ports/SkTypeface_fontations.cpp:527-720 (outline and COLR
+    // branches; the embedded-bitmap branch awaits bitmap.rs, so has_bitmap_glyph
+    // stays false).
     unsafe fn generateMetrics(
         &mut self,
         glyph: &SkGlyph,
@@ -851,10 +1745,22 @@ impl crate::src::core::SkScalerContext::SkScalerContextVirtual for SkFontationsS
     ) -> GlyphMetrics {
         let mut mx = GlyphMetrics::new(glyph.maskFormat());
 
-        // Local overrides for color fonts etc. may alter the request for linear metrics.
-        let doLinearMetrics = self.fDoLinearMetrics;
-
         let real = self.real();
+        let mut has_colrv1_glyph = false;
+        let mut has_colrv0_glyph = false;
+        if fontations_ffi::has_any_color_table(real.getBridgeFontRef()) {
+            has_colrv1_glyph = fontations_ffi::has_colrv1_glyph(real.getBridgeFontRef(), glyph.getGlyphID());
+            has_colrv0_glyph = fontations_ffi::has_colrv0_glyph(real.getBridgeFontRef(), glyph.getGlyphID());
+        }
+
+        // Local overrides for color fonts etc. may alter the request for linear metrics.
+        let mut doLinearMetrics = self.fDoLinearMetrics;
+
+        if has_colrv0_glyph || has_colrv1_glyph {
+            // We prefer color vector glyphs, and hinting is disabled for those.
+            doLinearMetrics = true;
+        }
+
         let mut x_advance = fontations_ffi::unhinted_advance_width_or_zero(
             real.getBridgeFontRef(),
             self.fScale.fY,
@@ -881,21 +1787,99 @@ impl crate::src::core::SkScalerContext::SkScalerContextVirtual for SkFontationsS
         }
         mx.advance = self.fRemainingMatrix.mapPoint(SkPoint::make(x_advance, 0.0));
 
-        mx.extraBits = ScalerContextBits::PATH;
-        mx.computeFromPath = true;
+        if has_colrv1_glyph || has_colrv0_glyph {
+            mx.extraBits = if has_colrv1_glyph { ScalerContextBits::COLRv1 } else { ScalerContextBits::COLRv0 };
+            mx.maskFormat = Format::kARGB32_Format;
+            mx.neverRequestPath = true;
+
+            let mut clipBox = ClipBox::default();
+            if has_colrv1_glyph
+                && fontations_ffi::get_colrv1_clip_box(
+                    real.getBridgeFontRef(),
+                    real.getBridgeNormalizedCoords(),
+                    glyph.getGlyphID(),
+                    self.fScale.fY,
+                    &mut clipBox,
+                )
+            {
+                // Flip y.
+                let mut boundsRect = SkRect::MakeLTRB(clipBox.x_min, -clipBox.y_max, clipBox.x_max, -clipBox.y_min);
+
+                if !self.fRemainingMatrix.isIdentity() {
+                    boundsRect = self.fRemainingMatrix.mapRect_value(&boundsRect);
+                }
+
+                boundsRect.roundOutRectTo(&mut mx.bounds);
+            } else {
+                let upem = fontations_ffi::units_per_em_or_zero(real.getBridgeFontRef());
+                if upem == 0 {
+                    mx.bounds = SkRect::MakeEmpty();
+                } else {
+                    let mut fullTransform = self.fBase.getRec().get_single_matrix();
+                    fullTransform.preScale(1.0 / f32::from(upem), 1.0 / f32::from(upem));
+
+                    let mut boundsPainter = BoundsPainter::new(&*self, fullTransform, upem);
+                    let result = fontations_ffi::draw_colr_glyph(
+                        real.getBridgeFontRef(),
+                        real.getBridgeNormalizedCoords(),
+                        glyph.getGlyphID(),
+                        &mut boundsPainter,
+                    );
+                    if result {
+                        boundsPainter.getBoundingBox().roundOutRectTo(&mut mx.bounds);
+                    } else {
+                        mx.bounds = SkRect::MakeEmpty();
+                    }
+                }
+            }
+        } else {
+            mx.extraBits = ScalerContextBits::PATH;
+            mx.computeFromPath = true;
+        }
         mx
     }
 
-    // Source: src/ports/SkTypeface_fontations.cpp:802-829
+    // Source: src/ports/SkTypeface_fontations.cpp:802-829 (the BITMAP branch
+    // awaits bitmap.rs; generateMetrics never assigns it).
     unsafe fn generateImage(&mut self, glyph: &SkGlyph, imageBuffer: *mut c_void) {
         let format = glyph.extraBits();
         if format == ScalerContextBits::PATH {
             let _ = unsafe { self.fBase.generateImageFromPath(glyph, imageBuffer) };
+        } else if format == ScalerContextBits::COLRv1 || format == ScalerContextBits::COLRv0 {
+            debug_assert!(glyph.maskFormat() == Format::kARGB32_Format);
+            // SkBitmap::installPixels(N32 premul, imageBuffer, rowBytes) + SkCanvas(dstBitmap).
+            let Some(mut canvas) = (unsafe {
+                SkCanvas::MakeRasterDirectN32(glyph.width(), glyph.height(), imageBuffer.cast(), glyph.rowBytes())
+            }) else {
+                return;
+            };
+            let raw = unsafe { NonNull::from(canvas.as_mut().get_unchecked_mut()) };
+            let clear = if kSkShowTextBlitCoverage { 0x33FF0000 } else { 0 /* SK_ColorTRANSPARENT */ };
+            if unsafe { SkCanvas::clear_raw(raw, clear) }.is_err() {
+                return;
+            }
+            unsafe { canvas.as_mut().translate(-glyph.left() as f32, -glyph.top() as f32) };
+
+            let _ = unsafe { self.drawCOLRGlyph(glyph.getGlyphID(), self.fBase.getRec().fForegroundColor, raw) };
         } else {
-            // COLRv0/COLRv1 and BITMAP are never assigned until colr.rs/bitmap.rs are mapped.
-            let _ = kSkShowTextBlitCoverage;
             panic!("Bad format");
         }
+    }
+
+    // Source: src/ports/SkTypeface_fontations.cpp:875-904
+    unsafe fn generateDrawable(&mut self, glyph: &SkGlyph) -> sk_sp<dyn SkDrawable> {
+        let format = glyph.extraBits();
+        if format == ScalerContextBits::COLRv1 || format == ScalerContextBits::COLRv0 {
+            let owner: Box<dyn SkDrawable> = Box::new(ColrGlyphDrawable {
+                fSelf: NonNull::from(&*self),
+                fGlyphId: glyph.getGlyphID(),
+                fGlyphRect: glyph.rect(),
+                inherited: SkDrawableState::new(),
+                fRefCnt: SkRefCnt::new(),
+            });
+            return unsafe { sk_sp::from_raw(Box::into_raw(owner)) };
+        }
+        sk_sp::default()
     }
 
     // Source: src/ports/SkTypeface_fontations.cpp:845-851
