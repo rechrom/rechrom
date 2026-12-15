@@ -253,6 +253,25 @@ pub(super) fn client_rects(node: &LayoutNode<'_>) -> Vec<LayoutRect> {
                 ));
             }
         }
+    } else if node.object.IsBR() {
+        // Element::ClientQuads (element.cc:3366-3369 at 6c1d401f): a <br>'s
+        // LayoutBR answers its AbsoluteQuads like a box model object, and
+        // GetClientRectsNoAdjustment takes each quad's bounding box.
+        let mut quads = Vec::new();
+        node.object.AbsoluteQuads(
+            &mut quads,
+            crate::internal::map_coordinates_flags::MapCoordinatesFlags::default(),
+            crate::internal::layout_object::BoxQuadType::kBorder,
+        );
+        rects.extend(quads.into_iter().map(|quad| {
+            let rect = quad.BoundingBox();
+            LayoutRect {
+                x: rect.x() as f64,
+                y: rect.y() as f64,
+                width: rect.width() as f64,
+                height: rect.height() as f64,
+            }
+        }));
     }
     trace.set("rects", rects.len() as f64);
     rects

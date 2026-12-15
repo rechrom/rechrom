@@ -1022,6 +1022,17 @@ impl DocumentStyleEngine {
                                 &mut builder,
                             );
                         }
+                        // cpp: StyleAdjuster::AdjustComputedStyle -> Element::AdjustStyle
+                        // (style_adjuster.cc:1455-1457) -> HTMLButtonElement::AdjustStyle
+                        // (html_button_element.cc:75-79): a button keeps its content
+                        // baseline whatever its overflow, and synthesizes one from the
+                        // content box.
+                        if node.IsElement("button", DOMNamespace::kHTML) {
+                            builder.SetShouldIgnoreOverflowPropertyForInlineBlockBaseline();
+                            builder.SetInlineBlockBaselineEdge(
+                                style_values::EInlineBlockBaselineEdge::kContentBox,
+                            );
+                        }
                         let ordinary_style =
                             Persistent::from_ptr(builder.TakeStyle() as *mut ComputedStyle);
                         let originating_style = unsafe { &*ordinary_style.Get() };
