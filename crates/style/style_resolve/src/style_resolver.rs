@@ -1153,6 +1153,20 @@ impl<'d> StyleResolver<'d> {
             .is_some_and(|root| self.document.Node(element).Parent() == Some(root))
     }
 
+    // cpp: style_adjuster.cc:376-386 IsAtMediaUAShadowBoundary: the element's
+    // parent is a ShadowRoot whose host is an HTMLMediaElement.
+    fn IsAtMediaUAShadowBoundary(&self, element: usize) -> bool {
+        self.IsAtShadowBoundary(element)
+            && self
+                .document
+                .ContainingShadowRoot(element)
+                .and_then(|root| self.document.ShadowHost(root))
+                .is_some_and(|host| {
+                    let host = self.document.Node(host);
+                    host.IsHTMLElement("video") || host.IsHTMLElement("audio")
+                })
+    }
+
     // cpp: Element::HasCustomStyleCallbacks. SVGElement, HTMLFormControlElement,
     // HTMLFrameOwnerElement, HTMLPlugInElement and the specialized HTML
     // constructors set this bit; UA implementation elements and image failure
@@ -1941,6 +1955,28 @@ impl<'d> StyleResolver<'d> {
             || state.builder.OverflowY() != style_values::EOverflow::kVisible
         {
             crate::style_adjuster::AdjustOverflow(&mut state.builder);
+        }
+        // style_adjuster.cc:1291-1298: text decorations propagate to every
+        // in-flow descendant through BaseTextDecorationData, which takes the
+        // layout parent's applied decorations unless
+        // StopPropagateTextDecorations (style_adjuster.cc:394-400) holds;
+        // highlight pseudos propagate decorations with inheritance only.
+        // InlinePaintContext and AppliedTextDecorations read this chain.
+        let stop_propagation = state.builder.IsAtomicInlineDisplayType()
+            || element_if_not_pseudo.is_some_and(|element| self.IsAtMediaUAShadowBoundary(element))
+            || state.builder.IsFloating()
+            || state.builder.HasOutOfFlowPosition()
+            || element_if_not_pseudo.is_some_and(|element| {
+                self.document.Node(element).IsElement("svg", DOMNamespace::kSVG)
+                    && crate::svg_presentation_attributes::IsOutermostSVG(self.document, element)
+            })
+            || state.builder.Display() == EDisplay::kRubyText;
+        if stop_propagation || state.IsForHighlight() {
+            state.builder.SetBaseTextDecorationData(foundation::Member::default());
+        } else {
+            state.builder.SetBaseTextDecorationData(foundation::Member::from_ptr(
+                StyleRef(&parent).AppliedTextDecorationData(),
+            ));
         }
         // style_adjuster.cc:1314-1321: finalize each image layer's shorter
         // longhand lists before forced colors and style publication.

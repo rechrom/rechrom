@@ -148,7 +148,7 @@ fn IsGeometryPresentationAttribute(
 // cpp: SVGElement::IsOutermostSVGSVGElement. This uses the DOM parent, not
 // flat-tree attachment: an SVG below foreignObject is a new outermost root,
 // while the synthetic SVG of a <use> instance remains an inner viewport.
-fn IsOutermostSVG(document: &PersistentDocument, index: usize) -> bool {
+pub(crate) fn IsOutermostSVG(document: &PersistentDocument, index: usize) -> bool {
     let Some(parent) = document.Node(index).Parent() else {
         return true;
     };
