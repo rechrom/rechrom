@@ -89,6 +89,27 @@ fn DefaultForcedSystemColor(keyword: CSSValueID, scheme: ColorScheme) -> Option<
     Some(foundation::Color::FromRGBA32(rgba))
 }
 
+/// LayoutTheme::FocusRingColor (layout_theme.cc:907-916). With
+/// FocusRingRespectExplicitOutlineColorInDarkMode (stable,
+/// runtime_enabled_features.json5:3183-3184) a dark used scheme gets
+/// #EEEEEE; otherwise the embedder's custom focus ring color, which Chrome's
+/// renderer preferences set per platform (chrome/browser/
+/// renderer_preferences_util.cc:118-119: #005FCC on macOS, #101010
+/// elsewhere) and WebViewImpl::SetRendererPreferences installs
+/// (web_view_impl.cc:3804-3806). Rechrom's embedding has no renderer
+/// preference channel to the theme yet, so that platform value is selected
+/// here, as Chrome selects it.
+pub fn FocusRingColor(scheme: ColorScheme) -> foundation::Color {
+    if scheme == ColorScheme::kDark {
+        return foundation::Color::FromRGBA32(0xFFEEEEEE);
+    }
+    if cfg!(target_os = "macos") {
+        foundation::Color::FromRGBA32(0xFF005FCC)
+    } else {
+        foundation::Color::FromRGBA32(0xFF101010)
+    }
+}
+
 pub fn ResolveSystemColor(
     color: &StyleColor,
     scheme: ColorScheme,

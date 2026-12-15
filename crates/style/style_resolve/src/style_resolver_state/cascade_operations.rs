@@ -2190,6 +2190,38 @@ impl<'a> StyleResolverState<'a> {
             // document-owned decision at the cascade boundary for every color
             // slot instead of making package-local converters guess a theme.
             if let CSSValuePayload::kIdentifierClass(identifier) = value.Payload() {
+                // cpp: style_builder_converter.cc:160-186,2911-2915
+                // (ConvertStyleColor): -webkit-focus-ring-color is not a
+                // system keyword; it resolves at style building time to
+                // LayoutTheme::FocusRingColor(used_color_scheme) and is stored
+                // as a plain numeric StyleColor (for the visited slot too).
+                if identifier.0 == CSSValueID::kWebkitFocusRingColor {
+                    let used_color_scheme = state.StyleBuilder().UsedColorScheme();
+                    let color = StyleColor::from_color(crate::layout_theme::FocusRingColor(
+                        used_color_scheme,
+                    ));
+                    let mut builder = state.StyleBuilderMut();
+                    if property.PropertyID() == CSSPropertyID::kColor {
+                        builder.SetColor(&color);
+                        builder.SetColorIsInherited(false);
+                        builder.SetColorIsCurrentColor(false);
+                        return;
+                    }
+                    if property.PropertyID() == CSSPropertyID::kInternalVisitedColor {
+                        builder.SetInternalVisitedColor(&color);
+                        builder.SetInternalVisitedColorIsCurrentColor(false);
+                        return;
+                    }
+                    if crate::properties::longhand_dispatch::ApplyConvertedColor(
+                        property.PropertyID(),
+                        &mut builder,
+                        &color,
+                    )
+                    .is_ok()
+                    {
+                        return;
+                    }
+                }
                 let system_keyword = match identifier.0 {
                     CSSValueID::kWebkitLink
                         if property.PropertyID() == CSSPropertyID::kInternalVisitedColor =>

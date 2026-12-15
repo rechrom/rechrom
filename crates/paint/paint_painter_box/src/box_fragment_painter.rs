@@ -5759,6 +5759,277 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
         }
     }
 
+    /// OutlinePainter::PaintOutlineRects' focus-ring branch
+    /// (outline_painter.cc:964-981,1020-1025) with GetFocusRingCornerRadii
+    /// (764-812), PaintFocusRing (874-938), FocusRingOffset (60-75) and the
+    /// two-ring widths (40-58). The inner ring is the outline color
+    /// (FocusRingInnerColor, 862-872, with
+    /// FocusRingRespectExplicitOutlineColorInDarkMode stable); the outer ring
+    /// is white, or #101010 in a dark color scheme. Both rings are drawn
+    /// with AutoDarkMode disabled.
+    fn PaintFocusRing(
+        &self,
+        phase: PaintPhase,
+        style: &ComputedStyle,
+        outline_rects: &[PaintRect],
+        inner_color: Color,
+    ) {
+        let fragment = self
+            .node
+            .Fragment()
+            .expect("paint tree node has a fragment");
+        // Keep empty snapped rects for normal outlines, not for focus rings
+        // (outline_painter.cc:966-978).
+        let snapped: Vec<PaintRect> = outline_rects
+            .iter()
+            .map(|rect| self.PixelSnappedRect(rect))
+            .filter(|rect| rect.width > 0.0 && rect.height > 0.0)
+            .collect();
+        if snapped.is_empty() {
+            return;
+        }
+        let zoom = style.EffectiveZoom();
+        let stroke_width = FocusRingStrokeWidth(zoom);
+        let outer_ring_width = stroke_width / 3.0 * 2.0;
+        let inner_ring_width = stroke_width / 3.0;
+        // FocusRingOffset (outline_painter.cc:60-75); info.offset is the
+        // style's outline-offset (LayoutObject::OutlineInfo::GetFromStyle).
+        let max_inside_border_width = (zoom.floor()).max(1.0);
+        let mut offset = *style.OutlineOffset() as i32;
+        let min_border_width = style
+            .BorderTopWidth()
+            .min(style.BorderBottomWidth())
+            .min(style.BorderLeftWidth())
+            .min(style.BorderRightWidth());
+        if min_border_width as f32 >= max_inside_border_width {
+            offset = (offset as f32 - max_inside_border_width) as i32;
+        }
+        let radii = self.FocusRingCornerRadii(style, outline_rects[0], stroke_width);
+        let outer_color = if style.DarkColorScheme() {
+            Color {
+                red: 16.0 / 255.0,
+                green: 16.0 / 255.0,
+                blue: 16.0 / 255.0,
+                alpha: 1.0,
+            }
+        } else {
+            Color {
+                red: 1.0,
+                green: 1.0,
+                blue: 1.0,
+                alpha: 1.0,
+            }
+        };
+        let outer_offset = offset + inner_ring_width.ceil() as i32;
+        // visual_rect: the united rect outset by OutlineOutsetExtent
+        // (outline_painter.cc:980-981,1058-1068).
+        let extent = (outer_offset as f64 + outer_ring_width).max(0.0);
+        let mut united = snapped[0];
+        for rect in &snapped[1..] {
+            united = UnionRects(&[united, *rect]);
+        }
+        let visual = PaintRect {
+            x: united.x - extent,
+            y: united.y - extent,
+            width: united.width + 2.0 * extent,
+            height: united.height + 2.0 * extent,
+        };
+        if !self.IsVisible(&visual) {
+            return;
+        }
+        let _drawing = DrawingRecorder::new(
+            self.context,
+            self.node,
+            DisplayItemIdType::PaintPhaseToDrawingType(phase),
+            DecorationVisualRectFor(self.node, self.fragment_data),
+        );
+        let node_id = fragment.ViewNodeId();
+        // The outer ring first, then the inner ring drawn with the outer
+        // ring's width over it so no gap or AA seam shows (cc:929-937).
+        self.PaintSingleFocusRing(phase, node_id, &snapped, outer_ring_width, outer_offset, &radii, outer_color);
+        self.PaintSingleFocusRing(phase, node_id, &snapped, outer_ring_width, offset, &radii, inner_color);
+    }
+
+    /// GetFocusRingCornerRadii (outline_painter.cc:764-812).
+    fn FocusRingCornerRadii(
+        &self,
+        style: &ComputedStyle,
+        reference_border_rect: PaintRect,
+        stroke_width: f64,
+    ) -> PaintCornerRadii {
+        use layout_style::style::appearance::AppearanceValue;
+        let fragment = self
+            .node
+            .Fragment()
+            .expect("paint tree node has a fragment");
+        // DefaultFocusRingCornerRadius: the focus ring stroke width.
+        let default_radius = stroke_width;
+        if style.HasBorderRadius()
+            && ((style.HasEffectiveAppearance() && style.HasBaseEffectiveAppearance())
+                || style.HasAuthorBorderRadius())
+        {
+            // ComputeCornerRadii (cc:205-212): the border radii outset by the
+            // outline offset, then SetMinimumRadius(default).
+            let offset = *style.OutlineOffset() as f64;
+            let border_radii = ResolveCornerRadiiForStyle(
+                style,
+                &fragment.BorderSides(),
+                Size {
+                    width: reference_border_rect.width,
+                    height: reference_border_rect.height,
+                },
+                Edges::default(),
+            );
+            let mut radii = ExpandCornerRadiiAxes(
+                border_radii,
+                offset,
+                offset,
+                Size {
+                    width: (reference_border_rect.width + 2.0 * offset).max(0.0),
+                    height: (reference_border_rect.height + 2.0 * offset).max(0.0),
+                },
+            );
+            for corner in [
+                &mut radii.top_left,
+                &mut radii.top_right,
+                &mut radii.bottom_right,
+                &mut radii.bottom_left,
+            ] {
+                corner.x = corner.x.max(default_radius);
+                corner.y = corner.y.max(default_radius);
+            }
+            return radii;
+        }
+        if !style.HasAuthorBorder() && style.HasEffectiveAppearance() {
+            // NativeThemeBase::GetBorderRadiusForPart (native_theme_base.cc:
+            // 115-129) through NativeTheme::AdjustBorderRadiusByZoom
+            // (native_theme.cc:193-199).
+            let zoom = style.EffectiveZoom() as f64;
+            let radius = match style.EffectiveAppearance() {
+                AppearanceValue::kCheckbox
+                | AppearanceValue::kPushButton
+                | AppearanceValue::kSquareButton
+                | AppearanceValue::kButton
+                | AppearanceValue::kTextField
+                | AppearanceValue::kTextArea
+                | AppearanceValue::kSearchField => Some((2.0 * zoom).floor().max(1.0)),
+                AppearanceValue::kRadio => Some(
+                    reference_border_rect
+                        .width
+                        .max(reference_border_rect.height)
+                        * 0.5,
+                ),
+                _ => None,
+            };
+            if let Some(radius) = radius {
+                return paint_artifact::contoured_border_geometry::UniformCornerRadii(radius);
+            }
+        }
+        paint_artifact::contoured_border_geometry::UniformCornerRadii(default_radius)
+    }
+
+    /// PaintSingleFocusRing (outline_painter.cc:814-860) with
+    /// GraphicsContext::DrawFocusRingRect / DrawFocusRingPath and
+    /// DrawPlatformFocusRing (platform_focus_ring.cc:14-42): an
+    /// anti-aliased stroke of the right-angle outline region
+    /// (ComputeRightAnglePath, cc:85-102).
+    #[allow(clippy::too_many_arguments)]
+    fn PaintSingleFocusRing(
+        &self,
+        phase: PaintPhase,
+        node_id: u64,
+        rects: &[PaintRect],
+        width: f64,
+        offset: i32,
+        radii: &PaintCornerRadii,
+        color: Color,
+    ) {
+        // AdjustedOutlineOffset (cc:80-83): a negative offset never shrinks
+        // a rect below half its size in each direction.
+        let outset_rects: Vec<PaintRect> = rects
+            .iter()
+            .map(|rect| {
+                let vertical = offset.max(-(rect.height as i32) / 2) as f64;
+                let horizontal = offset.max(-(rect.width as i32) / 2) as f64;
+                PaintRect {
+                    x: rect.x - horizontal,
+                    y: rect.y - vertical,
+                    width: rect.width + 2.0 * horizontal,
+                    height: rect.height + 2.0 * vertical,
+                }
+            })
+            .filter(|rect| rect.width > 0.0 && rect.height > 0.0)
+            .collect();
+        if outset_rects.is_empty() {
+            return;
+        }
+        let bounds = UnionRects(&outset_rects);
+        let stroke_bounds = PaintRect {
+            x: bounds.x - width,
+            y: bounds.y - width,
+            width: bounds.width + 2.0 * width,
+            height: bounds.height + 2.0 * width,
+        };
+        // SkPath::isRect on the region boundary: one rect covers the union.
+        let is_rect = outset_rects.iter().any(|rect| *rect == bounds);
+        let (path, corner_radius) = if is_rect {
+            // DrawFocusRingRect(SkRRect(FloatRoundedRect(rect, radii))):
+            // SkRRect scales radii that do not fit the rect.
+            let mut radii = *radii;
+            let mut scale: f64 = 1.0;
+            for (sum, side) in [
+                (radii.top_left.x + radii.top_right.x, bounds.width),
+                (radii.bottom_left.x + radii.bottom_right.x, bounds.width),
+                (radii.top_left.y + radii.bottom_left.y, bounds.height),
+                (radii.top_right.y + radii.bottom_right.y, bounds.height),
+            ] {
+                if sum > side && sum > 0.0 {
+                    scale = scale.min(side / sum);
+                }
+            }
+            if scale < 1.0 {
+                for corner in [
+                    &mut radii.top_left,
+                    &mut radii.top_right,
+                    &mut radii.bottom_right,
+                    &mut radii.bottom_left,
+                ] {
+                    corner.x *= scale;
+                    corner.y *= scale;
+                }
+            }
+            (
+                paint_artifact::contoured_border_geometry::ConicRoundedRectPath(&bounds, &radii),
+                0.0,
+            )
+        } else {
+            // DrawFocusRingPath(path, color, width, corner_radius): the
+            // uniform radius becomes the platform corner path effect.
+            // Non-uniform radii (AddCornerRadiiToPath) use the top-left one.
+            let mut path = Vec::new();
+            AppendUnionBoundary(&outset_rects, &mut path);
+            (path, radii.top_left.x)
+        };
+        if path.is_empty() {
+            return;
+        }
+        self.context.borrow_mut().Append(
+            DisplayItem {
+                r#type: DisplayItemType::kStrokePath,
+                phase,
+                node_id,
+                rect: stroke_bounds,
+                path,
+                color,
+                stroke_width: width,
+                corner_radius,
+                antialias: true,
+                ..Default::default()
+            },
+            self.node,
+        );
+    }
+
     // Source: core/paint/image_painter.cc:66-115 and
     // core/html/html_area_element.cc:111-191.
     fn PaintAreaElementFocusRing(&self) {
@@ -6325,11 +6596,13 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
         // (box_fragment_painter.cc:953-957). Without a focus ring or a
         // painted CSS outline nothing below records, so the outline colour
         // and the exported self-outline rects are not read.
+        // outline-style: auto (stored as dotted plus OutlineStyleIsAuto,
+        // css_identifier_value_mappings.h:96-110) is a focus ring, painted
+        // only by OutlinePainter::PaintOutlineRects' PaintFocusRing branch
+        // (outline_painter.cc:1020-1025), never as a dotted CSS outline.
+        let outline_is_auto = style.OutlineStyleIsAuto() && style.HasOutline();
         if !self.node.paints_outline()
-            || (!fragment
-                .paint
-                .FormControl()
-                .is_some_and(|control| control.auto_focus_ring)
+            || (!outline_is_auto
                 && !(css_outline_width > 0.0
                     && css_outline_color.alpha > 0.0
                     && outline_style != BorderLineStyle::kNone))
@@ -6370,16 +6643,16 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
         let outline_offset = self_outline
             .map(|outline| outline.offset)
             .unwrap_or_else(|| css_outline_offset);
-        let auto_outline = fragment
-            .paint
-            .FormControl()
-            .is_some_and(|control| control.auto_focus_ring);
+        if outline_is_auto {
+            self.PaintFocusRing(phase, style, outline_rects, css_outline_color);
+            return;
+        }
         let has_css_outline = self.node.paints_outline()
             && !exact_outline_is_empty
             && css_outline_width > 0.0
             && css_outline_color.alpha > 0.0
             && outline_style != BorderLineStyle::kNone;
-        let has_outline = self.node.paints_outline() && (auto_outline || has_css_outline);
+        let has_outline = has_css_outline;
         // OutlinePainter::PaintOutlineRects has a single phase recorder for
         // the united outline, including outlines of multiline inline boxes.
         // Official core/paint/outline_painter.cc:998.
@@ -6391,45 +6664,6 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                 DecorationVisualRectFor(self.node, self.fragment_data),
             )
         });
-        if self.node.paints_outline()
-            && fragment
-                .paint
-                .FormControl()
-                .is_some_and(|control| control.auto_focus_ring)
-        {
-            let source = PaintRect {
-                x: self.PaintOffset().x,
-                y: self.PaintOffset().y,
-                width: fragment.ViewSize().width,
-                height: fragment.ViewSize().height,
-            };
-            if source.width >= 2.0 && source.height >= 2.0 && self.IsVisible(&source) {
-                self.context.borrow_mut().Append(
-                    DisplayItem {
-                        r#type: DisplayItemType::kStrokeRect,
-                        phase,
-                        node_id: fragment.ViewNodeId(),
-                        rect: PaintRect {
-                            x: source.x + 1.0,
-                            y: source.y + 1.0,
-                            width: source.width - 2.0,
-                            height: source.height - 2.0,
-                        },
-                        color: Color {
-                            red: 0.0,
-                            green: 95.0 / 255.0,
-                            blue: 204.0 / 255.0,
-                            alpha: 1.0,
-                        },
-                        line_style: BorderLineStyle::kSolid,
-                        stroke_width: 2.0,
-                        antialias: false,
-                        ..Default::default()
-                    },
-                    self.node,
-                );
-            }
-        }
         if !has_css_outline {
             return;
         }
