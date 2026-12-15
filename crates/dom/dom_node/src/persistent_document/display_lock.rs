@@ -611,6 +611,17 @@ impl PersistentDocument {
             }
         }
     }
+    /// Document::View() gaining or losing its frame's LocalFrameView, which
+    /// DisplayLockContext::ConnectedToView reads (display_lock_context.cc:
+    /// 1098-1100). Without a view no context marks style, layout or
+    /// pre-paint dirty, not even inside a forced update scope.
+    pub fn SetDisplayLockDocumentHasView(&mut self, has_view: bool) {
+        let inputs = DisplayLockLifecycleInputs {
+            has_view,
+            ..self.display_lock_document_state.borrow().inputs
+        };
+        self.SetDisplayLockLifecycleInputs(inputs);
+    }
     pub fn StartForcedActivatableDisplayLocks(&mut self) {
         let state = self.display_lock_document_state.get_mut();
         state.forced_activatable_count = state
