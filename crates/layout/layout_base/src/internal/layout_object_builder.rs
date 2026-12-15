@@ -532,6 +532,19 @@ impl LayoutObjectTree {
         // over the content's StyleImage; its natural size follows that image
         // (LayoutImage::ImageChanged -> UpdateNaturalSizeIfNeeded, then
         // LayoutReplaced::NaturalSizeChanged when it changed).
+        // ImageContentData::CreateLayoutObject (content_data.cc:84-95) gives
+        // the generated LayoutImage SetPseudoElementStyle(owner): a style
+        // inheriting from the ::before/::after/::marker box, not the box's
+        // own, so the box's margins, borders and sizes are not applied to
+        // the image again. A generated (gradient/paint) image fills the box.
+        // (A display:contents pseudo has no box of its own; its content keeps
+        // the pseudo style it was created with.)
+        if !list_marker_image && std::ptr::eq(parent.StyleRef(), style) {
+            let match_parent_size = unsafe { style_image.as_ref() }
+                .is_some_and(|style_image| style_image.IsGeneratedImage());
+            unsafe { &mut *object }
+                .SetPseudoElementStyleWithMatchParentSize(parent, match_parent_size);
+        }
         let image = DynamicTo::<crate::internal::layout_replaced::LayoutInputReplaced>(object);
         if !image.is_null()
             && !style_image.is_null()
