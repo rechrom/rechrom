@@ -136,6 +136,7 @@ pub(crate) fn LiveScrollbarPaintAxis(
         painted_thumb_width: area.ScrollbarPaintedThumbWidth(scrollbar),
         track_color,
         thumb_color,
+        is_opaque: scrollbar.IsOpaque(),
         back_button_color,
         forward_button_color,
         track_offset: Offset {

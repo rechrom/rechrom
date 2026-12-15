@@ -45,6 +45,10 @@ pub struct ScrollbarDisplayItemData {
     /// paints (ScrollbarThemeAura/Fluent PaintTrackBackground through the
     /// web theme engine's scrollbar track part).
     pub track_color: Color,
+    /// Scrollbar::IsOpaque (scrollbar.cc), read from the live Scrollbar
+    /// through ScrollbarLayerDelegate::IsOpaque: non-overlay, and the
+    /// `scrollbar-color` track, if any, opaque.
+    pub is_opaque: bool,
     pub painted_opacity: f32,
     pub painted_thumb_width: i32,
     pub is_solid_color: bool,
@@ -91,10 +95,9 @@ impl RecordedDisplayItem {
         self.ScrollbarData().needs_update_display
     }
 
-    // Source: scrollbar_display_item.cc:110-114.
+    // Source: scrollbar_display_item.cc:110-114 (data_->scrollbar_->IsOpaque()).
     pub fn IsOpaque(&self) -> bool {
-        let data = self.ScrollbarData();
-        !data.overlay && data.thumb_color.alpha >= 1.0
+        self.ScrollbarData().is_opaque
     }
 
     // Source: scrollbar_display_item.cc:116-125. The source compares retained
@@ -173,6 +176,7 @@ mod tests {
                 blue: 0.9,
                 alpha: 1.0,
             },
+            is_opaque: true,
             painted_opacity: 1.0,
             painted_thumb_width: 0,
             is_solid_color: false,

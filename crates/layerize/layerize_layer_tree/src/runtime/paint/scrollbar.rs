@@ -43,6 +43,8 @@ pub struct Scrollbar {
     uses_fluent_scrollbars: bool,
     thumb_color: Color4f,
     track_color: Color4f,
+    /// ScrollbarLayerDelegate::IsOpaque -> Scrollbar::IsOpaque.
+    is_opaque: bool,
     painted_opacity: f32,
     painted_thumb_width: i32,
     is_solid_color: bool,
@@ -92,6 +94,7 @@ impl Scrollbar {
                 blue: value.track_color.blue,
                 alpha: value.track_color.alpha,
             },
+            is_opaque: value.is_opaque,
             painted_opacity: value.painted_opacity,
             painted_thumb_width: value.painted_thumb_width,
             is_solid_color: value.is_solid_color,
@@ -443,8 +446,9 @@ impl ScrollbarContract<ScrollbarCanvas> for Scrollbar {
     fn JumpOnTrackClick(&self) -> bool {
         false
     }
+    // scrollbar_layer_delegate.cc IsOpaque: Scrollbar::IsOpaque.
     fn IsOpaque(&self) -> bool {
-        !self.overlay && self.thumb_color.alpha >= 1.0
+        self.is_opaque
     }
     fn MinimumThumbLength(&self) -> i32 {
         self.minimum_thumb_length

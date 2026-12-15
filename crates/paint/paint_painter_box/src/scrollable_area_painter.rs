@@ -350,6 +350,7 @@ impl<'n, 'f, 'c, 'o> ScrollableAreaPainter<'n, 'f, 'c, 'o> {
                     },
                     thumb_color: axis.thumb_color,
                     track_color: axis.track_color,
+                    is_opaque: axis.is_opaque,
                     painted_opacity: axis.painted_opacity,
                     painted_thumb_width: axis.painted_thumb_width,
                     is_solid_color: theme.is_solid_color,

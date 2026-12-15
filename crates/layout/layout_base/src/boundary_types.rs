@@ -623,6 +623,10 @@ pub struct ScrollbarPaintAxis {
     /// native_theme_fluent.cc:140-152,262-325).
     pub track_color: PaintColor,
     pub thumb_color: PaintColor,
+    /// Scrollbar::IsOpaque (scrollbar.cc): a non-overlay scrollbar whose
+    /// `scrollbar-color` track, if any, is opaque. ScrollbarDisplayItem sets
+    /// it as the cc layer's contents_opaque.
+    pub is_opaque: bool,
     /// Arrow-button background of the back (up/left) and forward
     /// (down/right) buttons (NativeThemeFluent::PaintArrowButton,
     /// native_theme_fluent.cc:225-230).
