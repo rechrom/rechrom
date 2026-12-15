@@ -139,6 +139,11 @@ impl LayerizeEngine {
         input: LayerizeUpdateInput<'_>,
     ) -> Result<LayerizeUpdateResult, LayerizeError> {
         let prepared = self.PrepareInput(input.artifact.clone())?;
+        // local_frame_view.cc:3276-3277.
+        self.pac
+            .as_mut()
+            .expect("PaintArtifactCompositor exists while the engine runs")
+            .SetLCDTextPreference(input.lcd_text_preference);
         let canvas_child_records = self.UpdatePaintArtifact(input.artifact, prepared)?;
         Ok(LayerizeUpdateResult {
             canvas_child_records,
