@@ -4118,7 +4118,12 @@ fn command_paint(item: &DrawCommand, stroke: bool) -> SkPaint {
         paint.setStyle(Style::kStroke_Style);
         paint.setStrokeWidth(item.stroke_width as f32);
         paint.setStrokeMiter(item.miter_limit as f32);
+        // StyledStrokeData::SetupPaintDashPathEffect (styled_stroke_data.cc:
+        // 152-161) gives thick dotted strokes kRound_Cap: their dashes have
+        // zero length, so a butt cap draws nothing. Box borders, outlines,
+        // table borders and theme lines carry that as `round_cap`.
         paint.setStrokeCap(match item.svg_line_cap {
+            _ if item.round_cap => Cap::kRound_Cap,
             command::SvgStrokeLineCap::kRound => Cap::kRound_Cap,
             command::SvgStrokeLineCap::kSquare => Cap::kSquare_Cap,
             command::SvgStrokeLineCap::kButt => Cap::kButt_Cap,
