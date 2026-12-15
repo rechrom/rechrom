@@ -48,20 +48,30 @@ impl MenuListPopupTheme {
             return self.cached_arrow_padding.get();
         }
         self.cached_arrow_zoom.set(zoom);
-        let original = if metrics.scrollbar_up_arrow_width_dip > 0 {
+        let padding = Self::ClampedMenuListArrowPaddingSize(zoom, metrics);
+        self.cached_arrow_padding.set(padding);
+        padding
+    }
+    // layout_theme_default.cc:91-96 LayoutThemeDefault::MenuListArrowWidthInDIP.
+    pub fn MenuListArrowWidthInDIP(metrics: MenuListNativeThemeMetrics) -> i32 {
+        if metrics.scrollbar_up_arrow_width_dip > 0 {
             metrics.scrollbar_up_arrow_width_dip
         } else {
             15
-        };
+        }
+    }
+    // layout_theme_default.cc:98-121 LayoutThemeDefault::
+    // ClampedMenuListArrowPaddingSize, without the per-theme cache (the
+    // value is a pure function of the zoom and the frame's theme metrics).
+    pub fn ClampedMenuListArrowPaddingSize(zoom: f32, metrics: MenuListNativeThemeMetrics) -> f32 {
+        let original = Self::MenuListArrowWidthInDIP(metrics);
         let scaled = (original as f32 * metrics.window_to_viewport_scale) as i32;
         let device_scale = scaled as f32 / original as f32;
-        let padding = if zoom < device_scale {
+        if zoom < device_scale {
             scaled as f32
         } else {
             original as f32 * zoom
-        };
-        self.cached_arrow_padding.set(padding);
-        padding
+        }
     }
     pub fn PopupInternalPaddingStart(&self, style: &ComputedStyle) -> i32 {
         Self::InternalPadding(style, 4)

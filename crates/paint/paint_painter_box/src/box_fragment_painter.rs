@@ -1351,22 +1351,12 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                     DecorationVisualRectFor(self.node, self.fragment_data),
                 )
             });
-            // Chromium theme ownership is a property of the control appearance,
-            // independent of whether PaintController moved the previous
-            // BoxDecorationBackground record into this artifact.
-            let theme_owns_decoration = decoration_data.HasAppearance();
+            // BoxFragmentPainter::PaintBoxDecorationBackgroundWithRect
+            // (box_fragment_painter.cc): a fieldset goes to FieldsetPainter,
+            // every other box to PaintBoxDecorationBackgroundWithRectImpl,
+            // which consults ThemePainter for a box with an appearance.
             let is_fieldset = fragment.IsFieldsetContainer();
-            if !cached_box_decoration
-                && theme_owns_decoration
-                && decoration_data.ShouldPaintShadow()
-            {
-                self.PaintBoxShadows(phase, false);
-            }
-            if !cached_box_decoration && theme_owns_decoration {
-                let painted_by_theme = (self.painters.paint_theme)(self.node, paint_info);
-                debug_assert_eq!(painted_by_theme, theme_owns_decoration);
-            }
-            if !cached_box_decoration && !theme_owns_decoration {
+            if !cached_box_decoration {
                 if is_fieldset {
                     if decoration_data.ShouldPaint() {
                         (self.painters.paint_fieldset_box_decoration_background)(
@@ -1378,12 +1368,6 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                 } else {
                     self.PaintCssBoxDecoration(paint_info, &decoration_data);
                 }
-            }
-            if !cached_box_decoration
-                && theme_owns_decoration
-                && decoration_data.ShouldPaintShadow()
-            {
-                self.PaintBoxShadows(phase, true);
             }
             // Official TablePainter::PaintBoxDecorationBackground (.cc:421)
             // paints all column backgrounds inside the table's surrounding
@@ -2145,22 +2129,41 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
             }
         }
 
-        if matches!(
-            fragment.paint.Display(),
-            Display::kTableSection
-                | Display::kTableHeaderGroup
-                | Display::kTableFooterGroup
-                | Display::kTableRow
-        ) {
-            self.PaintTablePartBackground(paint_info);
-        } else if decoration_data.ShouldPaintBackground() {
-            self.PaintBackground(paint_info, bleed_avoidance);
+        // box_fragment_painter.cc:1681-1697: ThemePainter::Paint returns
+        // false when the theme painted the control; the CSS background and
+        // the theme decorations paint only otherwise.
+        let has_appearance = decoration_data.HasAppearance();
+        let mut theme_painted =
+            has_appearance && !(self.painters.paint_theme)(self.node, paint_info);
+        if !theme_painted {
+            if matches!(
+                fragment.paint.Display(),
+                Display::kTableSection
+                    | Display::kTableHeaderGroup
+                    | Display::kTableFooterGroup
+                    | Display::kTableRow
+            ) {
+                self.PaintTablePartBackground(paint_info);
+            } else if decoration_data.ShouldPaintBackground() {
+                self.PaintBackground(paint_info, bleed_avoidance);
+            }
+            if has_appearance {
+                (self.painters.paint_theme_decorations)(self.node, paint_info);
+            }
         }
         if decoration_data.ShouldPaintShadow() {
             self.PaintBoxShadows(phase, true);
         }
+        // box_fragment_painter.cc:1719-1739: the theme tells whether the CSS
+        // border paints too.
         if decoration_data.ShouldPaintBorder() {
-            self.PaintBorder(phase, bleed_avoidance);
+            if !theme_painted {
+                theme_painted = has_appearance
+                    && !(self.painters.paint_theme_border_only)(self.node, paint_info);
+            }
+            if !theme_painted {
+                self.PaintBorder(phase, bleed_avoidance);
+            }
         }
 
         if clips_for_bleed {
