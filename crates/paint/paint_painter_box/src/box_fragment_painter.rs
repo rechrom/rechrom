@@ -1356,6 +1356,10 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
             // every other box to PaintBoxDecorationBackgroundWithRectImpl,
             // which consults ThemePainter for a box with an appearance.
             let is_fieldset = fragment.IsFieldsetContainer();
+            // Control appearance, independent of whether PaintController
+            // moved the previous BoxDecorationBackground record into this
+            // artifact; it also gates the contents-space background below.
+            let theme_owns_decoration = decoration_data.HasAppearance();
             if !cached_box_decoration {
                 if is_fieldset {
                     if decoration_data.ShouldPaint() {
