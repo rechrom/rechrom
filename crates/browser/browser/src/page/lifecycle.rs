@@ -247,6 +247,29 @@ impl Page {
         self.state.FrameTree().UpdateIntersections()
     }
 
+    /// UpdateLifecyclePhasesInternal's post-layout IntersectionObserver step
+    /// (local_frame_view.cc:2563-2584): the content-visibility: auto
+    /// activation observations are computed and delivered once layout is
+    /// clean; the first observation of a context is synchronous, so a
+    /// subtree in the viewport unlocks and style and layout run again before
+    /// the first paint. Returns whether they ran again.
+    fn RunPostLayoutIntersectionObserverSteps(&mut self) -> io::Result<bool> {
+        let mut relaid_out = false;
+        loop {
+            let needs_to_repeat_lifecycle = {
+                let _trace =
+                    browser_tracing::span("lifecycle", "Page.RunPostLayoutIntersectionObserverSteps");
+                self.state.FrameTree().RunPostLayoutIntersectionObserverSteps()?
+            };
+            if !needs_to_repeat_lifecycle {
+                return Ok(relaid_out);
+            }
+            relaid_out = true;
+            let _trace = browser_tracing::span("lifecycle", "Page.UpdateStyleAndLayout");
+            self.state.UpdateStyleAndLayoutRecursive(LayoutUpdateKind::Paint)?;
+        }
+    }
+
     /// LocalFrameView::RunResizeObserverSteps (local_frame_view.cc:
     /// 2563-2610, 2636-2639): deliver and rerun the lifecycle until nothing
     /// is delivered or the depth limit schedules the next frame.
@@ -367,6 +390,14 @@ impl Page {
                 return Ok(());
             }
         }
+        {
+            // LocalFrameView::UpdateLifecyclePhases(kPaintClean) starts with
+            // the lifecycle observers' WillStartLifecycleUpdate and the
+            // start-of-lifecycle tasks (local_frame_view.cc:2374-2396), before
+            // any phase runs.
+            let _trace = browser_tracing::span("lifecycle", "Page.WillStartLifecycleUpdate");
+            self.state.FrameTree().WillStartLifecycleUpdate();
+        }
         self.state.SnapshotCanvasPaintResources();
         // LocalFrameView::SetBaseBackgroundColor reaches Paint and the
         // local root's Layout (BaseBackgroundColor), which reject unchanged
@@ -409,12 +440,17 @@ impl Page {
         trace: &mut browser_tracing::Span,
         defer_caret_for_scroll: bool,
     ) -> io::Result<()> {
-        if self.FramesPaintClean() {
-            return self.FinishRenderingUpdate(main, None, Vec::new(), Vec::new());
-        }
-        {
+        let paint_clean = self.FramesPaintClean();
+        if !paint_clean {
             let _trace = browser_tracing::span("lifecycle", "Page.UpdateStyleAndLayout");
             self.state.UpdateStyleAndLayoutRecursive(LayoutUpdateKind::Paint)?;
+        }
+        // Every update runs the post-layout IntersectionObserver step, a
+        // clean one included (a scroll moves content-visibility: auto
+        // subtrees across the viewport margin).
+        let relaid_out = self.RunPostLayoutIntersectionObserverSteps()?;
+        if paint_clean && !relaid_out {
+            return self.FinishRenderingUpdate(main, None, Vec::new(), Vec::new());
         }
         // Layout ran since the previous rendering update: in this one, or in
         // a Document::UpdateStyleAndLayout measurement in between.
