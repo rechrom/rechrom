@@ -37,6 +37,19 @@ impl LayoutBox {
             unsafe { &mut *layer }.UpdateScrollingAfterLayout();
         }
         self.ClearNeedsLayout();
+        // layout_box.cc:1172-1178: notify the display lock that layout ran on
+        // self and, when not blocked, on the children
+        // (DisplayLockContext::DidLayoutChildren clears the blocked bits).
+        // `if (auto* context = GetDisplayLockContext()) if
+        // (!ChildLayoutBlockedByDisplayLock()) context->DidLayoutChildren();`
+        if let Some(node) = self.GetNode() {
+            if node
+                .DisplayLockContentState()
+                .is_some_and(|state| state.should_layout_children)
+            {
+                node.NotifyDisplayLockDidLayoutChildren();
+            }
+        }
         // Source: core/layout/layout_video.cc:146-150. Derived post-layout
         // invalidation follows the base fragment/overflow/layer publication.
         if self.IsVideo() {

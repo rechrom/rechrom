@@ -161,7 +161,16 @@ pub(super) struct DisplayLockContext {
     pending_clear_top_layer: bool,
     pub(super) is_details_slot_element: bool,
     is_hidden_until_found: bool,
+    /// DisplayLockContext::child_layout_was_blocked_
+    /// (display_lock_context.h:524): the last layout of the element skipped
+    /// its clean children (NotifyChildLayoutWasBlocked).
     child_layout_was_blocked: bool,
+    /// The `layout_object->NeedsLayout()` term of IsElementDirtyForLayout
+    /// (display_lock_context.cc:818-824): the element's LayoutObject was laid
+    /// out with its traversal blocked while its children were dirty, so its
+    /// child dirty bits stayed set (layout_object.h:4139-4150). Layout reports
+    /// it through the same notification; DidLayoutChildren clears it.
+    layout_object_needs_layout: bool,
 }
 impl Default for DisplayLockContext {
     fn default() -> Self {
@@ -192,6 +201,7 @@ impl Default for DisplayLockContext {
             is_details_slot_element: false,
             is_hidden_until_found: false,
             child_layout_was_blocked: false,
+            layout_object_needs_layout: false,
         }
     }
 }
@@ -571,6 +581,14 @@ impl PersistentDocument {
         if style_changed {
             self.RecordStyleChange(crate::style_state::StyleChange::Node(element));
         }
+        self.RecordDisplayLockLayoutInput(element);
+    }
+    /// The layout and paint input of a display-lock change on `element`:
+    /// its LayoutObject is marked through the next layout tree update.
+    fn RecordDisplayLockLayoutInput(&mut self, element: usize) {
+        if !self.DisplayLockEnvironment(element).connected_to_view {
+            return;
+        }
         let id = self.arena[element].id;
         self.style_state.geometry_input_nodes.insert(id);
         self.style_state.paint_style_nodes.insert(id);
@@ -750,19 +768,40 @@ impl PersistentDocument {
             .set_requested_state_scope
             && self.Lifecycle().GetState()
                 != crate::document_lifecycle::LifecycleState::InStyleRecalc;
-        let (newly_forced_style, change) = self.ChangeDisplayLock(element, |context, _| {
-            let before = context
-                .forced
-                .is_forced(DisplayLockForcedPhase::StyleAndLayoutTree);
-            context.forced.end(old);
-            context.forced.start(new);
-            !before
-                && context
-                    .forced
-                    .is_forced(DisplayLockForcedPhase::StyleAndLayoutTree)
-        });
-        if change.phases_changed {
-            self.RecordDisplayLockInputChange(element, can_dirty_style && newly_forced_style);
+        // DisplayLockContext::UpgradeForcedScope (display_lock_context.cc:
+        // 473-513): once forced, a locked element is marked so style, layout
+        // and pre-paint can reach it, but each phase only through its
+        // MarkFor*IfNeeded, which does nothing unless a previous lifecycle
+        // actually left the element dirty (blocked). A forced scope over an
+        // already updated locked subtree therefore dirties nothing.
+        let ((locked, newly_style, newly_layout, newly_prepaint), _) =
+            self.ChangeDisplayLock(element, |context, _| {
+                let before = context.forced.clone();
+                context.forced.end(old);
+                context.forced.start(new);
+                let newly = |phase: DisplayLockForcedPhase| !before.is_forced(phase) && context.forced.is_forced(phase);
+                (
+                    context.is_locked,
+                    newly(DisplayLockForcedPhase::StyleAndLayoutTree),
+                    newly(DisplayLockForcedPhase::Layout),
+                    newly(DisplayLockForcedPhase::PrePaint),
+                )
+            });
+        if !locked || !self.DisplayLockEnvironment(element).connected_to_view {
+            return;
+        }
+        if can_dirty_style && newly_style {
+            self.MarkDisplayLockForStyleRecalcIfNeeded(element);
+        }
+        if newly_layout {
+            self.MarkDisplayLockForLayoutIfNeeded(element);
+        }
+        if newly_prepaint {
+            // MarkAncestorsForPrePaintIfNeeded reads the LayoutObject's
+            // pre-paint walk flags (display_lock_context.cc:719-742), which
+            // the DOM-side context does not see; the pre-paint input stays
+            // the element's layout and paint input.
+            self.RecordDisplayLockLayoutInput(element);
         }
     }
     pub fn EndDisplayLockForcedScope(&mut self, element: usize, phase: DisplayLockForcedPhase) {
@@ -907,10 +946,92 @@ impl PersistentDocument {
             }
         }
     }
-    pub fn DidLayoutDisplayLockChildren(&mut self, element: usize) {
-        let mut context = self.EnsureDisplayLockContext(element);
-        context.child_layout_was_blocked = false;
-        context.had_lifecycle_since_unlock = true;
+    /// DisplayLockContext::DidLayoutChildren (display_lock_context.cc:
+    /// 365-374), from LayoutBox::UpdateAfterLayout when the children were
+    /// laid out. Layout calls it under its Document lease, so it changes only
+    /// the context's own cell. No scroll offset is stashed in Rechrom, so
+    /// RestoreScrollOffsetIfStashed has nothing to restore.
+    pub fn DidLayoutDisplayLockChildren(&self, element: usize) {
+        if let Some(context) = self.arena[element].display_lock_context.borrow_mut().as_mut() {
+            context.child_layout_was_blocked = false;
+            context.layout_object_needs_layout = false;
+            context.had_lifecycle_since_unlock = true;
+        }
+    }
+    /// LayoutObject::ClearNeedsLayoutWithoutPaintInvalidation's blocked
+    /// branch (layout_object.h:4139-4150): `children_need_layout` false is
+    /// DisplayLockContext::NotifyChildLayoutWasBlocked
+    /// (display_lock_context.h:200); true means the child dirty bits stayed,
+    /// so the LayoutObject still NeedsLayout().
+    pub fn NotifyDisplayLockChildLayoutWasBlocked(&self, element: usize, children_need_layout: bool) {
+        if let Some(context) = self.arena[element].display_lock_context.borrow_mut().as_mut() {
+            if children_need_layout {
+                context.layout_object_needs_layout = true;
+            } else {
+                context.child_layout_was_blocked = true;
+            }
+        }
+    }
+    /// DisplayLockContext::IsElementDirtyForStyleRecalc (display_lock_context.
+    /// cc:804-816). Rechrom's style recalc consumes every recorded change and
+    /// never stops a StyleRecalcChange at a locked element, so
+    /// `blocked_child_recalc_change_` is always empty; the element's own and
+    /// child dirty bits and the top-layer term remain.
+    fn IsDisplayLockElementDirtyForStyleRecalc(&self, element: usize) -> bool {
+        self.DirtyForStyleRecalc(element)
+            || self.style_state.child_needs_style_recalc.contains(&element)
+            || self.arena[element]
+                .display_lock_context
+                .borrow()
+                .as_ref()
+                .is_some_and(|context| context.subtree_has_top_layer)
+    }
+    /// DisplayLockContext::IsElementDirtyForLayout (display_lock_context.cc:
+    /// 818-824): the element has a LayoutObject that still NeedsLayout() or
+    /// whose child layout was blocked. No scroll offset is stashed.
+    fn IsDisplayLockElementDirtyForLayout(&self, element: usize) -> bool {
+        self.arena[element]
+            .display_lock_context
+            .borrow()
+            .as_ref()
+            .is_some_and(|context| context.child_layout_was_blocked || context.layout_object_needs_layout)
+    }
+    /// DisplayLockContext::MarkForStyleRecalcIfNeeded (display_lock_context.
+    /// cc:634-664): only an element that is dirty for style recalc is marked,
+    /// with the top-layer elements that have no computed style.
+    fn MarkDisplayLockForStyleRecalcIfNeeded(&mut self, element: usize) -> bool {
+        if !self.IsDisplayLockElementDirtyForStyleRecalc(element) {
+            return false;
+        }
+        self.RecordStyleChange(crate::style_state::StyleChange::Node(element));
+        let unstyled_top_layer: Vec<usize> = self
+            .top_layer_elements
+            .iter()
+            .filter_map(|id| self.FindNodeById(*id))
+            .filter(|&top| self.ResolvedStyleFor(top).is_none())
+            .collect();
+        for top in unstyled_top_layer {
+            self.RecordStyleChange(crate::style_state::StyleChange::Node(top));
+        }
+        true
+    }
+    /// DisplayLockContext::MarkForLayoutIfNeeded (display_lock_context.cc:
+    /// 666-717): only an element dirty for layout is marked. Chromium sets
+    /// child-needs-layout or marks the container chain on the LayoutObject;
+    /// here the Element's layout input reaches it through the next layout
+    /// tree update (LayoutMutation::UpdateFromElement), which marks the
+    /// object and its container chain. `child_layout_was_blocked_` is
+    /// consumed as Chromium consumes it; the NeedsLayout term clears when the
+    /// children are laid out (DidLayoutChildren).
+    fn MarkDisplayLockForLayoutIfNeeded(&mut self, element: usize) -> bool {
+        if !self.IsDisplayLockElementDirtyForLayout(element) {
+            return false;
+        }
+        if let Some(context) = self.arena[element].display_lock_context.borrow_mut().as_mut() {
+            context.child_layout_was_blocked = false;
+        }
+        self.RecordDisplayLockLayoutInput(element);
+        true
     }
     pub fn SetDisplayLockHiddenUntilFound(&mut self, element: usize, flag: bool) {
         if flag || self.arena[element].display_lock_context.borrow().is_some() {

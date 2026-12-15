@@ -276,6 +276,24 @@ impl<'a> LiveNode<'a> {
         }
         self.document.DisplayLockContentState(self.index)
     }
+    /// LayoutObject::ClearNeedsLayoutWithoutPaintInvalidation's blocked
+    /// branch (layout_object.h:4139-4150) on the element's
+    /// DisplayLockContext: `children_need_layout` false is
+    /// NotifyChildLayoutWasBlocked; true records that the LayoutObject still
+    /// NeedsLayout(). No-op without a context.
+    pub fn NotifyDisplayLockChildLayoutWasBlocked(self, children_need_layout: bool) {
+        if self.IsElementNode() {
+            self.document
+                .NotifyDisplayLockChildLayoutWasBlocked(self.index, children_need_layout);
+        }
+    }
+    /// LayoutBox::UpdateAfterLayout -> DisplayLockContext::DidLayoutChildren
+    /// (layout_box.cc:1172-1178). No-op without a context.
+    pub fn NotifyDisplayLockDidLayoutChildren(self) {
+        if self.IsElementNode() {
+            self.document.DidLayoutDisplayLockChildren(self.index);
+        }
+    }
 
     // Form controls, images and media (html/).
 

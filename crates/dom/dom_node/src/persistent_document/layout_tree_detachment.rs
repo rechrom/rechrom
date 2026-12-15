@@ -51,7 +51,7 @@ impl PersistentDocument {
                 || self.IsSlotSupportingAssignment(node)
         })
     }
-    fn DirtyForStyleRecalc(&self, node: usize) -> bool {
+    pub(super) fn DirtyForStyleRecalc(&self, node: usize) -> bool {
         self.style_state.all_dirty
             || self.style_state.style_recalc_dirty_nodes.contains(&node)
             || self.style_state.subtree_style_recalc_roots.contains(&node)

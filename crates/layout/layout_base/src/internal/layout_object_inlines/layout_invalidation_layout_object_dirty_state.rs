@@ -85,6 +85,16 @@ impl LayoutObject {
         if !self.ChildLayoutBlockedByDisplayLock() {
             self.SetChildNeedsFullLayout(false);
             self.SetNeedsSimplifiedLayout(false);
+        } else if let Some(node) = self.GetNode() {
+            // layout_object.h:4139-4150: the child dirty bits stay because the
+            // locked children were not laid out. With clean children the
+            // context is told child traversal was blocked
+            // (NotifyChildLayoutWasBlocked); with dirty ones this object
+            // still NeedsLayout(), which DisplayLockContext::
+            // IsElementDirtyForLayout reads (display_lock_context.cc:818-824)
+            // and the Element-owned context records for its DOM-side reader.
+            let children_dirty = self.ChildNeedsFullLayout() || self.NeedsSimplifiedLayout();
+            node.NotifyDisplayLockChildLayoutWasBlocked(children_dirty);
         }
         self.SetScrollAnchorDisablingStyleChanged(false);
         self.SetShouldSkipLayoutCache(false);
