@@ -6272,6 +6272,12 @@ impl PersistentDocument {
         // changing tree/slot identities. Page consumes only these value facts
         // after this exclusive DOM transaction releases its borrow.
         self.RecordRemovedLayoutTree(child);
+        // old_child.DetachLayoutTree() runs only outside a state-preserving
+        // atomic move (container_node.cc:1046-1049); its hover/active pointer
+        // adjustments see `child` still parented.
+        if !self.StatePreservingAtomicMoveInProgress() {
+            self.UserActionSubtreeWillBeRemoved(child);
+        }
         let previous = self.arena[child].previous_sibling;
         let next = self.arena[child].next_sibling;
         if let Some(previous) = previous {

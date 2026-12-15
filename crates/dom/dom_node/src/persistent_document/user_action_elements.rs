@@ -525,13 +525,61 @@ impl PersistentDocument {
     // Flat-tree assignment is evaluated by this DOM's existing live owner, so
     // there is no deferred/dirty slot-assignment snapshot to consult here.
     pub(super) fn UserActionElementDetached(&mut self, element: usize) {
+        self.UserActionElementDetachedFrom(element, Some(element));
+    }
+    /// PseudoElement::Dispose (pseudo_element.cc:471-501) runs the pseudo's
+    /// Element::DetachLayoutTree (element.cc:4894-4970) while it still has
+    /// its parent: HoveredElementDetached / ActiveChainNodeDetached
+    /// (document.cc:5857-5881) move a hover or active pointer naming the
+    /// pseudo to SkipDisplayNoneAncestors of it, and DidDetach clears its
+    /// flags, before SetParentNode(nullptr). The pseudo's own LayoutObject
+    /// is already gone at that point, so the skip starts at its parent
+    /// (FlatTreeTraversal::ParentElement of a PseudoElement).
+    pub(super) fn UserActionPseudoElementDisposed(&mut self, pseudo: usize) {
+        let parent = self.arena[pseudo].parent;
+        self.UserActionElementDetachedFrom(pseudo, parent);
+    }
+    /// ContainerNode::RemoveBetween (container_node.cc:1039-1048) detaches
+    /// `root`'s layout tree before unlinking it. Element::DetachLayoutTree
+    /// is children-first (element.cc:4936-4970), so each detached element of
+    /// the hover or active chain moves Document::hover_element_ /
+    /// active_element_ one SkipDisplayNoneAncestors step up while the chain
+    /// above `root` is still attached; the pointer leaves the removed subtree
+    /// at the first rendered flat-tree ancestor of `root`. Rechrom's removal
+    /// walk runs after the unlink, so the pointers are moved here first;
+    /// that walk then only clears the detached elements' flags.
+    pub(super) fn UserActionSubtreeWillBeRemoved(&mut self, root: usize) {
+        let inside = |document: &Self, element: Option<usize>| {
+            let mut current = element;
+            while let Some(index) = current {
+                if index == root {
+                    return true;
+                }
+                current = document.FlatTreeParentElement(index);
+            }
+            false
+        };
+        if !inside(&*self, self.user_action_elements.hover_element)
+            && !inside(&*self, self.user_action_elements.active_element)
+        {
+            return;
+        }
+        let outside = self.SkipDisplayNoneUserActionAncestors(self.FlatTreeParentElement(root));
+        if inside(&*self, self.user_action_elements.hover_element) {
+            self.user_action_elements.hover_element = outside;
+        }
+        if inside(&*self, self.user_action_elements.active_element) {
+            self.user_action_elements.active_element = outside;
+        }
+    }
+    fn UserActionElementDetachedFrom(&mut self, element: usize, skip_from: Option<usize>) {
         if self.user_action_elements.hover_element == Some(element) {
             self.user_action_elements.hover_element =
-                self.SkipDisplayNoneUserActionAncestors(Some(element));
+                self.SkipDisplayNoneUserActionAncestors(skip_from);
         }
         if self.user_action_elements.active_element == Some(element) {
             self.user_action_elements.active_element =
-                self.SkipDisplayNoneUserActionAncestors(Some(element));
+                self.SkipDisplayNoneUserActionAncestors(skip_from);
         }
         // Source DidDetach clears active/chain/hover/focus-within, retaining
         // dragged and focused: :-webkit-drag may itself remove the LayoutObject.
@@ -650,6 +698,35 @@ mod tests {
                 parent,
                 UserActionPseudoState::Active
             )));
+    }
+    // gov.uk's cookie button hovers through its ::before hit area; hiding the
+    // button disposes that PseudoElement, which must hand the hover pointer
+    // to its parent chain (PseudoElement::Dispose -> HoveredElementDetached)
+    // so the next hover update clears the still-rendered ancestors.
+    #[test]
+    fn disposed_hovered_pseudo_element_leaves_no_stale_ancestor_hover() {
+        use layout_style::style::computed_style_constants::PseudoId;
+        let mut document = PersistentDocument::new();
+        let root = document.Root();
+        let ancestor = element(&mut document, root, "div");
+        let button = element(&mut document, ancestor, "button");
+        let other = element(&mut document, root, "p");
+        let before = document.EnsureGeneratedPseudoElement(
+            button,
+            PseudoId::kPseudoIdBefore,
+            foundation::Persistent::default(),
+        );
+        document.UpdateHoverActiveState(false, false, Some(document.NodeHandle(before)));
+        assert!(document.IsElementHovered(before));
+        assert!(document.IsElementHovered(ancestor));
+        // Style recalc made the button display:none.
+        document.ClearResolvedStyle(button);
+        let update = document.UpdateHoverActiveState(false, false, Some(document.NodeHandle(other)));
+        assert_eq!(update.hover_element, document.ElementHandle(other));
+        for node in [before, button, ancestor] {
+            assert!(!document.IsElementHovered(node));
+        }
+        assert!(document.IsElementHovered(other));
     }
     #[test]
     fn hover_uses_assigned_slot_and_stops_at_top_layer_element() {
