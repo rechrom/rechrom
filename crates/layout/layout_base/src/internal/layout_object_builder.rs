@@ -538,8 +538,14 @@ impl LayoutObjectTree {
         // own, so the box's margins, borders and sizes are not applied to
         // the image again. A generated (gradient/paint) image fills the box.
         // (A display:contents pseudo has no box of its own; its content keeps
-        // the pseudo style it was created with.)
-        if !list_marker_image && std::ptr::eq(parent.StyleRef(), style) {
+        // the pseudo style it was created with.) The owner is recognised by
+        // its pseudo style type, not by pointer identity with `style`: the
+        // pseudo box's attached style is replaced by its font-bound copy
+        // (layout_invalidation_prepare_tree rebind_element_fonts), so a later
+        // attach transaction that recreates the image would otherwise give
+        // it the box's own margins and size (docs.rs toolbar icons, a
+        // flex-item ::before with content: url()).
+        if !list_marker_image && parent.IsPseudoElement() {
             let match_parent_size = unsafe { style_image.as_ref() }
                 .is_some_and(|style_image| style_image.IsGeneratedImage());
             unsafe { &mut *object }
