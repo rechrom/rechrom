@@ -4012,6 +4012,15 @@ impl PaintProperties {
         }
     }
 
+    /// LayoutSVGImage's paint inputs, read live from the source object
+    /// (SVGImagePainter reads its LayoutSVGImage); `None` for any other
+    /// fragment.
+    pub fn SvgImage(&self) -> Option<crate::internal::layout_input::SvgImagePaintData> {
+        self.SourceObject()
+            .and_then(crate::internal::boundary::layout_boundary::LiveSvgImage)
+            .flatten()
+    }
+
     fn SvgPaintGeometry(
         &self,
     ) -> Option<(Option<TransformMatrix>, Option<SvgViewportGeometry>, Option<FragmentPaintRect>)>

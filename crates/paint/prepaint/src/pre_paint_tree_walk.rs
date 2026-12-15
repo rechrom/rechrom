@@ -1310,6 +1310,7 @@ fn IsSvgLayoutChild(kind: NodeKind) -> bool {
             | NodeKind::kSvgTSpan
             | NodeKind::kSvgTextPath
             | NodeKind::kSvgShape
+            | NodeKind::kSvgImage
             | NodeKind::kSvgViewportContainer
     )
 }
@@ -1881,7 +1882,10 @@ pub fn ResolveChildGeometryOrigin(
     if child.paint.HasSource()
         && matches!(
             child.paint.SourceKind(),
-            NodeKind::kSvgShape | NodeKind::kSvgGroup | NodeKind::kSvgViewportContainer
+            NodeKind::kSvgShape
+                | NodeKind::kSvgImage
+                | NodeKind::kSvgGroup
+                | NodeKind::kSvgViewportContainer
         )
     {
         // ResolveFragmentGeometry adds the link offset back: zero.
@@ -3293,6 +3297,7 @@ fn IsSvgEffectChild(kind: NodeKind) -> bool {
             | NodeKind::kSvgTSpan
             | NodeKind::kSvgTextPath
             | NodeKind::kSvgShape
+            | NodeKind::kSvgImage
     )
 }
 

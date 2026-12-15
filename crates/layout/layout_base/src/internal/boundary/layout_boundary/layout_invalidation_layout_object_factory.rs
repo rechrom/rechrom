@@ -115,7 +115,8 @@ pub(crate) fn CreateLayoutObject(
         | NodeKind::kSvgInline
         | NodeKind::kSvgTSpan
         | NodeKind::kSvgTextPath
-        | NodeKind::kSvgShape => return require(factories.svg, "svg"),
+        | NodeKind::kSvgShape
+        | NodeKind::kSvgImage => return require(factories.svg, "svg"),
         _ => {}
     }
 

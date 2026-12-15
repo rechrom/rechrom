@@ -5,6 +5,7 @@ pub mod block_style;
 pub mod layout_svg_foreign_object;
 pub mod layout_svg_group;
 pub mod layout_svg_hidden_container;
+pub mod layout_svg_image;
 pub mod layout_svg_inline;
 pub mod layout_svg_inline_text;
 pub mod layout_svg_resource_clipper;

@@ -128,6 +128,9 @@ pub enum NodeKind {
     kMarquee,
     kMathTable,
     kSvgViewportContainer,
+    // SVGImageElement::CreateLayoutObject -> LayoutSVGImage
+    // (core/svg/svg_image_element.cc).
+    kSvgImage,
 }
 
 // cpp: layoutng/internal/layout_input.h:54-57
@@ -735,7 +738,8 @@ impl FrameDimension {
 // are plain paint values owned by `paint_input_types`.
 pub use paint_input_types::layout_input::{
     ObjectFit, PaintClipPathChild, PaintPathCommand, PaintPathVerb, PaintShadow,
-    SvgShapeData, SvgShapeGeometry, SvgViewBoxData, TextDecorationPaint, TextDecorationStyle,
+    SvgImagePaintData, SvgShapeData, SvgShapeGeometry, SvgViewBoxData, TextDecorationPaint,
+    TextDecorationStyle,
 };
 
 // cpp: core/svg/svg_viewport_container_element.cc (Chromium

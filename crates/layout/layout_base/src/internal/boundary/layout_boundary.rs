@@ -125,7 +125,7 @@ pub(crate) use layout_fragment_fragment_property_export::{
     LiveVideoFrameResourceId, LivePreviousBoxGeometry, LiveViewBackgroundRect,
     LivePreviousViewBackgroundRect, LiveRasterEffectOutset, LiveLogicalParentNodeId,
     LivePaintLayerOrder, LiveFormControl, LiveScrollOffset, LiveTextCombine, LiveSvgShape,
-    LiveBoxInkOverflow, LiveBoxInkOverflowAt, LiveItemInkOverflow, LiveItemInkOverflowAt,
+    LiveSvgImage, LiveBoxInkOverflow, LiveBoxInkOverflowAt, LiveItemInkOverflow, LiveItemInkOverflowAt,
     LiveTextGlyphInk, LiveBoxHitTestOverflowClip,
     LiveBoxScrolledContentOffset, LiveBoxSelfVisualOverflow,
     LiveStyleResources, LiveSvgPaintGeometry, LiveSvgTextDecorationSource,

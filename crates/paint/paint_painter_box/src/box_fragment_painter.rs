@@ -775,7 +775,7 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
         if fragment.paint.SvgShape().is_some()
             || matches!(
                 fragment.paint.SourceKind(),
-                NodeKind::kSvgGroup | NodeKind::kSvgViewportContainer
+                NodeKind::kSvgGroup | NodeKind::kSvgViewportContainer | NodeKind::kSvgImage
             )
         {
             return true;
@@ -864,7 +864,11 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
         }
         // SVGShapePainter performs its own transformed visual-bounds cull.
         // The resident NG box for a shape has no CSS box ink overflow.
-        if fragment.paint.SvgShape().is_some() {
+        // So does SVGImagePainter (svg_image_painter.cc:59-69); its resident
+        // NG box is zero-sized as well.
+        if fragment.paint.SvgShape().is_some()
+            || fragment.paint.SourceKind() == NodeKind::kSvgImage
+        {
             return true;
         }
         let Some(rect) = fragment.FilteredInkOverflowRect() else {
@@ -1503,6 +1507,11 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
         }
         if phase == PaintPhase::kForeground && is_visible && fragment.paint.SvgShape().is_some() {
             (self.painters.paint_svg_shape)(self.node, paint_info);
+        }
+        // LayoutSVGImage::Paint -> SVGImagePainter::Paint
+        // (layout_svg_image.cc:197-200).
+        if phase == PaintPhase::kForeground && is_visible && source_kind == NodeKind::kSvgImage {
+            (self.painters.paint_svg_image)(self.node, paint_info);
         }
         if matches!(
             phase,

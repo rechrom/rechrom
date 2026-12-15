@@ -157,7 +157,13 @@ pub fn CreateSVGImageDecoderWithEnvironment(
         let faces: Vec<_> = host.fonts.iter().cloned().collect();
         host.environment.clone().WithFontFaces(&faces)
     };
-    document_image::SVGImageDecoder::new(registry, &environment)
+    // The isolated page's ResourceFetcher serves its data: URLs as static
+    // data (ResourceFetcher::CreateResourceForStaticData), with the default
+    // loader's response limit (DefaultURLLoaderOptions::max_response_bytes).
+    fn StaticDataFetcher(url: &str) -> std::io::Result<(Vec<u8>, String)> {
+        loader::network::DecodeStaticDataURL(url, 64 * 1024 * 1024)
+    }
+    document_image::SVGImageDecoder::new(registry, &environment, StaticDataFetcher)
 }
 
 /// Browser-process platform-font backend service. Chromium's

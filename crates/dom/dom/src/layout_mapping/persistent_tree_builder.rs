@@ -70,6 +70,9 @@ fn ElementKind(
             // represents an unresolved or empty resource with None.
             "textPath" => NodeKind::kSvgTextPath,
             "tspan" => NodeKind::kSvgTSpan,
+            // SVGImageElement::CreateLayoutObject -> LayoutSVGImage
+            // (core/svg/svg_image_element.cc).
+            "image" => NodeKind::kSvgImage,
             "a" if {
                 let mut ancestor = node.Parent();
                 let mut inline = false;

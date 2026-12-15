@@ -505,6 +505,8 @@ pub enum LayoutObjectClass {
     SvgResourceMarker,
     SvgViewportContainer,
     SvgShape,
+    // core/layout/svg/layout_svg_image.h: LayoutSVGImage.
+    SvgImage,
     SvgRoot,
     SvgForeignObject,
     SvgInline,
@@ -1404,6 +1406,25 @@ impl LayoutObject {
     pub fn IsSVGImage(&self) -> bool {
         self.CheckIsNotDestroyed();
         unsafe { DispatchLayoutObjectIsSVGImage(self) }
+    }
+
+    /// The image a LayoutSVGImage's LayoutImageResource holds: the
+    /// SVGImageLoader's ImageResourceContent for the element's href
+    /// (SVGURIReference::href, then xlink:href; svg_image_element.cc
+    /// ImageSourceURL), which the Document's image catalog keys by that
+    /// source string. `None` while the image has not loaded (HasImage false)
+    /// or for any other object.
+    pub fn SVGImageResource(&self) -> Option<&dom_node::ImageResourceMetadata> {
+        if !self.IsSVGImage() {
+            return None;
+        }
+        let node = self.GetNode()?;
+        let href = node
+            .FastGetAttribute("href")
+            .or_else(|| node.FastGetAttribute("xlink:href"))
+            .map(str::trim)
+            .filter(|href| !href.is_empty())?;
+        node.GetDocument().ImageResourceFor(href)
     }
 
     // cpp: layoutng/internal/layout_object.h:1247-1254

@@ -46,7 +46,25 @@ pub struct SVGImageDecoder {
     /// host's settings copied (svg_image.cc:CopySettingsFrom); the container
     /// supplies the scale and color scheme.
     host_environment_: Arc<layout::values::FrameEnvironment>,
+    /// The isolated page's static-data loads: ResourceFetcher::
+    /// CreateResourceForStaticData (resource_fetcher.cc:1020-1118,1445-1457)
+    /// over the embedding's data: URL decoder. SVG images allow no other
+    /// subresource request (IsolatedSVGDocumentHost::LocalFrameClient::
+    /// GetURLLoaderFactory, isolated_svg_document_host.cc:61-72).
+    static_data_fetcher_: StaticDataFetcher,
 }
+
+/// Decodes one data: URL into its body and MIME type
+/// (platform/network/network_utils.cc ParseDataURL, which
+/// ResourceFetcher::CreateResourceForStaticData uses). Supplied by the
+/// embedding, which owns the loader.
+pub type StaticDataFetcher = fn(&str) -> io::Result<(Vec<u8>, String)>;
+
+/// Identity of the isolated documents' own image catalog entries. Their
+/// records travel with the image document's PaintRecord resources; keep them
+/// apart from the host fetcher's sequential ids.
+static NEXT_NESTED_IMAGE_ID: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(1 << 52);
 
 #[derive(Clone)]
 struct TimedKeyframe {
@@ -93,11 +111,18 @@ struct SVGDocumentAnimation {
     animations: Vec<CSSImageAnimation>,
     last_sample: Option<AnimationSampleBatch>,
     load_state: IsolatedSVGLoadState,
+    /// IsolatedSVGDocumentHost::async_load_task_handle_: the posted
+    /// AsyncLoadCompleted task (isolated_svg_document_host.cc:224-227). The
+    /// document image has no task runner of its own; the task runs at the
+    /// next turn the owner gives it (the requested BeginFrame).
+    async_load_task_pending: bool,
+    /// The isolated Document's image catalog (the PaintImages its
+    /// ImageResourceContents hold), which its LocalFrameView hands Layout.
+    images: Arc<[layout::values::PaintImage]>,
 }
 
 // Source: core/svg/graphics/isolated_svg_document_host.h:93-102;
-// .cc:101-102,212-238. This owner currently uses the synchronous complete-byte
-// secure-document path; async subresource completion is not synthesized.
+// .cc:101-102,166-176,212-239.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum IsolatedSVGLoadState {
     NotStarted,
@@ -110,9 +135,34 @@ impl IsolatedSVGLoadState {
         assert_eq!(*self, Self::NotStarted);
         *self = Self::Pending;
     }
-    // Source: isolated_svg_document_host.cc:213-216 (synchronous load branch).
-    fn LoadCompletedSynchronously(&mut self) {
-        assert_eq!(*self, Self::Pending);
+    /// The end of the IsolatedSVGDocumentHost constructor
+    /// (isolated_svg_document_host.cc:166-175): a document whose load event
+    /// has not fired yet waits for its asynchronous loads.
+    fn FinishConstruction(&mut self) {
+        match *self {
+            Self::Pending => *self = Self::WaitingForAsyncLoadCompletion,
+            Self::Completed => {}
+            Self::NotStarted | Self::WaitingForAsyncLoadCompletion => {
+                unreachable!("IsolatedSVGDocumentHost constructed twice")
+            }
+        }
+    }
+    /// IsolatedSVGDocumentHost::LoadCompleted (isolated_svg_document_host.cc:
+    /// 212-234), from LocalFrameClient::DispatchDidHandleOnloadEvents.
+    /// Returns true when AsyncLoadCompleted is posted.
+    fn LoadCompleted(&mut self) -> bool {
+        match *self {
+            Self::Pending => {
+                *self = Self::Completed;
+                false
+            }
+            Self::WaitingForAsyncLoadCompletion => true,
+            Self::NotStarted | Self::Completed => unreachable!("SVG image load completed twice"),
+        }
+    }
+    /// IsolatedSVGDocumentHost::AsyncLoadCompleted (.cc:236-239).
+    fn AsyncLoadCompleted(&mut self) {
+        assert_eq!(*self, Self::WaitingForAsyncLoadCompletion);
         *self = Self::Completed;
     }
     // Source: isolated_svg_document_host.h:76; svg_image.cc:375-378.
@@ -308,10 +358,16 @@ struct AnimationSampleBatch {
 impl SVGImageDecoder {
     /// The embedding supplies the host Page's environment. Container
     /// geometry, scale and color scheme are applied per container.
-    pub fn new(registry: &LayoutRegistry, environment: &layout::values::FrameEnvironment) -> Self {
+    /// `static_data_fetcher` is the isolated page's data: URL loader.
+    pub fn new(
+        registry: &LayoutRegistry,
+        environment: &layout::values::FrameEnvironment,
+        static_data_fetcher: StaticDataFetcher,
+    ) -> Self {
         Self {
             registry_: *registry,
             host_environment_: Arc::new(environment.clone()),
+            static_data_fetcher_: static_data_fetcher,
         }
     }
 
@@ -455,10 +511,58 @@ impl SVGImageDecoder {
         style_engine
             .Update(&mut document)
             .map_err(|error| io::Error::other(error.to_string()))?;
-        // The isolated pipeline has completed parsing and all of its inline
-        // sheets/resources here. It owns no pending asynchronous load requests.
-        // Source: isolated_svg_document_host.cc:213-216.
-        load_state.LoadCompletedSynchronously();
+        // ForceSynchronousDocumentInstall has parsed the document and run
+        // its load steps. An SVGImageElement's SVGImageLoader queued its
+        // ImageLoader update (ImageLoader::UpdateFromElement ->
+        // EnqueueImageLoadingMicroTask, image_loader.cc:640-691, holding
+        // delay_until_do_update_from_element_), so the document's load event
+        // waits for it; without one the load event has fired and
+        // LoadCompleted ran synchronously (isolated_svg_document_host.cc:
+        // 212-216). CSS images are requested by the style recalc above,
+        // after that load event.
+        let element_sources = SVGImageElementSources(document.GetDocument());
+        if element_sources.is_empty() {
+            load_state.LoadCompleted();
+        }
+        load_state.FinishConstruction();
+        // The microtask checkpoint after SVGImage::DataChanged: each
+        // ImageLoader::DoUpdateFromElement requests its static data, and the
+        // style recalc's StyleFetchedImages theirs (ElementStyleResources::
+        // LoadPendingImages). Only data: URLs load in an SVG image.
+        let mut images: Arc<[layout::values::PaintImage]> = Arc::from(Vec::new());
+        let mut sources = element_sources.clone();
+        for (_, style_sources) in document.GetDocument().ReferencedStyleImageConsumers() {
+            for source in style_sources.iter() {
+                if !source.is_empty() && !sources.contains(source) {
+                    sources.push(source.clone());
+                }
+            }
+        }
+        for source in sources {
+            if document.GetDocument().ImageResourceFor(&source).is_some() {
+                continue;
+            }
+            match LoadStaticDataImage(self.static_data_fetcher_, &source) {
+                Ok(image) => {
+                    let _ = dom::image_resource::ImageNotifyFinished(
+                        &mut document,
+                        &mut images,
+                        source,
+                        image,
+                        None,
+                    );
+                }
+                Err(_) => {
+                    let _ = dom::image_resource::ImageNotifyFailed(&mut document, source);
+                }
+            }
+        }
+        // Every ImageLoader finished: Document::CheckCompleted dispatches the
+        // load event, LocalFrameClient::DispatchDidHandleOnloadEvents ->
+        // IsolatedSVGDocumentHost::LoadCompleted, which posts
+        // AsyncLoadCompleted (isolated_svg_document_host.cc:218-228).
+        let async_load_task_pending =
+            !element_sources.is_empty() && load_state.LoadCompleted();
         let environment = MediaValuesCached::new(&media);
         let animations = CollectAnimations(document.GetDocument(), &environment)?;
         // LayoutNG records in layout-zoom coordinates. A document image's
@@ -489,8 +593,90 @@ impl SVGImageDecoder {
             animations,
             last_sample: None,
             load_state,
+            async_load_task_pending,
+            images,
         })
     }
+}
+
+/// SVGImageElement::ImageSourceURL (SVGURIReference::href, then xlink:href;
+/// svg_image_element.cc) of every SVG `<image>` in the isolated document,
+/// the sources their SVGImageLoaders request. Keys match the Document image
+/// catalog keys LayoutSVGImage resolves (LayoutObject::SVGImageResource).
+fn SVGImageElementSources(document: &PersistentDocument) -> Vec<String> {
+    let mut sources = Vec::new();
+    for index in 0..document.NodeCount() {
+        let element = document.Node(index);
+        if !element.IsElement("image", DOMNamespace::kSVG) {
+            continue;
+        }
+        let Some(href) = element
+            .FindAttribute("href")
+            .or_else(|| element.FindAttribute("xlink:href"))
+            .map(|attribute| attribute.value.trim().to_owned())
+            .filter(|href| !href.is_empty())
+        else {
+            continue;
+        };
+        if !sources.contains(&href) {
+            sources.push(href);
+        }
+    }
+    sources
+}
+
+/// One static-data image load of the isolated page: ResourceFetcher::
+/// CreateResourceForStaticData (resource_fetcher.cc:1020-1118) serves a data:
+/// URL synchronously, and ImageResourceContent::UpdateImage decodes it
+/// through ImageDecoder::Create (image_resource_content.cc:485-603). Any
+/// other URL is blocked: an SVG image makes no subresource request
+/// (isolated_svg_document_host.cc:61-72), so its ImageLoader fails.
+fn LoadStaticDataImage(
+    fetcher: StaticDataFetcher,
+    source: &str,
+) -> io::Result<layout::values::PaintImage> {
+    if !source
+        .get(..5)
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("data:"))
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "SVG images load only data: URL subresources",
+        ));
+    }
+    let (body, mime_type) = fetcher(source)?;
+    use image_decoders::image_decoder::{ImageDecodeInput, ImageDecoder as _};
+    let decoded = image_decoders::skia_image_decoder::SkiaImageDecoder.Decode(&ImageDecodeInput {
+        bytes: &body,
+        mime_type: &mime_type,
+    })?;
+    if let image_resource::PaintImageAnimationMetadata::Unavailable(error) = &decoded.animation {
+        return Err(io::Error::new(io::ErrorKind::Unsupported, error.clone()));
+    }
+    let id = NEXT_NESTED_IMAGE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    Ok(image_resource::PaintImage {
+        id,
+        paint_image_id: image_resource::PaintImageId::allocate(),
+        // Source: platform/graphics/bitmap_image.cc:155-166; the static
+        // data arrived complete.
+        compositor_metadata: Ok(image_resource::PaintImageMetadata {
+            animation: decoded.animation,
+            completion_state: image_resource::PaintImageCompletionState::Done,
+            is_multipart: false,
+        }),
+        revision: 1,
+        width: decoded.width,
+        height: decoded.height,
+        // A data: URL response is same-origin for image tainting.
+        is_cors_same_origin: true,
+        orientation: decoded.orientation,
+        hot_spot: decoded.hot_spot,
+        alpha_type: decoded.alpha_type,
+        is_lazy_generated: true,
+        encoded_data: Some(Arc::from(body)),
+        content: image_resource::PaintImageContent::Bitmap(Arc::new(decoded.rgba8)),
+        ..Default::default()
+    })
 }
 
 /// The isolated SVGImage Page's environment for one container: the host
@@ -530,6 +716,14 @@ impl SVGDocumentAnimation {
     fn SendLayoutEnvironment(&mut self) {
         use layout::mutation::LayoutMutation;
         use layout::values::{IntSize, Size, ViewportGeometry};
+        // The isolated Document's ImageResourceContents notify their
+        // LayoutImageResource observers (ImageResourceContent::
+        // NotifyObservers -> LayoutSVGImage::ImageChanged); Layout rejects
+        // the unchanged catalog itself.
+        self.engine.Apply(
+            self.document.GetDocument(),
+            LayoutMutation::ImagesChanged(Arc::clone(&self.images)),
+        );
         if !self.layout_environment_dirty {
             return;
         }
@@ -820,6 +1014,32 @@ impl DocumentImage for SVGDocumentAnimation {
                 begin_frame_sequence,
             } => {
                 let sample = self.Sample(frame_time);
+                if std::mem::take(&mut self.async_load_task_pending) {
+                    // The posted IsolatedSVGDocumentHost::AsyncLoadCompleted
+                    // runs: the document is loaded, and SVGImage::
+                    // NotifyAsyncLoadCompleted tells the ImageObserver
+                    // (ImageResourceContent::AsyncLoadCompleted, which
+                    // notifies its observers so every use repaints with the
+                    // completed image; svg_image.cc:843-846).
+                    self.load_state.AsyncLoadCompleted();
+                    let containers = self.containers.clone();
+                    let mut effects = Vec::with_capacity(containers.len() + 1);
+                    for container in containers {
+                        self.container = container;
+                        self.UpdateContainerEnvironment();
+                        let frame = self.RenderSample(sample.clone())?;
+                        effects.push(DocumentImageEffect::FrameChanged {
+                            frame,
+                            cause: MutationCause {
+                                begin_frame_sequence,
+                            },
+                        });
+                    }
+                    if self.has_active_animation() {
+                        effects.push(DocumentImageEffect::RequestBeginFrame);
+                    }
+                    return Ok(effects);
+                }
                 if self
                     .last_sample
                     .as_ref()
@@ -965,8 +1185,10 @@ impl SVGImageDecoder {
         heap_scope.DeferCollection();
         let mut image = self.PrepareDocumentImage(resource_id, &bytes, mime_type, container)?;
         let initial_frame = image.RenderAt(Duration::ZERO)?;
-        let effects = image
-            .has_active_animation()
+        // SVGImage::DataChanged returns kSizeAvailableAndLoadingAsynchronously
+        // while the document host waits (svg_image.cc:925-928); the posted
+        // AsyncLoadCompleted needs a turn of its own.
+        let effects = (image.has_active_animation() || image.async_load_task_pending)
             .then_some(DocumentImageEffect::RequestBeginFrame)
             .into_iter()
             .collect();

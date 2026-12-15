@@ -7,6 +7,10 @@ use layout_base::internal::layout_object::LayoutObject;
 use layout_style::style::computed_style_constants::GeometryBox;
 
 pub fn ObjectBoundingBox(object: &LayoutObject) -> gfx::RectF {
+    if object.IsSVGImage() {
+        return unsafe { &*(object as *const LayoutObject).cast::<crate::layout_svg_image::LayoutSVGImage>() }
+            .ObjectBoundingBox();
+    }
     if object.IsSVGShape() {
         return unsafe { &*(object as *const LayoutObject).cast::<LayoutSVGShape>() }
             .ObjectBoundingBox();
@@ -22,6 +26,10 @@ pub fn ObjectBoundingBox(object: &LayoutObject) -> gfx::RectF {
 // Source SVGContentContainer::UpdateBoundingBoxes (cc:200-223). Keep the
 // decorated geometry on its native owner, beside the retained object bounds.
 pub fn DecoratedBoundingBox(object: &LayoutObject) -> gfx::RectF {
+    if object.IsSVGImage() {
+        return unsafe { &*(object as *const LayoutObject).cast::<crate::layout_svg_image::LayoutSVGImage>() }
+            .ObjectBoundingBox();
+    }
     if object.IsSVGShape() {
         return unsafe { &*(object as *const LayoutObject).cast::<LayoutSVGShape>() }
             .DecoratedBoundingBox();
@@ -39,6 +47,10 @@ pub fn DecoratedBoundingBox(object: &LayoutObject) -> gfx::RectF {
     ContainerObjectBounds(object).decorated
 }
 pub fn StrokeBoundingBox(object: &LayoutObject) -> gfx::RectF {
+    if object.IsSVGImage() {
+        return unsafe { &*(object as *const LayoutObject).cast::<crate::layout_svg_image::LayoutSVGImage>() }
+            .ObjectBoundingBox();
+    }
     if object.IsSVGShape() {
         return unsafe { &*(object as *const LayoutObject).cast::<LayoutSVGShape>() }
             .StrokeBoundingBox();
@@ -72,6 +84,10 @@ fn ContainerObjectBounds(object: &LayoutObject) -> SvgObjectBounds {
         .ObjectBounds()
 }
 fn HasValidBoundingBoxForContainer(object: &LayoutObject) -> bool {
+    // LayoutSVGImage::IsObjectBoundingBoxValid: !object_bounding_box_.IsEmpty().
+    if object.IsSVGImage() {
+        return !ObjectBoundingBox(object).IsEmpty();
+    }
     if object.IsSVGShape() {
         return !unsafe { &*(object as *const LayoutObject).cast::<LayoutSVGShape>() }
             .IsShapeEmpty();
@@ -592,6 +608,11 @@ pub fn ApplyFiltersToRect(
     let cache = if object.IsSVGShape() {
         &unsafe {
             &*(object as *const LayoutObject).cast::<crate::layout_svg_shape::LayoutSVGShape>()
+        }
+        .effect_bounds
+    } else if object.IsSVGImage() {
+        &unsafe {
+            &*(object as *const LayoutObject).cast::<crate::layout_svg_image::LayoutSVGImage>()
         }
         .effect_bounds
     } else if object.IsSVGText() {

@@ -1952,10 +1952,48 @@ impl DocumentResourceFetcher {
                 false,
             )?;
         }
+        self.QueueReferencedSVGImages()?;
         self.QueueReferencedVideos()?;
         Ok(selection_changed)
     }
-    // cpp: core/html/media/html_media_element.cc:1309-1405
+    /// SVGImageLoader (core/svg/svg_image_loader.cc over ImageLoader):
+    /// SVGImageElement::SvgAttributeChanged / InsertedInto run
+    /// ImageLoader::UpdateFromElement for the element's href
+    /// (svg_image_element.cc:115-181, ImageSourceURL = SVGURIReference::href,
+    /// then xlink:href). The completed ImageResourceContent is the
+    /// LayoutSVGImage's LayoutImageResource; the Document catalog keys it by
+    /// the href source, which LayoutSVGImage resolves. The loader delays the
+    /// load event until the image finishes (ImageLoader's
+    /// delay_until_image_notify_finished_).
+    fn QueueReferencedSVGImages(&self) -> io::Result<()> {
+        let sources = {
+            let owner = self.document.borrow();
+            let document = owner.GetDocument();
+            (0..document.NodeCount())
+                .filter_map(|index| {
+                    let element = document.Node(index);
+                    if !document.IsConnectedToDocument(index)
+                        || !element.IsElement("image", dom::persistent_document::DOMNamespace::kSVG)
+                    {
+                        return None;
+                    }
+                    let href = element
+                        .FindAttribute("href")
+                        .or_else(|| element.FindAttribute("xlink:href"))
+                        .map(|attribute| attribute.value.trim().to_owned())
+                        .filter(|href| !href.is_empty() && !href.starts_with('#'))?;
+                    (!self.loaded_image_sources.borrow().contains(&href)
+                        && document.ImageResourceFor(&href).is_none())
+                    .then_some(href)
+                })
+                .collect::<Vec<_>>()
+        };
+        for source in sources {
+            let url = ResolveUrl(&self.base_url.borrow(), &source)?;
+            self.QueueImageWithPolicy(&source, Some(&url), true, None)?;
+        }
+        Ok(())
+    }    // cpp: core/html/media/html_media_element.cc:1309-1405
     fn QueueReferencedVideos(&self) -> io::Result<()> {
         let requests = {
             let owner = self.document.borrow();

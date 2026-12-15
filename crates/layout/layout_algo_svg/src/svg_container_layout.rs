@@ -80,6 +80,9 @@ pub(crate) fn VisualRect(object: &LayoutObject) -> gfx::RectF {
         }
         .DecoratedBoundingBox();
     }
+    if object.IsSVGImage() {
+        return crate::svg_resources::DecoratedBoundingBox(object);
+    }
     if object.IsSVGText() || object.IsSVGInline() || object.IsSVGInlineText() {
         let algorithms =
             layout_base::internal::layout_pass_scope::LayoutPassScope::Algorithms();
