@@ -6146,7 +6146,17 @@ impl PrePaintTreeWalk {
             let child_fragmentainer = child
                 .ViewOwnFragmentainerInstanceId()
                 .unwrap_or(if is_local_frame { 0 } else { fragmentainer });
-            if !is_local_frame {
+            // A fragmentainer (a column or page area) opens its own
+            // fragmentainer scope. It has no LayoutObject, so no dirty bit
+            // of its own, and Chromium never early-outs it:
+            // WalkFragmentationContextRootChildren hands every fragmentainer
+            // child to WalkFragmentainer, which always walks its children
+            // (pre_paint_tree_walk.cc:987-1017,1114-1161); each of those takes
+            // Walk's early-out with its own LayoutObject bits (:1504-1510).
+            // Its descendants' dirty bits propagate through the flow thread
+            // to the multicol container, never to the fragmentainer.
+            let is_fragmentainer = !is_local_frame && child_fragmentainer != fragmentainer;
+            if !is_local_frame && !is_fragmentainer {
                 // pre_paint_tree_walk.cc:1477-1482: the child's walk returns
                 // before it builds the child's context.
                 let child = unsafe { child.ReadPrePaintInvalidationForVisit() };
