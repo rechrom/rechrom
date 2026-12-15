@@ -4272,11 +4272,17 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                     node_id: fragment.ViewNodeId(),
                     rect: image_destination,
                     source_rect,
-                    // BackgroundImageGeometry pixel-snaps the bitmap phase
-                    // before Image::DrawPattern.  Keeping the unsnapped box
-                    // origin here makes a 1:1 image at a half-pixel layout
-                    // position interpolate adjacent texels instead.
-                    tile_rect: snapped_tile,
+                    // The box origin is snapped (the phase is relative to
+                    // SnappedDestRect) but the tile offset inside the box is
+                    // not; see TiledBitmapPhaseTile.
+                    tile_rect: TiledBitmapPhaseTile(
+                        tile,
+                        snapped_tile,
+                        destination.unsnapped,
+                        destination.snapped,
+                        repeat_x,
+                        repeat_y,
+                    ),
                     resource_id: image.id,
                     image_interpolation_quality: paint_style.GetInterpolationQuality(),
                     dynamic_range_limit: *paint_style.GetDynamicRangeLimit(),
@@ -8065,6 +8071,50 @@ fn ResolveBackgroundDestinationRects(
         result.snapped.width = (right - result.snapped.x).max(0.0);
     }
     result
+}
+
+// Source: box_painter_base.cc:849-850 (DrawTiledBackground):
+// `tiling_info.phase = snapped_dest.offset + geometry.ComputePhase()`, and
+// box_painter_base.cc:799 "The phase is never snapped." BackgroundImageGeometry
+// keeps the tile's offset within the unsnapped dest rect unsnapped
+// (background_image_geometry.cc:179-193 SetRepeatX/Y, and :125-134 for a
+// non-positive no-repeat offset); only a positive no-repeat offset moves the
+// dest rect and rounds its origin (background_image_geometry.cc:111-124), with
+// a zero phase. So a centred 1600px image in a 1265px box keeps its -167.5px
+// offset and is sampled between texels, as Chromium draws it.
+fn TiledBitmapPhaseTile(
+    tile: PaintRect,
+    snapped_tile: PaintRect,
+    unsnapped_destination: PaintRect,
+    snapped_destination: PaintRect,
+    repeat_x: bool,
+    repeat_y: bool,
+) -> PaintRect {
+    let axis = |repeat: bool, tile_origin: f64, unsnapped: f64, snapped: f64, rounded: f64| {
+        let offset = tile_origin - unsnapped;
+        if !repeat && offset > 0.0 {
+            rounded
+        } else {
+            snapped + offset
+        }
+    };
+    PaintRect {
+        x: axis(
+            repeat_x,
+            tile.x,
+            unsnapped_destination.x,
+            snapped_destination.x,
+            snapped_tile.x,
+        ),
+        y: axis(
+            repeat_y,
+            tile.y,
+            unsnapped_destination.y,
+            snapped_destination.y,
+            snapped_tile.y,
+        ),
+        ..snapped_tile
+    }
 }
 
 fn ConstrainBackgroundDestinationToTile(

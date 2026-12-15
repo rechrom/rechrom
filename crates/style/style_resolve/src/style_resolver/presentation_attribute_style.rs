@@ -17,33 +17,59 @@ use crate::css_primitive_value::UnitType;
 use crate::css_value::CSSValuePayload;
 use foundation::Length;
 
-/// cpp: core/html/parser/html_parser_idioms.cc ParseDimensionValue, as
-/// HTMLElement::ApplyAspectRatioToStyle uses it: leading HTML whitespace,
-/// then a non-negative number; a following `%` (percentage) or `*`
-/// (relative) makes the dimension non-absolute.
-fn HTMLAbsoluteDimension(value: &str) -> Option<f64> {
-    let value = value.trim_start_matches(|character: char| character.is_ascii_whitespace());
+/// HTMLDimension::HTMLDimensionType (html_dimension.h).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HTMLDimensionType {
+    kAbsolute,
+    kPercentage,
+    kRelative,
+}
+
+/// cpp: core/html/html_dimension.cc:145-192 ParseDimensionValue
+/// (https://html.spec.whatwg.org/C/#rules-for-parsing-dimension-values):
+/// leading HTML whitespace, at least one ASCII digit, optional `.` and
+/// digits; a `%` or `*` directly after the number sets the type and anything
+/// else after it is ignored, so `height="148px"` is 148 pixels.
+fn ParseDimensionValue(value: &str) -> Option<(f64, HTMLDimensionType)> {
     let bytes = value.as_bytes();
-    let mut end = 0;
-    while end < bytes.len() && bytes[end].is_ascii_digit() {
-        end += 1;
+    let mut current = 0;
+    while current < bytes.len() && matches!(bytes[current], b' ' | b'\t' | b'\n' | b'\x0C' | b'\r')
+    {
+        current += 1;
     }
-    let integer_end = end;
-    if end < bytes.len() && bytes[end] == b'.' {
-        end += 1;
-        while end < bytes.len() && bytes[end].is_ascii_digit() {
-            end += 1;
+    let number_start = current;
+    if current >= bytes.len() || !bytes[current].is_ascii_digit() {
+        return None;
+    }
+    while current < bytes.len() && bytes[current].is_ascii_digit() {
+        current += 1;
+    }
+    if current < bytes.len() && bytes[current] == b'.' {
+        current += 1;
+        while current < bytes.len() && bytes[current].is_ascii_digit() {
+            current += 1;
         }
     }
-    if integer_end == 0 && end <= 1 {
-        return None;
+    let number = value[number_start..current]
+        .trim_end_matches('.')
+        .parse::<f64>()
+        .ok()?;
+    let dimension_type = match bytes.get(current) {
+        Some(b'%') => HTMLDimensionType::kPercentage,
+        Some(b'*') => HTMLDimensionType::kRelative,
+        _ => HTMLDimensionType::kAbsolute,
+    };
+    // CSSValueClampingUtils::ClampDouble.
+    Some((number.min(f64::from(f32::MAX)), dimension_type))
+}
+
+/// HTMLElement::ApplyAspectRatioToStyle's `ParseDimensionValue(...) &&
+/// IsAbsolute()` (html_element.cc:1096-1100).
+fn HTMLAbsoluteDimension(value: &str) -> Option<f64> {
+    match ParseDimensionValue(value)? {
+        (number, HTMLDimensionType::kAbsolute) => Some(number),
+        _ => None,
     }
-    let number = value[..end].trim_end_matches('.').parse::<f64>().ok()?;
-    let rest = value[end..].trim_start_matches(|character: char| character.is_ascii_whitespace());
-    if rest.starts_with('%') || rest.starts_with('*') {
-        return None;
-    }
-    number.is_finite().then_some(number)
 }
 
 /// The MathMLElement::AddMath*IfNeeded properties StyleResolver selects in
@@ -140,12 +166,12 @@ impl<'d> StyleResolver<'d> {
         }
     }
 
-    /// HTMLElement::AddHTMLLengthToStyle.
+    /// cpp: HTMLElement::AddHTMLLengthToStyle (html_element.cc:3988-4011).
     ///
-    /// HTML dimension attributes use pixels for unitless values and retain
-    /// percentages. Relative `*` dimensions and CSS units are not accepted by
-    /// the HTML parser. Keep that conversion at presentation-hint collection
-    /// so the ordinary typed property parser and cascade remain authoritative.
+    /// ParseDimensionValue reads the leading number and ignores trailing
+    /// garbage (`148px` is 148 pixels); relative `*` dimensions are dropped,
+    /// percentages kept only where allowed. The value is then added as a px
+    /// or % length to the presentation-attribute style.
     fn AddHTMLLengthPresentationAttribute(
         &self,
         properties: &Rc<CSSPropertyValueSetRuleHandle>,
@@ -154,22 +180,16 @@ impl<'d> StyleResolver<'d> {
         allow_percentage: bool,
         allow_zero: bool,
     ) {
-        let value = value.trim_matches(|character: char| character.is_ascii_whitespace());
-        let (number, css_value) = if let Some(number) = value.strip_suffix('%') {
-            if !allow_percentage {
-                return;
-            }
-            let Ok(number) = number.trim().parse::<f64>() else {
-                return;
-            };
-            (number, format!("{number}%"))
-        } else {
-            let Ok(number) = value.parse::<f64>() else {
-                return;
-            };
-            (number, format!("{number}px"))
+        let Some((number, dimension_type)) = ParseDimensionValue(value) else {
+            return;
         };
-        if !number.is_finite() || number < 0.0 || (!allow_zero && number == 0.0) {
+        let css_value = match dimension_type {
+            HTMLDimensionType::kRelative => return,
+            HTMLDimensionType::kPercentage if !allow_percentage => return,
+            HTMLDimensionType::kPercentage => format!("{number}%"),
+            HTMLDimensionType::kAbsolute => format!("{number}px"),
+        };
+        if number == 0.0 && !allow_zero {
             return;
         }
         self.AddPresentationAttributeProperty(properties, property, &css_value);
