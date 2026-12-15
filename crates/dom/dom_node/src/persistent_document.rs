@@ -8366,6 +8366,12 @@ impl PersistentDocument {
             .Merge(crate::style_state::StyleUpdateImpact::LAYOUT);
     }
 
+    /// LayoutSVGRoot::IsEmbeddedThroughSVGImage for the document element:
+    /// SVGImage applies (or clears) its view info on every root it draws.
+    pub fn IsSVGImageRoot(&self, root: usize) -> bool {
+        self.svg_image_view_root == Some(self.arena[root].id)
+    }
+
     pub fn SVGImageViewSpecFor(&self, root: usize) -> Option<SVGImageViewSpec> {
         (self.svg_image_view_root == Some(self.arena[root].id))
             .then_some(self.svg_image_view_spec)

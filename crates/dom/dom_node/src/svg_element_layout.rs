@@ -269,6 +269,29 @@ pub(crate) fn SVGViewBoxAndNaturalSizing(
             view_box.view_transform = Some(matrix);
         }
     }
+    // core/svg/svg_svg_element.cc:619-645 ShouldSynthesizeViewBox /
+    // CurrentViewBoxRect: the document element of an SVGImage with no
+    // viewBox synthesizes one from its width/height, so an <img> drawing
+    // the image into a container of another size scales its content.
+    // Relative width/height resolve against the viewport, which makes the
+    // synthesized viewBox the viewport itself (an identity mapping), so only
+    // absolute dimensions need a synthesized box here.
+    if view_box_data.is_none() && document.IsSVGImageRoot(index) {
+        if let (Some(width), Some(height)) = (intrinsic_length("width"), intrinsic_length("height"))
+        {
+            if width > 0.0 && height > 0.0 {
+                let mut synthesized = SvgViewBoxData {
+                    width,
+                    height,
+                    ..SvgViewBoxData::default()
+                };
+                if let Some(aspect_ratio) = attribute(node, "preserveAspectRatio") {
+                    ParsePreserveAspectRatio(aspect_ratio, &mut synthesized);
+                }
+                view_box_data = Some(synthesized);
+            }
+        }
+    }
     // An inner SVG is a viewport container, not a replaced element with
     // intrinsic sizing; its viewBox is retained.
     if IsNestedSVGViewport(document, index) {
