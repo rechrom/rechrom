@@ -231,6 +231,9 @@ impl PersistentDocument {
             .and_then(|pseudos| pseudos.remove(&kind))
         {
             self.DetachGeneratedPseudoElement(node, PseudoId::kPseudoIdMarker);
+            // PseudoElement::Dispose: DetachLayoutTree (hover/active pointer
+            // adjustment and DidDetach) before SetParentNode(nullptr).
+            self.UserActionPseudoElementDisposed(node);
             self.arena[node].parent = None;
             self.SetIsInCanvasSubtree(node, false);
         }
