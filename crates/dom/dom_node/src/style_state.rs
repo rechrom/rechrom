@@ -251,6 +251,12 @@ pub struct StyleState {
     pub geometry_input_nodes: HashSet<u64>,
     /// Canonical DOM editing metadata awaiting a resident LayoutObject update.
     pub editing_input_nodes: OrderedNodeSet,
+    /// StyleEngine::fonts_need_update_ (style_engine.cc:1363-1366), set by
+    /// StyleEngine::FontsNeedUpdate when the FontFaceCache changed. The
+    /// StyleEngine consumes it at its next Update: the MatchedPropertiesCache
+    /// is invalidated (style_engine.cc:1378-1380) because cached styles hold
+    /// font-relative lengths resolved against the old fonts.
+    pub fonts_need_update: bool,
 }
 
 impl Default for StyleState {
@@ -286,6 +292,7 @@ impl Default for StyleState {
             measurement_geometry_revision: 0,
             geometry_input_nodes: Default::default(),
             editing_input_nodes: Default::default(),
+            fonts_need_update: false,
         }
     }
 }

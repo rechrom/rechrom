@@ -112,6 +112,7 @@ impl DocumentStyleEngine {
             // font-metric styles recalc (Node::
             // MarkSubtreeNeedsStyleRecalcForFontUpdates, element.cc).
             StyleMutation::FontsNeedUpdate => {
+                document.GetDocumentMut().StyleStateMut().fonts_need_update = false;
                 self.matched_properties_cache.borrow_mut().Clear();
                 style_if(document.GetDocumentMut().InvalidateStylesForFontMetrics() != 0)
             }
@@ -132,10 +133,23 @@ impl DocumentStyleEngine {
         &mut self,
         document: &mut DOM,
     ) -> Result<crate::StyleUpdateResult, DocumentStyleError> {
+        self.ConsumeFontsNeedUpdate(document);
         let media = self.media_values.clone();
         let user_agent = self.UserAgentStyleSheets();
         let sheets = user_agent.ForDocument(document.GetDocument());
         self.UpdateForStyleRequest(document.GetDocumentMut(), &media, sheets.into(), None, None)
+    }
+
+    /// cpp: style_engine.cc:1373-1386 StyleEngine::FontsNeedUpdate's
+    /// resolver_->InvalidateMatchedPropertiesCache() for a FontFaceCache
+    /// change the Document recorded (DOM::FontsNeedUpdate, which already
+    /// marked the font-metric styles): cached entries hold font-relative
+    /// lengths resolved against the old fonts.
+    fn ConsumeFontsNeedUpdate(&mut self, document: &mut DOM) {
+        if document.GetDocument().StyleState().fonts_need_update {
+            document.GetDocumentMut().StyleStateMut().fonts_need_update = false;
+            self.matched_properties_cache.borrow_mut().Clear();
+        }
     }
 
     /// cpp: element.cc:10249-10346 Element::EnsureComputedStyle /
@@ -150,6 +164,7 @@ impl DocumentStyleEngine {
         let Some(node) = element.Index(document.GetDocument()) else {
             return Ok(());
         };
+        self.ConsumeFontsNeedUpdate(document);
         let media = self.media_values.clone();
         let user_agent = self.UserAgentStyleSheets();
         let sheets = user_agent.ForDocument(document.GetDocument());

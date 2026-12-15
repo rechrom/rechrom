@@ -41,7 +41,16 @@ impl DOM {
     /// then invalidates affected layout. Rechrom resolves ch/ex/cap/ic into
     /// the immutable ComputedStyle length, so style is re-resolved; the
     /// resident LayoutObject topology is kept and only its geometry is stale.
+    /// StyleEngine::InvalidateStyleAndLayoutForFontUpdates
+    /// (style_engine.cc:1341-1361) runs Node::
+    /// MarkSubtreeNeedsStyleRecalcForFontUpdates over the document: the
+    /// elements whose style read font metrics (ch, ex, ...) are marked here,
+    /// and `fonts_need_update` asks the StyleEngine to drop its
+    /// MatchedPropertiesCache at its next Update.
     pub fn FontsNeedUpdate(&mut self) -> foundation::LifecycleInvalidation {
+        let document = self.GetDocumentMut();
+        document.StyleStateMut().fonts_need_update = true;
+        document.InvalidateStylesForFontMetrics();
         self.InvalidateLayoutGeometry();
         foundation::LifecycleInvalidation::STYLE | foundation::LifecycleInvalidation::LAYOUT
     }
