@@ -1207,7 +1207,7 @@ impl<'a, 'c> ColorPainter<'a, 'c> {
         self.fScalerContext.generatePathForGlyphId(
             glyph_id,
             f32::from(self.fUpem),
-            &fontations_ffi::no_hinting_instance(),
+            &*unsafe { fontations_ffi::no_hinting_instance() },
             &mut scalerMetrics,
         )
     }
@@ -1660,7 +1660,7 @@ impl ColorPainterWrapper for BoundsPainter<'_> {
         if let Some(path) = self.fScalerContext.generatePathForGlyphId(
             glyph_id,
             f32::from(self.fUpem),
-            &fontations_ffi::no_hinting_instance(),
+            &*unsafe { fontations_ffi::no_hinting_instance() },
             &mut scalerMetrics,
         ) {
             if let Some(newpath) = path.tryMakeTransform(self.top()) {
