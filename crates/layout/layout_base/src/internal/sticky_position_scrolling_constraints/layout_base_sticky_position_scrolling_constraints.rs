@@ -201,6 +201,42 @@ impl StickyPositionScrollingConstraints {
         }
     }
 
+    // Source: core/page/scrolling/sticky_position_scrolling_constraints.cc:
+    // 158-182. A sticky box moves with scrolling on an axis only when it has
+    // an inset on that axis, is not fixed to the view, and its containing
+    // scroll container has overflow on that axis
+    // (StickyPositionHasOverflowPerAxis); CompositingReasonFinder gives
+    // kStickyPosition only then.
+    pub fn HasScrollDependentOffset(&self) -> bool {
+        fn is_axis_scroll_dependent(axis_data: *const PerAxisData) -> bool {
+            let Some(axis_data) = (unsafe { axis_data.as_ref() }) else {
+                return false;
+            };
+            if (axis_data.min_inset.is_none() && axis_data.max_inset.is_none())
+                || axis_data.is_fixed_to_view
+            {
+                return false;
+            }
+            let scroll_container = axis_data.containing_scroll_container.Get();
+            if scroll_container.is_null() {
+                return false;
+            }
+            let scrollable_area = unsafe { &*scroll_container }.GetScrollableArea();
+            let Some(scrollable_area) = (unsafe { scrollable_area.as_ref() }) else {
+                return false;
+            };
+            if foundation::RuntimeEnabledFeatures::StickyPositionHasOverflowPerAxisEnabled() {
+                return if axis_data.axis == PhysicalAxis::kHorizontal {
+                    scrollable_area.HasHorizontalOverflow()
+                } else {
+                    scrollable_area.HasVerticalOverflow()
+                };
+            }
+            scrollable_area.HasOverflow()
+        }
+        is_axis_scroll_dependent(self.x_data_) || is_axis_scroll_dependent(self.y_data_)
+    }
+
     pub fn AxisData(&self, axis: PhysicalAxis) -> *const PerAxisData {
         if axis == PhysicalAxis::kHorizontal {
             self.x_data_

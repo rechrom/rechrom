@@ -487,6 +487,12 @@ impl RuntimeEnabledFeatures {
         false
     }
 
+    // Pinned runtime_enabled_features.json5: StickyPositionHasOverflowPerAxis
+    // is stable.
+    pub const fn StickyPositionHasOverflowPerAxisEnabled() -> bool {
+        true
+    }
+
     pub const fn SkipOofItemForBreakCandidateEnabled() -> bool {
         true
     }

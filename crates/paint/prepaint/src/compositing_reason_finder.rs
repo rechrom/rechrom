@@ -293,12 +293,13 @@ impl CompositingReasonFinder {
         if fragment.GetLayoutObject().is_some_and(LayoutObject::IsGlobalRootScroller) {
             reasons.Put(CompositingReason::kRootScroller);
         }
-        // CompositingReasonFinder::DirectReasonsForPaintProperties
-        // (compositing_reason_finder.cc): the sticky box's live
-        // StickyConstraints, without converting them.
+        // CompositingReasonsForScrollDependentPosition
+        // (compositing_reason_finder.cc:325-333): only a sticky box whose live
+        // StickyConstraints move with scrolling
+        // (HasScrollDependentOffset) is composited.
         if fragment
             .GetLayoutObject()
-            .is_some_and(LayoutObject::HasStickyPaintConstraint)
+            .is_some_and(LayoutObject::HasStickyScrollDependentOffset)
         {
             reasons.Put(CompositingReason::kStickyPosition);
         }
@@ -335,14 +336,21 @@ impl CompositingReasonFinder {
     pub fn TransformReasons(
         fragment: &FragmentPaintData,
         role: PaintPropertyRole,
-        has_sticky_constraint: bool,
+        // Unused: the StickyTranslation reason no longer follows whether a
+        // compositor sticky constraint was built (that constraint is built
+        // because of the reason, paint_property_tree_builder.cc
+        // UpdateStickyTranslation).
+        _has_sticky_constraint: bool,
     ) -> CompositingReasons {
-        if role == PaintPropertyRole::StickyTranslation {
-            return has_sticky_constraint
-                .then(|| CompositingReasons::FromReason(CompositingReason::kStickyPosition))
-                .unwrap_or_default();
-        }
         let direct = Self::DirectReasonsForPaintProperties(fragment);
+        if role == PaintPropertyRole::StickyTranslation {
+            // UpdateStickyTranslation: state.direct_compositing_reasons =
+            // Intersection(full_context_.direct_compositing_reasons,
+            // {kStickyPosition}).
+            return direct.Intersection(CompositingReasons::FromReason(
+                CompositingReason::kStickyPosition,
+            ));
+        }
         let accepted = match role {
             PaintPropertyRole::PaintOffsetTranslation => {
                 CompositingReasonCombos::kDirectReasonsForPaintOffsetTranslationProperty
