@@ -262,6 +262,45 @@ impl DOMJavaScriptBindings {
         result.expect("synchronous listener dispatch")
     }
 
+    /// Node::DispatchEvent of a user-agent Event at the element `target`
+    /// through the frame's EventDispatcher, in this realm's ScriptState:
+    /// HTMLScriptElement::DispatchLoadEvent / DispatchErrorEvent
+    /// (html_script_element.cc:422-430) call DispatchEvent, so the Event
+    /// takes the full EventPath (capture listeners on the Document and the
+    /// element's ancestors, then the target). Returns the Event back when
+    /// the Window has no frame Interaction, for the caller's at-target
+    /// fallback.
+    pub fn DispatchNativeDOMEvent(
+        bindings: &Rc<RefCell<Self>>,
+        event: EventRef,
+        target: HostObjectId,
+        runtime: &mut dyn JavaScriptRuntime,
+        realm: &JavaScriptRealm,
+    ) -> Option<EventRef> {
+        let store = bindings.borrow().native_store.clone();
+        if store.FrameInteraction().is_none() {
+            return Some(event);
+        }
+        let mut event = Some(event);
+        runtime
+            .WithHostRuntime(realm, &mut |runtime| {
+                let Some(native) = event.take() else {
+                    return;
+                };
+                let undelivered = native.clone();
+                if store
+                    .WithFrameInteraction(runtime, None, |engine, document| {
+                        engine.DispatchNativeDOMEvent(native, target, document);
+                    })
+                    .is_none()
+                {
+                    event = Some(undelivered);
+                }
+            })
+            .expect("current concrete HostRuntime");
+        event
+    }
+
     pub fn DispatchEventListenersScoped(
         bindings: &Rc<RefCell<Self>>,
         invocation: &EventListenerInvocation<'_>,

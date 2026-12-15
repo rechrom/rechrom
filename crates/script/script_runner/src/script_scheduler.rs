@@ -1465,11 +1465,14 @@ impl ScriptScheduler {
         Ok(())
     }
     /// ScriptElementBase::DispatchErrorEvent / DispatchLoadEvent
-    /// (HTMLScriptElement: DispatchEvent(*Event::Create(kError|kLoad))), as
+    /// (HTMLScriptElement: DispatchEvent(*Event::Create(kError|kLoad)),
+    /// html_script_element.cc:422-430), as
     /// PendingScript::ExecuteScriptBlockInternal (pending_script.cc:233-238,
     /// 336-338) fires them on a parser-inserted script: a simple, non-bubbling
-    /// event at the element. While the parser owns the arena the Document is
-    /// lent back to the DOM owner for the listeners, as script execution does.
+    /// event dispatched along the element's EventPath (capture listeners on
+    /// the Document and ancestors see it). While the parser owns the arena
+    /// the Document is lent back to the DOM owner for the listeners, as
+    /// script execution does.
     fn DispatchScriptElementEvent(
         &self,
         parser: Option<&mut DocumentParser<'_, '_>>,
@@ -1481,29 +1484,40 @@ impl ScriptScheduler {
     ) {
         let mut dispatch = || {
             let event = self.bindings.borrow().CreateLifecycleEvent(name);
-            self.bindings.borrow().PrepareLifecycleEventInvocation(
-                &event,
-                EventPhase::kAtTarget,
-                false,
-            );
-            DOMJavaScriptBindings::DispatchEventListeners(
+            if let Some(event) = DOMJavaScriptBindings::DispatchNativeDOMEvent(
                 &self.bindings,
-                &EventListenerInvocation {
-                    event: &event,
-                    target_node_id: script.node_id,
-                    current_target_node_id: script.node_id,
-                    phase: EventPhase::kAtTarget,
-                    capture_listeners: false,
-                    focused_node_id: None,
-                },
+                event,
+                script.node_id,
                 runtime,
                 realm,
-                &mut |error| {
-                    self.ReportHostErrors(client);
-                    client.DidReportScriptError(error);
-                },
-            );
-            self.bindings.borrow().FinishLifecycleEvent(&event);
+            ) {
+                // A Window without a frame Interaction (the standalone
+                // parser adapter) has no EventDispatcher: the listeners at
+                // the element only.
+                self.bindings.borrow().PrepareLifecycleEventInvocation(
+                    &event,
+                    EventPhase::kAtTarget,
+                    false,
+                );
+                DOMJavaScriptBindings::DispatchEventListeners(
+                    &self.bindings,
+                    &EventListenerInvocation {
+                        event: &event,
+                        target_node_id: script.node_id,
+                        current_target_node_id: script.node_id,
+                        phase: EventPhase::kAtTarget,
+                        capture_listeners: false,
+                        focused_node_id: None,
+                    },
+                    runtime,
+                    realm,
+                    &mut |error| {
+                        self.ReportHostErrors(client);
+                        client.DidReportScriptError(error);
+                    },
+                );
+                self.bindings.borrow().FinishLifecycleEvent(&event);
+            }
             runtime.PerformMicrotaskCheckpoint();
             for error in runtime.TakePendingExceptions(realm) {
                 client.DidReportScriptError(&error);

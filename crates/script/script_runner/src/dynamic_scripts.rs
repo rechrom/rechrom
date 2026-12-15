@@ -657,12 +657,23 @@ impl DynamicScriptTasks {
                     let Some(event_name) = service.RunScript(id, runtime, realm, &client) else {
                         return;
                     };
-                    // DynamicScript load/error dispatch bypasses Interaction's
-                    // full EventDispatcher because Open still owns this parser
-                    // task. One Blink Event (ScriptElementBase's
-                    // Event::Create(kLoad|kError)) is what EventTarget listener
-                    // selection and the JavaScript wrapper consume.
+                    // HTMLScriptElement::DispatchLoadEvent / DispatchErrorEvent
+                    // (html_script_element.cc:422-430): DispatchEvent of one
+                    // Blink Event (Event::Create(kLoad|kError)) along the
+                    // element's EventPath through the frame's EventDispatcher.
                     let event = service.bindings.borrow().CreateLifecycleEvent(event_name);
+                    let Some(event) = DOMJavaScriptBindings::DispatchNativeDOMEvent(
+                        &service.bindings,
+                        event,
+                        id,
+                        runtime,
+                        realm,
+                    ) else {
+                        service.ReportHostErrors(&client);
+                        return;
+                    };
+                    // Without a frame Interaction: the listeners at the
+                    // element only.
                     service.bindings.borrow().PrepareLifecycleEventInvocation(
                         &event,
                         EventPhase::kAtTarget,
