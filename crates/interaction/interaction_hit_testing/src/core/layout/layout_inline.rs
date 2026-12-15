@@ -73,6 +73,19 @@ pub fn NodeAtPoint<'a>(
         if target_fragment_idx != -1 {
             target_fragment_idx += first.ContainerFragmentIndex() as i32;
         }
+        // Blink's `accumulated_offset` is the PaintLayerFragment layer_offset,
+        // FragmentData::PaintOffset mapped to the root. Blink's PrePaint leaves
+        // a LayoutInline at its containing block's paint offset
+        // (paint_property_tree_builder.cc:3992-4022 adds the PrePaintInfo
+        // paint_offset only for a LayoutBox; pre_paint_tree_walk.cc:1228-1239
+        // walks the inline with its containing block fragment), so the
+        // offsets below add OffsetInContainerFragment to it. Rechrom's
+        // PrePaint gives each FragmentData of a LayoutInline the paint offset
+        // of its first FragmentItem in that container fragment (the
+        // occurrence its painter records at), so recover the containing
+        // block offset by removing that item's offset; otherwise the item
+        // offset counts twice and the inline layer's subtree is missed.
+        let mut container_offset: Option<(usize, PhysicalOffset)> = None;
         for item in cursor {
             if target_fragment_idx != -1
                 && target_fragment_idx as usize != item.ContainerFragmentIndex()
@@ -80,6 +93,14 @@ pub fn NodeAtPoint<'a>(
                 continue;
             }
             debug_assert!(item.HasBoxFragment());
+            let container_index = item.ContainerFragmentIndex();
+            if container_offset.is_none_or(|(index, _)| index != container_index) {
+                container_offset = Some((
+                    container_index,
+                    accumulated_offset - item.OffsetInContainerFragment(),
+                ));
+            }
+            let accumulated_offset = container_offset.expect("set above").1;
             let child_offset = accumulated_offset + item.OffsetInContainerFragment();
             if item.BoxFragmentNodeAtPoint(
                 result,
