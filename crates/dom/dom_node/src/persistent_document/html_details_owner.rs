@@ -6,6 +6,10 @@ use super::{
     PersistentDocument,
 };
 
+/// IDS_DETAILS_WITHOUT_SUMMARY_LABEL, en-US
+/// (third_party/blink/public/strings/blink_strings.grd).
+const DETAILS_WITHOUT_SUMMARY_LABEL: &str = "Details";
+
 #[derive(Clone, Debug, Default)]
 pub(super) struct HTMLDetailsElementData {
     summary_slot: Option<usize>,
@@ -50,7 +54,16 @@ impl PersistentDocument {
         if data.summary_slot.is_some() {
             return;
         }
-        let label = self.details_summary_label.clone().expect("install the document's localized details label before constructing details shadow content");
+        // GetLocale().QueryString(IDS_DETAILS_WITHOUT_SUMMARY_LABEL)
+        // (html_details_element.cc:83-85): the embedding's localized label
+        // when it installed one, else the en-US catalog entry, as the file
+        // input's IDS_FORM_FILE_* labels do. Every HTMLDetailsElement gets its
+        // UA shadow root (HTMLDetailsElement::Create ->
+        // EnsureUserAgentShadowRoot); none is left without its slots.
+        let label = self
+            .details_summary_label
+            .clone()
+            .unwrap_or_else(|| DETAILS_WITHOUT_SUMMARY_LABEL.to_owned());
         let root = self.ShadowRoot(element).unwrap_or_else(|| {
             self.AttachShadowRootWithSlotAssignment(
                 element,

@@ -3442,9 +3442,7 @@ impl PersistentDocument {
         }
         self.SyncPartNamesMap(element, false);
         self.UpdateFocusgroup(element);
-        if self.details_summary_label.is_some() {
-            self.EnsureDetailsUserAgentShadowRoot(element);
-        }
+        self.EnsureDetailsUserAgentShadowRoot(element);
         self.EnsureOptionUserAgentShadowTree(element);
         self.InitializeSelectElement(element);
         self.InitializeDataListElement(element);
@@ -3652,9 +3650,7 @@ impl PersistentDocument {
                 }
             }
         }
-        if self.details_summary_label.is_some() {
-            self.EnsureDetailsUserAgentShadowRoot(clone);
-        }
+        self.EnsureDetailsUserAgentShadowRoot(clone);
         self.EnsureOptionUserAgentShadowTree(clone);
         self.InitializeSelectElement(clone);
         self.InitializeDataListElement(clone);
