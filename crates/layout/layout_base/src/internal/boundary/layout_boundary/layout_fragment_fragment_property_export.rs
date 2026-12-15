@@ -300,7 +300,14 @@ pub(super) fn ExportProperties(
             !layout_box.is_null() && unsafe { &*layout_box }.IsFixedToView(std::ptr::null());
         output.needs_anchor_position_scroll_adjustment = !layout_box.is_null()
             && unsafe { &*layout_box }.NeedsAnchorPositionScrollAdjustment();
-        output.floating = style_facts.floating;
+        // PhysicalFragment::IsFloating is the LayoutObject's floating bit
+        // (LayoutBox::ShouldBeHandledAsFloating): a flex or grid item's
+        // `float` is ignored.
+        output.floating = if unsafe { &*object }.IsFloating() {
+            style_facts.floating
+        } else {
+            crate::internal::layout_input::FloatSide::kNone
+        };
         output.writing_mode = style_facts.writing_mode;
         output.direction = style_facts.direction;
         output.overflow_x = style_facts.overflow_x;

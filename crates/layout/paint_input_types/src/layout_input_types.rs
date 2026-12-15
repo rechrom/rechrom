@@ -435,6 +435,283 @@ impl ScrollbarColors {
             ScrollbarPartState::kPressed => self.arrow_foreground_pressed,
         }
     }
+
+    /// NativeThemeFluent::PaintScrollbarTrack: the extra params' track color
+    /// (`scrollbar-color`) or kColorWebNativeControlScrollbarTrack
+    /// (native_theme_fluent.cc:321-324).
+    pub fn TrackColorWith(&self, overrides: &ScrollbarColorOverrides) -> Color {
+        overrides.track.unwrap_or(self.track)
+    }
+
+    /// NativeThemeFluent::PaintScrollbarCorner: the extra params' track color
+    /// or kColorWebNativeControlScrollbarCorner (native_theme_fluent.cc:
+    /// 327-337).
+    pub fn CornerColorWith(&self, overrides: &ScrollbarColorOverrides) -> Color {
+        overrides.track.unwrap_or(self.corner)
+    }
+
+    /// NativeThemeBase::GetScrollbarThumbColor (native_theme_base.cc:131-150):
+    /// a `scrollbar-color` thumb, made contrasting for the hovered and
+    /// pressed states against the track, else the ColorProvider thumb colors.
+    pub fn ThumbColorWith(
+        &self,
+        state: ScrollbarPartState,
+        minimal_mode: bool,
+        overrides: &ScrollbarColorOverrides,
+    ) -> Color {
+        let bg_color = overrides.track.unwrap_or(self.track);
+        if let Some(color) = overrides.ContrastingColorForScrollbarPart(
+            overrides.thumb,
+            Some(bg_color),
+            state,
+        ) {
+            return color;
+        }
+        self.ThumbColor(state, minimal_mode)
+    }
+
+    /// GetScrollbarArrowBackgroundColor: NativeThemeFluent takes the track
+    /// color as is (native_theme_fluent.cc:140-152); NativeThemeBase makes it
+    /// contrasting for the state (native_theme_base.cc:450-465).
+    pub fn ArrowBackgroundColorWith(
+        &self,
+        state: ScrollbarPartState,
+        overrides: &ScrollbarColorOverrides,
+    ) -> Color {
+        if overrides.fluent {
+            return overrides.track.unwrap_or_else(|| self.ArrowBackgroundColor(state));
+        }
+        overrides
+            .ContrastingColorForScrollbarPart(overrides.track, None, state)
+            .unwrap_or_else(|| self.ArrowBackgroundColor(state))
+    }
+
+    /// NativeThemeBase::GetScrollbarArrowForegroundColor
+    /// (native_theme_base.cc:467-481): the thumb color, contrasting with the
+    /// button background for the state, else the ColorProvider arrow colors.
+    pub fn ArrowForegroundColorWith(
+        &self,
+        bg_color: Color,
+        state: ScrollbarPartState,
+        overrides: &ScrollbarColorOverrides,
+    ) -> Color {
+        overrides
+            .ContrastingColorForScrollbarPart(overrides.thumb, Some(bg_color), state)
+            .unwrap_or_else(|| self.ArrowForegroundColor(state))
+    }
+}
+
+/// The `scrollbar-color` values ScrollbarThemeAura puts in the
+/// WebThemeEngine extra params of every scrollbar part
+/// (scrollbar_theme_aura.cc:291-293,324-330,371-377): Scrollbar::
+/// ScrollbarThumbColor / ScrollbarTrackColor (scrollbar.cc:928-945),
+/// already converted to SkColor. `fluent` selects NativeThemeFluent's
+/// overrides of the NativeThemeBase color functions.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ScrollbarColorOverrides {
+    pub thumb: Option<Color>,
+    pub track: Option<Color>,
+    pub fluent: bool,
+}
+
+impl ScrollbarColorOverrides {
+    /// `color.toSkColor4f().toSkColor()`: the extra params carry 8-bit
+    /// SkColors.
+    pub fn new(thumb: Option<Color>, track: Option<Color>, fluent: bool) -> Self {
+        Self {
+            thumb: thumb.map(|color| color_utils::FromSkColor(color_utils::ToSkColor(color))),
+            track: track.map(|color| color_utils::FromSkColor(color_utils::ToSkColor(color))),
+            fluent,
+        }
+    }
+
+    /// GetScrollbarPartContrastRatioForState: NativeThemeFluent 1.8
+    /// (native_theme_fluent.cc:135-138), NativeThemeBase 2.15
+    /// (native_theme_base.cc:360-363).
+    fn ScrollbarPartContrastRatio(&self) -> f32 {
+        if self.fluent { 1.8 } else { 2.15 }
+    }
+
+    /// NativeThemeBase::GetContrastingColorForScrollbarPart
+    /// (native_theme_base.cc:570-597).
+    fn ContrastingColorForScrollbarPart(
+        &self,
+        fg_color: Option<Color>,
+        bg_color: Option<Color>,
+        state: ScrollbarPartState,
+    ) -> Option<Color> {
+        let fg = color_utils::ToSkColor(fg_color?);
+        if (state != ScrollbarPartState::kHovered && state != ScrollbarPartState::kPressed)
+            || color_utils::GetA(fg) == 0
+        {
+            return fg_color;
+        }
+        let resulting_color = color_utils::BlendForMinContrast(
+            fg,
+            color_utils::SetA(fg, 0xFF),
+            self.ScrollbarPartContrastRatio(),
+        );
+        let Some(bg_color) = bg_color else {
+            return Some(color_utils::FromSkColor(resulting_color));
+        };
+        Some(color_utils::FromSkColor(color_utils::BlendForMinContrast(
+            resulting_color,
+            color_utils::SetA(color_utils::ToSkColor(bg_color), 0xFF),
+            color_utils::kMinimumVisibleContrastRatio,
+        )))
+    }
+}
+
+/// The ui/gfx/color_utils.cc functions GetContrastingColorForScrollbarPart
+/// needs, on 8-bit ARGB SkColors.
+#[allow(non_upper_case_globals)]
+mod color_utils {
+    use super::Color;
+
+    // ui/gfx/color_utils.h:kMinimumVisibleContrastRatio.
+    pub const kMinimumVisibleContrastRatio: f32 = 3.0;
+    // color_utils.cc:35-42: g_darkest_color (gfx::kGoogleGrey900) and the
+    // luminance midpoint between it and white.
+    const kDarkestColor: u32 = 0xFF20_2124;
+    const kLuminanceMidpoint: f32 = 0.211692036;
+    const kWhite: u32 = 0xFFFF_FFFF;
+
+    pub fn GetA(color: u32) -> u32 {
+        color >> 24
+    }
+    fn GetR(color: u32) -> u32 {
+        (color >> 16) & 0xFF
+    }
+    fn GetG(color: u32) -> u32 {
+        (color >> 8) & 0xFF
+    }
+    fn GetB(color: u32) -> u32 {
+        color & 0xFF
+    }
+    pub fn SetA(color: u32, alpha: u32) -> u32 {
+        (color & 0x00FF_FFFF) | (alpha << 24)
+    }
+    fn SetARGB(a: u32, r: u32, g: u32, b: u32) -> u32 {
+        (a << 24) | (r << 16) | (g << 8) | b
+    }
+
+    // SkColor4f::toSkColor: pin to [0, 1], scale and round.
+    pub fn ToSkColor(color: Color) -> u32 {
+        let channel = |value: f32| (value.clamp(0.0, 1.0) * 255.0 + 0.5) as u32;
+        SetARGB(
+            channel(color.alpha),
+            channel(color.red),
+            channel(color.green),
+            channel(color.blue),
+        )
+    }
+
+    pub fn FromSkColor(color: u32) -> Color {
+        Color {
+            red: GetR(color) as f32 / 255.0,
+            green: GetG(color) as f32 / 255.0,
+            blue: GetB(color) as f32 / 255.0,
+            alpha: GetA(color) as f32 / 255.0,
+        }
+    }
+
+    // color_utils.cc:62-68.
+    fn Linearize(component: f32) -> f32 {
+        if component <= 0.04045 {
+            component / 12.92
+        } else {
+            ((component + 0.055) / 1.055).powf(2.4)
+        }
+    }
+
+    // color_utils.cc:421-428.
+    fn GetRelativeLuminance(color: u32) -> f32 {
+        0.2126 * Linearize(GetR(color) as f32 / 255.0)
+            + 0.7152 * Linearize(GetG(color) as f32 / 255.0)
+            + 0.0722 * Linearize(GetB(color) as f32 / 255.0)
+    }
+
+    // color_utils.cc:412-419.
+    fn GetContrastRatio(luminance_a: f32, luminance_b: f32) -> f32 {
+        let a = luminance_a + 0.05;
+        let b = luminance_b + 0.05;
+        if a > b { a / b } else { b / a }
+    }
+
+    // base::ClampRound<U8CPU>.
+    fn ClampRound(value: f32) -> u32 {
+        value.round().clamp(0.0, 255.0) as u32
+    }
+
+    // color_utils.cc:577-610.
+    fn AlphaBlend(foreground: u32, background: u32, alpha: f32) -> u32 {
+        if alpha == 0.0 {
+            return background;
+        }
+        if alpha == 1.0 {
+            return foreground;
+        }
+        let f_alpha = GetA(foreground) as f32;
+        let b_alpha = GetA(background) as f32;
+        let normalizer = f_alpha * alpha + b_alpha * (1.0 - alpha);
+        if normalizer == 0.0 {
+            return 0;
+        }
+        let f_weight = f_alpha * alpha / normalizer;
+        let b_weight = b_alpha * (1.0 - alpha) / normalizer;
+        let mix = |f: u32, b: u32| f as f32 * f_weight + b as f32 * b_weight;
+        SetARGB(
+            ClampRound(normalizer),
+            ClampRound(mix(GetR(foreground), GetR(background))),
+            ClampRound(mix(GetG(foreground), GetG(background))),
+            ClampRound(mix(GetB(foreground), GetB(background))),
+        )
+    }
+
+    // color_utils.cc:612-615.
+    fn GetResultingPaintColor(foreground: u32, background: u32) -> u32 {
+        AlphaBlend(
+            SetA(foreground, 0xFF),
+            background,
+            GetA(foreground) as f32 / 255.0,
+        )
+    }
+
+    // color_utils.cc:617-623.
+    fn GetColorWithMaxContrast(color: u32) -> u32 {
+        if GetRelativeLuminance(color) < kLuminanceMidpoint {
+            kWhite
+        } else {
+            kDarkestColor
+        }
+    }
+
+    // color_utils.cc:647-680, without a high-contrast foreground.
+    pub fn BlendForMinContrast(default_foreground: u32, background: u32, contrast_ratio: f32) -> u32 {
+        let default_foreground = GetResultingPaintColor(default_foreground, background);
+        let background_luminance = GetRelativeLuminance(background);
+        if GetContrastRatio(GetRelativeLuminance(default_foreground), background_luminance)
+            >= contrast_ratio
+        {
+            return default_foreground;
+        }
+        let target_foreground =
+            GetResultingPaintColor(GetColorWithMaxContrast(background), background);
+        let mut best_color = target_foreground;
+        let (mut low, mut high) = (0u32, 256u32);
+        while low < high {
+            // std::midpoint on ints rounds toward `low`.
+            let alpha = low + (high - low) / 2;
+            let color = AlphaBlend(target_foreground, default_foreground, alpha as f32 / 255.0);
+            if GetContrastRatio(GetRelativeLuminance(color), background_luminance) >= contrast_ratio {
+                best_color = color;
+                high = alpha;
+            } else {
+                low = alpha + 1;
+            }
+        }
+        best_color
+    }
 }
 
 // cpp: layoutng/internal/layout_input_types.h:39-43

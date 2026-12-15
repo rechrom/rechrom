@@ -4176,10 +4176,22 @@ impl PaintProperties {
             .unwrap_or(self.position)
     }
 
+    /// The float side of a floating fragment, kNone otherwise. Whether the
+    /// fragment floats is PhysicalFragment::IsFloating: the box type set from
+    /// LayoutObject::IsFloating (LayoutBox::ShouldBeHandledAsFloating,
+    /// layout_box.h), which ignores `float` on a flex or grid item
+    /// (IsInsideDisplayIgnoringFloatingChildren). BoxFragmentPainter skips
+    /// floating children outside the float phase
+    /// (box_fragment_painter.cc:1160-1180), so reading the style alone would
+    /// drop such an item from paint.
     pub fn Floating(&self) -> FloatSide {
-        self.FactStyle()
-            .map(crate::style_projection::FragmentStyleFloating)
-            .unwrap_or(self.floating)
+        let Some(style) = self.FactStyle() else {
+            return self.floating;
+        };
+        if !self.SourceObject().is_some_and(LayoutObject::IsFloating) {
+            return FloatSide::kNone;
+        }
+        crate::style_projection::FragmentStyleFloating(style)
     }
 
     pub fn WritingMode(&self) -> WritingMode {

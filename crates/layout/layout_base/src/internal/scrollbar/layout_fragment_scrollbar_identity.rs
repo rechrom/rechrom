@@ -105,6 +105,26 @@ impl Scrollbar {
         self.style_source.Get()
     }
 
+    // Source: core/scroll/scrollbar.cc:928-939. The Fluent root-scroller
+    // fallback, RootScrollbarThemeColor (lines 913-926), reads the embedder's
+    // Settings::GetRootScrollbarThemeColor, which Rechrom does not set.
+    pub fn ScrollbarThumbColor(&self) -> Option<foundation::Color> {
+        let style_source = self.style_source.Get();
+        if style_source.is_null() {
+            return None;
+        }
+        unsafe { &*style_source }.StyleRef().ScrollbarThumbColorResolved()
+    }
+
+    // Source: core/scroll/scrollbar.cc:941-946.
+    pub fn ScrollbarTrackColor(&self) -> Option<foundation::Color> {
+        let style_source = self.style_source.Get();
+        if style_source.is_null() {
+            return None;
+        }
+        unsafe { &*style_source }.StyleRef().ScrollbarTrackColorResolved()
+    }
+
     // The source package carries the immutable theme input snapshot in place
     // of Blink's Page-owned ScrollbarTheme identity.
     pub fn ThemeMetrics(&self) -> &ScrollbarThemeMetrics {
@@ -123,10 +143,14 @@ impl Scrollbar {
 
     // Source: core/scroll/scrollbar.cc:948-959 and
     // core/layout/custom_scrollbar.h:74. Custom scrollbars conservatively
-    // override the base result to false; represented non-custom platform
-    // scrollbars have no CSS track color and their non-overlay theme is opaque.
+    // override the base result to false; a non-overlay platform scrollbar is
+    // opaque unless its `scrollbar-color` track is not.
     pub fn IsOpaque(&self) -> bool {
-        !self.IsOverlayScrollbar() && !self.IsCustomScrollbar()
+        if self.IsOverlayScrollbar() || self.IsCustomScrollbar() {
+            return false;
+        }
+        self.ScrollbarTrackColor()
+            .is_none_or(|track_color| track_color.IsOpaque())
     }
 
     // Source: core/scroll/scrollbar.h:108 and scrollbar.cc:744-755. Theme

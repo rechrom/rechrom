@@ -95,161 +95,17 @@ pub fn DrawBoxSide(
 
     match style {
         BorderLineStyle::kDotted | BorderLineStyle::kDashed => {
-            let half = f64::from(thickness_px / 2);
-            let mut p1 = if horizontal {
-                (rect.x, rect.y + half)
-            } else {
-                (rect.x + half, rect.y)
-            };
-            let mut p2 = if horizontal {
-                (rect.x + rect.width, p1.1)
-            } else {
-                (p1.0, rect.y + rect.height)
-            };
-            let stroke_style = if style == BorderLineStyle::kDashed {
-                StrokeStyle::kDashedStroke
-            } else {
-                StrokeStyle::kDottedStroke
-            };
-            let mut styled_stroke = StyledStrokeData::default();
-            styled_stroke.SetThickness(thickness_px as f32);
-            styled_stroke.SetStyle(stroke_style);
-            let stroke_data = styled_stroke.ConvertToStrokeData(&GeometryInfo {
-                path_length: length as i32,
-                dash_thickness: thickness_px,
-                closed_path: false,
-            });
-            let draw_color = styled_color(style);
-
-            if style == BorderLineStyle::kDotted
-                && StyledStrokeData::StrokeIsDashed(thickness_px as f32, stroke_style)
-            {
-                let mod_4 = (length as i32) % 4;
-                let mod_6 = (length as i32) % 6;
-                let mut use_start_dot = false;
-                let mut start_dot_growth = 0;
-                let mut start_line_offset = 0;
-                let mut use_end_dot = false;
-                let mut end_dot_growth = 0;
-                if (thickness_px == 1 && (length as i32) % 2 == 0)
-                    || (thickness_px == 3 && mod_6 == 0)
-                {
-                    use_start_dot = true;
-                    start_dot_growth = 1;
-                    start_line_offset = 1;
-                }
-                if (thickness_px == 2 && (mod_4 == 0 || mod_4 == 1))
-                    || (thickness_px == 3 && (mod_6 == 1 || mod_6 == 2))
-                {
-                    use_start_dot = true;
-                    start_line_offset = -1;
-                }
-                if (thickness_px == 2 && mod_4 == 0) || (thickness_px == 3 && mod_6 == 1) {
-                    use_end_dot = true;
-                }
-                if (thickness_px == 2 && mod_4 == 3)
-                    || (thickness_px == 3 && (mod_6 == 4 || mod_6 == 5))
-                {
-                    use_start_dot = true;
-                    start_line_offset = 1;
-                }
-                if thickness_px == 3 && mod_6 == 5 {
-                    use_end_dot = true;
-                } else if thickness_px == 3 && mod_6 == 0 {
-                    use_end_dot = true;
-                    end_dot_growth = 1;
-                }
-                if use_start_dot {
-                    let dot = if horizontal {
-                        PaintRect {
-                            x: p1.0,
-                            y: p1.1 - half,
-                            width: f64::from(thickness_px + start_dot_growth),
-                            height: f64::from(thickness_px),
-                        }
-                    } else {
-                        PaintRect {
-                            x: p1.0 - half,
-                            y: p1.1,
-                            width: f64::from(thickness_px),
-                            height: f64::from(thickness_px + start_dot_growth),
-                        }
-                    };
-                    append_rect(dot, draw_color);
-                    if horizontal {
-                        p1.0 += f64::from(2 * thickness_px + start_line_offset);
-                    } else {
-                        p1.1 += f64::from(2 * thickness_px + start_line_offset);
-                    }
-                }
-                if use_end_dot {
-                    let dot = if horizontal {
-                        PaintRect {
-                            x: p2.0 - f64::from(thickness_px + end_dot_growth),
-                            y: p2.1 - half,
-                            width: f64::from(thickness_px + end_dot_growth),
-                            height: f64::from(thickness_px),
-                        }
-                    } else {
-                        PaintRect {
-                            x: p2.0 - half,
-                            y: p2.1 - f64::from(thickness_px + end_dot_growth),
-                            width: f64::from(thickness_px),
-                            height: f64::from(thickness_px + end_dot_growth),
-                        }
-                    };
-                    append_rect(dot, draw_color);
-                    if horizontal {
-                        p2.0 -= f64::from(thickness_px + end_dot_growth + 1);
-                    } else {
-                        p2.1 -= f64::from(thickness_px + end_dot_growth + 1);
-                    }
-                }
-            } else if style == BorderLineStyle::kDotted {
-                let endpoint_inset = f64::from(thickness_px) / 2.0;
-                if horizontal {
-                    p1.0 += endpoint_inset;
-                    p2.0 -= endpoint_inset;
-                } else {
-                    p1.1 += endpoint_inset;
-                    p2.1 -= endpoint_inset;
-                }
-            }
-            if thickness_px % 2 != 0 {
-                if horizontal {
-                    p1.1 += 0.5;
-                    p2.1 += 0.5;
-                } else {
-                    p1.0 += 0.5;
-                    p2.0 += 0.5;
-                }
-            }
-            let mut item = DisplayItem {
-                r#type: DisplayItemType::kStrokeLine,
+            DrawDashedOrDottedBoxSide(
+                node,
+                context,
                 phase,
-                node_id: fragment.ViewNodeId(),
-                rect: PaintRect {
-                    x: p1.0,
-                    y: p1.1,
-                    width: p2.0 - p1.0,
-                    height: p2.1 - p1.1,
-                },
-                color: draw_color,
-                line_style: style,
-                stroke_width: f64::from(thickness_px),
-                antialias: true,
-                ..Default::default()
-            };
-            if let Some(effect) = stroke_data.DashEffect() {
-                let PathEffect::Dash { intervals, phase } = effect.as_ref() else {
-                    unreachable!("StyledStrokeData only resolves dash path effects")
-                };
-                item.dash_intervals = intervals.iter().copied().map(f64::from).collect();
-                item.dash_offset = f64::from(*phase);
-            }
-            item.round_cap = style == BorderLineStyle::kDotted
-                && !StyledStrokeData::StrokeIsDashed(thickness_px as f32, stroke_style);
-            context.borrow_mut().Append(item, node);
+                rect,
+                horizontal,
+                styled_color(style),
+                thickness_px,
+                length,
+                style,
+            );
         }
         BorderLineStyle::kDouble => {
             let band = f64::from((thickness_px + 1) / 3);
@@ -303,6 +159,198 @@ pub fn DrawBoxSide(
         }
         BorderLineStyle::kNone | BorderLineStyle::kHidden => unreachable!(),
     }
+}
+
+/// DrawDashedOrDottedBoxSide -> DrawLineWithStyle for one pixel-snapped
+/// side rect: the stroke runs along the side's center line with
+/// StyledStrokeData's dash effect; thin dotted sides (StrokeIsDashed) get
+/// their endpoint dots enforced as rects (EnforceDotsAtEndpoints), thick
+/// dotted sides are zero-length round-capped dashes inset by half a width.
+// cpp: paint/box_border_painter.cc:405-499 (EnforceDotsAtEndpoints),
+// 501-559 (DrawLineWithStyle), 562-598 (DrawDashedOrDottedBoxSide)
+#[allow(clippy::too_many_arguments)]
+fn DrawDashedOrDottedBoxSide(
+    node: PaintObject<'_, '_>,
+    context: &RefCell<PaintContext<'_>>,
+    phase: PaintPhase,
+    rect: PaintRect,
+    horizontal: bool,
+    draw_color: Color,
+    thickness_px: i32,
+    length: f64,
+    style: BorderLineStyle,
+) {
+    let fragment = node
+        .Fragment()
+        .expect("box side owner has a fragment");
+    let append_rect = |draw_rect: PaintRect, draw_color: Color| {
+        context.borrow_mut().Append(
+            DisplayItem {
+                r#type: DisplayItemType::kDrawRect,
+                phase,
+                node_id: fragment.ViewNodeId(),
+                rect: draw_rect,
+                color: draw_color,
+                line_style: BorderLineStyle::kSolid,
+                ..Default::default()
+            },
+            node,
+        );
+    };
+    let half = f64::from(thickness_px / 2);
+    let mut p1 = if horizontal {
+        (rect.x, rect.y + half)
+    } else {
+        (rect.x + half, rect.y)
+    };
+    let mut p2 = if horizontal {
+        (rect.x + rect.width, p1.1)
+    } else {
+        (p1.0, rect.y + rect.height)
+    };
+    let stroke_style = if style == BorderLineStyle::kDashed {
+        StrokeStyle::kDashedStroke
+    } else {
+        StrokeStyle::kDottedStroke
+    };
+    let mut styled_stroke = StyledStrokeData::default();
+    styled_stroke.SetThickness(thickness_px as f32);
+    styled_stroke.SetStyle(stroke_style);
+    let stroke_data = styled_stroke.ConvertToStrokeData(&GeometryInfo {
+        path_length: length as i32,
+        dash_thickness: thickness_px,
+        closed_path: false,
+    });
+
+    if style == BorderLineStyle::kDotted
+        && StyledStrokeData::StrokeIsDashed(thickness_px as f32, stroke_style)
+    {
+        let mod_4 = (length as i32) % 4;
+        let mod_6 = (length as i32) % 6;
+        let mut use_start_dot = false;
+        let mut start_dot_growth = 0;
+        let mut start_line_offset = 0;
+        let mut use_end_dot = false;
+        let mut end_dot_growth = 0;
+        if (thickness_px == 1 && (length as i32) % 2 == 0)
+            || (thickness_px == 3 && mod_6 == 0)
+        {
+            use_start_dot = true;
+            start_dot_growth = 1;
+            start_line_offset = 1;
+        }
+        if (thickness_px == 2 && (mod_4 == 0 || mod_4 == 1))
+            || (thickness_px == 3 && (mod_6 == 1 || mod_6 == 2))
+        {
+            use_start_dot = true;
+            start_line_offset = -1;
+        }
+        if (thickness_px == 2 && mod_4 == 0) || (thickness_px == 3 && mod_6 == 1) {
+            use_end_dot = true;
+        }
+        if (thickness_px == 2 && mod_4 == 3)
+            || (thickness_px == 3 && (mod_6 == 4 || mod_6 == 5))
+        {
+            use_start_dot = true;
+            start_line_offset = 1;
+        }
+        if thickness_px == 3 && mod_6 == 5 {
+            use_end_dot = true;
+        } else if thickness_px == 3 && mod_6 == 0 {
+            use_end_dot = true;
+            end_dot_growth = 1;
+        }
+        if use_start_dot {
+            let dot = if horizontal {
+                PaintRect {
+                    x: p1.0,
+                    y: p1.1 - half,
+                    width: f64::from(thickness_px + start_dot_growth),
+                    height: f64::from(thickness_px),
+                }
+            } else {
+                PaintRect {
+                    x: p1.0 - half,
+                    y: p1.1,
+                    width: f64::from(thickness_px),
+                    height: f64::from(thickness_px + start_dot_growth),
+                }
+            };
+            append_rect(dot, draw_color);
+            if horizontal {
+                p1.0 += f64::from(2 * thickness_px + start_line_offset);
+            } else {
+                p1.1 += f64::from(2 * thickness_px + start_line_offset);
+            }
+        }
+        if use_end_dot {
+            let dot = if horizontal {
+                PaintRect {
+                    x: p2.0 - f64::from(thickness_px + end_dot_growth),
+                    y: p2.1 - half,
+                    width: f64::from(thickness_px + end_dot_growth),
+                    height: f64::from(thickness_px),
+                }
+            } else {
+                PaintRect {
+                    x: p2.0 - half,
+                    y: p2.1 - f64::from(thickness_px + end_dot_growth),
+                    width: f64::from(thickness_px),
+                    height: f64::from(thickness_px + end_dot_growth),
+                }
+            };
+            append_rect(dot, draw_color);
+            if horizontal {
+                p2.0 -= f64::from(thickness_px + end_dot_growth + 1);
+            } else {
+                p2.1 -= f64::from(thickness_px + end_dot_growth + 1);
+            }
+        }
+    } else if style == BorderLineStyle::kDotted {
+        let endpoint_inset = f64::from(thickness_px) / 2.0;
+        if horizontal {
+            p1.0 += endpoint_inset;
+            p2.0 -= endpoint_inset;
+        } else {
+            p1.1 += endpoint_inset;
+            p2.1 -= endpoint_inset;
+        }
+    }
+    if thickness_px % 2 != 0 {
+        if horizontal {
+            p1.1 += 0.5;
+            p2.1 += 0.5;
+        } else {
+            p1.0 += 0.5;
+            p2.0 += 0.5;
+        }
+    }
+    let mut item = DisplayItem {
+        r#type: DisplayItemType::kStrokeLine,
+        phase,
+        node_id: fragment.ViewNodeId(),
+        rect: PaintRect {
+            x: p1.0,
+            y: p1.1,
+            width: p2.0 - p1.0,
+            height: p2.1 - p1.1,
+        },
+        color: draw_color,
+        line_style: style,
+        stroke_width: f64::from(thickness_px),
+        antialias: true,
+        ..Default::default()
+    };
+    if let Some(effect) = stroke_data.DashEffect() {
+        let PathEffect::Dash { intervals, phase } = effect.as_ref() else {
+            unreachable!("StyledStrokeData only resolves dash path effects")
+        };
+        item.dash_intervals = intervals.iter().copied().map(f64::from).collect();
+        item.dash_offset = f64::from(*phase);
+    }
+    item.round_cap = style == BorderLineStyle::kDotted
+        && !StyledStrokeData::StrokeIsDashed(thickness_px as f32, stroke_style);
+    context.borrow_mut().Append(item, node);
 }
 
 impl<'n, 'f, 'c, 'o> BoxBorderPainter<'n, 'f, 'c, 'o> {
@@ -990,32 +1038,6 @@ impl<'n, 'f, 'c, 'o> BoxBorderPainter<'n, 'f, 'c, 'o> {
                 height,
             },
         ];
-        let center_lines = [
-            PaintRect {
-                x,
-                y: y + widths[0] / 2.0,
-                width,
-                height: 0.0,
-            },
-            PaintRect {
-                x: x + width - widths[1] / 2.0,
-                y,
-                width: 0.0,
-                height,
-            },
-            PaintRect {
-                x,
-                y: y + height - widths[2] / 2.0,
-                width,
-                height: 0.0,
-            },
-            PaintRect {
-                x: x + widths[3] / 2.0,
-                y,
-                width: 0.0,
-                height,
-            },
-        ];
         // BorderEdge::ShouldRender (border_edge.cc): present, non-zero width,
         // a rendering style and a non-transparent color.
         let should_render = |edge: usize| {
@@ -1091,23 +1113,87 @@ impl<'n, 'f, 'c, 'o> BoxBorderPainter<'n, 'f, 'c, 'o> {
                 line_style,
                 BorderLineStyle::kDashed | BorderLineStyle::kDotted
             ) {
-                let mut item = DisplayItem {
-                    r#type: DisplayItemType::kStrokeLine,
-                    phase,
-                    node_id: fragment.ViewNodeId(),
-                    rect: center_lines[edge],
-                    color: border_color(edge),
-                    line_style,
-                    stroke_width: *edge_width,
-                    ..Default::default()
-                };
-                if line_style == BorderLineStyle::kDashed {
-                    item.dash_intervals = vec![3.0 * edge_width, 3.0 * edge_width];
-                } else {
-                    item.dash_intervals = vec![0.0, 2.0 * edge_width];
-                    item.round_cap = true;
+                // PaintOneBorderSide (box_border_painter.cc:1759-1782): a
+                // stroked style needs ClipBorderSidePolygon for any miter
+                // (MitersRequireClipping, StyleRequiresClipPolygon), then
+                // DrawLineForBoxSide strokes the whole side rect.
+                let side_rect = rects[edge];
+                let horizontal = edge == 0 || edge == 2;
+                let thickness_px =
+                    (if horizontal { side_rect.height } else { side_rect.width }) as i32;
+                let length = if horizontal { side_rect.width } else { side_rect.height };
+                if thickness_px <= 0 || length <= 0.0 {
+                    continue;
                 }
-                self.context.borrow_mut().Append(item, self.node);
+                let should_clip =
+                    miter1 != BorderMiter::kNoMiter || miter2 != BorderMiter::kNoMiter;
+                if should_clip {
+                    self.context.borrow_mut().Append(
+                        DisplayItem {
+                            r#type: DisplayItemType::kSave,
+                            phase,
+                            node_id: fragment.ViewNodeId(),
+                            ..Default::default()
+                        },
+                        self.node,
+                    );
+                    let outer = PaintRect {
+                        x,
+                        y,
+                        width,
+                        height,
+                    };
+                    let inner = PaintRect {
+                        x: x + widths[3],
+                        y: y + widths[0],
+                        width: (width - widths[1] - widths[3]).max(0.0),
+                        height: (height - widths[0] - widths[2]).max(0.0),
+                    };
+                    // ClipBorderSidePolygon (2038-2465): equal miters clip
+                    // with the side's quad; otherwise one clip per mitered
+                    // end, each with that miter's antialiasing.
+                    let clips: Vec<(bool, bool, BorderMiter)> = if miter1 == miter2 {
+                        vec![(true, true, miter1)]
+                    } else {
+                        [(true, false, miter1), (false, true, miter2)]
+                            .into_iter()
+                            .filter(|(_, _, miter)| *miter != BorderMiter::kNoMiter)
+                            .collect()
+                    };
+                    for (first, second, miter) in clips {
+                        self.context.borrow_mut().Append(
+                            BorderEdgeClip(
+                                fragment.ViewNodeId(),
+                                phase,
+                                &BorderSideMiterPolygon(edge, &outer, &inner, first, second),
+                                miter == BorderMiter::kSoftMiter,
+                            ),
+                            self.node,
+                        );
+                    }
+                }
+                DrawDashedOrDottedBoxSide(
+                    self.node,
+                    self.context,
+                    phase,
+                    side_rect,
+                    horizontal,
+                    border_color(edge),
+                    thickness_px,
+                    length,
+                    line_style,
+                );
+                if should_clip {
+                    self.context.borrow_mut().Append(
+                        DisplayItem {
+                            r#type: DisplayItemType::kRestore,
+                            phase,
+                            node_id: fragment.ViewNodeId(),
+                            ..Default::default()
+                        },
+                        self.node,
+                    );
+                }
                 continue;
             }
             if line_style == BorderLineStyle::kDouble && *edge_width >= 3.0 {
@@ -1802,6 +1888,44 @@ fn BorderEdgePolygons(outer: &PaintRect, inner: &PaintRect) -> [[Offset; 4]; 4] 
             point(inner.x, inner_bottom),
         ],
     ]
+}
+
+/// The clip quad of one straight side for ClipBorderSidePolygon: the side's
+/// BorderEdgePolygons quad, whose end at the first (left for top/bottom, top
+/// for left/right) or second adjacent side keeps its diagonal miter only when
+/// that end is mitered and is otherwise squared off along the side rect, as
+/// the per-miter clipping quads built from the rectilinear bound do.
+// cpp: paint/box_border_painter.cc:2038-2465 (non-rounded branch)
+fn BorderSideMiterPolygon(
+    edge: usize,
+    outer: &PaintRect,
+    inner: &PaintRect,
+    miter_first: bool,
+    miter_second: bool,
+) -> [Offset; 4] {
+    let mut polygon = BorderEdgePolygons(outer, inner)[edge];
+    let right = outer.x + outer.width;
+    let bottom = outer.y + outer.height;
+    let inner_right = inner.x + inner.width;
+    let inner_bottom = inner.y + inner.height;
+    let point = |x, y| Offset { x, y };
+    // Polygon order per side (BorderEdgePolygons): top [oTL, oTR, iTR, iTL],
+    // right [oTR, oBR, iBR, iTR], bottom [oBR, oBL, iBL, iBR], left
+    // [oBL, oTL, iTL, iBL]. (index of the first-adjacent inner point,
+    // squared point), then the same for the second adjacent side.
+    let (first, second) = match edge {
+        0 => ((3, point(outer.x, inner.y)), (2, point(right, inner.y))),
+        1 => ((3, point(inner_right, outer.y)), (2, point(inner_right, bottom))),
+        2 => ((2, point(outer.x, inner_bottom)), (3, point(right, inner_bottom))),
+        _ => ((2, point(inner.x, outer.y)), (3, point(inner.x, bottom))),
+    };
+    if !miter_first {
+        polygon[first.0] = first.1;
+    }
+    if !miter_second {
+        polygon[second.0] = second.1;
+    }
+    polygon
 }
 
 // cpp: paint/box_border_painter.cc:2038-2465

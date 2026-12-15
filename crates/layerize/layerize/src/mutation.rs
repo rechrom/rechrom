@@ -128,7 +128,16 @@ pub enum LayerizeMutation<'a> {
 pub struct LayerizeUpdateInput<'a> {
     /// The artifact Paint committed; it becomes the resident one.
     pub artifact: &'a Arc<::paint::artifact::PaintArtifact>,
+    /// The page's Settings::GetLCDTextPreference, which
+    /// PushPaintArtifactToCompositor hands PaintArtifactCompositor::
+    /// SetLCDTextPreference before every update (local_frame_view.cc:
+    /// 3276-3277).
+    pub lcd_text_preference: LcdTextPreference,
 }
+
+/// PaintArtifactCompositor's LCDTextPreference
+/// (paint_artifact_compositor.h:33-42).
+pub use crate::third_party::blink::renderer::platform::graphics::compositing::pending_layer::LcdTextPreference;
 
 /// The output of `LayerizeEngine::Update`.
 pub struct LayerizeUpdateResult {

@@ -28,8 +28,25 @@ use compositor_values::compositor_config::{CompositorConfig, CompositorViewportS
 use document_resources::video_frame_submitter::{VideoFrameSubmitterClient, VideoFrameSubmitters};
 use foundation::begin_frame::BeginFrameSource;
 use layerize::host::{LayerTreeHostClient, ProxyMain, ProxyMainState};
-use layerize::mutation::{LayerizeMutation, LayerizeUpdateInput};
+use layerize::mutation::{LayerizeMutation, LayerizeUpdateInput, LcdTextPreference};
 use super::synchronous_presenter::SynchronousPresenter;
+
+/// WidgetBase::ComputeLCDTextPreference (widget_base.cc:1986-2007), which
+/// WebFrameWidgetImpl::DidUpdateSurfaceAndScreen stores in the page's
+/// Settings (web_frame_widget_impl.cc:5494-5504). Platform::IsLcdTextEnabled
+/// is the renderer preferences' subpixel rendering, the platform system font
+/// settings' LCD flag; kPreferCompositingToLCDText is disabled by default on
+/// desktop (features.cc:1752-1760) and Rechrom has neither command-line
+/// switch.
+fn ComputeLCDTextPreference(device_scale_factor: f64) -> LcdTextPreference {
+    if !platform::system_font_provider::PlatformSystemFontSettings().LcdTextEnabled() {
+        return LcdTextPreference::kIgnored;
+    }
+    if device_scale_factor >= 1.5 {
+        return LcdTextPreference::kIgnored;
+    }
+    LcdTextPreference::kStronglyPreferred
+}
 pub use layerize::host::MainFrameResult;
 
 /// The ProxyMain -> ProxyImpl and ProxyImpl -> ProxyMain tasks and the posted
@@ -362,7 +379,10 @@ impl LayerTreeView {
             .Host()
             .layerize
             .borrow_mut()
-            .Update(LayerizeUpdateInput { artifact })
+            .Update(LayerizeUpdateInput {
+                artifact,
+                lcd_text_preference: ComputeLCDTextPreference(scale),
+            })
             .map_err(|error| io::Error::other(error.to_string()))?;
         self.input_scale.set(layout_zoom);
         *self.pushed_paint_artifact.borrow_mut() =
