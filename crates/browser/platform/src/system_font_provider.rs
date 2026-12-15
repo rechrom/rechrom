@@ -374,6 +374,66 @@ impl SystemFontProvider for BrowserSystemFontProvider {
     }
 }
 
+/// SkFontMgr::matchFamilyStyle(family, SkFontStyle()) over the platform font
+/// manager (DirectWrite on Windows, Fontconfig on Linux, CoreText on macOS),
+/// as NativeThemeFluent::GetArrowIconTypeface matches "Segoe Fluent Icons"
+/// through skia::DefaultFontMgr (native_theme_fluent.cc:339-345): the
+/// installed face of that family with its bytes, or None. matchFamilyStyle
+/// answers only the named family (SkFontMgr_fontconfig rejects a Fontconfig
+/// substitute whose family differs), so a platform substitute is no match.
+pub fn MatchFamilyStyle(family: &str) -> Option<FontFace> {
+    let mut provider = BrowserSystemFontProvider::default();
+    let version = provider.ContextVersion();
+    let matched = match provider.Resolve(&SystemFontRequest {
+        id: 0,
+        context_version: version,
+        query: SystemFontQuery::MatchFamily {
+            family: family.to_owned(),
+            weight: 400.0,
+            italic: false,
+            locale: String::new(),
+        },
+    }) {
+        SystemFontAnswer::Faces(faces) => faces.into_iter().next()?,
+        _ => return None,
+    };
+    let face = if matched.face.bytes.is_empty() {
+        match provider.Resolve(&SystemFontRequest {
+            id: 1,
+            context_version: version,
+            query: SystemFontQuery::OpenFace { id: matched.id },
+        }) {
+            SystemFontAnswer::Face(face) => face,
+            _ => return None,
+        }
+    } else {
+        matched.face
+    };
+    if face.bytes.is_empty() || !face.resolved_family.eq_ignore_ascii_case(family) {
+        return None;
+    }
+    Some(face)
+}
+
+/// SkFont::textToGlyphs over a face MatchFamilyStyle returned: each
+/// character's glyph through the face's cmap, as SkTextBlob::MakeFromString
+/// maps its text; None when the face cannot be opened or lacks a character.
+pub fn CharactersToGlyphs(face: &FontFace, characters: &[char]) -> Option<Vec<u16>> {
+    let (bytes, face_index) = (face.bytes.clone(), face.face_index);
+    let font = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        font_engine::embedder::OpenTypeFont::new_shared(bytes, face_index, 1.0, &[])
+    }))
+    .ok()?;
+    characters
+        .iter()
+        .map(|character| {
+            font.GlyphForCharacter(*character as u32)
+                .filter(|glyph| *glyph != 0)
+                .and_then(|glyph| u16::try_from(glyph).ok())
+        })
+        .collect()
+}
+
 /// alternate_font_family.h AdjustFamilyNameToAvoidUnsupportedFonts: Windows
 /// maps its bitmap fonts (and Times) to their TrueType equivalents up front.
 /// None leaves the family unchanged.

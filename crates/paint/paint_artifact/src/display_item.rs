@@ -17,7 +17,7 @@ use paint_input_types::paint_input::{
     BackgroundRepeatRule, InterpolationQuality, PaintBlendMode, PaintCornerRadii,
     PaintImageTileRule, PaintShader, SvgStrokeLineCap, SvgStrokeLineJoin,
 };
-use paint_input_types::{PaintGlyph, PaintGlyphRun};
+use paint_input_types::{PaintGlyph, PaintGlyphRun, PaintTypeface};
 
 use crate::paint_op::PaintOpType as DisplayItemType;
 use crate::property_filter_operations::PropertyFilterOperations;
@@ -136,6 +136,11 @@ pub struct DisplayItem {
     pub opacity: f32,
     pub transform: TransformMatrix,
     pub font_face_index: u32,
+    /// The typeface a glyph run names directly instead of `font_face_index`
+    /// into the PaintResources catalog, as a DrawTextBlobOp's SkTextBlob refs
+    /// its SkTypeface (NativeThemeFluent's arrow icon, native_theme_fluent.cc:
+    /// 246-255). None for document text.
+    pub typeface: Option<PaintTypeface>,
     pub font_variations: Vec<FontVariation>,
     pub font_size: f64,
     pub baseline: f64,
@@ -237,6 +242,7 @@ impl Default for DisplayItem {
             opacity: 1.0,
             transform: TransformMatrix::default(),
             font_face_index: 0,
+            typeface: None,
             font_variations: Vec::new(),
             font_size: 16.0,
             baseline: 0.0,

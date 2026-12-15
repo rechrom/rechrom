@@ -44,14 +44,22 @@ pub struct ScrollbarThemeMetrics {
     /// NativeThemeFluent::kScrollbarButtonSideLength 18
     /// (native_theme_fluent.h:38-39, native_theme_fluent.cc:75-77).
     pub fluent_button_length: i32,
-    /// NativeThemeFluent::GetArrowIconsAvailable(): the "Segoe Fluent Icons"
-    /// typeface matched (native_theme_fluent.cc:60-62,339-345). When false,
-    /// arrows are NativeThemeBase::PaintArrow triangles
-    /// (native_theme_fluent.cc:256-259).
-    pub arrow_icons_available: bool,
+    /// NativeThemeFluent::typeface_: the "Segoe Fluent Icons" typeface
+    /// GetArrowIconTypeface matches through the platform font manager
+    /// (native_theme_fluent.cc:339-345), which PaintArrowButton draws the
+    /// arrows from (lines 235-255). The embedding matches it once per process,
+    /// as the NativeTheme singleton caches typeface_. None: arrows are
+    /// NativeThemeBase::PaintArrow triangles (lines 256-259).
+    pub arrow_icon_typeface: Option<&'static ScrollbarArrowIconTypeface>,
 }
 
 impl ScrollbarThemeMetrics {
+    /// NativeThemeFluent::GetArrowIconsAvailable (native_theme_fluent.cc:
+    /// 60-62): whether the arrow icon typeface was matched.
+    pub fn ArrowIconsAvailable(&self) -> bool {
+        self.arrow_icon_typeface.is_some()
+    }
+
     /// The ColorProvider a scrollbar paints with: ScrollbarThemeAura passes
     /// `scrollbar.GetColorProvider(scrollbar.UsedColorScheme())` to every
     /// WebThemeEngine::Paint call (scrollbar_theme_aura.cc:297-305,333-338,
@@ -82,8 +90,91 @@ impl Default for ScrollbarThemeMetrics {
             uses_fluent_scrollbars: false,
             fluent_thumb_thickness: 0,
             fluent_button_length: 0,
-            arrow_icons_available: false,
+            arrow_icon_typeface: None,
         }
+    }
+}
+
+/// The "Segoe Fluent Icons" typeface NativeThemeFluent draws its arrow
+/// glyphs from (native_theme_fluent.cc:235-255,339-345): the face the
+/// platform font manager matched (its bytes and collection index, from
+/// which each Skia consumer makes the SkTypeface) and the glyph of each
+/// kCodePointMap code point through the face's cmap, as
+/// SkTextBlob::MakeFromString maps it (SkFont::textToGlyphs). The embedding
+/// matches the family through its platform font service; engines never open
+/// the font. Identity is the address: the embedding keeps one per process.
+pub struct ScrollbarArrowIconTypeface {
+    pub face: font_engine::description::FontFace,
+    /// Indexed by `ScrollbarArrowPart as usize`.
+    pub glyphs: [u16; 4],
+}
+
+impl ScrollbarArrowIconTypeface {
+    /// The family GetArrowIconTypeface matches (native_theme_fluent.cc:342).
+    #[allow(non_upper_case_globals)]
+    pub const kFamily: &'static str = "Segoe Fluent Icons";
+
+    /// PaintArrowButton's kCodePointMap (native_theme_fluent.cc:236-241).
+    pub fn CodePoint(part: ScrollbarArrowPart) -> char {
+        match part {
+            ScrollbarArrowPart::kScrollbarDownArrow => '\u{EDDC}',
+            ScrollbarArrowPart::kScrollbarLeftArrow => '\u{EDD9}',
+            ScrollbarArrowPart::kScrollbarRightArrow => '\u{EDDA}',
+            ScrollbarArrowPart::kScrollbarUpArrow => '\u{EDDB}',
+        }
+    }
+
+    /// The glyph id of `part`'s code point in `face`.
+    pub fn Glyph(&self, part: ScrollbarArrowPart) -> u16 {
+        self.glyphs[part as usize]
+    }
+
+    /// The face as a typeface a glyph display item names directly.
+    pub fn Typeface(&'static self) -> crate::paint_resources::PaintTypeface {
+        crate::paint_resources::PaintTypeface(&self.face)
+    }
+}
+
+impl PartialEq for ScrollbarArrowIconTypeface {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self, other)
+    }
+}
+
+impl std::fmt::Debug for ScrollbarArrowIconTypeface {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ScrollbarArrowIconTypeface")
+            .field("family", &self.face.resolved_family)
+            .field("glyphs", &self.glyphs)
+            .finish()
+    }
+}
+
+/// One arrow glyph as PaintArrowButton draws it (native_theme_fluent.cc:
+/// 243-255): `canvas->drawTextBlob(SkTextBlob::MakeFromString(code point,
+/// font), bounding_rect.x(), bounding_rect.bottom(), fg_flags)` with
+/// `SkFont font(typeface, bounding_rect.width())`, kAntiAlias edging,
+/// subpixel positioning and anti-aliased fg_flags.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScrollbarArrowGlyphPaint {
+    pub typeface: &'static ScrollbarArrowIconTypeface,
+    pub part: ScrollbarArrowPart,
+    /// The text blob origin: (bounding_rect.x(), bounding_rect.bottom()).
+    pub origin: foundation::LayoutOffset,
+    /// The SkFont size: bounding_rect.width().
+    pub size: f64,
+}
+
+impl ScrollbarArrowGlyphPaint {
+    /// The kCodePointMap code point of the arrow (native_theme_fluent.cc:
+    /// 236-241), the text SkTextBlob::MakeFromString maps.
+    pub fn CodePoint(&self) -> char {
+        ScrollbarArrowIconTypeface::CodePoint(self.part)
+    }
+
+    /// The arrow's glyph id in the typeface.
+    pub fn GlyphId(&self) -> u16 {
+        self.typeface.Glyph(self.part)
     }
 }
 
@@ -103,7 +194,8 @@ pub enum ScrollbarArrowPart {
 /// One classic arrow button as NativeThemeFluent::PaintArrowButton paints it
 /// (native_theme_fluent.cc:154-260), resolved for the button's
 /// ButtonPartPaintingParams state (scrollbar_theme_aura.cc:88-105): the
-/// background rect and color, and the arrow triangle and color. All
+/// background rect and color, and the arrow (triangle or icon glyph) and
+/// color. All
 /// coordinates are in the scrollbar owner's space, like the track.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ScrollbarArrowButtonPaint {
@@ -116,6 +208,11 @@ pub struct ScrollbarArrowButtonPaint {
     /// closed triangle, filled without anti-aliasing. None when the theme
     /// paints no arrow (a non-Fluent theme or an empty button).
     pub arrow: Option<[foundation::LayoutOffset; 3]>,
+    /// The Segoe Fluent Icons glyph PaintArrowButton draws instead of the
+    /// triangle when the arrow icon typeface is available
+    /// (native_theme_fluent.cc:235-255). At most one of `arrow` and
+    /// `arrow_glyph` is set.
+    pub arrow_glyph: Option<ScrollbarArrowGlyphPaint>,
 }
 
 /// The gfx::RectF arithmetic NativeThemeFluent's arrow geometry runs on.

@@ -793,6 +793,18 @@ impl ToSkia for paint_artifact::display_item::DisplayItem {
             opacity: self.opacity.to_skia(),
             transform: self.transform.to_skia(),
             font_face_index: self.font_face_index.to_skia(),
+            typeface: self.typeface.map(|typeface| {
+                let face: &'static font_engine::description::FontFace = typeface.0;
+                target::DirectTypeface {
+                    family: &face.family,
+                    resolved_family: &face.resolved_family,
+                    weight: face.weight,
+                    italic: face.italic,
+                    bytes: &face.bytes,
+                    bytes_owner: std::sync::Arc::new(face.bytes.clone()),
+                    face_index: face.face_index,
+                }
+            }),
             font_variations: self.font_variations.to_skia(),
             font_size: self.font_size.to_skia(),
             text_line_top: self.text_line_top.to_skia(),

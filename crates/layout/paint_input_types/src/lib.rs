@@ -24,7 +24,7 @@ pub mod paint_result;
 pub mod svg_filter_geometry;
 
 pub use caret_shape::CaretShape;
-pub use paint_resources::{PaintGlyph, PaintGlyphRun, PaintResources};
+pub use paint_resources::{PaintGlyph, PaintGlyphRun, PaintResources, PaintTypeface};
 
 /// A source physical ink rect, relative to the owning fragment's origin.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

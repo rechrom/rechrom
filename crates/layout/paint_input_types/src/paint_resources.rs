@@ -70,6 +70,28 @@ impl PaintResources {
     }
 }
 
+/// A typeface a glyph item names directly instead of through the
+/// `PaintResources::fonts` catalog, as a cc DrawTextBlobOp refs its
+/// SkTypeface through its SkTextBlob. The face is not a document font: it is
+/// a process-lifetime platform typeface the embedding matched, like
+/// NativeThemeFluent's arrow icon typeface (typeface_,
+/// native_theme_fluent.cc:246-255,339-345). Its identity is its address; two
+/// items name the same typeface when they hold the same face.
+#[derive(Clone, Copy)]
+pub struct PaintTypeface(pub &'static font_engine::description::FontFace);
+
+impl PartialEq for PaintTypeface {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self.0, other.0)
+    }
+}
+
+impl std::fmt::Debug for PaintTypeface {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("PaintTypeface").field(&self.0.resolved_family).finish()
+    }
+}
+
 #[derive(Clone, Default, PartialEq)]
 pub struct PaintGlyph {
     pub id: u32,
