@@ -133,6 +133,17 @@ pub fn CalculateRectKnownToBeOpaqueForRecord(
                 continue;
             }
             kind if (kind as u8) < DisplayItemType::kDrawRect as u8 => break,
+            // Chromium records a box shadow as a GraphicsContextStateSaver
+            // scope: kSave, the ClipOut of the border edge (kClipRect with
+            // kDifference, or kClipRRect for rounded borders), the looper
+            // fill, then kRestore (box_painter_base.cc:295-376 and
+            // ClipToBorderEdge 168-191; PaintInsetBoxShadow likewise). The
+            // analysis above stops at that kClipRRect or kRestore
+            // (drawing_display_item.cc:202-203), so nothing painted after a
+            // shadow in the same item (the background of a
+            // kBoxDecorationBackground) proves opacity. Rechrom's single
+            // kDrawBoxShadow op stands for that whole scope.
+            DisplayItemType::kDrawBoxShadow => break,
             _ => {}
         }
         if PaintFlagsMayChangeColorOrMovePixelsExceptShader(op)
