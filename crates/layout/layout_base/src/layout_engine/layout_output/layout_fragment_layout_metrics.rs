@@ -72,11 +72,20 @@ pub(super) fn metric(node: &LayoutNode<'_>, metric: LayoutMetric) -> Option<f64>
     if node.object.IsLayoutInline() && !node.object.IsSVG() {
         let inline = unsafe { &*DynamicTo::<LayoutInline>(node.object as *const _) };
         let bounds = inline.ClientRectsInContainers().bounds;
+        // LayoutInline::OffsetLeft/Top (layout_inline.cc): the first line
+        // box's top-left, adjusted to the offsetParent.
+        let offset = || {
+            AdjustedPositionRelativeTo(
+                node.object,
+                inline.FirstLineBoxTopLeft(),
+                OffsetParent(node.object),
+            )
+        };
         return match metric {
             OffsetWidth => Some(integer(bounds.size.width.ToDouble())),
             OffsetHeight => Some(integer(bounds.size.height.ToDouble())),
-            OffsetLeft => Some(integer(bounds.offset.left.ToDouble())),
-            OffsetTop => Some(integer(bounds.offset.top.ToDouble())),
+            OffsetLeft => Some(integer(offset().left.ToDouble())),
+            OffsetTop => Some(integer(offset().top.ToDouble())),
             // Not a LayoutBox: getComputedStyle keeps the computed value.
             ContentWidth | ContentHeight | BorderBoxWidth | BorderBoxHeight | MarginTop
             | MarginRight | MarginBottom | MarginLeft | PaddingTop | PaddingRight
@@ -170,8 +179,18 @@ pub(super) fn metric(node: &LayoutNode<'_>, metric: LayoutMetric) -> Option<f64>
     Some(match metric {
         OffsetWidth => integer(bounds.size.width.ToDouble()),
         OffsetHeight => integer(bounds.size.height.ToDouble()),
-        OffsetLeft => integer(box_.PhysicalLocation().left.ToDouble()),
-        OffsetTop => integer(box_.PhysicalLocation().top.ToDouble()),
+        // LayoutBox::OffsetLeft/Top (layout_box.cc): PhysicalLocation
+        // adjusted to the offsetParent (HTMLElement::offsetTopForBinding).
+        OffsetLeft => integer(
+            AdjustedPositionRelativeTo(node.object, box_.PhysicalLocation(), OffsetParent(node.object))
+                .left
+                .ToDouble(),
+        ),
+        OffsetTop => integer(
+            AdjustedPositionRelativeTo(node.object, box_.PhysicalLocation(), OffsetParent(node.object))
+                .top
+                .ToDouble(),
+        ),
         ClientWidth => integer(client.width.ToDouble()),
         ClientHeight => integer(client.height.ToDouble()),
         ClientLeft => {
@@ -257,6 +276,108 @@ fn offset_bounds(box_: &LayoutBox) -> PhysicalRect {
     }
     bounds
 }
+
+/// LayoutObject::OffsetParent (layout_object.cc:4780-4842) without a
+/// closed-shadow `base`: the layout object of the offsetParent element, None
+/// when the walk ends on a non-element (the Document) or runs out.
+fn OffsetParent(object: &LayoutObject) -> Option<&LayoutObject> {
+    if object.IsDocumentElement() || object.IsBody() {
+        return None;
+    }
+    let mut in_position_fixed = object.IsFixedPositioned();
+    let effective_zoom = object.StyleRef().EffectiveZoom();
+    let mut ancestor = object.Parent();
+    while let Some(current) = unsafe { ancestor.as_ref() } {
+        ancestor = current.Parent();
+        let Some(node) = current.GetNode() else {
+            continue;
+        };
+        let found = if in_position_fixed {
+            current.CanContainFixedPositionObjects()
+        } else {
+            current.CanContainAbsolutePositionObjects()
+                || node.IsHTMLBodyElement()
+                || (!object.IsPositioned()
+                    && (node.IsHTMLElement("table")
+                        || node.IsHTMLElement("td")
+                        || node.IsHTMLElement("th")))
+        };
+        // Webkit specific extension where offsetParent stops at zoom level
+        // changes.
+        if found || effective_zoom != current.StyleRef().EffectiveZoom() {
+            // DynamicTo<Element>(node): the LayoutView's Document is none.
+            return node.IsElementNode().then_some(current);
+        }
+        in_position_fixed |= current.IsFixedPositioned();
+    }
+    None
+}
+
+/// LayoutBoxModelObject::AdjustedPositionRelativeTo
+/// (layout_box_model_object.cc:782-838): `start_point` (the box's location
+/// in its container, or an inline's first line box) mapped to the
+/// offsetParent's padding edge; a non-positioned body offsetParent measures
+/// from the initial containing block.
+fn AdjustedPositionRelativeTo(
+    object: &LayoutObject,
+    start_point: PhysicalOffset,
+    offset_parent: Option<&LayoutObject>,
+) -> PhysicalOffset {
+    if object.IsBody() || object.Parent().is_null() {
+        return PhysicalOffset::default();
+    }
+    let mut reference_point = start_point;
+    let Some(offset_parent) = offset_parent else {
+        return reference_point;
+    };
+    if !offset_parent.IsBoxModelObject() {
+        return reference_point;
+    }
+    let offset_parent_node = offset_parent.DOMNodeHandle();
+    fn as_box(object: &LayoutObject) -> Option<&LayoutBox> {
+        unsafe { DynamicTo::<LayoutBox>(object as *const LayoutObject).as_ref() }
+    }
+    if !object.IsOutOfFlowPositioned() {
+        if object.IsStickyPositioned() {
+            let model = unsafe {
+                &*DynamicTo::<crate::internal::layout_box_model_object::LayoutBoxModelObject>(
+                    object as *const LayoutObject,
+                )
+            };
+            reference_point += model.StickyPositionOffset();
+        }
+        let mut current = object.Container();
+        while let Some(container) = unsafe { current.as_ref() } {
+            if container.DOMNodeHandle().is_some() && container.DOMNodeHandle() == offset_parent_node {
+                break;
+            }
+            if let Some(container_box) = as_box(container) {
+                reference_point += container_box.PhysicalLocation();
+            }
+            current = container.Container();
+        }
+        if offset_parent.IsBody() && !offset_parent.IsPositioned() {
+            if let Some(body) = as_box(offset_parent) {
+                reference_point += body.PhysicalLocation();
+            }
+        }
+    } else if let Some(object_box) = as_box(object) {
+        if object_box.NeedsAnchorPositionScrollAdjustment() {
+            reference_point += object_box.AnchorPositionScrollTranslationOffset();
+        }
+    }
+    if offset_parent.IsLayoutInline() {
+        let inline = unsafe { &*DynamicTo::<LayoutInline>(offset_parent as *const LayoutObject) };
+        reference_point -= inline.FirstLineBoxTopLeft();
+    }
+    if let Some(parent_box) = as_box(offset_parent) {
+        if !parent_box.IsBody() {
+            reference_point -= parent_box.BorderOutsets().Offset();
+        }
+    }
+    reference_point
+}
+
 pub(super) fn native_offset_width(node: &LayoutNode<'_>) -> Option<foundation::LayoutUnit> {
     let _scope = LayoutPassScope::new(
         &node.output.engine.algorithms_,
