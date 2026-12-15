@@ -27,14 +27,14 @@
     "python-docs": "pixel-diff",
     "python-org": "layout-diff",
     "rust-book": "layout-diff",
-    "rust-lang": "pixel-diff",
-    "sqlite": "pixel-diff",
+    "rust-lang": "pass",
+    "sqlite": "layout-diff",
     "stackoverflow": "interaction-diff",
     "stripe": "interaction-diff",
     "todomvc": "pass",
     "usa-gov": "pixel-diff",
     "vimeo": "interaction-diff",
-    "w3c": "layout-diff",
+    "w3c": "pixel-diff",
     "weather-gov": "pixel-diff",
     "wikipedia-browser": "interaction-diff",
     "wikipedia-portal": "pixel-diff"
@@ -109,7 +109,8 @@
   "flaky": {
     "w3c": "member logos are chosen at random per load (row height follows the logo aspect ratio)",
     "craigslist": "Edge reads the host touch digitizer (RDP); site branches on maxTouchPoints",
-    "wikipedia-browser": "load-speed dependent: Vector search upgrade and same-URL reload are read before Rechrom finishes loading (Window bootstrap runs twice ~255 ms each, parse ~5 s vs Edge ~250 ms); navigation order matches Chromium"
+    "wikipedia-browser": "load-speed dependent: Vector search upgrade and same-URL reload are read before Rechrom finishes loading (Window bootstrap runs twice ~255 ms each, parse ~5 s vs Edge ~250 ms); navigation order matches Chromium",
+    "sqlite": "the page shuffles its four sponsor logos with Math.random() per load (different sizes); with the logos sorted all 205 element rects match Edge"
   },
   "flaky_fixtures": {
     "sticky": {
