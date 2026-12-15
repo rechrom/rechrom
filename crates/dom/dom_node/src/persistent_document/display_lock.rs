@@ -64,6 +64,27 @@ pub(super) struct DisplayLockDocumentState {
     forced_scopes: Vec<DisplayLockForcedScopeHandle>,
     forced_effects: std::collections::VecDeque<DisplayLockForcedEffect>,
     forced_render_warnings: u32,
+    /// DisplayLockDocumentState::intersection_observer_
+    /// (display_lock_document_state.h:209), created by the frame view's
+    /// EnsureIntersectionObserver (display_lock_document_state.cc:110-138).
+    activation_observer: DisplayLockActivationObserver,
+    /// Register/UnregisterDisplayLockActivationObservation calls
+    /// (display_lock_document_state.cc:100-108) made while Style or a
+    /// display-lock transaction holds the Document: (node id, observe). The
+    /// frame view applies them to `activation_observer` before its next
+    /// post-layout observation computes (IntersectionObserver::observe only
+    /// records the target; nothing is computed before that step).
+    activation_observation_changes: Vec<(u64, bool)>,
+}
+/// The DisplayLockDocumentState's one viewport-activation IntersectionObserver.
+#[derive(Clone, Default)]
+struct DisplayLockActivationObserver(Option<std::rc::Rc<intersection_observer::IntersectionObserver>>);
+impl std::fmt::Debug for DisplayLockActivationObserver {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("DisplayLockActivationObserver")
+            .field(&self.0.is_some())
+            .finish()
+    }
 }
 #[derive(Clone, Copy)]
 struct Environment {
@@ -132,6 +153,8 @@ pub(super) struct DisplayLockContext {
     keep_unlocked_count: u32,
     needs_deferred_not_intersecting_signal: bool,
     had_viewport_notification: bool,
+    /// DisplayLockContext::is_observed_ (display_lock_context.h).
+    is_observed: bool,
     had_lifecycle_since_unlock: bool,
     pending_subtree_checks: bool,
     pending_top_layer_check: bool,
@@ -161,6 +184,7 @@ impl Default for DisplayLockContext {
             keep_unlocked_count: 0,
             needs_deferred_not_intersecting_signal: false,
             had_viewport_notification: false,
+            is_observed: false,
             had_lifecycle_since_unlock: false,
             pending_subtree_checks: false,
             pending_top_layer_check: false,
@@ -230,9 +254,31 @@ impl DisplayLockContext {
             }
         }
     }
-    fn SetRequestedState(&mut self, state: EContentVisibility) {
+    /// DisplayLockContext::UpdateActivationObservationIfNeeded
+    /// (display_lock_context.cc:190-224). Returns the observation change
+    /// (`Some(true)` Register, `Some(false)` Unregister) the caller hands
+    /// to the DisplayLockDocumentState.
+    fn UpdateActivationObservationIfNeeded(&mut self, env: Environment) -> Option<bool> {
+        // We require observation if we are in 'auto' mode and we're
+        // connected to a view.
+        let should_observe = self.state == EContentVisibility::kAuto && env.connected_to_view;
+        if self.is_observed == should_observe {
+            return None;
+        }
+        self.is_observed = should_observe;
+        // The next observation after observing again is synchronous.
+        self.had_viewport_notification = false;
+        if !should_observe {
+            // Not observed: not intersecting (cc:216-222).
+            self.SetRenderState(DisplayLockRenderAffectingState::IntersectsViewport, false, env);
+        }
+        Some(should_observe)
+    }
+    /// DisplayLockContext::SetRequestedState (display_lock_context.cc:
+    /// 82-128). Returns UpdateActivationObservationIfNeeded's change.
+    fn SetRequestedState(&mut self, state: EContentVisibility, env: Environment) -> Option<bool> {
         if self.state == state {
-            return;
+            return None;
         }
         self.state = state;
         match state {
@@ -252,8 +298,13 @@ impl DisplayLockContext {
                 self.lock_requested = true;
             }
         }
+        self.RecomputeLockedState();
+        // In a new state, we might need to either start or stop observing
+        // viewport intersections (cc:105-107).
+        let observation = self.UpdateActivationObservationIfNeeded(env);
         self.needs_deferred_not_intersecting_signal = false;
         self.RecomputeLockedState();
+        observation
     }
     fn KeepUnlocked(&mut self, count: u32) {
         debug_assert!(count > 0);
@@ -432,11 +483,15 @@ impl PersistentDocument {
             }
             values
         };
-        let (skips_contents, _) = self.ChangeDisplayLock(element, |context, _| {
-            context.SetRequestedState(source.ContentVisibility());
+        let ((skips_contents, observation), _) = self.ChangeDisplayLock(element, |context, env| {
+            let observation = context.SetRequestedState(source.ContentVisibility(), env);
             context.has_scroller_with_scroll_marker_group = has_scroller_ancestor;
-            context.state != EContentVisibility::kVisible && context.is_locked
+            (
+                context.state != EContentVisibility::kVisible && context.is_locked,
+                observation,
+            )
         });
+        self.QueueDisplayLockActivationObservation(element, observation);
         if old_state != source.ContentVisibility() {
             self.ForceActiveDisplayLockScopesForElementDuringStyle(element);
             self.EnsureDisplayLockContext(element)
@@ -550,8 +605,9 @@ impl PersistentDocument {
             .set_requested_state_scope;
         self.EnsureDisplayLockContext(element)
             .set_requested_state_scope = true;
-        let (_, change) =
-            self.ChangeDisplayLock(element, |context, _| context.SetRequestedState(state));
+        let (observation, change) =
+            self.ChangeDisplayLock(element, |context, env| context.SetRequestedState(state, env));
+        self.QueueDisplayLockActivationObservation(element, observation);
         if change.phases_changed {
             self.RecordDisplayLockInputChange(element, false);
         }
@@ -608,6 +664,20 @@ impl PersistentDocument {
             };
             if changed {
                 self.RecordDisplayLockInputChange(element, true);
+            }
+            if old.has_view != inputs.has_view {
+                // ConnectedToView changed: UpdateActivationObservationIfNeeded
+                // observes 'auto' only while connected to a view
+                // (display_lock_context.cc:199-201). Chromium's Document has
+                // its View before its first style recalc; Rechrom installs
+                // the frame view on a Document that may already be styled.
+                let (observation, change) = self.ChangeDisplayLock(element, |context, env| {
+                    context.UpdateActivationObservationIfNeeded(env)
+                });
+                self.QueueDisplayLockActivationObservation(element, observation);
+                if change.phases_changed {
+                    self.RecordDisplayLockInputChange(element, change.lock_changed);
+                }
             }
         }
     }
@@ -723,7 +793,11 @@ impl PersistentDocument {
             }
         }
     }
-    pub fn NotifyDisplayLockViewportIntersection(&mut self, element: usize, intersects: bool) {
+    /// DisplayLockContext::NotifyIsIntersectingViewport /
+    /// NotifyIsNotIntersectingViewport (display_lock_context.cc:413-466).
+    /// Returns whether the notification changed what the context lets
+    /// style, layout or paint process (it then dirtied the lifecycle).
+    pub fn NotifyDisplayLockViewportIntersection(&mut self, element: usize, intersects: bool) -> bool {
         let nested = self.LockedAncestorPreventingPaintForEditing(element);
         let (_, change) = self.ChangeDisplayLock(element, |context, env| {
             context.had_viewport_notification = true;
@@ -750,7 +824,12 @@ impl PersistentDocument {
         if change.phases_changed {
             self.RecordDisplayLockInputChange(element, change.lock_changed);
         }
+        change.phases_changed
     }
+    /// DisplayLockContext::WillStartLifecycleUpdate (display_lock_context.cc:
+    /// 879-933) for every context registered for lifecycle notifications,
+    /// called by LocalFrameView::UpdateLifecyclePhases (local_frame_view.cc:
+    /// 2374-2383).
     pub fn WillStartDisplayLockLifecycleUpdate(&mut self) {
         let contexts: Vec<_> = self
             .display_lock_document_state
@@ -890,23 +969,77 @@ impl PersistentDocument {
             .and_then(|style| unsafe { style.computed_style_owner.Get().as_ref() });
         let force_unlock =
             style.is_some_and(|style| self.DisplayLockStyleRequiresForceUnlock(element, style));
-        self.ChangeDisplayLock(element, |context, _| {
+        let (observation, _) = self.ChangeDisplayLock(element, |context, env| {
             if style.is_none() {
-                context.SetRequestedState(EContentVisibility::kVisible);
-                return;
+                return context.SetRequestedState(EContentVisibility::kVisible, env);
             }
             if force_unlock {
                 if context.is_locked {
                     context.is_locked = false;
                     context.had_lifecycle_since_unlock = false;
-                    context.SetRequestedState(EContentVisibility::kVisible);
+                    return context.SetRequestedState(EContentVisibility::kVisible, env);
                 }
-                return;
+                return None;
             }
             if !context.is_locked && context.state != EContentVisibility::kVisible {
+                // display_lock_context.cc:344-347.
+                let observation = context.UpdateActivationObservationIfNeeded(env);
                 context.RecomputeLockedState();
+                return observation;
             }
+            None
         });
+        self.QueueDisplayLockActivationObservation(element, observation);
+    }
+    /// DisplayLockDocumentState::Register/UnregisterDisplayLockActivationObservation
+    /// (display_lock_document_state.cc:100-108) for `element`.
+    fn QueueDisplayLockActivationObservation(&self, element: usize, observation: Option<bool>) {
+        if let Some(observe) = observation {
+            let id = self.arena[element].id;
+            self.display_lock_document_state
+                .borrow_mut()
+                .activation_observation_changes
+                .push((id, observe));
+        }
+    }
+    /// The observation changes since the frame view last took them, in
+    /// call order: (node id, observe).
+    pub fn TakeDisplayLockActivationObservationChanges(&mut self) -> Vec<(u64, bool)> {
+        std::mem::take(
+            &mut self
+                .display_lock_document_state
+                .get_mut()
+                .activation_observation_changes,
+        )
+    }
+    /// DisplayLockDocumentState::intersection_observer_.
+    pub fn DisplayLockActivationObserver(
+        &self,
+    ) -> Option<std::rc::Rc<intersection_observer::IntersectionObserver>> {
+        self.display_lock_document_state
+            .borrow()
+            .activation_observer
+            .0
+            .clone()
+    }
+    /// DisplayLockDocumentState::EnsureIntersectionObserver's assignment
+    /// (display_lock_document_state.cc:123-136).
+    pub fn SetDisplayLockActivationObserver(
+        &self,
+        observer: std::rc::Rc<intersection_observer::IntersectionObserver>,
+    ) {
+        self.display_lock_document_state
+            .borrow_mut()
+            .activation_observer = DisplayLockActivationObserver(Some(observer));
+    }
+    /// DisplayLockContext::HadAnyViewportIntersectionNotifications
+    /// (display_lock_context.h). `None` when `element` has no context.
+    pub fn DisplayLockHadAnyViewportIntersectionNotifications(&self, element: usize) -> Option<bool> {
+        self.arena[element]
+            .display_lock_context
+            .borrow()
+            .as_ref()
+            .map(|context| context.had_viewport_notification)
     }
     pub(super) fn RefreshDisplayLockFocusAncestors(&mut self, node: usize) {
         let mut current = Some(node);
@@ -1139,13 +1272,13 @@ mod tests {
             is_details_slot_element: true,
             ..Default::default()
         };
-        context.SetRequestedState(EContentVisibility::kHidden);
         let env = Environment {
             connected_to_view: true,
             forced_activatable: false,
             screen_reader_active: false,
             skipped_container_recalc: false,
         };
+        assert_eq!(context.SetRequestedState(EContentVisibility::kHidden, env), None);
         assert!(context.IsActivatable(DisplayLockActivationReason::FindInPage));
         assert!(!context.IsActivatable(DisplayLockActivationReason::Selection));
         assert!(!context.ShouldLayoutChildren(env));

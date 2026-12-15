@@ -118,8 +118,27 @@ pub(super) struct LocalFrameView {
     pub rect_in_parent_for_iov2: Cell<foundation::PhysicalRect>,
     pub rect_in_parent_stable_since: Cell<i64>,
     pub rect_in_parent_stable_since_for_iov2: Cell<i64>,
+    /// LocalFrameView::start_of_lifecycle_tasks_ (EnqueueStartOfLifecycleTask,
+    /// local_frame_view.cc:5198-5200): run after the lifecycle observers'
+    /// WillStartLifecycleUpdate at the next kPaintClean update.
+    start_of_lifecycle_tasks: RefCell<Vec<Box<dyn FnOnce()>>>,
+    /// A synchronous display-lock viewport notification delivered in this
+    /// view's post-layout IntersectionObserver step changed what a lock lets
+    /// style or layout process: RunPostLayoutIntersectionObserverSteps'
+    /// `Lifecycle().GetState() < kPrePaintClean || NeedsLayout()`
+    /// (local_frame_view.cc:1600-1604) for that change.
+    pub(super) post_layout_display_lock_changed: Cell<bool>,
 }
 impl LocalFrameView {
+    /// LocalFrameView::EnqueueStartOfLifecycleTask.
+    pub(super) fn EnqueueStartOfLifecycleTask(&self, task: Box<dyn FnOnce()>) {
+        self.start_of_lifecycle_tasks.borrow_mut().push(task);
+    }
+    /// The start-of-lifecycle tasks swapped out to run
+    /// (local_frame_view.cc:2385-2395).
+    pub(super) fn TakeStartOfLifecycleTasks(&self) -> Vec<Box<dyn FnOnce()>> {
+        std::mem::take(&mut *self.start_of_lifecycle_tasks.borrow_mut())
+    }
     pub(super) fn new() -> Self {
         Self {
             size: Cell::new(gfx::Size::default()),
@@ -135,6 +154,8 @@ impl LocalFrameView {
             rect_in_parent_for_iov2: Default::default(),
             rect_in_parent_stable_since: Cell::new(0),
             rect_in_parent_stable_since_for_iov2: Cell::new(0),
+            start_of_lifecycle_tasks: RefCell::new(Vec::new()),
+            post_layout_display_lock_changed: Cell::new(false),
         }
     }
     pub(super) fn DidFirstLayout(&self) -> bool {

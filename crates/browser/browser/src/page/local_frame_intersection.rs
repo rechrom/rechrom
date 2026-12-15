@@ -237,6 +237,81 @@ impl IntersectionObserverDelegate for LazyFrameDelegate {
         }
     }
 }
+/// DisplayLockDocumentState::ProcessDisplayLockActivationObservation
+/// (display_lock_document_state.cc:140-180), the callback of the
+/// Document's display-lock IntersectionObserver.
+struct DisplayLockActivationDelegate {
+    frame_document: Weak<FrameDocument>,
+    /// The observer's Document environment, for the posted
+    /// ScheduleAnimation task.
+    environment: Rc<dyn IntersectionObserverEnvironment>,
+}
+impl IntersectionObserverDelegate for DisplayLockActivationDelegate {
+    fn Deliver(&self, entries: &[IntersectionObserverEntry], _: &Rc<IntersectionObserver>) {
+        let Some(doc) = self.frame_document.upgrade() else {
+            return;
+        };
+        let mut had_asynchronous_notifications = false;
+        for entry in entries {
+            let node_id = entry.target.NodeId();
+            let intersecting = entry.geometry.IsIntersecting();
+            let had_notifications = {
+                let owner = doc.document.borrow();
+                let document = owner.GetDocument();
+                document
+                    .FindNodeById(node_id)
+                    .and_then(|index| document.DisplayLockHadAnyViewportIntersectionNotifications(index))
+            };
+            let Some(had_notifications) = had_notifications else {
+                continue;
+            };
+            if had_notifications {
+                // Delivered before the next lifecycle (cc:149-158).
+                let weak = Rc::downgrade(&doc);
+                doc.view.EnqueueStartOfLifecycleTask(Box::new(move || {
+                    if let Some(doc) = weak.upgrade() {
+                        NotifyDisplayLockViewportIntersection(&doc, node_id, intersecting);
+                    }
+                }));
+                had_asynchronous_notifications = true;
+            } else if NotifyDisplayLockViewportIntersection(&doc, node_id, intersecting) {
+                // The first observation of a context is synchronous
+                // (cc:160-164); its lock change reruns the lifecycle.
+                doc.view.post_layout_display_lock_changed.set(true);
+            }
+        }
+        if had_asynchronous_notifications {
+            // Processing runs inside the lifecycle: post a task to schedule
+            // the next frame (cc:167-178), DisplayLockDocumentState::
+            // ScheduleAnimation (cc:182-185).
+            let weak = Rc::downgrade(&doc);
+            self.environment.PostTask(Box::new(move || {
+                if let Some(frame) = weak.upgrade().and_then(|doc| doc.CurrentFrame()) {
+                    frame.ScheduleAnimation();
+                }
+            }));
+        }
+    }
+}
+/// DisplayLockContext::NotifyIsIntersectingViewport /
+/// NotifyIsNotIntersectingViewport on `node_id`'s context in `doc`, when
+/// its Document is still active and the context still exists
+/// (WrapWeakPersistent(context)). Returns whether it dirtied the lifecycle.
+#[allow(non_snake_case)]
+fn NotifyDisplayLockViewportIntersection(doc: &FrameDocument, node_id: u64, intersecting: bool) -> bool {
+    let mut owner = doc.document.borrow_mut();
+    let document = owner.GetDocumentMut();
+    if !document.IsActive() {
+        return false;
+    }
+    let Some(index) = document.FindNodeById(node_id) else {
+        return false;
+    };
+    if document.DisplayLockRequestedState(index).is_none() {
+        return false;
+    }
+    document.NotifyDisplayLockViewportIntersection(index, intersecting)
+}
 struct LazyFrameSubscription(Rc<IntersectionObserver>);
 impl dom::lazy_load_frame_observer::LazyFrameIntersectionSubscription for LazyFrameSubscription {
     fn Disconnect(&self) {
@@ -421,6 +496,196 @@ impl FrameTree {
             )));
         }
         Ok(())
+    }
+
+    /// The local root's non-throttled frames with their current Documents
+    /// (ForAllNonThrottledLocalFrameViews), in tree order.
+    fn NonThrottledFrameDocuments(&self) -> Vec<(u64, Rc<FrameDocument>)> {
+        self.FramesInTreeOrder()
+            .into_iter()
+            .filter_map(|frame| {
+                let doc = frame.CurrentDocument()?;
+                if !frame.IsLocalRoot() && doc.view.ShouldSkipLifecycle(&doc) {
+                    return None;
+                }
+                Some((frame.state.Identity(), doc))
+            })
+            .collect()
+    }
+
+    /// LocalFrameView::UpdateLifecyclePhases(kPaintClean)'s start
+    /// (local_frame_view.cc:2374-2396): every non-throttled view's lifecycle
+    /// observers get WillStartLifecycleUpdate (the Document's
+    /// DisplayLockContexts registered for lifecycle notifications), then
+    /// each view runs its start-of-lifecycle tasks.
+    pub(super) fn WillStartLifecycleUpdate(&self) {
+        let frames = self.NonThrottledFrameDocuments();
+        for (_, doc) in &frames {
+            let mut owner = doc.document.borrow_mut();
+            let document = owner.GetDocumentMut();
+            if document.IsActive() {
+                document.WillStartDisplayLockLifecycleUpdate();
+            }
+        }
+        for (_, doc) in &frames {
+            for task in doc.view.TakeStartOfLifecycleTasks() {
+                task();
+            }
+        }
+    }
+
+    /// LocalFrameView::RunPostLayoutIntersectionObserverSteps
+    /// (local_frame_view.cc:1584-1608) over ComputePostLayoutIntersections
+    /// (1610-1634): computes the kDeliverDuringPostLayoutSteps observations
+    /// of every non-throttled frame, delivers them, and returns whether a
+    /// delivery dirtied style or layout so the lifecycle runs again.
+    ///
+    /// Chromium runs it at kPrePaintClean; Rechrom's PrePaint runs inside
+    /// the Paint update, and the native geometry reads the resident layout
+    /// (UpdateIntersections reads it at kLayoutClean too), so it runs once
+    /// layout is clean, before PrePaint.
+    pub(super) fn RunPostLayoutIntersectionObserverSteps(self: &Rc<Self>) -> io::Result<bool> {
+        let frames = self
+            .NonThrottledFrameDocuments()
+            .into_iter()
+            .filter(|(_, doc)| {
+                let state = doc.document.borrow().GetDocument().Lifecycle().GetState();
+                state >= dom::document_lifecycle::LifecycleState::LayoutClean
+                    && state < dom::document_lifecycle::LifecycleState::Stopping
+            })
+            .collect::<Vec<_>>();
+        let mut controllers = Vec::new();
+        for (frame, doc) in &frames {
+            self.ApplyDisplayLockActivationObservations(*frame, doc)?;
+            let dom = doc.document.borrow();
+            let document = dom.GetDocument();
+            if let Some(controller) = document.IntersectionController(document.RootHandle()) {
+                controllers.push(controller);
+            }
+        }
+        for controller in &controllers {
+            let mut context =
+                ComputeIntersectionsContext::new(controller.Environment().MonotonicTime());
+            // GetIntersectionObservationFlags(0) | kPostLayoutDeliveryOnly.
+            controller
+                .ComputeIntersections(
+                    compute_flags::IMPLICIT_ROOT_NEEDS_UPDATE
+                        | compute_flags::EXPLICIT_ROOT_NEEDS_UPDATE
+                        | compute_flags::REPORT_IMPLICIT_ROOT_BOUNDS
+                        | compute_flags::POST_LAYOUT_ONLY,
+                    [0.0; 2],
+                    &mut context,
+                )
+                .map_err(|error| {
+                    io::Error::other(format!("native intersection geometry required: {error:?}"))
+                })?;
+        }
+        for controller in &controllers {
+            controller.DeliverNotifications(DeliveryBehavior::PostLayout);
+        }
+        let mut needs_more_lifecycle_steps = false;
+        for (_, doc) in &frames {
+            needs_more_lifecycle_steps |= doc.view.post_layout_display_lock_changed.replace(false);
+        }
+        Ok(needs_more_lifecycle_steps)
+    }
+
+    /// The DisplayLockDocumentState's Register/Unregister
+    /// DisplayLockActivationObservation calls (display_lock_document_state.cc:
+    /// 100-108) on its EnsureIntersectionObserver (110-138), for the frame
+    /// `frame`'s Document `doc`.
+    fn ApplyDisplayLockActivationObservations(
+        self: &Rc<Self>,
+        frame: u64,
+        doc: &Rc<FrameDocument>,
+    ) -> io::Result<()> {
+        let changes = doc
+            .document
+            .borrow_mut()
+            .GetDocumentMut()
+            .TakeDisplayLockActivationObservationChanges();
+        if changes.is_empty() {
+            return Ok(());
+        }
+        let observer = self.EnsureDisplayLockActivationObserver(frame, doc)?;
+        for (node_id, observe) in changes {
+            let target = {
+                let dom = doc.document.borrow();
+                let document = dom.GetDocument();
+                let Some(index) = document.FindNodeById(node_id) else {
+                    continue;
+                };
+                if observe {
+                    if !document.IsConnectedToDocument(index) {
+                        continue;
+                    }
+                    let owner = document.NodeHandle(index);
+                    Some(
+                        self.EnsureIntersectionTarget(frame, &doc.document, document, owner)
+                            .map_err(|error| {
+                                io::Error::other(format!(
+                                    "display-lock activation observation: {error:?}"
+                                ))
+                            })?,
+                    )
+                } else {
+                    document.IntersectionObserverTarget(index)
+                }
+            };
+            let Some(target) = target else {
+                continue;
+            };
+            if observe {
+                observer.Observe(target);
+            } else {
+                observer.Unobserve(&*target);
+            }
+        }
+        Ok(())
+    }
+
+    /// DisplayLockDocumentState::EnsureIntersectionObserver
+    /// (display_lock_document_state.cc:110-138): 150% viewport margin applied
+    /// to the target, the minimum threshold, post-layout delivery and the
+    /// overflow clip edge (paint containment).
+    fn EnsureDisplayLockActivationObserver(
+        self: &Rc<Self>,
+        frame: u64,
+        doc: &Rc<FrameDocument>,
+    ) -> io::Result<Rc<IntersectionObserver>> {
+        if let Some(observer) = doc.document.borrow().GetDocument().DisplayLockActivationObserver() {
+            return Ok(observer);
+        }
+        let controller = {
+            let dom = doc.document.borrow();
+            self.EnsureIntersectionController(frame, &doc.document, dom.GetDocument())
+        }
+        .map_err(|error| io::Error::other(format!("display-lock intersection controller: {error:?}")))?;
+        let environment = controller.Environment();
+        // display_lock_document_state.h:190 kViewportMarginPercentage.
+        const VIEWPORT_MARGIN_PERCENTAGE: f64 = 150.0;
+        let observer = IntersectionObserver::Create(
+            environment.clone(),
+            Rc::new(DisplayLockActivationDelegate {
+                frame_document: Rc::downgrade(doc),
+                environment,
+            }),
+            None,
+            IntersectionObserverParams {
+                margin: vec![foundation::Length::Percent(VIEWPORT_MARGIN_PERCENTAGE)],
+                margin_target: MarginTarget::Target,
+                thresholds: vec![MINIMUM_THRESHOLD],
+                behavior: DeliveryBehavior::PostLayout,
+                use_overflow_clip_edge: true,
+                ..Default::default()
+            },
+        )
+        .map_err(|error| io::Error::other(format!("display-lock intersection observer: {error:?}")))?;
+        doc.document
+            .borrow()
+            .GetDocument()
+            .SetDisplayLockActivationObserver(observer.clone());
+        Ok(observer)
     }
 }
 
