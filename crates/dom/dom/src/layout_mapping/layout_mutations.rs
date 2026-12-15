@@ -235,7 +235,18 @@ impl DOMLayoutMutations for DOM {
                     || if geometry_only {
                         self.EmitGeometryInput(id, interaction, &mut receive)
                     } else {
-                        EmitSetStyleWithTextChildren(self, id, false, &mut receive)
+                        let applied = EmitSetStyleWithTextChildren(self, id, false, &mut receive);
+                        // A geometry input is its own layout invalidation, not
+                        // implied by the element's restyle: a style that
+                        // computes equal leaves the LayoutObject clean, but
+                        // e.g. DisplayLockContext::MarkForLayoutIfNeeded
+                        // (display_lock_context.cc:666-705) still marks the
+                        // locked element for layout when a forced update scope
+                        // starts.
+                        if applied && state.geometry_input_nodes.contains(&id) {
+                            self.EmitGeometryInput(id, interaction, &mut receive);
+                        }
+                        applied
                     };
                 if applied {
                     unrepresented_geometry += geometry_has_no_layout_consumer as usize;

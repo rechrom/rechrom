@@ -1042,6 +1042,10 @@ impl LocalFrame {
                 page.interaction_engine.DetachFrame(&self.state.Identity());
             }
             old.Shutdown();
+            // Document::View() is null once the Document leaves its frame
+            // (DisplayLockContext::ConnectedToView, display_lock_context.cc:
+            // 1098-1100).
+            old.document.borrow_mut().GetDocumentMut().SetDisplayLockDocumentHasView(false);
             if reuse_window {
                 // The reused Window outlives the Document it served
                 // (document_loader.cc:2836-2848).
@@ -1066,6 +1070,11 @@ impl LocalFrame {
         runtime.view.rect_in_parent_stable_since.set(0);
         runtime.view.rect_in_parent_stable_since_for_iov2.set(0);
         *self.runtime.borrow_mut() = Some(runtime.clone());
+        // The installed Document's Document::View() is this frame's
+        // LocalFrameView: its DisplayLockContexts are ConnectedToView
+        // (display_lock_context.cc:1098-1100), so a forced update scope
+        // (getBoundingClientRect inside a closed <details>) dirties layout.
+        runtime.document.borrow_mut().GetDocumentMut().SetDisplayLockDocumentHasView(true);
         if let Some(page) = self.Page() {
             if self.IsLocalRoot() {
                 // The local root's widget, PaintController and Page-level

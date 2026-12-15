@@ -493,10 +493,39 @@ fn ContainingLineItem(items: &[FragmentItem], index: usize) -> Option<&FragmentI
         .find(|item| item.Type() == ItemType::kLine)
 }
 
+/// The item whose offset TextFragmentPainter receives as `parent_offset` for
+/// the text item at `index`. BoxFragmentPainter::PaintLineBoxes passes the
+/// line's offset (box_fragment_painter.cc:1939-1946); a non-culled inline box
+/// paints its descendants through InlineBoxFragmentPainter's
+/// BoxFragmentPainter, which passes the box item's own offset
+/// (box_fragment_painter.cc:910-922 with inline_box_fragment_painter.cc:
+/// 61-93); culled inline boxes and nested ruby lines pass the given offset
+/// through unchanged (box_fragment_painter.cc:1861-1867, 2113-2119). So it is
+/// the nearest non-culled inline box ancestor of the text, else its
+/// outermost line. FragmentItem::DescendantsCount counts the item itself.
+fn TextPaintParentItem(items: &[FragmentItem], index: usize) -> Option<&FragmentItem> {
+    let mut line = None;
+    for ancestor in (0..index.min(items.len())).rev() {
+        let candidate = &items[ancestor];
+        if ancestor + candidate.DescendantsCount() as usize <= index {
+            continue;
+        }
+        match candidate.Type() {
+            ItemType::kBox if !candidate.BoxFragment().is_null() && candidate.IsInlineBox() => {
+                return Some(candidate);
+            }
+            ItemType::kLine => line = Some(candidate),
+            _ => {}
+        }
+    }
+    line
+}
+
 /// A text item's containing line geometry as TextFragmentPainter reads it
 /// from its InlineCursor (core/paint/text_fragment_painter.cc:69-103,
-/// ComputeBoxRect's `parent_offset`): the line top relative to the item and
-/// the line height. `None` for items that are not text or outside a line.
+/// ComputeBoxRect's `parent_offset`): the top of the item passed as
+/// `parent_offset` (TextPaintParentItem) relative to the item, and the line
+/// height. `None` for items that are not text or outside a line.
 pub(crate) fn LiveTextLineGeometry(
     items: &crate::fragment_items::FragmentItems,
     index: usize,
@@ -507,8 +536,9 @@ pub(crate) fn LiveTextLineGeometry(
         return None;
     }
     let line = ContainingLineItem(span, index)?;
+    let parent = TextPaintParentItem(span, index).unwrap_or(line);
     Some((
-        Number(line.OffsetInContainerFragment().top - item.RectInContainerFragment().offset.top),
+        Number(parent.OffsetInContainerFragment().top - item.RectInContainerFragment().offset.top),
         Number(line.Size().height),
     ))
 }
@@ -529,6 +559,7 @@ pub(crate) fn LiveTextLineSnapDelta(
         return None;
     }
     let line = ContainingLineItem(span, index)?;
+    let line = TextPaintParentItem(span, index).unwrap_or(line);
     let fragment_data = container.GetFragmentData();
     let paint_offset_top = if fragment_data.is_null() {
         LayoutUnit::default()
