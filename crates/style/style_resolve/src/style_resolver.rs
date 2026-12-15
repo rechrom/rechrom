@@ -1971,7 +1971,7 @@ impl<'d> StyleResolver<'d> {
                     && crate::svg_presentation_attributes::IsOutermostSVG(self.document, element)
             })
             || state.builder.Display() == EDisplay::kRubyText;
-        if stop_propagation || state.IsForHighlight() {
+        if stop_propagation || IsHighlightPseudoElement(state.pseudo_id) {
             state.builder.SetBaseTextDecorationData(foundation::Member::default());
         } else {
             state.builder.SetBaseTextDecorationData(foundation::Member::from_ptr(
