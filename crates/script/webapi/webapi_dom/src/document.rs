@@ -231,7 +231,7 @@ pub type DocumentParserSlot =
 
 /// IsA<HTMLDocument>(this) (document.cc:3777,4277,4820), for the Document
 /// node `receiver`: an XML Document (including SVGDocument) is rejected.
-fn IsHTMLDocument(document: &Document, receiver: u64) -> bool {
+pub(crate) fn IsHTMLDocument(document: &Document, receiver: u64) -> bool {
     document
         .FindNodeById(receiver)
         .is_some_and(|index| {

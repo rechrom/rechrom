@@ -378,6 +378,12 @@ pub enum ElementAttrOperation {
     Set { attr: HostObjectRef },
     /// Element::removeAttributeNode (element.cc:8123-8146).
     Remove { attr: HostObjectRef },
+    /// Document::createAttribute / createAttributeNS
+    /// (document.cc:7844-7879): `MakeGarbageCollected<Attr>(*this, q_name,
+    /// g_empty_atom)`, a new Attr of no element with an empty standalone
+    /// value. The caller has validated the name; the element argument of
+    /// [`ElementAttrNode`] is the Document and is not read.
+    Create { namespace: String, prefix: String, local_name: String },
 }
 
 /// Element `element`'s Attr node member: the Attr wrapper it answers (or
@@ -438,6 +444,17 @@ pub fn ElementAttrNode(
             let detached = nodes.Detach(element, &attribute);
             binding.mutation = Some(AttrBinding::RemoveMutation(element, &attribute));
             Some(binding.Wrap(detached))
+        }
+        ElementAttrOperation::Create { namespace, prefix, local_name } => {
+            Some(binding.Wrap(Rc::new(AttrOwner {
+                name: AttrName {
+                    namespace,
+                    prefix,
+                    local: local_name,
+                },
+                element: RefCell::new(None),
+                standalone_value: RefCell::new(String::new()),
+            })))
         }
     };
     Ok((answer, binding.mutation))

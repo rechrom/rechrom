@@ -133,13 +133,74 @@ fn CreateQualifiedName(namespace: &str, qualified_name: &str) -> IDLResult<(Stri
             format!("The qualified name provided ('{qualified_name}') contains an invalid character."),
         ));
     }
-    // Document::HasValidNamespaceForElements (document.cc).
-    let namespace_valid = !(!prefix.is_empty() && namespace.is_empty())
+    if !HasValidNamespaceForElements(namespace, prefix, local_name) {
+        return Err(IDLException::DOM(
+            "NamespaceError",
+            format!(
+                "The namespace URI provided ('{namespace}') is not valid for the qualified name provided ('{qualified_name}')."
+            ),
+        ));
+    }
+    Ok((prefix.into(), local_name.into()))
+}
+
+// Document::HasValidNamespaceForElements (document.cc), which
+// HasValidNamespaceForAttributes (document.cc:1863-1865) also is.
+fn HasValidNamespaceForElements(namespace: &str, prefix: &str, local_name: &str) -> bool {
+    !(!prefix.is_empty() && namespace.is_empty())
         && !(prefix == "xml" && namespace != XML_NAMESPACE)
         && !((prefix == "xmlns" || (prefix.is_empty() && local_name == "xmlns"))
             && namespace != XMLNS_NAMESPACE)
-        && !(namespace == XMLNS_NAMESPACE && prefix != "xmlns" && local_name != "xmlns");
-    if !namespace_valid {
+        && !(namespace == XMLNS_NAMESPACE && prefix != "xmlns" && local_name != "xmlns")
+}
+
+// cpp: document.cc:582-597 ParseAttributeLocalName: a valid attribute
+// local name has no ASCII whitespace, U+0000 NULL, U+002F (/), U+003D (=)
+// or U+003E (>) (Document::IsValidAttributeLocalName, document.cc:7474-7480,
+// also requires it to be non-empty).
+pub(crate) fn IsValidAttributeLocalName(name: &str) -> bool {
+    !name.is_empty()
+        && !name
+            .chars()
+            .any(|c| matches!(c, '\0' | '/' | '=' | '>' | '\t' | '\n' | '\u{c}' | '\r' | ' '))
+}
+
+/// Document::createAttributeNS's name checks (document.cc:7858-7879):
+/// ParseQualifiedName in kParsingAttribute mode (document.cc:7512-7578,
+/// 7581-7620; the first colon splits, as CreateQualifiedName above), then
+/// HasValidNamespaceForAttributes. `namespace` is empty for null; answers
+/// (prefix, local name).
+pub(crate) fn ParseQualifiedAttributeName(
+    namespace: &str,
+    qualified_name: &str,
+) -> IDLResult<(String, String)> {
+    let invalid = |reason: &str| {
+        Err(IDLException::DOM(
+            "InvalidCharacterError",
+            format!("The qualified name provided ('{qualified_name}') {reason}"),
+        ))
+    };
+    if qualified_name.is_empty() {
+        return Err(IDLException::DOM(
+            "InvalidCharacterError",
+            "The qualified name provided is empty.",
+        ));
+    }
+    let (prefix, local_name) = match qualified_name.split_once(':') {
+        Some(("", _)) => return invalid("has an empty namespace prefix."),
+        Some((prefix, _)) if !IsValidNamespacePrefix(prefix) => {
+            return invalid("contains an invalid character.");
+        }
+        Some((prefix, local_name)) => (prefix, local_name),
+        None => ("", qualified_name),
+    };
+    if local_name.is_empty() {
+        return invalid("has an empty local name.");
+    }
+    if !IsValidAttributeLocalName(local_name) {
+        return invalid("contains an invalid character.");
+    }
+    if !HasValidNamespaceForElements(namespace, prefix, local_name) {
         return Err(IDLException::DOM(
             "NamespaceError",
             format!(
