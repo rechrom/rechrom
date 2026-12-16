@@ -148,46 +148,69 @@ pub(crate) fn blend_mode(value: BlendMode) -> SkBlendMode {
     }
 }
 
-pub(crate) fn matrix(value: &gfx::Transform, origin: Rect) -> io::Result<SkMatrix> {
-    if value.rc(3, 0) != 0. || value.rc(3, 1) != 0. || value.rc(3, 3) != 1. {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "translated software renderer requires an affine quad transform",
-        ));
-    }
+/// The quad's device matrix, as SoftwareRenderer::DoDrawQuad builds it.
+///
+/// Source: components/viz/service/display/software_renderer.cc:290-297
+///   contents_device_transform = quad_to_target_transform;
+///   contents_device_transform.PostConcat(target_to_device_transform);
+///   contents_device_transform.Flatten();
+///   sk_device_matrix = gfx::TransformToFlattenedSkMatrix(...);
+/// Source: ui/gfx/geometry/skia_conversions.cc:122-127 (drop row 2 and
+/// column 2, keeping the perspective row 3).
+///
+/// `target_to_device_transform` is the translation by -`origin` (the current
+/// pass backing's origin). PostConcat(T(-ox, -oy)) subtracts ox (oy) times
+/// row 3 from row 0 (row 1), so perspective quads keep their projective
+/// division. Flatten only clears row 2 and column 2, which the 3x3 conversion
+/// drops anyway.
+///
+/// Returns None for a non-finite matrix: Chromium hands it to SkCanvas, whose
+/// quickReject maps the draw bounds through it and rejects the non-finite
+/// device rect (third_party/skia/src/core/SkCanvas.cpp:1575-1583), so the
+/// quad draws nothing.
+pub(crate) fn matrix(value: &gfx::Transform, origin: Rect) -> Option<SkMatrix> {
+    let ox = origin.x() as f64;
+    let oy = origin.y() as f64;
+    let (p0, p1, p2) = (value.rc(3, 0), value.rc(3, 1), value.rc(3, 3));
     let fields = [
-        value.rc(0, 0),
-        value.rc(0, 1),
-        value.rc(0, 3),
-        value.rc(1, 0),
-        value.rc(1, 1),
-        value.rc(1, 3),
+        value.rc(0, 0) - ox * p0,
+        value.rc(0, 1) - ox * p1,
+        value.rc(0, 3) - ox * p2,
+        value.rc(1, 0) - oy * p0,
+        value.rc(1, 1) - oy * p1,
+        value.rc(1, 3) - oy * p2,
+        p0,
+        p1,
+        p2,
     ];
-    if !fields.iter().all(|field| field.is_finite()) {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "translated software renderer received a non-finite quad transform",
-        ));
+    if !fields.iter().all(|field| (*field as f32).is_finite()) {
+        return None;
     }
-    Ok(SkMatrix::MakeAll(
+    Some(SkMatrix::MakeAll(
         fields[0] as f32,
         fields[1] as f32,
-        fields[2] as f32 - origin.x() as f32,
+        fields[2] as f32,
         fields[3] as f32,
         fields[4] as f32,
-        fields[5] as f32 - origin.y() as f32,
-        0.,
-        0.,
-        1.,
+        fields[5] as f32,
+        fields[6] as f32,
+        fields[7] as f32,
+        fields[8] as f32,
     ))
 }
 
+/// Source: components/viz/service/display/renderer_utils.cc:16-24
+/// (IsScaleAndIntegerTranslate, with SkScalarNearlyZero's 1/4096 tolerance).
 pub(crate) fn is_scale_and_integer_translate(matrix: &SkMatrix) -> bool {
-    let nearly_integer = |value: f32| (value - value.round()).abs() <= 1.0 / 4096.0;
+    const NEARLY_ZERO: f32 = 1.0 / 4096.0;
+    let nearly_integer = |value: f32| (value - value.round()).abs() <= NEARLY_ZERO;
     nearly_integer(matrix.getTranslateX())
         && nearly_integer(matrix.getTranslateY())
-        && matrix.getSkewX().abs() <= 1.0 / 4096.0
-        && matrix.getSkewY().abs() <= 1.0 / 4096.0
+        && matrix.getSkewX().abs() <= NEARLY_ZERO
+        && matrix.getSkewY().abs() <= NEARLY_ZERO
+        && matrix.rc(2, 0).abs() <= NEARLY_ZERO
+        && matrix.rc(2, 1).abs() <= NEARLY_ZERO
+        && (matrix.rc(2, 2) - 1.0).abs() <= NEARLY_ZERO
 }
 
 pub(crate) fn resource(

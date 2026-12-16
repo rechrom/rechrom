@@ -220,6 +220,8 @@ impl TranslatedSoftwareRenderer {
             && nearly(inner.rc(1, 3), 0.0)
             && outer_shared.opacity == 1.0
             && outer_shared.mask_filter_info.IsEmpty()
+            && !inner.HasPerspective()
+            && !outer_transform.HasPerspective()
             && nearly(outer_transform.rc(0, 1), 0.0)
             && nearly(outer_transform.rc(1, 0), 0.0)
             && outer_transform.rc(0, 0) > 0.0
@@ -482,7 +484,14 @@ impl TranslatedSoftwareRenderer {
                     true,
                 );
             }
-            let transform = matrix(shared.quad_to_target_transform.as_source(), current_rect)?;
+            // A perspective quad keeps its projective SkMatrix, as Chromium's
+            // TransformToFlattenedSkMatrix does; a non-finite one draws
+            // nothing (SkCanvas quickReject), so the quad is skipped.
+            let Some(transform) =
+                matrix(shared.quad_to_target_transform.as_source(), current_rect)
+            else {
+                return Ok(());
+            };
             target.set_matrix(&transform);
             let antialias =
                 if settings.force_antialiasing || !is_scale_and_integer_translate(&transform) {
@@ -507,59 +516,77 @@ impl TranslatedSoftwareRenderer {
             if let Some(region) = draw_region {
                 Self::clip_draw_region(target, region, quad.geometry.visible_rect);
             }
-            match &quad.material {
-                QuadMaterial::SolidColor { .. } => {
-                    Self::DrawSolidColorQuad(target, quad, shared, blend, antialias)?;
-                    self.update.solid_quads += 1;
+            let material_result = (|| -> io::Result<()> {
+                match &quad.material {
+                    QuadMaterial::SolidColor { .. } => {
+                        Self::DrawSolidColorQuad(target, quad, shared, blend, antialias)?;
+                        self.update.solid_quads += 1;
+                    }
+                    QuadMaterial::Tile { .. } => {
+                        self.DrawTileQuad(
+                            target,
+                            input,
+                            quad,
+                            shared,
+                            blend,
+                            antialias,
+                            draw_region.is_none(),
+                            draw_region,
+                        )?;
+                        self.update.tile_quads += 1;
+                    }
+                    QuadMaterial::Texture { .. } => {
+                        self.DrawTextureQuad(
+                            target,
+                            input,
+                            quad,
+                            shared,
+                            blend,
+                            antialias,
+                            draw_region.is_none(),
+                        )?;
+                        self.update.tile_quads += 1;
+                    }
+                    QuadMaterial::DebugBorder { .. } => {
+                        Self::DrawDebugBorderQuad(target, quad, shared, blend)?;
+                    }
+                    QuadMaterial::CompositorRenderPass { .. } => {
+                        self.DrawRenderPassQuad(target, input, quad, shared, blend, antialias)?;
+                        self.update.render_pass_quads += 1;
+                    }
+                    QuadMaterial::Picture { .. } => {
+                        Self::DrawPictureQuad(target, quad, shared, font_render_settings)?;
+                        self.update.picture_quads += 1;
+                    }
+                    QuadMaterial::SharedElement { .. } => {
+                        return Err(io::Error::other(
+                            "unresolved SharedElement reached translated SoftwareRenderer",
+                        ));
+                    }
+                    QuadMaterial::Surface { .. } => {
+                        return Err(io::Error::other(
+                            "unaggregated SurfaceDrawQuad reached translated SoftwareRenderer",
+                        ));
+                    }
                 }
-                QuadMaterial::Tile { .. } => {
-                    self.DrawTileQuad(
-                        target,
-                        input,
-                        quad,
-                        shared,
-                        blend,
-                        antialias,
-                        draw_region.is_none(),
-                        draw_region,
-                    )?;
-                    self.update.tile_quads += 1;
+                Ok(())
+            })();
+            // Chromium's SoftwareRenderer::DoDrawQuad cannot fail: content the
+            // software output cannot draw goes to DrawUnsupportedQuad
+            // (software_renderer.cc:361-368, 440-444, 625-633). A quad whose
+            // content the translated renderer reports as Unsupported takes the
+            // same path instead of ending the window's Display; structural
+            // invariant violations (Chromium's NOTREACHED) stay errors.
+            match material_result {
+                Err(error) if error.kind() == io::ErrorKind::Unsupported => {
+                    eprintln!(
+                        "rechrom-renderer-unsupported-quad {{\"material\":{material},\"message\":{:?}}}",
+                        error.to_string()
+                    );
+                    Self::DrawUnsupportedQuad(target, quad, shared, blend, antialias)
                 }
-                QuadMaterial::Texture { .. } => {
-                    self.DrawTextureQuad(
-                        target,
-                        input,
-                        quad,
-                        shared,
-                        blend,
-                        antialias,
-                        draw_region.is_none(),
-                    )?;
-                    self.update.tile_quads += 1;
-                }
-                QuadMaterial::DebugBorder { .. } => {
-                    Self::DrawDebugBorderQuad(target, quad, shared, blend)?;
-                }
-                QuadMaterial::CompositorRenderPass { .. } => {
-                    self.DrawRenderPassQuad(target, input, quad, shared, blend, antialias)?;
-                    self.update.render_pass_quads += 1;
-                }
-                QuadMaterial::Picture { .. } => {
-                    Self::DrawPictureQuad(target, quad, shared, font_render_settings)?;
-                    self.update.picture_quads += 1;
-                }
-                QuadMaterial::SharedElement { .. } => {
-                    return Err(io::Error::other(
-                        "unresolved SharedElement reached translated SoftwareRenderer",
-                    ));
-                }
-                QuadMaterial::Surface { .. } => {
-                    return Err(io::Error::other(
-                        "unaggregated SurfaceDrawQuad reached translated SoftwareRenderer",
-                    ));
-                }
+                result => result,
             }
-            Ok(())
         })();
         let restore_started = self.profile_input.then(std::time::Instant::now);
         let restore_result = target
@@ -614,6 +641,33 @@ impl TranslatedSoftwareRenderer {
         paint.setAntiAlias(antialias);
         unsafe { target.draw_rect(&rect(quad.geometry.visible_rect), &paint) }
             .map_err(|error| raster_error("translated solid-color draw failed", error))
+    }
+
+    // Source: components/viz/service/display/software_renderer.cc:625-633
+    // (release build: white; current_paint_ keeps DoDrawQuad's blend mode and
+    // antialiasing).
+    fn DrawUnsupportedQuad(
+        target: &mut RasterTarget<'_>,
+        quad: &DrawQuad,
+        shared: &SharedQuadState,
+        blend: SkBlendMode,
+        antialias: bool,
+    ) -> io::Result<()> {
+        let mut paint = SkPaint::default();
+        paint.setColor4f(
+            &skia::src::core::SkColor::SkColor4f {
+                fR: 1.,
+                fG: 1.,
+                fB: 1.,
+                fA: 1.,
+            },
+            None,
+        );
+        paint.setAlpha((shared.opacity.clamp(0., 1.) * 255.) as u32);
+        paint.setBlendMode(blend);
+        paint.setAntiAlias(antialias);
+        unsafe { target.draw_rect(&rect(quad.geometry.rect), &paint) }
+            .map_err(|error| raster_error("translated unsupported-quad draw failed", error))
     }
 
     fn DrawDebugBorderQuad(
@@ -686,7 +740,8 @@ impl TranslatedSoftwareRenderer {
         ) && nearly(
             source.height() as f64,
             quad.geometry.visible_rect.height() as f64,
-        ) && nearly(transform.rc(0, 0), 1.)
+        ) && !transform.HasPerspective()
+            && nearly(transform.rc(0, 0), 1.)
             && nearly(transform.rc(1, 1), 1.)
             && nearly(transform.rc(0, 1), 0.)
             && nearly(transform.rc(1, 0), 0.);
@@ -1560,6 +1615,7 @@ impl TranslatedSoftwareRenderer {
             && shared.mask_filter_info.IsEmpty()
             && !antialias
             && matches!(blend, SkBlendMode::kSrc | SkBlendMode::kSrcOver)
+            && !transform.HasPerspective()
             && nearly(transform.rc(0, 0), 1.)
             && nearly(transform.rc(1, 1), 1.)
             && nearly(transform.rc(0, 1), 0.)
