@@ -18,9 +18,9 @@
 //! (MediaQueryMatcher::MediaFeaturesChanged -> MediaQueryListEvent(list)).
 
 use interaction::events::{
-    AnimationPlaybackEvent, EventClock, EventInit as NativeEventInit, EventRef, HashChangeEvent,
-    MediaQueryListEvent, PageTransitionEvent, ProgressEvent,
-    ProgressEventInit as NativeProgressEventInit, ToggleEvent,
+    AnimationEvent, AnimationPlaybackEvent, EventClock, EventInit as NativeEventInit, EventRef,
+    HashChangeEvent, MediaQueryListEvent, PageTransitionEvent, ProgressEvent,
+    ProgressEventInit as NativeProgressEventInit, ToggleEvent, TransitionEvent,
 };
 use javascript::javascript_runtime::HostObjectRef;
 use webapi_bindings::idl::{DOMString, IDLException, IDLResult};
@@ -246,6 +246,78 @@ impl<H: EventBindingHost + ?Sized> idl::ToggleEventImpl for ScriptEventBinding<'
                 &new_state,
                 source,
                 foundation::RuntimeEnabledFeatures::ShadowRootReferenceTargetEnabled(),
+                clock,
+            )
+        });
+        Ok(self.BindConstructed(EventRef::new(event)))
+    }
+}
+
+// cpp: third_party/blink/renderer/core/events/transition_event.{h,cc}
+impl<H: EventBindingHost + ?Sized> idl::TransitionEventImpl for ScriptEventBinding<'_, H> {
+    fn propertyName(&self) -> IDLResult<DOMString> {
+        self.Typed(|event: &TransitionEvent| DOMString::Text(event.propertyName().into()))
+    }
+    fn elapsedTime(&self) -> IDLResult<f64> {
+        self.Typed(TransitionEvent::elapsedTime)
+    }
+    fn pseudoElement(&self) -> IDLResult<DOMString> {
+        self.Typed(|event: &TransitionEvent| DOMString::Text(event.pseudoElement().into()))
+    }
+    // transition_event.cc:47-54 TransitionEvent(type, initializer): every
+    // member has an IDL default.
+    fn Constructor(
+        &mut self,
+        kind: DOMString,
+        init: idl::TransitionEventInit,
+    ) -> IDLResult<HostObjectRef> {
+        let event_init = EventInit(init.bubbles, init.cancelable, init.composed);
+        let property_name = init.propertyName.ToText();
+        let elapsed_time = init.elapsedTime;
+        let pseudo_element = init.pseudoElement.ToText();
+        let event = WithEventClock(&*self.host, |clock| {
+            TransitionEvent::WithInitializer(
+                kind.ToText(),
+                &event_init,
+                property_name,
+                elapsed_time,
+                pseudo_element,
+                clock,
+            )
+        });
+        Ok(self.BindConstructed(EventRef::new(event)))
+    }
+}
+
+// cpp: third_party/blink/renderer/core/events/animation_event.{h,cc}
+impl<H: EventBindingHost + ?Sized> idl::AnimationEventImpl for ScriptEventBinding<'_, H> {
+    fn animationName(&self) -> IDLResult<DOMString> {
+        self.Typed(|event: &AnimationEvent| DOMString::Text(event.animationName().into()))
+    }
+    fn elapsedTime(&self) -> IDLResult<f64> {
+        self.Typed(AnimationEvent::elapsedTime)
+    }
+    fn pseudoElement(&self) -> IDLResult<DOMString> {
+        self.Typed(|event: &AnimationEvent| DOMString::Text(event.pseudoElement().into()))
+    }
+    // animation_event.cc:36-44 AnimationEvent(type, initializer): every
+    // member has an IDL default.
+    fn Constructor(
+        &mut self,
+        kind: DOMString,
+        init: idl::AnimationEventInit,
+    ) -> IDLResult<HostObjectRef> {
+        let event_init = EventInit(init.bubbles, init.cancelable, init.composed);
+        let animation_name = init.animationName.ToText();
+        let elapsed_time = init.elapsedTime;
+        let pseudo_element = init.pseudoElement.ToText();
+        let event = WithEventClock(&*self.host, |clock| {
+            AnimationEvent::WithInitializer(
+                kind.ToText(),
+                &event_init,
+                animation_name,
+                elapsed_time,
+                pseudo_element,
                 clock,
             )
         });

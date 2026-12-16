@@ -862,6 +862,12 @@ impl PageState {
                 }
             }
         }
+        // The CSS transition / animation events: Document::
+        // EnqueueAnimationFrameEvent, for the next animation frame's step 11.
+        if !output.events.is_empty() {
+            let invalidation = doc.document.EnqueueCSSAnimationEvents(output.events);
+            frame.ApplyInvalidation(invalidation);
+        }
     }
 
     /// LocalFrameView::SetNeedsLayout for the local root: its Document's

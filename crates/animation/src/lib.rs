@@ -17,6 +17,12 @@ pub mod script_animation;
 /// CompositorAnimations: the CSS animations' cc KeyframeModels
 /// (core/animation/compositor_animations.cc).
 pub mod compositor_animations;
+/// CSS transitions (CSSAnimations::transitions_ and their CSSTransitions).
+pub mod css_transitions;
+pub use css_transitions::{
+    CSSTransitionPropertyUpdate, CSSTransitionTiming, ElementCSSTransitionUpdate,
+};
+use css_transitions::{CalculatePhase, Phase};
 use script_animation::ScriptAnimations;
 
 /// Cascade bucket that owns an already-sampled effect value.
@@ -172,12 +178,37 @@ pub struct ElementCSSAnimationUpdate {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CSSAnimationUpdate {
     pub elements: Vec<ElementCSSAnimationUpdate>,
+    /// The transition half (CSSAnimationUpdate's new / cancelled
+    /// transitions), per element whose before-change and after-change
+    /// styles differ or which left the document.
+    pub transitions: Vec<ElementCSSTransitionUpdate>,
 }
 
 impl CSSAnimationUpdate {
     pub fn IsEmpty(&self) -> bool {
-        self.elements.is_empty()
+        self.elements.is_empty() && self.transitions.is_empty()
     }
+}
+
+/// One event CSSAnimations' event delegates queue with
+/// Document::EnqueueAnimationFrameEvent: TransitionEventDelegate::EnqueueEvent
+/// (css_animations.cc:3688-3702) and AnimationEventDelegate::MaybeDispatch
+/// (css_animations.cc:3493-3517). The Page hands it to the Document; the
+/// Window creates the TransitionEvent / AnimationEvent when it dispatches.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CSSAnimationEvent {
+    pub node_id: u64,
+    pub event_type: &'static str,
+    pub detail: CSSAnimationEventDetail,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum CSSAnimationEventDetail {
+    /// TransitionEvent: the transition's property name and elapsed time in
+    /// seconds.
+    Transition { property_name: String, elapsed_time: f64 },
+    /// AnimationEvent: the animation-name and elapsed time in seconds.
+    Animation { animation_name: String, elapsed_time: f64 },
 }
 
 #[derive(Clone, Debug)]
@@ -274,6 +305,9 @@ pub struct AnimationOutput {
     pub paint: Vec<PaintMutation>,
     pub effects: Vec<AnimationEffect>,
     pub unsupported: Vec<UnsupportedInterpolation>,
+    /// The CSS transition and animation events to queue on the Document
+    /// for the next animation frame, in order.
+    pub events: Vec<CSSAnimationEvent>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -299,6 +333,8 @@ pub struct AnimationEngine {
     /// Which CSS animation properties run on the compositor
     /// (`compositor_animations`).
     compositor: compositor_animations::CompositorAnimations,
+    /// The CSS transitions of the document timeline (`css_transitions`).
+    transitions: css_transitions::CSSTransitions,
 }
 
 struct RetainedCSSAnimation {
@@ -308,6 +344,10 @@ struct RetainedCSSAnimation {
     start_time: f64,
     hold_time: f64,
     last_sample: Vec<CSSDeclaration>,
+    /// AnimationEventDelegate::previous_phase_ / previous_iteration_
+    /// (css_animations.cc:3524-3597).
+    previous_phase: Phase,
+    previous_iteration: Option<f64>,
     compositor_driven: BTreeSet<String>,
     compositor_eligible: BTreeSet<String>,
     /// Compositor keyframe snapshot of `definition.keyframes`.
@@ -329,6 +369,7 @@ impl Default for AnimationEngine {
             published_property_flags: Vec::new(),
             script: ScriptAnimations::default(),
             compositor: Default::default(),
+            transitions: Default::default(),
         }
     }
 }
@@ -349,17 +390,58 @@ impl AnimationEngine {
         if update.IsEmpty() {
             return AnimationOutput::default();
         }
-        let affected = update
-            .elements
+        let CSSAnimationUpdate {
+            elements,
+            transitions,
+        } = update;
+        let mut output = AnimationOutput::default();
+        if !elements.is_empty() {
+            let affected = elements
+                .iter()
+                .map(|element| element.node_id)
+                .collect::<BTreeSet<_>>();
+            let definitions = elements
+                .into_iter()
+                .flat_map(|element| element.animations)
+                .collect::<Vec<_>>();
+            output.Merge(self.UpdateCSSAnimations(definitions, Some(&affected)));
+        }
+        if !transitions.is_empty() {
+            // MaybeApplyPendingUpdate's transition half: cancelled and new
+            // CSSTransitions, then their first sample on the document
+            // timeline (Animation::Update(kTimingUpdateOnDemand)).
+            let mut transition_output = AnimationOutput::default();
+            self.transitions.ApplyUpdate(
+                transitions,
+                self.css_time,
+                &mut self.next_css_effect_id,
+                &mut transition_output,
+            );
+            if self.transitions.Sample(self.css_time, &mut transition_output) {
+                transition_output
+                    .effects
+                    .push(AnimationEffect::RequestBeginFrame);
+            }
+            self.RecordTransitionSamples(&mut transition_output);
+            output.Merge(transition_output);
+        }
+        output
+    }
+
+    /// The paint-property classification of a transition sample batch, as
+    /// CSS animation samples have (`RecordTargetedProperties`).
+    fn RecordTransitionSamples(&mut self, output: &mut AnimationOutput) {
+        let samples = output
+            .document
             .iter()
-            .map(|element| element.node_id)
-            .collect::<BTreeSet<_>>();
-        let definitions = update
-            .elements
-            .into_iter()
-            .flat_map(|element| element.animations)
+            .filter_map(|mutation| match mutation {
+                DocumentMutation::ApplyStyleBatch(samples) => Some(samples.as_slice()),
+                _ => None,
+            })
+            .flatten()
+            .cloned()
             .collect::<Vec<_>>();
-        self.UpdateCSSAnimations(definitions, Some(&affected))
+        self.RecordTargetedProperties(&samples, output);
     }
 
     /// Start, update and cancel CSS animations to match `definitions`.
@@ -394,7 +476,15 @@ impl AnimationEngine {
         trace.set("removed", removed.len() as f64);
         let mut output = AnimationOutput::default();
         for key in removed {
-            if let Some(effect) = self.css_animations.remove(&key) {
+            if let Some(mut effect) = self.css_animations.remove(&key) {
+                // Animation::cancel -> AnimationEventDelegate::OnEventCondition
+                // with kPhaseNone: animationcancel unless it had finished.
+                let local_time = if effect.definition.timing.play_state == CSSPlayState::Paused {
+                    effect.hold_time
+                } else {
+                    self.css_time - effect.start_time
+                };
+                OnAnimationEventCondition(&mut effect, Phase::None, None, local_time, &mut output.events);
                 if !effect.last_sample.is_empty() {
                     output.document.push(DocumentMutation::ApplyStyleBatch(vec![
                         AnimationStyleSample {
@@ -480,6 +570,27 @@ impl AnimationEngine {
                 }
             }
             replaced += usize::from(replacing);
+            // A different animation at this list position: the old
+            // CSSAnimation is cancelled (CancelAnimation in
+            // CalculateAnimationUpdate) and its effect leaves the cascade.
+            if let Some(mut old) = self.css_animations.remove(key) {
+                let local_time = if old.definition.timing.play_state == CSSPlayState::Paused {
+                    old.hold_time
+                } else {
+                    self.css_time - old.start_time
+                };
+                OnAnimationEventCondition(&mut old, Phase::None, None, local_time, &mut output.events);
+                if !old.last_sample.is_empty() {
+                    output.document.push(DocumentMutation::ApplyStyleBatch(vec![
+                        AnimationStyleSample {
+                            node_id: key.node_id,
+                            effect_id: old.effect_id,
+                            cascade_origin: AnimationCascadeOrigin::Animation,
+                            declarations: Vec::new(),
+                        },
+                    ]));
+                }
+            }
             let effect_id = self.next_css_effect_id;
             self.next_css_effect_id = self.next_css_effect_id.wrapping_add(1).max(1u64 << 63);
             // cpp: third_party/blink/renderer/core/animation/keyframe_effect_model.cc
@@ -496,6 +607,8 @@ impl AnimationEngine {
                     start_time: self.css_time,
                     hold_time: 0.0,
                     last_sample: Vec::new(),
+                    previous_phase: Phase::None,
+                    previous_iteration: None,
                     compositor_driven: BTreeSet::new(),
                     compositor_eligible: compositor_curves
                         .iter()
@@ -599,6 +712,11 @@ impl AnimationEngine {
             } else {
                 self.css_time - effect.start_time
             };
+            // The timeline update's event conditions
+            // (AnimationEffect::UpdateInheritedTime -> EventDelegate::
+            // OnEventCondition).
+            let (phase, iteration) = AnimationPhaseAndIteration(&effect.definition.timing, local_time);
+            OnAnimationEventCondition(effect, phase, iteration, local_time, &mut output.events);
             let mut sample = SampleCSSAnimation(effect, local_time, &mut output.unsupported);
             // A compositor-owned property keeps the computed-style value from
             // the handoff commit. Chromium stops main-thread interpolation;
@@ -703,7 +821,17 @@ impl AnimationEngine {
                 self.last_frame_time = Some(frame_time);
                 let origin = *self.css_timeline_origin.get_or_insert(frame_time);
                 self.css_time = frame_time.saturating_duration_since(origin).as_secs_f64();
-                Ok(self.SampleCSSAnimations())
+                let mut output = self.SampleCSSAnimations();
+                // The CSS transitions of the same document timeline update.
+                let mut transition_output = AnimationOutput::default();
+                if self.transitions.Sample(self.css_time, &mut transition_output) {
+                    transition_output
+                        .effects
+                        .push(AnimationEffect::RequestBeginFrame);
+                }
+                self.RecordTransitionSamples(&mut transition_output);
+                output.Merge(transition_output);
+                Ok(output)
             }
             AnimationMutation::Tick(tick) => self.ApplyTick(tick),
             AnimationMutation::ApplyCSSAnimationUpdate(update) => {
@@ -830,12 +958,123 @@ impl AnimationOutput {
         self.paint.append(&mut other.paint);
         self.effects.append(&mut other.effects);
         self.unsupported.append(&mut other.unsupported);
+        self.events.append(&mut other.events);
     }
 }
 
 struct CSSSample {
     declarations: Vec<CSSDeclaration>,
     active: bool,
+}
+
+/// The CSS animation's active duration (Timing::CalculateNormalizedTiming:
+/// iteration duration times iteration count).
+fn ActiveDuration(timing: &CSSAnimationTiming) -> f64 {
+    let duration = timing.duration.max(0.0);
+    if duration == 0.0 {
+        0.0
+    } else {
+        duration * timing.iterations.max(0.0)
+    }
+}
+
+/// TimingCalculations::CalculatePhase and CalculateCurrentIteration
+/// (timing_calculations.h) at `local_time` (seconds): the iteration is
+/// null before the active interval without a backwards fill and after it
+/// without a forwards fill.
+fn AnimationPhaseAndIteration(timing: &CSSAnimationTiming, local_time: f64) -> (Phase, Option<f64>) {
+    let active_duration = ActiveDuration(timing);
+    let phase = CalculatePhase(local_time, timing.delay, active_duration);
+    let duration = timing.duration.max(0.0);
+    let iteration = match phase {
+        Phase::Before => matches!(timing.fill, CSSFillMode::Backwards | CSSFillMode::Both)
+            .then_some(0.0),
+        Phase::Active => Some(if duration == 0.0 {
+            0.0
+        } else {
+            ((local_time - timing.delay) / duration).floor().max(0.0)
+        }),
+        Phase::After => matches!(timing.fill, CSSFillMode::Forwards | CSSFillMode::Both).then(|| {
+            if timing.iterations.is_infinite() {
+                0.0
+            } else {
+                (timing.iterations.ceil().max(1.0) - 1.0).max(0.0)
+            }
+        }),
+        Phase::None => None,
+    };
+    (phase, iteration)
+}
+
+/// CSSAnimations::AnimationEventDelegate::OnEventCondition
+/// (css_animations.cc:3524-3597) with IntervalStart / IntervalEnd /
+/// IterationElapsedTime (css_animations.cc:730-762). Rechrom has no
+/// Document::HasListenerType: every event is queued. The animationcancel
+/// elapsed time is the active time at the cancel (AnimationEffect::
+/// GetCancelTime).
+fn OnAnimationEventCondition(
+    effect: &mut RetainedCSSAnimation,
+    current_phase: Phase,
+    current_iteration: Option<f64>,
+    local_time: f64,
+    events: &mut Vec<CSSAnimationEvent>,
+) {
+    let timing = &effect.definition.timing;
+    let active_duration = ActiveDuration(timing);
+    let previous_phase = effect.previous_phase;
+    let node_id = effect.definition.key.node_id;
+    let name = &effect.definition.name;
+    let mut dispatch = |event_type: &'static str, elapsed_time: f64| {
+        events.push(CSSAnimationEvent {
+            node_id,
+            event_type,
+            detail: CSSAnimationEventDetail::Animation {
+                animation_name: name.clone(),
+                elapsed_time,
+            },
+        });
+    };
+    let interval_start = {
+        let start_delay = if timing.delay != 0.0 { -timing.delay } else { 0.0 };
+        start_delay.min(active_duration).max(0.0)
+    };
+    let interval_end = {
+        let target_effect_end = (timing.delay + active_duration).max(0.0);
+        (target_effect_end - timing.delay).min(active_duration).max(0.0)
+    };
+    let phase_change = previous_phase != current_phase;
+    let was_idle_or_before = matches!(previous_phase, Phase::None | Phase::Before);
+    let is_active_or_after = matches!(current_phase, Phase::Active | Phase::After);
+    let is_active_or_before = matches!(current_phase, Phase::Active | Phase::Before);
+    let was_after = previous_phase == Phase::After;
+    if phase_change && ((was_idle_or_before && is_active_or_after) || (was_after && is_active_or_before)) {
+        dispatch(
+            "animationstart",
+            if was_after { interval_end } else { interval_start },
+        );
+    }
+    let was_active_or_after = matches!(previous_phase, Phase::Active | Phase::After);
+    let is_after = current_phase == Phase::After;
+    let is_before = current_phase == Phase::Before;
+    if phase_change && (is_after || (was_active_or_after && is_before)) {
+        dispatch(
+            "animationend",
+            if is_after { interval_end } else { interval_start },
+        );
+    }
+    if phase_change && current_phase == Phase::None && previous_phase != Phase::After {
+        let cancel_time = (local_time - timing.delay).clamp(0.0, active_duration.max(0.0));
+        dispatch("animationcancel", cancel_time);
+    }
+    if !phase_change && current_phase == Phase::Active && effect.previous_iteration != current_iteration {
+        if let (Some(previous), Some(current)) = (effect.previous_iteration, current_iteration) {
+            // IterationElapsedTime: the boundary between the two iterations.
+            let boundary = if previous > current { current + 1.0 } else { current };
+            dispatch("animationiteration", timing.duration.max(0.0) * boundary);
+        }
+    }
+    effect.previous_iteration = current_iteration;
+    effect.previous_phase = current_phase;
 }
 
 fn ApplyEasing(function: &CSSTimingFunction, value: f64) -> f64 {
@@ -997,7 +1236,7 @@ fn SampleKeyframes(
         // returning null; primitive_interpolation.h FlipPrimitiveInterpolation::
         // InterpolateValue: `fraction < 0.5 ? start : end`), as
         // CSSDefaultInterpolationType does for every non-interpolable value.
-        let value = InterpolateCSSValue(&property, start, end, interval)
+        let value = InterpolateValue(&property, start, end, interval)
             .unwrap_or_else(|| (if interval < 0.5 { start } else { end }).to_owned());
         result.push(CSSDeclaration {
             property,
@@ -1218,6 +1457,236 @@ fn CompositorCurves(definition: &CSSAnimationDefinition) -> Option<Vec<Composito
         }
     }
     Some(curves)
+}
+
+/// The interpolation of one property's two values at `progress` through the
+/// interpolation type CSSInterpolationTypesMap::Get selects for it
+/// (core/animation/css_interpolation_types_map.cc): visibility
+/// (CSSVisibilityInterpolationType), colours (CSSColorInterpolationType),
+/// a transform list against `none` (CSSTransformInterpolationType's
+/// identity-padded list) and the numeric template of the other types.
+/// `None` when the pair has no smooth interpolation (MaybeMergeSingles
+/// fails); the caller then flips at 0.5.
+fn InterpolateValue(property: &str, start: &str, end: &str, progress: f64) -> Option<String> {
+    let (start, end) = (start.trim(), end.trim());
+    if start == end {
+        return Some(start.to_owned());
+    }
+    match property {
+        "visibility" => return InterpolateVisibility(start, end, progress),
+        "transform" if start == "none" || end == "none" => {
+            let (identity, other) = if start == "none" {
+                (IdentityTransformList(end)?, end)
+            } else {
+                (IdentityTransformList(start)?, start)
+            };
+            return if start == "none" {
+                InterpolateCSSValue(property, &identity, other, progress)
+            } else {
+                InterpolateCSSValue(property, other, &identity, progress)
+            };
+        }
+        _ => {}
+    }
+    if let (Some(from), Some(to)) = (ParseColor(start), ParseColor(end)) {
+        return Some(InterpolateColor(from, to, progress));
+    }
+    InterpolateCSSValue(property, start, end, progress)
+}
+
+/// css_visibility_interpolation_type.cc:29-36, 163-184: one side must be
+/// `visible`; strictly between the ends the value is `visible`.
+fn InterpolateVisibility(start: &str, end: &str, progress: f64) -> Option<String> {
+    if start != "visible" && end != "visible" {
+        return None;
+    }
+    Some(
+        if progress <= 0.0 {
+            start
+        } else if progress >= 1.0 {
+            end
+        } else {
+            "visible"
+        }
+        .to_owned(),
+    )
+}
+
+/// The identity transform function list matching `list`'s functions
+/// (TransformOperations::Blend with an empty list: each operation blends
+/// with its identity, transform_operations.cc BlendRemainingByUsingMatrix-
+/// free path). A matrix becomes the identity matrix; `None` for a function
+/// without an identity form here.
+fn IdentityTransformList(list: &str) -> Option<String> {
+    // The list's own text with each function's numbers replaced by their
+    // identity values, so the separators match the numeric template.
+    let mut output = String::new();
+    let mut rest = list.trim();
+    while !rest.is_empty() {
+        let open = rest.find('(')?;
+        let close = rest[open + 1..].find(')')? + open + 1;
+        let name = rest[..open].trim();
+        let arguments = &rest[open + 1..close];
+        if arguments.contains('(') {
+            return None;
+        }
+        let argument_count = arguments.split(',').count();
+        // The identity value of the function's `index`th number; `None`
+        // keeps the number (rotate3d's axis).
+        let identity = |index: usize| -> Option<Option<&'static str>> {
+            Some(match name {
+                "scale" | "scaleX" | "scaleY" | "scaleZ" | "scale3d" => Some("1"),
+                "translate" | "translateX" | "translateY" | "translateZ" | "translate3d"
+                | "rotate" | "rotateX" | "rotateY" | "rotateZ" | "skew" | "skewX" | "skewY" => {
+                    Some("0")
+                }
+                "rotate3d" if argument_count == 4 => (index == 3).then_some("0"),
+                "matrix" if argument_count == 6 => {
+                    Some(if index == 0 || index == 3 { "1" } else { "0" })
+                }
+                _ => return None,
+            })
+        };
+        output.push_str(&rest[..open + 1]);
+        let bytes = arguments.as_bytes();
+        let mut index = 0;
+        let mut number = 0;
+        while index < bytes.len() {
+            let start = index;
+            if matches!(bytes[index], b'+' | b'-') {
+                index += 1;
+            }
+            let digits = index;
+            while index < bytes.len() && (bytes[index].is_ascii_digit() || bytes[index] == b'.') {
+                index += 1;
+            }
+            if index == digits {
+                output.push(bytes[start] as char);
+                index = start + 1;
+                continue;
+            }
+            // An exponent only when digits follow (`1em` is a length).
+            if index < bytes.len() && matches!(bytes[index], b'e' | b'E') {
+                let mut exponent = index + 1;
+                if exponent < bytes.len() && matches!(bytes[exponent], b'+' | b'-') {
+                    exponent += 1;
+                }
+                if exponent < bytes.len() && bytes[exponent].is_ascii_digit() {
+                    index = exponent;
+                    while index < bytes.len() && bytes[index].is_ascii_digit() {
+                        index += 1;
+                    }
+                }
+            }
+            match identity(number)? {
+                Some(value) => output.push_str(value),
+                None => output.push_str(&arguments[start..index]),
+            }
+            number += 1;
+        }
+        output.push(')');
+        rest = &rest[close + 1..];
+        let trimmed = rest.trim_start();
+        output.push_str(&rest[..rest.len() - trimmed.len()]);
+        rest = trimmed;
+    }
+    (!output.is_empty()).then_some(output)
+}
+
+/// A legacy sRGB colour of a computed value: `rgb()` / `rgba()` with
+/// comma-separated components, `#rgb[a]` / `#rrggbb[aa]` or `transparent`,
+/// as [r, g, b, alpha] with alpha in 0..=1.
+fn ParseColor(value: &str) -> Option<[f64; 4]> {
+    let value = value.trim();
+    if value.eq_ignore_ascii_case("transparent") {
+        return Some([0.0, 0.0, 0.0, 0.0]);
+    }
+    if let Some(hex) = value.strip_prefix('#') {
+        let digits = hex
+            .chars()
+            .map(|c| c.to_digit(16).map(f64::from))
+            .collect::<Option<Vec<_>>>()?;
+        let channel = |high: f64, low: f64| high * 16.0 + low;
+        return match digits.len() {
+            3 | 4 => Some([
+                channel(digits[0], digits[0]),
+                channel(digits[1], digits[1]),
+                channel(digits[2], digits[2]),
+                digits.get(3).map_or(1.0, |a| channel(*a, *a) / 255.0),
+            ]),
+            6 | 8 => Some([
+                channel(digits[0], digits[1]),
+                channel(digits[2], digits[3]),
+                channel(digits[4], digits[5]),
+                if digits.len() == 8 {
+                    channel(digits[6], digits[7]) / 255.0
+                } else {
+                    1.0
+                },
+            ]),
+            _ => None,
+        };
+    }
+    let lower = value.to_ascii_lowercase();
+    let inner = lower
+        .strip_prefix("rgba(")
+        .or_else(|| lower.strip_prefix("rgb("))?
+        .strip_suffix(')')?;
+    let parts = inner.split(',').map(str::trim).collect::<Vec<_>>();
+    if !(3..=4).contains(&parts.len()) {
+        return None;
+    }
+    let channel = |part: &str| -> Option<f64> {
+        if let Some(percent) = part.strip_suffix('%') {
+            Some(percent.trim().parse::<f64>().ok()? * 255.0 / 100.0)
+        } else {
+            part.parse::<f64>().ok()
+        }
+    };
+    let alpha = match parts.get(3) {
+        Some(part) => {
+            if let Some(percent) = part.strip_suffix('%') {
+                percent.trim().parse::<f64>().ok()? / 100.0
+            } else {
+                part.parse::<f64>().ok()?
+            }
+        }
+        None => 1.0,
+    };
+    Some([
+        channel(parts[0])?,
+        channel(parts[1])?,
+        channel(parts[2])?,
+        alpha.clamp(0.0, 1.0),
+    ])
+}
+
+/// CSSColorInterpolationType for legacy sRGB colours: the components
+/// interpolate premultiplied by alpha (InterpolableColor::Interpolate on
+/// premultiplied values, then unpremultiplied), serialized as the computed
+/// value (`rgb()` when opaque, else `rgba()`).
+fn InterpolateColor(from: [f64; 4], to: [f64; 4], progress: f64) -> String {
+    let alpha = from[3] + (to[3] - from[3]) * progress;
+    let channel = |index: usize| -> f64 {
+        let premultiplied = from[index] * from[3] + (to[index] * to[3] - from[index] * from[3]) * progress;
+        if alpha <= 0.0 {
+            0.0
+        } else {
+            (premultiplied / alpha).round().clamp(0.0, 255.0)
+        }
+    };
+    let alpha = alpha.clamp(0.0, 1.0);
+    if alpha >= 1.0 {
+        format!("rgb({}, {}, {})", channel(0), channel(1), channel(2))
+    } else {
+        format!(
+            "rgba({}, {}, {}, {})",
+            channel(0),
+            channel(1),
+            channel(2),
+            (alpha * 1000.0).round() / 1000.0
+        )
+    }
 }
 
 fn InterpolateCSSValue(property: &str, start: &str, end: &str, progress: f64) -> Option<String> {

@@ -138,6 +138,12 @@ impl LocalFrame {
                 }
             }
         }
+        // CSS transition / animation events (Document::
+        // EnqueueAnimationFrameEvent).
+        if !output.events.is_empty() {
+            let invalidation = doc.document.EnqueueCSSAnimationEvents(output.events);
+            self.ApplyInvalidation(invalidation);
+        }
     }
     /// DocumentAnimations of the frame's Document: one AnimationEngine
     /// mutation and its output.

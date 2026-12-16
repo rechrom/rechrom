@@ -83,6 +83,20 @@ fn main() {
             native: &["constructor", "currentTime", "timelineTime"],
             host: &[],
         },
+        // TransitionEvent / AnimationEvent (transition_event.idl,
+        // animation_event.idl): the trusted events of CSS transitions and
+        // animations are created by the Window's animation-frame event step
+        // (Document::EnqueueAnimationFrameEvent records).
+        Binding {
+            interface: "TransitionEvent",
+            native: &["constructor", "propertyName", "elapsedTime", "pseudoElement"],
+            host: &[],
+        },
+        Binding {
+            interface: "AnimationEvent",
+            native: &["constructor", "animationName", "elapsedTime", "pseudoElement"],
+            host: &[],
+        },
         Binding {
             interface: "PageTransitionEvent",
             native: &["constructor", "persisted"],

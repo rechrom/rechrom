@@ -420,6 +420,20 @@ impl Page {
                         timeline_time,
                     },
                 );
+                // Step 11 (page_animator.cc:289-320): "update animations and
+                // send events" -- the CSS transition / animation events the
+                // timeline update queued, and the other animation-frame
+                // events, before the requestAnimationFrame callbacks.
+                match frame.DomWindow() {
+                    Some(window) => {
+                        window.DispatchAnimationFrameEvents();
+                    }
+                    // A Document without a current Window has no listeners;
+                    // its queue empties.
+                    None => {
+                        doc.document.borrow().GetDocument().TakePendingAnimationFrameEvents();
+                    }
+                }
                 if let Some(window) = frame.DomWindow() {
                     let _trace =
                         browser_tracing::span("lifecycle", "Page.RunAnimationFrameCallbacks");
@@ -540,6 +554,7 @@ impl Page {
             for frame in self.state.FrameTree().FramesInTreeOrder() {
                 if let Some(window) = frame.DomWindow() {
                     window.DispatchScrollEvents();
+                    window.DispatchAnimationFrameEvents();
                 }
             }
             self.UpdateFrameAndStartVisibleDeferredImages()?;

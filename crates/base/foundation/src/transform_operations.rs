@@ -138,6 +138,13 @@ impl SkewTransformOperation {
             type_,
         }
     }
+    // cpp: skew_transform_operation.h:44-45.
+    pub fn AngleX(&self) -> f64 {
+        self.angle_x_
+    }
+    pub fn AngleY(&self) -> f64 {
+        self.angle_y_
+    }
 }
 impl Traceable for SkewTransformOperation {
     fn Trace(&self, _: &mut Visitor<'_>) {}
