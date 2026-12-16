@@ -910,6 +910,7 @@ impl DocumentStyleEngine {
                 // Local user-action state was compared through the production
                 // selector backend above; unrelated elements keep their style
                 // even when a sheet cannot certify a complete match signature.
+                let candidates_before_interaction = candidates.len();
                 let mut buckets = Vec::new();
                 let mut whole_scope = false;
                 let mut pending =
@@ -938,20 +939,27 @@ impl DocumentStyleEngine {
                                 set.borrow().IsDescendantInvalidationSet()
                                     && !set.borrow().InvalidatesNth()
                             );
-                            // cpp: StyleEngine::PseudoStateChangedForElement ->
-                            // PendingInvalidations::ScheduleInvalidationSetsForNode.
-                            // WholeSubtreeInvalid belongs to this changed element,
-                            // never to the complete document.
+                            // cpp: StyleEngine::PseudoStateChangedForElement
+                            // (style_engine.cc:1982-2021) ->
+                            // RuleFeatureSet::CollectInvalidationSetsForPseudoClass
+                            // -> PendingInvalidations::ScheduleInvalidationSetsForNode:
+                            // the descendant and sibling sets are scheduled on
+                            // the changed element. WholeSubtreeInvalid belongs to
+                            // this changed element, never to the complete
+                            // document.
+                            let lists = crate::invalidation::invalidation_set::InvalidationLists {
+                                descendants: vec![set.clone()],
+                                siblings: rules
+                                    .Features()
+                                    .pseudo_sibling_invalidation
+                                    .get(pseudo)
+                                    .cloned()
+                                    .into_iter()
+                                    .collect(),
+                            };
                             if let Some(roots) = self.interaction_invalidation_roots.get(pseudo) {
                                 for &root in roots {
-                                    pending.ScheduleInvalidationSetsForNode(
-                                        &crate::invalidation::invalidation_set::InvalidationLists {
-                                            descendants: vec![set.clone()],
-                                            siblings: Vec::new(),
-                                        },
-                                        root,
-                                        document,
-                                    );
+                                    pending.ScheduleInvalidationSetsForNode(&lists, root, document);
                                 }
                             }
                             continue;
@@ -996,43 +1004,69 @@ impl DocumentStyleEngine {
                         }
                     });
                 }
-                browser_tracing::instant(
-                    "style_invalidation",
-                    "StyleInteractionInvalidation",
-                    &[
-                        ("whole_scope", whole_scope as u8 as f64),
-                        ("buckets", buckets.len() as f64),
-                        ("candidates", candidates.len() as f64),
-                        (
-                            "pseudo",
-                            self.interaction_changed_pseudos
+                let set_candidates = candidates.len() - candidates_before_interaction;
+                // Only a sheet without a RuleSet, a scoped pseudo-class or a
+                // selector neither set reaches (shadow part/slot, :has(),
+                // nth, a nested sibling combinator) keeps the conservative
+                // subject-feature scan; every other pseudo change stays on the
+                // set-based route above and never walks the document.
+                if whole_scope || !buckets.is_empty() {
+                    let quirks = document.GetCompatibilityMode() == CompatibilityMode::kQuirks;
+                    for index in ConnectedElements(document) {
+                        if whole_scope
+                            || buckets
                                 .iter()
-                                .next()
-                                .map_or(0.0, |p| *p as u16 as f64),
-                        ),
-                    ],
-                );
-                let quirks = document.GetCompatibilityMode() == CompatibilityMode::kQuirks;
-                for index in ConnectedElements(document) {
-                    if whole_scope
-                        || buckets
-                            .iter()
-                            .any(|bucket| bucket.Matches(document, index, quirks))
-                    {
-                        candidates.insert(index);
+                                .any(|bucket| bucket.Matches(document, index, quirks))
+                        {
+                            candidates.insert(index);
+                        }
                     }
-                    // Element's own computed style/control state must be refreshed
-                    // even when its ordinary matched-rule signature is equal.
-                    if self
-                        .interaction_changed_nodes
-                        .contains(&document.Node(index).Id())
+                }
+                // Element's own computed style/control state must be refreshed
+                // even when its ordinary matched-rule signature is equal.
+                for &id in &self.interaction_changed_nodes {
+                    if let Some(index) = document
+                        .FindNodeById(id)
+                        .filter(|&index| ConnectedElement(document, index))
                     {
                         dirty.insert(index);
                     }
                 }
+                if browser_tracing::enabled() {
+                    // Attribute only this pass's own candidates: the running
+                    // total also holds the DOM, sheet and :has candidates.
+                    let mut pseudos = String::new();
+                    for pseudo in &self.interaction_changed_pseudos {
+                        if !pseudos.is_empty() {
+                            pseudos.push(',');
+                        }
+                        pseudos.push_str(&format!("{pseudo:?}"));
+                    }
+                    browser_tracing::instant_with_text(
+                        "style_invalidation",
+                        "StyleInteractionInvalidation",
+                        &pseudos,
+                        &[
+                            ("whole_scope", whole_scope as u8 as f64),
+                            ("buckets", buckets.len() as f64),
+                            ("candidates_before", candidates_before_interaction as f64),
+                            ("set_candidates", set_candidates as f64),
+                            (
+                                "scan_candidates",
+                                (candidates.len()
+                                    - candidates_before_interaction
+                                    - set_candidates) as f64,
+                            ),
+                            ("candidates", candidates.len() as f64),
+                            ("nodes", self.interaction_changed_nodes.len() as f64),
+                        ],
+                    );
+                }
             }
-            let _trace =
+            let mut candidates_trace =
                 browser_tracing::span("style_invalidation", "StyleEngine.InvalidateCandidates");
+            candidates_trace.set("candidates", candidates.len() as f64);
+            let dirty_before_candidates = dirty.len();
             for index in candidates {
                 if dirty.contains(&index) || !ConnectedElement(document, index) {
                     continue;
@@ -1061,6 +1095,11 @@ impl DocumentStyleEngine {
                     dirty.insert(index);
                 }
             }
+            candidates_trace.set("candidate_checks", candidate_checks as f64);
+            candidates_trace.set(
+                "recalc_from_candidates",
+                dirty.len().saturating_sub(dirty_before_candidates) as f64,
+            );
         }
         // cpp: StyleRecalcChange::RecalcContainerQueryDependent and
         // ShouldUpdatePseudoElement. Keep container-dependent subjects in the
