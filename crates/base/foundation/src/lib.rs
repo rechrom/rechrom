@@ -457,8 +457,9 @@ pub use length_functions::{
 pub use length_point::LengthPoint;
 pub use length_size::LengthSize;
 pub use transform_operations::{
-    EmptyTransformOperations, Matrix3DTransformOperation, RotateTransformOperation,
-    ScaleTransformOperation, TransformOperation, TransformOperations, TranslateTransformOperation,
+    EmptyTransformOperations, Matrix3DTransformOperation, MatrixTransformOperation,
+    PerspectiveTransformOperation, RotateTransformOperation, ScaleTransformOperation,
+    SkewTransformOperation, TransformOperation, TransformOperations, TranslateTransformOperation,
 };
 pub use calculation_expression_node::{CalculationExpressionNode, CalculationSizingKeyword};
 pub use calculation_operator::CalculationOperator;

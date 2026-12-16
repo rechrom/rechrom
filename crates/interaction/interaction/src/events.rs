@@ -33,7 +33,9 @@ pub use interaction_event_dispatch::core::dom::events::add_event_listener_option
 pub use interaction_event_dispatch::core::dom::events::event_modifier_init::EventModifierInit;
 
 // core/events/*
+pub use interaction_event_dispatch::core::events::animation_event::AnimationEvent;
 pub use interaction_event_dispatch::core::events::animation_playback_event::AnimationPlaybackEvent;
+pub use interaction_event_dispatch::core::events::transition_event::TransitionEvent;
 pub use interaction_event_dispatch::core::events::error_event::ErrorEvent;
 pub use interaction_event_dispatch::core::events::focus_event::{FocusEvent, FocusEventInit};
 pub use interaction_event_dispatch::core::events::form_data_event::FormDataEvent;

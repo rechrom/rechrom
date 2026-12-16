@@ -161,6 +161,14 @@ impl DocumentEngine {
                 let mut dom = self.dom.borrow_mut();
                 for sample in samples {
                     if dom.GetDocument().FindNodeById(sample.node_id).is_none() {
+                        // A CSSTransition whose element left the Document
+                        // before Style cancelled it (CSSAnimations::Cancel
+                        // runs at the next style update): its sample has no
+                        // element to apply to.
+                        if sample.cascade_origin == animation::AnimationCascadeOrigin::Transition {
+                            dom.SetTransitionStyle(sample.node_id, sample.effect_id, Vec::new());
+                            continue;
+                        }
                         dom::error::invalid_argument("Animation target missing");
                     }
                     match sample.cascade_origin {
@@ -204,6 +212,56 @@ impl DocumentEngine {
                     ..Default::default()
                 }
             }
+        }
+    }
+
+    /// CSSAnimations' event delegates (css_animations.cc:3493-3517,
+    /// 3688-3702): each TransitionEvent / AnimationEvent goes to
+    /// Document::EnqueueAnimationFrameEvent, whose
+    /// ScriptedAnimationController::EnqueueEvent schedules an animation
+    /// frame. Events of a node no longer in the Document are dropped (its
+    /// event target is gone).
+    pub fn EnqueueCSSAnimationEvents(
+        &self,
+        events: Vec<animation::CSSAnimationEvent>,
+    ) -> LifecycleInvalidation {
+        use dom::persistent_document::{AnimationFrameEvent, AnimationFrameEventDetail};
+        let dom = self.dom.borrow();
+        let document = dom.GetDocument();
+        let mut queued = false;
+        for event in events {
+            if document.FindNodeById(event.node_id).is_none() {
+                continue;
+            }
+            let detail = match event.detail {
+                animation::CSSAnimationEventDetail::Transition {
+                    property_name,
+                    elapsed_time,
+                } => AnimationFrameEventDetail::Transition {
+                    property_name,
+                    elapsed_time,
+                    pseudo_element: String::new(),
+                },
+                animation::CSSAnimationEventDetail::Animation {
+                    animation_name,
+                    elapsed_time,
+                } => AnimationFrameEventDetail::Animation {
+                    animation_name,
+                    elapsed_time,
+                    pseudo_element: String::new(),
+                },
+            };
+            document.EnqueueAnimationFrameEventRecord(AnimationFrameEvent {
+                node_id: event.node_id,
+                event_type: event.event_type,
+                detail,
+            });
+            queued = true;
+        }
+        if queued {
+            LifecycleInvalidation::ANIMATION_FRAME
+        } else {
+            LifecycleInvalidation::NONE
         }
     }
 

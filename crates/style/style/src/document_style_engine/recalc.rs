@@ -1972,6 +1972,14 @@ impl DocumentStyleEngine {
                         document_owner.ResolvedStyleFor(index),
                         &resolved,
                     );
+                    // CSSAnimations::CalculateTransitionUpdate: the old
+                    // style is the before-change style.
+                    self.css_animations.TransitionStyleChanged(
+                        document_owner,
+                        index,
+                        document_owner.ResolvedStyleFor(index),
+                        &resolved,
+                    );
                 }
                 CommitResolvedStyle(
                     document_owner,

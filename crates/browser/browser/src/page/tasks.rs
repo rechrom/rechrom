@@ -174,6 +174,7 @@ impl Page {
                 for frame in self.state.FrameTree().FramesInTreeOrder() {
                     if let Some(window) = frame.DomWindow() {
                         window.DispatchScrollEvents();
+                        window.DispatchAnimationFrameEvents();
                     }
                 }
             }

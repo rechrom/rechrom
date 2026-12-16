@@ -449,16 +449,11 @@ impl LocalDOMWindow {
     /// realm, then the checkpoint. Returns whether any event was queued.
     pub fn DispatchScrollEvents(&self) -> bool {
         let targets = self.document.TakePendingScrollEvents();
-        // Document::EnqueueAnimationFrameEvent's events (the dialog close
-        // event, html_dialog_element.cc:454-458) share this
-        // ScriptedAnimationController::DispatchEvents step.
-        let frame_events = self.document.borrow().GetDocument().TakePendingAnimationFrameEvents();
-        if targets.is_empty() && frame_events.is_empty() {
+        if targets.is_empty() {
             return false;
         }
         let mut trace = browser_tracing::span("lifecycle", "Page.DispatchPendingScrollEvents");
         trace.set("targets", targets.len() as f64);
-        trace.set("animation_frame_events", frame_events.len() as f64);
         let document = self.document.Handle();
         let _ = self.WithHostRuntime(&mut |runtime| {
             // Each scroll event's listeners run in this Window's ScriptState.
@@ -477,19 +472,41 @@ impl LocalDOMWindow {
                     }
                     engine.DispatchNativeDOMEvent(ScrollEvent(engine, is_document), target, &document);
                 }
-                for &(target, event_type) in &frame_events {
+            });
+        });
+        self.PerformMicrotaskCheckpoint();
+        true
+    }
+
+    /// Step 11 of PageAnimator::ServiceScriptedAnimations (page_animator.cc:
+    /// 289-320): after the document's animations updated, ScriptedAnimation
+    /// Controller::DispatchEvents runs every queued Document::
+    /// EnqueueAnimationFrameEvent event that is not a scroll, resize,
+    /// pagereveal or MediaQueryListEvent: the CSS transition and animation
+    /// events (css_animations.cc:3493-3517, 3688-3702) and the dialog close
+    /// event (html_dialog_element.cc:454-458), in enqueue order, in this
+    /// Window's realm, then the checkpoint. Returns whether any was queued.
+    pub fn DispatchAnimationFrameEvents(&self) -> bool {
+        let frame_events = self.document.borrow().GetDocument().TakePendingAnimationFrameEvents();
+        if frame_events.is_empty() {
+            return false;
+        }
+        let mut trace = browser_tracing::span("lifecycle", "Page.DispatchAnimationFrameEvents");
+        trace.set("animation_frame_events", frame_events.len() as f64);
+        let document = self.document.Handle();
+        let _ = self.WithHostRuntime(&mut |runtime| {
+            self.interaction.WithScriptRuntime(runtime, |engine| {
+                for record in &frame_events {
                     let exists = {
                         let owner = self.document.borrow();
-                        owner.GetDocument().FindNodeById(target).is_some()
+                        owner.GetDocument().FindNodeById(record.node_id).is_some()
                     };
                     if !exists {
                         continue;
                     }
                     let clock = engine.Query().EventClock();
-                    let event = interaction::events::EventRef::new(
-                        interaction::events::Event::CreateWithType(event_type, clock.as_ref()),
-                    );
-                    engine.DispatchNativeDOMEvent(event, target, &document);
+                    let event = AnimationFrameEventFor(record, clock.as_ref());
+                    engine.DispatchNativeDOMEvent(event, record.node_id, &document);
                 }
             });
         });
@@ -746,6 +763,43 @@ fn ScrollEvent(
     } else {
         Event::CreateWithType("scroll", clock.as_ref())
     })
+}
+
+/// The Event a Document::EnqueueAnimationFrameEvent record names: a plain
+/// Event (the dialog close event), or the TransitionEvent / AnimationEvent
+/// CSSAnimations' event delegates create (css_animations.cc:3501-3502,
+/// 3698-3699).
+fn AnimationFrameEventFor(
+    record: &dom::persistent_document::AnimationFrameEvent,
+    clock: &dyn interaction::events::EventClock,
+) -> interaction::events::EventRef {
+    use dom::persistent_document::AnimationFrameEventDetail as Detail;
+    use interaction::events::{AnimationEvent, Event, EventRef, TransitionEvent};
+    match &record.detail {
+        Detail::Event => EventRef::new(Event::CreateWithType(record.event_type, clock)),
+        Detail::Transition {
+            property_name,
+            elapsed_time,
+            pseudo_element,
+        } => EventRef::new(TransitionEvent::Create(
+            record.event_type,
+            property_name.clone(),
+            *elapsed_time,
+            pseudo_element.clone(),
+            clock,
+        )),
+        Detail::Animation {
+            animation_name,
+            elapsed_time,
+            pseudo_element,
+        } => EventRef::new(AnimationEvent::Create(
+            record.event_type,
+            animation_name.clone(),
+            *elapsed_time,
+            pseudo_element.clone(),
+            clock,
+        )),
+    }
 }
 
 /// A popup lifecycle failure as the DOM mutation ABI reports it

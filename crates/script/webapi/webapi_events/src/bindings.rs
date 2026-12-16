@@ -173,7 +173,11 @@ pub fn Implements<H: EventBindingHost + EventTargetBindingHost + ?Sized>(
         | "MediaQueryListEvent"
         | "PageTransitionEvent"
         | "HashChangeEvent"
-        | "AnimationPlaybackEvent" => {
+        | "AnimationPlaybackEvent"
+        // transition_event.h / animation_event.h: no Is* predicate; the V8
+        // type check compares the wrapper type InterfaceName() names.
+        | "TransitionEvent"
+        | "AnimationEvent" => {
             owner.InterfaceName() == interface
         }
         _ => false,
@@ -255,6 +259,10 @@ pub fn Dispatch<H: EventBindingHost + EventTargetBindingHost + ?Sized>(
         "AnimationPlaybackEvent" => {
             idl::DispatchAnimationPlaybackEvent(&mut binding, operation, member, arguments)
         }
+        "TransitionEvent" => {
+            idl::DispatchTransitionEvent(&mut binding, operation, member, arguments)
+        }
+        "AnimationEvent" => idl::DispatchAnimationEvent(&mut binding, operation, member, arguments),
         "InputEvent" => idl::DispatchInputEvent(&mut binding, operation, member, arguments),
         "FocusEvent" => idl::DispatchFocusEvent(&mut binding, operation, member, arguments),
         "ToggleEvent" => idl::DispatchToggleEvent(&mut binding, operation, member, arguments),

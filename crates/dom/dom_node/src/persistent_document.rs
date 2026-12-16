@@ -155,6 +155,37 @@ static NEXT_STYLE_IMAGE_REFERENCE_REVISION: AtomicU64 = AtomicU64::new(1);
 // engines move to `dom::Node` one by one (crates/dom/README.md), then this
 // alias goes.
 
+/// One event of Document::EnqueueAnimationFrameEvent (core/dom/document.cc
+/// -> ScriptedAnimationController::EnqueueEvent): its target, type and the
+/// values of its Event interface. The Window that dispatches it creates the
+/// Event (DOM sits below the Event classes).
+#[derive(Clone, Debug, PartialEq)]
+pub struct AnimationFrameEvent {
+    pub node_id: u64,
+    pub event_type: &'static str,
+    pub detail: AnimationFrameEventDetail,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum AnimationFrameEventDetail {
+    /// A plain non-bubbling, non-cancelable Event (the dialog close event).
+    Event,
+    /// TransitionEvent (core/events/transition_event.cc): Bubbles::kYes,
+    /// Cancelable::kYes; elapsed time in seconds.
+    Transition {
+        property_name: String,
+        elapsed_time: f64,
+        pseudo_element: String,
+    },
+    /// AnimationEvent (core/events/animation_event.cc): Bubbles::kYes,
+    /// Cancelable::kYes; elapsed time in seconds.
+    Animation {
+        animation_name: String,
+        elapsed_time: f64,
+        pseudo_element: String,
+    },
+}
+
 // cpp: dom/document.h:19-27
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -1407,10 +1438,10 @@ pub struct PersistentDocument {
     // Document::EnqueueScrollEventForNode (core/dom/document.cc): the
     // scroll event targets pending for the next animation frame, each once.
     scroll_event_targets: RefCell<Vec<u64>>,
-    // Document::EnqueueAnimationFrameEvent (core/dom/document.cc): plain
-    // events (target node id, type) for the next animation frame's
-    // ScriptedAnimationController::DispatchEvents, in enqueue order.
-    animation_frame_events: RefCell<Vec<(u64, &'static str)>>,
+    // Document::EnqueueAnimationFrameEvent (core/dom/document.cc): the
+    // events for the next animation frame's ScriptedAnimationController::
+    // DispatchEvents, in enqueue order.
+    animation_frame_events: RefCell<Vec<AnimationFrameEvent>>,
     date_time_custom_styles: HashMap<u64, date_time_custom_style::DateTimeCustomStyleEntry>,
     canvas_child_records: RefCell<Option<std::sync::Arc<canvas::CanvasChildRecordPublication>>>,
     display_lock_document_state: RefCell<DisplayLockDocumentState>,
@@ -1959,16 +1990,26 @@ impl PersistentDocument {
     /// next animation frame (HTMLDialogElement::ScheduleCloseEvent,
     /// html_dialog_element.cc:454-458).
     pub fn EnqueueAnimationFrameEvent(&self, node_id: u64, event_type: &'static str) {
-        self.animation_frame_events
-            .borrow_mut()
-            .push((node_id, event_type));
+        self.EnqueueAnimationFrameEventRecord(AnimationFrameEvent {
+            node_id,
+            event_type,
+            detail: AnimationFrameEventDetail::Event,
+        });
+    }
+    /// Document::EnqueueAnimationFrameEvent for an Event subclass whose
+    /// values the record carries: the TransitionEvent of
+    /// CSSAnimations::TransitionEventDelegate::EnqueueEvent and the
+    /// AnimationEvent of CSSAnimations::AnimationEventDelegate::MaybeDispatch
+    /// (css_animations.cc:3493-3517, 3688-3702).
+    pub fn EnqueueAnimationFrameEventRecord(&self, event: AnimationFrameEvent) {
+        self.animation_frame_events.borrow_mut().push(event);
     }
     pub fn HasPendingAnimationFrameEvents(&self) -> bool {
         !self.animation_frame_events.borrow().is_empty()
     }
     /// The pending animation-frame events, in enqueue order, for the
     /// animation frame that dispatches them.
-    pub fn TakePendingAnimationFrameEvents(&self) -> Vec<(u64, &'static str)> {
+    pub fn TakePendingAnimationFrameEvents(&self) -> Vec<AnimationFrameEvent> {
         std::mem::take(&mut *self.animation_frame_events.borrow_mut())
     }
     /// The pending scroll event targets, in enqueue order, for the

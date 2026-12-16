@@ -25,9 +25,12 @@
 use super::*;
 use animation::{
     CSSAnimationDefinition, CSSAnimationKey, CSSAnimationTiming, CSSAnimationUpdate, CSSKeyframe,
-    ElementCSSAnimationUpdate,
+    CSSTransitionPropertyUpdate, CSSTransitionTiming, ElementCSSAnimationUpdate,
+    ElementCSSTransitionUpdate,
 };
-use layout_style::style::css_timing_data::CSSAnimationData;
+use layout_style::style::css_timing_data::{
+    CSSAnimationData, CSSTimingData, CSSTransitionData, TransitionBehavior, TransitionProperty,
+};
 use std::collections::BTreeMap;
 
 #[derive(Default)]
@@ -45,6 +48,14 @@ pub(super) struct CSSAnimations {
     keyframes_rule_sets: Vec<(Option<usize>, usize)>,
     /// The pending per-element updates, by node id, until the Page takes them.
     pending: BTreeMap<u64, Vec<CSSAnimationDefinition>>,
+    /// Elements a transition update started transitions on (Blink's
+    /// ElementAnimations owners with CSSAnimations::transitions_): node id
+    /// -> arena index. A superset of the elements with running transitions
+    /// (a finished transition leaves the AnimationEngine only); revisited
+    /// when the element's style is cleared or it leaves the document.
+    transitioning: HashMap<u64, usize>,
+    /// The pending per-element transition updates, by node id.
+    pending_transitions: BTreeMap<u64, ElementCSSTransitionUpdate>,
 }
 
 impl CSSAnimations {
@@ -85,6 +96,24 @@ impl CSSAnimations {
         if self.animated.contains_key(&node_id) {
             self.marked.push(index);
         }
+        // CSSAnimations::Cancel (css_animations.cc:3324-3344) also cancels
+        // the element's transitions.
+        if self.transitioning.remove(&node_id).is_some() {
+            self.CancelTransitions(node_id);
+        }
+    }
+
+    /// Every running transition of `node_id` is cancelled: an update that
+    /// lists no property and changes none (css_animations.cc:3064-3073).
+    fn CancelTransitions(&mut self, node_id: u64) {
+        self.pending_transitions.insert(
+            node_id,
+            ElementCSSTransitionUpdate {
+                node_id,
+                properties: Vec::new(),
+                listed_properties: Some(Vec::new()),
+            },
+        );
     }
 
     pub(super) fn TakePendingUpdate(&mut self) -> CSSAnimationUpdate {
@@ -96,6 +125,81 @@ impl CSSAnimations {
                     animations,
                 })
                 .collect(),
+            transitions: std::mem::take(&mut self.pending_transitions)
+                .into_values()
+                .collect(),
+        }
+    }
+
+    /// StyleResolver::ApplyAnimatedStyle -> CSSAnimations::
+    /// CalculateTransitionUpdate (css_animations.cc:2964-3077) for the
+    /// element at `index` whose style recalc committed `new` over `old`:
+    /// the before-change style is the old style's base computed style, the
+    /// after-change style the new style's (StyleBuilder::
+    /// GetBaseComputedStyle, before the transition interpolations apply).
+    /// The running-transition half runs in the AnimationEngine
+    /// (`animation::css_transitions`).
+    pub(super) fn TransitionStyleChanged(
+        &mut self,
+        document: &Document,
+        index: usize,
+        old: Option<&ResolvedNodeStyle>,
+        new: &ResolvedNodeStyle,
+    ) {
+        fn computed(resolved: &ResolvedNodeStyle) -> Option<&ComputedStyle> {
+            unsafe { resolved.computed_style_owner.Get().as_ref() }
+        }
+        let Some(new_style) = computed(new) else {
+            return;
+        };
+        let after = unsafe { &*new_style.GetBaseComputedStyleOrThis() };
+        let transition_data = unsafe { after.Transitions().Get().as_ref() };
+        let node_id = document.Node(index).Id();
+        let has_transitions = self.transitioning.contains_key(&node_id);
+        // No CSSTransitionData ("transition: all 0s") and no running
+        // transition: nothing to start or cancel.
+        if transition_data.is_none() && !has_transitions {
+            return;
+        }
+        // css_animations.cc:3016-3020: only @starting-style may transition
+        // before rendering began (Rechrom has no @starting-style). A
+        // Document without a RenderBlockingResourceManager never records
+        // the begin (Rechrom keeps rendering_has_begun_ on that owner); it
+        // renders from its first lifecycle.
+        let rendering_had_begun = document.RenderingHasBegun()
+            || document.GetRenderBlockingResourceManager().is_none();
+        let old_style = old.and_then(computed).filter(|_| rendering_had_begun);
+        let Some(old_style) = old_style else {
+            if has_transitions {
+                self.transitioning.remove(&node_id);
+                self.CancelTransitions(node_id);
+            }
+            return;
+        };
+        let before = unsafe { &*old_style.GetBaseComputedStyleOrThis() };
+        // Equal before-change and after-change styles change no property
+        // and keep the transition-property list.
+        if before == after {
+            return;
+        }
+        let update =
+            CalculateTransitionUpdate(document, index, node_id, before, after, transition_data);
+        if update.properties.is_empty() && (update.listed_properties.is_none() || !has_transitions) {
+            return;
+        }
+        if !update.properties.is_empty() {
+            self.transitioning.insert(node_id, index);
+        }
+        match self.pending_transitions.entry(node_id) {
+            std::collections::btree_map::Entry::Occupied(mut entry) => {
+                // A second recalc of the element in the same style update.
+                let pending = entry.get_mut();
+                pending.properties.extend(update.properties);
+                pending.listed_properties = update.listed_properties;
+            }
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                entry.insert(update);
+            }
         }
     }
 
@@ -118,6 +222,24 @@ impl DocumentStyleEngine {
         document: &Document,
         media: &MediaValuesCachedData,
     ) {
+        // Element::DetachLayoutTree -> CSSAnimations::Cancel for the
+        // transitioning elements that left the document (or whose arena
+        // slot now holds another node).
+        if !self.css_animations.transitioning.is_empty() {
+            let gone = self
+                .css_animations
+                .transitioning
+                .iter()
+                .filter(|&(&node_id, &index)| {
+                    document.FindNodeById(node_id) != Some(index) || !ConnectedElement(document, index)
+                })
+                .map(|(&node_id, _)| node_id)
+                .collect::<Vec<_>>();
+            for node_id in gone {
+                self.css_animations.transitioning.remove(&node_id);
+                self.css_animations.CancelTransitions(node_id);
+            }
+        }
         if self.css_animations.animated.is_empty() && self.css_animations.marked.is_empty() {
             return;
         }
@@ -364,12 +486,10 @@ fn KeyframesForRule(rule: &crate::parsed_style_sheet::ConcreteKeyframes) -> Vec<
 /// animation at `index`, with the play state, as the AnimationEngine's
 /// timing value.
 fn AnimationTiming(data: &CSSAnimationData, index: usize) -> CSSAnimationTiming {
-    use animation::{CSSFillMode, CSSPlayState, CSSPlaybackDirection, CSSTimingFunction};
+    use animation::{CSSFillMode, CSSPlayState, CSSPlaybackDirection};
     use layout_style::style::{
         computed_style_constants::EAnimPlayState,
-        css_timing_data::{
-            CSSTimingData, EaseType, FillMode, PlaybackDirection, StepPosition, TimingFunction,
-        },
+        css_timing_data::{FillMode, PlaybackDirection},
     };
     let timing = data.ConvertToTiming(index);
     let direction = match timing.direction {
@@ -384,8 +504,32 @@ fn AnimationTiming(data: &CSSAnimationData, index: usize) -> CSSAnimationTiming 
         FillMode::BOTH => CSSFillMode::Both,
         FillMode::AUTO | FillMode::NONE => CSSFillMode::None,
     };
-    // cpp: timing_function.cc CubicBezierTimingFunction::Preset.
-    let easing = match &*timing.timing_function {
+    let easing = AnimationTimingFunction(&timing.timing_function);
+    let paused =
+        *CSSTimingData::GetRepeated(data.PlayStateList(), index) == EAnimPlayState::kPaused;
+    CSSAnimationTiming {
+        delay: timing.start_delay.time_delay,
+        duration: timing.iteration_duration.unwrap_or(0.0),
+        iterations: timing.iteration_count,
+        direction,
+        fill,
+        play_state: if paused {
+            CSSPlayState::Paused
+        } else {
+            CSSPlayState::Running
+        },
+        easing,
+    }
+}
+
+/// A computed timing function as the AnimationEngine's easing.
+// cpp: timing_function.cc CubicBezierTimingFunction::Preset.
+fn AnimationTimingFunction(
+    function: &layout_style::style::css_timing_data::TimingFunction,
+) -> animation::CSSTimingFunction {
+    use animation::CSSTimingFunction;
+    use layout_style::style::css_timing_data::{EaseType, StepPosition, TimingFunction};
+    match function {
         TimingFunction::Linear(_) => CSSTimingFunction::Linear,
         TimingFunction::CubicBezierPreset(preset) => CSSTimingFunction::CubicBezier(match preset {
             EaseType::EASE => [0.25, 0.1, 0.25, 1.0],
@@ -404,20 +548,249 @@ fn AnimationTiming(data: &CSSAnimationData, index: usize) -> CSSAnimationTiming 
                 StepPosition::START | StepPosition::JUMP_START | StepPosition::JUMP_BOTH
             ),
         },
-    };
-    let paused =
-        *CSSTimingData::GetRepeated(data.PlayStateList(), index) == EAnimPlayState::kPaused;
-    CSSAnimationTiming {
+    }
+}
+
+/// CSSTransitionData::ConvertToTiming (css_transition_data.cc:24-30) for
+/// the transition-list entry at `index`.
+fn TransitionTiming(data: &CSSTransitionData, index: usize) -> CSSTransitionTiming {
+    let timing = data.ConvertToTiming(index);
+    CSSTransitionTiming {
         delay: timing.start_delay.time_delay,
         duration: timing.iteration_duration.unwrap_or(0.0),
-        iterations: timing.iteration_count,
-        direction,
-        fill,
-        play_state: if paused {
-            CSSPlayState::Paused
-        } else {
-            CSSPlayState::Running
-        },
-        easing,
+        easing: AnimationTimingFunction(&timing.timing_function),
+    }
+}
+
+/// CSSAnimations::IsAnimationAffectingProperty (css_animations.cc:3718-3723):
+/// the animation-* / transition-* properties are never transitioned.
+fn IsAnimationAffectingProperty(property: CSSPropertyID) -> bool {
+    crate::properties::css_property::CSSProperty::Get(property).IsAnimationProperty()
+}
+
+/// PropertiesForTransitionAll (css_animations.cc:1017-1071): the
+/// web-exposed longhands `transition-property: all` covers, the
+/// interpolable ones unless `with_discrete`. The computable property list is
+/// the web-exposed longhand list (CSSComputedStyleDeclaration's).
+fn PropertiesForTransitionAll(with_discrete: bool) -> &'static [CSSPropertyID] {
+    use crate::properties::css_property::CSSProperty;
+    use std::sync::OnceLock;
+    static NORMAL: OnceLock<Vec<CSSPropertyID>> = OnceLock::new();
+    static DISCRETE: OnceLock<Vec<CSSPropertyID>> = OnceLock::new();
+    let compute = |with_discrete: bool| {
+        crate::css_property_names::kCSSComputableProperties
+            .iter()
+            .copied()
+            .filter(|&id| {
+                // transition: all never expands to these
+                // (css_animations.cc:1023-1033).
+                if matches!(
+                    id,
+                    CSSPropertyID::kWebkitPerspectiveOriginX
+                        | CSSPropertyID::kWebkitPerspectiveOriginY
+                        | CSSPropertyID::kWebkitTransformOriginX
+                        | CSSPropertyID::kWebkitTransformOriginY
+                        | CSSPropertyID::kWebkitTransformOriginZ
+                        | CSSPropertyID::kAll
+                ) {
+                    return false;
+                }
+                let property = CSSProperty::Get(id);
+                property.IsProperty()
+                    && (with_discrete || property.IsInterpolable())
+                    && !property.IsShorthand()
+                    && !IsAnimationAffectingProperty(id)
+            })
+            .collect::<Vec<_>>()
+    };
+    if with_discrete {
+        DISCRETE.get_or_init(|| compute(true))
+    } else {
+        NORMAL.get_or_init(|| compute(false))
+    }
+}
+
+/// The property's computed value text (CSSProperty::
+/// CSSValueFromComputedStyle at CSSValuePhase::kComputedValue, the
+/// keyframe value of AnimationUtils::KeyframeValueFromComputedStyle);
+/// `None` for a property the computed-value dispatch does not carry.
+fn ComputedValueText(property: CSSPropertyID, style: &ComputedStyle) -> Option<std::string::String> {
+    use crate::css_computed_style_declaration::{CSSValueFromComputedStyle, ComputedStyleValueOptions};
+    let options = ComputedStyleValueOptions {
+        value_phase: style_model::properties::css_property::CSSValuePhase::kComputedValue,
+        ..Default::default()
+    };
+    CSSValueFromComputedStyle(property, style, options)
+        .ok()
+        .map(|value| value.CssText().Utf8())
+}
+
+/// EnsureAfterChangeStyleIfNecessary's ancestor walk
+/// (css_animations.cc:3260-3294): when an ancestor whose value the element
+/// inherits (`value` all the way up) animates or transitions `property`
+/// (its sampled declarations name it), the after-change value is that
+/// ancestor's base (after-change) value, as EnsureAfterChangeStyle
+/// re-resolves the chain with ResolveBaseStyle.
+fn AncestorAfterChangeInheritedValue(
+    document: &Document,
+    index: usize,
+    property: CSSPropertyID,
+    name: &str,
+    value: &str,
+) -> Option<std::string::String> {
+    let names_property = |samples: &BTreeMap<u64, Vec<cssom::CSSDeclaration>>| {
+        samples
+            .values()
+            .flatten()
+            .any(|declaration| declaration.property == name)
+    };
+    let mut ancestor = document.FlatTreeParent(index);
+    while let Some(current) = ancestor {
+        if document.Node(current).Type() != DOMNodeType::kElement {
+            return None;
+        }
+        let style = document
+            .ResolvedStyleFor(current)
+            .and_then(|resolved| unsafe { resolved.computed_style_owner.Get().as_ref() })?;
+        // The value was overridden below this ancestor: no ancestor
+        // animation reaches the element.
+        if ComputedValueText(property, style).as_deref() != Some(value) {
+            return None;
+        }
+        let ancestor_id = document.Node(current).Id();
+        if names_property(document.TransitionStyles(ancestor_id))
+            || names_property(document.AnimationStyles(ancestor_id))
+        {
+            let base = unsafe { &*style.GetBaseComputedStyleOrThis() };
+            return ComputedValueText(property, base);
+        }
+        ancestor = document.FlatTreeParent(current);
+    }
+    None
+}
+
+/// CSSAnimations::CalculateTransitionUpdate's comparison half
+/// (css_animations.cc:3022-3073 with CalculateTransitionUpdateForProperty,
+/// ...ForStandardProperty and ...ForPropertyHandle up to the running-
+/// transition test) for one element: each listed longhand (a shorthand's
+/// longhands, `all`'s PropertiesForTransitionAll, logical properties
+/// resolved to physical against the after-change writing direction) whose
+/// before-change and after-change computed values differ. A property a CSS
+/// animation of the element animates is blocked
+/// (CanCalculateTransitionUpdateForProperty). Custom properties
+/// (kTransitionUnknownProperty) and display / content-visibility / overlay
+/// (discrete, needing allow-discrete rendering of display:none) are not
+/// transitioned here.
+fn CalculateTransitionUpdate(
+    document: &Document,
+    index: usize,
+    node_id: u64,
+    before: &ComputedStyle,
+    after: &ComputedStyle,
+    transition_data: Option<&CSSTransitionData>,
+) -> ElementCSSTransitionUpdate {
+    use crate::css_property_names::{GetPropertyName, ResolveCSSPropertyID};
+    use crate::properties::longhand_dispatch::ResolvePhysical;
+    let writing_direction = after.GetWritingDirection();
+    let animated = document.AnimationStyles(node_id);
+    let mut properties = Vec::new();
+    let mut listed = Some(Vec::new());
+    let mut consider = |longhand: CSSPropertyID,
+                        timing: Option<&CSSTransitionTiming>,
+                        allow_discrete: bool,
+                        listed: &mut Option<Vec<std::string::String>>| {
+        if IsAnimationAffectingProperty(longhand) {
+            return;
+        }
+        let physical = ResolvePhysical(longhand, writing_direction);
+        let name = GetPropertyName(physical);
+        if let Some(listed) = listed {
+            listed.push(name.to_owned());
+        }
+        if matches!(
+            physical,
+            CSSPropertyID::kDisplay | CSSPropertyID::kContentVisibility | CSSPropertyID::kOverlay
+        ) {
+            return;
+        }
+        if animated
+            .values()
+            .flatten()
+            .any(|declaration| declaration.property == name)
+        {
+            return;
+        }
+        let (Some(before_value), Some(mut after_value)) =
+            (ComputedValueText(physical, before), ComputedValueText(physical, after))
+        else {
+            return;
+        };
+        // CalculateAfterChangeStyle / EnsureAfterChangeStyleIfNecessary
+        // (css_animations.cc:3248-3322): an inherited value an ancestor
+        // animates or transitions is the ancestor's after-change (base)
+        // value in the after-change style.
+        if crate::properties::css_property::CSSProperty::Get(physical).IsInherited() {
+            if let Some(base) =
+                AncestorAfterChangeInheritedValue(document, index, physical, name, &after_value)
+            {
+                after_value = base;
+            }
+        }
+        if before_value == after_value {
+            return;
+        }
+        properties.push(CSSTransitionPropertyUpdate {
+            property: name.to_owned(),
+            before: before_value,
+            after: after_value,
+            timing: timing.cloned(),
+            allow_discrete,
+        });
+    };
+    match transition_data {
+        Some(data) => {
+            for (index, entry) in data.PropertyList().iter().enumerate() {
+                let TransitionProperty::Known(id) = entry else {
+                    // `none` lists nothing; custom properties are not
+                    // transitioned here.
+                    continue;
+                };
+                let allow_discrete = *CSSTimingData::GetRepeated(data.BehaviorList(), index)
+                    == TransitionBehavior::kAllowDiscrete;
+                let timing = TransitionTiming(data, index);
+                let resolved = ResolveCSSPropertyID(*id);
+                if resolved == CSSPropertyID::kAll {
+                    // `all` cancels no unlisted transition.
+                    listed = None;
+                    for &longhand in PropertiesForTransitionAll(allow_discrete) {
+                        consider(longhand, Some(&timing), allow_discrete, &mut None);
+                    }
+                    continue;
+                }
+                let longhands = style_model::property_metadata::ShorthandFor(resolved);
+                let longhands = if longhands.is_empty() {
+                    std::slice::from_ref(&resolved)
+                } else {
+                    longhands
+                };
+                for &longhand in longhands {
+                    consider(longhand, Some(&timing), allow_discrete, &mut listed);
+                }
+            }
+        }
+        // !transition_data implies "transition: all 0s": running
+        // transitions whose end value changed are cancelled, none starts
+        // (css_animations.cc:3054-3061, 2607-2611).
+        None => {
+            listed = None;
+            for &longhand in PropertiesForTransitionAll(false) {
+                consider(longhand, None, false, &mut None);
+            }
+        }
+    }
+    ElementCSSTransitionUpdate {
+        node_id,
+        properties,
+        listed_properties: listed,
     }
 }

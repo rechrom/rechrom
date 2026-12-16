@@ -525,6 +525,11 @@ pub fn CSSValueFromComputedStyleWithLayoutObject(
             }),
         },
         P::kDisplay => return DisplayValue(style),
+        // longhands_custom.cc Transform::CSSValueFromComputedStyleInternal:
+        // the computed value is ComputedStyleUtils::ComputedTransformList;
+        // the resolved value (ResolvedTransform) needs the layout object's
+        // reference box, which this dispatch does not carry.
+        P::kTransform if !Resolved(options) => ComputedTransformList(style),
         // InternalFontSizeDelta is an editing PropertySet value, never a
         // fabricated computed property. Full computable copying stays explicit.
         _ => match crate::computed_keyword_values::KeywordValue(property, style)
@@ -535,6 +540,166 @@ pub fn CSSValueFromComputedStyleWithLayoutObject(
             None => return Err(ComputedStyleValueError::UnsupportedProperty(property)),
         },
     })
+}
+
+// computed_style_utils.cc:3381-3391 ComputedTransformList with no layout
+// object (box size 0x0), over ValueForTransformList (3347-3361).
+fn ComputedTransformList(style: &ComputedStyle) -> Rc<Value> {
+    let operations = style.Transform();
+    if operations.size() == 0 {
+        return Ident(V::kNone);
+    }
+    let zoom = style.EffectiveZoom();
+    let mut components = Vec::new();
+    for index in 0..operations.size() {
+        let Some(operation) = operations.at(index) else {
+            continue;
+        };
+        components.push(ValueForTransformOperation(operation, zoom));
+    }
+    List(components)
+}
+
+// computed_style_utils.cc:3117-3143 ValueForTransform.
+fn ValueForTransform(matrix: &gfx::Transform, zoom: f32, force_matrix3d: bool) -> Rc<Value> {
+    let number = |value: f64| values::numeric(value, UnitType::kNumber);
+    let mut unzoomed = matrix.clone();
+    unzoomed.Zoom(1.0 / zoom);
+    if matrix.Is2dTransform() && !force_matrix3d {
+        // AffineTransform::FromTransform: a b c d e f in column-major order.
+        let arguments = [
+            unzoomed.rc(0, 0),
+            unzoomed.rc(1, 0),
+            unzoomed.rc(0, 1),
+            unzoomed.rc(1, 1),
+            unzoomed.rc(0, 3),
+            unzoomed.rc(1, 3),
+        ];
+        values::function(V::kMatrix, arguments.into_iter().map(number).collect())
+    } else {
+        let mut arguments = Vec::with_capacity(16);
+        for column in 0..4 {
+            for row in 0..4 {
+                arguments.push(number(unzoomed.rc(row, column)));
+            }
+        }
+        values::function(V::kMatrix3d, arguments)
+    }
+}
+
+// computed_style_utils.cc:3197-3345 ValueForTransformOperation (box size
+// 0x0). The operation's concrete class follows its GetType(), as Blink's
+// To<...TransformOperation> downcasts do.
+fn ValueForTransformOperation(operation: &dyn foundation::TransformOperation, zoom: f32) -> Rc<Value> {
+    use foundation::TransformOperationType as T;
+    let number = |value: f64| values::numeric(value, UnitType::kNumber);
+    let degrees = |value: f64| values::numeric(value, UnitType::kDegrees);
+    let pixels = |value: f64| values::numeric(value, UnitType::kPixels);
+    // SAFETY: each arm casts to the class GetType() names (the source's
+    // To<> downcast); IsEqualAssumingSameType casts the same way.
+    let downcast = |operation: &dyn foundation::TransformOperation| {
+        operation as *const dyn foundation::TransformOperation
+    };
+    match operation.GetType() {
+        kind @ (T::kScaleX | T::kScaleY | T::kScaleZ | T::kScale | T::kScale3D) => {
+            let scale = unsafe { &*(downcast(operation) as *const foundation::ScaleTransformOperation) };
+            let id = match kind {
+                T::kScaleX => V::kScaleX,
+                T::kScaleY => V::kScaleY,
+                T::kScaleZ => V::kScaleZ,
+                T::kScale3D => V::kScale3d,
+                _ => V::kScale,
+            };
+            let mut arguments = Vec::new();
+            if matches!(id, V::kScaleX | V::kScale | V::kScale3d) {
+                arguments.push(number(scale.X()));
+            }
+            if id == V::kScaleY || (id == V::kScale && scale.Y() != scale.X()) || id == V::kScale3d {
+                arguments.push(number(scale.Y()));
+            }
+            if matches!(id, V::kScale3d | V::kScaleZ) {
+                arguments.push(number(scale.Z()));
+            }
+            values::function(id, arguments)
+        }
+        kind @ (T::kTranslateX | T::kTranslateY | T::kTranslateZ | T::kTranslate | T::kTranslate3D) => {
+            let translate =
+                unsafe { &*(downcast(operation) as *const foundation::TranslateTransformOperation) };
+            let id = match kind {
+                T::kTranslateX => V::kTranslateX,
+                T::kTranslateY => V::kTranslateY,
+                T::kTranslateZ => V::kTranslateZ,
+                T::kTranslate3D => V::kTranslate3d,
+                _ => V::kTranslate,
+            };
+            let mut arguments = Vec::new();
+            if matches!(id, V::kTranslateX | V::kTranslate | V::kTranslate3d) {
+                arguments.push(values::CreatePrimitiveFromLength(translate.XLength(), zoom));
+            }
+            if id == V::kTranslateY
+                || (id == V::kTranslate && !translate.YLength().IsZero())
+                || id == V::kTranslate3d
+            {
+                arguments.push(values::CreatePrimitiveFromLength(translate.YLength(), zoom));
+            }
+            if matches!(id, V::kTranslate3d | V::kTranslateZ) {
+                arguments.push(pixels(translate.Z() / zoom as f64));
+            }
+            values::function(id, arguments)
+        }
+        kind @ (T::kRotateX | T::kRotateY | T::kRotateZ | T::kRotate3D | T::kRotate) => {
+            let rotate = unsafe { &*(downcast(operation) as *const foundation::RotateTransformOperation) };
+            let id = match kind {
+                T::kRotateX => V::kRotateX,
+                T::kRotateY => V::kRotateY,
+                T::kRotateZ => V::kRotateZ,
+                T::kRotate3D => V::kRotate3d,
+                _ => V::kRotate,
+            };
+            let mut arguments = Vec::new();
+            if id == V::kRotate3d {
+                arguments.push(number(rotate.X()));
+                arguments.push(number(rotate.Y()));
+                arguments.push(number(rotate.Z()));
+            }
+            arguments.push(degrees(rotate.Angle()));
+            values::function(id, arguments)
+        }
+        T::kSkewX | T::kSkewY | T::kSkew => {
+            let skew = unsafe { &*(downcast(operation) as *const foundation::SkewTransformOperation) };
+            match operation.GetType() {
+                T::kSkewX => values::function(V::kSkewX, vec![degrees(skew.AngleX())]),
+                T::kSkewY => values::function(V::kSkewY, vec![degrees(skew.AngleY())]),
+                _ => values::function(V::kSkew, vec![degrees(skew.AngleX()), degrees(skew.AngleY())]),
+            }
+        }
+        T::kPerspective => {
+            let perspective =
+                unsafe { &*(downcast(operation) as *const foundation::PerspectiveTransformOperation) };
+            values::function(
+                V::kPerspective,
+                vec![match perspective.Perspective() {
+                    Some(length) => pixels(length / zoom as f64),
+                    None => Ident(V::kNone),
+                }],
+            )
+        }
+        T::kMatrix => {
+            let matrix = unsafe { &*(downcast(operation) as *const foundation::MatrixTransformOperation) };
+            ValueForTransform(matrix.Matrix(), zoom, false)
+        }
+        T::kMatrix3D => {
+            let matrix = unsafe { &*(downcast(operation) as *const foundation::Matrix3DTransformOperation) };
+            ValueForTransform(&matrix.Matrix(), zoom, true)
+        }
+        // kRotateAroundOrigin / kInterpolated: the operation applied to a
+        // 0x0 box, as a matrix.
+        T::kRotateAroundOrigin | T::kInterpolated => {
+            let mut matrix = gfx::Transform::default();
+            operation.Apply(&mut matrix, &gfx::SizeF::default());
+            ValueForTransform(&matrix, zoom, false)
+        }
+    }
 }
 
 // longhands_custom.cc:3849-3894; css_value_id_mappings.h (EDisplay).
