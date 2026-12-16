@@ -85,6 +85,25 @@ fn FrameOfNode(
     None
 }
 
+/// The widget's hit test of the local root `root` (WebFrameWidgetImpl::
+/// HitTestResultForRootFramePos / ComputeBlockBound -> EventHandler::
+/// PerformHitTest -> LayoutView::HitTest): LayoutView::HitTest first brings
+/// the frame view to PrePaintClean (UpdateAllLifecyclePhasesExceptPaint
+/// (kHitTest), layout_view.cc:139-151), so a hit test never reads stale
+/// FragmentData. `false` when the local root has no laid-out LayoutView,
+/// where EventHandler::PerformHitTest leaves the result empty
+/// (event_handler.cc:384-387).
+fn LayoutViewHitTestBarrier(
+    root: &crate::frame_host::FrameHostBinding,
+) -> Result<bool, ResidentCursorError> {
+    use interaction_hit_testing::frame::{FrameViewError, LifecycleTarget};
+    match root.UpdateLifecycle(LifecycleTarget::PrePaintClean) {
+        Ok(()) => Ok(true),
+        Err(FrameViewError::NoLayout) => Ok(false),
+        Err(_) => Err(ResidentCursorError::MissingFrameGeometry),
+    }
+}
+
 #[derive(Default)]
 pub struct HitTestingUnit {
     cursor: RefCell<Cursor>,
@@ -156,13 +175,20 @@ impl HitTestingUnit {
     /// hit test): the read-only hit of the local root `root` at `point` into
     /// child frame content, then the first wheel-scrollable area of the hit
     /// node's chain in the frame whose Document holds it (ScrollManager's
-    /// ScrollableAreaTraversal). The caller ran the PrePaintClean barrier;
-    /// each frame is read through one view.
+    /// ScrollableAreaTraversal). The hit test takes LayoutView::HitTest's
+    /// lifecycle barrier itself (`LayoutViewHitTestBarrier`); each frame is
+    /// read through one view.
     pub fn ScrollableContainerAt(
         &self,
         root: &crate::frame_host::FrameHostBinding,
         point: layout::values::Offset,
     ) -> Result<Option<foundation::CompositorElementId>, ResidentCursorError> {
+        if !LayoutViewHitTestBarrier(root)? {
+            // EventHandler::PerformHitTest without a laid-out LayoutView
+            // leaves the result empty: GetScrollableContainerId is
+            // kInvalidElementId.
+            return Ok(None);
+        }
         let node = root
             .ReadView(|view| {
                 WithResidentQuery(view, |query| {
@@ -220,6 +246,11 @@ impl HitTestingUnit {
         root: &crate::frame_host::FrameHostBinding,
         point: layout::values::Offset,
     ) -> Result<gfx::Rect, ResidentCursorError> {
+        if !LayoutViewHitTestBarrier(root)? {
+            // No hit node: ComputeBlockBound returns gfx::Rect()
+            // (web_frame_widget_impl.cc:630-632).
+            return Ok(gfx::Rect::default());
+        }
         root.ReadView(|view| {
             WithResidentQuery(view, |query| {
                 cursor::QueryPreparedResidentBlockBounds(view.document, point, query)
