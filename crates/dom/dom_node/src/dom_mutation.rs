@@ -208,6 +208,9 @@ pub struct DOMMutation {
     pub reference_target: Option<String>,
     pub child_node_id: u64,
     /// Source node for an import into target_node_id (the destination document).
+    /// For kSetAttribute, a nonzero id is the element Element::
+    /// SetElementAttribute records as the attribute's explicitly set element
+    /// (the content attribute becomes the empty string).
     pub source_node_id: u64,
     pub before_node_id: u64,
     /// Ordered source identities for atomic HTMLSlotElement.assign().
@@ -426,6 +429,17 @@ pub(crate) fn ValidateDOMMutation(
                 return Err(DOMException {
                     kind: DOMExceptionKind::InvalidArgument,
                     message: "DOM attribute mutation name is empty",
+                });
+            }
+            if mutation.mutation_type == DOMMutationType::kSetAttribute
+                && mutation.source_node_id != 0
+                && document
+                    .FindNodeById(mutation.source_node_id)
+                    .is_none_or(|element| document.Node(element).Type() != DOMNodeType::kElement)
+            {
+                return Err(DOMException {
+                    kind: DOMExceptionKind::InvalidArgument,
+                    message: "reflected attribute element is not an element",
                 });
             }
         }
@@ -959,6 +973,16 @@ pub fn TryApplyDOMMutations(
                     mutation.inline_style.clone().expect("checked above"),
                     mutation.inline_style_independent,
                 );
+            }
+            DOMMutationType::kSetAttribute if mutation.source_node_id != 0 => {
+                // cpp: third_party/blink/renderer/core/dom/element.cc
+                // Element::SetElementAttribute (an element-reflecting IDL
+                // setter such as popoverTargetElement): setAttribute(name,
+                // g_empty_atom), then the explicitly set element.
+                let element = document
+                    .FindNodeById(mutation.source_node_id)
+                    .expect("validated reflected attribute element must exist");
+                document.SetElementAttribute(target, &mutation.name, Some(element));
             }
             DOMMutationType::kSetAttribute => {
                 let attribute = DOMAttribute {

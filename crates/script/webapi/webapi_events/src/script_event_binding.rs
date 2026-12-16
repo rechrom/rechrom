@@ -6,6 +6,8 @@
 //! (`BoundEvents`); constructors read their `*Init` dictionaries through the
 //! generated readers.
 //!
+//! PointerEvent (pointer_event.idl) is `pointer_event_binding`.
+//!
 //! InputEvent (input_event.idl) reads its DataTransfer and its target
 //! ranges' StaticRanges through `EventBindingHost` (the Window store and
 //! the DOM area's StaticRange wrappers). Not bound (build.rs):
@@ -16,7 +18,7 @@ use interaction::events::{
     EventModifierInit as NativeEventModifierInit, EventRef, FocusEvent,
     FocusEventInit as NativeFocusEventInit, InputDeviceCapabilitiesRef,
     MenuSourceType, MouseCoordinateContext, MouseEvent, MouseEventInit as NativeMouseEventInit,
-    SyntheticEventType, UIEvent, UIEventInit as NativeUIEventInit,
+    PointerEvent, SyntheticEventType, UIEvent, UIEventInit as NativeUIEventInit,
 };
 use javascript::javascript_runtime::{HostObjectId, HostObjectRef, HostValue};
 use webapi_bindings::idl::{DOMString, IDLException, IDLResult};
@@ -30,7 +32,55 @@ use crate::script_event::{
     ScriptEventTarget, ScriptView, WithEventClock,
 };
 
+/// The MouseEventInit members of a generated `*Init` dictionary
+/// (mouse_event_init.idl with the EventModifierInit and UIEventInit it
+/// inherits) as `(UIEventInit, MouseEventInit)`: the native initializer
+/// MouseEvent::Create reads (mouse_event.cc:140-180) and the UIEventInit
+/// whose view and capabilities the wrapper binds. Moves the dictionary's
+/// view, sourceCapabilities and relatedTarget members.
+macro_rules! native_mouse_event_init {
+    ($binding:expr, $init:expr, $interface:expr) => {{
+        let ui = $binding.UIEventInit(
+            $init.bubbles,
+            $init.cancelable,
+            $init.composed,
+            $init.view,
+            $init.detail,
+            $init.sourceCapabilities,
+            $interface,
+        )?;
+        let related = $init.relatedTarget.map(HostValue::Object);
+        let native_init = NativeMouseEventInit {
+            event_modifier_init: NativeEventModifierInit {
+                ui_event_init: ui.clone(),
+                ctrl_key: $init.ctrlKey,
+                shift_key: $init.shiftKey,
+                alt_key: $init.altKey,
+                meta_key: $init.metaKey,
+                modifier_alt_graph: $init.modifierAltGraph,
+                modifier_caps_lock: $init.modifierCapsLock,
+                modifier_fn: $init.modifierFn,
+                modifier_num_lock: $init.modifierNumLock,
+                modifier_scroll_lock: $init.modifierScrollLock,
+                modifier_symbol: $init.modifierSymbol,
+            },
+            screen_x: $init.screenX,
+            screen_y: $init.screenY,
+            client_x: $init.clientX,
+            client_y: $init.clientY,
+            button: $init.button,
+            buttons: $init.buttons,
+            movement_x: $init.movementX,
+            movement_y: $init.movementY,
+            related_target: ScriptEventTarget(&*$binding.host, related.as_ref()),
+            ..Default::default()
+        };
+        (ui, native_init)
+    }};
+}
+
 mod event_init_events;
+mod pointer_event_binding;
 pub use event_init_events::{
     CreateAnimationPlaybackEvent, CreateMediaQueryListEvent, CreateProgressEvent,
 };
@@ -187,6 +237,22 @@ impl<'a, H: EventBindingHost + ?Sized> ScriptEventBinding<'a, H> {
         let native = self.Native()?;
         let owner = native.borrow();
         owner.AsMouseEvent().map(read).ok_or(IDLException::NotImplemented)
+    }
+
+    /// A MouseEvent coordinate member. PointerEvent overrides these virtual
+    /// MouseEvent getters (pointer_event.h:62-94, pointer_event.cc:110-141):
+    /// fractional except for click / auxclick / contextmenu.
+    fn Coordinate(
+        &self,
+        pointer: fn(&PointerEvent) -> f64,
+        mouse: fn(&MouseEvent) -> f64,
+    ) -> IDLResult<f64> {
+        let native = self.Native()?;
+        let owner = native.borrow();
+        if let Some(event) = owner.AsPointerEvent() {
+            return Ok(pointer(event));
+        }
+        owner.AsMouseEvent().map(mouse).ok_or(IDLException::NotImplemented)
     }
 
     fn KeyState(&self, read: impl FnOnce(&interaction::events::UIEventWithKeyState) -> bool) -> IDLResult<bool> {
@@ -593,16 +659,16 @@ impl<H: EventBindingHost + ?Sized> idl::InputEventImpl for ScriptEventBinding<'_
 // cpp: third_party/blink/renderer/core/events/mouse_event.{h,cc}
 impl<H: EventBindingHost + ?Sized> idl::MouseEventImpl for ScriptEventBinding<'_, H> {
     fn screenX(&self) -> IDLResult<f64> {
-        self.Mouse(MouseEvent::screenX)
+        self.Coordinate(PointerEvent::screenX, MouseEvent::screenX)
     }
     fn screenY(&self) -> IDLResult<f64> {
-        self.Mouse(MouseEvent::screenY)
+        self.Coordinate(PointerEvent::screenY, MouseEvent::screenY)
     }
     fn clientX(&self) -> IDLResult<f64> {
-        self.Mouse(MouseEvent::clientX)
+        self.Coordinate(PointerEvent::clientX, MouseEvent::clientX)
     }
     fn clientY(&self) -> IDLResult<f64> {
-        self.Mouse(MouseEvent::clientY)
+        self.Coordinate(PointerEvent::clientY, MouseEvent::clientY)
     }
     fn ctrlKey(&self) -> IDLResult<bool> {
         self.KeyState(|keys| keys.ctrlKey())
@@ -660,22 +726,22 @@ impl<H: EventBindingHost + ?Sized> idl::MouseEventImpl for ScriptEventBinding<'_
         })
     }
     fn pageX(&self) -> IDLResult<f64> {
-        self.Mouse(MouseEvent::pageX)
+        self.Coordinate(PointerEvent::pageX, MouseEvent::pageX)
     }
     fn pageY(&self) -> IDLResult<f64> {
-        self.Mouse(MouseEvent::pageY)
+        self.Coordinate(PointerEvent::pageY, MouseEvent::pageY)
     }
     fn x(&self) -> IDLResult<f64> {
-        self.Mouse(MouseEvent::x)
+        self.Coordinate(PointerEvent::x, MouseEvent::x)
     }
     fn y(&self) -> IDLResult<f64> {
-        self.Mouse(MouseEvent::y)
+        self.Coordinate(PointerEvent::y, MouseEvent::y)
     }
     fn offsetX(&self) -> IDLResult<f64> {
-        self.Mouse(MouseEvent::offsetX)
+        self.Coordinate(PointerEvent::offsetX, MouseEvent::offsetX)
     }
     fn offsetY(&self) -> IDLResult<f64> {
-        self.Mouse(MouseEvent::offsetY)
+        self.Coordinate(PointerEvent::offsetY, MouseEvent::offsetY)
     }
     fn movementX(&self) -> IDLResult<i32> {
         self.Mouse(MouseEvent::movementX)
@@ -741,41 +807,7 @@ impl<H: EventBindingHost + ?Sized> idl::MouseEventImpl for ScriptEventBinding<'_
     }
     // mouse_event.cc:140-180 MouseEvent::Create(type, MouseEventInit)
     fn Constructor(&mut self, kind: DOMString, init: idl::MouseEventInit) -> IDLResult<HostObjectRef> {
-        let ui = self.UIEventInit(
-            init.bubbles,
-            init.cancelable,
-            init.composed,
-            init.view,
-            init.detail,
-            init.sourceCapabilities,
-            "MouseEvent",
-        )?;
-        let related = init.relatedTarget.map(HostValue::Object);
-        let native_init = NativeMouseEventInit {
-            event_modifier_init: NativeEventModifierInit {
-                ui_event_init: ui.clone(),
-                ctrl_key: init.ctrlKey,
-                shift_key: init.shiftKey,
-                alt_key: init.altKey,
-                meta_key: init.metaKey,
-                modifier_alt_graph: init.modifierAltGraph,
-                modifier_caps_lock: init.modifierCapsLock,
-                modifier_fn: init.modifierFn,
-                modifier_num_lock: init.modifierNumLock,
-                modifier_scroll_lock: init.modifierScrollLock,
-                modifier_symbol: init.modifierSymbol,
-            },
-            screen_x: init.screenX,
-            screen_y: init.screenY,
-            client_x: init.clientX,
-            client_y: init.clientY,
-            button: init.button,
-            buttons: init.buttons,
-            movement_x: init.movementX,
-            movement_y: init.movementY,
-            related_target: ScriptEventTarget(&*self.host, related.as_ref()),
-            ..Default::default()
-        };
+        let (ui, native_init) = native_mouse_event_init!(self, init, "MouseEvent");
         let now = WithEventClock(&*self.host, |clock| clock.Now());
         let event = EventRef::new(MouseEvent::new(
             kind.ToText(),

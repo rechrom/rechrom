@@ -42,6 +42,10 @@ const SELECTION: [&str; 6] = [
 // HTMLFormControlElement's form submission attributes.
 const FORM_SUBMISSION: [&str; 3] = ["formAction", "formEnctype", "formMethod"];
 
+// The PopoverTargetAttributes mixin (core/dom/popover_target_attributes.idl)
+// of HTMLButtonElement and HTMLInputElement (`popover_target_attributes`).
+const POPOVER_TARGET: [&str; 2] = ["popoverTargetElement", "popoverTargetAction"];
+
 fn main() {
     let input: Vec<&'static str> = [
         "accept", "alt", "dirName", "formTarget", "max", "min", "name", "pattern",
@@ -54,6 +58,7 @@ fn main() {
     .chain(VALIDATION)
     .chain(SELECTION)
     .chain(FORM_SUBMISSION)
+    .chain(POPOVER_TARGET)
     .collect();
     let select: Vec<&'static str> = [
         "disabled", "multiple", "required", "name", "form", "type", "item", "namedItem",
@@ -76,6 +81,7 @@ fn main() {
     .into_iter()
     .chain(VALIDATION)
     .chain(FORM_SUBMISSION)
+    .chain(POPOVER_TARGET)
     .collect();
     let field_set: Vec<&'static str> = ["disabled", "form", "name", "type"]
         .into_iter()

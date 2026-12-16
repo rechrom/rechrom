@@ -1,6 +1,7 @@
 // Generate the WebIDL bindings of idl/*.idl (copied from Chromium
 // third_party/blink/renderer/core/dom/events, core/events, core/timing and
 // core/css (media_query_list_event*.idl) at the pinned revision 6c1d401fcca5e1b0030563a90c2f2bba168e0c15;
+// pointer_event*.idl are core/events' copies, unmodified;
 // keyboard_event.idl is a marked subset) into $OUT_DIR/webidl.rs and the
 // bootstrap installation of the bound interfaces into $OUT_DIR/webidl.js.
 //
@@ -113,6 +114,20 @@ fn main() {
         Binding {
             interface: "FocusEvent",
             native: &["constructor", "relatedTarget"],
+            host: &[],
+        },
+        // PointerEvent (pointer_event.idl) over the translated PointerEvent
+        // that PointerEventManager / PointerEventFactory dispatch for
+        // pointerdown / pointermove / pointerup / click / ... (its wrapper
+        // type, pointer_event.h:19 DEFINE_WRAPPERTYPEINFO, is PointerEvent
+        // although it inherits MouseEvent::InterfaceName).
+        Binding {
+            interface: "PointerEvent",
+            native: &[
+                "constructor", "pointerId", "width", "height", "pressure", "tiltX", "tiltY",
+                "azimuthAngle", "altitudeAngle", "tangentialPressure", "twist", "pointerType",
+                "isPrimary", "persistentDeviceId", "getCoalescedEvents", "getPredictedEvents",
+            ],
             host: &[],
         },
         // ToggleEvent (toggle_event.idl) over the translated ToggleEvent of

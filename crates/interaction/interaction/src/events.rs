@@ -51,6 +51,8 @@ pub use interaction_event_dispatch::core::events::mouse_event::{
 };
 pub use interaction_event_dispatch::core::events::mouse_event_init::MouseEventInit;
 pub use interaction_event_dispatch::core::events::page_transition_event::PageTransitionEvent;
+pub use interaction_event_dispatch::core::events::pointer_event::{PointerEvent, PointerEventRef};
+pub use interaction_event_dispatch::core::events::pointer_event_init::PointerEventInit;
 pub use interaction_event_dispatch::core::events::pop_state_event::PopStateEvent;
 pub use interaction_event_dispatch::core::events::progress_event::{
     ProgressEvent, ProgressEventInit,

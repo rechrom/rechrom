@@ -158,6 +158,9 @@ pub fn Implements<H: EventBindingHost + EventTargetBindingHost + ?Sized>(
                 || owner.IsWheelEvent()
                 || owner.IsDragEvent()
         }
+        // pointer_event.h:145-148 DowncastTraits<PointerEvent>
+        // (IsPointerEvent).
+        "PointerEvent" => owner.IsPointerEvent(),
         "KeyboardEvent" => owner.IsKeyboardEvent(),
         "InputEvent" => owner.IsInputEvent(),
         // focus_event.h:83-86 DowncastTraits<FocusEvent> (IsFocusEvent).
@@ -247,6 +250,7 @@ pub fn Dispatch<H: EventBindingHost + EventTargetBindingHost + ?Sized>(
         "CustomEvent" => idl::DispatchCustomEvent(&mut binding, operation, member, arguments),
         "UIEvent" => idl::DispatchUIEvent(&mut binding, operation, member, arguments),
         "MouseEvent" => idl::DispatchMouseEvent(&mut binding, operation, member, arguments),
+        "PointerEvent" => idl::DispatchPointerEvent(&mut binding, operation, member, arguments),
         "KeyboardEvent" => idl::DispatchKeyboardEvent(&mut binding, operation, member, arguments),
         "ProgressEvent" => idl::DispatchProgressEvent(&mut binding, operation, member, arguments),
         "MediaQueryListEvent" => {

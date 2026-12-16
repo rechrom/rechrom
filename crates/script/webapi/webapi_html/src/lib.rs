@@ -49,6 +49,7 @@ pub mod media_element;
 pub mod option_element;
 pub mod options_collection;
 pub mod other_elements;
+pub mod popover_target_attributes;
 pub mod text_and_options_members;
 pub mod select_element;
 pub mod simple_elements;

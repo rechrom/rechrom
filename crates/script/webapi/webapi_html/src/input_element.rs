@@ -323,4 +323,18 @@ impl HTMLInputElementImpl for HTMLElementBinding<'_> {
     fn setCustomValidity(&mut self, error: DOMString) -> IDLResult<()> {
         self.DeferSetCustomValidity(error)
     }
+
+    // PopoverTargetAttributes (`popover_target_attributes`).
+    fn popoverTargetElement(&self) -> IDLResult<Option<HostObjectRef>> {
+        self.PopoverTargetElement()
+    }
+    fn setPopoverTargetElement(&mut self, value: Option<HostObjectRef>) -> IDLResult<()> {
+        self.SetPopoverTargetElement(value)
+    }
+    fn popoverTargetAction(&self) -> IDLResult<DOMString> {
+        self.PopoverTargetAction()
+    }
+    fn setPopoverTargetAction(&mut self, value: DOMString) -> IDLResult<()> {
+        self.SetPopoverTargetAction(value)
+    }
 }

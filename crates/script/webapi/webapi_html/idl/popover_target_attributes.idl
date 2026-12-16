@@ -1,0 +1,16 @@
+// Copyright 2022 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+// Rechrom: copied from Chromium third_party/blink/renderer/core/dom/
+// popover_target_attributes.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
+// webidl_codegen adaptation: the `ReflectOnly=("toggle","show","hide")` list
+// on popoverTargetAction is dropped (weedle2 cannot parse a string list; the
+// keyword set is in the implementation, `popover_target_attributes.rs`). The
+// original line:
+//   [CEReactions,Reflect,ReflectOnly=("toggle","show","hide"),ReflectEmpty="toggle",ReflectInvalid="toggle",ReflectMissing="toggle"] attribute DOMString popoverTargetAction;
+
+interface mixin PopoverTargetAttributes {
+  [CEReactions,Reflect=popovertarget] attribute Element? popoverTargetElement;
+  [CEReactions,Reflect,ReflectEmpty="toggle",ReflectInvalid="toggle",ReflectMissing="toggle"] attribute DOMString popoverTargetAction;
+};

@@ -85,11 +85,19 @@ impl RealmEvents {
         let id = self.AllocateId();
         self.events.borrow_mut().BindConstructedNative(&event, || id)
     }
+    /// The wrapper type of Event wrapper `id` (the WrapperTypeInfo
+    /// DEFINE_WRAPPERTYPEINFO gives each Event class). It is the Event's
+    /// InterfaceName except for a PointerEvent: pointer_event.h:19 defines
+    /// its own wrapper type but inherits MouseEvent::InterfaceName.
     pub fn EventInterfaceName(&self, id: HostObjectId) -> Option<String> {
-        self.events
-            .borrow()
-            .Record(id)
-            .map(|event| event.native.borrow().InterfaceName().to_owned())
+        self.events.borrow().Record(id).map(|event| {
+            let native = event.native.borrow();
+            if native.IsPointerEvent() {
+                "PointerEvent".to_owned()
+            } else {
+                native.InterfaceName().to_owned()
+            }
+        })
     }
     pub fn MemoryCounts(&self) -> (usize, usize) {
         self.events.borrow().Counts()
