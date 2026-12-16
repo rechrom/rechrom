@@ -89,6 +89,23 @@ impl MessageEvent {
             user_activation: None,
         }
     }
+    /// message_event.cc:140-162 MessageEvent(data, origin, last_event_id,
+    /// source, ports, ...) as LocalDOMWindow::SchedulePostMessage creates it
+    /// (local_dom_window.cc:1306-1314): a Window's posted message, with the
+    /// source Window's origin serialization, an empty lastEventId and the
+    /// source Window's script value (Bubbles::kNo, Cancelable::kNo).
+    pub fn CreatePosted(
+        data: Rc<dyn SerializedScriptValue>,
+        origin: String,
+        source: Option<Value>,
+        ports: Vec<Value>,
+        clock: &dyn EventClock,
+    ) -> Self {
+        let mut event = Self::CreateSerialized(data, ports, clock);
+        event.origin = Some(origin);
+        event.source = source;
+        event
+    }
     /// message_event.cc:243-269 initMessageEvent (script-value data): a
     /// no-op while the event is being dispatched.
     #[allow(clippy::too_many_arguments)]

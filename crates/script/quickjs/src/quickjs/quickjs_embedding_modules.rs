@@ -55,6 +55,30 @@ pub(crate) unsafe fn js_host_active_script_base_url(ctx: *mut JSContext) -> Opti
     }
     None
 }
+/// The incumbent realm of a host call made from a binding function (HTML
+/// "incumbent settings object"; Blink's IncumbentDOMWindow over V8's
+/// Isolate::GetIncumbentContext). The innermost bytecode frame is the
+/// generated binding wrapper that made the host call (Blink's bindings are
+/// native, Rechrom's are script in the callee's realm), so the incumbent is
+/// the realm of the next bytecode frame below it; native frames between
+/// them (Function.prototype.call, Reflect.apply) are not script and are
+/// skipped. `ctx` (the callee's realm) when no script frame called it.
+pub unsafe fn JS_GetIncumbentRealm(ctx: *mut JSContext) -> *mut JSContext {
+    let mut frame = (*(*ctx).rt).current_stack_frame;
+    let mut skipped_binding = false;
+    while !frame.is_null() {
+        let bytecode = JS_GetFunctionBytecode((*frame).cur_func);
+        if !bytecode.is_null() {
+            if skipped_binding {
+                let realm = (*bytecode).realm;
+                return if realm.is_null() { ctx } else { realm };
+            }
+            skipped_binding = true;
+        }
+        frame = (*frame).prev_frame;
+    }
+    ctx
+}
 pub(crate) unsafe fn js_host_inherit_script_base_url(ctx: *mut JSContext, bytecode: *mut JSFunctionBytecode) {
     if let Some(url) = js_host_active_script_base_url(ctx) {
         SCRIPT_BASE_URLS

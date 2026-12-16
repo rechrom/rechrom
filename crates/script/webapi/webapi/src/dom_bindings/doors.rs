@@ -57,6 +57,26 @@ pub enum FrameProperty {
 pub type FramePropertyGetter =
     Rc<dyn Fn(HostObjectId, FrameProperty, &mut dyn JavaScriptHostRuntime) -> HostResult>;
 
+/// The incumbent Window of a DOMWindow::postMessage call on this Window
+/// (dom_window.cc:441-459, IncumbentDOMWindow), which DoPostMessage records
+/// as posted_message->source_origin and ->source (dom_window.cc:1116-1123).
+/// The host resolves it from its resident Frame tree: the frame whose
+/// current Window's realm is the call's incumbent realm.
+#[derive(Clone)]
+pub struct PostMessageSource {
+    /// The incumbent Window's SecurityOrigin (source->GetSecurityOrigin()).
+    pub origin: Rc<dom::persistent_document::SecurityOrigin>,
+    /// The incumbent Window as a script value of this Window's realm (the
+    /// WindowProxy V8 returns for MessageEvent::source: the Window's own
+    /// global when this Window may access it, its access-checked proxy
+    /// otherwise), read when this Window dispatches the event.
+    pub window: Rc<dyn Fn(&mut dyn JavaScriptHostRuntime) -> HostResult>,
+}
+/// Resolves the incumbent Window of the host call in progress on
+/// `runtime`; None when the incumbent realm is no frame's current Window.
+pub type ReadPostMessageSource =
+    Rc<dyn Fn(&mut dyn JavaScriptHostRuntime) -> Option<PostMessageSource>>;
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct DocumentFocusState {
     pub active_element: Option<HostObjectId>,
@@ -84,6 +104,9 @@ pub struct DOMBindingsHost {
     /// Live page/frame focus projected for this original Document identity.
     pub read_document_focus: Option<Rc<dyn Fn(dom::Node) -> Option<DocumentFocusState>>>,
     pub read_frame: Option<FramePropertyGetter>,
+    /// Window.postMessage's incumbent Window (`PostMessageSource`). None
+    /// outside a Page: the Window is its own source.
+    pub read_post_message_source: Option<ReadPostMessageSource>,
     /// Page supplies its clock domain. Standalone bindings use a real local
     /// monotonic host clock when no embedding override is supplied.
     pub event_clock: Option<Rc<dyn interaction::events::EventClock>>,

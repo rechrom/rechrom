@@ -66,9 +66,15 @@ fn main() {
             // bindings' store.
             // customElements (window.idl): the Window store's
             // CustomElementRegistry (webapi_html).
+            // postMessage (window.idl, DOMWindow::postMessage): the facade
+            // serializes in the caller's invocation and schedules the
+            // MessageEvent on the target Window's posted-message task
+            // source (`dom_bindings::window_post_message`) over the Page's
+            // frame door for the incumbent and source Windows.
             host: &[
                 "fetch", "matchMedia", "localStorage", "sessionStorage", "getSelection",
                 "getComputedStyle", "history", "navigation", "customElements", "trustedTypes",
+                "postMessage",
             ],
         },
         Binding {

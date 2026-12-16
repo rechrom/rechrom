@@ -47,8 +47,8 @@ use crate::xml_http_request::{
 use interaction::abort::{
     AbortAlgorithm, AbortSignal, AbortSignalInvocation, AlgorithmHandle,
 };
-use interaction::script::{ScriptInvocation, ScriptNativeObject};
-use interaction::events::{Event, EventClock, EventRef, EventTargetRef};
+use interaction::script::{ScriptInvocation, ScriptNativeObject, SerializedScriptValue};
+use interaction::events::{Event, EventClock, EventRef, EventTargetRef, MessageEvent};
 use interaction::events::EventTarget;
 use javascript::javascript_runtime::{
     HostObjectRef, HostObjectTraceChange as C, HostResult, HostValue, JavaScriptExceptionKind,
@@ -1150,6 +1150,23 @@ pub trait WindowFetch: WindowFetchStore + Sized {
         args: &[HostValue],
         runtime: &mut dyn JavaScriptHostRuntime,
     ) -> Option<HostResult> {
+        // MessageEvent::source (message_event.h source()): the
+        // EventTarget the event was created with. A Window's posted message
+        // carries its source Window, which may be another realm's global or
+        // a cross-origin WindowProxy (ToV8 of the source DOMWindow), not a
+        // wrapper of this Window's store, so the value crosses as itself.
+        let typed_source = (interface == "MessageEvent"
+            && matches!(operation, IDLOperation::Get)
+            && member == "source")
+            .then(|| self.BoundEvent(receiver).and_then(|event| event.Typed::<MessageEvent>()))
+            .flatten();
+        if let Some(event) = typed_source {
+            let source = event.borrow().source();
+            return Some(HostResult {
+                value: source.as_ref().map_or(HostValue::Null(JavaScriptNull), host),
+                ..Default::default()
+            });
+        }
         let mut dispatched = None;
         self.WithScriptInvocation(runtime, &mut |invocation| {
             let mut binding = MessagingBinding {
@@ -1252,6 +1269,97 @@ pub trait WindowFetch: WindowFetchStore + Sized {
                 }
             }));
         }
+    }
+
+    // ---- Window.postMessage (core/frame) ----
+
+    /// LocalDOMWindow::SchedulePostMessage (local_dom_window.cc:1292-1343)
+    /// on this (the target) Window: the posted message becomes one task on
+    /// the Window's TaskType::kPostedMessage queue, never a synchronous
+    /// dispatch. The task is LocalDOMWindow::DispatchPostMessage
+    /// (local_dom_window.cc:1345-1371): a Window no longer displayed in its
+    /// frame drops it, then DispatchMessageEventWithOriginCheck
+    /// (local_dom_window.cc:1373-1471) drops a message whose intended target
+    /// origin is not the Window's current origin and dispatches the trusted
+    /// MessageEvent (message_event.cc:140-162: `message`, the source's origin
+    /// serialization, the source Window) at the Window.
+    ///
+    /// - `target`: the Window's EventTarget.
+    /// - `source_origin`: posted_message->source_origin->ToString().
+    /// - `intended_target_origin`: posted_message->target_origin (None for
+    ///   "*").
+    /// - `source`: the source Window as this Window's script sees it, read in
+    ///   the dispatch task (None: this Window itself).
+    ///
+    /// Returns false when the Window has no posted-message task source.
+    fn ScheduleWindowPostMessage(
+        &self,
+        target: Rc<EventTarget>,
+        message: Rc<dyn SerializedScriptValue>,
+        source_origin: String,
+        intended_target_origin: Option<Rc<dom::persistent_document::SecurityOrigin>>,
+        source: Option<Rc<dyn Fn(&mut dyn JavaScriptHostRuntime) -> HostResult>>,
+    ) -> bool {
+        let Some(post) = self.FetchState().posted_message.get().cloned() else {
+            return false;
+        };
+        let owner = self.WeakSelf();
+        post(Box::new(move |runtime: &mut dyn JavaScriptHostRuntime| {
+            let Some(owner) = owner.upgrade() else {
+                return;
+            };
+            // DOMWindow::IsCurrentlyDisplayedInFrame (dom_window.cc:474).
+            if owner.IsContextDestroyed() || target.GetExecutionContext().is_none() {
+                return;
+            }
+            // DispatchMessageEventWithOriginCheck: the intended target origin
+            // must be same origin with the recipient Window's (its current
+            // Document's) SecurityOrigin. Blink adds a console warning
+            // ("The target origin provided (...) does not match the
+            // recipient window's origin (...)") and drops the message.
+            if let Some(intended) = &intended_target_origin {
+                let Some(document) = owner.Document() else {
+                    return;
+                };
+                let same_origin = intended.IsSameOriginWith(
+                    document.borrow().GetDocument().SecurityContext().Origin(),
+                );
+                if !same_origin {
+                    return;
+                }
+            }
+            let Some(clock) = owner.Clock() else {
+                return;
+            };
+            // MessageEvent::source: the source DOMWindow's wrapper in this
+            // Window's realm.
+            let source = match &source {
+                Some(read) => {
+                    let result = read(&mut *runtime);
+                    if result.Succeeded() && result.thrown.is_none() {
+                        Some(result.value)
+                    } else {
+                        None
+                    }
+                }
+                None => Some(runtime.GlobalObject()),
+            }
+            .filter(|source| !matches!(source, HostValue::Null(_) | HostValue::Undefined(_)))
+            .map(crate::script_value::value);
+            let event = MessageEvent::CreatePosted(message, source_origin, source, Vec::new(), clock.as_ref());
+            let event = EventRef::FromShared(Rc::new(RefCell::new(event)));
+            // EventTarget::DispatchEvent from the engine: trusted.
+            event.borrow_mut().BaseEventMut().SetTrusted(true);
+            owner.WithEventInvocation(runtime, &mut |invocation| {
+                let current: EventTargetRef = target.clone();
+                target.DispatchEventInternalWithTarget(
+                    &event,
+                    current,
+                    Some(invocation.Signal().EventListenerInvoker()),
+                );
+            });
+        }));
+        true
     }
 }
 

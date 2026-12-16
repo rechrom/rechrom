@@ -173,6 +173,11 @@ impl DOMJavaScriptBindings {
             if member == "fetch" {
                 return Some(self.PrepareWindowFetch(arguments));
             }
+            // DOMWindow::postMessage (`window_post_message`): serialize in
+            // this call, schedule the MessageEvent on this Window.
+            if member == "postMessage" {
+                return Some(self.PreparePostMessage(arguments));
+            }
             // Window::getComputedStyle (local_dom_window.cc): the
             // element's CSSComputedStyleDeclaration. The generated
             // binding checked the Element argument.

@@ -3075,6 +3075,9 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
     fn RealmIdentity(&self) -> u64 {
         self.context.Identity()
     }
+    fn IncumbentRealmIdentity(&self) -> u64 {
+        self.context.IncumbentIdentity()
+    }
     fn IsUndefined(&mut self, value: &HostValue) -> bool {
         to_js_value(self.context, self.state, value).is_ok_and(|v| matches!(v, Value::Undefined))
     }

@@ -1020,6 +1020,11 @@ impl Context {
     pub(super) fn Identity(&self) -> u64 {
         self.owner.ctx as usize as u64
     }
+    /// The Identity of the incumbent realm of the host call in progress
+    /// (`JS_GetIncumbentRealm`).
+    pub(super) fn IncumbentIdentity(&self) -> u64 {
+        unsafe { JS_GetIncumbentRealm(self.owner.ctx) as usize as u64 }
+    }
     pub fn Downgrade(&self) -> WeakContext {
         WeakContext {
             owner: Rc::downgrade(&self.owner),

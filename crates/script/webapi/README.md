@@ -990,6 +990,19 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
     DataCloneError for transfer lists ("contains the source port" first),
     trusted message events with MessageEvent's own attributes,
     MessagePort is not constructible, initMessageEvent exists.
+  - Window.postMessage (a host member of the generated Window): the
+    facade's `dom_bindings::window_post_message` (DOMWindow::postMessage /
+    DoPostMessage) serializes in the call's invocation, computes the
+    target origin ("*", "/", or a URL's origin; SyntaxError when opaque)
+    and schedules the trusted MessageEvent through
+    `WindowFetch::ScheduleWindowPostMessage` on the target Window's
+    posted-message task source, where the intended target origin is
+    checked against the Window's current origin. The incumbent (source)
+    Window is the Page's `read_post_message_source` door: the frame whose
+    realm is `JavaScriptHostRuntime::IncumbentRealmIdentity`. A
+    MessageEvent's `source` crosses as itself (another realm's global or a
+    WindowProxy). Not yet: transfer lists (DataCloneError),
+    includeUserActivation, capability delegation.
   - requestIdleCallback (routed, group 2d): requestIdleCallback /
     cancelIdleCallback are the generated Window members over the
     Window's `ScriptedIdleTaskController` (`WindowJavaScriptBindings::

@@ -197,6 +197,20 @@ impl SecurityOrigin {
             agent_cluster: Cell::new(None),
         })
     }
+    /// SecurityOrigin::CreateFromString (security_origin.cc): the origin of
+    /// the URL `string` parses to (KURL(NullURL(), string)), an opaque one
+    /// for an invalid URL or a scheme without a tuple origin, read against
+    /// this origin's scheme registry.
+    pub fn CreateFromString(&self, string: &str) -> Rc<Self> {
+        let registry = self.registry.clone();
+        match url::Url::parse(string) {
+            // about:blank / about:srcdoc inherit only for a navigation;
+            // parsed as a string they are opaque, as KURL's origin is.
+            Ok(url) if url.scheme() == "about" => Self::CreateUniqueOpaque(registry),
+            Ok(_) => Self::CreateForNavigation(string, None, registry),
+            Err(_) => Self::CreateUniqueOpaque(registry),
+        }
+    }
     /// Immutable opaque identity at a request boundary, never a URL-derived origin.
     pub fn OpaqueNonce(&self) -> Option<u64> {
         match self.identity {
