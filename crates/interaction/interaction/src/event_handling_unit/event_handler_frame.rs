@@ -916,13 +916,10 @@ impl<'scope> EventHandlerFrame<'scope> for PageEventHandlerFrame {
         match self.Subframe(turn, result.InnerNode()) {
             PageEventHandlerSubframe::None => (None, false),
             PageEventHandlerSubframe::Remote => (None, true),
-            PageEventHandlerSubframe::Local(identity) => (
-                Some(
-                    turn.TryFrame(&identity)
-                        .expect("the input binds the source local child frame"),
-                ),
-                false,
-            ),
+            // event_handler.cc SubframeForTargetNode: a local child frame
+            // without a LocalFrameView (still loading, not bound to this
+            // input turn) is no subframe target.
+            PageEventHandlerSubframe::Local(identity) => (turn.TryFrame(&identity), false),
         }
     }
     fn SubframeForTargetNode(
@@ -931,10 +928,7 @@ impl<'scope> EventHandlerFrame<'scope> for PageEventHandlerFrame {
         node: Option<&dom::Node>,
     ) -> Option<Rc<dyn EventHandlerFrame<'scope> + 'scope>> {
         match self.Subframe(turn, node) {
-            PageEventHandlerSubframe::Local(identity) => Some(
-                turn.TryFrame(&identity)
-                    .expect("the input binds the source local child frame"),
-            ),
+            PageEventHandlerSubframe::Local(identity) => turn.TryFrame(&identity),
             PageEventHandlerSubframe::None | PageEventHandlerSubframe::Remote => None,
         }
     }
