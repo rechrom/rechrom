@@ -90,7 +90,10 @@ const PAGE_LIB = String.raw`
   });
   function goodId(e) {
     const id = e.id;
-    return !!id && !/[:\s>]|\d{3,}/.test(id) && id.length < 40 && document.getElementById(id) === e;
+    // A hex hash segment (search-main-b9ea5dff) is generated per response,
+    // like a long digit run: the two browsers may get different ones.
+    return !!id && !/[:\s>]|\d{3,}|(^|[-_])(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{6,}($|[-_])/i.test(id) &&
+      id.length < 40 && document.getElementById(id) === e;
   }
   let cache = new Map();
   function boxPath(e) {
