@@ -4201,6 +4201,29 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
             if clipped_destination.width <= 0.0 || clipped_destination.height <= 0.0 {
                 return;
             }
+            // cpp: background_image_geometry.cc:101-176 SetNoRepeatX/Y: only a
+            // positive offset moves the dest rect and rounds its origin (zero
+            // phase); a non-positive offset leaves the dest at the snapped
+            // positioning area and keeps the unsnapped offset as the phase.
+            // box_painter_base.cc:719-772 OptimizeToSingleTileDraw then maps
+            // the snapped dest into the tile placed at snapped_dest.offset +
+            // ComputePhase(), so the visible source subset starts at a
+            // fractional source offset and the image keeps its sub-pixel
+            // position ("The phase is never snapped", :799), as the tiled
+            // path's TiledBitmapPhaseTile does.
+            let phase_tile = TiledBitmapPhaseTile(
+                tile,
+                snapped_tile,
+                destination.unsnapped,
+                destination.snapped,
+                false,
+                false,
+            );
+            let full_destination = PaintRect {
+                x: phase_tile.x,
+                y: phase_tile.y,
+                ..full_destination
+            };
             Some((full_destination, clipped_destination))
         } else {
             None

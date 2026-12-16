@@ -240,6 +240,83 @@ pub fn FocusRingColor(scheme: ColorScheme) -> foundation::Color {
     }
 }
 
+/// The CSS system color ids of the page's ui::ColorProvider that
+/// LayoutTheme::SystemColorFromColorProvider reads.
+#[allow(non_camel_case_types)]
+#[derive(Clone, Copy)]
+enum DefaultCssSystemColorId {
+    kColorCssSystemActiveText,
+    kColorCssSystemBtnFace,
+    kColorCssSystemBtnText,
+    kColorCssSystemField,
+    kColorCssSystemFieldText,
+    kColorCssSystemGrayText,
+    kColorCssSystemLinkText,
+    kColorCssSystemVisitedText,
+    kColorCssSystemWindow,
+    kColorCssSystemWindowText,
+}
+
+// cpp: ui/color/color_provider_utils.cc:592-628
+// CompleteDefaultCssSystemColorDefinition, the CSS system colors of the
+// page's light and dark color providers when forced colors is kNone
+// (css_system_color_mixer.cc:111-121 AddCssSystemColorMixer). The Windows
+// MapNativeColorsToCssSystemColors overlay (css_system_color_mixer_win.cc:
+// 14-35, light mode only) replaces these with GetSysColor values; Rechrom has
+// no platform channel for those native colors yet, so the default definition
+// stands for every platform.
+fn ColorProviderCssSystemColor(id: DefaultCssSystemColorId, scheme: ColorScheme) -> u32 {
+    use DefaultCssSystemColorId::*;
+    let dark = scheme == ColorScheme::kDark;
+    match id {
+        kColorCssSystemActiveText => 0xFFFF0000,
+        kColorCssSystemGrayText => 0xFF808080,
+        kColorCssSystemBtnFace => if dark { 0xFF6B6B6B } else { 0xFFEFEFEF },
+        kColorCssSystemBtnText => if dark { 0xFFFFFFFF } else { 0xFF000000 },
+        kColorCssSystemField => if dark { 0xFF3B3B3B } else { 0xFFFFFFFF },
+        kColorCssSystemFieldText => if dark { 0xFFFFFFFF } else { 0xFF000000 },
+        kColorCssSystemWindow => if dark { 0xFF121212 } else { 0xFFFFFFFF },
+        kColorCssSystemWindowText => if dark { 0xFFFFFFFF } else { 0xFF000000 },
+        kColorCssSystemLinkText => if dark { 0xFF9E9EFF } else { 0xFF0000EE },
+        kColorCssSystemVisitedText => if dark { 0xFFD0ADF0 } else { 0xFF551A8B },
+    }
+}
+
+// cpp: layout_theme.cc:614-624 LayoutTheme::SystemColor and 774-855
+// SystemColorFromColorProvider. Outside web tests Chromium always resolves a
+// system color through the page's color provider
+// (Page::GetColorProviderForPainting), which maps ButtonBorder and its
+// deprecated aliases to kColorCssSystemBtnText, not to DefaultSystemColor's
+// #767676. Keywords the provider does not name fall through to
+// DefaultSystemColor. kHighlight (SystemHighlightFromColorProvider) and the
+// selection, search and marker colors are resolved by their own owners.
+fn SystemColorFromDefaultColorProvider(keyword: CSSValueID, scheme: ColorScheme) -> Option<foundation::Color> {
+    use CSSValueID::*;
+    use DefaultCssSystemColorId::*;
+    let id = match keyword {
+        kActivetext => kColorCssSystemActiveText,
+        kButtonface | kButtonhighlight | kButtonshadow | kThreedface => kColorCssSystemBtnFace,
+        kButtonborder | kButtontext | kActiveborder | kInactiveborder | kThreeddarkshadow
+        | kThreedhighlight | kThreedlightshadow | kThreedshadow | kWindowframe => {
+            kColorCssSystemBtnText
+        }
+        kField => kColorCssSystemField,
+        kFieldtext => kColorCssSystemFieldText,
+        kGraytext => kColorCssSystemGrayText,
+        kLinktext => kColorCssSystemLinkText,
+        kVisitedtext => kColorCssSystemVisitedText,
+        // CSSActiveCaptionMapsToCanvas is stable at this revision
+        // (runtime_enabled_features.json5), so ActiveCaption reads Window.
+        kCanvas | kActivecaption | kAppworkspace | kBackground | kInactivecaption
+        | kInfobackground | kMenu | kScrollbar | kWindow => kColorCssSystemWindow,
+        kCanvastext | kCaptiontext | kInfotext | kMenutext | kWindowtext => {
+            kColorCssSystemWindowText
+        }
+        _ => return DefaultForcedSystemColor(keyword, scheme),
+    };
+    Some(foundation::Color::FromRGBA32(ColorProviderCssSystemColor(id, scheme)))
+}
+
 pub fn ResolveSystemColor(
     color: &StyleColor,
     scheme: ColorScheme,
@@ -249,11 +326,12 @@ pub fn ResolveSystemColor(
     // numeric value while retaining their system keyword. Chromium's member
     // implementation deliberately reads `color_keyword_` directly here.
     let keyword = color.GetSystemColorKeywordForResolution();
-    // cpp: layout_theme.cc LayoutTheme::SystemColor: the ColorProvider when
-    // the Document has one, else DefaultSystemColor.
+    // cpp: layout_theme.cc:614-624 LayoutTheme::SystemColor: the page's
+    // ColorProvider, with the Windows native overlay when the platform
+    // supplied it, else the provider's default CSS system colors.
     let resolved = match system_colors.native_system_colors.as_ref() {
         Some(native) => SystemColorFromColorProvider(keyword, scheme, native)?,
-        None => DefaultForcedSystemColor(keyword, scheme)?,
+        None => SystemColorFromDefaultColorProvider(keyword, scheme)?,
     };
     Some(StyleColor::from_color_and_keyword(resolved, keyword))
 }
