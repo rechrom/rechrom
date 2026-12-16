@@ -155,15 +155,17 @@ impl<'scope> WidgetKeyboardContext for WidgetKeyboardBinding<'scope> {
         self.widget.PagePopupCopyPasteEnabled()
     }
     fn FocusedCoreFrame(&self) -> Result<Option<Self::Frame>, Self::Error> {
-        self.domain
-            .FocusedCoreFrameIdentity()
-            .map(|identity| {
-                self.registry
-                    .upgrade()
-                    .ok_or(InteractionError::DetachedFrame)?
-                    .Bind(&identity)
-            })
-            .transpose()
+        let Some(identity) = self.domain.FocusedCoreFrameIdentity() else {
+            return Ok(None);
+        };
+        let registry = self.registry.upgrade().ok_or(InteractionError::DetachedFrame)?;
+        // A focused child frame still loading (no LayoutView yet) takes no
+        // key: HandleKeyEvent returns kNotHandled without a frame
+        // (web_frame_widget_impl.cc), as for a frame with no View.
+        if !registry.HasInputView(&identity) {
+            return Ok(None);
+        }
+        registry.Bind(&identity).map(Some)
     }
     fn HasLocalRoot(&self) -> bool {
         self.widget.HasLocalRoot()
@@ -258,6 +260,12 @@ impl WheelInput<'_> {
             return None;
         };
         let registry = self.registry.upgrade()?;
+        // The child's MouseWheelEventManager::HandleWheelEvent returns
+        // kNotHandled while its Document has no LayoutView
+        // (mouse_wheel_event_manager.cc), and it latched no wheel target.
+        if !registry.HasInputView(&identity) {
+            return Some(WebInputEventResult::kNotHandled);
+        }
         let child = match registry.Bind(&identity) {
             Ok(child) => child,
             Err(error) => {
@@ -335,6 +343,12 @@ impl<'scope> EventHandlerTurn<'scope> for BindingRegistry<'scope> {
         self.Bound(frame).frame.clone()
     }
     fn TryFrame(&self, frame: &Rc<()>) -> Option<Rc<dyn EventHandlerFrame<'scope> + 'scope>> {
+        // A frame with no LocalFrameView content yet is no input target, and
+        // that is no failure of the input (event_handling_util.cc:158-177
+        // SubframeForTargetNode; event_handler.cc:383-386 PerformHitTest).
+        if !self.HasInputView(frame) {
+            return None;
+        }
         match self.Bind(frame) {
             Ok(binding) => Some(binding.frame.clone()),
             Err(error) => {
@@ -554,6 +568,38 @@ impl<'scope> BindingRegistry<'scope> {
     }
 }
 impl BindingRegistry<'_> {
+    /// Whether `identity`'s frame can take input in this turn: it is
+    /// attached to the Page with a Document whose LayoutView exists, so its
+    /// EventHandler's ScrollManager and MouseWheelEventManager were
+    /// assembled (`InteractionEngine::EnsureScrollOwners`, run before each
+    /// input turn).
+    ///
+    /// Blink skips such a frame the same way: SubframeForTargetNode returns
+    /// null without a child LocalFrameView (event_handling_util.cc:158-177),
+    /// EventHandler::PerformHitTest hits nothing while the frame has no
+    /// ContentLayoutObject, has not had its first layout or has its
+    /// lifecycle updates inactive (event_handler.cc:383-386), and
+    /// MouseWheelEventManager::HandleWheelEvent returns kNotHandled without
+    /// a LayoutView. A child frame that is still loading (its Document
+    /// attached but never laid out) is that frame. Rechrom assembles the
+    /// frame's ScrollManager over its LayoutView's ScrollableArea, so until
+    /// that exists the frame is not entered at all; its owner element stays
+    /// the parent's target (gap: Blink enters the child's EventHandler,
+    /// which then hits nothing).
+    pub(crate) fn HasInputView(&self, identity: &Rc<()>) -> bool {
+        if self
+            .bindings
+            .borrow()
+            .contains_key(&(Rc::as_ptr(identity) as usize))
+        {
+            return true;
+        }
+        let Some(source) = self.Source(identity) else {
+            return false;
+        };
+        let scrolling = &source.interaction.units.scrolling;
+        scrolling.native_scroll.borrow().is_some() && scrolling.native_wheel.borrow().is_some()
+    }
     /// The frame's retained source handle, the root's or another frame's of
     /// the same Page.
     fn Source(&self, identity: &Rc<()>) -> Option<Rc<PageEventHandlerSource>> {
