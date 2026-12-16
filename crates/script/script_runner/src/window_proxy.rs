@@ -49,6 +49,36 @@ fn ArgumentString(host: &mut dyn JavaScriptHostRuntime, value: &HostValue) -> Op
     }
 }
 
+/// Window operation `name` of the Window whose realm is `realm`, bound to
+/// that Window's global (the operation a WindowProxy's [[Get]] returns).
+fn BoundWindowOperation(
+    host: &mut dyn JavaScriptHostRuntime,
+    realm: &JavaScriptRealm,
+    name: &str,
+) -> HostResult {
+    let mut result = HostResult::default();
+    if let Err(error) = host.WithRealm(realm, &mut |target| {
+        let global = target.GlobalObject();
+        let operation = target.GetProperty(&global, name);
+        if !operation.Succeeded() || operation.thrown.is_some() {
+            result = operation;
+            return;
+        }
+        let bind = target.GetProperty(&operation.value, "bind");
+        if !bind.Succeeded() || bind.thrown.is_some() {
+            result = bind;
+            return;
+        }
+        result = target.CallValue(&bind.value, &operation.value, &[global]);
+    }) {
+        return HostResult {
+            exception: Some(error),
+            ..Default::default()
+        };
+    }
+    result
+}
+
 /// The native read/write function behind one WindowProxy, for the
 /// `observer` Document that created it.
 pub struct WindowProxyAccess {
@@ -82,6 +112,17 @@ impl JavaScriptNativeFunction for WindowProxyAccess {
                 "WindowProxy caller Document detached",
             );
         };
+        // The cross-origin operations of window.idl ([CrossOrigin]
+        // postMessage, focus, blur, close; html.spec CrossOriginProperties):
+        // the Window's own operation, bound to its global so the generated
+        // receiver check (idlGlobalReceiver) accepts the call made through
+        // this proxy. The operation sees the caller as its incumbent realm
+        // (DOMWindow::postMessage's IncumbentDOMWindow).
+        if operation.as_str() == "get"
+            && matches!(key.as_str(), "postMessage" | "focus" | "blur" | "close")
+        {
+            return BoundWindowOperation(host, &realm, &key);
+        }
         if !CanAccess(&observer, &document) {
             if operation.as_str() == "get" && key == "closed" {
                 return HostResult {
@@ -89,10 +130,14 @@ impl JavaScriptNativeFunction for WindowProxyAccess {
                     ..Default::default()
                 };
             }
-            return HostResult::Failure(
-                JavaScriptExceptionKind::kTypeError,
-                "blocked cross-origin Window access",
-            );
+            // DOMWindow::length ([CrossOrigin], dom_window.cc:311-315): the
+            // frame's child count, readable cross-origin.
+            if operation.as_str() != "get" || key != "length" {
+                return HostResult::Failure(
+                    JavaScriptExceptionKind::kTypeError,
+                    "blocked cross-origin Window access",
+                );
+            }
         }
         let mut result = HostResult::default();
         if let Err(error) = host.WithRealm(&realm, &mut |host| {

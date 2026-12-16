@@ -544,8 +544,10 @@ pub fn IsWindowGlobalMember(member: &str) -> bool {
 /// bindings and are created or run with the script invocation: fetch()
 /// (GlobalFetch), matchMedia (MediaQueryMatcher), localStorage /
 /// sessionStorage (DOMWindowStorage), getComputedStyle, history,
-/// navigation, customElements and trustedTypes. getSelection, the other
-/// host member, is answered by the realm global itself
+/// navigation, customElements, trustedTypes and postMessage (DOMWindow::
+/// postMessage: serialization runs author getters, the MessageEvent is
+/// scheduled on the Window's posted-message task source). getSelection, the
+/// other host member, is answered by the realm global itself
 /// (`window_global::WindowGlobalScope::Invoke`).
 pub fn IsWindowStoreMember(member: &str) -> bool {
     matches!(
@@ -559,6 +561,7 @@ pub fn IsWindowStoreMember(member: &str) -> bool {
             | "navigation"
             | "customElements"
             | "trustedTypes"
+            | "postMessage"
     )
 }
 

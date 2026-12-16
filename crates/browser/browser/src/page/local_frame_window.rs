@@ -20,7 +20,9 @@ use javascript::javascript_runtime::{
 };
 use script_runner::local_dom_window::{DOMWindowFrame, LocalDOMWindow, WindowEnvironment};
 use script_runner::window_agent::{WindowAgent, WindowInit};
-use webapi::dom_bindings::{FrameProperty, FramePropertyGetter};
+use webapi::dom_bindings::{
+    FrameProperty, FramePropertyGetter, PostMessageSource, ReadPostMessageSource,
+};
 
 impl LocalFrame {
     /// DocumentLoader::InitializeWindow (document_loader.cc:2784-2868) for
@@ -505,6 +507,93 @@ fn WindowValueFor(
         frame.clone() as Rc<dyn script_runner::window_proxy::WindowProxyTarget>,
         Rc::downgrade(observer),
     )
+}
+
+/// MessageEvent::source of a Window's posted message: the source frame's
+/// Window as the Window whose Document is `observer` sees it (ToV8 of the
+/// source DOMWindow). Same-origin access (SecurityOrigin::CanAccess) reaches
+/// the source Window's own global object; any other access gets the source
+/// frame's access-checked WindowProxy (WindowProxyManager::GetWindowProxy).
+fn PostMessageSourceValue(
+    frame: &Rc<LocalFrame>,
+    observer: &Rc<DocumentEngine>,
+    host: &mut dyn JavaScriptHostRuntime,
+) -> HostResult {
+    let Some(window) = frame.DomWindow() else {
+        return HostResult {
+            value: HostValue::Null(Default::default()),
+            ..Default::default()
+        };
+    };
+    if script_runner::window_proxy::CanAccess(observer, &window.document) {
+        if let Some(realm) = window.Realm() {
+            let mut global = None;
+            if host
+                .WithRealm(&realm, &mut |source| global = Some(source.GlobalObject()))
+                .is_ok()
+            {
+                if let Some(global) = global {
+                    return HostResult {
+                        value: global,
+                        ..Default::default()
+                    };
+                }
+            }
+        }
+    }
+    frame.WindowProxy().GetWindowProxy(
+        host,
+        frame.clone() as Rc<dyn script_runner::window_proxy::WindowProxyTarget>,
+        Rc::downgrade(observer),
+    )
+}
+
+/// DOMWindow::postMessage's IncumbentDOMWindow (dom_window.cc:441-459) for
+/// a call on the Window of `document`: the frame of `domain` whose current
+/// Window's realm is the call's incumbent realm
+/// (`JavaScriptHostRuntime::IncumbentRealmIdentity`), with that Window's
+/// SecurityOrigin (posted_message->source_origin) and its value as
+/// `document`'s Window sees it (posted_message->source, read when the
+/// target dispatches). None when the incumbent realm is no frame's current
+/// Window.
+pub(super) fn PostMessageSourceReader(
+    domain: Weak<FrameTree>,
+    document: Rc<DocumentEngine>,
+) -> ReadPostMessageSource {
+    let observer = Rc::downgrade(&document);
+    Rc::new(move |host: &mut dyn JavaScriptHostRuntime| {
+        let domain = domain.upgrade()?;
+        let incumbent = host.IncumbentRealmIdentity();
+        let (frame, window) = domain.FramesInTreeOrder().into_iter().find_map(|frame| {
+            let window = frame.DomWindow()?;
+            let realm = window.Realm()?;
+            let mut identity = None;
+            host.WithRealm(&realm, &mut |inner| identity = Some(inner.RealmIdentity()))
+                .ok()?;
+            (identity == Some(incumbent)).then_some((frame, window))
+        })?;
+        let origin = window
+            .document
+            .borrow()
+            .GetDocument()
+            .SecurityContext()
+            .Origin()
+            .clone();
+        let source = Rc::downgrade(&frame);
+        let observer = observer.clone();
+        Some(PostMessageSource {
+            origin,
+            window: Rc::new(move |host: &mut dyn JavaScriptHostRuntime| {
+                let (Some(frame), Some(observer)) = (source.upgrade(), observer.upgrade()) else {
+                    return HostResult {
+                        value: HostValue::Null(Default::default()),
+                        ..Default::default()
+                    };
+                };
+                PostMessageSourceValue(&frame, &observer, host)
+            }),
+        })
+    })
 }
 
 /// HTMLFrameOwnerElement::contentWindow / contentDocument for the owners of

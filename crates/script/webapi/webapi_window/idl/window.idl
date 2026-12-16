@@ -32,7 +32,7 @@
 // pageXOffset / pageYOffset), scroll / scrollTo / scrollBy (ScrollToOptions,
 // ScrollResult: scroll_to_options.idl, scroll_options.idl,
 // scroll_result.idl) and requestAnimationFrame / cancelAnimationFrame are
-// bound natively; getSelection is a host member. The indexed getter is
+// bound natively; getSelection and postMessage are host members. The indexed getter is
 // commented out (the generator has no unnamed special operations;
 // window[i] has no child frames). Every other member stays answered by the
 // realm global host or the Window bootstrap (window / self / document /

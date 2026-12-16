@@ -44,6 +44,7 @@ pub(crate) use window_document::WindowDocumentHandle;
 use host_graph::{DOMHostGraph, LiveCollectionIds};
 mod window_store;
 use window_store::{WindowDataTransfer, WindowFetch, WindowGPU, WindowMembers};
+mod window_post_message;
 use webapi_window::window_members;
 mod event_listeners;
 mod event_handler_attributes;
@@ -62,7 +63,7 @@ pub use interaction::events::{EventListenerInvocation, EventListenerResult, Even
 pub use doors::{
     CloseWatcherHost, DOMBindingsHost, DOMSelectionHost, DOMWindowViewConverter,
     DOMWindowViewProjector, DocumentFocusState, FrameProperty, FramePropertyGetter,
-    TextControlSelectionHost,
+    PostMessageSource, ReadPostMessageSource, TextControlSelectionHost,
 };
 mod viewport_scroll;
 pub use viewport_scroll::{ViewportScrollBehavior, ViewportScrollState};

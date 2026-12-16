@@ -1,0 +1,17 @@
+// Copyright 2018 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+// Rechrom: copied from Chromium third_party/blink/renderer/
+// core/frame/window_post_message_options.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
+// Window.postMessage's options (a host member of the generated Window: the
+// facade's `window_post_message`). Its parents post_message_options.idl and
+// structured_serialize_options.idl are copied next to it (a dictionary's
+// parent must be in the same idl/ directory).
+
+// https://github.com/dtapuska/useractivation
+
+dictionary WindowPostMessageOptions : PostMessageOptions {
+    USVString targetOrigin = "/";
+    DOMString? delegate;
+};

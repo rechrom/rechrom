@@ -971,6 +971,13 @@ pub trait JavaScriptHostRuntime {
     fn NewError(&mut self, kind: JavaScriptExceptionKind, message: &str) -> HostValue;
     fn DeferMicrotaskCheckpoint(&mut self) -> Box<dyn JavaScriptMicrotaskCheckpointScope>;
     fn RealmIdentity(&self) -> u64;
+    /// The `RealmIdentity` of the incumbent realm of the host call in
+    /// progress (Blink IncumbentDOMWindow, V8 GetIncumbentContext): the
+    /// realm of the script that called the binding function. A runtime
+    /// that cannot see its callers answers the current realm.
+    fn IncumbentRealmIdentity(&self) -> u64 {
+        self.RealmIdentity()
+    }
     fn IsUndefined(&mut self, value: &HostValue) -> bool;
     fn IsNull(&mut self, value: &HostValue) -> bool;
     fn IsCallable(&mut self, value: &HostValue) -> bool;

@@ -79,6 +79,12 @@ pub(super) fn FrameWindowDOMHost(
             frame,
             doc.document.clone(),
         )),
+        // DOMWindow::postMessage's incumbent Window, resolved over the
+        // frame tree, and its value as this Window sees it.
+        read_post_message_source: Some(local_frame_window::PostMessageSourceReader(
+            domain.clone(),
+            doc.document.clone(),
+        )),
         event_clock: Some(event_clock),
         cssom_document: doc.Resources().map(|resources| {
             (
