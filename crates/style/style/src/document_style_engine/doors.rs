@@ -101,6 +101,19 @@ impl DocumentStyleEngine {
                     window_to_viewport_scale: facts.device_pixel_ratio,
                 };
                 let mut invalidation = self.Apply(document, StyleMutation::ThemeChanged(theme));
+                // Page::UpdateColorProviders -> StyleEngine::
+                // PlatformColorsChanged (style_engine.cc:1388-1402): the
+                // MatchedPropertiesCache holds resolved system colors, and
+                // every element restyles.
+                let system_colors = style_resolve::layout_theme::SystemColorContext {
+                    native_system_colors: facts.native_system_colors,
+                };
+                if self.system_colors != system_colors {
+                    self.system_colors = system_colors;
+                    self.matched_properties_cache.borrow_mut().Clear();
+                    document.GetDocumentMut().InvalidateAllStyles();
+                    invalidation |= LifecycleInvalidation::STYLE;
+                }
                 invalidation |= self.Apply(
                     document,
                     StyleMutation::MediaChanged(MediaValuesCachedData::FromFrame(facts)),
@@ -285,6 +298,7 @@ impl DocumentStyleEngine {
             font_selector: None,
             css_animations: Default::default(),
             menu_list_native_theme_metrics: None,
+            system_colors: Default::default(),
             media_values: Rc::new(MediaValuesCachedData::default()),
             user_agent_style_sheets: None,
         }

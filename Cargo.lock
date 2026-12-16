@@ -4016,6 +4016,7 @@ dependencies = [
  "foundation",
  "icu",
  "raster",
+ "style_values",
  "text_break",
  "web_font",
 ]

@@ -2261,10 +2261,20 @@ impl<'a> StyleResolverState<'a> {
                         .cloned()
                         .map(|color| StyleColor::from_color_and_keyword(color, system_keyword))
                         .or_else(|| {
+                            // -webkit-link / -webkit-activelink resolve
+                            // through TextLinkColors' fixed defaults
+                            // (text_link_colors.cc:34-39), never the
+                            // ColorProvider LinkText / ActiveText take.
+                            let system_colors = match identifier.0 {
+                                CSSValueID::kWebkitLink | CSSValueID::kWebkitActivelink => {
+                                    crate::layout_theme::SystemColorContext::default()
+                                }
+                                _ => self.system_colors,
+                            };
                             crate::layout_theme::ResolveSystemColor(
                                 &unresolved,
                                 used_color_scheme,
-                                self.system_colors,
+                                system_colors,
                             )
                         });
                     if let Some(color) = resolved {

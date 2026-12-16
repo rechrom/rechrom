@@ -216,6 +216,12 @@ pub struct FrameMediaFacts {
     /// ClampedMenuListArrowPaddingSize reads; 0 when the theme has no such
     /// part (layout_theme_default.cc).
     pub scrollbar_up_arrow_width_dip: i32,
+    /// The platform's native system colors the Page's ColorProvider maps
+    /// onto the CSS system colors (ui/color/win/
+    /// css_system_color_mixer_win.cc:14-35), which LayoutTheme::
+    /// SystemColorFromColorProvider resolves system color keywords from.
+    /// None where Chromium has no native mapping.
+    pub native_system_colors: Option<style_values::NativeSystemColors>,
 }
 
 impl Default for FrameMediaFacts {
@@ -236,6 +242,7 @@ impl Default for FrameMediaFacts {
             visual_viewport_supplies_scrollbars: false,
             hide_scrollbars: false,
             scrollbar_up_arrow_width_dip: 0,
+            native_system_colors: None,
         }
     }
 }

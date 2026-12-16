@@ -14,5 +14,7 @@ web_font = { path = "../../text/web_font" }
 # Windows hard-coded fallback (font_fallback_win.cc): scripts, emoji and
 # LayoutLocale's Han script.
 foundation = { path = "../../base/foundation" }
+# The native system colors (ui/color/win) as the style value Style reads.
+style_values = { path = "../../base/style_values" }
 icu = { path = "../../base/icu" }
 text_break = { path = "../../text/text_break" }

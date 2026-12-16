@@ -7,5 +7,6 @@
 //! these.
 
 pub mod font_catalog;
+pub mod native_system_colors;
 pub mod pointer_device;
 pub mod system_font_provider;

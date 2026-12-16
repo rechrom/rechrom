@@ -349,6 +349,10 @@ pub fn CreateFrameEnvironmentWithFontBackendFactory(
         scrollbar_up_arrow: None,
     };
     UpdateWebNativeThemeScrollbarPartSizes(&mut environment);
+    // The browser's ColorProvider (AddCssSystemColorMixer,
+    // ui/color/css_system_color_mixer.cc:111-123) maps the platform's native
+    // colors onto the CSS system colors the renderer's color maps carry.
+    environment.native_system_colors = platform::native_system_colors::GetCurrentSysColors();
     environment.font_queries = Some(font_engine::system::FontQueryCollector::default());
     if let Some(started) = started {
         eprintln!(

@@ -75,6 +75,9 @@ pub(crate) fn MediaFactsForLayoutSize(
             .control_theme
             .scrollbar_up_arrow
             .map_or(0, |size| size.width),
+        // The Page's ColorProvider (Page::UpdateColorProviders from the
+        // renderer color maps) maps these onto the CSS system colors.
+        native_system_colors: environment.native_system_colors,
     }
 }
 

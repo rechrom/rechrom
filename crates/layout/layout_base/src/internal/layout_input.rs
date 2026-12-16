@@ -1178,6 +1178,12 @@ pub struct FrameEnvironment {
         Option<std::sync::Arc<dyn font_engine::embedder::FontBackendFactory>>,
     pub font_queries: Option<font_engine::system::FontQueryCollector>,
     pub font_engine: Option<font_engine::FontEngineHandle>,
+    /// The platform's native system colors the Page's ColorProvider maps
+    /// onto the CSS system colors (ui/color/win/
+    /// css_system_color_mixer_win.cc:14-35); None where Chromium has no
+    /// native mapping. Style reads them through the frame's media facts
+    /// (LayoutTheme::SystemColorFromColorProvider); Layout does not.
+    pub native_system_colors: Option<style_values::NativeSystemColors>,
 }
 
 impl Default for FrameEnvironment {
@@ -1202,6 +1208,7 @@ impl Default for FrameEnvironment {
             font_backend_factory: None,
             font_queries: None,
             font_engine: None,
+            native_system_colors: None,
         }
     }
 }

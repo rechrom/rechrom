@@ -9,6 +9,7 @@ pub mod css_bitset;
 pub mod css_property_id;
 pub mod css_use_counter;
 pub mod css_value_id;
+pub mod native_system_colors;
 pub mod quotes_data;
 pub mod scoped_css_name;
 pub mod style_aspect_ratio;
@@ -21,6 +22,7 @@ pub mod text_decoration_thickness;
 pub use css_bitset::{CSSBitset, CSSBitsetBase, CSSBitsetIterator};
 pub use css_property_id::*;
 pub use css_value_id::*;
+pub use native_system_colors::NativeSystemColors;
 pub use quotes_data::QuotesData;
 pub use scoped_css_name::{
     ScopedCSSName, ScopedCSSNameList, ScopedCSSNameWrapperPtrHashTraits, TreeScope,

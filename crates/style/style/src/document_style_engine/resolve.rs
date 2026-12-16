@@ -1032,7 +1032,8 @@ impl DocumentStyleEngine {
         );
         collaborators.interaction = self.selectors.borrow().interaction;
         collaborators.color_scheme_settings = self.color_scheme_settings;
-        let output = crate::resolver::style_resolver::StyleResolver::ResolveStyleBuilderForElement(
+        collaborators.system_colors = self.system_colors;
+        let output =crate::resolver::style_resolver::StyleResolver::ResolveStyleBuilderForElement(
             crate::resolver::style_resolver::BaseStyleInputs {
                 matching:
                     crate::resolver::style_resolver::RuleMatchingInputs {
@@ -1179,6 +1180,7 @@ impl DocumentStyleEngine {
         collaborators.fullscreen_user_agent_rules = rule_sets.fullscreen_user_agent.clone();
         collaborators.root_style = root_handle;
         collaborators.color_scheme_settings = self.color_scheme_settings;
+        collaborators.system_colors = self.system_colors;
         collaborators.text_link_text_color = self.text_link_colors.text_link_text_color;
         collaborators.link_color = self.text_link_colors.link_color;
         collaborators.visited_link_color = self.text_link_colors.visited_link_color;

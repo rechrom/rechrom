@@ -671,6 +671,7 @@ impl DocumentStyleEngine {
                             rule_sets.fullscreen_user_agent.clone();
                         collaborators.root_style = root_handle.clone();
                         collaborators.color_scheme_settings = self.color_scheme_settings;
+                        collaborators.system_colors = self.system_colors;
                         collaborators.text_link_text_color =
                             self.text_link_colors.text_link_text_color;
                         collaborators.link_color = self.text_link_colors.link_color;
@@ -1186,6 +1187,7 @@ impl DocumentStyleEngine {
                                         collaborators.root_style = root_handle;
                                         collaborators.color_scheme_settings =
                                             self.color_scheme_settings;
+                                        collaborators.system_colors = self.system_colors;
                                         collaborators.text_link_text_color =
                                             self.text_link_colors.text_link_text_color;
                                         collaborators.link_color =

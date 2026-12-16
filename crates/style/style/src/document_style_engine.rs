@@ -350,6 +350,10 @@ pub struct DocumentStyleEngine {
     css_animations: css_animations::CSSAnimations,
     menu_list_native_theme_metrics:
         Option<layout_style::style::menu_list_inner_style::MenuListNativeThemeMetrics>,
+    /// Document::GetColorProviderForPainting: the Page's ColorProvider the
+    /// CSS system color keywords resolve against (LayoutTheme::SystemColor),
+    /// from the frame's media facts.
+    system_colors: style_resolve::layout_theme::SystemColorContext,
     /// The media environment last applied through
     /// `StyleMutation::MediaChanged` (StyleEngine's MediaValues owner); each
     /// Update compares it against the RuleSets' media results.

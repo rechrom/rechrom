@@ -8,12 +8,142 @@ use style_values::CSSValueID;
 use layout_style::css::style_color::StyleColor;
 use layout_style::style::color_scheme::mojom::blink::ColorScheme;
 
-/// Document/platform system-color state consumed by Chromium's forced-colors
-/// adjustment. No platform LayoutTheme color owner is wired yet (the former
-/// resolver trait had no implementation), so resolution uses the defaults
-/// below.
-#[derive(Clone, Copy, Default)]
-pub struct SystemColorContext;
+/// The Page's ColorProvider as LayoutTheme::SystemColor reads it
+/// (Document::GetColorProviderForPainting): the platform's native colors the
+/// browser's AddCssSystemColorMixer maps onto the CSS system colors
+/// (ui/color/css_system_color_mixer.cc:111-123). Rechrom installs the
+/// provider only where Chromium maps native colors (Windows); without one
+/// resolution takes LayoutTheme::DefaultSystemColor below.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SystemColorContext {
+    pub native_system_colors: Option<style_values::NativeSystemColors>,
+}
+
+// The CSS system colors of the renderer ColorProvider (ui/color/color_id.h
+// kColorCssSystem*) LayoutTheme::SystemColorFromColorProvider reads.
+#[derive(Clone, Copy)]
+enum CssSystemColorId {
+    ActiveText,
+    BtnFace,
+    BtnText,
+    Field,
+    FieldText,
+    GrayText,
+    Highlight,
+    HighlightText,
+    LinkText,
+    VisitedText,
+    Window,
+    WindowText,
+}
+
+// ColorProvider::GetColor for a kColorCssSystem* id: AddCssSystemColorMixer
+// (css_system_color_mixer.cc:111-123) runs CompleteDefaultCssSystemColor
+// Definition (color_provider_utils.cc:592-623) and then, on Windows,
+// MapNativeColorsToCssSystemColors (win/css_system_color_mixer_win.cc:14-35),
+// which only maps in light mode (forced colors take the forced-colors UA
+// path).
+fn CssSystemColor(
+    id: CssSystemColorId,
+    dark: bool,
+    native: &style_values::NativeSystemColors,
+) -> u32 {
+    use CssSystemColorId::*;
+    if !dark {
+        return match id {
+            BtnFace => native.btn_face,
+            BtnText => native.btn_text,
+            GrayText => native.gray_text,
+            Highlight => native.highlight,
+            HighlightText => native.highlight_text,
+            Window | Field => native.window,
+            WindowText | FieldText => native.window_text,
+            ActiveText | LinkText | VisitedText => native.hotlight,
+        };
+    }
+    match id {
+        ActiveText => 0xFFFF0000,
+        GrayText => 0xFF808080,
+        Highlight => 0xFF1967D2,
+        HighlightText => 0xFFFFFFFF,
+        BtnFace => 0xFF6B6B6B,
+        BtnText => 0xFFFFFFFF,
+        Field => 0xFF3B3B3B,
+        FieldText => 0xFFFFFFFF,
+        Window => 0xFF121212,
+        WindowText => 0xFFFFFFFF,
+        LinkText => 0xFF9E9EFF,
+        VisitedText => 0xFFD0ADF0,
+    }
+}
+
+// color.cc:69-79 kCStartAlpha / kCEndAlpha / kCAlphaIncrement and
+// BlendComponent.
+fn BlendComponent(c: i32, a: i32) -> i32 {
+    let alpha = a as f32 / 255.0;
+    let white_blend = 255 - a;
+    ((c - white_blend) as f32 / alpha) as i32
+}
+
+// color.cc:1214-1236 Color::BlendWithWhite for an opaque color.
+fn BlendWithWhite(rgba: u32) -> foundation::Color {
+    let opaque = foundation::Color::FromRGBA32(rgba);
+    if rgba >> 24 != 0xFF {
+        return opaque;
+    }
+    let (red, green, blue) = (
+        ((rgba >> 16) & 0xFF) as i32,
+        ((rgba >> 8) & 0xFF) as i32,
+        (rgba & 0xFF) as i32,
+    );
+    let mut new_color = opaque;
+    let mut alpha = 153;
+    while alpha <= 204 {
+        let r = BlendComponent(red, alpha);
+        let g = BlendComponent(green, alpha);
+        let b = BlendComponent(blue, alpha);
+        new_color = foundation::Color::FromRGBA(r, g, b, alpha);
+        if r >= 0 && g >= 0 && b >= 0 {
+            break;
+        }
+        alpha += 17;
+    }
+    new_color
+}
+
+// cpp: layout_theme.cc LayoutTheme::SystemColorFromColorProvider and
+// SystemHighlightFromColorProvider; keywords the provider does not map fall
+// back to DefaultSystemColor.
+fn SystemColorFromColorProvider(
+    keyword: CSSValueID,
+    scheme: ColorScheme,
+    native: &style_values::NativeSystemColors,
+) -> Option<foundation::Color> {
+    use CSSValueID::*;
+    use CssSystemColorId as Id;
+    let dark = scheme == ColorScheme::kDark;
+    let id = match keyword {
+        kActivetext => Id::ActiveText,
+        kButtonface | kButtonhighlight | kButtonshadow | kThreedface => Id::BtnFace,
+        kButtonborder | kButtontext | kActiveborder | kInactiveborder | kThreeddarkshadow
+        | kThreedhighlight | kThreedlightshadow | kThreedshadow | kWindowframe => Id::BtnText,
+        kField => Id::Field,
+        kFieldtext => Id::FieldText,
+        kGraytext => Id::GrayText,
+        kHighlight => return Some(BlendWithWhite(CssSystemColor(Id::Highlight, dark, native))),
+        kHighlighttext => Id::HighlightText,
+        kLinktext => Id::LinkText,
+        kVisitedtext => Id::VisitedText,
+        // CSSActiveCaptionMapsToCanvas is stable
+        // (runtime_enabled_features.json5), so ActiveCaption takes Window.
+        kCanvas | kActivecaption => Id::Window,
+        kAppworkspace | kBackground | kInactivecaption | kInfobackground | kMenu | kScrollbar
+        | kWindow => Id::Window,
+        kCanvastext | kCaptiontext | kInfotext | kMenutext | kWindowtext => Id::WindowText,
+        _ => return DefaultForcedSystemColor(keyword, scheme),
+    };
+    Some(foundation::Color::FromRGBA32(CssSystemColor(id, dark, native)))
+}
 
 // cpp: layout_theme.cc:626-743 DefaultSystemColor. These entries are the
 // platform-independent portion needed by the forced-colors UA sheet and the
@@ -113,13 +243,18 @@ pub fn FocusRingColor(scheme: ColorScheme) -> foundation::Color {
 pub fn ResolveSystemColor(
     color: &StyleColor,
     scheme: ColorScheme,
-    _system_colors: SystemColorContext,
+    system_colors: SystemColorContext,
 ) -> Option<StyleColor> {
     // The initial internal forced colors may already contain a resolved
     // numeric value while retaining their system keyword. Chromium's member
     // implementation deliberately reads `color_keyword_` directly here.
     let keyword = color.GetSystemColorKeywordForResolution();
-    let resolved = DefaultForcedSystemColor(keyword, scheme)?;
+    // cpp: layout_theme.cc LayoutTheme::SystemColor: the ColorProvider when
+    // the Document has one, else DefaultSystemColor.
+    let resolved = match system_colors.native_system_colors.as_ref() {
+        Some(native) => SystemColorFromColorProvider(keyword, scheme, native)?,
+        None => DefaultForcedSystemColor(keyword, scheme)?,
+    };
     Some(StyleColor::from_color_and_keyword(resolved, keyword))
 }
 
