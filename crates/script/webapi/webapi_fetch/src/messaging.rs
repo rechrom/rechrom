@@ -254,6 +254,19 @@ impl MessagingBinding<'_> {
             .and_then(|event| event.Typed::<MessageEvent>())
             .ok_or_else(Illegal)
     }
+    /// Trace the MessageEvent's script values on its own wrapper (the
+    /// receiver, BoundEvents' id), as MessageEvent::Create does after
+    /// BindConstructedEvent: a dispatched event (a posted or MessagePort
+    /// message) is otherwise unknown to the wrapper store, which would
+    /// trace it on a fresh id whose binding cell nothing retains, so the
+    /// cached data and the source would lose their only strong edge
+    /// (message_event.cc:474-483 Trace runs on the event's one wrapper).
+    fn TraceEvent(&self, typed: &Rc<RefCell<MessageEvent>>) {
+        if self.store.ScriptObject(self.receiver).is_none() {
+            self.store.StoreAt(self.receiver, typed.clone());
+        }
+        self.store.Trace(typed.clone() as Rc<dyn ScriptNativeObject>);
+    }
     fn Post(&mut self, message: HostValue, transfer: Vec<HostValue>) -> IDLResult<()> {
         let port = self.Native::<MessagePort>()?;
         let receiver = self.receiver;
@@ -346,7 +359,7 @@ impl MessageEventImpl for MessagingBinding<'_> {
             })
         })?;
         // A deserialized value is cached per world and traced.
-        self.store.Trace(typed.clone() as Rc<dyn ScriptNativeObject>);
+        self.TraceEvent(&typed);
         Ok(host(&data))
     }
     fn originForBindings(&self) -> IDLResult<DOMString> {
@@ -398,7 +411,7 @@ impl MessageEventImpl for MessagingBinding<'_> {
                 .map(|port| value(HostValue::Object(port)))
                 .collect(),
         );
-        self.store.Trace(typed as Rc<dyn ScriptNativeObject>);
+        self.TraceEvent(&typed);
         Ok(())
     }
     /// MessageEvent::Create(type, initializer) (message_event.cc:93-125,

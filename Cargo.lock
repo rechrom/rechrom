@@ -4396,6 +4396,7 @@ dependencies = [
  "viz",
  "wayland-backend",
  "wayland-client",
+ "weborigin",
  "winit",
  "x11-dl",
  "x11rb",
@@ -5923,6 +5924,7 @@ dependencies = [
  "url",
  "webapi_bindings",
  "webidl_codegen",
+ "weborigin",
 ]
 
 [[package]]
