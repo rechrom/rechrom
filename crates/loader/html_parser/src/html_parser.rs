@@ -1,7 +1,8 @@
 #![allow(non_camel_case_types, non_snake_case, dead_code)]
 
 use dom::persistent_document::{
-    CompatibilityMode, DOMAttribute, DOMNamespace, DOMNode, DOMNodeType, PersistentDocument, DOM,
+    CompatibilityMode, DOMAttribute, DOMNamespace, DOMNode, DOMNodeType,
+    DeclarativeShadowRootAllowState, PersistentDocument, DOM,
 };
 use foundation::BlinkString;
 
@@ -644,6 +645,11 @@ struct DocumentTreeBuilder<'a> {
     // doctype enters quirks mode when the first non-space, non-comment token
     // is seen.  This is document state, so it must survive streaming pauses.
     in_initial_insertion_mode_: bool,
+    // cpp: html_tree_builder.h include_shadow_roots_: whether a
+    // `<template shadowrootmode>` attaches a declarative shadow root, chosen
+    // at parser construction from the Document's allow state
+    // (html_document_parser.cc:359-362,380-384).
+    include_shadow_roots_: bool,
 }
 
 impl<'a> DocumentTreeBuilder<'a> {
@@ -671,6 +677,7 @@ impl<'a> DocumentTreeBuilder<'a> {
             pending_script_: None,
             fragment_context_: fragment_context,
             in_initial_insertion_mode_: fragment_context.is_none(),
+            include_shadow_roots_: false,
         }
     }
 
@@ -1648,9 +1655,24 @@ impl<'a> DocumentTreeBuilder<'a> {
                 self.EnsureBody();
             }
         }
+        // cpp: html_tree_builder.cc:1245-1254 ProcessTemplateStartTag.
+        let declarative_shadow_root_mode = self.DeclarativeShadowRootModeFromToken(token);
         self.site_
-            .InsertElementFromToken(token, DOMNamespace::kHTML);
+            .InsertHTMLTemplateElement(token, declarative_shadow_root_mode);
         self.active_formatting_elements_.push(None);
+    }
+
+    // cpp: html_tree_builder.cc:1216-1242 DeclarativeShadowRootModeFromToken:
+    // the shadowrootmode value when this parser includes declarative shadow
+    // roots, else none (Chromium only counts and warns on the console).
+    fn DeclarativeShadowRootModeFromToken(&self, token: &HTMLToken) -> Option<String> {
+        let mode = token
+            .Attributes()
+            .iter()
+            .find(|attribute| attribute.GetName().Utf8() == "shadowrootmode")?
+            .Value()
+            .Utf8();
+        self.include_shadow_roots_.then_some(mode)
     }
 
     // cpp: html/html_parser.cc:788-793
@@ -2329,6 +2351,7 @@ struct DocumentTreeBuilderState {
     pending_script_: Option<ParserScript>,
     fragment_context_: Option<usize>,
     in_initial_insertion_mode_: bool,
+    include_shadow_roots_: bool,
 }
 /// Scoped adapter for existing script tasks. Drop restores the continuation
 /// even when a host callback unwinds, without extending any Rust lifetime.
@@ -2698,7 +2721,26 @@ impl<'a> HTMLDocumentParserStorage<'a> {
         }
         let input = SegmentedString::default();
         lifecycle.BindSourceLine(input.CurrentLineHandle());
+        // cpp: html_document_parser.cc:359-362: the document parser includes
+        // declarative shadow roots unless its Document denies them;
+        // html_document_parser.cc:380-384: the fragment parser only when the
+        // fragment's Document allows them.
+        let include_shadow_roots = match fragment_context {
+            None => {
+                let target = document_node.unwrap_or_else(|| document.Root());
+                document.GetDeclarativeShadowRootAllowState(document.NodeDocumentHandle(target))
+                    != DeclarativeShadowRootAllowState::kDeny
+            }
+            Some(context) => document
+                .Node(context)
+                .OwnerDocumentNode()
+                .is_some_and(|owner| {
+                    document.GetDeclarativeShadowRootAllowState(owner)
+                        == DeclarativeShadowRootAllowState::kAllow
+                }),
+        };
         let mut tree_builder = DocumentTreeBuilder::new(document, host, fragment_context);
+        tree_builder.include_shadow_roots_ = include_shadow_roots;
         if let Some(node) = document_node {
             tree_builder.site_.SetDocumentNode(node);
         }
@@ -2756,6 +2798,7 @@ impl<'a> HTMLDocumentParser<'a> {
             pending_script_,
             fragment_context_,
             in_initial_insertion_mode_,
+            include_shadow_roots_,
         } = tree_builder;
         HTMLDocumentParserState {
             decoder_: None,
@@ -2776,6 +2819,7 @@ impl<'a> HTMLDocumentParser<'a> {
                     pending_script_,
                     fragment_context_,
                     in_initial_insertion_mode_,
+                    include_shadow_roots_,
                 },
                 input,
                 tokenizer,
@@ -2826,6 +2870,7 @@ impl<'a> HTMLDocumentParser<'a> {
             pending_script_,
             fragment_context_,
             in_initial_insertion_mode_,
+            include_shadow_roots_,
         } = tree;
         Self {
             storage_: Box::new(HTMLDocumentParserStorage {
@@ -2849,6 +2894,7 @@ impl<'a> HTMLDocumentParser<'a> {
                     pending_script_,
                     fragment_context_,
                     in_initial_insertion_mode_,
+                    include_shadow_roots_,
                 },
                 input,
                 tokenizer,
@@ -3242,6 +3288,34 @@ pub fn ParseHTMLFragment(
     context: &DOMNode,
     html: &str,
 ) -> usize {
+    ParseHTMLFragmentWithDeclarativeShadowRoots(
+        document,
+        context,
+        html,
+        ParseDeclarativeShadowRoots::kDontParse,
+    )
+}
+
+/// FragmentParserConfig::ParseDeclarativeShadowRoots (fragment_parser.h):
+/// innerHTML / outerHTML / insertAdjacentHTML / createContextualFragment
+/// pass kDontParse; setHTMLUnsafe (Element and ShadowRoot) passes kParse
+/// (element.cc:9693-9697,14017-14025; shadow_root.cc:160-201).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ParseDeclarativeShadowRoots {
+    kDontParse,
+    kParse,
+}
+
+/// ParseHTMLFragmentInternal (fragment_parser.cc:48-81): the fragment's
+/// Document records whether this parse includes declarative shadow roots
+/// (Document::setAllowDeclarativeShadowRoots), which the fragment parser
+/// then reads (html_document_parser.cc:380-384).
+pub fn ParseHTMLFragmentWithDeclarativeShadowRoots(
+    document: &mut PersistentDocument,
+    context: &DOMNode,
+    html: &str,
+    parse_declarative_shadows: ParseDeclarativeShadowRoots,
+) -> usize {
     // Existing embedders may supply a context from a foreign arena. Retain
     // only its parser context element there; same-arena production calls use
     // the original node and never make a synthetic context.
@@ -3259,6 +3333,13 @@ pub fn ParseHTMLFragment(
             }
             index
         });
+    // cpp: fragment_parser.cc:79-81.
+    if let Some(owner) = document.Node(context_index).OwnerDocumentNode() {
+        document.setAllowDeclarativeShadowRoots(
+            owner,
+            parse_declarative_shadows == ParseDeclarativeShadowRoots::kParse,
+        );
+    }
     ParseHTMLFragmentUTF16WithPolicy(
         document,
         context_index,

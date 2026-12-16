@@ -5,22 +5,13 @@
 //! shadow_root.cc and element.cc:7652-7850,7959-7962 at 6c1d401fcca5.
 //! A ShadowRoot receiver is a node, so the binding is `NodeBinding`.
 
-use dom::persistent_document::{DOMNamespace, DOMShadowRootMode, DOMSlotAssignmentMode};
+use dom::persistent_document::{DOMShadowRootMode, DOMSlotAssignmentMode};
 use javascript::javascript_runtime::{HostObjectRef, HostValue};
 use webapi_bindings::idl::{DOMString, FromHostResult, IDLException, IDLResult};
 
 use crate::idl::*;
 use crate::node_binding::NodeBinding;
 use crate::operations::DOMOperation;
-
-// element.cc IsValidShadowHostName (the attach-a-shadow-root list).
-fn IsValidShadowHostName(local_name: &str) -> bool {
-    matches!(
-        local_name,
-        "article" | "aside" | "blockquote" | "body" | "div" | "footer" | "h1" | "h2" | "h3"
-            | "h4" | "h5" | "h6" | "header" | "main" | "nav" | "p" | "section" | "span"
-    )
-}
 
 impl NodeBinding<'_> {
     fn ShadowHostIndex(&self) -> IDLResult<usize> {
@@ -42,36 +33,31 @@ impl NodeBinding<'_> {
         }
     }
 
-    // cpp: element.cc:7652-7665 Element::CanAttachShadowRoot (with the
-    // ShadowRootNamespaceCheck) and 7667-7730 ErrorMessageForAttachShadow
-    // (for_declarative unset).
-    fn ErrorMessageForAttachShadow(&self) -> Option<&'static str> {
-        let node = self.document.Node(self.index);
-        let local_name = node.Name();
-        if node.Namespace() != DOMNamespace::kHTML
-            || !(dom::custom_elements::IsValidCustomElementName(local_name)
-                || IsValidShadowHostName(local_name))
-        {
-            return Some("This element does not support attachShadow");
-        }
-        // Rechrom's DOM owner keeps no declarative-shadow-root flag: any
-        // existing root is the "already hosts a shadow tree" case.
-        if self.document.ShadowRoot(self.index).is_some() {
-            return Some("Shadow root cannot be created on a host which already hosts a shadow tree.");
-        }
-        None
-    }
-
     /// Element::attachShadow (element.cc:7732-7820): the DOM owner's
-    /// kAttachShadowRoot mutation allocates the root.
+    /// kAttachShadowRoot mutation allocates the root, or empties and reuses
+    /// a declarative one (AttachShadowRootInternal).
     pub(crate) fn AttachShadow(&mut self, init: ShadowRootInit) -> IDLResult<HostObjectRef> {
-        if let Some(message) = self.ErrorMessageForAttachShadow() {
-            return Err(IDLException::DOM("NotSupportedError", message));
-        }
         let mode = match init.mode {
             ShadowRootMode::Open => "open",
             ShadowRootMode::Closed => "closed",
         };
+        // cpp: element.cc:7774-7780 ErrorMessageForAttachShadow
+        // (for_declarative unset), over the DOM owner's
+        // Element::CanAttachShadowRoot and declarative-root flag.
+        let requested = self
+            .document
+            .ErrorMessageForAttachShadow(self.index, mode, /*for_declarative*/ false)
+            .map_err(|message| IDLException::DOM("NotSupportedError", message))?;
+        // cpp: element.cc:7792-7804: an existing declarative root must have
+        // the requested mode.
+        if let Some(existing) = self.document.ShadowRoot(self.index) {
+            if self.document.ShadowRootMode(existing) != Some(requested) {
+                return Err(IDLException::DOM(
+                    "NotSupportedError",
+                    "The requested mode does not match the existing declarative shadow root's mode",
+                ));
+            }
+        }
         let slot_assignment = match init.slotAssignment {
             Some(SlotAssignmentMode::Manual) => "manual",
             _ => "named",
@@ -158,14 +144,15 @@ impl ShadowRootImpl for NodeBinding<'_> {
         })
     }
 
-    // shadow_root.h serializable() / clonable(): the DOM owner does not
-    // retain them yet; attachShadow's defaults (false).
+    // shadow_root.h serializable() / clonable(): the DOM owner's flags (set
+    // by a declarative root's shadowrootserializable / shadowrootclonable;
+    // attachShadow does not carry its init values yet, so they stay false).
     fn serializable(&self) -> IDLResult<bool> {
-        Ok(false)
+        Ok(self.document.ShadowRootSerializable(self.index))
     }
 
     fn clonable(&self) -> IDLResult<bool> {
-        Ok(false)
+        Ok(self.document.ShadowRootClonable(self.index))
     }
 
     fn referenceTarget(&self) -> IDLResult<Option<DOMString>> {

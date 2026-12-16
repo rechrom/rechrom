@@ -42,6 +42,10 @@ pub fn ParseFromString(
     };
     let created = document.CreateXMLDocument(kind);
     debug_assert_eq!(document.Node(created).Id(), mutation.child_node_id);
+    // cpp: dom_parser.cc:43: DOMParser never parses declarative shadow
+    // roots (Document.parseHTMLUnsafe sets true, document.cc:10234).
+    let created_handle = document.NodeHandle(created);
+    document.setAllowDeclarativeShadowRoots(created_handle, false);
     let markup = match &mutation.utf16_value {
         Some(units) => String::from_utf16_lossy(units),
         None => mutation.value.clone(),

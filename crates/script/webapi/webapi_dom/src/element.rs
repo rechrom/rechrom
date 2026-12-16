@@ -137,10 +137,17 @@ pub fn AttachShadow(document: &Document, receiver: u64, arguments: &[HostValue])
     if !matches!(slot_assignment.as_str(), "named" | "manual") {
         return type_error("shadow root slot assignment must be named or manual").into();
     }
+    // element.cc:7795-7812: a declarative shadow root is reused (emptied),
+    // so attachShadow returns that root rather than a new one.
+    let child_node_id = document
+        .FindNodeById(receiver)
+        .and_then(|host| document.ShadowRoot(host))
+        .filter(|&root| document.IsDeclarativeShadowRoot(root))
+        .map_or_else(|| document.NextNodeId(), |root| document.Node(root).Id());
     let mutation = DOMMutation {
         mutation_type: DOMMutationType::kAttachShadowRoot,
         target_node_id: receiver,
-        child_node_id: document.NextNodeId(),
+        child_node_id,
         name: slot_assignment.clone(),
         value: mode.clone(),
         bool_value: matches!(arguments.get(2), Some(HostValue::Boolean(true))),

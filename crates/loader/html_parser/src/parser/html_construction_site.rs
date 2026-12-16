@@ -4,7 +4,9 @@ use super::html_token::{HTMLToken, TokenType};
 use super::parser_content_policy::ParserContentPolicy;
 use crate::html_parser_host::{HTMLParserHost, ParserElementPhase};
 use dom::error::{invalid_argument, logic_error};
-use dom::persistent_document::{DOMAttribute, DOMNamespace, DOMNodeType, PersistentDocument};
+use dom::persistent_document::{
+    DOMAttribute, DOMNamespace, DOMNodeType, DOMSlotAssignmentMode, PersistentDocument,
+};
 
 // cpp: html/parser/html_construction_site.cc:18-21
 #[derive(Clone, Copy)]
@@ -686,7 +688,12 @@ impl<'a> HTMLConstructionSite<'a> {
         let Some(&current) = self.open_elements_.last() else {
             return self.DocumentNode();
         };
-        self.document_.TemplateContents(current).unwrap_or(current)
+        // HTMLTemplateElement::InsertionTarget (html_template_element.cc:
+        // 90-93): a declarative shadow root template inserts into its host's
+        // shadow root, any other template into its content.
+        self.document_
+            .TemplateInsertionTarget(current)
+            .unwrap_or(current)
     }
 
     // cpp: html/parser/html_construction_site.h:25
@@ -728,6 +735,74 @@ impl<'a> HTMLConstructionSite<'a> {
         token: &HTMLToken,
         node_namespace: DOMNamespace,
     ) -> usize {
+        let element = self.CreateElementFromToken(token, node_namespace);
+        self.AttachElement(element);
+        element
+    }
+
+    // cpp: html/parser/html_construction_site.cc:1073-1165
+    // HTMLConstructionSite::InsertHTMLTemplateElement. The template element
+    // is always created. When `declarative_shadow_root_mode` is set (the
+    // tree builder's DeclarativeShadowRootModeFromToken) and the current
+    // stack item is an element that accepts the shadow root
+    // (Element::AttachDeclarativeShadowRoot), the template is only pushed on
+    // the stack of open elements, never attached to the tree, and its
+    // contents are parsed into the host's shadow root (its override
+    // insertion target). Otherwise an ordinary template is attached.
+    pub fn InsertHTMLTemplateElement(
+        &mut self,
+        token: &HTMLToken,
+        declarative_shadow_root_mode: Option<String>,
+    ) -> usize {
+        let template_element = self.CreateElementFromToken(token, DOMNamespace::kHTML);
+        let host = self
+            .open_elements_
+            .last()
+            .copied()
+            .filter(|&top| self.document_.Node(top).Type() == DOMNodeType::kElement);
+        if let (Some(mode), Some(host)) = (declarative_shadow_root_mode, host) {
+            let template = self.document_.Node(template_element);
+            let has = |name: &str| template.FindAttributeWithoutUpdate(name).is_some();
+            let delegates_focus = has("shadowrootdelegatesfocus");
+            let serializable = has("shadowrootserializable");
+            let clonable = has("shadowrootclonable");
+            // cpp: html_construction_site.cc:1111-1120: the
+            // shadowrootslotassignment attribute is behind
+            // ShadowRootSlotAssignment (not enabled here): named.
+            let slot_assignment = DOMSlotAssignmentMode::kNamed;
+            // cpp: html_construction_site.cc:1126-1132.
+            let reference_target = if self.document_.ShadowRootReferenceTargetEnabled() {
+                template
+                    .FindAttributeWithoutUpdate("shadowrootreferencetarget")
+                    .map(|attribute| attribute.value.clone())
+            } else {
+                None
+            };
+            if let Some(shadow_root) = self.document_.AttachDeclarativeShadowRoot(
+                host,
+                &mode,
+                delegates_focus,
+                slot_assignment,
+                serializable,
+                clonable,
+                reference_target,
+            ) {
+                self.document_
+                    .SetOverrideInsertionTarget(template_element, shadow_root);
+                self.document_.BeginParsingChildren(template_element);
+                self.open_elements_.push(template_element);
+                self.Notify(template_element, ParserElementPhase::kInserted);
+                return template_element;
+            }
+            // Attachment failed (the host is not a valid shadow host or
+            // already has a shadow root): an ordinary template is attached.
+        }
+        self.AttachElement(template_element);
+        template_element
+    }
+
+    // cpp: html/parser/html_construction_site.cc:1225-1276 CreateElement.
+    fn CreateElementFromToken(&mut self, token: &HTMLToken, node_namespace: DOMNamespace) -> usize {
         if token.GetType() != TokenType::kStartTag {
             invalid_argument("element insertion requires a start tag");
         }
@@ -804,7 +879,6 @@ impl<'a> HTMLConstructionSite<'a> {
                 value.Span16().unwrap_or_default(),
             );
         }
-        self.AttachElement(element);
         element
     }
 
@@ -897,8 +971,8 @@ impl<'a> HTMLConstructionSite<'a> {
                 return FosterLocation {
                     parent: self
                         .document_
-                        .TemplateContents(template)
-                        .expect("HTML template contents must exist"),
+                        .TemplateInsertionTarget(template)
+                        .expect("HTML template insertion target must exist"),
                     before: None,
                 };
             }

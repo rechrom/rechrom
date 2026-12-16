@@ -313,9 +313,16 @@ pub(crate) fn ValidateDOMMutation(
             }
         }
         DOMMutationType::kAttachShadowRoot => {
+            // element.cc:7795-7812: a declarative root is reused (emptied)
+            // by attachShadow; the mutation then names that root.
+            let expected_root_id = match document.ShadowRoot(target) {
+                Some(root) if document.IsDeclarativeShadowRoot(root) => document.Node(root).Id(),
+                Some(_) => 0,
+                None => document.NextNodeId(),
+            };
             if document.Node(target).Type() != DOMNodeType::kElement
-                || mutation.child_node_id != document.NextNodeId()
-                || document.ShadowRoot(target).is_some()
+                || expected_root_id == 0
+                || mutation.child_node_id != expected_root_id
                 || !matches!(mutation.value.as_str(), "open" | "closed")
                 || !matches!(mutation.name.as_str(), "named" | "manual")
             {
@@ -902,10 +909,29 @@ pub fn TryApplyDOMMutations(
                 } else {
                     DOMSlotAssignmentMode::kManual
                 };
-                let root =
-                    document.AttachShadowRootWithSlotAssignment(target, mode, slot_assignment);
-                document.SetShadowRootDelegatesFocus(root, mutation.bool_value);
-                document.SetShadowReferenceTarget(root, mutation.reference_target.clone());
+                // Element::attachShadow (element.cc:7795-7821): an existing
+                // declarative root is emptied and reused; the returned root
+                // is never declarative afterwards.
+                let root = match document.ShadowRoot(target) {
+                    Some(_) => document.AttachShadowRootInternal(
+                        target,
+                        mode,
+                        mutation.bool_value,
+                        slot_assignment,
+                        false,
+                        false,
+                        None,
+                    ),
+                    None => {
+                        let root = document
+                            .AttachShadowRootWithSlotAssignment(target, mode, slot_assignment);
+                        document.SetShadowRootDelegatesFocus(root, mutation.bool_value);
+                        document
+                            .SetShadowReferenceTarget(root, mutation.reference_target.clone());
+                        root
+                    }
+                };
+                document.SetIsDeclarativeShadowRoot(root, false);
                 debug_assert_eq!(document.Node(root).Id(), mutation.child_node_id);
             }
             DOMMutationType::kSetShadowReferenceTarget => {

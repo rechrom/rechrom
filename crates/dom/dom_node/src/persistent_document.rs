@@ -105,6 +105,8 @@ pub use html_image_map::{DOMImageMapAreaShape, DOMImageMapContainer};
 mod html_select_shadow;
 pub use html_select_owner::{DOMSelectSourceFeatures, DOMSelectUAPartKind};
 mod html_details_owner;
+mod declarative_shadow_root;
+pub use declarative_shadow_root::DeclarativeShadowRootAllowState;
 mod popup_top_layer;
 use editing_node::DOMNodeClass;
 pub use editing_node::CanStartSelectionOverride;
@@ -1523,6 +1525,15 @@ pub struct PersistentDocument {
     shadow_roots_delegating_focus: HashSet<usize>,
     shadow_hosts: HashMap<usize, usize>,
     shadow_reference_targets: HashMap<usize, String>,
+    // cpp: shadow_root.h is_declarative_shadow_root_, serializable_,
+    // clonable_ (declarative_shadow_root.rs).
+    declarative_shadow_roots: HashSet<usize>,
+    serializable_shadow_roots: HashSet<usize>,
+    clonable_shadow_roots: HashSet<usize>,
+    // cpp: html_template_element.h override_insertion_target_.
+    template_override_insertion_targets: HashMap<usize, usize>,
+    // cpp: document.h declarative_shadow_root_allow_state_, per Document node.
+    declarative_shadow_root_allow_states: HashMap<u64, DeclarativeShadowRootAllowState>,
     explicitly_set_element_attributes: HashMap<(usize, String), usize>,
     shadow_root_reference_target_enabled: bool,
     select_source_features: DOMSelectSourceFeatures,
@@ -1813,6 +1824,11 @@ impl PersistentDocument {
             shadow_roots_delegating_focus: HashSet::new(),
             shadow_hosts: HashMap::new(),
             shadow_reference_targets: HashMap::new(),
+            declarative_shadow_roots: HashSet::new(),
+            serializable_shadow_roots: HashSet::new(),
+            clonable_shadow_roots: HashSet::new(),
+            template_override_insertion_targets: HashMap::new(),
+            declarative_shadow_root_allow_states: HashMap::new(),
             explicitly_set_element_attributes: HashMap::new(),
             // runtime_enabled_features.json5:5685-5687: stable.
             shadow_root_reference_target_enabled: true,
