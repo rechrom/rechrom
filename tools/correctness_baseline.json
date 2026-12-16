@@ -5,7 +5,7 @@
     "bbc-news": "interaction-diff",
     "bing": "interaction-diff",
     "books-toscrape": "pass",
-    "chrome-devtools": "interaction-diff",
+    "chrome-devtools": "layout-diff",
     "craigslist": "layout-diff",
     "crates-io-serde": "interaction-diff",
     "docs-rs-serde": "pass",
@@ -26,9 +26,9 @@
     "npr": "interaction-diff",
     "python-docs": "pixel-diff",
     "python-org": "layout-diff",
-    "rust-book": "layout-diff",
+    "rust-book": "pass",
     "rust-lang": "pass",
-    "sqlite": "pixel-diff",
+    "sqlite": "pass",
     "stackoverflow": "interaction-diff",
     "stripe": "interaction-diff",
     "todomvc": "pass",
@@ -36,7 +36,7 @@
     "vimeo": "interaction-diff",
     "w3c": "layout-diff",
     "weather-gov": "pixel-diff",
-    "wikipedia-browser": "interaction-diff",
+    "wikipedia-browser": "layout-diff",
     "wikipedia-portal": "pixel-diff"
   },
   "fixtures": {
@@ -110,7 +110,8 @@
     "w3c": "member logos are chosen at random per load (row height follows the logo aspect ratio)",
     "craigslist": "Edge reads the host touch digitizer (RDP); site branches on maxTouchPoints",
     "wikipedia-browser": "load-speed dependent: Vector search upgrade and same-URL reload are read before Rechrom finishes loading (Window bootstrap runs twice ~255 ms each, parse ~5 s vs Edge ~250 ms); navigation order matches Chromium",
-    "sqlite": "the page shuffles its four sponsor logos with Math.random() per load (different sizes); with the logos sorted all 205 element rects match Edge"
+    "sqlite": "the page shuffles its four sponsor logos with Math.random() per load (different sizes); with the logos sorted all 205 element rects match Edge",
+    "usa-gov": "scrollHeight alternates between 3235 and 3305 across runs in both Edge and Rechrom (load-dependent content); Rechrom has measured each value in different runs"
   },
   "flaky_fixtures": {
     "sticky": {
