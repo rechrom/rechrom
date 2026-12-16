@@ -477,7 +477,15 @@ impl Page {
         // PaintArtifactCompositor::DirectlyUpdate* needs a resident artifact
         // and no full paint-property update pending; otherwise
         // LocalFrameView::RemoveAllPendingUpdates (local_frame_view.cc:5527).
-        let direct_compositor_ready = !self.state.paint_resources_dirty.get()
+        // Blink executes the pending updates only after PrePaintTreeWalk::
+        // Walk visited every dirty object (pre_paint_tree_walk.cc:106-109),
+        // so a layout in the same update is still walked and painted. The
+        // direct update here replaces that walk and the paint, so it is
+        // admissible only while the resident Layout result is the one the
+        // last Paint walked: after a layout the ordinary walk and paint run
+        // (the animated values join them as ordinary property updates).
+        let direct_compositor_ready = !main_laid_out
+            && !self.state.paint_resources_dirty.get()
             && !self.state.paint_engine.borrow().AnimationTargetedNodes().is_empty()
             && self.state.widget.layer_tree.HasResidentPaintArtifact();
         if !direct_compositor_ready {
