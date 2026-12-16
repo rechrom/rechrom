@@ -191,13 +191,19 @@ impl ScriptNativeObject for RefCell<MessageEvent> {
         "MessageEvent"
     }
     fn VisitScriptValues(&self, visit: &mut dyn FnMut(Value)) {
+        // The wrapper store numbers trace slots in visiting order and the
+        // event is re-traced for each listener, so the fields fixed at
+        // construction come first and the per-world deserialized cache,
+        // which grows while listeners read `data`, comes last: a value never
+        // moves to another slot (moving would overwrite the strong edge of
+        // the value that held the slot, e.g. `source`).
         let event = self.borrow();
         if let MessageEventData::ScriptValue(Some(data)) = &event.data {
             visit(data.clone());
         }
+        event.source.iter().chain(event.ports.iter()).chain(event.user_activation.iter()).for_each(|value| visit(value.clone()));
         for (_, value) in event.deserialized.borrow().iter() {
             visit(value.clone());
         }
-        event.source.iter().chain(event.ports.iter()).chain(event.user_activation.iter()).for_each(|value| visit(value.clone()));
     }
 }
