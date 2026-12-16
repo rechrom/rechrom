@@ -111,15 +111,21 @@ struct RunningTransition {
     reversing_adjusted_start_value: String,
     reversing_shortening_factor: f64,
     timing: CSSTransitionTiming,
-    start_time: f64,
+    /// The CSSTransition's start time on the document timeline; None while
+    /// its play is pending (Animation::play leaves the start time unresolved
+    /// with a zero hold time until PendingAnimations::Update gives it the
+    /// frame's timeline time, animation.cc / pending_animations.cc).
+    start_time: Option<f64>,
     last_sample: Vec<CSSDeclaration>,
     /// TransitionEventDelegate::previous_phase_.
     previous_phase: Phase,
 }
 
 impl RunningTransition {
+    /// Animation::CurrentTimeInternal: the hold time (0) while the play is
+    /// pending, else the timeline time since the start time.
     fn LocalTime(&self, now: f64) -> f64 {
-        now - self.start_time
+        self.start_time.map_or(0.0, |start| now - start)
     }
 
     fn Phase(&self, local_time: f64) -> Phase {
@@ -243,11 +249,16 @@ impl CSSTransitions {
     /// The transition half of CSSAnimations::CalculateTransitionUpdate that
     /// reads the running transitions, then MaybeApplyPendingUpdate, for one
     /// style update's elements. `now` is the document timeline time in
-    /// seconds; new transitions start at it.
+    /// seconds. A new transition starts at `now` when the style update runs
+    /// inside the rendering update of the frame `now` belongs to (that
+    /// frame's PendingAnimations::Update starts it); otherwise (a style
+    /// update forced between frames) its play stays pending until the next
+    /// frame's timeline time (`ResolvePendingStartTimes`).
     pub(crate) fn ApplyUpdate(
         &mut self,
         elements: Vec<ElementCSSTransitionUpdate>,
         now: f64,
+        start_now: bool,
         next_effect_id: &mut u64,
         output: &mut AnimationOutput,
     ) {
@@ -391,7 +402,7 @@ impl CSSTransitions {
                         reversing_adjusted_start_value: transition.reversing_adjusted_start_value,
                         reversing_shortening_factor: transition.reversing_shortening_factor,
                         timing: transition.timing,
-                        start_time: now,
+                        start_time: start_now.then_some(now),
                         last_sample: Vec::new(),
                         previous_phase: Phase::None,
                     },
@@ -400,6 +411,15 @@ impl CSSTransitions {
         }
         trace.set("started", started as f64);
         trace.set("cancelled", cancelled_count as f64);
+    }
+
+    /// PendingAnimations::Update (pending_animations.cc) for the transitions
+    /// a style update between frames played: their start time is the
+    /// timeline time `now` of the first frame that renders them.
+    pub(crate) fn ResolvePendingStartTimes(&mut self, now: f64) {
+        for running in self.transitions.values_mut() {
+            running.start_time.get_or_insert(now);
+        }
     }
 
     /// One timeline update of every running transition at `now`: its sample

@@ -478,6 +478,22 @@ impl Page {
             drop(frames);
             let animation_done = profile.map(|start| start.elapsed());
             self.UpdateFrameAndStartVisibleDeferredImages()?;
+            // The end of the rendering update (LocalFrameView::
+            // UpdateLifecyclePhases after paint, PendingAnimations::Update):
+            // the CSS transitions this frame's style update played started
+            // at its timeline time; a style update forced before the next
+            // frame leaves the transitions it plays pending until then.
+            let frames = self.state.FrameTree().FramesInTreeOrder();
+            for frame in &frames {
+                if let Some(doc) = frame.CurrentDocument() {
+                    self.state.ApplyFrameAnimationMutation(
+                        frame,
+                        &doc,
+                        animation::AnimationMutation::RenderingUpdateFinished,
+                    );
+                }
+            }
+            drop(frames);
             let lifecycle_done = profile.map(|start| start.elapsed());
             {
                 let _trace = browser_tracing::span("lifecycle", "Page.UpdateCursor");

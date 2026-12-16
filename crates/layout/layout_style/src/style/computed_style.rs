@@ -394,6 +394,10 @@ impl ComputedStyle {
         self.DiffNeedsReshape(other, field_diff)
             || self.DiffNeedsFullLayoutAndPaintInvalidation(other, field_diff)
             || self.DiffNeedsFullLayoutDocumentIndependent(other, field_diff)
+            // computed_style.cc:771-777: an inset change of a positioned box
+            // is StyleDifference::SetNeedsPositionedLayout (the box moves).
+            || (field_diff & FieldDifference::kInset.bits() != 0
+                && self.GetPosition() != EPosition::kStatic)
     }
 
     // cpp: layoutng_style/style/computed_style.h:2786-2787

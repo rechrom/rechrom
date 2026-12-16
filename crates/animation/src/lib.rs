@@ -273,6 +273,12 @@ pub enum AnimationMutation {
     /// PendingAnimations::Update after paint: the pending play / pause
     /// tasks of script animations commit.
     UpdatePendingAnimations,
+    /// The end of the frame's rendering update (LocalFrameView::
+    /// UpdateLifecyclePhases after paint, where PendingAnimations::Update
+    /// starts the CSS transitions that update played at the frame's
+    /// timeline time). A style update after it runs between frames: the
+    /// transitions it plays stay pending until the next frame.
+    RenderingUpdateFinished,
 }
 
 #[derive(Clone)]
@@ -335,6 +341,9 @@ pub struct AnimationEngine {
     compositor: compositor_animations::CompositorAnimations,
     /// The CSS transitions of the document timeline (`css_transitions`).
     transitions: css_transitions::CSSTransitions,
+    /// A BeginFrame opened the rendering update `css_time` belongs to and
+    /// `RenderingUpdateFinished` has not closed it.
+    in_rendering_update: bool,
 }
 
 struct RetainedCSSAnimation {
@@ -370,6 +379,7 @@ impl Default for AnimationEngine {
             script: ScriptAnimations::default(),
             compositor: Default::default(),
             transitions: Default::default(),
+            in_rendering_update: false,
         }
     }
 }
@@ -414,6 +424,7 @@ impl AnimationEngine {
             self.transitions.ApplyUpdate(
                 transitions,
                 self.css_time,
+                self.in_rendering_update,
                 &mut self.next_css_effect_id,
                 &mut transition_output,
             );
@@ -821,8 +832,12 @@ impl AnimationEngine {
                 self.last_frame_time = Some(frame_time);
                 let origin = *self.css_timeline_origin.get_or_insert(frame_time);
                 self.css_time = frame_time.saturating_duration_since(origin).as_secs_f64();
+                self.in_rendering_update = true;
                 let mut output = self.SampleCSSAnimations();
-                // The CSS transitions of the same document timeline update.
+                // The CSS transitions of the same document timeline update;
+                // those a style update between frames played start with
+                // this frame (pending_animations.cc).
+                self.transitions.ResolvePendingStartTimes(self.css_time);
                 let mut transition_output = AnimationOutput::default();
                 if self.transitions.Sample(self.css_time, &mut transition_output) {
                     transition_output
@@ -876,6 +891,10 @@ impl AnimationEngine {
             AnimationMutation::UpdatePendingAnimations => {
                 self.script.UpdatePendingAnimations();
                 Ok(self.ScriptOutput())
+            }
+            AnimationMutation::RenderingUpdateFinished => {
+                self.in_rendering_update = false;
+                Ok(AnimationOutput::default())
             }
         }
     }
