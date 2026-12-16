@@ -239,6 +239,7 @@ impl DOMJavaScriptBindings {
             records,
             native_record_classes,
             token_lists: Default::default(),
+            svg_properties: Default::default(),
             validity_states: Default::default(),
             datasets: Default::default(),
             dataset_wrappers: Default::default(),

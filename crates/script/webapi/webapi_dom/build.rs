@@ -275,28 +275,19 @@ fn main() {
         // core/svg and core/mathml element interfaces: the
         // GlobalEventHandlers / DocumentAndElementEventHandlers attributes
         // (generated EventHandler attributes) and HTMLOrSVGOrMathMLElement's
-        // focus / blur (host: the Page's focus door).
+        // focus / blur (host: the Page's focus door). SVGElement.className
+        // is the element's SVGAnimatedString (`svg_element`).
         Binding {
             interface: "SVGElement",
-            native: &[],
+            native: &["className"],
             host: &["focus", "blur", "style", "dataset"],
         },
-        Binding {
-            interface: "SVGGraphicsElement",
-            native: &[],
-            host: &[],
-        },
-        // getTotalLength: Path::length through `NodeBindingHost` (the
-        // facade's port over the paint_skia value root, which an area may
-        // not name).
+        // getTotalLength / getPointAtLength: Path::length and
+        // Path::PointAtLength through `NodeBindingHost` (the facade's port
+        // over the paint_skia value root, which an area may not name).
         Binding {
             interface: "SVGGeometryElement",
-            native: &["getTotalLength"],
-            host: &[],
-        },
-        Binding {
-            interface: "SVGPathElement",
-            native: &[],
+            native: &["getTotalLength", "getPointAtLength"],
             host: &[],
         },
         Binding {
@@ -520,6 +511,106 @@ fn main() {
                 host: &[],
             },
         ]);
+    }
+    // core/svg (`svg_element`, `svg_types`): every SVG element interface
+    // SVGElementFactory creates (svg_tag_names.json5) with its abstract
+    // bases, so each SVG element's wrapper takes its own prototype chain;
+    // the animated properties already backed by the element's attributes
+    // (SVGURIReference.href, SVGAElement.target, SVGFitToViewBox.viewBox,
+    // the geometry SVGAnimatedLengths) and the SVG basic types they return
+    // (wrappers of the Window's store).
+    {
+        const SVG_ELEMENT_MEMBERS: &[(&str, &[&str])] = &[
+            ("SVGAElement", &["target", "href"]),
+            ("SVGSVGElement", &["x", "y", "width", "height", "viewBox"]),
+            ("SVGRectElement", &["x", "y", "width", "height", "rx", "ry"]),
+            ("SVGCircleElement", &["cx", "cy", "r"]),
+            ("SVGEllipseElement", &["cx", "cy", "rx", "ry"]),
+            ("SVGLineElement", &["x1", "y1", "x2", "y2"]),
+            ("SVGImageElement", &["x", "y", "width", "height", "href"]),
+            ("SVGUseElement", &["x", "y", "width", "height", "href"]),
+            ("SVGForeignObjectElement", &["x", "y", "width", "height"]),
+            ("SVGGradientElement", &["href"]),
+            ("SVGPatternElement", &["href", "viewBox"]),
+            ("SVGFilterElement", &["href"]),
+            ("SVGFEImageElement", &["href"]),
+            ("SVGTextPathElement", &["href"]),
+            ("SVGMPathElement", &["href"]),
+            ("SVGScriptElement", &["href"]),
+            ("SVGSymbolElement", &["viewBox"]),
+            ("SVGMarkerElement", &["viewBox"]),
+            ("SVGViewElement", &["viewBox"]),
+            ("SVGGraphicsElement", &[]),
+            ("SVGAnimationElement", &[]),
+            ("SVGComponentTransferFunctionElement", &[]),
+            ("SVGTextContentElement", &[]),
+            ("SVGTextPositioningElement", &[]),
+            ("SVGAnimateElement", &[]),
+            ("SVGAnimateMotionElement", &[]),
+            ("SVGAnimateTransformElement", &[]),
+            ("SVGSetElement", &[]),
+            ("SVGClipPathElement", &[]),
+            ("SVGDefsElement", &[]),
+            ("SVGDescElement", &[]),
+            ("SVGFEBlendElement", &[]),
+            ("SVGFEColorMatrixElement", &[]),
+            ("SVGFEComponentTransferElement", &[]),
+            ("SVGFECompositeElement", &[]),
+            ("SVGFEConvolveMatrixElement", &[]),
+            ("SVGFEDiffuseLightingElement", &[]),
+            ("SVGFEDisplacementMapElement", &[]),
+            ("SVGFEDistantLightElement", &[]),
+            ("SVGFEDropShadowElement", &[]),
+            ("SVGFEFloodElement", &[]),
+            ("SVGFEFuncAElement", &[]),
+            ("SVGFEFuncBElement", &[]),
+            ("SVGFEFuncGElement", &[]),
+            ("SVGFEFuncRElement", &[]),
+            ("SVGFEGaussianBlurElement", &[]),
+            ("SVGFEMergeElement", &[]),
+            ("SVGFEMergeNodeElement", &[]),
+            ("SVGFEMorphologyElement", &[]),
+            ("SVGFEOffsetElement", &[]),
+            ("SVGFEPointLightElement", &[]),
+            ("SVGFESpecularLightingElement", &[]),
+            ("SVGFESpotLightElement", &[]),
+            ("SVGFETileElement", &[]),
+            ("SVGFETurbulenceElement", &[]),
+            ("SVGGElement", &[]),
+            ("SVGLinearGradientElement", &[]),
+            ("SVGMaskElement", &[]),
+            ("SVGMetadataElement", &[]),
+            ("SVGPathElement", &[]),
+            ("SVGPolygonElement", &[]),
+            ("SVGPolylineElement", &[]),
+            ("SVGRadialGradientElement", &[]),
+            ("SVGStopElement", &[]),
+            ("SVGStyleElement", &[]),
+            ("SVGSwitchElement", &[]),
+            ("SVGTextElement", &[]),
+            ("SVGTitleElement", &[]),
+            ("SVGTSpanElement", &[]),
+            // svg_unit_types.idl: its constants only.
+            ("SVGUnitTypes", &[]),
+            // The SVG basic types (`svg_types`).
+            ("SVGAnimatedString", &["baseVal", "animVal"]),
+            ("SVGAnimatedLength", &["baseVal", "animVal"]),
+            ("SVGAnimatedRect", &["baseVal", "animVal"]),
+            (
+                "SVGLength",
+                &[
+                    "unitType", "value", "valueInSpecifiedUnits", "valueAsString",
+                    "newValueSpecifiedUnits", "convertToSpecifiedUnits",
+                ],
+            ),
+            ("SVGRect", &["x", "y", "width", "height"]),
+            ("SVGPoint", &["x", "y"]),
+        ];
+        bindings.extend(SVG_ELEMENT_MEMBERS.iter().map(|&(interface, native)| Binding {
+            interface,
+            native,
+            host: &[],
+        }));
     }
     webidl_codegen::GenerateBindings(&bindings);
 }

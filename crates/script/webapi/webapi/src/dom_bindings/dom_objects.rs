@@ -60,6 +60,7 @@ impl DOMJavaScriptBindings {
             token_lists: &self.token_lists,
             datasets: &self.datasets,
             dataset_wrappers: &self.dataset_wrappers,
+            svg_properties: &self.svg_properties,
         }
     }
 

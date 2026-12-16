@@ -82,6 +82,7 @@ pub struct SelectionOwner;
 /// interface a StaticRange implements).
 pub fn IsDOMObjectInterface(interface: &str) -> bool {
     DOM_OBJECT_INTERFACES.contains(&interface)
+        || crate::svg_types::SVG_TYPE_INTERFACES.contains(&interface)
         || matches!(interface, "NodeRange" | "AbstractRange" | "Node")
 }
 
@@ -173,6 +174,10 @@ pub struct DOMArea<'a, S> {
     /// named-property wrapper exists.
     pub datasets: &'a RefCell<HashMap<u64, Rc<DatasetDOMStringMap>>>,
     pub dataset_wrappers: &'a RefCell<HashSet<u64>>,
+    /// Each SVG element's animated properties by attribute ([SameObject]
+    /// className, href, viewBox, the SVGAnimatedLengths; Blink's
+    /// element-owned SVGAnimatedPropertyBase members, `svg_types`).
+    pub svg_properties: &'a RefCell<HashMap<(u64, &'static str), Rc<dyn Any>>>,
 }
 
 impl<'a, S: DOMObjectStore + ObserverHost> DOMArea<'a, S> {
@@ -350,6 +355,23 @@ impl<'a, S: DOMObjectStore + ObserverHost> DOMArea<'a, S> {
                     member,
                     arguments,
                 )
+            }
+            // The SVG basic types (`svg_types`): a base-value write is one
+            // setAttribute mutation on the property's element.
+            _ if crate::svg_types::SVG_TYPE_INTERFACES.contains(&interface) => {
+                let dom_operation = {
+                    let owner = self.document.borrow();
+                    crate::svg_types::DispatchSVGType(
+                        owner.GetDocument(),
+                        store,
+                        interface,
+                        receiver,
+                        operation,
+                        member,
+                        arguments,
+                    )
+                }?;
+                Some(crate::operations::Run(self.emit_mutation, dom_operation))
             }
             "Selection" => {
                 let Some(host) = selection.cloned() else {
@@ -796,6 +818,36 @@ impl<'a, S: DOMObjectStore + ObserverHost> DOMArea<'a, S> {
             return Some(unhandled());
         }
         Some(result)
+    }
+
+    // ---- SVG animated properties (core/svg) ----
+
+    /// Element `element`'s animated property `kind` over `attribute`
+    /// ([SameObject]: the element owns it, svg_element.h), a wrapper of
+    /// this store.
+    pub fn SVGAnimatedProperty(
+        &self,
+        element: u64,
+        attribute: &'static str,
+        kind: crate::svg_types::SVGAnimatedPropertyKind,
+    ) -> HostResult {
+        if self.node(element).is_none() {
+            return type_error("Illegal invocation");
+        }
+        let object = self
+            .svg_properties
+            .borrow_mut()
+            .entry((element, attribute))
+            .or_insert_with(|| crate::svg_types::CreateAnimatedProperty(element, attribute, kind))
+            .clone();
+        let store: &S = self.store;
+        value(HostValue::Object(DOMWrapperStore::Wrap(store, kind.InterfaceName(), object)))
+    }
+
+    /// SVGPointTearOff::CreateDetached: a new SVGPoint of this store.
+    pub fn CreateSVGPoint(&self, x: f32, y: f32) -> HostResult {
+        let store: &S = self.store;
+        value(HostValue::Object(crate::svg_types::CreateDetachedPoint(store, x, y)))
     }
 
     // ---- DOMStringMap (dataset_dom_string_map.cc) ----

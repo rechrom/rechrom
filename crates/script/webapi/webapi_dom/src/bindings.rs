@@ -73,17 +73,11 @@ pub fn Implements(interface: &str, document: &Document, index: usize) -> bool {
         "ShadowRoot" => document.ShadowHost(index).is_some(),
         "Document" => node.Type() == DOMNodeType::kDocument,
         // core/svg: every SVG-namespace element is an SVGElement; the
-        // graphics and geometry interfaces by tag (svg_tag_names.json5's
-        // interfaces).
-        "SVGElement" => IsElementIn(node, DOMNamespace::kSVG),
-        "SVGGraphicsElement" => {
-            IsElementIn(node, DOMNamespace::kSVG)
-                && (SVG_GEOMETRY.contains(&node.Name()) || SVG_GRAPHICS.contains(&node.Name()))
+        // other element interfaces by the class SVGElementFactory creates
+        // for its tag (svg_tag_names.json5) and their inheritance.
+        _ if crate::svg_element::IsSVGElementInterface(interface) => {
+            crate::svg_element::Implements(document, index, interface)
         }
-        "SVGGeometryElement" => {
-            IsElementIn(node, DOMNamespace::kSVG) && SVG_GEOMETRY.contains(&node.Name())
-        }
-        "SVGPathElement" => IsElementIn(node, DOMNamespace::kSVG) && node.Name() == "path",
         // core/mathml: every MathML-namespace element.
         "MathMLElement" => IsElementIn(node, DOMNamespace::kMathML),
         _ => false,
@@ -93,13 +87,6 @@ pub fn Implements(interface: &str, document: &Document, index: usize) -> bool {
 fn IsElementIn(node: &dom::persistent_document::DOMNode, namespace: DOMNamespace) -> bool {
     node.Type() == DOMNodeType::kElement && node.Namespace() == namespace
 }
-
-/// The SVGGeometryElement tags (svg_tag_names.json5).
-const SVG_GEOMETRY: &[&str] = &["circle", "ellipse", "line", "path", "polygon", "polyline", "rect"];
-/// The other SVGGraphicsElement tags.
-const SVG_GRAPHICS: &[&str] = &[
-    "a", "foreignObject", "g", "image", "svg", "switch", "text", "textPath", "tspan", "use",
-];
 
 /// A generated node member's answer, finished by the facade once its
 /// document borrow is released.
@@ -184,8 +171,15 @@ pub fn Dispatch(
         "DocumentFragment" => DispatchDocumentFragment(&mut binding, operation, member, arguments),
         "Document" => DispatchDocument(&mut binding, operation, member, arguments),
         "ShadowRoot" => DispatchShadowRoot(&mut binding, operation, member, arguments),
-        "SVGGeometryElement" => {
-            DispatchSVGGeometryElement(&mut binding, operation, member, arguments)
+        // core/svg element interfaces (`svg_element`).
+        _ if crate::svg_element::IsSVGElementInterface(interface) => {
+            crate::svg_element::DispatchSVGElementInterface(
+                &mut binding,
+                interface,
+                operation,
+                member,
+                arguments,
+            )
         }
         _ => None,
     };
@@ -263,10 +257,7 @@ pub fn WrapperInterfaceName(
         DOMNodeType::kDocument => "Document",
         DOMNodeType::kElement => match node.Namespace() {
             DOMNamespace::kHTML => html_interface(node.Name()),
-            DOMNamespace::kSVG => match node.Name() {
-                "path" => "SVGPathElement",
-                _ => "SVGElement",
-            },
+            DOMNamespace::kSVG => crate::svg_element::SVGInterfaceName(node.Name()),
             DOMNamespace::kMathML => "MathMLElement",
             DOMNamespace::kNone => "Element",
         },
