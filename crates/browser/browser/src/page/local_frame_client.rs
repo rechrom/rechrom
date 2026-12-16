@@ -726,9 +726,30 @@ impl FrameTree {
                 || loader.IsLoading()
                 || loader.Query().HasCommittedDocument();
             if active {
-                loader.RunTaskTurn(milliseconds, |pipeline, limit| {
+                let result = loader.RunTaskTurn(milliseconds, |pipeline, limit| {
                     script_runner::DocumentPipeline::PumpModuleScripts(pipeline, limit)
-                })?;
+                });
+                if let Err(error) = result {
+                    // A child frame's failed load is that frame's, never the
+                    // Page's: DocumentLoader::LoadFailed / FrameLoader::
+                    // DidFailNavigation (document_loader.cc,
+                    // frame_loader.cc) stop only this frame's loaders and
+                    // report through its LocalFrameClient, and the browser
+                    // commits an error page into that frame alone. A
+                    // navigation failure is already recorded and reported by
+                    // the FrameLoader (RecordFailure); any other failure of
+                    // the turn stops the frame's loading here.
+                    browser_tracing::instant_with_text(
+                        "navigation",
+                        "ChildFrameLoadFailed",
+                        &error.to_string(),
+                        &[],
+                    );
+                    if loader.HasProvisionalNavigation() || loader.IsLoading() {
+                        loader.StopAllLoaders();
+                        frame.Client().WebClient().borrow_mut().DidFail(&error.to_string());
+                    }
+                }
             }
             if let Some(window) = frame.DomWindow() {
                 window.RunTaskTurn(milliseconds);
