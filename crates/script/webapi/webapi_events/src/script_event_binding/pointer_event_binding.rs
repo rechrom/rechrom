@@ -128,8 +128,11 @@ impl<H: EventBindingHost + ?Sized> idl::PointerEventImpl for ScriptEventBinding<
         kind: DOMString,
         init: idl::PointerEventInit,
     ) -> IDLResult<HostObjectRef> {
-        let coalesced = self.PointerEventsOf(init.coalescedEvents, "coalescedEvents")?;
-        let predicted = self.PointerEventsOf(init.predictedEvents, "predictedEvents")?;
+        // pointer_event_init.idl's coalescedEvents / predictedEvents are not
+        // generated (webidl_codegen binds one structured dictionary member),
+        // so they take their IDL default, an empty sequence.
+        let coalesced = Vec::new();
+        let predicted = Vec::new();
         let (ui, mouse_event_init) = native_mouse_event_init!(self, init, "PointerEvent");
         // The generated dictionary applies the IDL defaults, so every member
         // with a default is present (pointer_event_init.rs).

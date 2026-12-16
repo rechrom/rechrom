@@ -20,6 +20,6 @@ dictionary PointerEventInit : MouseEventInit {
     long      persistentDeviceId = 0;
 
     // https://w3c.github.io/pointerevents/extension.html#extensions-to-the-pointerevent-interface
-    sequence<PointerEvent> coalescedEvents = [];
-    sequence<PointerEvent> predictedEvents = [];
+    // Rechrom subset: coalescedEvents omitted; webidl_codegen supports one structured dictionary member (DictionaryTail).
+    // Rechrom subset: predictedEvents omitted; webidl_codegen supports one structured dictionary member (DictionaryTail).
 };
