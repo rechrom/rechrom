@@ -78,7 +78,7 @@ pub(super) fn metric(node: &LayoutNode<'_>, metric: LayoutMetric) -> Option<f64>
             AdjustedPositionRelativeTo(
                 node.object,
                 inline.FirstLineBoxTopLeft(),
-                OffsetParent(node.object),
+                OffsetParent(node.object, None),
             )
         };
         return match metric {
@@ -182,12 +182,12 @@ pub(super) fn metric(node: &LayoutNode<'_>, metric: LayoutMetric) -> Option<f64>
         // LayoutBox::OffsetLeft/Top (layout_box.cc): PhysicalLocation
         // adjusted to the offsetParent (HTMLElement::offsetTopForBinding).
         OffsetLeft => integer(
-            AdjustedPositionRelativeTo(node.object, box_.PhysicalLocation(), OffsetParent(node.object))
+            AdjustedPositionRelativeTo(node.object, box_.PhysicalLocation(), OffsetParent(node.object, None))
                 .left
                 .ToDouble(),
         ),
         OffsetTop => integer(
-            AdjustedPositionRelativeTo(node.object, box_.PhysicalLocation(), OffsetParent(node.object))
+            AdjustedPositionRelativeTo(node.object, box_.PhysicalLocation(), OffsetParent(node.object, None))
                 .top
                 .ToDouble(),
         ),
@@ -277,40 +277,118 @@ fn offset_bounds(box_: &LayoutBox) -> PhysicalRect {
     bounds
 }
 
-/// LayoutObject::OffsetParent (layout_object.cc:4780-4842) without a
-/// closed-shadow `base`: the layout object of the offsetParent element, None
-/// when the walk ends on a non-element (the Document) or runs out.
-fn OffsetParent(object: &LayoutObject) -> Option<&LayoutObject> {
+/// The TreeScope of `node` as its shadow root's index, None for the
+/// Document's own scope (Node::GetTreeScope).
+fn TreeScopeOf(node: dom_node::LiveNode<'_>) -> Option<usize> {
+    node.GetDocument().ContainingShadowRoot(node.Index())
+}
+
+/// Node::GetAncestorTreeScopes (node.cc): `base`'s TreeScope and each
+/// ParentTreeScope (a shadow root's host's scope) up to the Document's.
+fn AncestorTreeScopes(base: dom_node::LiveNode<'_>) -> Vec<Option<usize>> {
+    let document = base.GetDocument();
+    let mut scopes = Vec::new();
+    let mut scope = TreeScopeOf(base);
+    loop {
+        scopes.push(scope);
+        let Some(host) = scope.and_then(|root| document.ShadowHost(root)) else {
+            break;
+        };
+        scope = document.ContainingShadowRoot(host);
+    }
+    scopes
+}
+
+/// LayoutObject::OffsetParent (layout_object.cc:4780-4842): the layout
+/// object of the offsetParent element, None when the walk ends on a
+/// non-element (the Document) or runs out. With `base`
+/// (HTMLElement::unclosedOffsetParent) an ancestor whose node is closed
+/// shadow hidden from `base` is skipped, only switching the fixed-position
+/// mode; without it (Element::OffsetParent, the offsetTop/Left walk) every
+/// ancestor counts.
+fn OffsetParent<'a>(
+    object: &'a LayoutObject,
+    base: Option<dom_node::LiveNode<'_>>,
+) -> Option<&'a LayoutObject> {
+    // Spec: https://drafts.csswg.org/cssom-view-1/#dom-htmlelement-offsetparent
     if object.IsDocumentElement() || object.IsBody() {
         return None;
     }
     let mut in_position_fixed = object.IsFixedPositioned();
+    let ancestor_tree_scopes = base.map(AncestorTreeScopes);
     let effective_zoom = object.StyleRef().EffectiveZoom();
+    // The last ancestor with a node (Blink's `node`), whose node the walk
+    // answers once it stops or runs out.
+    let mut last: Option<&'a LayoutObject> = None;
     let mut ancestor = object.Parent();
     while let Some(current) = unsafe { ancestor.as_ref() } {
         ancestor = current.Parent();
         let Some(node) = current.GetNode() else {
             continue;
         };
-        let found = if in_position_fixed {
-            current.CanContainFixedPositionObjects()
+        last = Some(current);
+        // If |base| was provided, then we should not return an Element
+        // which is closed shadow hidden from |base|. If we keep going up the
+        // flat tree, then we will eventually get to a node which is not
+        // closed shadow hidden from |base|.
+        // https://github.com/w3c/csswg-drafts/issues/159
+        if ancestor_tree_scopes
+            .as_ref()
+            .is_some_and(|scopes| !scopes.contains(&TreeScopeOf(node)))
+        {
+            // If a fixed position containing block is found within the
+            // shadow tree, we should treat it as exiting the fixed position
+            // mode.
+            if current.CanContainFixedPositionObjects() {
+                in_position_fixed = false;
+            } else if current.IsFixedPositioned() {
+                in_position_fixed = true;
+            }
+            continue;
+        }
+        if in_position_fixed {
+            // If the computed value of the position property of ancestor is
+            // fixed, and no ancestor establishes a fixed position containing
+            // block, terminate this algorithm and return null.
+            if current.CanContainFixedPositionObjects() {
+                break;
+            }
         } else {
-            current.CanContainAbsolutePositionObjects()
-                || node.IsHTMLBodyElement()
-                || (!object.IsPositioned()
-                    && (node.IsHTMLElement("table")
-                        || node.IsHTMLElement("td")
-                        || node.IsHTMLElement("th")))
-        };
+            if current.CanContainAbsolutePositionObjects() {
+                break;
+            }
+            if node.IsHTMLBodyElement() {
+                break;
+            }
+            if !object.IsPositioned()
+                && (node.IsHTMLElement("table")
+                    || node.IsHTMLElement("td")
+                    || node.IsHTMLElement("th"))
+            {
+                break;
+            }
+        }
         // Webkit specific extension where offsetParent stops at zoom level
         // changes.
-        if found || effective_zoom != current.StyleRef().EffectiveZoom() {
-            // DynamicTo<Element>(node): the LayoutView's Document is none.
-            return node.IsElementNode().then_some(current);
+        if effective_zoom != current.StyleRef().EffectiveZoom() {
+            break;
         }
         in_position_fixed |= current.IsFixedPositioned();
     }
-    None
+    // DynamicTo<Element>(node): the LayoutView's Document is none.
+    last.filter(|current| current.GetNode().is_some_and(|node| node.IsElementNode()))
+}
+
+/// HTMLElement::unclosedOffsetParent (html_element.cc:4378-4387) after its
+/// UpdateStyleAndLayoutForNode: LayoutObject::OffsetParent(this), the
+/// element's node id.
+pub(super) fn offset_parent(node: &LayoutNode<'_>) -> Option<u64> {
+    let _scope = LayoutPassScope::new(
+        &node.output.engine.algorithms_,
+        &node.output.engine.objects_,
+    );
+    let base = node.object.GetNode();
+    OffsetParent(node.object, base)?.GetNode().map(|parent| parent.Id())
 }
 
 /// LayoutBoxModelObject::AdjustedPositionRelativeTo

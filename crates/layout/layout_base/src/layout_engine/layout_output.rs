@@ -2841,6 +2841,11 @@ impl<'a> LayoutNode<'a> {
     pub fn Metric(&self, metric: LayoutMetric) -> Option<f64> {
         layout_fragment_layout_metrics::metric(self, metric)
     }
+    /// HTMLElement::offsetParent (unclosedOffsetParent): the node id of
+    /// LayoutObject::OffsetParent(this), None for null.
+    pub fn OffsetParent(&self) -> Option<u64> {
+        layout_fragment_layout_metrics::offset_parent(self)
+    }
 }
 
 /// Minimal source Layout facts consumed by sequential focus navigation.
