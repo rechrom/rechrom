@@ -101,6 +101,36 @@ pub trait NodeBindingHost {
     fn Selection(&self) -> HostResult {
         webapi_bindings::host_result::type_error("Illegal invocation")
     }
+    /// Path::PointAtLength (platform/geometry/path.cc) of parsed SVG path
+    /// data, over the platform path value service; `None` for invalid
+    /// geometry. The default is the host without that service.
+    fn PathPointAtLength(
+        &self,
+        path: &dom::svg_path_parser::ParsedSVGPath,
+        length: f32,
+    ) -> Option<(f32, f32)> {
+        let _ = (path, length);
+        None
+    }
+    /// An SVG element's animated property (svg_element.h: the element owns
+    /// its SVGAnimatedPropertyBase objects, so each is the same object on
+    /// every read): element `element`'s property `kind` over `attribute`,
+    /// a wrapper of the Window's store (`svg_types`).
+    fn SVGAnimatedProperty(
+        &self,
+        element: u64,
+        attribute: &'static str,
+        kind: crate::svg_types::SVGAnimatedPropertyKind,
+    ) -> HostResult {
+        let _ = (element, attribute, kind);
+        webapi_bindings::host_result::type_error("Illegal invocation")
+    }
+    /// SVGPointTearOff::CreateDetached (svg_point_tear_off.cc): a new
+    /// SVGPoint wrapper of the Window's store.
+    fn CreateSVGPoint(&self, x: f32, y: f32) -> HostResult {
+        let _ = (x, y);
+        webapi_bindings::host_result::type_error("Illegal invocation")
+    }
     /// Element's Attr node members (element.cc getAttributeNode /
     /// setAttributeNode / removeAttributeNode): the element's Attr nodes
     /// live in the Window's store (`named_node_map::AttrNodes`, held by the
@@ -2188,5 +2218,41 @@ impl SVGGeometryElementImpl for NodeBinding<'_> {
         self.host
             .PathLength(&parsed)
             .ok_or_else(|| IDLException::TypeError("invalid SVG path geometry".into()))
+    }
+
+    // SVGGeometryElement::getPointAtLength (svg_geometry_element.cc:
+    // 244-276): an empty path throws InvalidStateError; the distance is
+    // clamped to [0, Path::length()], then Path::PointAtLength gives the
+    // detached SVGPoint. As getTotalLength, only the path element's
+    // geometry is answered.
+    fn getPointAtLength(&mut self, distance: f32) -> IDLResult<HostObjectRef> {
+        let node = self.Node();
+        if node.Name() != "path" {
+            return Err(IDLException::TypeError("host method is not installed".into()));
+        }
+        let parsed = node
+            .FindAttribute("d")
+            .and_then(|attribute| dom::svg_path_parser::ParseSVGPathDefault(&attribute.value))
+            .filter(|parsed| !parsed.commands.is_empty());
+        let Some(parsed) = parsed else {
+            return Err(IDLException::DOM("InvalidStateError", "The element's path is empty."));
+        };
+        let length = if distance < 0.0 {
+            0.0
+        } else {
+            let total = self
+                .host
+                .PathLength(&parsed)
+                .ok_or_else(|| IDLException::TypeError("invalid SVG path geometry".into()))?;
+            distance.min(total)
+        };
+        let (x, y) = self
+            .host
+            .PathPointAtLength(&parsed, length)
+            .ok_or_else(|| IDLException::TypeError("invalid SVG path geometry".into()))?;
+        match FromHostResult(self.host.CreateSVGPoint(x, y))? {
+            HostValue::Object(point) => Ok(point),
+            _ => Err(IDLException::TypeError("Illegal invocation".into())),
+        }
     }
 }

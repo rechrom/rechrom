@@ -50,6 +50,8 @@ pub mod mutation_observer_binding;
 pub mod selection_binding;
 pub mod shadow_root_binding;
 pub mod static_range;
+pub mod svg_element;
+pub mod svg_types;
 pub mod traversal;
 pub mod wrappers;
 

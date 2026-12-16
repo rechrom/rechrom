@@ -30,11 +30,13 @@
 
 // Rechrom: copied from Chromium third_party/blink/renderer/
 // core/svg/svg_geometry_element.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
-// Only the members Rechrom binds are kept (webapi_dom build.rs); the
-// file's other members are not exposed yet.
+// Only the members Rechrom binds are kept (webapi_dom build.rs) with
+// the interface's constants; the file's other members are not exposed yet.
 
 // https://svgwg.org/svg2-draft/types.html#InterfaceSVGGeometryElement
+
 [Exposed=Window]
 interface SVGGeometryElement : SVGGraphicsElement {
     [Measure, RaisesException] float getTotalLength();
+    [Measure, RaisesException] SVGPoint getPointAtLength(float distance);
 };

@@ -28,6 +28,33 @@ impl webapi_dom::bindings::NodeBindingHost for DOMJavaScriptBindings {
         paint_skia::path::PathLength(&path.commands)
     }
 
+    /// SVGGeometryElement::getPointAtLength (svg_geometry_element.cc) ->
+    /// Path::PointAtLength (platform/geometry/path.cc) over the same path
+    /// value service.
+    fn PathPointAtLength(
+        &self,
+        path: &dom::svg_path_parser::ParsedSVGPath,
+        length: f32,
+    ) -> Option<(f32, f32)> {
+        paint_skia::path::PathPointAtLength(&path.commands, length)
+    }
+
+    /// An SVG element's animated property object (`dom_objects`,
+    /// `webapi_dom::svg_types`).
+    fn SVGAnimatedProperty(
+        &self,
+        element: HostObjectId,
+        attribute: &'static str,
+        kind: webapi_dom::svg_types::SVGAnimatedPropertyKind,
+    ) -> HostResult {
+        self.DOMArea().SVGAnimatedProperty(element, attribute, kind)
+    }
+
+    /// SVGPointTearOff::CreateDetached in the Window's store.
+    fn CreateSVGPoint(&self, x: f32, y: f32) -> HostResult {
+        self.DOMArea().CreateSVGPoint(x, y)
+    }
+
     /// ContainerNode::QuerySelectorAll (container_node.cc): SelectorQuery
     /// lives in the CSS area (Blink core/css); the static NodeList wrapper
     /// is the facade's collection table.

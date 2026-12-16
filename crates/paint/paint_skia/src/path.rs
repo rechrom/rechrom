@@ -95,8 +95,64 @@ pub fn FromPaintPath(path: &PaintPath) -> SkPath {
 /// path data commands. `None` when the commands hold a conic, which SVG path
 /// data never produces (the bindings report a TypeError for it).
 pub fn PathLength(commands: &[paint_input_types::layout_input::PaintPathCommand]) -> Option<f32> {
+    use skia::src::core::SkContourMeasure::SkContourMeasureIter;
+    let path = SVGPathCommandsToSkPath(commands)?;
+    let mut contours = SkContourMeasureIter::new(&path, false, 1.0);
+    let mut length = 0.0_f32;
+    loop {
+        let contour = contours.next();
+        if !contour.is_some() {
+            break;
+        }
+        length += contour.length();
+    }
+    Some(length)
+}
+
+/// Blink `Path::PointAtLength()` (platform/geometry/path.cc
+/// PointAndNormalAtLength over CalculatePointAndNormalOnPath): walk the
+/// contours with Skia contour measurement (forceClosed false) to the one
+/// that holds `length` and take its position there; past every contour,
+/// the path's first point. `SVGGeometryElement::getPointAtLength`
+/// (core/svg/svg_geometry_element.cc) reaches it through the WebAPI
+/// bindings with the clamped distance. `None` as `PathLength`.
+pub fn PathPointAtLength(
+    commands: &[paint_input_types::layout_input::PaintPathCommand],
+    length: f32,
+) -> Option<(f32, f32)> {
+    use skia::src::core::{SkContourMeasure::SkContourMeasureIter, SkPoint::SkPoint};
+    let path = SVGPathCommandsToSkPath(commands)?;
+    let mut contours = SkContourMeasureIter::new(&path, false, 1.0);
+    let mut contour_start = 0.0_f32;
+    loop {
+        let contour = contours.next();
+        if !contour.is_some() {
+            break;
+        }
+        let contour_end = contour_start + contour.length();
+        if length <= contour_end {
+            let mut position = SkPoint::default();
+            let mut tangent = SkPoint::default();
+            if contour.getPosTan(length - contour_start, Some(&mut position), Some(&mut tangent)) {
+                return Some((position.fX, position.fY));
+            }
+        }
+        contour_start = contour_end;
+    }
+    if path.countPoints() == 0 {
+        return Some((0.0, 0.0));
+    }
+    let first = path.getPoint(0);
+    Some((first.fX, first.fY))
+}
+
+/// The SkPath of parsed SVG path data commands; `None` when they hold a
+/// conic, which SVG path data never produces.
+fn SVGPathCommandsToSkPath(
+    commands: &[paint_input_types::layout_input::PaintPathCommand],
+) -> Option<SkPath> {
     use paint_input_types::layout_input::PaintPathVerb;
-    use skia::src::core::{SkContourMeasure::SkContourMeasureIter, SkPathBuilder::SkPathBuilder};
+    use skia::src::core::SkPathBuilder::SkPathBuilder;
     let mut path = SkPathBuilder::default();
     for command in commands {
         match command.verb {
@@ -130,15 +186,5 @@ pub fn PathLength(commands: &[paint_input_types::layout_input::PaintPathCommand]
             PaintPathVerb::kConicTo => return None,
         }
     }
-    let path = path.detach(None);
-    let mut contours = SkContourMeasureIter::new(&path, false, 1.0);
-    let mut length = 0.0_f32;
-    loop {
-        let contour = contours.next();
-        if !contour.is_some() {
-            break;
-        }
-        length += contour.length();
-    }
-    Some(length)
+    Some(path.detach(None))
 }
