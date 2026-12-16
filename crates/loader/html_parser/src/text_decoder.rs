@@ -1,24 +1,52 @@
-//! Incremental text decoding for the document parser's byte input boundary.
-//! Preserve the supported encodings of the existing complete-response path.
+//! Incremental text decoding for the document parser's byte input boundary
+//! (Blink TextResourceDecoder over WTF::TextCodecUTF8 / TextCodecLatin1).
+//! Decoding never fails on bytes: an invalid sequence becomes U+FFFD
+//! (text_codec_utf8.cc, `HandleError` with kReplacementCharacter), and an
+//! unknown encoding label falls back to the default encoding, as
+//! TextResourceDecoder does for an invalid WTF::TextEncoding.
 use std::io;
 pub(crate) struct TextDecoder {
     windows1252: bool,
     prefix_checked: bool,
     pending: Vec<u8>,
 }
+
+/// The WHATWG Encoding Standard labels of windows-1252
+/// (TextCodecLatin1::RegisterEncodingNames, text_codec_latin1.cc).
+pub(crate) fn IsWindows1252Label(label: &str) -> bool {
+    matches!(
+        label,
+        "ansi_x3.4-1968"
+            | "ascii"
+            | "cp1252"
+            | "cp819"
+            | "csisolatin1"
+            | "ibm819"
+            | "iso-8859-1"
+            | "iso-ir-100"
+            | "iso8859-1"
+            | "iso88591"
+            | "iso_8859-1"
+            | "iso_8859-1:1987"
+            | "l1"
+            | "latin1"
+            | "latin-1"
+            | "us-ascii"
+            | "windows-1252"
+            | "x-cp1252"
+    )
+}
+
 impl TextDecoder {
     pub(crate) fn new(label: &str) -> io::Result<Self> {
-        let label = label.trim().to_ascii_lowercase();
-        let windows1252 = matches!(
-            label.as_str(),
-            "iso-8859-1" | "latin1" | "latin-1" | "windows-1252" | "cp1252" | "us-ascii"
-        );
-        if !windows1252 && !matches!(label.as_str(), "" | "utf-8" | "utf8") {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("unsupported text encoding: {label}"),
-            ));
-        }
+        let label = label
+            .trim()
+            .trim_matches(|c| c == '"' || c == '\'')
+            .to_ascii_lowercase();
+        // An unsupported or unknown label is not a navigation failure: the
+        // decoder keeps the default encoding (TextResourceDecoder's
+        // DefaultEncoding when the response's TextEncoding is invalid).
+        let windows1252 = IsWindows1252Label(&label);
         Ok(Self {
             windows1252,
             prefix_checked: windows1252,
@@ -63,21 +91,41 @@ impl TextDecoder {
             }
             self.prefix_checked = true;
         }
-        match std::str::from_utf8(&self.pending) {
-            Ok(text) => {
-                let result = text.to_owned();
-                self.pending.clear();
-                Ok(result)
+        // TextCodecUTF8::Decode: each maximal invalid subpart becomes one
+        // U+FFFD; an incomplete trailing sequence waits for more bytes, and
+        // at the end of the data it is replaced too.
+        let mut decoded = String::with_capacity(self.pending.len());
+        let mut rest: &[u8] = &self.pending;
+        loop {
+            match std::str::from_utf8(rest) {
+                Ok(text) => {
+                    decoded.push_str(text);
+                    rest = &[];
+                    break;
+                }
+                Err(error) => {
+                    let (valid, after) = rest.split_at(error.valid_up_to());
+                    decoded.push_str(std::str::from_utf8(valid).unwrap());
+                    match error.error_len() {
+                        Some(length) => {
+                            decoded.push('\u{FFFD}');
+                            rest = &after[length..];
+                        }
+                        None if eof => {
+                            decoded.push('\u{FFFD}');
+                            rest = &[];
+                            break;
+                        }
+                        None => {
+                            rest = after;
+                            break;
+                        }
+                    }
+                }
             }
-            Err(error) if error.error_len().is_none() && !eof => {
-                let end = error.valid_up_to();
-                let result = std::str::from_utf8(&self.pending[..end])
-                    .unwrap()
-                    .to_owned();
-                self.pending.drain(..end);
-                Ok(result)
-            }
-            Err(error) => Err(io::Error::new(io::ErrorKind::InvalidData, error)),
         }
+        let consumed = self.pending.len() - rest.len();
+        self.pending.drain(..consumed);
+        Ok(decoded)
     }
 }

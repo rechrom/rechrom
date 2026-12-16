@@ -1037,7 +1037,10 @@ pub(crate) async fn fetch_response(
                     return Err(protocol_error("HTTP redirect limit exceeded"));
                 }
                 let next = url
-                    .join(location.to_str().map_err(protocol_error)?)
+                    // HttpResponseHeaders::IsRedirect hands the raw Location
+                    // bytes to GURL, which reads them as UTF-8 (an invalid
+                    // sequence is canonicalized, never a failed redirect).
+                    .join(&String::from_utf8_lossy(location.as_bytes()))
                     .map_err(protocol_error)?;
                 http_url(next.as_str())?;
                 if let Some(fetch) = &request.fetch {

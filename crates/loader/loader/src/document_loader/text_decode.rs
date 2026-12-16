@@ -25,25 +25,49 @@ fn DecodeWindows1252(bytes: &[u8]) -> String {
     decoded
 }
 
+/// The WHATWG Encoding Standard labels of windows-1252
+/// (TextCodecLatin1::RegisterEncodingNames, text_codec_latin1.cc).
+fn IsWindows1252Label(label: &str) -> bool {
+    matches!(
+        label,
+        "ansi_x3.4-1968"
+            | "ascii"
+            | "cp1252"
+            | "cp819"
+            | "csisolatin1"
+            | "ibm819"
+            | "iso-8859-1"
+            | "iso-ir-100"
+            | "iso8859-1"
+            | "iso88591"
+            | "iso_8859-1"
+            | "iso_8859-1:1987"
+            | "l1"
+            | "latin1"
+            | "latin-1"
+            | "us-ascii"
+            | "windows-1252"
+            | "x-cp1252"
+    )
+}
+
 // cpp: browser/browser.cc:221-238
+/// TextResourceDecoder::Decode of a complete subresource body (style
+/// sheets, classic and module scripts). Decoding never fails on bytes: a
+/// UTF-8 BOM selects UTF-8 (TextResourceDecoder::CheckForBOM), an invalid
+/// sequence becomes U+FFFD (TextCodecUTF8 kReplacementCharacter), and an
+/// unknown or unsupported charset falls back to the default UTF-8 decoding
+/// (an invalid WTF::TextEncoding keeps the decoder's default).
 pub fn DecodeText(response: &URLResponse) -> io::Result<String> {
-    let encoding = response.text_encoding.to_ascii_lowercase();
-    if matches!(
-        encoding.as_str(),
-        "iso-8859-1" | "latin1" | "latin-1" | "windows-1252" | "cp1252" | "us-ascii"
-    ) {
+    let bom = response.body.starts_with(&[0xef, 0xbb, 0xbf]);
+    let encoding = response
+        .text_encoding
+        .trim()
+        .trim_matches(|c| c == '"' || c == '\'')
+        .to_ascii_lowercase();
+    if !bom && IsWindows1252Label(&encoding) {
         return Ok(DecodeWindows1252(&response.body));
     }
-    if !encoding.is_empty() && encoding != "utf-8" && encoding != "utf8" {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("unsupported text encoding: {}", response.text_encoding),
-        ));
-    }
-    let offset = usize::from(response.body.starts_with(&[0xef, 0xbb, 0xbf])) * 3;
-    if offset == response.body.len() {
-        return Ok(String::new());
-    }
-    String::from_utf8(response.body[offset..].to_vec())
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+    let offset = usize::from(bom) * 3;
+    Ok(String::from_utf8_lossy(&response.body[offset..]).into_owned())
 }
