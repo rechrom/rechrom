@@ -22,6 +22,11 @@ use javascript::javascript_runtime::{HostObjectId, JavaScriptHostRuntime};
 /// element; `None` when the element is unknown.
 pub type ReadInnerText = Box<dyn FnMut(dom::Element) -> Option<Vec<u16>>>;
 
+/// HTMLElement::unclosedOffsetParent (core/html/html_element.cc:4378-4387):
+/// the Page runs UpdateStyleAndLayoutForNode, then answers the node id of
+/// the element's LayoutObject::OffsetParent(this); `None` for null.
+pub type ReadOffsetParent = Box<dyn FnMut(dom::Element) -> Option<u64>>;
+
 /// FormData::Create(HTMLFormElement*, HTMLElement* submitter)
 /// (core/html/forms/form_data.cc): the Page constructs the entry list
 /// through the form's submission owner.

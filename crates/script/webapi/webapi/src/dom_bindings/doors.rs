@@ -111,6 +111,10 @@ pub struct DOMBindingsHost {
     /// HTMLElement.innerText's getter: the Page's ElementInnerTextCollector
     /// over the layout tree (`webapi_html::doors::ReadInnerText`).
     pub read_inner_text: Option<webapi_html::doors::ReadInnerText>,
+    /// HTMLElement.offsetParent: the Page runs UpdateStyleAndLayoutForNode
+    /// and answers LayoutObject::OffsetParent(this)
+    /// (`webapi_html::doors::ReadOffsetParent`).
+    pub read_offset_parent: Option<webapi_html::doors::ReadOffsetParent>,
     /// Window area doors (`webapi_window::doors`): CSSOM View's Window
     /// branch reads the layout viewport and writes programmatic scrolls.
     pub read_viewport_scroll: Option<webapi_window::doors::ReadViewportScroll>,

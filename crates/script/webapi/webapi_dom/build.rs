@@ -25,6 +25,8 @@ fn main() {
                 "insertBefore", "appendChild", "replaceChild", "removeChild", "normalize",
                 // The cached ChildNodeList through `NodeBindingHost`.
                 "childNodes",
+                // Node::baseURI (node.cc): the Document's base URL.
+                "baseURI",
             ],
             host: &[],
         },
@@ -206,7 +208,7 @@ fn main() {
         Binding {
             interface: "Document",
             native: &[
-                "readyState", "defaultView", "documentElement", "scrollingElement", "head",
+                "readyState", "defaultView", "documentElement", "doctype", "scrollingElement", "head",
                 "body", "createElement", "createElementNS", "createDocumentFragment",
                 "createTextNode", "createComment", "importNode", "getElementById",
                 "firstElementChild", "lastElementChild", "childElementCount", "prepend",

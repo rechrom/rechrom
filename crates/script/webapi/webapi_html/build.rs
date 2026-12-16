@@ -104,7 +104,8 @@ fn main() {
                 "contentEditable", "isContentEditable",
             ],
             host: &[
-                "offsetTop", "offsetLeft", "offsetWidth", "offsetHeight", "focus", "blur",
+                "offsetParent", "offsetTop", "offsetLeft", "offsetWidth", "offsetHeight", "focus",
+                "blur",
                 "style", "attachInternals", "dataset",
                 // HTMLElement::click (the Page's simulated click) and
                 // innerText (the Page's ElementInnerTextCollector; the

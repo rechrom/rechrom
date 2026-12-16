@@ -53,6 +53,21 @@ fn main() {
             ],
             host: &[],
         },
+        // PointerEvent (pointer_event.idl) over the translated PointerEvent
+        // that PointerEventManager dispatches (pointerdown / up / move /
+        // over / out / enter / leave / cancel, and click / auxclick /
+        // contextmenu, which PointerEventFactory creates as PointerEvents).
+        // getCoalescedEvents / getPredictedEvents are not exposed yet: their
+        // lists hold PointerEventRef owners the wrapper table cannot bind.
+        Binding {
+            interface: "PointerEvent",
+            native: &[
+                "constructor", "pointerId", "width", "height", "pressure", "tiltX", "tiltY",
+                "azimuthAngle", "altitudeAngle", "tangentialPressure", "twist", "pointerType",
+                "isPrimary", "persistentDeviceId",
+            ],
+            host: &[],
+        },
         Binding {
             interface: "KeyboardEvent",
             native: &[

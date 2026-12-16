@@ -242,6 +242,23 @@ pub(super) fn FrameWindowDOMHost(
                 output.Node(id).map_or(Some(0.0), |node| node.Metric(query))
             })
         }),
+        // HTMLElement::unclosedOffsetParent (html_element.cc:4378-4387):
+        // UpdateStyleAndLayoutForNode, then LayoutObject::OffsetParent(this)
+        // over the element's resident LayoutObject; null without one.
+        read_offset_parent: Some({
+            let doc = doc.clone();
+            Box::new(move |element: dom::Element| {
+                let id = element.Id();
+                if !UpdateStyleAndLayoutForNode(&doc, id) {
+                    return None;
+                }
+                let _document_lease = LeaseLayoutDocument(&doc.document);
+                let layout = doc.layout.borrow();
+                let output = layout.Query().Output()?;
+                let parent = output.Node(id).and_then(|node| node.OffsetParent());
+                parent
+            })
+        }),
         // Element::innerText (element_inner_text.cc:502-513):
         // UpdateStyleAndLayoutForNode, then the collector.
         read_inner_text: Some({

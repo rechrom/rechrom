@@ -356,6 +356,9 @@ impl DOMJavaScriptBindings {
             ("HTMLElement", "offsetTop" | "offsetLeft" | "offsetWidth" | "offsetHeight") => {
                 Some(self.UsedMetric(receiver, member))
             }
+            // html_element.idl:65 `[ImplementedAs=unclosedOffsetParent]
+            // readonly attribute Element? offsetParent`.
+            ("HTMLElement", "offsetParent") => Some(self.UnclosedOffsetParent(receiver)),
             (
                 "HTMLInputElement" | "HTMLSelectElement" | "HTMLTextAreaElement"
                 | "HTMLButtonElement" | "HTMLFieldSetElement" | "HTMLObjectElement"
@@ -496,5 +499,20 @@ impl DOMJavaScriptBindings {
     /// A used metric of an element (`webapi_dom::geometry_wrappers`).
     fn UsedMetric(&mut self, receiver: HostObjectId, name: &str) -> HostResult {
         webapi_dom::geometry_wrappers::UsedMetric(&self.document, self.services.host.read_metric.as_mut(), receiver, name)
+    }
+
+    /// HTMLElement::unclosedOffsetParent (html_element.cc:4378-4387)
+    /// through the Page's door (UpdateStyleAndLayoutForNode, then
+    /// LayoutObject::OffsetParent(this)); null without a LayoutObject or a
+    /// Page.
+    fn UnclosedOffsetParent(&mut self, receiver: HostObjectId) -> HostResult {
+        let element = webapi_dom::geometry::ElementFor(&self.document, receiver);
+        let parent = element
+            .zip(self.services.host.read_offset_parent.as_mut())
+            .and_then(|(element, read)| read(element));
+        Self::value(match parent {
+            Some(id) => HostValue::Object(HostObjectRef { id }),
+            None => HostValue::Null(JavaScriptNull),
+        })
     }
 }

@@ -16,7 +16,8 @@ use interaction::events::{
     EventModifierInit as NativeEventModifierInit, EventRef, FocusEvent,
     FocusEventInit as NativeFocusEventInit, InputDeviceCapabilitiesRef,
     MenuSourceType, MouseCoordinateContext, MouseEvent, MouseEventInit as NativeMouseEventInit,
-    SyntheticEventType, UIEvent, UIEventInit as NativeUIEventInit,
+    PointerEvent, PointerEventInit as NativePointerEventInit, SyntheticEventType, UIEvent,
+    UIEventInit as NativeUIEventInit,
 };
 use javascript::javascript_runtime::{HostObjectId, HostObjectRef, HostValue};
 use webapi_bindings::idl::{DOMString, IDLException, IDLResult};
@@ -187,6 +188,12 @@ impl<'a, H: EventBindingHost + ?Sized> ScriptEventBinding<'a, H> {
         let native = self.Native()?;
         let owner = native.borrow();
         owner.AsMouseEvent().map(read).ok_or(IDLException::NotImplemented)
+    }
+
+    fn Pointer<T>(&self, read: impl FnOnce(&PointerEvent) -> T) -> IDLResult<T> {
+        let native = self.Native()?;
+        let owner = native.borrow();
+        owner.AsPointerEvent().map(read).ok_or(IDLException::NotImplemented)
     }
 
     fn KeyState(&self, read: impl FnOnce(&interaction::events::UIEventWithKeyState) -> bool) -> IDLResult<bool> {
@@ -784,6 +791,124 @@ impl<H: EventBindingHost + ?Sized> idl::MouseEventImpl for ScriptEventBinding<'_
             SyntheticEventType::kRealOrIndistinguishable,
             MenuSourceType::kNone,
             None,
+            MouseCoordinateContext::default(),
+        ));
+        Ok(self.Bind(event, &ui))
+    }
+}
+
+// cpp: third_party/blink/renderer/core/events/pointer_event.{h,cc}
+impl<H: EventBindingHost + ?Sized> idl::PointerEventImpl for ScriptEventBinding<'_, H> {
+    // pointer_event.cc:201-205 pointerIdForBindings.
+    fn pointerIdForBindings(&self) -> IDLResult<i32> {
+        self.Pointer(PointerEvent::pointerIdForBindings)
+    }
+    // pointer_event.h:46-56
+    fn width(&self) -> IDLResult<f64> {
+        self.Pointer(PointerEvent::width)
+    }
+    fn height(&self) -> IDLResult<f64> {
+        self.Pointer(PointerEvent::height)
+    }
+    fn pressure(&self) -> IDLResult<f32> {
+        self.Pointer(PointerEvent::pressure)
+    }
+    fn tiltX(&self) -> IDLResult<i32> {
+        self.Pointer(PointerEvent::tiltX)
+    }
+    fn tiltY(&self) -> IDLResult<i32> {
+        self.Pointer(PointerEvent::tiltY)
+    }
+    fn azimuthAngle(&self) -> IDLResult<f64> {
+        self.Pointer(PointerEvent::azimuthAngle)
+    }
+    fn altitudeAngle(&self) -> IDLResult<f64> {
+        self.Pointer(PointerEvent::altitudeAngle)
+    }
+    fn tangentialPressure(&self) -> IDLResult<f32> {
+        self.Pointer(PointerEvent::tangentialPressure)
+    }
+    fn twist(&self) -> IDLResult<i32> {
+        self.Pointer(PointerEvent::twist)
+    }
+    fn pointerType(&self) -> IDLResult<DOMString> {
+        self.Pointer(|pointer| DOMString::Text(pointer.pointerType().into()))
+    }
+    fn isPrimary(&self) -> IDLResult<bool> {
+        self.Pointer(PointerEvent::isPrimary)
+    }
+    // pointer_event.h:111
+    fn persistentDeviceId(&self) -> IDLResult<i32> {
+        self.Pointer(PointerEvent::persistentDeviceId)
+    }
+    // pointer_event.h:22-34 PointerEvent::Create(type, PointerEventInit):
+    // the MouseEventInit members as MouseEvent's constructor reads them,
+    // then the pointer members (IDL defaults count as present,
+    // pointer_event_init.idl). The coalescedEvents / predictedEvents
+    // members name script PointerEvent wrappers, whose PointerEventRef
+    // owners the wrapper table does not hold; they stay empty.
+    fn Constructor(&mut self, kind: DOMString, init: idl::PointerEventInit) -> IDLResult<HostObjectRef> {
+        let ui = self.UIEventInit(
+            init.bubbles,
+            init.cancelable,
+            init.composed,
+            init.view,
+            init.detail,
+            init.sourceCapabilities,
+            "PointerEvent",
+        )?;
+        let related = init.relatedTarget.map(HostValue::Object);
+        let mouse_event_init = NativeMouseEventInit {
+            event_modifier_init: NativeEventModifierInit {
+                ui_event_init: ui.clone(),
+                ctrl_key: init.ctrlKey,
+                shift_key: init.shiftKey,
+                alt_key: init.altKey,
+                meta_key: init.metaKey,
+                modifier_alt_graph: init.modifierAltGraph,
+                modifier_caps_lock: init.modifierCapsLock,
+                modifier_fn: init.modifierFn,
+                modifier_num_lock: init.modifierNumLock,
+                modifier_scroll_lock: init.modifierScrollLock,
+                modifier_symbol: init.modifierSymbol,
+            },
+            screen_x: init.screenX,
+            screen_y: init.screenY,
+            client_x: init.clientX,
+            client_y: init.clientY,
+            button: init.button,
+            buttons: init.buttons,
+            movement_x: init.movementX,
+            movement_y: init.movementY,
+            related_target: ScriptEventTarget(&*self.host, related.as_ref()),
+            ..Default::default()
+        };
+        let native_init = NativePointerEventInit {
+            mouse_event_init,
+            pointer_id: Some(init.pointerId),
+            width: Some(init.width),
+            height: Some(init.height),
+            pressure: Some(init.pressure),
+            tilt_x: init.tiltX,
+            tilt_y: init.tiltY,
+            azimuth_angle: init.azimuthAngle,
+            altitude_angle: init.altitudeAngle,
+            tangential_pressure: Some(init.tangentialPressure),
+            twist: Some(init.twist),
+            pointer_type: Some(init.pointerType.ToText()),
+            is_primary: Some(init.isPrimary),
+            persistent_device_id: Some(init.persistentDeviceId),
+            coalesced_events: Some(Vec::new()),
+            predicted_events: Some(Vec::new()),
+        };
+        let now = WithEventClock(&*self.host, |clock| clock.Now());
+        let event = EventRef::new(PointerEvent::new(
+            kind.ToText(),
+            &native_init,
+            now,
+            SyntheticEventType::kRealOrIndistinguishable,
+            MenuSourceType::kNone,
+            false,
             MouseCoordinateContext::default(),
         ));
         Ok(self.Bind(event, &ui))

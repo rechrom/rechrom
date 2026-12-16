@@ -722,6 +722,12 @@ impl NodeImpl for NodeBinding<'_> {
         }))
     }
 
+    // node.cc Node::baseURI: GetDocument().BaseURL().GetString(), the
+    // Document's frozen base URL (Document::UpdateBaseURL).
+    fn baseURI(&self) -> IDLResult<DOMString> {
+        Ok(Text(self.document.BaseURL().AsStr().into()))
+    }
+
     // node.cc Node::isConnected: the shadow-including root is a Document.
     fn isConnected(&self) -> IDLResult<bool> {
         Ok(self.document.Node(self.RootNode(true)).Type() == DOMNodeType::kDocument)
@@ -1259,12 +1265,18 @@ impl ElementImpl for NodeBinding<'_> {
             .map(|i| DOMString::FromUnits(&self.Node().AttributesUTF16()[i].value)))
     }
 
+    // element.cc Element::setAttribute(local_name, value): the name is
+    // LowercaseIfNecessary'd (an HTML element folds it, as removeAttribute
+    // and toggleAttribute below do) before the attribute is found or added.
     fn setAttribute(&mut self, name: DOMString, value: DOMString) -> IDLResult<()> {
-        self.AttributeOperation(
-            "setAttribute",
-            &[HostValue::String(name.ToText()), Self::StringValue(value)],
-        )
-        .map(drop)
+        let name = name.ToText();
+        let name = if self.Node().Namespace() == DOMNamespace::kHTML {
+            name.to_ascii_lowercase()
+        } else {
+            name
+        };
+        self.AttributeOperation("setAttribute", &[HostValue::String(name), Self::StringValue(value)])
+            .map(drop)
     }
 
     // The TrustedType overload: its brand belongs to the Trusted Types
@@ -1974,6 +1986,17 @@ impl DocumentImpl for NodeBinding<'_> {
 
     fn documentElement(&self) -> IDLResult<Option<HostObjectRef>> {
         Ok(self.Reference(self.DocumentElement()))
+    }
+
+    // document.cc Document::doctype: the first DocumentType child.
+    fn doctype(&self) -> IDLResult<Option<HostObjectRef>> {
+        Ok(self.Reference(
+            self.Node()
+                .Children()
+                .iter()
+                .copied()
+                .find(|&child| self.document.Node(child).Type() == DOMNodeType::kDocumentType),
+        ))
     }
 
     // core/fullscreen/document_fullscreen.cc DocumentFullscreen::
