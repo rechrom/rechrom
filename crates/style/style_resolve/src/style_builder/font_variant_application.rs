@@ -360,9 +360,14 @@ pub(super) fn ApplyLineHeight(
                 UnitType::kNumber | UnitType::kInteger => Length::Percent(
                     (number * 100.0).clamp(-(f32::MAX as f64), f32::MAX as f64) as f32,
                 ),
-                UnitType::kPercentage => Length::Fixed(
-                    font * number.clamp(-(f32::MAX as f64), f32::MAX as f64) as f32 / 100.0,
-                ),
+                // style_builder_converter.cc:2214-2219 ConvertLineHeight:
+                // `(computed_font_size * ClampTo<int>(percentage)) / 100.0`.
+                // The percentage is truncated to an int (saturating, NaN to
+                // 0, as Rust's `as i32`), multiplied in float and divided
+                // in double before Length::Fixed narrows it to float.
+                UnitType::kPercentage => {
+                    Length::Fixed((f64::from(font * (number as i32) as f32) / 100.0) as f32)
+                }
                 _ => {
                     let pixels = Pixels(id, number, unit, font, root, media)?;
                     // The current font is already computed at effective zoom;
