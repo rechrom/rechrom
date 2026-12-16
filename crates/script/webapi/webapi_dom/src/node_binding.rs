@@ -725,7 +725,7 @@ impl NodeImpl for NodeBinding<'_> {
     // node.cc Node::baseURI: GetDocument().BaseURL().GetString(), the
     // Document's frozen base URL (Document::UpdateBaseURL).
     fn baseURI(&self) -> IDLResult<DOMString> {
-        Ok(Text(self.document.BaseURL().AsStr().into()))
+        Ok(Text(self.document.BaseURL().AsStr()))
     }
 
     // node.cc Node::isConnected: the shadow-including root is a Document.
