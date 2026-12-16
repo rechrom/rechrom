@@ -213,6 +213,10 @@ fn main() {
                 "createTextNode", "createComment", "importNode", "getElementById",
                 "firstElementChild", "lastElementChild", "childElementCount", "prepend",
                 "append", "replaceChildren",
+                // Document::createAttribute / createAttributeNS
+                // (document.cc:7844-7879): a new Attr in the Window's Attr
+                // nodes through `NodeBindingHost::AttrNode`.
+                "createAttribute", "createAttributeNS",
                 // The FocusController state, selector queries and live
                 // element collections through `NodeBindingHost`.
                 "hasFocus", "querySelector", "querySelectorAll", "getElementsByTagName",

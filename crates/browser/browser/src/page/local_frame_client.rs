@@ -712,7 +712,19 @@ impl FrameTree {
                 frame.ExecuteJavaScriptUrls();
             }
             let loader = frame.Loader().clone();
-            let active = loader.HasProvisionalNavigation() || loader.Query().HasCommittedDocument();
+            // A frame's DocumentLoader keeps advancing from the provisional
+            // navigation's start (FrameLoader::StartNavigation) through its
+            // response and commit (DocumentLoader::CommitNavigation) to the
+            // load's end: the network loader delivers to it whether or not a
+            // Document has committed yet. BeginProvisionalNavigation takes
+            // the provisional entry and PrepareForDocumentNavigation clears
+            // the committed flag, so between the request and the commit only
+            // FrameLoader::IsLoading says the navigation is in flight;
+            // without it the child's response is never consumed and the
+            // frame (and its parent's load event) never completes.
+            let active = loader.HasProvisionalNavigation()
+                || loader.IsLoading()
+                || loader.Query().HasCommittedDocument();
             if active {
                 loader.RunTaskTurn(milliseconds, |pipeline, limit| {
                     script_runner::DocumentPipeline::PumpModuleScripts(pipeline, limit)

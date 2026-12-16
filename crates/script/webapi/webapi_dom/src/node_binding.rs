@@ -1070,6 +1070,16 @@ impl NodeBinding<'_> {
         }
         Ok(answer)
     }
+    /// A new Attr of no element (Document::createAttribute(NS)) through the
+    /// port's Attr nodes.
+    fn CreateAttr(&mut self, namespace: String, prefix: String, local_name: String) -> IDLResult<HostObjectRef> {
+        self.AttrNode(crate::named_node_map::ElementAttrOperation::Create {
+            namespace,
+            prefix,
+            local_name,
+        })?
+        .ok_or_else(|| IDLException::TypeError("Illegal invocation".into()))
+    }
     fn Collection(&self, kind: ElementsCollectionKind, query: DOMString) -> IDLResult<HostObjectRef> {
         let result =
             self.host.ElementsCollection(self.receiver, kind, IntoIDLValue::IntoIDLValue(query));
@@ -2064,6 +2074,38 @@ impl DocumentImpl for NodeBinding<'_> {
 
     fn createComment(&mut self, data: DOMString) -> IDLResult<HostObjectRef> {
         self.CreateNode("createComment", &[Self::StringValue(data)])
+    }
+
+    // cpp: document.cc:7844-7856 Document::createAttribute: a valid
+    // attribute local name (IsValidAttributeLocalName), lowercased in an
+    // HTML document (ConvertLocalName, document.cc:1363-1365), as a new
+    // Attr of no element in the Window's Attr nodes.
+    fn createAttribute(&mut self, local_name: DOMString) -> IDLResult<HostObjectRef> {
+        let name = local_name.ToText();
+        if !crate::dom_parsing::IsValidAttributeLocalName(&name) {
+            return Err(IDLException::DOM(
+                "InvalidCharacterError",
+                format!("The localName provided ('{name}') contains an invalid character."),
+            ));
+        }
+        let local_name = if crate::document::IsHTMLDocument(self.document, self.receiver) {
+            name.to_ascii_lowercase()
+        } else {
+            name
+        };
+        self.CreateAttr(String::new(), String::new(), local_name)
+    }
+
+    // cpp: document.cc:7858-7879 Document::createAttributeNS.
+    fn createAttributeNS(
+        &mut self,
+        namespace_uri: Option<DOMString>,
+        qualified_name: DOMString,
+    ) -> IDLResult<HostObjectRef> {
+        let namespace = namespace_uri.map(|n| n.ToText()).unwrap_or_default();
+        let (prefix, local_name) =
+            crate::dom_parsing::ParseQualifiedAttributeName(&namespace, &qualified_name.ToText())?;
+        self.CreateAttr(namespace, prefix, local_name)
     }
 
     // document.cc Document::importNode: (boolean or ImportNodeOptions).

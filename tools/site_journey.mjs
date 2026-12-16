@@ -613,8 +613,13 @@ function sameField(field, a, b) {
   return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 }
 
-function stateDiffs(A, B) {
-  const fa = flattenState(A), fb = flattenState(B);
+// A state field's key without its element ids (`#id` selector parts).
+const IdFreeField = f => f.replace(/#[^:>\]\s.]+/g, "");
+
+// `rename` maps a flattened field key before comparison (per-load ids).
+function stateDiffs(A, B, rename = k => k) {
+  const renamed = S => Object.fromEntries(Object.entries(flattenState(S)).map(([k, v]) => [rename(k), v]));
+  const fa = renamed(A), fb = renamed(B);
   const out = [];
   for (const k of new Set([...Object.keys(fa), ...Object.keys(fb)])) {
     // An unsupported selector (:popover-open, :hover) is reported once per
@@ -782,8 +787,18 @@ function compareSite(site, runs, siteDir, args) {
     try {
       step.pixels = pixelDiff(rc.png, ei, path.join(siteDir, `${name}_diff.png`), mask ? dilate(mask, ew, eh, 2) : null);
     } catch (e) { step.pixels = { error: String(e.message || e) }; }
-    // state
-    const sd = stateDiffs(ec.state, rc.state).filter(d => !noiseFields.has(d.field));
+    // state. A field keyed by an element id that differs between the two
+    // Edge runs is keyed by an id the page generates per load (pagefind's
+    // `dialog#pagefind-modal-xxx-yyy`): such fields are compared with the
+    // ids removed, and the Edge-vs-Edge noise is taken again under that key.
+    const perLoad = new Set([...noiseFields].filter(f => IdFreeField(f) !== f).map(IdFreeField));
+    const rename = k => (perLoad.has(IdFreeField(k)) ? IdFreeField(k) : k);
+    const renamedNoise = new Set();
+    for (const o of O) {
+      const oc = o.get(name);
+      if (oc) for (const d of stateDiffs(ec.state, oc.state, rename)) renamedNoise.add(d.field);
+    }
+    const sd = stateDiffs(ec.state, rc.state, rename).filter(d => !renamedNoise.has(d.field));
     step.state = sd.map(d => ({ field: d.field, class: fieldClass(name, d.field), edge: d.a, rechrom: d.b }));
     // control resolution
     const ctl = [];
