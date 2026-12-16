@@ -9,3 +9,4 @@ pub mod network_content_type;
 pub mod referrer_policy;
 pub mod security;
 pub mod url_escape;
+pub mod user_agent_metadata;

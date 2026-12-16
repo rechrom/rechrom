@@ -44,6 +44,7 @@ fn profile_full_page_creation_and_bootstrap_isolation() {
                     )),
                     xhr: Box::new(MockTransport(Rc::new(RefCell::new(Vec::new())))),
                     user_agent: "Mozilla/5.0 creation-profile".into(),
+                    user_agent_metadata: Default::default(),
                 }),
                 None,
             );
@@ -155,6 +156,7 @@ fn native_history_retains_window_state_and_restores_host_entry_owners() {
                     )),
                     xhr: Box::new(MockTransport(Rc::new(RefCell::new(Vec::new())))),
                     user_agent: "native-history-test".into(),
+                    user_agent_metadata: Default::default(),
                 }),
                 Some(Rc::new(RefCell::new(Client(commits, Default::default())))),
             )

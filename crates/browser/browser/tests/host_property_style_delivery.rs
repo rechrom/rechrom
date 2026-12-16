@@ -91,6 +91,7 @@ fn fixture() -> (Page, Rc<RefCell<Vec<String>>>) {
             )),
             xhr: Box::new(XHR),
             user_agent: "host-property-style-delivery-fixture".into(),
+            user_agent_metadata: Default::default(),
         }),
         Some(Rc::new(RefCell::new(ErrorClient(
             errors.clone(),

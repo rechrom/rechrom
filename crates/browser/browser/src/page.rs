@@ -1382,6 +1382,10 @@ pub struct ScriptEnvironment {
     pub runtime: Box<dyn JavaScriptRuntime>,
     pub xhr: Box<dyn loader::fetch::xhr_transport::XMLHttpRequestTransport>,
     pub user_agent: String,
+    /// The embedder's User-Agent Client Hints metadata (ContentRenderer
+    /// Client / Platform::UserAgentMetadata), which every Window's
+    /// NavigatorUA::userAgentData reads (navigator_ua.cc:14-38).
+    pub user_agent_metadata: weborigin::user_agent_metadata::UserAgentMetadata,
 }
 
 /// Per-Page worker policy. Actor/event-loop placement belongs to the embedder.
@@ -2204,6 +2208,7 @@ pub(crate) fn OpenUrlWithDefaultLoader(
                 javascript::quickjs_javascript_runtime::QuickJsJavaScriptRuntime::new(),
             ),
             xhr: xhr,
+            user_agent_metadata: options.user_agent_metadata.clone().unwrap_or_default(),
             user_agent: options.user_agent,
         }),
         Some(client),

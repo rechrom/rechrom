@@ -81,6 +81,7 @@ fn fixture_with_theme(
             ),
             xhr: Box::new(XHR),
             user_agent: "button-fixture".into(),
+            user_agent_metadata: Default::default(),
         }),
         None,
     );

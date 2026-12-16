@@ -41,6 +41,7 @@ mod screencast;
 mod scrollbar_theme_settings;
 mod tabs;
 mod temporal_input_locale;
+mod user_agent_metadata;
 mod window_runtime;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

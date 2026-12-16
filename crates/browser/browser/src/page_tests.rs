@@ -272,6 +272,7 @@ fn create_page(
             )),
             xhr: Box::new(XHR),
             user_agent: "source-fixture".into(),
+            user_agent_metadata: Default::default(),
         }),
         Some(Rc::new(RefCell::new(Client {
             chrome: Default::default(),
@@ -450,6 +451,7 @@ fn css_semibold_font_selection_matches_repository_chromium() {
                 )),
                 xhr: Box::new(XHR),
                 user_agent: "source-fixture".into(),
+                user_agent_metadata: Default::default(),
             }),
             Some(Rc::new(RefCell::new(Client {
                 chrome: Default::default(),
@@ -1483,6 +1485,7 @@ fn create_image_fixture_page(
         )),
         xhr: Box::new(XHR),
         user_agent: "source-fixture".into(),
+        user_agent_metadata: Default::default(),
     });
     Page::Create(loader, images, documents, space, environment, Some(client))
 }
@@ -1866,6 +1869,7 @@ fn profile_qq_loading_stall() {
                 )),
                 xhr: loader::fetch::xhr_transport::CreateHTTPXMLHttpRequestTransport(&options).unwrap(),
                 user_agent: options.user_agent,
+                user_agent_metadata: Default::default(),
             }),
             None,
         );

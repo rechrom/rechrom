@@ -823,13 +823,22 @@ pub(crate) fn PopupMutationError(
 pub struct WindowScriptFactory {
     xhr: Rc<RefCell<Box<dyn XMLHttpRequestTransport>>>,
     user_agent: String,
+    /// The embedder's User-Agent Client Hints metadata, which every
+    /// Window's NavigatorUA::userAgentData reads (Platform::UserAgent
+    /// Metadata, navigator_ua.cc:14-38).
+    user_agent_metadata: Rc<weborigin::user_agent_metadata::UserAgentMetadata>,
 }
 
 impl WindowScriptFactory {
-    pub fn new(xhr: Box<dyn XMLHttpRequestTransport>, user_agent: String) -> Self {
+    pub fn new(
+        xhr: Box<dyn XMLHttpRequestTransport>,
+        user_agent: String,
+        user_agent_metadata: weborigin::user_agent_metadata::UserAgentMetadata,
+    ) -> Self {
         Self {
             xhr: Rc::new(RefCell::new(xhr)),
             user_agent,
+            user_agent_metadata: Rc::new(user_agent_metadata),
         }
     }
 
@@ -843,14 +852,18 @@ impl WindowScriptFactory {
         effects: Rc<dyn Fn(WebApiEffect)>,
         timing: Rc<WindowPerformanceTiming>,
     ) -> WebApiEngine {
-        WebApiEngine::WithPerformanceTiming(
+        let web_api = WebApiEngine::WithPerformanceTiming(
             document.Handle(),
             host,
             Box::new(SharedXMLHttpRequestTransport(self.xhr.clone())),
             self.user_agent.clone(),
             effects,
             timing,
-        )
+        );
+        web_api.ApplyMutation(WebApiMutation::SetUserAgentMetadata(
+            self.user_agent_metadata.clone(),
+        ));
+        web_api
     }
 
     /// The reused initial empty Window's WebAPI engine for the committed

@@ -66,6 +66,7 @@ fn fixture_html(html: String, svg: &str) -> (Page, Rc<RefCell<Vec<String>>>) {
             )),
             xhr: Box::new(XHR),
             user_agent: "svg-mask-fixture".into(),
+            user_agent_metadata: Default::default(),
         }),
         None,
     );

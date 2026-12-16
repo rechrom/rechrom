@@ -73,6 +73,7 @@ fn fixture() -> Page {
             )),
             xhr: Box::new(XHR),
             user_agent: "hydration-flex-sibling-paint-fixture".into(),
+            user_agent_metadata: Default::default(),
         }),
         None,
     );

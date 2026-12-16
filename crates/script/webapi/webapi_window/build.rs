@@ -86,12 +86,24 @@ fn main() {
                 "appVersion", "platform", "product", "userAgent", "language", "languages",
                 "onLine", "plugins", "mimeTypes", "javaEnabled", "pdfViewerEnabled",
                 "maxTouchPoints",
+                // NavigatorUA (navigator_ua.idl): the Window-owned
+                // NAVIGATOR_UA_DATA object.
+                "userAgentData",
             ],
             // NavigatorGPU (navigator_gpu.idl): the facade answers the
             // Window store's GPU (webapi_webgpu). NavigatorBeacon
             // (navigator_beacon.idl): the facade runs sendBeacon over the
             // Window's loader (webapi_fetch `beacon`).
             host: &["gpu", "sendBeacon"],
+        },
+        // navigator_ua_data.idl (`navigator_ua`): the Window-owned
+        // NAVIGATOR_UA_DATA object over the embedder's UserAgentMetadata.
+        // getHighEntropyValues ([CallWith=ScriptState]) runs in the facade's
+        // script invocation: its promise resolves in a Window task.
+        Binding {
+            interface: "NavigatorUAData",
+            native: &["brands", "mobile", "platform", "getHighEntropyValues", "toJSON"],
+            host: &[],
         },
         Binding {
             interface: "PluginArray",

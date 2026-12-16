@@ -1,0 +1,22 @@
+// Copyright 2019 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+// Rechrom: copied verbatim from Chromium third_party/blink/renderer/
+// core/frame/ua_data_values.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
+
+// https://github.com/WICG/ua-client-hints
+
+dictionary UADataValues {
+  sequence<NavigatorUABrandVersion> brands;
+  boolean mobile;
+  DOMString platform;
+  DOMString platformVersion;
+  DOMString architecture;
+  DOMString model;
+  DOMString uaFullVersion;
+  DOMString bitness;
+  sequence<NavigatorUABrandVersion> fullVersionList;
+  boolean wow64;
+  sequence<DOMString> formFactors;
+};

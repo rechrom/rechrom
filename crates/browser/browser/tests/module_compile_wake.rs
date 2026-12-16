@@ -86,6 +86,7 @@ fn background_module_compile_completion_wakes_the_page_owner() {
         runtime: Box::new(javascript::quickjs_javascript_runtime::QuickJsJavaScriptRuntime::new()),
         xhr: loader::fetch::xhr_transport::CreateHTTPXMLHttpRequestTransport(&Default::default()).unwrap(),
         user_agent: "module-wake-test".into(),
+        user_agent_metadata: Default::default(),
     };
     let compile = Arc::new(QueuedScriptCompile::default());
     let mut threads = PageThreads::default();
@@ -198,6 +199,7 @@ fn eight_deferred_module_roots_with_dependencies_drain_only_from_owner_wakes() {
         runtime: Box::new(javascript::quickjs_javascript_runtime::QuickJsJavaScriptRuntime::new()),
         xhr: loader::fetch::xhr_transport::CreateHTTPXMLHttpRequestTransport(&Default::default()).unwrap(),
         user_agent: "module-wake-test".into(),
+        user_agent_metadata: Default::default(),
     };
     let compile = Arc::new(QueuedScriptCompile::default());
     let mut threads = PageThreads::default();

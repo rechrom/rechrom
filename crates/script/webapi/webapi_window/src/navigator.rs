@@ -108,6 +108,13 @@ impl NavigatorImpl for NavigatorBinding<'_> {
     fn maxTouchPoints(&self) -> IDLResult<i32> {
         Ok(self.max_touch_points)
     }
+    // NavigatorUA::userAgentData (navigator_ua.cc:14-38): the Window's
+    // NavigatorUAData over the embedder's metadata (`navigator_ua`).
+    fn userAgentData(&self) -> IDLResult<HostObjectRef> {
+        Ok(HostObjectRef {
+            id: crate::window_objects::NAVIGATOR_UA_DATA,
+        })
+    }
 }
 
 /// `navigator.plugins` / `navigator.mimeTypes`: always empty.

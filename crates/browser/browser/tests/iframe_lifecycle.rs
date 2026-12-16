@@ -66,6 +66,7 @@ fn fixture(html: &str) -> (Page, Turns) {
             ),
             xhr: Box::new(XHR),
             user_agent: "iframe-lifecycle-fixture".into(),
+            user_agent_metadata: Default::default(),
         }),
         None,
     );

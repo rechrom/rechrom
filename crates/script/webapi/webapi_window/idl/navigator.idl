@@ -19,8 +19,8 @@
 
 // Rechrom: copied from Chromium third_party/blink/renderer/
 // core/frame/navigator.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
-// The NavigatorDeviceMemory, NavigatorAutomationInformation and NavigatorUA
-// mixins are not copied (unresolved includes).
+// The NavigatorDeviceMemory and NavigatorAutomationInformation mixins are
+// not copied (unresolved includes).
 
 // https://html.spec.whatwg.org/C/#the-navigator-object
 

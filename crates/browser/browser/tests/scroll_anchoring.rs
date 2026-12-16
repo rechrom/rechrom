@@ -53,6 +53,7 @@ fn page() -> Page {
             ),
             xhr: Box::new(Xhr),
             user_agent: "scroll-anchor-fixture".into(),
+            user_agent_metadata: Default::default(),
         }),
         None,
     );

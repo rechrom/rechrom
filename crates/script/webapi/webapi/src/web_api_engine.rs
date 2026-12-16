@@ -40,6 +40,10 @@ pub enum WebApiMutation {
     SetPointerDeviceSettings(style::media_queries::web_preferences::PointerDeviceSettings),
     SetBeginFrameSource(Option<Arc<dyn BeginFrameSource>>),
     SetDocumentReadyState(String),
+    /// The embedder's User-Agent Client Hints metadata the Window's
+    /// NavigatorUA::userAgentData reads (Platform::UserAgentMetadata,
+    /// navigator_ua.cc:14-38), set when the Window is created.
+    SetUserAgentMetadata(Rc<weborigin::user_agent_metadata::UserAgentMetadata>),
 }
 
 /// Work made observable outside the JavaScript/Web API boundary.
@@ -491,6 +495,9 @@ impl WebApiEngine {
             }
             WebApiMutation::SetBeginFrameSource(source) => {
                 self.window.borrow_mut().SetBeginFrameSource(source)
+            }
+            WebApiMutation::SetUserAgentMetadata(metadata) => {
+                self.window.borrow_mut().SetUserAgentMetadata(metadata)
             }
             WebApiMutation::SetDocumentReadyState(state) => {
                 self.dom.borrow_mut().SetReadyState(state)

@@ -101,6 +101,7 @@ fn git_text_metrics_probe() {
             runtime: Box::new(QuickJsJavaScriptRuntime::new()),
             xhr: loader::fetch::xhr_transport::CreateHTTPXMLHttpRequestTransport(&options).unwrap(),
             user_agent: options.user_agent,
+            user_agent_metadata: Default::default(),
         }),
         Some(Rc::new(RefCell::new(Client {
             chrome: Default::default(),

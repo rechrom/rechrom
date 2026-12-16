@@ -10,12 +10,26 @@ pub struct HTTPTransportOptions {
     pub max_retries: usize,
     pub user_agent: String,
     pub accept_language: String,
+    /// The embedder's User-Agent Client Hints metadata
+    /// (ContentBrowserClient::GetUserAgentMetadata, embedder_support::
+    /// GetUserAgentMetadata), from which the low-entropy Sec-CH-UA,
+    /// Sec-CH-UA-Mobile and Sec-CH-UA-Platform request headers are built.
+    /// `None` sends none (client_hints.cc:683-709 `disable_due_to_custom_ua`:
+    /// no metadata for the request's user agent).
+    pub user_agent_metadata: Option<weborigin::user_agent_metadata::UserAgentMetadata>,
     /// The network context's cookie store (URLRequestContext::cookie_store,
     /// one per profile's NetworkContext). Every transport and XHR transport
     /// built from clones of these options shares it; `None` is a context
     /// without a cookie store (URLRequestHttpJob sends and saves none).
     pub cookie_store: Option<std::sync::Arc<crate::cookies::CookieMonster>>,
 }
+
+/// version_info::GetVersionNumber (components/version_info): the product
+/// version the reduced User-Agent string and the User-Agent Client Hints
+/// metadata report (reduced: MAJOR.0.0.0).
+pub const PRODUCT_VERSION: &str = "154.0.0.0";
+/// version_info::GetMajorVersionNumber.
+pub const PRODUCT_MAJOR_VERSION: &str = "154";
 
 // cpp: components/embedder_support/user_agent_utils.cc:301-328
 // GetUnifiedPlatform: the frozen OS token of the reduced User-Agent.
@@ -49,10 +63,12 @@ impl Default for HTTPTransportOptions {
             // GetUnifiedPlatform(), product) (user_agent_utils.cc:301-328,
             // 841): the reduced platform token of the OS Rechrom runs on.
             user_agent: format!(
-                "Mozilla/5.0 ({}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Safari/537.36",
-                GetUnifiedPlatform()
+                "Mozilla/5.0 ({}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{} Safari/537.36",
+                GetUnifiedPlatform(),
+                PRODUCT_VERSION
             ),
             accept_language: "en-US,en;q=0.9".to_owned(),
+            user_agent_metadata: None,
             // A fresh in-memory store per set of options: the Page that
             // builds its loader and XHR transport from them owns it.
             cookie_store: Some(std::sync::Arc::new(crate::cookies::CookieMonster::new())),
