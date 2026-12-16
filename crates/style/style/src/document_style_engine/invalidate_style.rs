@@ -14,6 +14,11 @@ pub(super) struct StyleInvalidation {
     pub(super) visit: DirtyPathVisitSet,
     pub(super) ensure_path: HashSet<usize>,
     pub(super) incremental_style_candidates: HashSet<usize>,
+    /// The elements whose only style change is their animation sample
+    /// (Element::SetNeedsAnimationStyleRecalc sets the AnimationStyleChange
+    /// bit only when no other style change is pending, element.cc:7349-7366;
+    /// any other Node::SetNeedsStyleRecalc clears it, node.cc:1712-1716).
+    pub(super) animation_style_changes: HashSet<usize>,
 }
 
 impl DocumentStyleEngine {
@@ -61,6 +66,10 @@ impl DocumentStyleEngine {
         let attribute_invalidation_rules = std::cell::OnceCell::new();
         let mut dirty = HashSet::new();
         let mut inline_dirty = HashSet::new();
+        // Animation samples, kept apart until every other source has marked
+        // its subjects (as inline_dirty is): an element no other source
+        // dirtied is an animation style change.
+        let mut animation_dirty = HashSet::new();
         let mut candidates = HashSet::new();
         let mut candidate_checks = 0;
         let mut incomplete_candidates = 0;
@@ -460,7 +469,7 @@ impl DocumentStyleEngine {
                         }
                     }
                     StyleChange::Animation(index) => {
-                        dirty.insert(index);
+                        animation_dirty.insert(index);
                     }
                     // Chromium's StyleFetchedImage observes its mutable
                     // ImageResourceContent in place. Rechrom publishes an
@@ -1092,6 +1101,15 @@ impl DocumentStyleEngine {
                 }
             }
         }
+        // Element::SetNeedsAnimationStyleRecalc (element.cc:7349-7366): a
+        // sampled element no other source dirtied recalcs as an animation
+        // style change; the others recalc as ordinary changes.
+        let mut animation_style_changes = animation_dirty
+            .iter()
+            .copied()
+            .filter(|index| !dirty.contains(index) && !inline_dirty.contains(index))
+            .collect::<HashSet<_>>();
+        dirty.extend(animation_dirty);
         // cpp: Node::SetNeedsStyleRecalc -> SVGElement::SetNeedsStyleRecalcForInstances.
         // Source dirtiness reaches its corresponding instances. Unrelated
         // lifecycle work must not dirty every <use> shadow tree. Host inheritance
@@ -1193,6 +1211,7 @@ impl DocumentStyleEngine {
             }
             dirty.clear();
             dirty.extend(ensure_path.iter().copied());
+            animation_style_changes.clear();
         }
         // ChildNeedsStyleRecalc equivalent: enter only paths to dirty elements;
         // inherited differences can extend traversal during style resolution.
@@ -1230,6 +1249,7 @@ impl DocumentStyleEngine {
             visit,
             ensure_path,
             incremental_style_candidates,
+            animation_style_changes,
         }
     }
 }

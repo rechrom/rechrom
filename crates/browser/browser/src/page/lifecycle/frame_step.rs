@@ -29,14 +29,51 @@ pub(super) fn HasPaintReadyLayoutResult(doc: &FrameDocument) -> bool {
 
 impl PageState {
     /// Document::UpdateStyleAndLayoutTree's style half (document.cc:
-    /// 2630-2670) for `frame`'s Document `doc`. A recalc that consumed a
-    /// provisional font metric runs again once FontCache answered
-    /// (CSSFontSelector::FontsNeedUpdate).
+    /// 2630-2670) for `frame`'s Document `doc`: `do { UpdateStyle(); } while
+    /// (post_style_update_scope.Apply());` (document.cc:2646-2662). A recalc
+    /// that consumed a provisional font metric runs again once FontCache
+    /// answered (CSSFontSelector::FontsNeedUpdate).
     pub(crate) fn UpdateFrameStyle(&self, frame: &LocalFrame, doc: &FrameDocument) {
+        loop {
+            if !self.UpdateFrameStyleOnce(frame, doc) {
+                return;
+            }
+            // PostStyleUpdateScope::Apply (post_style_update_scope.cc:44-56).
+            // ApplyAnimations: Blink applies a new animation's first
+            // interpolations within the same resolve; here they join the
+            // animation cascade through the Document, so the Document is
+            // restyled once more. That restyle is an animation style change
+            // for the sampled elements (Element::SetNeedsAnimationStyleRecalc,
+            // element.cc:7349-7366): it starts and cancels no transition, so
+            // the update it leaves is empty and the loop ends.
+            if self.ApplyPendingCSSAnimationUpdate(frame, doc) {
+                continue;
+            }
+            // Document::RemoveFinishedTopLayerElements drops the closed
+            // dialogs and popovers whose `overlay` computed to none; a
+            // removal updates style again before the layout tree.
+            if doc
+                .document
+                .borrow_mut()
+                .GetDocumentMut()
+                .RemoveFinishedTopLayerElements(
+                    foundation::RuntimeEnabledFeatures::OverlayPropertyEnabled(),
+                )
+            {
+                continue;
+            }
+            return;
+        }
+    }
+
+    /// One `UpdateStyle()` of UpdateFrameStyle's loop. Returns false when
+    /// the Document has nothing to restyle (or no live View), which ends
+    /// the loop without PostStyleUpdateScope::Apply.
+    fn UpdateFrameStyleOnce(&self, frame: &LocalFrame, doc: &FrameDocument) -> bool {
         // document.cc:2633-2636: a retained, stopped Document has no live
         // View to update after its Window/DocumentLoader is replaced.
         if !doc.document.borrow().GetDocument().IsActive() {
-            return;
+            return false;
         }
         let _trace = browser_tracing::span("lifecycle", "Page.ResolveStyles");
         // HTMLInputElement::InitializeTypeInParsing before the first recalc.
@@ -55,7 +92,7 @@ impl PageState {
             style::mutation::StyleMutation::InteractionStateChanged(interaction),
         );
         if StyleClean(doc.document.borrow().GetDocument()) {
-            return;
+            return false;
         }
         let lifecycle = doc.document.borrow().GetDocument().Lifecycle().clone();
         lifecycle.EnsureStateAtMost(LifecycleState::StyleClean);
@@ -116,24 +153,7 @@ impl PageState {
             );
         }
         lifecycle.AdvanceTo(LifecycleState::StyleClean);
-        // PostStyleUpdateScope::ApplyAnimations: a first sample takes part in
-        // the animation cascade, so the Document is restyled once more.
-        if self.ApplyPendingCSSAnimationUpdate(frame, doc) {
-            self.UpdateFrameStyle(frame, doc);
-        } else if doc
-            .document
-            .borrow_mut()
-            .GetDocumentMut()
-            .RemoveFinishedTopLayerElements(
-                foundation::RuntimeEnabledFeatures::OverlayPropertyEnabled(),
-            )
-        {
-            // PostStyleUpdateScope::Apply (post_style_update_scope.cc:
-            // 51-55): Document::RemoveFinishedTopLayerElements drops the
-            // closed dialogs and popovers whose `overlay` computed to none;
-            // a removal updates style again before the layout tree.
-            self.UpdateFrameStyle(frame, doc);
-        }
+        true
     }
 
     /// CSSAnimations::MaybeApplyPendingUpdate (css_animations.cc) and its

@@ -200,6 +200,7 @@ impl DocumentStyleEngine {
             visit,
             ensure_path,
             incremental_style_candidates,
+            animation_style_changes,
         } = invalidation;
         let &ActiveStyleUpdate {
             ref active_sheets,
@@ -335,7 +336,12 @@ impl DocumentStyleEngine {
         let mut custom_properties = HashMap::<usize, Rc<CustomProperties>>::new();
         let mut custom_property_change_cache =
             HashMap::<(usize, usize), Rc<HashSet<std::string::String>>>::new();
+        // StyleResolverState::RootElementStyle (style_resolver_state.cc:
+        // 198-206, 219-223): `rem` resolves against the document element's
+        // font, never against another parentless style root (inactive slot
+        // fallback content starts from the initial style here).
         let mut root_font = media.em_size;
+        let document_element = document_owner.DocumentElement();
         drop(recalc_setup_trace);
         while let Some((
             index,
@@ -557,7 +563,7 @@ impl DocumentStyleEngine {
                             let old_computed_style = unsafe { &*old.computed_style_owner.Get() };
                             none |= old_computed_style.Display() == EDisplay::kNone
                                 && !UsesSVGHiddenContainer(document, index, old_computed_style);
-                            if parent_index.is_none() {
+                            if document_element == Some(index) {
                                 root_font = old_computed_style.GetFontDescription().SpecifiedSize();
                             }
                             child_custom = next_custom_changed;
@@ -1386,7 +1392,7 @@ impl DocumentStyleEngine {
                         );
                         drop(adjust_trace);
                         let final_style = unsafe { &*style.Get() };
-                        if parent.is_none() {
+                        if document_element == Some(index) {
                             root_font = final_style.GetFontDescription().SpecifiedSize()
                         }
                         if ensure_target.is_none()
@@ -1975,12 +1981,21 @@ impl DocumentStyleEngine {
                         &resolved,
                     );
                     // CSSAnimations::CalculateTransitionUpdate: the old
-                    // style is the before-change style.
+                    // style is the before-change style. An element restyled
+                    // only for its own animation sample is an animation style
+                    // recalc (css_animations.cc:2984-2986); a recalc its
+                    // parent's change propagated into is not
+                    // (element.cc:5624-5635).
+                    let animation_style_recalc = animation_style_changes.contains(&index)
+                        && !inherited
+                        && !explicit
+                        && !subtree;
                     self.css_animations.TransitionStyleChanged(
                         document_owner,
                         index,
                         document_owner.ResolvedStyleFor(index),
                         &resolved,
+                        animation_style_recalc,
                     );
                 }
                 CommitResolvedStyle(

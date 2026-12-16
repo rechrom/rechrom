@@ -139,13 +139,24 @@ impl CSSAnimations {
     /// GetBaseComputedStyle, before the transition interpolations apply).
     /// The running-transition half runs in the AnimationEngine
     /// (`animation::css_transitions`).
+    ///
+    /// `animation_style_recalc` (css_animations.cc:2984-2986): the element
+    /// is restyled only because its own animation sample changed
+    /// (ElementAnimations::IsAnimationStyleChange). Transitions are not
+    /// triggered by changes caused by animations: no transition starts and
+    /// no unlisted one is cancelled (css_animations.cc:3022, 3067-3069); an
+    /// inactive one finishes at the element's next transition update.
     pub(super) fn TransitionStyleChanged(
         &mut self,
         document: &Document,
         index: usize,
         old: Option<&ResolvedNodeStyle>,
         new: &ResolvedNodeStyle,
+        animation_style_recalc: bool,
     ) {
+        if animation_style_recalc {
+            return;
+        }
         fn computed(resolved: &ResolvedNodeStyle) -> Option<&ComputedStyle> {
             unsafe { resolved.computed_style_owner.Get().as_ref() }
         }
