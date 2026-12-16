@@ -125,6 +125,9 @@ pub fn DispatchNavigationEvent(
     match interface {
         "PopStateEvent" => idl::DispatchPopStateEvent(&mut binding, operation, member, arguments),
         "ErrorEvent" => idl::DispatchErrorEvent(&mut binding, operation, member, arguments),
+        "PromiseRejectionEvent" => {
+            idl::DispatchPromiseRejectionEvent(&mut binding, operation, member, arguments)
+        }
         "NavigationCurrentEntryChangeEvent" => idl::DispatchNavigationCurrentEntryChangeEvent(
             &mut binding,
             operation,

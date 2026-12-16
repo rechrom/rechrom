@@ -827,6 +827,9 @@ impl ScriptScheduler {
             ));
         }
         page.SetBaseURL(self.document.borrow().GetDocument().BaseURL());
+        // LinkLoader's modulepreload reaches the Document's main-world
+        // Modulator (preload_helper.cc ModulePreloadIfNeeded).
+        page.SetModulator(&self.resources.borrow().modules);
         self.resources.borrow_mut().page = Some(page);
         Ok(())
     }

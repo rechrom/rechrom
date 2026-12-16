@@ -260,6 +260,13 @@ fn main() {
             native: &["constructor", "message", "filename", "lineno", "colno", "error"],
             host: &[],
         },
+        // core/events/promise_rejection_event (`navigation::events`, beside
+        // ErrorEvent): an Event subclass retaining script values.
+        Binding {
+            interface: "PromiseRejectionEvent",
+            native: &["constructor", "promise", "reason"],
+            host: &[],
+        },
         // Wave B2 group 4: FormDataEvent (`form_data_event`, beside
         // FormData, whose brand its formData member checks).
         Binding {
