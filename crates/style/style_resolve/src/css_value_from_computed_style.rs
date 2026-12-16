@@ -598,7 +598,7 @@ fn ValueForTransformOperation(operation: &dyn foundation::TransformOperation, zo
     // SAFETY: each arm casts to the class GetType() names (the source's
     // To<> downcast); IsEqualAssumingSameType casts the same way.
     let downcast = |operation: &dyn foundation::TransformOperation| {
-        operation as *const dyn foundation::TransformOperation
+        operation as *const dyn foundation::TransformOperation as *const u8
     };
     match operation.GetType() {
         kind @ (T::kScaleX | T::kScaleY | T::kScaleZ | T::kScale | T::kScale3D) => {
