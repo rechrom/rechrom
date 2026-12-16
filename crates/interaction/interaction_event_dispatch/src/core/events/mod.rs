@@ -61,5 +61,6 @@ pub mod simulated_event_util;
 
 pub mod hash_change_event;
 pub mod pop_state_event;
+pub mod promise_rejection_event;
 
 pub mod submit_event;

@@ -54,6 +54,7 @@ pub use interaction_event_dispatch::core::events::page_transition_event::PageTra
 pub use interaction_event_dispatch::core::events::pointer_event::{PointerEvent, PointerEventRef};
 pub use interaction_event_dispatch::core::events::pointer_event_init::PointerEventInit;
 pub use interaction_event_dispatch::core::events::pop_state_event::PopStateEvent;
+pub use interaction_event_dispatch::core::events::promise_rejection_event::PromiseRejectionEvent;
 pub use interaction_event_dispatch::core::events::progress_event::{
     ProgressEvent, ProgressEventInit,
 };

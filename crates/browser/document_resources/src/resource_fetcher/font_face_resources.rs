@@ -690,6 +690,10 @@ impl DocumentResourceFetcher {
         use dom::font_preload::FontPreloadReason;
         let context = document.FontLoading();
         for params in context.TakePreloads() {
+            // LinkLoader::LoadLink runs PreloadHelper::ModulePreloadIfNeeded
+            // for the same link transition (link_loader.cc), parser-inserted
+            // or script-inserted alike.
+            self.ModulePreloadIfNeeded(&params);
             let previous = self.font_loading.preloads.borrow_mut().remove(&params.node);
             let is_font = params.active
                 && params

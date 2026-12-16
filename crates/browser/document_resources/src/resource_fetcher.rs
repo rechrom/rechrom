@@ -245,6 +245,11 @@ pub struct DocumentResourceFetcher {
     preload_media_matcher: RefCell<Option<Rc<dyn Fn(&str) -> bool>>>,
     pending_fonts: RefCell<Vec<PendingFontFace>>,
     font_loading: font_face_resources::FontFetchContext,
+    /// The main world's Modulator (its module map) that
+    /// PreloadHelper::ModulePreloadIfNeeded reaches through
+    /// `Modulator::From(ToScriptStateForMainWorld(frame))`; the script
+    /// scheduler installs it with this fetcher.
+    modulator: RefCell<Option<std::rc::Weak<crate::ModuleResources>>>,
 }
 /// ResourceFetcher.h:776-799. The guard owns the exact fetcher and restores
 /// its previous policy across listener reentry and nested clipboard commands.
@@ -391,6 +396,7 @@ impl DocumentResourceFetcher {
             preload_media_matcher: RefCell::new(None),
             pending_fonts: RefCell::new(Vec::new()),
             font_loading: font_face_resources::FontFetchContext::default(),
+            modulator: RefCell::new(None),
         };
         fetcher.SetFrameEnvironment(environment);
         fetcher
@@ -513,6 +519,42 @@ impl DocumentResourceFetcher {
                 .is_none_or(|media| self.PreloadMediaMatches(media));
             document.ApplyRenderBlockingDocumentMutation(request, matches);
         }
+    }
+    /// The main world's Modulator of this fetcher's Document, which
+    /// `ModulePreloadIfNeeded` fetches into.
+    pub fn SetModulator(&self, modulator: &Rc<crate::ModuleResources>) {
+        *self.modulator.borrow_mut() = Some(Rc::downgrade(modulator));
+    }
+    /// PreloadHelper::ModulePreloadIfNeeded (preload_helper.cc), called from
+    /// LinkLoader::LoadLink for every link transition, parser-inserted or
+    /// script-inserted: `<link rel=modulepreload>` fetches its module into
+    /// the module map (Modulator::FetchSingle). Only as="script" (or no
+    /// `as`) is supported, as Chromium without ModulePreloadStyleJson; the
+    /// link's load / error event is not dispatched yet.
+    fn ModulePreloadIfNeeded(&self, params: &dom::font_preload::FontPreloadMutation) {
+        if !params.active
+            || !params
+                .rel
+                .split_ascii_whitespace()
+                .any(|rel| rel.eq_ignore_ascii_case("modulepreload"))
+        {
+            return;
+        }
+        // preload_helper.cc: an empty or invalid href returns.
+        let Some(url) = params.href.as_deref() else {
+            return;
+        };
+        if !(params.as_.is_empty() || params.as_.eq_ignore_ascii_case("script")) {
+            return;
+        }
+        // Preload only if media matches.
+        if !params.media.is_empty() && !self.PreloadMediaMatches(&params.media) {
+            return;
+        }
+        let Some(modulator) = self.modulator.borrow().as_ref().and_then(|m| m.upgrade()) else {
+            return;
+        };
+        modulator.StartModuleLoad(url, &self.engine.DocumentURL());
     }
     pub fn PreloadMediaMatches(&self, query: &str) -> bool {
         if query.trim().is_empty() {

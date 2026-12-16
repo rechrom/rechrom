@@ -18,11 +18,15 @@
 //! store traces its retained script value.
 
 use super::NavigationState;
-use crate::idl::{self, ErrorEventImpl, NavigationCurrentEntryChangeEventImpl, PopStateEventImpl};
+use crate::idl::{
+    self, ErrorEventImpl, NavigationCurrentEntryChangeEventImpl, PopStateEventImpl,
+    PromiseRejectionEventImpl,
+};
 use crate::script_value::{host, value};
 use crate::wrapper_store::{FetchBindingsHost, NativeFromValue};
 use interaction::events::{
     ErrorEvent, Event as NativeEvent, EventInit as NativeEventInit, EventRef, PopStateEvent,
+    PromiseRejectionEvent,
 };
 use interaction::navigation::{
     History, NavigationCurrentEntryChangeEvent, NavigationHistoryEntryOwner, NavigationType,
@@ -37,7 +41,10 @@ use webapi_bindings::idl::{DOMString, IDLException, IDLResult, ScriptException};
 pub fn IsNavigationEvent(interface: &str) -> bool {
     matches!(
         interface,
-        "PopStateEvent" | "ErrorEvent" | "NavigationCurrentEntryChangeEvent"
+        "PopStateEvent"
+            | "ErrorEvent"
+            | "PromiseRejectionEvent"
+            | "NavigationCurrentEntryChangeEvent"
     )
 }
 
@@ -258,6 +265,42 @@ impl ErrorEventImpl for NavigationEventBinding<'_> {
                 column: init.colno,
             },
             error,
+            self.invocation.WorldId(),
+            clock.as_ref(),
+        );
+        let typed = Rc::new(RefCell::new(event));
+        let native = EventRef::FromShared(typed.clone());
+        Ok(self.BindConstructed(&native, Some(typed)))
+    }
+}
+
+// cpp: third_party/blink/renderer/core/events/promise_rejection_event.cc
+impl PromiseRejectionEventImpl for NavigationEventBinding<'_> {
+    /// promise_rejection_event.cc:29-36.
+    fn promise(&self) -> IDLResult<HostValue> {
+        let typed = self.Typed::<PromiseRejectionEvent>()?;
+        let event = typed.borrow();
+        Ok(host(&event.promise(self.invocation)))
+    }
+    /// promise_rejection_event.cc:38-47.
+    fn reason(&self) -> IDLResult<HostValue> {
+        let typed = self.Typed::<PromiseRejectionEvent>()?;
+        let event = typed.borrow();
+        Ok(host(&event.reason(self.invocation)))
+    }
+    /// promise_rejection_event.cc:14-25: the required promise, the reason
+    /// when the init has one, and the constructing world.
+    fn Constructor(
+        &mut self,
+        kind: DOMString,
+        init: idl::PromiseRejectionEventInit,
+    ) -> IDLResult<HostObjectRef> {
+        let clock = self.Clock()?;
+        let event = PromiseRejectionEvent::WithInitializer(
+            kind.ToText(),
+            &EventInit(init.bubbles, init.cancelable, init.composed),
+            value(init.promise),
+            init.reason.map(value),
             self.invocation.WorldId(),
             clock.as_ref(),
         );
