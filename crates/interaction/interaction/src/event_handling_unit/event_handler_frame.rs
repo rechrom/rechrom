@@ -31,7 +31,7 @@ use crate::native_interaction::InteractionError;
 use crate::scrolling_unit::pointer_scroll_controls::PagePointerScrollControlOwners;
 use crate::{
     event_dispatch_unit::dom_event::DomEventTargets,
-    hit_testing_unit::pointer_hit_test::{FramePointerGeometry, PointerHitResult},
+    hit_testing_unit::pointer_hit_test::{FramePointerGeometry, PointerGeometryError, PointerHitResult},
 };
 use crate::{
     core::input::event_handler::{
@@ -1153,6 +1153,12 @@ impl PageEventHandlerHitTest {
             .EventHandlerHitTestNoLifecycleUpdate(location.clone(), bits)
         {
             Ok(hit) => hit.result,
+            // EventHandler::HitTestResultAtLocation (event_handler.cc:383-386):
+            // a frame without its ContentLayoutObject or first layout (an
+            // iframe still loading, a detached frame) hits nothing.
+            Err(PointerGeometryError::NoLayout | PointerGeometryError::Detached) => {
+                self.NewResult(bits, location)
+            }
             Err(error) => panic!("pointer hit-test geometry: {error:?}"),
         }
     }
