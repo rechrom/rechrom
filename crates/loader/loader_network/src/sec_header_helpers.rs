@@ -67,7 +67,7 @@ fn OriginRelationString(relation: Option<OriginRelation>) -> &'static str {
 
 // services/network/public/cpp/is_potentially_trustworthy.cc
 // IsUrlPotentiallyTrustworthy: secure schemes and loopback hosts.
-fn IsUrlPotentiallyTrustworthy(url: &url::Url) -> bool {
+pub(crate) fn IsUrlPotentiallyTrustworthy(url: &url::Url) -> bool {
     match url.scheme() {
         "https" | "wss" | "file" => return true,
         "http" | "ws" => {}

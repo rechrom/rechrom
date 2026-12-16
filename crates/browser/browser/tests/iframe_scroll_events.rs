@@ -67,6 +67,7 @@ fn fixture(html: &str) -> (Page, Turns) {
             ),
             xhr: Box::new(XHR),
             user_agent: "iframe-scroll-fixture".into(),
+            user_agent_metadata: Default::default(),
         }),
         None,
     );

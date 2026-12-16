@@ -21,7 +21,7 @@ use webapi_bindings::idl::IDLOperation;
 use webapi_bindings::wrapper_store::GeneratedCall;
 
 use crate::bindings::{self as generated, WindowObjects, WindowOperation, GENERATED_RECEIVERS};
-use crate::window_objects::{CRYPTO, NAVIGATOR};
+use crate::window_objects::{CRYPTO, NAVIGATOR, NAVIGATOR_UA_DATA};
 
 /// The value a retained reference lends (another namespace's wrapper).
 fn Unretained(mut value: &HostValue) -> &HostValue {
@@ -223,6 +223,26 @@ pub fn NavigatorSendBeacon<'c>(call: &'c HostCall<'_>) -> Option<&'c [HostValue]
             arguments,
         } if member == "sendBeacon"
             && matches!(Unretained(receiver), HostValue::Object(object) if object.id == NAVIGATOR) =>
+        {
+            Some(arguments)
+        }
+        _ => None,
+    }
+}
+
+/// The arguments of a generated NavigatorUAData.getHighEntropyValues call
+/// ([CallWith=ScriptState]) on the Window-owned NAVIGATOR_UA_DATA object.
+pub fn NavigatorUADataGetHighEntropyValues<'c>(call: &'c HostCall<'_>) -> Option<&'c [HostValue]> {
+    if call.receiver != 0 || call.operation != HostOperation::kCall {
+        return None;
+    }
+    match GeneratedCall::Read(call)? {
+        GeneratedCall::Operation {
+            receiver,
+            member,
+            arguments,
+        } if member == "getHighEntropyValues"
+            && matches!(Unretained(receiver), HostValue::Object(object) if object.id == NAVIGATOR_UA_DATA) =>
         {
             Some(arguments)
         }

@@ -16,6 +16,11 @@
 //!   History class still answers script).
 //! - `navigator`: Navigator, its empty plugin arrays, Screen (the generated
 //!   `NavigatorImpl`, `PluginArrayImpl`, `MimeTypeArrayImpl`, `ScreenImpl`).
+//! - `navigator_ua`: NavigatorUAData (`navigator.userAgentData`, the
+//!   generated `NavigatorUADataImpl`) over the embedder's UserAgentMetadata.
+//! - `chrome_object`: the embedder's `window.chrome` object (Chrome's
+//!   renderer: chrome.loadTimes / chrome.csi and the extension system's
+//!   chrome.app as an ordinary web page sees them).
 //! - `viewport`: inner/outer size, devicePixelRatio, media preferences and
 //!   matchMedia.
 //! - `media_query_list`: MediaQueryList (the generated
@@ -60,6 +65,8 @@ mod idl;
 pub mod location;
 pub mod media_query_list;
 pub mod navigator;
+pub mod navigator_ua;
+pub mod chrome_object;
 pub mod performance;
 pub mod scripted_animation;
 pub mod scripted_idle_task_controller;
@@ -92,13 +99,17 @@ pub mod window_objects {
     /// Performance.navigation (PerformanceNavigation, its attributes read
     /// the Window's committed navigation).
     pub const PERFORMANCE_NAVIGATION: u64 = BASE - 8;
+    /// NavigatorUA::userAgentData (NavigatorUAData over the embedder's
+    /// UserAgentMetadata).
+    pub const NAVIGATOR_UA_DATA: u64 = BASE - 9;
     /// Every id above, for ownership and unhandled-member checks.
-    pub const ALL: [u64; 8] = [
+    pub const ALL: [u64; 9] = [
         CRYPTO,
         LOCATION,
         PERFORMANCE_TIMING,
         PERFORMANCE_NAVIGATION,
         NAVIGATOR,
+        NAVIGATOR_UA_DATA,
         MIME_TYPES,
         PLUGINS,
         SCREEN,

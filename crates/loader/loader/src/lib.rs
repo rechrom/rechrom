@@ -38,7 +38,8 @@ pub mod network {
         FetchCredentialsMode, FetchKeepaliveMetricsSnapshot, FetchMode, FetchOrigin,
         FetchRedirectMode, NetworkFetchOptions, ReferrerPolicy, RequestDefer, RequestDestination,
         ResourceLoadPriority, ScriptType, URLLoadEvent, URLLoadOperation, URLLoader, URLRequest,
-        URLResponse, URLResponseHead, URLStreamOperation, URLWakeCallback,
+        URLResponse, URLResponseHead, URLStreamOperation, URLWakeCallback, PRODUCT_MAJOR_VERSION,
+        PRODUCT_VERSION,
     };
 }
 mod frame_navigation;

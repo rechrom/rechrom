@@ -565,6 +565,33 @@ fn build_headers(
             headers.insert(name, HeaderValue::from_str(value).map_err(protocol_error)?);
         }
     }
+    // The low-entropy User-Agent Client Hints, sent by default
+    // (blink::IsClientHintSentByDefault: kUA, kUAMobile, kUAPlatform) on
+    // every request to a potentially trustworthy URL: the browser adds them
+    // to navigations (content/browser/client_hints/client_hints.cc:501-503
+    // IsValidURLForClientHints, 719-744 UpdateNavigationRequestClientUa
+    // HeadersImpl) and the renderer to subresources (FrameFetchContext::
+    // AddClientHintsIfNecessary), both from the embedder's metadata; the
+    // ch-ua* permissions policy defaults to `*`, so third-party requests
+    // carry them too. A caller-supplied value wins.
+    if let Some(metadata) = &options.user_agent_metadata {
+        let trustworthy = Url::parse(&request.url)
+            .is_ok_and(|url| crate::sec_header_helpers::IsUrlPotentiallyTrustworthy(&url));
+        if trustworthy {
+            use weborigin::user_agent_metadata::{SerializeBooleanItem, SerializeStringItem};
+            let platform = SerializeStringItem(&metadata.platform).unwrap_or_default();
+            for (name, value) in [
+                ("sec-ch-ua", metadata.SerializeBrandMajorVersionList()),
+                ("sec-ch-ua-mobile", SerializeBooleanItem(metadata.mobile).to_owned()),
+                ("sec-ch-ua-platform", platform),
+            ] {
+                let name = HeaderName::from_static(name);
+                if !headers.contains_key(&name) {
+                    headers.insert(name, HeaderValue::from_str(&value).map_err(protocol_error)?);
+                }
+            }
+        }
+    }
     if !headers.contains_key(header::ACCEPT_ENCODING) {
         headers.insert(
             header::ACCEPT_ENCODING,

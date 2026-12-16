@@ -82,6 +82,7 @@ fn fixture(author_color: bool) -> Page {
             ),
             xhr: Box::new(XHR),
             user_agent: "button-fixture".into(),
+            user_agent_metadata: Default::default(),
         }),
         None,
     );

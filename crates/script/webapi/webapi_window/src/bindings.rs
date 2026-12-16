@@ -23,16 +23,17 @@ use interaction::navigation::History;
 use interaction::script::ScriptInvocation;
 use crate::navigator::{EmptyPluginArray, NavigatorBinding, ScreenBinding};
 use crate::window_objects::{
-    CRYPTO, LOCATION, MIME_TYPES, NAVIGATOR, PERFORMANCE_NAVIGATION, PERFORMANCE_TIMING, PLUGINS,
-    SCREEN,
+    CRYPTO, LOCATION, MIME_TYPES, NAVIGATOR, NAVIGATOR_UA_DATA, PERFORMANCE_NAVIGATION,
+    PERFORMANCE_TIMING, PLUGINS, SCREEN,
 };
 
 pub use crate::idl::{BOOTSTRAP_SOURCE, INTERFACES};
 
 /// The Window-owned objects that are receivers of generated interfaces.
-pub const GENERATED_RECEIVERS: [HostObjectId; 8] = [
+pub const GENERATED_RECEIVERS: [HostObjectId; 9] = [
     LOCATION,
     NAVIGATOR,
+    NAVIGATOR_UA_DATA,
     SCREEN,
     PLUGINS,
     MIME_TYPES,
@@ -46,6 +47,7 @@ pub fn InterfaceOf(receiver: HostObjectId) -> Option<&'static str> {
     Some(match receiver {
         LOCATION => "Location",
         NAVIGATOR => "Navigator",
+        NAVIGATOR_UA_DATA => "NavigatorUAData",
         SCREEN => "Screen",
         PLUGINS => "PluginArray",
         MIME_TYPES => "MimeTypeArray",
@@ -83,6 +85,9 @@ pub struct WindowObjects<'a> {
     /// The frame's Settings::GetMaxTouchPoints (NavigatorEvents::
     /// maxTouchPoints).
     pub max_touch_points: i32,
+    /// The embedder's User-Agent Client Hints metadata
+    /// (NavigatorUA::userAgentData).
+    pub user_agent_metadata: &'a weborigin::user_agent_metadata::UserAgentMetadata,
 }
 
 /// One generated member's answer: its result, and the navigation
@@ -125,6 +130,18 @@ pub fn Dispatch(
                 user_agent: objects.user_agent,
                 document: objects.document,
                 max_touch_points: objects.max_touch_points,
+            },
+            operation,
+            member,
+            arguments,
+        )),
+        // A NavigatorUAData member outside a script invocation (no runtime:
+        // getHighEntropyValues throws; `window_global` prepares it with one).
+        NAVIGATOR_UA_DATA => done(crate::navigator_ua::DispatchNavigatorUAData(
+            &mut crate::navigator_ua::NavigatorUAData {
+                metadata: objects.user_agent_metadata,
+                runtime: None,
+                tasks: None,
             },
             operation,
             member,

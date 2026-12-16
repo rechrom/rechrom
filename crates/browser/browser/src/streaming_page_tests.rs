@@ -70,6 +70,7 @@ fn create(scripting: bool) -> (Page, Events, Responses, Rc<Cell<usize>>) {
         runtime: Box::new(javascript::quickjs_javascript_runtime::QuickJsJavaScriptRuntime::new()),
         xhr: loader::fetch::xhr_transport::CreateHTTPXMLHttpRequestTransport(&Default::default()).unwrap(),
         user_agent: "stream-test".into(),
+        user_agent_metadata: Default::default(),
     });
     let mut page = Page::Create(
         Rc::new(RefCell::new(Loader {
@@ -946,6 +947,7 @@ fn real_http_module_dependency_wait_keeps_page_frames_and_tasks_running() {
                 ),
                 xhr: loader::fetch::xhr_transport::CreateHTTPXMLHttpRequestTransport(&Default::default()).unwrap(),
                 user_agent: "module-stream-test".into(),
+                user_agent_metadata: Default::default(),
             }),
             None,
         );

@@ -152,10 +152,15 @@ impl PageState {
                 runtime,
                 xhr,
                 user_agent,
+                user_agent_metadata,
             } = environment;
             script_runner::window_agent::WindowAgent::new(
                 runtime,
-                script_runner::local_dom_window::WindowScriptFactory::new(xhr, user_agent),
+                script_runner::local_dom_window::WindowScriptFactory::new(
+                    xhr,
+                    user_agent,
+                    user_agent_metadata,
+                ),
             )
         });
         let state = Rc::new_cyclic(|page: &Weak<Self>| Self {

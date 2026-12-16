@@ -243,6 +243,14 @@ impl WindowJavaScriptBindings {
     ) {
         self.scope.viewport.pointer_device = settings;
     }
+    /// The embedder's User-Agent Client Hints metadata
+    /// (NavigatorUA::userAgentData, navigator_ua.cc:14-38).
+    pub fn SetUserAgentMetadata(
+        &mut self,
+        metadata: Rc<weborigin::user_agent_metadata::UserAgentMetadata>,
+    ) {
+        self.scope.user_agent_metadata = metadata;
+    }
     pub fn BootstrapSource() -> String {
         crate::WindowBootstrapSource()
     }

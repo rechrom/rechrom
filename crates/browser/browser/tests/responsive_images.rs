@@ -153,6 +153,7 @@ fn root_scroll_admits_a_deferred_image_in_document_coordinates() {
                 ),
                 xhr: Box::new(LazyXHR),
                 user_agent: "lazy-scroll-fixture".into(),
+                user_agent_metadata: Default::default(),
             }),
             None,
         );

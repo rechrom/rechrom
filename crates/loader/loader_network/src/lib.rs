@@ -39,3 +39,4 @@ pub use crate::http_transport::{
 };
 
 pub use crate::http_transport::IPAddressSpace;
+pub use crate::http_transport::http_transport_options::{PRODUCT_MAJOR_VERSION, PRODUCT_VERSION};

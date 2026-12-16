@@ -75,6 +75,7 @@ fn fixture() -> Page {
             )),
             xhr: Box::new(XHR),
             user_agent: "shadow-publication-fixture".into(),
+            user_agent_metadata: Default::default(),
         }),
         None,
     );

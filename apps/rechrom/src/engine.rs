@@ -529,6 +529,10 @@ pub(crate) fn create_document(
     if crate::options::has_headless_switch() {
         options.user_agent = options.user_agent.replacen(" Chrome/", " HeadlessChrome/", 1);
     }
+    // ContentBrowserClient::GetUserAgentMetadata (embedder_support::
+    // GetUserAgentMetadata): the network service's Sec-CH-UA headers and the
+    // Window's navigator.userAgentData read the same metadata.
+    options.user_agent_metadata = Some(crate::user_agent_metadata::GetUserAgentMetadata());
     let loader = Rc::new(RefCell::new(loader::network::DefaultURLLoader::new(
         options.clone(),
     )?));
@@ -593,6 +597,7 @@ pub(crate) fn create_document(
                     }),
             ),
             xhr: loader::fetch::xhr_transport::CreateHTTPXMLHttpRequestTransport(&options)?,
+            user_agent_metadata: options.user_agent_metadata.clone().unwrap_or_default(),
             user_agent: options.user_agent,
         })
     } else {

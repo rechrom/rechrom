@@ -58,6 +58,7 @@ fn fixture(children: &str) -> Page {
             ),
             xhr: Box::new(XHR),
             user_agent: "fullscreen-scroll-fixture".into(),
+            user_agent_metadata: Default::default(),
         }),
         None,
     );

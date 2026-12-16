@@ -38,6 +38,8 @@ foundation = { path = "../../crates/base/foundation" }
 paint = { path = "../../crates/paint/paint" }
 browser = { path = "../../crates/browser/browser" }
 navigation_history = { path = "../../crates/base/navigation_history" }
+# blink::UserAgentMetadata (user_agent_metadata), the embedder's client hints.
+weborigin = { path = "../../crates/base/weborigin" }
 compositor = { path = "../../crates/compositor/compositor" }
 renderer_skia = { path = "../../crates/renderer/renderer_skia" }
 renderer = { path = "../../crates/renderer/renderer" }

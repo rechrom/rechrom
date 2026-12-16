@@ -72,6 +72,7 @@ fn create(scripting: bool) -> (Page, Events, Responses, Rc<Cell<usize>>) {
         runtime: Box::new(javascript::quickjs_javascript_runtime::QuickJsJavaScriptRuntime::new()),
         xhr: loader::fetch::xhr_transport::CreateHTTPXMLHttpRequestTransport(&Default::default()).unwrap(),
         user_agent: "stream-test".into(),
+        user_agent_metadata: Default::default(),
     });
     let page = Page::Create(
         Rc::new(RefCell::new(Loader {

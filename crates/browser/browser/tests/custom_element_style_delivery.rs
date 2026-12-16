@@ -78,6 +78,7 @@ fn fixture() -> Page {
             )),
             xhr: Box::new(XHR),
             user_agent: "custom-element-style-delivery-fixture".into(),
+            user_agent_metadata: Default::default(),
         }),
         None,
     );

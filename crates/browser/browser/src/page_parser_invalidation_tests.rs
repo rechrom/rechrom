@@ -67,6 +67,7 @@ fn parsing_after_a_style_read_invalidates_page_styles_before_the_next_script() {
                 runtime: Box::new(QuickJsJavaScriptRuntime::new()),
                 xhr: Box::new(XHR),
                 user_agent: "test".into(),
+                user_agent_metadata: Default::default(),
             }),
             Some(client.clone()),
         );

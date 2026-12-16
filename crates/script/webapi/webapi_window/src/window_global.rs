@@ -21,7 +21,8 @@
 //! listener ([`WindowEventHandlerAccess`]). What is left are the realm's
 //! fixed global properties the runtime installs before any bootstrap
 //! (`JavaScriptHostBindings::GlobalNames`: `navigator`, `screen`, `crypto`,
-//! `performance`, `location`, `structuredClone`, `reportError`) and the
+//! `performance`, `location`, `structuredClone`, `reportError`, the
+//! embedder's `chrome`) and the
 //! Document members the Window answers from its Location and its typed
 //! `WindowDocument` handle (URL, documentURI, cookie, domain, location).
 
@@ -63,6 +64,8 @@ pub const WINDOW_GLOBAL_NAMES: &[&str] = &[
     "__performanceNow",
     "__performanceTiming",
     "__performanceNavigation",
+    // The embedder's `window.chrome` (`chrome_object`).
+    crate::chrome_object::CHROME_GLOBAL,
 ];
 
 /// A wrapper of the Window's native wrapper store (the Window store's
@@ -104,6 +107,10 @@ pub struct WindowGlobalScope {
     /// Location::SetLocation's FrameLoader door.
     pub location_navigator: Option<LocationNavigator>,
     pub user_agent: String,
+    /// The embedder's User-Agent Client Hints metadata
+    /// (NavigatorUA::userAgentData); blank until the Window's creator sets
+    /// it (`WebApiMutation::SetUserAgentMetadata`).
+    pub user_agent_metadata: Rc<weborigin::user_agent_metadata::UserAgentMetadata>,
     pub viewport: WindowViewport,
     pub performance_timing: Rc<WindowPerformanceTiming>,
     /// LocalDOMWindow::document() (local_dom_window.cc:1915-1917), typed.
@@ -134,6 +141,7 @@ impl WindowGlobalScope {
             location: Location::new(),
             location_navigator: None,
             user_agent,
+            user_agent_metadata: Rc::default(),
             viewport: WindowViewport::default(),
             performance_timing,
             document: None,
@@ -177,6 +185,47 @@ impl WindowGlobalScope {
             redirect_count: self.performance_timing.RedirectCount(),
             document: self.document.as_deref(),
             max_touch_points: self.viewport.pointer_device.max_touch_points,
+            user_agent_metadata: &self.user_agent_metadata,
+        }
+    }
+
+    /// A call of one of the `window.chrome` object's functions (host
+    /// methods of the global, `chrome_object`). app.installState posts its
+    /// callback's invocation to the Window's task queue, as the browser's
+    /// GetAppInstallState answer arrives in a later task.
+    fn InvokeChromeObjectMethod<'r>(
+        &mut self,
+        member: &str,
+        arguments: &[HostValue],
+        runtime: Option<&mut (dyn JavaScriptHostRuntime + 'r)>,
+    ) -> HostResult {
+        match crate::chrome_object::Call(member, &self.performance_timing) {
+            crate::chrome_object::ChromeObjectCall::Value(result) => value(result),
+            crate::chrome_object::ChromeObjectCall::InstallState(state) => {
+                // APISignature::ParseArgumentsToV8: installState(function
+                // callback) needs exactly one function.
+                let callback = match (runtime, arguments) {
+                    (Some(runtime), [argument]) => runtime.CallableFunction(argument),
+                    _ => None,
+                };
+                let Some(callback) = callback else {
+                    return type_error(
+                        "Error in invocation of app.installState(function callback): No matching signature.",
+                    );
+                };
+                self.host_tasks.EnqueueTaskWithRuntime(
+                    Box::new(move |runtime, realm| {
+                        let _ = runtime.Call(
+                            realm,
+                            &callback,
+                            &HostValue::default(),
+                            &[HostValue::String(state.into())],
+                        );
+                    }),
+                    None,
+                );
+                HostResult::default()
+            }
         }
     }
 
@@ -256,6 +305,31 @@ impl WindowGlobalScope {
         call: &HostCall<'_>,
         mut runtime: Option<&mut (dyn JavaScriptHostRuntime + 'r)>,
     ) -> Option<HostResult> {
+        // The embedder's `window.chrome` (`chrome_object`): the global's
+        // read answers the object's record unhandled, so the realm keeps
+        // the plain object it converted at realm creation as the global's
+        // value (content::GetOrCreateChromeObject's data property); its
+        // functions are host methods of the global.
+        if call.receiver == 0 && call.symbol == HostSymbol::kNone && call.binding.is_none() {
+            if call.operation == HostOperation::kGet
+                && call.member == crate::chrome_object::CHROME_GLOBAL
+            {
+                return Some(HostResult {
+                    value: crate::chrome_object::ChromeObject(),
+                    handled: false,
+                    ..Default::default()
+                });
+            }
+            if call.operation == HostOperation::kCall
+                && crate::chrome_object::IsChromeObjectMethod(call.member)
+            {
+                return Some(self.InvokeChromeObjectMethod(
+                    call.member,
+                    call.arguments,
+                    runtime.as_deref_mut(),
+                ));
+            }
+        }
         // NavigatorGPU::gpu (navigator_gpu.idl, a host member of the
         // generated Navigator): the Window store's one GPU.
         if window_calls::IsNavigatorGPUGetter(call) {
@@ -464,6 +538,39 @@ impl WindowGlobalScope {
                 )
                 .unwrap_or_else(|| type_error("Illegal invocation"))
             }));
+        }
+        // NavigatorUAData.getHighEntropyValues ([CallWith=ScriptState])
+        // creates its promise through the realm runtime and resolves it in
+        // a Window task (navigator_ua_data.cc:126-182).
+        if let Some(arguments) = window_calls::NavigatorUADataGetHighEntropyValues(call) {
+            let arguments = arguments.to_vec();
+            let metadata = self.user_agent_metadata.clone();
+            let tasks = self.host_tasks.clone();
+            return WindowPreparation::Continuation(Box::new(move |runtime| {
+                crate::navigator_ua::DispatchNavigatorUAData(
+                    &mut crate::navigator_ua::NavigatorUAData {
+                        metadata: &metadata,
+                        runtime: Some(runtime),
+                        tasks: Some(&tasks),
+                    },
+                    IDLOperation::Call,
+                    "getHighEntropyValues",
+                    &arguments,
+                )
+                .unwrap_or_else(|| type_error("Illegal invocation"))
+            }));
+        }
+        // The `window.chrome` global and its functions run in Invoke
+        // (`chrome_object`; no script runs before their answer).
+        if call.receiver == 0
+            && call.symbol == HostSymbol::kNone
+            && call.binding.is_none()
+            && ((call.operation == HostOperation::kGet
+                && call.member == crate::chrome_object::CHROME_GLOBAL)
+                || (call.operation == HostOperation::kCall
+                    && crate::chrome_object::IsChromeObjectMethod(call.member)))
+        {
+            return WindowPreparation::InInvoke;
         }
         // Navigator.sendBeacon (a host member of the generated Navigator):
         // the Document's bindings run it over the Window's loader.
@@ -684,6 +791,7 @@ pub fn IsGlobalSameObjectAttribute(name: &str) -> bool {
 pub fn AnswersInGlobalNamespace(call: &HostCall<'_>) -> bool {
     call.receiver != 0
         || WINDOW_GLOBAL_NAMES.contains(&call.member)
+        || crate::chrome_object::IsChromeObjectMethod(call.member)
         || window_calls::WindowObjectReceiver(call).is_some()
         || window_calls::WindowGlobalCall(call).is_some()
 }
