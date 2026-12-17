@@ -638,10 +638,13 @@ impl PageFrameSelection {
         let Some(target) = dispatch.KeyboardTargets().ResolveTarget(control) else {
             return;
         };
-        let event = interaction_event_dispatch::core::dom::events::event::Event::CreateBubble(
+        let mut event = interaction_event_dispatch::core::dom::events::event::Event::CreateBubble(
             "select",
             dispatch.EventClock(),
         );
+        // EventTarget::DispatchEvent (event_target.cc) marks every
+        // UA-dispatched event trusted before DispatchEventInternal.
+        event.SetTrusted(true);
         let _ = dispatch.DispatchEvent(
             &target,
             interaction_event_dispatch::core::dom::events::event::EventRef::new(event),
