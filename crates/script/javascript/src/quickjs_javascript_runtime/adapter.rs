@@ -211,7 +211,14 @@ static NAMED_PROPERTIES_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
     delete_property: Some(named_delete_property),
     define_own_property: None,
     has_property: Some(named_has_property),
-    get_property: Some(named_get_property),
+    // No [[Get]] hook: JS_GetPropertyInternal asks get_own_property at
+    // this object's place in the lookup and, when it declines, continues
+    // to the prototype and finally throws the ReferenceError of an
+    // unresolvable global reference. A get_property hook would end the
+    // lookup here (QuickJS returns its answer as-is), so a named
+    // properties object on the global's prototype chain (WindowProperties)
+    // would turn every undeclared global read into `undefined`.
+    get_property: None,
     set_property: Some(named_set_property),
     get_prototype: None,
     set_prototype: None,
@@ -267,48 +274,6 @@ unsafe fn named_inherited(ctx: *mut JSContext, obj: JSValueConst, atom: JSAtom) 
         return (0, proto);
     }
     (JS_HasProperty(ctx, proto, atom), proto)
-}
-// QuickJS calls this only after the object's own shape had no `atom`.
-unsafe fn named_get_property(
-    ctx: *mut JSContext,
-    obj: JSValueConst,
-    atom: JSAtom,
-    receiver: JSValueConst,
-) -> JSValue {
-    let (inherited, proto) = named_inherited(ctx, obj, atom);
-    if inherited < 0 {
-        JS_FreeValue(ctx, proto);
-        return JS_EXCEPTION;
-    }
-    if inherited > 0 {
-        let value = JS_GetPropertyInternal(ctx, proto, atom, receiver, 0);
-        JS_FreeValue(ctx, proto);
-        return value;
-    }
-    JS_FreeValue(ctx, proto);
-    let Some(interceptor) = named_interceptor(obj) else {
-        return JS_UNDEFINED;
-    };
-    let mut context = Context::borrowed(ctx);
-    let name = match named_key(&context, atom) {
-        Ok(Some(name)) => name,
-        Ok(None) => return JS_UNDEFINED,
-        Err(()) => return JS_EXCEPTION,
-    };
-    match interceptor.get(&mut context, &name) {
-        Ok(Some(value)) => match value.checked(&mut context) {
-            Ok(raw) => JS_DupValue(ctx, raw),
-            Err(error) => {
-                throw_value(ctx, &mut context, error);
-                JS_EXCEPTION
-            }
-        },
-        Ok(None) => JS_UNDEFINED,
-        Err(error) => {
-            throw_value(ctx, &mut context, error);
-            JS_EXCEPTION
-        }
-    }
 }
 // `val` is borrowed; QuickJS releases it after this returns.
 unsafe fn named_set_property(

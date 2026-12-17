@@ -711,6 +711,32 @@ pub(super) fn FrameReader(
     })
 }
 
+/// FrameTree::ScopedChild(name) (frame_tree.cc) of frame `frame`, for
+/// WindowProperties::AnonymousNamedGetter (window_properties.cc) on the
+/// Window of `document`: the first child frame, in tree order, whose name is
+/// `name` (Frame::Tree().GetName(), kept from the owner's name attribute),
+/// as its WindowProxy in that Window's realm (`WindowValueFor`). Chromium
+/// returns the child's Window even when its origin differs from this
+/// Window's (crbug.com/701489), so no origin filter applies.
+pub(super) fn NamedChildFrameReader(
+    domain: Weak<FrameTree>,
+    frame: u64,
+    document: Rc<DocumentEngine>,
+) -> webapi::dom_bindings::NamedChildFrameGetter {
+    Rc::new(move |name, host| {
+        if name.is_empty() {
+            return None;
+        }
+        let domain = domain.upgrade()?;
+        let name = name.encode_utf16().collect::<Vec<_>>();
+        let child = domain
+            .Children(frame)
+            .into_iter()
+            .find(|child| child.name.borrow().as_ref() == name.as_slice())?;
+        Some(WindowValueFor(&child, &document, host))
+    })
+}
+
 /// FrameOwnerPolicy's credentialless attribute of the frame's owner element
 /// (html_iframe_element.cc), read from the parent Document.
 pub(super) fn FrameCredentialless(frame: &LocalFrame) -> bool {
