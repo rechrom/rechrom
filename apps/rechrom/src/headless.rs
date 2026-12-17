@@ -39,6 +39,18 @@ pub(crate) fn run(options: Options) -> Result<(), Box<dyn std::error::Error>> {
         crate::app::presentation_config(true),
         options.prefers_reduced_motion,
     )?;
+    // Headless Chromium places its window at the screen origin
+    // (headless/lib/browser/headless_screen.cc: HeadlessScreen's one display
+    // at gfx::Rect(window_size); HeadlessWebContentsImpl bounds
+    // gfx::Rect(window_size)), so the widget's ScreenInfo is (0, 0) at the
+    // forced device scale. The native host publishes the real window origin
+    // instead; without one, screen-placed UI (ShowNonLocatedContextMenu,
+    // selection context menus from touch) has no widget geometry.
+    let _ = commands.send(Command::WidgetScreenOrigin {
+        x_dip: 0,
+        y_dip: 0,
+        scale: viewport.scale,
+    });
     crate::devtools_host::attach_offscreen(&commands, viewport);
     pump_events(
         receiver,
