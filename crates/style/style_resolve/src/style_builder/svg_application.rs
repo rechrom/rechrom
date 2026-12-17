@@ -126,24 +126,16 @@ fn ConvertPaint(
         v: &Value,
     ) -> std::result::Result<(SVGPaintType, Option<StyleColor>), LonghandApplicationError> {
         match v.Payload() {
-            CSSValuePayload::kIdentifierClass(keyword) => match keyword.0 {
-                CSSValueID::kNone => Ok((SVGPaintType::kUriNone, None)),
-                CSSValueID::kCurrentcolor => {
-                    Ok((SVGPaintType::kUriColor, Some(StyleColor::CurrentColor())))
-                }
-                color => Ok((
-                    SVGPaintType::kUriColor,
-                    Some(StyleColor::from_color(
-                        crate::css_values::NamedColor(color)
-                            .ok_or(LonghandApplicationError::Unsupported(id))?,
-                    )),
-                )),
-            },
-            CSSValuePayload::kColorClass(color) => Ok((
+            CSSValuePayload::kIdentifierClass(keyword) if keyword.0 == CSSValueID::kNone => {
+                Ok((SVGPaintType::kUriNone, None))
+            }
+            // style_builder_converter.cc ConvertSVGPaint: every other value
+            // is ConvertStyleColor's (color-mix, light-dark, relative and
+            // system colors included).
+            _ => Ok((
                 SVGPaintType::kUriColor,
-                Some(StyleColor::from_color(color.0)),
+                Some(color_ui_application::ConvertStyleColorValue(id, v)?),
             )),
-            _ => Err(LonghandApplicationError::InvalidValue(id)),
         }
     }
 
@@ -167,24 +159,21 @@ fn ConvertPaint(
                 paint.color = color;
             }
         }
-        CSSValuePayload::kIdentifierClass(keyword) => match keyword.0 {
-            CSSValueID::kNone => paint.paint_type = SVGPaintType::kNone,
-            CSSValueID::kContextFill => paint.paint_type = SVGPaintType::kContextFill,
-            CSSValueID::kContextStroke => paint.paint_type = SVGPaintType::kContextStroke,
-            CSSValueID::kCurrentcolor => {
-                paint.color = StyleColor::CurrentColor();
-                paint.paint_type = SVGPaintType::kColor;
-            }
-            color => {
-                paint.color = StyleColor::from_color(
-                    crate::css_values::NamedColor(color)
-                        .ok_or(LonghandApplicationError::Unsupported(id))?,
-                );
-                paint.paint_type = SVGPaintType::kColor;
-            }
-        },
-        CSSValuePayload::kColorClass(color) => paint = SVGPaint::from_color(color.0),
-        _ => return Err(LonghandApplicationError::InvalidValue(id)),
+        CSSValuePayload::kIdentifierClass(keyword) if keyword.0 == CSSValueID::kNone => {
+            paint.paint_type = SVGPaintType::kNone
+        }
+        CSSValuePayload::kIdentifierClass(keyword) if keyword.0 == CSSValueID::kContextFill => {
+            paint.paint_type = SVGPaintType::kContextFill
+        }
+        CSSValuePayload::kIdentifierClass(keyword) if keyword.0 == CSSValueID::kContextStroke => {
+            paint.paint_type = SVGPaintType::kContextStroke
+        }
+        // style_builder_converter.cc ConvertSVGPaint: any other value is
+        // ConvertStyleColor(state, *local_value) with type kColor.
+        _ => {
+            paint.color = color_ui_application::ConvertStyleColorValue(id, v)?;
+            paint.paint_type = SVGPaintType::kColor;
+        }
     }
     Ok(paint)
 }
