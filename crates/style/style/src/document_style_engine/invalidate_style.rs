@@ -238,6 +238,8 @@ impl DocumentStyleEngine {
                             ControlPseudoState::Invalid => PseudoType::kPseudoInvalid,
                             ControlPseudoState::UserValid => PseudoType::kPseudoUserValid,
                             ControlPseudoState::UserInvalid => PseudoType::kPseudoUserInvalid,
+                            ControlPseudoState::InRange => PseudoType::kPseudoInRange,
+                            ControlPseudoState::OutOfRange => PseudoType::kPseudoOutOfRange,
                             ControlPseudoState::Paused => PseudoType::kPseudoPaused,
                             ControlPseudoState::Playing => PseudoType::kPseudoPlaying,
                             ControlPseudoState::Buffering => PseudoType::kPseudoBuffering,

@@ -1366,6 +1366,10 @@ struct DOMTextControlRuntimeState {
     needs_validity_check: bool,
     will_validate: Option<bool>,
     cached_validity: bool,
+    // HTMLInputElement::IsInRange / IsOutOfRange (html_input_element.cc:
+    // 1861-1867), committed by the same ListedElement validity pass.
+    cached_in_range: bool,
+    cached_out_of_range: bool,
     custom_validation_message: Rc<[u16]>,
     value_revision: u64,
     needs_update_view_value: bool,
@@ -1383,6 +1387,8 @@ impl Default for DOMTextControlRuntimeState {
             needs_validity_check: true,
             will_validate: None,
             cached_validity: true,
+            cached_in_range: false,
+            cached_out_of_range: false,
             custom_validation_message: Rc::from([]),
             value_revision: 0,
             needs_update_view_value: true,
@@ -9716,6 +9722,35 @@ impl PersistentDocument {
         state.cached_validity = valid;
         state.needs_validity_check = false;
     }
+    /// HTMLInputElement::IsInRange / IsOutOfRange (html_input_element.cc:
+    /// 1861-1867: willValidate() && InputType::IsInRange(Value())). Blink
+    /// computes them on demand from the InputType; Rechrom's InputType lives
+    /// in Interaction, so the validity pass that already evaluates the same
+    /// StepRange before the immutable Style loan commits them here, beside
+    /// the cached validity. Every source InRangeChanged site
+    /// (html_input_element.cc:939,993,999,1463) also calls
+    /// SetNeedsValidityCheck, so the pair is never stale at selector time.
+    pub fn CommitControlRangeState(&mut self, node: usize, in_range: bool, out_of_range: bool) {
+        let state = self
+            .text_control_runtime
+            .entry(self.arena[node].id)
+            .or_default();
+        state.cached_in_range = in_range;
+        state.cached_out_of_range = out_of_range;
+    }
+    /// HTMLInputElement::IsInRange as committed by CommitControlRangeState;
+    /// Element::IsInRange is false for every other element (element.h).
+    pub fn ControlIsInRange(&self, node: usize) -> bool {
+        self.text_control_runtime
+            .get(&self.arena[node].id)
+            .is_some_and(|state| state.cached_in_range)
+    }
+    /// HTMLInputElement::IsOutOfRange; false for every other element.
+    pub fn ControlIsOutOfRange(&self, node: usize) -> bool {
+        self.text_control_runtime
+            .get(&self.arena[node].id)
+            .is_some_and(|state| state.cached_out_of_range)
+    }
     pub fn CachedControlWillValidate(&self, node: usize) -> Option<bool> {
         self.text_control_runtime
             .get(&self.arena[node].id)
@@ -9752,6 +9787,14 @@ impl PersistentDocument {
         use crate::style_state::ControlPseudoState as P;
         for pseudo in [P::Valid, P::Invalid, P::UserValid, P::UserInvalid] {
             self.ControlPseudoStateChanged(node, pseudo);
+        }
+        // InputType::InRangeChanged (input_type.cc:547-551) accompanies each
+        // HTMLInputElement SetNeedsValidityCheck site that can change the
+        // range state (value, min, max, readonly; html_input_element.cc:
+        // 937-939,991-999,1014-1016,1462-1463).
+        if self.InputType(node).is_some_and(|kind| kind.IsSteppable()) {
+            self.ControlPseudoStateChanged(node, P::InRange);
+            self.ControlPseudoStateChanged(node, P::OutOfRange);
         }
     }
     pub fn InputHasBeenPasswordField(&self, node: usize) -> bool {

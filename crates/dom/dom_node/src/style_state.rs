@@ -83,6 +83,8 @@ pub enum ControlPseudoState {
     Invalid,
     UserValid,
     UserInvalid,
+    InRange,
+    OutOfRange,
     Open,
     ActiveOption,
     Filtered,

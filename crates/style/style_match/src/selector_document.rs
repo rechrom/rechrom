@@ -610,24 +610,94 @@ impl<'d> SelectorDocument<'d> {
     pub fn IsPseudoElement(&self, e: &usize) -> bool {
         self.document.PseudoElementFacts(*e).is_some()
     }
-    /// cpp: Node::IsScrollButtonPseudoElement.
-    pub fn IsScrollButtonPseudoElement(&self, _e: &usize) -> bool {
-        panic!("Chromium DOM/runtime collaborator pending: IsScrollButtonPseudoElement")
+    /// cpp: Node::IsScrollButtonPseudoElement (node.h): a PseudoElement whose
+    /// id is one of the four kPseudoIdScrollButton* ids.
+    pub fn IsScrollButtonPseudoElement(&self, e: &usize) -> bool {
+        use layout_style::style::computed_style_constants::PseudoId as P;
+        self.document.PseudoElementFacts(*e).is_some_and(|facts| {
+            matches!(
+                facts.pseudo_id,
+                P::kPseudoIdScrollButtonBlockStart
+                    | P::kPseudoIdScrollButtonInlineStart
+                    | P::kPseudoIdScrollButtonInlineEnd
+                    | P::kPseudoIdScrollButtonBlockEnd
+            )
+        })
     }
-    /// cpp: Element::ParentComputedStyle.
+    /// cpp: Node::GetComputedStyle for an element: the ComputedStyle owner the
+    /// element stores (Element::GetComputedStyle).
+    fn ComputedStyleOwner(
+        &self,
+        e: usize,
+    ) -> Option<foundation::Persistent<layout_style::style::computed_style::ComputedStyle>> {
+        self.document
+            .ResolvedStyleFor(e)
+            .map(|style| style.computed_style_owner.clone())
+            .filter(|owner| !owner.Get().is_null())
+    }
+    /// cpp: Element::ParentComputedStyle (element.cc:5226-5242). The
+    /// skeleton branch needs DeclarativeSkeletons (default off; Rechrom
+    /// never generates ::skeleton). Node::ChildrenCanHaveStyle is true for
+    /// every Element (node.h); only Document overrides it.
     pub fn ParentComputedStyle(
         &self,
-        _e: &usize,
+        e: &usize,
     ) -> Option<foundation::Persistent<layout_style::style::computed_style::ComputedStyle>> {
-        panic!("Chromium DOM/runtime collaborator pending: ParentComputedStyle")
+        // LayoutTreeBuilderTraversal::ParentElement.
+        let parent = self
+            .document
+            .LayoutTreeBuilderTraversalParent(*e)
+            .filter(|&p| self.document.Node(p).Type() == DOMNodeType::kElement)?;
+        let owner = self.ComputedStyleOwner(parent)?;
+        let ensured_in_display_none = unsafe { owner.Get().as_ref() }
+            .is_some_and(|style| style.IsEnsuredInDisplayNone());
+        (!ensured_in_display_none).then_some(owner)
     }
-    /// cpp: ScrollButtonPseudoElement::PseudoIdFromArgument.
+    /// cpp: ScrollButtonPseudoElement::PseudoIdFromScrollButtonArgument
+    /// (scroll_button_pseudo_element.cc:29-79).
     pub fn ScrollButtonPseudoIdFromArgument(
         &self,
-        _argument: &AtomicString,
-        _style: &layout_style::style::computed_style::ComputedStyle,
+        argument: &AtomicString,
+        style: &layout_style::style::computed_style::ComputedStyle,
     ) -> layout_style::style::computed_style_constants::PseudoId {
-        panic!("Chromium DOM/runtime collaborator pending: ScrollButtonPseudoIdFromArgument")
+        use layout_style::style::computed_style_constants::PseudoId as P;
+        let is = |name: &str| argument.EqualsUtf8(name);
+        if is("*") {
+            return P::kPseudoIdScrollButton;
+        }
+        if is("block-start") {
+            return P::kPseudoIdScrollButtonBlockStart;
+        }
+        if is("inline-start") {
+            return P::kPseudoIdScrollButtonInlineStart;
+        }
+        if is("inline-end") {
+            return P::kPseudoIdScrollButtonInlineEnd;
+        }
+        if is("block-end") {
+            return P::kPseudoIdScrollButtonBlockEnd;
+        }
+        if !is("up") && !is("right") && !is("down") && !is("left") {
+            return P::kPseudoIdScrollButton;
+        }
+        let mapping = foundation::PhysicalToLogical::new(
+            style.GetWritingDirection(),
+            is("up"),
+            is("right"),
+            is("down"),
+            is("left"),
+        );
+        if mapping.BlockStart() {
+            return P::kPseudoIdScrollButtonBlockStart;
+        }
+        if mapping.InlineStart() {
+            return P::kPseudoIdScrollButtonInlineStart;
+        }
+        if mapping.InlineEnd() {
+            return P::kPseudoIdScrollButtonInlineEnd;
+        }
+        assert!(mapping.BlockEnd());
+        P::kPseudoIdScrollButtonBlockEnd
     }
     /// cpp: Element::GetPseudoIdForStyling.
     pub fn ElementPseudoIdForStyling(
@@ -639,13 +709,22 @@ impl<'d> SelectorDocument<'d> {
             |facts| facts.pseudo_id,
         )
     }
-    /// cpp: PseudoElement::GetPseudoArgument.
+    /// cpp: PseudoElement::GetPseudoArgument (pseudo_element.h). Only the
+    /// argument-carrying pseudo-elements (view-transition names, ::part-like
+    /// highlight arguments) store a non-null argument; every PseudoElement the
+    /// DOM generates (DOMPseudoElementFacts: ::before, ::after, ::marker,
+    /// ::backdrop, ::first-letter, scroll markers and buttons, ...) is created
+    /// with the null pseudo_argument_, and Rechrom creates no
+    /// ViewTransitionPseudoElementBase (no ViewTransition is retained).
     pub fn ElementPseudoArgument(&self, _e: &usize) -> AtomicString {
-        panic!("Chromium DOM/runtime collaborator pending: ElementPseudoArgument")
+        AtomicString::default()
     }
-    /// cpp: ViewTransitionPseudoElementBase::GetViewTransitionClassList.
+    /// cpp: ViewTransitionPseudoElementBase::ViewTransitionClassList. No
+    /// ViewTransition pseudo-element exists in Rechrom (the DOM retains no
+    /// ViewTransition; see SelectorChecker::TransitionForElement), so no
+    /// pseudo-element carries a class list.
     pub fn ElementViewTransitionClasses(&self, _e: &usize) -> Vec<AtomicString> {
-        panic!("Chromium DOM/runtime collaborator pending: ElementViewTransitionClasses")
+        Vec::new()
     }
     // Element::SynchronizeAttributeHinted, the AtomicString overload (core/dom/element.cc:13522-13549
     // at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15): a CSSOM write leaves only
@@ -832,10 +911,16 @@ impl<'d> SelectorDocument<'d> {
             SelectorRuntimeFeature::FilterableSelect => {
                 self.document.SelectSourceFeatures().filterable_select
             }
-            _ => panic!(
-                "runtime feature not admitted by capability preflight: {:?}",
-                feature
-            ),
+            // runtime_enabled_features.json5 at the pinned revision, matching
+            // the selector parser's SelectorRuntimeFeatures defaults (which
+            // admit :permission-granted / :animated-image only under them):
+            // GeolocationElement and UserMediaElement are "stable" (3308,
+            // 6620), InstallElement and CSSImageAnimation are "test" (3702,
+            // 1663).
+            SelectorRuntimeFeature::GeolocationElement
+            | SelectorRuntimeFeature::UserMediaElement => true,
+            SelectorRuntimeFeature::InstallElement
+            | SelectorRuntimeFeature::CSSImageAnimation => false,
         }
     }
     /// cpp: Element::localName.
@@ -867,9 +952,24 @@ impl<'d> SelectorDocument<'d> {
     pub fn FrameFocusedAndActive(&self, _e: &usize) -> Option<bool> {
         Some(self.frame_active)
     }
-    /// cpp: HTMLMenuOwnerElement::ItemList.
-    pub fn MenuOwnerItems(&self, _e: &usize) -> Vec<usize> {
-        panic!("Chromium DOM/runtime collaborator pending: MenuOwnerItems")
+    /// cpp: HTMLMenuOwnerElement::ItemList: the menuitems whose
+    /// owning_menu_element_ is this menulist/menubar. The owning relation is
+    /// the DOM's menu-item ancestor cache (html_menu_item_element.cc:624-668),
+    /// populated only while MenuElements (runtime_enabled_features.json5:
+    /// 4129-4130, "experimental") is enabled; with it off no menu owner has
+    /// items.
+    pub fn MenuOwnerItems(&self, e: &usize) -> Vec<usize> {
+        let state = self.document.PopupLifecycleState();
+        if !state.menu_elements_enabled {
+            return Vec::new();
+        }
+        let owner = self.document.Node(*e).Id();
+        state
+            .menu_item_owners
+            .iter()
+            .filter(|(_, owning)| **owning == Some(owner))
+            .filter_map(|(&item, _)| self.document.FindNodeById(item))
+            .collect()
     }
     /// cpp: ShadowRoot::IsUserAgent for the element's own shadow root.
     pub fn ShadowRootIsUserAgent(&self, e: &usize) -> bool {
@@ -898,33 +998,164 @@ impl<'d> SelectorDocument<'d> {
             .get(&self.document.Node(*e).Id())
             .is_some_and(|v| v.contains(&pseudo))
     }
-    /// cpp: CSSSelector navigation location matching (`:link-to()`).
+    /// cpp: NavigationLocation::CheckSelectorMatch for `:link-to()`
+    /// (SelectorChecker::CheckPseudoLinkTo, selector_checker.cc:2279-2285,
+    /// DCHECK(RouteMatchingEnabled) at 2919). RouteMatching is
+    /// "experimental" (runtime_enabled_features.json5:5185-5186), and Rechrom
+    /// keeps no route map or NavigationState for the Document, so no
+    /// navigation location ever matches: the absent-state answer is false.
     pub fn NavigationLocationMatches(
         &self,
         _location: &crate::css_selector::NavigationLocation,
         _e: &usize,
     ) -> bool {
-        panic!("Chromium DOM/runtime collaborator pending: NavigationLocationMatches")
+        false
     }
-    /// cpp: Element::InterestInvoker.
-    pub fn InterestInvoker(&self, _e: &usize) -> Option<usize> {
-        panic!("Chromium DOM/runtime collaborator pending: InterestInvoker")
+    /// cpp: Element::InterestForElement (element.cc), as Interaction's
+    /// PopupLifecycle translates it over the same DOM owners: the
+    /// `interestfor` reference target (or a menuitem's invoked submenu), with
+    /// both ends in a tree scope and a valid invoker class.
+    fn InterestForElement(&self, invoker: usize) -> Option<usize> {
+        let d = self.document;
+        let element = d.Node(invoker);
+        let target = d
+            .GetElementAttributeResolvingReferenceTarget(invoker, "interestfor")
+            .or_else(|| d.MenuItemInvokedSubmenu(invoker))?;
+        if !d.IsInTreeScope(invoker) || !d.IsInTreeScope(target) {
+            return None;
+        }
+        let valid = if element.IsHTMLElement("button") {
+            !d.IsDisabledFormControl(invoker)
+        } else if element.IsHTMLElement("a") || element.IsHTMLElement("area") {
+            element.FindAttribute("href").is_some()
+        } else if element.IsHTMLElement("menuitem") {
+            element.FindAttribute("disabled").is_none()
+        } else {
+            false
+        };
+        valid.then_some(target)
     }
-    /// cpp: ScrollMarkerGroupData::Selected.
+    /// cpp: Element::SourceInterestInvoker (element.cc:13008-13025), the
+    /// `:interest-target` query (selector_checker.cc:2633-2638): the target's
+    /// InterestInvokerTargetData invoker, if that invoker still has an
+    /// InterestForElement.
+    pub fn InterestInvoker(&self, e: &usize) -> Option<usize> {
+        let id = self.document.Node(*e).Id();
+        let invoker_id = *self
+            .document
+            .PopupLifecycleState()
+            .interest_targets
+            .get(&id)?;
+        let invoker = self.document.FindNodeById(invoker_id)?;
+        self.InterestForElement(invoker)?;
+        Some(invoker)
+    }
+    /// cpp: ScrollMarkerGroupData::Selected, reached through
+    /// ScrollMarkerPseudoElement::ScrollMarkerGroup() or
+    /// HTMLAnchorElement::GetScrollTargetGroupContainerData()
+    /// (selector_checker.cc:2858-2899). Only called after
+    /// HasScrollMarkerGroupData, which no Rechrom element satisfies yet.
     pub fn ScrollMarkerSelected(&self, _e: &usize) -> Option<usize> {
-        panic!("Chromium DOM/runtime collaborator pending: ScrollMarkerSelected")
+        None
     }
-    /// cpp: Element::GetScrollMarkerGroupData.
+    /// cpp: ScrollMarkerPseudoElement::ScrollMarkerGroup() /
+    /// HTMLAnchorElement::GetScrollTargetGroupContainerData() non-null.
+    /// Rechrom's DOM keeps ScrollMarkerGroupData only on the
+    /// ScrollMarkerGroupPseudoElement itself: the ::scroll-marker → group link
+    /// (ScrollMarkerPseudoElement::SetScrollMarkerGroup in AttachLayoutTree,
+    /// scroll_marker_pseudo_element.cc:116-125,219-227) and the
+    /// scroll-target-group container data for anchors are not recorded, and
+    /// ApplyPendingScrollMarker never selects a marker (the data's `selected`
+    /// stays null). Chromium's answer with no group is "no data".
     pub fn HasScrollMarkerGroupData(&self, _e: &usize) -> bool {
-        panic!("Chromium DOM/runtime collaborator pending: HasScrollMarkerGroupData")
+        false
     }
-    /// cpp: LayoutTreeBuilderTraversal::ComparePreorderTreePosition.
-    pub fn CompareLayoutPreorder(&self, _a: &usize, _b: &usize) -> i32 {
-        panic!("Chromium DOM/runtime collaborator pending: CompareLayoutPreorder")
+    /// cpp: LayoutTreeBuilderTraversal::ComparePreorderTreePosition
+    /// (layout_tree_builder_traversal.cc:696-766).
+    pub fn CompareLayoutPreorder(&self, a: &usize, b: &usize) -> i32 {
+        let d = self.document;
+        let (node1, node2) = (*a, *b);
+        if node1 == node2 {
+            return 0;
+        }
+        if !d.IsConnectedToDocument(node1) || !d.IsConnectedToDocument(node2) {
+            return 0;
+        }
+        let parent = |n: usize| d.LayoutTreeBuilderTraversalParent(n);
+        let mut anc1 = node1;
+        let mut anc2 = node2;
+        if parent(anc1) != parent(anc2) {
+            let mut depth1 = 0usize;
+            let mut cursor = Some(anc1);
+            while let Some(n) = cursor {
+                if n == anc2 {
+                    // node2 is an ancestor of node1.
+                    return 1;
+                }
+                depth1 += 1;
+                cursor = parent(n);
+            }
+            // Blink's second walk compares against anc1, which the first
+            // loop left null, so it only counts depth2.
+            let mut depth2 = 0usize;
+            let mut cursor = Some(anc2);
+            while let Some(n) = cursor {
+                depth2 += 1;
+                cursor = parent(n);
+            }
+            anc1 = node1;
+            anc2 = node2;
+            while depth1 < depth2 {
+                anc2 = parent(anc2).expect("deeper node has a parent");
+                depth2 -= 1;
+            }
+            while depth1 > depth2 {
+                anc1 = parent(anc1).expect("deeper node has a parent");
+                depth1 -= 1;
+            }
+            loop {
+                let parent1 = parent(anc1);
+                let parent2 = parent(anc2);
+                if parent1 == parent2 {
+                    break;
+                }
+                match (parent1, parent2) {
+                    (Some(p1), Some(p2)) => {
+                        anc1 = p1;
+                        anc2 = p2;
+                    }
+                    _ => break,
+                }
+            }
+        }
+        let Some(common) = parent(anc1) else {
+            return 0;
+        };
+        if d.LayoutTreeBuilderNextSibling(anc2) == Some(anc1)
+            || d.LayoutTreeBuilderFirstChild(common) == Some(anc2)
+        {
+            return 1;
+        }
+        if d.LayoutTreeBuilderFirstChild(common) == Some(anc1)
+            || d.LayoutTreeBuilderLastChild(common) == Some(anc2)
+        {
+            return -1;
+        }
+        let mut child = Some(anc1);
+        while let Some(n) = child {
+            if n == anc2 {
+                return -1;
+            }
+            child = d.LayoutTreeBuilderNextSibling(n);
+        }
+        1
     }
-    /// cpp: Document::GetNavigationSourceElement.
+    /// cpp: NavigationState::Get(document)->GetSourceElement()
+    /// (selector_checker.cc:2921-2928). NavigationSourcePseudoClass is
+    /// "experimental" (runtime_enabled_features.json5:4216-4218) and Rechrom
+    /// keeps no NavigationState, so the Document has no source element.
     pub fn NavigationSourceElement(&self, _e: &usize) -> Option<usize> {
-        panic!("Chromium DOM/runtime collaborator pending: NavigationSourceElement")
+        None
     }
     /// cpp: Element::ComputeInheritedLanguage.
     pub fn ComputeInheritedLanguage(&self, e: &usize) -> AtomicString {
@@ -942,21 +1173,51 @@ impl<'d> SelectorDocument<'d> {
         self.slot_assignment_dirty
             .contains(&self.document.Node(*e).Id())
     }
-    /// cpp: SlotAssignmentEngine::RecalcSlotAssignments.
-    pub fn RecalcSlotAssignments(&self, _e: &usize) {
-        panic!("Chromium DOM/runtime collaborator pending: RecalcSlotAssignments")
-    }
+    /// cpp: SlotAssignmentEngine::RecalcSlotAssignments, run by `:dir()` in
+    /// kQueryingRules mode when Document::IsSlotAssignmentDirty
+    /// (selector_checker.cc:2967-2974). The persistent DOM resolves slot
+    /// assignment from its owners on every read (AssignedSlot /
+    /// AssignedNodes) and keeps no deferred assignment for this borrowed,
+    /// immutable Document to flush, so there is nothing to recalculate here.
+    pub fn RecalcSlotAssignments(&self, _e: &usize) {}
     /// cpp: Element::CachedDirectionality() == TextDirection::kRtl.
     pub fn CachedDirectionIsRtl(&self, e: &usize) -> bool {
         self.document.CachedDirectionality(*e) == foundation::TextDirection::kRtl
     }
-    /// cpp: HTMLElement::GetPopoverData()->invoker().
-    pub fn PopoverInvoker(&self, _e: &usize) -> Option<usize> {
-        panic!("Chromium DOM/runtime collaborator pending: PopoverInvoker")
+    /// cpp: HTMLElement::GetPopoverData()->invoker(): the PopoverData owner
+    /// the DOM retains per popover (popup_state.rs PopoverData::invoker).
+    pub fn PopoverInvoker(&self, e: &usize) -> Option<usize> {
+        let id = self.document.Node(*e).Id();
+        self.document
+            .PopupLifecycleState()
+            .popovers
+            .get(&id)
+            .and_then(|data| data.invoker)
+            .and_then(|invoker| self.document.FindNodeById(invoker))
     }
-    /// cpp: HTMLMenuItemElement::OwningMenuElement.
-    pub fn OwningMenuElement(&self, _e: &usize) -> Option<usize> {
-        panic!("Chromium DOM/runtime collaborator pending: OwningMenuElement")
+    /// cpp: HTMLMenuItemElement::OwningMenuElement: owning_menu_element_, the
+    /// nearest menulist/menubar ancestor (html_menu_item_element.cc:624-668).
+    /// Only maintained while MenuElements ("experimental",
+    /// runtime_enabled_features.json5:4129-4130) is enabled.
+    pub fn OwningMenuElement(&self, e: &usize) -> Option<usize> {
+        let state = self.document.PopupLifecycleState();
+        if !state.menu_elements_enabled || !self.document.Node(*e).IsHTMLElement("menuitem") {
+            return None;
+        }
+        if let Some(owner) = state.menu_item_owners.get(&self.document.Node(*e).Id()) {
+            return (*owner).and_then(|owner| self.document.FindNodeById(owner));
+        }
+        // ResetMenuItemAncestorCache's walk, read-only for an item whose
+        // insertion has not populated the cache yet.
+        let mut current = self.document.Node(*e).Parent();
+        while let Some(ancestor) = current {
+            let node = self.document.Node(ancestor);
+            if node.IsHTMLElement("menulist") || node.IsHTMLElement("menubar") {
+                return Some(ancestor);
+            }
+            current = node.Parent();
+        }
+        None
     }
     /// cpp: ElementInternals::HasState.
     pub fn InternalsHasState(&self, e: &usize, state: &AtomicString) -> bool {
@@ -1024,9 +1285,14 @@ impl<'d> SelectorDocument<'d> {
             SpatialNavigationPolicy::Disabled => false,
         }
     }
-    /// cpp: HTMLMenuItemElement::IsSubmenuOpen.
-    pub fn IsSubmenuOpen(&self, _e: &usize) -> bool {
-        panic!("Chromium DOM/runtime collaborator pending: IsSubmenuOpen")
+    /// cpp: HTMLMenuItemElement::IsSubmenuOpen (html_menu_item_element.cc:
+    /// 53-59): the invoked submenu menulist is an open popover invoked by
+    /// this item. MenuItemInvokedSubmenu is None while MenuElements is off.
+    pub fn IsSubmenuOpen(&self, e: &usize) -> bool {
+        let Some(menulist) = self.document.MenuItemInvokedSubmenu(*e) else {
+            return false;
+        };
+        self.document.PopoverOpen(menulist) && self.PopoverInvoker(&menulist) == Some(*e)
     }
     /// cpp: SVGElement::IsResourceTarget.
     pub fn IsResourceTarget(&self, e: &usize) -> bool {
@@ -1034,13 +1300,23 @@ impl<'d> SelectorDocument<'d> {
             && self.FastGetAttribute(*e, "id").is_some_and(|v| !v.is_empty())
             && self.ProbeForcePseudoState(e, PseudoType::kPseudoTarget)
     }
-    /// cpp: HTMLImageElement::CachedImage()->IsAnimated().
+    /// cpp: HTMLImageElement::CachedImage()->IsAnimatedImage()
+    /// (selector_checker.cc:2332-2340, CHECK(CSSImageAnimationEnabled)).
+    /// CSSImageAnimation is "test" (runtime_enabled_features.json5:1663-1664),
+    /// so `:animated-image` never parses outside tests and FeatureEnabled
+    /// reports it off; the DOM's image catalog only records "maybe animated"
+    /// (ImageResourceMaybeAnimated), not ImageResourceContent::IsAnimatedImage,
+    /// so no image is reported animated.
     pub fn CachedImageIsAnimated(&self, _e: &usize) -> bool {
-        panic!("Chromium DOM/runtime collaborator pending: CachedImageIsAnimated")
+        false
     }
-    /// cpp: HTMLFormElement::MatchesToolFormActive.
+    /// cpp: HTMLFormElement::MatchesToolFormActivePseudoClass
+    /// (html_form_element.cc:163-165): active_webmcp_tool_ is running. The
+    /// pseudo-class parses only under WebMCP (origin trial, off by default;
+    /// SelectorRuntimeFeatures::WebMCP is false) and Rechrom has no WebMCP
+    /// tool host, so no form has an active tool.
     pub fn MatchesToolFormActive(&self, _e: &usize) -> bool {
-        panic!("Chromium DOM/runtime collaborator pending: MatchesToolFormActive")
+        false
     }
     /// cpp: HTMLElement::IsUnboundedElementActive reads a dedicated element
     /// flag, never the mouse :active state. The unbounded-surface API is not
@@ -1048,17 +1324,46 @@ impl<'d> SelectorDocument<'d> {
     pub fn IsUnboundedElementActive(&self, _e: &usize) -> bool {
         false
     }
-    /// cpp: HTMLFormControlElement::MatchesToolSubmitActive.
+    /// cpp: HTMLFormControlElement::MatchesToolSubmitActivePseudoClass
+    /// (html_form_control_element.cc:244-246): Form()->IsActiveToolSubmitButton,
+    /// which needs a running WebMCP tool (see MatchesToolFormActive); none
+    /// exists in Rechrom.
     pub fn MatchesToolSubmitActive(&self, _e: &usize) -> bool {
-        panic!("Chromium DOM/runtime collaborator pending: MatchesToolSubmitActive")
+        false
     }
-    /// cpp: Element::HasInterest.
-    pub fn HasInterest(&self, _e: &usize) -> bool {
-        panic!("Chromium DOM/runtime collaborator pending: HasInterest")
+    /// cpp: Element::GetInterestState() != kNoInterest (element.cc:
+    /// 13027-13033; selector_checker.cc:2631-2632), read from the invoker
+    /// data the DOM retains for Interaction's interest lifecycle.
+    pub fn HasInterest(&self, e: &usize) -> bool {
+        self.document
+            .PopupLifecycleState()
+            .interest_invokers
+            .get(&self.document.Node(*e).Id())
+            .is_some_and(|data| data.state != dom_values::popup_types::InterestState::NoInterest)
     }
-    /// cpp: HTMLSlotElement::HasAssignedNodesNoRecalc (flattened).
-    pub fn HasFlattenedAssignedNodes(&self, _e: &usize) -> bool {
-        panic!("Chromium DOM/runtime collaborator pending: HasFlattenedAssignedNodes")
+    /// cpp: HTMLSlotElement::HasFlattenedAssignedNodesNoRecalc
+    /// (html_slot_element.cc:125-154).
+    pub fn HasFlattenedAssignedNodes(&self, e: &usize) -> bool {
+        let d = self.document;
+        if !d.IsSlotSupportingAssignment(*e) {
+            return false;
+        }
+        let has_flattened = |node: usize| {
+            if d.IsSlotSupportingAssignment(node) {
+                self.HasFlattenedAssignedNodes(&node)
+            } else {
+                true
+            }
+        };
+        let assigned = d.AssignedNodes(*e);
+        if assigned.is_empty() {
+            // Node::IsSlotable: elements and text nodes.
+            return d.Node(*e).Children().iter().copied().any(|child| {
+                matches!(d.Node(child).Type(), DOMNodeType::kElement | DOMNodeType::kText)
+                    && has_flattened(child)
+            });
+        }
+        assigned.into_iter().any(has_flattened)
     }
     /// cpp: Document::IsMediaDocument. kPseudoFullPageMedia asks the owning
     /// Document class, not the element. PersistentDocument currently
@@ -1095,9 +1400,14 @@ impl<'d> SelectorDocument<'d> {
             false
         }
     }
-    /// cpp: ScrollMarkerPseudoElement::IsSelected.
+    /// cpp: ScrollMarkerPseudoElement::IsSelected (is_selected_). Only
+    /// ScrollMarkerPseudoElement::SetSelected (scroll_marker_pseudo_element.cc:
+    /// 127-133), called when ScrollMarkerGroupData applies its pending marker
+    /// after layout, sets it. Rechrom's ScrollMarkerGroupData records the
+    /// pending marker but ApplyPendingScrollMarker is not translated yet, so no
+    /// marker has been selected: the initial is_selected_ (false).
     pub fn ScrollMarkerIsSelected(&self, _e: &usize) -> bool {
-        panic!("Chromium DOM/runtime collaborator pending: ScrollMarkerIsSelected")
+        false
     }
     /// cpp: HTMLInputElement::IsTextField.
     pub fn IsTextField(&self, e: &usize) -> bool {
@@ -1105,25 +1415,43 @@ impl<'d> SelectorDocument<'d> {
             .InputType(*e)
             .is_some_and(|input_type| input_type.IsTextFieldInputType())
     }
-    /// cpp: HTMLElement::MatchesOverscrollOpen.
+    /// cpp: Element::MatchesOverscrollOpen (element.cc:9125-9138): false
+    /// unless OverscrollGestures is enabled (off: the selector parser's
+    /// SelectorRuntimeFeatures::OverscrollGestures is false, so
+    /// `:overscroll-open` does not parse). With the feature on it asks the
+    /// ::overscroll-area-parent's PaintLayerScrollableArea whether it is
+    /// currently overscrolling, which this Style-side document cannot read.
     pub fn MatchesOverscrollOpen(&self, _e: &usize) -> bool {
-        panic!("Chromium DOM/runtime collaborator pending: MatchesOverscrollOpen")
+        false
     }
     /// cpp: Element::FastHasAttribute(html_names::kOpenAttr).
     pub fn HasOpenAttribute(&self, e: &usize) -> bool {
         self.FastGetAttribute(*e, "open").is_some()
     }
-    /// cpp: HTMLInputElement::IsPickerVisible.
+    /// cpp: HTMLInputElement::IsPickerVisible (html_input_element.cc:
+    /// 2666-2668) -> InputTypeView::IsPickerVisible: false in the base class
+    /// (input_type_view.cc:134-136); ColorInputType (color_input_type.cc:
+    /// 301-303) and the temporal views (chooser_only_temporal_input_type_view.cc:
+    /// 93-95, multiple_fields_temporal_input_type_view.cc:593-598) answer
+    /// whether their ColorChooser / DateTimeChooser popup is open. Rechrom's
+    /// embedding opens no color or date/time chooser, so no input has a
+    /// visible picker.
     pub fn IsPickerVisible(&self, _e: &usize) -> bool {
-        panic!("Chromium DOM/runtime collaborator pending: IsPickerVisible")
+        false
     }
-    /// cpp: HTMLCapabilityElement::Granted.
+    /// cpp: HTMLCapabilityElementBase::granted (selector_checker.cc:
+    /// 3030-3039): the permission service's status for the element's
+    /// capability. Rechrom has no permission service bound to capability
+    /// elements, so no permission is ever reported granted.
     pub fn Granted(&self, _e: &usize) -> bool {
-        panic!("Chromium DOM/runtime collaborator pending: Granted")
+        false
     }
-    /// cpp: PictureInPictureController::IsElementInPictureInPicture.
-    pub fn IsPictureInPicture(&self, _e: &usize) -> bool {
-        panic!("Chromium DOM/runtime collaborator pending: IsPictureInPicture")
+    /// cpp: PictureInPictureController::IsElementInPictureInPicture ->
+    /// IsPictureInPictureElement: the element is the Document's
+    /// picture-in-picture element (DOMPictureInPictureState, set by the
+    /// Enter/Exit lifecycle).
+    pub fn IsPictureInPicture(&self, e: &usize) -> bool {
+        self.document.PictureInPictureState().element.get() == Some(self.document.NodeHandle(*e))
     }
     /// cpp: HTMLVideoElement::IsPersistent.
     pub fn VideoPersistent(&self, _e: &usize) -> bool {
@@ -1141,13 +1469,18 @@ impl<'d> SelectorDocument<'d> {
     pub fn IsFullscreenElement(&self, e: &usize) -> bool {
         self.document.FullscreenElement() == Some(*e)
     }
-    /// cpp: Element::IsInRange.
-    pub fn IsInRange(&self, _e: &usize) -> bool {
-        panic!("Chromium DOM/runtime collaborator pending: IsInRange")
+    /// cpp: Element::IsInRange (false) / HTMLInputElement::IsInRange
+    /// (html_input_element.cc:1861-1863: willValidate() &&
+    /// InputType::IsInRange(Value()), input_type.cc:499-521), committed by the
+    /// ListedElement validity pass that completes before Style borrows the
+    /// Document.
+    pub fn IsInRange(&self, e: &usize) -> bool {
+        self.document.ControlIsInRange(*e)
     }
-    /// cpp: Element::IsOutOfRange.
-    pub fn IsOutOfRange(&self, _e: &usize) -> bool {
-        panic!("Chromium DOM/runtime collaborator pending: IsOutOfRange")
+    /// cpp: Element::IsOutOfRange (false) / HTMLInputElement::IsOutOfRange
+    /// (html_input_element.cc:1865-1867, input_type.cc:523-545).
+    pub fn IsOutOfRange(&self, e: &usize) -> bool {
+        self.document.ControlIsOutOfRange(*e)
     }
     /// cpp: Element::IsDefined (element.h:1203-1209): an element whose
     /// custom element state is "uncustomized" or "custom" is defined.
@@ -1158,19 +1491,20 @@ impl<'d> SelectorDocument<'d> {
             CustomElementState::Uncustomized | CustomElementState::Custom
         )
     }
-    /// cpp: Element::GetComputedStyle.
+    /// cpp: Element::GetComputedStyle: the ComputedStyle owner stored on the
+    /// element (null before its first style recalc).
     pub fn GetComputedStyle(
         &self,
-        _e: &usize,
+        e: &usize,
     ) -> Option<foundation::Persistent<layout_style::style::computed_style::ComputedStyle>> {
-        panic!("Chromium DOM/runtime collaborator pending: GetComputedStyle")
+        self.ComputedStyleOwner(*e)
     }
-    /// cpp: ComputedStyle::HasEffectiveAppearance.
+    /// cpp: ComputedStyle::HasEffectiveAppearance (computed_style.h).
     pub fn HasEffectiveAppearance(
         &self,
-        _style: &layout_style::style::computed_style::ComputedStyle,
+        style: &layout_style::style::computed_style::ComputedStyle,
     ) -> bool {
-        panic!("Chromium DOM/runtime collaborator pending: HasEffectiveAppearance")
+        style.HasEffectiveAppearance()
     }
     /// cpp: Page::GetFocusController().IsActive().
     pub fn PageIsActive(&self, _e: &usize) -> bool {
