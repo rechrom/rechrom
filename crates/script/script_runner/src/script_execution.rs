@@ -231,15 +231,19 @@ impl ParserScriptTasks {
                 self.bindings.borrow_mut().SetCurrentScript(script.node_id);
                 let result =
                     runtime.Evaluate(realm, loaded_source.unwrap_or(&inline_source), source_name);
-                // The source clears currentScript before its microtask checkpoint.
-                self.bindings.borrow_mut().SetCurrentScript(0);
                 // Source listener exceptions are reported before an exception
                 // escaping the enclosing script evaluation.
                 self.ReportHostErrors(report_error);
                 if let Some(error) = &result.exception {
                     report_error(error);
                 }
+                // V8ScriptRunner::RunCompiledScript (v8_script_runner.cc:497)
+                // runs the script inside a V8RunMicrotasksScope, so the
+                // microtask checkpoint happens inside ClassicScript::RunScript,
+                // before PendingScript::ExecuteScriptBlockInternal
+                // (pending_script.cc:312-316) pops currentScript.
                 runtime.PerformMicrotaskCheckpoint();
+                self.bindings.borrow_mut().SetCurrentScript(0);
                 self.ReportHostErrors(report_error);
                 for error in runtime.TakePendingExceptions(realm) {
                     report_error(&error);
@@ -354,12 +358,15 @@ impl ParserScriptTasks {
             } else {
                 runtime.Evaluate(realm, source, source_name)
             };
-            bindings.borrow_mut().SetCurrentScript(0);
             self.ReportHostErrors(report_error);
             if let Some(error) = &result.exception {
                 report_error(error);
             }
+            // The microtask checkpoint runs inside RunScript's
+            // V8RunMicrotasksScope (v8_script_runner.cc:497), before
+            // PopCurrentScript (pending_script.cc:316).
             runtime.PerformMicrotaskCheckpoint();
+            bindings.borrow_mut().SetCurrentScript(0);
             self.ReportHostErrors(report_error);
             for error in runtime.TakePendingExceptions(realm) {
                 report_error(&error);
