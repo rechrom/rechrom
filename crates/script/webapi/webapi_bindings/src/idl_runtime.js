@@ -379,6 +379,13 @@ function idlCompleteBootstrap() {
     Object.defineProperty(properties, Symbol.toStringTag, {value: 'WindowProperties', configurable: true});
     Object.setPrototypeOf(Window.prototype, properties);
   }
+  // The engine's global object carries its own @@toStringTag 'global'
+  // (quickjs.c js_global_funcs); V8's global, which Blink's Window and
+  // WorkerGlobalScope wrap, has none, so the class string comes from the
+  // interface prototype ('[object Window]', WebIDL 3.7.6 "class string").
+  if (Object.getOwnPropertyDescriptor(globalThis, Symbol.toStringTag)?.value === 'global') {
+    delete globalThis[Symbol.toStringTag];
+  }
 }
 // [HTMLConstructor] (Blink V8HTMLConstructor::HtmlConstructor,
 // v8_html_constructor.cc:25-167): the generated HTML element interfaces'
