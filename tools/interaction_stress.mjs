@@ -1399,6 +1399,13 @@ async function runBrowser(kind, label, site, plan, siteDir, args) {
         try { await s.relaunch(); fresh = false; } catch (e2) { run.relaunchError = String(e2.message || e2); break; }
       }
     }
+  } catch (e) {
+    // A failure between load and the families (env probe, checkpoint,
+    // inventory) ends this browser's run for the site, not the tool.
+    const f = failure(e, "after-load");
+    run.crashes.push({ ...f, family: "load", kind: f.kind || "error" });
+    if (!f.kind && !run.plan) run.loadError = f.message;
+    process.stderr.write(f.kind === "hang" ? "H" : f.kind === "crash" ? "C" : "E");
   } finally {
     try { await s.close(); } catch {}
     run.panics = s.panics;
