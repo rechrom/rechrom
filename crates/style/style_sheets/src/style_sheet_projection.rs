@@ -189,16 +189,24 @@ pub fn InsertCSSStyleSheetRule(
         return Err(CSSStyleSheetRuleMutationError::IndexSize);
     }
 
-    // CSSOM insertRule requires exactly one rule. The current public CSSOM
-    // projection exposes style rules; reject at-rules here as the previous Web
-    // API boundary did, but validate with the original mode and base URL.
-    let candidate = ParseCSSLikeOwner(rule_text, &owner);
-    if candidate.rules.len() != 1
-        || !candidate.font_faces.is_empty()
-        || !candidate.keyframes.is_empty()
-        || !candidate.scopes.is_empty()
-        || !candidate.property_rules.is_empty()
-    {
+    // CSSStyleSheet::insertRule (core/css/css_style_sheet.cc) parses exactly
+    // one rule with CSSParser::ParseRule (css_parser.cc:93-105): every
+    // top-level rule but @charset is allowed (kTopLevelRules minus
+    // kCSSAtRuleCharset), through CSSParserImpl::ParseRule, which consumes one
+    // at-rule (@keyframes, @font-face, @media, @property, ...) or one
+    // qualified rule and rejects trailing tokens.
+    let mut allowed = crate::parser::css_parser_impl::kTopLevelRules;
+    allowed.Remove(crate::parser::css_at_rule_id::CSSAtRuleID::kCSSAtRuleCharset);
+    let mut contents = owner.contents.clone();
+    let parsed_rule = crate::parser::css_parser_impl::CSSParserImpl::ParseRule(
+        &foundation::String::FromUtf8(rule_text.as_bytes()),
+        Some(owner.contents.ParserContext().as_ref()),
+        crate::parser::css_nesting_type::CSSNestingType::kNone,
+        None,
+        Some(&mut contents),
+        allowed,
+    );
+    if parsed_rule.is_none() {
         return Err(CSSStyleSheetRuleMutationError::Syntax);
     }
 
@@ -218,7 +226,22 @@ pub fn InsertCSSStyleSheetRule(
     inserted.push(b'\n' as u16);
     units.splice(offset..offset, inserted);
     let replacement = ReparseMutatedStyleSheet(sheet, &owner, units);
-    if replacement.rules.len() != sheet.rules.len() + 1 {
+    // StyleSheetContents::WrapperInsertRule adds exactly one rule to the
+    // sheet's contents (one top-level rule, or one child of the enclosing
+    // group rule at the projected position); a rule the hierarchy rejects
+    // (an @import after regular rules) is dropped by the reparse.
+    let inserted = match replacement.ParsedBacking::<ParsedStyleSheet>() {
+        Some(parsed) => {
+            parsed.contents.RuleCount() == owner.contents.RuleCount() + 1
+                || replacement.rules.len() == sheet.rules.len() + 1
+                || replacement.keyframes.len() == sheet.keyframes.len() + 1
+                || replacement.font_faces.len() == sheet.font_faces.len() + 1
+                || replacement.property_rules.len() == sheet.property_rules.len() + 1
+                || replacement.scopes.len() == sheet.scopes.len() + 1
+        }
+        None => false,
+    };
+    if !inserted {
         return Err(CSSStyleSheetRuleMutationError::Syntax);
     }
     Ok(replacement)
