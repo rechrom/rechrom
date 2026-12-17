@@ -319,6 +319,12 @@ const PAGE_LIB = String.raw`
   }
   function installAll() { for (const w of frames()) installWin(w); }
   installAll();
+  // Script navigation away (window.open, form.submit()) is neutralised in
+  // both browsers, like submit events and link clicks; the call is logged.
+  try {
+    window.open = function () { S.log.push({ t: "window.open", k: null, tr: true }); return null; };
+    HTMLFormElement.prototype.submit = function () { S.log.push({ t: "form.submit", k: pk(this), tr: true }); };
+  } catch (_) {}
   function containsComposed(a, b) {
     for (let n = b; n; n = n.parentNode || n.host) if (n === a) return true;
     return false;
