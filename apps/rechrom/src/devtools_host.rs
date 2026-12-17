@@ -341,6 +341,70 @@ fn attach_commands_with_expected_viewport(
         }
         Ok(())
     }));
+    let touch_commands = commands.clone();
+    devtools::set_touch_handler(Arc::new(move |touch| {
+        use devtools::{TouchInjectionPointState as S, TouchInjectionType as T};
+        use interaction::input_events::{
+            InputEvent, Offset, TouchEvent, TouchEventType, TouchPoint, TouchPointState,
+        };
+        // ui::GetNextTouchEventId: one process-wide sequence. Native window
+        // touches count from 1 in the input state; protocol touches take the
+        // upper half so the two never share an id.
+        static NEXT_ID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x8000_0000);
+        let kind = match touch.event_type {
+            T::Start => TouchEventType::kStart,
+            T::Move => TouchEventType::kMove,
+            T::End => TouchEventType::kEnd,
+            T::Cancel => TouchEventType::kCancel,
+        };
+        let y_offset = if touch.target_id == 1 {
+            crate::chrome::HEIGHT
+        } else {
+            0.0
+        };
+        let points = touch
+            .points
+            .into_iter()
+            .map(|(state, point)| TouchPoint {
+                pointer_id: u32::try_from(point.id).unwrap_or(u32::MAX),
+                state: match state {
+                    S::Pressed => TouchPointState::kPressed,
+                    S::Moved => TouchPointState::kMoved,
+                    S::Stationary => TouchPointState::kStationary,
+                    S::Released => TouchPointState::kReleased,
+                    S::Cancelled => TouchPointState::kCancelled,
+                },
+                // Both Page targets use local CSS coordinates; the native
+                // queue uses full-window CSS coordinates (as the mouse above).
+                position: Offset {
+                    x: point.x,
+                    y: point.y + y_offset,
+                },
+                pressure: point.force as f32,
+                radius_x: point.radius_x as f32,
+                radius_y: point.radius_y as f32,
+                rotation_angle: point.rotation_angle as f32,
+                ..Default::default()
+            })
+            .collect();
+        let now = Instant::now();
+        touch_commands
+            .send(Command::QueuedInput {
+                input: InputEvent::Touch(TouchEvent {
+                    r#type: kind,
+                    points,
+                    timestamp: Some(now),
+                    touch_start_or_first_touch_move: kind == TouchEventType::kStart,
+                    unique_touch_event_id: NEXT_ID
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                        .max(0x8000_0000),
+                    ..Default::default()
+                }),
+                queued_at: now,
+                samples: 1,
+            })
+            .map_err(|error| error.to_string())
+    }));
     let text_commands = commands.clone();
     devtools::set_insert_text_handler(Arc::new(move |text| {
         use interaction::input_events::{InputEvent, TextInputEvent};

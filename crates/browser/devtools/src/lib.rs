@@ -572,6 +572,213 @@ impl MouseInjection {
     }
 }
 
+/// One touch point of a CDP `Input.dispatchTouchEvent` packet, in page CSS
+/// coordinates. `id` is the protocol's TouchPoint.id.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TouchPointInjection {
+    pub id: u64,
+    pub x: f64,
+    pub y: f64,
+    pub radius_x: f64,
+    pub radius_y: f64,
+    pub rotation_angle: f64,
+    /// NaN when the protocol leaves `force` unset.
+    pub force: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TouchInjectionType {
+    Start,
+    Move,
+    End,
+    Cancel,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TouchInjectionPointState {
+    Pressed,
+    Moved,
+    Stationary,
+    Released,
+    Cancelled,
+}
+
+/// One synthetic WebTouchEvent: every active point with its state, as
+/// SyntheticWebTouchEvent carries them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TouchInjection {
+    pub target_id: u64,
+    pub event_type: TouchInjectionType,
+    pub points: Vec<(TouchInjectionPointState, TouchPointInjection)>,
+}
+
+pub type TouchHandler = Arc<dyn Fn(TouchInjection) -> Result<(), String> + Send + Sync>;
+fn touch_handler() -> &'static std::sync::Mutex<Option<TouchHandler>> {
+    static HANDLER: std::sync::OnceLock<std::sync::Mutex<Option<TouchHandler>>> =
+        std::sync::OnceLock::new();
+    HANDLER.get_or_init(|| std::sync::Mutex::new(None))
+}
+pub fn set_touch_handler(handler: TouchHandler) {
+    *touch_handler().lock().unwrap() = Some(handler);
+}
+
+/// InputHandler::touch_points_ (content/browser/devtools/protocol/
+/// input_handler.h): the points pressed by earlier dispatchTouchEvent calls.
+fn active_touch_points() -> &'static std::sync::Mutex<Vec<TouchPointInjection>> {
+    static POINTS: std::sync::OnceLock<std::sync::Mutex<Vec<TouchPointInjection>>> =
+        std::sync::OnceLock::new();
+    POINTS.get_or_init(|| std::sync::Mutex::new(Vec::new()))
+}
+
+fn parse_touch_points(params: &Value) -> Result<Vec<TouchPointInjection>, String> {
+    let list = match params.get("touchPoints") {
+        None | Some(Value::Null) => return Ok(Vec::new()),
+        Some(Value::Array(list)) => list,
+        Some(_) => return Err("touchPoints must be an array".into()),
+    };
+    let mut points: Vec<TouchPointInjection> = Vec::with_capacity(list.len());
+    for (index, point) in list.iter().enumerate() {
+        let number = |name: &str, default: Option<f64>| -> Result<f64, String> {
+            match point.get(name) {
+                None | Some(Value::Null) => {
+                    default.ok_or_else(|| format!("touchPoints[{index}].{name} is required"))
+                }
+                Some(value) => value
+                    .as_f64()
+                    .filter(|value| value.is_finite() && value.abs() <= 1_000_000.0)
+                    .ok_or_else(|| format!("touchPoints[{index}].{name} must be finite")),
+            }
+        };
+        // input_handler.cc: a point without an id takes its index.
+        let id = match point.get("id") {
+            None | Some(Value::Null) => index as u64,
+            Some(value) => value
+                .as_f64()
+                .filter(|id| id.is_finite() && *id >= 0.0 && id.fract() == 0.0)
+                .map(|id| id as u64)
+                .ok_or_else(|| format!("touchPoints[{index}].id must be a non-negative integer"))?,
+        };
+        if points.iter().any(|p| p.id == id) {
+            return Err("TouchPoint ids must be unique".into());
+        }
+        points.push(TouchPointInjection {
+            id,
+            x: number("x", None)?,
+            y: number("y", None)?,
+            radius_x: number("radiusX", Some(1.0))?,
+            radius_y: number("radiusY", Some(1.0))?,
+            rotation_angle: number("rotationAngle", Some(0.0))?,
+            force: number("force", Some(f64::NAN))?,
+        });
+    }
+    Ok(points)
+}
+
+/// InputHandler::DispatchTouchEvent (content/browser/devtools/protocol/
+/// input_handler.cc): "One event per any changed point (compared to previous
+/// touch event in a sequence) is generated, emulating pressing/moving/
+/// releasing points one by one." Points missing from the new list are
+/// released one at a time, moved points go out together in one move, then
+/// each new point is pressed in its own start. touchCancel cancels every
+/// active point; touchEnd / touchCancel carry no points.
+fn touch_packets(
+    target_id: u64,
+    kind: &str,
+    points: Vec<TouchPointInjection>,
+    active: &mut Vec<TouchPointInjection>,
+) -> Result<Vec<TouchInjection>, String> {
+    let ends = matches!(kind, "touchEnd" | "touchCancel");
+    if !matches!(kind, "touchStart" | "touchMove" | "touchEnd" | "touchCancel") {
+        return Err("type must be touchStart, touchMove, touchEnd or touchCancel".into());
+    }
+    if ends && !points.is_empty() {
+        return Err("TouchEnd and TouchCancel must not have any touch points.".into());
+    }
+    if !ends && points.is_empty() {
+        return Err("TouchStart and TouchMove must have at least one touch point.".into());
+    }
+    fn snapshot(
+        active: &[TouchPointInjection],
+        state_of: &dyn Fn(u64) -> TouchInjectionPointState,
+    ) -> Vec<(TouchInjectionPointState, TouchPointInjection)> {
+        active
+            .iter()
+            .map(|p| (state_of(p.id), p.clone()))
+            .collect()
+    }
+    let mut packets = Vec::new();
+    if kind == "touchCancel" {
+        if !active.is_empty() {
+            packets.push(TouchInjection {
+                target_id,
+                event_type: TouchInjectionType::Cancel,
+                points: snapshot(active, &|_| TouchInjectionPointState::Cancelled),
+            });
+        }
+        active.clear();
+        return Ok(packets);
+    }
+    // Released points, one by one.
+    while let Some(index) = active.iter().position(|p| !points.iter().any(|n| n.id == p.id)) {
+        let released = active[index].id;
+        packets.push(TouchInjection {
+            target_id,
+            event_type: TouchInjectionType::End,
+            points: snapshot(active, &|id| {
+                if id == released {
+                    TouchInjectionPointState::Released
+                } else {
+                    TouchInjectionPointState::Stationary
+                }
+            }),
+        });
+        active.remove(index);
+    }
+    // Moved points, together.
+    let mut moved = Vec::new();
+    for point in active.iter_mut() {
+        if let Some(next) = points.iter().find(|n| n.id == point.id) {
+            if next != point {
+                *point = next.clone();
+                moved.push(point.id);
+            }
+        }
+    }
+    if !moved.is_empty() {
+        packets.push(TouchInjection {
+            target_id,
+            event_type: TouchInjectionType::Move,
+            points: snapshot(active, &|id| {
+                if moved.contains(&id) {
+                    TouchInjectionPointState::Moved
+                } else {
+                    TouchInjectionPointState::Stationary
+                }
+            }),
+        });
+    }
+    // Pressed points, one by one.
+    for point in points {
+        if active.iter().any(|p| p.id == point.id) {
+            continue;
+        }
+        let pressed = point.id;
+        active.push(point);
+        packets.push(TouchInjection {
+            target_id,
+            event_type: TouchInjectionType::Start,
+            points: snapshot(active, &|id| {
+                if id == pressed {
+                    TouchInjectionPointState::Pressed
+                } else {
+                    TouchInjectionPointState::Stationary
+                }
+            }),
+        });
+    }
+    Ok(packets)
+}
+
 /// Start a detached server on IPv4 localhost. Port zero chooses a free port.
 pub fn serve(port: u16) -> io::Result<String> {
     serve_with_thread_start(port, || {})
@@ -885,6 +1092,36 @@ fn dispatch(request: Value) -> Result<ApiResult, String> {
                 .ok_or("No browser target")?;
             mouse(input)?;
             // This acknowledges queueing, not completion or presentation.
+            Ok(json!({}))
+        }
+        "Input.dispatchTouchEvent" => {
+            let target_id = params
+                .get("target_id")
+                .map(|v| {
+                    v.as_u64()
+                        .filter(|id| matches!(*id, 1 | 2))
+                        .ok_or("target_id must be 1 (page) or 2 (browser toolbar)")
+                })
+                .transpose()?
+                .unwrap_or(1);
+            let kind = params
+                .get("type")
+                .and_then(Value::as_str)
+                .ok_or("type must be a string")?;
+            let points = parse_touch_points(&params)?;
+            let touch = touch_handler()
+                .lock()
+                .unwrap()
+                .clone()
+                .ok_or("No browser target")?;
+            let packets = {
+                let mut active = active_touch_points().lock().unwrap();
+                touch_packets(target_id, kind, points, &mut active)?
+            };
+            for packet in packets {
+                touch(packet)?;
+            }
+            // Acknowledges queueing, not dispatch.
             Ok(json!({}))
         }
         "Input.insertText" => {
