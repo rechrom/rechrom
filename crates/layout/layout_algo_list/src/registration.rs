@@ -88,6 +88,12 @@ fn CreateListObject(creation: &LayoutObjectCreation<'_>, _style: &ComputedStyle)
         }
         return marker;
     }
+    // cpp: layout_object.cc LayoutObject::CreateObject: EDisplay::kInlineListItem
+    // makes a LayoutInlineListItem; the block list items go through
+    // CreateBlockFlowOrListItem to a LayoutListItem.
+    if _style.Display() == style_values::EDisplay::kInlineListItem {
+        return MakeGarbageCollected(LayoutInlineListItem::new(element)) as *mut LayoutObject;
+    }
     MakeGarbageCollected(LayoutListItem::new(element)) as *mut LayoutObject
 }
 

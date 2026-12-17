@@ -28,8 +28,12 @@ impl LayoutInlineListItem {
         inline_.SetRuntimeClass(LayoutObjectClass::InlineListItem);
         inline_.SetConsumesSubtreeChangeNotification();
         inline_.RegisterSubtreeChangeListenerOnDescendants(true);
-        let view = inline_.View();
-        unsafe { &mut *view }.AddLayoutListItem();
+        // cpp: the constructor's View()->AddLayoutListItem() is not done
+        // here: Blink's View() is the document's LayoutView, while Rechrom's
+        // walks the parent chain, which a just-created object has not joined
+        // (it is null). LayoutListItem::new does not register either, and no
+        // reader of LayoutView::HasLayoutListItems exists yet; WillBeDestroyed
+        // keeps the matching Remove out as well.
         Self {
             inline_,
             ordinal_: ListItemOrdinal::new(),
@@ -44,10 +48,8 @@ impl LayoutInlineListItem {
     // cpp: layoutng_list/layout_inline_list_item.h:29-29
     // cpp: layoutng_list/layout_inline_list_item.cc:20-26
     pub fn WillBeDestroyed(&mut self) {
-        let view = self.View();
-        if !view.is_null() {
-            unsafe { &mut *view }.RemoveLayoutListItem();
-        }
+        // View()->RemoveLayoutListItem() pairs with the constructor's add,
+        // which is not done (see new).
         self.inline_.WillBeDestroyed();
     }
 

@@ -293,7 +293,17 @@ impl<'a, T: TokenStreamTokenizer> CSSParserTokenStream<'a, T> {
 
     // cpp: css_parser_token_stream.h:524-550
     pub fn Restore(&mut self, state: State) {
-        debug_assert!(self.has_look_ahead_);
+        // cpp: Restore DCHECKs has_look_ahead_: CSSTokenizer::Restore undoes
+        // the block-stack mutation of the *current* lookahead token. Chromium
+        // callers always restore with a lookahead (their parsers end on a
+        // Peek / ConsumeWhitespace). A caller that restores right after a
+        // BlockGuard skipped to the end of its block (UncheckedSkipToEndOfBlock
+        // clears the lookahead but leaves the stale, already-balanced
+        // block-start token in next_) would otherwise undo a push that the
+        // block end already popped: in release builds that pops an unrelated
+        // (or empty) block stack. Take the lookahead first, as every such
+        // Chromium caller's state has one.
+        self.EnsureLookAhead();
         #[cfg(debug_assertions)]
         {
             if self.offset_ == state.offset_ {

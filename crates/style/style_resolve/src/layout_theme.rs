@@ -350,9 +350,7 @@ use layout_style::style::computed_style::ComputedStyleBuilder;
 use layout_style::style::computed_style_initial_values::ComputedStyleInitialValues;
 
 // cpp: layout_theme.cc:84-125 AutoAppearanceFor and the concrete
-// InputTypeView::AutoAppearance overrides. Temporal controls select a
-// platform/runtime view (chooser-only or multiple-fields); until that owner is
-// retained, they reject the translated trial instead of guessing.
+// InputTypeView::AutoAppearance overrides.
 pub fn AutoAppearanceFor(document: &Document, element: usize) -> Result<AppearanceValue, ()> {
     let node = document.Node(element);
     if node.Namespace() != DOMNamespace::kHTML {
@@ -385,11 +383,16 @@ pub fn AutoAppearanceFor(document: &Document, element: usize) -> Result<Appearan
             | DOMInputType::kURL
             | DOMInputType::kText
             | DOMInputType::kNumber => AppearanceValue::kTextField,
+            // cpp: multiple_fields_temporal_input_type_view.cc
+            // MultipleFieldsTemporalInputTypeView::AutoAppearance returns
+            // kTextField. Desktop builds (BUILDFLAG(ENABLE_INPUT_MULTIPLE_FIELDS_UI),
+            // every platform but Android) give temporal inputs that view;
+            // the chooser-only view is Android's.
             DOMInputType::kDate
             | DOMInputType::kDateTimeLocal
             | DOMInputType::kMonth
             | DOMInputType::kTime
-            | DOMInputType::kWeek => return Err(()),
+            | DOMInputType::kWeek => AppearanceValue::kTextField,
             DOMInputType::kFile | DOMInputType::kHidden | DOMInputType::kImage => {
                 AppearanceValue::kNone
             }

@@ -127,9 +127,14 @@ pub(crate) fn CreateLayoutObject(
         EDisplay::kBlock | EDisplay::kFlowRoot | EDisplay::kInlineBlock => {
             MakeGarbageCollected(LayoutBlockFlow::new(node)) as *mut LayoutObject
         }
-        EDisplay::kListItem | EDisplay::kFlowRootListItem | EDisplay::kInlineFlowRootListItem => {
-            require(factories.list, "list")
-        }
+        // cpp: layout_object.cc LayoutObject::CreateObject: list-item and the
+        // flow-root list items go through CreateBlockFlowOrListItem;
+        // inline-list-item is a LayoutInlineListItem (the list factory
+        // selects it from the display).
+        EDisplay::kListItem
+        | EDisplay::kFlowRootListItem
+        | EDisplay::kInlineFlowRootListItem
+        | EDisplay::kInlineListItem => require(factories.list, "list"),
         EDisplay::kTable
         | EDisplay::kInlineTable
         | EDisplay::kTableRowGroup
@@ -140,12 +145,25 @@ pub(crate) fn CreateLayoutObject(
         | EDisplay::kTableColumn
         | EDisplay::kTableCell
         | EDisplay::kTableCaption => require(factories.table, "table"),
-        EDisplay::kFlex | EDisplay::kInlineFlex => require(factories.flex, "flex"),
+        // cpp: layout_object.cc LayoutObject::CreateObject: -webkit-box and
+        // -webkit-inline-box are LayoutFlexibleBox, like flex / inline-flex.
+        EDisplay::kFlex
+        | EDisplay::kInlineFlex
+        | EDisplay::kWebkitBox
+        | EDisplay::kWebkitInlineBox => require(factories.flex, "flex"),
         EDisplay::kGrid | EDisplay::kInlineGrid => require(factories.grid, "grid"),
-        EDisplay::kGridLanes => require(factories.grid_lanes, "grid-lanes"),
+        EDisplay::kGridLanes | EDisplay::kInlineGridLanes => {
+            require(factories.grid_lanes, "grid-lanes")
+        }
         EDisplay::kMath | EDisplay::kBlockMath => require(factories.mathml, "mathml"),
         EDisplay::kBlockRuby => require(factories.block_ruby, "inline"),
-        EDisplay::kLayoutCustom => require(factories.custom, "custom"),
-        _ => panic!("Display value has no standalone source object"),
+        EDisplay::kLayoutCustom | EDisplay::kInlineLayoutCustom => {
+            require(factories.custom, "custom")
+        }
+        // cpp: CreateObject returns nullptr for display:none / contents; the
+        // LayoutTreeBuilder never asks for them.
+        EDisplay::kNone | EDisplay::kContents => {
+            panic!("Display value has no standalone source object")
+        }
     }
 }
