@@ -11,7 +11,7 @@ use interaction_event_dispatch::bindings::script_invocation::{
     ScriptInvocation, ScriptNativeObject, Value,
 };
 use navigation_history::{ScrollRestorationType, SerializedScriptValue};
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{cell::RefCell, rc::Rc};
 
 struct CachedState {
     serialized: Option<Rc<dyn SerializedScriptValue>>,
@@ -21,7 +21,11 @@ pub struct History {
     environment: Rc<dyn NavigationApiEnvironment>,
     // V8 private History state cache is per wrapper/world. Retain the exact
     // serialization identity, even when a replace reuses its HistoryItem.
-    states: RefCell<HashMap<u64, CachedState>>,
+    // One entry per world in first-read order, replaced in place: the
+    // wrapper store numbers this object's trace slots in visiting order
+    // (`VisitScriptValues`), so a world's cached state keeps its slot across
+    // traces instead of following a hash map's iteration order.
+    states: RefCell<Vec<(u64, CachedState)>>,
 }
 impl History {
     pub fn new(environment: Rc<dyn NavigationApiEnvironment>) -> Rc<Self> {
@@ -54,7 +58,7 @@ impl History {
     pub fn StateHelper(&self, invocation: &dyn ScriptInvocation) -> Result<Value, Value> {
         let current = self.StateInternal();
         let world = invocation.WorldIdentity();
-        if let Some(cached) = self.states.borrow().get(&world) {
+        if let Some((_, cached)) = self.states.borrow().iter().find(|(w, _)| *w == world) {
             if SameState(&cached.serialized, &current) {
                 return Ok(cached.value.clone());
             }
@@ -64,13 +68,15 @@ impl History {
             || Ok(invocation.Null()),
             |state| invocation.Deserialize(state),
         )?;
-        self.states.borrow_mut().insert(
-            world,
-            CachedState {
-                serialized: current,
-                value: value.clone(),
-            },
-        );
+        let cached = CachedState {
+            serialized: current,
+            value: value.clone(),
+        };
+        let mut states = self.states.borrow_mut();
+        match states.iter_mut().find(|(w, _)| *w == world) {
+            Some((_, slot)) => *slot = cached,
+            None => states.push((world, cached)),
+        }
         Ok(value)
     }
     pub fn Length(&self, invocation: &dyn ScriptInvocation) -> Result<usize, Value> {
@@ -169,9 +175,17 @@ impl ScriptNativeObject for History {
     fn ScriptInterfaceName(&self) -> &'static str {
         "History"
     }
+    // History::Trace (history.h) traces the per-world state cache; visited
+    // in its stable first-read order so each world keeps its trace slot.
     fn VisitScriptValues(&self, visit: &mut dyn FnMut(Value)) {
-        for state in self.states.borrow().values() {
-            visit(state.value.clone());
+        let values: Vec<Value> = self
+            .states
+            .borrow()
+            .iter()
+            .map(|(_, state)| state.value.clone())
+            .collect();
+        for value in values {
+            visit(value);
         }
     }
 }

@@ -593,8 +593,9 @@ impl WindowAgent {
         for window in self.Windows() {
             if window
                 .proxy
-                .Proxy()
-                .is_some_and(|proxy| host.IsSameObject(value, &proxy))
+                .Proxies()
+                .iter()
+                .any(|proxy| host.IsSameObject(value, proxy))
             {
                 return Some(window);
             }

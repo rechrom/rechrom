@@ -100,10 +100,12 @@ impl ScriptNativeObject for ReadableStreamDefaultController {
     }
     // ReadableStreamDefaultController::Trace
     // (readable_stream_default_controller.cc:322-331).
+    // The algorithms, set once by SetUp and cleared together by
+    // ClearAlgorithms, come before the queue, which grows and shrinks with
+    // every enqueue and read: the wrapper store numbers trace slots in
+    // visiting order, so the long-lived values keep their slots while the
+    // queue churns behind them.
     fn VisitScriptValues(&self, visit: &mut dyn FnMut(Value)) {
-        for (chunk, _) in &self.queue.borrow().queue {
-            visit(chunk.clone());
-        }
         if let Some(algorithm) = &*self.pull_algorithm.borrow() {
             algorithm.VisitScriptValues(visit);
         }
@@ -112,6 +114,9 @@ impl ScriptNativeObject for ReadableStreamDefaultController {
         }
         if let Some(algorithm) = &*self.strategy_size_algorithm.borrow() {
             algorithm.VisitScriptValues(visit);
+        }
+        for (chunk, _) in &self.queue.borrow().queue {
+            visit(chunk.clone());
         }
     }
     fn VisitNativeObjects(&self, visit: &mut dyn FnMut(Rc<dyn ScriptNativeObject>)) {

@@ -13,6 +13,10 @@ struct PromiseAll {
     pending: Cell<usize>,
     settled: Cell<bool>,
     values: RefCell<Vec<Option<Value>>>,
+    // The indices of `values` in fulfillment order: the trace visits the
+    // fulfilled values in this order, so an earlier fulfillment keeps its
+    // trace slot when a lower index fulfills later.
+    fulfilled_order: RefCell<Vec<usize>>,
     resolve: RefCell<Option<Fulfill>>,
     reject: RefCell<Option<Reject>>,
     undefined: bool,
@@ -24,6 +28,7 @@ impl PromiseAll {
         }
         if !self.undefined {
             self.values.borrow_mut()[index] = Some(value);
+            self.fulfilled_order.borrow_mut().push(index);
         }
         let remaining = self
             .pending
@@ -110,6 +115,7 @@ pub fn WaitForAll(
         pending: Cell::new(promises.len()),
         settled: Cell::new(false),
         values: RefCell::new(vec![None; promises.len()]),
+        fulfilled_order: RefCell::new(Vec::new()),
         resolve: RefCell::new(Some(resolve)),
         reject: RefCell::new(Some(reject)),
         undefined,
@@ -139,8 +145,16 @@ impl ScriptNativeObject for PromiseAll {
         "InternalPromiseAll"
     }
     fn VisitScriptValues(&self, visit: &mut dyn FnMut(Value)) {
-        for value in self.values.borrow().iter().flatten() {
-            visit(value.clone());
+        let values: Vec<Value> = {
+            let stored = self.values.borrow();
+            self.fulfilled_order
+                .borrow()
+                .iter()
+                .filter_map(|&index| stored.get(index).cloned().flatten())
+                .collect()
+        };
+        for value in values {
+            visit(value);
         }
     }
     fn VisitNativeObjects(&self, visit: &mut dyn FnMut(Rc<dyn ScriptNativeObject>)) {
