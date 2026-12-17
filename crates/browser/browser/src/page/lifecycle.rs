@@ -214,9 +214,7 @@ pub(super) fn UpdateLifecycleToPrePaintClean(state: &Rc<PageState>) -> Option<()
             if !doc.view.LifecycleUpdatesActive() || doc.view.should_throttle.get() {
                 return false;
             }
-            let Ok(owner) = doc.document.try_borrow() else {
-                return false;
-            };
+            let owner = doc.document.borrow();
             let document = owner.GetDocument();
             let child = document.Lifecycle().GetState();
             document.IsActive() && child < LifecycleState::PrePaintClean
