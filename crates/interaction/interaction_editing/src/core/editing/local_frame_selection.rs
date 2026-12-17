@@ -491,6 +491,7 @@ impl NativeSelectionEffects {
     pub(crate) fn NotifyTextControlOfSelectionChange(&self, by: SetSelectionBy) {
         if let Some(owner) = self.owner.upgrade() {
             owner.CacheTextControlSelection();
+            owner.NoteTextControlSelectionChanged(by);
         }
         self.Emit(FrameSelectionEffect::NotifyTextControlOfSelectionChange(by));
     }
@@ -611,8 +612,67 @@ pub struct PageFrameSelection {
     selection_controller: std::cell::OnceCell<
         Weak<crate::core::editing::selection_controller::SelectionControllerState>,
     >,
+    /// TextControlElement::SelectionChanged(user_triggered)'s `select`
+    /// target (text_control_element.cc:877-899), found inside
+    /// FrameSelection::NotifyTextControlOfSelectionChange
+    /// (frame_selection.cc:1264-1271). The Element dispatches it there, in
+    /// the same synchronous selection call; FrameSelection holds no event
+    /// dispatcher of the input's turn, so the calling editing entry (Editor
+    /// command or SelectionController, which lent it one) dispatches it
+    /// before it returns (`DispatchPendingSelectEvent`).
+    pending_select_event: std::cell::Cell<Option<u64>>,
 }
 impl PageFrameSelection {
+    /// The `select` event TextControlElement::SelectionChanged dispatched for
+    /// a user selection change in a text control
+    /// (text_control_element.cc:893-898:
+    /// DispatchEvent(*Event::CreateBubble(event_type_names::kSelect))),
+    /// through the turn's dispatcher `dispatch`.
+    pub fn DispatchPendingSelectEvent(
+        &self,
+        dispatch: &dyn crate::core::editing::editing_event_dispatch::EditingEventDispatch,
+    ) {
+        let Some(control) = self.pending_select_event.take() else {
+            return;
+        };
+        let Some(target) = dispatch.KeyboardTargets().ResolveTarget(control) else {
+            return;
+        };
+        let event = interaction_event_dispatch::core::dom::events::event::Event::CreateBubble(
+            "select",
+            dispatch.EventClock(),
+        );
+        let _ = dispatch.DispatchEvent(
+            &target,
+            interaction_event_dispatch::core::dom::events::event::EventRef::new(event),
+        );
+    }
+    /// TextControlElement::SelectionChanged's dispatch condition
+    /// (text_control_element.cc:877-899) for the text control enclosing the
+    /// selection anchor: a user-triggered change to a range selection.
+    fn NoteTextControlSelectionChanged(&self, by: SetSelectionBy) {
+        self.pending_select_event.set(None);
+        // if (!GetLayoutObject() || !IsTextControl()) return; the frame view
+        // stands for the control's LayoutObject (a user selection change in
+        // a control comes from its laid-out inner editor).
+        if by != SetSelectionBy::kUser || self.frame_view.is_none() {
+            return;
+        }
+        let Some(selection) = self.Current() else {
+            return;
+        };
+        // selection.IsRange().
+        if selection.anchor == selection.focus {
+            return;
+        }
+        let owner = self.document.borrow();
+        let control =
+            crate::core::editing::editing_position_context::EnclosingTextControlForSelectionForFocus(
+                owner.GetDocument(),
+                Some(selection),
+            );
+        self.pending_select_event.set(control);
+    }
     /// Binds the frame's EventHandler SelectionController, once per
     /// FrameSelection (frame_selection.cc:1180-1182).
     pub fn BindSelectionController(
@@ -632,11 +692,13 @@ impl PageFrameSelection {
         self.document.borrow().GetDocument().Lifecycle().clone()
     }
     pub(crate) fn SelectAll(&self, context: &crate::core::editing::commands::local_editor_commands::MovementContext<'_>, by: SetSelectionBy) -> Result<(), &'static str>{
-        self.frame.SelectAll(
+        let result = self.frame.SelectAll(
             context,
             by,
             self.RemoveVisibleSelectionInDOMSelectionEnabled(),
-        )
+        );
+        self.DispatchPendingSelectEvent(context.Dispatch());
+        result
     }
     pub fn ClearSelection(&self) {
         self.frame.Clear();
@@ -694,13 +756,15 @@ impl PageFrameSelection {
         direction: crate::core::editing::commands::editor_command_input_type::SelectionModifyDirection,
         granularity: crate::core::editing::text_granularity::TextGranularity,
     ) -> bool {
-        self.frame.Modify(
+        let changed = self.frame.Modify(
             context,
             alteration,
             direction,
             granularity,
             SetSelectionBy::kUser,
-        )
+        );
+        self.DispatchPendingSelectEvent(context.Dispatch());
+        changed
     }
     fn CacheTextControlSelection(&self) {
         let Some(selection) = self.Current() else {
@@ -1091,6 +1155,7 @@ impl PageFrameSelection {
             frame_view,
             focus_actions: std::cell::OnceCell::new(),
             selection_controller: std::cell::OnceCell::new(),
+            pending_select_event: std::cell::Cell::new(None),
         });
         owner.frame.BindFocusEffects(focus_effects);
         owner

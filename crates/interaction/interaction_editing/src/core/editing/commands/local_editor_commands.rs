@@ -187,6 +187,10 @@ pub(crate) struct MovementContext<'a>(
     std::cell::Cell<Option<&'static str>>,
 );
 impl MovementContext<'_> {
+    /// The command's event dispatcher (the input turn's).
+    pub(crate) fn Dispatch(&self) -> &dyn EditingEventDispatch {
+        self.0
+    }
     pub(crate) fn SelectFocusedControl(&self) -> Result<bool, &'static str> {
         let focused = self.0.KeyboardState().borrow().focused_element.map(dom::Element::Id);
         Ok(focused.is_some_and(|node| {
