@@ -109,15 +109,36 @@ impl HTMLSelectElement {
         if owner.IsDisabledFormControl() || input.repeat {
             return false;
         }
+        use super::menu_list_popup::MenuListPopup;
+        use layout_style::style::menu_list_inner_style::MenuListPopupTheme;
         let handled = if owner.IsAppearanceBase() {
             false
         } else if owner.UsesMenuList() {
-            if input.kind == "keydown" && input.keyboard && input.modifiers & 15 == 0 {
-                super::select_type::HandleMenuListKeydownWithOperations(owner, input)
-            } else if input.kind == "keypress" && input.keyboard && input.key_code == 13 {
-                owner.SubmitImplicitly();
-                Self::DispatchEventsIfSelectedOptionChangedWithOperations(owner);
-                true
+            // MenuListSelectType::DefaultEventHandler, select_type.cc:369-452.
+            if input.kind == "keydown" && input.keyboard {
+                if MenuListPopup::ShouldOpenPopupForKeyDownEvent(owner, input) {
+                    MenuListPopup::HandlePopupOpenKeyboardEvent(owner)
+                } else if MenuListPopupTheme::PopsMenuByArrowKeys()
+                    && !owner.SpatialNavigationEnabled()
+                {
+                    // The key handling below isn't used for non spatial
+                    // navigation mode Mac (cc:384-388).
+                    false
+                } else if input.modifiers & 15 == 0 {
+                    super::select_type::HandleMenuListKeydownWithOperations(owner, input)
+                } else {
+                    false
+                }
+            } else if input.kind == "keypress" && input.keyboard {
+                if MenuListPopup::ShouldOpenPopupForKeyPressEvent(type_ahead, input) {
+                    MenuListPopup::HandlePopupOpenKeyboardEvent(owner)
+                } else if !MenuListPopupTheme::PopsMenuByReturnKey() && input.key_code == 13 {
+                    owner.SubmitImplicitly();
+                    Self::DispatchEventsIfSelectedOptionChangedWithOperations(owner);
+                    true
+                } else {
+                    false
+                }
             } else {
                 false
             }

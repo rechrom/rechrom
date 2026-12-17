@@ -238,6 +238,27 @@ impl Page {
         let compositor_done = dispatch_profile.map(|start| start.elapsed());
 
         self.EnsureInteractionScrollOwners();
+        // WebFrameWidgetImpl::HandleMouseDown (web_frame_widget_impl.cc:
+        // 1154-1161): a primary-button press on the page closes the open
+        // popup before the press is handled, remembered so a press that
+        // reopens the same popup closes it again (cc:1193-1198).
+        let primary_down = match &routed_input {
+            ::interaction::input_events::InputEvent::Mouse(event) => {
+                event.r#type == ::interaction::input_events::MouseEventType::kDown
+                    && event.button == ::interaction::input_events::MouseButton::kPrimary
+            }
+            ::interaction::input_events::InputEvent::Pointer(event) => {
+                event.r#type == ::interaction::input_events::PointerEventType::kDown
+                    && event.pointer_type == ::interaction::input_events::PointerType::kMouse
+                    && event.button == ::interaction::input_events::MouseButton::kPrimary
+            }
+            _ => false,
+        };
+        let hidden_popup = if primary_down {
+            self.CancelPagePopup()?
+        } else {
+            None
+        };
         // EventHandler's hit test takes LocalFrameView::
         // UpdateLifecycleToPrePaintClean before it reads layout (event_handler.cc
         // HitTestResultAtLocation), so a layout invalidated since the last
@@ -261,6 +282,12 @@ impl Page {
                 fragments,
             )
             .map_err(|error| io::Error::other(format!("native input: {error:?}")))?;
+        if let Some(hidden) = hidden_popup {
+            let reopened = *self.state.chrome_client.page_popup.borrow();
+            if reopened.is_some_and(|popup| popup == hidden) {
+                self.CancelPagePopup()?;
+            }
+        }
         self.state
             .FrameTree()
             .CompleteChildInputEffects();

@@ -51,6 +51,10 @@ pub use interaction_output::core::input::cursor_values::{
     CursorScreenInfo, ResidentCursorHostMetrics,
 };
 pub use interaction_output::core::page::system_drag::{SystemDragRequest, SystemDragSupport};
+pub use interaction_output::core::page::popup_menu::{
+    PopupMenuAnchor, PopupMenuClose, PopupMenuItem, PopupMenuItemType, PopupMenuRequest,
+    PopupMenuShowEventType,
+};
 pub use frame_view::{
     FrameView, FrameViewError, FrameViewProof, FrameViewState, PageViewState, WidgetScreenGeometry,
 };

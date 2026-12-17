@@ -40,11 +40,14 @@ impl PersistentDocument {
     pub fn SelectNativePopupIsVisible(&self, select: usize) -> bool {
         matches!(&self.arena[select].class, C::HTMLSelectElement(data) if data.native_popup_is_visible)
     }
+    /// MenuListSelectType::SetNativePopupIsVisible (select_type.cc:892-899):
+    /// the flag, then PseudoStateChanged(kPseudoOpen) so `:open` restyles.
     pub fn SetSelectNativePopupIsVisible(&mut self, select: usize, visible: bool) {
         let C::HTMLSelectElement(data) = &mut self.arena[select].class else {
             panic!("native select")
         };
         data.native_popup_is_visible = visible;
+        self.ControlPseudoStateChanged(select, crate::style_state::ControlPseudoState::Open);
     }
     pub fn SelectCachedBasePickerAppearance(&self, select: usize) -> bool {
         matches!(&self.arena[select].class, C::HTMLSelectElement(data) if data.is_appearance_base_picker_for_display_none.get())

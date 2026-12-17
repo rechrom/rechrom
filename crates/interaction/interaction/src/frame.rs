@@ -1649,6 +1649,22 @@ impl<'a> Interaction<'a> {
             select,
         );
     }
+    /// The menu-list popup of `select` closed in the embedder
+    /// (InternalPopupMenu::SetValueAndClosePopup / CancelPopup and
+    /// DidClosePopup).
+    pub(crate) fn SelectPopupMenuDidClose(
+        &self,
+        document: &InteractionDocument,
+        select: u64,
+        close: interaction_hit_testing::frame::PopupMenuClose,
+    ) {
+        let _emit_state = self.ExitGuard();
+        crate::default_actions_unit::input_type::SelectPopupMenuDidClose(
+            &self.Dispatcher(document, None).Context(),
+            select,
+            close,
+        );
+    }
     pub(crate) fn SelectFinishedParsingChildren(&self, document: &InteractionDocument, select: u64) {
         crate::default_actions_unit::input_type::SelectFinishedParsingChildren(
             &self.Dispatcher(document, None).Context(),

@@ -65,6 +65,28 @@ struct Popup {
     actions: Vec<String>,
     selected: Option<usize>,
 }
+/// The popup widget of a content Page's `<select>` (WebPagePopupImpl for an
+/// InternalPopupMenu): an independent Page built from the PopupMenuRequest
+/// values, placed over the content viewport. Keys go to it while it is
+/// shown (WebFrameWidgetImpl::HandleKeyEvent's popup routing); its close
+/// returns to the owner Page as `Command::PopupMenuDidClose`.
+struct SelectPopup {
+    owner: Document,
+    document: u128,
+    select: u64,
+    page: Handle,
+    /// The list box rect in content-viewport CSS pixels.
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    /// Each option entry's list index and whether it can be picked.
+    options: Vec<(i32, bool)>,
+    /// The highlighted entry of `options`.
+    highlighted: Option<usize>,
+    /// A mouse press started in the popup and is not released yet.
+    pressed: bool,
+}
 /// Non-interactive browser UI. Its independent Page never receives author
 /// input or shares DOM state with the anchored document.
 struct ValidationOverlay {
@@ -92,6 +114,8 @@ struct Host {
     validation_generation: u64,
     popup: Option<Popup>,
     popup_generation: u64,
+    select_popup: Option<SelectPopup>,
+    select_popup_generation: u64,
     toolbar_focused: bool,
     in_toolbar: bool,
     input_surfaces: InputSurfaceRouting,
@@ -497,6 +521,8 @@ pub(crate) fn spawn(
                 validation_generation: 0,
                 popup: None,
                 popup_generation: 0,
+                select_popup: None,
+                select_popup_generation: 0,
                 toolbar_focused: false,
                 in_toolbar: false,
                 input_surfaces: InputSurfaceRouting::default(),
@@ -716,6 +742,21 @@ impl Host {
             });
             live_documents.push(popup.page.document);
         }
+        if let Some(popup) = &self.select_popup {
+            if self
+                .tabs
+                .active
+                .page
+                .as_ref()
+                .is_some_and(|page| page.document == popup.owner)
+            {
+                placements.push(Placement {
+                    document: popup.page.document,
+                    destination: content,
+                });
+                live_documents.push(popup.page.document);
+            }
+        }
         if let Some(overlay) = &self.validation_overlay {
             if self
                 .tabs
@@ -762,6 +803,9 @@ impl Host {
             page.visible(true);
         }
         if let Some(popup) = &self.popup {
+            popup.page.visible(true);
+        }
+        if let Some(popup) = &self.select_popup {
             popup.page.visible(true);
         }
         if let Some(overlay) = &self.validation_overlay {
@@ -2005,6 +2049,190 @@ impl Host {
         if let Some(popup) = self.popup.take() {
             self.input_surfaces.SurfaceRemoved(popup.page.document);
         }
+        // The browser closing every popup widget cancels a select popup too
+        // (WebViewImpl::CancelPagePopup → InternalPopupMenu::CancelPopup).
+        self.close_select_popup(Some(interaction::embedder::popup::PopupMenuClose::Cancel));
+    }
+    /// WebViewImpl::OpenPagePopup for the InternalPopupMenu of `owner`'s
+    /// select: the popup Page is built from the request's values
+    /// (InternalPopupMenu::WriteDocument) and placed at its anchor.
+    fn open_select_popup(
+        &mut self,
+        owner: Document,
+        request: &interaction::embedder::popup::PopupMenuRequest,
+    ) -> io::Result<()> {
+        use interaction::embedder::popup::PopupMenuClose;
+        let active = self
+            .tabs
+            .active
+            .page
+            .as_ref()
+            .is_some_and(|page| page.document == owner);
+        if !active || self.toolbar_focused || !self.active {
+            // Only the shown, focused content Page owns a popup widget.
+            self.send_popup_close(owner, request.document, request.select, PopupMenuClose::Cancel);
+            return Ok(());
+        }
+        self.dismiss_validation_message();
+        if let Some(popup) = self.popup.take() {
+            self.input_surfaces.SurfaceRemoved(popup.page.document);
+        }
+        self.close_select_popup(Some(PopupMenuClose::Cancel));
+        let layout = crate::chrome::select_popup_layout(
+            request,
+            self.viewport.logical_width(),
+            self.viewport.content_height(),
+        );
+        self.select_popup_generation += 1;
+        let page = match self.make_page(
+            (u64::MAX - 2, self.select_popup_generation),
+            loader::network::URLRequest {
+                url: crate::engine::data_url(&crate::chrome::select_popup_document(request, &layout)),
+                ..Default::default()
+            },
+            "browser://select-popup".into(),
+            true,
+            true,
+        ) {
+            Ok(page) => page,
+            Err(error) => {
+                self.send_popup_close(owner, request.document, request.select, PopupMenuClose::Cancel);
+                return Err(error);
+            }
+        };
+        let options: Vec<(i32, bool)> = request
+            .items
+            .iter()
+            .filter(|item| item.item_type == interaction::embedder::popup::PopupMenuItemType::Option)
+            .map(|item| (item.list_index, !item.disabled))
+            .collect();
+        let highlighted = options
+            .iter()
+            .position(|(index, enabled)| *enabled && *index == request.selected_index);
+        if let Some(i) = highlighted {
+            page.patch(Patch::Focus {
+                id: crate::chrome::select_popup_option_id(options[i].0),
+                select_all: false,
+            });
+        }
+        self.select_popup = Some(SelectPopup {
+            owner,
+            document: request.document,
+            select: request.select,
+            page,
+            x: layout.x,
+            y: layout.y,
+            width: layout.width,
+            height: layout.height,
+            options,
+            highlighted,
+            pressed: false,
+        });
+        self.scene();
+        Ok(())
+    }
+    /// The popup widget goes away. `notify` is how its PagePopupClient hears
+    /// it (InternalPopupMenu::SetValueAndClosePopup / CancelPopup); None when
+    /// the owner Page closed it itself (WebViewImpl::ClosePagePopup).
+    fn close_select_popup(&mut self, notify: Option<interaction::embedder::popup::PopupMenuClose>) {
+        let Some(popup) = self.select_popup.take() else {
+            return;
+        };
+        self.input_surfaces.SurfaceRemoved(popup.page.document);
+        if let Some(close) = notify {
+            self.send_popup_close(popup.owner, popup.document, popup.select, close);
+        }
+        self.scene();
+    }
+    fn send_popup_close(
+        &self,
+        owner: Document,
+        document: u128,
+        select: u64,
+        close: interaction::embedder::popup::PopupMenuClose,
+    ) {
+        let page = self
+            .tabs
+            .ordered()
+            .into_iter()
+            .find_map(|tab| tab.page.as_ref().filter(|page| page.document == owner));
+        if let Some(page) = page {
+            page.send(page::Command::PopupMenuDidClose {
+                document,
+                select,
+                close,
+            });
+        }
+    }
+    /// listPicker's keyboard handling in the popup (ListPicker
+    /// _handleKeyDown): move the highlight over the selectable options,
+    /// accept it with Enter / Tab / F4 / Alt+Arrow, cancel with Escape.
+    fn select_popup_key(&mut self, key: &str, alt: bool) {
+        use interaction::embedder::popup::PopupMenuClose;
+        let close = {
+            let Some(popup) = self.select_popup.as_ref() else {
+                return;
+            };
+            let accept = popup.highlighted.map_or(PopupMenuClose::Cancel, |i| {
+                PopupMenuClose::SetValue {
+                    list_index: popup.options[i].0,
+                    is_keyboard_event: true,
+                }
+            });
+            match key {
+                "Escape" => Some(PopupMenuClose::Cancel),
+                "Enter" | "Tab" | "F4" => Some(accept),
+                "ArrowUp" | "ArrowDown" if alt => Some(accept),
+                _ => None,
+            }
+        };
+        if let Some(close) = close {
+            self.close_select_popup(Some(close));
+            return;
+        }
+        let Some(popup) = self.select_popup.as_mut() else {
+            return;
+        };
+        let enabled: Vec<usize> = popup
+            .options
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, enabled))| *enabled)
+            .map(|(i, _)| i)
+            .collect();
+        if enabled.is_empty() {
+            return;
+        }
+        let current = popup
+            .highlighted
+            .and_then(|i| enabled.iter().position(|&e| e == i));
+        let page_step = 10usize;
+        let next = match (key, current) {
+            ("ArrowDown", Some(c)) => Some((c + 1).min(enabled.len() - 1)),
+            ("ArrowUp", Some(c)) => Some(c.saturating_sub(1)),
+            ("ArrowDown" | "ArrowUp" | "Home", None) | ("Home", Some(_)) => Some(0),
+            ("End", _) => Some(enabled.len() - 1),
+            ("PageDown", c) => Some(c.map_or(0, |c| (c + page_step).min(enabled.len() - 1))),
+            ("PageUp", c) => Some(c.map_or(0, |c| c.saturating_sub(page_step))),
+            _ => None,
+        };
+        if let Some(next) = next {
+            let i = enabled[next];
+            popup.highlighted = Some(i);
+            popup.page.patch(Patch::Focus {
+                id: crate::chrome::select_popup_option_id(popup.options[i].0),
+                select_all: false,
+            });
+        }
+    }
+    /// The popup Page's rect in window CSS pixels.
+    fn select_popup_contains(&self, point: Offset) -> bool {
+        self.select_popup.as_ref().is_some_and(|popup| {
+            point.x >= popup.x
+                && point.x < popup.x + popup.width
+                && point.y >= TOOLBAR_HEIGHT + popup.y
+                && point.y < TOOLBAR_HEIGHT + popup.y + popup.height
+        })
     }
     fn surface_route(&self, document: Document) -> Option<SurfaceRoute> {
         self.input_surface(document).map(|_| SurfaceRoute {
@@ -2024,6 +2252,14 @@ impl Host {
             x: 0.0,
             y: TOOLBAR_HEIGHT,
         };
+        if self.select_popup_contains(point) {
+            if let Some(popup) = &self.select_popup {
+                return Some(SurfaceRoute {
+                    document: popup.page.document,
+                    origin: content_origin,
+                });
+            }
+        }
         if let Some(popup) = &self.popup {
             if point.x >= popup.x
                 && point.x < popup.x + popup.width
@@ -2054,6 +2290,11 @@ impl Host {
             return Some(&self.toolbar);
         }
         if let Some(popup) = &self.popup {
+            if document == popup.page.document {
+                return Some(&popup.page);
+            }
+        }
+        if let Some(popup) = &self.select_popup {
             if document == popup.page.document {
                 return Some(&popup.page);
             }
@@ -2102,6 +2343,18 @@ impl Host {
         }
         let pressed = matches!(&input, InputEvent::Pointer(event) if event.r#type == PointerEventType::kDown)
             || matches!(&input, InputEvent::Touch(event) if event.r#type == TouchEventType::kStart);
+        // A select popup widget closes when input lands outside it: a press
+        // or wheel elsewhere in the browser cancels it. A press on its owner
+        // Page reaches that Page, whose widget cancels it
+        // (WebFrameWidgetImpl::HandleMouseDown).
+        let wheel = matches!(&input, InputEvent::Wheel(_));
+        let cancel_select_popup = self.select_popup.as_ref().is_some_and(|select_popup| {
+            route.document != select_popup.page.document
+                && (wheel || (pressed && route.document != select_popup.owner))
+        });
+        if cancel_select_popup {
+            self.close_select_popup(Some(interaction::embedder::popup::PopupMenuClose::Cancel));
+        }
         if pressed {
             let popup = self.popup.as_ref().map(|popup| popup.page.document);
             if popup != Some(route.document) {
@@ -2242,6 +2495,58 @@ impl Host {
         queued_at: Instant,
         samples: usize,
     ) -> io::Result<()> {
+        if self.select_popup.is_some() {
+            match &mut input {
+                // WebFrameWidgetImpl::HandleKeyEvent / HandleCharEvent
+                // (web_frame_widget_impl.cc:1075-1086,1431-1435): while a
+                // popup is open it processes the keys, not the page; the
+                // list picker handles them (select_popup_key).
+                InputEvent::Key(e) => {
+                    if e.r#type == KeyEventType::kDown {
+                        let key = e.key.clone();
+                        let alt = e.modifiers.alt;
+                        self.select_popup_key(&key, alt);
+                    }
+                    return Ok(());
+                }
+                InputEvent::Composition(_) | InputEvent::TextInput(_) => return Ok(()),
+                InputEvent::Mouse(e) => {
+                    // The popup widget takes the pointer over it, and a
+                    // press that started in it until its release.
+                    let inside = self.select_popup_contains(e.position);
+                    let pressed_in_popup =
+                        self.select_popup.as_ref().is_some_and(|popup| popup.pressed);
+                    let to_popup = match e.r#type {
+                        MouseEventType::kDown => inside,
+                        MouseEventType::kUp => pressed_in_popup,
+                        _ => pressed_in_popup || (inside && e.buttons == 0),
+                    };
+                    if to_popup {
+                        if let Some(popup) = self.select_popup.as_mut() {
+                            match e.r#type {
+                                MouseEventType::kDown => popup.pressed = true,
+                                MouseEventType::kUp => popup.pressed = false,
+                                _ => {}
+                            }
+                            e.position.y -= TOOLBAR_HEIGHT;
+                            popup.page.input(input, queued_at, samples);
+                        }
+                        return Ok(());
+                    }
+                    // A press outside the popup and outside its owner Page
+                    // (the browser UI) cancels it; a press on the owner Page
+                    // reaches that Page's widget, which cancels it.
+                    let owner_press = e.r#type == MouseEventType::kDown
+                        && e.position.y >= TOOLBAR_HEIGHT;
+                    if e.r#type == MouseEventType::kDown && !owner_press {
+                        self.close_select_popup(Some(
+                            interaction::embedder::popup::PopupMenuClose::Cancel,
+                        ));
+                    }
+                }
+                _ => {}
+            }
+        }
         if let InputEvent::Key(key) = &input {
             let current = self
                 .popup
@@ -2428,6 +2733,58 @@ impl Host {
             }
             return Ok(());
         }
+        // A content Page's select popup widget (WebViewImpl::OpenPagePopup /
+        // ClosePagePopup) and the popup Page's own events.
+        if let Event::OpenPopupMenu(request) = &event {
+            return self.open_select_popup(document, request);
+        }
+        if let Event::ClosePopupMenu {
+            document: owner_document,
+            select,
+        } = &event
+        {
+            if self.select_popup.as_ref().is_some_and(|popup| {
+                popup.owner == document
+                    && popup.document == *owner_document
+                    && popup.select == *select
+            }) {
+                self.close_select_popup(None);
+            }
+            return Ok(());
+        }
+        if self
+            .select_popup
+            .as_ref()
+            .is_some_and(|popup| popup.page.document == document)
+        {
+            use interaction::embedder::popup::PopupMenuClose;
+            match event {
+                // PagePopupController::setValueAndClosePopup of a picked
+                // entry (listPicker's mouseup on an option).
+                Event::ControlActivated { target } => {
+                    if let Some(list_index) = target
+                        .as_deref()
+                        .and_then(crate::chrome::select_popup_list_index)
+                    {
+                        self.close_select_popup(Some(PopupMenuClose::SetValue {
+                            list_index,
+                            is_keyboard_event: false,
+                        }));
+                    }
+                }
+                Event::CursorChanged(cursor) => {
+                    (self.output.notify)(UserEvent::CursorChanged(cursor));
+                }
+                Event::Error(error) => {
+                    (self.output.notify)(UserEvent::PageError(error.clone()));
+                    if error.terminal {
+                        self.close_select_popup(Some(PopupMenuClose::Cancel));
+                    }
+                }
+                _ => {}
+            }
+            return Ok(());
+        }
         let pending_tab = self
             .tabs
             .ordered()
@@ -2529,6 +2886,13 @@ impl Host {
                     overlay.owner == document || overlay.page.document == document
                 }) {
                     self.dismiss_validation_message();
+                }
+                if self
+                    .select_popup
+                    .as_ref()
+                    .is_some_and(|popup| popup.owner == document)
+                {
+                    self.close_select_popup(None);
                 }
                 self.input_surfaces.SurfaceRemoved(document);
                 if self

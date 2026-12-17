@@ -22,4 +22,16 @@ pub trait SelectControlHost {
     /// Document::ExistingAXObjectCache() is not null.
     fn HasExistingAXObjectCache(&self) -> bool;
     fn MultipleOptionsSelectedText(&self, count: usize) -> Rc<[u16]>;
+    /// Document::UpdateStyleAndLayoutForNode(select_, kPagePopup)
+    /// (select_type.cc:828-829), through the frame's lifecycle door.
+    fn UpdateStyleAndLayoutForPopup(&self);
+    /// document.GetPage()->GetChromeClient().HasOpenedPopup()
+    /// (select_type.cc:797-798).
+    fn HasOpenedPopup(&self) -> bool;
+    /// chrome_client.OpenPopupMenu(*document.GetFrame(), *select_) and
+    /// popup_->Show(type) (select_type.cc:831-852): false for a null popup.
+    fn OpenPopupMenu(&self, request: interaction_output::core::page::popup_menu::PopupMenuRequest) -> bool;
+    /// popup_->Hide() (select_type.cc:870-871) → InternalPopupMenu::
+    /// CancelPopup's ChromeClient::ClosePagePopup.
+    fn ClosePopupMenu(&self, document: u128, select: u64);
 }

@@ -322,6 +322,10 @@ impl<'listener> Interaction<'listener> {
                 self.stages.SelectFinishedParsingChildren(document, select);
                 Ok(InteractionResult::default())
             }
+            InteractionMutation::PopupMenuDidClose { select, close } => {
+                self.stages.SelectPopupMenuDidClose(document, select, close);
+                Ok(InteractionResult::default())
+            }
             InteractionMutation::NativeScrollbarActivities(activities) => self
                 .stages
                 .HandleNativeScrollbarActivities(activities)

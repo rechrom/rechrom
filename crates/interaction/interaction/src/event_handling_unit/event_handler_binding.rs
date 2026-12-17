@@ -141,14 +141,20 @@ impl WidgetKeyboardBinding<'_> {
 impl<'scope> WidgetKeyboardContext for WidgetKeyboardBinding<'scope> {
     type Frame = Rc<BoundFrame<'scope>>;
     type Error = InteractionError;
-    /// WebFrameWidgetImpl::HandleKeyEvent / HandleCharEvent forward to a
-    /// PagePopup the ChromeClient owns in this widget. Rechrom presents
-    /// popups as their own Pages: the host routes a key to the active popup
-    /// Page before this widget sees it, so no popup is co-located here.
+    /// WebFrameWidgetImpl::HandleKeyEvent / HandleCharEvent
+    /// (web_frame_widget_impl.cc:1075-1086,1431-1435) hand a key to the
+    /// PagePopup the WebView holds (View()->GetPagePopup()) instead of the
+    /// page. Rechrom presents that popup as its own Page in the browser,
+    /// which routes keys to it while it is shown; a key that still reaches
+    /// this widget while the Page holds an open popup (ChromeClient::
+    /// HasOpenedPopup) belongs to the popup, not to the page's Document.
     fn HandlePopupKeyEvent(
         &self,
         _event: &WebKeyboardEvent,
     ) -> Result<Option<WebInputEventResult>, Self::Error> {
+        if self.chrome.HasOpenedPopup() {
+            return Ok(Some(WebInputEventResult::kHandledSuppressed));
+        }
         Ok(None)
     }
     fn PagePopupCopyPasteEnabled(&self) -> bool {

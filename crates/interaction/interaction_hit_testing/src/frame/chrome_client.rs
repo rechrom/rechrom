@@ -23,6 +23,7 @@ use interaction_output::core::editing::clipboard_values::{
     ClipboardAccessPolicy, ClipboardHostError, PrimaryClipboardSnapshot,
 };
 use interaction_output::core::editing::editing_behavior::InteractionTextSettings;
+use interaction_output::core::page::popup_menu::PopupMenuRequest;
 use interaction_output::core::page::system_drag::{SystemDragRequest, SystemDragSupport};
 
 use super::InteractionFrameId;
@@ -90,4 +91,25 @@ pub trait ChromeClient {
     fn InteractionTextSettings(&self) -> Option<InteractionTextSettings> {
         None
     }
+    /// ChromeClient::HasOpenedPopup (chrome_client_impl.cc:1013-1016 →
+    /// WebViewImpl::HasOpenedPopup): the Page shows a PagePopup now.
+    fn HasOpenedPopup(&self) -> bool {
+        false
+    }
+    /// ChromeClient::OpenPopupMenu (chrome_client_impl.cc:1018-1028), then
+    /// InternalPopupMenu::Show → ChromeClient::OpenPagePopup
+    /// (internal_popup_menu.cc:711-714, chrome_client_impl.cc:1030-1033):
+    /// the WebView opens a PagePopup for `frame`'s menu-list select, built
+    /// from `request`. False when the embedder opens no popup (a null
+    /// PopupMenu: MenuListSelectType::ShowPopup clears the visible state,
+    /// select_type.cc:845-848). The popup's close comes back as
+    /// `InteractionMutation::PopupMenuDidClose`.
+    fn OpenPopupMenu(&self, _frame: InteractionFrameId, _request: PopupMenuRequest) -> bool {
+        false
+    }
+    /// InternalPopupMenu::Hide → CancelPopup → ChromeClient::ClosePagePopup
+    /// (internal_popup_menu.cc:699-704,716-718; chrome_client_impl.cc:
+    /// 1035-1038) for the popup of `document`'s select `select`; the caller
+    /// runs the PagePopupClient's DidClosePopup / PopupDidCancel itself.
+    fn ClosePopupMenu(&self, _frame: InteractionFrameId, _document: u128, _select: u64) {}
 }
