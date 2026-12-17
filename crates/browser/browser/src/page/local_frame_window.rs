@@ -460,12 +460,82 @@ impl DOMWindowFrame for LocalFrame {
     }
 }
 
-/// WindowProxy's target: the frame's current Window.
+/// WindowProxy's target: the frame's current Window and the frame-tree
+/// facts of its [CrossOrigin] members.
 impl script_runner::window_proxy::WindowProxyTarget for LocalFrame {
     fn CurrentWindow(&self) -> Result<(Rc<DocumentEngine>, JavaScriptRealm), &'static str> {
         let window = self.DomWindow().ok_or("WindowProxy has no current Window")?;
         let realm = window.Realm().ok_or("WindowProxy's Window realm is gone")?;
         Ok((window.document.clone(), realm))
+    }
+    /// DOMWindow::parent / top / opener / AnonymousIndexedGetter
+    /// (dom_window.cc:347-362, 408-427, 462-472) as `observer` sees them.
+    fn RelatedWindow(
+        &self,
+        host: &mut dyn JavaScriptHostRuntime,
+        observer: &Rc<DocumentEngine>,
+        relation: script_runner::window_proxy::RelatedWindow,
+    ) -> HostResult {
+        use script_runner::window_proxy::RelatedWindow;
+        let null = || HostResult {
+            value: HostValue::Null(Default::default()),
+            ..Default::default()
+        };
+        let Some(tree) = self.Tree() else {
+            return null();
+        };
+        let Some(frame) = tree.FrameOrMain(self.state.Identity()) else {
+            return null();
+        };
+        match relation {
+            // Frame::Tree().Parent()'s Window, or this Window for a frame
+            // without a parent.
+            RelatedWindow::Parent => {
+                let parent = frame.Parent().unwrap_or_else(|| frame.clone());
+                WindowValueFor(&parent, observer, host)
+            }
+            // Frame::Tree().Top()'s Window.
+            RelatedWindow::Top => {
+                let mut top = frame;
+                while let Some(parent) = top.Parent() {
+                    top = parent;
+                }
+                WindowValueFor(&top, observer, host)
+            }
+            // Frame::Opener(): the native FrameTree has no opener Frame
+            // owner (auxiliary contexts stay with the embedding,
+            // anchor_navigation.rs NativeNavigationContext::Opener).
+            RelatedWindow::Opener => null(),
+            // FrameTree::ScopedChild(index)'s Window; no own property past
+            // the last child.
+            RelatedWindow::Child(index) => {
+                match tree.Children(frame.state.Identity()).get(index as usize) {
+                    Some(child) => WindowValueFor(child, observer, host),
+                    None => HostResult::default(),
+                }
+            }
+        }
+    }
+    /// FrameTree::ScopedChildCount.
+    fn ChildCount(&self) -> u32 {
+        self.Tree()
+            .map_or(0, |tree| tree.Children(self.state.Identity()).len() as u32)
+    }
+    /// LocalFrame::CanNavigate (location.cc:293-302) of the frame whose
+    /// current Document is `observer`, toward this frame.
+    fn CanBeNavigatedBy(&self, observer: &Rc<DocumentEngine>, url: &str) -> bool {
+        let Some(tree) = self.Tree() else {
+            return false;
+        };
+        let source = tree.FramesInTreeOrder().into_iter().find_map(|frame| {
+            let document = frame.CurrentDocument()?;
+            Rc::ptr_eq(&document.document, observer).then_some((frame, document))
+        });
+        let Some((frame, document)) = source else {
+            return false;
+        };
+        super::anchor_navigation::FrameNavigationClient::new(&frame, &document)
+            .CanNavigateTo(self.state.Identity(), url)
     }
 }
 

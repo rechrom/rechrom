@@ -226,6 +226,42 @@ impl FrameNavigationClient {
         });
         pending
     }
+    /// LocalFrame::CanNavigate (local_frame.cc) of this frame's Document
+    /// toward the frame `target` of its tree for `url`: the anchor / form
+    /// target lookup's check and Location::SetLocation's
+    /// (location.cc:293-302) for a WindowProxy's Location.
+    pub(crate) fn CanNavigateTo(&self, target: u64, url: &str) -> bool {
+        let (Some(domain), Some(document)) = (self.Tree(), self.Document()) else {
+            return false;
+        };
+        let Ok(parsed) = url::Url::parse(url) else {
+            return false;
+        };
+        let source_origin = document
+            .document
+            .borrow()
+            .GetDocument()
+            .SecurityContext()
+            .Origin()
+            .clone();
+        let destination_origin = dom::persistent_document::SecurityOrigin::CreateForNavigation(
+            url,
+            None,
+            Rc::new(source_origin.SchemeRegistryForRequests()),
+        );
+        interaction::embedder::navigation::CanNavigate(
+            &NativeNavigationContext {
+                client: self,
+                domain,
+            },
+            &target,
+            &interaction::embedder::navigation::NavigationDestination {
+                origin: destination_origin,
+                protocol: parsed.scheme(),
+                host: parsed.host_str().unwrap_or(""),
+            },
+        )
+    }
 }
 
 impl interaction::embedder::frame::doors::LocalFrameClient for FrameNavigationClient {
@@ -280,33 +316,7 @@ impl interaction::embedder::frame::doors::LocalFrameClient for FrameNavigationCl
             return AnchorNavigationLookup::Pending(self.PendingAuxiliary(request, target_name));
         };
         let url = request.resource.Read(|r| r.url.clone());
-        let Ok(parsed) = url::Url::parse(&url) else {
-            return AnchorNavigationLookup::Denied;
-        };
-        let source_origin = self
-            .DocumentEngine()
-            .borrow()
-            .GetDocument()
-            .SecurityContext()
-            .Origin()
-            .clone();
-        let destination_origin = dom::persistent_document::SecurityOrigin::CreateForNavigation(
-            &url,
-            None,
-            Rc::new(source_origin.SchemeRegistryForRequests()),
-        );
-        if !interaction::embedder::navigation::CanNavigate(
-            &NativeNavigationContext {
-                client: self,
-                domain: domain.clone(),
-            },
-            &token,
-            &interaction::embedder::navigation::NavigationDestination {
-                origin: destination_origin,
-                protocol: parsed.scheme(),
-                host: parsed.host_str().unwrap_or(""),
-            },
-        ) {
+        if !self.CanNavigateTo(token, &url) {
             return AnchorNavigationLookup::Denied;
         }
         let Some(destination) =
