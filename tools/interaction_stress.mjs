@@ -723,12 +723,15 @@ class Session {
     try { await d.run("window.__stNav=1"); } catch {}
     await this.move(0, 0);
     await this.input(dd => dd.navigate(this.url), "navigate");
-    let committed = false, loaded = false;
-    while (Date.now() - start < 30000) {
+    // Up to 30 s for the commit, then at most 8 s more for readyState
+    // "complete" (a document whose load never completes would otherwise make
+    // every undo-reload cost the full 30 s).
+    let committed = false, loaded = false, committedAt = 0;
+    while (Date.now() - start < 30000 && !(committed && Date.now() - committedAt > 8000)) {
       if (d.crashed()) throw new Crash("process exited during load");
       try {
         const s = await withDeadline(d.evaluate("[window.__stNav===undefined, document.readyState, location.href]"), 5000, "load poll");
-        if (s[0] && s[2] !== "about:blank") committed = true;
+        if (s[0] && s[2] !== "about:blank" && !committed) { committed = true; committedAt = Date.now(); }
         if (committed && s[1] === "complete") { loaded = true; break; }
       } catch (e) {
         const c = classify(d, e);
@@ -1205,8 +1208,10 @@ async function runAction(s, a, ctx) {
 // if it is still not the baseline.
 // The events undo itself causes (Escape, blur) are dropped from the log.
 async function undo(s, ctx, resetFocus) {
+  const t0 = Date.now();
   const r = await undoSteps(s, ctx, resetFocus);
   await drain(s);
+  if (Date.now() - t0 > 5000) process.stderr.write(`(undo ${r} ${Math.round((Date.now() - t0) / 1000)}s)`);
   return r;
 }
 async function drain(s) {
@@ -1320,7 +1325,9 @@ async function runBrowser(kind, label, site, plan, siteDir, args) {
         if (fam === "touch") run.touchEnv = await s.ev("__st.env()");
         ctx.baseline = await s.ev("__st.sig()");
         await drain(s);
+        let failures = 0;
         for (const u of units) {
+         try {
           for (const a of u.actions) {
             let dg;
             const t0 = Date.now();
@@ -1348,6 +1355,20 @@ async function runBrowser(kind, label, site, plan, siteDir, args) {
             const r = await undo(s, ctx, true);
             if (r) run.undo[`${u.actions[0].id}:unit`] = r;
           }
+         } catch (e) {
+          // A crash or hang inside a unit: record it, relaunch, reload and go
+          // on with the next unit; after two in one family, give up on it.
+          if (e instanceof TouchUnsupported || ++failures >= 2) throw e;
+          const f = failure(e, e.actionId || u.label);
+          run.crashes.push({ ...f, family: fam, kind: f.kind || "error", diagnostics: s.d?.diagnostics?.() || [] });
+          if (e.actionId) run.digests[e.actionId] = { id: e.actionId, [f.kind || "error"]: f.message };
+          process.stderr.write(f.kind === "hang" ? "H" : f.kind === "crash" ? "C" : "E");
+          await s.relaunch();
+          if (fam === "touch") await s.input(d => d.setTouchEmulation(true), "touch emulation");
+          await s.load();
+          ctx.baseline = await s.ev("__st.sig()");
+          await drain(s);
+         }
         }
         await checkpoint(s, fam, run, kind === "edge" && label === "edge");
       } catch (e) {
@@ -1361,7 +1382,7 @@ async function runBrowser(kind, label, site, plan, siteDir, args) {
         run.crashes.push({ ...f, family: fam, kind: f.kind || "error", diagnostics: s.d?.diagnostics?.() || [] });
         if (e.actionId) run.digests[e.actionId] = { id: e.actionId, [f.kind || "error"]: f.message };
         process.stderr.write(f.kind === "hang" ? "H" : f.kind === "crash" ? "C" : "E");
-        // Relaunch and continue with the next family.
+        // Second failure in this family: relaunch and continue with the next family.
         try { await s.relaunch(); fresh = false; } catch (e2) { run.relaunchError = String(e2.message || e2); break; }
       }
     }
@@ -1586,6 +1607,9 @@ function compareSite(site, runs, siteDir, args, visual) {
   if (rech.launchError) res.findings.push({ class: "crash", family: "load", kind: "launch", action: null, desc: "launch Rechrom", field: "launch", edge: null, rechrom: rech.launchError, repro: [] });
   if (rech.loadError) res.findings.push({ class: (rech.panics || []).length ? "crash" : "url", family: "load", kind: "load", action: null, desc: `load ${site.url}`, field: "load-error", edge: edge.href, rechrom: rech.loadError, repro: [] });
   for (const c of rech.crashes || []) {
+    // Failures outside an action (undo, reload, checkpoint).
+    if (c.family !== "load" && !rech.digests[c.where]) res.findings.push({ class: c.kind === "hang" ? "hang" : "crash", family: c.family, kind: "between-actions",
+      action: c.where, desc: `undo/reload/checkpoint after ${c.where}`, field: c.kind, edge: null, rechrom: c.message, repro: [], diagnostics: c.diagnostics });
     if (c.family === "load") res.findings.push({ class: c.kind === "hang" ? "hang" : "crash", family: "load", kind: "load", action: null, desc: `load ${site.url}`, field: c.kind, edge: null, rechrom: c.message, repro: [], diagnostics: c.diagnostics });
   }
   if (rech.env && edge.env && rech.env.scrollbar !== edge.env.scrollbar) {
