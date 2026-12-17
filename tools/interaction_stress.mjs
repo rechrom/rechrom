@@ -472,6 +472,17 @@ const PAGE_LIB = String.raw`
           tag: e.localName, label: textOf(e) });
       }
     }
+    // Links fill the tap budget on pages with few buttons (navigation is
+    // blocked by the recorder).
+    const links = [];
+    for (const e of document.querySelectorAll("a[href]")) {
+      if (links.length >= 80) break;
+      if (!norm(e.textContent) || !visible(e)) continue;
+      const k = key(e);
+      if (!k || seen.has(k)) continue;
+      seen.add(k);
+      links.push({ key: k, tag: "a", label: textOf(e), y: docTop(e) });
+    }
     for (const f of document.querySelectorAll("iframe")) {
       const r = f.getBoundingClientRect();
       if (r.width >= 100 && r.height >= 100 && visible(f)) iframes.push({ key: key(f), label: textOf(f) });
@@ -484,7 +495,7 @@ const PAGE_LIB = String.raw`
       if (y < VH * 1.2 || y > sh - 100 || !visible(e)) continue;
       below.push({ key: key(e), tag: e.localName, label: textOf(e), y });
     }
-    return { tap, input, scrollers, iframes, below, scrollbar: innerWidth - de.clientWidth,
+    return { tap, links, input, scrollers, iframes, below, scrollbar: innerWidth - de.clientWidth,
       scrollHeight: sh, viewport: [VW, VH], href: location.href };
   }
   function prepare(k, block) {
@@ -578,7 +589,7 @@ const PAGE_LIB = String.raw`
     r.hover = h === "unsupported" ? h : pk(h);
     r.href = location.href;
     r.sh = document.documentElement.scrollHeight;
-    if (o.touched) r.t = ctl(find(o.touched));
+    if (o.touched) { const e = find(o.touched); r.t = ctl(e); if (e) r.self = pk(e); }
     r.scr = {};
     for (const k of o.scrollers || []) {
       const e = find(k);
@@ -815,7 +826,9 @@ function buildPlan(inv, args, siteId) {
     scrollbar: inv.scrollbar, scrollHeight: inv.scrollHeight } };
   const scrollable = inv.scrollHeight > inv.viewport[1] + 50;
   // TAP: each action is undone (Escape, else reload) before the next.
-  for (const t of pick(inv.tap, args.tapCap, rand)) {
+  const tapTargets = pick(inv.tap, args.tapCap, rand);
+  if (tapTargets.length < args.tapCap) tapTargets.push(...pick(inv.links || [], args.tapCap - tapTargets.length, rand));
+  for (const t of tapTargets) {
     const k = t.key, L = lbl(t);
     const actions = [];
     for (const at of ["center", "tl", "tr", "bl", "br"]) actions.push({ op: "tap", kind: at === "center" ? "click" : `corner-${at}`, key: k, at, mode: "click", desc: `click ${at} of ${L}` });
@@ -1211,6 +1224,15 @@ async function undoSteps(s, ctx, resetFocus) {
     await sleep(150);
     try { sig = await s.ev("window.__st ? __st.sig() : null"); } catch (e) { if (e instanceof Hang || e instanceof Crash) throw e; sig = null; }
     if (sig !== null && sig === ctx.baseline) return "escape";
+    // Reload only when the page navigated or a dialog/modal stays open (it
+    // would block later targets); other leftovers (expanded menus, open
+    // details) are accepted as the new baseline, since reloads dominate the
+    // run time on toggle-heavy pages.
+    const now = String(sig).split("|"), base = String(ctx.baseline).split("|");
+    if (sig !== null && now[0] === base[0] && Number(now[1]) <= Number(base[1]) && Number(now[5]) <= Number(base[5])) {
+      ctx.baseline = sig;
+      return "accepted";
+    }
   }
   await s.load();
   ctx.baseline = await s.ev("__st.sig()");
@@ -1301,8 +1323,10 @@ async function runBrowser(kind, label, site, plan, siteDir, args) {
         for (const u of units) {
           for (const a of u.actions) {
             let dg;
+            const t0 = Date.now();
             try {
               dg = await runAction(s, a, ctx);
+              dg.ms = Date.now() - t0;
             } catch (e) {
               if (e instanceof TouchUnsupported) throw e;
               const f = failure(e, a.id);
@@ -1313,6 +1337,7 @@ async function runBrowser(kind, label, site, plan, siteDir, args) {
             if (p.length) dg.panics = p;
             run.digests[a.id] = dg;
             process.stderr.write(dg.missing ? "m" : dg.error ? "e" : ".");
+            if (dg.ms > 5000) process.stderr.write(`(${a.id} ${Math.round(dg.ms / 1000)}s)`);
             if (dg.missing) break;
             if (a.undo || (u.undoAfter && a === u.actions[u.actions.length - 1])) {
               const r = await undo(s, ctx, true);
@@ -1404,6 +1429,14 @@ const scrollSame = (eb, ea, rb, ra, i) => {
 
 const relHref = (h, base) => (h == null ? h : base && h.replace(/#$/, "") === base.replace(/#$/, "") ? "(loaded url)" : h);
 
+const relTo = self => k => {
+  if (!self || typeof k !== "string" || k === "unsupported") return k;
+  if (k === self) return "@T";
+  for (const sep of [">", " >> ", " |> "]) if (k.startsWith(self + sep)) return "@T" + k.slice(self.length);
+  return k;
+};
+const relObs = (o, rel) => ({ ...o, ev: (o.ev || []).map(e => ({ ...e, k: rel(e.k) })), active: rel(o.active), hover: rel(o.hover) });
+
 // Findings of one action: Rechrom (R) against Edge (E).
 function compareAction(a, E, R, ctx) {
   const out = [];
@@ -1417,8 +1450,14 @@ function compareAction(a, E, R, ctx) {
   if (R.error) { add("error", String(R.error).replace(/\d+/g, "N").slice(0, 80), null, R.error, "action threw in Rechrom only (page API or transport)"); return out; }
   if (E.offscreen !== R.offscreen) add("target", "inView", !E.offscreen, !R.offscreen);
   if (E.offscreen || R.offscreen) return out;
-  const eo = E.obs, ro = R.obs;
-  if (!eo || !ro) return out;
+  if (!E.obs || !R.obs) return out;
+  // Observed keys relative to the planned element in each browser (`@T...`):
+  // a live page can shift between the two runs, moving the same element to
+  // another DOM index path.
+  const relE = relTo(E.point?.self || E.obs.self), relR = relTo(R.point?.self || R.obs.self);
+  const eo = relObs(E.obs, relE), ro = relObs(R.obs, relR);
+  E = { ...E, point: E.point && { ...E.point, hit: relE(E.point.hit) } };
+  R = { ...R, point: R.point && { ...R.point, hit: relR(R.point.hit) } };
   // events
   const ev = normEvents(eo.ev), rv = normEvents(ro.ev);
   const f = seqField(ev, rv);
