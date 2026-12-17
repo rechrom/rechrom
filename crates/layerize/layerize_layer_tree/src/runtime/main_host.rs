@@ -16,7 +16,7 @@ use crate::{
         commit_state::{CommitState, ThreadUnsafeCommitState},
         compositor_commit_data::{CompositorCommitData, ScrollUpdateInfo},
         damage_reason::DamageReason,
-        geometry::Rect,
+        geometry::{Rect, Size},
         input_types::ElementId,
         layer_tree_debug_state::LayerTreeDebugState,
         layer_tree_settings::LayerTreeSettings,
@@ -486,6 +486,17 @@ impl LayerTreeHost {
             self.SetPropertyTreesNeedRebuild();
             self.SetNeedsCommitUrgent();
         }
+    }
+
+    // Source: cc/trees/layer_tree_host.cc:1543-1551. The impl side reads it
+    // as LayerTreeHostImpl::VisualDeviceViewportSize, e.g. to resolve
+    // kScrollByPage deltas (input_handler.cc:1785-1813).
+    pub fn SetVisualDeviceViewportSize(&mut self, visual_device_viewport_size: Size) {
+        if visual_device_viewport_size == self.pending.visual_device_viewport_size {
+            return;
+        }
+        self.pending.visual_device_viewport_size = visual_device_viewport_size;
+        self.SetNeedsCommit();
     }
 
     pub fn PageScaleFactor(&self) -> f32 {

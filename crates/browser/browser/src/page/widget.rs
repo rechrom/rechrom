@@ -288,6 +288,18 @@ impl LayerTreeView {
                     .get()
                     .expect("created main compositor half"),
             });
+            // WidgetBase::UpdateVisualProperties (widget_base.cc:564-566):
+            // LayerTreeHost::SetVisualDeviceViewportSize(ScaleToCeiledSize(
+            // visible_viewport_size_device_px, device_scale_factor)). The
+            // widget's visible viewport is its whole device-pixel size (no
+            // virtual keyboard occludes it). cc reads it to resolve page
+            // deltas (input_handler.cc:1785-1813): left at 0x0 a scrollbar
+            // track press paged by 1px.
+            let dsf = viewport.device_scale_factor;
+            layerize.Apply(LayerizeMutation::SetVisualDeviceViewportSize(CompositorSize::new(
+                (viewport.size.width() as f32 * dsf).ceil() as i32,
+                (viewport.size.height() as f32 * dsf).ceil() as i32,
+            )));
             layerize.Apply(LayerizeMutation::SetPageScaleFactorAndLimits {
                 page_scale_factor: viewport.page_scale_factor,
                 min_page_scale_factor: viewport.min_page_scale_factor,

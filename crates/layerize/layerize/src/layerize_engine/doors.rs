@@ -39,6 +39,11 @@ impl LayerizeEngine {
                 );
                 LifecycleInvalidation::NONE
             }
+            // widget_base.cc:564-566 -> layer_tree_host.cc:1543-1551.
+            LayerizeMutation::SetVisualDeviceViewportSize(size) => {
+                self.MainMut().SetVisualDeviceViewportSize(size);
+                LifecycleInvalidation::NONE
+            }
             // web_frame_widget_impl.cc:5362-5368 -> layer_tree_host.cc:1592-1625.
             LayerizeMutation::SetPageScaleFactorAndLimits {
                 page_scale_factor,

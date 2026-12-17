@@ -160,30 +160,6 @@ impl PreparedResidentLayoutView<'_> {
         Ok(inside)
     }
     pub fn ScrollbarNode(&self, scrollbar: &ScrollbarRef) -> Result<Option<HitTestNode>, NativeHitTestRequiredPort> {
-        let owner = scrollbar.Owner();
-        let Some(scrollbar) = (unsafe { owner.Get().as_ref() }) else {
-            return Ok(None);
-        };
-        let Some(area) = (unsafe { scrollbar.ScrollableArea().as_ref() }) else {
-            return Ok(None);
-        };
-        let Some(box_) = (unsafe { area.GetLayoutBox().as_ref() }) else {
-            return Ok(None);
-        };
-        // Scrollbar::GetLayoutBox()->GetNode(): the real node_.
-        let Some(node) = box_.DOMNodeHandle() else {
-            return Ok(None);
-        };
-        let is_document = self
-            .services
-            .nodes
-            .Context()
-            .Read(node, |document, index| document.LiveNodeAt(index).IsDocumentNode())
-            .unwrap_or(false);
-        Ok(if is_document {
-            self.services.DocumentElement()
-        } else {
-            self.services.ResolveLayoutObject(box_)
-        })
+        Ok(self.services.ScrollbarNode(scrollbar))
     }
 }
