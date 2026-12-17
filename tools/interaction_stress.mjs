@@ -139,6 +139,8 @@ const PAGE_LIB = String.raw`
   const TYPES = ["pointerdown", "pointerup", "pointermove", "mousedown", "mouseup", "click", "dblclick", "auxclick",
     "contextmenu", "focusin", "focusout", "beforeinput", "input", "change", "keydown", "keyup", "select", "submit",
     "touchstart", "touchmove", "touchend", "touchcancel"];
+  // The element's own window: Rechrom rejects a cross-realm getComputedStyle.
+  function cssOf(e) { const w = (e.ownerDocument && e.ownerDocument.defaultView) || window; return w.getComputedStyle(e); }
   function rootOf(e) { try { return e.getRootNode(); } catch (_) { return document; } }
   function goodId(e) {
     const id = e.id;
@@ -293,6 +295,19 @@ const PAGE_LIB = String.raw`
     try {
       if (w.__stRec) return;
       w.__stRec = true;
+      if (w !== window) {
+        // Child-frame listeners come from a script in the child's own realm
+        // (as a page script's would) and forward to this recorder.
+        w.__stSink = rec; w.__stWheel = onWheel; w.__stScroll = onScroll; w.__stSel = onSel;
+        const doc = w.document, s = doc.createElement("script");
+        s.textContent = "(function(){var T=" + JSON.stringify(TYPES) + ";T.forEach(function(t){addEventListener(t,function(e){window.__stSink(e);},true);});" +
+          "addEventListener('wheel',function(e){window.__stWheel(e);},{capture:true,passive:true});" +
+          "addEventListener('scroll',function(e){window.__stScroll(e);},{capture:true,passive:true});" +
+          "document.addEventListener('selectionchange',function(e){window.__stSel(e);},true);window.__stChild=true;})();";
+        (doc.head || doc.documentElement).appendChild(s);
+        s.remove();
+        if (w.__stChild) return;
+      }
       for (const t of TYPES) w.addEventListener(t, rec, true);
       w.addEventListener("wheel", onWheel, { capture: true, passive: true });
       w.addEventListener("scroll", onScroll, { capture: true, passive: true });
@@ -311,7 +326,7 @@ const PAGE_LIB = String.raw`
       let f = null;
       try { f = doc.defaultView.frameElement; } catch (_) {}
       if (!f) break;
-      const r = f.getBoundingClientRect(), cs = getComputedStyle(f);
+      const r = f.getBoundingClientRect(), cs = cssOf(f);
       x += r.left + f.clientLeft + (parseFloat(cs.paddingLeft) || 0);
       y += r.top + f.clientTop + (parseFloat(cs.paddingTop) || 0);
       doc = f.ownerDocument;
@@ -330,7 +345,7 @@ const PAGE_LIB = String.raw`
         let cd = null;
         try { cd = e.contentDocument; } catch (_) {}
         if (cd) {
-          const r = e.getBoundingClientRect(), cs = getComputedStyle(e);
+          const r = e.getBoundingClientRect(), cs = cssOf(e);
           ox += r.left + e.clientLeft + (parseFloat(cs.paddingLeft) || 0);
           oy += r.top + e.clientTop + (parseFloat(cs.paddingTop) || 0);
           const inner = cd.elementFromPoint(x - ox, y - oy);
@@ -386,7 +401,7 @@ const PAGE_LIB = String.raw`
     if (typeof e.checkVisibility === "function") {
       try { return e.checkVisibility({ visibilityProperty: true, opacityProperty: true }); } catch (_) {}
     }
-    const cs = getComputedStyle(e);
+    const cs = cssOf(e);
     return cs.display !== "none" && cs.visibility !== "hidden" && cs.opacity !== "0";
   }
   function scopes() {
@@ -444,7 +459,7 @@ const PAGE_LIB = String.raw`
         const yOver = e.scrollHeight > ch + 10, xOver = e.scrollWidth > cw + 10;
         if (!yOver && !xOver) continue;
         if (ch < 40 || cw < 60) continue;
-        const cs = getComputedStyle(e);
+        const cs = cssOf(e);
         const yScroll = yOver && /auto|scroll/.test(cs.overflowY), xScroll = xOver && /auto|scroll/.test(cs.overflowX);
         if (!yScroll && !xScroll) continue;
         if (!visible(e)) continue;
@@ -486,7 +501,7 @@ const PAGE_LIB = String.raw`
     if (!e) return { found: false };
     const r = e.getBoundingClientRect(), o = frameOffset(e);
     const L = r.left + o[0], T = r.top + o[1], W = r.width, H = r.height;
-    const cs = getComputedStyle(e);
+    const cs = cssOf(e);
     const pl = (parseFloat(cs.paddingLeft) || 0) + e.clientLeft, pr = (parseFloat(cs.paddingRight) || 0) + e.clientLeft;
     const pt = (parseFloat(cs.paddingTop) || 0) + e.clientTop;
     const multi = e.localName === "textarea" || e.isContentEditable;
@@ -645,7 +660,10 @@ class Session {
   }
   collectPanics() {
     if (this.kind !== "rechrom" || !this.d) return [];
-    const p = this.d.takeErrors().filter(e => e.source === "stderr").map(e => e.text);
+    // Panics and terminal PageErrors only; a non-terminal PageError is a page
+    // script exception (reported by Edge too, as Runtime.exceptionThrown).
+    const p = this.d.takeErrors().filter(e => e.source === "stderr" &&
+      (/panic|BorrowMutError|already borrowed/.test(e.text) || /"terminal":true/.test(e.text))).map(e => e.text);
     this.panics.push(...p);
     return p;
   }
@@ -689,7 +707,12 @@ class Session {
         const s = await withDeadline(d.evaluate("[window.__stNav===undefined, document.readyState, location.href]"), 5000, "load poll");
         if (s[0] && s[2] !== "about:blank") committed = true;
         if (committed && s[1] === "complete") { loaded = true; break; }
-      } catch (e) { if (e instanceof Hang || d.crashed()) throw classify(d, e) || e; }
+      } catch (e) {
+        const c = classify(d, e);
+        if (c) throw c;
+        // A terminal PageError (panic) stops the page without ending the process.
+        if (this.collectPanics().length) throw new Crash(`page stopped during load: ${this.panics[this.panics.length - 1].slice(0, 300)}`);
+      }
       await sleep(150);
     }
     if (!committed) throw new Error("navigation did not commit within 30 s");
@@ -1218,7 +1241,20 @@ async function runBrowser(kind, label, site, plan, siteDir, args) {
       return run;
     }
     run.href = await s.ev("location.href");
-    run.env = await s.ev("({ scrollbar: innerWidth - document.documentElement.clientWidth, inner: [innerWidth, innerHeight] })");
+    // Environment, plus a cross-realm probe: the top window's
+    // getComputedStyle on a same-origin iframe's element (Chromium allows it).
+    run.env = await s.ev(`(function () {
+      const r = { scrollbar: innerWidth - document.documentElement.clientWidth, inner: [innerWidth, innerHeight] };
+      for (const f of document.querySelectorAll("iframe")) {
+        let d = null;
+        try { d = f.contentDocument; } catch (_) {}
+        if (!d || !d.documentElement) continue;
+        try { r.crossRealmComputedStyle = typeof window.getComputedStyle(d.documentElement).display; }
+        catch (e) { r.crossRealmComputedStyle = String(e && e.message || e).slice(0, 80); }
+        break;
+      }
+      return r;
+    })()`);
     await checkpoint(s, "load", run, kind === "edge" && label === "edge");
     if (!plan) {
       const inv = await s.ev("__st.inventory()", 30000);
@@ -1265,12 +1301,12 @@ async function runBrowser(kind, label, site, plan, siteDir, args) {
             process.stderr.write(dg.missing ? "m" : dg.error ? "e" : ".");
             if (dg.missing) break;
             if (a.undo || (u.undoAfter && a === u.actions[u.actions.length - 1])) {
-              const r = await undo(s, ctx, !!a.undo);
+              const r = await undo(s, ctx, true);
               if (r) run.undo[a.id] = r;
             }
           }
           if (u.undoAfter && u.actions.some(a => run.digests[a.id]?.missing)) {
-            const r = await undo(s, ctx);
+            const r = await undo(s, ctx, true);
             if (r) run.undo[`${u.actions[0].id}:unit`] = r;
           }
         }
@@ -1301,7 +1337,7 @@ async function runBrowser(kind, label, site, plan, siteDir, args) {
 
 // ---------------------------------------------------------------- comparison
 
-const CLASSES = ["crash", "hang", "panic", "event-seq", "target", "focus", "value", "checked", "scroll", "hover", "url", "visual", "missing"];
+const CLASSES = ["crash", "hang", "panic", "event-seq", "target", "focus", "value", "checked", "scroll", "hover", "url", "visual", "error", "missing"];
 // Keys with element ids removed: a key that differs only by an id generated
 // per load (or per engine) is the same element.
 const idFree = k => (k == null ? k : String(k).replace(/#[^>\s|]+/g, "#"));
@@ -1364,7 +1400,7 @@ function compareAction(a, E, R, ctx) {
   for (const p of R.panics || []) add("panic", "stderr", null, p.slice(0, 300));
   if (!E || E.missing || E.error || E.crash || E.hang) return out;
   if (R.missing) { add("missing", "element", a.key, null, "plan key not found in Rechrom (live page differs)"); return out; }
-  if (R.error) { add("hang", "harness-error", null, R.error, "action failed in Rechrom only"); return out; }
+  if (R.error) { add("error", String(R.error).replace(/\d+/g, "N").slice(0, 80), null, R.error, "action threw in Rechrom only (page API or transport)"); return out; }
   if (E.offscreen !== R.offscreen) add("target", "inView", !E.offscreen, !R.offscreen);
   if (E.offscreen || R.offscreen) return out;
   const eo = E.obs, ro = R.obs;
@@ -1492,7 +1528,7 @@ function compareSite(site, runs, siteDir, args, visual) {
   if (!rech) { res.verdict = "edge-only"; return res; }
   const ctx = { eHref: edge.href, rHref: rech.href, prevScr: null };
   if (rech.launchError) res.findings.push({ class: "crash", family: "load", kind: "launch", action: null, desc: "launch Rechrom", field: "launch", edge: null, rechrom: rech.launchError, repro: [] });
-  if (rech.loadError) res.findings.push({ class: "url", family: "load", kind: "load", action: null, desc: `load ${site.url}`, field: "load-error", edge: edge.href, rechrom: rech.loadError, repro: [] });
+  if (rech.loadError) res.findings.push({ class: (rech.panics || []).length ? "crash" : "url", family: "load", kind: "load", action: null, desc: `load ${site.url}`, field: "load-error", edge: edge.href, rechrom: rech.loadError, repro: [] });
   for (const c of rech.crashes || []) {
     if (c.family === "load") res.findings.push({ class: c.kind === "hang" ? "hang" : "crash", family: "load", kind: "load", action: null, desc: `load ${site.url}`, field: c.kind, edge: null, rechrom: c.message, repro: [], diagnostics: c.diagnostics });
   }
@@ -1500,10 +1536,17 @@ function compareSite(site, runs, siteDir, args, visual) {
     res.findings.push({ class: "scroll", family: "load", kind: "load", action: null, desc: `load ${site.url}`, field: "classic-scrollbar-width",
       edge: edge.env.scrollbar, rechrom: rech.env.scrollbar, repro: [] });
   }
+  if (rech.env?.crossRealmComputedStyle && edge.env?.crossRealmComputedStyle && rech.env.crossRealmComputedStyle !== edge.env.crossRealmComputedStyle) {
+    res.findings.push({ class: "error", family: "load", kind: "load", action: null, desc: "top window getComputedStyle(iframe element)",
+      field: "cross-realm getComputedStyle", edge: edge.env.crossRealmComputedStyle, rechrom: rech.env.crossRealmComputedStyle, repro: [] });
+  }
   if (rech.href && edge.href && rech.href !== edge.href) res.findings.push({ class: "url", family: "load", kind: "load", action: null, desc: `load ${site.url}`, field: "url-after-load", edge: edge.href, rechrom: rech.href, repro: [] });
   for (const fam of args.families) {
     ctx.prevScr = { E: {}, R: {} };
     for (const u of plan[fam] || []) {
+      // A value/checked divergence persists through the rest of its unit;
+      // repeats are kept but marked `cascade` and left out of the counts.
+      const diverged = new Set();
       for (const a of u.actions) {
         const E = edge.digests[a.id], R = rech.digests[a.id];
         if (!E && !R) continue;
@@ -1516,6 +1559,9 @@ function compareSite(site, runs, siteDir, args, visual) {
           fs_ = fs_.filter(f => ["crash", "hang", "panic"].includes(f.class) || !noise.has(`${f.class}|${f.field}`));
           res.noiseMasked += before - fs_.length;
         }
+        const now = new Set(fs_.filter(f => f.class === "value" || f.class === "checked").map(f => f.class));
+        for (const f of fs_) if (now.has(f.class) && diverged.has(f.class)) f.cascade = true;
+        for (const c of ["value", "checked"]) { if (now.has(c)) diverged.add(c); else diverged.delete(c); }
         for (const f of fs_) {
           res.findings.push({ ...f, family: fam, kind: a.kind, action: a.id, desc: a.desc, repro: a.repro,
             point: R?.point ? { edge: E?.point ? [E.point.x, E.point.y] : null, rechrom: [R.point.x, R.point.y] } : undefined,
@@ -1536,8 +1582,9 @@ function compareSite(site, runs, siteDir, args, visual) {
     }
   }
   res.visual = visual;
-  for (const f of res.findings) res.counts[f.class] = (res.counts[f.class] || 0) + 1;
-  const bugs = res.findings.filter(f => f.class !== "missing").length;
+  for (const f of res.findings) if (!f.cascade) res.counts[f.class] = (res.counts[f.class] || 0) + 1;
+  res.cascades = res.findings.filter(f => f.cascade).length;
+  const bugs = res.findings.filter(f => f.class !== "missing" && !f.cascade).length;
   res.verdict = res.findings.some(f => f.class === "crash" || f.class === "hang") ? "crash" : bugs ? "diverged" : "pass";
   return res;
 }
@@ -1553,6 +1600,7 @@ function groupFindings(results) {
   const groups = new Map();
   for (const r of results) {
     for (const f of r.findings || []) {
+      if (f.cascade) continue;
       const field = f.class === "crash" || f.class === "hang" || f.class === "panic" ? String(f.field || "").replace(/\d+/g, "N").slice(0, 60) : f.field;
       const k = `${f.class} | ${f.family}.${f.kind} | ${field}`;
       if (!groups.has(k)) groups.set(k, { key: k, class: f.class, family: f.family, kind: f.kind, field, sites: new Map(), total: 0 });
@@ -1605,7 +1653,7 @@ th{background:#eee}code{font-size:11px}.small{font-size:11px;color:#333}details{
     if (!fs_.length) continue;
     html += `<details><summary>${fs_.length} findings</summary><table class=small><tr><th>action</th><th>class / field</th><th>edge</th><th>rechrom</th></tr>`;
     for (const f of fs_.slice(0, 400)) {
-      html += `<tr><td>${esc(f.action)} ${esc(f.desc)}</td><td>${esc(f.class)}<br><code>${esc(f.field)}</code></td><td><code>${esc(short(f.edge, 200))}</code></td><td><code>${esc(short(f.rechrom, 200))}</code></td></tr>`;
+      html += `<tr${f.cascade ? ' style="color:#999"' : ""}><td>${esc(f.action)} ${esc(f.desc)}</td><td>${esc(f.class)}${f.cascade ? " (cascade)" : ""}<br><code>${esc(f.field)}</code></td><td><code>${esc(short(f.edge, 200))}</code></td><td><code>${esc(short(f.rechrom, 200))}</code></td></tr>`;
     }
     html += "</table></details>";
   }
