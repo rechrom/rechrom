@@ -23,6 +23,7 @@ use interaction_input::public::common::input::web_mouse_wheel_event::WebMouseWhe
 use interaction_input::public::common::input::web_pointer_event::TouchState;
 use interaction_input::public::common::input::web_pointer_event::WebPointerEvent;
 use interaction_input::public::common::input::web_pointer_properties::PointerType;
+use interaction_input::public::common::input::web_pointer_properties::Button as MouseButton;
 
 use crate::event_dispatch_unit::event::EventProjection;
 use crate::frame_aligned_input_queue::BorrowedInputPacket;
@@ -257,6 +258,55 @@ fn HostDispatchResult(
     }
 }
 
+/// Settings::GetShowContextMenuOnMouseUp of the input frame's Page
+/// (web_frame_widget_impl.cc:1201,1264).
+fn ShowContextMenuOnMouseUp<'scope>(
+    owners: &InteractionAssembly<'scope>,
+    turn: &dyn EventHandlerTurn<'scope>,
+) -> bool {
+    let dispatcher = owners.handler.Dispatcher(turn);
+    let show_on_mouse_up = dispatcher
+        .GetPage()
+        .GetSettings()
+        .is_some_and(|settings| settings.show_context_menu_on_mouse_up);
+    show_on_mouse_up
+}
+
+/// The mouse-down buttons that raise the context menu
+/// (web_frame_widget_impl.cc:1202-1210).
+fn IsContextMenuMouseDown(event: &WebMouseEvent) -> bool {
+    let button = event.pointer_properties.button;
+    if cfg!(target_os = "macos") {
+        button == MouseButton::kRight
+            || (button == MouseButton::kLeft
+                && event.GetModifiers() & WebInputEvent::kControlKey != 0)
+    } else {
+        button == MouseButton::kRight
+    }
+}
+
+/// WebFrameWidgetImpl::MouseContextMenu (web_frame_widget_impl.cc:1221-1253)
+/// over the already transformed `event`. Rechrom has no
+/// ContextMenuController to clear (cc:1222); the menu itself is the
+/// embedder's.
+fn MouseContextMenu<'scope>(
+    owners: &InteractionAssembly<'scope>,
+    turn: &dyn EventHandlerTurn<'scope>,
+    event: &WebMouseEvent,
+) {
+    let mut transformed_event = event.clone();
+    transformed_event.menu_source_type =
+        interaction_input::ui::base::mojom::menu_source_type::MenuSourceType::kMouse;
+    transformed_event.pointer_properties.id =
+        interaction_event_dispatch::core::events::pointer_event_factory::PointerEventFactory::kMouseId;
+    // cc:1229-1244 picks the hit node's frame. The input frame's
+    // EventHandler dispatches here (gap: no cross-frame EventHandler
+    // routing for a right click inside a child frame yet).
+    owners
+        .handler
+        .SendContextMenuEvent(turn, &transformed_event, None);
+}
+
 /// All fields are existing live owners of the input's frame, bound for one
 /// input by `event_handler_binding`.
 pub(crate) struct InteractionAssembly<'scope> {
@@ -427,9 +477,31 @@ impl<'scope> Interaction<'scope> {
                     Type::kContextMenu => owners.handler.SendContextMenuEvent(&*turn, &event, None),
                     Type::kMouseDown => {
                         owners.handler.HandleMousePressEvent(&*turn, &event);
+                        // WebFrameWidgetImpl::HandleMouseDown
+                        // (web_frame_widget_impl.cc:1189-1211): unless the
+                        // menu shows on mouse up, dispatch the contextmenu
+                        // event regardless of if the click was swallowed.
+                        if owners.widget.HasRootView()
+                            && !ShowContextMenuOnMouseUp(owners, &*turn)
+                            && IsContextMenuMouseDown(&event)
+                        {
+                            MouseContextMenu(owners, &*turn, &event);
+                        }
                         WebInputEventResult::kHandledSystem
                     }
-                    Type::kMouseUp => owners.handler.HandleMouseReleaseEvent(&*turn, &event),
+                    Type::kMouseUp => {
+                        let result = owners.handler.HandleMouseReleaseEvent(&*turn, &event);
+                        // WebFrameWidgetImpl::HandleMouseUp
+                        // (web_frame_widget_impl.cc:1255-1271): on Windows
+                        // the contextmenu event follows the right-button up.
+                        if owners.widget.HasRootView()
+                            && ShowContextMenuOnMouseUp(owners, &*turn)
+                            && event.pointer_properties.button == MouseButton::kRight
+                        {
+                            MouseContextMenu(owners, &*turn, &event);
+                        }
+                        result
+                    }
                     Type::kMouseMove => {
                         let coalesced = MouseSamples(packet, true, &owners.widget)?;
                         let predicted = MouseSamples(packet, false, &owners.widget)?;

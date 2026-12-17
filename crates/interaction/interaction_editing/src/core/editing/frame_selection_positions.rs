@@ -429,7 +429,10 @@ impl FrameSelectionPositions<'_> {
             .is_some_and(|s| s.editing_behavior.ShouldConsiderSelectionAsDirectional())
     }
     pub fn SetSelection(&self, s: &FrameFlatSelection, options: SetSelectionOptions) {
-        self.frame.SetSelection(s.value, options)
+        self.frame.SetSelection(s.value, options);
+        // TextControlElement::SelectionChanged's `select`, inside this
+        // SetSelection (frame_selection.cc:420, text_control_element.cc:898).
+        self.frame.DispatchPendingSelectEvent(self.dispatch);
     }
     pub fn BindOriginalAnchorToCurrentContext(&self) {
         assert!(self

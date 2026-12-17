@@ -246,10 +246,19 @@ impl FrameMouseSelection<'_> {
         self.positions.SetSelection(s, o)
     }
     pub fn SetSelectionAndEndTyping(&self, s: &S) {
-        self.positions.frame.SetSelectionAndEndTyping(s.value)
+        self.positions.frame.SetSelectionAndEndTyping(s.value);
+        self.positions
+            .frame
+            .DispatchPendingSelectEvent(self.positions.dispatch);
     }
+    // Source: selection_controller.cc HandleMouseReleaseEvent →
+    // FrameSelection::NotifyTextControlOfSelectionChange(kUser) →
+    // TextControlElement::SelectionChanged(true), which dispatches `select`.
     pub fn NotifyTextControlOfSelectionChange(&self) {
-        self.positions.frame.NotifyTextControlOfSelectionChange()
+        self.positions.frame.NotifyTextControlOfSelectionChange();
+        self.positions
+            .frame
+            .DispatchPendingSelectEvent(self.positions.dispatch);
     }
     pub fn SelectFrameElementInParentIfFullySelected(&self) {
         self.positions

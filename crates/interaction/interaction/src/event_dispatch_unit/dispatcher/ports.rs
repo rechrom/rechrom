@@ -707,9 +707,30 @@ impl<'listener, 'frame> DefaultActionsHost for PageEventDispatcher<'listener, 'f
             .is_some_and(|geometry| geometry.HasLayoutObject(node))
     }
     fn CanStartSelection(&self, node: u64) -> bool {
-        self.turn
-            .editing_geometry
-            .is_some_and(|geometry| geometry.CanStartSelection(node))
+        if let Some(geometry) = self.turn.editing_geometry {
+            return geometry.CanStartSelection(node);
+        }
+        // HTMLLabelElement::DefaultEventHandler reads Node::CanStartSelection
+        // after GetDocument().UpdateStyleAndLayout(kInput)
+        // (html_label_element.cc:222-240) inside the click an input turn
+        // dispatches, which lends no prepared editing geometry: read the
+        // frame's live selection geometry, as the EventHandler's mouse
+        // selection does (FrameSelectionPositions).
+        let Some(target) = self.targets.ResolveTarget(node) else {
+            return false;
+        };
+        let settings = self
+            .frame_selection
+            .SelectionView()
+            .and_then(|view| view.TextSettings());
+        let positions =
+            interaction_editing::core::editing::frame_selection_positions::FrameSelectionPositions::new(
+                self,
+                self.focus_services.clone(),
+                self.units.event_handling.source_input.selection.clone(),
+                settings,
+            );
+        positions.CanStartSelection(&target)
     }
     fn TextControlValueWithHardLineBreaks(&self, inner_editor: u64) -> Option<Option<Rc<[u16]>>> {
         self.turn

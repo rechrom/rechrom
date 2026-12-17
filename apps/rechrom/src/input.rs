@@ -722,14 +722,11 @@ impl InputState {
                         button,
                         click_count,
                     ));
+                    // The renderer's WebFrameWidgetImpl raises the contextmenu
+                    // event from the right-button down or up itself
+                    // (web_frame_widget_impl.cc:1200-1211,1264-1269); the
+                    // browser sends no separate context-menu input.
                     if click_count > 0 {
-                        if button == MouseButton::kSecondary {
-                            result.push(self.mouse_with_click_count(
-                                MouseEventType::kContextMenu,
-                                button,
-                                click_count,
-                            ));
-                        }
                         let now = Instant::now();
                         self.last_click = Some((now, button, self.cursor, click_count));
                     }
