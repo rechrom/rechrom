@@ -264,12 +264,12 @@ fn ShowContextMenuOnMouseUp<'scope>(
     owners: &InteractionAssembly<'scope>,
     turn: &dyn EventHandlerTurn<'scope>,
 ) -> bool {
-    owners
-        .handler
-        .Dispatcher(turn)
+    let dispatcher = owners.handler.Dispatcher(turn);
+    let show_on_mouse_up = dispatcher
         .GetPage()
         .GetSettings()
-        .is_some_and(|settings| settings.show_context_menu_on_mouse_up)
+        .is_some_and(|settings| settings.show_context_menu_on_mouse_up);
+    show_on_mouse_up
 }
 
 /// The mouse-down buttons that raise the context menu
