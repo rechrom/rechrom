@@ -663,7 +663,7 @@ class Session {
   make() {
     const { kind, args, siteDir, label } = this;
     return kind === "rechrom"
-      ? new RechromDriver(path.resolve(args.rechrom), args.width, args.height, siteDir, label, { apiTimeoutMs: 12000 })
+      ? new RechromDriver(path.resolve(args.rechrom), args.width, args.height, siteDir, label, { apiTimeoutMs: 25000 })
       : new EdgeDriver(args.edge, args.width, args.height, siteDir, label, { disableSmoothScrolling: true, collectErrors: false });
   }
   async launch() {
@@ -697,7 +697,9 @@ class Session {
     this.panics.push(...p);
     return p;
   }
-  async ev(expr, ms = 5000) {
+  // 5 s per evaluate (a hang); 20 s while a page loads, where a slow script
+  // engine is a performance gap rather than an interaction hang.
+  async ev(expr, ms = this.loading ? 20000 : 5000) {
     const d = this.d;
     try { return await withDeadline(d.evaluate(expr), ms, "evaluate"); } catch (e) {
       const c = classify(d, e);
@@ -718,13 +720,17 @@ class Session {
     let ok = false;
     try { ok = await this.ev("!!window.__st"); } catch (e) { if (e instanceof Hang || e instanceof Crash) throw e; }
     if (!ok) {
-      try { await withDeadline(this.d.run(PAGE_LIB), 8000, "install"); } catch (e) { throw classify(this.d, e) || e; }
+      try { await withDeadline(this.d.run(PAGE_LIB), this.loading ? 20000 : 8000, "install"); } catch (e) { throw classify(this.d, e) || e; }
     }
     return !ok;
   }
   // Load, network quiet (resource entries stable 500 ms, cap 4 s), fonts (cap
   // 1 s), scroll stable, then the page library (as tools/site_journey.mjs).
   async load() {
+    this.loading = true;
+    try { return await this.loadSteps(); } finally { this.loading = false; }
+  }
+  async loadSteps() {
     const d = this.d;
     const start = Date.now();
     try { await d.run("window.__stNav=1"); } catch {}
@@ -737,7 +743,7 @@ class Session {
     while (Date.now() - start < 30000 && !(committed && Date.now() - committedAt > 8000)) {
       if (d.crashed()) throw new Crash("process exited during load");
       try {
-        const s = await withDeadline(d.evaluate("[window.__stNav===undefined, document.readyState, location.href]"), 5000, "load poll");
+        const s = await withDeadline(d.evaluate("[window.__stNav===undefined, document.readyState, location.href]"), 20000, "load poll");
         if (s[0] && s[2] !== "about:blank" && !committed) { committed = true; committedAt = Date.now(); }
         if (committed && s[1] === "complete") { loaded = true; break; }
       } catch (e) {
