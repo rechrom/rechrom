@@ -14,6 +14,12 @@ use webapi_bindings::wrapper_store::GeneratedCall;
 
 impl DOMJavaScriptBindings {
     pub(super) fn PrepareHostInvocation(&mut self, call: &HostCall<'_>) -> Option<HostContinuation> {
+        // A Node member given a node of another Document (a same-origin
+        // frame's): its cross-document algorithm, never this Document's
+        // node with the same id (`cross_document`).
+        if let Some(continuation) = self.PrepareCrossDocumentNodeMember(call) {
+            return Some(continuation);
+        }
         // A FileList / DataTransferItemList wrapper's indexed reads; its
         // other property reads resolve the generated prototype members.
         if call.operation == HostOperation::kGet {

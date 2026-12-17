@@ -36,12 +36,26 @@ impl JavaScriptHostObjectNamespaceScope for NamespaceScope {}
 impl Drop for NamespaceScope {
     fn drop(&mut self) {
         *self.registry.active.borrow_mut() = self.previous.take();
+        ENTERED.with(|entered| entered.borrow_mut().pop());
     }
+}
+thread_local! {
+    /// The namespaces entered on this thread, innermost last, across every
+    /// Context (a same-origin frame's realm has its own registry): the
+    /// innermost is the namespace a host call's arguments were localized
+    /// to, so a wrapper still tagged with another namespace names an object
+    /// of another Document's bindings.
+    static ENTERED: RefCell<Vec<Weak<RefCell<State>>>> = const { RefCell::new(Vec::new()) };
 }
 pub(super) fn Enter(state: &Rc<RefCell<State>>) -> NamespaceScope {
     let registry = state.borrow().namespaces.clone();
     let previous = registry.active.borrow_mut().replace(Rc::downgrade(state));
+    ENTERED.with(|entered| entered.borrow_mut().push(Rc::downgrade(state)));
     NamespaceScope { registry, previous }
+}
+/// The innermost namespace entered on this thread (`ENTERED`).
+pub(super) fn Entered() -> Option<Rc<RefCell<State>>> {
+    ENTERED.with(|entered| entered.borrow().last().and_then(Weak::upgrade))
 }
 pub(super) fn Active(state: &Rc<RefCell<State>>) -> Rc<RefCell<State>> {
     state
@@ -88,6 +102,10 @@ pub(super) fn Create(
                 .borrow_mut()
                 .insert(owner, Rc::downgrade(state));
         }
+        state_.document_owner = host
+            .borrow()
+            .NativeDocumentOwner()
+            .map(|owner| Rc::downgrade(&owner));
         state_.object_host = Some(host);
         state_.namespaces.document_namespaces_bound.set(true);
         *state_.namespaces.current_document.borrow_mut() = Rc::downgrade(state);
@@ -105,6 +123,10 @@ pub(super) fn Create(
         realms: root.realms.clone(),
         agent_identity: root.agent_identity,
         document_object: host.borrow().DocumentHostObjectId(),
+        document_owner: host
+            .borrow()
+            .NativeDocumentOwner()
+            .map(|owner| Rc::downgrade(&owner)),
         object_host: None,
         global_host: root.global_host.clone(),
         global: root.global.clone(),

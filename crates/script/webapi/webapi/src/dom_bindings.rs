@@ -19,6 +19,7 @@ use webapi_bindings::idl_conversion::dom_string_argument;
 use webapi_bindings::named_properties::{NamedPropertyCallback, NAMED_DELETER, NAMED_SETTER};
 
 mod attributes;
+mod cross_document;
 mod css_wrappers;
 mod custom_elements;
 use css_wrappers::{CSSWrapperKey, CSSWrapperTable};
@@ -343,6 +344,11 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
         Some(javascript::javascript_runtime::HostObjectOwnerIdentity(
             self.document.borrow().GetDocument().RootHandle().Identity(),
         ))
+    }
+    /// The Document this namespace's node wrappers name nodes of
+    /// (`cross_document`).
+    fn NativeDocumentOwner(&self) -> Option<Rc<dyn std::any::Any>> {
+        Some(self.document.clone())
     }
     fn DocumentHostObjectId(&self) -> Option<HostObjectId> {
         let owner = self.document.borrow();

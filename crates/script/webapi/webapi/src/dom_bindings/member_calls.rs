@@ -42,6 +42,11 @@ impl DOMJavaScriptBindings {
         if let Some(callback) = NamedPropertyCallback::FromMember(member) {
             return self.CallNamedProperty(receiver, callback, member, arguments);
         }
+        // Document::importNode of a node of another Document
+        // (`cross_document`).
+        if let Some(result) = self.CallImportNodeOfAnotherDocument(receiver, member, arguments) {
+            return result;
+        }
         if matches!(member, "__cssStyleLength" | "__cssStyleItem") {
             return self.CallCSSStyleDeclaration(receiver, member, arguments);
         }

@@ -299,6 +299,33 @@ fn HierarchyRequest(message: &str) -> IDLException {
     IDLException::DOM("HierarchyRequestError", message)
 }
 
+/// Document::importNode's (boolean or ImportNodeOptions) argument
+/// (document.cc): whether the clone is deep. Also read by the facade's
+/// import of another Document's node.
+pub fn ImportNodeDeep(options: &HostValue) -> IDLResult<bool> {
+    Ok(match options {
+        HostValue::Record(fields) => {
+            if fields.iter().any(|(key, _)| key == "customElementRegistry") {
+                return Err(IDLException::DOM(
+                    "NotSupportedError",
+                    "Explicit custom element registries are not supported.",
+                ));
+            }
+            !fields
+                .iter()
+                .any(|(key, value)| key == "selfOnly" && matches!(value, HostValue::Boolean(true)))
+        }
+        HostValue::Boolean(deep) => *deep,
+        _ => false,
+    })
+}
+
+/// node.cc Node::compareDocumentPosition's flags.
+pub const DOCUMENT_POSITION_DISCONNECTED: u16 = 0x01;
+pub const DOCUMENT_POSITION_PRECEDING: u16 = 0x02;
+pub const DOCUMENT_POSITION_FOLLOWING: u16 = 0x04;
+pub const DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC: u16 = 0x20;
+
 impl<'a> NodeBinding<'a> {
     pub fn new(
         document: &'a Document,
@@ -2140,21 +2167,7 @@ impl DocumentImpl for NodeBinding<'_> {
 
     // document.cc Document::importNode: (boolean or ImportNodeOptions).
     fn importNode(&mut self, node: HostObjectRef, options: HostValue) -> IDLResult<HostObjectRef> {
-        let deep = match &options {
-            HostValue::Record(fields) => {
-                if fields.iter().any(|(key, _)| key == "customElementRegistry") {
-                    return Err(IDLException::DOM(
-                        "NotSupportedError",
-                        "Explicit custom element registries are not supported.",
-                    ));
-                }
-                !fields
-                    .iter()
-                    .any(|(key, value)| key == "selfOnly" && matches!(value, HostValue::Boolean(true)))
-            }
-            HostValue::Boolean(deep) => *deep,
-            _ => false,
-        };
+        let deep = ImportNodeDeep(&options)?;
         let source = self.Resolve(node)?;
         if self.document.Node(source).Type() == DOMNodeType::kDocument
             || self.document.ShadowHost(source).is_some()

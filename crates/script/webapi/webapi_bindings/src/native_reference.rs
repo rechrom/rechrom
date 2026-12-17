@@ -51,6 +51,43 @@ pub fn LocalHostObject(
     }
 }
 
+/// The first host object id that names no node. A node wrapper's id is its
+/// Document arena's node id (`PersistentDocument::NextNodeId`, counted up
+/// from 1); the facade's other wrappers count up from 1 << 62 and the
+/// Window-owned objects down from `u64::MAX`.
+pub const FIRST_NON_NODE_HOST_OBJECT_ID: u64 = 1 << 61;
+
+/// Whether `value` is a node wrapper of another Document's bindings: tagged
+/// with a host-object namespace other than the one the host call entered
+/// (its arguments were localized to it), whose bindings own a Document.
+/// Blink has one heap, so such a Node is a valid Node argument of any
+/// same-origin Document (V8Node::HasInstance checks the wrapper type only);
+/// Rechrom's node ids are per Document arena, so its id must never be read
+/// as a node of the receiver's Document.
+pub fn NamesNodeOfAnotherDocument(value: &HostValue) -> bool {
+    let Some(namespace) = RetainedNamespace(value) else {
+        return false;
+    };
+    if namespace.IsEntered() {
+        return false;
+    }
+    let mut inner = value;
+    while let HostValue::Retained(_, next) = inner {
+        inner = next;
+    }
+    let HostValue::Object(object) = inner else {
+        return false;
+    };
+    if object.id == 0 || object.id >= FIRST_NON_NODE_HOST_OBJECT_ID {
+        return false;
+    }
+    // A destroyed namespace's wrapper (a detached frame's) names no node of
+    // this Document either.
+    namespace
+        .Upgrade()
+        .is_none_or(|namespace| namespace.NativeDocumentOwner().is_some())
+}
+
 /// The native owner of type `T` behind a retained host value.
 pub fn RetainedNativeOwner<T: Any>(value: &HostValue) -> Option<Rc<T>> {
     RetainedNativeReference(value)?.NativeOwner::<T>()

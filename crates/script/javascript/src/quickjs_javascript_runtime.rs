@@ -104,6 +104,11 @@ struct State {
     realms: std::rc::Weak<RefCell<Vec<JavaScriptRealm>>>,
     agent_identity: usize,
     document_object: Option<HostObjectId>,
+    /// The object host's native Document owner
+    /// (`JavaScriptHostBindings::NativeDocumentOwner`), recorded when the
+    /// namespace's object host is bound: a wrapper of this namespace names
+    /// a node of it.
+    document_owner: Option<std::rc::Weak<dyn std::any::Any>>,
     object_host: Option<Rc<RefCell<dyn JavaScriptHostBindings>>>,
     global_host: Rc<RefCell<dyn JavaScriptHostBindings>>,
     namespaces: Rc<host_namespaces::NamespaceRegistry>,
@@ -386,6 +391,21 @@ fn native_wrapper_argument(
     } else {
         namespace.Wrap(value_)
     }
+}
+/// `JavaScriptHostObjectNamespace::NativeDocumentOwner`: the namespace's
+/// object host (the bindings whose ids its wrappers name) answers.
+pub(crate) fn NamespaceNativeDocumentOwner(
+    namespace: &JavaScriptHostObjectNamespace,
+) -> Option<Rc<dyn std::any::Any>> {
+    let state = namespace.ImplementationOwner::<RefCell<State>>()?;
+    let state = state.try_borrow().ok()?;
+    state.document_owner.as_ref()?.upgrade()
+}
+/// `WeakJavaScriptHostObjectNamespace::IsEntered`.
+pub(crate) fn IsEnteredNamespace(namespace: &WeakJavaScriptHostObjectNamespace) -> bool {
+    host_namespaces::Entered().is_some_and(|entered| {
+        namespace.Is(&JavaScriptHostObjectNamespace::new(entered).Downgrade())
+    })
 }
 fn from_js_argument(
     value: &Value,
@@ -1711,6 +1731,7 @@ fn create_realm(
         realms: Rc::downgrade(realms),
         agent_identity: context.AgentIdentity(),
         document_object: host.borrow().DocumentHostObjectId(),
+        document_owner: None,
         object_host: None,
         global_host: host.clone(),
         namespaces: Rc::new(host_namespaces::NamespaceRegistry::WithWrappers(

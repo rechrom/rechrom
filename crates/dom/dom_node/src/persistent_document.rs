@@ -1392,6 +1392,32 @@ impl Default for DOMTextControlRuntimeState {
         }
     }
 }
+/// The original's half of Node::Clone (`PersistentDocument::
+/// NodeCloneOriginal`), read in the original's Document before the clone is
+/// built in the factory Document (the same arena for cloneNode, another for
+/// Document::importNode of another Document's node).
+struct NodeCloneOriginal {
+    kind: DOMNodeType,
+    namespace: DOMNamespace,
+    name: String,
+    data: String,
+    attributes: Vec<DOMAttribute>,
+    attribute_utf16: Vec<DOMAttributeUTF16>,
+    tag: foundation::QualifiedName,
+    tag_utf16: DOMQualifiedNameUTF16,
+    is_value: Option<Rc<[u16]>>,
+    is_cdata: bool,
+    vtt: Option<Rc<dyn vtt_node::VTTElementSource>>,
+    character_data_utf16: Option<Rc<[u16]>>,
+    input_value_utf16: Option<Rc<[u16]>>,
+    files: Option<Rc<fileapi::FileList>>,
+    /// The template content's children of an HTML template with content.
+    template_children: Option<Vec<usize>>,
+    children: Vec<usize>,
+    checked: Option<bool>,
+    value_dirty: bool,
+    value_state: Option<foundation::NullableUTF16String>,
+}
 pub struct PersistentDocument {
     document_url: String,
     is_for_markup_sanitization: bool,
@@ -3630,33 +3656,136 @@ impl PersistentDocument {
         self.CloneNodeWithOwner(source, deep, Some(owner))
     }
 
+    // Blink Document::importNode (document.cc) of a node whose Document is
+    // another arena (a same-origin frame's Document): Node::Clone with this
+    // Document as the factory reads the original in its own Document. The
+    // original's Document is lent read-only; nothing of it changes.
+    pub fn ImportNodeFromDocument(
+        &mut self,
+        source_document: &Self,
+        source: usize,
+        document: usize,
+        deep: bool,
+    ) -> usize {
+        if self.arena[document].node_type != DOMNodeType::kDocument
+            || source_document.arena_id == self.arena_id
+            || source_document.arena[source].node_type == DOMNodeType::kDocument
+            || source_document.ShadowHost(source).is_some()
+        {
+            invalid_argument("invalid node import");
+        }
+        let owner = crate::Node {
+            arena_id: self.arena_id,
+            node_id: self.arena[document].id,
+        };
+        let original = source_document.NodeCloneOriginal(source);
+        self.CloneFromOriginal(Some(source_document), original, deep, Some(owner))
+    }
+
+    /// What Node::Clone copies from its original (element.cc
+    /// CloneWithoutChildren / CloneAttributesFrom, character_data.cc, and the
+    /// control state HTMLInputElement / TextControlElement
+    /// CloneNonAttributePropertiesFrom copy), read in the original's own
+    /// Document.
+    fn NodeCloneOriginal(&self, source: usize) -> NodeCloneOriginal {
+        let original = &self.arena[source];
+        // Element::CloneAttributesFrom reads the synchronized attributes
+        // (element.cc SynchronizeStyleAttributeInternal); a same-arena clone
+        // committed them first.
+        let (attributes, attribute_utf16) = original.SynchronizedAttributeStorage();
+        let template_children = original
+            .IsElement("template", DOMNamespace::kHTML)
+            .then(|| self.TemplateContents(source))
+            .flatten()
+            .map(|contents| self.arena[contents].children.clone());
+        NodeCloneOriginal {
+            kind: original.node_type,
+            namespace: original.namespace,
+            name: original.name.clone(),
+            data: original.data.clone(),
+            attributes: attributes.to_vec(),
+            attribute_utf16: attribute_utf16.to_vec(),
+            tag: original.tag_qname.clone(),
+            tag_utf16: original.tag_qname_utf16.clone(),
+            is_value: original.is_value.clone(),
+            is_cdata: original.IsCDATASection(),
+            vtt: self.VTTElementOf(source),
+            character_data_utf16: self.character_data_utf16.get(&original.id).cloned(),
+            input_value_utf16: self.input_value_attribute_utf16.get(&original.id).cloned(),
+            files: self.InputFiles(source),
+            template_children,
+            children: original.children.clone(),
+            checked: self.control_checked_state.get(&original.id).copied(),
+            value_dirty: self.control_value_dirty.contains(&original.id),
+            value_state: self.control_value_state.get(&original.id).cloned(),
+        }
+    }
+
     fn CloneNodeWithOwner(
         &mut self,
         source: usize,
         deep: bool,
         owner: Option<crate::Node>,
     ) -> usize {
-        // Clone the node payload and attributes, never its retained native
-        // class state (select slots, selectedcontent membership or caches).
         // Element::CloneAttributesFrom synchronizes a dirty style attribute
         // of the source first (element.cc SynchronizeStyleAttributeInternal).
         self.arena[source].CommitStyleAttributeSync();
-        let original = &self.arena[source];
-        let (kind, namespace, name, data, attributes, tag) = (
-            original.node_type,
-            original.namespace,
-            original.name.clone(),
-            original.data.clone(),
-            original.attributes.clone(),
-            original.tag_qname.clone(),
-        );
-        let is_cdata = original.IsCDATASection();
-        let original_units = self.character_data_utf16.get(&original.id).cloned();
+        let original = self.NodeCloneOriginal(source);
+        self.CloneFromOriginal(None, original, deep, owner)
+    }
+
+    /// A deep clone's child: cloned from the original's Document
+    /// (`source_document`, or this one).
+    fn CloneChildFrom(
+        &mut self,
+        source_document: Option<&Self>,
+        child: usize,
+        owner: Option<crate::Node>,
+    ) -> usize {
+        match source_document {
+            None => self.CloneNodeWithOwner(child, true, owner),
+            Some(source_document) => {
+                let original = source_document.NodeCloneOriginal(child);
+                self.CloneFromOriginal(Some(source_document), original, true, owner)
+            }
+        }
+    }
+
+    fn CloneFromOriginal(
+        &mut self,
+        source_document: Option<&Self>,
+        original: NodeCloneOriginal,
+        deep: bool,
+        owner: Option<crate::Node>,
+    ) -> usize {
+        // Clone the node payload and attributes, never its retained native
+        // class state (select slots, selectedcontent membership or caches).
+        let NodeCloneOriginal {
+            kind,
+            namespace,
+            name,
+            data,
+            attributes,
+            attribute_utf16,
+            tag,
+            tag_utf16,
+            is_value,
+            is_cdata,
+            vtt,
+            character_data_utf16: original_units,
+            input_value_utf16,
+            files,
+            template_children,
+            children,
+            checked,
+            value_dirty,
+            value_state,
+        } = original;
         let clone = self.Allocate(kind, namespace, name, data, attributes);
-        self.VTTElementCloned(source, clone);
+        self.VTTElementCloned(vtt, clone);
         self.arena[clone].tag_qname = tag;
-        self.arena[clone].tag_qname_utf16 = self.arena[source].tag_qname_utf16.clone();
-        self.arena[clone].attribute_utf16 = self.arena[source].attribute_utf16.clone();
+        self.arena[clone].tag_qname_utf16 = tag_utf16;
+        self.arena[clone].attribute_utf16 = attribute_utf16;
         // Element::CloneAttributesFrom runs AttributeChanged(kByCloning) for
         // each copied attribute (element.cc), so the clone's ParseAttribute
         // creates its own event handler content attribute listeners.
@@ -3672,7 +3801,7 @@ impl PersistentDocument {
                 }
             }
         }
-        self.arena[clone].is_value = self.arena[source].is_value.clone();
+        self.arena[clone].is_value = is_value;
         if is_cdata {
             self.arena[clone].class = DOMNodeClass::CDATASection;
         }
@@ -3680,15 +3809,11 @@ impl PersistentDocument {
             self.character_data_utf16
                 .insert(self.arena[clone].id, units);
         }
-        if let Some(units) = self
-            .input_value_attribute_utf16
-            .get(&self.arena[source].id)
-            .cloned()
-        {
+        if let Some(units) = input_value_utf16 {
             self.input_value_attribute_utf16
                 .insert(self.arena[clone].id, units);
         }
-        if let Some(files) = self.InputFiles(source) {
+        if let Some(files) = files {
             let cloned = Rc::new(fileapi::FileList::default());
             for i in 0..files.length() {
                 cloned.Append(files.item(i).expect("file list index").Clone());
@@ -3701,15 +3826,14 @@ impl PersistentDocument {
         self.InitializeImageMapElement(clone);
         self.SyncPartNamesMap(clone, false);
         self.UpdateFocusgroup(clone);
-        if self.arena[source].IsElement("template", DOMNamespace::kHTML) {
-            if let Some(contents) = self.TemplateContents(source) {
-                let cloned_contents = self.EnsureTemplateContents(clone);
-                if deep {
-                    let children = self.arena[contents].children.clone();
-                    for child in children {
-                        let cloned_child = self.CloneNodeWithOwner(child, true, owner);
-                        self.AppendChild(cloned_contents, cloned_child);
-                    }
+        // An HTML template with content: HTMLTemplateElement::
+        // CloneNonAttributePropertiesFrom copies its content when deep.
+        if let Some(template_children) = template_children {
+            let cloned_contents = self.EnsureTemplateContents(clone);
+            if deep {
+                for child in template_children {
+                    let cloned_child = self.CloneChildFrom(source_document, child, owner);
+                    self.AppendChild(cloned_contents, cloned_child);
                 }
             }
         }
@@ -3723,21 +3847,19 @@ impl PersistentDocument {
         self.EnsureMeterUAShadowTree(clone);
         self.EnsureProgressUAShadowTree(clone);
         if deep {
-            let children = self.arena[source].children.clone();
             for child in children {
-                let cloned_child = self.CloneNodeWithOwner(child, true, owner);
+                let cloned_child = self.CloneChildFrom(source_document, child, owner);
                 self.AppendChild(clone, cloned_child);
             }
         }
-        let source_id = self.arena[source].id;
         let clone_id = self.arena[clone].id;
-        if let Some(&checked) = self.control_checked_state.get(&source_id) {
+        if let Some(checked) = checked {
             self.control_checked_state.insert(clone_id, checked);
         }
-        if self.control_value_dirty.contains(&source_id) {
+        if value_dirty {
             self.control_value_dirty.insert(clone_id);
         }
-        if let Some(value) = self.control_value_state.get(&source_id).cloned() {
+        if let Some(value) = value_state {
             self.control_value_state.insert(clone_id, value);
         }
         // The UA subtree is created before live control state is copied. Bring
