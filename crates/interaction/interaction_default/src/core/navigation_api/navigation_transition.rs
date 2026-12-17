@@ -9,7 +9,7 @@ use super::{
 use crate::bindings::core::v8::{
     script_promise::*, script_promise_resolver::ScriptPromiseResolver,
 };
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{cell::RefCell, rc::Rc};
 #[derive(Clone)]
 enum Settlement {
     Pending,
@@ -18,28 +18,29 @@ enum Settlement {
 }
 struct TransitionPromise {
     state: RefCell<Settlement>,
-    worlds: RefCell<HashMap<u64, Rc<ScriptPromiseResolver>>>,
+    // One resolver per world in creation order: the trace visits them in this
+    // stable order, so a world's promise keeps its trace slot.
+    worlds: RefCell<Vec<(u64, Rc<ScriptPromiseResolver>)>>,
     handled: bool,
 }
 impl TransitionPromise {
     fn new(handled: bool) -> Self {
         Self {
             state: RefCell::new(Settlement::Pending),
-            worlds: RefCell::new(HashMap::new()),
+            worlds: RefCell::new(Vec::new()),
             handled,
         }
     }
     fn Promise(&self, i: &dyn ScriptInvocation) -> Result<ScriptPromise, Value> {
-        if let Some(resolver) = self.worlds.borrow().get(&i.WorldIdentity()) {
+        let world = i.WorldIdentity();
+        if let Some((_, resolver)) = self.worlds.borrow().iter().find(|(w, _)| *w == world) {
             return Ok(resolver.Promise());
         }
         let resolver = ScriptPromiseResolver::new(i)?;
         if self.handled {
             i.MarkPromiseHandled(&resolver.Promise());
         }
-        self.worlds
-            .borrow_mut()
-            .insert(i.WorldIdentity(), resolver.clone());
+        self.worlds.borrow_mut().push((world, resolver.clone()));
         Self::SettleResolver(i, &resolver, &self.state.borrow());
         Ok(resolver.Promise())
     }
@@ -69,12 +70,21 @@ impl TransitionPromise {
             i.WithWorld(world, &mut |i| Self::SettleResolver(i, &resolver, &state));
         }
     }
+    /// The resolvers in their creation order, then the rejection reason once
+    /// settled: the wrapper store numbers trace slots in visiting order, so
+    /// the value that appears late (the reason) comes after the ones already
+    /// traced instead of shifting them.
     fn Visit(&self, visit: &mut dyn FnMut(Value)) {
-        if let Settlement::Rejected(error) = &*self.state.borrow() {
-            visit(error.clone());
-        }
-        for resolver in self.worlds.borrow().values() {
+        let resolvers: Vec<_> = self.worlds.borrow().iter().map(|(_, r)| r.clone()).collect();
+        for resolver in resolvers {
             resolver.VisitScriptValues(visit);
+        }
+        let error = match &*self.state.borrow() {
+            Settlement::Rejected(error) => Some(error.clone()),
+            _ => None,
+        };
+        if let Some(error) = error {
+            visit(error);
         }
     }
 }
