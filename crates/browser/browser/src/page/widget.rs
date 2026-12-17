@@ -1649,11 +1649,14 @@ impl Page {
         let compositor_demand = !self.state.widget.IsExternal()
             && self.HasPresentedFrame()
             && self.state.widget.PresenterNeedsBeginFrames();
+        // A dirty hover state is no demand of its own: MouseEventManager::
+        // MarkHoverStateDirty only sets the bit (mouse_event_manager.cc:
+        // 432-435) and the next BeginMainFrame that something else requests
+        // recomputes it (web_frame_widget_impl.cc:3050-3055).
         let demand = compositor_demand
             || (self.IsRenderingReady()
                 && (self.MainThreadEventQueue().NeedsBeginFrame()
                     || self.state.widget.NeedsBeginMainFrame()
-                    || self.HoverUpdatePending()
                     || (self.MainWindow().is_some()
                         && self.state.HasPendingScrollEvents())))
             || self.state.animation_begin_frame_requested.get()
@@ -1703,14 +1706,6 @@ impl Page {
                 .interaction_engine
                 .MayUpdateHoverWhenContentUnderMouseChanged(self.state.FrameTree().root);
         }
-    }
-
-    /// The local root's MouseEventManager has a dirty hover state and a
-    /// known mouse position: the next BeginMainFrame recomputes hover.
-    fn HoverUpdatePending(&self) -> bool {
-        let root = self.state.FrameTree().root;
-        let engine = &self.state.interaction_engine;
-        engine.HoverStateDirty(root) && engine.LastKnownMousePosition(root).is_some()
     }
 
     /// Ends a widget call made with `&mut Page`.
