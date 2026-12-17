@@ -142,6 +142,38 @@ impl SelectControlHost for FrameSelectControls {
             .chrome
             .MultipleOptionsSelectedText(count)
     }
+    /// Document::UpdateStyleAndLayoutForNode(select, kPagePopup)
+    /// (MenuListSelectType::ShowPopup, select_type.cc:828-829).
+    fn UpdateStyleAndLayoutForPopup(&self) {
+        if !self.IsActive() {
+            return;
+        }
+        let _ = self.frame.UpdateLifecycle(LifecycleTarget::StyleAndLayout);
+    }
+    /// ChromeClient::HasOpenedPopup (select_type.cc:797-798).
+    fn HasOpenedPopup(&self) -> bool {
+        self.Clients()
+            .is_some_and(|clients| clients.chrome.HasOpenedPopup())
+    }
+    /// ChromeClient::OpenPopupMenu → InternalPopupMenu::Show
+    /// (select_type.cc:831-852).
+    fn OpenPopupMenu(
+        &self,
+        request: interaction_hit_testing::frame::PopupMenuRequest,
+    ) -> bool {
+        if !self.IsActive() {
+            return false;
+        }
+        self.Clients()
+            .is_some_and(|clients| clients.chrome.OpenPopupMenu(self.frame.frame, request))
+    }
+    /// PopupMenu::Hide → ChromeClient::ClosePagePopup (select_type.cc:870-871,
+    /// internal_popup_menu.cc:699-718).
+    fn ClosePopupMenu(&self, document: u128, select: u64) {
+        if let Some(clients) = self.Clients() {
+            clients.chrome.ClosePopupMenu(self.frame.frame, document, select);
+        }
+    }
 }
 
 /// SelectType's per-Document lifecycle owner (HTMLSelectElement's

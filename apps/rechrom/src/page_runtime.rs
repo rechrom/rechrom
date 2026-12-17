@@ -119,6 +119,14 @@ pub(crate) enum Event {
     },
     ValidationMessage(browser::page::ValidationMessageUpdate),
     ValidationMessageVisibility(browser::page::ValidationMessageVisibility),
+    /// WebViewImpl::OpenPagePopup for an InternalPopupMenu: the host shows
+    /// the select's popup Page.
+    OpenPopupMenu(Arc<interaction::embedder::popup::PopupMenuRequest>),
+    /// WebViewImpl::ClosePagePopup / CancelPagePopup from the content Page.
+    ClosePopupMenu {
+        document: u128,
+        select: u64,
+    },
     ValidationBubbleSize {
         width: f64,
         height: f64,
@@ -184,6 +192,14 @@ pub(crate) enum Command {
         accepted: bool,
     },
     DirectoryFilesChosen(browser::page::DirectoryEnumerationResult),
+    /// The host's select popup Page closed (WebPagePopupImpl's
+    /// PagePopupClient: InternalPopupMenu::SetValueAndClosePopup or
+    /// CancelPopup).
+    PopupMenuDidClose {
+        document: u128,
+        select: u64,
+        close: interaction::embedder::popup::PopupMenuClose,
+    },
     SystemDragTarget {
         target: crate::native_drag::Target,
         action: interaction::mutation::DragTargetAction,
@@ -2551,6 +2567,19 @@ impl WebViewClient for Client {
     fn DidChangeValidationMessage(&mut self, update: browser::page::ValidationMessageUpdate) {
         (self.events)(self.document, Event::ValidationMessage(update));
     }
+    /// WebViewImpl::OpenPagePopup (web_view_impl.cc): the browser creates
+    /// the popup widget for the content Page's InternalPopupMenu. Browser UI
+    /// Pages (controls) own no select popups.
+    fn OpenPopupMenu(&mut self, request: &interaction::embedder::popup::PopupMenuRequest) -> bool {
+        if self.controls {
+            return false;
+        }
+        (self.events)(self.document, Event::OpenPopupMenu(Arc::new(request.clone())));
+        true
+    }
+    fn ClosePopupMenu(&mut self, document: u128, select: u64) {
+        (self.events)(self.document, Event::ClosePopupMenu { document, select });
+    }
 
     fn EnumerateDroppedDirectory(
         &self,
@@ -3011,6 +3040,13 @@ fn run_document(
             }
             Ok(Command::DirectoryFilesChosen(result)) => {
                 page.DirectoryFilesChosen(result)?;
+            }
+            Ok(Command::PopupMenuDidClose {
+                document,
+                select,
+                close,
+            }) => {
+                page.PopupMenuDidClose(document, select, close)?;
             }
             Ok(Command::SystemDragTarget { target, action }) => {
                 let result = page.TargetSystemDrag(

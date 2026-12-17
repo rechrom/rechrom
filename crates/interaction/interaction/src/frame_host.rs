@@ -45,6 +45,22 @@ pub trait ChromeClient {
     /// Document::ExistingAXObjectCache() is not null: an accessibility
     /// client is attached to the Page.
     fn HasExistingAXObjectCache(&self) -> bool;
+    /// ChromeClient::HasOpenedPopup (chrome_client_impl.cc:1013-1016).
+    fn HasOpenedPopup(&self) -> bool {
+        false
+    }
+    /// ChromeClient::OpenPopupMenu + InternalPopupMenu::Show
+    /// (chrome_client_impl.cc:1018-1033, internal_popup_menu.cc:711-714).
+    fn OpenPopupMenu(
+        &self,
+        _frame: InteractionFrameId,
+        _request: interaction_hit_testing::frame::PopupMenuRequest,
+    ) -> bool {
+        false
+    }
+    /// InternalPopupMenu::Hide → ChromeClient::ClosePagePopup
+    /// (internal_popup_menu.cc:699-718).
+    fn ClosePopupMenu(&self, _frame: InteractionFrameId, _document: u128, _select: u64) {}
 }
 
 

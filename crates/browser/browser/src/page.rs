@@ -556,6 +556,17 @@ pub trait WebViewClient {
     /// document identity is preserved for child frames instead of projecting
     /// their node ids upward.
     fn DidChangeSelectionInSelectControl(&mut self, _document: u128, _select: u64) {}
+    /// WebViewImpl::OpenPagePopup for the InternalPopupMenu ChromeClient::
+    /// OpenPopupMenu created (chrome_client_impl.cc:1018-1033): the browser
+    /// shows a popup Page built from `request` and reports its close through
+    /// `Page::PopupMenuDidClose`. False when the embedding shows no popup
+    /// (MenuListSelectType::ShowPopup then clears its visible state).
+    fn OpenPopupMenu(&mut self, _request: &interaction::embedder::popup::PopupMenuRequest) -> bool {
+        false
+    }
+    /// WebViewImpl::ClosePagePopup / CancelPagePopup: the content Page closed
+    /// the popup of `document`'s select `select`.
+    fn ClosePopupMenu(&mut self, _document: u128, _select: u64) {}
     /// WebLocalizedString::kSelectMenuListText, default en-US catalog entry.
     /// A page-level platform string (Platform::QueryLocalizedString), not a
     /// frame fact.

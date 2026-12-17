@@ -247,6 +247,12 @@ pub mod navigation {
     /// (core/html popover and dialog, closewatcher).
 pub mod popup {
     pub use interaction_default::default_actions_unit::popup_lifecycle::PointerDomError;
+    /// The `<select>` menu-list popup ChromeClient::OpenPopupMenu opens as an
+    /// embedder Page (core/html/forms/internal_popup_menu.cc values).
+    pub use interaction_hit_testing::frame::{
+        PopupMenuAnchor, PopupMenuClose, PopupMenuItem, PopupMenuItemType, PopupMenuRequest,
+        PopupMenuShowEventType,
+    };
 }
 
 /// LocalFrame scroll owners, ScrollManager and scrollbar values

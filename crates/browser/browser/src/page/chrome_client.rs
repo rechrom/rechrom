@@ -36,6 +36,18 @@ pub(crate) struct ChromeClientImpl {
     /// (ChromeClient::ShowContextMenu's screen info).
     pub(super) context_menu_widget_geometry:
         Cell<Option<interaction::embedder::event_handler::NativeContextMenuWidgetGeometry>>,
+    /// WebViewImpl::page_popup_: the select popup the embedder shows for
+    /// this Page now (one at a time, WebViewImpl::HasOpenedPopup).
+    pub(super) page_popup: RefCell<Option<OpenPagePopup>>,
+}
+
+/// The PagePopup WebViewImpl holds for an InternalPopupMenu: the frame and
+/// select whose PagePopupClient hears its close.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct OpenPagePopup {
+    pub(super) frame: InteractionFrameId,
+    pub(super) document: u128,
+    pub(super) select: u64,
 }
 
 #[allow(non_snake_case)]
@@ -47,6 +59,7 @@ impl ChromeClientImpl {
             kill_ring: RefCell::new(None),
             native_file_reader: RefCell::new(None),
             context_menu_widget_geometry: Cell::new(None),
+            page_popup: RefCell::new(None),
         })
     }
     fn Page(&self) -> Option<Rc<PageState>> {
@@ -197,6 +210,137 @@ impl interaction::embedder::frame::doors::ChromeClient for ChromeClientImpl {
         let page = self.Page()?;
         let settings = page.settings.interaction_text_settings.borrow().clone();
         settings
+    }
+    /// ChromeClientImpl::HasOpenedPopup → WebViewImpl::HasOpenedPopup
+    /// (chrome_client_impl.cc:1013-1016).
+    fn HasOpenedPopup(&self) -> bool {
+        self.page_popup.borrow().is_some()
+    }
+    /// ChromeClientImpl::OpenPopupMenu (chrome_client_impl.cc:1018-1028)
+    /// creates the InternalPopupMenu; its Show → ChromeClientImpl::
+    /// OpenPagePopup → WebViewImpl::OpenPagePopup (chrome_client_impl.cc:
+    /// 1030-1033), whose popup widget the WebView client (the browser)
+    /// creates and shows.
+    fn OpenPopupMenu(
+        &self,
+        frame: InteractionFrameId,
+        request: interaction::embedder::popup::PopupMenuRequest,
+    ) -> bool {
+        if self.page_popup.borrow().is_some() {
+            return false;
+        }
+        let Some(page) = self.Page() else {
+            return false;
+        };
+        let popup = OpenPagePopup {
+            frame,
+            document: request.document,
+            select: request.select,
+        };
+        let Ok(mut client) = page.view_client.try_borrow_mut() else {
+            return false;
+        };
+        if !client.OpenPopupMenu(&request) {
+            return false;
+        }
+        drop(client);
+        *self.page_popup.borrow_mut() = Some(popup);
+        true
+    }
+    /// InternalPopupMenu::CancelPopup → ChromeClientImpl::ClosePagePopup →
+    /// WebViewImpl::ClosePagePopup (chrome_client_impl.cc:1035-1038).
+    fn ClosePopupMenu(&self, _frame: InteractionFrameId, document: u128, select: u64) {
+        let open = self
+            .page_popup
+            .borrow()
+            .is_some_and(|popup| popup.document == document && popup.select == select);
+        if !open {
+            return;
+        }
+        self.page_popup.borrow_mut().take();
+        let Some(page) = self.Page() else {
+            return;
+        };
+        if let Ok(mut client) = page.view_client.try_borrow_mut() {
+            client.ClosePopupMenu(document, select);
+        };
+    }
+}
+
+/// WebViewImpl's PagePopup lifetime for the select popup the browser shows.
+#[allow(non_snake_case)]
+impl Page {
+    /// The browser closed the select popup it showed for `document`'s
+    /// `select` (WebPagePopupImpl's PagePopupClient: PagePopupController::
+    /// setValueAndClosePopup → InternalPopupMenu::SetValueAndClosePopup, or
+    /// closePopup → CancelPopup; then DidClosePopup). A popup this Page no
+    /// longer holds (already cancelled by the Page) is ignored.
+    pub fn PopupMenuDidClose(
+        &mut self,
+        document: u128,
+        select: u64,
+        close: interaction::embedder::popup::PopupMenuClose,
+    ) -> io::Result<()> {
+        let popup = *self.state.chrome_client.page_popup.borrow();
+        let Some(popup) =
+            popup.filter(|popup| popup.document == document && popup.select == select)
+        else {
+            return Ok(());
+        };
+        self.state.chrome_client.page_popup.borrow_mut().take();
+        self.ApplyPopupMenuClose(popup, close)?;
+        self.UpdateFrameAndStartVisibleDeferredImages()
+    }
+
+    /// WebViewImpl::CancelPagePopup (WebFrameWidgetImpl::HandleMouseDown,
+    /// web_frame_widget_impl.cc:1154-1161,1193-1198): the browser closes the
+    /// popup, then its PagePopupClient's CancelPopup and DidClosePopup run.
+    /// Returns the popup that was open.
+    pub(super) fn CancelPagePopup(&mut self) -> io::Result<Option<OpenPagePopup>> {
+        let Some(popup) = self.state.chrome_client.page_popup.borrow_mut().take() else {
+            return Ok(None);
+        };
+        if let Ok(mut client) = self.state.view_client.try_borrow_mut() {
+            client.ClosePopupMenu(popup.document, popup.select);
+        }
+        self.ApplyPopupMenuClose(popup, interaction::embedder::popup::PopupMenuClose::Cancel)?;
+        Ok(Some(popup))
+    }
+
+    /// `popup`'s PagePopupClient hears the close in its frame's turn, while
+    /// that frame still shows the select's Document.
+    fn ApplyPopupMenuClose(
+        &self,
+        popup: OpenPagePopup,
+        close: interaction::embedder::popup::PopupMenuClose,
+    ) -> io::Result<()> {
+        let current = self
+            .state
+            .FrameTree()
+            .FrameOrMain(popup.frame)
+            .and_then(|local| local.CurrentDocument())
+            .is_some_and(|doc| {
+                doc.document.borrow().GetDocument().RootHandle().Identity() == popup.document
+            });
+        if !current {
+            return Ok(());
+        }
+        let result = self.state.WithFrameTurn(popup.frame, |engine, document, script| {
+            engine.Apply(
+                popup.frame,
+                interaction::mutation::InteractionMutation::PopupMenuDidClose {
+                    select: popup.select,
+                    close,
+                },
+                interaction::mutation::TurnScope::Document(document).WithScript(script),
+            )
+        });
+        match result {
+            None | Some(Ok(_)) | Some(Err(interaction::output::InteractionError::DetachedFrame)) => {
+                Ok(())
+            }
+            Some(Err(error)) => Err(io::Error::other(error.to_string())),
+        }
     }
 }
 

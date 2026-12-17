@@ -81,6 +81,19 @@ impl crate::frame_host::ChromeClient for AttachedFrameClients {
     fn HasExistingAXObjectCache(&self) -> bool {
         FrameChromeClient::HasExistingAXObjectCache(&*self.chrome)
     }
+    fn HasOpenedPopup(&self) -> bool {
+        FrameChromeClient::HasOpenedPopup(&*self.chrome)
+    }
+    fn OpenPopupMenu(
+        &self,
+        frame: InteractionFrameId,
+        request: interaction_hit_testing::frame::PopupMenuRequest,
+    ) -> bool {
+        FrameChromeClient::OpenPopupMenu(&*self.chrome, frame, request)
+    }
+    fn ClosePopupMenu(&self, frame: InteractionFrameId, document: u128, select: u64) {
+        FrameChromeClient::ClosePopupMenu(&*self.chrome, frame, document, select)
+    }
 }
 
 impl crate::frame_host::FrameScheduler for AttachedFrameClients {

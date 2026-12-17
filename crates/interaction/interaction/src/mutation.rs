@@ -17,6 +17,8 @@ pub use crate::scrolling_unit::pointer_scroll_controls::ScrollbarTimerTask;
 pub use interaction_default::core::page::drag_controller::{DragTargetAction, DragTargetOperation};
 pub use interaction_default::default_actions_unit::popup_lifecycle::PopupTask;
 pub use interaction_event_dispatch::core::clipboard::data_transfer::DragOperation;
+/// How the embedder's select popup closed (`InteractionMutation::PopupMenuDidClose`).
+pub use interaction_hit_testing::frame::PopupMenuClose;
 
 // The construction values `InteractionBinding` carries.
 pub use crate::event_dispatch_unit::event::EventListenerInterestRef;
@@ -125,6 +127,17 @@ pub enum InteractionMutation<'m> {
     RefreshSelectTextStyleAndContent(u64),
     /// HTMLSelectElement::FinishParsingChildren (html_select_element.cc:1547).
     SelectFinishedParsingChildren(u64),
+    /// The PagePopup of the menu-list `select` that ChromeClient::
+    /// OpenPopupMenu opened closed in the embedder: PagePopupController::
+    /// setValueAndClosePopup → InternalPopupMenu::SetValueAndClosePopup
+    /// (internal_popup_menu.cc:625-670), or closePopup / WebViewImpl::
+    /// CancelPagePopup → InternalPopupMenu::CancelPopup (cc:699-704); either
+    /// way WebPagePopupImpl::ClosePopup's InternalPopupMenu::DidClosePopup
+    /// (cc:680-685) runs HTMLSelectElement::PopupDidHide.
+    PopupMenuDidClose {
+        select: u64,
+        close: PopupMenuClose,
+    },
     /// Scrollbar::MouseDown / MouseUp / MouseMoved activity the Layout
     /// ScrollableArea recorded for a native scrollbar part (core/scroll/
     /// scrollbar.cc), handed to the frame's scrollbar controls.

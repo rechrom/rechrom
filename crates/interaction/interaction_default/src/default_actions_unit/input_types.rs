@@ -189,6 +189,68 @@ impl DefaultActionState {
             session.ResetSession();
         }
     }
+    /// MenuListSelectType::DidBlur's popup half (select_type.cc:968-973):
+    /// a visible native popup hides (HidePopup → PopupMenu::Hide →
+    /// ChromeClient::ClosePagePopup, whose DidClosePopup runs PopupDidHide).
+    /// The blur's change dispatch stays with the focus transaction.
+    pub fn HideNativeSelectPopupForBlur(&self, document: &InteractionDocument, id: u64) {
+        let visible = ReadNode(document, id, |d, node, index| {
+            node.IsHTMLElement("select") && d.SelectNativePopupIsVisible(index)
+        })
+        .unwrap_or(false);
+        if !visible {
+            return;
+        }
+        let identity = document.borrow().GetDocument().RootHandle().Identity();
+        let host = self.select_host.borrow().clone();
+        if let Some(host) = host {
+            host.ClosePopupMenu(identity, id);
+        }
+        SetNativeSelectPopupIsVisible(document, id, false);
+    }
+    /// HTMLSelectElement::VisibleBoundsInLocalRoot (Element::
+    /// VisibleBoundsInLocalRoot) after the caller's style and layout update:
+    /// the select's visible box in its frame, mapped through each frame
+    /// owner up to the local root, in CSS pixels. None when the select is
+    /// not rendered or the frame shows another Document.
+    pub(crate) fn SelectVisibleBoundsInLocalRoot(
+        &self,
+        select: u64,
+    ) -> Option<interaction_output::core::page::popup_menu::PopupMenuAnchor> {
+        let frame = self.select_frame.borrow().clone()?;
+        let (mut rect, zoom) = (*frame.host)
+            .ReadFrameView(frame.frame, |view| {
+                if view.dom.GetDocument().RootHandle() != frame.document {
+                    return None;
+                }
+                let rect = view.LayoutOutput()?.Node(select)?.VisibleBoundsInFrame()?;
+                Some((rect, view.view.layout_zoom_factor))
+            })
+            .ok()
+            .flatten()?;
+        // LocalFrameView::ConvertToRootFrame: through each frame owner's
+        // embedded content box and its parent's clip chain.
+        let mut current = frame.frame;
+        while let Some(parent) = frame.host.Parent(current) {
+            let owner = frame.host.OwnerElement(current)?.Id();
+            rect = (*frame.host)
+                .ReadFrameView(parent, |view| {
+                    view.LayoutOutput()?
+                        .Node(owner)?
+                        .EmbeddedContentVisibleRectInFrame(rect)
+                })
+                .ok()
+                .flatten()?;
+            current = parent;
+        }
+        let zoom = zoom.max(f64::MIN_POSITIVE);
+        Some(interaction_output::core::page::popup_menu::PopupMenuAnchor {
+            x: f64::from(rect.x()) / zoom,
+            y: f64::from(rect.y()) / zoom,
+            width: f64::from(rect.width()) / zoom,
+            height: f64::from(rect.height()) / zoom,
+        })
+    }
 
     fn FormSubmission(
         &self,
@@ -951,6 +1013,271 @@ impl PageSelectOperations<'_, '_> {
         self.NotifyMenuActiveOption(option);
     }
 }
+// The menu-list popup's owner reads and writes (MenuListSelectType,
+// HTMLSelectElement and InternalPopupMenu members), for `menu_list_popup`.
+impl PageSelectOperations<'_, '_> {
+    /// The select's node id.
+    pub(crate) fn Id(&self) -> u64 {
+        self.node
+    }
+    /// The DOM owner identity of the select's Document.
+    pub(crate) fn PopupDocumentIdentity(&self) -> u128 {
+        self.c.DocumentIdentity()
+    }
+    /// The frame's SelectType services (its ChromeClient and lifecycle doors).
+    pub(crate) fn PopupHost(&self) -> Rc<dyn super::select_control::SelectControlHost> {
+        self.Host()
+    }
+    /// MenuListSelectType::PopupIsVisible (select_type.cc:882-890).
+    pub(crate) fn PopupIsVisible(&self) -> bool {
+        ReadNode(&self.c.document, self.node, |document, _, select| {
+            document.SelectPopupIsVisible(select)
+        })
+        .unwrap_or(false)
+    }
+    /// MenuListSelectType::PickerIsPopover (select_type.cc:744-759).
+    pub(crate) fn PickerIsPopover(&self) -> bool {
+        let base_picker = ReadNode(&self.c.document, self.node, |d, _, select| {
+            let host_base = d
+                .ResolvedStyleFor(select)
+                .and_then(|s| s.ComputedStyle())
+                .is_some_and(|s| d.SelectSupportsBaseAppearance(select, s.EffectiveAppearance()));
+            let computed_picker_support = d
+                .SelectPickerElement(select)
+                .and_then(|picker| d.ResolvedStyleFor(picker))
+                .and_then(|s| s.ComputedStyle())
+                .map(|s| d.SelectSupportsBaseAppearance(select, s.EffectiveAppearance()));
+            MenuListPopup::IsAppearanceBasePickerWithFacts(
+                host_base,
+                computed_picker_support,
+                d.SelectCachedBasePickerAppearance(select),
+            )
+        })
+        .unwrap_or(false);
+        MenuListPopup::PickerIsPopoverWithFacts(
+            base_picker,
+            self.IsMultiple(),
+            cfg!(target_os = "android"),
+        )
+    }
+    /// MenuListSelectType::SetNativePopupIsVisible (select_type.cc:892-899).
+    pub(crate) fn SetNativePopupIsVisible(&self, visible: bool) {
+        SetNativeSelectPopupIsVisible(&self.c.document, self.node, visible);
+    }
+    /// select_->Focus with FocusTrigger::kUserGesture
+    /// (select_type.cc:487-490 for a mouse press, 577 for a key).
+    pub(crate) fn FocusForPopup(&self, mouse: bool) {
+        use crate::core::dom::element::SelectionBehaviorOnFocus;
+        use crate::core::dom::focus_params::{FocusParams, FocusTrigger};
+        use crate::core::html::focus_options::FocusOptions;
+        use crate::public::mojom::input::focus_type::FocusType;
+        let params = if mouse {
+            FocusParams::new(
+                SelectionBehaviorOnFocus::kRestore,
+                FocusType::kMouse,
+                None,
+                Rc::new(FocusOptions::default()),
+                FocusTrigger::kUserGesture,
+            )
+        } else {
+            FocusParams::WithTrigger(FocusTrigger::kUserGesture)
+        };
+        self.c.host.FocusWithParams(self.node, &params);
+    }
+    /// HTMLSelectElement::index_to_select_on_cancel_.
+    pub(crate) fn IndexToSelectOnCancel(&self) -> i32 {
+        ReadNode(&self.c.document, self.node, |document, _, select| {
+            document.SelectIndexToSelectOnCancel(select)
+        })
+        .unwrap_or(-1)
+    }
+    /// HTMLSelectElement::SetIndexToSelectOnCancel (html_select_element.cc:
+    /// 1687-1690).
+    pub(crate) fn SetIndexToSelectOnCancel(&self, index: i32) {
+        {
+            let mut owner = self.c.document.borrow_mut();
+            let document = owner.GetDocumentMut();
+            if let Some(select) = document.FindNodeById(self.node) {
+                document.SetSelectIndexToSelectOnCancel(select, index);
+            }
+        }
+        self.UpdateTextStyleAndContent();
+    }
+    /// HTMLSelectElement::VisibleBoundsInLocalRoot, in CSS pixels.
+    pub(crate) fn VisibleBoundsInLocalRoot(
+        &self,
+    ) -> Option<interaction_output::core::page::popup_menu::PopupMenuAnchor> {
+        self.c
+            .default_action_state
+            .SelectVisibleBoundsInLocalRoot(self.node)
+    }
+    /// InternalPopupMenu::WriteDocument's `selectedIndex` and `children`
+    /// (internal_popup_menu.cc:414-442): one entry per list item.
+    pub(crate) fn PopupMenuItems(
+        &self,
+    ) -> (i32, Vec<interaction_output::core::page::popup_menu::PopupMenuItem>) {
+        use interaction_output::core::page::popup_menu::{PopupMenuItem, PopupMenuItemType};
+        let Some(collection) = self.Collection() else {
+            return (-1, Vec::new());
+        };
+        let ids: Vec<u64> = collection.ListItemNodeIds().iter().copied().collect();
+        let mut selected_index = -1;
+        let mut items = Vec::with_capacity(ids.len());
+        for (list_index, id) in ids.into_iter().enumerate() {
+            let list_index = list_index as i32;
+            let item = ReadNode(&self.c.document, id, |d, node, index| {
+                let attribute = |name: &str| {
+                    node.FindAttribute(name)
+                        .map_or_else(String::new, |attribute| attribute.value.to_string())
+                };
+                if IsElement(node, "option") {
+                    Some((
+                        PopupMenuItem {
+                            item_type: PopupMenuItemType::Option,
+                            list_index,
+                            label: String::from_utf16_lossy(&d.OptionDisplayLabelUTF16(index)),
+                            title: attribute("title"),
+                            aria_label: attribute("aria-label"),
+                            disabled: d.IsDisabledFormControl(index),
+                            in_group: d.OptionOwnerOptgroup(index).is_some(),
+                        },
+                        d.OptionSelected(index),
+                    ))
+                } else if IsElement(node, "optgroup") {
+                    // HTMLOptGroupElement::GroupLabelText: the label,
+                    // whitespace stripped and simplified.
+                    let label = attribute("label")
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    Some((
+                        PopupMenuItem {
+                            item_type: PopupMenuItemType::OptGroup,
+                            list_index,
+                            label,
+                            title: attribute("title"),
+                            aria_label: attribute("aria-label"),
+                            disabled: d.IsDisabledFormControl(index),
+                            in_group: false,
+                        },
+                        false,
+                    ))
+                } else if IsElement(node, "hr") {
+                    let in_group = node
+                        .Parent()
+                        .is_some_and(|parent| IsElement(d.Node(parent), "optgroup"));
+                    Some((
+                        PopupMenuItem {
+                            item_type: PopupMenuItemType::Separator,
+                            list_index,
+                            label: String::new(),
+                            title: attribute("title"),
+                            aria_label: attribute("aria-label"),
+                            disabled: d.IsDisabledFormControl(index),
+                            in_group,
+                        },
+                        false,
+                    ))
+                } else {
+                    None
+                }
+            })
+            .flatten();
+            if let Some((item, selected)) = item {
+                // HTMLSelectElement::SelectedListIndex (cc:891-900).
+                if selected && selected_index < 0 {
+                    selected_index = list_index;
+                }
+                items.push(item);
+            }
+        }
+        (selected_index, items)
+    }
+    /// WriteDocument's `isRTL` (internal_popup_menu.cc:447-448) and the base
+    /// font size its ItemIterationContext serializes, in CSS pixels.
+    pub(crate) fn PopupMenuStyle(&self) -> (bool, f64) {
+        ReadNode(&self.c.document, self.node, |d, _, select| {
+            d.ResolvedStyleFor(select)
+                .and_then(|s| s.ComputedStyle())
+                .map(|s| {
+                    let zoom = s.EffectiveZoom().max(f32::MIN_POSITIVE);
+                    (
+                        !s.IsLeftToRightDirection(),
+                        f64::from(s.ComputedFontSize() / zoom),
+                    )
+                })
+        })
+        .flatten()
+        .unwrap_or((false, 13.0))
+    }
+    /// EventHandler::HandleTargetedMouseEvent(owner, event, type) of
+    /// InternalPopupMenu::SetValueAndClosePopup (internal_popup_menu.cc:
+    /// 646-669): a trusted, bubbling mouse event at the select.
+    pub(crate) fn DispatchPopupMouseEvent(&self, kind: &str) {
+        use interaction_event_dispatch::core::dom::events::event::EventClock as _;
+        use interaction_event_dispatch::core::events::mouse_event::{
+            MenuSourceType, MouseCoordinateContext, MouseEvent, MouseEventInit,
+            SyntheticEventType,
+        };
+        let mut init = MouseEventInit::default();
+        {
+            let ui = &mut init.event_modifier_init.ui_event_init;
+            ui.event_init.bubbles = true;
+            ui.event_init.cancelable = true;
+            ui.event_init.composed = true;
+            if kind == "click" {
+                ui.detail = 1;
+            }
+        }
+        let event = MouseEvent::new(
+            kind,
+            &init,
+            self.c.clock.Now(),
+            SyntheticEventType::kRealOrIndistinguishable,
+            MenuSourceType::kNone,
+            None,
+            MouseCoordinateContext::default(),
+        );
+        self.c.DispatchEvent(self.node, EventRef::new(event));
+    }
+}
+/// MenuListSelectType::SetNativePopupIsVisible over the Document's select
+/// owner (select_type.cc:892-899).
+fn SetNativeSelectPopupIsVisible(document: &InteractionDocument, id: u64, visible: bool) {
+    let Ok(mut owner) = document.try_borrow_mut() else {
+        return;
+    };
+    let document = owner.GetDocumentMut();
+    let Some(select) = document.FindNodeById(id) else {
+        return;
+    };
+    if !document.Node(select).IsHTMLElement("select")
+        || document.SelectNativePopupIsVisible(select) == visible
+    {
+        return;
+    }
+    document.SetSelectNativePopupIsVisible(select, visible);
+}
+/// The menu-list popup of `select` closed in the embedder (InternalPopupMenu::
+/// SetValueAndClosePopup / CancelPopup and DidClosePopup).
+pub fn SelectPopupMenuDidClose(
+    c: &InputTypeContext<'_>,
+    select: u64,
+    close: interaction_output::core::page::popup_menu::PopupMenuClose,
+) {
+    let Some(true) = ReadNode(&c.document, select, |document, node, index| {
+        node.IsHTMLElement("select") && document.SelectUsesMenuList(index)
+    }) else {
+        return;
+    };
+    let (state, _) = c.default_action_state.Select(select, true);
+    let owner = PageSelectOperations {
+        c,
+        node: select,
+        state,
+    };
+    MenuListPopup::PopupDidClose(&owner, close);
+}
 impl PageSelectOperations<'_, '_> {
     pub(crate) fn DefaultSelected(&self, option: &u64) -> bool {
         HasAttribute(&self.c.document, *option, "selected")
@@ -1169,6 +1496,25 @@ pub fn SelectDefaultEventHandler(c: &InputTypeContext<'_>, node: u64, event: &De
         state: state.clone(),
     };
     state.ForgetRemovedOptions(&operations);
+    // HTMLSelectElement::DefaultEventHandler (html_select_element.cc:
+    // 1380-1416) → MenuListSelectType::DefaultEventHandler's primary-button
+    // mousedown (select_type.cc:454-528), which opens or hides the popup.
+    if event.IsType("mousedown") && event.Button() == Some(0) && multiple_menu {
+        let from_touch = event
+            .Native()
+            .borrow()
+            .AsMouseEvent()
+            .is_some_and(|mouse| mouse.FromTouch());
+        if !operations.HasLayoutObject() || operations.IsDisabledFormControl() {
+            return;
+        }
+        if !operations.IsAppearanceBase()
+            && MenuListPopup::HandleMouseDown(&operations, from_touch)
+        {
+            event.SetDefaultHandled();
+        }
+        return;
+    }
     let input = SelectEvent {
         kind: match event.TypeName().as_str() {
             "keydown" => "keydown",

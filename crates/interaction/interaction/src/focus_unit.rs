@@ -616,6 +616,10 @@ impl FrameFocusClient {
 impl DocumentFocusClient for FrameFocusClient {
     fn ResetSelectTypeAheadForBlur(&self, element: u64) {
         self.default_action_state.ResetSelectTypeAheadForBlur(element);
+        // HTMLSelectElement::DispatchBlurEvent → MenuListSelectType::DidBlur
+        // (select_type.cc:968-973): a visible native popup hides.
+        self.default_action_state
+            .HideNativeSelectPopupForBlur(&self.document, element);
     }
     fn FinishComposition(&self, element: u64) {
         self.editor.FinishComposition(element);
