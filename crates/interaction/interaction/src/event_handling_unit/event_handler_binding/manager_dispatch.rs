@@ -366,11 +366,35 @@ impl<'scope> LocalFrameEventDispatch<'scope> for BoundFrameDispatch<'scope> {
             .unbuffered_requested
             .set(true);
     }
+    // frame_->GetWidgetForLocalRoot()->ProcessTouchAction: the local root's
+    // widget, also for a pointer the local root routed to a child frame's
+    // manager (EventHandler::HandlePointerEvent).
     fn SetTouchAction(&self, action: PointerTouchAction) {
-        self.dispatcher.units.event_handling.source_input.pointer_frame.touch_action.set(action);
+        match self.LocalRootSource() {
+            Some(root) => root
+                .interaction
+                .units
+                .event_handling
+                .source_input
+                .pointer_frame
+                .touch_action
+                .set(action),
+            None => self.dispatcher.units.event_handling.source_input.pointer_frame.touch_action.set(action),
+        }
     }
+    // frame_->GetWidgetForLocalRoot()->SetPanAction.
     fn SetPanAction(&self, action: PointerPanAction) {
-        self.dispatcher.units.event_handling.source_input.pointer_frame.pan_action.set(action);
+        match self.LocalRootSource() {
+            Some(root) => root
+                .interaction
+                .units
+                .event_handling
+                .source_input
+                .pointer_frame
+                .pan_action
+                .set(action),
+            None => self.dispatcher.units.event_handling.source_input.pointer_frame.pan_action.set(action),
+        }
     }
 }
 
@@ -396,6 +420,12 @@ impl BoundFrameDispatch<'_> {
             self.Fault(PointerInputError::MissingGeometry);
         }
         geometry
+    }
+    /// LocalFrame::LocalFrameRoot()'s source (its WebFrameWidget's input
+    /// state), from the input's frame tree.
+    fn LocalRootSource(&self) -> Option<Rc<super::PageEventHandlerSource>> {
+        let domain = self.registry.root.Domain().ok()?;
+        domain.SourceOf(&domain.LocalFrameRootIdentity())
     }
     /// The embedding's LocalFrame geometry owner.
     fn FrameGeometry(&self) -> Option<MouseFrameGeometryRef> {

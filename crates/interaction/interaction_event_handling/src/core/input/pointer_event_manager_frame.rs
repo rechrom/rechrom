@@ -143,8 +143,16 @@ impl<'d, 'scope> FramePointerFrame<'d, 'scope> {
     // The HitTestResult's inner element, its frame and its scrollbar
     // (pointer_event_manager.cc:1174-1220 ComputePointerEventTarget).
     fn Target(&self, result: Hit) -> PointerEventTarget {
+        // Node ids are per Document: an element of a child frame's Document
+        // (the local root's hit test descends into child frame content) is
+        // never resolved in this frame's Document. EventHandler routes such a
+        // pointer to the child frame's own manager first
+        // (EventHandler::HandlePointerEvent).
+        let arena = self.document.DocumentOwner().borrow().GetDocument().ArenaId();
         let target = result
             .InnerElement()
+            .map(|element| element.AsNode())
+            .filter(|node| node.ArenaId() == arena)
             .map(|node| node.Id())
             .and_then(|id| self.document.ResolveTarget(id));
         let scrollbar = result
