@@ -570,7 +570,8 @@ const PAGE_LIB = String.raw`
   }
   function sig() {
     const q = s => { try { return document.querySelectorAll(s).length; } catch (_) { return -1; } };
-    return [location.href.split("#")[0], q("dialog[open]"), q("[aria-expanded=true]"), q("details[open]"),
+    // The full URL: a hash change (an SPA route or overlay) is undone by reload.
+    return [location.href, q("dialog[open]"), q("[aria-expanded=true]"), q("details[open]"),
       q(":popover-open"), q("[aria-modal=true]")].join("|");
   }
   function obs(o) {
