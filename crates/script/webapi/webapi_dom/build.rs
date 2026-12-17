@@ -210,7 +210,7 @@ fn main() {
             native: &[
                 "readyState", "defaultView", "documentElement", "doctype", "scrollingElement", "head",
                 "body", "createElement", "createElementNS", "createDocumentFragment",
-                "createTextNode", "createComment", "importNode", "getElementById",
+                "createTextNode", "createComment", "importNode", "adoptNode", "getElementById",
                 "firstElementChild", "lastElementChild", "childElementCount", "prepend",
                 "append", "replaceChildren",
                 // Document::createAttribute / createAttributeNS

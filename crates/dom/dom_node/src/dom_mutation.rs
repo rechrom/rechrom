@@ -125,6 +125,12 @@ pub enum DOMMutationType {
     /// SetContentFromDOMParser -> SetContent) and sets its MIME type
     /// (Document::SetMimeType). Needs the Page HTML / XML parser service.
     kParseFromString,
+    /// Document::adoptNode (Chromium core/dom/document.cc:1784-1840 at
+    /// 6c1d401f): the Document `target_node_id` adopts node
+    /// `child_node_id` of the same arena: its parent's RemoveChild (with the
+    /// focus step), then AdoptIfNeeded (TreeScopeAdopter, here
+    /// `PersistentDocument::AdoptNode`).
+    kAdoptNode,
 }
 
 /// The DOMParser SupportedType values (dom_parser.idl SupportedType).
@@ -595,6 +601,20 @@ pub(crate) fn ValidateDOMMutation(
             }
         }
         DOMMutationType::kNormalize => {}
+        // document.cc:1787-1807: a Document or a ShadowRoot is not adopted
+        // (the binding throws NotSupportedError / HierarchyRequestError).
+        DOMMutationType::kAdoptNode => {
+            let adoptable = document.FindNodeById(mutation.child_node_id).is_some_and(|node| {
+                document.Node(node).Type() != DOMNodeType::kDocument
+                    && document.ShadowHost(node).is_none()
+            });
+            if document.Node(target).Type() != DOMNodeType::kDocument || !adoptable {
+                return Err(DOMException {
+                    kind: DOMExceptionKind::InvalidArgument,
+                    message: "invalid node adoption mutation",
+                });
+            }
+        }
         DOMMutationType::kSetOuterHTML => {
             if document.Node(target).Type() != DOMNodeType::kElement {
                 return Err(DOMException {
@@ -1171,6 +1191,15 @@ pub fn TryApplyDOMMutations(
             DOMMutationType::kNormalize => {
                 crate::tree_mutation::Normalize(document, target)?;
             }
+            // cpp: document.cc:1819-1837 Document::adoptNode: the parent's
+            // RemoveChild, then AdoptIfNeeded.
+            DOMMutationType::kAdoptNode => {
+                let source = document
+                    .FindNodeById(mutation.child_node_id)
+                    .expect("validated adopted node must exist");
+                document.Remove(source);
+                document.AdoptNode(source, target);
+            }
             DOMMutationType::kSetControlChecked => {
                 document.SetControlChecked(target, mutation.bool_value);
             }
@@ -1376,6 +1405,7 @@ pub fn DOMMutationTypeName(mutation_type: DOMMutationType) -> &'static str {
         DOMMutationType::kSplitText => "split-text",
         DOMMutationType::kInsertAdjacentHTML => "insert-adjacent-html",
         DOMMutationType::kParseFromString => "parse-from-string",
+        DOMMutationType::kAdoptNode => "adopt-node",
     }
 }
 

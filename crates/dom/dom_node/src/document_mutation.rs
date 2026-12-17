@@ -200,6 +200,8 @@ pub fn ApplyDOMMutationInTurn(
                 DOMMutationType::kAppendChild
                     | DOMMutationType::kInsertBefore
                     | DOMMutationType::kReplaceChild
+                    // Document::adoptNode removes the node from its parent.
+                    | DOMMutationType::kAdoptNode
             ) && connected(mutation.child_node_id))
             || (mutation.mutation_type == DOMMutationType::kInsertNodes
                 && mutation.nodes.iter().any(|item| match item {
@@ -270,6 +272,7 @@ pub fn ApplyDOMMutationInTurn(
         DOMMutationType::kAppendChild
             | DOMMutationType::kInsertBefore
             | DOMMutationType::kRemoveChild
+            | DOMMutationType::kAdoptNode
             | DOMMutationType::kSetTextContent
             | DOMMutationType::kSetInnerHTML
             | DOMMutationType::kSetOuterHTML
