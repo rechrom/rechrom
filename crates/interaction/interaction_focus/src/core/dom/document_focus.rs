@@ -331,13 +331,27 @@ impl DocumentFocus {
         };
         SetFocusedElementWithScope(self, element, &params, &scope)
     }
+    /// Element::blur (element.cc at 6c1d401f): `if
+    /// (AdjustedFocusedElementInTreeScope() == this)` the focused element is
+    /// cleared. AdjustedFocusedElementInTreeScope is
+    /// GetTreeScope().AdjustedFocusedElement(): the Document's focused
+    /// element retargeted to this element's TreeScope, so a shadow host
+    /// whose shadow tree holds the focus blurs it.
     pub fn Blur(&self, id: u64, events: &dyn FocusEventDispatch) {
-        if self
-            .state
-            .borrow()
-            .focused_element
-            .is_some_and(|focused| focused.Id() == id)
-        {
+        let Some(focused) = self.state.borrow().focused_element else {
+            return;
+        };
+        let adjusted_is_this = {
+            let owner = self.document.borrow();
+            let document = owner.GetDocument();
+            document
+                .FindNodeById(id)
+                .and_then(|scope_element| {
+                    document.AdjustedFocusedElementForTreeScope(focused.Id(), scope_element)
+                })
+                .is_some_and(|adjusted| document.Node(adjusted).Id() == id)
+        };
+        if adjusted_is_this {
             ClearFocusedElementWithScope(self, &Self::Scope(events));
         }
     }

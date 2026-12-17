@@ -818,7 +818,28 @@ impl<S: InvocationStore> ScopedEventListenerInvoker for ScriptStateInvocation<'_
         let owner = self.0.owner;
         let state = owner.EventContext();
         let selected = Listener::From(listener.as_ref());
-        let binding = if selected.target == 0 {
+        // JSBasedEventListener::Invoke (js_based_event_listener.cc) enters
+        // the listener's own ScriptState, whichever frame's dispatch reached
+        // it (an iframe's events run from the root EventHandler's turn).
+        // A Window listener (target 0) belongs to the Window that
+        // registered it and runs with that Window's current Document
+        // store (ClearForReuse keeps the Window); never the invoking
+        // Window's, which would run a child Window's listener in the
+        // parent's realm. A listener registered in the invoking realm keeps
+        // the invoking Window's current Document store.
+        let foreign_realm = selected
+            .context
+            .as_ref()
+            .is_some_and(|context| context.Identity() != self.WorldIdentity());
+        let binding = if selected.target == 0 && foreign_realm {
+            selected
+                .Bindings::<S>()
+                .and_then(|registering| {
+                    let current = registering.EventContext().current_document.borrow().upgrade();
+                    current.or(Some(registering))
+                })
+                .or_else(|| state.current_document.borrow().upgrade())
+        } else if selected.target == 0 {
             state.current_document.borrow().upgrade()
         } else {
             selected.Bindings::<S>()

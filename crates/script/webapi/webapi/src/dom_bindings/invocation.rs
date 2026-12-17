@@ -241,7 +241,48 @@ impl DOMJavaScriptBindings {
                 // namespace (a retained reference of this one).
                 let Some(element) = arguments.first().and_then(|value| self.LocalHostObject(value))
                 else {
-                    return Some(Box::new(|_| Self::type_error("Illegal invocation")));
+                    // An Element of another same-origin realm (an iframe's
+                    // Document): V8Element::HasInstance accepted it in the
+                    // generated check, and LocalDOMWindow::getComputedStyle
+                    // never reads its own Window: it creates
+                    // CSSComputedStyleDeclaration(elt), which reads and
+                    // updates elt's own Document. That Document's
+                    // declaration owner is the element's Window bindings
+                    // (its namespace's global, id 0), so the declaration
+                    // is created there.
+                    let namespace = arguments
+                        .first()
+                        .and_then(webapi_bindings::native_reference::RetainedNamespace)
+                        .and_then(|namespace| namespace.Upgrade());
+                    let Some(namespace) = namespace else {
+                        return Some(Box::new(|_| Self::type_error("Illegal invocation")));
+                    };
+                    // One hop only: an element whose namespace shares this
+                    // realm's global (a previous Document of this Window)
+                    // would reach this branch again.
+                    thread_local! {
+                        static DELEGATING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+                    }
+                    if DELEGATING.with(std::cell::Cell::get) {
+                        return Some(Box::new(|_| Self::type_error("Illegal invocation")));
+                    }
+                    let arguments = arguments.to_vec();
+                    return Some(Box::new(move |runtime| {
+                        struct Reset;
+                        impl Drop for Reset {
+                            fn drop(&mut self) {
+                                DELEGATING.with(|delegating| delegating.set(false));
+                            }
+                        }
+                        DELEGATING.with(|delegating| delegating.set(true));
+                        let _reset = Reset;
+                        let window = namespace.Wrap(HostValue::Object(HostObjectRef { id: 0 }));
+                        let operation = runtime.GetProperty(&window, "getComputedStyle");
+                        if !operation.Succeeded() || operation.thrown.is_some() {
+                            return operation;
+                        }
+                        runtime.CallValue(&operation.value, &window, &arguments)
+                    }));
                 };
                 return Some(self.PrepareStyleDeclaration(CSSWrapperKey::ComputedStyle(element)));
             }
