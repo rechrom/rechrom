@@ -300,9 +300,12 @@ const PAGE_LIB = String.raw`
         // (as a page script's would) and forward to this recorder.
         w.__stSink = rec; w.__stWheel = onWheel; w.__stScroll = onScroll; w.__stSel = onSel;
         const doc = w.document, s = doc.createElement("script");
-        s.textContent = "(function(){var T=" + JSON.stringify(TYPES) + ";T.forEach(function(t){addEventListener(t,function(e){window.__stSink(e);},true);});" +
-          "addEventListener('wheel',function(e){window.__stWheel(e);},{capture:true,passive:true});" +
-          "addEventListener('scroll',function(e){window.__stScroll(e);},{capture:true,passive:true});" +
+        // Listeners sit on the child document, not its window: the frozen
+        // Rechrom build does not run a child window's capture listeners for
+        // mouse events (Edge does), which would hide every other frame event.
+        s.textContent = "(function(){var T=" + JSON.stringify(TYPES) + ";T.forEach(function(t){document.addEventListener(t,function(e){window.__stSink(e);},true);});" +
+          "document.addEventListener('wheel',function(e){window.__stWheel(e);},{capture:true,passive:true});" +
+          "document.addEventListener('scroll',function(e){window.__stScroll(e);},{capture:true,passive:true});" +
           "document.addEventListener('selectionchange',function(e){window.__stSel(e);},true);window.__stChild=true;})();";
         (doc.head || doc.documentElement).appendChild(s);
         s.remove();
@@ -585,7 +588,16 @@ const PAGE_LIB = String.raw`
     return r;
   }
   function focusKey(k) { const e = find(k); if (!e) return false; e.focus(); return true; }
-  function blur() { const a = document.activeElement; if (a && a.blur) a.blur(); return true; }
+  // Blurs the deepest focused element (inside shadow roots and frames) and
+  // then the document's: Rechrom's host.blur() leaves a focused shadow
+  // descendant focused.
+  function blur() {
+    const d = deepActive();
+    if (d && d.blur) d.blur();
+    const a = document.activeElement;
+    if (a && a !== d && a.blur) a.blur();
+    return true;
+  }
   function env() {
     const mq = q => { try { return matchMedia(q).matches; } catch (_) { return null; } };
     return { maxTouchPoints: navigator.maxTouchPoints, ontouchstart: "ontouchstart" in window,
@@ -997,7 +1009,9 @@ async function doMouse(s, p, a) {
     await s.move(x, y); await sleep(30);
     await s.click(x, y, "left", 1); await sleep(40); await s.click(x, y, "left", 1);
   } else if (a.mode === "cancel") {
-    const out = p.rect[0] + p.rect[2] + 30;
+    // 30px outside the border box, on the side that stays in the viewport.
+    let out = p.rect[0] + p.rect[2] + 30;
+    if (out > s.args.width - 4) out = Math.max(2, p.rect[0] - 30);
     await s.move(x, y); await sleep(30);
     await s.down(x, y);
     for (let i = 1; i <= 3; i++) { await sleep(30); await s.move(Math.round(x + (out - x) * i / 3), y); }
@@ -1446,7 +1460,10 @@ function compareAction(a, E, R, ctx) {
   // scroll (deltas over the action, clamped edges equal)
   const eb = E.before, rb = R.before;
   if (eb && rb && (!scrollSame(eb, eo.win, rb, ro.win, 1) || !scrollSame(eb, eo.win, rb, ro.win, 0))) {
-    add("scroll", "window", { before: eb.slice(0, 2), after: eo.win.slice(0, 2), max: eo.win.slice(2) },
+    // A different scroll range (page height) is a layout difference; such
+    // findings group apart from same-range scroll mechanism differences.
+    const rangeDiffers = Math.abs(eo.win[3] - ro.win[3]) > 2 || Math.abs(eo.win[2] - ro.win[2]) > 2;
+    add("scroll", rangeDiffers ? "window(range differs)" : "window", { before: eb.slice(0, 2), after: eo.win.slice(0, 2), max: eo.win.slice(2) },
       { before: rb.slice(0, 2), after: ro.win.slice(0, 2), max: ro.win.slice(2) });
   }
   if (a.scroller) {
@@ -1459,7 +1476,7 @@ function compareAction(a, E, R, ctx) {
         const de = es[i] - be[i], dr = rs[i] - br[i];
         return Math.abs(de - dr) <= 2 || (es[i] >= es[i + 2] - 2 && rs[i] >= rs[i + 2] - 2);
       };
-      if (!same(0) || !same(1)) add("scroll", "nested-scroller", { offset: es.slice(0, 2), max: es.slice(2) }, { offset: rs.slice(0, 2), max: rs.slice(2) });
+      if (!same(0) || !same(1)) add("scroll", Math.abs(es[3] - rs[3]) > 2 || Math.abs(es[2] - rs[2]) > 2 ? "nested-scroller(range differs)" : "nested-scroller", { offset: es.slice(0, 2), max: es.slice(2) }, { offset: rs.slice(0, 2), max: rs.slice(2) });
     }
   }
   // hover (mouse actions only)
@@ -1559,6 +1576,26 @@ function compareSite(site, runs, siteDir, args, visual) {
           fs_ = fs_.filter(f => ["crash", "hang", "panic"].includes(f.class) || !noise.has(`${f.class}|${f.field}`));
           res.noiseMasked += before - fs_.length;
         }
+        // Edge racing itself: a non-cancelled click whose pointerdown and
+        // pointerup hit different elements (it hit-tested the mousedown
+        // before applying the preceding wheel scroll). Rechrom is not judged
+        // against such an action.
+        // For wheel-then-act actions Edge is judged against the geometric
+        // expectation (the planned element): an Edge that missed it hit-tested
+        // before applying the wheel scroll.
+        let race = false;
+        if (E?.obs) {
+          const first = t => (E.obs.ev || []).find(e => e.t === t);
+          const pd = first("pointerdown"), pu = first("pointerup");
+          if (a.mode !== "cancel" && pd && pu && !keyEq(pd.k, pu.k)) race = true;
+          const self = E.point?.self;
+          const within = k => !!k && !!self && (keyEq(k, self) || k.startsWith(self + ">") || k.startsWith(self + " >> ") || k.startsWith(self + " |> "));
+          if (a.op === "tapAfterScroll" && pd && !within(pd.k)) race = true;
+          if (a.op === "hoverAfterScroll" && !within(E.obs.hover)) race = true;
+          if (a.op === "clickNow" && ctx.prevRace) race = true;
+        }
+        ctx.prevRace = race;
+        if (race) for (const f of fs_) if (!["crash", "hang", "panic"].includes(f.class)) f.edgeRace = true;
         const now = new Set(fs_.filter(f => f.class === "value" || f.class === "checked").map(f => f.class));
         for (const f of fs_) if (now.has(f.class) && diverged.has(f.class)) f.cascade = true;
         for (const c of ["value", "checked"]) { if (now.has(c)) diverged.add(c); else diverged.delete(c); }
@@ -1582,9 +1619,10 @@ function compareSite(site, runs, siteDir, args, visual) {
     }
   }
   res.visual = visual;
-  for (const f of res.findings) if (!f.cascade) res.counts[f.class] = (res.counts[f.class] || 0) + 1;
+  for (const f of res.findings) if (!f.cascade && !f.edgeRace) res.counts[f.class] = (res.counts[f.class] || 0) + 1;
   res.cascades = res.findings.filter(f => f.cascade).length;
-  const bugs = res.findings.filter(f => f.class !== "missing" && !f.cascade).length;
+  res.edgeRaces = res.findings.filter(f => f.edgeRace).length;
+  const bugs = res.findings.filter(f => f.class !== "missing" && !f.cascade && !f.edgeRace).length;
   res.verdict = res.findings.some(f => f.class === "crash" || f.class === "hang") ? "crash" : bugs ? "diverged" : "pass";
   return res;
 }
@@ -1600,7 +1638,7 @@ function groupFindings(results) {
   const groups = new Map();
   for (const r of results) {
     for (const f of r.findings || []) {
-      if (f.cascade) continue;
+      if (f.cascade || f.edgeRace) continue;
       const field = f.class === "crash" || f.class === "hang" || f.class === "panic" ? String(f.field || "").replace(/\d+/g, "N").slice(0, 60) : f.field;
       const k = `${f.class} | ${f.family}.${f.kind} | ${field}`;
       if (!groups.has(k)) groups.set(k, { key: k, class: f.class, family: f.family, kind: f.kind, field, sites: new Map(), total: 0 });
@@ -1653,7 +1691,7 @@ th{background:#eee}code{font-size:11px}.small{font-size:11px;color:#333}details{
     if (!fs_.length) continue;
     html += `<details><summary>${fs_.length} findings</summary><table class=small><tr><th>action</th><th>class / field</th><th>edge</th><th>rechrom</th></tr>`;
     for (const f of fs_.slice(0, 400)) {
-      html += `<tr${f.cascade ? ' style="color:#999"' : ""}><td>${esc(f.action)} ${esc(f.desc)}</td><td>${esc(f.class)}${f.cascade ? " (cascade)" : ""}<br><code>${esc(f.field)}</code></td><td><code>${esc(short(f.edge, 200))}</code></td><td><code>${esc(short(f.rechrom, 200))}</code></td></tr>`;
+      html += `<tr${f.cascade || f.edgeRace ? ' style="color:#999"' : ""}><td>${esc(f.action)} ${esc(f.desc)}</td><td>${esc(f.class)}${f.cascade ? " (cascade)" : f.edgeRace ? " (edge race)" : ""}<br><code>${esc(f.field)}</code></td><td><code>${esc(short(f.edge, 200))}</code></td><td><code>${esc(short(f.rechrom, 200))}</code></td></tr>`;
     }
     html += "</table></details>";
   }
