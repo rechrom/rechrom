@@ -776,7 +776,21 @@ impl<'d> SelectorDocument<'d> {
             Slot => node.IsHTMLElement("slot"),
             VTT => self.document.IsVTTElement(*e),
             MenuItem => node.IsHTMLElement("menuitem"),
-            _ => panic!("DOM class collaborator pending: {:?}", class),
+            // IsA<ScrollMarkerPseudoElement>: the ::scroll-marker pseudo
+            // element node (scroll_marker_pseudo_element.h).
+            ScrollMarker => self
+                .document
+                .PseudoElementFacts(*e)
+                .is_some_and(|facts| {
+                    facts.pseudo_id
+                        == layout_style::style::computed_style_constants::PseudoId::kPseudoIdScrollMarker
+                }),
+            // HTMLMenuOwnerElement / HTMLMenuListElement / HTMLMenuBarElement
+            // and the capability (permission) elements are created only
+            // behind runtime features that are off by default
+            // (html_element_factory / runtime_enabled_features.json5); with
+            // no such element class in the DOM, IsA<> is false.
+            MenuOwner | MenuList | MenuBar | Capability => false,
         }
     }
     /// The Element/ElementRareData style flag setters
