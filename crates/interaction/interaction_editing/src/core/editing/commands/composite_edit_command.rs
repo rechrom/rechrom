@@ -940,6 +940,37 @@ pub fn CanRebalance(host: &mut Rebalance<'_>, position: &Position<u64>) -> bool 
         && host.TextLength(&node) != 0
         && (!host.HasLayoutObject(&node) || !host.ShouldPreserveWhiteSpaces(&node))
 }
+/// insert_text_command.cc:410-425: the whitespace rebalance InsertTextCommand
+/// runs on the text node it just inserted into, before the typing style.
+/// `rebalance_all` is kRebalanceAllWhitespaces (composition text), otherwise
+/// kRebalanceLeadingAndTrailingWhitespaces.
+pub fn RebalanceInsertedText(
+    ctx: &StructuralCommand,
+    start: &Position<u64>,
+    end: &Position<u64>,
+    text: &[u16],
+    rebalance_all: bool,
+) -> EditResult {
+    let mut host = Rebalance(ctx);
+    if !rebalance_all {
+        RebalanceWhitespaceAtWithContext(&mut host, end)?;
+        // Rebalancing on both sides isn't necessary if only spaces were
+        // inserted (String::ContainsOnlyWhitespaceOrEmpty).
+        if !text.iter().all(|unit| matches!(*unit, 0x20 | 0x09..=0x0D)) {
+            RebalanceWhitespaceAtWithContext(&mut host, start)?;
+        }
+        return Ok(());
+    }
+    if !CanRebalance(&mut host, start) || !CanRebalance(&mut host, end) {
+        return Ok(());
+    }
+    let node = host
+        .ContainerNode(start)
+        .expect("CanRebalance requires text");
+    let start = host.EditingOffset(start);
+    let end = host.EditingOffset(end);
+    RebalanceWhitespaceOnTextSubstring(&mut host, &node, start, end)
+}
 pub fn RebalanceWhitespaceAtWithContext(
     host: &mut Rebalance<'_>,
     position: &Position<u64>,
