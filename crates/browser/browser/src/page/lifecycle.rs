@@ -198,7 +198,32 @@ pub(super) fn UpdateLifecycleToPrePaintClean(state: &Rc<PageState>) -> Option<()
             })
     };
     let lifecycle = main.document.borrow().GetDocument().Lifecycle().GetState();
+    // LocalFrameView::UpdateLifecyclePhases walks every non-throttled local
+    // frame (ForAllNonThrottledLocalFrameViews, local_frame_view.cc), so a
+    // child Document whose lifecycle a style or layout invalidation rewound
+    // (Document::ScheduleLayoutTreeUpdate, e.g. a focus change inside the
+    // child between two inputs of one task) is cleaned too, even when the
+    // invalidation did not pass through the child frame's
+    // ScheduleAnimation (FrameTree::NeedsLifecycle). Otherwise
+    // LayoutEmbeddedContent::NodeAtPoint (layout_embedded_content.cc:
+    // 256-259) sees the child not PrePaintClean and stops at the <iframe>.
+    let child_needs_lifecycle = state.FrameTree().FramesInTreeOrder().iter().any(|frame| {
+        frame.CurrentDocument().is_some_and(|doc| {
+            // LocalFrameView::ShouldThrottleRendering: a throttled view is
+            // neither laid out nor painted by the update.
+            if !doc.view.LifecycleUpdatesActive() || doc.view.should_throttle.get() {
+                return false;
+            }
+            let Ok(owner) = doc.document.try_borrow() else {
+                return false;
+            };
+            let document = owner.GetDocument();
+            let child = document.Lifecycle().GetState();
+            document.IsActive() && child < LifecycleState::PrePaintClean
+        })
+    });
     if lifecycle < LifecycleState::PrePaintClean
+        || child_needs_lifecycle
         || state.FrameTree().NeedsLifecycle()
         || !resident_hit_test_ready
     {
