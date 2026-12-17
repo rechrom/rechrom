@@ -577,6 +577,12 @@ impl WindowGlobalScope {
         if window_calls::NavigatorSendBeacon(call).is_some() {
             return WindowPreparation::Document;
         }
+        // Clipboard.readText / writeText (host members of the generated
+        // Clipboard): the Document's bindings run them over the frame's
+        // SystemClipboard (ClipboardPromise).
+        if window_calls::ClipboardCall(call).is_some() {
+            return WindowPreparation::Document;
+        }
         // The generated members of Location, Navigator, Screen and the
         // plugin arrays run here; Location::SetLocation's navigation request
         // leaves through the door once the Window's borrow is released.

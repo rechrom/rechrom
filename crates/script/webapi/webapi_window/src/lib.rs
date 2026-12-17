@@ -102,8 +102,12 @@ pub mod window_objects {
     /// NavigatorUA::userAgentData (NavigatorUAData over the embedder's
     /// UserAgentMetadata).
     pub const NAVIGATOR_UA_DATA: u64 = BASE - 9;
+    /// NavigatorClipboard::clipboard (navigator_clipboard.idl: the
+    /// Navigator's one Clipboard, [SameObject]).
+    pub const CLIPBOARD: u64 = BASE - 10;
     /// Every id above, for ownership and unhandled-member checks.
-    pub const ALL: [u64; 9] = [
+    pub const ALL: [u64; 10] = [
+        CLIPBOARD,
         CRYPTO,
         LOCATION,
         PERFORMANCE_TIMING,

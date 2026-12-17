@@ -506,12 +506,16 @@ impl DynamicScriptTasks {
                     .map(|exception| &exception.message)
             );
         }
-        self.bindings.borrow_mut().SetCurrentScript(0);
         self.ReportHostErrors(client);
         if let Some(error) = &result.exception {
             client.borrow_mut().DidReportScriptError(error);
         }
+        // The microtask checkpoint runs inside RunScript's
+        // V8RunMicrotasksScope (v8_script_runner.cc:497), before
+        // PendingScript::ExecuteScriptBlockInternal pops currentScript
+        // (pending_script.cc:312-316).
         runtime.PerformMicrotaskCheckpoint();
+        self.bindings.borrow_mut().SetCurrentScript(0);
         self.ReportHostErrors(client);
         for error in runtime.TakePendingExceptions(realm) {
             client.borrow_mut().DidReportScriptError(&error);

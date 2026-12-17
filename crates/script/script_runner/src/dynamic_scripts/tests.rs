@@ -201,7 +201,7 @@ fn connected_inline_script_current_script_jobs_load_and_timer_follow_source_orde
         r#"<html><head><script id='parser'>
         globalThis.order=['parser'];globalThis.once=0;
         const detached=document.createElement('div');const s=document.createElement('script');s.id='dynamic';
-        s.textContent="once++;order.push('script');if(document.currentScript.id!=='dynamic')throw Error('currentScript');Promise.resolve().then(()=>order.push(document.currentScript===null?'job':'bad-job'));";
+        s.textContent="once++;order.push('script');if(document.currentScript.id!=='dynamic')throw Error('currentScript');Promise.resolve().then(()=>order.push(document.currentScript&&document.currentScript.id==='parser'?'job':'bad-job'));";
         s.onload=()=>order.push('load');detached.appendChild(s);
         if(once!==0)throw Error('detached executed');document.head.appendChild(detached);
         s.setAttribute('data-again','yes');document.head.appendChild(detached);
@@ -209,6 +209,9 @@ fn connected_inline_script_current_script_jobs_load_and_timer_follow_source_orde
         if(document.currentScript.id!=='parser')throw Error('parser rerun');
     </script></head></html>"#,
         |runtime, realm, dynamic, client, requests, window| {
+            // The job runs at the parser script's microtask checkpoint, inside
+            // its RunScript and before its PopCurrentScript
+            // (v8_script_runner.cc:497, pending_script.cc:312-316).
             // The timer is a separate task after the dynamic script task.
             WindowJavaScriptBindings::RunTaskTurn(window, runtime, realm, 0.0, &mut |e| {
                 panic!("{}", e.message)

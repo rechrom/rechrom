@@ -128,6 +128,17 @@ pub trait ScriptInvocation {
     /// traced field before invoking callbacks. The guard stores no runtime.
     fn KeepAlive(&self, values: &[Value]) -> Box<dyn Any>;
     fn SerializeForStorage(&self, value: &Value) -> Result<Rc<dyn SerializedScriptValue>, Value>;
+    /// SerializedScriptValue::Create with a transfer list
+    /// (bindings/core/v8/serialization/serialized_script_value.cc,
+    /// PostMessageHelper::SerializeMessageByMove): `buffers` are the
+    /// ArrayBuffers of the transfer list. They are validated before
+    /// serialization (a duplicate or detached buffer is a DataCloneError)
+    /// and detached after it succeeds; the receiver gets their contents.
+    fn SerializeWithTransfer(
+        &self,
+        value: &Value,
+        buffers: &[Value],
+    ) -> Result<Rc<dyn SerializedScriptValue>, Value>;
     fn Deserialize(&self, value: &Rc<dyn SerializedScriptValue>) -> Result<Value, Value>;
 }
 /// A scriptless Window still has the native event/default-action lifecycle.
@@ -318,6 +329,13 @@ impl ScriptInvocation for NoScriptInvocation<'_> {
     }
     fn SerializeForStorage(&self, _: &Value) -> Result<Rc<dyn SerializedScriptValue>, Value> {
         Err(self.Unavailable("SerializeForStorage"))
+    }
+    fn SerializeWithTransfer(
+        &self,
+        _: &Value,
+        _: &[Value],
+    ) -> Result<Rc<dyn SerializedScriptValue>, Value> {
+        Err(self.Unavailable("SerializeWithTransfer"))
     }
     fn Deserialize(&self, _: &Rc<dyn SerializedScriptValue>) -> Result<Value, Value> {
         Err(self.Unavailable("Deserialize"))

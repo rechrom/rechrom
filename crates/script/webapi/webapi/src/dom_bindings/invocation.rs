@@ -218,6 +218,12 @@ impl DOMJavaScriptBindings {
         if let Some(arguments) = webapi_window::window_calls::NavigatorSendBeacon(call) {
             return Some(self.PrepareSendBeacon(arguments));
         }
+        // The generated Clipboard's readText / writeText host members
+        // (`async_clipboard`, ClipboardPromise over the frame's
+        // SystemClipboard).
+        if let Some((member, arguments)) = webapi_window::window_calls::ClipboardCall(call) {
+            return Some(self.PrepareClipboard(member, arguments));
+        }
         // The generated Window's fetch() host member.
         if let Some(GeneratedCall::Operation {
             receiver: HostValue::Object(HostObjectRef { id: 0 }),

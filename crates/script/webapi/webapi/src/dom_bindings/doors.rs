@@ -96,6 +96,25 @@ pub struct PostMessageSource {
 pub type ReadPostMessageSource =
     Rc<dyn Fn(&mut dyn JavaScriptHostRuntime) -> Option<PostMessageSource>>;
 
+/// The frame's clipboard as the async Clipboard API's ClipboardPromise
+/// (modules/clipboard/clipboard_promise.cc) reaches it: LocalFrame::
+/// GetSystemClipboard and the frame's ContentSettingsClient /
+/// permission-service answer for clipboard read and write.
+// Kept: embedder service (LocalFrame's SystemClipboard), impl in browser.
+pub trait SystemClipboardHost {
+    /// ClipboardPromise::ValidatePreconditions's permission step
+    /// (clipboard_promise.cc:710-783): ContentSettingsClient::
+    /// AllowReadFromClipboard / AllowWriteToClipboard, else the permission
+    /// service's answer (`has_transient_user_activation`: the
+    /// has_user_gesture of the permission descriptor).
+    fn PermissionGranted(&self, write: bool, has_transient_user_activation: bool) -> bool;
+    /// SystemClipboard::ReadPlainText(kStandard); None when the frame has no
+    /// SystemClipboard (ClipboardPromise::GetSystemClipboardOrReject).
+    fn ReadPlainText(&self) -> Option<String>;
+    /// SystemClipboard::WritePlainText + CommitWrite.
+    fn WritePlainText(&self, text: &str) -> bool;
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct DocumentFocusState {
     pub active_element: Option<HostObjectId>,
@@ -129,6 +148,9 @@ pub struct DOMBindingsHost {
     /// Window.postMessage's incumbent Window (`PostMessageSource`). None
     /// outside a Page: the Window is its own source.
     pub read_post_message_source: Option<ReadPostMessageSource>,
+    /// navigator.clipboard's SystemClipboard (`SystemClipboardHost`). None
+    /// outside a Page: readText / writeText reject.
+    pub system_clipboard: Option<Rc<dyn SystemClipboardHost>>,
     /// Page supplies its clock domain. Standalone bindings use a real local
     /// monotonic host clock when no embedding override is supplied.
     pub event_clock: Option<Rc<dyn interaction::events::EventClock>>,

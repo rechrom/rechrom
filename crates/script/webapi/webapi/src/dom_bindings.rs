@@ -45,6 +45,7 @@ use host_graph::{DOMHostGraph, LiveCollectionIds};
 mod window_store;
 use window_store::{WindowDataTransfer, WindowFetch, WindowGPU, WindowMembers};
 mod window_post_message;
+mod async_clipboard;
 mod window_properties;
 use webapi_window::window_members;
 mod event_listeners;
@@ -64,7 +65,8 @@ pub use interaction::events::{EventListenerInvocation, EventListenerResult, Even
 pub use doors::{
     CloseWatcherHost, DOMBindingsHost, DOMSelectionHost, DOMWindowViewConverter,
     DOMWindowViewProjector, DocumentFocusState, FrameProperty, FramePropertyGetter,
-    NamedChildFrameGetter, PostMessageSource, ReadPostMessageSource, TextControlSelectionHost,
+    NamedChildFrameGetter, PostMessageSource, ReadPostMessageSource, SystemClipboardHost,
+    TextControlSelectionHost,
 };
 mod viewport_scroll;
 pub use viewport_scroll::{ViewportScrollBehavior, ViewportScrollState};
@@ -369,6 +371,10 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
             member if member.starts_with("__trustedTypes") => P::NativeIdentity,
             "__navigationCreateNavigateEvent" => P::NativeIdentity,
             member if member.starts_with("__navigation") => P::Identity,
+            // Window / MessagePort postMessage: the transfer list names the
+            // ArrayBuffers themselves (PostMessageHelper::
+            // SerializeMessageByMove detaches them).
+            "postMessage" => P::ValuesKeepingBuffers,
             _ => P::Values,
         }
     }

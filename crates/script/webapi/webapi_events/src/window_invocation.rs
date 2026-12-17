@@ -753,6 +753,20 @@ impl<S: InvocationStore> ScriptInvocation for ScriptStateInvocation<'_, '_, S> {
             })
             .map_err(|e| self.SerializationError(e))
     }
+    fn SerializeWithTransfer(
+        &self,
+        v: &Value,
+        buffers: &[Value],
+    ) -> Result<Rc<dyn navigation_history::SerializedScriptValue>, Value> {
+        let v = self.0.Host(v);
+        let buffers = buffers.iter().map(|b| self.0.Host(b)).collect::<Vec<_>>();
+        let result = self.0.runtime.borrow_mut().SerializeWithTransfer(&v, &buffers);
+        result
+            .map(|v| {
+                Rc::new(SerializedValue(v)) as Rc<dyn navigation_history::SerializedScriptValue>
+            })
+            .map_err(|e| self.SerializationError(e))
+    }
     fn Deserialize(
         &self,
         v: &Rc<dyn navigation_history::SerializedScriptValue>,
