@@ -119,6 +119,8 @@ pub fn ControlValidity(
     let mut message: Rc<[u16]> = Rc::from([]);
     let mut sub_message: Rc<[u16]> = Rc::from([]);
     let locale = state.validation.locale;
+    // HTMLInputElement::IsInRange / IsOutOfRange; false for other controls.
+    let mut range_state = (false, false);
     match d.FormControlClass(i) {
         Some(C::Input) => {
             let kind = d.InputType(i).expect("input type owner");
@@ -187,6 +189,11 @@ pub fn ControlValidity(
                 .or_default()
                 .clone();
             let engine = state.validation.engine.borrow().clone();
+            // html_input_element.cc:1861-1867: willValidate() &&
+            // input_type_->IsInRange(Value()) / IsOutOfRange(Value()).
+            if will_validate {
+                range_state = input_validation::RangeState(&facts, &state.numbers);
+            }
             validity = input_validation::Evaluate(
                 &facts,
                 &pattern,
@@ -326,6 +333,7 @@ pub fn ControlValidity(
         sub_message = Rc::from([]);
     }
     d.CommitControlValidity(i, validity.valid());
+    d.CommitControlRangeState(i, range_state.0, range_state.1);
     Ok(ControlValidation {
         will_validate,
         validity,

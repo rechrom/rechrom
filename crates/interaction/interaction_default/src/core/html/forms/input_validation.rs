@@ -354,6 +354,35 @@ pub(super) fn range(
         description,
     )
 }
+/// InputType::IsInRange and InputType::IsOutOfRange (input_type.cc:499-545)
+/// over the same kRejectAny StepRange constraint validation builds.
+/// CSSInRangeOutOfRangeReversedRanges is stable
+/// (runtime_enabled_features.json5:1688-1689). Returns (in, out).
+pub fn RangeState(facts: &InputValidationFacts<'_>, parser: &NumberTypeParser) -> (bool, bool) {
+    if !facts.kind.IsSteppable() {
+        return (false, false);
+    }
+    // If the INPUT has no value, rangeUnderflow and rangeOverflow are false:
+    // :in-range matches and :out-of-range does not.
+    let value = parse(facts, facts.value, parser);
+    if !value.IsFinite() {
+        return (true, false);
+    }
+    let range = range(facts, parser);
+    if range.HasReversedRange() {
+        // With a reversed range, any value outside of the midnight-crossing
+        // valid range is considered underflow and overflow.
+        return (
+            value >= range.Minimum() || value <= range.Maximum(),
+            value > range.Maximum() && value < range.Minimum(),
+        );
+    }
+    let limited = range.HasRangeLimitations();
+    (
+        limited && value >= range.Minimum() && value <= range.Maximum(),
+        limited && (value < range.Minimum() || value > range.Maximum()),
+    )
+}
 pub fn Evaluate(
     facts: &InputValidationFacts<'_>,
     pattern: &PatternCache,
