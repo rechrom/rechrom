@@ -79,6 +79,13 @@ pub(super) fn FrameWindowDOMHost(
             frame,
             doc.document.clone(),
         )),
+        // WindowProperties::AnonymousNamedGetter's FrameTree::ScopedChild:
+        // the frame's child browsing contexts by name.
+        read_named_child_frame: Some(local_frame_window::NamedChildFrameReader(
+            domain.clone(),
+            frame,
+            doc.document.clone(),
+        )),
         // DOMWindow::postMessage's incumbent Window, resolved over the
         // frame tree, and its value as this Window sees it.
         read_post_message_source: Some(local_frame_window::PostMessageSourceReader(

@@ -45,6 +45,7 @@ use host_graph::{DOMHostGraph, LiveCollectionIds};
 mod window_store;
 use window_store::{WindowDataTransfer, WindowFetch, WindowGPU, WindowMembers};
 mod window_post_message;
+mod window_properties;
 use webapi_window::window_members;
 mod event_listeners;
 mod event_handler_attributes;
@@ -63,7 +64,7 @@ pub use interaction::events::{EventListenerInvocation, EventListenerResult, Even
 pub use doors::{
     CloseWatcherHost, DOMBindingsHost, DOMSelectionHost, DOMWindowViewConverter,
     DOMWindowViewProjector, DocumentFocusState, FrameProperty, FramePropertyGetter,
-    PostMessageSource, ReadPostMessageSource, TextControlSelectionHost,
+    NamedChildFrameGetter, PostMessageSource, ReadPostMessageSource, TextControlSelectionHost,
 };
 mod viewport_scroll;
 pub use viewport_scroll::{ViewportScrollBehavior, ViewportScrollState};
@@ -101,13 +102,16 @@ use webapi_css::css_style_declaration::InlineStyleProperty;
 /// The realm's host functions the generated bootstrap's runtime
 /// (idl_runtime.js) captures: the brand check (`hasInterface`), native
 /// getter creation (`idlAttribute`), fetch()'s load of its Request and the
-/// [HTMLConstructor] step. A generated member's own call is its member
-/// function (`__idlMember`, `member_calls`), never one of these.
+/// [HTMLConstructor] step, and the creation of the realm's WindowProperties
+/// named properties object (`window_properties`). A generated member's own
+/// call is its member function (`__idlMember`, `member_calls`), never one
+/// of these.
 const HOST_FUNCTIONS: &[&str] = &[
     "__domHasInterface",
     "__domCreateGetter",
     "__fetchStart",
     "__htmlConstruct",
+    window_properties::CREATE_WINDOW_NAMED_PROPERTIES,
 ];
 
 const GLOBAL_NAMES: &[&str] = &[
@@ -116,6 +120,7 @@ const GLOBAL_NAMES: &[&str] = &[
     "__domCreateGetter",
     "__fetchStart",
     "__htmlConstruct",
+    window_properties::CREATE_WINDOW_NAMED_PROPERTIES,
     "__domInstall",
     "__domWrap",
     "window",

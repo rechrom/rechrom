@@ -170,6 +170,20 @@ pub fn CollectionMembers<'a>(
                         && node.FindAttribute("href").is_some()
                 }
                 "anchors" => node.IsHTMLElement("a") && node.FindAttribute("name").is_some(),
+                // Document::WindowNamedItems: window_name_collection.cc
+                // WindowNameCollection::ElementMatches (an img, form, embed
+                // or object by name, any element by id).
+                "windowNamedItems" => {
+                    element
+                        && ((node.Namespace() == DOMNamespace::kHTML
+                            && matches!(node.Name(), "img" | "form" | "embed" | "object")
+                            && node
+                                .FindAttribute("name")
+                                .is_some_and(|name| name.value == collection.query))
+                            || node
+                                .FindAttribute("id")
+                                .is_some_and(|id| id.value == collection.query))
+                }
                 // name_node_list.cc NameNodeList::ElementMatches.
                 "getElementsByName" => {
                     element

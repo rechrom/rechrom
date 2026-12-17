@@ -1455,6 +1455,11 @@ pub struct PersistentDocument {
     // set here; the uncommon ordered query walks only to order those matches,
     // as Blink's TreeOrderedMap does lazily.
     tree_scope_elements_by_id: HashMap<usize, HashMap<String, HashSet<usize>>>,
+    // cpp: HTMLDocument::named_item_counts_ (html_document.h; AddNamedItem /
+    // RemoveNamedItem from Element::UpdateNamedItemRegistration). The
+    // non-empty name attributes of the document tree's named-item elements
+    // (Element::GetNamedItemType() != kNone), counted per name.
+    named_item_counts: HashMap<String, usize>,
     // SlotAssignment's native named-slot membership; the same owner answers
     // AssignedSlot and drives canvas flat-tree lifecycle, not a second tree.
     slots_by_name: HashMap<usize, HashMap<Rc<[u16]>, HashSet<usize>>>,
@@ -1731,6 +1736,7 @@ impl PersistentDocument {
             form_state_drops_referenced_file_paths: Cell::new(false),
             arena: Vec::new(),
             tree_scope_elements_by_id: HashMap::new(),
+            named_item_counts: HashMap::new(),
             slots_by_name: HashMap::new(),
             image_map_state: RefCell::new(Default::default()),
             node_reference_observers: Vec::new(),
@@ -5262,12 +5268,21 @@ impl PersistentDocument {
 
     fn UpdateSubtreeIdsInTreeScope(&mut self, root: usize, scope: usize, add: bool) {
         let is_shadow_scope = self.shadow_hosts.contains_key(&scope);
+        // Element::InsertedInto / RemovedFrom -> UpdateName (element.cc):
+        // only the document tree registers named items.
+        let is_document_scope = scope == self.root;
         let slots = self.slots_by_name.entry(scope).or_default();
         let arena = &self.arena;
+        let named_items = &mut self.named_item_counts;
         let scopes = &mut self.tree_scope_elements_by_id;
         let ids = scopes.entry(scope).or_default();
         let mut pending = vec![root];
         while let Some(node) = pending.pop() {
+            if is_document_scope {
+                if let Some(name) = Self::NamedItemName(&arena[node]) {
+                    Self::UpdateNamedItemCount(named_items, name, add);
+                }
+            }
             if is_shadow_scope && arena[node].IsHTMLElement("slot") {
                 let name = arena[node]
                     .AttributeValueUTF16("name")
@@ -5299,6 +5314,107 @@ impl PersistentDocument {
                 scopes.remove(&scope);
             }
         }
+    }
+
+    /// Element::GetNamedItemType() != NamedItemType::kNone (element.h;
+    /// overridden by HTMLEmbedElement, HTMLFormElement, HTMLIFrameElement,
+    /// HTMLImageElement and HTMLObjectElement): the element's non-empty
+    /// name attribute when it registers as a named item.
+    fn NamedItemName(node: &DOMNode) -> Option<&str> {
+        if node.node_type != DOMNodeType::kElement
+            || node.namespace != DOMNamespace::kHTML
+            || !matches!(node.Name(), "embed" | "form" | "iframe" | "img" | "object")
+        {
+            return None;
+        }
+        node.FindAttribute("name")
+            .map(|attribute| attribute.value.as_str())
+            .filter(|name| !name.is_empty())
+    }
+
+    /// HTMLDocument::AddNamedItem / RemoveNamedItem (html_document.cc).
+    fn UpdateNamedItemCount(counts: &mut HashMap<String, usize>, name: &str, add: bool) {
+        if add {
+            *counts.entry(name.to_owned()).or_default() += 1;
+        } else if let Some(count) = counts.get_mut(name) {
+            *count -= 1;
+            if *count == 0 {
+                counts.remove(name);
+            }
+        }
+    }
+
+    /// Element::UpdateName (element.cc): a named-item element in the
+    /// document tree moves its registration from `old_name` to `new_name`.
+    fn UpdateElementNamedItem(&mut self, element: usize, old_name: Option<&str>, new_name: Option<&str>) {
+        if self.RegisteredTreeScope(element) != Some(self.root) {
+            return;
+        }
+        if old_name == new_name {
+            return;
+        }
+        let node = &self.arena[element];
+        if node.node_type != DOMNodeType::kElement
+            || node.namespace != DOMNamespace::kHTML
+            || !matches!(node.Name(), "embed" | "form" | "iframe" | "img" | "object")
+        {
+            return;
+        }
+        if let Some(name) = old_name.filter(|name| !name.is_empty()) {
+            Self::UpdateNamedItemCount(&mut self.named_item_counts, name, false);
+        }
+        if let Some(name) = new_name.filter(|name| !name.is_empty()) {
+            Self::UpdateNamedItemCount(&mut self.named_item_counts, name, true);
+        }
+    }
+
+    /// HTMLDocument::HasNamedItem (html_document.h).
+    pub fn HasNamedItem(&self, name: &str) -> bool {
+        self.named_item_counts.contains_key(name)
+    }
+
+    /// TreeScope::HasElementWithId of the document tree (tree_scope.cc).
+    pub fn DocumentHasElementWithId(&self, id: &str) -> bool {
+        !id.is_empty()
+            && self
+                .tree_scope_elements_by_id
+                .get(&self.root)
+                .and_then(|ids| ids.get(id))
+                .is_some_and(|elements| !elements.is_empty())
+    }
+
+    /// The elements of Document::WindowNamedItems(name) (document.cc), in
+    /// tree order: WindowNameCollection::ElementMatches
+    /// (core/html/window_name_collection.cc) matches an img, form, embed or
+    /// object element by its name attribute and any element by its id.
+    /// WindowProperties::AnonymousNamedGetter consults it only after
+    /// HTMLDocument::HasNamedItem or TreeScope::HasElementWithId said the
+    /// name is registered, so an unregistered name walks nothing.
+    pub fn WindowNamedItems(&self, name: &str) -> Vec<usize> {
+        if name.is_empty() || (!self.HasNamedItem(name) && !self.DocumentHasElementWithId(name)) {
+            return Vec::new();
+        }
+        let mut items = Vec::new();
+        let mut pending: Vec<usize> = self.arena[self.root].children.iter().rev().copied().collect();
+        while let Some(node) = pending.pop() {
+            let element = &self.arena[node];
+            if element.node_type == DOMNodeType::kElement {
+                let by_name = element.namespace == DOMNamespace::kHTML
+                    && matches!(element.Name(), "img" | "form" | "embed" | "object")
+                    && element
+                        .FindAttribute("name")
+                        .is_some_and(|attribute| attribute.value == name);
+                if by_name
+                    || element
+                        .FindAttribute("id")
+                        .is_some_and(|attribute| attribute.value == name)
+                {
+                    items.push(node);
+                }
+            }
+            pending.extend(element.children.iter().rev().copied());
+        }
+        items
     }
 
     fn UpdateElementIdInTreeScope(
@@ -7147,6 +7263,12 @@ impl PersistentDocument {
             .then(|| existing.map(|index| self.arena[element].attributes[index].value.clone()))
             .flatten();
         let new_tree_scope_id = id_changed.then(|| attribute.value.clone());
+        // Element::AttributeChanged(name) -> UpdateName (element.cc).
+        let name_changed = attribute.namespace_uri.is_empty() && attribute.local_name == "name";
+        let old_named_item = name_changed
+            .then(|| existing.map(|index| self.arena[element].attributes[index].value.clone()))
+            .flatten();
+        let new_named_item = name_changed.then(|| attribute.value.clone());
         let image_map_paint_owner_may_change = attribute.namespace_uri.is_empty()
             && ((self.arena[element].IsElement("area", DOMNamespace::kHTML)
                 && matches!(attribute.local_name.as_str(), "shape" | "coords"))
@@ -7357,6 +7479,13 @@ impl PersistentDocument {
                 element,
                 old_tree_scope_id.as_deref(),
                 new_tree_scope_id.as_deref(),
+            );
+        }
+        if name_changed {
+            self.UpdateElementNamedItem(
+                element,
+                old_named_item.as_deref(),
+                new_named_item.as_deref(),
             );
         }
         if image_map_paint_owner_may_change {
@@ -7604,6 +7733,14 @@ impl PersistentDocument {
                     .map(|attribute| attribute.value.clone())
             })
             .flatten();
+        // Element::AttributeChanged(name, null) -> UpdateName (element.cc).
+        let removed_named_item = (namespace_uri.is_empty() && local_name == "name")
+            .then(|| {
+                self.arena[element]
+                    .FindAttribute("name")
+                    .map(|attribute| attribute.value.clone())
+            })
+            .flatten();
         let image_map_paint_owner_may_change = namespace_uri.is_empty()
             && ((self.arena[element].IsElement("area", DOMNamespace::kHTML)
                 && matches!(local_name, "shape" | "coords"))
@@ -7804,6 +7941,9 @@ impl PersistentDocument {
         self.attribute_lifecycle.Record(lifecycle_change);
         if let Some(id) = removed_tree_scope_id.as_deref() {
             self.UpdateElementIdInTreeScope(element, Some(id), None);
+        }
+        if let Some(name) = removed_named_item.as_deref() {
+            self.UpdateElementNamedItem(element, Some(name), None);
         }
         if image_map_paint_owner_may_change {
             let image_map_paint_owners_after = self.ImageMapPaintOwnersForElementMutation(element);

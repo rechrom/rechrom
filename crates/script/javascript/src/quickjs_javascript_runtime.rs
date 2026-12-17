@@ -1133,6 +1133,11 @@ impl NamedPropertyInterceptor for HostNamedProperties {
         // V8 NamedPropertySetterCallback: name/value conversion, then the
         // host setter (AnonymousNamedSetter), then the graph sync after it.
         let _trace = browser_tracing::span("javascript", "NamedProperty.Set");
+        // No named setter (Web IDL 3.9.2 [[Set]] of a platform object
+        // without one, and a named properties object): OrdinarySet.
+        if self.setter.is_empty() {
+            return Ok(false);
+        }
         let (Some(state), Some(name)) = (self.state.upgrade(), Self::name(name)) else {
             return Ok(false);
         };
@@ -3322,9 +3327,23 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
         let created = (|| -> JsResult<JsObject> {
             let _roots = SynchronizeHostGraph(self.context, self.state)?;
             let holder = to_js_value(self.context, self.state, &binding.holder)?;
-            let origin = holder
-                .as_object()
-                .and_then(|object| host_namespaces::WrapperOrigin(self.state, object));
+            // The realm's global object is the holder of its named
+            // properties object (Web IDL 3.7.4; Blink's WindowProperties,
+            // whose interceptor answers for the Window): its host calls go
+            // to the global host (receiver 0) and it keeps its own wrapper.
+            let global = match (&holder, &self.state.borrow().global) {
+                (Value::Object(holder), Value::Object(global)) => {
+                    holder.identity() == global.identity()
+                }
+                _ => false,
+            };
+            let origin = if global {
+                Some((host_namespaces::ObjectState(self.state, 0), 0))
+            } else {
+                holder
+                    .as_object()
+                    .and_then(|object| host_namespaces::WrapperOrigin(self.state, object))
+            };
             let Some((origin, id)) = origin else {
                 return Err(self
                     .context
@@ -3353,7 +3372,7 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
                     enumerator: binding.enumerator.clone(),
                 }),
             )?;
-            if binding.wrapper {
+            if binding.wrapper && !global {
                 // The interceptor object replaces the holder's wrapper: the
                 // id converts to it and it converts back to the id. The
                 // former wrapper stays reachable only through the new

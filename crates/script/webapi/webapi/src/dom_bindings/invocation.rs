@@ -59,6 +59,11 @@ impl DOMJavaScriptBindings {
         if call.symbol != HostSymbol::kNone || call.operation == HostOperation::kGet {
             return None;
         }
+        // WindowProperties (`window_properties`): the realm's named
+        // properties object and its named getter / query on the global.
+        if let Some(continuation) = self.PrepareWindowProperties(call) {
+            return Some(continuation);
+        }
         // Window.localStorage / sessionStorage (window_local_storage.idl,
         // window_session_storage.idl: host members of the generated Window):
         // the Window store's areas, whose first read creates the

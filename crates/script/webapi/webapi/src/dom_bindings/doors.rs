@@ -56,6 +56,13 @@ pub enum FrameProperty {
 }
 pub type FramePropertyGetter =
     Rc<dyn Fn(HostObjectId, FrameProperty, &mut dyn JavaScriptHostRuntime) -> HostResult>;
+/// FrameTree::ScopedChild(name) of the Window's frame (frame_tree.cc), as
+/// WindowProperties::AnonymousNamedGetter (window_properties.cc) asks it
+/// first: the child browsing context whose name is `name`, as its
+/// WindowProxy in this Window's realm. None when no child frame has that
+/// name. The host resolves it from its resident Frame tree.
+pub type NamedChildFrameGetter =
+    Rc<dyn Fn(&str, &mut dyn JavaScriptHostRuntime) -> Option<HostResult>>;
 
 /// The incumbent Window of a DOMWindow::postMessage call on this Window
 /// (dom_window.cc:441-459, IncumbentDOMWindow), which DoPostMessage records
@@ -104,6 +111,9 @@ pub struct DOMBindingsHost {
     /// Live page/frame focus projected for this original Document identity.
     pub read_document_focus: Option<Rc<dyn Fn(dom::Node) -> Option<DocumentFocusState>>>,
     pub read_frame: Option<FramePropertyGetter>,
+    /// The Window's named child frames (`NamedChildFrameGetter`). None
+    /// outside a Page: the Window has no child frames.
+    pub read_named_child_frame: Option<NamedChildFrameGetter>,
     /// Window.postMessage's incumbent Window (`PostMessageSource`). None
     /// outside a Page: the Window is its own source.
     pub read_post_message_source: Option<ReadPostMessageSource>,

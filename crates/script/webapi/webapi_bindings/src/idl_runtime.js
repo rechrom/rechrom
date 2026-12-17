@@ -367,6 +367,18 @@ function idlCompleteBootstrap() {
   if (typeof __performanceNow === 'function')
     Object.defineProperty(Performance.prototype, 'now',
         {value: __performanceNow, writable: true, enumerable: true, configurable: true});
+  // WindowProperties (window_properties.cc/.h; Web IDL 3.7.4 "named
+  // properties object"): the realm host creates the exotic object whose
+  // named getter (WindowProperties::AnonymousNamedGetter) answers the
+  // Window's child frames by name and its Document's named elements; it
+  // replaces the generated [LegacyNoInterfaceObject] WindowProperties
+  // prototype between Window.prototype and EventTarget.prototype, so own
+  // and inherited global properties win over named access.
+  if (typeof __windowNamedProperties === 'function' && typeof Window === 'function') {
+    const properties = __windowNamedProperties();
+    Object.defineProperty(properties, Symbol.toStringTag, {value: 'WindowProperties', configurable: true});
+    Object.setPrototypeOf(Window.prototype, properties);
+  }
 }
 // [HTMLConstructor] (Blink V8HTMLConstructor::HtmlConstructor,
 // v8_html_constructor.cc:25-167): the generated HTML element interfaces'
