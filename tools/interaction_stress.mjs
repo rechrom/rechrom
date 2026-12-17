@@ -113,7 +113,7 @@ function selectSites(args) {
   if (args.sites === "all") return t.all;
   if (args.sites === "live") return t.live;
   const ids = args.sites.split(",");
-  const out = t.all.filter(s => ids.includes(s.id));
+  const out = ids.map(id => t.all.find(s => s.id === id)).filter(Boolean);
   const unknown = ids.filter(id => !t.all.some(s => s.id === id));
   if (unknown.length) throw new Error(`unknown site id(s): ${unknown.join(", ")}`);
   return out;
