@@ -563,9 +563,12 @@ pub fn IsWindowGlobalMember(member: &str) -> bool {
 /// sessionStorage (DOMWindowStorage), getComputedStyle, history,
 /// navigation, customElements, trustedTypes and postMessage (DOMWindow::
 /// postMessage: serialization runs author getters, the MessageEvent is
-/// scheduled on the Window's posted-message task source). getSelection, the
-/// other host member, is answered by the realm global itself
-/// (`window_global::WindowGlobalScope::Invoke`).
+/// scheduled on the Window's posted-message task source), and closed /
+/// length / opener (DOMWindow::closed / length / openerForBindings: the
+/// Window's frame in the Page's Frame tree, read through the Document
+/// bindings' frame door; the opener is another realm's Window value).
+/// getSelection, the other host member, is answered by the realm global
+/// itself (`window_global::WindowGlobalScope::Invoke`).
 pub fn IsWindowStoreMember(member: &str) -> bool {
     matches!(
         member,
@@ -579,6 +582,9 @@ pub fn IsWindowStoreMember(member: &str) -> bool {
             | "customElements"
             | "trustedTypes"
             | "postMessage"
+            | "closed"
+            | "length"
+            | "opener"
     )
 }
 

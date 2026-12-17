@@ -59,6 +59,56 @@ impl DOMJavaScriptBindings {
         if call.symbol != HostSymbol::kNone || call.operation == HostOperation::kGet {
             return None;
         }
+        // The global's indexed property getter (V8Window's indexed
+        // interceptor, `GLOBAL_INDEXED_GETTER`): DOMWindow::
+        // AnonymousIndexedGetter (dom_window.cc:462-472), the frame's child
+        // at the index as this Window sees it. Without a Frame host the
+        // Window has no child frames, so no index is intercepted.
+        if call.receiver == 0
+            && call.operation == HostOperation::kCall
+            && call.binding.is_none()
+            && call.member == javascript::javascript_runtime::GLOBAL_INDEXED_GETTER
+        {
+            let index = match call.arguments.first() {
+                Some(HostValue::Number(index)) if *index >= 0.0 && *index <= f64::from(u32::MAX) => {
+                    *index as u32
+                }
+                _ => return Some(Box::new(|_| Self::unhandled())),
+            };
+            let getter = self.services.host.read_frame.clone();
+            return Some(Box::new(move |runtime| match getter.as_ref() {
+                Some(getter) => getter(0, FrameProperty::Child(index), runtime),
+                None => Self::unhandled(),
+            }));
+        }
+        // DOMWindow::closed / length / openerForBindings (dom_window.cc:
+        // 305-315, 347-362; window.idl host members of the generated Window):
+        // facts of the Window's frame in the host's Frame tree, the opener
+        // a Window value of another realm. Without a Frame host the Window
+        // is not closed, has no child frames and no opener.
+        if call.receiver == 0 && call.operation == HostOperation::kCall && call.member == "__domAttributeGetter" {
+            if let [HostValue::Object(HostObjectRef { id: 0 }), HostValue::String(interface), HostValue::String(member), ..] =
+                call.arguments
+            {
+                let property = match (interface.as_str(), member.as_str()) {
+                    ("Window", "closed") => Some(FrameProperty::Closed),
+                    ("Window", "length") => Some(FrameProperty::Length),
+                    ("Window", "opener") => Some(FrameProperty::Opener),
+                    _ => None,
+                };
+                if let Some(property) = property {
+                    let getter = self.services.host.read_frame.clone();
+                    return Some(Box::new(move |runtime| match getter.as_ref() {
+                        Some(getter) => getter(0, property, runtime),
+                        None => Self::value(match property {
+                            FrameProperty::Closed => HostValue::Boolean(false),
+                            FrameProperty::Length => HostValue::Number(0.0),
+                            _ => HostValue::Null(JavaScriptNull),
+                        }),
+                    }));
+                }
+            }
+        }
         // WindowProperties (`window_properties`): the realm's named
         // properties object and its named getter / query on the global.
         if let Some(continuation) = self.PrepareWindowProperties(call) {

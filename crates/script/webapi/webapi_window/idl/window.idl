@@ -32,12 +32,19 @@
 // pageXOffset / pageYOffset), scroll / scrollTo / scrollBy (ScrollToOptions,
 // ScrollResult: scroll_to_options.idl, scroll_options.idl,
 // scroll_result.idl) and requestAnimationFrame / cancelAnimationFrame are
-// bound natively; getSelection and postMessage are host members. The indexed getter is
-// commented out (the generator has no unnamed special operations;
-// window[i] has no child frames). Every other member stays answered by the
-// realm global host or the Window bootstrap (window / self / document /
-// location / navigator / screen / history / navigation, getComputedStyle,
-// ...).
+// bound natively; getSelection, postMessage, closed, length and opener are
+// host members. Rechrom adaptation: opener carries [Replaceable], whose
+// generated setter is DOMWindow::setOpenerForBindings's step 2
+// (dom_window.cc:386-405: OrdinaryDefineOwnProperty of a writable,
+// enumerable, configurable "opener"; step 1 has no opener frame to disown,
+// as the native FrameTree keeps none). The indexed getter is commented out:
+// the generator installs no unnamed special operation on a [Global]
+// interface; the runtime's global indexed property interceptor
+// (javascript_runtime::GLOBAL_INDEXED_GETTER) answers window[i] with
+// DOMWindow::AnonymousIndexedGetter (dom_window.cc:462-472). Every other
+// member stays answered by the realm global host or the Window bootstrap
+// (window / self / document / location / navigator / screen / history /
+// navigation, getComputedStyle, ...).
 
 // https://html.spec.whatwg.org/C/#the-window-object
 
@@ -77,7 +84,7 @@
     [Replaceable, CrossOrigin, Measure] readonly attribute unsigned long length;
     [LegacyUnforgeable, CrossOrigin, Measure] readonly attribute Window? top;
     // FIXME: opener should be of type any.
-    [CrossOrigin, ImplementedAs=openerForBindings, CallWith=Isolate, RaisesException=Setter, Measure] attribute any opener;
+    [Replaceable, CrossOrigin, ImplementedAs=openerForBindings, CallWith=Isolate, RaisesException=Setter, Measure] attribute any opener;
     [Replaceable, CrossOrigin, Measure] readonly attribute Window? parent;
     [CheckSecurity=ReturnValue] readonly attribute Element? frameElement;
 

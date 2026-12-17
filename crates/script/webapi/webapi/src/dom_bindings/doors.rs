@@ -41,11 +41,13 @@ pub type DOMWindowViewProjector = Rc<
 >;
 
 /// The browsing-context projections of HTMLFrameOwnerElement (of the owner
-/// element named by id) and of the Window's own frame (DOMWindow::parent /
-/// top, dom_window.cc:408-427; LocalDOMWindow::frameElement,
-/// local_dom_window.cc:1482-1488; the id is unused). The host resolves these
-/// from its resident Frame tree, including current security origin; bindings
-/// never create a second Page or infer a document from ids.
+/// element named by id) and of the Window's own frame (DOMWindow::closed /
+/// length / openerForBindings / parent / top / AnonymousIndexedGetter,
+/// dom_window.cc:305-315, 347-362, 408-427, 462-472;
+/// LocalDOMWindow::frameElement, local_dom_window.cc:1482-1488; the id is
+/// unused). The host resolves these from its resident Frame tree, including
+/// current security origin; bindings never create a second Page or infer a
+/// document from ids.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FrameProperty {
     ContentWindow,
@@ -53,6 +55,16 @@ pub enum FrameProperty {
     Parent,
     Top,
     FrameElement,
+    /// DOMWindow::closed: a Boolean.
+    Closed,
+    /// DOMWindow::length (Tree().ScopedChildCount()): a Number.
+    Length,
+    /// DOMWindow::openerForBindings: the opener's Window, or null.
+    Opener,
+    /// DOMWindow::AnonymousIndexedGetter(index) (Tree().ScopedChild(index)):
+    /// the child's Window, or an unhandled answer past the last child (the
+    /// global has no such own property).
+    Child(u32),
 }
 pub type FramePropertyGetter =
     Rc<dyn Fn(HostObjectId, FrameProperty, &mut dyn JavaScriptHostRuntime) -> HostResult>;

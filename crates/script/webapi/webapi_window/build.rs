@@ -71,10 +71,15 @@ fn main() {
             // MessageEvent on the target Window's posted-message task
             // source (`dom_bindings::window_post_message`) over the Page's
             // frame door for the incumbent and source Windows.
+            // closed / length / opener (DOMWindow::closed / length /
+            // openerForBindings): the facade reads the Window's frame through
+            // the Page's frame door (`dom_bindings::invocation`). length is
+            // [Replaceable]; opener's setter is the bootstrap's
+            // OrdinaryDefineOwnProperty (idl/window.idl).
             host: &[
                 "fetch", "matchMedia", "localStorage", "sessionStorage", "getSelection",
                 "getComputedStyle", "history", "navigation", "customElements", "trustedTypes",
-                "postMessage",
+                "postMessage", "closed", "length", "opener",
             ],
         },
         Binding {

@@ -316,6 +316,17 @@ pub enum HostNamedSetterConversion {
     DOMString,
 }
 
+/// The host member of a Window realm's global indexed property getter: V8
+/// ObjectTemplate::SetHandler(IndexedPropertyHandlerConfiguration) on the
+/// global's instance template, as Blink's generated V8Window installs for
+/// window.idl `[NotEnumerable, CrossOrigin] getter Window (unsigned long
+/// index)`. The runtime calls it as a `kCall` on the global (receiver 0)
+/// with the index as its one `Number` argument, after the global's own
+/// properties missed; an answer with `handled: false` is "not intercepted"
+/// and the lookup continues on the prototype chain. Installed only on a
+/// realm whose host is a Window (`JavaScriptHostBindings::IsWindowHost`).
+pub const GLOBAL_INDEXED_GETTER: &str = "__idlGlobalIndexedGetter";
+
 /// One platform object with a named property interceptor: V8
 /// ObjectTemplate::SetHandler(NamedPropertyHandlerConfiguration) with
 /// kNonMasking | kOnlyInterceptStrings, as the generated bindings install for

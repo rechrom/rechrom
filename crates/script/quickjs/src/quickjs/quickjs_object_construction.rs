@@ -123,6 +123,15 @@ pub(crate) unsafe fn JS_NewObjectFromShape(
         }
         JS_CLASS_GLOBAL_OBJECT => {
             (*p).u.global_object.uninitialized_vars = JS_UNDEFINED;
+            // Rechrom embedding (`JS_SetGlobalObjectExoticMethods`): a host
+            // that gives the global class exotic methods makes its globals
+            // exotic. The C engine never sets them, so this is C's path.
+            if !(*(*(*ctx).rt).class_array.add(class_id as usize))
+                .exotic
+                .is_null()
+            {
+                (*p).set_is_exotic(1);
+            }
         }
         _ => {
             if !(*(*(*ctx).rt).class_array.add(class_id as usize))

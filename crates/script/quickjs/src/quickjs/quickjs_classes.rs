@@ -108,6 +108,23 @@ pub unsafe fn JS_NewClass(
     JS_FreeAtomRT(rt, name);
     ret
 }
+/// Rechrom embedding: the exotic methods of the global object class
+/// (JS_CLASS_GLOBAL_OBJECT), which the C engine leaves ordinary. A browser
+/// host installs them so a Window global answers its indexed properties
+/// itself, as Blink's V8Window installs an indexed property interceptor on
+/// the global's instance template (window.idl `getter Window (unsigned long
+/// index)`). Only global objects created after this call are exotic, so the
+/// host calls it before it creates the runtime's first context. QuickJS asks
+/// get_own_property only after the own shape missed, so ordinary global
+/// bindings keep their fast lookup.
+pub unsafe fn JS_SetGlobalObjectExoticMethods(
+    rt: *mut JSRuntime,
+    exotic: *const JSClassExoticMethods,
+) {
+    if JS_CLASS_GLOBAL_OBJECT < (*rt).class_count as u32 {
+        (*(*rt).class_array.add(JS_CLASS_GLOBAL_OBJECT as usize)).exotic = exotic.cast_mut();
+    }
+}
 pub(crate) unsafe fn JS_IsEmptyString(v: JSValueConst) -> JS_BOOL {
     (JS_VALUE_GET_TAG(v) == JS_TAG_STRING && (*JS_VALUE_GET_PTR(v).cast::<JSString>()).len() == 0)
         as i32

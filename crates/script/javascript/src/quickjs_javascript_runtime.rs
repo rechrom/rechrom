@@ -1049,6 +1049,52 @@ impl HostCallable for HostFunction {
     }
 }
 
+/// The indexed property getter of a Window realm's global object (Blink's
+/// generated V8Window IndexedPropertyGetterCallback, which calls
+/// DOMWindow::AnonymousIndexedGetter): one host call on the global
+/// (receiver 0, `GLOBAL_INDEXED_GETTER`) with the index. An unhandled answer
+/// is "not intercepted". The realm state is weak, like the named
+/// properties' holder namespace.
+struct HostGlobalIndexedProperties {
+    state: std::rc::Weak<RefCell<State>>,
+}
+impl IndexedPropertyInterceptor for HostGlobalIndexedProperties {
+    fn get(&self, ctx: &mut Context, index: u32) -> JsResult<Option<Value>> {
+        let Some(state) = self.state.upgrade() else {
+            return Ok(None);
+        };
+        let answer = {
+            let _boundary = bridge_profile::enter(bridge_profile::Phase::Call);
+            let _namespace = host_namespaces::Enter(&state);
+            invoke(
+                ctx,
+                &state,
+                &HostCall {
+                    receiver: 0,
+                    operation: HostOperation::kCall,
+                    member: GLOBAL_INDEXED_GETTER,
+                    symbol: HostSymbol::kNone,
+                    arguments: &[],
+                    binding: None,
+                },
+                vec![HostValue::Number(f64::from(index))],
+                Some((state.clone(), 0)),
+            )
+        };
+        let _host_roots = SynchronizeHostGraph(ctx, &state)?;
+        if let Some(thrown) = answer.thrown {
+            return Err(to_js_value(ctx, &state, &thrown)?);
+        }
+        if let Some(e) = answer.exception {
+            return Err(error(ctx, e));
+        }
+        if !answer.handled {
+            return Ok(None);
+        }
+        to_js_value(ctx, &state, &answer.value).map(Some)
+    }
+}
+
 /// Generated V8 named-property callbacks of one platform object (for example
 /// V8CSSStyleDeclaration::NamedPropertyGetterCallback/SetterCallback/
 /// QueryCallback): each is one host call on the holder, with no JavaScript
@@ -1755,6 +1801,14 @@ fn create_realm(
                 PropFlags::CONFIGURABLE.union(PropFlags::ENUMERABLE),
             ),
         );
+    }
+    // A Window global's indexed property interceptor (V8Window's
+    // IndexedPropertyHandlerConfiguration: DOMWindow::AnonymousIndexedGetter,
+    // `GLOBAL_INDEXED_GETTER`).
+    if host.borrow().IsWindowHost() {
+        context.set_global_indexed_interceptor(Rc::new(HostGlobalIndexedProperties {
+            state: Rc::downgrade(&state),
+        }));
     }
     // The generated bootstrap's installation entry points: native realm
     // functions over the global host's InstallInterfacePrototype /

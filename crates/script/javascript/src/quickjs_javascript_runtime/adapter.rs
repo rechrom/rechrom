@@ -511,6 +511,89 @@ unsafe fn named_delete_property(ctx: *mut JSContext, obj: JSValueConst, atom: JS
         }
     }
 }
+/// V8 IndexedPropertyHandlerConfiguration getter of a realm's global object
+/// (Blink's V8Window installs one on the global's instance template for
+/// window.idl `[NotEnumerable, CrossOrigin] getter Window (unsigned long
+/// index)`): `None` is "not intercepted", and the ordinary lookup proceeds
+/// to the prototype chain.
+pub trait IndexedPropertyInterceptor {
+    fn get(&self, ctx: &mut Context, index: u32) -> JsResult<Option<Value>>;
+}
+thread_local! {
+    // The indexed interceptor of each live global object, by its JSObject
+    // address. QuickJS passes the calling context to an exotic hook, which
+    // differs from the global's own context when another realm reads a
+    // same-origin Window (`iframe.contentWindow[0]`), so the hook finds the
+    // interceptor from the object it was asked about.
+    static GLOBAL_INDEXED_INTERCEPTORS: RefCell<HashMap<usize, Rc<dyn IndexedPropertyInterceptor>>> =
+        RefCell::new(HashMap::new());
+}
+static GLOBAL_OBJECT_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
+    get_own_property: Some(global_get_own_property),
+    get_own_property_names: None,
+    delete_property: None,
+    define_own_property: None,
+    has_property: None,
+    get_property: None,
+    set_property: None,
+    get_prototype: None,
+    set_prototype: None,
+    is_extensible: None,
+    prevent_extensions: None,
+};
+// QuickJS's tagged integer atoms (quickjs.c JS_ATOM_TAG_INT): array indices
+// below 2^31 are atoms with this bit set.
+const ATOM_TAG_INT: JSAtom = 1 << 31;
+// HTML WindowProxy [[GetOwnProperty]] step 2 (Blink V8Window's indexed
+// property descriptor callback): an index that names a child browsing
+// context is a configurable, enumerable, non-writable data property whose
+// value is that context's WindowProxy. QuickJS asks only after the own shape
+// missed, so this is the global's own property ahead of its prototype chain.
+unsafe fn global_get_own_property(
+    ctx: *mut JSContext,
+    desc: *mut JSPropertyDescriptor,
+    obj: JSValueConst,
+    atom: JSAtom,
+) -> i32 {
+    // Every ordinary global binding that missed the own shape (an
+    // undeclared global read, a prototype member) declines here.
+    if atom & ATOM_TAG_INT == 0 {
+        return 0;
+    }
+    let index = atom & !ATOM_TAG_INT;
+    let key = JS_VALUE_GET_PTR(obj) as usize;
+    let Some(interceptor) =
+        GLOBAL_INDEXED_INTERCEPTORS.with(|interceptors| interceptors.borrow().get(&key).cloned())
+    else {
+        return 0;
+    };
+    if JS_GetContextOpaque(ctx).is_null() {
+        return 0;
+    }
+    let mut context = Context::borrowed(ctx);
+    match interceptor.get(&mut context, index) {
+        Ok(Some(value)) => match value.checked(&mut context) {
+            Ok(raw) => {
+                if !desc.is_null() {
+                    (*desc).flags = JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE;
+                    (*desc).value = JS_DupValue(ctx, raw);
+                    (*desc).getter = JS_UNDEFINED;
+                    (*desc).setter = JS_UNDEFINED;
+                }
+                1
+            }
+            Err(error) => {
+                throw_value(ctx, &mut context, error);
+                -1
+            }
+        },
+        Ok(None) => 0,
+        Err(error) => {
+            throw_value(ctx, &mut context, error);
+            -1
+        }
+    }
+}
 struct CallbackState {
     owner: Weak<EngineOwner>,
     functions: RefCell<Vec<Weak<Holder>>>,
@@ -553,6 +636,14 @@ struct EngineOwner {
 impl Drop for EngineOwner {
     fn drop(&mut self) {
         unsafe {
+            // The global's indexed interceptor dies with its context: a
+            // global another realm still holds answers no index (Blink's
+            // DOMWindow::AnonymousIndexedGetter without a frame).
+            let global = JS_GetGlobalObject(self.ctx);
+            let key = JS_VALUE_GET_PTR(global) as usize;
+            JS_FreeValue(self.ctx, global);
+            let _ = GLOBAL_INDEXED_INTERCEPTORS
+                .try_with(|interceptors| interceptors.borrow_mut().remove(&key));
             JS_SetContextOpaque(self.ctx, ptr::null_mut());
             let data = Box::from_raw(self.callbacks);
             for pending in data.pending_dynamic_imports.borrow_mut().drain(..) {
@@ -1203,6 +1294,11 @@ impl Context {
                 0,
                 "named properties host class"
             );
+            // Every context of this runtime has an exotic global object, so
+            // a Window realm can install its indexed property interceptor
+            // (`set_global_indexed_interceptor`); a global without one
+            // declines every lookup.
+            JS_SetGlobalObjectExoticMethods(rt, ptr::addr_of!(GLOBAL_OBJECT_EXOTIC));
             let slot = Rc::new(RefCell::new(None));
             let agent = Rc::new(AgentOwner {
                 rt,
@@ -2136,6 +2232,21 @@ impl Context {
             );
             self.accept(raw)
                 .map(|value| value.as_object().expect("named properties object").clone())
+        }
+    }
+    /// Install the indexed property interceptor of this context's global
+    /// object (V8 SetHandler(IndexedPropertyHandlerConfiguration) on the
+    /// global's instance template).
+    pub(super) fn set_global_indexed_interceptor(
+        &mut self,
+        interceptor: Rc<dyn IndexedPropertyInterceptor>,
+    ) {
+        unsafe {
+            let global = JS_GetGlobalObject(self.owner.ctx);
+            let key = JS_VALUE_GET_PTR(global) as usize;
+            JS_FreeValue(self.owner.ctx, global);
+            GLOBAL_INDEXED_INTERCEPTORS
+                .with(|interceptors| interceptors.borrow_mut().insert(key, interceptor));
         }
     }
     pub(super) fn new_traced_object(

@@ -689,10 +689,63 @@ pub(super) fn FrameReader(
         let Some(domain) = domain.upgrade() else {
             return match property {
                 FrameProperty::Parent | FrameProperty::Top => own(),
+                // DOMWindow::closed without a frame, length 0 and no
+                // indexed child (dom_window.cc:305-315, 462-472).
+                FrameProperty::Closed => HostResult {
+                    value: HostValue::Boolean(true),
+                    ..Default::default()
+                },
+                FrameProperty::Length => HostResult {
+                    value: HostValue::Number(0.0),
+                    ..Default::default()
+                },
+                FrameProperty::Child(_) => HostResult {
+                    handled: false,
+                    ..Default::default()
+                },
                 _ => null(),
             };
         };
         match property {
+            // DOMWindow::closed (dom_window.cc:305-309): window_is_closing_
+            // || !GetFrame() || !GetFrame()->GetPage(). The frame tree
+            // holds the frame while its Page lives, so a Window whose frame
+            // left the tree is closed. Rechrom keeps no window_is_closing_
+            // state (window.close() on a script-opened context is the
+            // embedding's).
+            FrameProperty::Closed => {
+                return HostResult {
+                    value: HostValue::Boolean(domain.FrameOrMain(frame).is_none()),
+                    ..Default::default()
+                };
+            }
+            // DOMWindow::length (dom_window.cc:311-315):
+            // Tree().ScopedChildCount().
+            FrameProperty::Length => {
+                return HostResult {
+                    value: HostValue::Number(domain.Children(frame).len() as f64),
+                    ..Default::default()
+                };
+            }
+            // DOMWindow::openerForBindings / opener (dom_window.cc:347-362):
+            // Frame::Opener()'s Window. The native FrameTree has no opener
+            // Frame owner (auxiliary contexts stay with the embedding, as
+            // for the cross-origin WindowProxy's opener), so it is null.
+            FrameProperty::Opener => return null(),
+            // DOMWindow::AnonymousIndexedGetter (dom_window.cc:462-472):
+            // Tree().ScopedChild(index)'s Window as this Window sees it
+            // (`WindowValueFor`: its own global when same-origin, else its
+            // WindowProxy); past the last child the global has no such
+            // property.
+            FrameProperty::Child(index) => {
+                return match domain.Children(frame).get(index as usize) {
+                    Some(child) => WindowValueFor(child, &document, host),
+                    None => HostResult {
+                        handled: false,
+                        ..Default::default()
+                    },
+                };
+            }
             // DOMWindow::parent (dom_window.cc:408-417): the parent frame's
             // Window, or this Window for a frame without a parent.
             FrameProperty::Parent => {
