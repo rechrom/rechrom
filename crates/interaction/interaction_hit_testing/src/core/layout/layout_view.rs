@@ -96,15 +96,7 @@ pub fn HitTestNoLifecycleUpdate<'r>(
     }
     let hit_layer = source.LayerHitTest(location, result, &area)?;
     if let Some(scrollbar) = result.GetScrollbar().cloned() {
-        result.SetInnerNode(None);
-        result.SetURLElement(None);
-        if let Some(node) = source.ScrollbarNode(&scrollbar)? {
-            result.SetURLElement(crate::core::dom::node_hit_test::EnclosingLinkEventParentOrSelf(
-                &node.document,
-                node.node,
-            ));
-            result.SetInnerNode(Some(node));
-        }
+        SetScrollbarOwnerAsInnerNode(result, source.ScrollbarNode(&scrollbar)?);
     }
     if hit_layer {
         state
@@ -113,4 +105,23 @@ pub fn HitTestNoLifecycleUpdate<'r>(
             .AddCachedResult(location, result, dom_tree_version);
     }
     Ok(hit_layer)
+}
+
+// Source: layout_view.cc:160-231, the scrollbar step of
+// HitTestNoLifecycleUpdate: a hit on a scrollbar targets the scrollbar's
+// owner node (the <html> element for the LayoutView's own scrollbars), never
+// a node below it. `owner` is ResidentQueryServices::ScrollbarNode.
+pub fn SetScrollbarOwnerAsInnerNode(
+    result: &mut HitTestResult<'_, ()>,
+    owner: Option<super::hit_test_result::HitTestNode>,
+) {
+    result.SetInnerNode(None);
+    result.SetURLElement(None);
+    if let Some(node) = owner {
+        result.SetURLElement(crate::core::dom::node_hit_test::EnclosingLinkEventParentOrSelf(
+            &node.document,
+            node.node,
+        ));
+        result.SetInnerNode(Some(node));
+    }
 }

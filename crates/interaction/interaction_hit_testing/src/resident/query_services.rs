@@ -262,6 +262,36 @@ impl ResidentQueryServices<'_> {
         let node = self.nodes.DocumentElement()?;
         Some(HitTestNode::ForNode(self.nodes.Context(), node, None))
     }
+    /// The node LayoutView::HitTestNoLifecycleUpdate names for a scrollbar
+    /// hit (layout_view.cc:160-231): Scrollbar::GetScrollableArea()->
+    /// GetLayoutBox()->GetNode(), with a Document node replaced by its
+    /// documentElement. None is a real ownerless scrollbar.
+    pub fn ScrollbarNode(
+        &self,
+        scrollbar: &crate::core::layout::hit_test_result::ScrollbarRef,
+    ) -> Option<HitTestNode> {
+        let owner = scrollbar.Owner();
+        let scrollbar = unsafe { owner.Get().as_ref() }?;
+        let area = unsafe { scrollbar.ScrollableArea().as_ref() }?;
+        let box_ = unsafe { area.GetLayoutBox().as_ref() }?;
+        // LayoutView::GetNode() is the Document (layout_view.cc constructs
+        // it over the Document), so its scrollbars name the documentElement.
+        if box_.IsLayoutView() {
+            return self.DocumentElement();
+        }
+        // Scrollbar::GetLayoutBox()->GetNode(): the real node_.
+        let node = box_.DOMNodeHandle()?;
+        let is_document = self
+            .nodes
+            .Context()
+            .Read(node, |document, index| document.LiveNodeAt(index).IsDocumentNode())
+            .unwrap_or(false);
+        if is_document {
+            self.DocumentElement()
+        } else {
+            self.ResolveLayoutObject(box_)
+        }
+    }
     pub fn ObjectBoundingBox(&self, cursor: PaintFragmentCursor<'_>) -> gfx::RectF {
         self.Reject(ResidentQueryError::Native(
             NativeHitTestRequiredPort::Special(

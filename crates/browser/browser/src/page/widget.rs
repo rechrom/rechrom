@@ -288,6 +288,18 @@ impl LayerTreeView {
                     .get()
                     .expect("created main compositor half"),
             });
+            // WidgetBase::UpdateVisualProperties (widget_base.cc:564-566):
+            // LayerTreeHost::SetVisualDeviceViewportSize(ScaleToCeiledSize(
+            // visible_viewport_size_device_px, device_scale_factor)). The
+            // widget's visible viewport is its whole device-pixel size (no
+            // virtual keyboard occludes it). cc reads it to resolve page
+            // deltas (input_handler.cc:1785-1813): left at 0x0 a scrollbar
+            // track press paged by 1px.
+            let dsf = viewport.device_scale_factor;
+            layerize.Apply(LayerizeMutation::SetVisualDeviceViewportSize(CompositorSize::new(
+                (viewport.size.width() as f32 * dsf).ceil() as i32,
+                (viewport.size.height() as f32 * dsf).ceil() as i32,
+            )));
             layerize.Apply(LayerizeMutation::SetPageScaleFactorAndLimits {
                 page_scale_factor: viewport.page_scale_factor,
                 min_page_scale_factor: viewport.min_page_scale_factor,
@@ -1637,11 +1649,14 @@ impl Page {
         let compositor_demand = !self.state.widget.IsExternal()
             && self.HasPresentedFrame()
             && self.state.widget.PresenterNeedsBeginFrames();
+        // A dirty hover state is no demand of its own: MouseEventManager::
+        // MarkHoverStateDirty only sets the bit (mouse_event_manager.cc:
+        // 432-435) and the next BeginMainFrame that something else requests
+        // recomputes it (web_frame_widget_impl.cc:3050-3055).
         let demand = compositor_demand
             || (self.IsRenderingReady()
                 && (self.MainThreadEventQueue().NeedsBeginFrame()
                     || self.state.widget.NeedsBeginMainFrame()
-                    || self.HoverUpdatePending()
                     || (self.MainWindow().is_some()
                         && self.state.HasPendingScrollEvents())))
             || self.state.animation_begin_frame_requested.get()
@@ -1691,14 +1706,6 @@ impl Page {
                 .interaction_engine
                 .MayUpdateHoverWhenContentUnderMouseChanged(self.state.FrameTree().root);
         }
-    }
-
-    /// The local root's MouseEventManager has a dirty hover state and a
-    /// known mouse position: the next BeginMainFrame recomputes hover.
-    fn HoverUpdatePending(&self) -> bool {
-        let root = self.state.FrameTree().root;
-        let engine = &self.state.interaction_engine;
-        engine.HoverStateDirty(root) && engine.LastKnownMousePosition(root).is_some()
     }
 
     /// Ends a widget call made with `&mut Page`.

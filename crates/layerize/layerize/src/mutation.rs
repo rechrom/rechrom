@@ -39,6 +39,11 @@ pub enum LayerizeMutation<'a> {
         device_scale_factor: f32,
         local_surface_id_from_parent: LocalSurfaceId,
     },
+    /// WidgetBase::UpdateVisualProperties
+    /// (platform/widget/widget_base.cc:564-566) ->
+    /// LayerTreeHost::SetVisualDeviceViewportSize (layer_tree_host.cc:
+    /// 1543-1551).
+    SetVisualDeviceViewportSize(crate::commit::geometry::Size),
     /// WebFrameWidgetImpl::SetPageScaleStateAndLimits
     /// (core/frame/web_frame_widget_impl.cc:5362-5368) ->
     /// LayerTreeHost::SetPageScaleFactorAndLimits (layer_tree_host.cc:

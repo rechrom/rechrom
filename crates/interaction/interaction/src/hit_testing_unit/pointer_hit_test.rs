@@ -148,6 +148,17 @@ impl PreparedPointerHitTest<'_> {
             &mut result,
             &area,
         );
+        // EventHandler::HitTestResultAtLocation runs
+        // LayoutView::HitTestNoLifecycleUpdate (event_handler.cc:444-447,
+        // layout_view.cc:160-231), whose scrollbar step names the scrollbar's
+        // owner as the inner node: a press on the root scrollbar targets
+        // <html>, so DOM pointer and mouse events still dispatch.
+        if let Some(scrollbar) = result.GetScrollbar().cloned() {
+            interaction_hit_testing::core::layout::layout_view::SetScrollbarOwnerAsInnerNode(
+                &mut result,
+                services.ScrollbarNode(&scrollbar),
+            );
+        }
         if let Some(error) = services.QueryError() {
             return Err(error);
         }
