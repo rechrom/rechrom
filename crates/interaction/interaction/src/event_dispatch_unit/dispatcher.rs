@@ -159,9 +159,6 @@ pub(crate) use interaction_event_dispatch::core::{
         BoundaryAncestorChainSnapshot, BoundaryAncestorChainSnapshotRef, BoundaryEventDOM,
     },
 };
-pub(crate) use interaction_hit_testing::resident::point_queries::{
-    HitTest as ResidentWheelHitTest, ResidentFragmentSource,
-};
 pub(crate) use interaction_input::public::common::input::{
     web_mouse_event::WebMouseEvent, web_mouse_wheel_event::WebMouseWheelEvent,
     web_pointer_properties::PointF,
@@ -170,7 +167,6 @@ pub(crate) use interaction_scrolling::core::input::mouse_wheel_event_manager::{
     MouseWheelEventManager, WheelHitTestResult, WheelTargetQuery,
 };
 pub(crate) use layout::values::SelectionState;
-pub(crate) use layout::values::Offset;
 pub(crate) use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -229,15 +225,13 @@ impl MouseViewGeometry for PageMouseViewGeometry {
     }
 }
 
-/// Call-scoped projection of the current resident Layout result. The wheel
-/// manager retains only its canonical EventTarget between phases; hit-test
-/// geometry never escapes this synchronous transaction.
-struct PageWheelDocumentQuery<'scope, 'listener, 'frame, 'fragment> {
+/// The frame's Document and LayoutView as MouseWheelEventManager reads them
+/// for one wheel event. The manager retains only its canonical EventTarget
+/// between phases; hit-test geometry never escapes this synchronous
+/// transaction.
+struct PageWheelDocumentQuery<'scope, 'listener, 'frame> {
     dispatcher: &'scope EventDispatcher<'listener, 'frame>,
-    /// The resident fragments the local root's input lends; a child frame's
-    /// wheel input hit tests its own LayoutView through its FrameHost.
-    fragments: Option<ResidentFragmentSource<'fragment>>,
-    error: Cell<Option<interaction_hit_testing::resident::ResidentCursorGeometryError>>,
+    error: Cell<Option<crate::hit_testing_unit::pointer_hit_test::PointerGeometryError>>,
 }
 
 /// One routing request of a frame's MouseWheelEventManager to the child
@@ -257,7 +251,7 @@ pub(crate) type SubframeWheelRouting<'a> = dyn Fn(
         interaction_event_dispatch::public::platform::web_input_event_result::WebInputEventResult,
     > + 'a;
 
-impl PageWheelDocumentQuery<'_, '_, '_, '_> {
+impl PageWheelDocumentQuery<'_, '_, '_> {
     fn FrameGeometry(&self) -> Option<MouseFrameGeometryRef> {
         self.dispatcher.units.event_handling.mouse_frame_geometry.borrow().clone()
     }
@@ -265,7 +259,7 @@ impl PageWheelDocumentQuery<'_, '_, '_, '_> {
 
 // The Document half of the wheel transaction (mouse_wheel_event_manager.cc:
 // 44,98,102-103,140-143).
-impl PageWheelDocumentQuery<'_, '_, '_, '_> {
+impl PageWheelDocumentQuery<'_, '_, '_> {
     fn HasLayoutView(&self) -> bool {
         self.FrameGeometry()
             .is_some_and(|geometry| geometry.HasFrameView())
@@ -289,96 +283,53 @@ impl PageWheelDocumentQuery<'_, '_, '_, '_> {
         false
     }
 
+    /// doc->GetLayoutView()->HitTest(location, result)
+    /// (mouse_wheel_event_manager.cc:139-143): LayoutView::HitTest of this
+    /// frame's own Document (its PrePaintClean lifecycle, then the
+    /// translated PaintLayer hit test, layout_view.cc:131-231), at the point
+    /// FindTargetNode converted into this frame (LocalFrameView::
+    /// ConvertFromRootFrame). The same entry serves the local root and a
+    /// child frame the wheel was routed to; the request has no
+    /// kAllowChildFrameContent, so the hit stays in this frame's Document.
     fn HitTest(
         &self,
         location: &interaction_hit_testing::core::layout::hit_test_location::HitTestLocation,
-        _request: &interaction_hit_testing::core::layout::hit_test_request::HitTestRequest<'_, (), ()>,
+        request: &interaction_hit_testing::core::layout::hit_test_request::HitTestRequest<'_, (), ()>,
     ) -> WheelHitTestResult {
-        let zoom = f64::from(
-            self.FrameGeometry()
-                .and_then(|geometry| geometry.LayoutZoomFactor())
-                .unwrap_or(1.0)
-                .max(f32::MIN_POSITIVE),
-        );
-        // FindTargetNode has already converted root-widget coordinates to
-        // native layout units. ResidentWheelHitTest's public boundary accepts
-        // CSS viewport units and applies the same layout zoom once.
-        let point = Offset {
-            x: location.Point().left.ToDouble() / zoom,
-            y: location.Point().top.ToDouble() / zoom,
-        };
-        let Some(fragments) = self.fragments else {
-            return self.HitTestFrameView(point);
-        };
-        let owner = self.dispatcher.document.borrow();
-        let document = owner.GetDocument();
-        let hit =
-            match ResidentWheelHitTest(document, fragments, point)
-            {
-                Ok(hit) => hit,
-                Err(error) => {
-                    self.error.set(Some(error));
-                    return WheelHitTestResult {
-                        inner_node: None,
-                        over_scrollbar: false,
-                    };
-                }
-            };
-        WheelHitTestResult {
-            // The resident hit test still reports a node id (seam until
-            // round B2); it always names a node of `document`.
-            inner_node: hit.as_ref().and_then(|hit| {
-                document
-                    .FindNodeById(hit.node_id)
-                    .map(|index| self.dispatcher.targets.Target(document.NodeHandle(index)))
-            }),
-            over_scrollbar: hit.as_ref().is_some_and(|hit| hit.overflow_controls),
-        }
-    }
-
-    /// A child frame's LayoutView::HitTest (mouse_wheel_event_manager.cc:
-    /// 140-143): the frame's PrePaintClean lifecycle, then the same resident
-    /// point query over the fragments its own view lends.
-    fn HitTestFrameView(&self, point: Offset) -> WheelHitTestResult {
+        use crate::hit_testing_unit::pointer_hit_test::PointerGeometryError;
         let none = WheelHitTestResult {
             inner_node: None,
             over_scrollbar: false,
         };
-        let Some(host) = self.dispatcher.units.frame_host.borrow().clone() else {
+        let Some(geometry) = self.dispatcher.units.PointerGeometry() else {
             return none;
         };
-        if host
-            .UpdateLifecycle(interaction_hit_testing::frame::LifecycleTarget::PrePaintClean)
-            .is_err()
-        {
-            return none;
-        }
-        let targets = &self.dispatcher.targets;
-        let read = host.ReadView(|view| {
-            let retained = view.LayoutResult()?;
-            let cursor = layout::result::PaintFragmentCursor::TryFromHandle(retained.Handle())?;
-            let document = view.dom.GetDocument();
-            let hit = ResidentWheelHitTest(
-                document,
-                ResidentFragmentSource::new(cursor, view.paths),
-                point,
-            );
-            Some(hit.map(|hit| WheelHitTestResult {
-                inner_node: hit.as_ref().and_then(|hit| {
-                    document
-                        .FindNodeById(hit.node_id)
-                        .map(|index| targets.Target(document.NodeHandle(index)))
-                }),
-                over_scrollbar: hit.as_ref().is_some_and(|hit| hit.overflow_controls),
-            }))
-        });
-        match read {
-            Ok(Some(Ok(result))) => result,
-            Ok(Some(Err(error))) => {
+        let hit = match geometry.HitTestInLocalFrame(location.clone(), request.GetType()) {
+            Ok(hit) => hit,
+            // A frame without its LayoutView or first layout hits nothing.
+            Err(PointerGeometryError::NoLayout | PointerGeometryError::Detached) => return none,
+            Err(error) => {
                 self.error.set(Some(error));
-                none
+                return none;
             }
-            Ok(None) | Err(_) => none,
+        };
+        // HitTestResult::InnerNode, a Node of this Document (the scrollbar
+        // step of LayoutView::HitTestNoLifecycleUpdate already named the
+        // scrollbar's owner).
+        let inner_node = hit.result.InnerNode().and_then(|node| {
+            let same_document = {
+                let owner = self.dispatcher.document.borrow();
+                node.ArenaId() == owner.GetDocument().ArenaId()
+            };
+            if same_document {
+                self.dispatcher.targets.LiveTarget(*node)
+            } else {
+                None
+            }
+        });
+        WheelHitTestResult {
+            inner_node,
+            over_scrollbar: hit.result.GetScrollbar().is_some(),
         }
     }
 }
@@ -403,14 +354,14 @@ impl PageWheelFrameView {
     }
 }
 
-struct PageWheelTargetQuery<'scope, 'listener, 'frame, 'fragment> {
-    document: PageWheelDocumentQuery<'scope, 'listener, 'frame, 'fragment>,
+struct PageWheelTargetQuery<'scope, 'listener, 'frame> {
+    document: PageWheelDocumentQuery<'scope, 'listener, 'frame>,
     view: PageWheelFrameView,
     subframes: &'scope SubframeWheelRouting<'scope>,
     result: Cell<Option<DispatchEventResult>>,
 }
 
-impl WheelTargetQuery for PageWheelTargetQuery<'_, '_, '_, '_> {
+impl WheelTargetQuery for PageWheelTargetQuery<'_, '_, '_> {
     fn HasLayoutView(&self) -> bool {
         self.document.HasLayoutView()
     }
@@ -1910,20 +1861,18 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         &self,
         manager: &MouseWheelEventManager<M>,
         event: &WebMouseWheelEvent,
-        fragments: Option<ResidentFragmentSource<'_>>,
         subframes: &SubframeWheelRouting<'_>,
     ) -> Result<
         (
             DispatchEventResult,
             interaction_event_dispatch::public::platform::web_input_event_result::WebInputEventResult,
         ),
-        interaction_hit_testing::resident::ResidentCursorGeometryError,
+        crate::hit_testing_unit::pointer_hit_test::PointerGeometryError,
     > {
         let frame_geometry = self.units.event_handling.mouse_frame_geometry.borrow().clone();
         let query = PageWheelTargetQuery {
             document: PageWheelDocumentQuery {
                 dispatcher: self,
-                fragments,
                 error: Cell::new(None),
             },
             view: PageWheelFrameView {

@@ -214,9 +214,6 @@ impl From<RequiredEventHandlerPort> for InteractionError {
 pub(crate) struct WheelInput<'scope> {
     dispatcher: EventDispatcher<'scope, 'scope>,
     routing: Rc<interaction_scrolling::core::input::event_handler::EventHandlerScrollRouting>,
-    /// The local root's resident fragment loan; None for a child frame,
-    /// whose MouseWheelEventManager hit tests its own LayoutView.
-    fragments: Option<InteractionFragmentSource<'scope>>,
     /// The input's turn, which binds a child LocalFrame's EventHandler.
     registry: std::rc::Weak<BindingRegistry<'scope>>,
     /// The frame's place in its Page's frame tree
@@ -241,7 +238,6 @@ impl WheelInput<'_> {
             .DispatchNativeWheelEventWithResult(
                 self.routing.GetMouseWheelEventManager(),
                 event,
-                self.fragments,
                 &|target, request| self.Subframe(target, request),
             )
             .map_err(|error| InteractionError::SourceInput(format!("{error:?}")))?;
@@ -471,16 +467,11 @@ impl<'scope> BindingRegistry<'scope> {
         // this input's turn (node.cc:3406-3437).
         let event_handler_turn: Weak<dyn EventHandlerTurn<'scope> + 'scope> = self.self_.clone();
         dispatcher.SetEventHandlerTurn(event_handler_turn);
-        // The input's fragment loan is the local root's; a child frame's
-        // wheel manager hit tests its own LayoutView.
+        // Each frame's wheel manager hit tests its own LayoutView
+        // (mouse_wheel_event_manager.cc:139-143).
         let wheel = Rc::new(WheelInput {
             dispatcher: dispatcher.clone(),
             routing,
-            fragments: if Rc::ptr_eq(identity, &local_root_identity) {
-                self.fragments
-            } else {
-                None
-            },
             registry: self.self_.clone(),
             domain: domain.clone(),
         });
