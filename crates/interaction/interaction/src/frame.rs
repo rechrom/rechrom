@@ -1277,8 +1277,8 @@ impl<'a> Interaction<'a> {
         )
     }
     /// LocalFrameView::ScrollableAreas, read from the frame's view
-    /// (ScrollingUnit's `FrameViewScrollableAreas`). Installed for the local
-    /// root's view only, as the embedding bound it before.
+    /// (ScrollingUnit's `FrameViewScrollableAreas`), installed for every
+    /// frame's view.
     fn SetFrameViewScrollableAreas(&self) {
         let areas: Rc<dyn crate::core::frame::local_frame_view::LocalFrameViewScrollableAreas> =
             Rc::new(crate::scrolling_unit::FrameViewScrollableAreas {
@@ -1295,15 +1295,15 @@ impl<'a> Interaction<'a> {
     }
     /// The frame's identity and FrameHost (LocalFrame / LocalFrameView).
     pub(crate) fn SetFrameHost(&self, host: crate::frame_host::FrameHostBinding) {
-        let local_root =
-            interaction_hit_testing::frame::FrameHost::Root(&*host.host) == host.frame;
         // LocalFrame::View() for the frame's editing owners (the positions a
         // hit node hands on).
         self.units.editing.BindFrameHost(host.clone());
         *self.units.frame_host.borrow_mut() = Some(host);
-        if local_root {
-            self.SetFrameViewScrollableAreas();
-        }
+        // Every LocalFrameView owns its scrollable_areas_
+        // (local_frame_view.h), and GestureManager::HandleGestureTapDown
+        // cancels the animations of the frame whose EventHandler takes the
+        // gesture (gesture_manager.cc:216-224), a child frame's included.
+        self.SetFrameViewScrollableAreas();
     }
     /// The frame's ChromeClient, LocalFrameClient and FrameScheduler.
     pub(crate) fn SetFrameClients(&self, clients: crate::frame_host::FrameClients) {
