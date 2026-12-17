@@ -100,6 +100,9 @@ fn main() {
                 // NavigatorUA (navigator_ua.idl): the Window-owned
                 // NAVIGATOR_UA_DATA object.
                 "userAgentData",
+                // NavigatorClipboard (navigator_clipboard.idl): the
+                // Window-owned CLIPBOARD object.
+                "clipboard",
             ],
             // NavigatorGPU (navigator_gpu.idl): the facade answers the
             // Window store's GPU (webapi_webgpu). NavigatorBeacon
@@ -115,6 +118,15 @@ fn main() {
             interface: "NavigatorUAData",
             native: &["brands", "mobile", "platform", "getHighEntropyValues", "toJSON"],
             host: &[],
+        },
+        // clipboard.idl: the Window-owned CLIPBOARD object (Navigator's
+        // Clipboard supplement). readText / writeText ([CallWith=ScriptState])
+        // are host members the facade runs over the frame's SystemClipboard
+        // (`dom_bindings::async_clipboard`, ClipboardPromise).
+        Binding {
+            interface: "Clipboard",
+            native: &[],
+            host: &["readText", "writeText"],
         },
         Binding {
             interface: "PluginArray",

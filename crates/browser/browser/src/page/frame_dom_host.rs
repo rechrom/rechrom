@@ -92,6 +92,12 @@ pub(super) fn FrameWindowDOMHost(
             domain.clone(),
             doc.document.clone(),
         )),
+        // navigator.clipboard: the frame's SystemClipboard and clipboard
+        // permission (LocalFrame::GetSystemClipboard, its
+        // ContentSettingsClient).
+        system_clipboard: Some(Rc::new(FrameSystemClipboard {
+            document: Rc::downgrade(&doc),
+        })),
         event_clock: Some(event_clock),
         cssom_document: doc.Resources().map(|resources| {
             (
@@ -475,6 +481,58 @@ fn ScrollBehaviorFor(value: &str) -> layout_style::style::scroll_enums::mojom::b
         "smooth" => ScrollBehavior::kSmooth,
         "instant" => ScrollBehavior::kInstant,
         _ => ScrollBehavior::kAuto,
+    }
+}
+
+/// The async Clipboard API's view of one frame (`webapi::dom_bindings::
+/// SystemClipboardHost`): LocalFrame::GetSystemClipboard is the frame's
+/// WebLocalFrameClient clipboard (the host's for the main frame), and the
+/// permission is the frame's ContentSettingsClient clipboard setting.
+struct FrameSystemClipboard {
+    document: Weak<FrameDocument>,
+}
+
+impl FrameSystemClipboard {
+    fn Client(&self) -> Option<Rc<RefCell<dyn WebLocalFrameClient>>> {
+        Some(self.document.upgrade()?.Frame()?.WebClient())
+    }
+}
+
+impl webapi::dom_bindings::SystemClipboardHost for FrameSystemClipboard {
+    /// ClipboardPromise::ValidatePreconditions (clipboard_promise.cc:
+    /// 710-783): ContentSettingsClient::AllowReadFromClipboard /
+    /// AllowWriteToClipboard grant it. Otherwise the permission service
+    /// decides; Chrome's ClipboardPermissionContext grants a sanitized write
+    /// made with a user gesture and has no prompt to grant anything else
+    /// here, so those are denied.
+    fn PermissionGranted(&self, write: bool, has_transient_user_activation: bool) -> bool {
+        let Some(client) = self.Client() else {
+            return false;
+        };
+        let policy = client.borrow().ClipboardAccessPolicy();
+        if write {
+            policy.allow_write || has_transient_user_activation
+        } else {
+            policy.allow_read
+        }
+    }
+    /// SystemClipboard::ReadPlainText(kStandard).
+    fn ReadPlainText(&self) -> Option<String> {
+        let client = self.Client()?;
+        let snapshot = client.borrow().ReadClipboard().ok()?;
+        Some(snapshot.plain_text)
+    }
+    /// SystemClipboard::WritePlainText + CommitWrite.
+    fn WritePlainText(&self, text: &str) -> bool {
+        let Some(client) = self.Client() else {
+            return false;
+        };
+        let snapshot = interaction::embedder::editing::PrimaryClipboardSnapshot {
+            plain_text: text.to_owned(),
+            ..Default::default()
+        };
+        let written = client.borrow().WriteClipboard(&snapshot).is_ok();
+        written
     }
 }
 

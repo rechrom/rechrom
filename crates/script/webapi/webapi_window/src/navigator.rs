@@ -115,6 +115,14 @@ impl NavigatorImpl for NavigatorBinding<'_> {
             id: crate::window_objects::NAVIGATOR_UA_DATA,
         })
     }
+    // NavigatorClipboard::clipboard (modules/clipboard/navigator_clipboard.cc):
+    // the Navigator's one Clipboard supplement ([SameObject]), the
+    // Window-owned CLIPBOARD object.
+    fn clipboard(&self) -> IDLResult<HostObjectRef> {
+        Ok(HostObjectRef {
+            id: crate::window_objects::CLIPBOARD,
+        })
+    }
 }
 
 /// `navigator.plugins` / `navigator.mimeTypes`: always empty.

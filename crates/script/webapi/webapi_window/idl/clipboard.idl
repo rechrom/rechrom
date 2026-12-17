@@ -1,0 +1,38 @@
+// Copyright 2017 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+// Rechrom: copied from Chromium third_party/blink/renderer/modules/clipboard/
+// clipboard.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15. It lives in the
+// window area because Navigator (its only way in, navigator_clipboard.idl)
+// does. readText / writeText are host members the facade runs over the
+// frame's SystemClipboard (`dom_bindings::async_clipboard`,
+// ClipboardPromise). webidl_codegen adaptation: ClipboardItem is not bound,
+// so read() / write() and ClipboardReadOptions are commented out; the
+// clipboardchange event (onclipboardchange) is not dispatched by Rechrom and
+// is commented out too. The original lines:
+//   dictionary ClipboardReadOptions {
+//     [RuntimeEnabled=SelectiveClipboardFormatRead] sequence<DOMString>? types;
+//     sequence<DOMString> unsanitized;
+//   };
+//   [MeasureAs=AsyncClipboardAPIRead, CallWith=ScriptState, RaisesException] Promise<sequence<ClipboardItem>> read();
+//   [MeasureAs=AsyncClipboardAPIUnsanitizedRead, CallWith=ScriptState, RaisesException] Promise<sequence<ClipboardItem>> read(ClipboardReadOptions options);
+//   [MeasureAs=AsyncClipboardAPIWrite, CallWith=ScriptState, RaisesException] Promise<undefined> write(sequence<ClipboardItem> data);
+//   attribute EventHandler onclipboardchange;
+
+// https://w3c.github.io/clipboard-apis/#clipboard-interface
+
+[
+    SecureContext,
+    Exposed=Window
+] interface Clipboard : EventTarget {
+    [MeasureAs=AsyncClipboardAPIReadText,
+     CallWith=ScriptState,
+     RaisesException
+    ] Promise<DOMString> readText();
+
+    [MeasureAs=AsyncClipboardAPIWriteText,
+     CallWith=ScriptState,
+     RaisesException
+    ] Promise<undefined> writeText(DOMString data);
+};

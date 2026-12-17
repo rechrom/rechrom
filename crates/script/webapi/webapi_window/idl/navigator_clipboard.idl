@@ -1,0 +1,18 @@
+// Copyright 2017 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+// Rechrom: copied from Chromium third_party/blink/renderer/modules/clipboard/
+// navigator_clipboard.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15. It
+// lives in the window area because Navigator does. `clipboard` is native:
+// the Window-owned CLIPBOARD object ([SameObject], NavigatorClipboard::
+// clipboard's one Clipboard supplement). [SecureContext] is generator
+// metadata, as for navigator.gpu.
+
+// https://w3c.github.io/clipboard-apis/#navigator-interface
+
+[
+  ImplementedAs=Clipboard
+] partial interface Navigator {
+  [SecureContext, SameObject] readonly attribute Clipboard clipboard;
+};

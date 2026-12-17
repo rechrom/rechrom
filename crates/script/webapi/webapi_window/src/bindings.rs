@@ -23,17 +23,18 @@ use interaction::navigation::History;
 use interaction::script::ScriptInvocation;
 use crate::navigator::{EmptyPluginArray, NavigatorBinding, ScreenBinding};
 use crate::window_objects::{
-    CRYPTO, LOCATION, MIME_TYPES, NAVIGATOR, NAVIGATOR_UA_DATA, PERFORMANCE_NAVIGATION,
-    PERFORMANCE_TIMING, PLUGINS, SCREEN,
+    CLIPBOARD, CRYPTO, LOCATION, MIME_TYPES, NAVIGATOR, NAVIGATOR_UA_DATA,
+    PERFORMANCE_NAVIGATION, PERFORMANCE_TIMING, PLUGINS, SCREEN,
 };
 
 pub use crate::idl::{BOOTSTRAP_SOURCE, INTERFACES};
 
 /// The Window-owned objects that are receivers of generated interfaces.
-pub const GENERATED_RECEIVERS: [HostObjectId; 9] = [
+pub const GENERATED_RECEIVERS: [HostObjectId; 10] = [
     LOCATION,
     NAVIGATOR,
     NAVIGATOR_UA_DATA,
+    CLIPBOARD,
     SCREEN,
     PLUGINS,
     MIME_TYPES,
@@ -48,6 +49,7 @@ pub fn InterfaceOf(receiver: HostObjectId) -> Option<&'static str> {
         LOCATION => "Location",
         NAVIGATOR => "Navigator",
         NAVIGATOR_UA_DATA => "NavigatorUAData",
+        CLIPBOARD => "Clipboard",
         SCREEN => "Screen",
         PLUGINS => "PluginArray",
         MIME_TYPES => "MimeTypeArray",
