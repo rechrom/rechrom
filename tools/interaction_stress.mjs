@@ -231,8 +231,10 @@ const PAGE_LIB = String.raw`
       let e = n;
       while (e) {
         if (goodId(e)) { parts.unshift("#" + e.id); break; }
+        // nth-of-type: an extra sibling of another tag in one browser (an
+        // injected banner, a clipboard helper) does not re-key the element.
         let i = 1;
-        for (let s = e.previousElementSibling; s; s = s.previousElementSibling) i++;
+        for (let s = e.previousElementSibling; s; s = s.previousElementSibling) if (s.localName === e.localName) i++;
         parts.unshift(e.parentNode && e.parentNode.nodeType === 1 ? e.localName + ":" + i : e.localName);
         e = e.parentElement;
       }
