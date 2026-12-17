@@ -14,6 +14,7 @@ mod browser_host;
 mod chrome;
 mod crash_report;
 mod cursor_screen_info;
+mod devtools_drag;
 mod devtools_host;
 mod devtools_window;
 mod display;

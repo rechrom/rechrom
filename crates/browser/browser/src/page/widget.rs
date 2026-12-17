@@ -595,6 +595,12 @@ pub(super) struct WebFrameWidget {
     // (WebFrameWidgetImpl::SetFocus -> WebViewImpl::SetPageFocus); until
     // then the Page counts as active and focused.
     focus_published: Cell<bool>,
+    // WebFrameWidgetImpl::doing_drag_and_drop_ (web_frame_widget_impl.h):
+    // set by StartDragging once the host runs a drag session, cleared by
+    // DragSourceSystemDragEnded; while set, HandleInputEvent ignores input
+    // except PointerCancel and GestureLongPress (web_frame_widget_impl.cc:
+    // 3473-3479).
+    doing_drag_and_drop: Cell<bool>,
 }
 
 impl WebFrameWidget {
@@ -619,7 +625,20 @@ impl WebFrameWidget {
             wheel_scroll_active: Cell::new(false),
             scroll_finished_hover_dirty: Cell::new(false),
             focus_published: Cell::new(false),
+            doing_drag_and_drop: Cell::new(false),
         }
+    }
+
+    /// WebFrameWidgetImpl::doing_drag_and_drop_.
+    pub(super) fn DoingDragAndDrop(&self) -> bool {
+        self.doing_drag_and_drop.get()
+    }
+
+    /// WebFrameWidgetImpl::StartDragging sets doing_drag_and_drop_
+    /// (web_frame_widget_impl.cc:1482); DragSourceSystemDragEnded clears it
+    /// (:787-791).
+    pub(super) fn SetDoingDragAndDrop(&self, doing: bool) {
+        self.doing_drag_and_drop.set(doing);
     }
 
     /// Whether the host has applied the widget's activation yet.

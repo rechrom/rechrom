@@ -71,6 +71,12 @@ impl interaction::embedder::frame::doors::ChromeClient for ChromeClientImpl {
             return SystemDragSupport::Unsupported;
         };
         let result = page.view_client.borrow().StartSystemDrag(request);
+        // WebFrameWidgetImpl::StartDragging (web_frame_widget_impl.cc:
+        // 1476-1486) marks the widget as dragging; a host without a drag
+        // session ends it at once (DragSourceSystemDragEnded), which the
+        // DragController sees as Unsupported.
+        page.widget
+            .SetDoingDragAndDrop(result == SystemDragSupport::Supported);
         result
     }
     /// ChromeClientImpl::CanTakeFocus (chrome_client_impl.cc:343-349): outside
