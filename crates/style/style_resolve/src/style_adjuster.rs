@@ -101,6 +101,35 @@ pub fn AdjustOverflow(builder: &mut ComputedStyleBuilder) {
     }
 }
 
+/// cpp: style_adjuster.cc:548-679 StyleAdjuster::AdjustStyleForHTMLElement,
+/// called from AdjustComputedStyle (style_adjuster.cc:1143-1148) for an HTML
+/// element that is displayed or needs a layout object. The caller passes the
+/// element's ElementType.
+/// Only the kHTMLTextAreaElement case is translated; the other cases
+/// (image collapse, table text-align, frame/frameset, fenced frame zoom,
+/// legend blockification, marquee clip, plug-in compositing, secondary
+/// body, br/wbr, meter/progress, ...) are not translated yet.
+pub fn AdjustStyleForHTMLElement(builder: &mut ComputedStyleBuilder, element_type: ElementType) {
+    use style_values::{EDisplay, EOverflow};
+    match element_type {
+        // cpp: style_adjuster.cc:608-622.
+        ElementType::kHTMLTextAreaElement => {
+            // Textarea considers overflow visible as auto.
+            if builder.OverflowX() == EOverflow::kVisible {
+                builder.SetOverflowX(EOverflow::kAuto);
+            }
+            if builder.OverflowY() == EOverflow::kVisible {
+                builder.SetOverflowY(EOverflow::kAuto);
+            }
+            // See https://drafts.csswg.org/css-display/#unbox-html
+            if builder.Display() == EDisplay::kContents {
+                builder.SetDisplay(EDisplay::kNone);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// cpp: style_adjuster.cc:410-431. TextControlInnerEditorElement's custom
 /// style calls the editing-only adjustment after installing its user-modify
 /// value, independently of the resolver's full element adjustment.

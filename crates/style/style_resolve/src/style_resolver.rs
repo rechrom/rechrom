@@ -1921,6 +1921,19 @@ impl<'d> StyleResolver<'d> {
             self.unsupported("base:missing-layout-parent-for-adjustment");
             return;
         };
+        // style_adjuster.cc:1143-1148: an HTML element that is displayed (or
+        // needs a layout object) gets its element-type adjustment first.
+        // Element::LayoutObjectIsNeeded is false for display:none.
+        if let Some(element) = element_if_not_pseudo {
+            if state.builder.Display() != EDisplay::kNone
+                && self.document.Node(element).IsElement("textarea", DOMNamespace::kHTML)
+            {
+                crate::style_adjuster::AdjustStyleForHTMLElement(
+                    &mut state.builder,
+                    ElementType::kHTMLTextAreaElement,
+                );
+            }
+        }
         AdjustComputedDisplayForLayout(
             &mut state.builder,
             StyleRef(&parent),
