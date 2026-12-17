@@ -199,6 +199,17 @@ export class RechromDriver {
     await this.api("Input.dispatchWheel", { ...p, delta_x: dx, delta_y: dy, phase: "began" });
     await this.api("Input.dispatchWheel", { ...p, delta_x: 0, delta_y: 0, phase: "ended" });
   }
+  // CDP-shaped Input.dispatchTouchEvent (page coordinates, as mouse input):
+  // type touchStart|touchMove|touchEnd|touchCancel; touchEnd/touchCancel take
+  // an empty point list. Builds without it fail with an unknown-method error.
+  async touch(type, points = []) {
+    const touchPoints = points.map((p, i) => ({ x: Math.max(0, p.x), y: Math.max(0, p.y), id: p.id ?? i,
+      radiusX: p.radiusX ?? 1, radiusY: p.radiusY ?? 1, force: p.force ?? 1 }));
+    await this.api("Input.dispatchTouchEvent", { type, touchPoints });
+  }
+  // Rechrom has no touch emulation switch; its environment (maxTouchPoints,
+  // pointer media) is whatever the embedding reports and is probed instead.
+  async setTouchEmulation() {}
   async screenshot() {
     const r = await this.api("Page.captureScreenshot", {});
     return Buffer.from(r.data, "base64");
@@ -400,6 +411,17 @@ export class EdgeDriver {
   async insertText(text) { await this.send("Input.insertText", { text }); }
   async wheel(x, y, dx, dy) {
     await this.send("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: dx, deltaY: dy });
+  }
+  async touch(type, points = []) {
+    const touchPoints = points.map((p, i) => ({ x: p.x, y: p.y, id: p.id ?? i,
+      radiusX: p.radiusX ?? 1, radiusY: p.radiusY ?? 1, force: p.force ?? 1 }));
+    await this.send("Input.dispatchTouchEvent", { type, touchPoints });
+  }
+  // Emulation.setTouchEmulationEnabled changes what the page sees
+  // (navigator.maxTouchPoints, 'ontouchstart' in window, pointer/hover media
+  // queries), so callers enable it only for touch runs and reload afterwards.
+  async setTouchEmulation(enabled, maxTouchPoints = 5) {
+    await this.send("Emulation.setTouchEmulationEnabled", enabled ? { enabled: true, maxTouchPoints } : { enabled: false });
   }
   async screenshot() {
     const r = await this.send("Page.captureScreenshot", { format: "png", fromSurface: true, captureBeyondViewport: false });

@@ -1,0 +1,36 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>stress: editing, labels, disabled and inert</title>
+<!-- contenteditable with inline formatting, labels wrapping and for= inputs,
+     disabled and inert controls, a readonly input and a textarea. -->
+<style>
+  body { margin: 16px; font: 15px Arial, sans-serif; }
+  * { caret-color: transparent; }
+  #ed { border: 1px solid #779; padding: 8px; width: 520px; min-height: 60px; }
+  #ed2 { border: 1px dashed #977; padding: 8px; width: 300px; }
+  fieldset { margin: 12px 0; }
+  #inert-box { opacity: .7; }
+</style>
+<h1>Editing</h1>
+<div id="ed" contenteditable="true">Plain text, <b>bold words</b>, <i>italic part</i> and <a href="https://example.com/">a link</a> inside <span style="font-size:22px">big text</span>.</div>
+<p>Plain editable without id:</p>
+<div contenteditable="true" style="border:1px solid #aaa;padding:6px;width:300px">second editable region</div>
+<div id="ed2" contenteditable="plaintext-only">plaintext only editable</div>
+<fieldset>
+  <legend>Labels</legend>
+  <label id="wrap-label">Wrapping label <input type="text" id="wrapped" placeholder="wrapped"></label><br>
+  <label for="for-input" id="for-label">Label for input</label> <input type="text" id="for-input"><br>
+  <label id="check-label"><input type="checkbox" id="labelled-check"> Labelled checkbox</label><br>
+  <label for="radio-b">Radio B label</label>
+  <input type="radio" name="r" id="radio-a" aria-label="Radio A"> <input type="radio" name="r" id="radio-b">
+</fieldset>
+<fieldset>
+  <legend>Disabled and inert</legend>
+  <button id="disabled-btn" disabled>Disabled button</button>
+  <input id="disabled-input" disabled value="disabled">
+  <input id="readonly-input" readonly value="readonly text here">
+  <div id="inert-box" inert><button id="inert-btn">Inert button</button> <input id="inert-input" placeholder="inert input"></div>
+  <fieldset disabled><legend>Disabled fieldset</legend><button id="fs-btn">In disabled fieldset</button><input id="fs-input" placeholder="fieldset input"></fieldset>
+</fieldset>
+<textarea id="ta" rows="4" cols="50">textarea first line
+second line here</textarea>

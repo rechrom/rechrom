@@ -1,0 +1,37 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>stress: long form</title>
+<!-- A long form with every input type, a submit and reset button (the
+     recorder blocks submission), a textarea and a select, spread over
+     several viewports. -->
+<style>
+  body { margin: 16px; font: 15px Arial, sans-serif; }
+  * { caret-color: transparent; }
+  form > div { margin: 22px 0; }
+  label { display: inline-block; width: 140px; }
+</style>
+<h1>Every input type</h1>
+<form id="f" action="https://example.com/submit" method="post">
+  <div><label for="t-text">text</label><input type="text" id="t-text" name="text"></div>
+  <div><label for="t-search">search</label><input type="search" id="t-search" name="search"></div>
+  <div><label for="t-email">email</label><input type="email" id="t-email" name="email"></div>
+  <div><label for="t-url">url</label><input type="url" id="t-url" name="url"></div>
+  <div><label for="t-tel">tel</label><input type="tel" id="t-tel" name="tel"></div>
+  <div><label for="t-password">password</label><input type="password" id="t-password" name="password"></div>
+  <div><label for="t-number">number</label><input type="number" id="t-number" name="number" min="0" max="20" value="5"></div>
+  <div><label for="t-range">range</label><input type="range" id="t-range" name="range" min="0" max="100" value="30"></div>
+  <div><label for="t-date">date</label><input type="date" id="t-date" name="date"></div>
+  <div><label for="t-time">time</label><input type="time" id="t-time" name="time"></div>
+  <div><label for="t-color">color</label><input type="color" id="t-color" name="color" value="#3366cc"></div>
+  <div><label for="t-check">checkbox</label><input type="checkbox" id="t-check" name="check"></div>
+  <div><label>radio</label><input type="radio" id="t-r1" name="radio" aria-label="Radio one"> <input type="radio" id="t-r2" name="radio" aria-label="Radio two" checked></div>
+  <div><label for="t-select">select</label><select id="t-select" name="select"><option>Alpha</option><option>Beta</option><option>Gamma</option><option>Delta</option></select></div>
+  <div><label for="t-multi">multi select</label><select id="t-multi" name="multi" multiple size="3"><option>One</option><option>Two</option><option>Three</option><option>Four</option></select></div>
+  <div><label for="t-area">textarea</label><textarea id="t-area" name="area" rows="3" cols="40"></textarea></div>
+  <div><label for="t-file">file</label><input type="file" id="t-file" name="file"></div>
+  <div><label for="t-maxlen">maxlength 5</label><input type="text" id="t-maxlen" maxlength="5"></div>
+  <div><label for="t-required">required</label><input type="text" id="t-required" required></div>
+  <div><button id="submit-btn">Submit</button> <input type="submit" id="submit-input" value="Submit input">
+       <input type="reset" id="reset-btn" value="Reset"> <input type="button" id="plain-input-btn" value="Input button"></div>
+</form>
+<div style="height:600px"></div>
