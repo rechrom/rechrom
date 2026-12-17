@@ -2189,6 +2189,39 @@ impl DocumentImpl for NodeBinding<'_> {
         Ok(HostObjectRef { id })
     }
 
+    // cpp: document.cc:1784-1840 Document::adoptNode, for a node of this
+    // arena (this frame's Document or one DOMImplementation / DOMParser
+    // created; a node of another arena is refused before this binding, see
+    // the facade's `cross_document`). A Document is NotSupportedError, a
+    // ShadowRoot HierarchyRequestError; the frame-owner check
+    // (document.cc:1809-1818) never holds here, because a frame owner's
+    // content frame has its own arena, so no Document of this arena is
+    // inside it. The kAdoptNode mutation runs the parent's RemoveChild and
+    // AdoptIfNeeded.
+    fn adoptNode(&mut self, node: HostObjectRef) -> IDLResult<HostObjectRef> {
+        let source = self.Resolve(node)?;
+        if self.document.Node(source).Type() == DOMNodeType::kDocument {
+            return Err(IDLException::DOM(
+                "NotSupportedError",
+                "The node provided is of type '#document', which may not be adopted.",
+            ));
+        }
+        if self.document.ShadowHost(source).is_some() {
+            return Err(IDLException::DOM(
+                "HierarchyRequestError",
+                "The node provided is a shadow root, which may not be adopted.",
+            ));
+        }
+        self.catch_dom_exception = true;
+        self.Mutate(DOMMutation {
+            mutation_type: DOMMutationType::kAdoptNode,
+            target_node_id: self.receiver,
+            child_node_id: node.id,
+            ..Default::default()
+        });
+        Ok(node)
+    }
+
     fn getElementById(&mut self, id: DOMString) -> IDLResult<Option<HostObjectRef>> {
         Ok(self.GetElementById(id))
     }

@@ -62,6 +62,7 @@ impl DOMJavaScriptBindings {
                     | "parseFromString"
                     | "cloneNode"
                     | "importNode"
+                    | "adoptNode"
                     | "createElement"
                     | "createElementNS"
                     | "createTextNode"
@@ -123,6 +124,7 @@ impl DOMJavaScriptBindings {
         let catches_errors = matches!(
             member,
             "attachShadow"
+                | "adoptNode"
                 | "appendChild"
                 | "insertBefore"
                 | "removeChild"

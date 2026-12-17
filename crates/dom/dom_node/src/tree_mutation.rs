@@ -165,6 +165,17 @@ pub fn ApplyMutation(
                 return Err(MovedByFocusListener());
             }
         }
+        // Document::adoptNode (document.cc:1819-1837): the parent's
+        // RemoveChild (its focus step may run blur / focusout listeners; a
+        // node they moved is the RemoveChild's NotFoundError), then
+        // AdoptIfNeeded into the receiving Document.
+        DOMMutationType::kAdoptNode => {
+            let source = tree.Read(|d| d.FindNodeById(mutation.child_node_id).unwrap());
+            if !tree.RemoveNode(source) {
+                return Err(MovedByFocusListener());
+            }
+            tree.Write(|d| d.AdoptNode(source, target));
+        }
         DOMMutationType::kAppendChild | DOMMutationType::kInsertBefore => {
             let (children, before) = tree.Read(|d| {
                 let child = d.FindNodeById(mutation.child_node_id).unwrap();
