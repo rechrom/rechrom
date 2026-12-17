@@ -299,12 +299,10 @@ fn MouseContextMenu<'scope>(
         interaction_input::ui::base::mojom::menu_source_type::MenuSourceType::kMouse;
     transformed_event.pointer_properties.id =
         interaction_event_dispatch::core::events::pointer_event_factory::PointerEventFactory::kMouseId;
-    // cc:1229-1244 picks the hit node's frame. The input frame's
-    // EventHandler dispatches here (gap: no cross-frame EventHandler
-    // routing for a right click inside a child frame yet).
+    // cc:1229-1249: the hit node's frame's EventHandler sends it.
     owners
         .handler
-        .SendContextMenuEvent(turn, &transformed_event, None);
+        .SendContextMenuEventToTargetFrame(turn, &transformed_event);
 }
 
 /// All fields are existing live owners of the input's frame, bound for one

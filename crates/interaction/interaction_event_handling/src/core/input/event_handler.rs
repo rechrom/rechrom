@@ -1616,6 +1616,34 @@ impl<'scope> EventHandler {
         SendLocatedContextMenu(&LocatedContextMenu { handler: self, turn }, event, override_target_element)
     }
 
+    // Source: web_frame_widget_impl.cc:1229-1249 (WebFrameWidgetImpl::
+    // MouseContextMenu's target frame): HitTestResultForRootFramePos hit
+    // tests from the local root through EventHandler::HitTestResultAtLocation,
+    // which always allows child frame content (event_handler.cc:444-447); the
+    // hit node's document's frame sends the contextmenu through its own
+    // EventHandler, else FocusController::FocusedOrMainFrame (this input's
+    // frame here).
+    pub fn SendContextMenuEventToTargetFrame(
+        &self, turn: &dyn EventHandlerTurn<'scope>,
+        event: &WebMouseEvent,
+    ) -> WebInputEventResult {
+        let frame = self.Frame(turn);
+        let location = frame.HitTesting().ContentPointFromRootFrame(event);
+        let result = self.HitTestResultAtLocation(
+            turn,
+            &location,
+            RequestType::kReadOnly as u32 | RequestType::kActive as u32,
+            false,
+        );
+        if let Some(target) = result
+            .InnerNodeOrImageMapImage()
+            .and_then(|node| frame.NodeFrame(turn, &node))
+        {
+            return target.Handler().SendContextMenuEvent(turn, event, None);
+        }
+        self.SendContextMenuEvent(turn, event, None)
+    }
+
     // Source: event_handler.cc:860-866.
     pub fn HandlePointerEvent(
         &self, turn: &dyn EventHandlerTurn<'scope>,
