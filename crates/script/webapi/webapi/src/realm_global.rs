@@ -377,6 +377,10 @@ impl JavaScriptHostBindings for WindowJavaScriptBindings {
     fn IsWindowHost(&self) -> bool {
         true
     }
+    /// The current Document's (its DOM bindings answer).
+    fn NativeDocumentOwner(&self) -> Option<Rc<dyn std::any::Any>> {
+        self.dom.try_borrow().ok()?.NativeDocumentOwner()
+    }
     fn ArgumentNamespace(&self, call: &HostCall<'_>) -> Option<JavaScriptHostObjectNamespace> {
         // A generated member of a Window-owned object answers with the
         // Window's own objects (navigator.plugins): its result stays in the

@@ -173,6 +173,25 @@ impl std::fmt::Debug for DOMFileListValue {
     }
 }
 
+/// The Document arena of a `kImportNode` original that belongs to another
+/// Document (Blink Document::importNode of a Node* whose GetDocument() is a
+/// same-origin frame's Document: one heap, so the original is read in place).
+/// The import borrows that arena read-only while it clones into the target
+/// Document; `source_node_id` names the original in it.
+#[derive(Clone)]
+pub struct DOMImportSource(pub Rc<std::cell::RefCell<crate::persistent_document::DOM>>);
+impl PartialEq for DOMImportSource {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+impl Eq for DOMImportSource {}
+impl std::fmt::Debug for DOMImportSource {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("DOMImportSource")
+    }
+}
+
 // cpp: dom/dom_mutation.h:40-51
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DOMMutation {
@@ -212,6 +231,9 @@ pub struct DOMMutation {
     /// SetElementAttribute records as the attribute's explicitly set element
     /// (the content attribute becomes the empty string).
     pub source_node_id: u64,
+    /// A `kImportNode` whose original is a node of another Document arena:
+    /// `source_node_id` is resolved there, not in the target's arena.
+    pub import_source: Option<DOMImportSource>,
     pub before_node_id: u64,
     /// Ordered source identities for atomic HTMLSlotElement.assign().
     pub node_ids: Vec<u64>,
@@ -350,13 +372,26 @@ pub(crate) fn ValidateDOMMutation(
             }
         }
         DOMMutationType::kImportNode => {
-            let source = document.FindNodeById(mutation.source_node_id);
+            // The original is read in its own Document: this arena, or the
+            // other arena an import of another Document's node lends.
+            let original_is_importable = |original: &PersistentDocument| {
+                original
+                    .FindNodeById(mutation.source_node_id)
+                    .is_some_and(|source| {
+                        original.Node(source).Type() != DOMNodeType::kDocument
+                            && original.ShadowHost(source).is_none()
+                    })
+            };
+            let importable = match &mutation.import_source {
+                None => original_is_importable(document),
+                Some(source) => source.0.try_borrow().is_ok_and(|original| {
+                    original.GetDocument().ArenaId() != document.ArenaId()
+                        && original_is_importable(original.GetDocument())
+                }),
+            };
             if document.Node(target).Type() != DOMNodeType::kDocument
                 || mutation.child_node_id != document.NextNodeId()
-                || source.is_none_or(|source| {
-                    document.Node(source).Type() == DOMNodeType::kDocument
-                        || document.ShadowHost(source).is_some()
-                })
+                || !importable
             {
                 return Err(DOMException {
                     kind: DOMExceptionKind::InvalidArgument,
@@ -952,12 +987,22 @@ pub fn TryApplyDOMMutations(
             DOMMutationType::kCloneNode => {
                 document.CloneNode(target, mutation.bool_value);
             }
-            DOMMutationType::kImportNode => {
-                let source = document
-                    .FindNodeById(mutation.source_node_id)
-                    .expect("validated import source must exist");
-                document.ImportNode(source, target, mutation.bool_value);
-            }
+            DOMMutationType::kImportNode => match &mutation.import_source {
+                None => {
+                    let source = document
+                        .FindNodeById(mutation.source_node_id)
+                        .expect("validated import source must exist");
+                    document.ImportNode(source, target, mutation.bool_value);
+                }
+                Some(source) => {
+                    let original = source.0.borrow();
+                    let original = original.GetDocument();
+                    let source = original
+                        .FindNodeById(mutation.source_node_id)
+                        .expect("validated import source must exist");
+                    document.ImportNodeFromDocument(original, source, target, mutation.bool_value);
+                }
+            },
             DOMMutationType::kAppendChild | DOMMutationType::kInsertBefore => {
                 let child = document
                     .FindNodeById(mutation.child_node_id)

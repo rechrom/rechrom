@@ -14,10 +14,17 @@ use javascript::javascript_runtime::{HostObjectId, HostResult, HostValue};
 use webapi_bindings::host_result::type_error;
 
 /// The wrapper id of an element argument (lent with its native owner or
-/// not).
+/// not). An element of another Document's bindings names no node of this
+/// Document (its id counts in its own arena; cross-document adoption is not
+/// implemented), so it is no element here.
 fn ObjectId(value: &HostValue) -> Option<HostObjectId> {
     match value {
         HostValue::Object(object) => Some(object.id),
+        HostValue::Retained(..)
+            if webapi_bindings::native_reference::NamesNodeOfAnotherDocument(value) =>
+        {
+            None
+        }
         HostValue::Retained(_, inner) => ObjectId(inner),
         _ => None,
     }

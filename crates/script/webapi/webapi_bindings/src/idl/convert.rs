@@ -420,10 +420,28 @@ impl IntoIDLValue for String {
 /// of another host namespace, or one the runtime did not localize) is
 /// accepted as its wrapper; an implementation that needs the native owner
 /// (AbortSignal, Event) reads the raw argument value instead.
+///
+/// A node wrapper of another Document's bindings (a same-origin frame's
+/// Document, or a previous Document of this Window) is not unwrapped: its id
+/// counts in that Document's arena, and reading it here would name the
+/// receiver Document's node with the same id. Blink accepts any Node
+/// (V8Node::HasInstance) and runs the cross-document algorithm (adoption,
+/// import, Range::setStart moving the range); a member that implements it
+/// reads the raw argument before this conversion
+/// (`dom_bindings::cross_document` in the facade), and every other member
+/// throws instead of acting on the wrong node.
 impl FromIDLValue for HostObjectRef {
     fn FromIDLValue(value: &HostValue, context: &IDLContext) -> IDLResult<Self> {
         match value {
             HostValue::Object(object) => Ok(*object),
+            HostValue::Retained(..)
+                if crate::native_reference::NamesNodeOfAnotherDocument(value) =>
+            {
+                Err(context.TypeError(
+                    "The node belongs to another document (a same-origin frame's); \
+                     this operation does not support nodes of another document yet.",
+                ))
+            }
             HostValue::Retained(_, inner) => Self::FromIDLValue(inner, context),
             _ => Err(context.NotOfType()),
         }

@@ -186,11 +186,19 @@ impl PersistentDocument {
             _ => false,
         }
     }
-    pub(super) fn VTTElementCloned(&self, source: usize, node: usize) {
-        if let DOMNodeClass::VTTElement(owner) = &self.arena[source].class {
+    /// The VTTElement owner of a clone's original (`source` of `document`,
+    /// this Document for cloneNode, another arena for importNode).
+    pub(super) fn VTTElementOf(&self, source: usize) -> Option<Rc<dyn VTTElementSource>> {
+        match &self.arena[source].class {
+            DOMNodeClass::VTTElement(owner) => Some(owner.clone()),
+            _ => None,
+        }
+    }
+    pub(super) fn VTTElementCloned(&self, original: Option<Rc<dyn VTTElementSource>>, node: usize) {
+        if let Some(owner) = original {
             self.attribute_lifecycle
                 .RecordVTTLifecycle(VTTLifecycleChange::ClonedElement(
-                    owner.clone(),
+                    owner,
                     self.NodeHandle(node),
                 ));
         }

@@ -607,6 +607,14 @@ impl JavaScriptHostObjectNamespace {
     pub fn Wrap(&self, value: HostValue) -> HostValue {
         HostValue::Retained(Rc::new(self.Downgrade()), Box::new(value))
     }
+    /// The native Document owner of the bindings that own this namespace's
+    /// object ids (`JavaScriptHostBindings::NativeDocumentOwner`): what a
+    /// wrapper of this namespace names a node of (V8 wrapper ->
+    /// ScriptWrappable -> Node::GetDocument). `None` when the bindings have
+    /// no Document or are borrowed by a host call in progress.
+    pub fn NativeDocumentOwner(&self) -> Option<Rc<dyn Any>> {
+        crate::quickjs_javascript_runtime::NamespaceNativeDocumentOwner(self)
+    }
 }
 impl WeakJavaScriptHostObjectNamespace {
     /// Whether both handles name the same host-object namespace.
@@ -620,6 +628,13 @@ impl WeakJavaScriptHostObjectNamespace {
         Some(JavaScriptHostObjectNamespace {
             storage: self.storage.as_ref()?.upgrade()?,
         })
+    }
+    /// Whether this is the namespace of the innermost host call in progress
+    /// on this thread: the namespace its arguments were localized to. A
+    /// wrapper argument still tagged with another namespace belongs to
+    /// another Document's bindings.
+    pub fn IsEntered(&self) -> bool {
+        crate::quickjs_javascript_runtime::IsEnteredNamespace(self)
     }
 }
 /// Canonical native owner identity carried by a retained cross-document
@@ -722,6 +737,14 @@ pub trait JavaScriptHostBindings {
         None
     }
     fn NativeObjectOwnerIdentity(&self) -> Option<HostObjectOwnerIdentity> {
+        None
+    }
+    /// The native Document owner whose node ids these bindings' object ids
+    /// name, as opaque identity (the engine never interprets it). A host
+    /// receiving another namespace's wrapper reads it to reach that node in
+    /// its own Document (Blink: one heap; a Node of any Document is a valid
+    /// Node argument).
+    fn NativeDocumentOwner(&self) -> Option<Rc<dyn Any>> {
         None
     }
     fn DocumentHostObjectId(&self) -> Option<HostObjectId> {
