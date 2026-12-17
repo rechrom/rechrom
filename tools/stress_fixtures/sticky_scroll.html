@@ -1,0 +1,51 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>stress: sticky header, insertion above on scroll</title>
+<!-- A sticky header with buttons (click right after a scroll), a sticky
+     sidebar, and a feed that inserts content above the viewport while
+     scrolling (scroll anchoring decides where later clicks land). -->
+<style>
+  body { margin: 0; font: 15px Arial, sans-serif; }
+  * { caret-color: transparent; }
+  #sticky { position: sticky; top: 0; background: #234; color: #fff; padding: 10px; z-index: 3; display: flex; gap: 10px; }
+  .wrap { display: flex; }
+  #side { position: sticky; top: 52px; align-self: flex-start; width: 200px; padding: 10px; background: #eef; height: 400px; }
+  #side button { display: block; margin: 6px 0; width: 160px; }
+  #feed { flex: 1; padding: 10px; }
+  .item { border-bottom: 1px solid #ddd; padding: 18px 8px; display: flex; justify-content: space-between; }
+  .item.inserted { background: #ffe; }
+</style>
+<div id="sticky">
+  <button id="top-a">Sticky A</button>
+  <button id="top-b">Sticky B</button>
+  <input id="sticky-search" placeholder="Sticky search">
+</div>
+<div class="wrap">
+  <aside id="side">
+    <button id="side-1">Side one</button>
+    <button id="side-2">Side two</button>
+    <button id="side-top" onclick="scrollTo({top: 0, behavior: 'instant'})">Back to top</button>
+  </aside>
+  <div id="feed"></div>
+</div>
+<script>
+  const feed = document.getElementById("feed");
+  for (let i = 1; i <= 60; i++) {
+    const d = document.createElement("div");
+    d.className = "item";
+    d.innerHTML = `<span>Item ${i}</span><button id="item-btn-${i}">Like ${i}</button>`;
+    feed.appendChild(d);
+  }
+  let inserted = 0;
+  addEventListener("scroll", () => {
+    if (scrollY > 600 && inserted < 5) {
+      inserted++;
+      const d = document.createElement("div");
+      d.className = "item inserted";
+      d.innerHTML = `<span>Inserted above ${inserted}</span><button>Inserted ${inserted}</button>`;
+      feed.insertBefore(d, feed.children[2]);
+    }
+  });
+  let likes = 0;
+  feed.addEventListener("click", e => { if (e.target.localName === "button") { likes++; e.target.textContent = e.target.textContent.replace(/\s*\(\d+\)$/, "") + ` (${likes})`; } });
+</script>

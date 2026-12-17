@@ -1,0 +1,46 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>stress: shadow DOM</title>
+<!-- Buttons and inputs inside open and closed shadow roots, slotted light-DOM
+     buttons, delegatesFocus hosts and a nested shadow root. -->
+<style>
+  body { margin: 16px; font: 15px Arial, sans-serif; }
+  * { caret-color: transparent; }
+  x-card, x-closed, x-focus { display: block; margin: 16px 0; }
+</style>
+<h1>Shadow DOM</h1>
+<x-card id="open-card"><button id="slotted">Slotted button</button></x-card>
+<x-closed id="closed-card"></x-closed>
+<x-focus id="focus-host"></x-focus>
+<x-card id="outer-card"><x-card id="nested-card"><span>Nested slot</span></x-card></x-card>
+<p>Last: <output id="out">-</output></p>
+<script>
+  const css = `<style>:host{border:1px solid #779;padding:8px}button{margin:4px}.r{transform:rotate(10deg)}</style>`;
+  customElements.define("x-card", class extends HTMLElement {
+    constructor() {
+      super();
+      this.attachShadow({ mode: "open" }).innerHTML = css +
+        `<button id="sb">Shadow button</button><button class="r" aria-label="Rotated shadow">R</button>` +
+        `<input id="si" aria-label="Shadow input"><label>Shadow check <input type="checkbox" id="sc"></label><slot></slot>`;
+    }
+  });
+  customElements.define("x-closed", class extends HTMLElement {
+    constructor() {
+      super();
+      this.attachShadow({ mode: "closed" }).innerHTML = css +
+        `<button>Closed button</button><input aria-label="Closed input"><div role="button" tabindex="0">Closed role button</div>`;
+      this.setAttribute("role", "group");
+    }
+  });
+  customElements.define("x-focus", class extends HTMLElement {
+    constructor() {
+      super();
+      this.attachShadow({ mode: "open", delegatesFocus: true }).innerHTML = css +
+        `<span>delegatesFocus host:</span> <input aria-label="Delegated input"> <button>Delegated button</button>`;
+    }
+  });
+  document.addEventListener("click", e => {
+    const t = e.composedPath()[0];
+    document.getElementById("out").value = (t.id || t.localName) + " via " + (e.target.id || e.target.localName);
+  });
+</script>

@@ -1,0 +1,30 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>stress: iframe</title>
+<!-- A same-origin (srcdoc) iframe with its own scroller, buttons and inputs,
+     and a nested scroller inside it. Taps, typing and wheel over the frame. -->
+<style>
+  body { margin: 16px; font: 15px Arial, sans-serif; }
+  * { caret-color: transparent; }
+  #frame { width: 600px; height: 320px; border: 2px solid #446; display: block; margin: 12px 0; }
+  .spacer { height: 1400px; }
+</style>
+<label>Outer <input type="text" id="outer-input"></label>
+<button id="outer-button">Outer button</button>
+<iframe id="frame" title="stress frame"></iframe>
+<button id="after-frame">After frame</button>
+<div class="spacer"></div>
+<script>
+  document.getElementById("frame").srcdoc = `<!doctype html><meta charset="utf-8">
+<style>body{margin:8px;font:15px Arial,sans-serif}*{caret-color:transparent}
+#long{height:900px;background:linear-gradient(#eef,#fee)}
+#fs{width:260px;height:100px;overflow:auto;border:1px solid #a55}
+#fs div{height:400px}
+#rot{transform:rotate(-20deg);margin:20px}</style>
+<label>Inner <input type="text" id="inner-input"></label>
+<button id="inner-button">Inner button</button>
+<button id="rot">Rotated inner</button>
+<input type="checkbox" id="inner-check" aria-label="Inner check">
+<div id="fs"><div>Frame scroller <button id="fs-btn">In frame scroller</button></div></div>
+<div id="long">Scrollable frame content <button id="deep-btn">Deep frame button</button></div>`;
+</script>

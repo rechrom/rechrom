@@ -1,0 +1,61 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>stress: transforms, radii, hover and active</title>
+<!-- Transformed (rotate/scale/skew) buttons, large border radii whose box
+     corners lie outside the shape, elements that move on :hover and change on
+     :active, and a button that removes itself on mousedown. -->
+<style>
+  body { margin: 20px; font: 15px Arial, sans-serif; }
+  * { caret-color: transparent; }
+  .row { display: flex; gap: 60px; align-items: center; margin: 40px 0; }
+  button { padding: 12px 20px; font: inherit; }
+  #rot { transform: rotate(30deg); }
+  #scale { transform: scale(1.6); }
+  #skew { transform: skewX(-25deg); }
+  #rot3d { transform: perspective(300px) rotateY(40deg); }
+  #round { border-radius: 50%; width: 120px; height: 120px; background: #9cf; border: 0; }
+  #pill { border-radius: 30px; width: 180px; height: 60px; background: #fc9; border: 0; }
+  #clip { clip-path: circle(40%); width: 120px; height: 120px; background: #c9f; border: 0; }
+  #hover-move { transition: none; }
+  #hover-move:hover { transform: translateX(60px); }
+  #hover-grow:hover { padding: 24px 40px; }
+  #active-shift:active { transform: translateY(12px); background: #f66; }
+  #active-hide:active { visibility: hidden; }
+  #nested-rot { transform: rotate(-15deg); display: inline-block; padding: 20px; background: #eee; }
+  #nested-rot button { transform: scale(.8) rotate(45deg); }
+</style>
+<h1>Transforms and shapes</h1>
+<div class="row">
+  <button id="rot">Rotated 30</button>
+  <button id="scale">Scaled 1.6</button>
+  <button id="skew">Skewed</button>
+  <button id="rot3d">Rotate Y 3d</button>
+</div>
+<div class="row">
+  <button id="round">Circle</button>
+  <button id="pill">Pill</button>
+  <button id="clip">Clipped</button>
+</div>
+<div class="row">
+  <button id="hover-move">Moves on hover</button>
+  <button id="hover-grow">Grows on hover</button>
+  <button id="active-shift">Shifts on active</button>
+  <button id="active-hide">Hides on active</button>
+</div>
+<div class="row">
+  <div id="nested-rot"><button id="inner-rot">Nested transform</button></div>
+  <span id="self-remove-wrap"><button id="self-remove">Removes on mousedown</button></span>
+  <button id="replace-on-down">Replaced on mousedown</button>
+</div>
+<p>Result: <output id="out">-</output></p>
+<script>
+  const out = document.getElementById("out");
+  document.addEventListener("click", e => { out.value = "click " + (e.target.id || e.target.localName); });
+  document.getElementById("self-remove").addEventListener("mousedown", e => e.target.remove());
+  document.getElementById("replace-on-down").addEventListener("mousedown", e => {
+    const b = document.createElement("button");
+    b.textContent = "Replacement";
+    b.id = "replacement";
+    e.target.replaceWith(b);
+  });
+</script>

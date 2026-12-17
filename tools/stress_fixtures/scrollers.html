@@ -1,0 +1,43 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>stress: nested scrollers</title>
+<!-- Nested scrollers: scroll-snap, overscroll-behavior: contain, a scroller
+     inside a scroller, a horizontal scroller, a textarea that scrolls
+     internally, buttons inside scrollers. Wheel to each end and beyond tests
+     scroll chaining to the page. -->
+<style>
+  body { margin: 16px; font: 15px Arial, sans-serif; }
+  * { caret-color: transparent; }
+  .box { width: 420px; height: 220px; overflow: auto; border: 2px solid #557; margin: 18px 0; }
+  .tall { height: 900px; background: linear-gradient(#eef, #fdd); padding: 8px; }
+  #snap { scroll-snap-type: y mandatory; }
+  #snap .page { height: 220px; scroll-snap-align: start; display: flex; align-items: center; justify-content: center; border-bottom: 1px solid #aaa; }
+  #contain { overscroll-behavior: contain; }
+  #outer { height: 300px; }
+  #inner { width: 300px; height: 140px; overflow: auto; border: 2px solid #a55; margin: 40px 20px; }
+  #horiz { width: 600px; overflow-x: auto; white-space: nowrap; border: 2px solid #575; height: auto; }
+  #horiz .card { display: inline-block; width: 180px; height: 100px; margin: 8px; background: #dfe; vertical-align: top; }
+  #ta { width: 400px; height: 100px; }
+  .spacer { height: 1200px; background: linear-gradient(#fff, #eee); }
+</style>
+<h1>Nested scrollers</h1>
+<div class="box" id="plain"><div class="tall">Plain scroller <button id="plain-btn">Plain button</button><div style="height:600px"></div><button id="plain-bottom">Bottom of plain</button></div></div>
+<div class="box" id="snap">
+  <div class="page">Snap 1 <button id="snap-b1">Snap one</button></div>
+  <div class="page">Snap 2 <button id="snap-b2">Snap two</button></div>
+  <div class="page">Snap 3</div>
+  <div class="page">Snap 4</div>
+</div>
+<div class="box" id="contain"><div class="tall">overscroll-behavior: contain</div></div>
+<div class="box" id="outer"><div class="tall">Outer scroller
+  <div id="inner"><div class="tall" style="height:600px">Inner scroller <button id="inner-btn">Inner button</button></div></div>
+</div></div>
+<div class="box" id="horiz">
+  <div class="card">Card 1</div><div class="card">Card 2 <button id="h-btn">Card btn</button></div><div class="card">Card 3</div>
+  <div class="card">Card 4</div><div class="card">Card 5</div><div class="card">Card 6</div>
+</div>
+<textarea id="ta" aria-label="Scrolling textarea"></textarea>
+<div class="spacer"></div>
+<script>
+  document.getElementById("ta").value = Array.from({ length: 40 }, (_, i) => `line ${i + 1} of the internally scrolling textarea`).join("\n");
+</script>

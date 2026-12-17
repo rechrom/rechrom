@@ -1,0 +1,32 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>stress: modal dialog</title>
+<!-- A modal <dialog> opened at load (the rest of the page is inert: taps on
+     page buttons must not reach them) with inputs, a form method=dialog and
+     a second dialog opened from a button. -->
+<style>
+  body { margin: 16px; font: 15px Arial, sans-serif; }
+  * { caret-color: transparent; }
+  dialog { padding: 16px; border: 2px solid #446; }
+  dialog::backdrop { background: rgba(0, 0, 40, .3); }
+  .spacer { height: 1200px; }
+</style>
+<h1>Dialogs</h1>
+<button id="page-btn">Page button behind modal</button>
+<input id="page-input" placeholder="page input behind modal">
+<button id="open-second">Open second dialog</button>
+<dialog id="modal">
+  <form method="dialog">
+    <p><label>Name <input id="d-name" placeholder="dialog name"></label></p>
+    <p><label><input type="checkbox" id="d-check"> Dialog check</label></p>
+    <p><select id="d-select" aria-label="Dialog select"><option>One</option><option>Two</option><option>Three</option></select></p>
+    <button id="d-ok" value="ok">OK</button>
+    <button id="d-noop" type="button">No-op</button>
+  </form>
+</dialog>
+<dialog id="second"><p>Second dialog</p><button id="second-close" onclick="this.closest('dialog').close()">Close second</button></dialog>
+<div class="spacer"></div>
+<script>
+  document.getElementById("modal").showModal();
+  document.getElementById("open-second").addEventListener("click", () => document.getElementById("second").showModal());
+</script>

@@ -1,0 +1,73 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>stress: ARIA widgets</title>
+<!-- Script-driven ARIA widgets of the kind component libraries build:
+     tabs, a switch, a menu button with menuitems, a role=checkbox, a details
+     disclosure and a popover, plus a toolbar of tiny icon buttons. -->
+<style>
+  body { margin: 16px; font: 15px Arial, sans-serif; }
+  * { caret-color: transparent; }
+  [role=tablist] { display: flex; gap: 2px; }
+  [role=tab] { padding: 8px 14px; background: #ddd; cursor: pointer; }
+  [role=tab][aria-selected=true] { background: #8ad; color: #fff; }
+  [role=tabpanel] { border: 1px solid #8ad; padding: 12px; min-height: 60px; }
+  [role=switch] { display: inline-block; width: 50px; height: 26px; border-radius: 13px; background: #bbb; position: relative; }
+  [role=switch][aria-checked=true] { background: #4a4; }
+  [role=switch]::after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; }
+  [role=switch][aria-checked=true]::after { left: 27px; }
+  [role=menu] { position: absolute; background: #fff; border: 1px solid #888; padding: 4px 0; box-shadow: 0 2px 8px rgba(0,0,0,.3); }
+  [role=menu][hidden] { display: none; }
+  [role=menuitem] { display: block; padding: 6px 20px; }
+  [role=menuitem]:hover { background: #def; }
+  [role=checkbox] { display: inline-block; width: 18px; height: 18px; border: 2px solid #555; vertical-align: middle; }
+  [role=checkbox][aria-checked=true] { background: #555; }
+  .toolbar button { width: 22px; height: 22px; padding: 0; font-size: 11px; }
+  section { margin: 24px 0; }
+</style>
+<section>
+  <div role="tablist" aria-label="Tabs">
+    <div role="tab" id="tab-1" aria-selected="true" tabindex="0">First tab</div>
+    <div role="tab" id="tab-2" aria-selected="false" tabindex="-1">Second tab</div>
+    <div role="tab" id="tab-3" aria-selected="false" tabindex="-1">Third tab</div>
+  </div>
+  <div role="tabpanel" id="panel">Panel 1</div>
+</section>
+<section>Wi-Fi <span role="switch" id="sw" aria-checked="false" tabindex="0" aria-label="Wi-Fi"></span>
+  &nbsp; Agree <span role="checkbox" id="agree" aria-checked="false" tabindex="0" aria-label="Agree"></span></section>
+<section style="position:relative">
+  <button id="menu-btn" aria-haspopup="menu" aria-expanded="false">Actions</button>
+  <div role="menu" id="menu" hidden>
+    <span role="menuitem" id="mi-1" tabindex="-1">Copy</span>
+    <span role="menuitem" id="mi-2" tabindex="-1">Paste</span>
+    <span role="menuitem" id="mi-3" tabindex="-1">Delete</span>
+  </div>
+</section>
+<section>
+  <details id="det"><summary id="sum">More details</summary><p>Hidden details text <button id="in-details">Inside details</button></p></details>
+  <button id="pop-btn" popovertarget="pop">Toggle popover</button>
+  <div id="pop" popover>Popover content <button id="pop-close" popovertarget="pop" popovertargetaction="hide">Close</button></div>
+</section>
+<section class="toolbar">
+  <button id="tb-b" aria-label="Bold">B</button><button id="tb-i" aria-label="Italic">I</button><button id="tb-u" aria-label="Underline">U</button><button id="tb-s" aria-label="Strike">S</button>
+</section>
+<div style="height:900px"></div>
+<script>
+  const tabs = [...document.querySelectorAll("[role=tab]")];
+  for (const t of tabs) t.addEventListener("click", () => {
+    for (const o of tabs) { o.setAttribute("aria-selected", String(o === t)); o.tabIndex = o === t ? 0 : -1; }
+    document.getElementById("panel").textContent = "Panel " + (tabs.indexOf(t) + 1);
+    t.focus();
+  });
+  for (const id of ["sw", "agree"]) {
+    const e = document.getElementById(id);
+    const toggle = () => e.setAttribute("aria-checked", e.getAttribute("aria-checked") === "true" ? "false" : "true");
+    e.addEventListener("click", toggle);
+    e.addEventListener("keydown", ev => { if (ev.key === " ") { ev.preventDefault(); toggle(); } });
+  }
+  const mb = document.getElementById("menu-btn"), menu = document.getElementById("menu");
+  const setMenu = open => { menu.hidden = !open; mb.setAttribute("aria-expanded", String(open)); if (open) menu.firstElementChild.focus(); };
+  mb.addEventListener("click", () => setMenu(menu.hidden));
+  menu.addEventListener("click", () => { setMenu(false); mb.focus(); });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && !menu.hidden) { setMenu(false); mb.focus(); } });
+  document.addEventListener("pointerdown", e => { if (!menu.hidden && !menu.contains(e.target) && e.target !== mb) setMenu(false); });
+</script>

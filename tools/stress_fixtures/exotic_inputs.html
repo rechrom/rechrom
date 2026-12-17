@@ -1,0 +1,19 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>stress: exotic input types</title>
+<!-- date, time, color and file inputs, split from long_form.html so a failure
+     on these types does not hide the common controls. -->
+<style>
+  body { margin: 16px; font: 15px Arial, sans-serif; }
+  * { caret-color: transparent; }
+  form > div { margin: 22px 0; }
+  label { display: inline-block; width: 140px; }
+</style>
+<h1>Exotic input types</h1>
+<form id="f" action="https://example.com/submit" method="post">
+  <div><label for="t-date">date</label><input type="date" id="t-date" name="date"></div>
+  <div><label for="t-time">time</label><input type="time" id="t-time" name="time"></div>
+  <div><label for="t-color">color</label><input type="color" id="t-color" name="color" value="#3366cc"></div>
+  <div><label for="t-file">file</label><input type="file" id="t-file" name="file"></div>
+  <div><input type="text" id="t-after" placeholder="text after the exotic inputs"> <button id="after-btn">After</button></div>
+</form>

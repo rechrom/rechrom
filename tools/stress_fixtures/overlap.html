@@ -1,0 +1,74 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>stress: overlap and stacking</title>
+<!-- Overlapping and absolutely positioned buttons, pointer-events:none overlays
+     and children, z-index stacking and a position:fixed header over the
+     content. The hit test decides which button each corner click reaches. -->
+<style>
+  body { margin: 0; font: 15px Arial, sans-serif; }
+  * { caret-color: transparent; }
+  #hdr { position: fixed; top: 0; left: 0; right: 0; height: 56px; background: rgba(30, 40, 80, .92); color: #fff;
+         z-index: 10; display: flex; gap: 8px; align-items: center; padding: 0 12px; }
+  #hdr button { height: 34px; }
+  main { padding: 80px 24px 1600px; }
+  .stage { position: relative; height: 180px; border: 1px dashed #889; margin: 16px 0; }
+  .abs { position: absolute; width: 140px; height: 60px; }
+  #a1 { left: 20px; top: 20px; background: #fcc; z-index: 1; }
+  #a2 { left: 100px; top: 50px; background: #cfc; z-index: 2; }
+  #a3 { left: 180px; top: 80px; background: #ccf; }
+  #veil { position: absolute; left: 320px; top: 10px; width: 260px; height: 150px; background: rgba(255, 200, 0, .35);
+          pointer-events: none; z-index: 5; }
+  #under { position: absolute; left: 360px; top: 50px; width: 180px; height: 60px; }
+  #pe-parent { pointer-events: none; display: inline-block; padding: 14px; background: #eee; }
+  #pe-parent span { pointer-events: auto; background: #dfd; padding: 4px; }
+  #neg { position: relative; z-index: -1; margin-top: -30px; width: 200px; height: 60px; }
+  .stack { position: relative; height: 120px; }
+  .stack > div { position: absolute; width: 160px; height: 80px; display: flex; align-items: center; justify-content: center; }
+  #s1 { left: 0; top: 0; background: #fdd; z-index: 3; }
+  #s2 { left: 60px; top: 30px; background: #dfd; z-index: 2; }
+  #s3 { left: 120px; top: 10px; background: #ddf; z-index: 4; opacity: .8; }
+  #content-under-header { margin-top: 300px; }
+  #log { position: fixed; bottom: 0; right: 0; background: #fff; border: 1px solid #ccc; padding: 4px 8px; font-size: 12px; }
+</style>
+<header id="hdr">
+  <button id="hdr-menu">Menu</button>
+  <button id="hdr-search" aria-expanded="false">Search</button>
+  <span role="button" tabindex="0" id="hdr-span">Span button</span>
+</header>
+<main>
+  <h1>Overlap and stacking</h1>
+  <div class="stage">
+    <button class="abs" id="a1">Abs one</button>
+    <button class="abs" id="a2">Abs two</button>
+    <button class="abs" id="a3">Abs three</button>
+    <div id="veil"></div>
+    <button class="abs" id="under">Under the veil</button>
+  </div>
+  <div id="pe-parent" role="button" tabindex="0">Parent pe:none <span id="pe-child">child auto</span></div>
+  <div style="height:40px;background:#f4f4f4"></div>
+  <button id="neg">Negative z-index</button>
+  <div class="stack">
+    <div id="s1" role="button" tabindex="0">Stack one</div>
+    <div id="s2" role="button" tabindex="0">Stack two</div>
+    <div id="s3" role="button" tabindex="0">Stack three</div>
+  </div>
+  <section id="content-under-header">
+    <p>Scroll so these buttons pass under the fixed header.</p>
+    <button id="low-1">Low one</button>
+    <button id="low-2">Low two</button>
+    <div style="height: 500px"></div>
+    <button id="low-3">Low three</button>
+  </section>
+</main>
+<div id="log">clicks: <span id="count">0</span> last: <span id="last">-</span></div>
+<script>
+  let n = 0;
+  document.addEventListener("click", e => {
+    n++;
+    document.getElementById("count").textContent = n;
+    const t = e.target.closest("[id]");
+    document.getElementById("last").textContent = t ? t.id : "?";
+  });
+  const s = document.getElementById("hdr-search");
+  s.addEventListener("click", () => s.setAttribute("aria-expanded", s.getAttribute("aria-expanded") === "true" ? "false" : "true"));
+</script>
