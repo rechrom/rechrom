@@ -524,6 +524,7 @@ fn policy_argument(
             HostValue::JavaScriptValue(JavaScriptValue::new_traced(value.clone()))
         }
         HostArgumentPolicy::Values => from_js_argument(value, ctx, state, false),
+        HostArgumentPolicy::ValuesKeepingBuffers => from_js_argument(value, ctx, state, true),
     }
 }
 
@@ -2532,6 +2533,35 @@ fn serialize_for_storage(
     ctx.serialize_for_storage(&value)
         .map_err(serialization_error)
 }
+/// SerializedScriptValue::Create(value, transferables) for the transfer
+/// list's ArrayBuffers (serialized_script_value.cc ExtractTransferables,
+/// Serialize, TransferArrayBufferContents). The storage carries each
+/// transferred buffer's bytes as its contents; the source buffers are
+/// detached only once serialization succeeded.
+fn serialize_with_transfer(
+    ctx: &mut Context,
+    state: &Rc<RefCell<State>>,
+    value: &HostValue,
+    buffers: &[HostValue],
+) -> Result<crate::SerializedScriptValue, crate::JavaScriptSerializationError> {
+    let _roots =
+        SynchronizeHostGraph(ctx, state).map_err(|value| serialization_error(value.into()))?;
+    let mut transfer = Vec::with_capacity(buffers.len());
+    for buffer in buffers {
+        transfer.push(
+            to_js_value(ctx, state, buffer).map_err(|value| serialization_error(value.into()))?,
+        );
+    }
+    ctx.validate_transfer_buffers(&transfer)
+        .map_err(serialization_error)?;
+    let value =
+        to_js_value(ctx, state, value).map_err(|value| serialization_error(value.into()))?;
+    let storage = ctx
+        .serialize_for_storage(&value)
+        .map_err(serialization_error)?;
+    ctx.detach_transferred_buffers(&transfer);
+    Ok(storage)
+}
 fn deserialize_storage(
     ctx: &mut Context,
     state: &Rc<RefCell<State>>,
@@ -3759,6 +3789,13 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
         value: &HostValue,
     ) -> Result<crate::SerializedScriptValue, crate::JavaScriptSerializationError> {
         serialize_for_storage(self.context, self.state, value)
+    }
+    fn SerializeWithTransfer(
+        &mut self,
+        value: &HostValue,
+        buffers: &[HostValue],
+    ) -> Result<crate::SerializedScriptValue, crate::JavaScriptSerializationError> {
+        serialize_with_transfer(self.context, self.state, value, buffers)
     }
     fn Deserialize(
         &mut self,

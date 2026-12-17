@@ -369,6 +369,10 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
             member if member.starts_with("__trustedTypes") => P::NativeIdentity,
             "__navigationCreateNavigateEvent" => P::NativeIdentity,
             member if member.starts_with("__navigation") => P::Identity,
+            // Window / MessagePort postMessage: the transfer list names the
+            // ArrayBuffers themselves (PostMessageHelper::
+            // SerializeMessageByMove detaches them).
+            "postMessage" => P::ValuesKeepingBuffers,
             _ => P::Values,
         }
     }

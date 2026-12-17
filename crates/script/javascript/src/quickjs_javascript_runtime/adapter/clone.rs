@@ -67,6 +67,50 @@ impl Context {
         }
         Ok(value)
     }
+    /// SerializedScriptValue::ExtractTransferables for ArrayBuffers
+    /// (serialized_script_value.cc): each must be a (non-shared) ArrayBuffer,
+    /// not a duplicate of an earlier one and not already detached.
+    pub(in crate::quickjs_javascript_runtime) fn validate_transfer_buffers(
+        &mut self,
+        buffers: &[Value],
+    ) -> CloneResult<()> {
+        let mut seen = Vec::with_capacity(buffers.len());
+        for buffer in buffers {
+            let Value::Object(object) = buffer else {
+                return Err(CloneFailure::DataClone(
+                    "Value in the transfer list does not have a transferable type.",
+                ));
+            };
+            if unsafe { JS_CloneKind(self.owner.ctx, buffer.raw()) } != JSCloneKind::Buffer {
+                return Err(CloneFailure::DataClone(
+                    "Value in the transfer list does not have a transferable type.",
+                ));
+            }
+            let identity = object.identity();
+            if seen.contains(&identity) {
+                return Err(CloneFailure::DataClone(
+                    "ArrayBuffer in the transfer list is a duplicate of an earlier ArrayBuffer.",
+                ));
+            }
+            if unsafe { JS_CloneBuffer(buffer.raw()) }.is_none() {
+                return Err(CloneFailure::DataClone(
+                    "ArrayBuffer in the transfer list is already detached.",
+                ));
+            }
+            seen.push(identity);
+        }
+        Ok(())
+    }
+    /// SerializedScriptValue::TransferArrayBufferContents: the transferred
+    /// buffers are detached once their contents were taken.
+    pub(in crate::quickjs_javascript_runtime) fn detach_transferred_buffers(
+        &mut self,
+        buffers: &[Value],
+    ) {
+        for buffer in buffers {
+            unsafe { JS_DetachArrayBuffer(self.owner.ctx, buffer.raw()) };
+        }
+    }
     fn clone_check_stack(&mut self) -> CloneResult<()> {
         if unsafe { JS_CloneCheckStack(self.owner.ctx) } < 0 {
             Err(CloneFailure::Exception(self.take_exception()))

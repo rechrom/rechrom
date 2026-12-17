@@ -35,7 +35,10 @@
 
 use crate::doors::{XMLHttpRequestEventDispatcher, XMLHttpRequestProgress};
 use crate::global_fetch::{self, FetchStart};
-use crate::messaging::{DispatchMessaging, MessagePort, MessagingBinding, MessagingTasks};
+use crate::messaging::{
+    DispatchMessaging, MessagePort, MessagePortChannel, MessagingBinding, MessagingTasks,
+    PortTask, PortTaskRunner,
+};
 use crate::promise::ScriptJSON;
 use crate::request::Request;
 use crate::script_value::host;
@@ -1222,52 +1225,94 @@ pub trait WindowFetch: WindowFetchStore + Sized {
         self.UpdateMessagePortActivity(&port);
     }
 
-    fn PostMessagingTasks(&self, tasks: MessagingTasks) {
-        let Some(post) = self.FetchState().posted_message.get().cloned() else {
-            return;
-        };
-        for port in tasks.accept {
-            let owner = self.WeakSelf();
+    /// The Window's task runner for its MessagePorts (MessagePort's
+    /// `accept_message_task_runner_`, TaskType::kPostedMessage of the
+    /// port's own ExecutionContext): a port entangled in this Window runs
+    /// its accept and connection-error tasks here, whichever Window posted
+    /// to its peer.
+    fn MessagePortTaskRunner(&self) -> Option<PortTaskRunner> {
+        let post = self.FetchState().posted_message.get().cloned()?;
+        let owner = self.WeakSelf();
+        Some(Rc::new(move |task: PortTask| {
+            let owner = owner.clone();
             post(Box::new(move |runtime| {
                 let Some(owner) = owner.upgrade() else {
                     return;
                 };
-                if owner.IsContextDestroyed() {
-                    return;
+                match task {
+                    PortTask::Accept(port) => owner.AcceptPortMessage(&port, runtime),
+                    // MessagePort::OnConnectionError, after the pipe reports
+                    // the closed peer.
+                    PortTask::ConnectionError(peer) => {
+                        peer.OnConnectionError();
+                        owner.UpdateMessagePortActivity(&peer);
+                    }
                 }
-                let Some(clock) = owner.Clock() else {
-                    return;
-                };
-                // MessagePort::Accept -> DispatchMessageEvent.
-                let Some(event) = port.TakeMessageEvent(clock.as_ref()) else {
-                    return;
-                };
-                // EventTarget::DispatchEvent from the engine: trusted.
-                event.borrow_mut().BaseEventMut().SetTrusted(true);
-                let target = port.Target().clone();
-                if target.GetExecutionContext().is_none() {
-                    return;
-                }
-                owner.WithEventInvocation(runtime, &mut |invocation| {
-                    let current: EventTargetRef = target.clone();
-                    target.DispatchEventInternalWithTarget(
-                        &event,
-                        current,
-                        Some(invocation.Signal().EventListenerInvoker()),
-                    );
-                });
             }));
+        }))
+    }
+
+    /// One accept task of `port` (a port of this Window): MessagePort::
+    /// Accept -> DispatchMessageEvent (message_port.cc:347-472), the
+    /// transferred ports entangled with new ports of this Window.
+    fn AcceptPortMessage(&self, port: &Rc<MessagePort>, runtime: &mut dyn JavaScriptHostRuntime)
+    where
+        Self: Sized,
+    {
+        if self.IsContextDestroyed() {
+            return;
+        }
+        let Some(clock) = self.Clock() else {
+            return;
+        };
+        let Some((event, ports)) = port.TakeMessageEvent(self, clock.as_ref()) else {
+            return;
+        };
+        if let Some(runner) = self.MessagePortTaskRunner() {
+            for entangled in &ports {
+                entangled.BindTaskRunner(runner.clone());
+            }
+        }
+        // EventTarget::DispatchEvent from the engine: trusted.
+        event.borrow_mut().BaseEventMut().SetTrusted(true);
+        let target = port.Target().clone();
+        if target.GetExecutionContext().is_none() {
+            return;
+        }
+        self.WithEventInvocation(runtime, &mut |invocation| {
+            let current: EventTargetRef = target.clone();
+            target.DispatchEventInternalWithTarget(
+                &event,
+                current,
+                Some(invocation.Signal().EventListenerInvoker()),
+            );
+        });
+    }
+
+    fn PostMessagingTasks(&self, tasks: MessagingTasks)
+    where
+        Self: Sized,
+    {
+        if let Some(runner) = self.MessagePortTaskRunner() {
+            for port in &tasks.created {
+                port.BindTaskRunner(runner.clone());
+            }
+        }
+        // Each task runs on the receiving port's own Window.
+        for port in tasks.accept {
+            if let Some(runner) = port.TaskRunner() {
+                runner(PortTask::Accept(port));
+            }
         }
         for peer in tasks.disconnected {
-            // MessagePort::OnConnectionError, after the pipe reports the
-            // closed peer.
-            let owner = self.WeakSelf();
-            post(Box::new(move |_| {
-                peer.OnConnectionError();
-                if let Some(owner) = owner.upgrade() {
-                    owner.UpdateMessagePortActivity(&peer);
-                }
-            }));
+            if let Some(runner) = peer.TaskRunner() {
+                runner(PortTask::ConnectionError(peer));
+            }
+        }
+        // A transferred port is neutered: its wrapper is no longer rooted
+        // by pending activity.
+        for port in &tasks.neutered {
+            self.UpdateMessagePortActivity(port);
         }
     }
 
@@ -1290,12 +1335,17 @@ pub trait WindowFetch: WindowFetchStore + Sized {
     ///   "*").
     /// - `source`: the source Window as this Window's script sees it, read in
     ///   the dispatch task (None: this Window itself).
+    /// - `ports`: the transferred ports' channels (posted_message->ports),
+    ///   entangled with new ports of this Window when the event is
+    ///   dispatched (MessagePort::EntanglePorts, MessageEvent::ports).
     ///
     /// Returns false when the Window has no posted-message task source.
+    #[allow(clippy::too_many_arguments)]
     fn ScheduleWindowPostMessage(
         &self,
         target: Rc<EventTarget>,
         message: Rc<dyn SerializedScriptValue>,
+        ports: Vec<MessagePortChannel>,
         source_origin: String,
         intended_target_origin: Option<Rc<dom::persistent_document::SecurityOrigin>>,
         source: Option<Rc<dyn Fn(&mut dyn JavaScriptHostRuntime) -> HostResult>>,
@@ -1346,7 +1396,14 @@ pub trait WindowFetch: WindowFetchStore + Sized {
             }
             .filter(|source| !matches!(source, HostValue::Null(_) | HostValue::Undefined(_)))
             .map(crate::script_value::value);
-            let event = MessageEvent::CreatePosted(message, source_origin, source, Vec::new(), clock.as_ref());
+            // MessagePort::EntanglePorts(*this, std::move(posted_message->ports)).
+            let (entangled, ports) = MessagePort::EntanglePorts(&*owner, ports);
+            if let Some(runner) = owner.MessagePortTaskRunner() {
+                for port in &entangled {
+                    port.BindTaskRunner(runner.clone());
+                }
+            }
+            let event = MessageEvent::CreatePosted(message, source_origin, source, ports, clock.as_ref());
             let event = EventRef::FromShared(Rc::new(RefCell::new(event)));
             // EventTarget::DispatchEvent from the engine: trusted.
             event.borrow_mut().BaseEventMut().SetTrusted(true);

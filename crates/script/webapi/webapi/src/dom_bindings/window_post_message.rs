@@ -9,12 +9,13 @@
 //! SchedulePostMessage). The incumbent Window (the source) comes from the
 //! Page's frame door (`DOMBindingsHost::read_post_message_source`).
 //!
-//! Not supported: a non-empty transfer list (MessagePort and ArrayBuffer
-//! transfer across Windows; DataCloneError, as MessagePort.postMessage
-//! does), includeUserActivation and capability delegation.
+//! The transfer list moves MessagePorts (their channels are entangled with
+//! new ports of the target Window, the event's ports) and ArrayBuffers
+//! (detached into the serialized message), as PostMessageHelper::
+//! SerializeMessageByMove and MessagePort::DisentanglePorts do.
+//!
+//! Not supported: includeUserActivation and capability delegation.
 use super::*;
-use interaction::script::ScriptInvocation;
-use webapi_fetch::script_value::{host, value};
 use webapi_fetch::window_fetch::WindowFetch;
 use webapi_fetch::wrapper_store::FetchExecutionContext;
 
@@ -29,12 +30,20 @@ fn Raise(name: &str, message: String) -> HostResult {
     }
 }
 
-/// The number of items of an optional `sequence<object>` on the structured
-/// wire (`1, count, 0, item, ...`; nothing when the sequence is missing).
-fn StructuredSequenceLength(tail: &[HostValue]) -> usize {
+/// The items of an optional `sequence<object>` on the structured wire
+/// (`1, count, 0, item, 0, item, ...`; nothing when the sequence is
+/// missing).
+fn StructuredSequenceItems(tail: &[HostValue]) -> Vec<HostValue> {
     match tail {
-        [HostValue::Number(tag), HostValue::Number(count), ..] if *tag == 1.0 => *count as usize,
-        _ => 0,
+        [HostValue::Number(tag), HostValue::Number(count), items @ ..] if *tag == 1.0 => items
+            .chunks(2)
+            .take(*count as usize)
+            .filter_map(|item| match item {
+                [HostValue::Number(converted), item] if *converted == 0.0 => Some(item.clone()),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
     }
 }
 
@@ -43,7 +52,7 @@ fn StructuredSequenceLength(tail: &[HostValue]) -> usize {
 struct PostMessageArguments {
     message: HostValue,
     target_origin: HostValue,
-    transfer_count: usize,
+    transfer: Vec<HostValue>,
 }
 
 fn ReadArguments(arguments: &[HostValue]) -> Option<PostMessageArguments> {
@@ -54,7 +63,7 @@ fn ReadArguments(arguments: &[HostValue]) -> Option<PostMessageArguments> {
             Some(PostMessageArguments {
                 message: message.clone(),
                 target_origin: target_origin.clone(),
-                transfer_count: StructuredSequenceLength(tail),
+                transfer: StructuredSequenceItems(tail),
             })
         }
         // postMessage(any message, optional WindowPostMessageOptions
@@ -67,7 +76,7 @@ fn ReadArguments(arguments: &[HostValue]) -> Option<PostMessageArguments> {
             Some(PostMessageArguments {
                 message: message.clone(),
                 target_origin: target_origin.clone(),
-                transfer_count: StructuredSequenceLength(tail),
+                transfer: StructuredSequenceItems(tail),
             })
         }
         _ => None,
@@ -90,29 +99,25 @@ impl DOMJavaScriptBindings {
         Box::new(move |runtime: &mut dyn JavaScriptHostRuntime| {
             // LocalDOMWindow* incumbent_window = IncumbentDOMWindow(isolate).
             let source = read_source.as_ref().and_then(|read| read(&mut *runtime));
-            // PostMessageHelper::SerializeMessageByMove: the realm's
-            // structured serialization; its DataCloneError (or an author
-            // exception from a getter) is thrown to the caller.
+            // PostMessageHelper::SerializeMessageByMove: the transfer list
+            // splits into MessagePorts and ArrayBuffers, the message is
+            // serialized (its DataCloneError, or an author exception from a
+            // getter, is thrown to the caller) and the buffers detached.
+            let port_of =
+                |item: &HostValue| store.NativeFromValue::<webapi_fetch::messaging::MessagePort>(item);
             let serialized = {
                 let invocation = store.NavigationInvocation(&mut *runtime);
-                invocation.SerializeForStorage(&value(arguments.message.clone()))
+                webapi_fetch::messaging::SerializeMessageByMove(
+                    &invocation,
+                    arguments.message.clone(),
+                    arguments.transfer.clone(),
+                    &port_of,
+                )
             };
-            let serialized = match serialized {
+            let (serialized, ports) = match serialized {
                 Ok(serialized) => serialized,
-                Err(error) => {
-                    return HostResult {
-                        thrown: Some(host(&error)),
-                        ..Default::default()
-                    };
-                }
+                Err(error) => return error.IntoHostResult(),
             };
-            if arguments.transfer_count != 0 {
-                return Raise(
-                    "DataCloneError",
-                    "Failed to execute 'postMessage' on 'Window': Transferable objects are not supported."
-                        .into(),
-                );
-            }
             // DoPostMessage: a Window no longer displayed in its frame drops
             // the message (IsCurrentlyDisplayedInFrame, dom_window.cc:474).
             if store.IsContextDestroyed() {
@@ -145,10 +150,20 @@ impl DOMJavaScriptBindings {
                     Some(parsed)
                 }
             };
+            // DoPostMessage (dom_window.cc): MessagePort::DisentanglePorts,
+            // after the target origin parsed.
+            let channels = match webapi_fetch::messaging::MessagePort::DisentanglePorts(&ports) {
+                Ok(channels) => channels,
+                Err(error) => return error.IntoHostResult(),
+            };
+            for port in &ports {
+                store.UpdateMessagePortActivity(port);
+            }
             // LocalDOMWindow::SchedulePostMessage on this Window.
             store.ScheduleWindowPostMessage(
                 target.clone(),
                 serialized,
+                channels,
                 source_origin.ToString(),
                 intended_target_origin,
                 source.map(|source| source.window),

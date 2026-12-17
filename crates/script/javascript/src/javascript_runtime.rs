@@ -709,6 +709,11 @@ pub enum HostArgumentPolicy {
     /// Preserve the original VM value except that native wrapper arguments
     /// additionally lend their original typed owner for Web IDL conversion.
     NativeIdentity,
+    /// As `Values`, except that an ArrayBuffer keeps its identity instead of
+    /// crossing as a Bytes copy: a postMessage transfer list names the
+    /// DOMArrayBuffer itself, which serialization detaches
+    /// (SerializedScriptValue::ExtractTransferables).
+    ValuesKeepingBuffers,
 }
 pub trait JavaScriptHostBindings {
     /// Generated wrapper conversion lends the exact native owner as opaque
@@ -1129,6 +1134,25 @@ pub trait JavaScriptHostRuntime {
         &mut self,
         value: &HostValue,
     ) -> Result<crate::SerializedScriptValue, crate::JavaScriptSerializationError>;
+    /// SerializedScriptValue::Create with transferables
+    /// (serialized_script_value.cc ExtractTransferables, Serialize,
+    /// TransferArrayBufferContents): `buffers`, the transfer list's
+    /// ArrayBuffers, must be distinct, non-shared and not detached (else a
+    /// DataCloneError before anything is serialized); after `value`
+    /// serialized, each is detached and its contents travel with the value.
+    fn SerializeWithTransfer(
+        &mut self,
+        value: &HostValue,
+        buffers: &[HostValue],
+    ) -> Result<crate::SerializedScriptValue, crate::JavaScriptSerializationError> {
+        if buffers.is_empty() {
+            self.SerializeForStorage(value)
+        } else {
+            Err(crate::JavaScriptSerializationError::DataCloneError(
+                "ArrayBuffer transfer is not supported by this runtime".into(),
+            ))
+        }
+    }
     fn Deserialize(
         &mut self,
         value: &crate::SerializedScriptValue,

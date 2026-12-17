@@ -5,11 +5,15 @@
 //! message_channel.cc, message_port.cc and core/events/message_event.cc at
 //! 6c1d401f).
 //!
-//! Same-realm only, as window_webidl.js today: the two ports of a channel
-//! live in one Window and are entangled directly (the mojo message pipe of
-//! MessagePortDescriptorPair is the receiving port's queue). Transferring
-//! objects (ports included) is not supported: a non-empty transfer list is
-//! a DataCloneError after Blink's own "contains the source port" check.
+//! Within one agent: the mojo message pipe of MessagePortDescriptorPair is a
+//! pair of [`PipeEnd`]s, each holding the messages the other end posted. A
+//! transfer list moves ports and ArrayBuffers (PostMessageHelper::
+//! SerializeMessageByMove): a transferred port gives up its pipe end
+//! (Disentangle), which travels with the message and is entangled with a
+//! new port of the receiving Window (MessagePort::EntanglePorts, the
+//! MessageEvent's ports); transferred ArrayBuffers are detached and their
+//! contents travel in the serialized value. A port referenced inside the
+//! message value itself is not supported by the serializer.
 //!
 //! Routed (the facade's `dom_bindings/window_store/messaging.rs`). The Window's wrapper store holds the ports and
 //! channels (EventTargets from `CreateEventTarget`) and the MessageEvents
@@ -42,15 +46,67 @@ use std::{
 };
 use webapi_bindings::idl::{DOMString, IDLException, IDLOperation, IDLResult, ScriptException};
 
-/// MessagePort (message_port.h) over its entangled peer.
+/// One message in a pipe (BlinkTransferableMessage): the serialized value
+/// and the ports transferred with it.
+struct PortMessage {
+    message: Rc<dyn SerializedScriptValue>,
+    ports: Vec<MessagePortChannel>,
+}
+
+/// One end of a port's message pipe (the MessagePortDescriptor's mojo
+/// handle): the messages the other end posted that are not dispatched yet,
+/// the other end, and the port currently entangled with this end (none
+/// while the end travels in a message).
+struct PipeEnd {
+    queue: RefCell<VecDeque<PortMessage>>,
+    peer: RefCell<Weak<PipeEnd>>,
+    owner: RefCell<Weak<MessagePort>>,
+}
+
+impl PipeEnd {
+    fn Pair() -> (Rc<Self>, Rc<Self>) {
+        let first = Rc::new(Self {
+            queue: RefCell::new(VecDeque::new()),
+            peer: RefCell::new(Weak::new()),
+            owner: RefCell::new(Weak::new()),
+        });
+        let second = Rc::new(Self {
+            queue: RefCell::new(VecDeque::new()),
+            peer: RefCell::new(Rc::downgrade(&first)),
+            owner: RefCell::new(Weak::new()),
+        });
+        *first.peer.borrow_mut() = Rc::downgrade(&second);
+        (first, second)
+    }
+}
+
+/// MessagePortChannel (core/messaging/message_port_channel.h): a
+/// disentangled port's pipe end, moving with its message until
+/// MessagePort::EntanglePorts entangles a new port with it in the receiving
+/// context. Messages the other end posts meanwhile wait in the end.
+pub struct MessagePortChannel(Rc<PipeEnd>);
+
+/// A task a port asks its own Window to run (the port's
+/// `accept_message_task_runner_`, TaskType::kPostedMessage).
+pub enum PortTask {
+    /// MessagePort::Accept of the oldest queued message.
+    Accept(Rc<MessagePort>),
+    /// MessagePort::OnConnectionError after the peer closed.
+    ConnectionError(Rc<MessagePort>),
+}
+
+/// Posts a [`PortTask`] on the Window that owns the port.
+pub type PortTaskRunner = Rc<dyn Fn(PortTask)>;
+
+/// MessagePort (message_port.h) over its end of the message pipe.
 pub struct MessagePort {
     target: Rc<EventTarget>,
-    /// The entangled port (`connector_`'s other end); empty once either
-    /// side closed.
-    entangled: RefCell<Weak<MessagePort>>,
-    /// The messages the peer posted that this port has not dispatched yet
-    /// (the pipe's queue; drained by the accept tasks once started).
-    queue: RefCell<VecDeque<Rc<dyn SerializedScriptValue>>>,
+    /// The pipe end this port is entangled with (`connector_`); `None`
+    /// once the port was transferred (IsNeutered).
+    end: RefCell<Option<Rc<PipeEnd>>>,
+    /// The port's Window task runner (bound by the facade when the port is
+    /// created in that Window).
+    task_runner: RefCell<Option<PortTaskRunner>>,
     started: Cell<bool>,
     closed: Cell<bool>,
 }
@@ -62,64 +118,123 @@ impl MessagePort {
         let target = store.CreateEventTarget(id).ok_or(IDLException::NotImplemented)?;
         let port = Rc::new(Self {
             target,
-            entangled: RefCell::new(Weak::new()),
-            queue: RefCell::new(VecDeque::new()),
+            end: RefCell::new(None),
+            task_runner: RefCell::new(None),
             started: Cell::new(false),
             closed: Cell::new(false),
         });
         store.StoreAt(id, port.clone());
         Ok((port, id))
     }
+    /// MessagePort::Entangle(port_descriptor) (message_port.cc:232-254).
+    fn Entangle(self: &Rc<Self>, end: Rc<PipeEnd>) {
+        *end.owner.borrow_mut() = Rc::downgrade(self);
+        // The other end is already gone: the connector reports the error
+        // and the port closes (MessagePort::OnConnectionError).
+        if end.peer.borrow().strong_count() == 0 {
+            self.closed.set(true);
+        }
+        *self.end.borrow_mut() = Some(end);
+    }
     pub fn Target(&self) -> &Rc<EventTarget> {
         &self.target
     }
+    /// Binds the port's Window task runner (`accept_message_task_runner_`).
+    pub fn BindTaskRunner(&self, runner: PortTaskRunner) {
+        self.task_runner.borrow_mut().get_or_insert(runner);
+    }
+    /// The port's Window task runner, once bound.
+    pub fn TaskRunner(&self) -> Option<PortTaskRunner> {
+        self.task_runner.borrow().clone()
+    }
+    /// MessagePort::IsNeutered: the port was transferred.
+    pub fn IsNeutered(&self) -> bool {
+        self.end.borrow().is_none()
+    }
     /// MessagePort::IsEntangled.
     pub fn IsEntangled(&self) -> bool {
-        !self.closed.get() && self.entangled.borrow().strong_count() > 0
+        !self.closed.get() && !self.IsNeutered()
     }
-    /// MessagePort::postMessage (message_port.cc:102-168): serialize
-    /// (SerializedScriptValue, the realm's structured clone), refuse a
-    /// transfer list, and queue the message on the entangled port. Returns
-    /// the receiving port when it is started (the facade posts one accept
-    /// task for it); a detached or closed pair drops the message.
+    /// MessagePort::Disentangle (message_port.cc:170-182): the port gives
+    /// up its pipe end, which becomes the transferred channel.
+    fn Disentangle(&self) -> Option<MessagePortChannel> {
+        let end = self.end.borrow_mut().take()?;
+        *end.owner.borrow_mut() = Weak::new();
+        Some(MessagePortChannel(end))
+    }
+    /// MessagePort::DisentanglePorts (message_port.cc): a neutered port
+    /// cannot be transferred; the others give up their pipe ends.
+    pub fn DisentanglePorts(ports: &[Rc<MessagePort>]) -> IDLResult<Vec<MessagePortChannel>> {
+        if let Some(index) = ports.iter().position(|port| port.IsNeutered()) {
+            return Err(IDLException::DOM(
+                "DataCloneError",
+                format!("Port at index {index} is already neutered."),
+            ));
+        }
+        Ok(ports.iter().filter_map(|port| port.Disentangle()).collect())
+    }
+    /// MessagePort::EntanglePorts (message_port.cc): a new port of the
+    /// receiving context `store` for each transferred channel, as
+    /// MessageEvent.ports values. The new ports are returned so the facade
+    /// binds their Window task runner.
+    pub fn EntanglePorts(
+        store: &dyn FetchBindingsHost,
+        channels: Vec<MessagePortChannel>,
+    ) -> (Vec<Rc<MessagePort>>, Vec<Value>) {
+        let mut ports = Vec::with_capacity(channels.len());
+        let mut values = Vec::with_capacity(channels.len());
+        for MessagePortChannel(end) in channels {
+            let Ok((port, id)) = Self::Create(store) else {
+                continue;
+            };
+            port.Entangle(end);
+            store.Trace(port.clone() as Rc<dyn ScriptNativeObject>);
+            values.push(value(HostValue::Object(HostObjectRef { id })));
+            ports.push(port);
+        }
+        (ports, values)
+    }
+    /// MessagePort::postMessage (message_port.cc:102-168): serialize with
+    /// the transfer list (PostMessageHelper::SerializeMessageByMove), refuse
+    /// the source port in it, disentangle the transferred ports and queue
+    /// the message on the entangled end. Returns the receiving port when it
+    /// is started (its Window runs one accept task); a pipe whose other end
+    /// is gone drops the message.
     pub fn PostMessage(
         &self,
         invocation: &dyn ScriptInvocation,
         message: HostValue,
         transfer: Vec<HostValue>,
-        is_self: &dyn Fn(&HostValue) -> bool,
-    ) -> IDLResult<Option<Rc<MessagePort>>> {
+        port_of: &dyn Fn(&HostValue) -> Option<Rc<MessagePort>>,
+    ) -> IDLResult<(Option<Rc<MessagePort>>, Vec<Rc<MessagePort>>)> {
         if !self.IsEntangled() {
-            return Ok(None);
+            return Ok((None, Vec::new()));
         }
-        let serialized = invocation
-            .SerializeForStorage(&value(message))
-            .map_err(|error| {
-                IDLException::Script(ScriptException {
-                    thrown: Some(host(&error)),
-                    exception: None,
-                })
-            })?;
-        if let Some(index) = transfer.iter().position(is_self) {
+        let (serialized, ports) = SerializeMessageByMove(invocation, message, transfer, port_of)?;
+        if let Some(index) = ports.iter().position(|port| std::ptr::eq(port.as_ref(), self)) {
             return Err(IDLException::DOM(
                 "DataCloneError",
                 format!("Port at index {index} contains the source port."),
             ));
         }
-        if !transfer.is_empty() {
-            return Err(IDLException::DOM(
-                "DataCloneError",
-                "Transferable objects are not supported",
-            ));
-        }
-        let Some(peer) = self.entangled.borrow().upgrade() else {
-            return Ok(None);
+        let channels = Self::DisentanglePorts(&ports)?;
+        let Some(end) = self.end.borrow().clone() else {
+            return Ok((None, ports));
         };
-        if peer.closed.get() {
-            return Ok(None);
-        }
-        peer.queue.borrow_mut().push_back(serialized);
-        Ok(peer.started.get().then_some(peer.clone()))
+        let peer = end.peer.borrow().upgrade();
+        let Some(peer) = peer else {
+            return Ok((None, ports));
+        };
+        peer.queue.borrow_mut().push_back(PortMessage {
+            message: serialized,
+            ports: channels,
+        });
+        let receiver = peer
+            .owner
+            .borrow()
+            .upgrade()
+            .filter(|port| port.started.get() && !port.closed.get());
+        Ok((receiver, ports))
     }
     /// MessagePort::start (message_port.cc:184-195): the connector starts
     /// receiving; every queued message becomes an accept task. Returns how
@@ -129,19 +244,26 @@ impl MessagePort {
             return 0;
         }
         self.started.set(true);
-        self.queue.borrow().len()
+        self.end
+            .borrow()
+            .as_ref()
+            .map_or(0, |end| end.queue.borrow().len())
     }
-    /// MessagePort::close (message_port.cc:197-208): disentangle and drop
-    /// the queue. Returns the former peer, whose connection error the
-    /// facade delivers as a task ([`Self::OnConnectionError`]).
+    /// MessagePort::close (message_port.cc:197-208): disconnect from the
+    /// pipe and drop the queue. Returns the port entangled with the other
+    /// end, whose connection error its Window delivers as a task
+    /// ([`Self::OnConnectionError`]).
     pub fn Close(&self) -> Option<Rc<MessagePort>> {
         if self.closed.get() {
             return None;
         }
         self.closed.set(true);
-        self.queue.borrow_mut().clear();
-        let peer = std::mem::take(&mut *self.entangled.borrow_mut()).upgrade();
-        peer
+        let end = self.end.borrow().clone()?;
+        end.queue.borrow_mut().clear();
+        let peer = std::mem::take(&mut *end.peer.borrow_mut()).upgrade()?;
+        *peer.peer.borrow_mut() = Weak::new();
+        let port = peer.owner.borrow().upgrade();
+        port
     }
     /// MessagePort::OnConnectionError (message_port.cc:210-218): the peer
     /// went away, so this port closes (the close event is behind the
@@ -151,21 +273,67 @@ impl MessagePort {
     }
     /// One accept task: MessagePort::Accept -> DispatchMessageEvent ->
     /// CreateMessageEvent (message_port.cc:347-472) for the oldest queued
-    /// message, `None` when the port closed meanwhile. The facade
-    /// dispatches the returned event at [`Self::Target`].
-    pub fn TakeMessageEvent(&self, clock: &dyn EventClock) -> Option<EventRef> {
+    /// message, `None` when the port closed meanwhile. The transferred
+    /// ports are entangled with new ports of `store` (the port's Window)
+    /// and returned with the event; the facade dispatches the event at
+    /// [`Self::Target`].
+    pub fn TakeMessageEvent(
+        &self,
+        store: &dyn FetchBindingsHost,
+        clock: &dyn EventClock,
+    ) -> Option<(EventRef, Vec<Rc<MessagePort>>)> {
         if self.closed.get() || !self.started.get() {
             return None;
         }
-        let message = self.queue.borrow_mut().pop_front()?;
-        let event = MessageEvent::CreateSerialized(message, Vec::new(), clock);
-        Some(EventRef::FromShared(Rc::new(RefCell::new(event))))
+        let end = self.end.borrow().clone()?;
+        let message = end.queue.borrow_mut().pop_front()?;
+        let (ports, values) = Self::EntanglePorts(store, message.ports);
+        let event = MessageEvent::CreateSerialized(message.message, values, clock);
+        Some((EventRef::FromShared(Rc::new(RefCell::new(event))), ports))
     }
     /// MessagePort::HasPendingActivity (message_port.cc:256-267): a started,
     /// entangled port roots its wrapper.
     pub fn HasPendingActivity(&self) -> bool {
         self.started.get() && self.IsEntangled()
     }
+}
+
+/// PostMessageHelper::SerializeMessageByMove (core/messaging/
+/// post_message_helper.cc) with SerializedScriptValue::ExtractTransferables
+/// (serialized_script_value.cc): the transfer list splits into MessagePorts
+/// (a port listed twice is a DataCloneError) and ArrayBuffers, then the
+/// message is serialized and the buffers are detached into it. Returns the
+/// serialized message and the ports to disentangle.
+pub fn SerializeMessageByMove(
+    invocation: &dyn ScriptInvocation,
+    message: HostValue,
+    transfer: Vec<HostValue>,
+    port_of: &dyn Fn(&HostValue) -> Option<Rc<MessagePort>>,
+) -> IDLResult<(Rc<dyn SerializedScriptValue>, Vec<Rc<MessagePort>>)> {
+    let mut ports: Vec<Rc<MessagePort>> = Vec::new();
+    let mut buffers = Vec::new();
+    for (index, item) in transfer.into_iter().enumerate() {
+        if let Some(port) = port_of(&item) {
+            if ports.iter().any(|earlier| Rc::ptr_eq(earlier, &port)) {
+                return Err(IDLException::DOM(
+                    "DataCloneError",
+                    format!("Message port at index {index} is a duplicate of an earlier port."),
+                ));
+            }
+            ports.push(port);
+        } else {
+            buffers.push(value(item));
+        }
+    }
+    let serialized = invocation
+        .SerializeWithTransfer(&value(message), &buffers)
+        .map_err(|error| {
+            IDLException::Script(ScriptException {
+                thrown: Some(host(&error)),
+                exception: None,
+            })
+        })?;
+    Ok((serialized, ports))
 }
 
 impl ScriptNativeObject for MessagePort {
@@ -227,6 +395,10 @@ pub struct MessagingTasks {
     pub accept: Vec<Rc<MessagePort>>,
     /// Ports whose entangled peer closed (OnConnectionError tasks).
     pub disconnected: Vec<Rc<MessagePort>>,
+    /// Ports created in this Window (their task runner is the Window's).
+    pub created: Vec<Rc<MessagePort>>,
+    /// Ports transferred away (no longer pending activity).
+    pub neutered: Vec<Rc<MessagePort>>,
 }
 
 /// The receiver of one generated messaging member: wrapper `receiver` of
@@ -269,11 +441,27 @@ impl MessagingBinding<'_> {
     }
     fn Post(&mut self, message: HostValue, transfer: Vec<HostValue>) -> IDLResult<()> {
         let port = self.Native::<MessagePort>()?;
-        let receiver = self.receiver;
-        let is_self = |value: &HostValue| matches!(value, HostValue::Object(object) if object.id == receiver);
-        if let Some(peer) = port.PostMessage(self.invocation, message, transfer, &is_self)? {
+        let store = self.store;
+        // The transfer list's MessagePorts: wrappers of this Window, or a
+        // lent native owner of another realm's wrapper.
+        let port_of = |value: &HostValue| -> Option<Rc<MessagePort>> {
+            match value {
+                HostValue::Object(object) => {
+                    let native: Rc<dyn Any> = store.ScriptObject(object.id)?;
+                    native.downcast::<MessagePort>().ok()
+                }
+                HostValue::Retained(..) => {
+                    webapi_bindings::native_reference::RetainedNativeOwner::<MessagePort>(value)
+                }
+                _ => None,
+            }
+        };
+        let (receiver, transferred) =
+            port.PostMessage(self.invocation, message, transfer, &port_of)?;
+        if let Some(peer) = receiver {
             self.tasks.accept.push(peer);
         }
+        self.tasks.neutered.extend(transferred);
         Ok(())
     }
     fn ObjectValue(value: &Value) -> Option<HostObjectRef> {
@@ -291,8 +479,12 @@ impl MessageChannelImpl for MessagingBinding<'_> {
     fn Constructor(&mut self) -> IDLResult<HostObjectRef> {
         let (port1, port1_id) = MessagePort::Create(self.store)?;
         let (port2, port2_id) = MessagePort::Create(self.store)?;
-        *port1.entangled.borrow_mut() = Rc::downgrade(&port2);
-        *port2.entangled.borrow_mut() = Rc::downgrade(&port1);
+        // MessagePortDescriptorPair: one pipe, one end per port.
+        let (end1, end2) = PipeEnd::Pair();
+        port1.Entangle(end1);
+        port2.Entangle(end2);
+        self.tasks.created.push(port1.clone());
+        self.tasks.created.push(port2.clone());
         let channel = Rc::new(MessageChannel {
             port1,
             port1_id,
