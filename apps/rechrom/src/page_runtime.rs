@@ -2509,6 +2509,8 @@ struct Client {
     document: Document,
     events: Arc<dyn Fn(Document, Event) + Send + Sync>,
     reporter: ErrorReporter,
+    /// DevTools' drag interception state shared with the document loop.
+    devtools_drag: Rc<RefCell<crate::devtools_drag::DevToolsDragShared>>,
 }
 
 fn loading_wake_callback(wake: mpsc::Sender<Command>) -> loader::network::URLWakeCallback {
@@ -2581,8 +2583,16 @@ impl WebViewClient for Client {
                     reply: self.document_sender.clone(),
                 }),
             );
+            return support;
         }
-        support
+        // Without a native drag window every mouse press reaches this Page
+        // through the DevTools protocol: InputHandler::StartDragging
+        // intercepts a drag its mouse press started (input_handler.cc:
+        // 1583-1590) and emulates it (crate::devtools_drag).
+        if !self.native_drag_window && self.devtools_drag.borrow_mut().Intercept(request) {
+            return SystemDragSupport::Supported;
+        }
+        SystemDragSupport::Unsupported
     }
     fn DidAutoscroll(
         &mut self,
@@ -2835,6 +2845,11 @@ fn run_document(
     let mut viewport = params.viewport;
     let _cursor_metrics_subscription =
         crate::cursor_screen_info::subscribe(wake.clone(), params.system_cursor_size);
+    let devtools_drag_shared = Rc::new(RefCell::new(
+        crate::devtools_drag::DevToolsDragShared::default(),
+    ));
+    let mut devtools_drag =
+        crate::devtools_drag::DevToolsDragController::new(devtools_drag_shared.clone());
     let client = Rc::new(RefCell::new(Client {
         document_sender: wake.clone(),
         controls: params.controls,
@@ -2844,6 +2859,7 @@ fn run_document(
         document: params.document,
         events: params.events.clone(),
         reporter: reporter.clone(),
+        devtools_drag: devtools_drag_shared,
     }));
     let mut page = crate::engine::create_document(
         f64::from(viewport.width) / viewport.scale,
@@ -2970,6 +2986,10 @@ fn run_document(
     let mut queue = DocumentQueue::new();
     loop {
         let command = queue.next(&receiver, page.NextTaskDeadline(Instant::now()));
+        // A drag DevTools intercepted during the previous turn starts once
+        // that turn has returned (the StartDragging message arrives after the
+        // renderer's input turn), before any later protocol input.
+        devtools_drag.StartInterceptedDrag(&mut page)?;
         let processing_main_frame = matches!(
             &command,
             Ok(Command::Main(MainThreadEvent::BeginMainFrame { .. }))
@@ -3240,6 +3260,17 @@ fn run_document(
                 queued_at,
                 samples,
             }) => {
+                // InputHandler::DispatchMouseEvent hands a protocol mouse event
+                // to its DragController first: during an intercepted drag the
+                // moves and the release drive the drag instead of the page
+                // (input_handler.cc:912-981).
+                if !params.native_drag_window {
+                    if let InputEvent::Mouse(event) = &input {
+                        if devtools_drag.HandleMouseEvent(&mut page, event, queued_at)? {
+                            continue;
+                        }
+                    }
+                }
                 // WidgetInputHandlerManager::HandleInputEvent
                 // (widget_input_handler_manager.cc:686-695) suppresses input
                 // only while the widget defers its main frame / commits, i.e.

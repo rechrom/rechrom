@@ -72,8 +72,9 @@ impl Host<'_, '_> {
         selection: &ImeTypingSelection,
         select: bool,
         command: &Rc<CompositeEditCommand<ImeTypingSelection>>,
+        rebalance_all: bool,
     ) -> Option<ImeTypingSelection> {
-        structural::Replace(self, text, selection, select, command)
+        structural::Replace(self, text, selection, select, command, rebalance_all)
     }
 }
 impl Host<'_, '_> {
@@ -182,9 +183,9 @@ impl Host<'_, '_> {
         _incremental: bool,
         command: &Rc<CompositeEditCommand<ImeTypingSelection>>,
         _echo: PasswordEchoBehavior,
-        _rebalance_all: bool,
+        rebalance_all: bool,
     ) -> Option<ImeTypingSelection> {
-        self.Replace(text, selection, select, command)
+        self.Replace(text, selection, select, command, rebalance_all)
     }
     pub(crate) fn InsertParagraphSeparator(
         &self,

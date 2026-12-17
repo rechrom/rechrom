@@ -345,7 +345,8 @@ impl DragController {
         true
     }
     // Chromium drag_controller.cc:1386-1493. A platform with no drag service
-    // reports Unsupported; it never fabricates an active native drag session.
+    // reports Unsupported; it never fabricates an active native drag session,
+    // and the drag ends as soon as it starts (see below).
     pub fn StartDrag(
         &self,
         context: &dyn DragSourceContext,
@@ -441,11 +442,17 @@ impl DragController {
                 SystemDragSupport::Unsupported
             }
         };
+        // DoSystemDrag is fire-and-forget and StartDrag returns true
+        // (drag_controller.cc:1449-1451): the drag has started as far as the
+        // source is concerned, so MouseEventManager::HandleDrag invalidates the
+        // click and cancels the pointer. A host with no drag session ends the
+        // drag at once: WebFrameWidgetImpl::StartDragging with drag and drop
+        // disabled, or RenderWidgetHostImpl::StartDragging without a view,
+        // runs DragSourceSystemDragEnded (web_frame_widget_impl.cc:1482-1486,
+        // render_widget_host_impl.cc:3130-3135) → DragController::DragEnded,
+        // without a DragSourceEndedAt, so no dragend is dispatched.
         if support == SystemDragSupport::Unsupported {
-            self.did_initiate_drag.set(false);
-            self.drag_pointer_id.set(None);
-            self.prepared_overlay.borrow_mut().take();
-            return false;
+            self.DragEnded();
         }
         true
     }

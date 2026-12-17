@@ -161,6 +161,34 @@ impl Page {
             browser_tracing::instant("input", "Input Suppressed", &[]);
             return Ok(::interaction::output::InteractionResult::default());
         }
+        // WebFrameWidgetImpl::HandleInputEvent (web_frame_widget_impl.cc:
+        // 3473-3479): while a drag-and-drop operation is in progress, input
+        // events are ignored except PointerCancel and GestureLongPress. The
+        // drag host (the OS session, or DevTools' InputHandler::DragController
+        // for a protocol-driven drag) owns the pointer until the drag ends.
+        if self.state.widget.DoingDragAndDrop() {
+            use interaction::input_events::{InputEvent, PointerEventType};
+            let passes = match input {
+                InputEvent::Pointer(event) => event.r#type == PointerEventType::kCancel,
+                InputEvent::Gesture(gesture) => {
+                    gesture.GetType() == interaction::input_events::web::Type::kGestureLongPress
+                }
+                // IME, committed text and focus are not WebInputEvents; they
+                // reach the widget through their own mojo paths.
+                InputEvent::Composition(_) | InputEvent::TextInput(_) | InputEvent::Focus(_) => true,
+                InputEvent::Mouse(_)
+                | InputEvent::Touch(_)
+                | InputEvent::Wheel(_)
+                | InputEvent::Key(_) => false,
+            };
+            if !passes {
+                browser_tracing::instant("input", "Input Suppressed During Drag", &[]);
+                return Ok(::interaction::output::InteractionResult {
+                    input_result: Some(::interaction::output::WebInputEventResult::kHandledSuppressed),
+                    ..Default::default()
+                });
+            }
+        }
         if let interaction::input_events::InputEvent::Gesture(gesture) = input {
             if self.state.widget.IsExternal() && !browser_gesture_dispatched {
                 self.state

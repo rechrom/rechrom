@@ -44,10 +44,15 @@ impl Page {
             pointer_id,
         );
         event.SetFrameScale(1.);
-        self.RootFrameTurn(interaction::mutation::InteractionMutation::DragSourceEnded {
+        let ended = self.RootFrameTurn(interaction::mutation::InteractionMutation::DragSourceEnded {
             event: &event,
             operation,
-        })?;
+        });
+        // DragSourceEndedAt's ScopedClosureRunner runs DragSourceSystemDragEnded
+        // (web_frame_widget_impl.cc:757-759, 782-792): the widget stops
+        // ignoring input even when the source turn failed.
+        self.state.widget.SetDoingDragAndDrop(false);
+        ended?;
         self.UpdateFrameAndStartVisibleDeferredImages()?;
         self.UpdateCursor();
         Ok(())

@@ -528,6 +528,7 @@ pub(super) fn Replace(
     selection: &ImeTypingSelection,
     select: bool,
     command: &Rc<CompositeEditCommand<ImeTypingSelection>>,
+    rebalance_all: bool,
 ) -> Option<ImeTypingSelection> {
     let ctx = Context(host, command);
     let range = host.Range(selection)?;
@@ -583,6 +584,22 @@ pub(super) fn Replace(
     } else {
         (position.clone(), position)
     };
+    // insert_text_command.cc:410-425: after InsertTextIntoNode the command
+    // rebalances the whitespace around the inserted text, so a space typed at
+    // the end of a paragraph becomes a non-breaking space and the caret after
+    // it stays a visible, distinct position (without it the next character is
+    // inserted before the collapsed trailing space). Same-length replacement:
+    // start and end stay valid.
+    if !text.is_empty() {
+        crate::core::editing::commands::composite_edit_command::RebalanceInsertedText(
+            &ctx,
+            &start,
+            &end,
+            text,
+            rebalance_all,
+        )
+        .ok()?;
+    }
     // insert_text_command.cc:428-458 applies the retained typing style to
     // the inserted range. The same ApplyStyleCommand handles style removal,
     // relative font sizes, splitting and its resulting selection.
