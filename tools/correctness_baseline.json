@@ -351,15 +351,11 @@
       "crash": 0,
       "hang": 0,
       "panic": 0,
-      "total": 8,
+      "total": 3,
       "counts": {
-        "scroll": 1,
-        "hover": 2,
-        "event-seq": 1,
-        "focus": 1,
         "visual": 3
       },
-      "run": "r18c@2026-12-18T00:30:34"
+      "run": "r20@2026-12-18T06:34:36"
     },
     "fx-shadow": {
       "crash": 0,
@@ -870,6 +866,12 @@
         "total"
       ],
       "reason": "click-at-once after a wheel scroll: Edge hit-tests before its own scroll lands, so which tab/switch Edge clicks varies run to run (tap.N.9 actions); crash/hang still gated"
+    },
+    "fx-sticky_scroll": {
+      "keys": [
+        "total"
+      ],
+      "reason": "click-at-once after a wheel scroll (tap.N.9): Edge lands its own wheel scroll at a varying offset, so the element under the click point differs run to run (1 such action in r19, 3 in r20); crash/hang still gated. Open Rechrom bug in the same fixture: scroll.4.0 wheel-to-mid-viewport scrolls to max (3031) where Edge stops at 1478."
     }
   }
 }
