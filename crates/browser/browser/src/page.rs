@@ -1416,7 +1416,15 @@ pub struct PageThreads {
     pub compositor_executor: std::sync::Arc<dyn executor::Executor>,
     /// Chromium's raster worker pool, independent from the compositor sequence.
     pub raster_executor: std::sync::Arc<dyn executor::Executor>,
+    /// The dedicated workers' backing threads (Platform::CreateThread for
+    /// core/workers' WorkerThread), with each worker's runtime and network
+    /// transport. None: 
+ew Worker() throws NotSupportedError.
+    pub workers: Option<std::sync::Arc<dyn WorkerThreadHost>>,
 }
+
+/// The embedding's worker thread service (PageThreads::workers).
+pub use webapi::WorkerThreadHost;
 impl Default for PageThreads {
     fn default() -> Self {
         let executor = executor::inline();
@@ -1428,6 +1436,7 @@ impl Default for PageThreads {
             script_compile_executor: executor.clone(),
             compositor_executor: executor.clone(),
             raster_executor: executor,
+            workers: None,
         }
     }
 }

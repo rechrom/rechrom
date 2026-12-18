@@ -827,6 +827,9 @@ pub struct WindowScriptFactory {
     /// Window's NavigatorUA::userAgentData reads (Platform::UserAgent
     /// Metadata, navigator_ua.cc:14-38).
     user_agent_metadata: Rc<weborigin::user_agent_metadata::UserAgentMetadata>,
+    /// The Page's worker thread service every new Window's dedicated
+    /// workers start their threads through (None: no workers).
+    workers: Option<std::sync::Arc<dyn webapi::WorkerThreadHost>>,
 }
 
 impl WindowScriptFactory {
@@ -839,7 +842,19 @@ impl WindowScriptFactory {
             xhr: Rc::new(RefCell::new(xhr)),
             user_agent,
             user_agent_metadata: Rc::new(user_agent_metadata),
+            workers: None,
         }
+    }
+
+    /// The Page's worker thread service for the Windows this factory
+    /// creates (core/workers' WorkerThread placement belongs to the
+    /// embedding).
+    pub fn WithWorkerThreadHost(
+        mut self,
+        workers: Option<std::sync::Arc<dyn webapi::WorkerThreadHost>>,
+    ) -> Self {
+        self.workers = workers;
+        self
     }
 
     /// LocalDOMWindow::Create for `document`: a new Window's WebAPI engine
@@ -863,6 +878,9 @@ impl WindowScriptFactory {
         web_api.ApplyMutation(WebApiMutation::SetUserAgentMetadata(
             self.user_agent_metadata.clone(),
         ));
+        if let Some(workers) = &self.workers {
+            web_api.BindWorkerThreadHost(workers.clone());
+        }
         web_api
     }
 

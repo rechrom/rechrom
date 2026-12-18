@@ -11,6 +11,9 @@ mod window_task_turn;
 pub use webapi_bindings::bootstrap::WindowBootstrapSource;
 // The animation area's Page door (`DOMBindingsHost::animation`).
 pub use webapi_animation::doors::AnimationHost;
+// The Page's worker thread service (core/workers' backing threads, the
+// worker's runtime and transport), injected per Window.
+pub use webapi_fetch::doors::WorkerThreadHost;
 
 /// The realm's DOM bootstrap: the hand-written WebIDL script with the
 /// generated interface installation of the areas on generated bindings

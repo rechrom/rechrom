@@ -2901,6 +2901,9 @@ fn run_document(
         params.cookie_store.clone(),
         client,
         threads,
+        // Dedicated workers post their parent tasks with the same document
+        // wake the loading completions use (one Command::Wake per post).
+        loading_wake_callback(wake.clone()),
     )?;
     // Source ScreenInfos is present before the first document query, including
     // the empty macOS/Linux source size. Windows updates arrive as host tasks.

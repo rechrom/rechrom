@@ -284,6 +284,19 @@ impl DOMJavaScriptBindings {
     pub(crate) fn BindPostedMessageTaskRunner(&self, runner: window_store::PostedMessageTaskRunner) {
         self.window_store.BindPostedMessageTaskRunner(runner);
     }
+    /// The Window's task runner for its dedicated workers' parent tasks
+    /// (DedicatedWorkerObjectProxy's parent ExecutionContext task runners).
+    pub(crate) fn BindWorkerTaskRunner(&self, runner: webapi_fetch::workers::WorkerTaskRunner) {
+        self.window_store.BindWorkerTaskRunner(runner);
+    }
+    /// The Page's worker thread service, which the Window's Workers start
+    /// their threads through.
+    pub fn BindWorkerThreadHost(
+        &self,
+        host: std::sync::Arc<dyn webapi_fetch::doors::WorkerThreadHost>,
+    ) {
+        self.window_store.BindWorkerThreadHost(host);
+    }
     pub fn EventListenerInterest(&self) -> DOMEventListenerInterest {
         DOMEventListenerInterest::new(
             self.document.borrow().GetDocument().RootHandle(),

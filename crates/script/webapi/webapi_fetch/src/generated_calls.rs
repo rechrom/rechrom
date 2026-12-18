@@ -29,13 +29,14 @@ pub struct FetchCall<'a> {
 impl FetchCall<'_> {
     /// Whether the call belongs to the Window's own store: the Navigation
     /// API's owners (and the NavigateEvent constructor's Navigation), the
-    /// XMLHttpRequests (over the Window's loader) and the messaging
-    /// objects, created with no receiver.
+    /// XMLHttpRequests (over the Window's loader), the messaging objects
+    /// and the dedicated Workers, created with no receiver.
     pub fn UsesWindowStore(&self) -> bool {
         self.receiver == 0
             && (crate::bindings::IsNavigation(self.interface)
                 || crate::bindings::IsXMLHttpRequest(self.interface)
-                || crate::messaging::IsMessaging(self.interface))
+                || crate::messaging::IsMessaging(self.interface)
+                || crate::workers::dedicated_worker::IsWorker(self.interface))
     }
 
     /// Whether this is FormData's constructor (its arguments convert

@@ -111,6 +111,8 @@ pub struct WindowFetchState {
     pub abort: crate::abort_context::AbortContextState,
     /// The realm's queuing strategy size functions (core/streams).
     pub queuing_strategies: crate::streams::queuing_strategy::QueuingStrategyState,
+    /// The Window's dedicated workers (core/workers).
+    pub workers: crate::workers::WindowWorkersState,
 }
 
 impl WindowFetchState {
@@ -408,6 +410,12 @@ pub trait WindowFetch: WindowFetchStore + Sized {
             self.DispatchMessagingGenerated(interface, receiver, operation, member, args, runtime)
         } else if crate::body_bindings::IsBody(interface) {
             self.DispatchBodyGenerated(interface, receiver, operation, member, args, runtime)
+        } else if crate::workers::dedicated_worker::IsWorker(interface) {
+            // core/workers: the constructor starts the worker thread and
+            // postMessage serializes in the Window's realm.
+            crate::workers::dedicated_worker::DispatchWorker(
+                self, runtime, receiver, operation, member, args,
+            )
         } else if crate::streams::IsStreams(interface)
             || crate::streams::queuing_strategy::IsQueuingStrategy(interface)
         {
@@ -724,6 +732,21 @@ pub trait WindowFetch: WindowFetchStore + Sized {
             }
             Settle(runtime, &pending.reject, reason);
         }
+    }
+
+    // ---- dedicated workers (core/workers) ----
+
+    /// The Page's worker thread service (`doors::WorkerThreadHost`).
+    fn BindWorkerThreadHost(&self, host: std::sync::Arc<dyn crate::doors::WorkerThreadHost>) {
+        crate::workers::dedicated_worker::BindWorkerThreadHost(self, host);
+    }
+    /// The Window's task runner for its workers' parent tasks.
+    fn BindWorkerTaskRunner(&self, runner: crate::workers::WorkerTaskRunner) {
+        crate::workers::dedicated_worker::BindWorkerTaskRunner(self, runner);
+    }
+    /// ExecutionContext teardown: every Worker of the Window terminates.
+    fn WorkersContextDestroyed(&self) {
+        crate::workers::dedicated_worker::WorkersContextDestroyed(self);
     }
 
     /// ExecutionContext teardown: fetches in flight are dropped.

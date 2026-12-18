@@ -311,5 +311,13 @@ fn main() {
             ],
             host: &[],
         },
+        // Routed (`workers::dedicated_worker`, core/workers): the Worker
+        // object of a dedicated worker over the Window store. onmessage and
+        // AbstractWorker's onerror are generated EventHandler attributes.
+        Binding {
+            interface: "Worker",
+            native: &["constructor", "terminate", "postMessage"],
+            host: &[],
+        },
     ]);
 }

@@ -22,7 +22,11 @@
 //! (`request`, `response`, `body`), their promises (`promise`) and fetch()
 //! (`global_fetch`); core/streams' ReadableStream, its default controller
 //! and reader and the queuing strategies (`streams`, here because
-//! Response.body is a ReadableStream). It never names the `webapi` facade or another `webapi_*`
+//! Response.body is a ReadableStream). core/workers' dedicated workers
+//! (`workers`) live here too: the Worker object is a messaging endpoint
+//! over this area's structured clone, MessageEvent / ErrorEvent and Window
+//! wrapper store, and its worker thread runs this area's fetch() transport.
+//! It never names the `webapi` facade or another `webapi_*`
 //! area (crates/script/webapi/README.md).
 #![allow(non_snake_case)]
 
@@ -51,5 +55,6 @@ pub mod script_value;
 pub mod streams;
 pub mod trusted_types;
 pub mod window_fetch;
+pub mod workers;
 pub mod wrapper_store;
 pub mod xml_http_request;
