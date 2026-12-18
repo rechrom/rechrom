@@ -1011,6 +1011,40 @@ fn AppendChildren<'a>(
     );
 }
 
+/// The LayoutText of an input[type=button|submit|reset]'s label: the Text
+/// node BaseButtonInputType::CreateShadowSubtree appended to its UA shadow
+/// root (base_button_input_type.cc:56-60), attached under the input's
+/// LayoutBlockFlow (BaseButtonInputType::CreateLayoutObject, cc:86-89) as
+/// Text::AttachLayoutTree attaches any flat-tree text child. The LayoutText
+/// takes the Text as its node_ (LayoutText::LayoutText), so hit testing
+/// reaches a real node and retargets it to the host
+/// (LayoutObject::NodeForHitTest, layout_object.cc:4547-4590). An empty
+/// label creates no LayoutText (Text::TextLayoutObjectIsNeeded).
+fn AppendButtonInputLabel(
+    tree: &mut LayoutTreeBuilder<'_>,
+    document: &Document,
+    input: usize,
+    parent: *mut LayoutObject,
+) {
+    let Some(text_index) = document.ButtonInputLabelText(input) else {
+        return;
+    };
+    let text = document.Node(text_index);
+    if text.Data().is_empty() {
+        return;
+    }
+    let object = tree.AddText(
+        unsafe { &mut *parent },
+        text.Id(),
+        text.Data().into(),
+        "#text".into(),
+        false,
+    );
+    // LayoutText(Node*): node_ is the Text node (layout_text.cc
+    // LayoutText::LayoutText).
+    LayoutTreeBuilder::SetNode(object, document.NodeHandle(text_index));
+}
+
 fn AppendSelectedChildren<'a>(
     tree: &mut LayoutTreeBuilder<'_>,
     document: &'a Document,
@@ -1364,16 +1398,9 @@ fn AppendSelectedChildren<'a>(
                     NodeKind::kFormControl,
                     false,
                 ) as *mut LayoutObject;
-                let label = attribute(button_node, "value").unwrap_or_default();
-                if !label.is_empty() {
-                    tree.AddText(
-                        unsafe { &mut *button },
-                        button_node.Id() | (1 << 58),
-                        label.into(),
-                        "::file-upload-label".into(),
-                        false,
-                    );
-                }
+                // The upload button is an input[type=button]: its label is the
+                // Text node of its own UA shadow root.
+                AppendButtonInputLabel(tree, document, button_index, button);
             }
             let status_index = document
                 .FileStatusElement(child)
@@ -1418,24 +1445,7 @@ fn AppendSelectedChildren<'a>(
             input_type,
             Some(DOMInputType::kButton | DOMInputType::kSubmit | DOMInputType::kReset)
         ) {
-            let label = attribute(node, "value").unwrap_or(
-                if input_type == Some(DOMInputType::kSubmit) {
-                    "Submit"
-                } else if input_type == Some(DOMInputType::kReset) {
-                    "Reset"
-                } else {
-                    ""
-                },
-            );
-            if !label.is_empty() {
-                tree.AddText(
-                    unsafe { &mut *object },
-                    node.Id() | (1 << 55),
-                    label.into(),
-                    "::button-label".into(),
-                    false,
-                );
-            }
+            AppendButtonInputLabel(tree, document, child, object);
         }
         // MenuListSelectType::CreateShadowSubtree (select_type.cc:593-652)
         // owns a real MenuListInnerElement whose LayoutObject takes the style
