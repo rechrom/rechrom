@@ -217,19 +217,19 @@
     },
     "caniuse-grid": {
       "crash": 0,
-      "hang": 1,
+      "hang": 0,
       "panic": 0,
-      "total": 17,
+      "total": 14,
       "counts": {
         "scroll": 3,
-        "event-seq": 6,
-        "focus": 2,
         "target": 1,
         "url": 1,
+        "event-seq": 4,
         "hover": 2,
+        "focus": 1,
         "visual": 2
       },
-      "run": "full@2026-12-17T22:59:04"
+      "run": "r19@2026-12-18T02:46:14"
     },
     "chakra-button": {
       "crash": 0,
@@ -279,13 +279,12 @@
       "crash": 0,
       "hang": 0,
       "panic": 0,
-      "total": 8,
+      "total": 2,
       "counts": {
-        "event-seq": 6,
-        "value": 1,
-        "scroll": 1
+        "event-seq": 1,
+        "value": 1
       },
-      "run": "fx17@2026-12-17T20:21:36"
+      "run": "r19@2026-12-18T02:48:09"
     },
     "fx-editing": {
       "crash": 0,
@@ -302,60 +301,51 @@
       "crash": 0,
       "hang": 0,
       "panic": 0,
-      "total": 24,
+      "total": 17,
       "counts": {
-        "event-seq": 11,
+        "event-seq": 4,
         "target": 3,
         "hover": 9,
         "value": 1
       },
-      "run": "fx17@2026-12-17T20:08:57"
+      "run": "r19@2026-12-18T02:51:28"
     },
     "fx-iframe": {
       "crash": 0,
       "hang": 0,
       "panic": 0,
-      "total": 11,
+      "total": 6,
       "counts": {
         "value": 1,
-        "target": 4,
-        "scroll": 2,
-        "event-seq": 1,
-        "focus": 1,
-        "visual": 2
+        "target": 3,
+        "scroll": 1,
+        "visual": 1
       },
-      "run": "fx17c@2026-12-17T21:15:29"
+      "run": "r19@2026-12-18T02:53:35"
     },
     "fx-long_form": {
       "crash": 0,
       "hang": 0,
       "panic": 0,
-      "total": 78,
+      "total": 48,
       "counts": {
-        "event-seq": 36,
+        "event-seq": 19,
         "hover": 13,
-        "target": 13,
-        "focus": 11,
+        "target": 7,
+        "focus": 5,
         "value": 2,
-        "scroll": 2,
+        "scroll": 1,
         "visual": 1
       },
-      "run": "fx17@2026-12-17T20:16:31"
+      "run": "r19@2026-12-18T02:56:59"
     },
     "fx-overlap": {
       "crash": 0,
       "hang": 0,
       "panic": 0,
-      "total": 10,
-      "counts": {
-        "target": 1,
-        "focus": 2,
-        "scroll": 2,
-        "hover": 2,
-        "event-seq": 2,
-        "visual": 1
-      },
-      "run": "fx17@2026-12-17T20:04:37"
+      "total": 0,
+      "counts": {},
+      "run": "r19@2026-12-18T02:59:40"
     },
     "fx-scrollers": {
       "crash": 0,
@@ -375,41 +365,39 @@
       "crash": 0,
       "hang": 0,
       "panic": 0,
-      "total": 8,
+      "total": 7,
       "counts": {
-        "event-seq": 4,
+        "event-seq": 3,
         "value": 3,
         "visual": 1
       },
-      "run": "fx17@2026-12-17T20:24:35"
+      "run": "r19@2026-12-18T03:03:49"
     },
     "fx-sticky_scroll": {
       "crash": 0,
       "hang": 0,
       "panic": 0,
-      "total": 19,
+      "total": 10,
       "counts": {
-        "target": 2,
-        "focus": 3,
+        "target": 1,
+        "focus": 2,
         "value": 1,
-        "event-seq": 5,
-        "scroll": 3,
+        "scroll": 1,
         "hover": 2,
-        "visual": 3
+        "event-seq": 1,
+        "visual": 2
       },
-      "run": "fx17@2026-12-17T20:28:03"
+      "run": "r19@2026-12-18T03:06:45"
     },
     "fx-transforms": {
       "crash": 0,
       "hang": 0,
       "panic": 0,
-      "total": 3,
+      "total": 1,
       "counts": {
-        "event-seq": 1,
-        "focus": 1,
         "visual": 1
       },
-      "run": "fx17@2026-12-17T20:30:27"
+      "run": "r19@2026-12-18T03:08:32"
     },
     "fx-widgets": {
       "crash": 0,
@@ -863,15 +851,25 @@
       "run": "full@2026-12-17T18:55:46"
     },
     "webdev-forms": {
-      "crash": 5,
+      "crash": 0,
       "hang": 0,
       "panic": 0,
-      "total": 3,
+      "total": 11,
       "counts": {
-        "scroll": 2,
-        "value": 1
+        "scroll": 5,
+        "hover": 3,
+        "checked": 1,
+        "value": 2
       },
-      "run": "full@2026-12-18T02:05:49"
+      "run": "r19@2026-12-18T02:43:46"
+    }
+  },
+  "flaky_stress": {
+    "fx-widgets": {
+      "keys": [
+        "total"
+      ],
+      "reason": "click-at-once after a wheel scroll: Edge hit-tests before its own scroll lands, so which tab/switch Edge clicks varies run to run (tap.N.9 actions); crash/hang still gated"
     }
   }
 }
