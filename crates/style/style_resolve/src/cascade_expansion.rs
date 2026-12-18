@@ -37,7 +37,11 @@ pub fn CustomPropertyMetadata(
     name: &AtomicString,
     registry: Option<&PropertyRegistry>,
 ) -> CSSProperty {
+    // PropertyRegistry::Registration is a map lookup on the AtomicString;
+    // with no @property / registerProperty registration (the common case)
+    // nothing can match, so skip the UTF-8 key conversion per declaration.
     let inherited = registry
+        .filter(|registry| !registry.IsEmpty())
         .and_then(|registry| registry.Registration(&name.Utf8()))
         .map_or(true, |registration| registration.Inherits());
     CSSProperty::new(
