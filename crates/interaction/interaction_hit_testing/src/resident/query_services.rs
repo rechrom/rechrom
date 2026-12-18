@@ -402,7 +402,17 @@ impl ResidentQueryServices<'_> {
                 ))))
             }
         }
-        true
+        // LayoutBox::HitTestOverflowControl (layout_box.cc): the box itself
+        // is the hit (UpdateHitTestResult at the local point), and a list-based
+        // request records it with an empty rect, so only a single-point
+        // request stops here.
+        let local_point = *location.Point() - offset;
+        let node = self.ResolveNodeForHitTest(self.Object(cursor));
+        if result.InnerNode().is_none() && node.is_some() {
+            result.SetNodeAndPosition(node.clone(), local_point);
+        }
+        result.AddNodeToListBasedTestResult(node, location, &PhysicalRect::default())
+            == crate::core::layout::hit_test_request::ListBasedHitTestBehavior::kStopHitTesting
     }
     pub fn HitTestCulledInline(
         &self,
