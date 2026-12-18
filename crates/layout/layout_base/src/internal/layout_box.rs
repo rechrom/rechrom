@@ -133,7 +133,8 @@ use layout_algo_block_layout_box_autoscroll::{
     LayoutBoxAutoscroll, LayoutBoxAutoscrollScrollingBox, LayoutBoxCalculateAutoscrollDirection,
     LayoutBoxCalculateAutoscrollDirectionForRootRect, LayoutBoxFindAutoscrollable,
     LayoutBoxFindAutoscrollableInFrame, LayoutBoxScrollIntoOwnArea, LayoutBoxScrollOffsetToExpose,
-    LayoutBoxScrollRectToVisible, LayoutBoxScrollRectToVisibleWithMargin,
+    LayoutBoxScrollRectToVisible, LayoutBoxScrollRectToVisibleInContainer,
+    LayoutBoxScrollRectToVisibleWithMargin,
 };
 pub use layout_algo_block_layout_box_autoscroll::{
     NativeScrollOffset, NativeScrollResult, ScrollAlignment, ScrollAlignmentBehavior,
@@ -574,6 +575,19 @@ impl LayoutBox {
         margin: PhysicalBoxStrut,
     ) -> NativeScrollResult {
         LayoutBoxScrollRectToVisibleWithMargin(self, rect, params, margin)
+    }
+
+    /// ScrollRectToVisible with a `container` that stops the bubbling walk
+    /// (scroll_into_view_util.cc:296-475; Element::ScrollIntoViewNoVisualUpdate's
+    /// container, element.cc:2321-2361).
+    pub(crate) fn ScrollRectToVisibleInContainer(
+        &self,
+        rect: PhysicalRect,
+        params: ScrollIntoViewParams,
+        margin: PhysicalBoxStrut,
+        container: *const LayoutObject,
+    ) -> NativeScrollResult {
+        LayoutBoxScrollRectToVisibleInContainer(self, rect, params, margin, container)
     }
 
     pub fn AutoscrollWithResult(&self, position: &PhysicalOffset) -> NativeScrollResult {

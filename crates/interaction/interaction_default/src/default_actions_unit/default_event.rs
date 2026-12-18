@@ -65,6 +65,25 @@ impl<'e> DefaultEvent<'e> {
             .unwrap_or(0)
     }
 
+    /// Event::RawTarget's node id (the target before retargeting).
+    pub fn RawTargetNodeId(&self) -> Option<u64> {
+        let target = self.event.borrow().BaseEvent().RawTarget();
+        target
+            .as_ref()
+            .and_then(|target| interaction_event_dispatch::core::dom::events::node_event_targets::HostTargetId(target))
+    }
+
+    /// Event::IsMouseEvent (a PointerEvent is a MouseEvent).
+    pub fn IsMouseEvent(&self) -> bool {
+        let owner = self.event.borrow();
+        owner.AsMouseEvent().is_some() || owner.AsPointerEvent().is_some()
+    }
+
+    /// Event::IsKeyboardEvent.
+    pub fn IsKeyboardEvent(&self) -> bool {
+        self.event.borrow().AsKeyboardEvent().is_some()
+    }
+
     /// The node ids of the event's dispatch path (its node event contexts),
     /// or None before the path is built.
     pub fn PathNodeIds(&self) -> Option<Vec<u64>> {

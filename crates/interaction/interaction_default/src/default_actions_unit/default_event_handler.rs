@@ -2,6 +2,7 @@
 //! live DOM owner (HTMLElementFactory classes, `HTMLElementClass`).
 pub(crate) mod anchor;
 pub(crate) mod button;
+pub(crate) mod scroll_marker;
 
 use super::{
     default_event::DefaultEvent,
@@ -215,6 +216,19 @@ impl<'a> DefaultEventHandler<'a> {
     }
     // cpp: interaction/default_event_handler.cc:74-78
     pub fn HasActivationBehavior(&self, node: u64) -> bool {
+        // The interactive PseudoElement overrides: ScrollMarkerPseudoElement,
+        // ScrollButtonPseudoElement and InterestButtonPseudoElement
+        // (scroll_marker_pseudo_element.h:24, scroll_button_pseudo_element.h:26,
+        // interest_button_pseudo_element.h:20).
+        let pseudo_activation = ReadNode(&self.context.document, node, |document, _, index| {
+            document
+                .PseudoElementFacts(index)
+                .map(|facts| facts.HasActivationBehavior())
+        })
+        .flatten();
+        if let Some(has_activation_behavior) = pseudo_activation {
+            return has_activation_behavior;
+        }
         if IsDisabledFormControl(&self.context.document, node) {
             return false;
         }
@@ -280,6 +294,12 @@ impl<'a> DefaultEventHandler<'a> {
     // cpp: interaction/default_event_handler.cc:101-120
     pub fn Handle(&self, node: u64, event: &DefaultEvent<'_>) {
         if event.DefaultHandled() || event.DefaultPrevented() {
+            return;
+        }
+        // ScrollMarkerPseudoElement::DefaultEventHandler (scroll_marker_
+        // pseudo_element.cc:58-114); what it does not intercept falls through
+        // to PseudoElement / Element / Node below.
+        if scroll_marker::HandleDefaultEvent(&self.context, node, event) {
             return;
         }
         // Each arm is that class's DefaultEventHandler; an arm that does not

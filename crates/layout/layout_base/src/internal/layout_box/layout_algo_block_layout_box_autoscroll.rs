@@ -322,13 +322,40 @@ pub(super) fn LayoutBoxScrollIntoOwnArea(
 
 pub(super) fn LayoutBoxScrollRectToVisibleWithMargin(
     box_: &LayoutBox,
+    absolute: PhysicalRect,
+    params: ScrollIntoViewParams,
+    margin: PhysicalBoxStrut,
+) -> NativeScrollResult {
+    LayoutBoxScrollRectToVisibleInContainer(box_, absolute, params, margin, std::ptr::null())
+}
+
+// scroll_into_view_util.cc:296-475 (PerformBubblingScrollIntoViewWithResult)
+// with its `container`: the walk stops once it scrolled a box that is, or
+// contains, the common ancestor of the target box and `container`
+// (`stop_at`, cc:318-327,460-471). A null `container`, or the document
+// element, bubbles to the root.
+pub(super) fn LayoutBoxScrollRectToVisibleInContainer(
+    box_: &LayoutBox,
     mut absolute: PhysicalRect,
     params: ScrollIntoViewParams,
     margin: PhysicalBoxStrut,
+    container: *const LayoutObject,
 ) -> NativeScrollResult {
     let mut result = NativeScrollResult::default();
     if box_.DocumentLayoutFacts().viewport.is_none() {
         return result;
+    }
+    let mut stop_at: Vec<*const LayoutObject> = Vec::new();
+    if let Some(container) = unsafe { container.as_ref() } {
+        if !container.IsDocumentElement() {
+            let mut halt = box_.CommonAncestor(container);
+            while let Some(object) = unsafe { halt.as_ref() } {
+                if object.IsBox() {
+                    stop_at.push(halt);
+                }
+                halt = object.Parent();
+            }
+        }
     }
     let original: *const LayoutBox = box_;
     let mut current = original;
@@ -342,10 +369,17 @@ pub(super) fn LayoutBoxScrollRectToVisibleWithMargin(
         let area = box_.GetScrollableArea();
         let is_scroll_owner =
             (box_.IsScrollContainer() && !box_.IsLayoutView()) || box_.ContainingBlock().is_null();
+        let mut scrolled_area = false;
         if is_scroll_owner && !area.is_null() && (params.include_self || current != original) {
             absolute = ScrollIntoView(unsafe { &mut *area }, absolute, margin, params, &mut result);
+            scrolled_area = true;
         }
         if box_.IsFixedToView(std::ptr::null()) {
+            break;
+        }
+        // cc:460-471: a scrolled area that is or contains the requested
+        // container ends the walk.
+        if scrolled_area && stop_at.contains(&current.cast::<LayoutObject>()) {
             break;
         }
         current = box_.ContainingBlock().cast();
