@@ -194,6 +194,15 @@ fn HitTestPreparedResidentWithRequest(
     let mut result = HitTestResult::new(&request, &location);
     let area = PhysicalRect::new(PhysicalOffset::default(), query.fragments.Cursor().Size());
     paint_layer_hit_test::HitTest(&layer, &location, &mut result, &area);
+    // LayoutView::HitTestNoLifecycleUpdate's scrollbar step (layout_view.cc:
+    // 160-231): a hit on a scrollbar names its owner box's node, the same
+    // step the pointer path applies (layout_view::SetScrollbarOwnerAsInnerNode).
+    if let Some(scrollbar) = result.GetScrollbar().cloned() {
+        interaction_hit_testing::core::layout::layout_view::SetScrollbarOwnerAsInnerNode(
+            &mut result,
+            services.ScrollbarNode(&scrollbar),
+        );
+    }
     if let Some(error) = services.QueryError() {
         return Err(ResidentCursorError::HitTest(error));
     }
