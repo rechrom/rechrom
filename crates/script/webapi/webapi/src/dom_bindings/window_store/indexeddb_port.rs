@@ -55,7 +55,7 @@ impl IndexedDBStore for WindowWrapperStore {
     fn IDBBackend(&self) -> Arc<dyn IDBFactoryBackend> {
         self.indexeddb_backend
             .borrow_mut()
-            .get_or_insert_with(|| Arc::new(indexed_db::InMemoryIndexedDB::new()) as Arc<dyn IDBFactoryBackend>)
+            .get_or_insert_with(|| Arc::new(indexed_db::IndexedDBContext::new()) as Arc<dyn IDBFactoryBackend>)
             .clone()
     }
     fn IDBBoundEvent(&self, id: u64) -> Option<EventRef> {

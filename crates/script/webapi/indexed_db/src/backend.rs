@@ -231,7 +231,7 @@ pub enum FactoryRequestState {
 /// ([`IDBFactoryBackend::TryStartTransaction`]); the renderer queues its
 /// requests until then.
 // Kept: embedder service (Chromium's out-of-process IndexedDB backend),
-// impl in indexed_db (InMemoryIndexedDB) or the embedding.
+// impl in indexed_db (IndexedDBContext) or the embedding.
 pub trait IDBFactoryBackend: Send + Sync {
     // ---- mojom::IDBFactory ----
 

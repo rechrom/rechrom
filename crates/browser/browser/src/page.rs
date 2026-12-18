@@ -13,6 +13,7 @@ mod frame_api;
 mod chrome_client;
 mod anchor_navigation;
 mod frame_dom_host;
+pub use frame_dom_host::InitializeIndexedDB;
 mod frame_events;
 mod frame_resources;
 pub(crate) use frame_document::{FrameDocument, LocalDOMWindow};
