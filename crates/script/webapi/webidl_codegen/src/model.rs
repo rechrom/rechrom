@@ -948,15 +948,34 @@ fn DictionaryMembers(
         .map(|m| {
             let name = m.identifier.0;
             let qualified = format!("{owner}.{name}");
+            let mut ty = TypeRef {
+                ty: TypeOf(&m.type_, file, &qualified),
+                ext: Vec::new(),
+            };
+            // As for arguments (ArgumentExt): `[EnforceRange] unsigned long
+            // count;` attaches the attribute to the member in the grammar,
+            // but type attributes apply to its type (WebIDL §3.3.4).
+            let mut ext = Vec::new();
+            for attribute in RawExt(&m.attributes) {
+                let on_type = crate::extended_attributes::Lookup(&attribute.name)
+                    .is_some_and(|(positions, _)| {
+                        positions.contains(&Position::Type)
+                            && !positions.contains(&Position::DictionaryMember)
+                    });
+                if on_type {
+                    Check(&attribute, Position::Type, file, &qualified);
+                    ty.ext.push(attribute);
+                } else {
+                    Check(&attribute, Position::DictionaryMember, file, &qualified);
+                    ext.push(attribute);
+                }
+            }
             DictionaryMember {
                 name: name.into(),
-                ty: TypeRef {
-                    ty: TypeOf(&m.type_, file, &qualified),
-                    ext: Vec::new(),
-                },
+                ty,
                 required: m.required.is_some(),
                 default: m.default.map(|d| DefaultLiteral(&d.value)),
-                ext: Ext(&m.attributes, Position::DictionaryMember, file, &qualified),
+                ext,
             }
         })
         .collect()

@@ -894,8 +894,10 @@ impl Emitter<'_> {
                 );
             }
             let member_prefix = format!("{prefix}: The '{name}' member of '{dictionary}'");
+            // Type attributes hoisted off the member (model.rs DictionaryMembers).
+            let member_ext: Vec<ExtAttr> = member.ty.ext.iter().chain(member.ext.iter()).cloned().collect();
             if tail_member.as_deref() == Some(name.as_str()) {
-                let converter = self.StructuredJS(&member.ty.ty, &member.ext, &member_prefix, site);
+                let converter = self.StructuredJS(&member.ty.ty, &member_ext, &member_prefix, site);
                 let tagged = format!("{c}_t");
                 let _ = writeln!(
                     out,
@@ -907,7 +909,7 @@ impl Emitter<'_> {
                 slots.push(slot);
                 continue;
             }
-            let (inner, mut converted) = self.ConvertJS(&member.ty.ty, &member.ext, &raw, &member_prefix, site);
+            let (inner, mut converted) = self.ConvertJS(&member.ty.ty, &member_ext, &raw, &member_prefix, site);
             // Web IDL 3.2.24 converts each member before the next is read,
             // and an enumeration (3.2.20) rejects a value outside the
             // enumeration with a TypeError, so an invalid member throws

@@ -807,7 +807,11 @@ impl Emitter<'_> {
         let mut writes = String::new();
         for member in members {
             let owner = format!("{name}.{}", member.name);
-            let (res, ext) = self.TypeOf(&member.ty.ty, &member.ext);
+            // The member's own attributes plus the type attributes hoisted
+            // off it (model.rs DictionaryMembers).
+            let member_ext: Vec<ExtAttr> =
+                member.ty.ext.iter().chain(member.ext.iter()).cloned().collect();
+            let (res, ext) = self.TypeOf(&member.ty.ty, &member_ext);
             let field = RustIdent(&member.name);
             let convert = Self::Convert(&res, &ext, 0);
             let lookup = format!("R::DictionaryMember(value, \"{}\")", Escape(&member.name));

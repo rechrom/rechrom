@@ -225,6 +225,8 @@ fn page_threads() -> io::Result<browser::page::PageThreads> {
         script_compile_executor,
         compositor_executor,
         raster_executor,
+        // Bound per document with its wake by create_document.
+        workers: None,
     })
 }
 

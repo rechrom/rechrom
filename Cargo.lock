@@ -2248,6 +2248,10 @@ name = "image_resource"
 version = "0.0.1"
 
 [[package]]
+name = "indexed_db"
+version = "0.0.1"
+
+[[package]]
 name = "indexmap"
 version = "2.14.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5750,6 +5754,7 @@ dependencies = [
  "foundation",
  "getrandom 0.4.3",
  "html_parser",
+ "indexed_db",
  "interaction",
  "javascript",
  "layout",
@@ -5767,6 +5772,7 @@ dependencies = [
  "webapi_events",
  "webapi_fetch",
  "webapi_html",
+ "webapi_indexeddb",
  "webapi_webgl",
  "webapi_webgpu",
  "webapi_window",
@@ -5884,6 +5890,18 @@ dependencies = [
  "interaction",
  "javascript",
  "url",
+ "webapi_bindings",
+ "webidl_codegen",
+]
+
+[[package]]
+name = "webapi_indexeddb"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "indexed_db",
+ "interaction",
+ "javascript",
  "webapi_bindings",
  "webidl_codegen",
 ]

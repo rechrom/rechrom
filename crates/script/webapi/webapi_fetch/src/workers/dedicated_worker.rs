@@ -138,7 +138,7 @@ pub struct WorkerBinding<'a, S: WindowFetchStore> {
 }
 
 fn Illegal() -> IDLException {
-    IDLException::TypeError("Illegal invocation".into())
+    IDLException::TypeError("Illegal invocation".to_owned())
 }
 
 /// The origin a Window's security origin stands for: its Document URL's,
@@ -240,7 +240,7 @@ impl<S: WindowFetchStore> WorkerImpl for WorkerBinding<'_, S> {
         if self.store.IsContextDestroyed() {
             return Err(IDLException::DOM(
                 "InvalidAccessError",
-                "The context provided is invalid.".into(),
+                "The context provided is invalid.".to_owned(),
             ));
         }
         let url_text = self.ScriptURL(&script_url)?;
@@ -269,19 +269,19 @@ impl<S: WindowFetchStore> WorkerImpl for WorkerBinding<'_, S> {
         if options.r#type == WorkerType::Module {
             return Err(IDLException::DOM(
                 "NotSupportedError",
-                "Module scripts are not supported by dedicated workers yet.".into(),
+                "Module scripts are not supported by dedicated workers yet.".to_owned(),
             ));
         }
         let state = &self.store.FetchState().workers;
         let Some(host) = state.host.get().cloned() else {
             return Err(IDLException::DOM(
                 "NotSupportedError",
-                "Dedicated workers are not available in this browsing context.".into(),
+                "Dedicated workers are not available in this browsing context.".to_owned(),
             ));
         };
         let id = self.store.Allocate();
         let target = self.store.CreateEventTarget(id).ok_or_else(|| {
-            IDLException::DOM("InvalidAccessError", "The context provided is invalid.".into())
+            IDLException::DOM("InvalidAccessError", "The context provided is invalid.".to_owned())
         })?;
         // The worker's posts to its parent wake this document thread
         // through the Page's wake (WorkerThreadHost::DocumentThreadWake).
@@ -335,7 +335,7 @@ impl<S: WindowFetchStore> WorkerImpl for WorkerBinding<'_, S> {
             let thread_host = host.clone();
             let thread_channels = channels.clone();
             host.SpawnWorkerThread(
-                "DedicatedWorker thread".into(),
+                "DedicatedWorker thread".to_owned(),
                 Box::new(move || {
                     worker_thread::Run(startup, thread_channels, inbox, thread_host)
                 }),

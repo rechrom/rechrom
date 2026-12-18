@@ -1418,8 +1418,7 @@ pub struct PageThreads {
     pub raster_executor: std::sync::Arc<dyn executor::Executor>,
     /// The dedicated workers' backing threads (Platform::CreateThread for
     /// core/workers' WorkerThread), with each worker's runtime and network
-    /// transport. None: 
-ew Worker() throws NotSupportedError.
+    /// transport. None: `new Worker()` throws NotSupportedError.
     pub workers: Option<std::sync::Arc<dyn WorkerThreadHost>>,
 }
 
