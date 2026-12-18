@@ -300,6 +300,23 @@ fn AdoptedArguments(member: &str, count: usize) -> Option<Vec<usize>> {
 }
 
 impl DOMJavaScriptBindings {
+    /// The generated bootstrap's brand check (`__domHasInterface`) of a node
+    /// of another Document: the interfaces it implements in its own arena
+    /// (every node is an EventTarget). Without this the bootstrap's
+    /// `idlInterfaceValue` rejects the node before any member sees it.
+    pub(super) fn ForeignNodeImplements(foreign: &ForeignNode, interface: &str) -> bool {
+        if interface == "EventTarget" {
+            return true;
+        }
+        let Ok(owner) = foreign.port.document.try_borrow() else {
+            return false;
+        };
+        let document = owner.GetDocument();
+        document
+            .FindNodeById(foreign.id)
+            .is_some_and(|index| NodeImplements(interface, document, index))
+    }
+
     /// The node of another Document `value` names, `None` when it names
     /// none (a wrapper of this Document, or no node).
     pub(super) fn ForeignNodeArgument(

@@ -439,9 +439,18 @@ impl DOMJavaScriptBindings {
     ) -> HostResult {
         if operation == "__domHasInterface" {
             let implements = match arguments {
-                [value, HostValue::String(interface), ..] => self
-                    .LocalHostObject(value)
-                    .is_some_and(|id| self.ImplementsDOMInterface(id, interface)),
+                // A node of another Document (a same-origin frame's): one
+                // heap in Blink, so V8Node::HasInstance accepts it and the
+                // member runs its cross-document algorithm
+                // (`cross_document`). Its interfaces are read in its own
+                // arena.
+                [value, HostValue::String(interface), ..] => match self.ForeignNodeArgument(value) {
+                    Some(Ok(foreign)) => Self::ForeignNodeImplements(&foreign, interface),
+                    Some(Err(_)) => false,
+                    None => self
+                        .LocalHostObject(value)
+                        .is_some_and(|id| self.ImplementsDOMInterface(id, interface)),
+                },
                 _ => false,
             };
             return Self::value(HostValue::Boolean(implements));
