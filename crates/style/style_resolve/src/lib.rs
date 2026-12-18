@@ -106,3 +106,4 @@ mod computed_keyword_values;
 mod computed_scalar_values;
 
 mod computed_font_values;
+mod computed_shorthand_values;

@@ -93,7 +93,12 @@ impl<'a> CSSComputedStyleDeclaration<'a> {
         let Some(style) = self.style else {
             return Ok(None);
         };
-        CSSValueFromComputedStyle(property, style, self.options).map(Some)
+        match CSSValueFromComputedStyle(property, style, self.options) {
+            Ok(value) => Ok(Some(value)),
+            // CSSValueFromComputedStyleInternal's nullptr.
+            Err(ComputedStyleValueError::NoValue(_)) => Ok(None),
+            Err(error) => Err(error),
+        }
     }
     /// css_computed_style_declaration.cc:332-390 GetPropertyCSSValue for
     /// script: the property is resolved against the element's layout

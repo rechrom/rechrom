@@ -24,6 +24,10 @@ pub enum ComputedStyleValueError {
     UnsupportedProperty(P),
     ContextDependentExposure(P),
     VisitedColor(P),
+    /// CSSValueFromComputedStyleInternal returned nullptr: a shorthand whose
+    /// longhands it cannot represent (ComputedStyleUtils::ValueForFont,
+    /// ValuesForFontVariantProperty, Border). getComputedStyle serializes "".
+    NoValue(P),
 }
 #[derive(Clone, Copy, Debug)]
 pub struct ComputedStyleValueOptions {
@@ -97,6 +101,14 @@ pub fn CSSValueFromComputedStyleWithLayoutObject(
     // surrogate properties against this exact style's writing direction.
     let property = crate::longhand_dispatch::ResolvePhysical(property, style.GetWritingDirection());
     if let Some(value) = BoxModelValue(property, style, layout_object, options)? {
+        return Ok(value);
+    }
+    if let Some(value) = crate::computed_shorthand_values::ShorthandValue(
+        property,
+        style,
+        layout_object,
+        options,
+    )? {
         return Ok(value);
     }
     Ok(match property {
