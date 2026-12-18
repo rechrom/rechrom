@@ -278,22 +278,35 @@ impl Page {
                     )?;
                 }
             }
-            // WebFrameWidgetImpl::BeginMainFrame performs this before Animate.
-            // Clear first because listeners may force layout and mark it dirty
-            // again for the following frame.
-            // Layout, a committed navigation or a scroll that ended marked
-            // the local root's hover state dirty (EventHandler::
-            // MayUpdateHoverWhenContentUnderMouseChanged / MarkHoverStateDirty
-            // → MouseEventManager); LocalFrameView::RunPostLifecycleSteps
-            // recomputes it from the last known mouse position. The manager
-            // clears the bit itself, including on an inactive Page
-            // (mouse_event_manager.cc:376-430).
+            // WidgetBase::BeginMainFrame (widget_base.cc:1160-1186) first
+            // dispatches the rAF-aligned input queue (MainThreadEventQueue::
+            // DispatchRafAlignedInput, main_thread_event_queue.cc:715-759:
+            // the snapshot of queued events, no lifecycle between them) and
+            // only then calls the client's WebFrameWidgetImpl::BeginMainFrame,
+            // which recomputes hover and animates (web_frame_widget_impl.cc:
+            // 3038-3070).
+            let initial_done = profile.map(|start| start.elapsed());
+            {
+                let _trace = browser_tracing::span("lifecycle", "Page.DrainFrameInputs");
+                self.DrainFrameInputs()?;
+            }
+            // WebFrameWidgetImpl::BeginMainFrame (web_frame_widget_impl.cc:
+            // 3050-3055): EventHandler::RecomputeMouseHoverStateIfNeeded of
+            // the local root, after the rAF-aligned input and before
+            // Page::Animate. Layout (LocalFrameView::PerformPostLayoutTasks,
+            // local_frame_view.cc:1921-1925), a committed navigation or a
+            // scroll that ended marked the hover state dirty
+            // (MouseEventManager::MarkHoverStateDirty); the manager clears
+            // the bit itself before its synthetic move, including on an
+            // inactive Page (mouse_event_manager.cc RecomputeMouseHover-
+            // StateIfNeeded), so listeners that force layout re-dirty it for
+            // the following frame.
             let root = self.state.FrameTree().root;
             // While a new Document has no first frame its widget defers
             // main-frame updates (WidgetInputHandlerManager's
             // kDeferMainFrameUpdates window), so Chromium runs no
-            // RunPostLifecycleSteps hover recompute: the dirty bit waits for
-            // the first frame instead of hit testing a Document with none.
+            // BeginMainFrame hover recompute: the dirty bit waits for the
+            // first frame instead of hit testing a Document with none.
             let hover_dirty = self.state.interaction_engine.HoverStateDirty(root)
                 && self.HasPresentedFrame();
             if hover_dirty {
@@ -310,24 +323,10 @@ impl Page {
                     self.RecomputeMouseHoverStateWithoutLifecycle()?;
                 }
             }
-            let initial_done = profile.map(|start| start.elapsed());
-            {
-                let _trace = browser_tracing::span("lifecycle", "Page.DrainFrameInputs");
-                self.DrainFrameInputs()?;
-            }
+            // Page::Animate (page.cc:1524-1532): AutoscrollController::Animate
+            // first, then PageAnimator::ServiceScriptedAnimations.
             let mut scroll_trace = browser_tracing::span("lifecycle", "Page.AnimateScrolls");
-            // Physical BeginFrames reach only the external impl runner; the
-            // internal presenter drives its scheduler with manual BeginFrames
-            // (CommitArtifact, input frames).
-            // Source: ProgrammaticScrollAnimator::TickAnimation. Smooth CSSOM
-            // viewport scrolling samples on the rendering opportunity before
-            // scroll events and requestAnimationFrame observe the new offset.
-            // ScrollAnimator::TickAnimation of every frame's programmatic and
-            // user scrolls (LocalFrameView::UpdateAnimations).
             let compositor_now = self.state.compositor_executor.TimeTicks(args.frame_time);
-            if self.state.interaction_engine.TickAnimations(compositor_now) {
-                self.state.animation_begin_frame_requested.set(true);
-            }
             // AutoscrollController::Animate updates selection and invokes the
             // same resident LayoutBox autoscroll on each rendering opportunity,
             // in the frame of the autoscrolling LayoutObject. Script listeners
@@ -356,27 +355,12 @@ impl Page {
             }
             scroll_trace.set("autoscroll", autoscroll_active as u8 as f64);
             drop(scroll_trace);
-            // PageAnimator::ServiceScriptedAnimations
-            // (core/page/page_animator.cc) for every local frame in tree
-            // order: the scroll events the frame's ScrollableAreas queued
-            // (CSSOM View scroll steps run before requestAnimationFrame; they
-            // stay off the ordinary task queue so page loading cannot delay
-            // scroll-driven lazy loading), the document timeline takes the
-            // frame time (DocumentAnimations::
-            // UpdateAnimationTimingForAnimationFrame, document_animations.cc:
-            // 189-207), then the frame's requestAnimationFrame callbacks.
-            let frames = self.state.FrameTree().FramesInTreeOrder();
-            for frame in &frames {
-                if let Some(window) = frame.DomWindow() {
-                    let _trace =
-                        browser_tracing::span("lifecycle", "Page.DispatchPendingScrollEvents");
-                    window.DispatchScrollEvents();
-                }
-            }
-            let input_done = profile.map(|start| start.elapsed());
-            // PageAnimator::ServiceScriptedAnimations step 7 (page_animator.cc:
-            // 248-254): Document::FlushAutofocusCandidates, before the
-            // animation frame callbacks. EnqueueAutofocus queues on the
+            // PageAnimator::ServiceScriptedAnimations (page_animator.cc:
+            // 122-358) runs each HTML "update the rendering" step for every
+            // local frame's Document in tree order before the next step.
+            //
+            // Step 7 (page_animator.cc:248-254): Document::
+            // FlushAutofocusCandidates. EnqueueAutofocus queues on the
             // top-level Document (element.cc:617-621), the local root's.
             {
                 let _trace = browser_tracing::span("lifecycle", "Page.FlushAutofocusCandidates");
@@ -391,6 +375,35 @@ impl Page {
                 match result {
                     None | Some(Ok(_)) | Some(Err(interaction::output::InteractionError::DetachedFrame)) => {}
                     Some(Err(error)) => return Err(io::Error::other(error)),
+                }
+            }
+            // Step 9 (page_animator.cc:263-272): the scroll steps, the scroll
+            // events each frame's ScrollableAreas queued (they stay off the
+            // ordinary task queue so page loading cannot delay scroll-driven
+            // lazy loading).
+            let frames = self.state.FrameTree().FramesInTreeOrder();
+            for frame in &frames {
+                if let Some(window) = frame.DomWindow() {
+                    let _trace =
+                        browser_tracing::span("lifecycle", "Page.DispatchPendingScrollEvents");
+                    window.DispatchScrollEvents();
+                }
+            }
+            let input_done = profile.map(|start| start.elapsed());
+            // Step 11 (page_animator.cc:289-320, EventTimingMatchingHTML is
+            // stable): UpdateAnimationsForDocument → LocalFrameView::
+            // ServiceScrollAnimations (local_frame_view.cc:3873-3904) ticks
+            // the frame's ScrollAnimators and ProgrammaticScrollAnimators
+            // (ScrollableArea::ServiceScrollAnimations) and then the document
+            // timeline (DocumentAnimations::
+            // UpdateAnimationTimingForAnimationFrame, document_animations.cc:
+            // 189-207), then dispatches the frame's animation-frame events.
+            // Scroll events the tick queues wait for the next frame's step 9;
+            // requestAnimationFrame (step 14) observes the new offset.
+            {
+                let _trace = browser_tracing::span("lifecycle", "Page.ServiceScrollAnimations");
+                if self.state.interaction_engine.TickAnimations(compositor_now) {
+                    self.state.animation_begin_frame_requested.set(true);
                 }
             }
             for frame in &frames {
@@ -420,10 +433,8 @@ impl Page {
                         timeline_time,
                     },
                 );
-                // Step 11 (page_animator.cc:289-320): "update animations and
-                // send events" -- the CSS transition / animation events the
-                // timeline update queued, and the other animation-frame
-                // events, before the requestAnimationFrame callbacks.
+                // The CSS transition / animation events the timeline update
+                // queued, and the other animation-frame events.
                 match frame.DomWindow() {
                     Some(window) => {
                         window.DispatchAnimationFrameEvents();
@@ -433,6 +444,14 @@ impl Page {
                     None => {
                         doc.document.borrow().GetDocument().TakePendingAnimationFrameEvents();
                     }
+                }
+            }
+            // Step 14 (page_animator.cc:332-348): every frame's
+            // requestAnimationFrame callbacks, after step 11 ran for all of
+            // them.
+            for frame in &frames {
+                if frame.CurrentDocument().is_none() {
+                    continue;
                 }
                 if let Some(window) = frame.DomWindow() {
                     let _trace =
