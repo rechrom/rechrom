@@ -44,6 +44,14 @@ impl Page {
             pointer_id,
         );
         event.SetFrameScale(1.);
+        // EventHandler::DragSourceEndedAt's kRelease hit test at this point
+        // updates :hover and clears :active (event_handler.cc:2480-2484,
+        // document.cc:5429-5432).
+        browser_tracing::instant(
+            "input",
+            "Page.DragSourceEndedAt",
+            &[("x", f64::from(position.x())), ("y", f64::from(position.y()))],
+        );
         let ended = self.RootFrameTurn(interaction::mutation::InteractionMutation::DragSourceEnded {
             event: &event,
             operation,
