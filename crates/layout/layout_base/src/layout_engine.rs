@@ -148,8 +148,10 @@ pub enum LayoutMutation<'a> {
     /// generation. The clients whose entry changed are invalidated.
     ImagesChanged(Arc<[crate::internal::layout_input::PaintImage]>),
     /// LocalFrameView::SetBaseBackgroundColor (core/frame/local_frame_view.cc,
-    /// WebViewImpl::SetBaseBackgroundColor): the local root's backdrop the
-    /// painters read. The resident result takes it in place; only the root
+    /// WebViewImpl::SetBaseBackgroundColor): this frame view's backdrop the
+    /// painters read (BaseBackgroundColor / ShouldPaintBaseBackgroundColor;
+    /// a child frame's is not painted unless its color-scheme backdrop
+    /// applies). The resident result takes it in place; only the root
     /// background repaints.
     SetBaseBackgroundColor(crate::internal::layout_input::BaseBackgroundFacts),
     /// HTMLCanvasElement::DidDraw -> LayoutHTMLCanvas::InvalidatePaint

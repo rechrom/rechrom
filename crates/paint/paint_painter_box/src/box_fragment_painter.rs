@@ -277,6 +277,15 @@ fn BaseBackgroundColor(
     Some(color)
 }
 
+/// ViewPainter::PaintRootElementGroup's `should_clear_canvas`
+/// (view_painter.cc:358-361): the document background replaces the canvas
+/// only while the view paints its base background; a frame without one (a
+/// transparent iframe) blends over what its parent painted.
+fn ShouldClearCanvas(fragment: &FragmentPaintData, resources: Option<&PaintResources>) -> bool {
+    BaseBackgroundColor(fragment, resources).is_some()
+        && resources.is_some_and(|resources| resources.should_clear_document_background)
+}
+
 fn CompositeColor(background: Color, foreground: Color) -> Color {
     let foreground_alpha = foreground.alpha.clamp(0.0, 1.0);
     let background_alpha = background.alpha.clamp(0.0, 1.0);
@@ -3186,10 +3195,7 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                         rect: scrolling_rect,
                         color: canvas_color,
                         source_overwrite: !paints_separate_backdrop
-                            && self.DocumentResources()
-                                .is_some_and(|resources| {
-                                    resources.should_clear_document_background
-                                }),
+                            && ShouldClearCanvas(fragment, self.DocumentResources()),
                         ..Default::default()
                     },
                     self.node,
@@ -3649,8 +3655,7 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                     rect,
                     color: canvas_color,
                     source_overwrite: !paints_separate_backdrop
-                        && self.DocumentResources()
-                            .is_some_and(|resources| resources.should_clear_document_background),
+                        && ShouldClearCanvas(fragment, self.DocumentResources()),
                     ..Default::default()
                 },
                 self.node,

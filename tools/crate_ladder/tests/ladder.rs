@@ -3319,6 +3319,9 @@ fn browser_main_frame_branches_are_cited() {
         // LocalFrameView::GetScrollableArea: the RootFrameViewport is the
         // main frame's alone.
         ("page/frame_view_host.rs", 1),
+        // LocalFrameView::ShouldPaintBaseBackgroundColor and StyleEngine::
+        // UpdateColorSchemeBackground (Document::IsInMainFrame).
+        ("page/lifecycle.rs", 1),
         // StyleEngine::StyleEngine: the outermost Document creates the
         // Page's CSSFontSelector (style_engine.cc:251-286).
         ("page/local_frame.rs", 1),

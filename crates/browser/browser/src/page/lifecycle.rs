@@ -422,24 +422,7 @@ impl Page {
             self.state.FrameTree().WillStartLifecycleUpdate();
         }
         self.state.SnapshotCanvasPaintResources();
-        // LocalFrameView::SetBaseBackgroundColor reaches Paint and the
-        // local root's Layout (BaseBackgroundColor), which reject unchanged
-        // values. Kept: the Page's setters still write cells.
-        let color = self.state.base_background_color.get();
-        let paints_opaque = self.state.should_paint_base_background_color.get();
-        let clear = self.state.should_clear_document_background.get();
-        let mut invalidation = self.state.ApplyPaintMutation(
-            paint::PaintMutation::SetBaseBackgroundColor { color, paints_opaque, clear },
-        );
-        invalidation |= main.layout.borrow_mut().Apply(
-            main.document.borrow().GetDocument(),
-            layout::mutation::LayoutMutation::SetBaseBackgroundColor(
-                layout::values::BaseBackgroundFacts { color, paints_opaque, clear },
-            ),
-        );
-        if invalidation.paint {
-            self.state.paint_resources_dirty.set(true);
-        }
+        self.state.UpdateBaseBackgroundColors();
         // An update without pending style work (an offset or a paint
         // resource changed) discovers no resources; completions are tasks.
         if !self.HasPresentedFrame()
@@ -467,6 +450,11 @@ impl Page {
         if !paint_clean {
             let _trace = browser_tracing::span("lifecycle", "Page.UpdateStyleAndLayout");
             self.state.UpdateStyleAndLayoutRecursive(LayoutUpdateKind::Paint)?;
+            // StyleEngine::UpdateColorSchemeBackground runs with each frame's
+            // style update (style_engine.cc:4236, 4586): the root element's
+            // used color-scheme just resolved selects each LocalFrameView's
+            // color-adjust backdrop before Paint reads it.
+            self.state.UpdateBaseBackgroundColors();
         }
         // Every update runs the post-layout IntersectionObserver step, a
         // clean one included (a scroll moves content-visibility: auto
@@ -915,6 +903,62 @@ impl PageState {
         std::cell::Ref::filter_map(self.paint_engine.borrow(), |paint| paint.Artifact()).ok()
     }
 
+    /// LocalFrameView::UpdateBaseBackgroundColorRecursively
+    /// (local_frame_view.cc:1805-1811): every local frame's view holds the
+    /// Page's base background color (LocalFrame::CreateView sets it for each
+    /// frame, local_frame.cc:484), and each view decides on its own whether
+    /// ViewPainter paints it (ShouldPaintBaseBackgroundColor, :1800-1803) and
+    /// which color it is (BaseBackgroundColor, :1746-1752). A child frame
+    /// paints no base backdrop unless its color-scheme backdrop applies, so
+    /// the parent shows through it. Layout and Paint reject unchanged facts.
+    pub(super) fn UpdateBaseBackgroundColors(&self) {
+        let color = self.base_background_color.get();
+        let paints = self.should_paint_base_background_color.get();
+        let clear = self.should_clear_document_background.get();
+        let forced_colors = !matches!(
+            self.settings.forced_colors.get(),
+            style::media_queries::forced_colors::ForcedColors::kNone
+        );
+        for frame in self.FrameTree().FramesInTreeOrder() {
+            let Some(doc) = frame.CurrentDocument() else {
+                continue;
+            };
+            let facts = FrameBaseBackgroundFacts(&frame, &doc, color, paints, clear, forced_colors);
+            let mut invalidation = foundation::LifecycleInvalidation::NONE;
+            if frame.IsLocalRoot() {
+                // The local root's PaintController publishes its view's
+                // facts on the artifact catalog.
+                invalidation |= self.ApplyPaintMutation(paint::PaintMutation::SetBaseBackgroundColor {
+                    color: facts.color,
+                    paints_opaque: facts.paints_opaque,
+                    clear: facts.clear,
+                });
+            }
+            {
+                // A Document whose arena is lent up the stack (its parser)
+                // takes the facts at the next update.
+                let Ok(owner) = doc.document.Cell().try_borrow() else {
+                    continue;
+                };
+                invalidation |= doc.layout.borrow_mut().Apply(
+                    owner.GetDocument(),
+                    layout::mutation::LayoutMutation::SetBaseBackgroundColor(facts),
+                );
+            }
+            if !invalidation.paint {
+                continue;
+            }
+            self.paint_resources_dirty.set(true);
+            if !frame.IsLocalRoot() {
+                // LocalFrameView::SetBaseBackgroundColor / SetUseColorAdjust-
+                // Background: LayoutView::SetBackgroundNeedsFullPaintInvalidation
+                // (local_frame_view.cc:1760-1761, 1789-1797). The local
+                // root's host setters invalidate its view themselves.
+                frame.InvalidatePaint();
+            }
+        }
+    }
+
     /// The Page's one door into Paint; the caller routes the invalidation.
     pub(super) fn ApplyPaintMutation(&self, mutation: paint::PaintMutation) -> foundation::LifecycleInvalidation {
         self.paint_engine.borrow_mut().Apply(mutation)
@@ -961,6 +1005,153 @@ impl PageState {
             },
             until,
         )
+    }
+}
+
+/// LocalFrameView::UseColorAdjustBackground (local_frame_view.h).
+#[derive(Clone, Copy, PartialEq)]
+enum UseColorAdjustBackground {
+    kNo,
+    kIfBaseNotTransparent,
+    kYes,
+}
+
+/// Whether `style` resolves to the dark used color-scheme
+/// (ComputedStyle::UsedColorScheme).
+fn UsesDarkColorScheme(style: &layout_style::style::computed_style::ComputedStyle) -> bool {
+    matches!(
+        style.UsedColorScheme(),
+        layout_style::style::color_scheme::mojom::blink::ColorScheme::kDark
+    )
+}
+
+/// StyleEngine::UpdateColorSchemeBackground (style_engine.cc:4589-4643) for
+/// `frame`'s Document `doc`: the LocalFrameView's UseColorAdjustBackground
+/// and StyleEngine::ColorAdjustBackgroundColor (style_engine.cc:4707-4712).
+fn UpdateColorSchemeBackground(
+    frame: &LocalFrame,
+    doc: &FrameDocument,
+    in_main_frame: bool,
+    forced_colors: bool,
+) -> (UseColorAdjustBackground, Color) {
+    const WHITE: Color = Color {
+        red: 1.0,
+        green: 1.0,
+        blue: 1.0,
+        alpha: 1.0,
+    };
+    if forced_colors {
+        // style_engine.cc:4598-4602: the main frame takes kIfBaseNotTransparent
+        // with StyleEngine::ForcedBackgroundColor (the forced Canvas system
+        // color, style_engine.cc:4673-4681). That color does not reach the
+        // Page yet, so the view keeps its base color; child frames stay
+        // transparent as in Blink.
+        return (UseColorAdjustBackground::kNo, WHITE);
+    }
+    // style_engine.cc:4608-4620: the root element's used color-scheme (light
+    // without a root element or its style).
+    // Not translated: SupportsDarkColorScheme for a root without style and
+    // the AboutBlankPageRespectsDarkModeOnUserAction adjustment.
+    let (root_is_dark, on_initial_empty_document) = {
+        let Ok(owner) = doc.document.Cell().try_borrow() else {
+            return (UseColorAdjustBackground::kNo, WHITE);
+        };
+        let document = owner.GetDocument();
+        let root_is_dark = document
+            .DocumentElement()
+            .and_then(|root| document.ResolvedStyleFor(root))
+            .and_then(|resolved| resolved.ComputedStyle())
+            .is_some_and(UsesDarkColorScheme);
+        // FrameLoader::IsOnInitialEmptyDocument: the frame's Document is its
+        // initial about:blank.
+        (root_is_dark, document.IsInitialEmptyDocument())
+    };
+    // style_engine.cc:4621-4624: color_scheme_background_.
+    let color_scheme_background = if root_is_dark {
+        Color {
+            red: 18.0 / 255.0,
+            green: 18.0 / 255.0,
+            blue: 18.0 / 255.0,
+            alpha: 1.0,
+        }
+    } else {
+        WHITE
+    };
+    let use_color_adjust_background = if in_main_frame {
+        // style_engine.cc:4625-4629.
+        if root_is_dark {
+            UseColorAdjustBackground::kIfBaseNotTransparent
+        } else {
+            UseColorAdjustBackground::kNo
+        }
+    } else {
+        // style_engine.cc:4630-4638: an iframe paints a solid backdrop only
+        // when its owner element's used color-scheme (StyleEngine::
+        // owner_color_scheme_, set from HTMLFrameOwnerElement::GetColorScheme
+        // through Document::WillChangeFrameOwnerProperties,
+        // html_frame_owner_element.cc:885-889, document.cc:6843) differs from
+        // its root element's, and not on the initial empty document.
+        // Otherwise iframes are transparent.
+        let owner_is_dark = frame
+            .state
+            .Owner()
+            .zip(frame.Parent().and_then(|parent| parent.CurrentDocument()))
+            .is_some_and(|(owner, parent)| {
+                let Ok(parent) = parent.document.Cell().try_borrow() else {
+                    return false;
+                };
+                let document = parent.GetDocument();
+                document
+                    .FindNodeById(owner.Id())
+                    .and_then(|node| document.ResolvedStyleFor(node))
+                    .and_then(|resolved| resolved.ComputedStyle())
+                    .is_some_and(UsesDarkColorScheme)
+            });
+        if root_is_dark != owner_is_dark && !on_initial_empty_document {
+            UseColorAdjustBackground::kYes
+        } else {
+            UseColorAdjustBackground::kNo
+        }
+    };
+    (use_color_adjust_background, color_scheme_background)
+}
+
+/// The base background facts of `frame`'s LocalFrameView, whose
+/// base_background_color_ is the Page's color (`paints` false is
+/// WebViewImpl::SetBaseBackgroundColorOverrideTransparent, a transparent
+/// base): ShouldUseColorAdjustBackground (local_frame_view.cc:1739-1744),
+/// BaseBackgroundColor (:1746-1752) and ShouldPaintBaseBackgroundColor
+/// (:1800-1803).
+fn FrameBaseBackgroundFacts(
+    frame: &LocalFrame,
+    doc: &FrameDocument,
+    color: Color,
+    paints: bool,
+    clear: bool,
+    forced_colors: bool,
+) -> layout::values::BaseBackgroundFacts {
+    // Blink: LocalFrameView::ShouldPaintBaseBackgroundColor and
+    // StyleEngine::UpdateColorSchemeBackground branch on
+    // Document::IsInMainFrame (local_frame_view.cc:1800-1803,
+    // style_engine.cc:4599, 4625).
+    let in_main_frame = frame.IsMainFrame();
+    let base_is_transparent = !paints
+        || (color.red == 0.0 && color.green == 0.0 && color.blue == 0.0 && color.alpha == 0.0);
+    let (use_color_adjust_background, color_scheme_background) =
+        UpdateColorSchemeBackground(frame, doc, in_main_frame, forced_colors);
+    let should_use_color_adjust_background = match use_color_adjust_background {
+        UseColorAdjustBackground::kYes => true,
+        UseColorAdjustBackground::kIfBaseNotTransparent => !base_is_transparent,
+        UseColorAdjustBackground::kNo => false,
+    };
+    layout::values::BaseBackgroundFacts {
+        color: if should_use_color_adjust_background {
+            color_scheme_background
+        } else {
+            color
+        },
+        paints_opaque: should_use_color_adjust_background || (in_main_frame && paints),
+        clear,
     }
 }
 
