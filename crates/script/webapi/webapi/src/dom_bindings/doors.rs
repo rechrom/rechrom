@@ -163,6 +163,12 @@ pub struct DOMBindingsHost {
     /// The animation area's door (`webapi_animation::doors`): the
     /// Document's AnimationEngine.
     pub animation: Option<Rc<dyn webapi_animation::doors::AnimationHost>>,
+    /// The IndexedDB area's backend (`indexed_db::IDBFactoryBackend`): the
+    /// browser side of IndexedDB the embedding owns, shared by every
+    /// Window of the process (Chromium's StoragePartition's
+    /// IndexedDBContext). None outside a Page: the Window keeps its own
+    /// in-memory backend.
+    pub indexed_db: Option<std::sync::Arc<dyn indexed_db::IDBFactoryBackend>>,
     /// CSS area doors (`webapi_css::doors`).
     /// Update normal style, then ensure the queried element's computed style.
     pub update_style: Option<webapi_css::doors::UpdateStyleForNode>,

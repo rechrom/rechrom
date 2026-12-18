@@ -71,6 +71,9 @@ fn main() {
             // MessageEvent on the target Window's posted-message task
             // source (`dom_bindings::window_post_message`) over the Page's
             // frame door for the incumbent and source Windows.
+            // indexedDB (window_or_worker_global_scope_indexed_database.idl,
+            // GlobalIndexedDB::indexedDB): the Window store's IDBFactory
+            // (webapi_indexeddb).
             // closed / length / opener (DOMWindow::closed / length /
             // openerForBindings): the facade reads the Window's frame through
             // the Page's frame door (`dom_bindings::invocation`). length is
@@ -79,7 +82,7 @@ fn main() {
             host: &[
                 "fetch", "matchMedia", "localStorage", "sessionStorage", "getSelection",
                 "getComputedStyle", "history", "navigation", "customElements", "trustedTypes",
-                "postMessage", "closed", "length", "opener",
+                "postMessage", "closed", "length", "opener", "indexedDB",
             ],
         },
         Binding {

@@ -11,6 +11,9 @@ mod window_task_turn;
 pub use webapi_bindings::bootstrap::WindowBootstrapSource;
 // The animation area's Page door (`DOMBindingsHost::animation`).
 pub use webapi_animation::doors::AnimationHost;
+// The IndexedDB backend boundary the Page supplies
+// (`DOMBindingsHost::indexed_db`).
+pub use indexed_db;
 
 /// The realm's DOM bootstrap: the hand-written WebIDL script with the
 /// generated interface installation of the areas on generated bindings
@@ -29,6 +32,7 @@ pub fn DOMBootstrapSource() -> &'static str {
             ("canvas", webapi_canvas::bindings::BOOTSTRAP_SOURCE),
             ("webgl", webapi_webgl::bindings::BOOTSTRAP_SOURCE),
             ("animation", webapi_animation::bindings::BOOTSTRAP_SOURCE),
+            ("indexeddb", webapi_indexeddb::bindings::BOOTSTRAP_SOURCE),
         ])
     })
 }

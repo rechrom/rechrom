@@ -288,6 +288,10 @@ impl DOMJavaScriptBindings {
         if let Some(implements) = self.AnimationImplements(receiver, interface) {
             return implements;
         }
+        // The Window's IndexedDB objects (webapi_indexeddb).
+        if let Some(implements) = self.IndexedDBImplements(receiver, interface) {
+            return implements;
+        }
         // The Window's Path2D objects (webapi_canvas path_2d.idl).
         if let Some(implements) =
             webapi_canvas::path_2d::Implements(&*self.window_store, receiver, interface)
