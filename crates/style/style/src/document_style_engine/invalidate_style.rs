@@ -256,6 +256,15 @@ impl DocumentStyleEngine {
                             ControlPseudoState::TargetBefore => PseudoType::kPseudoTargetBefore,
                             ControlPseudoState::TargetAfter => PseudoType::kPseudoTargetAfter,
                         };
+                        // A ::scroll-marker's own state change restyles the
+                        // PseudoElement, which Element::RecalcOwnStyle's
+                        // UpdatePseudoElement reaches from its originating
+                        // element (element.cc:5406-5407); Rechrom resolves
+                        // the pseudo there.
+                        let mut index = index;
+                        while let Some(facts) = document.PseudoElementFacts(index) {
+                            index = facts.originating_element;
+                        }
                         dirty.insert(index);
                         self.interaction_changed_nodes
                             .insert(document.Node(index).Id());
