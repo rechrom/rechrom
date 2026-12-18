@@ -3657,6 +3657,7 @@ impl PersistentDocument {
         self.InitializeSelectElement(element);
         self.InitializeDataListElement(element);
         self.InitializeInputValue(element);
+        self.EnsureButtonUAShadowTree(element);
         self.EnsureTextControlUAShadowTree(element);
         self.EnsureColorUAShadowTree(element);
         self.EnsureFileUAShadowTree(element);
@@ -3962,6 +3963,7 @@ impl PersistentDocument {
         self.EnsureOptionUserAgentShadowTree(clone);
         self.InitializeSelectElement(clone);
         self.InitializeDataListElement(clone);
+        self.EnsureButtonUAShadowTree(clone);
         self.EnsureTextControlUAShadowTree(clone);
         self.EnsureColorUAShadowTree(clone);
         self.EnsureFileUAShadowTree(clone);
@@ -4292,6 +4294,61 @@ impl PersistentDocument {
                 ..Default::default()
             },
         );
+    }
+
+    // cpp: base_button_input_type.cc:56-60 BaseButtonInputType::
+    // CreateShadowSubtree appends one Text node holding
+    // HTMLInputElement::ValueOrDefaultLabel to the UA shadow root of an
+    // input[type=button|submit|reset]; cc:67-70 ValueAttributeChanged sets
+    // that Text's data. The label is a real node so the LayoutText built for
+    // it has a node_ (Text::CreateTextLayoutObject): hit testing reaches the
+    // Text, and HitTestResult::InnerElement / TreeScope::HitTestPoint
+    // retarget it to the host input (FlatTreeTraversal::ParentElement,
+    // hit_test_result.cc:335-362; tree_scope.cc:239-261).
+    // ImageInputType overrides CreateShadowSubtree (image_input_type.cc), so
+    // it keeps its own fallback subtree. On a change to another type the
+    // Text is removed, as InputTypeView::DestroyShadowSubtree empties the UA
+    // root (input_type_view.cc).
+    fn EnsureButtonUAShadowTree(&mut self, element: usize) {
+        let button = matches!(
+            self.InputType(element),
+            Some(DOMInputType::kButton | DOMInputType::kSubmit | DOMInputType::kReset)
+        );
+        let existing = self.ButtonInputLabelText(element);
+        if !button {
+            if let Some(text) = existing {
+                self.Remove(text);
+            }
+            return;
+        }
+        let label = self.InputValueOrDefaultLabelUTF16(element);
+        if let Some(text) = existing {
+            if self.CharacterDataUTF16Slice(text) != &*label {
+                self.SetTextContentUTF16(text, &label);
+            }
+            return;
+        }
+        let root = self
+            .ShadowRoot(element)
+            .unwrap_or_else(|| self.AttachShadowRoot(element, DOMShadowRootMode::kUserAgent));
+        let text = self.CreateTextUTF16(&label);
+        self.AppendChild(root, text);
+    }
+
+    /// The Text node BaseButtonInputType::CreateShadowSubtree appended to
+    /// the UA shadow root of `element` (`UserAgentShadowRoot()->firstChild()`,
+    /// base_button_input_type.cc:68): the root's Text child. Other input
+    /// types' UA roots hold only elements at their top level.
+    pub fn ButtonInputLabelText(&self, element: usize) -> Option<usize> {
+        let root = self.ShadowRoot(element)?;
+        if self.ShadowRootMode(root) != Some(DOMShadowRootMode::kUserAgent) {
+            return None;
+        }
+        self.arena[root]
+            .children
+            .iter()
+            .copied()
+            .find(|&child| self.arena[child].node_type == DOMNodeType::kText)
     }
 
     // cpp: file_input_type.cc:381-408 FileInputType::CreateShadowSubtree.
@@ -7830,6 +7887,7 @@ impl PersistentDocument {
             || self.arena[element].IsElement("textarea", DOMNamespace::kHTML))
             && !(lifecycle_change_is_input_type && self.attribute_lifecycle.HasOwner())
         {
+            self.EnsureButtonUAShadowTree(element);
             self.EnsureTextControlUAShadowTree(element);
             self.EnsureColorUAShadowTree(element);
             self.EnsureFileUAShadowTree(element);
@@ -8328,6 +8386,7 @@ impl PersistentDocument {
             || self.arena[element].IsElement("textarea", DOMNamespace::kHTML))
             && !(lifecycle_change_is_input_type && self.attribute_lifecycle.HasOwner())
         {
+            self.EnsureButtonUAShadowTree(element);
             self.EnsureTextControlUAShadowTree(element);
             self.EnsureColorUAShadowTree(element);
             self.EnsureFileUAShadowTree(element);
