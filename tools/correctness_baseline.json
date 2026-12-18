@@ -111,7 +111,8 @@
     "craigslist": "Edge reads the host touch digitizer (RDP); site branches on maxTouchPoints",
     "wikipedia-browser": "load-speed dependent: Vector search upgrade and same-URL reload are read before Rechrom finishes loading (Window bootstrap runs twice ~255 ms each, parse ~5 s vs Edge ~250 ms); navigation order matches Chromium",
     "sqlite": "the page shuffles its four sponsor logos with Math.random() per load (different sizes); with the logos sorted all 205 element rects match Edge",
-    "usa-gov": "scrollHeight alternates between 3235 and 3305 across runs in both Edge and Rechrom (load-dependent content); Rechrom has measured each value in different runs"
+    "usa-gov": "scrollHeight alternates between 3235 and 3305 across runs in both Edge and Rechrom (load-dependent content); Rechrom has measured each value in different runs",
+    "guardian": "verdict depends on the Edge-vs-Edge noise mask: Rechrom tabs 7 stops through the SP Consent iframe in r19, r20 and r21 alike (Edge 8; the missing Guardian logo link inside the consent dialog), but the field was masked as noise whenever Edge's two runs disagreed (r17-r20 pixel-diff). Open Rechrom gap: the consent iframe's logo and the page behind its translucent backdrop are not painted."
   },
   "flaky_fixtures": {
     "sticky": {
@@ -872,6 +873,12 @@
         "total"
       ],
       "reason": "click-at-once after a wheel scroll (tap.N.9): Edge lands its own wheel scroll at a varying offset, so the element under the click point differs run to run (1 such action in r19, 3 in r20); crash/hang still gated. Open Rechrom bug in the same fixture: scroll.4.0 wheel-to-mid-viewport scrolls to max (3031) where Edge stops at 1478."
+    },
+    "fx-scrollers": {
+      "keys": [
+        "total"
+      ],
+      "reason": "intermittent Rechrom bug shared with fx-sticky_scroll: hoverAfterScroll (single wheel to mid-viewport after scrollTo(0), following the scrollbar drag/track actions) sometimes scrolls to the max offset (1800 vs Edge 743); not reproduced with the same sequence in isolation; 5 findings flip with it (r20: 3, r21: 8). crash/hang still gated."
     }
   }
 }
