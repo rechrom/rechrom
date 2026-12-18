@@ -17,8 +17,8 @@
 //!   database under a directory per storage key, each a checksummed log
 //!   of committed write batches with compaction.
 //!
-//! It names no engine crate (only `sha2` and `crc32fast` for file names
-//! and record checksums).
+//! It names no engine crate (only `sha2` for file names and the
+//! `record_log` base root for the checksummed record log).
 #![allow(non_snake_case)]
 
 pub mod backend;

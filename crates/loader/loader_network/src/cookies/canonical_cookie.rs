@@ -141,6 +141,53 @@ impl CanonicalCookie {
     pub(crate) fn IsEquivalent(&self, other: &Self) -> bool {
         self.name == other.name && self.domain == other.domain && self.path == other.path
     }
+    /// canonical_cookie.h StrictlyUniqueKey, unpartitioned and with scheme-
+    /// and port-bound cookies disabled: (name, domain, path), the row a
+    /// persistent store keeps the cookie in.
+    pub(crate) fn StrictlyUniqueKey(&self) -> (String, String, String) {
+        (self.name.clone(), self.domain.clone(), self.path.clone())
+    }
+
+    /// canonical_cookie.cc:745-790 FromStorage: a cookie read back from a
+    /// persistent store, unpartitioned, without priority or last-update
+    /// date. Returns None unless the stored fields form a canonical cookie
+    /// (IsCanonicalForFromStorage: a name or value, a domain and a path
+    /// starting with '/').
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn FromStorage(
+        name: String,
+        value: String,
+        domain: String,
+        path: String,
+        creation: i64,
+        expiry: Option<i64>,
+        last_access: i64,
+        secure: bool,
+        httponly: bool,
+        same_site: CookieSameSite,
+        source_scheme: CookieSourceScheme,
+        source_port: u16,
+        source_type: CookieSourceType,
+    ) -> Option<Self> {
+        if (name.is_empty() && value.is_empty()) || domain.is_empty() || !path.starts_with('/') {
+            return None;
+        }
+        Some(Self {
+            name,
+            value,
+            domain,
+            path,
+            creation,
+            expiry,
+            last_access,
+            secure,
+            httponly,
+            same_site,
+            source_scheme,
+            source_port,
+            source_type,
+        })
+    }
 
     /// canonical_cookie.cc:218-262.
     fn ParseExpiration(parsed: &ParsedCookie, current: i64, server_time: i64) -> Option<i64> {

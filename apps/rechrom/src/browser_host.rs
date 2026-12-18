@@ -431,7 +431,7 @@ pub(crate) fn spawn(
         .SetClient(Arc::new(|_| {}))?;
     let primary_clipboard = target.primary_clipboard();
     // One profile, one cookie store for the browser's lifetime.
-    let cookie_store = Arc::new(loader::network::cookies::CookieMonster::new());
+    let cookie_store = crate::profile::CookieStore();
     let native_drag_window = target.is_window();
     let frames = window_runtime::spawn(
         config,

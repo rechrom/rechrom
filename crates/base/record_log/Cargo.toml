@@ -1,0 +1,11 @@
+[package]
+name = "record_log"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+# Base root: the checksummed append-only record log under the profile's
+# on-disk stores (the IndexedDB backing store, the persistent cookie store).
+# It names no workspace crate.
+[dependencies]
+crc32fast = "1.5"

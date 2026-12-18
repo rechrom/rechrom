@@ -9,6 +9,8 @@ navigation_history = { path = "../../base/navigation_history" }
 fileapi = { path = "../../script/webapi/fileapi" }
 foundation = { path = "../../base/foundation" }
 browser_tracing = { path = "../../base/tracing" }
+# The persistent cookie store's checksummed record log.
+record_log = { path = "../../base/record_log" }
 base64 = "0.22"
 bytes = "1"
 brotli = "8"

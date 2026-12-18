@@ -46,6 +46,10 @@ const ROOTS: &[(&str, Root)] = &[
     ("skia", Root::Base),
     ("icu", Root::Base),
     ("xml", Root::Base),
+    // The checksummed append-only record log under the profile's on-disk
+    // stores (crates/base/record_log): the IndexedDB backing store and the
+    // persistent cookie store keep LevelDB's log format over it.
+    ("record_log", Root::Base),
     // third_party/blink/renderer/platform/{fonts,image-decoders,graphics}
     // sit below core; their Rust packages are services every document
     // engine and value root may name.

@@ -28,7 +28,8 @@
 //! (LevelDB's compaction). The whole database is replayed into memory when
 //! its storage key is first used; reads are served from memory.
 //!
-//! File format: the magic [`MAGIC`], then records `[u32 length][u32 CRC-32
+//! File format (a `record_log::AppendLog`, shared with the persistent
+//! cookie store): the magic [`MAGIC`], then records `[u32 length][u32 CRC-32
 //! of payload][payload]` (little-endian). The first record is the header
 //! (storage key and database name); every other record is one write batch.
 //! A record is written with one `write_all` and only counts once complete
@@ -42,16 +43,14 @@ use crate::key::IDBKey;
 use crate::key_path::IDBKeyPath;
 use crate::metadata::{IDBDatabaseMetadata, IDBIndexMetadata, IDBObjectStoreMetadata};
 use std::collections::{BTreeMap, HashMap};
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::fs;
+use std::io;
+use record_log::AppendLog;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// The first bytes of every database file.
 pub(crate) const MAGIC: &[u8; 8] = b"RCIDB\x00\x00\x01";
-
-/// A record larger than this is corrupt, not data.
-const MAX_RECORD_BYTES: u32 = 1 << 30;
 
 /// The log is compacted once it is larger than this and at least twice
 /// its last snapshot.
@@ -495,15 +494,6 @@ fn EncodeBatch(ops: &[JournalOp]) -> Vec<u8> {
     encoder.bytes
 }
 
-/// A payload framed as one record.
-fn Frame(payload: &[u8]) -> Vec<u8> {
-    let mut record = Vec::with_capacity(payload.len() + 8);
-    record.extend_from_slice(&(payload.len() as u32).to_le_bytes());
-    record.extend_from_slice(&crc32fast::hash(payload).to_le_bytes());
-    record.extend_from_slice(payload);
-    record
-}
-
 // ---- File names (content/browser/indexed_db/file_path_util.cc) ----
 
 /// storage::GetIdentifierFromOrigin (storage/common/database/
@@ -584,16 +574,6 @@ fn IsDatabaseFileName(file_name: &str) -> bool {
 
 // ---- The store ----
 
-/// One database file open for appending.
-struct DatabaseFile {
-    path: PathBuf,
-    file: File,
-    /// Its length: where the next record goes.
-    length: u64,
-    /// Its length right after its last snapshot (or creation).
-    snapshot_length: u64,
-}
-
 /// A database read back from disk: its name and the write batches to
 /// replay, in commit order.
 pub(crate) struct LoadedDatabase {
@@ -608,7 +588,7 @@ pub(crate) struct LoadedDatabase {
 pub(crate) struct BackingStore {
     /// `<profile>/IndexedDB`.
     root: PathBuf,
-    files: HashMap<(StorageKey, Vec<u16>), DatabaseFile>,
+    files: HashMap<(StorageKey, Vec<u16>), AppendLog>,
 }
 
 impl BackingStore {
@@ -639,7 +619,7 @@ impl BackingStore {
             };
             if !IsDatabaseFileName(file_name) {
                 // A compaction that never reached its rename.
-                if file_name.ends_with(".compact") {
+                if file_name.ends_with(record_log::STAGING_SUFFIX) {
                     let _ = fs::remove_file(entry.path());
                 }
                 continue;
@@ -657,31 +637,16 @@ impl BackingStore {
     }
 
     fn LoadDatabaseFile(&mut self, storage_key: &str, path: &Path) -> io::Result<Option<LoadedDatabase>> {
-        let mut file = OpenOptions::new().read(true).write(true).open(path)?;
-        let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes)?;
-        if bytes.len() < MAGIC.len() || &bytes[..MAGIC.len()] != MAGIC {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "not an IndexedDB database file"));
-        }
-        let mut offset = MAGIC.len();
         let mut header: Option<(String, Vec<u16>)> = None;
         let mut batches = Vec::new();
-        let mut snapshot_length = 0u64;
         // leveldb::log::Reader: read whole, checksummed records; stop at
-        // the first torn or corrupt one.
-        while bytes.len() - offset >= 8 {
-            let length = u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap());
-            let checksum = u32::from_le_bytes(bytes[offset + 4..offset + 8].try_into().unwrap());
-            if length > MAX_RECORD_BYTES || bytes.len() - offset - 8 < length as usize {
-                break;
-            }
-            let payload = &bytes[offset + 8..offset + 8 + length as usize];
-            if crc32fast::hash(payload) != checksum {
-                break;
-            }
+        // the first torn or corrupt one. The header and the first batch
+        // (the creation, or the snapshot a compaction wrote) are the
+        // snapshot.
+        let (log, cut) = AppendLog::Open(path, MAGIC, 2, |payload| {
             let mut decoder = Decoder { bytes: payload };
             let Ok(kind) = decoder.U8() else {
-                break;
+                return false;
             };
             let parsed = match (kind, header.is_some()) {
                 (RECORD_HEADER, false) => (|| -> Decoded<()> {
@@ -701,19 +666,11 @@ impl BackingStore {
                 })(),
                 _ => Err(Corrupt),
             };
-            if parsed.is_err() {
-                break;
-            }
-            offset += 8 + length as usize;
-            // The first batch after the header is the creation or the
-            // snapshot a compaction wrote.
-            if batches.len() <= 1 {
-                snapshot_length = offset as u64;
-            }
-        }
+            parsed.is_ok()
+        })?;
         let Some((key, name)) = header else {
             // Torn before its header committed: nothing was stored.
-            drop(file);
+            drop(log);
             fs::remove_file(path)?;
             return Ok(None);
         };
@@ -721,42 +678,16 @@ impl BackingStore {
             // Another origin whose identifier collides; not ours.
             return Ok(None);
         }
-        if offset < bytes.len() {
-            eprintln!(
-                "rechrom-indexeddb-error\ttruncate\t{}\t{} bytes",
-                path.display(),
-                bytes.len() - offset
-            );
-            file.set_len(offset as u64)?;
+        if cut > 0 {
+            eprintln!("rechrom-indexeddb-error\ttruncate\t{}\t{cut} bytes", path.display());
         }
-        let length = offset as u64;
-        let needs_compaction = length >= COMPACTION_MIN_BYTES && length >= snapshot_length * 2;
-        self.files.insert(
-            (storage_key.to_owned(), name.clone()),
-            DatabaseFile {
-                path: path.to_owned(),
-                file,
-                length,
-                snapshot_length,
-            },
-        );
+        let needs_compaction = log.NeedsCompaction(COMPACTION_MIN_BYTES);
+        self.files.insert((storage_key.to_owned(), name.clone()), log);
         Ok(Some(LoadedDatabase {
             name,
             batches,
             needs_compaction,
         }))
-    }
-
-    /// Create database file `path` holding the header and `batch`, written
-    /// whole and synced before it is visible under its name.
-    fn WriteNewFile(path: &Path, storage_key: &str, name: &[u16], batch: &[JournalOp]) -> io::Result<u64> {
-        let mut bytes = MAGIC.to_vec();
-        bytes.extend_from_slice(&Frame(&EncodeHeader(storage_key, name)));
-        bytes.extend_from_slice(&Frame(&EncodeBatch(batch)));
-        let mut file = File::create(path)?;
-        file.write_all(&bytes)?;
-        file.sync_all()?;
-        Ok(bytes.len() as u64)
     }
 
     /// Commit `batch` to database `name` of `storage_key`: one record
@@ -769,112 +700,48 @@ impl BackingStore {
             return Ok(());
         }
         let file_key = (storage_key.to_owned(), name.to_vec());
-        if !self.files.contains_key(&file_key) {
-            // The database's first commit creates its file, atomically:
-            // written aside, then renamed into place.
-            let directory = self.OriginDirectory(storage_key);
-            fs::create_dir_all(&directory)?;
-            let path = directory.join(DatabaseFileName(name));
-            let staging = directory.join(format!("{}.compact", DatabaseFileName(name)));
-            let length = Self::WriteNewFile(&staging, storage_key, name, batch)?;
-            fs::rename(&staging, &path)?;
-            let file = OpenOptions::new().read(true).write(true).open(&path)?;
-            self.files.insert(
-                file_key,
-                DatabaseFile {
-                    path,
-                    file,
-                    length,
-                    snapshot_length: length,
-                },
-            );
-            return Ok(());
+        if let Some(log) = self.files.get_mut(&file_key) {
+            return log.Append(&EncodeBatch(batch), sync);
         }
-        let database = self.files.get_mut(&file_key).unwrap();
-        let record = Frame(&EncodeBatch(batch));
-        let written = (|| -> io::Result<()> {
-            database.file.seek(SeekFrom::Start(database.length))?;
-            database.file.write_all(&record)?;
-            if sync {
-                database.file.sync_data()?;
-            }
-            Ok(())
-        })();
-        match written {
-            Ok(()) => {
-                database.length += record.len() as u64;
-                Ok(())
-            }
-            Err(error) => {
-                // Cut a partial record off so the next commit follows the
-                // last whole one.
-                let _ = database.file.set_len(database.length);
-                Err(error)
-            }
-        }
+        // The database's first commit creates its file, atomically:
+        // written aside, then renamed into place.
+        let directory = self.OriginDirectory(storage_key);
+        fs::create_dir_all(&directory)?;
+        let path = directory.join(DatabaseFileName(name));
+        let log = AppendLog::Create(
+            &path,
+            MAGIC,
+            &[EncodeHeader(storage_key, name).as_slice(), EncodeBatch(batch).as_slice()],
+        )?;
+        self.files.insert(file_key, log);
+        Ok(())
     }
 
     /// Whether database `name`'s log has outgrown its last snapshot.
     pub(crate) fn NeedsCompaction(&self, storage_key: &str, name: &[u16]) -> bool {
         self.files
             .get(&(storage_key.to_owned(), name.to_vec()))
-            .is_some_and(|database| {
-                database.length >= COMPACTION_MIN_BYTES
-                    && database.length >= database.snapshot_length * 2
-            })
+            .is_some_and(|log| log.NeedsCompaction(COMPACTION_MIN_BYTES))
     }
 
     /// Replace database `name`'s log with `snapshot` (its live state as
     /// one batch): written aside, synced, then renamed over the log.
     pub(crate) fn Compact(&mut self, storage_key: &str, name: &[u16], snapshot: &[JournalOp]) -> io::Result<()> {
-        let file_key = (storage_key.to_owned(), name.to_vec());
-        let Some(database) = self.files.remove(&file_key) else {
+        let Some(log) = self.files.get_mut(&(storage_key.to_owned(), name.to_vec())) else {
             return Ok(());
         };
-        let staging = database.path.with_file_name(format!("{}.compact", DatabaseFileName(name)));
-        let path = database.path.clone();
-        let result = (|| -> io::Result<u64> {
-            let length = Self::WriteNewFile(&staging, storage_key, name, snapshot)?;
-            // Windows renames over a file only once no handle holds it.
-            drop(database.file);
-            fs::rename(&staging, &path)?;
-            Ok(length)
-        })();
-        let length = match result {
-            Ok(length) => length,
-            Err(error) => {
-                let _ = fs::remove_file(&staging);
-                let file = OpenOptions::new().read(true).write(true).open(&path)?;
-                self.files.insert(
-                    file_key,
-                    DatabaseFile {
-                        path,
-                        file,
-                        length: database.length,
-                        snapshot_length: database.snapshot_length,
-                    },
-                );
-                return Err(error);
-            }
-        };
-        let file = OpenOptions::new().read(true).write(true).open(&path)?;
-        self.files.insert(
-            file_key,
-            DatabaseFile {
-                path,
-                file,
-                length,
-                snapshot_length: length,
-            },
-        );
-        Ok(())
+        log.Compact(
+            MAGIC,
+            &[EncodeHeader(storage_key, name).as_slice(), EncodeBatch(snapshot).as_slice()],
+        )
     }
 
     /// DeleteRequest::DoDelete's backing store half
     /// (BackingStore::DeleteDatabase): the database's file goes.
     pub(crate) fn DeleteDatabase(&mut self, storage_key: &str, name: &[u16]) -> io::Result<()> {
         let path = match self.files.remove(&(storage_key.to_owned(), name.to_vec())) {
-            Some(database) => database.path,
+            // Closed before its removal (Windows removes only unopened files).
+            Some(log) => log.IntoPath(),
             None => self.OriginDirectory(storage_key).join(DatabaseFileName(name)),
         };
         match fs::remove_file(&path) {
@@ -887,7 +754,6 @@ impl BackingStore {
         }
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
