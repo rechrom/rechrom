@@ -91,7 +91,9 @@ impl LayoutSVGResourceFilter {
         let node = self.GetNode()?;
         let object: &LayoutObject = self;
         let viewport = crate::svg_viewport::ResolveViewport(object);
-        let graph = Arc::new(crate::svg_filter_builder::BuildFilterGraph(node, viewport));
+        let graph = Arc::new(crate::svg_filter_builder::BuildFilterGraph(
+            node, object, viewport,
+        ));
         *self.graph.borrow_mut() = Some(graph.clone());
         Some(graph)
     }

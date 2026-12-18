@@ -700,6 +700,10 @@ pub struct DOMNode {
     // style/layout updates and replaced only by its authored attribute change.
     svg_marker_lengths:
         RefCell<Option<std::sync::Arc<style_parser::svg_length_parser::SVGMarkerLengthInputs>>>,
+    // The x/y/width/height SVGAnimatedLengths of a <filter> element or a
+    // filter primitive, with the same lifetime as `svg_marker_lengths`.
+    svg_region_lengths:
+        RefCell<Option<std::sync::Arc<style_parser::svg_length_parser::SVGRegionLengthInputs>>>,
     // Chromium stores the canonical ComputedStyle on Element. Keep the same
     // element-local lifetime and O(1) arena lookup instead of a document-wide
     // NodeId hash table. The Arc roots the immutable boundary record while
@@ -935,6 +939,48 @@ impl DOMNode {
             .svg_marker_resolved_lengths
             .clone()
             .unwrap_or_else(|| self.SVGMarkerLengthInputs().Fallback())
+    }
+    /// Some for a `<filter>` element or a filter primitive: its x, y, width
+    /// and height SVGAnimatedLengths (svg_filter_element.cc:36-60,
+    /// svg_filter_primitive_standard_attributes.cc:41-65).
+    pub fn SVGRegionLengthInputs(
+        &self,
+    ) -> Option<std::sync::Arc<style_parser::svg_length_parser::SVGRegionLengthInputs>> {
+        if self.node_type != DOMNodeType::kElement || self.namespace != DOMNamespace::kSVG {
+            return None;
+        }
+        let filter_element =
+            style_parser::svg_length_parser::SVGFilterRegionElementKind(self.name.as_str())?;
+        Some(
+            self.svg_region_lengths
+                .borrow_mut()
+                .get_or_insert_with(|| {
+                    std::sync::Arc::new(
+                        style_parser::svg_length_parser::SVGRegionLengthInputs::Parse(
+                            filter_element,
+                            |name| {
+                                self.FindAttribute(name)
+                                    .map(|attribute| attribute.value.clone())
+                            },
+                        ),
+                    )
+                })
+                .clone(),
+        )
+    }
+    /// The region lengths after Style's token substitution, or the parsed
+    /// values while Style has not resolved them.
+    pub fn SVGRegionLengthValues(
+        &self,
+    ) -> Option<std::sync::Arc<layout_style::css::svg_length_value::SVGRegionLengthValues>> {
+        let inputs = self.SVGRegionLengthInputs()?;
+        Some(
+            self.resolved_style
+                .resources
+                .svg_region_resolved_lengths
+                .clone()
+                .unwrap_or_else(|| inputs.Fallback()),
+        )
     }
 
     /// ElementData retains parsed inline declarations. Initializing their
@@ -1198,6 +1244,10 @@ pub struct ResolvedStyleResources {
     /// substitution. Layout borrows it without parser or custom-property data.
     pub svg_marker_resolved_lengths:
         Option<std::sync::Arc<layout_style::css::svg_length_value::SVGMarkerLengthValues>>,
+    /// A <filter> element's or filter primitive's x, y, width and height
+    /// after the same substitution.
+    pub svg_region_resolved_lengths:
+        Option<std::sync::Arc<layout_style::css::svg_length_value::SVGRegionLengthValues>>,
 }
 
 impl PartialEq for ResolvedNodeStyle {
@@ -3272,6 +3322,7 @@ impl PersistentDocument {
             style_attribute_needs_sync: false,
             synchronized_attributes: std::cell::OnceCell::new(),
             svg_marker_lengths: RefCell::new(None),
+            svg_region_lengths: RefCell::new(None),
             resolved_style: Default::default(),
             region_capture_crop_id: None,
             tracked_element_sub_rects: Vec::new(),
@@ -7203,6 +7254,11 @@ impl PersistentDocument {
         {
             self.arena[element].svg_marker_lengths.get_mut().take();
         }
+        if attribute.namespace_uri.is_empty()
+            && matches!(attribute.local_name.as_str(), "x" | "y" | "width" | "height")
+        {
+            self.arena[element].svg_region_lengths.get_mut().take();
+        }
         if attribute.namespace_uri.is_empty() {
             self.explicitly_set_element_attributes
                 .remove(&(element, attribute.local_name.clone()));
@@ -7858,6 +7914,9 @@ impl PersistentDocument {
             && matches!(local_name, "markerWidth" | "markerHeight" | "refX" | "refY")
         {
             self.arena[element].svg_marker_lengths.get_mut().take();
+        }
+        if namespace_uri.is_empty() && matches!(local_name, "x" | "y" | "width" | "height") {
+            self.arena[element].svg_region_lengths.get_mut().take();
         }
         if namespace_uri.is_empty() && local_name == "style" {
             self.arena[element].inline_style.get_mut().take();
@@ -12025,7 +12084,21 @@ impl PersistentDocument {
                 .geometry_input_nodes
                 .insert(self.arena[node].id);
         }
+        let region_lengths_changed = self.arena[node]
+            .resolved_style
+            .resources
+            .svg_region_resolved_lengths
+            != resources.svg_region_resolved_lengths
+            || (self.arena[node].resolved_style.resources.svg_length_container_sizes
+                != resources.svg_length_container_sizes
+                && self.arena[node].SVGRegionLengthInputs().is_some());
         self.arena[node].resolved_style.resources = resources;
+        if region_lengths_changed {
+            // SVGFilterElement::SvgAttributeChanged / SVGFilterPrimitive
+            // StandardAttributes::SvgAttributeChanged: a changed region length
+            // invalidates the filter chain (svg_filter_element.cc:105-121).
+            self.InvalidateSVGResourcesFor(node, false);
+        }
         self.style_state
             .paint_style_nodes
             .insert(self.arena[node].id);

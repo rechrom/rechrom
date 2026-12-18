@@ -878,15 +878,36 @@ impl DocumentStyleEngine {
                             mut matched_signatures,
                             mut variable_dependencies,
                         ) = translated_output;
-                        if node.IsElement("marker", DOMNamespace::kSVG) {
-                            let inputs = node.SVGMarkerLengthInputs();
-                            if inputs.HasUnparsed() {
+                        // SVGMarkerElement's lengths and a <filter> element's
+                        // or filter primitive's x/y/width/height read custom
+                        // properties, attr() and env() of this element.
+                        let marker_inputs = node
+                            .IsElement("marker", DOMNamespace::kSVG)
+                            .then(|| node.SVGMarkerLengthInputs());
+                        let region_inputs = if marker_inputs.is_none() {
+                            node.SVGRegionLengthInputs()
+                        } else {
+                            None
+                        };
+                        let length_inputs: Option<Vec<&style_parser::svg_length_parser::SVGLengthInput>> =
+                            match (&marker_inputs, &region_inputs) {
+                                (Some(inputs), _) => Some(inputs.Values().to_vec()),
+                                (None, Some(inputs)) => Some(inputs.Values()),
+                                (None, None) => None,
+                            };
+                        if let Some(inputs) = length_inputs {
+                            use style_parser::svg_length_parser::{
+                                InputsHaveAttributeReference, InputsHaveUnparsed,
+                                VisitInputReferences,
+                            };
+                            if InputsHaveUnparsed(inputs.iter().copied()) {
                                 builder.SetHasVariableReference();
                             }
-                            if inputs.HasAttributeReference() {
+                            if InputsHaveAttributeReference(inputs.iter().copied()) {
                                 builder.SetHasAttrFunction();
                             }
-                            inputs.VisitReferences(
+                            VisitInputReferences(
+                                inputs.iter().copied(),
                                 |name| {
                                     if let Some(dependencies) = &mut variable_dependencies {
                                         dependencies.referenced.insert(name);

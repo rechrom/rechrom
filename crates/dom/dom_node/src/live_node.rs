@@ -679,6 +679,14 @@ impl<'a> LiveNode<'a> {
         self.Data().SVGMarkerLengthValues()
     }
 
+    /// SVGFilterElement / SVGFilterPrimitiveStandardAttributes x, y, width
+    /// and height SVGLengths; None for other elements.
+    pub fn SVGRegionLengthValues(
+        self,
+    ) -> Option<std::sync::Arc<layout_style::css::svg_length_value::SVGRegionLengthValues>> {
+        self.Data().SVGRegionLengthValues()
+    }
+
     /// SVGMarkerElement::orientType / orientAngle.
     pub fn SVGMarkerOrient(self) -> crate::svg_element_layout::SVGMarkerOrientValue {
         crate::svg_element_layout::SVGMarkerOrient(self.Data())

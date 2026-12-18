@@ -19,7 +19,7 @@ use crate::{
         ParseProperty, ParsePropertyTokensWithBase, VariableArguments, VariableBlockEnd,
     },
 };
-use layout_style::css::svg_length_value::SVGMarkerLengthValues;
+use layout_style::css::svg_length_value::{SVGMarkerLengthValues, SVGRegionLengthValues};
 use std::{
     cell::RefCell,
     rc::Rc,
@@ -168,7 +168,17 @@ impl SVGUnparsedLength {
 }
 impl SVGLengthInput {
     fn Parse(source: Option<String>, initial: f64, nonnegative: bool) -> Self {
-        let source = source.as_deref();
+        Self::ParseWithInitial(source.as_deref(), initial, UnitType::kUserUnits, nonnegative)
+    }
+    /// SVGLength::SetValueAsString (svg_length.cc:214-278); a parse error
+    /// leaves the SVGAnimatedLength's constructor initial (`initial` in
+    /// `initial_unit`, svg_length.cc:46-79).
+    fn ParseWithInitial(
+        source: Option<&str>,
+        initial: f64,
+        initial_unit: UnitType,
+        nonnegative: bool,
+    ) -> Self {
         let numeric = source.and_then(ParseSVGLength);
         if let Some(value) = numeric {
             if !nonnegative || value.MathValue().is_some() || value.DoubleValue() >= 0. {
@@ -196,8 +206,11 @@ impl SVGLengthInput {
         }
         Self::Numeric(Arc::new(CSSNumericLiteralValue::Create(
             initial,
-            UnitType::kUserUnits,
+            initial_unit,
         )))
+    }
+    pub fn IsUnparsed(&self) -> bool {
+        matches!(self, Self::Unparsed(_))
     }
     fn Fallback(&self) -> Arc<CSSNumericLiteralValue> {
         match self {
@@ -238,52 +251,149 @@ impl SVGMarkerLengthInputs {
         Arc::clone(&self.fallback)
     }
     pub fn HasUnparsed(&self) -> bool {
-        self.Values()
-            .into_iter()
-            .any(|value| matches!(value, SVGLengthInput::Unparsed(_)))
+        InputsHaveUnparsed(self.Values())
     }
     pub fn Values(&self) -> [&SVGLengthInput; 4] {
         [&self.width, &self.height, &self.ref_x, &self.ref_y]
     }
-    /// Source StyleCascade::ResolveTokensInto marks this dependency at attr().
-    /// Retain it on the authored token owner so element recalc can attach the
-    /// canonical HasAttrFunction bit before publishing its ComputedStyle.
     pub fn HasAttributeReference(&self) -> bool {
-        self.Values().into_iter().any(|value| match value {
-            SVGLengthInput::Numeric(_) => false,
-            SVGLengthInput::Unparsed(value) => value.data.tokens.iter().any(|item| {
-                item.token.GetType() == kFunctionToken
-                    && item.token.FunctionId() == Some(style_values::CSSValueID::kAttr)
-            }),
-        })
+        InputsHaveAttributeReference(self.Values())
     }
-    pub fn VisitReferences(
-        &self,
-        mut variable: impl FnMut(String),
-        mut environment: impl FnMut(String),
-    ) {
-        for value in self.Values() {
-            let SVGLengthInput::Unparsed(value) = value else {
+    pub fn VisitReferences(&self, variable: impl FnMut(String), environment: impl FnMut(String)) {
+        VisitInputReferences(self.Values(), variable, environment)
+    }
+}
+
+pub fn InputsHaveUnparsed<'a>(values: impl IntoIterator<Item = &'a SVGLengthInput>) -> bool {
+    values
+        .into_iter()
+        .any(|value| matches!(value, SVGLengthInput::Unparsed(_)))
+}
+/// Source StyleCascade::ResolveTokensInto marks this dependency at attr().
+/// Retain it on the authored token owner so element recalc can attach the
+/// canonical HasAttrFunction bit before publishing its ComputedStyle.
+pub fn InputsHaveAttributeReference<'a>(
+    values: impl IntoIterator<Item = &'a SVGLengthInput>,
+) -> bool {
+    values.into_iter().any(|value| match value {
+        SVGLengthInput::Numeric(_) => false,
+        SVGLengthInput::Unparsed(value) => value.data.tokens.iter().any(|item| {
+            item.token.GetType() == kFunctionToken
+                && item.token.FunctionId() == Some(style_values::CSSValueID::kAttr)
+        }),
+    })
+}
+pub fn VisitInputReferences<'a>(
+    values: impl IntoIterator<Item = &'a SVGLengthInput>,
+    mut variable: impl FnMut(String),
+    mut environment: impl FnMut(String),
+) {
+    for value in values {
+        let SVGLengthInput::Unparsed(value) = value else {
+            continue;
+        };
+        let tokens = &value.data.tokens;
+        for (index, item) in tokens.iter().enumerate() {
+            if item.token.GetType() != kFunctionToken {
                 continue;
-            };
-            let tokens = &value.data.tokens;
-            for (index, item) in tokens.iter().enumerate() {
-                if item.token.GetType() != kFunctionToken {
-                    continue;
+            }
+            let end = VariableBlockEnd(tokens, index);
+            if item.token.FunctionId() == Some(style_values::CSSValueID::kVar) {
+                if let Some((name, _)) = VariableArguments(&tokens[index + 1..end]) {
+                    variable(name);
                 }
-                let end = VariableBlockEnd(tokens, index);
-                if item.token.FunctionId() == Some(style_values::CSSValueID::kVar) {
-                    if let Some((name, _)) = VariableArguments(&tokens[index + 1..end]) {
-                        variable(name);
-                    }
-                } else if item.token.FunctionId() == Some(style_values::CSSValueID::kEnv) {
-                    if let Some(name) = tokens[index + 1..end].iter().find(|item| {
-                        !matches!(item.token.GetType(), kWhitespaceToken | kCommentToken)
-                    }) {
-                        environment(name.token.Value().ToString().Utf8());
-                    }
+            } else if item.token.FunctionId() == Some(style_values::CSSValueID::kEnv) {
+                if let Some(name) = tokens[index + 1..end].iter().find(|item| {
+                    !matches!(item.token.GetType(), kWhitespaceToken | kCommentToken)
+                }) {
+                    environment(name.token.Value().ToString().Utf8());
                 }
             }
         }
+    }
+}
+
+/// Whether an SVG element named `local_name` owns the x, y, width and height
+/// SVGAnimatedLengths of a filter region: Some(true) for SVGFilterElement
+/// (svg_filter_element.cc:36-60), Some(false) for an
+/// SVGFilterPrimitiveStandardAttributes subclass
+/// (svg_filter_primitive_standard_attributes.cc:41-65), None otherwise.
+pub fn SVGFilterRegionElementKind(local_name: &str) -> Option<bool> {
+    match local_name {
+        "filter" => Some(true),
+        "feBlend" | "feColorMatrix" | "feComponentTransfer" | "feComposite"
+        | "feConvolveMatrix" | "feDiffuseLighting" | "feDisplacementMap" | "feDropShadow"
+        | "feFlood" | "feGaussianBlur" | "feImage" | "feMerge" | "feMorphology" | "feOffset"
+        | "feSpecularLighting" | "feTile" | "feTurbulence" => Some(false),
+        _ => None,
+    }
+}
+
+/// The x, y, width and height SVGAnimatedLengths of a `<filter>` element or a
+/// filter primitive. An absent attribute is None: SVGAnimatedLength::
+/// IsSpecified() is false and the filter region / primitive subregion keeps
+/// its default (svg_filter_primitive_standard_attributes.cc:146-171).
+#[derive(Debug)]
+pub struct SVGRegionLengthInputs {
+    pub x: Option<SVGLengthInput>,
+    pub y: Option<SVGLengthInput>,
+    pub width: Option<SVGLengthInput>,
+    pub height: Option<SVGLengthInput>,
+    fallback: Arc<SVGRegionLengthValues>,
+}
+impl SVGRegionLengthInputs {
+    /// `filter_element` selects SVGFilterElement's initials (-10%, -10%,
+    /// 120%, 120%) over the primitives' (0%, 0%, 100%, 100%).
+    pub fn Parse(filter_element: bool, mut attribute: impl FnMut(&str) -> Option<String>) -> Self {
+        let (position, size) = if filter_element {
+            (-10., 120.)
+        } else {
+            (0., 100.)
+        };
+        let mut parse = |name: &str, initial: f64| {
+            attribute(name).map(|source| {
+                SVGLengthInput::ParseWithInitial(
+                    Some(source.as_str()),
+                    initial,
+                    UnitType::kPercentage,
+                    false,
+                )
+            })
+        };
+        let x = parse("x", position);
+        let y = parse("y", position);
+        let width = parse("width", size);
+        let height = parse("height", size);
+        let fallback = Arc::new(SVGRegionLengthValues {
+            x: x.as_ref().map(SVGLengthInput::Fallback),
+            y: y.as_ref().map(SVGLengthInput::Fallback),
+            width: width.as_ref().map(SVGLengthInput::Fallback),
+            height: height.as_ref().map(SVGLengthInput::Fallback),
+        });
+        Self {
+            x,
+            y,
+            width,
+            height,
+            fallback,
+        }
+    }
+    pub fn Fallback(&self) -> Arc<SVGRegionLengthValues> {
+        Arc::clone(&self.fallback)
+    }
+    pub fn Values(&self) -> Vec<&SVGLengthInput> {
+        [&self.x, &self.y, &self.width, &self.height]
+            .into_iter()
+            .flatten()
+            .collect()
+    }
+    pub fn HasUnparsed(&self) -> bool {
+        InputsHaveUnparsed(self.Values())
+    }
+    pub fn HasAttributeReference(&self) -> bool {
+        InputsHaveAttributeReference(self.Values())
+    }
+    pub fn VisitReferences(&self, variable: impl FnMut(String), environment: impl FnMut(String)) {
+        VisitInputReferences(self.Values(), variable, environment)
     }
 }

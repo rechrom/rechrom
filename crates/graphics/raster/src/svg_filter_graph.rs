@@ -1163,12 +1163,7 @@ mod tests {
 
     #[test]
     fn tile_repeats_the_input_subregion_into_its_own_subregion() {
-        let length = |value| {
-            Some(SvgFilterLength {
-                value,
-                percentage: false,
-            })
-        };
+        let length = |value| Some(SvgFilterLength::Fixed(value));
         let mut graph = user_space_graph();
         graph.primitives.push(SvgFilterPrimitive {
             input: SvgFilterInput::kSourceGraphic,

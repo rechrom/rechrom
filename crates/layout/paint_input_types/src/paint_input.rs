@@ -359,10 +359,37 @@ impl Default for PaintReflectionMaskLayer {
         }
     }
 }
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+/// One `<filter>` / primitive x, y, width or height after
+/// SVGLength::ConvertToLength (svg_length.cc:140-150) against the element's
+/// SVGLengthConversionData: Length preserves percentages, so a plain
+/// percentage stays `percentage`, every absolute, font-, viewport- or
+/// container-relative unit becomes user units in `value`, and a math
+/// function that keeps a percentage dependence (calc(10% + 1em),
+/// min(50%, 20px), ...) is carried as its kCalculated `Length` in
+/// `calculated`, which LayoutSVGResourceContainer::ResolveRectangle
+/// evaluates against the reference box or viewport
+/// (layout_svg_resource_container.cc:46-64,94-137).
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct SvgFilterLength {
     pub value: f64,
     pub percentage: bool,
+    pub calculated: Option<foundation::Length>,
+}
+impl SvgFilterLength {
+    pub fn Fixed(value: f64) -> Self {
+        Self {
+            value,
+            percentage: false,
+            calculated: None,
+        }
+    }
+    pub fn Percent(value: f64) -> Self {
+        Self {
+            value,
+            percentage: true,
+            calculated: None,
+        }
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SvgFilterUnits {

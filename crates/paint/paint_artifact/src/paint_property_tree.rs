@@ -1502,6 +1502,24 @@ pub struct EffectStateLinks {
     pub canvas_child_state: Option<Arc<PaintCanvasChildState>>,
 }
 
+/// The compositor operations of a published filter. Chromium's
+/// CompositorFilterOperations is always built (FilterEffectBuilder::
+/// BuildFilterOperations, filter_effect_builder.cc:373-512): an operation that
+/// yields no PaintFilter is skipped, never an error. A list that still holds a
+/// typed blocker (a non-finite value or an unlowered canvas payload, which
+/// Layerize reports through its paint-input validation) reads as the empty
+/// list rather than panicking in a predicate.
+#[allow(non_snake_case)]
+fn CanonicalOrEmpty(
+    filters: &PropertyFilterOperations,
+) -> &crate::cc::paint::filter_operations::FilterOperations {
+    static EMPTY: std::sync::OnceLock<crate::cc::paint::filter_operations::FilterOperations> =
+        std::sync::OnceLock::new();
+    filters
+        .canonical()
+        .unwrap_or_else(|_| EMPTY.get_or_init(Default::default))
+}
+
 impl EffectPaintPropertyNodeState {
     pub fn links(&self) -> EffectStateLinks {
         EffectStateLinks {
@@ -1523,19 +1541,15 @@ impl EffectPaintPropertyNodeState {
     // the Paint property node. Compositor adapters project their results; they
     // must not reconstruct a second, subtly different effect-state model.
     pub fn Filter(&self) -> Option<&crate::cc::paint::filter_operations::FilterOperations> {
-        self.compositor.has_filter_info.then(|| {
-            self.filters
-                .canonical()
-                .expect("published FilterInfo must own canonical operations")
-        })
+        self.compositor
+            .has_filter_info
+            .then(|| CanonicalOrEmpty(&self.filters))
     }
 
     pub fn BackdropFilter(&self) -> Option<&crate::cc::paint::filter_operations::FilterOperations> {
-        self.compositor.has_backdrop_filter_info.then(|| {
-            self.backdrop_filters
-                .canonical()
-                .expect("published BackdropFilterInfo must own canonical operations")
-        })
+        self.compositor
+            .has_backdrop_filter_info
+            .then(|| CanonicalOrEmpty(&self.backdrop_filters))
     }
 
     pub fn HasReferenceFilter(&self) -> bool {
