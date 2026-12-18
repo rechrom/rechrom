@@ -74,7 +74,7 @@ its internal packages (`crates/paint/paint`, `crates/layout/layout`,
 | `interaction/` | Interaction packages |
 | `animation/` | core/animation |
 | `text/` | `font_engine`, `text_break`, `web_font` |
-| `script/` | `javascript`, `script_runner`, `quickjs`, `quickjs_tools`, `webapi/*` |
+| `script/` | `javascript`, `script_runner`, `quickjs`, `quickjs_tools`, `wasm_engine`, `webapi/*` |
 | `graphics/` | `raster`, `canvas/*`, `gpu/*` |
 | `browser/` | the assembly: `browser`, `platform` (system fonts, the font catalog and the pointer devices), `url_formatter`, `document`, `document_resources`, `document_image`, `event_loop`, `devtools` |
 

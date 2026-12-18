@@ -304,7 +304,9 @@ const ENGINES: &[Engine] = &[
         name: "javascript",
         pipeline: false,
         facades: &["javascript"],
-        internals: &["quickjs", "quickjs_tools"],
+        // wasm_engine: V8 src/wasm's engine half (module, instance, memory,
+        // table, global objects) over wasmi; the JS API is javascript's.
+        internals: &["quickjs", "quickjs_tools", "wasm_engine"],
         uses: &[],
     },
     Engine {
