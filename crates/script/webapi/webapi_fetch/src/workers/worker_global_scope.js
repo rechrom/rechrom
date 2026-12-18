@@ -12,8 +12,10 @@
 // worker_global_scope`), which this script captures and removes from the
 // global before any worker script runs. Algorithms that need the engine
 // (structured serialization, importScripts' load and evaluation, timers,
-// fetch's transport, URL parsing, UTF-8, random bytes, exception locations)
-// stay native.
+// fetch's and XMLHttpRequest's transport, URL parsing, the encoding codecs,
+// random bytes, exception locations, MessagePort pipes, blob: URL
+// registration) stay native. Module scripts and import() are the engine's
+// module loader over the worker's module map (`worker_module_map`).
 (() => {
   'use strict';
   const global = globalThis;
@@ -21,7 +23,9 @@
   for (const name of [
     'PostMessage', 'Close', 'ImportScripts', 'SetTimer', 'ClearTimer', 'StructuredClone',
     'Fetch', 'ExceptionInfo', 'ForwardError', 'Register', 'ScopeInfo', 'LocationHref', 'Now',
-    'ParseURL', 'SetURL', 'EncodeUTF8', 'DecodeUTF8', 'RandomBytes',
+    'ParseURL', 'SetURL', 'EncodeUTF8', 'DecodeUTF8', 'RandomBytes', 'FetchSync',
+    'ChannelCreate', 'PortPostMessage', 'PortStart', 'PortClose', 'BlobURLCreate',
+    'BlobURLRevoke', 'TextDecoderCreate', 'TextDecoderDecode', 'TextDecoderRelease',
   ]) {
     N[name] = global['__worker' + name];
     delete global['__worker' + name];
@@ -300,7 +304,7 @@
   // EventHandler / OnErrorEventHandler attributes (core/dom/events/
   // event_target.h DEFINE_ATTRIBUTE_EVENT_LISTENER, js_event_handler.cc).
   const handlerMaps = new WeakMap();
-  function defineEventHandler(prototype, name, onError = false) {
+  function defineEventHandler(prototype, name, onError = false, onSet = undefined) {
     const type = name.slice(2);
     Object.defineProperty(prototype, name, {
       configurable: true,
@@ -343,6 +347,7 @@
           EventTarget.prototype.addEventListener.call(target, type, entry.listener);
         }
         entry.value = handler;
+        if (onSet) onSet.call(target);
       },
     });
   }
@@ -395,26 +400,143 @@
   }
   class DedicatedWorkerGlobalScope extends WorkerGlobalScope {
     constructor() { super(); illegalConstructor(); }
+    // DedicatedWorkerGlobalScope::postMessage (dedicated_worker_global_
+    // scope.cc:413-465): the transfer list's ports travel with the message.
     postMessage(message, transfer = undefined) {
       required('DedicatedWorkerGlobalScope', 'postMessage', 1, arguments);
-      throwDOMException(N.PostMessage(message, ...transferList(transfer)));
+      const split = splitTransfer(transfer);
+      throwDOMException(N.PostMessage(message, split.ids.length, ...split.ids, ...split.buffers));
+      neuterPorts(split.ports);
     }
     close() { N.Close(); }
   }
   for (const name of ['onmessage', 'onmessageerror']) {
     defineEventHandler(DedicatedWorkerGlobalScope.prototype, name);
   }
-  function transferList(transfer) {
+  // The `sequence<object> transfer` argument or StructuredSerializeOptions.
+  function transferItems(transfer) {
     if (transfer === undefined || transfer === null) return [];
-    const list = typeof transfer === 'object' && !(Symbol.iterator in transfer)
+    return typeof transfer === 'object' && !(Symbol.iterator in transfer)
       ? (transfer.transfer === undefined ? [] : Array.from(transfer.transfer))
       : Array.from(transfer);
+  }
+  // structuredClone's transfer list: ArrayBuffers only.
+  function transferList(transfer) {
+    const list = transferItems(transfer);
     list.forEach((item, index) => {
       if (!(item instanceof ArrayBuffer)) {
         throw new DOMException(`Value at index ${index} does not have a transferable type.`, 'DataCloneError');
       }
     });
     return list;
+  }
+  // SerializedScriptValue::ExtractTransferables (serialized_script_value.
+  // cc): the transfer list splits into MessagePorts and ArrayBuffers.
+  function splitTransfer(transfer) {
+    const ids = [];
+    const ports = [];
+    const buffers = [];
+    transferItems(transfer).forEach((item, index) => {
+      const state = portState.get(item);
+      if (state) {
+        if (ports.includes(item)) {
+          throw new DOMException(`Message port at index ${index} is a duplicate of an earlier port.`, 'DataCloneError');
+        }
+        if (state.id === null) {
+          throw new DOMException(`Port at index ${index} is already neutered.`, 'DataCloneError');
+        }
+        ports.push(item);
+        ids.push(state.id);
+      } else if (item instanceof ArrayBuffer) {
+        if (buffers.includes(item)) {
+          throw new DOMException(`ArrayBuffer at index ${index} is a duplicate of an earlier ArrayBuffer.`, 'DataCloneError');
+        }
+        buffers.push(item);
+      } else {
+        throw new DOMException(`Value at index ${index} does not have a transferable type.`, 'DataCloneError');
+      }
+    });
+    return { ids, ports, buffers };
+  }
+
+  // ---- core/messaging (message_channel.cc, message_port.cc) over the
+  // worker's native ports: each port's pipe may cross to another thread
+  // (a port transferred to or from the parent Window) ----
+  const portState = new WeakMap();
+  // Started ports are rooted while entangled (MessagePort::
+  // HasPendingActivity); an unstarted port's collection closes its pipe.
+  const livePorts = new Map();
+  const portRegistry = typeof FinalizationRegistry === 'function'
+    ? new FinalizationRegistry((id) => N.PortClose(id))
+    : null;
+  const portOf = (port) => {
+    const state = portState.get(port);
+    if (!state) throw new TypeError('Illegal invocation');
+    return state;
+  };
+  function createPort(id) {
+    const port = Object.create(MessagePort.prototype);
+    portState.set(port, { id, started: false });
+    if (portRegistry) portRegistry.register(port, id, port);
+    return port;
+  }
+  // MessagePort::Disentangle: a transferred port is neutered.
+  function neuterPorts(ports) {
+    for (const port of ports) {
+      const state = portState.get(port);
+      livePorts.delete(state.id);
+      if (portRegistry) portRegistry.unregister(port);
+      state.id = null;
+    }
+  }
+  class MessagePort extends EventTarget {
+    constructor() { super(); illegalConstructor(); }
+    postMessage(message, transfer = undefined) {
+      required('MessagePort', 'postMessage', 1, arguments);
+      const state = portOf(this);
+      if (state.id === null) return;
+      const split = splitTransfer(transfer);
+      if (split.ports.includes(this)) {
+        throw new DOMException(`Port at index ${split.ports.indexOf(this)} contains the source port.`, 'DataCloneError');
+      }
+      throwDOMException(N.PortPostMessage(state.id, message, split.ids.length, ...split.ids, ...split.buffers));
+      neuterPorts(split.ports);
+    }
+    start() {
+      const state = portOf(this);
+      if (state.id === null || state.started) return;
+      state.started = true;
+      livePorts.set(state.id, this);
+      N.PortStart(state.id);
+    }
+    close() {
+      const state = portOf(this);
+      if (state.id === null) return;
+      N.PortClose(state.id);
+      livePorts.delete(state.id);
+      if (portRegistry) portRegistry.unregister(this);
+      state.id = null;
+    }
+  }
+  // Setting onmessage starts the port (message_port.h setOnmessage).
+  defineEventHandler(MessagePort.prototype, 'onmessage', false, function () { this.start(); });
+  defineEventHandler(MessagePort.prototype, 'onmessageerror');
+  const channelState = new WeakMap();
+  class MessageChannel {
+    constructor() {
+      const ids = N.ChannelCreate();
+      channelState.set(this, { port1: createPort(ids[0]), port2: createPort(ids[1]) });
+    }
+    get port1() {
+      const state = channelState.get(this);
+      if (!state) throw new TypeError('Illegal invocation');
+      return state.port1;
+    }
+    get port2() {
+      const state = channelState.get(this);
+      if (!state) throw new TypeError('Illegal invocation');
+      return state.port2;
+    }
   }
 
   // ---- core/workers/worker_location.cc ----
@@ -613,7 +735,9 @@
     }
   }
 
-  // ---- modules/encoding (UTF-8 only) ----
+  // ---- modules/encoding: TextEncoder (always UTF-8) and TextDecoder over
+  // the Window's codec owner (encoding::TextDecoderOwner, every WHATWG
+  // Encoding Standard label) ----
   const encodeUTF8 = (text) => new Uint8Array(N.EncodeUTF8(String(text)));
   const bufferOf = (input, interfaceName, member) => {
     if (input instanceof ArrayBuffer) return input;
@@ -638,29 +762,166 @@
     }
   }
   const decoderState = new WeakMap();
+  // A collected TextDecoder releases its native codec.
+  const decoderRegistry = typeof FinalizationRegistry === 'function'
+    ? new FinalizationRegistry((id) => N.TextDecoderRelease(id))
+    : null;
+  const decoderOf = (decoder) => {
+    const state = decoderState.get(decoder);
+    if (!state) throw new TypeError('Illegal invocation');
+    return state;
+  };
   class TextDecoder {
     constructor(label = 'utf-8', options = undefined) {
-      const name = String(label).trim().toLowerCase();
-      if (!['utf-8', 'utf8', 'unicode-1-1-utf-8', 'unicode11utf8', 'unicode20utf8', 'x-unicode20utf8'].includes(name)) {
-        throw new RangeError(`Failed to construct 'TextDecoder': The encoding label provided ('${label}') is invalid.`);
+      const fatal = !!(options && options.fatal);
+      const ignoreBOM = !!(options && options.ignoreBOM);
+      const created = N.TextDecoderCreate(String(label), fatal, ignoreBOM);
+      decoderState.set(this, { id: created[0], encoding: created[1], fatal, ignoreBOM });
+      if (decoderRegistry) decoderRegistry.register(this, created[0]);
+    }
+    get encoding() { return decoderOf(this).encoding; }
+    get fatal() { return decoderOf(this).fatal; }
+    get ignoreBOM() { return decoderOf(this).ignoreBOM; }
+    decode(input = undefined, options = undefined) {
+      const state = decoderOf(this);
+      const stream = !!(options && options.stream);
+      const buffer = input === undefined || input === null
+        ? new ArrayBuffer(0)
+        : bufferOf(input, 'TextDecoder', 'decode');
+      return N.TextDecoderDecode(state.id, buffer, stream);
+    }
+  }
+  // The body's text with `charset` (a response's or an override MIME
+  // type's), UTF-8 when absent or unknown.
+  const decodeText = (buffer, charset) => {
+    if (charset && !/^utf-?8$/i.test(charset)) {
+      try {
+        return new TextDecoder(charset).decode(buffer);
+      } catch (_) {
+        // An unknown label falls back to UTF-8.
       }
-      decoderState.set(this, {
-        fatal: !!(options && options.fatal),
-        ignoreBOM: !!(options && options.ignoreBOM),
+    }
+    return N.DecodeUTF8(buffer, false, false);
+  };
+  const charsetOf = (contentType) => {
+    const match = /;\s*charset\s*=\s*"?([^";\s]+)/i.exec(contentType || '');
+    return match ? match[1] : '';
+  };
+
+  // ---- core/fileapi (blob.cc, file.cc) and URL.createObjectURL /
+  // revokeObjectURL (url_file_api.cc) over the worker's PublicURLManager,
+  // which shares the parent's Blob URL store ----
+  const blobState = new WeakMap();
+  const blobOf = (blob) => {
+    const state = blobState.get(blob);
+    if (!state) throw new TypeError('Illegal invocation');
+    return state;
+  };
+  // Blob::NormalizeType: a type with a character outside U+0020-U+007E is
+  // the empty string; otherwise it is lowercased.
+  const normalizeType = (type) => {
+    const text = String(type);
+    return /[^ -~]/.test(text) ? '' : text.toLowerCase();
+  };
+  const NATIVE_LINE_ENDING = info.platform === 'Win32' ? '\r\n' : '\n';
+  // Blob::PopulateBlobData: each part's bytes, a string as UTF-8 (with
+  // native line endings when requested).
+  function blobBytes(parts, endings, interfaceName) {
+    const chunks = [];
+    if (parts !== undefined) {
+      if (parts === null || typeof parts !== 'object' || typeof parts[Symbol.iterator] !== 'function') {
+        throw new TypeError(`Failed to construct '${interfaceName}': The provided value cannot be converted to a sequence.`);
+      }
+      for (const part of parts) {
+        if (part instanceof ArrayBuffer) {
+          chunks.push(new Uint8Array(part.slice(0)));
+        } else if (ArrayBuffer.isView(part)) {
+          chunks.push(new Uint8Array(part.buffer.slice(part.byteOffset, part.byteOffset + part.byteLength)));
+        } else if (blobState.has(part)) {
+          chunks.push(blobState.get(part).bytes);
+        } else {
+          let text = String(part);
+          if (endings === 'native') text = text.replace(/\r\n|\r|\n/g, NATIVE_LINE_ENDING);
+          chunks.push(encodeUTF8(text));
+        }
+      }
+    }
+    let total = 0;
+    for (const chunk of chunks) total += chunk.byteLength;
+    const bytes = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return bytes;
+  }
+  const createBlob = (bytes, type) => {
+    const blob = Object.create(Blob.prototype);
+    blobState.set(blob, { bytes, type: normalizeType(type) });
+    return blob;
+  };
+  class Blob {
+    constructor(blobParts = undefined, options = undefined) {
+      const bag = options === undefined || options === null ? {} : options;
+      const endings = bag.endings === undefined ? 'transparent' : String(bag.endings);
+      if (endings !== 'transparent' && endings !== 'native') {
+        throw new TypeError(`Failed to construct 'Blob': The provided value '${endings}' is not a valid enum value of type EndingType.`);
+      }
+      blobState.set(this, {
+        bytes: blobBytes(blobParts, endings, 'Blob'),
+        type: normalizeType(bag.type === undefined ? '' : bag.type),
       });
     }
-    get encoding() { return 'utf-8'; }
-    get fatal() { return decoderState.get(this).fatal; }
-    get ignoreBOM() { return decoderState.get(this).ignoreBOM; }
-    decode(input = undefined, options = undefined) {
-      if (input === undefined || input === null) return '';
-      const state = decoderState.get(this);
-      const result = N.DecodeUTF8(bufferOf(input, 'TextDecoder', 'decode'), state.ignoreBOM, state.fatal);
-      if (result === null) {
-        throw new TypeError("Failed to execute 'decode' on 'TextDecoder': The encoded data was not valid.");
-      }
-      return result;
+    get size() { return blobOf(this).bytes.byteLength; }
+    get type() { return blobOf(this).type; }
+    // Blob::slice (blob.cc): relative start / end clamped to the size.
+    slice(start = undefined, end = undefined, contentType = undefined) {
+      const bytes = blobOf(this).bytes;
+      const size = bytes.byteLength;
+      const clamp = (value, fallback) => {
+        if (value === undefined) return fallback;
+        const number = Math.trunc(Number(value)) || 0;
+        return number < 0 ? Math.max(size + number, 0) : Math.min(number, size);
+      };
+      const from = clamp(start, 0);
+      const to = Math.max(clamp(end, size), from);
+      return createBlob(bytes.slice(from, to), contentType === undefined ? '' : contentType);
     }
+    arrayBuffer() {
+      try {
+        return Promise.resolve(blobOf(this).bytes.slice().buffer);
+      } catch (error) {
+        return Promise.reject(error);
+      }
+    }
+    bytes() {
+      try {
+        return Promise.resolve(blobOf(this).bytes.slice());
+      } catch (error) {
+        return Promise.reject(error);
+      }
+    }
+    text() {
+      try {
+        return Promise.resolve(N.DecodeUTF8(blobOf(this).bytes.slice().buffer, false, false));
+      } catch (error) {
+        return Promise.reject(error);
+      }
+    }
+  }
+  class File extends Blob {
+    constructor(fileBits, fileName, options = undefined) {
+      required('File', 'constructor', 2, arguments);
+      super(fileBits, options);
+      const bag = options === undefined || options === null ? {} : options;
+      const state = blobState.get(this);
+      state.name = String(fileName);
+      state.lastModified = bag.lastModified === undefined ? Date.now() : Math.trunc(Number(bag.lastModified)) || 0;
+    }
+    get name() { return blobOf(this).name; }
+    get lastModified() { return blobOf(this).lastModified; }
+    get webkitRelativePath() { return ''; }
   }
 
   // ---- core/frame/dom_window_base64.cc (WindowOrWorkerGlobalScope) ----
@@ -798,6 +1059,11 @@
       if (!headers.has('content-type')) headers.set('content-type', 'application/x-www-form-urlencoded;charset=UTF-8');
       return N.EncodeUTF8(body.toString());
     }
+    if (blobState.has(body)) {
+      const state = blobState.get(body);
+      if (!headers.has('content-type') && state.type) headers.set('content-type', state.type);
+      return state.bytes.slice().buffer;
+    }
     if (!headers.has('content-type')) headers.set('content-type', 'text/plain;charset=UTF-8');
     return N.EncodeUTF8(String(body));
   };
@@ -813,6 +1079,13 @@
     arrayBuffer() { return consume(this); },
     text() { return consume(this).then((buffer) => N.DecodeUTF8(buffer, false, false)); },
     json() { return this.text().then((text) => JSON.parse(text)); },
+    bytes() { return consume(this).then((buffer) => new Uint8Array(buffer)); },
+    // Body::blob (body.cc): the Blob's type is the Content-Type header's.
+    blob() {
+      const headers = this.headers;
+      return consume(this).then((buffer) =>
+        createBlob(new Uint8Array(buffer), (headers && headers.get('content-type')) || ''));
+    },
   };
   class Request {
     constructor(input, init = undefined) {
@@ -841,9 +1114,19 @@
         }
         body = extractBody(options.body, headers);
       }
+      // Request's signal follows the init's or the input request's
+      // (request.cc: the new signal is a dependent of that signal).
+      let parentSignal = input instanceof Request ? input.signal : null;
+      if (options.signal !== undefined) {
+        if (options.signal !== null && !signalState.has(options.signal)) {
+          throw new TypeError("Failed to construct 'Request': member signal is not of type AbortSignal.");
+        }
+        parentSignal = options.signal;
+      }
       defineValue(this, 'url', url, true);
       defineValue(this, 'method', method, true);
       defineValue(this, 'headers', headers, true);
+      defineValue(this, 'signal', parentSignal ? createDependentSignal([parentSignal]) : createSignal(), true);
       bodyState.set(this, { body, used: false });
     }
     clone() { return new Request(this); }
@@ -886,24 +1169,450 @@
   for (const target of [Request.prototype, Response.prototype]) {
     Object.defineProperties(target, Object.getOwnPropertyDescriptors(Body));
   }
+  // FetchManager::Fetch: an aborted request signal rejects the promise with
+  // the signal's reason (FetchManager::Loader::Abort); the load's late
+  // completion is then dropped.
   function fetch(input, init = undefined) {
     try {
       const request = new Request(input, init);
+      const signal = signalOf(request.signal);
+      if (signal.aborted) return Promise.reject(signal.reason);
       const flat = [];
       for (const [name, value] of request.headers) flat.push(name, value);
       const body = bodyState.get(request).body;
-      return N.Fetch(request.url, request.method, body === null ? undefined : body, ...flat).then((result) => {
-        const response = Object.create(Response.prototype);
-        const headers = new Headers();
-        for (let index = 0; index + 1 < result[3].length; index += 2) headers.append(result[3][index], result[3][index + 1]);
-        bodyState.set(response, {
-          body: result[4], used: false, status: result[0], statusText: result[1], url: result[2], headers, type: 'basic',
+      return new Promise((resolve, reject) => {
+        let settled = false;
+        signal.algorithms.push(() => {
+          if (settled) return;
+          settled = true;
+          reject(signal.reason);
         });
-        return response;
+        N.Fetch(request.url, request.method, body === null ? undefined : body, ...flat).then((result) => {
+          if (settled) return;
+          settled = true;
+          const response = Object.create(Response.prototype);
+          const headers = new Headers();
+          for (let index = 0; index + 1 < result[3].length; index += 2) headers.append(result[3][index], result[3][index + 1]);
+          bodyState.set(response, {
+            body: result[4], used: false, status: result[0], statusText: result[1], url: result[2], headers, type: 'basic',
+          });
+          resolve(response);
+        }, (error) => {
+          if (settled) return;
+          settled = true;
+          reject(error);
+        });
       });
     } catch (error) {
       return Promise.reject(error);
     }
+  }
+
+  // ---- core/dom/abort_controller.cc, abort_signal.cc ----
+  const signalState = new WeakMap();
+  const signalOf = (signal) => {
+    const state = signalState.get(signal);
+    if (!state) throw new TypeError('Illegal invocation');
+    return state;
+  };
+  function createSignal() {
+    const signal = Object.create(AbortSignal.prototype);
+    signalState.set(signal, { aborted: false, reason: undefined, algorithms: [], dependents: [] });
+    return signal;
+  }
+  // AbortSignal::Any (abort_signal.cc): a composite signal, aborted at once
+  // when a source is, else a dependent of every source.
+  function createDependentSignal(signals) {
+    const signal = createSignal();
+    const state = signalState.get(signal);
+    for (const source of signals) {
+      const sourceState = signalOf(source);
+      if (sourceState.aborted) {
+        state.aborted = true;
+        state.reason = sourceState.reason;
+        return signal;
+      }
+    }
+    for (const source of signals) signalOf(source).dependents.push(signal);
+    return signal;
+  }
+  // AbortSignal::SignalAbort: the reason, the dependents' aborts, then the
+  // abort algorithms and the `abort` event of each signal in order.
+  function signalAbort(signal, reason) {
+    const state = signalOf(signal);
+    if (state.aborted) return;
+    state.aborted = true;
+    state.reason = reason === undefined
+      ? new DOMException('signal is aborted without reason', 'AbortError')
+      : reason;
+    const aborted = [signal];
+    for (const dependent of state.dependents) {
+      const dependentState = signalState.get(dependent);
+      if (!dependentState.aborted) {
+        dependentState.aborted = true;
+        dependentState.reason = state.reason;
+        aborted.push(dependent);
+      }
+    }
+    state.dependents = [];
+    for (const target of aborted) {
+      const targetState = signalState.get(target);
+      const algorithms = targetState.algorithms;
+      targetState.algorithms = [];
+      for (const algorithm of algorithms) {
+        try {
+          algorithm();
+        } catch (error) {
+          reportException(error);
+        }
+      }
+      const event = new Event('abort');
+      st(event).trusted = true;
+      dispatch(target, event);
+    }
+  }
+  class AbortSignal extends EventTarget {
+    constructor() { super(); illegalConstructor(); }
+    static abort(reason = undefined) {
+      const signal = createSignal();
+      const state = signalState.get(signal);
+      state.aborted = true;
+      state.reason = reason === undefined
+        ? new DOMException('signal is aborted without reason', 'AbortError')
+        : reason;
+      return signal;
+    }
+    static timeout(milliseconds) {
+      required('AbortSignal', 'timeout', 1, arguments);
+      const signal = createSignal();
+      N.SetTimer(() => signalAbort(signal, new DOMException('signal timed out', 'TimeoutError')),
+        Number(milliseconds) || 0, false);
+      return signal;
+    }
+    static any(signals) {
+      required('AbortSignal', 'any', 1, arguments);
+      return createDependentSignal(Array.from(signals));
+    }
+    get aborted() { return signalOf(this).aborted; }
+    get reason() { return signalOf(this).reason; }
+    throwIfAborted() {
+      const state = signalOf(this);
+      if (state.aborted) throw state.reason;
+    }
+  }
+  defineEventHandler(AbortSignal.prototype, 'onabort');
+  const controllerState = new WeakMap();
+  class AbortController {
+    constructor() { controllerState.set(this, createSignal()); }
+    get signal() {
+      const signal = controllerState.get(this);
+      if (!signal) throw new TypeError('Illegal invocation');
+      return signal;
+    }
+    abort(reason = undefined) { signalAbort(this.signal, reason); }
+  }
+
+  // ---- core/events/progress_event.cc ----
+  class ProgressEvent extends Event {
+    constructor(type, init = undefined) {
+      super(...arguments);
+      const options = init === undefined || init === null ? {} : init;
+      const state = st(this);
+      state.lengthComputable = !!options.lengthComputable;
+      state.loaded = Number(options.loaded) || 0;
+      state.total = Number(options.total) || 0;
+    }
+    get lengthComputable() { return st(this).lengthComputable; }
+    get loaded() { return st(this).loaded; }
+    get total() { return st(this).total; }
+  }
+
+  // ---- core/xmlhttprequest (xml_http_request.cc) over the worker's fetch
+  // context: an asynchronous request is a load of the worker's transport
+  // settled in its own task, a synchronous one blocks the worker
+  // (kRequestSynchronously, allowed in workers with any responseType) ----
+  let constructingXHR = false;
+  class XMLHttpRequestEventTarget extends EventTarget {
+    constructor() {
+      super();
+      if (!constructingXHR) illegalConstructor();
+    }
+  }
+  for (const name of ['onloadstart', 'onprogress', 'onabort', 'onerror', 'onload', 'ontimeout', 'onloadend']) {
+    defineEventHandler(XMLHttpRequestEventTarget.prototype, name);
+  }
+  class XMLHttpRequestUpload extends XMLHttpRequestEventTarget {
+    constructor() { super(); illegalConstructor(); }
+  }
+  const XHR_STATES = { UNSENT: 0, OPENED: 1, HEADERS_RECEIVED: 2, LOADING: 3, DONE: 4 };
+  const FORBIDDEN_METHODS = ['CONNECT', 'TRACE', 'TRACK'];
+  const NORMALIZED_METHODS = ['DELETE', 'GET', 'HEAD', 'OPTIONS', 'POST', 'PUT'];
+  const xhrState = new WeakMap();
+  const xhrOf = (xhr) => {
+    const state = xhrState.get(xhr);
+    if (!state) throw new TypeError('Illegal invocation');
+    return state;
+  };
+  const fireXHR = (target, type, progress) => {
+    const event = progress ? new ProgressEvent(type, progress) : new Event(type);
+    st(event).trusted = true;
+    dispatch(target, event);
+  };
+  class XMLHttpRequest extends XMLHttpRequestEventTarget {
+    constructor() {
+      constructingXHR = true;
+      try {
+        super();
+      } finally {
+        constructingXHR = false;
+      }
+      xhrState.set(this, {
+        readyState: 0, method: 'GET', url: '', async: true, requestHeaders: [], send: false,
+        error: false, response: null, responseType: '', timeout: 0, withCredentials: false,
+        overrideMime: '', generation: 0, upload: Object.create(XMLHttpRequestUpload.prototype),
+      });
+    }
+    get readyState() { return xhrOf(this).readyState; }
+    get upload() { return xhrOf(this).upload; }
+    get timeout() { return xhrOf(this).timeout; }
+    set timeout(value) { xhrOf(this).timeout = Number(value) >>> 0; }
+    get withCredentials() { return xhrOf(this).withCredentials; }
+    set withCredentials(value) {
+      const state = xhrOf(this);
+      if ((state.readyState !== 0 && state.readyState !== 1) || state.send) {
+        throw new DOMException("Failed to set the 'withCredentials' property on 'XMLHttpRequest': The value may only be set if the object's state is UNSENT or OPENED.", 'InvalidStateError');
+      }
+      state.withCredentials = !!value;
+    }
+    get responseType() { return xhrOf(this).responseType; }
+    set responseType(value) {
+      const state = xhrOf(this);
+      const type = String(value);
+      if (!['', 'arraybuffer', 'blob', 'document', 'json', 'text'].includes(type)) return;
+      if (state.readyState === 3 || state.readyState === 4) {
+        throw new DOMException("Failed to set the 'responseType' property on 'XMLHttpRequest': The response type cannot be set if the object's state is LOADING or DONE.", 'InvalidStateError');
+      }
+      // A worker has no Document responses.
+      if (type !== 'document') state.responseType = type;
+    }
+    // XMLHttpRequest::open (xml_http_request.cc:640-760).
+    open(method, url, async = true, username = undefined, password = undefined) {
+      required('XMLHttpRequest', 'open', 2, arguments);
+      const state = xhrOf(this);
+      let name = String(method);
+      if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(name)) {
+        throw new DOMException(`Failed to execute 'open' on 'XMLHttpRequest': '${name}' is not a valid HTTP method.`, 'SyntaxError');
+      }
+      const upper = name.toUpperCase();
+      if (FORBIDDEN_METHODS.includes(upper)) {
+        throw new DOMException(`Failed to execute 'open' on 'XMLHttpRequest': '${name}' HTTP method is unsupported.`, 'SecurityError');
+      }
+      if (NORMALIZED_METHODS.includes(upper)) name = upper;
+      const parts = parseURL(url, N.LocationHref());
+      if (!parts) {
+        throw new DOMException(`Failed to execute 'open' on 'XMLHttpRequest': Invalid URL`, 'SyntaxError');
+      }
+      let href = parts[0];
+      if (arguments.length > 3 && (username !== undefined && username !== null || password !== undefined && password !== null)) {
+        let changed = href;
+        if (username !== undefined && username !== null) changed = N.SetURL(changed, 'username', String(username)) || changed;
+        if (password !== undefined && password !== null) changed = N.SetURL(changed, 'password', String(password)) || changed;
+        href = changed;
+      }
+      state.generation++;
+      Object.assign(state, {
+        method: name, url: href, async: arguments.length < 3 ? true : !!async, requestHeaders: [],
+        send: false, error: false, response: null, overrideMime: '',
+      });
+      if (state.readyState !== 1) {
+        state.readyState = 1;
+        fireXHR(this, 'readystatechange');
+      }
+    }
+    setRequestHeader(name, value) {
+      required('XMLHttpRequest', 'setRequestHeader', 2, arguments);
+      const state = xhrOf(this);
+      if (state.readyState !== 1 || state.send) {
+        throw new DOMException("Failed to execute 'setRequestHeader' on 'XMLHttpRequest': The object's state must be OPENED.", 'InvalidStateError');
+      }
+      const key = String(name).toLowerCase();
+      const text = String(value).trim();
+      const existing = state.requestHeaders.find((header) => header[0] === key);
+      if (existing) existing[1] += ', ' + text;
+      else state.requestHeaders.push([key, text]);
+    }
+    overrideMimeType(mime) {
+      const state = xhrOf(this);
+      if (state.readyState === 3 || state.readyState === 4) {
+        throw new DOMException("Failed to execute 'overrideMimeType' on 'XMLHttpRequest': MimeType cannot be overridden when the state is LOADING or DONE.", 'InvalidStateError');
+      }
+      state.overrideMime = String(mime);
+    }
+    // XMLHttpRequest::send (xml_http_request.cc:780-1160).
+    send(body = null) {
+      const state = xhrOf(this);
+      if (state.readyState !== 1 || state.send) {
+        throw new DOMException("Failed to execute 'send' on 'XMLHttpRequest': The object's state must be OPENED.", 'InvalidStateError');
+      }
+      const headers = new Headers(state.requestHeaders);
+      const payload = state.method === 'GET' || state.method === 'HEAD' || body === null || body === undefined
+        ? null
+        : extractBody(body, headers);
+      const flat = [];
+      for (const [name, value] of headers) flat.push(name, value);
+      const finish = (record) => {
+        state.response = record;
+        state.error = false;
+      };
+      if (!state.async) {
+        state.send = true;
+        const record = N.FetchSync(state.url, state.method, payload === null ? undefined : payload, ...flat);
+        state.send = false;
+        state.readyState = 4;
+        if (record === null) {
+          state.error = true;
+          fireXHR(this, 'readystatechange');
+          throw new DOMException(`Failed to execute 'send' on 'XMLHttpRequest': Failed to load '${state.url}'.`, 'NetworkError');
+        }
+        finish(record);
+        fireXHR(this, 'readystatechange');
+        const length = record[4].byteLength;
+        fireXHR(this, 'load', { lengthComputable: true, loaded: length, total: length });
+        fireXHR(this, 'loadend', { lengthComputable: true, loaded: length, total: length });
+        return;
+      }
+      state.send = true;
+      const generation = state.generation;
+      fireXHR(this, 'loadstart', { loaded: 0, total: 0 });
+      const current = () => state.generation === generation && state.send;
+      const fail = (type) => {
+        state.send = false;
+        state.error = true;
+        state.response = null;
+        state.readyState = 4;
+        fireXHR(this, 'readystatechange');
+        fireXHR(this, type, { loaded: 0, total: 0 });
+        fireXHR(this, 'loadend', { loaded: 0, total: 0 });
+      };
+      if (state.timeout > 0) {
+        N.SetTimer(() => {
+          if (current()) {
+            state.generation++;
+            fail('timeout');
+          }
+        }, state.timeout, false);
+      }
+      N.Fetch(state.url, state.method, payload === null ? undefined : payload, ...flat).then((record) => {
+        if (!current()) return;
+        finish(record);
+        state.readyState = 2;
+        fireXHR(this, 'readystatechange');
+        if (!current()) return;
+        state.readyState = 3;
+        fireXHR(this, 'readystatechange');
+        if (!current()) return;
+        const length = record[4].byteLength;
+        const progress = { lengthComputable: true, loaded: length, total: length };
+        fireXHR(this, 'progress', progress);
+        if (!current()) return;
+        state.send = false;
+        state.readyState = 4;
+        fireXHR(this, 'readystatechange');
+        fireXHR(this, 'load', progress);
+        fireXHR(this, 'loadend', progress);
+      }, () => {
+        if (current()) fail('error');
+      });
+    }
+    // XMLHttpRequest::abort (xml_http_request.cc:1170-1210).
+    abort() {
+      const state = xhrOf(this);
+      state.generation++;
+      const sending = state.send;
+      state.send = false;
+      state.response = null;
+      if ((state.readyState === 1 && sending) || state.readyState === 2 || state.readyState === 3) {
+        state.error = true;
+        state.readyState = 4;
+        fireXHR(this, 'readystatechange');
+        fireXHR(this, 'abort', { loaded: 0, total: 0 });
+        fireXHR(this, 'loadend', { loaded: 0, total: 0 });
+      }
+      if (state.readyState === 4) state.readyState = 0;
+    }
+    get status() {
+      const state = xhrOf(this);
+      return state.response && !state.error && state.readyState >= 2 ? state.response[0] : 0;
+    }
+    get statusText() {
+      const state = xhrOf(this);
+      return state.response && !state.error && state.readyState >= 2 ? state.response[1] : '';
+    }
+    get responseURL() {
+      const state = xhrOf(this);
+      return state.response && !state.error ? state.response[2] : '';
+    }
+    getResponseHeader(name) {
+      required('XMLHttpRequest', 'getResponseHeader', 1, arguments);
+      const state = xhrOf(this);
+      if (!state.response || state.error || state.readyState < 2) return null;
+      const key = String(name).toLowerCase();
+      if (key === 'set-cookie' || key === 'set-cookie2') return null;
+      const list = state.response[3];
+      const values = [];
+      for (let index = 0; index + 1 < list.length; index += 2) {
+        if (String(list[index]).toLowerCase() === key) values.push(list[index + 1]);
+      }
+      return values.length ? values.join(', ') : null;
+    }
+    getAllResponseHeaders() {
+      const state = xhrOf(this);
+      if (!state.response || state.error || state.readyState < 2) return '';
+      const list = state.response[3];
+      const merged = new Map();
+      for (let index = 0; index + 1 < list.length; index += 2) {
+        const key = String(list[index]).toLowerCase();
+        if (key === 'set-cookie' || key === 'set-cookie2') continue;
+        merged.set(key, merged.has(key) ? merged.get(key) + ', ' + list[index + 1] : String(list[index + 1]));
+      }
+      return [...merged.keys()].sort().map((key) => `${key}: ${merged.get(key)}\r\n`).join('');
+    }
+    // The response MIME type (an override wins over Content-Type).
+    get responseText() {
+      const state = xhrOf(this);
+      if (state.responseType !== '' && state.responseType !== 'text') {
+        throw new DOMException(`Failed to read the 'responseText' property from 'XMLHttpRequest': The value is only accessible if the object's 'responseType' is '' or 'text' (was '${state.responseType}').`, 'InvalidStateError');
+      }
+      if (!state.response || state.error || state.readyState < 3) return '';
+      return decodeText(state.response[4], charsetOf(state.overrideMime || this.getResponseHeader('content-type')));
+    }
+    get response() {
+      const state = xhrOf(this);
+      if (state.responseType === '' || state.responseType === 'text') return this.responseText;
+      if (!state.response || state.error || state.readyState !== 4) return null;
+      if (state.cached !== undefined && state.cachedFor === state.response) return state.cached;
+      let value = null;
+      if (state.responseType === 'arraybuffer') {
+        value = state.response[4].slice(0);
+      } else if (state.responseType === 'blob') {
+        value = createBlob(new Uint8Array(state.response[4].slice(0)),
+          state.overrideMime || this.getResponseHeader('content-type') || '');
+      } else if (state.responseType === 'json') {
+        try {
+          value = JSON.parse(N.DecodeUTF8(state.response[4], false, false));
+        } catch (_) {
+          value = null;
+        }
+      }
+      state.cached = value;
+      state.cachedFor = state.response;
+      return value;
+    }
+  }
+  defineEventHandler(XMLHttpRequest.prototype, 'onreadystatechange');
+  for (const [name, value] of Object.entries(XHR_STATES)) {
+    Object.defineProperty(XMLHttpRequest, name, { value, enumerable: true });
+    Object.defineProperty(XMLHttpRequest.prototype, name, { value, enumerable: true });
   }
 
   // ---- WindowOrWorkerGlobalScope / UniversalGlobalScope operations ----
@@ -939,11 +1648,28 @@
     reportException(error);
   }
 
+  // URL.createObjectURL / revokeObjectURL (url_file_api.cc): the worker's
+  // PublicURLManager registers the Blob's data in the shared store.
+  defineValue(URL, 'createObjectURL', function createObjectURL(blob) {
+    required('URL', 'createObjectURL', 1, arguments);
+    const state = blobState.get(blob);
+    if (!state) {
+      throw new TypeError("Failed to execute 'createObjectURL' on 'URL': parameter 1 is not of type 'Blob'.");
+    }
+    return N.BlobURLCreate(state.bytes.slice().buffer, state.type);
+  }, true);
+  defineValue(URL, 'revokeObjectURL', function revokeObjectURL(url) {
+    required('URL', 'revokeObjectURL', 1, arguments);
+    N.BlobURLRevoke(String(url));
+  }, true);
+
   // The [Global] interfaces and their members.
   for (const [name, value] of Object.entries({
-    EventTarget, Event, MessageEvent, ErrorEvent, PromiseRejectionEvent, DOMException,
+    EventTarget, Event, MessageEvent, ErrorEvent, PromiseRejectionEvent, ProgressEvent, DOMException,
     WorkerGlobalScope, DedicatedWorkerGlobalScope, WorkerLocation, WorkerNavigator,
     URL, URLSearchParams, TextEncoder, TextDecoder, Crypto, Performance, Headers, Request, Response,
+    MessageChannel, MessagePort, AbortController, AbortSignal, Blob, File,
+    XMLHttpRequestEventTarget, XMLHttpRequestUpload, XMLHttpRequest,
   })) {
     exposeGlobal(name, value);
   }
@@ -974,10 +1700,28 @@
 
   // The worker loop's entry points (WorkerGlobalScope::ReceiveMessage and
   // the realm's error reporting).
-  N.Register('message', (data) => {
-    const event = new MessageEvent('message', { data });
+  // The ports transferred with a message arrive as native port ids, each
+  // entangled with a new MessagePort (MessagePort::EntanglePorts).
+  N.Register('message', (data, ...ports) => {
+    const event = new MessageEvent('message', { data, ports: ports.map(createPort) });
     st(event).trusted = true;
     dispatch(global, event);
+  });
+  // MessagePort::DispatchMessageEvent at a started port of this scope.
+  N.Register('portmessage', (id, data, ...ports) => {
+    const port = livePorts.get(id);
+    const entangled = ports.map(createPort);
+    if (!port) return;
+    const event = new MessageEvent('message', { data, ports: entangled });
+    st(event).trusted = true;
+    dispatch(port, event);
+  });
+  N.Register('portmessageerror', (id) => {
+    const port = livePorts.get(id);
+    if (!port) return;
+    const event = new MessageEvent('messageerror');
+    st(event).trusted = true;
+    dispatch(port, event);
   });
   N.Register('messageerror', () => {
     const event = new MessageEvent('messageerror');

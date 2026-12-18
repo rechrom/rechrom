@@ -18,18 +18,23 @@
 //! posted entry: never synchronously, never polled.
 //!
 //! Only owned values cross: a message is its SerializedScriptValue storage
-//! bytes (ArrayBuffer transfer contents travel inside them); MessagePorts
-//! are not transferable to a worker yet.
+//! bytes (ArrayBuffer transfer contents travel inside them) and the
+//! cross-thread pipe ends of the MessagePorts transferred with it
+//! ([`CrossThreadPortEnd`]). A port's pipe wakes the worker loop through
+//! the worker thread's task runner ([`WorkerChannels::WakeWorker`]).
 
+use crate::workers::cross_thread_port::CrossThreadPortEnd;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 
 /// BlinkTransferableMessage as it crosses threads: the serialized value
 /// (SerializedScriptValue storage, transferred ArrayBuffer contents
-/// included). Ports and user activation are not carried.
+/// included) and the transferred MessagePorts' pipe ends (`ports`, the
+/// MessagePortChannels). User activation is not carried.
 pub struct TransferableMessage {
     pub message: Arc<[u8]>,
+    pub ports: Vec<CrossThreadPortEnd>,
 }
 
 /// SourceLocation as it crosses threads (CrossThreadSourceLocation).
@@ -65,6 +70,10 @@ pub enum WorkerTask {
     /// (dedicated_worker_object_proxy.cc:74-79) -> WorkerGlobalScope::
     /// ReceiveMessage.
     Message(TransferableMessage),
+    /// A MessagePort pipe of the worker received a message or its peer
+    /// closed: the worker loop wakes and takes it in its own task (the
+    /// port connector's post to the worker's kPostedMessage task runner).
+    Wake,
 }
 
 /// Wakes the parent's document thread (the embedding's event loop wake,
@@ -80,6 +89,9 @@ pub struct WorkerChannels {
     terminate_requested: AtomicBool,
     exited: AtomicBool,
     wake_parent: ParentThreadWake,
+    /// The worker thread's task runner, for wakes from the worker's
+    /// MessagePort pipes; dropped on termination so the runner closes.
+    worker_wake: Mutex<Option<mpsc::Sender<WorkerTask>>>,
 }
 
 impl WorkerChannels {
@@ -89,7 +101,20 @@ impl WorkerChannels {
             terminate_requested: AtomicBool::new(false),
             exited: AtomicBool::new(false),
             wake_parent,
+            worker_wake: Mutex::new(None),
         })
+    }
+    /// Wake the worker loop (a message arrived on one of the worker's
+    /// MessagePort pipes). No-op once the worker was asked to terminate.
+    pub fn WakeWorker(&self) {
+        let sender = self
+            .worker_wake
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone();
+        if let Some(sender) = sender {
+            let _ = sender.send(WorkerTask::Wake);
+        }
     }
     /// PostCrossThreadTask of `task` to the parent: queue it, then wake the
     /// parent's thread (the worker thread's side).
@@ -128,6 +153,12 @@ impl WorkerChannels {
     /// before its next task.
     pub fn RequestTermination(&self) {
         self.terminate_requested.store(true, Ordering::Release);
+        let sender = self
+            .worker_wake
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .take();
+        drop(sender);
     }
     /// WorkerThread::IsRequestedToTerminate.
     pub fn IsRequestedToTerminate(&self) -> bool {
@@ -160,6 +191,10 @@ impl DedicatedWorkerMessagingProxy {
     /// receiver.
     pub fn new(channels: Arc<WorkerChannels>) -> (Self, mpsc::Receiver<WorkerTask>) {
         let (sender, receiver) = mpsc::channel();
+        *channels
+            .worker_wake
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = Some(sender.clone());
         (
             Self {
                 channels,
@@ -245,5 +280,11 @@ impl DedicatedWorkerObjectProxy {
     /// WorkerThread::IsRequestedToTerminate, as the global scope reads it.
     pub fn IsRequestedToTerminate(&self) -> bool {
         self.channels.IsRequestedToTerminate()
+    }
+    /// The worker thread's task runner wake its MessagePort pipes post
+    /// through (each port's connector task runner).
+    pub fn PortWake(&self) -> crate::workers::cross_thread_port::PortWake {
+        let channels = self.channels.clone();
+        Arc::new(move || channels.WakeWorker())
     }
 }

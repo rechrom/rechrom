@@ -7,19 +7,15 @@
 //!
 //! A `data:` URL is decoded as static data; a `blob:` top-level URL was
 //! resolved by the parent (DedicatedWorker::Start's ResolveAsBlobURLToken)
-//! and arrives as its bytes; http(s) loads go through the worker's own
-//! transport (its WorkerFetchContext URLLoaderFactory), polled on the
-//! worker thread, which blocks the worker like kRequestSynchronously.
+//! and arrives as its bytes, an imported `blob:` URL resolves in the
+//! worker's PublicURLManager (the parent's Blob URL store); http(s) loads
+//! go through the worker's own transport (its WorkerFetchContext
+//! URLLoaderFactory), polled on the worker thread, which blocks the worker
+//! like kRequestSynchronously (WorkerGlobalScopeState::LoadSynchronously).
 
-use crate::workers::messaging_proxy::DedicatedWorkerObjectProxy;
-use loader::fetch::xhr_transport::{
-    XMLHttpRequestData, XMLHttpRequestOperation, XMLHttpRequestTransport,
-};
+use crate::workers::worker_global_scope::WorkerGlobalScopeState;
+use loader::fetch::xhr_transport::XMLHttpRequestData;
 use std::sync::Arc;
-use std::time::Duration;
-
-/// The largest script a worker loads (the data: decoder's limit).
-const MAX_SCRIPT_BYTES: usize = 256 * 1024 * 1024;
 
 /// How the parent hands the top-level script to the worker thread.
 pub enum WorkerMainScript {
@@ -65,8 +61,8 @@ fn MimeTypeAsScript(mime_type: &str, headers: &[(String, String)]) -> bool {
 }
 
 /// MIMETypeRegistry::IsSupportedJavaScriptMIMEType
-/// (platform/network/mime/mime_type_registry.cc).
-fn IsSupportedJavaScriptMIMEType(essence: &str) -> bool {
+/// (platform/network/mime/mime_type_registry.cc) of a MIME type essence.
+pub(crate) fn IsSupportedJavaScriptMIMEType(essence: &str) -> bool {
     matches!(
         essence,
         "application/ecmascript"
@@ -91,7 +87,7 @@ fn IsSupportedJavaScriptMIMEType(essence: &str) -> bool {
 /// The script's source text: UTF-8 with a leading BOM removed (classic
 /// worker scripts decode as UTF-8 unless the response names another
 /// charset; only UTF-8 is supported here).
-fn DecodeScript(bytes: &[u8]) -> String {
+pub(crate) fn DecodeScript(bytes: &[u8]) -> String {
     let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
     String::from_utf8_lossy(bytes).into_owned()
 }
@@ -101,88 +97,54 @@ fn DecodeScript(bytes: &[u8]) -> String {
 /// CheckSameOriginEnforcement). `Err` is NotifyError: a network error, a
 /// non-2xx status or a blocked MIME type.
 pub fn Load(
-    transport: Option<&mut Box<dyn XMLHttpRequestTransport>>,
+    state: &WorkerGlobalScopeState,
     url: &url::Url,
-    referrer: &str,
     top_level: bool,
-    proxy: &DedicatedWorkerObjectProxy,
 ) -> Result<LoadedScript, String> {
     let failed = || format!("The script at '{url}' failed to load.");
-    match url.scheme() {
-        "data" => {
-            let (bytes, mime_type) =
-                loader::network::DecodeStaticDataURL(url.as_str(), MAX_SCRIPT_BYTES)
-                    .map_err(|_| failed())?;
-            if !MimeTypeAsScript(&mime_type, &[]) {
-                return Err(failed());
-            }
-            Ok(LoadedScript {
-                source: DecodeScript(&bytes),
-                response_url: url.as_str().to_owned(),
-            })
-        }
-        "http" | "https" => {
-            let transport = transport.ok_or_else(failed)?;
-            let mut operation = transport
-                .Start(&XMLHttpRequestData {
-                    method: "GET".into(),
-                    url: url.as_str().to_owned(),
-                    referrer: referrer.to_owned(),
-                    body: Vec::new(),
-                    headers: Vec::new(),
-                })
-                .map_err(|_| failed())?;
-            let response = loop {
-                if proxy.IsRequestedToTerminate() {
-                    return Err(failed());
-                }
-                match operation.Poll() {
-                    Ok(Some(response)) => break response,
-                    Ok(None) => std::thread::sleep(Duration::from_millis(1)),
-                    Err(_) => return Err(failed()),
-                }
-            };
-            // DidReceiveResponse (worker_classic_script_loader.cc:207-247).
-            if response.status / 100 != 2 && response.status != 0 {
-                return Err(failed());
-            }
-            if !MimeTypeAsScript(&response.mime_type, &response.headers) {
-                return Err(failed());
-            }
-            if top_level {
-                let same_origin = url::Url::parse(&response.final_url)
-                    .is_ok_and(|final_url| final_url.origin() == url.origin());
-                if !same_origin {
-                    eprintln!(
-                        "rechrom-worker-error\tScript at '{}' cannot be accessed from origin '{}'.",
-                        response.final_url,
-                        url.origin().ascii_serialization()
-                    );
-                    return Err(failed());
-                }
-            }
-            Ok(LoadedScript {
-                source: DecodeScript(&response.body),
-                response_url: if response.final_url.is_empty() {
-                    url.as_str().to_owned()
-                } else {
-                    response.final_url
-                },
-            })
-        }
-        // A blob: URL the worker did not receive from its parent: the
-        // worker has no PublicURLManager of its own yet.
-        _ => Err(failed()),
+    let response = state
+        .LoadSynchronously(XMLHttpRequestData {
+            method: "GET".into(),
+            url: url.as_str().to_owned(),
+            referrer: state.Referrer().to_owned(),
+            body: Vec::new(),
+            headers: Vec::new(),
+        })
+        .map_err(|_| failed())?;
+    // DidReceiveResponse (worker_classic_script_loader.cc:207-247).
+    if response.status / 100 != 2 && response.status != 0 {
+        return Err(failed());
     }
+    if !MimeTypeAsScript(&response.mime_type, &response.headers) {
+        return Err(failed());
+    }
+    if top_level && matches!(url.scheme(), "http" | "https") {
+        let same_origin = url::Url::parse(&response.final_url)
+            .is_ok_and(|final_url| final_url.origin() == url.origin());
+        if !same_origin {
+            eprintln!(
+                "rechrom-worker-error\tScript at '{}' cannot be accessed from origin '{}'.",
+                response.final_url,
+                url.origin().ascii_serialization()
+            );
+            return Err(failed());
+        }
+    }
+    Ok(LoadedScript {
+        source: DecodeScript(&response.body),
+        response_url: if response.final_url.is_empty() {
+            url.as_str().to_owned()
+        } else {
+            response.final_url
+        },
+    })
 }
 
-/// The top-level script as the parent handed it over.
+/// The top-level classic script as the parent handed it over.
 pub fn LoadTopLevel(
-    transport: Option<&mut Box<dyn XMLHttpRequestTransport>>,
+    state: &WorkerGlobalScopeState,
     url: &url::Url,
-    referrer: &str,
     main_script: &WorkerMainScript,
-    proxy: &DedicatedWorkerObjectProxy,
 ) -> Result<LoadedScript, String> {
     match main_script {
         WorkerMainScript::Blob {
@@ -197,6 +159,6 @@ pub fn LoadTopLevel(
                 response_url: url.as_str().to_owned(),
             })
         }
-        WorkerMainScript::Fetch => Load(transport, url, referrer, true, proxy),
+        WorkerMainScript::Fetch => Load(state, url, true),
     }
 }

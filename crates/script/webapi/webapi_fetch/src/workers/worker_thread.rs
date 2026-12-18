@@ -6,8 +6,18 @@
 //! Loader, then the evaluation), the worker's event loop and
 //! PrepareForShutdownOnWorkerThread / PerformShutdownOnWorkerThread.
 //!
+//! A module worker (WorkerOptions.type "module") instead runs
+//! DedicatedWorkerGlobalScope::FetchAndRunModuleScript
+//! (dedicated_worker_global_scope.cc:365-410): the top-level module tree is
+//! fetched through the worker's module map (`worker_module_map`), then
+//! evaluated (WorkerGlobalScope::RunWorkerScript -> ModuleScript::
+//! RunScriptOnScriptState). A fetch failure is DidFailToFetchModuleScript
+//! (the Worker's `error` Event); a parse error is reported like any
+//! uncaught exception of the worker.
+//!
 //! The event loop selects one task at a time, round-robin over its task
-//! sources (posted messages, DOMTimers, fetch completions), each followed
+//! sources (posted messages, DOMTimers, fetch completions, MessagePort
+//! messages, module fetch progress for dynamic import()), each followed
 //! by its microtask checkpoint and the report of its exceptions
 //! (WorkerOrWorkletScriptController / V8 error reporting: an ErrorEvent at
 //! the global scope, then DedicatedWorkerObjectProxy::ReportException when
@@ -18,19 +28,21 @@
 //! a task already running runs to completion (no forcible V8-style
 //! TerminateExecution yet).
 
+use crate::workers::cross_thread_port::CrossThreadPortMessage;
 use crate::workers::messaging_proxy::{
     CrossThreadSourceLocation, DedicatedWorkerObjectProxy, WorkerChannels, WorkerTask,
 };
 use crate::workers::worker_global_scope::{
     DedicatedWorkerGlobalScope, FetchCompletion, TimerHandler, WorkerGlobalScopeParams,
-    WorkerGlobalScopeState,
+    WorkerGlobalScopeState, WorkerScriptType,
     BOOTSTRAP_SOURCE,
 };
+use crate::workers::worker_module_map::{ModuleLoadError, WorkerModuleMap};
 use crate::workers::worker_script_loader::{self, WorkerMainScript};
 use crate::doors::WorkerThreadHost;
 use javascript::javascript_runtime::{
-    HostObjectRef, HostValue, JavaScriptException, JavaScriptHostBindings, JavaScriptRealm,
-    JavaScriptRuntime,
+    HostObjectRef, HostValue, JavaScriptException, JavaScriptHostBindings,
+    JavaScriptModuleResolver, JavaScriptRealm, JavaScriptRuntime,
 };
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -59,7 +71,10 @@ impl Drop for ExitNotifier {
 const IDLE_WAIT: Duration = Duration::from_secs(60);
 
 /// The worker loop's task sources.
-const TASK_SOURCES: usize = 3;
+const TASK_SOURCES: usize = 5;
+
+/// How often the loop polls the transport while a fetch is in flight.
+const FETCH_POLL: Duration = Duration::from_millis(1);
 
 /// The body of the worker's backing thread.
 pub fn Run(
@@ -87,47 +102,38 @@ pub fn Run(
             exception.message, exception.source_name, exception.line
         );
     }
+    // The worker's Modulator: its module map serves import() from every
+    // script of the realm, classic ones included (Modulator::From(script_
+    // state) -> DynamicModuleResolver).
+    let modules = WorkerModuleMap::new(state.clone());
+    let resolver: Rc<dyn JavaScriptModuleResolver> = modules.clone();
+    runtime.EnsureModuleResolver(&realm, resolver.clone());
     let mut thread = WorkerEventLoop {
         runtime: &mut *runtime,
         realm: &realm,
         state: &state,
         proxy: &proxy,
+        modules: &modules,
         queue: VecDeque::new(),
         completed_fetches: VecDeque::new(),
         next_source: 0,
     };
-    // DedicatedWorkerGlobalScope::FetchAndRunClassicScript
-    // (dedicated_worker_global_scope.cc:315-363) and DidFetchClassicScript
-    // (:474-530): load, then InitializeURL with the response URL and run.
-    let loaded = state.WithTransport(|transport| {
-        worker_script_loader::LoadTopLevel(
-            transport,
-            &script_url,
-            state.Referrer(),
-            &startup.main_script,
-            &proxy,
-        )
-    });
-    match loaded {
-        Ok(script) if !channels.IsRequestedToTerminate() => {
-            if let Ok(url) = url::Url::parse(&script.response_url) {
-                state.InitializeURL(url);
-            }
-            let result = thread.runtime.Evaluate(thread.realm, &script.source, script_url.as_str());
-            thread.FinishTask(result.exception);
-            // The task runner opens to the parent's messages once the script
-            // ran (DedicatedWorkerMessagingProxy::DidEvaluateScript).
-            thread.RunLoop(&inbox, &channels);
+    let evaluated = match state.ScriptType() {
+        WorkerScriptType::Classic => thread.RunClassicScript(&script_url, &startup.main_script),
+        WorkerScriptType::Module => {
+            thread.RunModuleScript(&script_url, &startup.main_script, &resolver, &channels)
         }
-        Ok(_) => {}
-        Err(message) => {
-            eprintln!("rechrom-worker-error\t{message}");
-            proxy.DidFailToFetchClassicScript();
-        }
+    };
+    if evaluated && !channels.IsRequestedToTerminate() {
+        // The task runner opens to the parent's messages once the script
+        // ran (DedicatedWorkerMessagingProxy::DidEvaluateScript).
+        thread.RunLoop(&inbox, &channels);
     }
     // PrepareForShutdownOnWorkerThread: the global scope releases its
     // script values before the realm and the runtime.
     drop(thread);
+    modules.Dispose();
+    drop(resolver);
     state.Dispose();
     drop(realm);
     drop(runtime);
@@ -138,6 +144,11 @@ enum Task {
     Message(WorkerTask),
     Timer(crate::workers::worker_global_scope::WorkerTimer),
     Fetch(FetchCompletion),
+    /// A message on one of the worker's MessagePorts (MessagePort::Accept).
+    Port(u64, CrossThreadPortMessage),
+    /// Module fetches or compilations progressed: the microtask checkpoint
+    /// resumes the dynamic imports whose tree finished.
+    Modules,
 }
 
 struct WorkerEventLoop<'a> {
@@ -145,6 +156,7 @@ struct WorkerEventLoop<'a> {
     realm: &'a JavaScriptRealm,
     state: &'a Rc<WorkerGlobalScopeState>,
     proxy: &'a DedicatedWorkerObjectProxy,
+    modules: &'a Rc<WorkerModuleMap>,
     /// Messages received from the task runner and not run yet.
     queue: VecDeque<WorkerTask>,
     /// Finished fetches, each settled in its own task, in order.
@@ -157,6 +169,98 @@ impl WorkerEventLoop<'_> {
         channels.IsRequestedToTerminate() || self.state.IsClosing()
     }
 
+    /// DedicatedWorkerGlobalScope::FetchAndRunClassicScript
+    /// (dedicated_worker_global_scope.cc:315-363) and DidFetchClassicScript
+    /// (:474-530): load, then InitializeURL with the response URL and run.
+    /// Returns whether the script was evaluated.
+    fn RunClassicScript(&mut self, script_url: &url::Url, main_script: &WorkerMainScript) -> bool {
+        match worker_script_loader::LoadTopLevel(self.state, script_url, main_script) {
+            Ok(script) => {
+                if self.proxy.IsRequestedToTerminate() {
+                    return false;
+                }
+                if let Ok(url) = url::Url::parse(&script.response_url) {
+                    self.state.InitializeURL(url);
+                }
+                let result = self.runtime.Evaluate(self.realm, &script.source, script_url.as_str());
+                self.FinishTask(result.exception);
+                true
+            }
+            Err(message) => {
+                eprintln!("rechrom-worker-error\t{message}");
+                self.proxy.DidFailToFetchClassicScript();
+                false
+            }
+        }
+    }
+
+    /// DedicatedWorkerGlobalScope::FetchAndRunModuleScript
+    /// (dedicated_worker_global_scope.cc:365-410): WorkerModulatorImpl
+    /// fetches the module tree (ModuleTreeLinker) with the worker's
+    /// credentials mode; nothing else of the worker runs meanwhile, so the
+    /// thread blocks on the tree. Then DidFetchModuleScript /
+    /// RunWorkerScript: InitializeURL with the root's response URL and the
+    /// module's evaluation (its top-level await settles in later tasks).
+    fn RunModuleScript(
+        &mut self,
+        script_url: &url::Url,
+        main_script: &WorkerMainScript,
+        resolver: &Rc<dyn JavaScriptModuleResolver>,
+        channels: &WorkerChannels,
+    ) -> bool {
+        let root = script_url.as_str().to_owned();
+        match main_script {
+            WorkerMainScript::Blob {
+                bytes,
+                content_type,
+            } => self.modules.InsertSource(&root, bytes, content_type),
+            WorkerMainScript::Fetch => self.modules.StartFetch(&root),
+        }
+        let result = loop {
+            if channels.IsRequestedToTerminate() {
+                return false;
+            }
+            let progressed = self.modules.Pump(&mut *self.runtime, self.realm);
+            if let Some(result) = self.modules.TreeResult(&root) {
+                break result;
+            }
+            if progressed == 0 {
+                std::thread::sleep(FETCH_POLL);
+            }
+        };
+        match result {
+            Ok(module) => {
+                if let Ok(url) = url::Url::parse(&module.url) {
+                    self.state.InitializeURL(url);
+                }
+                let Some(record) = module.module.as_ref() else {
+                    return false;
+                };
+                let evaluated = self.runtime.EvaluateCompiledModule(
+                    self.realm,
+                    record,
+                    &module.url,
+                    Some(resolver.clone()),
+                );
+                self.FinishTask(evaluated.exception);
+                true
+            }
+            // A null module script: DidFailToFetchModuleScript.
+            Err(ModuleLoadError::Fetch { url, message }) => {
+                eprintln!("rechrom-worker-error\tThe module at '{url}' failed to load: {message}");
+                self.proxy.DidFailToFetchClassicScript();
+                false
+            }
+            // A module script with a parse error (or an unresolvable
+            // specifier): its error is reported as the worker's uncaught
+            // exception, and the worker keeps running.
+            Err(ModuleLoadError::Parse(exception)) => {
+                self.FinishTask(Some(exception));
+                true
+            }
+        }
+    }
+
     fn RunLoop(&mut self, inbox: &mpsc::Receiver<WorkerTask>, channels: &WorkerChannels) {
         loop {
             if self.ShouldStop(channels) {
@@ -164,6 +268,8 @@ impl WorkerEventLoop<'_> {
             }
             loop {
                 match inbox.try_recv() {
+                    // A MessagePort pipe's wake: the port source has it.
+                    Ok(WorkerTask::Wake) => {}
                     Ok(task) => self.queue.push_back(task),
                     Err(mpsc::TryRecvError::Empty) => break,
                     // The parent's task runner closed: TerminateGlobalScope
@@ -180,10 +286,11 @@ impl WorkerEventLoop<'_> {
             if let Some(due) = self.state.Timers().borrow().NextDue() {
                 wait = wait.min(due.saturating_duration_since(now));
             }
-            if self.state.HasPendingFetches() {
-                wait = wait.min(Duration::from_millis(1));
+            if self.state.HasPendingFetches() || self.modules.HasPendingWork() {
+                wait = wait.min(FETCH_POLL);
             }
             match inbox.recv_timeout(wait) {
+                Ok(WorkerTask::Wake) => {}
                 Ok(task) => self.queue.push_back(task),
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => return,
@@ -203,11 +310,21 @@ impl WorkerEventLoop<'_> {
                     .borrow_mut()
                     .TakeDue(Instant::now())
                     .map(Task::Timer),
-                _ => {
+                2 => {
                     if self.completed_fetches.is_empty() {
                         self.completed_fetches.extend(self.state.TakeCompletedFetches());
                     }
                     self.completed_fetches.pop_front().map(Task::Fetch)
+                }
+                3 => self
+                    .state
+                    .TakePortMessage()
+                    .map(|(port, message)| Task::Port(port, message)),
+                _ => {
+                    let requested = self.modules.TakeDynamicRequest();
+                    let progressed = self.modules.HasPendingWork()
+                        && self.modules.Pump(&mut *self.runtime, self.realm) > 0;
+                    (requested || progressed).then_some(Task::Modules)
                 }
             };
             if task.is_some() {
@@ -224,27 +341,36 @@ impl WorkerEventLoop<'_> {
             // WorkerGlobalScope::ReceiveMessage (worker_global_scope.cc:
             // 643-676): a MessageEvent with the deserialized data, or a
             // messageerror event when the value cannot be deserialized here.
+            // The transferred ports are entangled with new ports of this
+            // global scope (MessagePort::EntanglePorts): the bootstrap's
+            // callback receives their ids after the data.
             Task::Message(WorkerTask::Message(message)) => {
-                let message_callback = self.state.Callback("message");
-                let error_callback = self.state.Callback("messageerror");
-                let serialized = javascript::SerializedScriptValue::FromStorageBytes(message.message);
-                self.WithHostRuntime(&mut |runtime| {
-                    let (callback, arguments) = match runtime.Deserialize(&serialized) {
-                        Ok(data) => (message_callback.clone(), vec![data]),
-                        Err(_) => (error_callback.clone(), Vec::new()),
-                    };
-                    if let Some(callback) = callback {
-                        let result = runtime.CallValue(
-                            &HostValue::JavaScriptFunction(callback),
-                            &HostValue::default(),
-                            &arguments,
-                        );
-                        if let Some(thrown) = result.thrown {
-                            runtime.ReportException(&thrown);
-                        }
-                    }
-                })
+                let ports: Vec<u64> = message
+                    .ports
+                    .into_iter()
+                    .map(|end| self.state.EntanglePort(end))
+                    .collect();
+                self.DispatchMessage("message", "messageerror", None, message.message, ports)
             }
+            Task::Message(WorkerTask::Wake) => None,
+            // MessagePort::Accept -> DispatchMessageEvent at the port
+            // (message_port.cc:347-472), with its transferred ports.
+            Task::Port(port, message) => {
+                let ports: Vec<u64> = message
+                    .ports
+                    .into_iter()
+                    .map(|end| self.state.EntanglePort(end))
+                    .collect();
+                self.DispatchMessage(
+                    "portmessage",
+                    "portmessageerror",
+                    Some(port),
+                    message.message,
+                    ports,
+                )
+            }
+            // The checkpoint below resumes finished dynamic imports.
+            Task::Modules => None,
             // DOMTimer::Fired: the handler with the timer's nesting level.
             Task::Timer(timer) => {
                 self.state.Timers().borrow_mut().nesting_level = timer.nesting_level;
@@ -272,6 +398,49 @@ impl WorkerEventLoop<'_> {
         };
         self.FinishTask(exception);
         self.state.Timers().borrow_mut().nesting_level = 0;
+    }
+
+    /// A MessageEvent of serialized `message` (WorkerGlobalScope::
+    /// ReceiveMessage at the global scope, MessagePort::
+    /// DispatchMessageEvent at port `port`): the bootstrap's callback with
+    /// ([port,] data, port ids...), or its messageerror callback when the
+    /// value cannot be deserialized here.
+    fn DispatchMessage(
+        &mut self,
+        message_name: &str,
+        error_name: &str,
+        port: Option<u64>,
+        message: Arc<[u8]>,
+        ports: Vec<u64>,
+    ) -> Option<JavaScriptException> {
+        let message_callback = self.state.Callback(message_name);
+        let error_callback = self.state.Callback(error_name);
+        let serialized = javascript::SerializedScriptValue::FromStorageBytes(message);
+        let leading: Vec<HostValue> = port
+            .map(|port| HostValue::Number(port as f64))
+            .into_iter()
+            .collect();
+        self.WithHostRuntime(&mut |runtime| {
+            let mut arguments = leading.clone();
+            let callback = match runtime.Deserialize(&serialized) {
+                Ok(data) => {
+                    arguments.push(data);
+                    arguments.extend(ports.iter().map(|&id| HostValue::Number(id as f64)));
+                    message_callback.clone()
+                }
+                Err(_) => error_callback.clone(),
+            };
+            if let Some(callback) = callback {
+                let result = runtime.CallValue(
+                    &HostValue::JavaScriptFunction(callback),
+                    &HostValue::default(),
+                    &arguments,
+                );
+                if let Some(thrown) = result.thrown {
+                    runtime.ReportException(&thrown);
+                }
+            }
+        })
     }
 
     fn WithHostRuntime(

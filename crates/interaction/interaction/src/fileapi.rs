@@ -2,7 +2,9 @@
 //! (File, FileList, FormData, EncodedFormData, blob URL data; crate
 //! `interaction_event_dispatch`).
 
-pub use interaction_event_dispatch::core::fileapi::blob_url_registry::BlobData;
+pub use interaction_event_dispatch::core::fileapi::blob_url_registry::{
+    BlobData, BlobURLRegistry, MappingStatus,
+};
 pub use interaction_event_dispatch::core::fileapi::encoded_form_data::{
     EncodedFormData, EncodedFormDataElement,
 };

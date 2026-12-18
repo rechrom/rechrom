@@ -37,7 +37,9 @@ impl PublicURLManager {
     pub(crate) fn ReadyForStoragePartitionCommit(&self) -> bool {
         self.urls.borrow().is_empty()
     }
-    pub(crate) fn Registry(&self) -> Arc<BlobURLRegistry> {
+    /// The Blob URL store this context registers in (a dedicated worker
+    /// shares its parent's, WorkerGlobalScope's PublicURLManager).
+    pub fn Registry(&self) -> Arc<BlobURLRegistry> {
         self.registry.clone()
     }
     pub fn SetPartitioningDisabled(&self, value: bool) {

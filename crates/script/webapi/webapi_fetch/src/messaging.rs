@@ -13,7 +13,9 @@
 //! new port of the receiving Window (MessagePort::EntanglePorts, the
 //! MessageEvent's ports); transferred ArrayBuffers are detached and their
 //! contents travel in the serialized value. A port referenced inside the
-//! message value itself is not supported by the serializer.
+//! message value itself is not supported by the serializer. A port that
+//! moves to a dedicated worker leaves its pipe end bridged ([`PortBridge`])
+//! to a cross-thread pipe (`workers::port_bridge`).
 //!
 //! Routed (the facade's `dom_bindings/window_store/messaging.rs`). The Window's wrapper store holds the ports and
 //! channels (EventTargets from `CreateEventTarget`) and the MessageEvents
@@ -61,6 +63,10 @@ struct PipeEnd {
     queue: RefCell<VecDeque<PortMessage>>,
     peer: RefCell<Weak<PipeEnd>>,
     owner: RefCell<Weak<MessagePort>>,
+    /// Set while this end is bridged to a pipe that crosses to another
+    /// thread (a port transferred to or from a dedicated worker): what the
+    /// peer posts is forwarded instead of queued.
+    bridge: RefCell<Option<Rc<PortBridge>>>,
 }
 
 impl PipeEnd {
@@ -69,14 +75,93 @@ impl PipeEnd {
             queue: RefCell::new(VecDeque::new()),
             peer: RefCell::new(Weak::new()),
             owner: RefCell::new(Weak::new()),
+            bridge: RefCell::new(None),
         });
         let second = Rc::new(Self {
             queue: RefCell::new(VecDeque::new()),
             peer: RefCell::new(Rc::downgrade(&first)),
             owner: RefCell::new(Weak::new()),
+            bridge: RefCell::new(None),
         });
         *first.peer.borrow_mut() = Rc::downgrade(&second);
         (first, second)
+    }
+}
+
+/// The far side of a pipe end bridged to another thread. Chromium's mojo
+/// pipe is one pipe whichever thread each end lives on; Rechrom's Window
+/// pipes are thread-confined, so an end whose port moved to a worker is
+/// joined to a cross-thread pipe (`workers::cross_thread_port`): the
+/// messages its peer posts are forwarded there, and the peer's closing is
+/// reported there (the facade-independent half of `workers::port_bridge`).
+pub struct PortBridge {
+    /// A message the entangled peer posted, with the channels transferred
+    /// with it.
+    pub forward: Box<dyn Fn(Rc<dyn SerializedScriptValue>, Vec<MessagePortChannel>)>,
+    /// The entangled peer closed (MessagePort::close disconnects the pipe).
+    pub closed: Box<dyn Fn()>,
+}
+
+/// A Window pipe end bridged to a cross-thread pipe: the messages arriving
+/// from the other thread are queued on its peer port here.
+pub struct BridgedPipeEnd(Rc<PipeEnd>);
+
+impl BridgedPipeEnd {
+    /// A message from the other thread (the remote connector's Accept):
+    /// queued on the entangled peer. Returns the peer's port when it is
+    /// started, whose Window runs one accept task for it.
+    pub fn Deliver(
+        &self,
+        message: Rc<dyn SerializedScriptValue>,
+        ports: Vec<MessagePortChannel>,
+    ) -> Option<Rc<MessagePort>> {
+        let peer = self.0.peer.borrow().upgrade()?;
+        peer.queue.borrow_mut().push_back(PortMessage { message, ports });
+        let receiver = peer
+            .owner
+            .borrow()
+            .upgrade()
+            .filter(|port| port.started.get() && !port.closed.get());
+        receiver
+    }
+    /// The other thread's end closed (mojo's peer-closed signal): the pipe
+    /// disconnects. Returns the peer's port, whose Window delivers its
+    /// connection error (MessagePort::OnConnectionError).
+    pub fn Disconnect(&self) -> Option<Rc<MessagePort>> {
+        let bridge = self.0.bridge.borrow_mut().take();
+        drop(bridge);
+        self.0.queue.borrow_mut().clear();
+        let peer = std::mem::take(&mut *self.0.peer.borrow_mut()).upgrade()?;
+        *peer.peer.borrow_mut() = Weak::new();
+        let port = peer.owner.borrow().upgrade();
+        port
+    }
+}
+
+impl MessagePortChannel {
+    /// Bridge this disentangled channel's end to another thread: the
+    /// messages its peer already posted and every later one go to
+    /// `bridge.forward`.
+    pub fn Bridge(self, bridge: PortBridge) -> BridgedPipeEnd {
+        let MessagePortChannel(end) = self;
+        let bridge = Rc::new(bridge);
+        *end.bridge.borrow_mut() = Some(bridge.clone());
+        let queued = std::mem::take(&mut *end.queue.borrow_mut());
+        for message in queued {
+            (bridge.forward)(message.message, message.ports);
+        }
+        if end.peer.borrow().strong_count() == 0 {
+            (bridge.closed)();
+        }
+        BridgedPipeEnd(end)
+    }
+    /// A new Window pipe for a port arriving from another thread: the
+    /// returned channel is entangled with the new port, the bridged end
+    /// joins the pipe to `bridge`.
+    pub fn NewBridged(bridge: PortBridge) -> (MessagePortChannel, BridgedPipeEnd) {
+        let (local, bridged) = PipeEnd::Pair();
+        *bridged.bridge.borrow_mut() = Some(Rc::new(bridge));
+        (MessagePortChannel(local), BridgedPipeEnd(bridged))
     }
 }
 
@@ -225,6 +310,12 @@ impl MessagePort {
         let Some(peer) = peer else {
             return Ok((None, ports));
         };
+        // The peer end is bridged to another thread: the message goes there.
+        let bridge = peer.bridge.borrow().clone();
+        if let Some(bridge) = bridge {
+            (bridge.forward)(serialized, channels);
+            return Ok((None, ports));
+        }
         peer.queue.borrow_mut().push_back(PortMessage {
             message: serialized,
             ports: channels,
@@ -262,6 +353,11 @@ impl MessagePort {
         end.queue.borrow_mut().clear();
         let peer = std::mem::take(&mut *end.peer.borrow_mut()).upgrade()?;
         *peer.peer.borrow_mut() = Weak::new();
+        // A peer bridged to another thread reports the closing there.
+        let bridge = peer.bridge.borrow_mut().take();
+        if let Some(bridge) = bridge {
+            (bridge.closed)();
+        }
         let port = peer.owner.borrow().upgrade();
         port
     }
