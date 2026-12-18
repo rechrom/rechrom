@@ -139,7 +139,7 @@ fn ValueForFont(
         P::kFontVariantAlternates,
         P::kFontLanguageOverride,
     ] {
-        if !IsIdentifier(&computed(id)?, V::kNormal) {
+        if !IsIdentifier(&*computed(id)?, V::kNormal) {
             return no_value;
         }
     }
@@ -257,7 +257,7 @@ fn ValuesForFontSynthesisProperty(
 ) -> Result<Rc<Value>, ComputedStyleValueError> {
     let mut list = Vec::new();
     for &id in style_model::property_metadata::ShorthandFor(property) {
-        if !IsIdentifier(&longhand(id)?, V::kAuto) {
+        if !IsIdentifier(&*longhand(id)?, V::kAuto) {
             continue;
         }
         list.push(Ident(match id {
