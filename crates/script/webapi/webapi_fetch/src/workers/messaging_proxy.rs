@@ -7,12 +7,15 @@
 //! Chromium posts cross-thread tasks: the parent posts
 //! ProcessMessageFromWorkerObject to the worker thread's kPostedMessage
 //! task runner, the worker posts PostMessageToWorkerObject /
-//! DispatchErrorEvent / DidFailToFetchScript to the parent's task runners.
-//! Here the worker thread's task runner is an `mpsc` channel its event loop
-//! blocks on ([`WorkerTask`]), and the parent's is the ordered
-//! [`ParentTask`] queue in [`WorkerChannels`], which a task of the parent
-//! Window's task runner takes one entry from (one parent task per posted
-//! message, never a synchronous delivery).
+//! DispatchErrorEvent / DidFailToFetchScript to the parent's task runners
+//! (GetParentExecutionContextTaskRunners, dedicated_worker_object_proxy.cc:
+//! 64-128). Here the worker thread's task runner is an `mpsc` channel its
+//! event loop blocks on ([`WorkerTask`]); a post to the parent queues the
+//! [`ParentTask`]'s data in [`WorkerChannels`] and wakes the document thread
+//! through the Page's wake (`WorkerThreadHost::DocumentThreadWake`, the wake
+//! network completions use). The Window takes the queue as a cross-thread
+//! task source at the start of its next turn and runs one parent task per
+//! posted entry: never synchronously, never polled.
 //!
 //! Only owned values cross: a message is its SerializedScriptValue storage
 //! bytes (ArrayBuffer transfer contents travel inside them); MessagePorts
@@ -64,26 +67,38 @@ pub enum WorkerTask {
     Message(TransferableMessage),
 }
 
+/// Wakes the parent's document thread (the embedding's event loop wake,
+/// callable from any thread).
+pub type ParentThreadWake = Arc<dyn Fn() + Send + Sync>;
+
 /// The state both threads of one worker share: the parent's task queue for
 /// this worker, the termination request (WorkerThread::Terminate's
-/// `requested_to_terminate_`) and the thread's exit.
-#[derive(Default)]
+/// `requested_to_terminate_`), the thread's exit and the parent thread's
+/// wake.
 pub struct WorkerChannels {
     to_parent: Mutex<VecDeque<ParentTask>>,
     terminate_requested: AtomicBool,
     exited: AtomicBool,
+    wake_parent: ParentThreadWake,
 }
 
 impl WorkerChannels {
-    pub fn new() -> Arc<Self> {
-        Arc::new(Self::default())
+    pub fn new(wake_parent: ParentThreadWake) -> Arc<Self> {
+        Arc::new(Self {
+            to_parent: Mutex::new(VecDeque::new()),
+            terminate_requested: AtomicBool::new(false),
+            exited: AtomicBool::new(false),
+            wake_parent,
+        })
     }
-    /// Post `task` to the parent (the worker thread's side).
+    /// PostCrossThreadTask of `task` to the parent: queue it, then wake the
+    /// parent's thread (the worker thread's side).
     pub fn PostToParent(&self, task: ParentTask) {
         self.to_parent
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .push_back(task);
+        (self.wake_parent)();
     }
     /// The oldest task posted to the parent.
     pub fn TakeParentTask(&self) -> Option<ParentTask> {
@@ -122,6 +137,9 @@ impl WorkerChannels {
     /// -> ThreadedMessagingProxyBase::WorkerThreadTerminated).
     pub fn MarkExited(&self) {
         self.exited.store(true, Ordering::Release);
+        // The parent unregisters the worker's task source and drops its
+        // pending-activity root in its next turn.
+        (self.wake_parent)();
     }
     pub fn HasExited(&self) -> bool {
         self.exited.load(Ordering::Acquire)

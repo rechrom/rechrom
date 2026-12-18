@@ -41,6 +41,11 @@ impl WindowJavaScriptBindings {
     /// clock-driven message pump.
     pub fn NextTaskDeadline(&self, now: Instant) -> Option<Instant> {
         let mut wake = self.scope.NextOwnTaskDeadline(now);
+        // A task another thread posted (a dedicated worker's message to its
+        // Worker object) is ready now; its poster already woke the loop.
+        if self.scope.host_tasks.HasCrossThreadTasks() {
+            wake = Some(now);
+        }
         if self.xhr.borrow().HasPending() {
             // XMLHttpRequestOperation is a poll interface. Polling remains a
             // Window task until the transport grows a typed wake callback.
@@ -152,6 +157,11 @@ impl WindowJavaScriptBindings {
         // that task belongs to a later turn, even when it is already ready.
         let task_limit = if duration_ms > 0.0 { 10000 } else { 1 };
         for _ in 0..task_limit {
+            // Cross-thread posted tasks join the host task queue before task
+            // selection (the queue handle is taken without holding the
+            // Window, which the moved tasks never borrow).
+            let host_tasks = window.borrow().scope.host_tasks.clone();
+            host_tasks.TakeCrossThreadTasks();
             let flusher = window.borrow().task_registration_flusher.clone();
             if let Some(flusher) = flusher {
                 flusher();
@@ -385,6 +395,7 @@ impl WindowJavaScriptBindings {
                     && scope.animation.FallbackDue().is_none()
                     && !w.xhr.borrow().HasPending()
                     && scope.host_tasks.IsEmpty()
+                    && !scope.host_tasks.HasCrossThreadTasks()
                     && scope.idle.NextTimeoutDue().is_none())
             {
                 break;
@@ -401,6 +412,9 @@ impl WindowJavaScriptBindings {
             }
             if let Some(due) = scope.idle.NextTimeoutDue() {
                 wake = wake.min(due);
+            }
+            if scope.host_tasks.HasCrossThreadTasks() {
+                wake = now;
             }
             drop(w);
             std::thread::sleep(wake.saturating_duration_since(Instant::now()));

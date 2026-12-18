@@ -10,12 +10,15 @@
 //! constructor resolves the URL (AbstractWorker::ResolveURL), creates the
 //! messaging proxy and asks the Page's `WorkerThreadHost` for the backing
 //! thread (DedicatedWorker::Start -> ContinueStart -> WorkerThread::Start).
-//! Tasks the worker posts to its parent wait in the proxy's queue; one
-//! Window task (the parent task runner the facade binds,
-//! [`WorkerTaskRunner`]) takes one of them at a time and dispatches it at
-//! the Worker (PostMessageToWorkerObject, DispatchErrorEvent,
-//! DidFailToFetchScript). A Worker whose thread lives is an
-//! [ActiveScriptWrappable] root (DedicatedWorker::HasPendingActivity).
+//! A task the worker posts to its parent is queued in the proxy's channels
+//! and wakes the document thread (DedicatedWorkerObjectProxy's
+//! PostCrossThreadTask onto the parent ExecutionContext's task runner);
+//! the Worker is a cross-thread task source of its Window's task runner
+//! ([`WorkerTaskRunner`]), whose next turn posts one Window task per entry
+//! that dispatches it at the Worker (PostMessageToWorkerObject,
+//! DispatchErrorEvent, DidFailToFetchScript). Nothing polls. A Worker whose
+//! thread lives is an [ActiveScriptWrappable] root
+//! (DedicatedWorker::HasPendingActivity).
 
 use crate::doors::WorkerThreadHost;
 use crate::idl::{PostMessageOptions, WorkerImpl, WorkerOptions, WorkerType};
@@ -36,7 +39,7 @@ use javascript::javascript_runtime::{
     HostObjectRef, HostObjectTraceChange as C, HostResult, HostValue, JavaScriptHostRuntime,
 };
 use std::any::Any;
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashSet;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
@@ -47,12 +50,21 @@ use webapi_bindings::idl::{IDLException, IDLOperation, IDLResult, ScriptExceptio
 /// reason the Window store's ports and requests in flight use).
 const PENDING_ACTIVITY_ROOT: u64 = 13;
 
-/// Posts one task on the parent Window's task runner, runnable once its
-/// readiness holds (the worker thread posted a task, or exited): the
-/// parent ExecutionContext's task runners DedicatedWorkerObjectProxy
-/// posts to (GetParentExecutionContextTaskRunners).
-pub type WorkerTaskRunner =
-    Rc<dyn Fn(Box<dyn FnOnce(&mut dyn JavaScriptHostRuntime)>, Rc<dyn Fn() -> bool>)>;
+/// The parent Window's task runner as its workers post to it (the parent
+/// ExecutionContext's task runners DedicatedWorkerObjectProxy posts to,
+/// GetParentExecutionContextTaskRunners), bound by the facade over the
+/// Window's host task queue.
+#[derive(Clone)]
+pub struct WorkerTaskRunner {
+    /// Post one task on the Window's task runner (kPostedMessage).
+    pub post: Rc<dyn Fn(Box<dyn FnOnce(&mut dyn JavaScriptHostRuntime)>)>,
+    /// Register a cross-thread task source: `has_posted` reads whether the
+    /// worker queued parent tasks, `take` moves them onto the Window's
+    /// queue at the start of its next turn. Returns the source's id.
+    pub register: Rc<dyn Fn(Rc<dyn Fn() -> bool>, Rc<dyn Fn()>) -> u64>,
+    /// Unregister a cross-thread task source.
+    pub unregister: Rc<dyn Fn(u64)>,
+}
 
 /// The dedicated workers of one Window (its ExecutionContext's workers).
 #[derive(Default)]
@@ -80,6 +92,10 @@ impl WindowWorkersState {
 pub struct DedicatedWorker {
     target: Rc<EventTarget>,
     proxy: DedicatedWorkerMessagingProxy,
+    /// The Worker's cross-thread task source on its Window's task runner.
+    source: Rc<Cell<Option<u64>>>,
+    /// Parent tasks moved onto the Window's queue and not run yet.
+    posted_tasks: Cell<usize>,
 }
 
 impl DedicatedWorker {
@@ -91,7 +107,8 @@ impl DedicatedWorker {
     /// parent task ran.
     pub fn HasPendingActivity(&self) -> bool {
         let channels = self.proxy.Channels();
-        self.proxy.HasPendingActivity() && (!channels.HasExited() || channels.HasParentTask())
+        self.proxy.HasPendingActivity()
+            && (!channels.HasExited() || channels.HasParentTask() || self.posted_tasks.get() > 0)
     }
     /// DedicatedWorker::terminate / ContextDestroyed.
     pub fn Terminate(&self) {
@@ -266,9 +283,16 @@ impl<S: WindowFetchStore> WorkerImpl for WorkerBinding<'_, S> {
         let target = self.store.CreateEventTarget(id).ok_or_else(|| {
             IDLException::DOM("InvalidAccessError", "The context provided is invalid.".into())
         })?;
-        let channels = WorkerChannels::new();
+        // The worker's posts to its parent wake this document thread
+        // through the Page's wake (WorkerThreadHost::DocumentThreadWake).
+        let channels = WorkerChannels::new(host.DocumentThreadWake());
         let (proxy, inbox) = DedicatedWorkerMessagingProxy::new(channels.clone());
-        let worker = Rc::new(DedicatedWorker { target, proxy });
+        let worker = Rc::new(DedicatedWorker {
+            target,
+            proxy,
+            source: Rc::new(Cell::new(None)),
+            posted_tasks: Cell::new(0),
+        });
         self.store.StoreAt(id, worker.clone());
         self.store.Trace(worker.clone());
         state.live.borrow_mut().push(Rc::downgrade(&worker));
@@ -324,7 +348,7 @@ impl<S: WindowFetchStore> WorkerImpl for WorkerBinding<'_, S> {
             channels.PostToParent(ParentTask::ScriptFetchFailed);
             channels.MarkExited();
         }
-        ScheduleParentTask(self.store, &worker);
+        RegisterParentTaskSource(self.store, &worker);
         UpdateWorkerActivity(self.store, &worker);
         Ok(HostObjectRef { id })
     }
@@ -343,57 +367,96 @@ impl<S: WindowFetchStore> WorkerImpl for WorkerBinding<'_, S> {
     }
 }
 
-/// Post the next parent task of `worker` on the Window's task runner.
-fn ScheduleParentTask<S: WindowFetchStore>(store: &S, worker: &Rc<DedicatedWorker>) {
-    let Some(post) = store.FetchState().workers.task_runner.get().cloned() else {
+/// Make `worker` a cross-thread task source of its Window's task runner.
+/// The worker thread queues each parent task and wakes the document
+/// thread; the Window's next turn calls `take`, which posts one Window task
+/// per queued entry (DedicatedWorkerObjectProxy's PostCrossThreadTask to
+/// the parent task runner, dedicated_worker_object_proxy.cc:64-128). Once
+/// the thread exited and its last task was taken, the source unregisters
+/// (ThreadedMessagingProxyBase::WorkerThreadTerminated).
+fn RegisterParentTaskSource<S: WindowFetchStore>(store: &S, worker: &Rc<DedicatedWorker>) {
+    let Some(runner) = store.FetchState().workers.task_runner.get().cloned() else {
         return;
     };
     let channels = worker.proxy.Channels().clone();
-    let ready: Rc<dyn Fn() -> bool> =
+    let has_posted: Rc<dyn Fn() -> bool> =
         Rc::new(move || channels.HasParentTask() || channels.HasExited());
     let owner = store.WeakSelf();
-    let worker = Rc::downgrade(worker);
-    post(
-        Box::new(move |runtime: &mut dyn JavaScriptHostRuntime| {
-            let (Some(owner), Some(worker)) = (owner.upgrade(), worker.upgrade()) else {
-                return;
-            };
-            RunParentTask(&*owner, &worker, runtime);
-        }),
-        ready,
-    );
+    let weak_worker = Rc::downgrade(worker);
+    let unregister = runner.unregister.clone();
+    let post = runner.post.clone();
+    let source = worker.source.clone();
+    let take: Rc<dyn Fn()> = Rc::new(move || {
+        let Some(worker) = weak_worker.upgrade() else {
+            // The Worker object is gone (its proxy terminated the thread
+            // and dropped the queued tasks): the source leaves.
+            if let Some(id) = source.take() {
+                unregister(id);
+            }
+            return;
+        };
+        let channels = worker.proxy.Channels().clone();
+        // Read the exit first: every task the thread posted before exiting
+        // is queued by then, so none is left behind the unregistration.
+        let exited = channels.HasExited();
+        while let Some(task) = channels.TakeParentTask() {
+            worker.posted_tasks.set(worker.posted_tasks.get() + 1);
+            let owner = owner.clone();
+            let task_worker = Rc::downgrade(&worker);
+            post(Box::new(move |runtime: &mut dyn JavaScriptHostRuntime| {
+                let (Some(owner), Some(worker)) = (owner.upgrade(), task_worker.upgrade()) else {
+                    return;
+                };
+                worker.posted_tasks.set(worker.posted_tasks.get().saturating_sub(1));
+                RunParentTask(&*owner, &worker, task, runtime);
+            }));
+        }
+        if exited {
+            if let Some(id) = worker.source.take() {
+                unregister(id);
+            }
+            if let Some(owner) = owner.upgrade() {
+                UpdateWorkerActivity(&*owner, &worker);
+            }
+        }
+    });
+    worker.source.set(Some((runner.register)(has_posted, take)));
 }
 
-/// One parent task of `worker`, then the next one is posted while its
-/// thread lives or tasks remain.
+/// The Worker's cross-thread task source leaves its Window's task runner.
+fn UnregisterParentTaskSource<S: WindowFetchStore>(store: &S, worker: &DedicatedWorker) {
+    if let (Some(id), Some(runner)) = (
+        worker.source.take(),
+        store.FetchState().workers.task_runner.get(),
+    ) {
+        (runner.unregister)(id);
+    }
+}
+
+/// One parent task of `worker`, in its own Window task.
 fn RunParentTask<S: WindowFetchStore>(
     store: &S,
     worker: &Rc<DedicatedWorker>,
+    task: ParentTask,
     runtime: &mut dyn JavaScriptHostRuntime,
 ) {
     if store.IsContextDestroyed() {
         return;
     }
-    let channels = worker.proxy.Channels().clone();
-    if let Some(task) = channels.TakeParentTask() {
-        match task {
-            ParentTask::Message(message) => PostMessageToWorkerObject(store, worker, message, runtime),
-            ParentTask::Error { message, location } => DispatchErrorEvent(
-                store,
-                worker,
-                message,
-                ScriptSourceLocation {
-                    url: location.url,
-                    line: location.line,
-                    column: location.column,
-                },
-                runtime,
-            ),
-            ParentTask::ScriptFetchFailed => DidFailToFetchScript(store, worker, runtime),
-        }
-    }
-    if channels.HasParentTask() || !channels.HasExited() {
-        ScheduleParentTask(store, worker);
+    match task {
+        ParentTask::Message(message) => PostMessageToWorkerObject(store, worker, message, runtime),
+        ParentTask::Error { message, location } => DispatchErrorEvent(
+            store,
+            worker,
+            message,
+            ScriptSourceLocation {
+                url: location.url,
+                line: location.line,
+                column: location.column,
+            },
+            runtime,
+        ),
+        ParentTask::ScriptFetchFailed => DidFailToFetchScript(store, worker, runtime),
     }
     UpdateWorkerActivity(store, worker);
 }
@@ -548,6 +611,7 @@ pub fn WorkersContextDestroyed<S: WindowFetchStore>(store: &S) {
     for worker in live.iter().filter_map(Weak::upgrade) {
         worker.Terminate();
         worker.proxy.Channels().ClearParentTasks();
+        UnregisterParentTaskSource(store, &worker);
         UpdateWorkerActivity(store, &worker);
     }
 }

@@ -48,10 +48,26 @@ pub struct HostTaskReadiness {
     pub never_ready: bool,
 }
 
+/// One cross-thread task source of the Window: another thread posts its
+/// tasks' data into a queue it shares with the source and wakes the
+/// document thread (PostCrossThreadTask onto the Window's task runner,
+/// platform/scheduler/public/post_cross_thread_task.h; the base
+/// SequencedTaskRunner's incoming queue). At the start of the Window's next
+/// turn `take` moves every posted entry onto this queue as an ordinary task
+/// (`WindowTaskQueue::TakeCrossThreadTasks`). `has_posted` only reads the
+/// shared queue; neither runs script.
+struct CrossThreadSource {
+    id: u64,
+    has_posted: Rc<dyn Fn() -> bool>,
+    take: Rc<dyn Fn()>,
+}
+
 #[derive(Default)]
 struct WindowTaskQueueState {
     host_tasks: Vec<HostTask>,
     next_host_task: u64,
+    cross_thread_sources: Vec<CrossThreadSource>,
+    next_cross_thread_source: u64,
 }
 
 /// The Window's task runner (Blink `ExecutionContext::GetTaskRunner(TaskType)`
@@ -68,6 +84,61 @@ pub struct WindowTaskQueue(Rc<RefCell<WindowTaskQueueState>>);
 impl WindowTaskQueue {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Register a cross-thread task source (see `CrossThreadSource`); the
+    /// returned id unregisters it. The posting thread wakes the document
+    /// thread's event loop itself, so no source is polled on a timer: it is
+    /// read only when the loop runs a turn or asks for its next deadline.
+    pub fn RegisterCrossThreadSource(&self, has_posted: Rc<dyn Fn() -> bool>, take: Rc<dyn Fn()>) -> u64 {
+        let mut state = self.0.borrow_mut();
+        state.next_cross_thread_source += 1;
+        let id = state.next_cross_thread_source;
+        state.cross_thread_sources.push(CrossThreadSource {
+            id,
+            has_posted,
+            take,
+        });
+        id
+    }
+
+    pub fn UnregisterCrossThreadSource(&self, id: u64) {
+        let removed = {
+            let mut state = self.0.borrow_mut();
+            let index = state.cross_thread_sources.iter().position(|source| source.id == id);
+            index.map(|index| state.cross_thread_sources.remove(index))
+        };
+        // The source's callbacks drop after the queue borrow is released.
+        drop(removed);
+    }
+
+    /// Whether another thread posted a task this Window has not taken yet.
+    pub fn HasCrossThreadTasks(&self) -> bool {
+        let sources: Vec<Rc<dyn Fn() -> bool>> = self
+            .0
+            .borrow()
+            .cross_thread_sources
+            .iter()
+            .map(|source| source.has_posted.clone())
+            .collect();
+        sources.iter().any(|has_posted| has_posted())
+    }
+
+    /// Move every cross-thread posted task onto this queue (each source's
+    /// `take` posts one ordinary task per entry, in posting order).
+    pub fn TakeCrossThreadTasks(&self) {
+        let sources: Vec<(Rc<dyn Fn() -> bool>, Rc<dyn Fn()>)> = self
+            .0
+            .borrow()
+            .cross_thread_sources
+            .iter()
+            .map(|source| (source.has_posted.clone(), source.take.clone()))
+            .collect();
+        for (has_posted, take) in sources {
+            if has_posted() {
+                take();
+            }
+        }
     }
 
     fn Push(&self, task: HostTask) {
@@ -224,8 +295,16 @@ impl WindowTaskQueue {
     }
 
     pub fn Clear(&self) {
-        let cleared = std::mem::take(&mut self.0.borrow_mut().host_tasks);
-        // The stopped tasks drop after the queue borrow is released.
+        let (cleared, sources) = {
+            let mut state = self.0.borrow_mut();
+            (
+                std::mem::take(&mut state.host_tasks),
+                std::mem::take(&mut state.cross_thread_sources),
+            )
+        };
+        // The stopped tasks and sources drop after the queue borrow is
+        // released.
         drop(cleared);
+        drop(sources);
     }
 }

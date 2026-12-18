@@ -329,27 +329,37 @@ impl WebApiEngine {
             );
         }));
         // The parent tasks of the Window's dedicated workers
-        // (DedicatedWorkerObjectProxy posts to the parent ExecutionContext's
-        // task runners): the Window's host task source, each task runnable
-        // once its worker thread posted to it.
+        // (DedicatedWorkerObjectProxy posts each one to the parent
+        // ExecutionContext's task runner, kPostedMessage): a worker thread
+        // queues the task's data and wakes the document thread; the Window's
+        // turn takes it as a cross-thread source and posts one ordinary task
+        // per entry on its host task source.
         let workers = Rc::downgrade(window);
-        let worker_runner = task_runner.clone();
-        dom.borrow().BindWorkerTaskRunner(Rc::new(move |callback, ready| {
-            if workers.strong_count() == 0 {
-                return;
-            }
-            let mut callback = Some(callback);
-            worker_runner.EnqueueTaskWithRuntime(
-                Box::new(move |runtime, realm| {
-                    let _ = runtime.WithHostRuntime(realm, &mut |runtime| {
-                        if let Some(callback) = callback.take() {
-                            callback(runtime);
-                        }
-                    });
-                }),
-                Some(ready),
-            );
-        }));
+        let worker_post = task_runner.clone();
+        let worker_sources = task_runner.clone();
+        let worker_unregister = task_runner.clone();
+        dom.borrow().BindWorkerTaskRunner(webapi_fetch::workers::WorkerTaskRunner {
+            post: Rc::new(move |callback| {
+                if workers.strong_count() == 0 {
+                    return;
+                }
+                let mut callback = Some(callback);
+                worker_post.EnqueueTaskWithRuntime(
+                    Box::new(move |runtime, realm| {
+                        let _ = runtime.WithHostRuntime(realm, &mut |runtime| {
+                            if let Some(callback) = callback.take() {
+                                callback(runtime);
+                            }
+                        });
+                    }),
+                    None,
+                );
+            }),
+            register: Rc::new(move |has_posted, take| {
+                worker_sources.RegisterCrossThreadSource(has_posted, take)
+            }),
+            unregister: Rc::new(move |id| worker_unregister.UnregisterCrossThreadSource(id)),
+        });
         // Performance's observer delivery task (TaskType::
         // kPerformanceTimeline): the Window's host task source.
         let timeline = Rc::downgrade(window);

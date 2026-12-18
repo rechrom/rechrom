@@ -508,6 +508,7 @@ pub(crate) fn create_document(
     cookie_store: std::sync::Arc<loader::network::cookies::CookieMonster>,
     client: Rc<RefCell<dyn PageClient>>,
     threads: browser::page::PageThreads,
+    document_wake: loader::network::URLWakeCallback,
 ) -> io::Result<Page> {
     let mut options = loader::network::DefaultURLLoaderOptions::default();
     // One cookie store per profile: StoragePartitionImpl's NetworkContext
@@ -590,7 +591,10 @@ pub(crate) fn create_document(
     // over the same network options).
     let mut threads = threads;
     if scripting {
-        threads.workers = Some(crate::worker_threads::WorkerThreads::new(options.clone()));
+        threads.workers = Some(crate::worker_threads::WorkerThreads::new(
+            options.clone(),
+            document_wake,
+        ));
     }
     let environment = if scripting {
         Some(browser::page::ScriptEnvironment {

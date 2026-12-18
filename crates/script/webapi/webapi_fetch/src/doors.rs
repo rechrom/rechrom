@@ -79,6 +79,15 @@ pub trait WorkerThreadHost: Send + Sync {
     /// The user agent WorkerNavigator reports (the same string as the
     /// parent Window's navigator.userAgent).
     fn UserAgent(&self) -> String;
+    /// The parent document thread's wake, callable from a worker thread:
+    /// DedicatedWorkerObjectProxy posts each parent task (a message, an
+    /// error report, a script fetch failure) to the parent ExecutionContext's
+    /// task runner (dedicated_worker_object_proxy.cc:64-128,
+    /// PostCrossThreadTask). The worker queues the task's data and calls
+    /// this; the embedding's document event loop then runs a Page task turn,
+    /// whose Window turn takes the queued tasks. The same wake the Page's
+    /// network and compilation completions use (`URLWakeCallback`).
+    fn DocumentThreadWake(&self) -> std::sync::Arc<dyn Fn() + Send + Sync>;
     /// NavigatorConcurrentHardware::hardwareConcurrency
     /// (base::SysInfo::NumberOfProcessors), supplied by the embedding.
     fn HardwareConcurrency(&self) -> u32;

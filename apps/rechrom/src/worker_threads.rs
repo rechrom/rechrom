@@ -18,11 +18,21 @@ const WORKER_VM_STACK_BYTES: usize = 8 * 1024 * 1024;
 
 pub(crate) struct WorkerThreads {
     options: loader::network::DefaultURLLoaderOptions,
+    /// The Page's document thread wake (`page_runtime`'s
+    /// `loading_wake_callback`: a `Command::Wake` on the document queue,
+    /// whose turn runs `Page::RunTask`).
+    document_wake: loader::network::URLWakeCallback,
 }
 
 impl WorkerThreads {
-    pub(crate) fn new(options: loader::network::DefaultURLLoaderOptions) -> Arc<Self> {
-        Arc::new(Self { options })
+    pub(crate) fn new(
+        options: loader::network::DefaultURLLoaderOptions,
+        document_wake: loader::network::URLWakeCallback,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            options,
+            document_wake,
+        })
     }
 }
 
@@ -49,6 +59,12 @@ impl browser::page::WorkerThreadHost for WorkerThreads {
         &self,
     ) -> Option<Box<dyn loader::fetch::xhr_transport::XMLHttpRequestTransport>> {
         loader::fetch::xhr_transport::CreateHTTPXMLHttpRequestTransport(&self.options).ok()
+    }
+    /// A worker's post to its parent wakes the Page's document loop the
+    /// way a network completion does (Chromium's PostCrossThreadTask onto
+    /// the parent's task runner wakes the main thread's sequence manager).
+    fn DocumentThreadWake(&self) -> Arc<dyn Fn() + Send + Sync> {
+        self.document_wake.clone()
     }
     fn UserAgent(&self) -> String {
         self.options.user_agent.clone()
