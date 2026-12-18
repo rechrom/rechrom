@@ -1570,6 +1570,14 @@ pub struct PersistentDocument {
     // selected marker scrolls into view in the group's own scroller at the
     // next post-layout step, with apply_snap_alignment, in insertion order.
     pending_scroll_marker_selection_updates: Vec<(usize, bool)>,
+    // StyleEngine::GetScrollTargetGroupScopeTree's scope roots: the elements
+    // whose ComputedStyle has scroll-target-group other than none
+    // (OrderedScope<HTMLAnchorElement>::CreatesScope, scroll_target_group_
+    // scope.cc:77-82); each owns its Element::EnsureScrollTargetGroupData.
+    scroll_target_group_roots: std::collections::BTreeSet<usize>,
+    // HTMLAnchorElement::cached_scroll_target_ of each <a> in a
+    // scroll-target-group focus group (html_anchor_element.cc:665-666).
+    scroll_target_group_anchor_targets: HashMap<usize, usize>,
     date_time_custom_styles: HashMap<u64, date_time_custom_style::DateTimeCustomStyleEntry>,
     canvas_child_records: RefCell<Option<std::sync::Arc<canvas::CanvasChildRecordPublication>>>,
     display_lock_document_state: RefCell<DisplayLockDocumentState>,
@@ -1915,6 +1923,8 @@ impl PersistentDocument {
             animation_frame_events: RefCell::new(Vec::new()),
             scroll_marker_group_populations: RefCell::new(Vec::new()),
             pending_scroll_marker_selection_updates: Vec::new(),
+            scroll_target_group_roots: std::collections::BTreeSet::new(),
+            scroll_target_group_anchor_targets: HashMap::new(),
             date_time_custom_styles: HashMap::new(),
             canvas_child_records: RefCell::new(None),
             display_lock_document_state: RefCell::new(DisplayLockDocumentState::default()),

@@ -316,7 +316,7 @@ impl DocumentEngine {
     fn UnPinScrollMarkerGroup(&self, target_node_id: u64) {
         let mut dom = self.dom.borrow_mut();
         let document = dom.GetDocumentMut();
-        if document.HasScrollMarkerGroups() {
+        if document.HasScrollMarkerGroupData() {
             document.UnPinScrollMarkerGroupForScroller(target_node_id);
         }
     }
@@ -329,7 +329,7 @@ impl DocumentEngine {
     fn UpdateScrollMarkers(&self, target_node_id: u64) {
         let mut dom = self.dom.borrow_mut();
         let document = dom.GetDocumentMut();
-        if document.HasScrollMarkerGroups() {
+        if document.HasScrollMarkerGroupData() {
             document.UpdateScrollMarkersForScroller(target_node_id, true, true);
         }
     }

@@ -465,7 +465,7 @@ impl PageState {
                 // post-layout snapshot.
                 let mut owner = doc.document.borrow_mut();
                 let document = owner.GetDocumentMut();
-                if document.HasScrollMarkerGroups() {
+                if document.HasScrollMarkerGroupData() {
                     document.UpdateScrollMarkersAfterLayout();
                 }
             }
@@ -682,7 +682,7 @@ impl PageState {
     /// (LocalFrameView::RunSnapshotPostLayoutStateSteps, local_frame_view.cc:
     /// 2668-2700).
     pub(crate) fn UpdateFrameScrollMarkerSnapshots(&self, doc: &FrameDocument) -> bool {
-        if !doc.document.borrow().GetDocument().HasScrollMarkerGroups() {
+        if !doc.document.borrow().GetDocument().HasScrollMarkerGroupData() {
             return false;
         }
         let _trace = browser_tracing::span("lifecycle", "Page.UpdateScrollMarkerSnapshots");
