@@ -262,6 +262,10 @@ pub struct DOMJavaScriptBindings {
     // The realm's WebGL context wrappers (webapi_webgl area).
     webgl_contexts: webapi_webgl::context_table::WebGLContexts,
     canvas_dirty: Option<CanvasDirtyHandler>,
+    /// What another Document's bindings reach of these when a node moves
+    /// between the two Documents (`cross_document`); the namespace's
+    /// `NativeDocumentOwner`.
+    cross_document: Rc<cross_document::CrossDocumentPort>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -360,10 +364,10 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
             self.document.borrow().GetDocument().RootHandle().Identity(),
         ))
     }
-    /// The Document this namespace's node wrappers name nodes of
-    /// (`cross_document`).
+    /// The Document this namespace's node wrappers name nodes of, as the
+    /// port another Document's bindings use (`cross_document`).
     fn NativeDocumentOwner(&self) -> Option<Rc<dyn std::any::Any>> {
-        Some(self.document.clone())
+        Some(self.cross_document.clone())
     }
     fn DocumentHostObjectId(&self) -> Option<HostObjectId> {
         let owner = self.document.borrow();

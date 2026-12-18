@@ -401,6 +401,21 @@ pub(crate) fn NamespaceNativeDocumentOwner(
     let state = state.try_borrow().ok()?;
     state.document_owner.as_ref()?.upgrade()
 }
+/// `JavaScriptHostObjectNamespace::MoveWrapper`.
+pub(crate) fn MoveNamespaceWrapper(
+    from: &JavaScriptHostObjectNamespace,
+    id: HostObjectId,
+    to: &JavaScriptHostObjectNamespace,
+    new_id: HostObjectId,
+) -> bool {
+    let (Some(from), Some(to)) = (
+        from.ImplementationOwner::<RefCell<State>>(),
+        to.ImplementationOwner::<RefCell<State>>(),
+    ) else {
+        return false;
+    };
+    host_namespaces::MoveWrapper(&from, id, &to, new_id)
+}
 /// `WeakJavaScriptHostObjectNamespace::IsEntered`.
 pub(crate) fn IsEnteredNamespace(namespace: &WeakJavaScriptHostObjectNamespace) -> bool {
     host_namespaces::Entered().is_some_and(|entered| {

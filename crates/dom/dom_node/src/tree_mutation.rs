@@ -169,6 +169,20 @@ pub fn ApplyMutation(
         // RemoveChild (its focus step may run blur / focusout listeners; a
         // node they moved is the RemoveChild's NotFoundError), then
         // AdoptIfNeeded into the receiving Document.
+        // A node of another Document arena: its own Document already ran
+        // the RemoveChild; AdoptIfNeeded moves it here
+        // (PersistentDocument::AdoptNodeFromDocument).
+        DOMMutationType::kAdoptNode if mutation.import_source.is_some() => {
+            let source = mutation.import_source.as_ref().expect("cross-arena adoption");
+            tree.Write(|d| {
+                let original = source.0.borrow();
+                let original = original.GetDocument();
+                let node = original
+                    .FindNodeById(mutation.source_node_id)
+                    .expect("validated adopted node must exist");
+                d.AdoptNodeFromDocument(original, node, target);
+            });
+        }
         DOMMutationType::kAdoptNode => {
             let source = tree.Read(|d| d.FindNodeById(mutation.child_node_id).unwrap());
             if !tree.RemoveNode(source) {

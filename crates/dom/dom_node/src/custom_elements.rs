@@ -546,6 +546,17 @@ impl PersistentDocument {
         }
     }
 
+    /// A defined element adopted from another Document arena
+    /// (`cross_document_adoption`): its definition stays with the other
+    /// Window's registry, so no definition id of this registry names it (0
+    /// names none) and it is never upgraded again here.
+    pub(crate) fn MarkAdoptedCustomElementFailed(&mut self, element: usize) {
+        self.custom_elements.elements.insert(
+            element,
+            (CustomElementState::Failed, CustomElementDefinitionId(0)),
+        );
+    }
+
     pub(crate) fn EnqueueInternalsReaction(&mut self, reaction: CustomElementReaction) {
         self.custom_elements.Enqueue(reaction);
     }

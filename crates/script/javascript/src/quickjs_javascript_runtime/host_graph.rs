@@ -31,6 +31,17 @@ impl HostGraph {
     pub(super) fn Manages(&self, id: HostObjectId) -> bool {
         self.declared.contains(&id)
     }
+    /// The traced cell of `id`, leaving this graph with its moved wrapper
+    /// (`host_namespaces::MoveWrapper`). Its release callback still names
+    /// this graph's id, which no longer has a cell, so it is ignored here.
+    pub(super) fn TakeCell(&mut self, id: HostObjectId) -> Option<HostCell> {
+        self.cells.remove(&id)
+    }
+    /// A moved wrapper's cell, now the cell of `id` in this graph: edges to
+    /// `id` reach the same traced object the wrapper is attached to.
+    pub(super) fn AdoptCell(&mut self, id: HostObjectId, cell: HostCell) {
+        self.cells.insert(id, cell);
+    }
     pub(super) fn TakeReleased(&mut self) -> Vec<HostObjectId> {
         let released = std::mem::take(&mut *self.released.borrow_mut());
         let mut ids = Vec::new();

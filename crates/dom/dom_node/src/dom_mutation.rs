@@ -130,6 +130,13 @@ pub enum DOMMutationType {
     /// `child_node_id` of the same arena: its parent's RemoveChild (with the
     /// focus step), then AdoptIfNeeded (TreeScopeAdopter, here
     /// `PersistentDocument::AdoptNode`).
+    ///
+    /// With an `import_source` the node is `source_node_id` of another
+    /// Document arena, already without a parent (its own Document ran the
+    /// RemoveChild): TreeScopeAdopter::MoveTreeToNewScope /
+    /// MoveNodeToNewDocument (tree_scope_adopter.cc:53-354) move it into
+    /// this arena as the subtree rooted at `child_node_id`, the Document's
+    /// next node id (`PersistentDocument::AdoptNodeFromDocument`).
     kAdoptNode,
 }
 
@@ -184,6 +191,12 @@ impl std::fmt::Debug for DOMFileListValue {
 /// same-origin frame's Document: one heap, so the original is read in place).
 /// The import borrows that arena read-only while it clones into the target
 /// Document; `source_node_id` names the original in it.
+///
+/// A `kAdoptNode` carries it too when the adopted node belongs to another
+/// Document arena (Document::adoptNode / ContainerNode::InsertBefore's
+/// AdoptIfNeeded of a same-origin frame's node): the node, already removed
+/// from its parent by its own Document's `kRemoveChild`, moves into the
+/// target Document (`PersistentDocument::AdoptNodeFromDocument`).
 #[derive(Clone)]
 pub struct DOMImportSource(pub Rc<std::cell::RefCell<crate::persistent_document::DOM>>);
 impl PartialEq for DOMImportSource {
@@ -604,10 +617,28 @@ pub(crate) fn ValidateDOMMutation(
         // document.cc:1787-1807: a Document or a ShadowRoot is not adopted
         // (the binding throws NotSupportedError / HierarchyRequestError).
         DOMMutationType::kAdoptNode => {
-            let adoptable = document.FindNodeById(mutation.child_node_id).is_some_and(|node| {
-                document.Node(node).Type() != DOMNodeType::kDocument
-                    && document.ShadowHost(node).is_none()
-            });
+            let adoptable = match &mutation.import_source {
+                None => document.FindNodeById(mutation.child_node_id).is_some_and(|node| {
+                    document.Node(node).Type() != DOMNodeType::kDocument
+                        && document.ShadowHost(node).is_none()
+                }),
+                // A node of another arena: its own Document already removed
+                // it from its parent (document.cc:1819-1834).
+                Some(source) => {
+                    mutation.child_node_id == document.NextNodeId()
+                        && source.0.try_borrow().is_ok_and(|original| {
+                            let original = original.GetDocument();
+                            original.ArenaId() != document.ArenaId()
+                                && original.FindNodeById(mutation.source_node_id).is_some_and(
+                                    |node| {
+                                        original.Node(node).Type() != DOMNodeType::kDocument
+                                            && original.ShadowHost(node).is_none()
+                                            && original.Node(node).Parent().is_none()
+                                    },
+                                )
+                        })
+                }
+            };
             if document.Node(target).Type() != DOMNodeType::kDocument || !adoptable {
                 return Err(DOMException {
                     kind: DOMExceptionKind::InvalidArgument,
@@ -1193,13 +1224,24 @@ pub fn TryApplyDOMMutations(
             }
             // cpp: document.cc:1819-1837 Document::adoptNode: the parent's
             // RemoveChild, then AdoptIfNeeded.
-            DOMMutationType::kAdoptNode => {
-                let source = document
-                    .FindNodeById(mutation.child_node_id)
-                    .expect("validated adopted node must exist");
-                document.Remove(source);
-                document.AdoptNode(source, target);
-            }
+            DOMMutationType::kAdoptNode => match &mutation.import_source {
+                None => {
+                    let source = document
+                        .FindNodeById(mutation.child_node_id)
+                        .expect("validated adopted node must exist");
+                    document.Remove(source);
+                    document.AdoptNode(source, target);
+                }
+                Some(source) => {
+                    let original = source.0.borrow();
+                    let original = original.GetDocument();
+                    let source = original
+                        .FindNodeById(mutation.source_node_id)
+                        .expect("validated adopted node must exist");
+                    let adopted = document.AdoptNodeFromDocument(original, source, target);
+                    debug_assert_eq!(document.Node(adopted).Id(), mutation.child_node_id);
+                }
+            },
             DOMMutationType::kSetControlChecked => {
                 document.SetControlChecked(target, mutation.bool_value);
             }
