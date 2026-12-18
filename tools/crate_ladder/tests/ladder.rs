@@ -87,6 +87,10 @@ const ROOTS: &[(&str, Root)] = &[
     ("fileapi", Root::Value),
     ("intersection_observer", Root::Value),
     ("resize_observer", Root::Value),
+    // IndexedDB's shared values and browser-side backend boundary
+    // (crates/script/webapi/indexed_db): the webapi_indexeddb bindings and
+    // the embedding that provides the backend name it.
+    ("indexed_db", Root::Value),
     // cc shared roots (crates/compositor/README.md).
     ("scroll_snap", Root::Value),
     ("scroll_animation", Root::Value),
@@ -340,6 +344,8 @@ const ENGINES: &[Engine] = &[
             // Blink core/animation's Web Animations API over the
             // `animation` engine (group 9c).
             "webapi_animation",
+            // Blink modules/indexeddb over the indexed_db root's backend.
+            "webapi_indexeddb",
         ],
         uses: &[
             "dom",
