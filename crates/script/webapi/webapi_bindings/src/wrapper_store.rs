@@ -41,7 +41,7 @@ pub const CLASSED_INTERFACES: &[&str] = &[
     "NodeIterator", "MutationObserver", "MutationRecord", "XMLSerializer",
     "DOMParser", "DOMImplementation", "StaticRange", "Selection", "IntersectionObserver",
     "IntersectionObserverEntry", "ResizeObserver", "ResizeObserverEntry",
-    "ResizeObserverSize", "MessageChannel", "MessagePort", "MessageEvent", "Storage",
+    "ResizeObserverSize", "MessageChannel", "MessagePort", "MessageEvent", "Worker", "Storage",
     "IdleDeadline", "Performance", "PerformanceEntry", "PerformanceMark", "PerformanceMeasure",
     "PerformanceEventTiming", "PerformanceResourceTiming", "PerformanceNavigationTiming",
     "PerformanceObserver", "PerformanceObserverEntryList", "GPU",

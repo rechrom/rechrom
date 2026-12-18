@@ -51,6 +51,39 @@ pub trait XMLHttpRequestLoaderHost {
     fn LoadSynchronously(&self, request: XMLHttpRequestData) -> Result<XMLHttpResponseData, String>;
 }
 
+/// The embedding's worker thread service (Blink Platform::CreateThread for a
+/// WorkerBackingThread, the per-thread v8::Isolate WorkerBackingThread::
+/// InitializeOnBackingThread creates, and the cloned URLLoaderFactory of the
+/// worker's WorkerFetchContext; core/workers/worker_backing_thread.cc,
+/// dedicated_worker.cc:597-617 CreateWebWorkerFetchContext). The Page
+/// assembly injects it; WebAPI never creates an OS thread on its own.
+///
+/// `SpawnWorkerThread` runs on the parent's thread; `CreateWorkerRuntime`
+/// and `CreateWorkerTransport` run on the new worker thread (a QuickJS
+/// runtime, like a v8::Isolate, is single-threaded and never crosses).
+pub trait WorkerThreadHost: Send + Sync {
+    /// Start `body` on a new OS thread named `name` (WorkerThread::Start's
+    /// backing thread). An error leaves the worker unstarted.
+    fn SpawnWorkerThread(
+        &self,
+        name: String,
+        body: Box<dyn FnOnce() + Send>,
+    ) -> std::io::Result<()>;
+    /// A new script runtime for the calling worker thread (one isolate per
+    /// worker thread).
+    fn CreateWorkerRuntime(&self) -> Box<dyn javascript::javascript_runtime::JavaScriptRuntime>;
+    /// The worker's network transport (WorkerFetchContext's
+    /// URLLoaderFactory), created on the worker thread; `None` when the
+    /// embedding gives workers no network.
+    fn CreateWorkerTransport(&self) -> Option<Box<dyn XMLHttpRequestTransport>>;
+    /// The user agent WorkerNavigator reports (the same string as the
+    /// parent Window's navigator.userAgent).
+    fn UserAgent(&self) -> String;
+    /// NavigatorConcurrentHardware::hardwareConcurrency
+    /// (base::SysInfo::NumberOfProcessors), supplied by the embedding.
+    fn HardwareConcurrency(&self) -> u32;
+}
+
 /// ProgressEvent::Create's values (core/events/progress_event.cc).
 #[derive(Clone, Copy, Debug)]
 pub struct XMLHttpRequestProgress {
