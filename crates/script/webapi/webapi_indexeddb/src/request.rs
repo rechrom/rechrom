@@ -97,7 +97,6 @@ pub struct IDBRequest {
     prevent_propagation: Cell<bool>,
     pending_cursor: RefCell<Option<Rc<IDBCursor>>>,
     pub(crate) blocked_fired: Cell<bool>,
-    has_pending_activity: Cell<bool>,
 }
 
 impl ScriptNativeObject for IDBRequest {
@@ -164,7 +163,6 @@ impl IDBRequest {
             prevent_propagation: Cell::new(false),
             pending_cursor: RefCell::new(None),
             blocked_fired: Cell::new(false),
-            has_pending_activity: Cell::new(true),
         });
         if let Some(transaction) = transaction {
             transaction.RegisterRequest(&request);
@@ -282,7 +280,6 @@ impl IDBRequest {
     /// IDBRequest::SetPendingCursor (idb_request.cc:374-387): the cursor's
     /// request waits for its next record again.
     pub(crate) fn SetPendingCursor<S: IndexedDBStore>(self: &Rc<Self>, store: &S, cursor: &Rc<IDBCursor>) {
-        self.has_pending_activity.set(true);
         *self.pending_cursor.borrow_mut() = Some(cursor.clone());
         self.SetResult(None);
         self.done.set(false);
@@ -470,7 +467,6 @@ pub(crate) fn DispatchEvent<S: IndexedDBStore>(
     }
     // An upgradeneeded event is always followed by success or error.
     if request.done.get() && event_type != "upgradeneeded" && request.pending_cursor.borrow().is_none() {
-        request.has_pending_activity.set(false);
         store::UpdateActivity(&**store, request.clone(), false);
     }
 }

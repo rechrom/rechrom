@@ -467,6 +467,7 @@ pub(crate) fn DoPut<S: IndexedDBStore>(
 
 /// get() / getKey() (IDBObjectStore::get / getKey, IDBIndex::get / getKey):
 /// the first record of the range, or its primary key.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn Get<S: IndexedDBStore>(
     store: &Rc<S>,
     runtime: &mut dyn JavaScriptHostRuntime,
