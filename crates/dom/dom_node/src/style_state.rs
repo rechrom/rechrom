@@ -97,6 +97,12 @@ pub enum ControlPseudoState {
     Stalled,
     Muted,
     Seeking,
+    /// ScrollMarkerPseudoElement::SetSelected / ScrollMarkerGroupData::
+    /// ApplyPendingScrollMarker: PseudoStateChanged(kPseudoTargetCurrent /
+    /// kPseudoTargetBefore / kPseudoTargetAfter).
+    TargetCurrent,
+    TargetBefore,
+    TargetAfter,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

@@ -231,6 +231,15 @@ impl PersistentDocument {
             .and_then(|pseudos| pseudos.remove(&kind))
         {
             self.DetachGeneratedPseudoElement(node, PseudoId::kPseudoIdMarker);
+            // ScrollMarkerPseudoElement::Dispose / ScrollMarkerGroupPseudoElement::
+            // Dispose (scroll_marker_pseudo_element.cc:279-282,
+            // scroll_marker_group_pseudo_element.cc:187-202).
+            match kind {
+                PseudoId::kPseudoIdScrollMarker => self.DisposeScrollMarker(node),
+                PseudoId::kPseudoIdScrollMarkerGroupBefore
+                | PseudoId::kPseudoIdScrollMarkerGroupAfter => self.DisposeScrollMarkerGroup(node),
+                _ => {}
+            }
             // PseudoElement::Dispose: DetachLayoutTree (hover/active pointer
             // adjustment and DidDetach) before SetParentNode(nullptr).
             self.UserActionPseudoElementDisposed(node);

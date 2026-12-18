@@ -1067,22 +1067,18 @@ impl<'d> SelectorDocument<'d> {
     /// cpp: ScrollMarkerGroupData::Selected, reached through
     /// ScrollMarkerPseudoElement::ScrollMarkerGroup() or
     /// HTMLAnchorElement::GetScrollTargetGroupContainerData()
-    /// (selector_checker.cc:2858-2899). Only called after
-    /// HasScrollMarkerGroupData, which no Rechrom element satisfies yet.
-    pub fn ScrollMarkerSelected(&self, _e: &usize) -> Option<usize> {
-        None
+    /// (selector_checker.cc:2858-2899): the selected marker of the group
+    /// `e` belongs to.
+    pub fn ScrollMarkerSelected(&self, e: &usize) -> Option<usize> {
+        self.document
+            .ScrollMarkerGroupOwner(*e)
+            .and_then(|owner| self.document.SelectedScrollMarker(owner))
     }
     /// cpp: ScrollMarkerPseudoElement::ScrollMarkerGroup() /
-    /// HTMLAnchorElement::GetScrollTargetGroupContainerData() non-null.
-    /// Rechrom's DOM keeps ScrollMarkerGroupData only on the
-    /// ScrollMarkerGroupPseudoElement itself: the ::scroll-marker → group link
-    /// (ScrollMarkerPseudoElement::SetScrollMarkerGroup in AttachLayoutTree,
-    /// scroll_marker_pseudo_element.cc:116-125,219-227) and the
-    /// scroll-target-group container data for anchors are not recorded, and
-    /// ApplyPendingScrollMarker never selects a marker (the data's `selected`
-    /// stays null). Chromium's answer with no group is "no data".
-    pub fn HasScrollMarkerGroupData(&self, _e: &usize) -> bool {
-        false
+    /// HTMLAnchorElement::GetScrollTargetGroupContainerData() non-null: the
+    /// marker is in a ScrollMarkerGroupData focus group.
+    pub fn HasScrollMarkerGroupData(&self, e: &usize) -> bool {
+        self.document.ScrollMarkerGroupOwner(*e).is_some()
     }
     /// cpp: LayoutTreeBuilderTraversal::ComparePreorderTreePosition
     /// (layout_tree_builder_traversal.cc:696-766).
@@ -1414,14 +1410,11 @@ impl<'d> SelectorDocument<'d> {
             false
         }
     }
-    /// cpp: ScrollMarkerPseudoElement::IsSelected (is_selected_). Only
+    /// cpp: ScrollMarkerPseudoElement::IsSelected (is_selected_), set by
     /// ScrollMarkerPseudoElement::SetSelected (scroll_marker_pseudo_element.cc:
-    /// 127-133), called when ScrollMarkerGroupData applies its pending marker
-    /// after layout, sets it. Rechrom's ScrollMarkerGroupData records the
-    /// pending marker but ApplyPendingScrollMarker is not translated yet, so no
-    /// marker has been selected: the initial is_selected_ (false).
-    pub fn ScrollMarkerIsSelected(&self, _e: &usize) -> bool {
-        false
+    /// 127-133) when ScrollMarkerGroupData applies its pending marker.
+    pub fn ScrollMarkerIsSelected(&self, e: &usize) -> bool {
+        self.document.ScrollMarkerIsSelected(*e)
     }
     /// cpp: HTMLInputElement::IsTextField.
     pub fn IsTextField(&self, e: &usize) -> bool {

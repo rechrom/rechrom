@@ -252,6 +252,9 @@ impl DocumentStyleEngine {
                             ControlPseudoState::Filtered => PseudoType::kPseudoFiltered,
                             ControlPseudoState::HasDatalist => PseudoType::kPseudoHasDatalist,
                             ControlPseudoState::Indeterminate => PseudoType::kPseudoIndeterminate,
+                            ControlPseudoState::TargetCurrent => PseudoType::kPseudoTargetCurrent,
+                            ControlPseudoState::TargetBefore => PseudoType::kPseudoTargetBefore,
+                            ControlPseudoState::TargetAfter => PseudoType::kPseudoTargetAfter,
                         };
                         dirty.insert(index);
                         self.interaction_changed_nodes

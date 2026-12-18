@@ -1,7 +1,10 @@
-//! Retained ScrollMarkerGroupPseudoElement::scroll_marker_group_data_.
+//! Retained ScrollMarkerGroupData: owned by a ScrollMarkerGroupPseudoElement
+//! (scroll_marker_group_data_) or, for `scroll-target-group`, by the scope
+//! root element (Element::EnsureScrollTargetGroupData, element.cc:13930-13959).
 //! Chromium 6c1d401fcca5e1b0030563a90c2f2bba168e0c15:
-//! core/dom/scroll_marker_group_data.h:87-208; .cc:424-448,616-621;
-//! core/dom/scroll_marker_group_pseudo_element.cc:47-52,146-166,208-219.
+//! core/dom/scroll_marker_group_data.h:17-191; .cc:127-448,616-695;
+//! core/dom/scroll_marker_group_pseudo_element.cc:47-52,145-219;
+//! core/dom/scroll_marker_pseudo_element.cc:116-164.
 use super::*;
 use layout_style::style::computed_style_constants::PseudoId;
 
@@ -26,11 +29,15 @@ pub struct DOMScrollMarkerGroupState {
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct ScrollMarkerGroupData {
+    // https://drafts.csswg.org/css-overflow-5/#scroll-marker-grouping: the
+    // ::scroll-marker pseudo-elements or <a> elements of the group.
+    focus_group: Vec<usize>,
     selected: Option<usize>,
     pending_selected: Option<usize>,
     selected_is_pinned: bool,
     apply_snap_alignment: bool,
     invalidation: DOMScrollMarkerInvalidation,
+    needs_scrollers_map_update: bool,
 }
 impl ScrollMarkerGroupData {
     // source scroll_marker_group_data.cc:437-444.
@@ -41,7 +48,177 @@ impl ScrollMarkerGroupData {
         self.pending_selected = marker;
         self.apply_snap_alignment = apply_snap_alignment;
     }
+    // source scroll_marker_group_data.cc:424-435.
+    fn MaybeSetPendingSelectedMarker(&mut self, marker: Option<usize>, apply_snap_alignment: bool) {
+        if !self.selected_is_pinned {
+            self.SetPendingSelectedMarker(marker, apply_snap_alignment);
+        }
+    }
 }
+
+/// ScrollMarkerChooser (scroll_marker_group_data.h:17-83, .cc:127-296) over
+/// one axis of one scroll container. The geometry is Layout's: the caller
+/// supplies the ScrollableArea's minimum / maximum offset, scrollport length
+/// and GetScrollOffsetForScrollMarkerUpdate along the axis.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScrollMarkerChooserAxis {
+    pub min_position: f32,
+    pub max_position: f32,
+    /// VisibleWidth() / VisibleHeight() along the axis.
+    pub scrollport_length: f32,
+    pub intended_position: f32,
+}
+
+/// kScrollMarkerSelectionReserveRatio, scroll_marker_group_data.h:17.
+#[allow(non_upper_case_globals)]
+pub const kScrollMarkerSelectionReserveRatio: f32 = 1.0 / 8.0;
+
+/// ScrollMarkerChooser::Choose. `candidates` pairs each candidate marker
+/// with GetScrollTargetPosition (None when its target has no LayoutObject);
+/// candidate order is the caller's candidate order.
+pub fn ChooseScrollMarkers(
+    axis: ScrollMarkerChooserAxis,
+    candidates: &[(usize, Option<f64>)],
+) -> Vec<usize> {
+    if axis.min_position == axis.max_position {
+        return candidates.iter().map(|(marker, _)| *marker).collect();
+    }
+    let min_position = f64::from(axis.min_position);
+    let max_position = f64::from(axis.max_position);
+    // ComputeTargetPositions, cc:135-202.
+    let distribute_range =
+        f64::from(axis.scrollport_length * kScrollMarkerSelectionReserveRatio);
+    let mut positions: Vec<(usize, f64)> = Vec::with_capacity(candidates.len());
+    let mut before_targets = Vec::new();
+    let mut after_targets = Vec::new();
+    let mut min_candidate: Option<f64> = None;
+    let mut max_candidate: Option<f64> = None;
+    for &(marker, position) in candidates {
+        let Some(position) = position else {
+            continue;
+        };
+        if min_candidate.is_none_or(|min| position < min) {
+            min_candidate = Some(position);
+        }
+        if max_candidate.is_none_or(|max| position > max) {
+            max_candidate = Some(position);
+        }
+        if position < min_position + distribute_range {
+            before_targets.push(positions.len());
+        } else if position > max_position - distribute_range {
+            after_targets.push(positions.len());
+        }
+        positions.push((marker, position));
+    }
+    let (Some(min_candidate), Some(max_candidate)) = (min_candidate, max_candidate) else {
+        return Vec::new();
+    };
+    let before_range_start = min_position;
+    for index in before_targets {
+        let previous = positions[index].1;
+        positions[index].1 = ((previous - min_candidate)
+            / (before_range_start + distribute_range - min_candidate))
+            * distribute_range
+            + before_range_start;
+    }
+    let after_range_start = max_position - distribute_range;
+    for index in after_targets {
+        let previous = positions[index].1;
+        positions[index].1 = ((previous - after_range_start)
+            / (max_candidate - after_range_start))
+            * distribute_range
+            + after_range_start;
+    }
+    // ChooseInternal, cc:204-296.
+    let nonnegative_range = max_position > 0.0;
+    positions.sort_by(|a, b| {
+        let order = a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal);
+        if nonnegative_range {
+            order
+        } else {
+            order.reverse()
+        }
+    });
+    let after_candidate_window = f64::from(axis.scrollport_length) / 2.0;
+    let intended_position = f64::from(axis.intended_position).abs();
+    let mut before_winners = Vec::new();
+    let mut after_winners = Vec::new();
+    let mut best_before: Option<f64> = None;
+    let mut best_after: Option<f64> = None;
+    for &(marker, position) in &positions {
+        let position = position.abs();
+        let Some(before) = best_before else {
+            best_before = Some(position);
+            before_winners.push(marker);
+            continue;
+        };
+        if position <= intended_position {
+            if position > before {
+                best_before = Some(position);
+                before_winners.clear();
+                before_winners.push(marker);
+            } else if position == before {
+                before_winners.push(marker);
+            }
+        } else if position < intended_position + after_candidate_window {
+            if best_after.is_none_or(|after| position < after) {
+                best_after = Some(position);
+                after_winners.clear();
+                after_winners.push(marker);
+            } else if best_after == Some(position) {
+                after_winners.push(marker);
+            }
+        }
+    }
+    if let (Some(after), Some(before)) = (best_after, best_before) {
+        if !after_winners.is_empty() && after - intended_position < intended_position - before {
+            return after_winners;
+        }
+    }
+    before_winners
+}
+
+/// ScrollMarkerGroupData::ChooseMarker, cc:450-485: the primary (block) axis
+/// first, the secondary axis among a tie. `position` returns
+/// GetScrollTargetPosition of a candidate along the requested axis
+/// (`true` = y).
+pub fn ChooseScrollMarker(
+    horizontal_writing_mode: bool,
+    x: ScrollMarkerChooserAxis,
+    y: ScrollMarkerChooserAxis,
+    candidates: &[usize],
+    mut position: impl FnMut(usize, bool) -> Option<f64>,
+) -> Option<usize> {
+    fn with_positions(
+        markers: &[usize],
+        is_y: bool,
+        position: &mut dyn FnMut(usize, bool) -> Option<f64>,
+    ) -> Vec<(usize, Option<f64>)> {
+        markers
+            .iter()
+            .map(|&marker| (marker, position(marker, is_y)))
+            .collect()
+    }
+    let primary_is_y = horizontal_writing_mode;
+    let primary = ChooseScrollMarkers(
+        if primary_is_y { y } else { x },
+        &with_positions(candidates, primary_is_y, &mut position),
+    );
+    if primary.len() == 1 {
+        return primary.first().copied();
+    }
+    let secondary_candidates = if primary.is_empty() {
+        candidates
+    } else {
+        &primary[..]
+    };
+    let secondary = ChooseScrollMarkers(
+        if primary_is_y { x } else { y },
+        &with_positions(secondary_candidates, !primary_is_y, &mut position),
+    );
+    secondary.last().copied()
+}
+
 impl PersistentDocument {
     /// PaintLayerScrollableArea::GetScrollMarkerGroup, source.cc:3630-3650.
     /// GeneratedPseudoElement is the canonical identity lookup; CSS style bits
@@ -79,6 +256,151 @@ impl PersistentDocument {
         })
     }
 
+    /// The ScrollMarkerGroupData owner `marker` belongs to:
+    /// ScrollMarkerPseudoElement::ScrollMarkerGroup() for a ::scroll-marker,
+    /// HTMLAnchorElement::GetScrollTargetGroupContainerData() for an <a>.
+    pub fn ScrollMarkerGroupOwner(&self, marker: usize) -> Option<usize> {
+        self.arena[marker].scroll_marker_group_owner
+    }
+
+    /// ScrollMarkerGroupData::Selected (cc:446-448) of `owner`'s data.
+    pub fn SelectedScrollMarker(&self, owner: usize) -> Option<usize> {
+        self.arena[owner].scroll_marker_group_data.as_ref()?.selected
+    }
+
+    /// ScrollMarkerPseudoElement::IsSelected (is_selected_).
+    pub fn ScrollMarkerIsSelected(&self, marker: usize) -> bool {
+        self.arena[marker].scroll_marker_is_selected
+    }
+
+    /// ScrollMarkerGroupData::ScrollMarkers (focus_group_).
+    pub fn ScrollMarkers(&self, owner: usize) -> &[usize] {
+        self.arena[owner]
+            .scroll_marker_group_data
+            .as_ref()
+            .map_or(&[], |data| &data.focus_group[..])
+    }
+
+    /// Element::EnsureScrollTargetGroupData (element.cc:13930-13932): the
+    /// data a `scroll-target-group` scope root owns for its anchors.
+    pub fn EnsureScrollTargetGroupData(&mut self, element: usize) {
+        self.arena[element]
+            .scroll_marker_group_data
+            .get_or_insert_with(Box::default);
+    }
+
+    /// ScrollMarkerGroupData::AddToFocusGroup (cc:298-308), with
+    /// ScrollMarkerPseudoElement::SetScrollMarkerGroup's back link
+    /// (scroll_marker_pseudo_element.cc:116-125) or
+    /// Element::SetScrollTargetGroupContainerData for an <a>.
+    pub fn AddToScrollMarkerFocusGroup(&mut self, owner: usize, marker: usize) {
+        let is_anchor = self.Node(marker).IsHTMLElement("a");
+        debug_assert!(
+            is_anchor
+                || self
+                    .PseudoElementFacts(marker)
+                    .is_some_and(|facts| facts.pseudo_id == PseudoId::kPseudoIdScrollMarker)
+        );
+        if let Some(previous) = self.arena[marker].scroll_marker_group_owner {
+            if previous != owner {
+                self.RemoveFromScrollMarkerFocusGroup(previous, marker);
+            }
+        }
+        let data = self.arena[owner]
+            .scroll_marker_group_data
+            .as_mut()
+            .expect("ScrollMarkerGroupData owner required");
+        if is_anchor {
+            data.needs_scrollers_map_update = true;
+        }
+        data.focus_group.push(marker);
+        self.arena[marker].scroll_marker_group_owner = Some(owner);
+    }
+
+    /// ScrollMarkerGroupData::RemoveFromFocusGroup, cc:310-332.
+    pub fn RemoveFromScrollMarkerFocusGroup(&mut self, owner: usize, marker: usize) {
+        let is_anchor = self.Node(marker).IsHTMLElement("a");
+        if self.arena[marker].scroll_marker_group_owner == Some(owner) {
+            self.arena[marker].scroll_marker_group_owner = None;
+        }
+        let Some(data) = self.arena[owner].scroll_marker_group_data.as_mut() else {
+            return;
+        };
+        if let Some(mut index) = data.focus_group.iter().position(|&m| m == marker) {
+            data.focus_group.remove(index);
+            if is_anchor {
+                data.needs_scrollers_map_update = true;
+            }
+            if data.selected == Some(marker) {
+                if index == data.focus_group.len() {
+                    if index == 0 {
+                        data.selected = None;
+                        return;
+                    }
+                    index -= 1;
+                }
+                data.selected = Some(data.focus_group[index]);
+            }
+        } else if data.selected == Some(marker) {
+            data.selected = None;
+        }
+    }
+
+    /// ScrollMarkerGroupData::ClearFocusGroup, cc:334-337.
+    pub fn ClearScrollMarkerFocusGroup(&mut self, owner: usize) {
+        let Some(data) = self.arena[owner].scroll_marker_group_data.as_mut() else {
+            return;
+        };
+        data.MaybeSetPendingSelectedMarker(None, true);
+        let markers = std::mem::take(&mut data.focus_group);
+        for marker in markers {
+            if self.arena[marker].scroll_marker_group_owner == Some(owner) {
+                self.arena[marker].scroll_marker_group_owner = None;
+            }
+        }
+    }
+
+    /// ScrollMarkerGroupPseudoElement::Dispose (group.cc:187-202): unlink
+    /// every marker, deselect the selected one and clear the group.
+    pub(super) fn DisposeScrollMarkerGroup(&mut self, group: usize) {
+        let Some(data) = self.arena[group].scroll_marker_group_data.as_ref() else {
+            return;
+        };
+        let markers = data.focus_group.clone();
+        let selected = data.selected;
+        for marker in markers {
+            self.RemoveFromScrollMarkerFocusGroup(group, marker);
+        }
+        if let Some(selected) = selected {
+            self.SetScrollMarkerSelected(selected, false);
+        }
+        self.ClearScrollMarkerFocusGroup(group);
+    }
+
+    /// ScrollMarkerPseudoElement::Dispose / RemovedFrom:
+    /// SetScrollMarkerGroup(nullptr) (scroll_marker_pseudo_element.cc:279-287).
+    pub(super) fn DisposeScrollMarker(&mut self, marker: usize) {
+        if let Some(owner) = self.arena[marker].scroll_marker_group_owner {
+            self.RemoveFromScrollMarkerFocusGroup(owner, marker);
+        }
+    }
+
+    /// ScrollMarkerPseudoElement::SetSelected (scroll_marker_pseudo_element.cc:
+    /// 127-133): the is_selected_ bit and PseudoStateChanged(kPseudoTargetCurrent).
+    /// The deferred scroll-into-view of the newly selected marker (lines
+    /// 148-163, LocalFrameView::AddPendingScrollMarkerSelectionUpdate) is not
+    /// translated.
+    fn SetScrollMarkerSelected(&mut self, marker: usize, value: bool) {
+        if self.arena[marker].scroll_marker_is_selected == value {
+            return;
+        }
+        self.arena[marker].scroll_marker_is_selected = value;
+        self.ControlPseudoStateChanged(
+            marker,
+            crate::style_state::ControlPseudoState::TargetCurrent,
+        );
+    }
+
     // ScrollMarkerGroupPseudoElement::SetSelected, cc:146-150, delegates to
     // data::MaybeSetPendingSelectedMarker, cc:424-435; no snapshot is applied.
     pub fn SetPendingSelectedScrollMarker(
@@ -99,16 +421,14 @@ impl PersistentDocument {
                 .PseudoElementFacts(marker)
                 .is_some_and(|facts| facts.pseudo_id == PseudoId::kPseudoIdScrollMarker));
         }
-        let data = self.arena[group]
+        self.arena[group]
             .scroll_marker_group_data
             .as_mut()
-            .expect("native ScrollMarkerGroupPseudoElement required");
-        if !data.selected_is_pinned {
-            data.SetPendingSelectedMarker(marker, apply_snap_alignment);
-        }
+            .expect("native ScrollMarkerGroupPseudoElement required")
+            .MaybeSetPendingSelectedMarker(marker, apply_snap_alignment);
     }
 
-    // source group.cc:156-159, data.h:127-130. Pin always writes pending first.
+    // source group.cc:156-159, data.h:123-126. Pin always writes pending first.
     pub fn PinSelectedMarker(&mut self, group_id: u64, marker_id: Option<u64>) {
         let group = self
             .FindNodeById(group_id)
@@ -130,7 +450,7 @@ impl PersistentDocument {
         data.selected_is_pinned = true;
     }
 
-    // source group.cc:161-163; data.h:132.
+    // source group.cc:161-163; data.h:127.
     pub fn UnPinSelectedMarker(&mut self, group_id: u64) {
         let group = self
             .FindNodeById(group_id)
@@ -144,8 +464,8 @@ impl PersistentDocument {
 
     /// source group.cc:208-219 and data.cc:616-621. The caller supplies facts
     /// from the originating element's real native LayoutObject. This only
-    /// invalidates; ChooseMarkerRecursively/ApplyPendingScrollMarker run later
-    /// through PostLayoutSnapshotClient (not yet translated here).
+    /// invalidates; the choice and ApplyPendingScrollMarker run at the next
+    /// post-layout snapshot (UpdateScrollMarkerSnapshot).
     pub fn UpdateScrollMarkers(
         &mut self,
         group_id: u64,
@@ -171,13 +491,127 @@ impl PersistentDocument {
         if !scroller_has_layout_box || (!scroller_is_scroll_container && !is_document_element) {
             return false;
         }
-        let data = self.arena[group]
-            .scroll_marker_group_data
-            .as_mut()
-            .expect("native ScrollMarkerGroupPseudoElement required");
+        self.UpdateSelectedScrollMarker(group);
+        true
+    }
+
+    /// ScrollMarkerGroupData::UpdateSelectedScrollMarker, cc:616-621; also
+    /// reached for scroll-target-group data through
+    /// PaintLayerScrollableArea::UpdateScrollMarkers (source.cc:3662-3670).
+    pub fn UpdateSelectedScrollMarker(&mut self, owner: usize) {
+        let Some(data) = self.arena[owner].scroll_marker_group_data.as_mut() else {
+            return;
+        };
         if !data.selected_is_pinned {
             data.invalidation = DOMScrollMarkerInvalidation::NeedsFullUpdate;
         }
-        true
+    }
+
+    /// The first half of ScrollMarkerGroupData::UpdateSnapshot (cc:676-685):
+    /// whether the snapshot must run ChooseMarkerRecursively over Layout's
+    /// geometry before UpdateScrollMarkerSnapshot.
+    pub fn ScrollMarkerSnapshotNeedsChoice(&self, owner: usize) -> bool {
+        self.arena[owner]
+            .scroll_marker_group_data
+            .as_ref()
+            .is_some_and(|data| data.invalidation == DOMScrollMarkerInvalidation::NeedsFullUpdate)
+    }
+
+    /// ScrollMarkerGroupData::UpdateSnapshot, cc:676-691, with the marker
+    /// ChooseMarkerRecursively selected (None when it chose none). Returns
+    /// true when ApplyPendingScrollMarker ran.
+    pub fn UpdateScrollMarkerSnapshot(&mut self, owner: usize, chosen: Option<usize>) -> bool {
+        let Some(data) = self.arena[owner].scroll_marker_group_data.as_mut() else {
+            return false;
+        };
+        if data.invalidation == DOMScrollMarkerInvalidation::NeedsFullUpdate {
+            if let Some(selected) = chosen {
+                // UpdateSnapshot avoids SetSelected here so that style is not
+                // dirtied right after layout.
+                data.MaybeSetPendingSelectedMarker(Some(selected), true);
+            }
+        }
+        if data.invalidation >= DOMScrollMarkerInvalidation::NeedsActiveMarkerUpdate {
+            self.ApplyPendingScrollMarker(owner);
+            return true;
+        }
+        false
+    }
+
+    /// ScrollMarkerGroupData::ApplyPendingScrollMarker, cc:339-422. The
+    /// tabs-mode column inactivity bits (lines 345-418) and the focus move
+    /// from a focused old marker (lines 359-364) belong to ::column /
+    /// focus owners that are not connected here.
+    fn ApplyPendingScrollMarker(&mut self, owner: usize) {
+        let data = self.arena[owner]
+            .scroll_marker_group_data
+            .as_mut()
+            .expect("ScrollMarkerGroupData owner required");
+        if data.invalidation == DOMScrollMarkerInvalidation::Clean {
+            return;
+        }
+        data.invalidation = DOMScrollMarkerInvalidation::Clean;
+        let old = data.selected;
+        let new = data.pending_selected.take();
+        data.selected = new;
+        data.apply_snap_alignment = false;
+        let focus_group = data.focus_group.clone();
+        use crate::style_state::ControlPseudoState;
+        let is_pseudo_marker = |document: &Self, marker: usize| {
+            document
+                .PseudoElementFacts(marker)
+                .is_some_and(|facts| facts.pseudo_id == PseudoId::kPseudoIdScrollMarker)
+        };
+        if let Some(old) = old {
+            if is_pseudo_marker(self, old) {
+                self.SetScrollMarkerSelected(old, false);
+            } else if self.Node(old).IsHTMLElement("a") {
+                self.ControlPseudoStateChanged(old, ControlPseudoState::TargetCurrent);
+            }
+        }
+        if let Some(new) = new {
+            if is_pseudo_marker(self, new) {
+                self.SetScrollMarkerSelected(new, true);
+            } else if self.Node(new).IsHTMLElement("a") {
+                self.ControlPseudoStateChanged(new, ControlPseudoState::TargetCurrent);
+            }
+        }
+        // CSSScrollMarkerTargetBeforeAfter (stable): every marker's
+        // :target-before / :target-after may have changed.
+        for marker in focus_group {
+            self.ControlPseudoStateChanged(marker, ControlPseudoState::TargetBefore);
+            self.ControlPseudoStateChanged(marker, ControlPseudoState::TargetAfter);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn axis(intended: f32) -> ScrollMarkerChooserAxis {
+        ScrollMarkerChooserAxis {
+            min_position: 0.0,
+            max_position: 1000.0,
+            scrollport_length: 400.0,
+            intended_position: intended,
+        }
+    }
+
+    #[test]
+    fn chooser_picks_the_last_reached_target() {
+        let candidates = [(1, Some(100.0)), (2, Some(500.0)), (3, Some(800.0))];
+        assert_eq!(ChooseScrollMarkers(axis(0.0), &candidates), vec![1]);
+        assert_eq!(ChooseScrollMarkers(axis(510.0), &candidates), vec![2]);
+        // An unreached target within half a scrollport that is closer wins.
+        assert_eq!(ChooseScrollMarkers(axis(780.0), &candidates), vec![3]);
+    }
+
+    #[test]
+    fn chooser_without_scroll_range_returns_every_candidate() {
+        let mut flat = axis(0.0);
+        flat.max_position = 0.0;
+        let candidates = [(1, Some(0.0)), (2, None)];
+        assert_eq!(ChooseScrollMarkers(flat, &candidates), vec![1, 2]);
     }
 }

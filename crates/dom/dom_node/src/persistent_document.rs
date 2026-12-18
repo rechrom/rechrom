@@ -654,6 +654,12 @@ pub struct DOMNode {
     edit_context: Option<Rc<dyn dom_values::focus::ElementEditContextFocus>>,
     display_lock_context: RefCell<Option<DisplayLockContext>>,
     scroll_marker_group_data: Option<Box<scroll_marker_group_data::ScrollMarkerGroupData>>,
+    // ScrollMarkerPseudoElement::scroll_marker_group_ /
+    // Element::GetScrollTargetGroupContainerData: the node owning the
+    // ScrollMarkerGroupData whose focus group holds this marker.
+    scroll_marker_group_owner: Option<usize>,
+    // ScrollMarkerPseudoElement::is_selected_.
+    scroll_marker_is_selected: bool,
     focusgroup: Option<Box<ElementFocusgroupData>>,
     overscroll: Option<Rc<RefCell<ElementOverscrollData>>>,
     // Element/NodeRareData undo-root membership, never a selection snapshot.
@@ -3241,6 +3247,8 @@ impl PersistentDocument {
             edit_context: None,
             display_lock_context: RefCell::new(None),
             scroll_marker_group_data: None,
+            scroll_marker_group_owner: None,
+            scroll_marker_is_selected: false,
             focusgroup: None,
             overscroll: None,
             has_undo_stack: std::cell::Cell::new(false),
