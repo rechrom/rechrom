@@ -89,13 +89,18 @@ pub(crate) fn CreateLayoutObject(
             if !control.is_null() {
                 return control;
             }
-            // HTMLSelectElement::CreateLayoutObject: a menu-list select is a
-            // LayoutFlexibleBox (html_select_element.cc).
-            if live.is_some_and(|node| {
-                node.IsHTMLElement("select")
-                    && node.GetDocument().SelectUsesMenuList(node.Index())
-            }) {
-                return require(factories.flex, "flex");
+            // HTMLSelectElement::CreateLayoutObject (html_select_element.cc:
+            // 511-528): a customizable (base-appearance) select takes its
+            // style's object; otherwise a menu-list select is a
+            // LayoutFlexibleBox and a list box a LayoutBlockFlow, whatever
+            // its display.
+            if let Some(select) = live.filter(|node| node.IsHTMLElement("select")) {
+                if !select.SupportsBaseAppearance(style.EffectiveAppearance()) {
+                    if select.UsesMenuList() {
+                        return require(factories.flex, "flex");
+                    }
+                    return MakeGarbageCollected(LayoutBlockFlow::new(node)) as *mut LayoutObject;
+                }
             }
         }
         NodeKind::kFieldset => return require(factories.forms, "forms"),

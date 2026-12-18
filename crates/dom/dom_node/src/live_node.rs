@@ -884,6 +884,34 @@ impl<'a> LiveNode<'a> {
     pub fn IsMultipleSelect(self) -> bool {
         self.IsHTMLElement("select") && self.document.SelectIsMultiple(self.index)
     }
+    /// HTMLSelectElement::ListBoxSize (html_select_element.cc:211-217): the
+    /// size attribute when at least 1, else kDefaultListBoxSize (4).
+    pub fn SelectListBoxSize(self) -> u32 {
+        const K_DEFAULT_LIST_BOX_SIZE: u32 = 4;
+        let specified_size = if self.IsHTMLElement("select") {
+            self.document.SelectSize(self.index)
+        } else {
+            0
+        };
+        if specified_size >= 1 {
+            specified_size
+        } else {
+            K_DEFAULT_LIST_BOX_SIZE
+        }
+    }
+    /// HTMLSelectElement::GetListItems (html_select_element.h): the option,
+    /// optgroup and hr list items, in list order.
+    pub fn SelectListItems(self) -> Vec<LiveNode<'a>> {
+        if !self.IsHTMLElement("select") {
+            return Vec::new();
+        }
+        self.document
+            .SelectCollection(self.index)
+            .ListItemNodeIds()
+            .iter()
+            .filter_map(|&id| self.At(self.document.FindNodeById(id)))
+            .collect()
+    }
     /// HTMLSelectElement::length(): the option list's size.
     pub fn SelectLength(self) -> usize {
         if !self.IsHTMLElement("select") {

@@ -88,7 +88,6 @@ pub fn ControlIntrinsicInlineSize(box_: &LayoutBox) -> LayoutUnit {
 // cpp: layoutng_forms/control_intrinsic_size.cc:66-83
 pub fn ControlIntrinsicBlockSize(box_: &LayoutBox, children_have_geometry: bool) -> LayoutUnit {
     let _trace = browser_tracing::span("layout", "layout_algo_forms.IntrinsicBlockSize");
-    let _ = children_have_geometry;
     let appearance = box_.StyleRef().EffectiveAppearance();
     if appearance == AppearanceValue::kCheckbox || appearance == AppearanceValue::kRadio {
         return ThemePartIntrinsicSize(box_.StyleRef(), box_.ControlThemeForLayout(), appearance)
@@ -101,11 +100,15 @@ pub fn ControlIntrinsicBlockSize(box_: &LayoutBox, children_have_geometry: bool)
     let Some(node) = node else {
         return kIndefiniteSize;
     };
-    // DynamicTo<HTMLSelectElement>(GetNode()) (layout_box.cc:1325-1335). The
-    // list box branch stays with the caller's children-based sizing.
-    if node.UsesMenuList()
-        && !node.SupportsBaseAppearance(box_.StyleRef().EffectiveAppearance())
-    {
+    // DynamicTo<HTMLSelectElement>(GetNode()) (layout_box.cc:1324-1336).
+    if node.IsHTMLElement("select") && !node.SupportsBaseAppearance(appearance) {
+        if !node.UsesMenuList() {
+            if !children_have_geometry {
+                return kIndefiniteSize;
+            }
+            return ListBoxItemBlockSize(node, box_) * (node.SelectListBoxSize() as i32)
+                - box_.ComputeLogicalScrollbars().BlockSum();
+        }
         return MenuListIntrinsicBlockSize(node, box_);
     }
     if box_.IsTextField() {
@@ -258,6 +261,52 @@ pub fn MenuListIntrinsicInlineSize(select: LiveNode<'_>, box_: &LayoutBox) -> La
     let paddings = theme.PopupInternalPaddingStart(style)
         + theme.PopupInternalPaddingEnd(style, MenuListThemeMetrics(box_));
     LayoutUnit::from_f32(max_option_width.ceil()) + LayoutUnit::from_signed(paddings)
+}
+
+// Source: core/layout/layout_box.cc:317-325 ListBoxDefaultItemHeight.
+fn ListBoxDefaultItemHeight(box_: &LayoutBox) -> LayoutUnit {
+    const K_DEFAULT_PADDING_BOTTOM: i32 = 1;
+    let font_data = unsafe { &*box_.StyleRef().GetFont() }.PrimaryFont();
+    if font_data.is_null() {
+        return LayoutUnit::default();
+    }
+    LayoutUnit::from_signed(
+        unsafe { &*font_data }.GetFontMetrics().Height() + K_DEFAULT_PADDING_BOTTOM,
+    )
+}
+
+// Source: core/layout/layout_box.cc:327-351 ListBoxItemBlockSize: the
+// tallest list item's laid-out box (the options laid out as the list box's
+// own block children this pass).
+fn ListBoxItemBlockSize(select: LiveNode<'_>, box_: &LayoutBox) -> LayoutUnit {
+    let items = select.SelectListItems();
+    if items.is_empty() || box_.ShouldApplySizeContainment() {
+        return ListBoxDefaultItemHeight(box_);
+    }
+    let horizontal = box_.StyleRef().IsHorizontalWritingMode();
+    let mut max_block_size = LayoutUnit::default();
+    for element in items {
+        // `element = &optgroup->OptGroupLabelElement()`: Rechrom's optgroup
+        // has no UA-shadow label element yet, so its row takes the default
+        // item height below, as an unlaid-out item does.
+        let layout_box = if element.IsHTMLElement("optgroup") {
+            std::ptr::null_mut()
+        } else {
+            ElementLayoutBox(Some(element))
+        };
+        let item_block_size = if !layout_box.is_null() {
+            let size = unsafe { &*layout_box }.StitchedSize();
+            if horizontal {
+                size.height
+            } else {
+                size.width
+            }
+        } else {
+            ListBoxDefaultItemHeight(box_)
+        };
+        max_block_size = max_block_size.max(item_block_size);
+    }
+    max_block_size
 }
 
 // Source: core/layout/layout_box.cc:384-402 MenuListIntrinsicBlockSize.

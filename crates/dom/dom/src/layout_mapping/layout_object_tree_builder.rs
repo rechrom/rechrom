@@ -18,11 +18,6 @@ unsafe extern "C" {
         end: *mut *mut std::ffi::c_char,
         base: std::ffi::c_int,
     ) -> std::ffi::c_long;
-    fn strtoul(
-        begin: *const std::ffi::c_char,
-        end: *mut *mut std::ffi::c_char,
-        base: std::ffi::c_int,
-    ) -> std::ffi::c_ulong;
 }
 
 // cpp: dom_to_layout/layout_object_tree_builder.cc:26-30
@@ -110,28 +105,6 @@ pub(super) fn attribute_integer(element: &DOMNode, name: &str) -> Option<i32> {
         .then_some(number as i32)
 }
 
-// cpp: dom_to_layout/layout_object_tree_builder.cc:78-89
-pub(super) fn positive_attribute_integer(
-    element: &DOMNode,
-    name: &str,
-    fallback: u32,
-) -> u32 {
-    let Some(value) = attribute(element, name) else {
-        return fallback;
-    };
-    if value.is_empty() {
-        return fallback;
-    }
-    let bytes = c_string_bytes(value);
-    let begin = bytes.as_ptr().cast::<std::ffi::c_char>();
-    let mut end = std::ptr::null_mut();
-    let number = unsafe { strtoul(begin, &mut end, 10) };
-    let consumed = unsafe { end.offset_from(begin) } as usize;
-    if consumed == 0 || bytes[consumed] != 0 || number == 0 || number > 0x7fff_ffff {
-        return fallback;
-    }
-    number as u32
-}
 
 // cpp: dom_to_layout/layout_object_tree_builder.cc:91-100
 pub(super) fn finite_attribute_number(element: &DOMNode, name: &str) -> Option<f64> {

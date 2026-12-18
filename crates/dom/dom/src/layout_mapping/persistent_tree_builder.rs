@@ -1242,17 +1242,13 @@ fn AppendSelectedChildren<'a>(
         let file = document.InputType(child) == Some(DOMInputType::kFile);
         let select = node.IsHTMLElement("select");
         let menu = select && document.SelectUsesMenuList(child);
-        let select_list = select && !menu;
-        let adjusted_style = if (range || select_list) && source_style.Height().IsAuto() {
+        // A list-box select keeps its element's own ComputedStyle: its auto
+        // block size is LayoutBox::DefaultIntrinsicContentBlockSize's
+        // ListBoxItemBlockSize * ListBoxSize (layout_box.cc:1324-1336), from
+        // its laid-out options, never a fixed height on a copied style.
+        let adjusted_style = if range && source_style.Height().IsAuto() {
             let mut builder = ComputedStyleBuilder::from_style(source_style);
-            let height = if range {
-                16.0
-            } else {
-                positive_attribute_integer(node, "size", 4) as f32
-                    * source_style.ComputedLineHeight()
-                    + 2.0
-            };
-            builder.SetHeight(&foundation::Length::Fixed(height));
+            builder.SetHeight(&foundation::Length::Fixed(16.0));
             builder.TakeStyle()
         } else {
             std::ptr::null_mut()
