@@ -789,7 +789,13 @@ swap/present are host responsibilities.
   through the facade. File API values and native Intersection/Resize
   Observer mechanisms are dependency-root packages under `crates/script/webapi/`;
   DOM, Layout, Interaction and the facade may depend on their narrow values
-  without depending on the `webapi` facade. The script-free context engines
+  without depending on the `webapi` facade. Dedicated workers
+  (core/workers) live in `webapi_fetch::workers`: the Worker object over
+  the Window store, and a worker thread with its own runtime and
+  DedicatedWorkerGlobalScope host. The Page injects the thread, runtime
+  and transport factory (`WorkerThreadHost`, `PageThreads::workers`); only
+  owned values (serialized messages, URLs, error records) cross threads.
+  The script-free context engines
   `canvas` (`crates/graphics/canvas/`) and GPU (`crates/graphics/gpu/`) are side engines below
   the areas.
 - **GPU engines** (`crates/graphics/gpu/`, see its README): `webgl` (Blink
