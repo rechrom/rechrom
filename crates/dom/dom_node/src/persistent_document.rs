@@ -107,6 +107,7 @@ pub use html_select_owner::{DOMSelectSourceFeatures, DOMSelectUAPartKind};
 mod html_details_owner;
 mod declarative_shadow_root;
 pub use declarative_shadow_root::DeclarativeShadowRootAllowState;
+mod cross_document_adoption;
 mod popup_top_layer;
 use editing_node::DOMNodeClass;
 pub use editing_node::CanStartSelectionOverride;
