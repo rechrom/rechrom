@@ -348,6 +348,14 @@
       "counts": {},
       "run": "r19@2026-12-18T02:59:40"
     },
+    "fx-scroll_markers": {
+      "crash": 0,
+      "hang": 0,
+      "panic": 0,
+      "total": 0,
+      "counts": {},
+      "run": "r22b@2026-12-18T15:27:21"
+    },
     "fx-scrollers": {
       "crash": 0,
       "hang": 0,
@@ -374,14 +382,14 @@
       "crash": 0,
       "hang": 0,
       "panic": 0,
-      "total": 8,
+      "total": 6,
       "counts": {
-        "target": 3,
-        "focus": 3,
+        "target": 2,
+        "focus": 2,
         "value": 1,
         "visual": 1
       },
-      "run": "r21@2026-12-18T10:02:14"
+      "run": "r22b@2026-12-18T15:09:06"
     },
     "fx-transforms": {
       "crash": 0,
@@ -397,13 +405,12 @@
       "crash": 0,
       "hang": 0,
       "panic": 0,
-      "total": 4,
+      "total": 2,
       "counts": {
-        "event-seq": 2,
-        "focus": 1,
-        "scroll": 1
+        "event-seq": 1,
+        "focus": 1
       },
-      "run": "fx17@2026-12-17T20:33:15"
+      "run": "r22b@2026-12-18T15:26:31"
     },
     "headlessui-menu": {
       "crash": 1,
