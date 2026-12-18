@@ -361,21 +361,40 @@ impl PersistentDocument {
             .is_some_and(|data| data.selected_is_pinned)
     }
 
-    /// LocalFrame::UpdatePostLayoutSnapshotClients for the scroll-marker
-    /// clients (ScrollMarkerGroupData::UpdateSnapshot, scroll_marker_group_
-    /// data.cc:676-691) over Layout's resident geometry. Returns true when a
-    /// group applied a pending marker, which can dirty style
-    /// (:target-current / :target-before / :target-after): the lifecycle
-    /// runs style and layout again (LocalFrameView::
-    /// RunSnapshotPostLayoutStateSteps, local_frame_view.cc:2668-2700).
-    pub fn UpdateScrollMarkerSnapshots(&mut self, layout: &dyn ScrollMarkerLayout) -> bool {
+    /// The reading half of LocalFrame::UpdatePostLayoutSnapshotClients for
+    /// the scroll-marker clients: ScrollMarkerGroupData::UpdateSnapshot's
+    /// ChooseMarkerRecursively (scroll_marker_group_data.cc:676-685) for each
+    /// group that needs a full update, over Layout's resident geometry while
+    /// the Document is leased to Layout. Returns (group, chosen marker).
+    pub fn ChooseScrollMarkerSnapshots(
+        &self,
+        layout: &dyn ScrollMarkerLayout,
+    ) -> Vec<(usize, Option<usize>)> {
+        self.ScrollMarkerGroupOwners()
+            .into_iter()
+            .map(|group| {
+                let chosen = self
+                    .ScrollMarkerSnapshotNeedsChoice(group)
+                    .then(|| self.ChooseMarkerRecursively(group, layout))
+                    .flatten();
+                (group, chosen)
+            })
+            .collect()
+    }
+
+    /// The writing half: ScrollMarkerGroupData::UpdateSnapshot's
+    /// MaybeSetPendingSelectedMarker and ApplyPendingScrollMarker per group
+    /// (cc:686-691). Returns true when a group applied a pending marker,
+    /// which can dirty style (:target-current / :target-before /
+    /// :target-after): the lifecycle runs style and layout again
+    /// (LocalFrameView::RunSnapshotPostLayoutStateSteps,
+    /// local_frame_view.cc:2668-2700).
+    pub fn ApplyScrollMarkerSnapshots(&mut self, choices: Vec<(usize, Option<usize>)>) -> bool {
         let mut applied = false;
-        for group in self.ScrollMarkerGroupOwners() {
-            let chosen = if self.ScrollMarkerSnapshotNeedsChoice(group) {
-                self.ChooseMarkerRecursively(group, layout)
-            } else {
-                None
-            };
+        for (group, chosen) in choices {
+            if self.arena[group].scroll_marker_group_data.is_none() {
+                continue;
+            }
             applied |= self.UpdateScrollMarkerSnapshot(group, chosen);
         }
         applied

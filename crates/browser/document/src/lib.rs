@@ -297,12 +297,41 @@ impl DocumentEngine {
         offset: Offset,
         _scroll_type: ScrollType,
     ) -> LifecycleInvalidation {
+        // ScrollableArea::SetScrollOffsetInternal (scrollable_area.cc:
+        // 318-326): a scroll that is not a scroll marker's targeted scroll
+        // stops the group pinning its activated marker.
+        self.UnPinScrollMarkerGroup(target_node_id);
         if !self.DidScroll(target_node_id, before, offset) {
             return LifecycleInvalidation::NONE;
         }
         self.compositor_scroll_updates.set(false);
         self.QueueScrollUpdate(target_node_id, before);
+        // scrollable_area.cc:406: UpdateScrollMarkers after the offset moved.
+        self.UpdateScrollMarkers(target_node_id);
         LifecycleInvalidation::SCROLL_OFFSET
+    }
+
+    /// ScrollMarkerGroupPseudoElement::UnPinSelectedMarker of the scroller's
+    /// group (scroll_marker_group_pseudo_element.cc:161-163).
+    fn UnPinScrollMarkerGroup(&self, target_node_id: u64) {
+        let mut dom = self.dom.borrow_mut();
+        let document = dom.GetDocumentMut();
+        if document.HasScrollMarkerGroups() {
+            document.UnPinScrollMarkerGroupForScroller(target_node_id);
+        }
+    }
+
+    /// ScrollableArea::UpdateScrollMarkers (scrollable_area.cc:264,406,573 ->
+    /// PaintLayerScrollableArea::UpdateScrollMarkers, paint_layer_scrollable_
+    /// area.cc:3662-3670) for a scroller whose resident area moved: its
+    /// group chooses its selected marker again at the next post-layout
+    /// snapshot. The area moved, so its box exists and scrolls.
+    fn UpdateScrollMarkers(&self, target_node_id: u64) {
+        let mut dom = self.dom.borrow_mut();
+        let document = dom.GetDocumentMut();
+        if document.HasScrollMarkerGroups() {
+            document.UpdateScrollMarkersForScroller(target_node_id, true, true);
+        }
     }
 
     /// ScrollableArea::DidCompositorScroll (core/scroll/scrollable_area.cc)
@@ -316,7 +345,13 @@ impl DocumentEngine {
         before: Offset,
         offset: Offset,
     ) -> LifecycleInvalidation {
-        self.DidScroll(target_node_id, before, offset);
+        // ScrollableArea::DidCompositorScroll (scrollable_area.cc:1100-1116)
+        // sets the offset as a targeted scroll while the group's marker is
+        // pinned, so it never unpins; a moved offset updates the markers
+        // (SetScrollOffsetInternal, scrollable_area.cc:406).
+        if self.DidScroll(target_node_id, before, offset) {
+            self.UpdateScrollMarkers(target_node_id);
+        }
         self.QueueScrollUpdate(target_node_id, before);
         self.compositor_scroll_updates.set(true);
         LifecycleInvalidation::SCROLL_OFFSET

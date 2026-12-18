@@ -91,7 +91,10 @@ mod editing_node;
 mod pseudo_element_node;
 mod scroll_marker_group_data;
 pub use editing_mutation_facts::DocumentEditingMutation;
-pub use scroll_marker_group_data::{DOMScrollMarkerGroupState, DOMScrollMarkerInvalidation};
+pub use scroll_marker_group_data::{
+    DOMScrollMarkerGroupState, DOMScrollMarkerInvalidation, ScrollMarkerChooserAxis,
+    ScrollMarkerLayout, ScrollMarkerScrollerFacts,
+};
 mod spellcheck_node;
 pub use pseudo_element_node::DOMPseudoElementFacts;
 mod text_iterator_node;

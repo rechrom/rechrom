@@ -459,6 +459,15 @@ impl PageState {
                 // BeginMainFrame (MouseEventManager::MarkHoverStateDirty).
                 self.interaction_engine
                     .MayUpdateHoverWhenContentUnderMouseChanged(self.FrameTree().root);
+                // PaintLayerScrollableArea::UpdateAfterLayout ->
+                // UpdateScrollMarkers (paint_layer_scrollable_area.cc:1146):
+                // a laid-out scroller's group chooses again at the next
+                // post-layout snapshot.
+                let mut owner = doc.document.borrow_mut();
+                let document = owner.GetDocumentMut();
+                if document.HasScrollMarkerGroups() {
+                    document.UpdateScrollMarkersAfterLayout();
+                }
             }
             self.EnqueueFrameLayoutScrollEvents(doc);
             if !doc.style.borrow().Query().HasContainerQueries() {
@@ -613,6 +622,98 @@ impl PageState {
             self.UpdateFrameSubtreeStyleAndLayout(tree, &child, purpose)?;
         }
         Ok(())
+    }
+}
+
+// Kept: dom::persistent_document::ScrollMarkerLayout, the LayoutObject /
+// ScrollableArea reads of ScrollMarkerGroupData::ChooseMarkerRecursively
+// (scroll_marker_group_data.cc:83-125,450-614); impl here over the frame's
+// LayoutEngine, whose scroll view answers by node id.
+struct FrameScrollMarkerLayout<'a>(&'a layout::LayoutEngine);
+
+impl dom::persistent_document::ScrollMarkerLayout for FrameScrollMarkerLayout<'_> {
+    fn IsScrollContainer(&self, node_id: u64) -> bool {
+        self.0.Scroll().IsScrollContainer(node_id)
+    }
+    fn Scroller(&self, node_id: u64) -> Option<dom::persistent_document::ScrollMarkerScrollerFacts> {
+        use dom::persistent_document::{ScrollMarkerChooserAxis, ScrollMarkerScrollerFacts};
+        let scroller = self.0.Scroll().ScrollMarkerScroller(node_id)?;
+        let axis = |minimum: f64, maximum: f64, visible: f64, offset: f64| ScrollMarkerChooserAxis {
+            min_position: minimum as f32,
+            max_position: maximum as f32,
+            scrollport_length: visible as f32,
+            intended_position: offset as f32,
+        };
+        Some(ScrollMarkerScrollerFacts {
+            horizontal_writing_mode: scroller.horizontal_writing_mode,
+            x: axis(
+                scroller.minimum.x,
+                scroller.maximum.x,
+                scroller.visible_width,
+                scroller.offset.x,
+            ),
+            y: axis(
+                scroller.minimum.y,
+                scroller.maximum.y,
+                scroller.visible_height,
+                scroller.offset.y,
+            ),
+        })
+    }
+    fn ScrollTargetOffset(&self, scroller_id: u64, target_id: u64) -> Option<(f64, f64)> {
+        self.0
+            .Scroll()
+            .ScrollMarkerTargetOffset(scroller_id, target_id)
+            .map(|offset| (offset.x, offset.y))
+    }
+}
+
+impl PageState {
+    /// LocalFrame::UpdatePostLayoutSnapshotClients for `doc`'s scroll-marker
+    /// groups (ScrollMarkerGroupData::UpdateSnapshot, scroll_marker_group_
+    /// data.cc:676-691): choose over the resident layout while the Document
+    /// is leased to Layout, then apply the pending markers. Returns whether a
+    /// group applied one, so style and layout run again
+    /// (LocalFrameView::RunSnapshotPostLayoutStateSteps, local_frame_view.cc:
+    /// 2668-2700).
+    pub(crate) fn UpdateFrameScrollMarkerSnapshots(&self, doc: &FrameDocument) -> bool {
+        if !doc.document.borrow().GetDocument().HasScrollMarkerGroups() {
+            return false;
+        }
+        let _trace = browser_tracing::span("lifecycle", "Page.UpdateScrollMarkerSnapshots");
+        let choices = {
+            let _document_lease = LeaseLayoutDocument(&doc.document);
+            let owner = doc.document.borrow();
+            let layout = doc.layout.borrow();
+            owner
+                .GetDocument()
+                .ChooseScrollMarkerSnapshots(&FrameScrollMarkerLayout(&layout))
+        };
+        doc.document
+            .borrow_mut()
+            .GetDocumentMut()
+            .ApplyScrollMarkerSnapshots(choices)
+    }
+
+    /// LocalFrameView::RunSnapshotPostLayoutStateSteps' scroll-marker
+    /// clients over every frame (ForAllNonThrottledLocalFrameViews,
+    /// local_frame_view.cc:2693-2699). Returns whether the lifecycle must
+    /// repeat style and layout.
+    pub(crate) fn RunScrollMarkerSnapshotSteps(&self) -> bool {
+        let mut re_run_lifecycles = false;
+        for frame in self.FrameTree().FramesInTreeOrder() {
+            let Some(doc) = frame.CurrentDocument() else {
+                continue;
+            };
+            if !frame.IsLocalRoot() && doc.view.ShouldSkipLifecycle(&doc) {
+                continue;
+            }
+            if doc.layout.borrow().GetLayoutResult().is_none() {
+                continue;
+            }
+            re_run_lifecycles |= self.UpdateFrameScrollMarkerSnapshots(&doc);
+        }
+        re_run_lifecycles
     }
 }
 
