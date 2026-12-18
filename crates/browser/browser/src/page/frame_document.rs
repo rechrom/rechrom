@@ -254,6 +254,12 @@ impl FrameDocument {
         for (element, position) in updates {
             page.widget.layer_tree.DirectlySetScrollOffset(element, position);
         }
+        // PaintLayerScrollableArea::UpdateScrollOffset also marks the local
+        // root's hover state dirty for every offset change (the content under
+        // a still mouse moved): MouseEventManager::MarkHoverStateDirty, read
+        // at the next BeginMainFrame's RecomputeMouseHoverStateIfNeeded.
+        page.interaction_engine
+            .MayUpdateHoverWhenContentUnderMouseChanged(page.FrameTree().root);
     }
 }
 
