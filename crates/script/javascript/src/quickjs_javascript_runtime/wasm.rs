@@ -1,0 +1,839 @@
+//! The WebAssembly JavaScript API (WebAssembly JS API spec; V8
+//! v8/src/wasm/wasm-js.cc) on QuickJS, over the realm's `wasm_engine`.
+//!
+//! V8 installs the `WebAssembly` namespace on every context
+//! (WasmJs::Install); each realm here gets it at creation, before author
+//! code, as the ECMA-402 surface is installed. The interface objects are
+//! JavaScript (`wasm.js`, the wasm-js.cc constructors and methods with
+//! their argument checks and messages); this module is the native half
+//! they call: compilation, instantiation, the ToWebAssemblyValue /
+//! ToJSValue conversions, exported functions (WasmExportedFunction, the
+//! js-to-wasm wrapper), imported JavaScript functions (the wasm-to-js
+//! wrapper, `WasmHostImports`) and the memory buffers aliasing linear
+//! memory (WasmMemoryObject::array_buffer).
+use super::adapter::*;
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    rc::{Rc, Weak},
+};
+use wasm_engine::{
+    FuncHandle, GlobalHandle, InstantiateError, MemoryHandle, ModuleHandle, TableHandle,
+    WasmCallError, WasmEngine, WasmExtern, WasmExternType, WasmHostAbort, WasmHostImports,
+    WasmTrap, WasmValType, WasmValue,
+};
+
+/// wasm-js.cc / wasm-objects.cc kTypeIncompatibility wording
+/// (MessageTemplate::kWasmTrapJSTypeError).
+const TYPE_INCOMPATIBLE: &str = "type incompatibility when transforming from/to JS";
+
+/// The error constructors and helpers `wasm.js` hands over first
+/// (`setErrors`).
+#[derive(Clone, Copy)]
+enum Intrinsic {
+    CompileError = 0,
+    LinkError = 1,
+    RuntimeError = 2,
+    /// `v => [...v]` for multi-value results (the spec's
+    /// IterableToList(GetIterator(ret))).
+    ToList = 3,
+}
+
+struct WasmRealm {
+    /// The realm itself, for the exported functions it creates.
+    this: Weak<WasmRealm>,
+    engine: WasmEngine,
+    context: WeakContext,
+    intrinsics: RefCell<Vec<Value>>,
+    /// Imported JavaScript callables, by `NewHostFunc` import id.
+    imports: RefCell<Vec<Value>>,
+    /// Host values carried by externref, by id (V8 keeps the JS object
+    /// itself in the reference slot; wasmi keeps the id).
+    externrefs: RefCell<Vec<Value>>,
+    externref_ids: RefCell<HashMap<(usize, usize), u64>>,
+    /// One JS function per engine function (WasmInternalFunction's
+    /// external), and the way back.
+    functions: RefCell<HashMap<u32, JsObject>>,
+    function_handles: RefCell<HashMap<(usize, usize), u32>>,
+    /// Each memory's current buffer and the bytes it aliases.
+    buffers: RefCell<HashMap<u32, (usize, usize, Value)>>,
+    /// The exception an imported function threw, rethrown where the Wasm
+    /// call returns to JavaScript.
+    pending: RefCell<Option<Value>>,
+}
+
+pub(super) fn install(ctx: &mut Context) -> JsResult<()> {
+    let realm = Rc::new_cyclic(|this| WasmRealm {
+        this: this.clone(),
+        engine: WasmEngine::new(),
+        context: ctx.Downgrade(),
+        intrinsics: RefCell::new(Vec::new()),
+        imports: RefCell::new(Vec::new()),
+        // Id 0 is undefined, the externref default.
+        externrefs: RefCell::new(vec![Value::Undefined]),
+        externref_ids: RefCell::new(HashMap::new()),
+        functions: RefCell::new(HashMap::new()),
+        function_handles: RefCell::new(HashMap::new()),
+        buffers: RefCell::new(HashMap::new()),
+        pending: RefCell::new(None),
+    });
+    let host: Weak<WasmRealm> = Rc::downgrade(&realm);
+    realm.engine.SetHost(host);
+    let native = ctx.new_object();
+    for (name, op, length) in OPERATIONS {
+        let function = ctx.new_host_function(
+            Rc::new(Service {
+                realm: realm.clone(),
+                op: *op,
+            }),
+            Vec::new(),
+            name,
+            *length,
+        );
+        ctx.define_value(&native, name, Value::Object(function), PropFlags::C_W);
+    }
+    let factory = ctx.eval(include_str!("wasm.js"))?;
+    ctx.call(factory, Value::Undefined, &[Value::Object(native)])?;
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+enum Op {
+    SetIntrinsics,
+    Validate,
+    Compile,
+    Imports,
+    Exports,
+    CustomSections,
+    Instantiate,
+    InstanceExports,
+    MemoryNew,
+    MemoryBuffer,
+    MemoryGrow,
+    TableNew,
+    TableLength,
+    TableGet,
+    TableSet,
+    TableGrow,
+    GlobalNew,
+    GlobalGet,
+    GlobalSet,
+}
+
+const OPERATIONS: &[(&str, Op, u32)] = &[
+    ("setIntrinsics", Op::SetIntrinsics, 4),
+    ("validate", Op::Validate, 1),
+    ("compile", Op::Compile, 1),
+    ("imports", Op::Imports, 1),
+    ("exports", Op::Exports, 1),
+    ("customSections", Op::CustomSections, 2),
+    ("instantiate", Op::Instantiate, 3),
+    ("instanceExports", Op::InstanceExports, 1),
+    ("memoryNew", Op::MemoryNew, 2),
+    ("memoryBuffer", Op::MemoryBuffer, 1),
+    ("memoryGrow", Op::MemoryGrow, 2),
+    ("tableNew", Op::TableNew, 5),
+    ("tableLength", Op::TableLength, 1),
+    ("tableGet", Op::TableGet, 2),
+    ("tableSet", Op::TableSet, 4),
+    ("tableGrow", Op::TableGrow, 4),
+    ("globalNew", Op::GlobalNew, 4),
+    ("globalGet", Op::GlobalGet, 1),
+    ("globalSet", Op::GlobalSet, 2),
+];
+
+struct Service {
+    realm: Rc<WasmRealm>,
+    op: Op,
+}
+
+fn handle(value: &Value) -> u32 {
+    value.as_f64().map_or(u32::MAX, |n| n as u32)
+}
+
+fn string(ctx: &mut Context, text: &str) -> Value {
+    Value::Str(ctx.intern(text))
+}
+
+fn array(ctx: &mut Context, values: Vec<Value>) -> JsResult<Value> {
+    let array = ctx.try_new_array()?;
+    for (index, value) in values.into_iter().enumerate() {
+        ctx.define_own(
+            &array,
+            PropKey::Index(index as u32),
+            Property::data(value, PropFlags::C_W_E),
+        );
+    }
+    Ok(Value::Object(array))
+}
+
+fn element(ctx: &mut Context, list: &Value, index: u32) -> JsResult<Value> {
+    ctx.get_property(list, &PropKey::Index(index))
+}
+
+fn value_type(ctx: &mut Context, value: &Value) -> JsResult<WasmValType> {
+    Ok(match ctx.to_rust_string(value)?.as_str() {
+        "i32" => WasmValType::I32,
+        "i64" => WasmValType::I64,
+        "f32" => WasmValType::F32,
+        "f64" => WasmValType::F64,
+        "externref" => WasmValType::ExternRef,
+        "anyfunc" | "funcref" => WasmValType::FuncRef,
+        _ => return Err(ctx.type_error("invalid WebAssembly value type")),
+    })
+}
+
+/// V8's trap messages (message-template.h kWasmTrap*).
+fn trap_message(trap: &WasmTrap) -> &str {
+    match trap {
+        WasmTrap::Unreachable => "unreachable",
+        WasmTrap::MemoryOutOfBounds => "memory access out of bounds",
+        WasmTrap::TableOutOfBounds => "table index is out of bounds",
+        WasmTrap::NullFunction | WasmTrap::SignatureMismatch => {
+            "null function or function signature mismatch"
+        }
+        WasmTrap::DivisionByZero => "divide by zero",
+        WasmTrap::DivisionUnrepresentable => "divide result unrepresentable",
+        WasmTrap::FloatUnrepresentable => "float unrepresentable in integer range",
+        WasmTrap::StackOverflow => "Maximum call stack size exceeded",
+        WasmTrap::Other(message) => message,
+    }
+}
+
+impl WasmRealm {
+    fn intrinsic(&self, which: Intrinsic) -> Option<Value> {
+        self.intrinsics.borrow().get(which as usize).cloned()
+    }
+
+    /// A new CompileError / LinkError / RuntimeError (wasm-js.cc
+    /// ErrorThrower's constructors).
+    fn error(&self, ctx: &mut Context, which: Intrinsic, message: &str) -> Value {
+        let message = string(ctx, message);
+        match self.intrinsic(which) {
+            Some(constructor) => ctx
+                .construct(&constructor, &constructor, &[message])
+                .unwrap_or_else(|exception| exception),
+            None => ctx.make_plain_error("WebAssembly error"),
+        }
+    }
+
+    /// The exception a Wasm call that ended abruptly throws: the imported
+    /// function's own exception, RangeError for stack exhaustion (V8's
+    /// StackOverflow), RuntimeError for every other trap.
+    fn call_error(&self, ctx: &mut Context, error: WasmCallError) -> Value {
+        match error {
+            WasmCallError::Host => match self.pending.borrow_mut().take() {
+                Some(exception) => exception,
+                None => self.error(ctx, Intrinsic::RuntimeError, "imported function failed"),
+            },
+            WasmCallError::Trap(WasmTrap::StackOverflow) => {
+                ctx.range_error(trap_message(&WasmTrap::StackOverflow))
+            }
+            WasmCallError::Trap(trap) => self.error(ctx, Intrinsic::RuntimeError, trap_message(&trap)),
+        }
+    }
+
+    // --- Values -----------------------------------------------------------
+
+    fn externref(&self, value: &Value) -> u64 {
+        if matches!(value, Value::Undefined) {
+            return 0;
+        }
+        let identity = value.as_object().map(JsObject::identity);
+        if let Some(identity) = identity {
+            if let Some(&id) = self.externref_ids.borrow().get(&identity) {
+                return id;
+            }
+        }
+        let mut values = self.externrefs.borrow_mut();
+        let id = values.len() as u64;
+        values.push(value.clone());
+        if let Some(identity) = identity {
+            self.externref_ids.borrow_mut().insert(identity, id);
+        }
+        id
+    }
+
+    /// DefaultValue(type): undefined for externref (V8
+    /// WasmTableObject / WasmGlobalObject defaults), null for funcref.
+    fn default_value(&self, ty: WasmValType) -> WasmValue {
+        match ty {
+            WasmValType::ExternRef => WasmValue::ExternRef(Some(self.externref(&Value::Undefined))),
+            other => WasmValue::Zero(other),
+        }
+    }
+
+    fn function_handle(&self, value: &Value) -> Option<FuncHandle> {
+        let object = value.as_object()?;
+        self.function_handles
+            .borrow()
+            .get(&object.identity())
+            .map(|&handle| FuncHandle(handle))
+    }
+
+    /// ToWebAssemblyValue (JS API 4.4).
+    fn to_wasm(&self, ctx: &mut Context, value: &Value, ty: WasmValType) -> JsResult<WasmValue> {
+        Ok(match ty {
+            WasmValType::I32 => WasmValue::I32(ctx.to_int32(value)?),
+            WasmValType::I64 => WasmValue::I64(ctx.to_bigint64(value)?),
+            WasmValType::F32 => WasmValue::F32(ctx.to_number(value)? as f32),
+            WasmValType::F64 => WasmValue::F64(ctx.to_number(value)?),
+            WasmValType::V128 => return Err(ctx.type_error(TYPE_INCOMPATIBLE)),
+            WasmValType::ExternRef => {
+                WasmValue::ExternRef((!value.is_null()).then(|| self.externref(value)))
+            }
+            WasmValType::FuncRef => {
+                if value.is_null() {
+                    WasmValue::FuncRef(None)
+                } else {
+                    match self.function_handle(value) {
+                        Some(handle) => WasmValue::FuncRef(Some(handle)),
+                        None => return Err(ctx.type_error(TYPE_INCOMPATIBLE)),
+                    }
+                }
+            }
+        })
+    }
+
+    /// ToJSValue (JS API 4.4).
+    fn to_js(&self, ctx: &mut Context, value: &WasmValue) -> JsResult<Value> {
+        Ok(match *value {
+            WasmValue::I32(v) => Value::Int(v),
+            WasmValue::I64(v) => ctx.new_bigint64(v)?,
+            WasmValue::F32(v) => Value::number(f64::from(v)),
+            WasmValue::F64(v) => Value::number(v),
+            WasmValue::V128 => return Err(ctx.type_error(TYPE_INCOMPATIBLE)),
+            WasmValue::ExternRef(None) | WasmValue::FuncRef(None) => Value::Null,
+            WasmValue::ExternRef(Some(id)) => self
+                .externrefs
+                .borrow()
+                .get(id as usize)
+                .cloned()
+                .unwrap_or(Value::Undefined),
+            WasmValue::FuncRef(Some(handle)) => Value::Object(self.function_object(ctx, handle)?),
+        })
+    }
+
+    /// The exported function object of `handle`, created once (JS API
+    /// "a new Exported Function"; wasm-objects.cc
+    /// WasmInternalFunction::GetOrCreateExternal). Its name is the function
+    /// handle as V8 names it by function index.
+    fn function_object(&self, ctx: &mut Context, handle: FuncHandle) -> JsResult<JsObject> {
+        if let Some(object) = self.functions.borrow().get(&handle.0) {
+            return Ok(object.clone());
+        }
+        let ty = self
+            .engine
+            .FuncType(handle)
+            .ok_or_else(|| ctx.type_error("invalid WebAssembly function"))?;
+        let realm = self
+            .this
+            .upgrade()
+            .ok_or_else(|| ctx.type_error("WebAssembly realm is gone"))?;
+        let object = ctx.new_host_function(
+            Rc::new(ExportedFunction {
+                realm,
+                func: handle,
+            }),
+            Vec::new(),
+            &handle.0.to_string(),
+            ty.params.len() as u32,
+        );
+        self.functions.borrow_mut().insert(handle.0, object.clone());
+        self.function_handles.borrow_mut().insert(object.identity(), handle.0);
+        Ok(object)
+    }
+
+    // --- Memory buffers ---------------------------------------------------
+
+    /// Detaches every buffer whose memory moved or changed size since it
+    /// was created: a grow from WebAssembly (memory.grow) refreshes the
+    /// memory's buffer before JavaScript can observe it (JS API "refresh
+    /// the memory buffer"; V8 WasmMemoryObject::Grow detaches the old
+    /// buffer).
+    fn refresh_buffers(&self, ctx: &mut Context) {
+        let stale: Vec<(u32, Value)> = self
+            .buffers
+            .borrow()
+            .iter()
+            .filter(|(memory, (data, length, _))| {
+                self.engine.MemoryBytes(MemoryHandle(**memory)).map(|(p, l)| (p as usize, l))
+                    != Some((*data, *length))
+            })
+            .map(|(memory, (_, _, buffer))| (*memory, buffer.clone()))
+            .collect();
+        for (memory, buffer) in stale {
+            self.buffers.borrow_mut().remove(&memory);
+            ctx.detach_array_buffer(&buffer);
+        }
+    }
+
+    fn detach_buffer(&self, ctx: &mut Context, memory: MemoryHandle) {
+        let buffer = self.buffers.borrow_mut().remove(&memory.0);
+        if let Some((_, _, buffer)) = buffer {
+            ctx.detach_array_buffer(&buffer);
+        }
+    }
+
+    /// Memory.prototype.buffer: one ArrayBuffer aliasing the linear memory
+    /// until the memory grows (WasmMemoryObject::array_buffer).
+    fn memory_buffer(&self, ctx: &mut Context, memory: MemoryHandle) -> JsResult<Value> {
+        self.refresh_buffers(ctx);
+        if let Some((_, _, buffer)) = self.buffers.borrow().get(&memory.0) {
+            return Ok(buffer.clone());
+        }
+        let (data, length) = self
+            .engine
+            .MemoryBytes(memory)
+            .ok_or_else(|| ctx.type_error("invalid WebAssembly.Memory"))?;
+        // SAFETY: the engine keeps these bytes until the memory grows, and
+        // every grow detaches this buffer (`refresh_buffers` after each
+        // Wasm call, `detach_buffer` after Memory.grow) before JavaScript
+        // runs again; the engine outlives the realm's script.
+        let buffer = unsafe { ctx.new_external_array_buffer(data, length)? };
+        self.buffers
+            .borrow_mut()
+            .insert(memory.0, (data as usize, length, buffer.clone()));
+        Ok(buffer)
+    }
+
+    // --- Instantiation ----------------------------------------------------
+
+    /// Instantiates with the imports `wasm.js` read ("read the imports"):
+    /// `[0, handle]` for a WebAssembly object, `[1, value]` for a callable
+    /// or a global's number / BigInt / reference value.
+    fn instantiate(
+        &self,
+        ctx: &mut Context,
+        module: ModuleHandle,
+        entries: &Value,
+        api: &str,
+    ) -> JsResult<Value> {
+        let imports = self.engine.ModuleImports(module);
+        let mut resolved = Vec::with_capacity(imports.len());
+        for (index, import) in imports.iter().enumerate() {
+            let entry = element(ctx, entries, index as u32)?;
+            let tag = element(ctx, &entry, 0)?;
+            let payload = element(ctx, &entry, 1)?;
+            let by_handle = tag.as_f64() == Some(0.0);
+            let link_error = |realm: &Self, ctx: &mut Context, what: &str| {
+                let message = format!(
+                    "{api}: Import #{index} \"{}\" \"{}\": {what}",
+                    import.module, import.name
+                );
+                realm.error(ctx, Intrinsic::LinkError, &message)
+            };
+            resolved.push(match &import.ty {
+                WasmExternType::Func(ty) => {
+                    if !ctx.is_callable(&payload) {
+                        return Err(link_error(self, ctx, "function import requires a callable"));
+                    }
+                    match self.function_handle(&payload) {
+                        Some(func) => WasmExtern::Func(func),
+                        None => {
+                            let id = {
+                                let mut callables = self.imports.borrow_mut();
+                                callables.push(payload.clone());
+                                callables.len() as u32 - 1
+                            };
+                            WasmExtern::Func(self.engine.NewHostFunc(ty, id))
+                        }
+                    }
+                }
+                WasmExternType::Memory { .. } if by_handle => {
+                    WasmExtern::Memory(MemoryHandle(handle(&payload)))
+                }
+                WasmExternType::Table { .. } if by_handle => {
+                    WasmExtern::Table(TableHandle(handle(&payload)))
+                }
+                WasmExternType::Global { .. } if by_handle => {
+                    WasmExtern::Global(GlobalHandle(handle(&payload)))
+                }
+                WasmExternType::Global { content, mutable } => {
+                    if *mutable {
+                        return Err(link_error(
+                            self,
+                            ctx,
+                            "imported mutable global must be a WebAssembly.Global object",
+                        ));
+                    }
+                    let value = self.to_wasm(ctx, &payload, *content)?;
+                    match self.engine.NewGlobal(*content, false, value) {
+                        Ok(global) => WasmExtern::Global(global),
+                        Err(message) => return Err(link_error(self, ctx, &message)),
+                    }
+                }
+                WasmExternType::Memory { .. } => {
+                    return Err(link_error(
+                        self,
+                        ctx,
+                        "memory import must be a WebAssembly.Memory object",
+                    ))
+                }
+                WasmExternType::Table { .. } => {
+                    return Err(link_error(self, ctx, "table import requires a WebAssembly.Table"))
+                }
+            });
+        }
+        let result = self.engine.Instantiate(module, &resolved);
+        self.refresh_buffers(ctx);
+        match result {
+            Ok(instance) => Ok(Value::Int(instance.0 as i32)),
+            Err(InstantiateError::Link(message)) => {
+                Err(self.error(ctx, Intrinsic::LinkError, &format!("{api}: {message}")))
+            }
+            Err(InstantiateError::Call(error)) => Err(self.call_error(ctx, error)),
+        }
+    }
+
+    fn reference_or_default(
+        &self,
+        ctx: &mut Context,
+        has_value: &Value,
+        value: &Value,
+        ty: WasmValType,
+    ) -> JsResult<WasmValue> {
+        if has_value.to_boolean() {
+            self.to_wasm(ctx, value, ty)
+        } else {
+            Ok(self.default_value(ty))
+        }
+    }
+}
+
+impl WasmHostImports for WasmRealm {
+    /// The wasm-to-js wrapper: ToJSValue on each argument, Call(callable,
+    /// undefined, args), then ToWebAssemblyValue on the result (or each
+    /// element of IterableToList(result) for several results), JS API
+    /// "run a host function".
+    fn CallImport(
+        &self,
+        import: u32,
+        args: &[WasmValue],
+        results: &[WasmValType],
+    ) -> Result<Vec<WasmValue>, WasmHostAbort> {
+        let Some(mut ctx) = self.context.Upgrade() else {
+            return Err(WasmHostAbort);
+        };
+        self.refresh_buffers(&mut ctx);
+        match self.call_import(&mut ctx, import, args, results) {
+            Ok(values) => Ok(values),
+            Err(exception) => {
+                *self.pending.borrow_mut() = Some(exception);
+                Err(WasmHostAbort)
+            }
+        }
+    }
+}
+
+impl WasmRealm {
+    fn call_import(
+        &self,
+        ctx: &mut Context,
+        import: u32,
+        args: &[WasmValue],
+        results: &[WasmValType],
+    ) -> JsResult<Vec<WasmValue>> {
+        let callable = self
+            .imports
+            .borrow()
+            .get(import as usize)
+            .cloned()
+            .unwrap_or(Value::Undefined);
+        let mut js_args = Vec::with_capacity(args.len());
+        for arg in args {
+            js_args.push(self.to_js(ctx, arg)?);
+        }
+        let returned = ctx.call(callable, Value::Undefined, &js_args)?;
+        match results {
+            [] => Ok(Vec::new()),
+            [ty] => Ok(vec![self.to_wasm(ctx, &returned, *ty)?]),
+            types => {
+                let to_list = self.intrinsic(Intrinsic::ToList).unwrap_or(Value::Undefined);
+                let list = ctx.call(to_list, Value::Undefined, &[returned])?;
+                let length_key = PropKey::from_string(&ctx.intern("length"));
+                let length = ctx.get_property(&list, &length_key)?;
+                if length.as_f64() != Some(types.len() as f64) {
+                    return Err(ctx.type_error("multi-return length mismatch"));
+                }
+                let mut values = Vec::with_capacity(types.len());
+                for (index, ty) in types.iter().enumerate() {
+                    let item = element(ctx, &list, index as u32)?;
+                    values.push(self.to_wasm(ctx, &item, *ty)?);
+                }
+                Ok(values)
+            }
+        }
+    }
+}
+
+/// An exported WebAssembly function (JS API "call an Exported Function";
+/// V8's js-to-wasm wrapper).
+struct ExportedFunction {
+    realm: Rc<WasmRealm>,
+    func: FuncHandle,
+}
+
+impl HostCallable for ExportedFunction {
+    fn call(
+        &self,
+        ctx: &mut Context,
+        _this: &Value,
+        args: &[Value],
+        _data: &[Value],
+        new_target: &Value,
+    ) -> JsResult<Value> {
+        if !matches!(new_target, Value::Undefined) {
+            return Err(ctx.type_error("WebAssembly function is not a constructor"));
+        }
+        let realm = &self.realm;
+        let ty = realm
+            .engine
+            .FuncType(self.func)
+            .ok_or_else(|| ctx.type_error("invalid WebAssembly function"))?;
+        let mut values = Vec::with_capacity(ty.params.len());
+        for (index, param) in ty.params.iter().enumerate() {
+            let arg = args.get(index).cloned().unwrap_or(Value::Undefined);
+            values.push(realm.to_wasm(ctx, &arg, *param)?);
+        }
+        let result = realm.engine.CallFunc(self.func, &values);
+        realm.refresh_buffers(ctx);
+        match result {
+            Ok(results) => match results.as_slice() {
+                [] => Ok(Value::Undefined),
+                [single] => realm.to_js(ctx, single),
+                several => {
+                    let mut out = Vec::with_capacity(several.len());
+                    for value in several {
+                        out.push(realm.to_js(ctx, value)?);
+                    }
+                    array(ctx, out)
+                }
+            },
+            Err(error) => Err(realm.call_error(ctx, error)),
+        }
+    }
+}
+
+impl HostCallable for Service {
+    fn call(
+        &self,
+        ctx: &mut Context,
+        _this: &Value,
+        args: &[Value],
+        _data: &[Value],
+        _new_target: &Value,
+    ) -> JsResult<Value> {
+        let arg = |index: usize| args.get(index).cloned().unwrap_or(Value::Undefined);
+        let realm = &self.realm;
+        let engine = &realm.engine;
+        match self.op {
+            Op::SetIntrinsics => {
+                *realm.intrinsics.borrow_mut() = (0..4).map(arg).collect();
+                Ok(Value::Undefined)
+            }
+            Op::Validate => {
+                let bytes = bytes(ctx, &arg(0))?;
+                Ok(Value::Bool(engine.Validate(&bytes).is_ok()))
+            }
+            Op::Compile => {
+                let bytes = bytes(ctx, &arg(0))?;
+                Ok(match engine.Compile(&bytes) {
+                    Ok(module) => Value::Int(module.0 as i32),
+                    Err(message) => string(ctx, &message),
+                })
+            }
+            Op::Imports => {
+                let mut out = Vec::new();
+                for import in engine.ModuleImports(ModuleHandle(handle(&arg(0)))) {
+                    let (ty, mutable) = match &import.ty {
+                        WasmExternType::Global { content, mutable } => {
+                            (string(ctx, content.Name()), Value::Bool(*mutable))
+                        }
+                        _ => (Value::Undefined, Value::Bool(false)),
+                    };
+                    let entry = vec![
+                        string(ctx, &import.module),
+                        string(ctx, &import.name),
+                        string(ctx, import.ty.Kind()),
+                        ty,
+                        mutable,
+                    ];
+                    out.push(array(ctx, entry)?);
+                }
+                array(ctx, out)
+            }
+            Op::Exports => {
+                let mut out = Vec::new();
+                for export in engine.ModuleExports(ModuleHandle(handle(&arg(0)))) {
+                    let entry = vec![string(ctx, &export.name), string(ctx, export.ty.Kind())];
+                    out.push(array(ctx, entry)?);
+                }
+                array(ctx, out)
+            }
+            Op::CustomSections => {
+                let name = ctx.to_rust_string(&arg(1))?;
+                let mut out = Vec::new();
+                for section in engine.CustomSections(ModuleHandle(handle(&arg(0))), &name) {
+                    out.push(ctx.new_array_buffer_copy(&section)?);
+                }
+                array(ctx, out)
+            }
+            Op::Instantiate => {
+                let api = ctx.to_rust_string(&arg(2))?;
+                realm.instantiate(ctx, ModuleHandle(handle(&arg(0))), &arg(1), &api)
+            }
+            Op::InstanceExports => {
+                let mut out = Vec::new();
+                for (name, value) in engine.InstanceExports(wasm_engine::InstanceHandle(handle(&arg(0)))) {
+                    let (kind, value) = match value {
+                        WasmExtern::Func(func) => {
+                            ("function", Value::Object(realm.function_object(ctx, func)?))
+                        }
+                        WasmExtern::Table(table) => ("table", Value::Int(table.0 as i32)),
+                        WasmExtern::Memory(memory) => ("memory", Value::Int(memory.0 as i32)),
+                        WasmExtern::Global(global) => ("global", Value::Int(global.0 as i32)),
+                    };
+                    let entry = vec![string(ctx, &name), string(ctx, kind), value];
+                    out.push(array(ctx, entry)?);
+                }
+                array(ctx, out)
+            }
+            Op::MemoryNew => {
+                let initial = ctx.to_number(&arg(0))? as u32;
+                let maximum = match arg(1) {
+                    Value::Undefined => None,
+                    value => Some(ctx.to_number(&value)? as u32),
+                };
+                match engine.NewMemory(initial, maximum) {
+                    Ok(memory) => Ok(Value::Int(memory.0 as i32)),
+                    Err(_) => Err(ctx.range_error("WebAssembly.Memory(): could not allocate memory")),
+                }
+            }
+            Op::MemoryBuffer => realm.memory_buffer(ctx, MemoryHandle(handle(&arg(0)))),
+            Op::MemoryGrow => {
+                let memory = MemoryHandle(handle(&arg(0)));
+                let delta = ctx.to_number(&arg(1))? as u32;
+                match engine.MemoryGrow(memory, delta) {
+                    Ok(previous) => {
+                        // "refresh the memory buffer" also for delta 0.
+                        realm.detach_buffer(ctx, memory);
+                        Ok(Value::number(previous as f64))
+                    }
+                    Err(_) => {
+                        Err(ctx.range_error("WebAssembly.Memory.grow(): Maximum memory size exceeded"))
+                    }
+                }
+            }
+            Op::TableNew => {
+                let ty = value_type(ctx, &arg(0))?;
+                let initial = ctx.to_number(&arg(1))? as u32;
+                let maximum = match arg(2) {
+                    Value::Undefined => None,
+                    value => Some(ctx.to_number(&value)? as u32),
+                };
+                let init = realm.reference_or_default(ctx, &arg(3), &arg(4), ty)?;
+                match engine.NewTable(ty, initial, maximum, init) {
+                    Ok(table) => Ok(Value::Int(table.0 as i32)),
+                    Err(_) => Err(ctx.range_error("WebAssembly.Table(): could not allocate table")),
+                }
+            }
+            Op::TableLength => {
+                let (_, length, _) = engine
+                    .TableType(TableHandle(handle(&arg(0))))
+                    .ok_or_else(|| ctx.type_error("invalid WebAssembly.Table"))?;
+                Ok(Value::number(length as f64))
+            }
+            Op::TableGet => {
+                let table = TableHandle(handle(&arg(0)));
+                let index = ctx.to_number(&arg(1))? as u64;
+                match engine.TableGet(table, index) {
+                    Some(value) => realm.to_js(ctx, &value),
+                    None => Err(table_range_error(ctx, engine, table, "get", index)),
+                }
+            }
+            Op::TableSet => {
+                let table = TableHandle(handle(&arg(0)));
+                let index = ctx.to_number(&arg(1))? as u64;
+                let (ty, length, _) = engine
+                    .TableType(table)
+                    .ok_or_else(|| ctx.type_error("invalid WebAssembly.Table"))?;
+                if index >= length {
+                    return Err(table_range_error(ctx, engine, table, "set", index));
+                }
+                let value = realm.reference_or_default(ctx, &arg(2), &arg(3), ty)?;
+                engine
+                    .TableSet(table, index, value)
+                    .map_err(|message| ctx.range_error(&message))?;
+                Ok(Value::Undefined)
+            }
+            Op::TableGrow => {
+                let table = TableHandle(handle(&arg(0)));
+                let delta = ctx.to_number(&arg(1))? as u64;
+                let (ty, _, _) = engine
+                    .TableType(table)
+                    .ok_or_else(|| ctx.type_error("invalid WebAssembly.Table"))?;
+                let init = realm.reference_or_default(ctx, &arg(2), &arg(3), ty)?;
+                match engine.TableGrow(table, delta, init) {
+                    Ok(previous) => Ok(Value::number(previous as f64)),
+                    Err(_) => Err(ctx.range_error(&format!(
+                        "WebAssembly.Table.grow(): failed to grow table by {delta}"
+                    ))),
+                }
+            }
+            Op::GlobalNew => {
+                let ty = value_type(ctx, &arg(0))?;
+                let mutable = arg(1).to_boolean();
+                let value = realm.reference_or_default(ctx, &arg(2), &arg(3), ty)?;
+                match engine.NewGlobal(ty, mutable, value) {
+                    Ok(global) => Ok(Value::Int(global.0 as i32)),
+                    Err(message) => Err(ctx.type_error(&message)),
+                }
+            }
+            Op::GlobalGet => {
+                let value = engine
+                    .GlobalGet(GlobalHandle(handle(&arg(0))))
+                    .ok_or_else(|| ctx.type_error("invalid WebAssembly.Global"))?;
+                realm.to_js(ctx, &value)
+            }
+            Op::GlobalSet => {
+                let global = GlobalHandle(handle(&arg(0)));
+                let (ty, mutable) = engine
+                    .GlobalType(global)
+                    .ok_or_else(|| ctx.type_error("invalid WebAssembly.Global"))?;
+                if !mutable {
+                    return Err(ctx.type_error("Can't set the value of an immutable global."));
+                }
+                let value = realm.to_wasm(ctx, &arg(1), ty)?;
+                engine
+                    .GlobalSet(global, value)
+                    .map_err(|message| ctx.type_error(&message))?;
+                Ok(Value::Undefined)
+            }
+        }
+    }
+}
+
+/// The bytes of the Uint8Array `wasm.js` passes for a BufferSource (the
+/// JS API copies them when the call starts).
+fn bytes(ctx: &mut Context, value: &Value) -> JsResult<Vec<u8>> {
+    ctx.read_typed_array(value)
+        .ok_or_else(|| ctx.type_error("Argument 0 must be a buffer source"))
+}
+
+/// wasm-js.cc WebAssemblyTableGetImpl / SetImpl's out-of-range message.
+fn table_range_error(
+    ctx: &mut Context,
+    engine: &WasmEngine,
+    table: TableHandle,
+    method: &str,
+    index: u64,
+) -> Value {
+    let (ty, length, _) = engine
+        .TableType(table)
+        .unwrap_or((WasmValType::FuncRef, 0, None));
+    let kind = if ty == WasmValType::ExternRef { "externref" } else { "funcref" };
+    ctx.range_error(&format!(
+        "WebAssembly.Table.{method}(): invalid address {index} in {kind} table of size {length}"
+    ))
+}

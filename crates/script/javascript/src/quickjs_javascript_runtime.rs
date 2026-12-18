@@ -17,6 +17,7 @@ mod array_from_async;
 mod console;
 mod intl;
 mod regexp;
+mod wasm;
 pub mod script_regexp;
 
 mod bridge_profile;
@@ -1710,6 +1711,8 @@ fn create_realm(
     console::install(&mut context).expect("console installation");
     regexp::install(&mut context).expect("RegExp legacy state installation");
     array_from_async::install(&mut context).expect("Array.fromAsync installation");
+    // V8 WasmJs::Install: every context gets the WebAssembly namespace.
+    wasm::install(&mut context).expect("WebAssembly installation");
     if let Some(start) = services_started {
         eprintln!(
             "javascript-realm-profile phase=services ms={:.3}",

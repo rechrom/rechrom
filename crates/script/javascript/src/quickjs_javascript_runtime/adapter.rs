@@ -1555,6 +1555,63 @@ impl Context {
             ))
         }
     }
+    /// An ArrayBuffer over `len` host-owned bytes at `data`, which QuickJS
+    /// never frees (JS_NewArrayBuffer with a no-op free function; V8's
+    /// ArrayBuffer over a shared BackingStore, as WasmMemoryObject's
+    /// buffer aliases the linear memory).
+    ///
+    /// # Safety
+    /// `data..data + len` must stay valid until the buffer is detached
+    /// (`detach_array_buffer`) or collected.
+    pub unsafe fn new_external_array_buffer(&mut self, data: *mut u8, len: usize) -> JsResult<Value> {
+        unsafe fn keep(_rt: *mut JSRuntime, _opaque: *mut c_void, _data: *mut c_void) {}
+        self.accept(JS_NewArrayBuffer(
+            self.owner.ctx,
+            data,
+            len,
+            Some(keep as JSFreeArrayBufferDataFunc),
+            ptr::null_mut(),
+            0,
+        ))
+    }
+    /// DetachArrayBuffer (V8 ArrayBuffer::Detach): zero length, typed
+    /// arrays over it go out of bounds. No-op for any other value.
+    pub fn detach_array_buffer(&mut self, value: &Value) {
+        let Value::Object(object) = value else {
+            return;
+        };
+        if object.0.owner.rt != self.owner.rt {
+            return;
+        }
+        let class = unsafe { JS_GetClassID(object.0.raw) };
+        if class != self.data().array_buffer_class {
+            return;
+        }
+        unsafe { JS_DetachArrayBuffer(self.owner.ctx, object.0.raw) }
+    }
+    /// A BigInt (V8 BigInt::New).
+    pub fn new_bigint64(&mut self, value: i64) -> JsResult<Value> {
+        unsafe { self.accept(JS_NewBigInt64(self.owner.ctx, value)) }
+    }
+    /// ToBigInt64 (ECMA-262 7.1.15 over ToBigInt, which throws a TypeError
+    /// for Numbers), with the VM's original conversion.
+    pub fn to_bigint64(&mut self, value: &Value) -> JsResult<i64> {
+        let raw = value.checked(self)?;
+        let mut result = 0i64;
+        unsafe {
+            if JS_ToBigInt64(self.owner.ctx, &mut result, raw) < 0 {
+                self.accept(JS_EXCEPTION)?;
+                unreachable!();
+            }
+        }
+        Ok(result)
+    }
+    pub fn is_bigint(&self, value: &Value) -> bool {
+        if value.owned().is_some_and(|v| v.owner.rt != self.owner.rt) {
+            return false;
+        }
+        JS_IsBigInt(self.owner.ctx, value.raw()) != 0
+    }
     pub fn global(&mut self) -> JsObject {
         unsafe {
             match self.accept(JS_GetGlobalObject(self.owner.ctx)).unwrap() {

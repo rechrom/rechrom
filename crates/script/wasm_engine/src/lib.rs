@@ -69,6 +69,8 @@ impl WasmValType {
         match ty {
             RefType::Func => Self::FuncRef,
             RefType::Extern => Self::ExternRef,
+            #[allow(unreachable_patterns)]
+            _ => Self::FuncRef,
         }
     }
     /// The JS API type reflection name (wasm-js.cc ToValueTypeString).
@@ -209,6 +211,12 @@ impl WasmExternType {
             ExternType::Global(g) => Self::Global {
                 content: WasmValType::from_wasmi(g.content()),
                 mutable: g.mutability().is_mut(),
+            },
+            // Kinds the JS API cannot import or export (tags).
+            #[allow(unreachable_patterns)]
+            _ => Self::Global {
+                content: WasmValType::V128,
+                mutable: false,
             },
         }
     }
