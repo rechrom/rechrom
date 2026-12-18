@@ -281,6 +281,13 @@ impl WebApiEngine {
     pub fn DOMBindings(&self) -> &Rc<RefCell<DOMJavaScriptBindings>> {
         &self.dom
     }
+    /// The Page's worker thread service for this Window's dedicated
+    /// workers (the backing threads DedicatedWorker::Start's WorkerThread
+    /// runs on; `webapi_fetch::workers`). A Window without one throws
+    /// NotSupportedError from `new Worker()`.
+    pub fn BindWorkerThreadHost(&self, host: Arc<dyn crate::WorkerThreadHost>) {
+        self.dom.borrow().BindWorkerThreadHost(host);
+    }
     fn ConnectAbortTaskRunner(
         dom: &Rc<RefCell<DOMJavaScriptBindings>>,
         window: &Rc<RefCell<WindowJavaScriptBindings>>,
@@ -319,6 +326,28 @@ impl WebApiEngine {
                     });
                 }),
                 None,
+            );
+        }));
+        // The parent tasks of the Window's dedicated workers
+        // (DedicatedWorkerObjectProxy posts to the parent ExecutionContext's
+        // task runners): the Window's host task source, each task runnable
+        // once its worker thread posted to it.
+        let workers = Rc::downgrade(window);
+        let worker_runner = task_runner.clone();
+        dom.borrow().BindWorkerTaskRunner(Rc::new(move |callback, ready| {
+            if workers.strong_count() == 0 {
+                return;
+            }
+            let mut callback = Some(callback);
+            worker_runner.EnqueueTaskWithRuntime(
+                Box::new(move |runtime, realm| {
+                    let _ = runtime.WithHostRuntime(realm, &mut |runtime| {
+                        if let Some(callback) = callback.take() {
+                            callback(runtime);
+                        }
+                    });
+                }),
+                Some(ready),
             );
         }));
         // Performance's observer delivery task (TaskType::

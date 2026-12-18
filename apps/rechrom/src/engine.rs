@@ -585,6 +585,13 @@ pub(crate) fn create_document(
         &registry,
         &host,
     )));
+    // Dedicated workers' backing threads, runtimes and transports (the
+    // renderer's Platform::CreateThread and the worker's URLLoaderFactory
+    // over the same network options).
+    let mut threads = threads;
+    if scripting {
+        threads.workers = Some(crate::worker_threads::WorkerThreads::new(options.clone()));
+    }
     let environment = if scripting {
         Some(browser::page::ScriptEnvironment {
             // This embedding owns a 16 MiB thread. The unoptimized translated

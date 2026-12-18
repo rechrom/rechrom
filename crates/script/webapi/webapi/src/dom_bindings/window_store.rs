@@ -370,6 +370,8 @@ impl WindowWrapperStore {
         self.NavigationContextDestroyed();
         self.XMLHttpRequestContextDestroyed();
         self.FetchContextDestroyed();
+        // DedicatedWorker::ContextDestroyed: the Window's workers terminate.
+        self.WorkersContextDestroyed();
         self.MediaQueryContextDestroyed();
         if self.wrappers.MarkContextDestroyed() {
             return;

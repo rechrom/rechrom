@@ -44,6 +44,7 @@ mod tabs;
 mod temporal_input_locale;
 mod user_agent_metadata;
 mod window_runtime;
+mod worker_threads;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     native_crash_report::install();

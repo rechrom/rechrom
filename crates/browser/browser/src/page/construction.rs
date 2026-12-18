@@ -85,6 +85,7 @@ impl Page {
             host,
             client,
             scripting,
+            threads.workers.clone(),
         );
         let begin_frame = widget::PageBeginFrame::default();
         Self {
@@ -114,6 +115,7 @@ impl PageState {
         host: crate::PageHostEnvironment,
         client: Rc<RefCell<dyn PageClient>>,
         scripting: Option<ScriptEnvironment>,
+        workers: Option<Arc<dyn WorkerThreadHost>>,
     ) -> Rc<Self> {
         let crate::PageHostEnvironment {
             environment,
@@ -160,7 +162,9 @@ impl PageState {
                     xhr,
                     user_agent,
                     user_agent_metadata,
-                ),
+                )
+                // Dedicated workers' threads (PageThreads::workers).
+                .WithWorkerThreadHost(workers),
             )
         });
         let state = Rc::new_cyclic(|page: &Weak<Self>| Self {
@@ -348,6 +352,7 @@ impl PageState {
             (executor::inline(), executor::inline()),
             host,
             client,
+            None,
             None,
         )
     }
