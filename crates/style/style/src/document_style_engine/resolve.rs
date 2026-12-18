@@ -286,11 +286,68 @@ pub(super) fn ResolveSVGMarkerLengthValues(
     node: usize,
     context: &crate::container_query_evaluator::ContainerQueryEvaluator<'_>,
 ) -> Result<Arc<layout_style::css::svg_length_value::SVGMarkerLengthValues>, DocumentStyleError> {
-    use style_parser::svg_length_parser::SVGLengthInput;
     let inputs = document.Node(node).SVGMarkerLengthInputs();
     if !inputs.HasUnparsed() {
         return Ok(inputs.Fallback());
     }
+    let [width, height, ref_x, ref_y]: [Arc<_>; 4] =
+        ResolveSVGLengthInputs(document, node, context, &inputs.Values())?
+            .try_into()
+            .expect("four marker lengths");
+    Ok(Arc::new(
+        layout_style::css::svg_length_value::SVGMarkerLengthValues {
+            width,
+            height,
+            ref_x,
+            ref_y,
+        },
+    ))
+}
+
+// The same SVGLengthContext::MaybeResolveUnparsedValue substitution for a
+// <filter> element's or filter primitive's x, y, width and height
+// (LayoutSVGResourceContainer::ResolveRectangle reads them through
+// SVGLength::ConvertToLength, svg_length.cc:140-150).
+pub(super) fn ResolveSVGRegionLengthValues(
+    document: &Document,
+    node: usize,
+    context: &crate::container_query_evaluator::ContainerQueryEvaluator<'_>,
+) -> Result<Option<Arc<layout_style::css::svg_length_value::SVGRegionLengthValues>>, DocumentStyleError>
+{
+    let Some(inputs) = document.Node(node).SVGRegionLengthInputs() else {
+        return Ok(None);
+    };
+    if !inputs.HasUnparsed() {
+        return Ok(Some(inputs.Fallback()));
+    }
+    let fields = [&inputs.x, &inputs.y, &inputs.width, &inputs.height];
+    let present: Vec<_> = fields.into_iter().filter_map(Option::as_ref).collect();
+    let mut resolved = ResolveSVGLengthInputs(document, node, context, &present)?.into_iter();
+    let mut next = |value: &Option<style_parser::svg_length_parser::SVGLengthInput>| {
+        value.as_ref().and_then(|_| resolved.next())
+    };
+    let x = next(&inputs.x);
+    let y = next(&inputs.y);
+    let width = next(&inputs.width);
+    let height = next(&inputs.height);
+    Ok(Some(Arc::new(
+        layout_style::css::svg_length_value::SVGRegionLengthValues {
+            x,
+            y,
+            width,
+            height,
+        },
+    )))
+}
+
+fn ResolveSVGLengthInputs(
+    document: &Document,
+    node: usize,
+    context: &crate::container_query_evaluator::ContainerQueryEvaluator<'_>,
+    inputs: &[&style_parser::svg_length_parser::SVGLengthInput],
+) -> Result<Vec<Arc<crate::css_numeric_literal_value::CSSNumericLiteralValue>>, DocumentStyleError>
+{
+    use style_parser::svg_length_parser::SVGLengthInput;
     let empty = CustomProperties::default();
     let custom = context.custom(node).unwrap_or(&empty);
     let mode = match document.GetCompatibilityMode() {
@@ -331,14 +388,7 @@ pub(super) fn ResolveSVGMarkerLengthValues(
             },
         })
     };
-    Ok(Arc::new(
-        layout_style::css::svg_length_value::SVGMarkerLengthValues {
-            width: resolve(&inputs.width)?,
-            height: resolve(&inputs.height)?,
-            ref_x: resolve(&inputs.ref_x)?,
-            ref_y: resolve(&inputs.ref_y)?,
-        },
-    ))
+    inputs.iter().map(|value| resolve(*value)).collect()
 }
 
 // SVGMarkerElement's animated lengths (markerWidth, markerHeight, refX,
@@ -358,7 +408,10 @@ pub(super) fn ResolveSVGMarkerLengths(
     let mut updates = Vec::new();
     let mut markers = 0;
     for node in resident_svg_styles.iter().copied() {
-        if !document.Node(node).IsElement("marker", DOMNamespace::kSVG) {
+        // SVGMarkerElement's lengths, and the x/y/width/height of a <filter>
+        // element or filter primitive.
+        let is_marker = document.Node(node).IsElement("marker", DOMNamespace::kSVG);
+        if !is_marker && document.Node(node).SVGRegionLengthInputs().is_none() {
             continue;
         }
         let Some(current) = document.ResolvedStyleFor(node) else {
@@ -366,23 +419,35 @@ pub(super) fn ResolveSVGMarkerLengths(
         };
         markers += 1;
         let computed_style = unsafe { current.computed_style_owner.Get().as_ref() };
-        let values = ResolveSVGMarkerLengthValues(document, node, containers)?;
+        let (resolved_marker_lengths, resolved_region_lengths) = if is_marker {
+            (Some(ResolveSVGMarkerLengthValues(document, node, containers)?), None)
+        } else {
+            (None, ResolveSVGRegionLengthValues(document, node, containers)?)
+        };
+        let uses_unit = |unit| {
+            resolved_marker_lengths
+                .as_ref()
+                .is_some_and(|values| values.UsesUnit(unit))
+                || resolved_region_lengths
+                    .as_ref()
+                    .is_some_and(|values| values.UsesUnit(unit))
+        };
         let length_container_sizes = {
             use layout_style::css::css_primitive_value::UnitType::*;
             let horizontal = computed_style
                 .expect("retained SVG style")
                 .IsHorizontalWritingMode();
-            let both = values.UsesUnit(kContainerMin) || values.UsesUnit(kContainerMax);
+            let both = uses_unit(kContainerMin) || uses_unit(kContainerMax);
             let width = both
-                || values.UsesUnit(kContainerWidth)
-                || values.UsesUnit(if horizontal {
+                || uses_unit(kContainerWidth)
+                || uses_unit(if horizontal {
                     kContainerInlineSize
                 } else {
                     kContainerBlockSize
                 });
             let height = both
-                || values.UsesUnit(kContainerHeight)
-                || values.UsesUnit(if horizontal {
+                || uses_unit(kContainerHeight)
+                || uses_unit(if horizontal {
                     kContainerBlockSize
                 } else {
                     kContainerInlineSize
@@ -399,16 +464,17 @@ pub(super) fn ResolveSVGMarkerLengths(
                 ),
             )
         };
-        let resolved_marker_lengths = Some(values);
         let current_resources = document.ResolvedStyleResourcesFor(node);
         if current_resources.svg_length_container_sizes == length_container_sizes
             && current_resources.svg_marker_resolved_lengths == resolved_marker_lengths
+            && current_resources.svg_region_resolved_lengths == resolved_region_lengths
         {
             continue;
         }
         let mut updated = current_resources.clone();
         updated.svg_length_container_sizes = length_container_sizes;
         updated.svg_marker_resolved_lengths = resolved_marker_lengths;
+        updated.svg_region_resolved_lengths = resolved_region_lengths;
         impact.layout = true;
         impact.paint = true;
         updates.push((node, updated));

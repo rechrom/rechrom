@@ -22551,7 +22551,7 @@
               369
             ]
           ],
-          "note": "font/viewport/container-relative units, calc and variable substitution require conversion context not carried by SvgFilterLength and are now explicit graph errors rather than silent defaults; mutable unit conversion and SMIL length animation also remain outside the immutable snapshot"
+          "note": "filter and primitive x/y/width/height convert through the element's SVGLengthConversionData (font, root, viewport and Style-resolved container sizes; var()/env()/attr() substituted by Style like marker lengths); a percentage-dependent calc travels as its kCalculated Length in SvgFilterLength; SMIL length animation remains outside the graph"
         },
         {
           "status": "not_applicable",

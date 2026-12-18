@@ -288,14 +288,19 @@ impl PropertyFilterOperations {
                     // Source: filter_effect_builder.cc:380-405,519-523. An
                     // unresolved/wrong-kind SVG resource produces no
                     // compositor operation; it does not poison later filter
-                    // functions in the same list. A graph that reached this
-                    // boundary but carries an unsupported lowering error is a
-                    // different case and must remain explicit.
+                    // functions in the same list.
                     let Some(graph) = op.reference_graph.as_ref() else {
                         continue;
                     };
+                    // Source: filter_effect_builder.cc:382-404. A reference
+                    // whose Filter has no LastEffect, or whose effect builds
+                    // no PaintFilter, appends nothing (`continue`) and the
+                    // later functions still apply. A graph the SVG filter
+                    // builder could not lower (`reference_error`, the
+                    // graph's `unsupported` record) gets that same result
+                    // rather than failing the whole effect node.
                     if op.reference_error.is_some() {
-                        return blocked(FilterInputBlockReason::ReferenceOwnerNotLowered);
+                        continue;
                     }
                     let Some(reference_box) = reference_box else {
                         return blocked(FilterInputBlockReason::ReferenceOwnerNotLowered);
@@ -816,12 +821,7 @@ mod tests {
 
     #[test]
     fn user_space_percentages_resolve_against_filter_viewport() {
-        let percent = |value| {
-            Some(SvgFilterLength {
-                value,
-                percentage: true,
-            })
-        };
+        let percent = |value| Some(SvgFilterLength::Percent(value));
         let operation = user_space_reference(SvgFilterRegion {
             x: percent(50.0),
             y: percent(25.0),
@@ -917,12 +917,7 @@ mod tests {
 
     #[test]
     fn absolute_user_space_lengths_use_filter_zoom_without_an_invented_origin() {
-        let length = |value| {
-            Some(SvgFilterLength {
-                value,
-                percentage: false,
-            })
-        };
+        let length = |value| Some(SvgFilterLength::Fixed(value));
         let operation = user_space_reference(SvgFilterRegion {
             x: length(5.0),
             y: length(6.0),
@@ -1007,10 +1002,7 @@ mod tests {
         .primitives
         .clear();
         let empty_region = user_space_reference(SvgFilterRegion {
-            width: Some(SvgFilterLength {
-                value: 0.0,
-                percentage: false,
-            }),
+            width: Some(SvgFilterLength::Fixed(0.0)),
             ..Default::default()
         });
         let reference = PaintRect {
@@ -1036,20 +1028,26 @@ mod tests {
     }
 
     #[test]
-    fn unsupported_resolved_reference_remains_explicitly_blocked() {
+    fn unlowered_reference_appends_nothing_like_a_filter_without_last_effect() {
         let mut operation = user_space_reference(SvgFilterRegion::default());
         operation.reference_error = Some("unsupported primitive".into());
+        let opacity = PaintFilterOperation {
+            r#type: PaintFilterType::kOpacity,
+            amount: 0.5,
+            ..Default::default()
+        };
         let filters = PropertyFilterOperations::from_authored(
-            &[operation],
+            &[operation, opacity],
             Some(PaintRect::default()),
             Some(PaintRect::default()),
             Offset::default(),
             1.0,
         );
-        assert_eq!(
-            filters.blocker().map(|blocker| &blocker.reason),
-            Some(&FilterInputBlockReason::ReferenceOwnerNotLowered)
-        );
+        let operations = filters
+            .canonical()
+            .expect("an unlowered reference is not a blocker");
+        assert_eq!(operations.size(), 1);
+        assert_eq!(operations.at(0).r#type(), FilterType::OPACITY);
     }
 
     #[test]

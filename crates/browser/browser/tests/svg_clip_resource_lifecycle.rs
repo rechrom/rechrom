@@ -844,27 +844,29 @@ mod resource_filter_data {
             let drop_client = client(&mut owner, svg, "drop");
             let graph = filter_data(&mut owner, lengths_client).unwrap();
             assert!(graph.unsupported.is_none(), "{:?}", graph.unsupported);
-            assert_eq!(graph.region.x.unwrap().value, -10.0);
-            assert!(graph.region.x.unwrap().percentage);
-            assert!((graph.region.y.unwrap().value - 96.0).abs() < 0.0001);
-            assert!(!graph.region.y.unwrap().percentage);
-            assert_eq!(graph.region.width.unwrap().value, 50.0);
-            assert!(graph.region.width.unwrap().percentage);
-            assert_eq!(graph.region.height.unwrap().value, 12.0);
-            assert!(!graph.region.height.unwrap().percentage);
-            assert_eq!(graph.primitives[0].region.x.unwrap().value, 0.0);
-            assert!(graph.primitives[0].region.x.unwrap().percentage);
-            assert_eq!(graph.primitives[0].region.width.unwrap().value, 100.0);
-            assert!(graph.primitives[0].region.width.unwrap().percentage);
+            assert_eq!(graph.region.x.as_ref().unwrap().value, -10.0);
+            assert!(graph.region.x.as_ref().unwrap().percentage);
+            assert!((graph.region.y.as_ref().unwrap().value - 96.0).abs() < 0.0001);
+            assert!(!graph.region.y.as_ref().unwrap().percentage);
+            assert_eq!(graph.region.width.as_ref().unwrap().value, 50.0);
+            assert!(graph.region.width.as_ref().unwrap().percentage);
+            assert_eq!(graph.region.height.as_ref().unwrap().value, 12.0);
+            assert!(!graph.region.height.as_ref().unwrap().percentage);
+            assert_eq!(graph.primitives[0].region.x.as_ref().unwrap().value, 0.0);
+            assert!(graph.primitives[0].region.x.as_ref().unwrap().percentage);
+            assert_eq!(graph.primitives[0].region.width.as_ref().unwrap().value, 100.0);
+            assert!(graph.primitives[0].region.width.as_ref().unwrap().percentage);
             assert_eq!(
                 graph.primitives[0].input,
                 SvgFilterInput::kNamed(" SourceAlpha ".into())
             );
             let relative = filter_data(&mut owner, relative_client).unwrap();
-            assert!(relative
-                .unsupported
-                .as_deref()
-                .is_some_and(|error| error.contains("relative SVG filter length")));
+            // SVGLength::ConvertToLength resolves font-relative units against
+            // the <filter> element's own style (svg_length.cc:140-150).
+            assert!(relative.unsupported.is_none(), "{:?}", relative.unsupported);
+            let x = relative.region.x.as_ref().unwrap();
+            assert!(!x.percentage && x.calculated.is_none());
+            assert!(x.value > 0.0);
             let drop = filter_data(&mut owner, drop_client).unwrap();
             assert!(drop.unsupported.is_none(), "{:?}", drop.unsupported);
             match drop.primitives[0].kind {

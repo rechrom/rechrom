@@ -95,10 +95,12 @@ impl SvgEffectBoundsCache {
             else {
                 continue;
             };
+            // A graph the filter builder could not lower contributes no
+            // effect, as a reference Filter without a LastEffect maps nothing
+            // (filter_effect_builder.cc:382-404); Paint skips the same
+            // reference (PropertyFilterOperations::from_authored).
             if graph.unsupported.is_some() {
-                std::panic::panic_any(foundation::UnsupportedLayout::new(
-                    "SVG filter primitive lowering is unsupported",
-                ));
+                continue;
             }
             let reference = paint(reference);
             let mut entry = self.entry.borrow_mut();

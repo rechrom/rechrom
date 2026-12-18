@@ -20,6 +20,14 @@ use layout_base::internal::paint_input::{
     SvgMorphologyOperator, SvgPreserveAspectRatio, SvgPreserveAspectRatioAlign,
     SvgTransferFunction, SvgTurbulenceType,
 };
+use foundation::{LengthType, RuntimeEnabledFeatures};
+use layout_base::internal::{layout_object::LayoutObject, layout_view::LayoutView};
+use layout_style::css::{
+    css_math_expression_node::MathError,
+    css_numeric_literal_value::CSSNumericLiteralValue,
+    css_primitive_value::{ClampToCSSLengthRange, UnitType},
+    css_to_length_conversion_data::{CSSToLengthConversionData, ViewportSize},
+};
 use layout_style::style::computed_style::ComputedStyle;
 use std::sync::Arc;
 
@@ -262,146 +270,137 @@ fn fe_image_preserve_aspect_ratio(value: Option<&str>) -> SvgPreserveAspectRatio
         meet_or_slice,
     }
 }
-fn percentage_length(value: f64) -> SvgFilterLength {
-    SvgFilterLength {
-        value,
-        percentage: true,
+/// SVGLengthConversionData (svg_length_context.cc:93-107) for one context
+/// element: its ComputedStyle (SVGLengthContext::
+/// ComputedStyleForLengthResolving, svg_length_context.cc:116-134), the
+/// document element's style for root-relative units, the LayoutView's
+/// viewport sizes and the container sizes Style resolved for the element
+/// (CSSToLengthConversionData::ContainerSizes(context.ParentOrShadowHostElement())).
+struct RegionLengthContext<'a> {
+    view: Option<&'a LayoutView>,
+    root_style: Option<&'a ComputedStyle>,
+}
+impl<'a> RegionLengthContext<'a> {
+    fn new(object: &'a LayoutObject) -> Self {
+        let view = unsafe { object.View().as_ref() };
+        let root_style = view
+            .and_then(|view| unsafe { view.DocumentElementBox().as_ref() })
+            .map(|element| element.StyleRef());
+        Self { view, root_style }
+    }
+    fn viewport(&self) -> ViewportSize {
+        // CSSToLengthConversionData::ViewportSize(document.GetLayoutView()).
+        let Some(view) = self
+            .view
+            .filter(|view| view.DocumentLayoutFacts().viewport.is_some())
+        else {
+            return ViewportSize::default();
+        };
+        let physical = |size: gfx::SizeF| [f64::from(size.width()), f64::from(size.height())];
+        ViewportSize {
+            small: physical(view.SmallViewportSizeForViewportUnits()),
+            large: physical(view.LargeViewportSizeForViewportUnits()),
+            dynamic: physical(view.DynamicViewportSizeForViewportUnits()),
+        }
     }
 }
 
-// Sources: svg_length.cc:81-108,214-278 and svg_length_context.cc:163-209.
-// The graph ABI can losslessly carry a resolved absolute length or a percentage.
-// Context-dependent units and math expressions remain explicit unsupported
-// values until the ABI also carries their font/viewport/container dependencies.
-fn length(
-    value: Option<&str>,
-    invalid_initial: SvgFilterLength,
-) -> Result<Option<SvgFilterLength>, String> {
-    let Some(raw) = value else {
-        return Ok(None);
-    };
-    let raw = raw
-        .trim_matches(|character: char| matches!(character, '\t' | '\n' | '\u{000c}' | '\r' | ' '));
-    if raw.is_empty() {
-        return Ok(Some(invalid_initial));
+/// SVGLength::ConvertToLength (svg_length.cc:140-150) through
+/// CSSPrimitiveValue::ConvertToLength: Length preserves percentages and a
+/// percentage-dependent math function, every other unit (absolute, font-,
+/// viewport- or container-relative) becomes a fixed user-unit length.
+fn ConvertToLength(
+    value: &CSSNumericLiteralValue,
+    conversion: &mut CSSToLengthConversionData<'_>,
+) -> Result<SvgFilterLength, MathError> {
+    use UnitType::*;
+    if let Some(math) = value.MathValue() {
+        let length = math.ConvertToLength(conversion)?;
+        return Ok(match length.GetType() {
+            LengthType::kFixed => SvgFilterLength::Fixed(f64::from(length.Pixels())),
+            LengthType::kPercent => SvgFilterLength::Percent(f64::from(length.PercentValue())),
+            LengthType::kCalculated => SvgFilterLength {
+                value: 0.0,
+                percentage: false,
+                calculated: Some(length),
+            },
+            // ValueForLength: only "specified" lengths have meaning for SVG
+            // (svg_length_functions.cc ValueForLength).
+            _ => SvgFilterLength::Fixed(0.0),
+        });
     }
-    let lower = raw.to_ascii_lowercase();
-    if ["calc(", "min(", "max(", "clamp(", "var(", "env("]
-        .into_iter()
-        .any(|prefix| lower.starts_with(prefix))
-    {
-        return Err(format!("unsupported computed SVG filter length {raw}"));
-    }
-    const CONTEXT_UNITS: [&str; 36] = [
-        "rem", "rex", "rch", "ric", "rlh", "cap", "rcap", "em", "ex", "ch", "ic", "lh", "vw", "vh",
-        "vi", "vb", "vmin", "vmax", "svw", "svh", "svmin", "svmax", "lvw", "lvh", "lvmin", "lvmax",
-        "dvw", "dvh", "dvmin", "dvmax", "cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax",
-    ];
-    if CONTEXT_UNITS.into_iter().any(|unit| {
-        lower
-            .strip_suffix(unit)
-            .is_some_and(|number| css_length_number(number).is_some())
-    }) {
-        return Err(format!("unsupported relative SVG filter length {raw}"));
-    }
-    let (number, percentage, factor) = if let Some(number) = lower.strip_suffix('%') {
-        (number, true, 1.0)
-    } else if let Some(number) = lower.strip_suffix("px") {
-        (number, false, 1.0)
-    } else if let Some(number) = lower.strip_suffix("cm") {
-        (number, false, 96.0 / 2.54)
-    } else if let Some(number) = lower.strip_suffix("mm") {
-        (number, false, 96.0 / 25.4)
-    } else if let Some(number) = lower.strip_suffix('q') {
-        (number, false, 96.0 / 101.6)
-    } else if let Some(number) = lower.strip_suffix("in") {
-        (number, false, 96.0)
-    } else if let Some(number) = lower.strip_suffix("pt") {
-        (number, false, 96.0 / 72.0)
-    } else if let Some(number) = lower.strip_suffix("pc") {
-        (number, false, 16.0)
-    } else {
-        (lower.as_str(), false, 1.0)
-    };
-    let Some(value) = css_length_number(number) else {
-        return Ok(Some(invalid_initial));
-    };
-    let value = value * factor;
-    // CSSPrimitiveValue::ConvertToLength clamps fixed lengths to the LayoutUnit
-    // range. Percentages are stored as f32 by Length.
-    let value = if percentage {
-        value.clamp(-(f32::MAX as f64), f32::MAX as f64)
-    } else {
-        value.clamp(-33_554_430.0, 33_554_429.0)
-    };
-    Ok(Some(SvgFilterLength { value, percentage }))
+    let number = value.DoubleValue();
+    Ok(match value.GetType() {
+        // Length::Percent stores the percentage as a float.
+        kPercentage => SvgFilterLength::Percent(f64::from(number as f32)),
+        // Unitless SVG lengths are user units (CSS pixels).
+        kNumber | kInteger => SvgFilterLength::Fixed(f64::from(ClampToCSSLengthRange(
+            conversion.ZoomedComputedPixels(number, kPixels)?,
+        ))),
+        unit => SvgFilterLength::Fixed(f64::from(ClampToCSSLengthRange(
+            conversion.ZoomedComputedPixels(number, unit)?,
+        ))),
+    })
 }
 
-fn css_length_number(value: &str) -> Option<f64> {
-    let bytes = value.as_bytes();
-    let mut cursor = 0;
-    if cursor < bytes.len() && matches!(bytes[cursor], b'+' | b'-') {
-        cursor += 1;
-    }
-    let integer_start = cursor;
-    while cursor < bytes.len() && bytes[cursor].is_ascii_digit() {
-        cursor += 1;
-    }
-    let mut digits = cursor - integer_start;
-    if cursor < bytes.len() && bytes[cursor] == b'.' {
-        cursor += 1;
-        let fraction_start = cursor;
-        while cursor < bytes.len() && bytes[cursor].is_ascii_digit() {
-            cursor += 1;
-        }
-        if cursor == fraction_start {
-            return None;
-        }
-        digits += cursor - fraction_start;
-    }
-    if digits == 0 {
-        return None;
-    }
-    if cursor < bytes.len() && matches!(bytes[cursor], b'e' | b'E') {
-        cursor += 1;
-        if cursor < bytes.len() && matches!(bytes[cursor], b'+' | b'-') {
-            cursor += 1;
-        }
-        let exponent_start = cursor;
-        while cursor < bytes.len() && bytes[cursor].is_ascii_digit() {
-            cursor += 1;
-        }
-        if cursor == exponent_start {
-            return None;
-        }
-    }
-    if cursor != bytes.len() {
-        return None;
-    }
-    value.parse::<f64>().ok().filter(|value| !value.is_nan())
-}
-
-fn region(element: FilterElement<'_>, filter_element: bool) -> Result<SvgFilterRegion, String> {
-    let initials = if filter_element {
-        [
-            percentage_length(-10.0),
-            percentage_length(-10.0),
-            percentage_length(120.0),
-            percentage_length(120.0),
-        ]
+/// The x, y, width and height SVGAnimatedLengths of a `<filter>` element or a
+/// filter primitive (svg_filter_element.cc:36-60,
+/// svg_filter_primitive_standard_attributes.cc:41-65), each converted with
+/// the element's SVGLengthConversionData as
+/// LayoutSVGResourceContainer::ResolveRectangle does
+/// (layout_svg_resource_container.cc:94-158). An unspecified attribute stays
+/// None so the region keeps its default; an invalid one already holds its
+/// SVGLength initial. The reference box and viewport they resolve against
+/// belong to the client and are applied by `resolve_svg_filter_geometry`.
+fn region(
+    element: FilterElement<'_>,
+    context: &RegionLengthContext<'_>,
+    fallback_style: Option<&ComputedStyle>,
+) -> Result<SvgFilterRegion, String> {
+    let Some(values) = element.0.SVGRegionLengthValues() else {
+        return Ok(SvgFilterRegion::default());
+    };
+    let Some(style) = element.style().or(fallback_style) else {
+        // ResolveRectangle returns an empty rectangle when no style resolves
+        // the lengths (layout_svg_resource_container.cc:148-151).
+        let zero = |value: &Option<_>| value.as_ref().map(|_| SvgFilterLength::Fixed(0.0));
+        return Ok(SvgFilterRegion {
+            x: zero(&values.x),
+            y: zero(&values.y),
+            width: zero(&values.width),
+            height: zero(&values.height),
+        });
+    };
+    let zoom = if RuntimeEnabledFeatures::SvgNewZoomEnabled() {
+        style.EffectiveZoom()
     } else {
-        [
-            percentage_length(0.0),
-            percentage_length(0.0),
-            percentage_length(100.0),
-            percentage_length(100.0),
-        ]
+        1.
+    };
+    let mut ignored_flags = 0;
+    let mut conversion = CSSToLengthConversionData::new(
+        style,
+        Some(style),
+        context.root_style,
+        context.viewport(),
+        element.0.SVGLengthContainerSizes().unwrap_or_default(),
+        zoom,
+        &mut ignored_flags,
+    );
+    let mut convert = |value: &Option<std::sync::Arc<CSSNumericLiteralValue>>| {
+        value
+            .as_ref()
+            .map(|value| {
+                ConvertToLength(value, &mut conversion).map_err(|error| {
+                    format!("unsupported SVG filter length conversion {error:?}")
+                })
+            })
+            .transpose()
     };
     Ok(SvgFilterRegion {
-        x: length(attr(element, "x"), initials[0])?,
-        y: length(attr(element, "y"), initials[1])?,
-        width: length(attr(element, "width"), initials[2])?,
-        height: length(attr(element, "height"), initials[3])?,
+        x: convert(&values.x)?,
+        y: convert(&values.y)?,
+        width: convert(&values.width)?,
+        height: convert(&values.height)?,
     })
 }
 fn input(value: Option<&str>) -> SvgFilterInput {
@@ -599,6 +598,8 @@ fn light_source(
 fn primitive(
     element: FilterElement<'_>,
     inherited_linear_rgb: bool,
+    lengths: &RegionLengthContext<'_>,
+    filter_style: Option<&ComputedStyle>,
 ) -> Result<Option<SvgFilterPrimitive>, String> {
     let first = input(attr(element, "in"));
     let kind = match element.tag() {
@@ -848,7 +849,9 @@ fn primitive(
     Ok(Some(SvgFilterPrimitive {
         input: first,
         result: attr(element, "result").unwrap_or("").to_owned(),
-        region: region(element, false)?,
+        // SetStandardAttributes resolves the subregion with the primitive as
+        // the length context (svg_filter_primitive_standard_attributes.cc:146-171).
+        region: region(element, lengths, filter_style)?,
         // Source: svg_filter_builder.cc:197-200. A primitive without its own
         // resolved value inherits the filter element's interpolation value.
         linear_rgb: primitive_linear_rgb(
@@ -967,10 +970,19 @@ fn composite_operator(value: Option<&str>) -> SvgCompositeOperator {
 /// Reads the filter's attributes and its direct primitive children in
 /// place; the client-independent part of the per-client filter data.
 /// `viewport` is the filter element's own SVG viewport, used when the client
-/// supplies none.
-pub(crate) fn BuildFilterGraph(filter: LiveNode<'_>, viewport: gfx::SizeF) -> SvgFilterGraph {
+/// supplies none. `object` is the filter's LayoutSVGResourceFilter, which
+/// supplies the LayoutView for the region lengths' SVGLengthConversionData.
+pub(crate) fn BuildFilterGraph(
+    filter: LiveNode<'_>,
+    object: &LayoutObject,
+    viewport: gfx::SizeF,
+) -> SvgFilterGraph {
     let mut trace = browser_tracing::span("layout", "layout_algo_svg.BuildFilterGraph");
     let element = FilterElement(filter);
+    let lengths = RegionLengthContext::new(object);
+    // LayoutSVGResourceFilter::ResolveFilterRegion resolves with the filter
+    // element as the length context (layout_svg_resource_filter.cc:49-54).
+    let filter_style = element.style().or_else(|| Some(object.StyleRef()));
     // Source: svg_filter_builder.cc:177-178. The manual external-SVG path
     // starts at `auto`; ResolveInterpolationSpace maps that to sRGB. A normal
     // layout-backed element still reads its computed initial (linearRGB).
@@ -980,7 +992,7 @@ pub(crate) fn BuildFilterGraph(filter: LiveNode<'_>, viewport: gfx::SizeF) -> Sv
         Some("objectBoundingBox") | None => default,
         Some(_) => default,
     };
-    let (filter_region, region_error) = match region(element, true) {
+    let (filter_region, region_error) = match region(element, &lengths, filter_style) {
         Ok(region) => (region, None),
         Err(error) => (SvgFilterRegion::default(), Some(error)),
     };
@@ -1013,7 +1025,7 @@ pub(crate) fn BuildFilterGraph(filter: LiveNode<'_>, viewport: gfx::SizeF) -> Sv
         if node.tag() == "feImage" {
             ObserveFEImageTarget(node);
         }
-        match primitive(node, filter_linear_rgb) {
+        match primitive(node, filter_linear_rgb, &lengths, filter_style) {
             Ok(Some(value)) => graph.primitives.push(value),
             Ok(None) => {}
             Err(error) => {
@@ -1157,33 +1169,6 @@ mod tests {
             fe_image_preserve_aspect_ratio(Some("xMinYMin junk")),
             default
         );
-    }
-
-    #[test]
-    fn svg_filter_lengths_preserve_invalid_specification_and_units() {
-        let initial = percentage_length(-10.0);
-        assert_eq!(length(None, initial).unwrap(), None);
-        assert_eq!(length(Some(""), initial).unwrap(), Some(initial));
-        assert_eq!(length(Some("invalid"), initial).unwrap(), Some(initial));
-        assert_eq!(
-            length(Some("50%"), initial).unwrap(),
-            Some(percentage_length(50.0))
-        );
-        assert_eq!(
-            length(Some("12PX"), initial).unwrap(),
-            Some(SvgFilterLength {
-                value: 12.0,
-                percentage: false,
-            })
-        );
-        let centimeters = length(Some("2.54cm"), initial).unwrap().unwrap();
-        assert!((centimeters.value - 96.0).abs() < 0.0001);
-        assert_eq!(
-            length(Some("1e100px"), initial).unwrap().unwrap().value,
-            33_554_429.0
-        );
-        assert!(length(Some("1em"), initial).is_err());
-        assert!(length(Some("calc(10px + 5%)"), initial).is_err());
     }
 
     #[test]

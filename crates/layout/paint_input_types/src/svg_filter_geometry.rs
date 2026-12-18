@@ -329,13 +329,32 @@ pub fn resolve_svg_filter_geometry(
         BlinkRectF::from_paint,
     );
     let (vw, vh) = (viewport.width, viewport.height);
-    let resolve_position = |value: Option<SvgFilterLength>,
+    // A kCalculated Length (calc() keeping a percentage dependence):
+    // ObjectBoundingBoxUnitToUserUnits resolves it against a unit dimension
+    // and scales by the reference dimension; userSpaceOnUse resolves it
+    // against the viewport dimension (layout_svg_resource_container.cc:46-64,
+    // 114-133; FloatValueForLength).
+    let resolve_calculated = |length: &foundation::Length, axis: f32, units: SvgFilterUnits| {
+        if units == SvgFilterUnits::kObjectBoundingBox {
+            foundation::FloatValueForLength(length, 1.0) * axis
+        } else {
+            foundation::FloatValueForLength(length, axis)
+        }
+    };
+    let resolve_position = |value: Option<&SvgFilterLength>,
                             reference_origin: f32,
                             axis: f32,
                             units: SvgFilterUnits,
                             default: f32| {
         value.map_or(default, |value| {
-            if value.percentage {
+            if let Some(length) = value.calculated.as_ref() {
+                let resolved = resolve_calculated(length, axis, units);
+                if units == SvgFilterUnits::kObjectBoundingBox {
+                    reference_origin + resolved
+                } else {
+                    resolved
+                }
+            } else if value.percentage {
                 reference_origin + axis * value.value as f32 / 100.0
             } else if units == SvgFilterUnits::kObjectBoundingBox {
                 reference_origin + value.value as f32 * axis
@@ -345,9 +364,11 @@ pub fn resolve_svg_filter_geometry(
         })
     };
     let resolve_length =
-        |value: Option<SvgFilterLength>, axis: f32, units: SvgFilterUnits, default: f32| {
+        |value: Option<&SvgFilterLength>, axis: f32, units: SvgFilterUnits, default: f32| {
             value.map_or(default, |value| {
-                if value.percentage {
+                if let Some(length) = value.calculated.as_ref() {
+                    resolve_calculated(length, axis, units)
+                } else if value.percentage {
                     axis * value.value as f32 / 100.0
                 } else if units == SvgFilterUnits::kObjectBoundingBox {
                     value.value as f32 * axis
@@ -364,10 +385,10 @@ pub fn resolve_svg_filter_geometry(
             SvgFilterUnits::kUserSpaceOnUse => (0.0, 0.0, vw, vh),
         };
         BlinkRectF::new(
-            resolve_position(region.x, origin_x, axis_width, units, defaults.x),
-            resolve_position(region.y, origin_y, axis_height, units, defaults.y),
-            resolve_length(region.width, axis_width, units, defaults.width),
-            resolve_length(region.height, axis_height, units, defaults.height),
+            resolve_position(region.x.as_ref(), origin_x, axis_width, units, defaults.x),
+            resolve_position(region.y.as_ref(), origin_y, axis_height, units, defaults.y),
+            resolve_length(region.width.as_ref(), axis_width, units, defaults.width),
+            resolve_length(region.height.as_ref(), axis_height, units, defaults.height),
         )
     };
     let (filter_x, filter_y, filter_width, filter_height) = match graph.filter_units {
@@ -688,10 +709,7 @@ mod tests {
     use crate::paint_input::{SvgColorMatrixType, SvgFilterPrimitive};
 
     fn absolute(value: f64) -> Option<SvgFilterLength> {
-        Some(SvgFilterLength {
-            value,
-            percentage: false,
-        })
+        Some(SvgFilterLength::Fixed(value))
     }
 
     fn graph(kind: SvgFilterPrimitiveKind) -> SvgFilterGraph {
@@ -843,16 +861,10 @@ mod tests {
         let mut graph = graph(SvgFilterPrimitiveKind::kOffset { dx: 0.1, dy: 0.0 });
         graph.filter_units = SvgFilterUnits::kObjectBoundingBox;
         graph.primitive_units = SvgFilterUnits::kObjectBoundingBox;
-        graph.region.x = Some(SvgFilterLength {
-            value: 0.2,
-            percentage: true,
-        });
+        graph.region.x = Some(SvgFilterLength::Percent(0.2));
         graph.region.y = absolute(0.0);
-        graph.region.width = Some(SvgFilterLength {
-            value: 100.0,
-            percentage: true,
-        });
-        graph.region.height = graph.region.width;
+        graph.region.width = Some(SvgFilterLength::Percent(100.0));
+        graph.region.height = graph.region.width.clone();
         let geometry = resolve_svg_filter_geometry(
             &graph,
             PaintRect {
