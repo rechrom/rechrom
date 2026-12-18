@@ -99,6 +99,22 @@ pub enum LayerizeMutation<'a> {
         thumb_width: i32,
         needs_repaint: bool,
     },
+    /// ScrollingCoordinator::UpdateCompositorScrollOffset
+    /// (core/page/scrolling/scrolling_coordinator.cc:103-112) ->
+    /// PaintArtifactCompositor::DirectlySetScrollOffset
+    /// (paint_artifact_compositor.cc:1520-1533), called by
+    /// PaintLayerScrollableArea::UpdateScrollOffset for every offset change
+    /// (paint_layer_scrollable_area.cc:478-482): the area's ScrollPosition
+    /// becomes the main cc ScrollTree's offset for `element` now, and a
+    /// change requests a commit (property_tree_manager.cc:253-266). Reports
+    /// nothing: when PAC has no node for `element` yet, the scroll offset
+    /// invalidation the caller already reported runs the lifecycle whose
+    /// PaintArtifactCompositor update carries the offset
+    /// (SetPaintArtifactCompositorNeedsUpdate).
+    DirectlySetScrollOffset {
+        element: ElementId,
+        offset: crate::commit::geometry::PointF,
+    },
     /// LayerTreeView / WebFrameWidgetImpl::RequestDecode ->
     /// LayerTreeHost::QueueImageDecode (cc/trees/layer_tree_host.cc:
     /// 2068-2083; Blink's ImageLoader / HTMLImageElement::decode()). The

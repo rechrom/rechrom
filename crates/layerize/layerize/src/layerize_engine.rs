@@ -282,6 +282,22 @@ impl LayerizeEngine {
         })
     }
 
+    /// PaintArtifactCompositor::DirectlySetScrollOffset
+    /// (paint_artifact_compositor.cc:1520-1533) on the resident PAC and main
+    /// LayerTreeHost. `false` when PAC has no root layer or no cc scroll node
+    /// for `element`, or the host is inside WillCommit.
+    pub(crate) fn DirectlySetScrollOffset(
+        &mut self,
+        element: ElementId,
+        offset: &crate::commit::geometry::PointF,
+    ) -> bool {
+        let Some(pac) = self.pac.as_ref() else {
+            return false;
+        };
+        let mut context = LayerContext::new(self.main.GetMut(&self.endpoint), &**self.paint.CcServices());
+        pac.DirectlySetScrollOffset(element, offset, &mut context)
+    }
+
     pub(crate) fn ApplyCompositedAnimationProperties(
         &mut self,
         update: &::paint::artifact::CompositedAnimationPropertyUpdate,

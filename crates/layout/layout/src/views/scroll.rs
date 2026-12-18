@@ -88,6 +88,16 @@ impl<E: Deref<Target = LayoutEngine>> ScrollQueries<E> {
         self.engine.engine.TakeScrollEventTargets()
     }
 
+    /// ScrollingCoordinator::UpdateCompositorScrollOffset's requests
+    /// (paint_layer_scrollable_area.cc:478-482): the scroll element id and
+    /// current ScrollPosition of every area whose offset changed since the
+    /// last call, for PaintArtifactCompositor::DirectlySetScrollOffset (the
+    /// LayoutView keeps the queue, so taking it needs no exclusive borrow).
+    #[inline]
+    pub fn TakeCompositorScrollOffsetUpdates(&self) -> Vec<(CompositorElementId, Offset)> {
+        self.engine.engine.TakeCompositorScrollOffsetUpdates()
+    }
+
     /// Node::GetLayoutObject()->IsScrollContainer() of `node_id`'s box (the
     /// Document's is the LayoutView), as ScrollMarkerGroupData's
     /// NearestScrollContainer reads it.

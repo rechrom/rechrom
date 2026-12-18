@@ -204,6 +204,16 @@ pub struct LayoutView {
     // still differs (LocalFrameView::EnqueueScrollEvents ->
     // ScrollableArea::EnqueueScrollEventIfNeeded).
     scroll_event_queue_: std::cell::RefCell<Vec<(u64, ScrollOffset)>>,
+    // The areas whose offset PaintLayerScrollableArea::UpdateScrollOffset
+    // changed since the Page last took them, by scroll element id. Blink's
+    // UpdateScrollOffset calls ScrollingCoordinator::
+    // UpdateCompositorScrollOffset in the same call (paint_layer_scrollable_
+    // area.cc:478-482), which writes the main cc ScrollTree at once
+    // (PaintArtifactCompositor::DirectlySetScrollOffset). Layout sits below
+    // Layerize, so the area names itself here and the Page, the
+    // ScrollingCoordinator's owner, forwards it as soon as the Layout call
+    // that moved the area returns (`TakeCompositorScrollOffsetUpdates`).
+    compositor_scroll_offset_queue_: std::cell::RefCell<Vec<foundation::CompositorElementId>>,
     // Document::documentElement() as of the last Document::AttachLayoutTree
     // (the DOM's LayoutTreeBuilder records it with the view it attaches),
     // so readers outside a Document lease (compositor scroll commits,
@@ -293,6 +303,7 @@ impl LayoutView {
             pending_snap_target_notifications_: Default::default(),
             background_attachment_fixed_objects_: Default::default(),
             scroll_event_queue_: Default::default(),
+            compositor_scroll_offset_queue_: Default::default(),
             document_element_: Cell::new(None),
             layout_tree_topology_version_: Cell::new(0),
         };
@@ -680,6 +691,23 @@ impl LayoutView {
     /// offsets before the queued changes, handed to the Page once.
     pub(crate) fn TakeScrollEventQueue(&self) -> Vec<(u64, ScrollOffset)> {
         std::mem::take(&mut *self.scroll_event_queue_.borrow_mut())
+    }
+    /// ScrollingCoordinator::UpdateCompositorScrollOffset's request
+    /// (paint_layer_scrollable_area.cc:478-482): the area with scroll element
+    /// `element` moved; the Page writes its ScrollPosition into the main cc
+    /// ScrollTree as soon as the Layout call returns.
+    pub(crate) fn SetNeedsCompositorScrollOffsetUpdate(
+        &self,
+        element: foundation::CompositorElementId,
+    ) {
+        let mut queue = self.compositor_scroll_offset_queue_.borrow_mut();
+        if !queue.contains(&element) {
+            queue.push(element);
+        }
+    }
+    /// The areas queued by `SetNeedsCompositorScrollOffsetUpdate`, once.
+    pub(crate) fn TakeCompositorScrollOffsetQueue(&self) -> Vec<foundation::CompositorElementId> {
+        std::mem::take(&mut *self.compositor_scroll_offset_queue_.borrow_mut())
     }
     pub(crate) fn ScrollbarActivityQueue(
         &self,

@@ -660,6 +660,20 @@ impl PaintLayerScrollableArea {
         // LocalFrameView::ExecutePendingStickyUpdates recomputes their
         // offsets, also when the next layout reuses this box's result.
         self.EnqueueForStickyUpdateIfNeeded();
+        // Source: core/paint/paint_layer_scrollable_area.cc:478-482.
+        // ScrollingCoordinator::UpdateCompositorScrollOffset writes the new
+        // ScrollPosition into the main cc ScrollTree in this same call
+        // (PaintArtifactCompositor::DirectlySetScrollOffset), for every
+        // scroll type. That keeps the main-thread base current, so an impl
+        // delta that BeginMainFrame later applies
+        // (PropertyTreeLayerListDelegate::UpdateScrollOffsetFromImpl:
+        // current_scroll_offset + delta) lands on this offset instead of the
+        // one before a programmatic scroll. The Page owns the
+        // ScrollingCoordinator and takes the request when this Layout call
+        // returns.
+        if let Some(view) = unsafe { self.registered_view_.Get().as_ref() } {
+            view.SetNeedsCompositorScrollOffsetUpdate(self.GetScrollElementId());
+        }
         // Source: core/paint/paint_layer_scrollable_area.cc:502-509. A
         // clamping or anchoring change schedules its scroll event for the
         // next lifecycle (LocalFrameView::SetNeedsEnqueueScrollEvent); an

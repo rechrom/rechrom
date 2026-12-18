@@ -100,6 +100,14 @@ impl LayerizeEngine {
                 thumb_width,
                 needs_repaint,
             )),
+            // scrolling_coordinator.cc:103-112 -> paint_artifact_compositor.cc:
+            // 1520-1533. A rejected offset needs no document phase: the
+            // scroll offset change already scheduled the lifecycle whose PAC
+            // update carries it.
+            LayerizeMutation::DirectlySetScrollOffset { element, offset } => {
+                self.DirectlySetScrollOffset(element, &offset);
+                LifecycleInvalidation::NONE
+            }
             // layer_tree_host.cc:2068-2083.
             LayerizeMutation::QueueImageDecode {
                 image,

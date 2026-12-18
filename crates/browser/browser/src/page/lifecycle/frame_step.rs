@@ -508,6 +508,11 @@ impl PageState {
     /// LocalFrameView::EnqueueScrollEvents for the areas layout clamping and
     /// anchoring moved (UpdateScrollOffset with kClamping / kAnchoring).
     fn EnqueueFrameLayoutScrollEvents(&self, doc: &FrameDocument) {
+        // The same UpdateScrollOffset calls already asked ScrollingCoordinator
+        // to write their offsets into the main cc ScrollTree
+        // (paint_layer_scrollable_area.cc:478-482); forward them now that
+        // the layout which moved the areas returned.
+        doc.UpdateCompositorScrollOffsets();
         let moved = doc.layout.borrow().Scroll().TakeScrollEventTargets();
         for node_id in moved {
             let is_element = {

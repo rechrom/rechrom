@@ -477,6 +477,37 @@ impl LayerTreeView {
                 .paint
     }
 
+    /// ScrollingCoordinator::UpdateCompositorScrollOffset
+    /// (scrolling_coordinator.cc:103-112), run by PaintLayerScrollableArea::
+    /// UpdateScrollOffset for every offset change of a local frame's area
+    /// (paint_layer_scrollable_area.cc:478-482): the local root's
+    /// PaintArtifactCompositor writes `position` into the main cc ScrollTree
+    /// at once (DirectlySetScrollOffset, paint_artifact_compositor.cc:
+    /// 1520-1533). The next BeginMainFrame's LayerTreeHost::
+    /// ApplyCompositorChanges then adds an impl delta to this offset, not to
+    /// the one before the main-thread scroll. Skipped when the main half is
+    /// not built yet or is itself the caller (its PAC update pushes the
+    /// offset from the scroll translation instead).
+    pub(super) fn DirectlySetScrollOffset(
+        &self,
+        element: foundation::CompositorElementId,
+        position: Offset,
+    ) {
+        let Some(host) = self.host.get() else {
+            return;
+        };
+        if self.shut_down.get() || !position.x.is_finite() || !position.y.is_finite() {
+            return;
+        }
+        let Ok(mut layerize) = host.layerize.try_borrow_mut() else {
+            return;
+        };
+        layerize.Apply(LayerizeMutation::DirectlySetScrollOffset {
+            element: compositor_values::input_types::ElementId::new(element.GetInternalValue()),
+            offset: layerize::commit::geometry::PointF::new(position.x as f32, position.y as f32),
+        });
+    }
+
     /// cc::Animation::AddKeyframeModel / RemoveKeyframeModel on the main
     /// AnimationHost (CompositorAnimations::StartAnimationOnCompositor and
     /// CancelAnimationOnCompositor), then MutatorHostClient::
@@ -931,6 +962,11 @@ impl<'a> WidgetClient<'a> {
             .borrow_mut()
             .ScrollMut()
             .DidCompositorScroll(native_element, offset, source_type);
+        // ScrollableArea::DidCompositorScroll -> UpdateScrollOffset also runs
+        // ScrollingCoordinator::UpdateCompositorScrollOffset
+        // (paint_layer_scrollable_area.cc:478-482); the main cc ScrollTree
+        // already holds the impl offset unless Blink clamped it.
+        root_document.UpdateCompositorScrollOffsets();
         let Some(update) = local else {
             // The other frames' areas share the same cc scroll tree.
             let target = local_root.Tree().and_then(|tree| {

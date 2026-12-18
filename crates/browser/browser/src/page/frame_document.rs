@@ -227,8 +227,33 @@ impl FrameDocument {
             .ScrollMut()
             .SetScrollOffset(m.target_node_id, m.offset, m.scroll_type)
             .unwrap_or_default();
+        // paint_layer_scrollable_area.cc:478-482: the moved area's offset
+        // reaches the main cc ScrollTree within the same SetScrollOffset.
+        self.UpdateCompositorScrollOffsets();
         self.document
             .SetScrollOffset(m.target_node_id, before, m.offset, m.scroll_type)
+    }
+    /// ScrollingCoordinator::UpdateCompositorScrollOffset
+    /// (scrolling_coordinator.cc:103-112) for each area of this Document
+    /// whose PaintLayerScrollableArea::UpdateScrollOffset ran since the last
+    /// call (paint_layer_scrollable_area.cc:478-482): the local root's
+    /// PaintArtifactCompositor sets the area's ScrollPosition on the main cc
+    /// ScrollTree (`frame.LocalFrameRoot().View()->GetPaintArtifactCompositor()`;
+    /// every frame of the Page shares the local root's cc tree). Called as
+    /// soon as the Layout call that moved an area returns: a programmatic or
+    /// user scroll, a compositor scroll reflection, and the clamping and
+    /// anchoring adjustments of a layout.
+    pub(crate) fn UpdateCompositorScrollOffsets(&self) {
+        let updates = self.layout.borrow().Scroll().TakeCompositorScrollOffsetUpdates();
+        if updates.is_empty() {
+            return;
+        }
+        let Some(page) = self.Frame().and_then(|frame| frame.Page()) else {
+            return;
+        };
+        for (element, position) in updates {
+            page.widget.layer_tree.DirectlySetScrollOffset(element, position);
+        }
     }
 }
 

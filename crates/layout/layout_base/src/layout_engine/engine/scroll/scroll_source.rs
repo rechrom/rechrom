@@ -516,6 +516,53 @@ impl LayoutEngine {
             .collect()
     }
 
+    /// ScrollingCoordinator::UpdateCompositorScrollOffset
+    /// (scrolling_coordinator.cc:103-112) for the areas whose offset
+    /// PaintLayerScrollableArea::UpdateScrollOffset changed since the last
+    /// call (paint_layer_scrollable_area.cc:478-482): each live area's scroll
+    /// element id with its current ScrollableArea::ScrollPosition, the value
+    /// PaintArtifactCompositor::DirectlySetScrollOffset writes into the main
+    /// cc ScrollTree. An area disposed since it was queued is dropped.
+    pub fn TakeCompositorScrollOffsetUpdates(
+        &self,
+    ) -> Vec<(foundation::CompositorElementId, Offset)> {
+        let Some(tree) = self.GetLayoutTree() else {
+            return Vec::new();
+        };
+        let _scope = self.NativeScrollPassScope();
+        let Some(view) = (unsafe {
+            foundation::DynamicTo::<crate::internal::layout_view::LayoutView>(
+                tree.Root() as *const LayoutObject,
+            )
+            .as_ref()
+        }) else {
+            return Vec::new();
+        };
+        let queued = view.TakeCompositorScrollOffsetQueue();
+        if queued.is_empty() {
+            return Vec::new();
+        }
+        let areas = view.RegisteredScrollableAreas();
+        queued
+            .into_iter()
+            .filter_map(|element| {
+                let area = areas.iter().find_map(|area| {
+                    let area = unsafe { area.Get().as_ref() }?;
+                    (!area.HasBeenDisposed() && area.GetScrollElementId() == element)
+                        .then_some(area)
+                })?;
+                let position = area.ScrollPosition();
+                Some((
+                    element,
+                    Offset {
+                        x: f64::from(position.x()),
+                        y: f64::from(position.y()),
+                    },
+                ))
+            })
+            .collect()
+    }
+
     /// SelectionEditor::SetSelectionAndEndTyping keeps the actual anonymous
     /// containing-block identity while comparing old/new text-overflow owners.
     /// The opaque value is call-scoped to the synchronous FrameSelection

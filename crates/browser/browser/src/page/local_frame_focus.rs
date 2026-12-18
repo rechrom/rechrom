@@ -32,6 +32,11 @@ impl LocalFrame {
         runtime: &Rc<FrameDocument>,
         result: layout::values::NativeScrollResult,
     ) {
+        // The areas `result.offsets` names already ran UpdateScrollOffset,
+        // whose ScrollingCoordinator::UpdateCompositorScrollOffset writes the
+        // main cc ScrollTree in the same call (paint_layer_scrollable_area.cc:
+        // 478-482).
+        runtime.UpdateCompositorScrollOffsets();
         if !self.IsCurrentRuntime(runtime) {
             return;
         }

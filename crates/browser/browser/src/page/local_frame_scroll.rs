@@ -106,6 +106,9 @@ impl FrameTree {
                     .borrow_mut()
                     .ScrollMut()
                     .DidCompositorScroll(element, offset, source_type);
+            // paint_layer_scrollable_area.cc:478-482 (see
+            // FrameDocument::UpdateCompositorScrollOffsets).
+            runtime.UpdateCompositorScrollOffsets();
             if let Some(update) = update {
                 // The child's resident area, the offset's only owner, moved;
                 // ScrollableArea::DidCompositorScroll enqueues the scroll
