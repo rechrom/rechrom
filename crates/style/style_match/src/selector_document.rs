@@ -586,10 +586,11 @@ impl<'d> SelectorDocument<'d> {
             )
         })
     }
-    /// cpp: ContainerNode::IsFinishedParsingChildren. The persistent DOM
-    /// attaches complete subtrees, so every container has finished parsing.
-    pub fn IsFinishedParsingChildren(&self, _n: &usize) -> bool {
-        true
+    /// cpp: ContainerNode::IsFinishedParsingChildren. False while the parser
+    /// is still building this element's children (Element::BeginParsingChildren
+    /// until Element::FinishParsingChildren); every other node is finished.
+    pub fn IsFinishedParsingChildren(&self, n: &usize) -> bool {
+        self.document.IsFinishedParsingChildren(*n)
     }
     /// cpp: Document::documentElement.
     pub fn DocumentElement(&self, _e: &usize) -> Option<usize> {

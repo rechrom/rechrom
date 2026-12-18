@@ -14,6 +14,48 @@ pub(super) struct GlobalStyleInputs {
     pub(super) function_registry: Rc<crate::parsed_style_sheet::ScopedFunctionRuleMap>,
     /// Whether any active rule carries @scope conditions.
     pub(super) has_scope_rules: bool,
+    /// Whether a <scope-start> or <scope-end> selector of an active @scope
+    /// rule depends on sibling or child structure (see
+    /// StyleScopeHasStructuralFeatures).
+    pub(super) structural_scope_rules: bool,
+}
+
+/// cpp: RuleInvalidationDataVisitor::UpdateFeaturesFromStyleScope
+/// (rule_invalidation_data_visitor.cc:643-666). The features a scope's
+/// <scope-start>/<scope-end> selectors contribute to the sibling, nth and
+/// :has() invalidation that a child-list change schedules
+/// (ContainerNode::CheckForSiblingStyleChanges, Element::CheckForEmptyStyleChange,
+/// ScheduleInvalidationsForHasPseudoAffectedByInsertionOrRemoval): a sibling
+/// combinator, a child-indexed pseudo-class, :empty or :has(), in the scope
+/// or any enclosing scope, including inside nested selector lists.
+pub(super) fn StyleScopeHasStructuralFeatures(scope: &crate::style_scope::StyleScope) -> bool {
+    fn list_is_structural(list: &CSSSelectorList) -> bool {
+        list.ComplexSelectors().any(|complex| {
+            complex.SimpleSelectors().any(|simple| {
+                matches!(
+                    simple.Relation(),
+                    RelationType::kDirectAdjacent | RelationType::kIndirectAdjacent
+                ) || simple.IsChildIndexedSelector()
+                    || matches!(
+                        simple.GetPseudoType(),
+                        PseudoType::kPseudoEmpty | PseudoType::kPseudoHas
+                    )
+                    || simple
+                        .SelectorList()
+                        .is_some_and(|nested| list_is_structural(&nested))
+            })
+        })
+    }
+    let mut current = Some(scope);
+    while let Some(scope) = current {
+        if scope.From().is_some_and(list_is_structural)
+            || scope.To().is_some_and(list_is_structural)
+        {
+            return true;
+        }
+        current = scope.Parent();
+    }
+    false
 }
 
 /// RuleSet owners supplied to the translated StyleResolver entry. Chromium's

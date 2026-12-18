@@ -42,6 +42,7 @@ impl DocumentStyleEngine {
             font_features_changed,
             registry_changed,
             conservative_scope_invalidation,
+            ref scope_subtree_roots,
             environment_changed,
             all_dirty,
             ref sheet_changes,
@@ -90,6 +91,13 @@ impl DocumentStyleEngine {
             for &root in &state.subtree_style_recalc_roots {
                 AddSubtree(document, root, &mut dirty);
             }
+            // @scope activation below an attribute / pseudo-state change
+            // (UpdateActiveStyle's scope_subtree_roots).
+            for &root in scope_subtree_roots {
+                if document.IsConnectedToDocument(root) {
+                    AddSubtree(document, root, &mut dirty);
+                }
+            }
             let dom_invalidation =
                 browser_tracing::span("style_invalidation", "StyleEngine.InvalidateDOMChanges");
             for change in &state.changes {
@@ -108,7 +116,8 @@ impl DocumentStyleEngine {
                     | StyleChange::InlineStyle(index)
                     | StyleChange::Animation(index)
                     | StyleChange::Resource(index)
-                    | StyleChange::Children(index) => index,
+                    | StyleChange::Children(index)
+                    | StyleChange::FinishedParsingChildren(index) => index,
                 };
                 // cpp: StyleEngine::ShouldSkipInvalidationFor. Removed nodes
                 // cannot affect the active tree; their former parent's child
@@ -139,7 +148,8 @@ impl DocumentStyleEngine {
                         | StyleChange::InlineStyle(index)
                         | StyleChange::Animation(index)
                         | StyleChange::Resource(index)
-                        | StyleChange::Children(index) => index,
+                        | StyleChange::Children(index)
+                    | StyleChange::FinishedParsingChildren(index) => index,
                     };
                     let node = document.Node(index);
                     eprintln!(
@@ -484,6 +494,41 @@ impl DocumentStyleEngine {
                     StyleChange::Resource(index) => {
                         dirty.insert(index);
                     }
+                    StyleChange::FinishedParsingChildren(parent) => {
+                        // cpp: Element::DidFinishParsingChildren ->
+                        // ContainerNode::CheckForSiblingStyleChanges(
+                        // kFinishedParsingChildren, nullptr, lastChild(),
+                        // nullptr) (container_node.cc:1664-1730). With no
+                        // element after the change only the backward
+                        // positional (ScheduleNthPseudoInvalidations) and
+                        // :last-child / :only-child checks apply; they were
+                        // false while the parent was still parsing
+                        // (selector_checker.cc:2356-2496).
+                        use crate::selector_checker::ContainerInvalidationFlag as C;
+                        let selectors = self.selectors.borrow();
+                        let affected = |flag| selectors.ContainerHasInvalidationFlag(parent, flag);
+                        let backward = affected(C::ChildrenAffectedByBackwardPositionalRules);
+                        let last = affected(C::ChildrenAffectedByLastChildRules);
+                        drop(selectors);
+                        let children = document.Node(parent).Children();
+                        if backward {
+                            // The nth invalidation set reaches every child
+                            // whose reverse index the parse completed.
+                            for &child in children {
+                                if document.Node(child).Type() == DOMNodeType::kElement {
+                                    AddSubtree(document, child, &mut candidates);
+                                }
+                            }
+                        } else if last {
+                            if let Some(&last_element) = children
+                                .iter()
+                                .rev()
+                                .find(|&&child| document.Node(child).Type() == DOMNodeType::kElement)
+                            {
+                                AddSubtree(document, last_element, &mut candidates);
+                            }
+                        }
+                    }
                     StyleChange::Children(parent) => {
                         use crate::selector_checker::{
                             ContainerInvalidationFlag as C, ElementInvalidationFlag as E,
@@ -611,7 +656,8 @@ impl DocumentStyleEngine {
                         | StyleChange::InlineStyle(index)
                         | StyleChange::Animation(index)
                         | StyleChange::Resource(index)
-                        | StyleChange::Children(index) => index,
+                        | StyleChange::Children(index)
+                    | StyleChange::FinishedParsingChildren(index) => index,
                     };
                     let node = document.Node(index);
                     let attributes = state.attribute_changes.get(&index);

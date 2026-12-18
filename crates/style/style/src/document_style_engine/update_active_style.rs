@@ -23,6 +23,10 @@ pub(super) struct ActiveStyleUpdate {
     pub(super) font_features_changed: bool,
     pub(super) registry_changed: bool,
     pub(super) conservative_scope_invalidation: bool,
+    /// Elements whose subtree may have changed @scope activation (an
+    /// attribute or pseudo-state change while every scope selector is free
+    /// of structural features); InvalidateStyle recalcs these subtrees.
+    pub(super) scope_subtree_roots: Vec<usize>,
     pub(super) environment_changed: bool,
     pub(super) all_dirty: bool,
     pub(super) sheet_changes: Vec<usize>,
@@ -160,14 +164,20 @@ impl DocumentStyleEngine {
                     && Arc::ptr_eq(&inputs.scopes, &active_sheet_scopes)
                     && inputs.media == *media
             });
-        let (font_features_changed, function_registry_owner, registry_changed, has_scope_rules) =
-            if global_inputs_current {
+        let (
+            font_features_changed,
+            function_registry_owner,
+            registry_changed,
+            has_scope_rules,
+            structural_scope_rules,
+        ) = if global_inputs_current {
                 let inputs = self.global_style_inputs.as_ref().unwrap();
                 (
                     false,
                     inputs.function_registry.clone(),
                     false,
                     inputs.has_scope_rules,
+                    inputs.structural_scope_rules,
                 )
             } else {
                 let font_features_changed = self.SynchronizeFontFeatureValues(
@@ -199,18 +209,50 @@ impl DocumentStyleEngine {
                         .iter()
                         .any(|rule| !rule.scope_conditions.is_empty())
                 });
+                let structural_scope_rules = has_scope_rules
+                    && active_sheets.iter().any(|(sheet, _)| {
+                        if sheet.rules.iter().all(|rule| rule.scope_conditions.is_empty()) {
+                            return false;
+                        }
+                        let typed = sheet
+                            .ParsedBacking::<crate::parsed_style_sheet::ParsedStyleSheet>()
+                            .or_else(|| {
+                                self.typed_sheets
+                                    .get(&(sheet.Identity(), sheet.Revision()))
+                                    .cloned()
+                            });
+                        // A sheet without its compiled scopes cannot prove its
+                        // scope selectors are free of structural features.
+                        typed.is_none_or(|typed| {
+                            let structural = typed
+                                .scopes
+                                .iter()
+                                .map(|scope| &scope.scope)
+                                .chain(typed.rules.iter().flat_map(|rule| &rule.scope_conditions))
+                                .chain(
+                                    typed
+                                        .nested_declarations
+                                        .iter()
+                                        .flat_map(|rule| &rule.scope_conditions),
+                                )
+                                .any(|scope| StyleScopeHasStructuralFeatures(scope));
+                            structural
+                        })
+                    });
                 self.global_style_inputs = Some(GlobalStyleInputs {
                     sheets: active_sheets.clone(),
                     scopes: active_sheet_scopes.clone(),
                     media: media.clone(),
                     function_registry: function_registry.clone(),
                     has_scope_rules,
+                    structural_scope_rules,
                 });
                 (
                     font_features_changed,
                     function_registry,
                     registry_changed,
                     has_scope_rules,
+                    structural_scope_rules,
                 )
             };
         // cpp: StyleEngine::MediaQueryAffectingValueChanged /
@@ -223,9 +265,64 @@ impl DocumentStyleEngine {
         // Scope activation can change when its triggering context changes.
         // Container rules carry their dependency flags on ComputedStyle,
         // including when the previous query result was false.
+        //
+        // cpp: RuleInvalidationDataVisitor::UpdateFeaturesFromStyleScope and
+        // AddFeaturesToInvalidationSetsForStyleScope
+        // (rule_invalidation_data_visitor.cc:643-666, 1060-1085): Blink folds
+        // the <scope-start>/<scope-end> selectors into ordinary invalidation
+        // sets, so a scope root or limit changes only through the attribute,
+        // class, id, pseudo-state, sibling and :has() invalidation those
+        // selectors name. Inserting or removing children never changes the
+        // ancestor chain of an existing element; the inserted subtree is
+        // recalculated by its own insertion. A child-list or :empty change
+        // can therefore move a scope boundary only through a structural
+        // feature (sibling combinator, child-indexed pseudo, :empty or :has)
+        // of a scope selector. Parser appends of a page that merely contains
+        // an @scope rule must not recalc the whole document on every frame.
+        // Animation samples and image completions never change matching.
+        //
+        // Without a structural feature a scope selector matches an element
+        // from that element and its ancestors only, so an attribute, inline
+        // style or pseudo-state change on an element can move a scope root or
+        // limit only inside that element's subtree: the subtree Blink's
+        // scope-feature descendant invalidation set reaches. Those subtrees
+        // are recalculated instead of the whole document.
+        let mut scope_subtree_roots = Vec::new();
+        let mut scope_activation_may_change = false;
+        if has_scope_rules {
+            for change in document.StyleState().changes.iter() {
+                match *change {
+                    StyleChange::Animation(_) | StyleChange::Resource(_) => {}
+                    StyleChange::Children(_)
+                    | StyleChange::FinishedParsingChildren(_)
+                    | StyleChange::EmptyState(_) => {
+                        scope_activation_may_change |= structural_scope_rules;
+                    }
+                    StyleChange::PseudoSelection(index)
+                    | StyleChange::Node(index)
+                    | StyleChange::AttributeValue(index)
+                    | StyleChange::PlaceholderShown(index)
+                    | StyleChange::Directionality(index)
+                    | StyleChange::Defined(index)
+                    | StyleChange::ControlPseudo(index, _)
+                    | StyleChange::UserAction(index, _)
+                    | StyleChange::Dragged(index, _)
+                    | StyleChange::InlineStyle(index)
+                    | StyleChange::ExportParts(index) => {
+                        if structural_scope_rules {
+                            scope_activation_may_change = true;
+                        } else {
+                            scope_subtree_roots.push(index);
+                        }
+                    }
+                }
+            }
+        }
         let conservative_scope_invalidation = has_scope_rules
-            && (!document.StyleState().changes.is_empty()
-                || !self.invalidated_container_nodes.is_empty());
+            && (!self.invalidated_container_nodes.is_empty() || scope_activation_may_change);
+        if conservative_scope_invalidation {
+            scope_subtree_roots.clear();
+        }
         let environment_changed = !environment_unchanged;
         let all_dirty = font_features_changed
             || registry_changed
@@ -460,6 +557,7 @@ impl DocumentStyleEngine {
                 font_features_changed,
                 registry_changed,
                 conservative_scope_invalidation,
+                scope_subtree_roots,
                 environment_changed,
                 all_dirty,
                 sheet_changes,

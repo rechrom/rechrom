@@ -908,7 +908,7 @@ impl<'a> HTMLConstructionSite<'a> {
         self.document_.BeginParsingChildren(element);
         let script = name_is_script(self.document_.Node(element));
         if self.content_policy_.ScriptingContentIsAllowed() || !script {
-            self.document_.AppendChild(parent, element);
+            self.document_.ParserAppendChild(parent, element);
         }
         if self.document_.Node(element).IsHTMLElement("template") {
             self.document_.EnsureTemplateContents(element);
@@ -922,7 +922,7 @@ impl<'a> HTMLConstructionSite<'a> {
     pub fn InsertComment(&mut self, data: String) -> usize {
         let comment = self.document_.CreateComment(data);
         let parent = self.CurrentNode();
-        self.document_.AppendChild(parent, comment);
+        self.document_.ParserAppendChild(parent, comment);
         comment
     }
 
@@ -930,13 +930,13 @@ impl<'a> HTMLConstructionSite<'a> {
     // cpp: html/parser/html_construction_site.cc:264-266
     pub fn InsertText(&mut self, data: &str) -> usize {
         let parent = self.CurrentNode();
-        self.document_.AppendText(parent, data)
+        self.document_.ParserAppendText(parent, data)
     }
 
     pub fn InsertCommentUTF16(&mut self, data: &[u16]) -> usize {
         let comment = self.document_.CreateCommentUTF16(data);
         let parent = self.CurrentNode();
-        self.document_.AppendChild(parent, comment);
+        self.document_.ParserAppendChild(parent, comment);
         comment
     }
     pub fn InsertTextUTF16(&mut self, data: &[u16]) -> usize {
@@ -1017,9 +1017,9 @@ impl<'a> HTMLConstructionSite<'a> {
         }
         let location = self.FindFosterLocation();
         if let Some(before) = location.before {
-            self.document_.InsertBefore(location.parent, child, before);
+            self.document_.ParserInsertBefore(location.parent, child, before);
         } else {
-            self.document_.AppendChild(location.parent, child);
+            self.document_.ParserAppendChild(location.parent, child);
         }
         child
     }
@@ -1031,9 +1031,9 @@ impl<'a> HTMLConstructionSite<'a> {
         if let Some(before) = location.before {
             return self
                 .document_
-                .InsertTextBefore(location.parent, before, data);
+                .ParserInsertTextBefore(location.parent, before, data);
         }
-        self.document_.AppendText(location.parent, data)
+        self.document_.ParserAppendText(location.parent, data)
     }
 
     // cpp: html/parser/html_construction_site.h:38
@@ -1149,13 +1149,13 @@ impl<'a> HTMLConstructionSite<'a> {
     // cpp: html/parser/html_construction_site.h:48
     // cpp: html/parser/html_construction_site.cc:386-388
     pub fn Reparent(&mut self, new_parent: usize, child: usize) {
-        self.document_.AppendChild(new_parent, child);
+        self.document_.ParserAppendChild(new_parent, child);
     }
 
     // cpp: html/parser/html_construction_site.h:49
     // cpp: html/parser/html_construction_site.cc:390-393
     pub fn InsertAlreadyParsedChild(&mut self, new_parent: usize, child: usize) {
-        self.document_.AppendChild(new_parent, child);
+        self.document_.ParserAppendChild(new_parent, child);
     }
 
     // cpp: html/parser/html_construction_site.h:50
