@@ -538,16 +538,14 @@ impl Page {
         match update {
             CursorUpdate::Coalesced | CursorUpdate::Updated | CursorUpdate::Overridden => {}
             CursorUpdate::NotReady => {
-                // The cursor is resolved again by the synthetic hover update
-                // of the next BeginMainFrame, from MouseEventManager's last
-                // known mouse position.
-                let root = self.state.FrameTree().root;
-                let engine = &self.state.interaction_engine;
-                if engine.LastKnownMousePosition(root).is_some() {
-                    browser_tracing::instant("input", "Page.HoverDirtyCursorNotReady", &[]);
-                    engine.MayUpdateHoverWhenContentUnderMouseChanged(root);
-                    self.RequestBeginFrameIfNeeded();
-                }
+                // EventHandler::UpdateCursor (event_handler.cc) only selects
+                // and sets the cursor; it never marks the hover state dirty.
+                // A tree that is not lifecycle-clean has an update pending,
+                // and every lifecycle update ends with UpdateCursor, which
+                // resolves the cursor then. Marking hover dirty here made the
+                // next BeginMainFrame's synthetic move hit-test the stale last
+                // known position (after a drag: the drag start) and move
+                // :hover/:active back where Chromium leaves them.
             }
             CursorUpdate::Failed(error) => {
                 eprintln!(
