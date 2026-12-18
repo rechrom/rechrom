@@ -131,6 +131,21 @@ impl LayoutObject {
             .map(|query| query(self))
     }
 
+    /// SVGViewportResolver(object).ResolveViewport() of an SVG child: the
+    /// viewport SVGElementResourceClient::UpdateFilterData passes to its
+    /// FilterEffectBuilder (core/layout/svg/svg_resources.cc, UpdateFilterData)
+    /// so userSpaceOnUse filter and primitive percentages resolve against the
+    /// nearest SVG viewport; `None` for any other object (a PaintLayer owner
+    /// uses PaintLayer::FilterViewport instead).
+    pub fn PaintSvgFilterViewport(&self) -> Option<gfx::SizeF> {
+        if !self.IsSVGChild() {
+            return None;
+        }
+        crate::internal::layout_pass_scope::LayoutPassScope::ResidentSvgSupport()
+            .viewport_size
+            .map(|query| query(self))
+    }
+
     /// LayoutSVG LocalSVGTransform (paint_property_tree_builder.cc
     /// UpdateTransformForSVGChild).
     pub fn PaintSvgLocalTransform(&self) -> Option<TransformMatrix> {
