@@ -13,11 +13,25 @@
 //! interfaces over them. Every native member runs as a prepared
 //! continuation, outside the host's borrow, because serialization,
 //! importScripts and promise resolution run author code.
+//!
+//! The [Exposed=(Window,Worker)] interfaces whose Window bindings are bound
+//! to the Window's wrapper store (Blob, MessageChannel / MessagePort,
+//! AbortController, XMLHttpRequest, TextDecoder) are installed by the
+//! bootstrap over the native halves they share with the Window where the
+//! native half is store-independent: TextDecoder runs the Window's
+//! `encoding::TextDecoderOwner` codec, blob: URLs register in the same
+//! BlobURLRegistry as the parent's PublicURLManager, MessagePorts are
+//! cross-thread pipes (`cross_thread_port`), fetch() / XMLHttpRequest /
+//! importScripts / module scripts load through the worker's own transport
+//! (its WorkerFetchContext).
 
+use crate::encoding::TextDecoderOwner;
+use crate::workers::cross_thread_port::{CrossThreadPortEnd, CrossThreadPortMessage, PortWake};
 use crate::workers::messaging_proxy::{
     CrossThreadSourceLocation, DedicatedWorkerObjectProxy, TransferableMessage,
 };
 use crate::workers::worker_script_loader;
+use interaction::fileapi::{BlobData, BlobURLRegistry, MappingStatus};
 use javascript::javascript_runtime::{
     HostArgumentPolicy, HostCall, HostContinuation, HostMethodRef, HostObjectId, HostOperation,
     HostResult, HostValue, JavaScriptExceptionKind, JavaScriptFunction, JavaScriptHostBindings,
@@ -27,11 +41,13 @@ use loader::fetch::xhr_transport::{
     XMLHttpRequestData, XMLHttpRequestOperation, XMLHttpRequestTransport, XMLHttpResponseData,
 };
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use url::{quirks, Url};
+use webapi_bindings::idl::IDLException;
+use weborigin::security::StorageKey;
 
 /// The worker realm's bootstrap (the [Exposed=Worker] interfaces).
 pub const BOOTSTRAP_SOURCE: &str = include_str!("worker_global_scope.js");
@@ -56,7 +72,113 @@ const NATIVES: &[&str] = &[
     "__workerEncodeUTF8",
     "__workerDecodeUTF8",
     "__workerRandomBytes",
+    "__workerFetchSync",
+    "__workerChannelCreate",
+    "__workerPortPostMessage",
+    "__workerPortStart",
+    "__workerPortClose",
+    "__workerBlobURLCreate",
+    "__workerBlobURLRevoke",
+    "__workerTextDecoderCreate",
+    "__workerTextDecoderDecode",
+    "__workerTextDecoderRelease",
 ];
+
+/// How long a synchronous load (importScripts, a synchronous
+/// XMLHttpRequest, the top-level module tree) waits between polls of the
+/// transport (the worker is blocked meanwhile, as kRequestSynchronously).
+const SYNCHRONOUS_POLL: Duration = Duration::from_millis(1);
+
+/// WorkerOptions.type (mojom::blink::ScriptType of the worker's global
+/// scope, WorkerGlobalScope::GetScriptType).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkerScriptType {
+    Classic,
+    Module,
+}
+
+/// WorkerOptions.credentials (network::mojom::CredentialsMode of the
+/// module script fetch, DedicatedWorker::Start's `credentials_mode`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkerCredentials {
+    Omit,
+    SameOrigin,
+    Include,
+}
+
+/// The worker's PublicURLManager store (core/fileapi/public_url_manager.cc
+/// over the BlobURLStore of the worker's StorageKey): the parent's
+/// BlobURLRegistry, shared across threads, and the storage key the worker
+/// registers and resolves under (a dedicated worker's StorageKey is its
+/// parent's).
+#[derive(Clone)]
+pub struct WorkerBlobURLStore {
+    registry: Arc<BlobURLRegistry>,
+    key: StorageKey,
+}
+
+impl WorkerBlobURLStore {
+    pub fn new(registry: Arc<BlobURLRegistry>, key: StorageKey) -> Self {
+        Self { registry, key }
+    }
+    /// PublicURLManager::Read (public_url_manager.cc): a cross-partition
+    /// mapping is not readable.
+    pub fn Read(&self, url: &str) -> Option<Arc<BlobData>> {
+        match self.registry.IsUrlMapped(url, &self.key) {
+            MappingStatus::CrossPartitionSameOriginFirstParty
+            | MappingStatus::CrossPartitionSameOriginThirdParty => None,
+            _ => self.registry.GetBlobFromURL(url),
+        }
+    }
+    /// PublicURLManager::RegisterURL with `origin` (the worker's origin
+    /// serialization, BlobURL::CreatePublicURL) and a random UUID.
+    fn Register(&self, origin: &str, blob: Arc<BlobData>) -> String {
+        let mut bytes = [0u8; 16];
+        crate::window_fetch::RandomBytes(&mut bytes);
+        bytes[6] = (bytes[6] & 0x0f) | 0x40;
+        bytes[8] = (bytes[8] & 0x3f) | 0x80;
+        let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+        let url = format!(
+            "blob:{origin}/{}-{}-{}-{}-{}",
+            &hex[0..8],
+            &hex[8..12],
+            &hex[12..16],
+            &hex[16..20],
+            &hex[20..32]
+        );
+        self.registry.AddUrlMapping(
+            url.clone(),
+            blob,
+            self.key.clone(),
+            self.key.Origin().clone(),
+        );
+        url
+    }
+    /// PublicURLManager::Revoke: only this origin's URLs.
+    fn Revoke(&self, url: &str) -> bool {
+        if !url.starts_with("blob:") || url.contains('#') {
+            return false;
+        }
+        if self.registry.OriginForURL(url).as_ref() != Some(self.key.Origin()) {
+            return false;
+        }
+        self.registry.RemoveUrlMapping(url, &self.key)
+    }
+}
+
+/// One MessagePort of the worker (core/messaging/message_port.cc on the
+/// worker thread): its pipe end and whether it started.
+struct WorkerPort {
+    end: CrossThreadPortEnd,
+    started: bool,
+}
+
+/// One load of the worker's fetch context: finished at once (a data: or
+/// blob: URL, or a failure) or in flight on the transport.
+pub enum WorkerLoad {
+    Complete(Result<XMLHttpResponseData, ()>),
+    Pending(Box<dyn XMLHttpRequestOperation>),
+}
 
 /// The largest response body a worker fetch() of a data: URL decodes.
 const MAX_DATA_URL_BYTES: usize = 256 * 1024 * 1024;
@@ -208,6 +330,13 @@ pub struct WorkerGlobalScopeParams {
     pub referrer: String,
     /// The parent's secure context state (isSecureContext).
     pub secure_context: bool,
+    /// WorkerOptions.type.
+    pub script_type: WorkerScriptType,
+    /// WorkerOptions.credentials (the module tree's credentials mode).
+    pub credentials: WorkerCredentials,
+    /// The Blob URL store shared with the parent (None for an opaque-origin
+    /// worker).
+    pub blob_urls: Option<WorkerBlobURLStore>,
 }
 
 /// WorkerGlobalScope / DedicatedWorkerGlobalScope native state.
@@ -218,6 +347,8 @@ pub struct WorkerGlobalScopeState {
     hardware_concurrency: u32,
     referrer: String,
     secure_context: bool,
+    script_type: WorkerScriptType,
+    credentials: WorkerCredentials,
     time_origin: Instant,
     time_origin_epoch_ms: f64,
     proxy: DedicatedWorkerObjectProxy,
@@ -226,6 +357,20 @@ pub struct WorkerGlobalScopeState {
     timers: RefCell<WorkerTimers>,
     fetches: RefCell<Vec<PendingFetch>>,
     callbacks: RefCell<HashMap<String, JavaScriptFunction>>,
+    /// The worker's PublicURLManager: the shared store and the URLs this
+    /// global scope registered (revoked at ContextDestroyed).
+    blob_urls: Option<WorkerBlobURLStore>,
+    registered_blob_urls: RefCell<HashSet<String>>,
+    /// The worker's MessagePorts by id (their JS objects hold the ids),
+    /// the next id, the last port a message task was taken from (the
+    /// round-robin cursor) and the worker loop's wake for their pipes.
+    ports: RefCell<BTreeMap<u64, WorkerPort>>,
+    next_port_id: Cell<u64>,
+    port_cursor: Cell<u64>,
+    port_wake: PortWake,
+    /// The TextDecoders' codecs by id (text_decoder.cc's `codec_`).
+    decoders: RefCell<HashMap<u64, TextDecoderOwner>>,
+    next_decoder_id: Cell<u64>,
 }
 
 impl WorkerGlobalScopeState {
@@ -237,6 +382,7 @@ impl WorkerGlobalScopeState {
         let time_origin_epoch_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0.0, |elapsed| elapsed.as_secs_f64() * 1000.0);
+        let port_wake = proxy.PortWake();
         Rc::new(Self {
             url: RefCell::new(params.url),
             name: params.name,
@@ -244,6 +390,8 @@ impl WorkerGlobalScopeState {
             hardware_concurrency: params.hardware_concurrency,
             referrer: params.referrer,
             secure_context: params.secure_context,
+            script_type: params.script_type,
+            credentials: params.credentials,
             time_origin: Instant::now(),
             time_origin_epoch_ms,
             proxy,
@@ -252,7 +400,157 @@ impl WorkerGlobalScopeState {
             timers: RefCell::new(WorkerTimers::default()),
             fetches: RefCell::new(Vec::new()),
             callbacks: RefCell::new(HashMap::new()),
+            blob_urls: params.blob_urls,
+            registered_blob_urls: RefCell::new(HashSet::new()),
+            ports: RefCell::new(BTreeMap::new()),
+            next_port_id: Cell::new(0),
+            port_cursor: Cell::new(0),
+            port_wake,
+            decoders: RefCell::new(HashMap::new()),
+            next_decoder_id: Cell::new(0),
         })
+    }
+    /// WorkerGlobalScope::GetScriptType.
+    pub fn ScriptType(&self) -> WorkerScriptType {
+        self.script_type
+    }
+    /// The module tree's credentials mode (WorkerOptions.credentials).
+    pub fn Credentials(&self) -> WorkerCredentials {
+        self.credentials
+    }
+    /// The worker's Blob URL store.
+    pub fn BlobURLs(&self) -> Option<&WorkerBlobURLStore> {
+        self.blob_urls.as_ref()
+    }
+    /// The worker's fetch context's start of `request` (WorkerFetchContext
+    /// over its URLLoaderFactory; data: and blob: URLs resolve here, as the
+    /// network service's data URL loader and the BlobURLStore's loader do).
+    /// Only GET reads data: and blob: URLs.
+    pub fn StartLoad(&self, request: XMLHttpRequestData) -> WorkerLoad {
+        let Ok(url) = Url::parse(&request.url) else {
+            return WorkerLoad::Complete(Err(()));
+        };
+        let get = request.method.eq_ignore_ascii_case("GET");
+        match url.scheme() {
+            "data" if get => WorkerLoad::Complete(
+                loader::network::DecodeStaticDataURL(url.as_str(), MAX_DATA_URL_BYTES)
+                    .map(|(bytes, mime_type)| XMLHttpResponseData {
+                        expected_content_length: Some(bytes.len() as u64),
+                        headers: Vec::new(),
+                        status: 200,
+                        final_url: url.as_str().to_owned(),
+                        mime_type,
+                        body: bytes,
+                    })
+                    .map_err(|_| ()),
+            ),
+            "blob" if get => WorkerLoad::Complete(
+                self.blob_urls
+                    .as_ref()
+                    .and_then(|store| store.Read(url.as_str()))
+                    .map(|blob| XMLHttpResponseData {
+                        expected_content_length: Some(blob.bytes.len() as u64),
+                        headers: vec![
+                            ("content-type".to_owned(), blob.content_type.clone()),
+                            ("content-length".to_owned(), blob.bytes.len().to_string()),
+                        ],
+                        status: 200,
+                        final_url: url.as_str().to_owned(),
+                        mime_type: blob.content_type.clone(),
+                        body: blob.bytes.to_vec(),
+                    })
+                    .ok_or(()),
+            ),
+            "http" | "https" => {
+                let started = self.WithTransport(|transport| {
+                    transport.map(|transport| transport.Start(&request))
+                });
+                match started {
+                    Some(Ok(operation)) => WorkerLoad::Pending(operation),
+                    _ => WorkerLoad::Complete(Err(())),
+                }
+            }
+            _ => WorkerLoad::Complete(Err(())),
+        }
+    }
+    /// A load the worker blocks on (kRequestSynchronously): importScripts,
+    /// a synchronous XMLHttpRequest. Termination abandons it.
+    pub fn LoadSynchronously(&self, request: XMLHttpRequestData) -> Result<XMLHttpResponseData, ()> {
+        match self.StartLoad(request) {
+            WorkerLoad::Complete(result) => result,
+            WorkerLoad::Pending(mut operation) => loop {
+                if self.proxy.IsRequestedToTerminate() {
+                    return Err(());
+                }
+                match operation.Poll() {
+                    Ok(Some(response)) => return Ok(response),
+                    Ok(None) => std::thread::sleep(SYNCHRONOUS_POLL),
+                    Err(_) => return Err(()),
+                }
+            },
+        }
+    }
+    /// A MessagePort pipe end entangled with a new port of this worker
+    /// (MessagePort::Entangle): its pipe wakes the worker loop. Returns the
+    /// port's id.
+    pub fn EntanglePort(&self, end: CrossThreadPortEnd) -> u64 {
+        let id = self.next_port_id.get() + 1;
+        self.next_port_id.set(id);
+        end.SetWake(Some(self.port_wake.clone()));
+        self.ports
+            .borrow_mut()
+            .insert(id, WorkerPort { end, started: false });
+        id
+    }
+    /// The next message of a started port, round-robin over the ports
+    /// (each port's connector posts its own tasks).
+    pub fn TakePortMessage(&self) -> Option<(u64, CrossThreadPortMessage)> {
+        let ports = self.ports.borrow();
+        let cursor = self.port_cursor.get();
+        let next = ports
+            .range(cursor + 1..)
+            .chain(ports.range(..=cursor))
+            .find(|(_, port)| port.started && port.end.HasMessage())
+            .map(|(&id, _)| id)?;
+        let message = ports.get(&next)?.end.TakeMessage()?;
+        self.port_cursor.set(next);
+        Some((next, message))
+    }
+    /// Whether a started port has a message to dispatch.
+    pub fn HasPortMessage(&self) -> bool {
+        self.ports
+            .borrow()
+            .values()
+            .any(|port| port.started && port.end.HasMessage())
+    }
+    /// Whether the worker still has an entangled, started port (pending
+    /// activity the loop may wait on).
+    pub fn HasStartedPorts(&self) -> bool {
+        self.ports
+            .borrow()
+            .values()
+            .any(|port| port.started && !port.end.IsClosed() && !port.end.IsPeerClosed())
+    }
+    /// The ports `ids` give up their pipe ends to travel with a message
+    /// (MessagePort::DisentanglePorts). A missing id was neutered or closed.
+    fn DisentanglePorts(&self, ids: &[u64]) -> Result<Vec<CrossThreadPortEnd>, HostResult> {
+        let mut ports = self.ports.borrow_mut();
+        for (index, id) in ids.iter().enumerate() {
+            if !ports.contains_key(id) {
+                return Err(DOMFailure(
+                    "DataCloneError",
+                    format!("Port at index {index} is already neutered."),
+                ));
+            }
+        }
+        Ok(ids
+            .iter()
+            .filter_map(|id| ports.remove(id))
+            .map(|port| {
+                port.end.SetWake(None);
+                port.end
+            })
+            .collect())
     }
     /// WorkerGlobalScope::Url.
     pub fn Url(&self) -> Url {
@@ -326,6 +624,16 @@ impl WorkerGlobalScopeState {
         drop(callbacks);
         let transport = self.transport.borrow_mut().take();
         drop(transport);
+        // MessagePort::ContextDestroyed closes every port's pipe;
+        // PublicURLManager::ContextDestroyed revokes the scope's URLs.
+        let ports = std::mem::take(&mut *self.ports.borrow_mut());
+        drop(ports);
+        self.decoders.borrow_mut().clear();
+        if let Some(store) = &self.blob_urls {
+            for url in self.registered_blob_urls.borrow_mut().drain() {
+                store.Revoke(&url);
+            }
+        }
     }
 }
 
@@ -335,29 +643,7 @@ impl FetchCompletion {
     pub fn Settle(self, runtime: &mut dyn JavaScriptHostRuntime) {
         match self.response {
             Ok(response) => {
-                let mut headers = Vec::with_capacity(response.headers.len() * 2 + 2);
-                let mut has_content_type = false;
-                for (name, value) in response.headers {
-                    has_content_type |= name.eq_ignore_ascii_case("content-type");
-                    headers.push(HostValue::String(name));
-                    headers.push(HostValue::String(value));
-                }
-                if !has_content_type && !response.mime_type.is_empty() {
-                    headers.push(HostValue::String("content-type".into()));
-                    headers.push(HostValue::String(response.mime_type));
-                }
-                let url = if response.final_url.is_empty() {
-                    self.url
-                } else {
-                    response.final_url
-                };
-                let record = HostValue::Array(vec![
-                    HostValue::Number(response.status as f64),
-                    HostValue::String(String::new()),
-                    HostValue::String(url),
-                    HostValue::Array(headers),
-                    HostValue::Bytes(Arc::from(response.body)),
-                ]);
+                let record = ResponseRecord(response, self.url);
                 Settle(runtime, &self.resolve, record);
             }
             Err(()) => {
@@ -366,6 +652,34 @@ impl FetchCompletion {
             }
         }
     }
+}
+
+/// The response record the bootstrap's Response / XMLHttpRequest read:
+/// [status, statusText, url, header name / value list, body].
+fn ResponseRecord(response: XMLHttpResponseData, requested_url: String) -> HostValue {
+    let mut headers = Vec::with_capacity(response.headers.len() * 2 + 2);
+    let mut has_content_type = false;
+    for (name, value) in response.headers {
+        has_content_type |= name.eq_ignore_ascii_case("content-type");
+        headers.push(HostValue::String(name));
+        headers.push(HostValue::String(value));
+    }
+    if !has_content_type && !response.mime_type.is_empty() {
+        headers.push(HostValue::String("content-type".into()));
+        headers.push(HostValue::String(response.mime_type));
+    }
+    let url = if response.final_url.is_empty() {
+        requested_url
+    } else {
+        response.final_url
+    };
+    HostValue::Array(vec![
+        HostValue::Number(response.status as f64),
+        HostValue::String(String::new()),
+        HostValue::String(url),
+        HostValue::Array(headers),
+        HostValue::Bytes(Arc::from(response.body)),
+    ])
 }
 
 fn Settle(runtime: &mut dyn JavaScriptHostRuntime, function: &JavaScriptFunction, value: HostValue) {
@@ -431,6 +745,74 @@ fn Number(runtime: &mut dyn JavaScriptHostRuntime, value: &HostValue) -> f64 {
             }
         }
     }
+}
+
+/// An IDL exception of a shared native implementation, thrown as is.
+fn IDLFailure(error: IDLException) -> HostResult {
+    match error {
+        IDLException::RangeError(message) => {
+            HostResult::Failure(JavaScriptExceptionKind::kRangeError, message)
+        }
+        IDLException::TypeError(message) => {
+            HostResult::Failure(JavaScriptExceptionKind::kTypeError, message)
+        }
+        _ => HostResult::Failure(JavaScriptExceptionKind::kTypeError, "The operation failed."),
+    }
+}
+
+/// The bootstrap's request arguments (URL, method, body, then header name /
+/// value pairs) with the URL resolved against the global scope's URL.
+/// `Ok(Err(()))` for an invalid URL; `Err` for a conversion exception.
+fn RequestArguments(
+    state: &WorkerGlobalScopeState,
+    runtime: &mut dyn JavaScriptHostRuntime,
+    args: &[HostValue],
+) -> Result<Result<XMLHttpRequestData, ()>, HostResult> {
+    let url = Text(runtime, &args.first().cloned().unwrap_or_default())?;
+    let method = Text(runtime, &args.get(1).cloned().unwrap_or_default())?;
+    let body = match args.get(2) {
+        Some(HostValue::Bytes(bytes)) => bytes.to_vec(),
+        Some(HostValue::String(text)) => text.clone().into_bytes(),
+        _ => Vec::new(),
+    };
+    let mut headers = Vec::new();
+    for pair in args.get(3..).unwrap_or(&[]).chunks(2) {
+        if let [name, value] = pair {
+            headers.push((Text(runtime, name)?, Text(runtime, value)?));
+        }
+    }
+    let Ok(url) = state.Url().join(&url) else {
+        return Ok(Err(()));
+    };
+    Ok(Ok(XMLHttpRequestData {
+        method,
+        url: url.as_str().to_owned(),
+        referrer: state.referrer.clone(),
+        body,
+        headers,
+    }))
+}
+
+/// The transfer arguments `[port count, port ids..., buffers...]` the
+/// bootstrap passes after a message: the MessagePort ids and the
+/// ArrayBuffers (PostMessageHelper's split of the transfer list).
+fn TransferArguments(
+    runtime: &mut dyn JavaScriptHostRuntime,
+    args: &[HostValue],
+) -> (Vec<u64>, Vec<HostValue>) {
+    let count = args.first().map_or(0.0, |value| Number(runtime, value));
+    let count = if count.is_finite() && count > 0.0 {
+        (count as usize).min(args.len().saturating_sub(1))
+    } else {
+        0
+    };
+    let mut ids = Vec::with_capacity(count);
+    for value in args.get(1..1 + count).unwrap_or(&[]) {
+        let id = Number(runtime, value);
+        ids.push(if id.is_finite() { id as u64 } else { 0 });
+    }
+    let buffers = args.get(1 + count..).map(<[HostValue]>::to_vec).unwrap_or_default();
+    (ids, buffers)
 }
 
 /// A serialization failure: a DataCloneError for the bootstrap to throw,
@@ -507,15 +889,185 @@ fn InvokeNative(
         // scope.cc:413-465): serialize with the transfer list's
         // ArrayBuffers (PostMessageHelper::SerializeMessageByMove), then
         // DedicatedWorkerObjectProxy::PostMessageToWorkerObject.
+        // The bootstrap passes (message, port count, port ids..., buffers...);
+        // the transferred ports give up their pipe ends
+        // (MessagePort::DisentanglePorts), which travel with the message.
         "__workerPostMessage" => {
-            match runtime.SerializeWithTransfer(&argument(0), args.get(1..).unwrap_or(&[])) {
-                Ok(serialized) => {
-                    state.proxy.PostMessageToWorkerObject(TransferableMessage {
-                        message: serialized.StorageBytes(),
-                    });
-                    HostResult::default()
+            let (port_ids, buffers) = TransferArguments(runtime, args.get(1..).unwrap_or(&[]));
+            let serialized = match runtime.SerializeWithTransfer(&argument(0), &buffers) {
+                Ok(serialized) => serialized,
+                Err(error) => return SerializationFailure(error, false),
+            };
+            let ports = match state.DisentanglePorts(&port_ids) {
+                Ok(ports) => ports,
+                Err(failure) => return failure,
+            };
+            state.proxy.PostMessageToWorkerObject(TransferableMessage {
+                message: serialized.StorageBytes(),
+                ports,
+            });
+            HostResult::default()
+        }
+        // MessageChannel::MessageChannel (message_channel.cc:33-43) on the
+        // worker: one pipe, two ports of this global scope.
+        "__workerChannelCreate" => {
+            let (first, second) = CrossThreadPortEnd::Pair();
+            let first = state.EntanglePort(first);
+            let second = state.EntanglePort(second);
+            Value(HostValue::Array(vec![
+                HostValue::Number(first as f64),
+                HostValue::Number(second as f64),
+            ]))
+        }
+        // MessagePort::postMessage (message_port.cc:102-168): (port id,
+        // message, port count, port ids..., buffers...). The source port in
+        // its own transfer list is a DataCloneError; a closed or neutered
+        // source drops the message.
+        "__workerPortPostMessage" => {
+            let source = Number(runtime, &argument(0));
+            let (port_ids, buffers) = TransferArguments(runtime, args.get(2..).unwrap_or(&[]));
+            let source = if source.is_finite() { source as u64 } else { 0 };
+            if let Some(index) = port_ids.iter().position(|&id| id == source) {
+                return DOMFailure(
+                    "DataCloneError",
+                    format!("Port at index {index} contains the source port."),
+                );
+            }
+            let serialized = match runtime.SerializeWithTransfer(&argument(1), &buffers) {
+                Ok(serialized) => serialized,
+                Err(error) => return SerializationFailure(error, false),
+            };
+            let ports = match state.DisentanglePorts(&port_ids) {
+                Ok(ports) => ports,
+                Err(failure) => return failure,
+            };
+            if let Some(port) = state.ports.borrow().get(&source) {
+                port.end.PostMessage(CrossThreadPortMessage {
+                    message: serialized.StorageBytes(),
+                    ports,
+                });
+            }
+            HostResult::default()
+        }
+        // MessagePort::start (message_port.cc:184-195).
+        "__workerPortStart" => {
+            let id = Number(runtime, &argument(0));
+            if id.is_finite() {
+                if let Some(port) = state.ports.borrow_mut().get_mut(&(id as u64)) {
+                    port.started = true;
                 }
-                Err(error) => SerializationFailure(error, false),
+            }
+            HostResult::default()
+        }
+        // MessagePort::close (message_port.cc:197-208), also for a port
+        // whose object was collected unstarted: the pipe end closes.
+        "__workerPortClose" => {
+            let id = Number(runtime, &argument(0));
+            if id.is_finite() {
+                let port = state.ports.borrow_mut().remove(&(id as u64));
+                drop(port);
+            }
+            HostResult::default()
+        }
+        // URL.createObjectURL (url_file_api.cc -> PublicURLManager::
+        // RegisterURL) of a Blob's bytes and type.
+        "__workerBlobURLCreate" => {
+            let bytes: Arc<[u8]> = match args.first() {
+                Some(HostValue::Bytes(bytes)) => bytes.clone(),
+                _ => Arc::from(Vec::new()),
+            };
+            let content_type = match Text(runtime, &argument(1)) {
+                Ok(text) => text,
+                Err(error) => return error,
+            };
+            let Some(store) = state.blob_urls.as_ref() else {
+                return Value(HostValue::String(String::new()));
+            };
+            let origin = state.Url().origin().ascii_serialization();
+            let url = store.Register(
+                &origin,
+                Arc::new(BlobData {
+                    bytes,
+                    content_type,
+                }),
+            );
+            state.registered_blob_urls.borrow_mut().insert(url.clone());
+            Value(HostValue::String(url))
+        }
+        // URL.revokeObjectURL (PublicURLManager::Revoke).
+        "__workerBlobURLRevoke" => {
+            let url = match Text(runtime, &argument(0)) {
+                Ok(text) => text,
+                Err(error) => return error,
+            };
+            if let Some(store) = state.blob_urls.as_ref() {
+                if store.Revoke(&url) {
+                    state.registered_blob_urls.borrow_mut().remove(&url);
+                }
+            }
+            HostResult::default()
+        }
+        // TextDecoder::Create (text_decoder.cc:42-58) with the Window's
+        // codec owner: [id, encoding name], or the RangeError.
+        "__workerTextDecoderCreate" => {
+            let label = match Text(runtime, &argument(0)) {
+                Ok(text) => text,
+                Err(error) => return error,
+            };
+            let fatal = matches!(args.get(1), Some(HostValue::Boolean(true)));
+            let ignore_bom = matches!(args.get(2), Some(HostValue::Boolean(true)));
+            match TextDecoderOwner::Create(&label, fatal, ignore_bom) {
+                Ok(decoder) => {
+                    let id = state.next_decoder_id.get() + 1;
+                    state.next_decoder_id.set(id);
+                    let name = decoder.EncodingName();
+                    state.decoders.borrow_mut().insert(id, decoder);
+                    Value(HostValue::Array(vec![
+                        HostValue::Number(id as f64),
+                        HostValue::String(name),
+                    ]))
+                }
+                Err(error) => IDLFailure(error),
+            }
+        }
+        // TextDecoder::decode (text_decoder.cc:78-141): (id, bytes, stream).
+        "__workerTextDecoderDecode" => {
+            let id = Number(runtime, &argument(0));
+            let bytes: &[u8] = match args.get(1) {
+                Some(HostValue::Bytes(bytes)) => bytes,
+                _ => &[],
+            };
+            let stream = matches!(args.get(2), Some(HostValue::Boolean(true)));
+            let decoders = state.decoders.borrow();
+            let Some(decoder) = (id.is_finite()).then(|| decoders.get(&(id as u64))).flatten() else {
+                return HostResult::Failure(JavaScriptExceptionKind::kTypeError, "Illegal invocation");
+            };
+            match decoder.Decode(bytes, stream) {
+                Ok(text) => Value(HostValue::String(text)),
+                Err(error) => IDLFailure(error),
+            }
+        }
+        // The TextDecoder object was collected: its codec goes.
+        "__workerTextDecoderRelease" => {
+            let id = Number(runtime, &argument(0));
+            if id.is_finite() {
+                state.decoders.borrow_mut().remove(&(id as u64));
+            }
+            HostResult::default()
+        }
+        // XMLHttpRequest::send of a synchronous request (xml_http_request.
+        // cc:1097-1159, kRequestSynchronously): the worker blocks until the
+        // response record, or null for a network error.
+        "__workerFetchSync" => {
+            let request = match RequestArguments(state, runtime, args) {
+                Ok(Ok(request)) => request,
+                Ok(Err(())) => return Value(HostValue::Null(JavaScriptNull)),
+                Err(error) => return error,
+            };
+            let url = request.url.clone();
+            match state.LoadSynchronously(request) {
+                Ok(response) => Value(ResponseRecord(response, url)),
+                Err(()) => Value(HostValue::Null(JavaScriptNull)),
             }
         }
         // WorkerGlobalScope::close (worker_global_scope.cc:274-278).
@@ -527,6 +1079,14 @@ fn InvokeNative(
         // 319-428): parse every URL first, then fetch and run each in order;
         // a script's exception is rethrown.
         "__workerImportScripts" => {
+            // worker_global_scope.cc ImportScriptsInternal: a module global
+            // scope throws (WorkerGlobalScope.importScripts is classic only).
+            if state.script_type == WorkerScriptType::Module {
+                return HostResult::Failure(
+                    JavaScriptExceptionKind::kTypeError,
+                    "Module scripts don't support importScripts().",
+                );
+            }
             let base = state.Url();
             let mut urls = Vec::with_capacity(args.len());
             for value in args {
@@ -542,9 +1102,7 @@ fn InvokeNative(
                 }
             }
             for url in urls {
-                let loaded = state.WithTransport(|transport| {
-                    worker_script_loader::Load(transport, &url, &state.referrer, false, &state.proxy)
-                });
+                let loaded = worker_script_loader::Load(state, &url, false);
                 let script = match loaded {
                     Ok(script) => script,
                     Err(message) => return DOMFailure("NetworkError", message),
@@ -619,80 +1177,29 @@ fn InvokeNative(
                 let error = runtime.NewError(JavaScriptExceptionKind::kTypeError, "Failed to fetch");
                 Settle(runtime, &capability.reject, error);
             };
-            let url = match Text(runtime, &argument(0)) {
-                Ok(text) => text,
+            let request = match RequestArguments(state, runtime, args) {
+                Ok(Ok(request)) => request,
+                Ok(Err(())) => {
+                    reject(&mut *runtime);
+                    return Value(promise);
+                }
                 Err(error) => return error,
             };
-            let method = match Text(runtime, &argument(1)) {
-                Ok(text) => text,
-                Err(error) => return error,
-            };
-            let body = match args.get(2) {
-                Some(HostValue::Bytes(bytes)) => bytes.to_vec(),
-                Some(HostValue::String(text)) => text.clone().into_bytes(),
-                _ => Vec::new(),
-            };
-            let mut headers = Vec::new();
-            for pair in args.get(3..).unwrap_or(&[]).chunks(2) {
-                if let [name, value] = pair {
-                    let name = match Text(runtime, name) {
-                        Ok(text) => text,
-                        Err(error) => return error,
-                    };
-                    let value = match Text(runtime, value) {
-                        Ok(text) => text,
-                        Err(error) => return error,
-                    };
-                    headers.push((name, value));
+            let url = request.url.clone();
+            match state.StartLoad(request) {
+                WorkerLoad::Complete(response) => FetchCompletion {
+                    resolve: capability.resolve.clone(),
+                    reject: capability.reject.clone(),
+                    url,
+                    response,
                 }
-            }
-            let Ok(url) = state.Url().join(&url) else {
-                reject(&mut *runtime);
-                return Value(promise);
-            };
-            match url.scheme() {
-                "data" if method == "GET" => {
-                    match loader::network::DecodeStaticDataURL(url.as_str(), MAX_DATA_URL_BYTES) {
-                        Ok((bytes, mime_type)) => FetchCompletion {
-                            resolve: capability.resolve.clone(),
-                            reject: capability.reject.clone(),
-                            url: url.as_str().to_owned(),
-                            response: Ok(XMLHttpResponseData {
-                                expected_content_length: Some(bytes.len() as u64),
-                                headers: Vec::new(),
-                                status: 200,
-                                final_url: url.as_str().to_owned(),
-                                mime_type,
-                                body: bytes,
-                            }),
-                        }
-                        .Settle(runtime),
-                        Err(_) => reject(&mut *runtime),
-                    }
-                }
-                "http" | "https" => {
-                    let started = state.WithTransport(|transport| {
-                        transport.map(|transport| {
-                            transport.Start(&XMLHttpRequestData {
-                                method,
-                                url: url.as_str().to_owned(),
-                                referrer: state.referrer.clone(),
-                                body,
-                                headers,
-                            })
-                        })
-                    });
-                    match started {
-                        Some(Ok(operation)) => state.fetches.borrow_mut().push(PendingFetch {
-                            operation,
-                            resolve: capability.resolve.clone(),
-                            reject: capability.reject.clone(),
-                            url: url.as_str().to_owned(),
-                        }),
-                        _ => reject(&mut *runtime),
-                    }
-                }
-                _ => reject(&mut *runtime),
+                .Settle(runtime),
+                WorkerLoad::Pending(operation) => state.fetches.borrow_mut().push(PendingFetch {
+                    operation,
+                    resolve: capability.resolve.clone(),
+                    reject: capability.reject.clone(),
+                    url,
+                }),
             }
             Value(promise)
         }
@@ -760,6 +1267,10 @@ fn InvokeNative(
             ),
             ("timeOrigin".into(), HostValue::Number(state.time_origin_epoch_ms)),
             ("secure".into(), HostValue::Boolean(state.secure_context)),
+            (
+                "module".into(),
+                HostValue::Boolean(state.script_type == WorkerScriptType::Module),
+            ),
         ])),
         // WorkerLocation's URL (WorkerGlobalScope::Url).
         "__workerLocationHref" => Value(HostValue::String(state.Url().as_str().to_owned())),
@@ -898,9 +1409,12 @@ impl JavaScriptHostBindings for DedicatedWorkerGlobalScope {
     /// ArrayBuffers as bytes.
     fn ArgumentPolicy(&self, _receiver: HostObjectId, member: &str) -> HostArgumentPolicy {
         match member {
-            "__workerFetch" | "__workerDecodeUTF8" | "__workerEncodeUTF8" => {
-                HostArgumentPolicy::Values
-            }
+            "__workerFetch"
+            | "__workerFetchSync"
+            | "__workerDecodeUTF8"
+            | "__workerEncodeUTF8"
+            | "__workerBlobURLCreate"
+            | "__workerTextDecoderDecode" => HostArgumentPolicy::Values,
             _ => HostArgumentPolicy::ValuesKeepingBuffers,
         }
     }

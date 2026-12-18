@@ -16,17 +16,24 @@
 //! the Worker is a cross-thread task source of its Window's task runner
 //! ([`WorkerTaskRunner`]), whose next turn posts one Window task per entry
 //! that dispatches it at the Worker (PostMessageToWorkerObject,
-//! DispatchErrorEvent, DidFailToFetchScript). Nothing polls. A Worker whose
+//! DispatchErrorEvent, DidFailToFetchScript). Nothing polls. WorkerOptions'
+//! type and credentials select the classic script or the module tree fetch
+//! on the worker thread; MessagePorts in a transfer list travel both ways
+//! as cross-thread pipes (`port_bridge`). A Worker whose
 //! thread lives is an [ActiveScriptWrappable] root
 //! (DedicatedWorker::HasPendingActivity).
 
 use crate::doors::WorkerThreadHost;
-use crate::idl::{PostMessageOptions, WorkerImpl, WorkerOptions, WorkerType};
+use crate::idl::{PostMessageOptions, RequestCredentials, WorkerImpl, WorkerOptions, WorkerType};
+use crate::messaging::MessagePort;
 use crate::window_fetch::{WindowEventInvocation, WindowFetch, WindowFetchStore};
 use crate::workers::messaging_proxy::{
     DedicatedWorkerMessagingProxy, ParentTask, TransferableMessage, WorkerChannels,
 };
-use crate::workers::worker_global_scope::WorkerGlobalScopeParams;
+use crate::workers::port_bridge;
+use crate::workers::worker_global_scope::{
+    WorkerBlobURLStore, WorkerCredentials, WorkerGlobalScopeParams, WorkerScriptType,
+};
 use crate::workers::worker_script_loader::WorkerMainScript;
 use crate::workers::worker_thread::{self, WorkerStartup};
 use crate::wrapper_store::{FetchExecutionContext, NativeEventWrappers, NativeWrapperStore};
@@ -85,6 +92,12 @@ impl WindowWorkersState {
     }
     pub fn BindTaskRunner(&self, runner: WorkerTaskRunner) {
         let _ = self.task_runner.set(runner);
+    }
+    pub(crate) fn Host(&self) -> Option<Arc<dyn WorkerThreadHost>> {
+        self.host.get().cloned()
+    }
+    pub(crate) fn TaskRunner(&self) -> Option<WorkerTaskRunner> {
+        self.task_runner.get().cloned()
     }
 }
 
@@ -185,32 +198,42 @@ impl<S: WindowFetchStore> WorkerBinding<'_, S> {
     }
 
     /// DedicatedWorker::postMessage (dedicated_worker.cc:152-211):
-    /// PostMessageHelper::SerializeMessageByMove with the transfer list's
-    /// ArrayBuffers, then PostMessageToWorkerGlobalScope. MessagePorts
-    /// cannot be transferred to a worker yet (a DataCloneError).
+    /// PostMessageHelper::SerializeMessageByMove (post_message_helper.cc)
+    /// splits the transfer list into MessagePorts and ArrayBuffers,
+    /// serializes with the buffers, disentangles the ports (their pipe ends
+    /// travel, `port_bridge`), then PostMessageToWorkerGlobalScope.
     fn Post(&mut self, message: HostValue, transfer: Vec<HostValue>) -> IDLResult<()> {
         let worker = self.Native()?;
-        for (index, item) in transfer.iter().enumerate() {
-            let port = match item {
-                HostValue::Object(object) => self
-                    .store
-                    .ScriptObject(object.id)
-                    .is_some_and(|native| native.ScriptInterfaceName() == "MessagePort"),
-                HostValue::Retained(..) => true,
-                _ => false,
+        let store = self.store;
+        let mut ports: Vec<Rc<MessagePort>> = Vec::new();
+        let mut buffers = Vec::with_capacity(transfer.len());
+        for (index, item) in transfer.into_iter().enumerate() {
+            let port = match &item {
+                HostValue::Object(object) => store.ScriptObject(object.id).and_then(|native| {
+                    let native: Rc<dyn Any> = native;
+                    native.downcast::<MessagePort>().ok()
+                }),
+                HostValue::Retained(..) => {
+                    webapi_bindings::native_reference::RetainedNativeOwner::<MessagePort>(&item)
+                }
+                _ => None,
             };
-            if port {
-                return Err(IDLException::DOM(
-                    "DataCloneError",
-                    format!(
-                        "Value at index {index} is a MessagePort, which cannot be transferred to a worker yet."
-                    ),
-                ));
+            match port {
+                Some(port) => {
+                    if ports.iter().any(|earlier| Rc::ptr_eq(earlier, &port)) {
+                        return Err(IDLException::DOM(
+                            "DataCloneError",
+                            format!("Message port at index {index} is a duplicate of an earlier port."),
+                        ));
+                    }
+                    ports.push(port);
+                }
+                None => buffers.push(item),
             }
         }
         let serialized = self
             .runtime
-            .SerializeWithTransfer(&message, &transfer)
+            .SerializeWithTransfer(&message, &buffers)
             .map_err(|error| match error {
                 javascript::JavaScriptSerializationError::DataCloneError(message) => {
                     IDLException::DOM("DataCloneError", message)
@@ -222,10 +245,17 @@ impl<S: WindowFetchStore> WorkerBinding<'_, S> {
                     })
                 }
             })?;
+        let channels = port_bridge::DisentanglePortsForWorker(store, &ports)?;
+        // A transferred port is neutered: its wrapper is no longer rooted
+        // by pending activity.
+        for port in &ports {
+            store.UpdateMessagePortActivity(port);
+        }
         worker
             .proxy
             .PostMessageToWorkerGlobalScope(TransferableMessage {
                 message: serialized.StorageBytes(),
+                ports: channels,
             });
         Ok(())
     }
@@ -265,13 +295,19 @@ impl<S: WindowFetchStore> WorkerImpl for WorkerBinding<'_, S> {
                 ),
             ));
         }
-        // Module workers need the module loader on the worker thread.
-        if options.r#type == WorkerType::Module {
-            return Err(IDLException::DOM(
-                "NotSupportedError",
-                "Module scripts are not supported by dedicated workers yet.".to_owned(),
-            ));
-        }
+        // WorkerOptions.type / credentials (dedicated_worker.cc:271-318:
+        // a module worker fetches its tree with the options' credentials
+        // mode, a classic worker's top-level script is same-origin).
+        let script_type = if options.r#type == WorkerType::Module {
+            WorkerScriptType::Module
+        } else {
+            WorkerScriptType::Classic
+        };
+        let credentials = match options.credentials {
+            RequestCredentials::Omit => WorkerCredentials::Omit,
+            RequestCredentials::Include => WorkerCredentials::Include,
+            _ => WorkerCredentials::SameOrigin,
+        };
         let state = &self.store.FetchState().workers;
         let Some(host) = state.host.get().cloned() else {
             return Err(IDLException::DOM(
@@ -299,6 +335,20 @@ impl<S: WindowFetchStore> WorkerImpl for WorkerBinding<'_, S> {
         // DedicatedWorker::Start: a blob: URL resolves in the Window's
         // PublicURLManager now (ResolveAsBlobURLToken); its bytes travel
         // to the worker thread.
+        // The worker's PublicURLManager shares the parent's Blob URL store
+        // and storage key (WorkerGlobalScope's BlobURLStore is bound to the
+        // same partition); a data: worker's opaque origin has none.
+        let blob_urls = if url.scheme() == "data" {
+            None
+        } else {
+            self.store.Document().map(|document| {
+                let document = document.borrow();
+                let manager = document.GetDocument().SecurityContext().PublicURLManager();
+                let key = manager.StorageKey().clone();
+                let registry = manager.Registry();
+                WorkerBlobURLStore::new(registry, key)
+            })
+        };
         let main_script = if url.scheme() == "blob" {
             let blob = self.store.Document().and_then(|document| {
                 let document = document.borrow();
@@ -329,6 +379,9 @@ impl<S: WindowFetchStore> WorkerImpl for WorkerBinding<'_, S> {
                     hardware_concurrency: host.HardwareConcurrency(),
                     referrer: document_url,
                     secure_context,
+                    script_type,
+                    credentials,
+                    blob_urls,
                 },
                 main_script,
             };
@@ -502,7 +555,20 @@ fn PostMessageToWorkerObject<S: WindowFetchStore>(
     };
     let serialized: Rc<dyn SerializedScriptValue> =
         navigation_history::StoredSerializedScriptValue::new(message.message);
-    let event = MessageEvent::CreateSerialized(serialized, Vec::new(), clock.as_ref());
+    // MessagePort::EntanglePorts: the transferred pipe ends become new
+    // ports of this Window (bridged to the worker thread's pipes).
+    let channels = message
+        .ports
+        .into_iter()
+        .map(|end| port_bridge::EntangleCrossThreadEnd(store, end))
+        .collect();
+    let (entangled, ports) = MessagePort::EntanglePorts(store, channels);
+    if let Some(runner) = store.MessagePortTaskRunner() {
+        for port in &entangled {
+            port.BindTaskRunner(runner.clone());
+        }
+    }
+    let event = MessageEvent::CreateSerialized(serialized, ports, clock.as_ref());
     let event = EventRef::FromShared(Rc::new(RefCell::new(event)));
     DispatchAtWorker(store, worker, &event, runtime);
 }

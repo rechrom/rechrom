@@ -794,7 +794,10 @@ swap/present are host responsibilities.
   the Window store, and a worker thread with its own runtime and
   DedicatedWorkerGlobalScope host. The Page injects the thread, runtime
   and transport factory (`WorkerThreadHost`, `PageThreads::workers`); only
-  owned values (serialized messages, URLs, error records) cross threads.
+  owned values (serialized messages, URLs, error records, MessagePort pipe
+  ends, the shared Blob URL registry) cross threads. Module workers and
+  import() fetch through the worker's own module map
+  (`workers::worker_module_map`), never the Document's.
   The script-free context engines
   `canvas` (`crates/graphics/canvas/`) and GPU (`crates/graphics/gpu/`) are side engines below
   the areas.

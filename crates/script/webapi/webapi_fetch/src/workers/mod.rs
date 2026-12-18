@@ -25,18 +25,29 @@
 //!   runtime, its native members and its bootstrap script.
 //! - [`worker_script_loader`]: WorkerClassicScriptLoader (the top-level
 //!   script and importScripts' synchronous loads).
+//! - [`worker_module_map`]: the worker's Modulator / ModuleMap /
+//!   ModuleTreeLinker / WorkerModuleScriptFetcher: module workers'
+//!   top-level tree and dynamic import() on the worker thread.
+//! - [`cross_thread_port`]: the mojo message pipe of a MessagePort whose
+//!   ends live on different threads (MessagePortDescriptorPair), and
+//!   [`port_bridge`], the Window side of such a pipe (a Window port
+//!   transferred to or from a worker).
 //!
 //! Threads: the parent never creates an OS thread itself; the Page's
 //! [`crate::doors::WorkerThreadHost`] spawns the backing thread and creates
 //! the worker's runtime and transport on it. Only owned values cross
-//! (serialized message bytes, URLs, error records); every script value
-//! stays in the realm that created it.
+//! (serialized message bytes, MessagePort pipe ends, URLs, error records,
+//! the shared Blob URL registry); every script value stays in the realm
+//! that created it.
 
 #![allow(non_snake_case)]
 
+pub mod cross_thread_port;
 pub mod dedicated_worker;
 pub mod messaging_proxy;
+pub mod port_bridge;
 pub mod worker_global_scope;
+pub mod worker_module_map;
 pub mod worker_script_loader;
 pub mod worker_thread;
 
