@@ -120,5 +120,758 @@
       ],
       "reason": "each wheel tick is its own gesture and is hit-tested after the previous tick scrolled; which .block it lands on depends on main-thread scroll timing in both browsers (differs on random steps, also across Edge runs)"
     }
+  },
+  "stress_notes": "stress.json carries no build id: each site's `run` names its result directory and stress.json mtime (UTC). counts exclude `missing`, cascades and edgeRace findings; `total` is the non-crash sum.",
+  "stress": {
+    "antd-button": {
+      "crash": 0,
+      "hang": 0,
+      "panic": 0,
+      "total": 14,
+      "counts": {
+        "scroll": 7,
+        "event-seq": 6,
+        "visual": 1
+      },
+      "run": "full@2026-12-17T17:53:05"
+    },
+    "antd-input": {
+      "crash": 0,
+      "hang": 0,
+      "panic": 0,
+      "total": 16,
+      "counts": {
+        "scroll": 7,
+        "event-seq": 6,
+        "visual": 3
+      },
+      "run": "full@2026-12-17T17:56:08"
+    },
+    "bootstrap-accordion": {
+      "crash": 0,
+      "hang": 1,
+      "panic": 0,
+      "total": 32,
+      "counts": {
+        "hover": 7,
+        "event-seq": 14,
+        "checked": 4,
+        "target": 4,
+        "scroll": 2,
+        "visual": 1
+      },
+      "run": "full@2026-12-17T17:37:37"
+    },
+    "bootstrap-buttons": {
+      "crash": 0,
+      "hang": 1,
+      "panic": 0,
+      "total": 17,
+      "counts": {
+        "event-seq": 12,
+        "target": 3,
+        "scroll": 1,
+        "visual": 1
+      },
+      "run": "full@2026-12-17T17:29:06"
+    },
+    "bootstrap-dropdowns": {
+      "crash": 0,
+      "hang": 0,
+      "panic": 0,
+      "total": 38,
+      "counts": {
+        "event-seq": 24,
+        "target": 1,
+        "focus": 2,
+        "value": 3,
+        "scroll": 7,
+        "visual": 1
+      },
+      "run": "full@2026-12-17T17:33:45"
+    },
+    "bootstrap-forms": {
+      "crash": 0,
+      "hang": 0,
+      "panic": 0,
+      "total": 99,
+      "counts": {
+        "hover": 12,
+        "event-seq": 64,
+        "checked": 2,
+        "focus": 4,
+        "target": 2,
+        "scroll": 10,
+        "value": 4,
+        "visual": 1
+      },
+      "run": "full@2026-12-17T17:24:22"
+    },
+    "bulma-input": {
+      "crash": 1,
+      "hang": 0,
+      "panic": 0,
+      "total": 0,
+      "counts": {},
+      "run": "full@2026-12-17T18:36:00"
+    },
+    "caniuse-grid": {
+      "crash": 0,
+      "hang": 1,
+      "panic": 0,
+      "total": 17,
+      "counts": {
+        "scroll": 3,
+        "event-seq": 6,
+        "focus": 2,
+        "target": 1,
+        "url": 1,
+        "hover": 2,
+        "visual": 2
+      },
+      "run": "full@2026-12-17T22:59:04"
+    },
+    "chakra-button": {
+      "crash": 0,
+      "hang": 3,
+      "panic": 0,
+      "total": 10,
+      "counts": {
+        "event-seq": 5,
+        "scroll": 4,
+        "visual": 1
+      },
+      "run": "full@2026-12-17T18:15:09"
+    },
+    "dev-to": {
+      "crash": 0,
+      "hang": 0,
+      "panic": 0,
+      "total": 36,
+      "counts": {
+        "event-seq": 12,
+        "focus": 4,
+        "hover": 3,
+        "checked": 2,
+        "scroll": 4,
+        "target": 6,
+        "value": 2,
+        "visual": 3
+      },
+      "run": "full@2026-12-18T02:12:10"
+    },
+    "element-plus-input": {
+      "crash": 0,
+      "hang": 0,
+      "panic": 0,
+      "total": 15,
+      "counts": {
+        "scroll": 7,
+        "event-seq": 3,
+        "target": 1,
+        "focus": 1,
+        "hover": 1,
+        "visual": 2
+      },
+      "run": "full@2026-12-17T18:24:37"
+    },
+    "fx-dialog": {
+      "crash": 0,
+      "hang": 0,
+      "panic": 0,
+      "total": 8,
+      "counts": {
+        "event-seq": 6,
+        "value": 1,
+        "scroll": 1
+      },
+      "run": "fx17@2026-12-17T20:21:36"
+    },
+    "fx-editing": {
+      "crash": 0,
+      "hang": 0,
+      "panic": 0,
+      "total": 9,
+      "counts": {
+        "event-seq": 6,
+        "value": 3
+      },
+      "run": "r18c@2026-12-18T00:32:47"
+    },
+    "fx-exotic_inputs": {
+      "crash": 0,
+      "hang": 0,
+      "panic": 0,
+      "total": 24,
+      "counts": {
+        "event-seq": 11,
+        "target": 3,
+        "hover": 9,
+        "value": 1
+      },
+      "run": "fx17@2026-12-17T20:08:57"
+    },
+    "fx-iframe": {
+      "crash": 0,
+      "hang": 0,
+      "panic": 0,
+      "total": 11,
+      "counts": {
+        "value": 1,
+        "target": 4,
+        "scroll": 2,
+        "event-seq": 1,
+        "focus": 1,
+        "visual": 2
+      },
+      "run": "fx17c@2026-12-17T21:15:29"
+    },
+    "fx-long_form": {
+      "crash": 0,
+      "hang": 0,
+      "panic": 0,
+      "total": 78,
+      "counts": {
+        "event-seq": 36,
+        "hover": 13,
+        "target": 13,
+        "focus": 11,
+        "value": 2,
+        "scroll": 2,
+        "visual": 1
+      },
+      "run": "fx17@2026-12-17T20:16:31"
+    },
+    "fx-overlap": {
+      "crash": 0,
+      "hang": 0,
+      "panic": 0,
+      "total": 10,
+      "counts": {
+        "target": 1,
+        "focus": 2,
+        "scroll": 2,
+        "hover": 2,
+        "event-seq": 2,
+        "visual": 1
+      },
+      "run": "fx17@2026-12-17T20:04:37"
+    },
+    "fx-scrollers": {
+      "crash": 0,
+      "hang": 0,
+      "panic": 0,
+      "total": 8,
+      "counts": {
+        "scroll": 1,
+        "hover": 2,
+        "event-seq": 1,
+        "focus": 1,
+        "visual": 3
+      },
+      "run": "r18c@2026-12-18T00:30:34"
+    },
+    "fx-shadow": {
+      "crash": 0,
+      "hang": 0,
+      "panic": 0,
+      "total": 8,
+      "counts": {
+        "event-seq": 4,
+        "value": 3,
+        "visual": 1
+      },
+      "run": "fx17@2026-12-17T20:24:35"
+    },
+    "fx-sticky_scroll": {
+      "crash": 0,
+      "hang": 0,
+      "panic": 0,
+      "total": 19,
+      "counts": {
+        "target": 2,
+        "focus": 3,
+        "value": 1,
+        "event-seq": 5,
+        "scroll": 3,
+        "hover": 2,
+        "visual": 3
+      },
+      "run": "fx17@2026-12-17T20:28:03"
+    },
+    "fx-transforms": {
+      "crash": 0,
+      "hang": 0,
+      "panic": 0,
+      "total": 3,
+      "counts": {
+        "event-seq": 1,
+        "focus": 1,
+        "visual": 1
+      },
+      "run": "fx17@2026-12-17T20:30:27"
+    },
+    "fx-widgets": {
+      "crash": 0,
+      "hang": 0,
+      "panic": 0,
+      "total": 4,
+      "counts": {
+        "event-seq": 2,
+        "focus": 1,
+        "scroll": 1
+      },
+      "run": "fx17@2026-12-17T20:33:15"
+    },
+    "headlessui-menu": {
+      "crash": 1,
+      "hang": 0,
+      "panic": 0,
+      "total": 0,
+      "counts": {},
+      "run": "full@2026-12-17T18:11:08"
+    },
+    "html-ddg": {
+      "crash": 0,
+      "hang": 0,
+      "panic": 0,
+      "total": 1,
+      "counts": {
+        "hover": 1
+      },
+      "run": "full@2026-12-17T22:53:01"
+    },
+    "httpbin-form": {
+      "crash": 1,
+      "hang": 0,
+      "panic": 0,
+      "total": 0,
+      "counts": {},
+      "run": "full@2026-12-17T18:52:51"
+    },
+    "jqueryui-slider": {
+      "crash": 0,
+      "hang": 0,
+      "panic": 0,
+      "total": 57,
+      "counts": {
+        "error": 1,
+        "event-seq": 29,
+        "hover": 9,
+        "target": 5,
+        "focus": 5,
+        "value": 2,
+        "scroll": 4,
+        "visual": 2
+      },
+      "run": "full@2026-12-17T18:41:49"
+    },
+    "kubernetes-docs": {
+      "crash": 0,
+      "hang": 0,
+      "panic": 0,
+      "total": 87,
+      "counts": {
+        "hover": 17,
+        "target": 36,
+        "event-seq": 11,
+        "focus": 11,
+        "scroll": 4,
+        "value": 3,
+        "url": 3,
+        "visual": 2
+      },
+      "run": "full@2026-12-17T23:17:56"
+    },
+    "mantine-button": {
+      "crash": 0,
+      "hang": 0,
+      "panic": 0,
+      "total": 19,
+      "counts": {
+        "event-seq": 16,
+        "target": 1,
+        "scroll": 1,
+        "visual": 1
+      },
+      "run": "full@2026-12-17T18:34:14"
+    },
+    "marginalia": {
+      "crash": 0,
+      "hang": 0,
+      "panic": 0,
+      "total": 82,
+      "counts": {
+        "event-seq": 19,
+        "url": 16,
+        "focus": 18,
+        "hover": 27,
+        "value": 2
+      },
+      "run": "full@2026-12-17T22:55:05"
+    },
+    "material-web-button": {
+      "crash": 0,
+      "hang": 0,
+      "panic": 0,
+      "total": 25,
+      "counts": {
+        "event-seq": 10,
+        "checked": 10,
+        "scroll": 2,
+        "target": 1,
+        "visual": 2
+      },
+      "run": "full@2026-12-17T18:05:13"
+    },
+    "mdn-checkbox": {
+      "crash": 0,
+      "hang": 0,
+      "panic": 0,
+      "total": 37,
+      "counts": {
+        "event-seq": 12,
+        "hover": 9,
+        "scroll": 6,
+        "target": 6,
+        "value": 3,
+        "visual": 1
+      },
+      "run": "full@2026-12-17T18:59:37"
+    },
+    "mui-button": {
+      "crash": 0,
+      "hang": 0,
+      "panic": 0,
+      "total": 19,
+      "counts": {
+        "event-seq": 4,
+        "focus": 2,
+        "hover": 2,
+        "target": 1,
+        "scroll": 8,
+        "visual": 2
+      },
+      "run": "full@2026-12-17T17:44:28"
+    },
+    "mui-checkbox": {
+      "crash": 0,
+      "hang": 0,
+      "panic": 0,
+      "total": 11,
+      "counts": {
+        "scroll": 7,
+        "event-seq": 2,
+        "visual": 2
+      },
+      "run": "full@2026-12-17T17:50:35"
+    },
+    "mui-text-field": {
+      "crash": 0,
+      "hang": 0,
+      "panic": 0,
+      "total": 15,
+      "counts": {
+        "event-seq": 3,
+        "target": 1,
+        "focus": 1,
+        "scroll": 7,
+        "hover": 1,
+        "visual": 2
+      },
+      "run": "full@2026-12-17T17:47:50"
+    },
+    "openstreetmap": {
+      "crash": 0,
+      "hang": 0,
+      "panic": 0,
+      "total": 0,
+      "counts": {},
+      "run": "full@2026-12-17T22:56:37"
+    },
+    "radix-checkbox": {
+      "crash": 0,
+      "hang": 0,
+      "panic": 0,
+      "total": 136,
+      "counts": {
+        "hover": 32,
+        "target": 9,
+        "event-seq": 55,
+        "checked": 8,
+        "focus": 27,
+        "scroll": 4,
+        "visual": 1
+      },
+      "run": "full@2026-12-17T18:07:21"
+    },
+    "radix-tabs": {
+      "crash": 0,
+      "hang": 0,
+      "panic": 0,
+      "total": 127,
+      "counts": {
+        "event-seq": 51,
+        "focus": 26,
+        "checked": 7,
+        "hover": 26,
+        "target": 7,
+        "scroll": 4,
+        "value": 4,
+        "visual": 2
+      },
+      "run": "full@2026-12-17T18:09:53"
+    },
+    "react-learn": {
+      "crash": 0,
+      "hang": 1,
+      "panic": 0,
+      "total": 108,
+      "counts": {
+        "event-seq": 78,
+        "focus": 4,
+        "hover": 10,
+        "scroll": 10,
+        "target": 3,
+        "url": 1,
+        "visual": 2
+      },
+      "run": "full@2026-12-17T23:06:41"
+    },
+    "realworld-demo": {
+      "crash": 0,
+      "hang": 0,
+      "panic": 0,
+      "total": 29,
+      "counts": {
+        "url": 5,
+        "hover": 10,
+        "event-seq": 13,
+        "scroll": 1
+      },
+      "run": "full@2026-12-17T18:51:36"
+    },
+    "regex101": {
+      "crash": 0,
+      "hang": 0,
+      "panic": 0,
+      "total": 38,
+      "counts": {
+        "event-seq": 28,
+        "focus": 1,
+        "hover": 1,
+        "target": 4,
+        "scroll": 1,
+        "visual": 3
+      },
+      "run": "r18@2026-12-17T23:59:32"
+    },
+    "shadcn-button": {
+      "crash": 0,
+      "hang": 4,
+      "panic": 0,
+      "total": 0,
+      "counts": {},
+      "run": "full@2026-12-17T18:31:41"
+    },
+    "shoelace-button": {
+      "crash": 0,
+      "hang": 0,
+      "panic": 0,
+      "total": 47,
+      "counts": {
+        "scroll": 11,
+        "event-seq": 11,
+        "focus": 1,
+        "hover": 6,
+        "target": 17,
+        "visual": 1
+      },
+      "run": "full@2026-12-17T17:58:38"
+    },
+    "shoelace-input": {
+      "crash": 0,
+      "hang": 0,
+      "panic": 0,
+      "total": 98,
+      "counts": {
+        "scroll": 17,
+        "event-seq": 22,
+        "focus": 16,
+        "hover": 9,
+        "target": 24,
+        "value": 9,
+        "visual": 1
+      },
+      "run": "full@2026-12-17T18:02:15"
+    },
+    "svelte-docs": {
+      "crash": 0,
+      "hang": 0,
+      "panic": 0,
+      "total": 28,
+      "counts": {
+        "hover": 11,
+        "event-seq": 3,
+        "target": 3,
+        "scroll": 6,
+        "focus": 2,
+        "visual": 3
+      },
+      "run": "full@2026-12-17T23:12:13"
+    },
+    "tailwind-docs": {
+      "crash": 0,
+      "hang": 0,
+      "panic": 0,
+      "total": 114,
+      "counts": {
+        "event-seq": 98,
+        "hover": 5,
+        "target": 4,
+        "focus": 4,
+        "scroll": 1,
+        "url": 1,
+        "visual": 1
+      },
+      "run": "r18@2026-12-18T00:02:07"
+    },
+    "todomvc-angular": {
+      "crash": 0,
+      "hang": 0,
+      "panic": 0,
+      "total": 16,
+      "counts": {
+        "event-seq": 13,
+        "value": 2,
+        "visual": 1
+      },
+      "run": "full@2026-12-17T18:45:25"
+    },
+    "todomvc-preact": {
+      "crash": 0,
+      "hang": 0,
+      "panic": 0,
+      "total": 18,
+      "counts": {
+        "event-seq": 16,
+        "value": 2
+      },
+      "run": "full@2026-12-17T18:47:46"
+    },
+    "todomvc-react": {
+      "crash": 0,
+      "hang": 0,
+      "panic": 0,
+      "total": 26,
+      "counts": {
+        "event-seq": 24,
+        "value": 2
+      },
+      "run": "full@2026-12-17T18:43:37"
+    },
+    "todomvc-svelte": {
+      "crash": 0,
+      "hang": 0,
+      "panic": 0,
+      "total": 16,
+      "counts": {
+        "event-seq": 14,
+        "value": 2
+      },
+      "run": "full@2026-12-17T18:46:32"
+    },
+    "todomvc-vue": {
+      "crash": 0,
+      "hang": 0,
+      "panic": 0,
+      "total": 9,
+      "counts": {
+        "event-seq": 7,
+        "value": 2
+      },
+      "run": "full@2026-12-17T18:44:18"
+    },
+    "ts-handbook": {
+      "crash": 0,
+      "hang": 0,
+      "panic": 0,
+      "total": 106,
+      "counts": {
+        "hover": 21,
+        "event-seq": 53,
+        "focus": 9,
+        "checked": 4,
+        "scroll": 4,
+        "url": 7,
+        "value": 3,
+        "target": 2,
+        "visual": 3
+      },
+      "run": "full@2026-12-17T23:15:24"
+    },
+    "uikit-form": {
+      "crash": 0,
+      "hang": 0,
+      "panic": 0,
+      "total": 68,
+      "counts": {
+        "event-seq": 31,
+        "hover": 4,
+        "target": 8,
+        "focus": 11,
+        "value": 6,
+        "scroll": 6,
+        "visual": 2
+      },
+      "run": "full@2026-12-17T18:39:34"
+    },
+    "vue-guide": {
+      "crash": 0,
+      "hang": 0,
+      "panic": 0,
+      "total": 10,
+      "counts": {
+        "event-seq": 3,
+        "target": 3,
+        "hover": 2,
+        "focus": 1,
+        "scroll": 1
+      },
+      "run": "full@2026-12-17T23:10:06"
+    },
+    "vuetify-buttons": {
+      "crash": 1,
+      "hang": 0,
+      "panic": 0,
+      "total": 0,
+      "counts": {},
+      "run": "full@2026-12-17T18:21:58"
+    },
+    "w3c-wai-forms": {
+      "crash": 0,
+      "hang": 0,
+      "panic": 0,
+      "total": 54,
+      "counts": {
+        "event-seq": 33,
+        "target": 11,
+        "hover": 5,
+        "scroll": 3,
+        "value": 2
+      },
+      "run": "full@2026-12-17T18:55:46"
+    },
+    "webdev-forms": {
+      "crash": 5,
+      "hang": 0,
+      "panic": 0,
+      "total": 3,
+      "counts": {
+        "scroll": 2,
+        "value": 1
+      },
+      "run": "full@2026-12-18T02:05:49"
+    }
   }
 }
