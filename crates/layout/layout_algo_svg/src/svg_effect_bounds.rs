@@ -105,8 +105,7 @@ impl SvgEffectBoundsCache {
             if !entry.as_ref().is_some_and(|e| {
                 Arc::ptr_eq(&e.graph, &graph) && e.reference == reference && e.viewport == viewport
             }) {
-                let geometry = resolve_svg_filter_geometry(&graph, reference, Some(viewport), 1.)
-                    .expect("native SVG viewport is available");
+                let geometry = resolve_svg_filter_geometry(&graph, reference, Some(viewport), 1.);
                 *entry = Some(Entry {
                     graph: graph.clone(),
                     reference,

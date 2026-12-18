@@ -8208,6 +8208,7 @@ mod tests {
                 }],
                 fill_paint: None,
                 stroke_paint: None,
+                viewport: Default::default(),
                 unsupported: None,
             })),
             ..Default::default()
@@ -8293,6 +8294,7 @@ mod tests {
                 }],
                 fill_paint: None,
                 stroke_paint: None,
+                viewport: Default::default(),
                 unsupported: None,
             })),
             ..Default::default()
@@ -8370,6 +8372,7 @@ mod tests {
                 }],
                 fill_paint: None,
                 stroke_paint: None,
+                viewport: Default::default(),
                 unsupported: None,
             })),
             ..Default::default()
@@ -8538,6 +8541,7 @@ mod tests {
                 ],
                 fill_paint: None,
                 stroke_paint: None,
+                viewport: Default::default(),
                 unsupported: None,
             })),
             ..Default::default()
@@ -8635,6 +8639,7 @@ mod tests {
                     primitives,
                     fill_paint: None,
                     stroke_paint: None,
+                    viewport: Default::default(),
                     unsupported: None,
                 })),
                 ..Default::default()
@@ -8850,6 +8855,7 @@ mod tests {
                     }],
                     fill_paint: None,
                     stroke_paint: None,
+                    viewport: Default::default(),
                     unsupported: None,
                 })),
                 ..Default::default()

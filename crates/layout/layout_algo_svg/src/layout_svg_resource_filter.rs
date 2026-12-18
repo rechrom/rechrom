@@ -79,13 +79,19 @@ impl LayoutSVGResourceFilter {
         self.NotifyContentChangedIfActive();
     }
 
-    /// The client-independent filter graph, built on first use.
+    /// The client-independent filter graph, built on first use. It carries
+    /// this element's SVGViewportResolver viewport, against which
+    /// LayoutSVGResourceContainer::ResolveRectangle resolves userSpaceOnUse
+    /// percentages when the client's FilterEffectBuilder has no viewport
+    /// (layout_svg_resource_container.cc:124-131).
     fn Graph(&self) -> Option<Arc<SvgFilterGraph>> {
         if let Some(graph) = self.graph.borrow().as_ref() {
             return Some(graph.clone());
         }
         let node = self.GetNode()?;
-        let graph = Arc::new(crate::svg_filter_builder::BuildFilterGraph(node));
+        let object: &LayoutObject = self;
+        let viewport = crate::svg_viewport::ResolveViewport(object);
+        let graph = Arc::new(crate::svg_filter_builder::BuildFilterGraph(node, viewport));
         *self.graph.borrow_mut() = Some(graph.clone());
         Some(graph)
     }
@@ -133,8 +139,25 @@ impl LayoutSVGResourceFilter {
     /// LayoutSVGResourceContainer::UpdateSVGLayout
     /// (layout_svg_resource_container.cc:73-92), whose viewport-change
     /// invalidation drops the filter data above.
+    ///
+    /// Chromium resolves the `<filter>` element's viewport each time a
+    /// client builds its filter (ResolveRectangle reads
+    /// SVGViewportResolver::ResolveViewport at build time). The graph here
+    /// keeps that viewport, so a changed viewport drops the graph and every
+    /// client's data and invalidates the clients, as the viewport-dependence
+    /// branch of UpdateSVGLayout does (RemoveAllClientsFromCache).
     pub fn UpdateSVGLayout(&mut self, info: &SVGLayoutInfo) -> SVGLayoutResult {
-        self.resource.UpdateSVGLayout(info)
+        let result = self.resource.UpdateSVGLayout(info);
+        let stale = self.graph.borrow().as_ref().is_some_and(|graph| {
+            let object: &LayoutObject = self;
+            let viewport = crate::svg_viewport::ResolveViewport(object);
+            graph.viewport.width != f64::from(viewport.width())
+                || graph.viewport.height != f64::from(viewport.height())
+        });
+        if stale {
+            self.RemoveAllClientsFromCache();
+        }
+        result
     }
 
     /// layout_svg_resource_filter.cc IsChildAllowed: only SVGFilterPrimitive

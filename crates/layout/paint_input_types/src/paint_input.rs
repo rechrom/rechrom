@@ -691,6 +691,17 @@ pub struct SvgFilterGraph {
     pub primitives: Vec<SvgFilterPrimitive>,
     pub fill_paint: Option<Color>,
     pub stroke_paint: Option<Color>,
+    /// SVGViewportResolver(filter_element).ResolveViewport(): the `<filter>`
+    /// element's own viewport in user units. FilterEffectBuilder passes no
+    /// viewport for a client without one (PaintLayer::FilterViewport is
+    /// nullopt for a foreignObject, paint_layer.cc:164-173), and
+    /// LayoutSVGResourceContainer::ResolveRectangle then resolves userSpaceOnUse
+    /// percentages against this viewport
+    /// (layout_svg_resource_container.cc:124-131,
+    /// `override_viewport.value_or(viewport_resolver.ResolveViewport())`).
+    /// Kept on LayoutSVGResourceFilter's graph and dropped with it when the
+    /// viewport changes.
+    pub viewport: Size,
     /// Unsupported primitive values and resource payloads remain explicit so
     /// Paint cannot reinterpret a partially lowered graph as `none`.
     pub unsupported: Option<String>,

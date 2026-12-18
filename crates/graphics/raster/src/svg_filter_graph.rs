@@ -12,7 +12,7 @@ use paint_input_types::paint_input::{
     SvgLightSource, SvgLightingType, SvgMeetOrSlice, SvgPreserveAspectRatioAlign,
 };
 use paint_artifact::PaintRect;
-use paint_artifact::svg_filter_geometry::{resolve_svg_filter_geometry, SvgFilterGeometryError};
+use paint_artifact::svg_filter_geometry::resolve_svg_filter_geometry;
 use std::io;
 use std::sync::Arc;
 
@@ -208,13 +208,7 @@ pub fn TranslateSvgFilterGraphWithTransform(
             format!("svg-filter: {error}"),
         ));
     }
-    let geometry = resolve_svg_filter_geometry(graph, reference, reference_viewport, user_scale)
-        .map_err(|error| match error {
-            SvgFilterGeometryError::MissingViewport => io::Error::new(
-                io::ErrorKind::Unsupported,
-                "SVG userSpaceOnUse filter needs its filter viewport",
-            ),
-        })?;
+    let geometry = resolve_svg_filter_geometry(graph, reference, reference_viewport, user_scale);
     // Paint owns filter/primitive rectangle resolution. Raster only projects
     // the resolved immutable geometry into its command vocabulary.
     let rect = |value: PaintRect| {
@@ -580,6 +574,7 @@ mod tests {
             primitives: Vec::new(),
             fill_paint: None,
             stroke_paint: None,
+            viewport: Default::default(),
             unsupported: None,
         }
     }
@@ -613,9 +608,15 @@ mod tests {
     }
 
     #[test]
-    fn missing_user_space_viewport_does_not_fall_back_to_reference_box() {
-        let error = TranslateSvgFilterGraphWithTransform(
-            &user_space_graph(),
+    fn missing_client_viewport_uses_the_filter_element_viewport() {
+        // layout_svg_resource_container.cc:124-131: without a client
+        // viewport (foreignObject) the region resolves against the <filter>
+        // element's own viewport, never the reference box.
+        let mut filter = user_space_graph();
+        filter.viewport.width = 300.0;
+        filter.viewport.height = 50.0;
+        let graph = TranslateSvgFilterGraphWithTransform(
+            &filter,
             PaintRect {
                 x: 10.0,
                 y: 20.0,
@@ -631,8 +632,8 @@ mod tests {
             0.0,
             1.0,
         )
-        .unwrap_err();
-        assert!(error.to_string().contains("filter viewport"));
+        .unwrap();
+        assert_eq!(graph.region, [-30.0, -5.0, 360.0, 60.0]);
     }
 
     #[test]

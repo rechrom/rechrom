@@ -500,15 +500,12 @@ fn computed_flood_color(style: &ComputedStyle) -> Option<Color> {
         alpha: value.Alpha() * style.FloodOpacity().clamp(0.0, 1.0),
     })
 }
-fn flood_color(style: Option<&ComputedStyle>) -> Result<Color, String> {
-    if let Some(color) = style.and_then(computed_flood_color) {
-        return Ok(color);
-    }
-    // svg_fe_flood_element.cc / svg_fe_drop_shadow_element.cc Build: the
-    // effect reads the primitive's ComputedStyle; an unstyled primitive
-    // builds no effect. A LayoutSVGResourceFilter's primitives are styled
-    // with it, so this is the detached case only.
-    Err("feFlood flood-color requires computed SVG style".into())
+/// svg_fe_flood_element.cc:56-61 / svg_fe_drop_shadow_element.cc:102-107
+/// Build: the effect reads the primitive's ComputedStyle; an unstyled
+/// primitive returns nullptr, which SVGFilterBuilder::BuildGraph skips
+/// (svg_filter_builder.cc:188-190).
+fn flood_color(style: Option<&ComputedStyle>) -> Option<Color> {
+    style.and_then(computed_flood_color)
 }
 fn computed_lighting_color(style: &ComputedStyle) -> Option<Color> {
     let current = style.GetCurrentColor(None);
@@ -529,19 +526,15 @@ fn flood_color_taints_origin(style: Option<&ComputedStyle>) -> bool {
 fn lighting_color_taints_origin(style: Option<&ComputedStyle>) -> bool {
     style.is_some_and(|style| style.LightingColor().DependsOnCurrentColor())
 }
-fn lighting_color(
-    style: Option<&ComputedStyle>,
-) -> Result<Color, String> {
+fn lighting_color(style: Option<&ComputedStyle>) -> Option<Color> {
     // SVGFilterBuilder reads the primitive's final ComputedStyle. This keeps
     // presentation attributes, author declarations, inheritance and
     // currentColor on the canonical cascade path instead of reparsing one
     // declaration from the resource element.
-    if let Some(color) = style.and_then(computed_lighting_color) {
-        return Ok(color);
-    }
-    // svg_fe_{diffuse,specular}_lighting_element.cc Build: an unstyled
-    // primitive builds no effect (see flood_color).
-    Err("SVG lighting-color requires computed primitive style".into())
+    // svg_fe_diffuse_lighting_element.cc:127-137 and
+    // svg_fe_specular_lighting_element.cc:139-149 Build: an unstyled
+    // primitive returns nullptr (see flood_color).
+    style.and_then(computed_lighting_color)
 }
 fn linear_rgb(element: FilterElement<'_>, style: Option<&ComputedStyle>, inherited: bool) -> bool {
     if let Some(style) = style {
@@ -600,10 +593,13 @@ fn light_source(
         }
     })
 }
+/// SVGFilterPrimitiveStandardAttributes::Build plus SetStandardAttributes.
+/// `Ok(None)` is Build's nullptr, which BuildGraph skips
+/// (svg_filter_builder.cc:188-190).
 fn primitive(
     element: FilterElement<'_>,
     inherited_linear_rgb: bool,
-) -> Result<SvgFilterPrimitive, String> {
+) -> Result<Option<SvgFilterPrimitive>, String> {
     let first = input(attr(element, "in"));
     let kind = match element.tag() {
         "feGaussianBlur" => {
@@ -646,11 +642,17 @@ fn primitive(
                 sigma_y: sigma_y.max(0.0),
                 dx: number(attr(element, "dx"), 2.0),
                 dy: number(attr(element, "dy"), 2.0),
-                color: flood_color(element.style())?,
+                color: match flood_color(element.style()) {
+                    Some(color) => color,
+                    None => return Ok(None),
+                },
             }
         }
         "feFlood" => SvgFilterPrimitiveKind::kFlood {
-            color: flood_color(element.style())?,
+            color: match flood_color(element.style()) {
+                Some(color) => color,
+                None => return Ok(None),
+            },
         },
         "feBlend" => {
             let mode = blend_mode(attr(element, "mode"));
@@ -805,7 +807,10 @@ fn primitive(
                     SvgLightingType::kDiffuse
                 },
                 light: light_source(element),
-                color: lighting_color(element.style())?,
+                color: match lighting_color(element.style()) {
+                    Some(color) => color,
+                    None => return Ok(None),
+                },
                 surface_scale: number(attr(element, "surfaceScale"), 1.0),
                 constant: number(
                     attr(
@@ -840,7 +845,7 @@ fn primitive(
         }
         _ => false,
     };
-    Ok(SvgFilterPrimitive {
+    Ok(Some(SvgFilterPrimitive {
         input: first,
         result: attr(element, "result").unwrap_or("").to_owned(),
         region: region(element, false)?,
@@ -852,7 +857,7 @@ fn primitive(
         ),
         origin_tainted,
         kind,
-    })
+    }))
 }
 
 // Source: svg_filter_builder.cc:182-188 and
@@ -961,7 +966,9 @@ fn composite_operator(value: Option<&str>) -> SvgCompositeOperator {
 /// FilterEffectBuilder::BuildReferenceFilter for LayoutSVGResourceFilter).
 /// Reads the filter's attributes and its direct primitive children in
 /// place; the client-independent part of the per-client filter data.
-pub(crate) fn BuildFilterGraph(filter: LiveNode<'_>) -> SvgFilterGraph {
+/// `viewport` is the filter element's own SVG viewport, used when the client
+/// supplies none.
+pub(crate) fn BuildFilterGraph(filter: LiveNode<'_>, viewport: gfx::SizeF) -> SvgFilterGraph {
     let mut trace = browser_tracing::span("layout", "layout_algo_svg.BuildFilterGraph");
     let element = FilterElement(filter);
     // Source: svg_filter_builder.cc:177-178. The manual external-SVG path
@@ -986,6 +993,12 @@ pub(crate) fn BuildFilterGraph(filter: LiveNode<'_>) -> SvgFilterGraph {
         primitives: Vec::new(),
         fill_paint: None,
         stroke_paint: None,
+        // SVGViewportResolver(filter_element).ResolveViewport()
+        // (layout_svg_resource_container.cc:124-131).
+        viewport: paint_input_types::layout_input::Size {
+            width: f64::from(viewport.width()),
+            height: f64::from(viewport.height()),
+        },
         unsupported: region_error,
     };
     // Source: svg_filter_builder.cc:172-205. Chromium currently builds only
@@ -1001,7 +1014,8 @@ pub(crate) fn BuildFilterGraph(filter: LiveNode<'_>) -> SvgFilterGraph {
             ObserveFEImageTarget(node);
         }
         match primitive(node, filter_linear_rgb) {
-            Ok(value) => graph.primitives.push(value),
+            Ok(Some(value)) => graph.primitives.push(value),
+            Ok(None) => {}
             Err(error) => {
                 graph.unsupported.get_or_insert(error);
             }

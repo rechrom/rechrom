@@ -9,7 +9,7 @@ use crate::cc::paint::{
     filter_operations::FilterOperations,
 };
 use crate::svg_filter_geometry::{
-    graph_requires_viewport, map_svg_filter_forward_bounds, resolve_svg_filter_geometry,
+    map_svg_filter_forward_bounds, resolve_svg_filter_geometry,
     ResolvedSvgFilterGeometry,
 };
 use crate::PaintRect;
@@ -146,7 +146,6 @@ pub struct FilterInputBlocker {
 pub enum FilterInputBlockReason {
     NonFiniteValue,
     ReferenceOwnerNotLowered,
-    ReferenceViewportNotLowered,
     CanvasPayloadNotLowered,
 }
 impl fmt::Display for FilterInputBlocker {
@@ -301,16 +300,17 @@ impl PropertyFilterOperations {
                     let Some(reference_box) = reference_box else {
                         return blocked(FilterInputBlockReason::ReferenceOwnerNotLowered);
                     };
-                    if reference_viewport.is_none() && graph_requires_viewport(graph) {
-                        return blocked(FilterInputBlockReason::ReferenceViewportNotLowered);
-                    }
+                    // Source: filter_effect_builder.cc:527-537 and
+                    // layout_svg_resource_container.cc:124-131. A client
+                    // without a filter viewport (a foreignObject PaintLayer,
+                    // paint_layer.cc:164-173) resolves against the <filter>
+                    // element's own viewport, which the graph carries.
                     let geometry = resolve_svg_filter_geometry(
                         graph,
                         reference_box,
                         reference_viewport,
                         reference_scale,
-                    )
-                    .expect("reference viewport was validated before SVG geometry resolution");
+                    );
                     // Source: filter_effect_builder.cc:545-550 and
                     // svg_filter_builder.cc:182-205. An empty filter region
                     // returns before graph construction, and a graph with no
@@ -807,6 +807,7 @@ mod tests {
                 ],
                 fill_paint: None,
                 stroke_paint: None,
+                viewport: Default::default(),
                 unsupported: None,
             })),
             ..Default::default()
@@ -857,8 +858,7 @@ mod tests {
             reference,
             Some(viewport),
             1.0,
-        )
-        .expect("resolved geometry");
+        );
         assert_eq!(
             geometry.filter_region,
             PaintRect {
@@ -876,18 +876,42 @@ mod tests {
     }
 
     #[test]
-    fn missing_user_space_viewport_is_explicitly_blocked() {
-        let operation = user_space_reference(SvgFilterRegion::default());
+    fn missing_client_viewport_resolves_against_the_filter_element_viewport() {
+        // paint_layer.cc:164-173 gives a foreignObject no filter viewport;
+        // layout_svg_resource_container.cc:124-131 then resolves the
+        // userSpaceOnUse region against the <filter> element's viewport.
+        let mut operation = user_space_reference(SvgFilterRegion::default());
+        let graph = Arc::make_mut(operation.reference_graph.as_mut().expect("graph"));
+        graph.viewport.width = 200.0;
+        graph.viewport.height = 100.0;
+        let reference = PaintRect {
+            x: 0.0,
+            y: 0.0,
+            width: 50.0,
+            height: 50.0,
+        };
         let filters = PropertyFilterOperations::from_authored(
-            &[operation],
-            Some(PaintRect::default()),
+            std::slice::from_ref(&operation),
+            Some(reference),
             None,
             Offset::default(),
             1.0,
         );
+        assert!(filters.blocker().is_none());
+        let geometry = resolve_svg_filter_geometry(
+            operation.reference_graph.as_deref().expect("graph"),
+            reference,
+            None,
+            1.0,
+        );
         assert_eq!(
-            filters.blocker().map(|blocker| &blocker.reason),
-            Some(&FilterInputBlockReason::ReferenceViewportNotLowered)
+            geometry.filter_region,
+            PaintRect {
+                x: -20.0,
+                y: -10.0,
+                width: 240.0,
+                height: 120.0,
+            }
         );
     }
 
@@ -921,8 +945,7 @@ mod tests {
             reference,
             None,
             2.0,
-        )
-        .expect("resolved geometry");
+        );
         assert_eq!(
             geometry.filter_region,
             PaintRect {
@@ -1159,6 +1182,7 @@ mod tests {
             )],
             fill_paint: None,
             stroke_paint: None,
+            viewport: Default::default(),
             unsupported: None,
         };
         assert!(svg_filter_origin_tainted(&graph, false));
@@ -1224,6 +1248,7 @@ mod tests {
             )],
             fill_paint: None,
             stroke_paint: None,
+            viewport: Default::default(),
             unsupported: None,
         };
         assert!(

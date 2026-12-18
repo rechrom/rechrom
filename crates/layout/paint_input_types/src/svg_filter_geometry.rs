@@ -11,11 +11,6 @@ use crate::paint_input::{
 use foundation::paint_rect::PaintRect;
 use std::collections::HashMap;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SvgFilterGeometryError {
-    MissingViewport,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ResolvedSvgFilterPrimitiveGeometry {
     pub source_index: usize,
@@ -238,25 +233,6 @@ fn next_greater_float(value: f32) -> f32 {
     }
 }
 
-fn region_uses_viewport(region: &SvgFilterRegion, defaults_are_percentages: bool) -> bool {
-    [region.x, region.y, region.width, region.height]
-        .iter()
-        .any(|value| match value {
-            Some(value) => value.percentage,
-            None => defaults_are_percentages,
-        })
-}
-
-pub fn graph_requires_viewport(graph: &SvgFilterGraph) -> bool {
-    (graph.filter_units == SvgFilterUnits::kUserSpaceOnUse
-        && region_uses_viewport(&graph.region, true))
-        || (graph.primitive_units == SvgFilterUnits::kUserSpaceOnUse
-            && graph
-                .primitives
-                .iter()
-                .any(|primitive| region_uses_viewport(&primitive.region, false)))
-}
-
 // `None` denotes a standard source input. Per
 // SVGFilterPrimitiveStandardAttributes::DefaultFilterPrimitiveSubregion, one
 // such input makes the whole default subregion equal to the filter region.
@@ -327,18 +303,32 @@ fn default_primitive_subregion(
 
 /// Sources: layout_svg_resource_container.cc:94-137,
 /// svg_filter_primitive_standard_attributes.cc:116-171 and filter.cc:57-74.
+///
+/// `reference_viewport` is the client's FilterEffectBuilder viewport
+/// (filter_effect_builder.cc:527-537, unzoomed). Without one, userSpaceOnUse
+/// percentages of the filter region and, with SvgFilterUserSpaceViewportForSvg
+/// (stable; filter_effect_builder.cc:560-564), of the primitive subregions
+/// resolve against the `<filter>` element's own viewport
+/// (layout_svg_resource_container.cc:124-131), carried by the graph.
 pub fn resolve_svg_filter_geometry(
     graph: &SvgFilterGraph,
     reference: PaintRect,
     reference_viewport: Option<PaintRect>,
     filter_scale: f64,
-) -> Result<ResolvedSvgFilterGeometry, SvgFilterGeometryError> {
-    if reference_viewport.is_none() && graph_requires_viewport(graph) {
-        return Err(SvgFilterGeometryError::MissingViewport);
-    }
+) -> ResolvedSvgFilterGeometry {
     let reference = BlinkRectF::from_paint(reference);
-    let viewport = reference_viewport.map(BlinkRectF::from_paint);
-    let (vw, vh) = viewport.map_or((0.0, 0.0), |viewport| (viewport.width, viewport.height));
+    let viewport = reference_viewport.map_or_else(
+        || {
+            BlinkRectF::new(
+                0.0,
+                0.0,
+                graph.viewport.width as f32,
+                graph.viewport.height as f32,
+            )
+        },
+        BlinkRectF::from_paint,
+    );
+    let (vw, vh) = (viewport.width, viewport.height);
     let resolve_position = |value: Option<SvgFilterLength>,
                             reference_origin: f32,
                             axis: f32,
@@ -445,13 +435,13 @@ pub fn resolve_svg_filter_geometry(
     }
     let primitive_reference_box =
         (graph.primitive_units == SvgFilterUnits::kObjectBoundingBox).then_some(reference);
-    Ok(ResolvedSvgFilterGeometry {
+    ResolvedSvgFilterGeometry {
         filter_region: filter_region.to_paint(),
         primitives,
         local_filter_region,
         primitive_reference_box,
         filter_scale,
-    })
+    }
 }
 
 fn blur_outsets(sigma_x: f32, sigma_y: f32) -> (f32, f32) {
@@ -726,6 +716,7 @@ mod tests {
             }],
             fill_paint: None,
             stroke_paint: None,
+            viewport: Default::default(),
             unsupported: None,
         }
     }
@@ -741,8 +732,7 @@ mod tests {
             },
             None,
             1.0,
-        )
-        .expect("absolute user-space graph");
+        );
         map_svg_filter_forward_bounds(
             &graph,
             &geometry,
@@ -873,8 +863,7 @@ mod tests {
             },
             None,
             0.3,
-        )
-        .expect("object-box graph");
+        );
 
         let local_x = 0.1_f32 + 0.1_f32 * 0.2_f32 / 100.0_f32;
         assert_eq!(geometry.filter_region.x, f64::from(local_x * 0.3_f32));
