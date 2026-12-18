@@ -1179,7 +1179,25 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
             local_reference_box.height *= inverse_filter_scale;
             // LOCAL to the filter's transform space, as built above.
             let filter_reference_box = local_reference_box;
-            let filter_viewport =
+            // Source: paint_property_tree_builder.cc:2591-2627
+            // (UpdateFilterEffect). A PaintLayer owner builds with
+            // PaintLayer::FilterViewport() (paint_layer.cc:2079-2086,
+            // 2571-2592); an SVG child has no PaintLayer and
+            // SVGElementResourceClient::UpdateFilterData (svg_resources.cc)
+            // builds with SVGViewportResolver(object).ResolveViewport(), the
+            // nearest SVG viewport in user units at zoom 1 (the reference
+            // scale above is 1 for SVG children, so no unzoom applies).
+            let filter_viewport = if IsSvgEffectChild(fragment.paint.SourceKind()) {
+                fragment
+                    .GetLayoutObject()
+                    .and_then(LayoutObject::PaintSvgFilterViewport)
+                    .map(|size| PaintRect {
+                        x: 0.0,
+                        y: 0.0,
+                        width: f64::from(size.width()),
+                        height: f64::from(size.height()),
+                    })
+            } else {
                 fragment
                     .paint
                     .PaintLayerFilterViewport()
@@ -1188,7 +1206,8 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                         y: 0.0,
                         width: size.width * inverse_filter_scale,
                         height: size.height * inverse_filter_scale,
-                    });
+                    })
+            };
             let filter_space_origin = Offset::default();
             let mut filters =
                 paint_artifact::property_filter_operations::PropertyFilterOperations::from_authored(
