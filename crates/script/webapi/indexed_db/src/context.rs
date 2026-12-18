@@ -1,22 +1,33 @@
-//! An in-memory [`IDBFactoryBackend`]: the process's IndexedDB databases
-//! for every storage key, kept for the process lifetime.
+//! [`IndexedDBContext`], the [`IDBFactoryBackend`]: the process's
+//! IndexedDB databases for every storage key.
 //!
 //! It stands in for Chromium's browser side (content/browser/indexed_db at
 //! 6c1d401f): IndexedDBContextImpl and BucketContext (databases by storage
 //! key), IndexedDBConnectionCoordinator (the connection queue of open /
 //! deleteDatabase requests, version change notifications and blocked
 //! requests), PartitionedLockManager (transaction scheduling), and
-//! IndexedDBBackingStore over LevelDB / SQLite (records, indexes, key
-//! generators). Nothing is persisted: the databases live as long as the
-//! process, surviving navigations. Transactions keep an undo copy of what
-//! they change (the backing store transaction's rollback).
+//! IndexedDBBackingStore (records, indexes, key generators).
+//!
+//! The live databases are held in memory; transactions change them in
+//! place and keep an undo copy of what they change (the backing store
+//! transaction's rollback). Two kinds of context:
+//! - [`IndexedDBContext::new`]: in memory only, as Chromium's in-memory
+//!   buckets of an off-the-record profile (BucketContext with
+//!   `in_memory()`); databases live as long as the process.
+//! - [`IndexedDBContext::OnDisk`]: each storage key's databases are read
+//!   from the profile's IndexedDB directory when the storage key is first
+//!   used, and every committed transaction's writes are appended to its
+//!   database file as one write batch before the commit is reported
+//!   (see the `backing_store` module).
 
 use crate::backend::*;
+use crate::backing_store::{BackingStore, JournalOp};
 use crate::key::{IDBKey, MAX_GENERATED_KEY};
 use crate::key_range::IDBKeyRange;
 use crate::metadata::{IDBDatabaseMetadata, IDBIndexMetadata, IDBObjectStoreMetadata};
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::ops::Bound;
+use std::path::PathBuf;
 use std::sync::Mutex;
 
 /// One record of an object store and the index keys it was stored with.
@@ -102,6 +113,21 @@ struct TransactionEntry {
     rollback: Rollback,
     /// The open request whose upgrade this is.
     upgrade_request: Option<FactoryRequestId>,
+    durability: Durability,
+    /// The physical writes to commit (the backing store transaction's
+    /// write batch); recorded only with a backing store.
+    batch: Vec<JournalOp>,
+}
+
+/// Where a transaction's writes are recorded for its commit.
+struct Journal<'a>(Option<&'a mut Vec<JournalOp>>);
+
+impl Journal<'_> {
+    fn Record(&mut self, op: impl FnOnce() -> JournalOp) {
+        if let Some(batch) = self.0.as_mut() {
+            batch.push(op());
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -171,6 +197,10 @@ struct State {
     requests: HashMap<FactoryRequestId, FactoryRequest>,
     connections: HashMap<ConnectionId, ConnectionEntry>,
     transactions: HashMap<TransactionId, TransactionEntry>,
+    /// The profile's on-disk store; None for an in-memory context.
+    backing: Option<BackingStore>,
+    /// The storage keys whose databases were read from `backing`.
+    loaded: HashSet<StorageKey>,
 }
 
 impl State {
@@ -184,20 +214,234 @@ fn Unknown(message: &str) -> IDBError {
     IDBError::new(IDBException::UnknownError, message)
 }
 
-/// The process's in-memory IndexedDB.
+/// The process's IndexedDB (IndexedDBContextImpl of the profile's
+/// StoragePartition).
 #[derive(Default)]
-pub struct InMemoryIndexedDB {
+pub struct IndexedDBContext {
     state: Mutex<State>,
 }
 
-impl InMemoryIndexedDB {
+impl IndexedDBContext {
+    /// An in-memory context: nothing is written to disk.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A context over `directory`, the profile's IndexedDB directory
+    /// (IndexedDBContextImpl's `data_path_`:
+    /// `<profile>/IndexedDB`, storage::kIndexedDbDirectory). The directory
+    /// is created with the first committed database.
+    pub fn OnDisk(directory: PathBuf) -> Self {
+        let context = Self::default();
+        context.Lock().backing = Some(BackingStore::new(directory));
+        context
     }
 
     fn Lock(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
+}
+
+/// BucketContext::InitBackingStore on first use of `storage_key`: replay
+/// its databases from disk into memory.
+fn EnsureLoaded(state: &mut State, storage_key: &str) {
+    let Some(backing) = state.backing.as_mut() else {
+        return;
+    };
+    if !state.loaded.insert(storage_key.to_owned()) {
+        return;
+    }
+    for loaded in backing.LoadStorageKey(storage_key) {
+        let mut database = Database::default();
+        for batch in &loaded.batches {
+            for op in batch {
+                ApplyJournalOp(&mut database, op);
+            }
+        }
+        if database.Version() <= IDBDatabaseMetadata::DEFAULT_VERSION {
+            continue;
+        }
+        if loaded.needs_compaction {
+            let snapshot = Snapshot(&database);
+            if let Err(error) = backing.Compact(storage_key, &loaded.name, &snapshot) {
+                eprintln!("rechrom-indexeddb-error\tcompact\t{error}");
+            }
+        }
+        state
+            .databases
+            .entry(storage_key.to_owned())
+            .or_default()
+            .insert(loaded.name, database);
+    }
+}
+
+/// Replay one committed write on a database read from disk.
+fn ApplyJournalOp(database: &mut Database, op: &JournalOp) {
+    match op {
+        JournalOp::SetMetadata(metadata) => database.metadata = Some(metadata.clone()),
+        JournalOp::CreateObjectStore(store) => {
+            database.stores.insert(*store, ObjectStoreData::default());
+        }
+        JournalOp::DeleteObjectStore(store) => {
+            database.stores.remove(store);
+        }
+        JournalOp::CreateIndex { store, index } => {
+            database
+                .stores
+                .entry(*store)
+                .or_default()
+                .indexes
+                .insert(*index, IndexData::default());
+        }
+        JournalOp::DeleteIndex { store, index } => {
+            if let Some(data) = database.stores.get_mut(store) {
+                data.indexes.remove(index);
+                for record in data.records.values_mut() {
+                    record.index_keys.remove(index);
+                }
+            }
+        }
+        JournalOp::PutRecord {
+            store,
+            key,
+            value,
+            index_keys,
+        } => {
+            let data = database.stores.entry(*store).or_default();
+            data.RemoveRecord(key);
+            let mut stored_keys = HashMap::new();
+            for (index, keys) in index_keys {
+                let entries = data.indexes.entry(*index).or_default();
+                for index_key in keys {
+                    entries.Insert(index_key.clone(), key.clone());
+                }
+                stored_keys.insert(*index, keys.clone());
+            }
+            data.records.insert(
+                key.clone(),
+                StoredRecord {
+                    value: IDBValue {
+                        bytes: value.clone(),
+                    },
+                    index_keys: stored_keys,
+                },
+            );
+        }
+        JournalOp::DeleteRecord { store, key } => {
+            if let Some(data) = database.stores.get_mut(store) {
+                data.RemoveRecord(key);
+            }
+        }
+        JournalOp::ClearObjectStore(store) => {
+            if let Some(data) = database.stores.get_mut(store) {
+                data.records.clear();
+                for index in data.indexes.values_mut() {
+                    index.entries.clear();
+                }
+            }
+        }
+        JournalOp::SetIndexKeys {
+            store,
+            primary_key,
+            index,
+            keys,
+        } => {
+            let data = database.stores.entry(*store).or_default();
+            let entries = data.indexes.entry(*index).or_default();
+            for key in keys {
+                entries.Insert(key.clone(), primary_key.clone());
+            }
+            if let Some(record) = data.records.get_mut(primary_key) {
+                record.index_keys.insert(*index, keys.clone());
+            }
+        }
+        JournalOp::SetKeyGenerator { store, value } => {
+            database.stores.entry(*store).or_default().generator = *value;
+        }
+    }
+}
+
+/// A database's live state as one write batch (what a compaction writes).
+fn Snapshot(database: &Database) -> Vec<JournalOp> {
+    let mut ops = Vec::new();
+    if let Some(metadata) = &database.metadata {
+        ops.push(JournalOp::SetMetadata(metadata.clone()));
+    }
+    let mut store_ids: Vec<i64> = database.stores.keys().copied().collect();
+    store_ids.sort_unstable();
+    for store in store_ids {
+        let data = &database.stores[&store];
+        ops.push(JournalOp::CreateObjectStore(store));
+        let mut index_ids: Vec<i64> = data.indexes.keys().copied().collect();
+        index_ids.sort_unstable();
+        for index in index_ids {
+            ops.push(JournalOp::CreateIndex { store, index });
+        }
+        ops.push(JournalOp::SetKeyGenerator {
+            store,
+            value: data.generator,
+        });
+        for (key, record) in &data.records {
+            ops.push(JournalOp::PutRecordOp(store, key, &record.value, &record.index_keys));
+        }
+    }
+    ops
+}
+
+/// IDBTransaction::Commit's backing store half (TransactionImpl::
+/// CommitPhaseOne / Two): write `id`'s batch as one record. A versionchange
+/// transaction also writes the schema it leaves.
+fn WriteCommit(state: &mut State, id: TransactionId) -> std::io::Result<()> {
+    let State {
+        databases,
+        transactions,
+        backing,
+        ..
+    } = state;
+    let Some(backing) = backing.as_mut() else {
+        return Ok(());
+    };
+    let Some(entry) = transactions.get_mut(&id) else {
+        return Ok(());
+    };
+    let mut batch = std::mem::take(&mut entry.batch);
+    let (storage_key, name, mode, durability) = (
+        entry.storage_key.clone(),
+        entry.name.clone(),
+        entry.mode,
+        entry.durability,
+    );
+    let Some(database) = databases
+        .get(&storage_key)
+        .and_then(|databases| databases.get(&name))
+    else {
+        return Ok(());
+    };
+    if mode == TransactionMode::VersionChange {
+        if let Some(metadata) = &database.metadata {
+            batch.push(JournalOp::SetMetadata(metadata.clone()));
+        }
+    }
+    if batch.is_empty() {
+        return Ok(());
+    }
+    // Strict durability syncs the write to disk (leveldb
+    // WriteOptions::sync); Default and Relaxed hand it to the OS.
+    backing.Commit(&storage_key, &name, &batch, durability == Durability::Strict)?;
+    // Compact only while no other transaction holds uncommitted writes in
+    // the live state (they would leak into the snapshot).
+    let others_write = database.transactions.iter().any(|other| {
+        *other != id
+            && transactions
+                .get(other)
+                .is_some_and(|other| !matches!(other.rollback, Rollback::None))
+    });
+    if !others_write && backing.NeedsCompaction(&storage_key, &name) {
+        if let Err(error) = backing.Compact(&storage_key, &name, &Snapshot(database)) {
+            eprintln!("rechrom-indexeddb-error\tcompact\t{error}");
+        }
+    }
+    Ok(())
 }
 
 /// Run the connection queue of database `name` of `storage_key`
@@ -337,6 +581,12 @@ fn AdvanceQueue(state: &mut State, storage_key: &str, name: &[u16]) {
                         started: true,
                         rollback,
                         upgrade_request: Some(head),
+                        // A versionchange transaction's commit is strict
+                        // (OpenRequest::StartUpgrade, connection_coordinator.cc,
+                        // gives its backing store transaction
+                        // IDBTransactionDurability::Strict).
+                        durability: Durability::Strict,
+                        batch: Vec::new(),
                     },
                 );
                 state.requests.get_mut(&head).unwrap().progress =
@@ -350,7 +600,20 @@ fn AdvanceQueue(state: &mut State, storage_key: &str, name: &[u16]) {
                 return;
             }
             None => {
-                // DeleteRequest::DoDelete: the database and its data go.
+                // DeleteRequest::DoDelete: the database and its data go,
+                // first from the backing store.
+                if let Some(backing) = state.backing.as_mut() {
+                    if let Err(error) = backing.DeleteDatabase(storage_key, name) {
+                        state.databases.get_mut(storage_key).unwrap().get_mut(name).unwrap().queue.pop_front();
+                        state.requests.get_mut(&head).unwrap().progress = FactoryRequestProgress::Done(
+                            FactoryRequestState::Error(IDBError::new(
+                                IDBException::UnknownError,
+                                format!("Internal error deleting database: {error}"),
+                            )),
+                        );
+                        continue;
+                    }
+                }
                 let database = state
                     .databases
                     .get_mut(storage_key)
@@ -601,23 +864,35 @@ fn Step(
     }
 }
 
-impl InMemoryIndexedDB {
+impl IndexedDBContext {
+    /// Run a read on the started transaction `id`'s database.
+    fn WithTransaction<R>(
+        &self,
+        id: TransactionId,
+        operation: impl FnOnce(&mut Database) -> IDBResult<R>,
+    ) -> IDBResult<R> {
+        self.WithWriteTransaction(id, false, &[], |database, _| operation(database))
+    }
+
     /// Run `operation` on the started transaction `id`'s database. With
     /// `write`, the transaction must be readwrite or versionchange; the
-    /// stores in `undo` are copied into its rollback first.
-    fn WithTransaction<R>(
+    /// stores in `undo` are copied into its rollback first, and the
+    /// operation records its writes in the transaction's journal.
+    fn WithWriteTransaction<R>(
         &self,
         id: TransactionId,
         write: bool,
         undo: &[i64],
-        operation: impl FnOnce(&mut Database) -> IDBResult<R>,
+        operation: impl FnOnce(&mut Database, &mut Journal<'_>) -> IDBResult<R>,
     ) -> IDBResult<R> {
         let mut guard = self.Lock();
         let State {
             databases,
             transactions,
+            backing,
             ..
         } = &mut *guard;
+        let persistent = backing.is_some();
         let entry = transactions
             .get_mut(&id)
             .ok_or_else(|| Unknown("Unknown transaction"))?;
@@ -649,7 +924,12 @@ impl InMemoryIndexedDB {
                 }
             }
         }
-        operation(database)
+        let mut journal = Journal(if write && persistent {
+            Some(&mut entry.batch)
+        } else {
+            None
+        });
+        operation(database, &mut journal)
     }
 
     fn StoreMetadata(database: &Database, store_id: i64) -> IDBResult<IDBObjectStoreMetadata> {
@@ -720,9 +1000,10 @@ impl InMemoryIndexedDB {
     }
 }
 
-impl IDBFactoryBackend for InMemoryIndexedDB {
+impl IDBFactoryBackend for IndexedDBContext {
     fn DatabaseInfo(&self, storage_key: &str) -> Vec<(Vec<u16>, i64)> {
-        let state = self.Lock();
+        let mut state = self.Lock();
+        EnsureLoaded(&mut state, storage_key);
         let mut info: Vec<(Vec<u16>, i64)> = state
             .databases
             .get(storage_key)
@@ -819,7 +1100,7 @@ impl IDBFactoryBackend for InMemoryIndexedDB {
         connection: ConnectionId,
         scope: &[i64],
         mode: TransactionMode,
-        _durability: Durability,
+        durability: Durability,
     ) -> IDBResult<TransactionId> {
         let mut guard = self.Lock();
         let state = &mut *guard;
@@ -846,6 +1127,8 @@ impl IDBFactoryBackend for InMemoryIndexedDB {
                 started: false,
                 rollback: Rollback::None,
                 upgrade_request: None,
+                durability,
+                batch: Vec::new(),
             },
         );
         Ok(id)
@@ -894,6 +1177,17 @@ impl IDBFactoryBackend for InMemoryIndexedDB {
         if !guard.transactions.contains_key(&transaction) {
             return Err(Unknown("Unknown transaction"));
         }
+        // The writes reach the backing store before the commit is
+        // reported; a failed write aborts the transaction (TransactionImpl::
+        // Commit's error path: "Internal error committing transaction.").
+        if let Err(error) = WriteCommit(&mut guard, transaction) {
+            eprintln!("rechrom-indexeddb-error\tcommit\t{error}");
+            FinishTransaction(&mut guard, transaction, false);
+            return Err(IDBError::new(
+                IDBException::UnknownError,
+                "Internal error committing transaction.",
+            ));
+        }
         FinishTransaction(&mut guard, transaction, true);
         Ok(())
     }
@@ -903,29 +1197,32 @@ impl IDBFactoryBackend for InMemoryIndexedDB {
     }
 
     fn CreateObjectStore(&self, transaction: TransactionId, metadata: IDBObjectStoreMetadata) -> IDBResult<()> {
-        self.WithTransaction(transaction, true, &[], |database| {
+        self.WithWriteTransaction(transaction, true, &[], |database, journal| {
             let id = metadata.id;
             let name = database.metadata.as_ref().map(|metadata| metadata.name.clone()).unwrap_or_default();
             let schema = database.Metadata(&name);
             schema.max_object_store_id = schema.max_object_store_id.max(id);
             schema.object_stores.insert(id, metadata);
             database.stores.insert(id, ObjectStoreData::default());
+            journal.Record(|| JournalOp::CreateObjectStore(id));
             Ok(())
         })
     }
 
     fn DeleteObjectStore(&self, transaction: TransactionId, object_store_id: i64) -> IDBResult<()> {
-        self.WithTransaction(transaction, true, &[], |database| {
+        self.WithWriteTransaction(transaction, true, &[], |database, journal| {
             if let Some(metadata) = database.metadata.as_mut() {
                 metadata.object_stores.remove(&object_store_id);
             }
             database.stores.remove(&object_store_id);
+            journal.Record(|| JournalOp::DeleteObjectStore(object_store_id));
             Ok(())
         })
     }
 
     fn RenameObjectStore(&self, transaction: TransactionId, object_store_id: i64, name: &[u16]) -> IDBResult<()> {
-        self.WithTransaction(transaction, true, &[], |database| {
+        // Schema only: the versionchange commit writes the metadata.
+        self.WithWriteTransaction(transaction, true, &[], |database, _| {
             let store = database
                 .metadata
                 .as_mut()
@@ -937,7 +1234,7 @@ impl IDBFactoryBackend for InMemoryIndexedDB {
     }
 
     fn CreateIndex(&self, transaction: TransactionId, object_store_id: i64, metadata: IDBIndexMetadata) -> IDBResult<()> {
-        self.WithTransaction(transaction, true, &[], |database| {
+        self.WithWriteTransaction(transaction, true, &[], |database, journal| {
             let store = database
                 .metadata
                 .as_mut()
@@ -952,12 +1249,16 @@ impl IDBFactoryBackend for InMemoryIndexedDB {
                 .or_default()
                 .indexes
                 .insert(index_id, IndexData::default());
+            journal.Record(|| JournalOp::CreateIndex {
+                store: object_store_id,
+                index: index_id,
+            });
             Ok(())
         })
     }
 
     fn DeleteIndex(&self, transaction: TransactionId, object_store_id: i64, index_id: i64) -> IDBResult<()> {
-        self.WithTransaction(transaction, true, &[], |database| {
+        self.WithWriteTransaction(transaction, true, &[], |database, journal| {
             if let Some(store) = database
                 .metadata
                 .as_mut()
@@ -971,12 +1272,16 @@ impl IDBFactoryBackend for InMemoryIndexedDB {
                     record.index_keys.remove(&index_id);
                 }
             }
+            journal.Record(|| JournalOp::DeleteIndex {
+                store: object_store_id,
+                index: index_id,
+            });
             Ok(())
         })
     }
 
     fn RenameIndex(&self, transaction: TransactionId, object_store_id: i64, index_id: i64, name: &[u16]) -> IDBResult<()> {
-        self.WithTransaction(transaction, true, &[], |database| {
+        self.WithWriteTransaction(transaction, true, &[], |database, _| {
             let index = database
                 .metadata
                 .as_mut()
@@ -997,7 +1302,7 @@ impl IDBFactoryBackend for InMemoryIndexedDB {
         mode: PutMode,
         index_keys: Vec<IDBIndexKeys>,
     ) -> IDBResult<IDBKey> {
-        self.WithTransaction(transaction, true, &[object_store_id], |database| {
+        self.WithWriteTransaction(transaction, true, &[object_store_id], |database, journal| {
             let metadata = Self::StoreMetadata(database, object_store_id)?;
             let store = database.stores.entry(object_store_id).or_default();
             // IndexedDBBackingStore::PutRecord with the key generator
@@ -1077,6 +1382,17 @@ impl IDBFactoryBackend for InMemoryIndexedDB {
                     _ => {}
                 }
             }
+            journal.Record(|| {
+                let record = &store.records[&primary_key];
+                JournalOp::PutRecordOp(object_store_id, &primary_key, &record.value, &record.index_keys)
+            });
+            if metadata.auto_increment {
+                let generator = store.generator;
+                journal.Record(|| JournalOp::SetKeyGenerator {
+                    store: object_store_id,
+                    value: generator,
+                });
+            }
             Ok(primary_key)
         })
     }
@@ -1088,7 +1404,7 @@ impl IDBFactoryBackend for InMemoryIndexedDB {
         primary_key: IDBKey,
         index_keys: IDBIndexKeys,
     ) -> IDBResult<()> {
-        self.WithTransaction(transaction, true, &[object_store_id], |database| {
+        self.WithWriteTransaction(transaction, true, &[object_store_id], |database, journal| {
             let metadata = Self::StoreMetadata(database, object_store_id)?;
             let index = metadata
                 .indexes
@@ -1117,6 +1433,12 @@ impl IDBFactoryBackend for InMemoryIndexedDB {
             for key in &index_keys.keys {
                 entries.Insert(key.clone(), primary_key.clone());
             }
+            journal.Record(|| JournalOp::SetIndexKeys {
+                store: object_store_id,
+                primary_key: primary_key.clone(),
+                index: index_keys.index_id,
+                keys: index_keys.keys.clone(),
+            });
             if let Some(record) = store.records.get_mut(&primary_key) {
                 record.index_keys.insert(index_keys.index_id, index_keys.keys);
             }
@@ -1131,7 +1453,7 @@ impl IDBFactoryBackend for InMemoryIndexedDB {
         range: &IDBKeyRange,
         key_only: bool,
     ) -> IDBResult<Option<IDBRecord>> {
-        self.WithTransaction(transaction, false, &[], |database| {
+        self.WithTransaction(transaction, |database| {
             Ok(Self::Walk(database, source, range, CursorDirection::Next, None, 1, key_only)?
                 .into_iter()
                 .next())
@@ -1147,13 +1469,13 @@ impl IDBFactoryBackend for InMemoryIndexedDB {
         direction: CursorDirection,
         key_only: bool,
     ) -> IDBResult<Vec<IDBRecord>> {
-        self.WithTransaction(transaction, false, &[], |database| {
+        self.WithTransaction(transaction, |database| {
             Self::Walk(database, source, range, direction, None, max_count, key_only)
         })
     }
 
     fn Count(&self, transaction: TransactionId, source: IDBSource, range: &IDBKeyRange) -> IDBResult<u32> {
-        self.WithTransaction(transaction, false, &[], |database| {
+        self.WithTransaction(transaction, |database| {
             Self::StoreMetadata(database, source.object_store_id)?;
             let store = database.stores.entry(source.object_store_id).or_default();
             let count = match source.index_id {
@@ -1175,7 +1497,7 @@ impl IDBFactoryBackend for InMemoryIndexedDB {
     }
 
     fn DeleteRange(&self, transaction: TransactionId, object_store_id: i64, range: &IDBKeyRange) -> IDBResult<()> {
-        self.WithTransaction(transaction, true, &[object_store_id], |database| {
+        self.WithWriteTransaction(transaction, true, &[object_store_id], |database, journal| {
             Self::StoreMetadata(database, object_store_id)?;
             let store = database.stores.entry(object_store_id).or_default();
             let keys: Vec<IDBKey> = store
@@ -1185,25 +1507,30 @@ impl IDBFactoryBackend for InMemoryIndexedDB {
                 .collect();
             for key in keys {
                 store.RemoveRecord(&key);
+                journal.Record(|| JournalOp::DeleteRecord {
+                    store: object_store_id,
+                    key,
+                });
             }
             Ok(())
         })
     }
 
     fn Clear(&self, transaction: TransactionId, object_store_id: i64) -> IDBResult<()> {
-        self.WithTransaction(transaction, true, &[object_store_id], |database| {
+        self.WithWriteTransaction(transaction, true, &[object_store_id], |database, journal| {
             Self::StoreMetadata(database, object_store_id)?;
             let store = database.stores.entry(object_store_id).or_default();
             store.records.clear();
             for index in store.indexes.values_mut() {
                 index.entries.clear();
             }
+            journal.Record(|| JournalOp::ClearObjectStore(object_store_id));
             Ok(())
         })
     }
 
     fn AllRecords(&self, transaction: TransactionId, object_store_id: i64) -> IDBResult<Vec<IDBRecord>> {
-        self.WithTransaction(transaction, false, &[], |database| {
+        self.WithTransaction(transaction, |database| {
             Self::StoreMetadata(database, object_store_id)?;
             let store = database.stores.entry(object_store_id).or_default();
             Ok(store
@@ -1227,7 +1554,7 @@ impl IDBFactoryBackend for InMemoryIndexedDB {
         position: &CursorPosition,
         key_only: bool,
     ) -> IDBResult<Option<IDBRecord>> {
-        self.WithTransaction(transaction, false, &[], |database| {
+        self.WithTransaction(transaction, |database| {
             Self::StoreMetadata(database, source.object_store_id)?;
             let store = database.stores.entry(source.object_store_id).or_default();
             if let Some(index_id) = source.index_id {
@@ -1275,10 +1602,11 @@ impl IDBFactoryBackend for InMemoryIndexedDB {
     }
 }
 
-impl InMemoryIndexedDB {
+impl IndexedDBContext {
     fn Queue(&self, storage_key: &str, name: &[u16], kind: FactoryRequestKind) -> FactoryRequestId {
         let mut guard = self.Lock();
         let state = &mut *guard;
+        EnsureLoaded(state, storage_key);
         let id = FactoryRequestId(state.NextId());
         state.requests.insert(
             id,
@@ -1318,7 +1646,7 @@ mod tests {
 
     #[test]
     fn upgrade_put_get_and_cursor() {
-        let db = InMemoryIndexedDB::new();
+        let db = IndexedDBContext::new();
         let request = db.Open("https://a.test", &units("db"), 1);
         let FactoryRequestState::UpgradeNeeded {
             connection,
@@ -1365,7 +1693,7 @@ mod tests {
 
     #[test]
     fn aborted_readwrite_restores_records() {
-        let db = InMemoryIndexedDB::new();
+        let db = IndexedDBContext::new();
         let request = db.Open("k", &units("db"), 1);
         let FactoryRequestState::UpgradeNeeded {
             connection,
@@ -1399,5 +1727,88 @@ mod tests {
             index_id: None,
         };
         assert_eq!(db.Count(later, source, &IDBKeyRange::Unbounded()).unwrap(), 0);
+    }
+
+    #[test]
+    fn on_disk_context_keeps_committed_transactions_only() {
+        let directory = std::env::temp_dir().join(format!(
+            "rechrom-indexeddb-test-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&directory);
+        let source = IDBSource {
+            object_store_id: 1,
+            index_id: None,
+        };
+        {
+            let db = IndexedDBContext::OnDisk(directory.clone());
+            let request = db.Open("https://a.test", &units("db"), 1);
+            let FactoryRequestState::UpgradeNeeded {
+                connection,
+                transaction,
+                ..
+            } = db.PollFactoryRequest(request)
+            else {
+                panic!("upgrade");
+            };
+            db.CreateObjectStore(
+                transaction,
+                IDBObjectStoreMetadata::new(1, units("s"), crate::IDBKeyPath::Null, true),
+            )
+            .unwrap();
+            db.Put(transaction, 1, value(b"a"), None, PutMode::AddOrUpdate, Vec::new())
+                .unwrap();
+            db.Commit(transaction).unwrap();
+            db.PollFactoryRequest(request);
+            let committed = db
+                .CreateTransaction(connection, &[1], TransactionMode::ReadWrite, Durability::Strict)
+                .unwrap();
+            assert!(db.TryStartTransaction(committed));
+            db.Put(committed, 1, value(b"b"), None, PutMode::AddOrUpdate, Vec::new())
+                .unwrap();
+            db.Commit(committed).unwrap();
+            let aborted = db
+                .CreateTransaction(connection, &[1], TransactionMode::ReadWrite, Durability::Default)
+                .unwrap();
+            assert!(db.TryStartTransaction(aborted));
+            db.Put(aborted, 1, value(b"c"), None, PutMode::AddOrUpdate, Vec::new())
+                .unwrap();
+            db.Abort(aborted);
+            db.CloseConnection(connection);
+        }
+        let db = IndexedDBContext::OnDisk(directory.clone());
+        assert_eq!(db.DatabaseInfo("https://a.test"), vec![(units("db"), 1)]);
+        let request = db.Open("https://a.test", &units("db"), IDBDatabaseMetadata::NO_VERSION);
+        let FactoryRequestState::OpenSuccess { connection, metadata } = db.PollFactoryRequest(request) else {
+            panic!("open");
+        };
+        assert!(metadata.object_stores[&1].auto_increment);
+        let read = db
+            .CreateTransaction(connection, &[1], TransactionMode::ReadWrite, Durability::Default)
+            .unwrap();
+        assert!(db.TryStartTransaction(read));
+        let records = db
+            .GetAll(read, source, &IDBKeyRange::Unbounded(), 0, CursorDirection::Next, false)
+            .unwrap();
+        let values: Vec<&[u8]> = records
+            .iter()
+            .map(|record| &*record.value.as_ref().unwrap().bytes)
+            .collect();
+        assert_eq!(values, vec![&b"a"[..], &b"b"[..]]);
+        // The key generator survived: the next generated key follows 2.
+        let key = db
+            .Put(read, 1, value(b"d"), None, PutMode::AddOrUpdate, Vec::new())
+            .unwrap();
+        assert_eq!(key, IDBKey::Number(3.0));
+        db.Abort(read);
+        // deleteDatabase removes the file.
+        db.CloseConnection(connection);
+        let delete = db.DeleteDatabase("https://a.test", &units("db"));
+        assert!(matches!(db.PollFactoryRequest(delete), FactoryRequestState::DeleteSuccess { .. }));
+        drop(db);
+        let db = IndexedDBContext::OnDisk(directory.clone());
+        assert!(db.DatabaseInfo("https://a.test").is_empty());
+        let _ = std::fs::remove_dir_all(&directory);
     }
 }

@@ -5,7 +5,12 @@ edition = "2021"
 
 # WebAPI dependency root (crates/script/webapi): IndexedDB's shared values
 # (IDBKey, IDBKeyPath, IDBKeyRange, metadata) and the browser-side backend
-# boundary with its in-memory implementation (Chromium
-# content/browser/indexed_db's stand-in). It names no other crate; the
-# `webapi_indexeddb` bindings and the embedding (`browser`) name it.
+# boundary with its implementation (Chromium content/browser/indexed_db's
+# stand-in), in memory or over the profile's IndexedDB directory. It names
+# no other workspace crate; the `webapi_indexeddb` bindings and the
+# embedding (`browser`) name it.
 [dependencies]
+# file_path_util.cc DatabaseNameToFileName: SHA-256 of the database name.
+sha2 = "0.10"
+# Checksums of the database files' log records.
+crc32fast = "1.5"

@@ -9,16 +9,21 @@
 //!   third_party/blink/public/common/indexeddb at 6c1d401f).
 //! - [`backend`]: the mojom IDBFactory / IDBDatabase / IDBTransaction /
 //!   IDBCursor interfaces as the [`IDBFactoryBackend`] trait.
-//! - [`in_memory`]: [`InMemoryIndexedDB`], the process-lifetime backend
-//!   standing in for content/browser/indexed_db. Persistence (Chromium's
-//!   IndexedDBBackingStore over LevelDB / SQLite on disk) is not
-//!   implemented: databases last as long as the process.
+//! - [`context`]: [`IndexedDBContext`], the backend standing in for
+//!   content/browser/indexed_db: in memory only ([`IndexedDBContext::new`],
+//!   off-the-record / ephemeral profiles and tests) or over the profile's
+//!   IndexedDB directory ([`IndexedDBContext::OnDisk`]).
+//! - `backing_store`: the on-disk IndexedDBBackingStore: one file per
+//!   database under a directory per storage key, each a checksummed log
+//!   of committed write batches with compaction.
 //!
-//! It names no other crate.
+//! It names no engine crate (only `sha2` and `crc32fast` for file names
+//! and record checksums).
 #![allow(non_snake_case)]
 
 pub mod backend;
-pub mod in_memory;
+mod backing_store;
+pub mod context;
 pub mod key;
 pub mod key_path;
 pub mod key_range;
@@ -30,7 +35,7 @@ pub use backend::{
     IDBRecord, IDBResult, IDBSource, IDBValue, PutMode, StorageKey, TransactionId,
     TransactionMode,
 };
-pub use in_memory::InMemoryIndexedDB;
+pub use context::IndexedDBContext;
 pub use key::IDBKey;
 pub use key_path::IDBKeyPath;
 pub use key_range::IDBKeyRange;

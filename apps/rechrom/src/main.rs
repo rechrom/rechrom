@@ -37,6 +37,7 @@ mod page_error;
 mod page_presentation;
 mod page_runtime;
 mod presentation_runtime;
+mod profile;
 mod primary_clipboard;
 mod screencast;
 mod scrollbar_theme_settings;
@@ -59,6 +60,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let Some(options) = options::Options::parse()? else {
         return Ok(());
     };
+    profile::InitializeStorage(&options);
     app::run(options)
 }
 

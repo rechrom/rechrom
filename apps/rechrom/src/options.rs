@@ -46,6 +46,9 @@ pub struct Options {
     pub prefers_reduced_motion: bool,
     pub exit_after: Option<std::time::Duration>,
     pub devtools_port: u16,
+    /// `--user-data-dir` (chrome/common/chrome_switches.cc kUserDataDir):
+    /// where the profile keeps its data; None for the default.
+    pub user_data_dir: Option<std::path::PathBuf>,
 }
 
 impl Options {
@@ -59,6 +62,7 @@ impl Options {
             prefers_reduced_motion: false,
             exit_after: None,
             devtools_port: 9223,
+            user_data_dir: None,
         };
         let mut address_set = false;
         let mut args = std::env::args().skip(1);
@@ -77,6 +81,7 @@ impl Options {
                         --force-prefers-reduced-motion exposes the reduced-motion accessibility preference.\n\
                         --disable-smooth-scrolling / --enable-smooth-scrolling turn animated user scrolls off / on.\n\
                         With --headless, --width and --height are the page viewport in CSS pixels.\n\
+                        --user-data-dir DIR keeps the profile (IndexedDB) in DIR; headless without it uses an ephemeral profile.\n\
                         --exit-after SECONDS stops the browser after a timed smoke run.");
                     return Ok(None);
                 }
@@ -104,6 +109,18 @@ impl Options {
                 }
                 "--devtools-port" => {
                     options.devtools_port = parse_number(args.next(), "devtools-port")?
+                }
+                _ if arg == "--user-data-dir" || arg.starts_with("--user-data-dir=") => {
+                    // Chromium spells it `--user-data-dir=DIR`; the
+                    // separate-value form matches this parser's other switches.
+                    let directory = match arg.strip_prefix("--user-data-dir=") {
+                        Some(directory) => directory.to_owned(),
+                        None => args.next().ok_or_else(|| invalid("user-data-dir needs a value"))?,
+                    };
+                    if directory.is_empty() {
+                        return Err(invalid("user-data-dir is empty"));
+                    }
+                    options.user_data_dir = Some(std::path::PathBuf::from(directory));
                 }
                 "--exit-after" => {
                     let seconds: f64 = parse_number(args.next(), "exit-after")?;
