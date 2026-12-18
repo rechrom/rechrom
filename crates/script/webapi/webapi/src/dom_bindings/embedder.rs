@@ -205,6 +205,19 @@ impl DOMJavaScriptBindings {
             },
             next_listener_slot.clone(),
         );
+        let emit_mutation = Rc::new(RefCell::new(emit_mutation));
+        let cross_document = Rc::new(cross_document::CrossDocumentPort::new(
+            document.clone(),
+            emit_mutation.clone(),
+            listeners.clone(),
+            host_graph.clone(),
+            next_listener_slot.clone(),
+            callback_context.clone(),
+            native_store.clone(),
+            event_handler_registry.clone(),
+            event_handler_document,
+            event_handler_attributes.clone(),
+        ));
         let captured_mutation = Rc::new(RefCell::new(Vec::new()));
         let capture = captured_mutation.clone();
         let capturing_emit_mutation: DOMMutationEmitter = Box::new(move |m: &DOMMutation| {
@@ -220,7 +233,7 @@ impl DOMJavaScriptBindings {
             object_namespace: Default::default(),
             services,
             document,
-            emit_mutation: Rc::new(RefCell::new(emit_mutation)),
+            emit_mutation,
             scoped_emit_mutation: None,
             prototypes: HashMap::new(),
             method_wrappers: HashMap::new(),
@@ -264,6 +277,7 @@ impl DOMJavaScriptBindings {
             selector_service: Rc::new(RefCell::new(Default::default())),
             webgl_contexts: webapi_webgl::context_table::WebGLContexts::new(),
             canvas_dirty: None,
+            cross_document,
         }
     }
 
@@ -389,6 +403,10 @@ impl DOMJavaScriptBindings {
             });
             emitter(mutation, runtime)
         }));
+        // Another Document's bindings move nodes out of or into this
+        // Document through the same mutation path (`cross_document`).
+        self.cross_document
+            .SetScopedMutationEmitter(self.scoped_emit_mutation.clone());
     }
 
     pub fn BindNativeDocumentOwner(&mut self, owner: Rc<dyn NativeDOMDocumentOwner>) {
