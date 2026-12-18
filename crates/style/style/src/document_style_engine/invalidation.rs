@@ -386,6 +386,12 @@ pub(super) fn InvalidateChangedTreeScopes(
     if changed_scopes.is_empty() {
         return;
     }
+    // StyleEngine::InvalidateSlottedElements (style_engine.cc) visits each
+    // slot's flattened assigned nodes, never the whole document per scope.
+    // The same subjects, gathered once for this batch: every connected
+    // element under the tree scope of each slot it is (transitively)
+    // assigned to.
+    let mut slotted_by_scope: Option<HashMap<usize, Vec<usize>>> = None;
     for scope in document.ActiveTreeScopes() {
         if scope == document.Root() {
             continue;
@@ -410,15 +416,22 @@ pub(super) fn InvalidateChangedTreeScopes(
             if let Some(host) = document.ShadowHost(scope) {
                 targets.insert(host);
             }
-            for candidate in ConnectedElements(document) {
-                let mut slot = document.AssignedSlot(candidate);
-                while let Some(current) = slot {
-                    if document.TreeScopeRoot(current) == scope {
-                        targets.insert(candidate);
-                        break;
+            let slotted = slotted_by_scope.get_or_insert_with(|| {
+                let mut map: HashMap<usize, Vec<usize>> = HashMap::new();
+                for candidate in ConnectedElements(document) {
+                    let mut slot = document.AssignedSlot(candidate);
+                    while let Some(current) = slot {
+                        let scopes = map.entry(document.TreeScopeRoot(current)).or_default();
+                        if scopes.last() != Some(&candidate) {
+                            scopes.push(candidate);
+                        }
+                        slot = document.AssignedSlot(current);
                     }
-                    slot = document.AssignedSlot(current);
                 }
+                map
+            });
+            if let Some(candidates) = slotted.get(&scope) {
+                targets.extend(candidates.iter().copied());
             }
         }
     }
