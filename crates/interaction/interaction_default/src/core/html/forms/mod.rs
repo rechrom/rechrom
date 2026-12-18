@@ -14,6 +14,7 @@ pub mod input_type;
 pub mod input_type_view;
 pub mod keyboard_clickable_input_type_view;
 pub mod menu_list_popup;
+pub mod number_input_type;
 pub mod password_input_type;
 pub mod radio_input_type;
 pub mod range_input_type;

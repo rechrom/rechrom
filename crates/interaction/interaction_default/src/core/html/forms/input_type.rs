@@ -128,8 +128,9 @@ impl<'a> InputType<'a> {
                 crate::default_actions_unit::form_validation::CreateTemporalInputTypeView(element)
             }
             Type::kHidden => Box::new(super::input_type_view::BaseInputTypeView::new(element)),
-            Type::kNumber
-            | Type::kEmail
+            // NumberInputType : TextFieldInputType, with the spin-button half.
+            Type::kNumber => Box::new(super::number_input_type::NumberInputType::new(element)),
+            Type::kEmail
             | Type::kPassword
             | Type::kSearch
             | Type::kTelephone
