@@ -216,6 +216,54 @@ pub(super) fn RegisterWrapper(state: &Rc<RefCell<State>>, object: &JsObject, id:
         .borrow_mut()
         .insert(object.identity(), (Rc::downgrade(state), id));
 }
+/// `JavaScriptHostObjectNamespace::MoveWrapper`: the wrapper object of `id`
+/// in `from` becomes the wrapper of `new_id` in `to` (a node adopted into
+/// another Document's arena). The JS object, its prototype, its expandos and
+/// its traced cell stay the same (Blink keeps one wrapper per Node across
+/// adoption, in its creation context); only the namespace entries naming it
+/// change: `from` forgets it, `to` answers it for `new_id`, and both
+/// registries resolve its identity to `(to, new_id)`.
+pub(super) fn MoveWrapper(
+    from: &Rc<RefCell<State>>,
+    id: HostObjectId,
+    to: &Rc<RefCell<State>>,
+    new_id: HostObjectId,
+) -> bool {
+    if Rc::ptr_eq(from, to) {
+        return false;
+    }
+    let (Ok(mut source), Ok(mut destination)) = (from.try_borrow_mut(), to.try_borrow_mut()) else {
+        return false;
+    };
+    let Some(wrapper) = source.wrappers.remove(&id) else {
+        return false;
+    };
+    let identity = wrapper.object.identity();
+    source.wrapper_ids.remove(&identity);
+    if wrapper.object.get().is_none() {
+        // A collected wrapper has no identity left to keep.
+        source.namespaces.RemoveWrapperIdentity(identity);
+        return false;
+    }
+    if let Some(cell) = source.host_graph.TakeCell(id) {
+        destination.host_graph.AdoptCell(new_id, cell);
+    }
+    destination.wrapper_ids.insert(identity, new_id);
+    if let Some(previous) = destination.wrappers.insert(new_id, wrapper) {
+        let previous = previous.object.identity();
+        if previous != identity {
+            destination.wrapper_ids.remove(&previous);
+            destination.namespaces.RemoveWrapperIdentity(previous);
+        }
+    }
+    for registry in [&source.namespaces, &destination.namespaces] {
+        registry
+            .wrappers
+            .borrow_mut()
+            .insert(identity, (Rc::downgrade(to), new_id));
+    }
+    true
+}
 pub(super) fn RemoveWrapper(state: &Rc<RefCell<State>>, identity: (usize, usize)) {
     state
         .borrow()

@@ -615,6 +615,21 @@ impl JavaScriptHostObjectNamespace {
     pub fn NativeDocumentOwner(&self) -> Option<Rc<dyn Any>> {
         crate::quickjs_javascript_runtime::NamespaceNativeDocumentOwner(self)
     }
+    /// Rebinds this namespace's wrapper of host object `id` to host object
+    /// `new_id` of `destination`: a Node adopted into another Document's
+    /// arena keeps its one wrapper object (Blink: the ScriptWrappable is the
+    /// same Node, its wrapper stays in its creation context with its
+    /// prototype and expandos), now naming the node's new id in the
+    /// destination Document's bindings. False when no live wrapper exists
+    /// (nothing script-visible to keep) or a namespace is gone or busy.
+    pub fn MoveWrapper(
+        &self,
+        id: HostObjectId,
+        destination: &JavaScriptHostObjectNamespace,
+        new_id: HostObjectId,
+    ) -> bool {
+        crate::quickjs_javascript_runtime::MoveNamespaceWrapper(self, id, destination, new_id)
+    }
 }
 impl WeakJavaScriptHostObjectNamespace {
     /// Whether both handles name the same host-object namespace.
