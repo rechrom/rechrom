@@ -544,6 +544,7 @@ impl Page {
                 let root = self.state.FrameTree().root;
                 let engine = &self.state.interaction_engine;
                 if engine.LastKnownMousePosition(root).is_some() {
+                    browser_tracing::instant("input", "Page.HoverDirtyCursorNotReady", &[]);
                     engine.MayUpdateHoverWhenContentUnderMouseChanged(root);
                     self.RequestBeginFrameIfNeeded();
                 }

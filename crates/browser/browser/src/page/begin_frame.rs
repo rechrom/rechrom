@@ -310,7 +310,15 @@ impl Page {
             let hover_dirty = self.state.interaction_engine.HoverStateDirty(root)
                 && self.HasPresentedFrame();
             if hover_dirty {
-                if self.state.interaction_engine.LastKnownMousePosition(root).is_some() {
+                if let Some(point) = self.state.interaction_engine.LastKnownMousePosition(root) {
+                    // The synthetic move hit tests MouseEventManager's last
+                    // known position, which a DevTools-intercepted drag
+                    // leaves at the move that started the drag.
+                    browser_tracing::instant(
+                        "input",
+                        "Page.SyntheticHoverMove",
+                        &[("x", f64::from(point.x())), ("y", f64::from(point.y()))],
+                    );
                     // This synthetic move deliberately bypasses the ordinary
                     // input lifecycle wrapper. A compositor scroll can retain
                     // Layout geometry while replacing the fragment-local

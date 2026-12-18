@@ -457,8 +457,12 @@ impl PageState {
                 // (local_frame_view.cc:3517-3523), forced layouts included:
                 // the local root's hover state is dirty for the next
                 // BeginMainFrame (MouseEventManager::MarkHoverStateDirty).
-                self.interaction_engine
-                    .MayUpdateHoverWhenContentUnderMouseChanged(self.FrameTree().root);
+                if self
+                    .interaction_engine
+                    .MayUpdateHoverWhenContentUnderMouseChanged(self.FrameTree().root)
+                {
+                    browser_tracing::instant("input", "Page.HoverDirtyAfterLayout", &[]);
+                }
                 // PaintLayerScrollableArea::UpdateAfterLayout ->
                 // UpdateScrollMarkers (paint_layer_scrollable_area.cc:1146):
                 // a laid-out scroller's group chooses again at the next
