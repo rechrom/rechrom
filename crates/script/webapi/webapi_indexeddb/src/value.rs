@@ -404,7 +404,7 @@ pub fn KeyToValue(runtime: &mut dyn JavaScriptHostRuntime, key: &IDBKey) -> Host
 pub fn OptionalKeyToValue(runtime: &mut dyn JavaScriptHostRuntime, key: Option<&IDBKey>) -> HostValue {
     match key {
         Some(key) => KeyToValue(runtime, key),
-        None => HostValue::Undefined(Default::default()),
+        None => HostValue::default(),
     }
 }
 

@@ -219,7 +219,7 @@ impl IDBRequest {
         let result = self.result.borrow().clone();
         let value = match result {
             None | Some(RequestResult::Null) => HostValue::Null(JavaScriptNull),
-            Some(RequestResult::Undefined) => HostValue::Undefined(Default::default()),
+            Some(RequestResult::Undefined) => HostValue::default(),
             Some(RequestResult::Key(key)) => value::KeyToValue(runtime, &key),
             Some(RequestResult::Value(stored)) => stored.ToValue(runtime),
             Some(RequestResult::Values(values)) => {

@@ -213,7 +213,7 @@ impl IDBCursor {
             return store.IDBHostValue(value);
         }
         let Some(record) = self.record.borrow().clone() else {
-            return HostValue::Undefined(Default::default());
+            return HostValue::default();
         };
         let value = make(&record);
         if matches!(value, HostValue::JavaScriptValue(_)) {
@@ -241,7 +241,7 @@ impl IDBCursor {
     pub(crate) fn Value<S: IndexedDBStore>(self: &Rc<Self>, store: &S, runtime: &mut dyn JavaScriptHostRuntime) -> HostValue {
         let inject = self.EffectiveObjectStore().InjectPath();
         self.Cached(store, &self.value_value, |record| {
-            StoredValueOf(record, &inject).map_or(HostValue::Undefined(Default::default()), |stored: StoredValue| {
+            StoredValueOf(record, &inject).map_or(HostValue::default(), |stored: StoredValue| {
                 stored.ToValue(runtime)
             })
         })
