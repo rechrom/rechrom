@@ -177,6 +177,16 @@ fn Poll<S: IndexedDBStore>(store: &Rc<S>, runtime: &mut dyn JavaScriptHostRuntim
     let Some(id) = request.FactoryRequestId() else {
         return;
     };
+    // A request whose final callback was delivered is no longer queued.
+    let queued = store
+        .IndexedDBState()
+        .factory_requests
+        .borrow()
+        .iter()
+        .any(|other| Rc::ptr_eq(other, request));
+    if !queued {
+        return;
+    }
     let backend = store.IDBBackend();
     let mut state = backend.PollFactoryRequest(id);
     if let FactoryRequestState::Pending { blocked: Some(_) } = &state {
