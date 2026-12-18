@@ -1005,7 +1005,14 @@ const J = v => JSON.stringify(v);
 
 async function runSetup(s, steps) {
   for (const st of steps || []) {
-    if (st.op === "scrollTo") await s.ev(`__st.scrollTo(0, ${st.y})`);
+    if (st.op === "scrollTo") {
+      // Let the programmatic scroll reach the compositor before the action's
+      // own input: otherwise a wheel sent at once races the commit of the
+      // new offset in both browsers (the delta clamps against the old
+      // offset), which is not what these actions test.
+      await s.ev(`__st.scrollTo(0, ${st.y})`);
+      await s.settle(300);
+    }
     else if (st.op === "blur") await s.ev("__st.blur()");
     else if (st.op === "prepare") {
       const p = await s.ev(`__st.prepare(${J(st.key)}, "center")`);
