@@ -84,6 +84,23 @@ impl<'a> HTMLInputElement<'a> {
             self.node,
         )
     }
+    // HTMLFormControlElement::IsDisabledOrReadOnly: IsDisabledFormControl()
+    // || IsReadOnly() (the readonly content attribute).
+    pub fn IsDisabledOrReadOnly(&self) -> bool {
+        self.IsDisabledFormControl()
+            || self
+                .Read(|document, index| document.Node(index).AttributeValueUTF16("readonly").is_some())
+                .unwrap_or(false)
+    }
+    // Element::IsFocused: the Document's focused element is this element.
+    pub fn IsFocused(&self) -> bool {
+        self.context
+            .interaction_state
+            .borrow()
+            .focused_element
+            .map(dom::Element::Id)
+            == Some(self.node)
+    }
     // HTMLInputElement::IsTextField: input_type_->IsTextField().
     pub fn IsTextField(&self) -> bool {
         self.Read(|document, index| {

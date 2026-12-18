@@ -18,21 +18,31 @@ use crate::idl::HTMLInputElementImpl;
 use crate::text_control_selection::{SelectionField, SelectionMode, SelectionRequest};
 
 impl HTMLElementBinding<'_> {
-    /// InputType::SupportsSelectionAPI (BaseTextInputType: text, search,
-    /// url, tel, password); otherwise html_input_element.cc:2399-2405's
-    /// InvalidStateError.
-    fn CheckInputSelectionAPI(&self) -> IDLResult<()> {
-        let input_type = self.document.InputType(self.index);
-        if matches!(
-            input_type.unwrap_or(DOMInputType::kText),
+    /// HTMLInputElement::InputSupportsSelectionAPI
+    /// (html_input_element.cc:1154-1156): InputType::SupportsSelectionAPI
+    /// is false (input_type.cc:1022) except for BaseTextInputType
+    /// (base_text_input_type.cc:146: text, search, url, tel, password);
+    /// EmailInputType (email_input_type.cc:283) and NumberInputType
+    /// (number_input_type.cc:434) return false again.
+    fn InputSupportsSelectionAPI(&self) -> bool {
+        matches!(
+            self.document.InputType(self.index).unwrap_or(DOMInputType::kText),
             DOMInputType::kText
                 | DOMInputType::kSearch
                 | DOMInputType::kURL
                 | DOMInputType::kTelephone
                 | DOMInputType::kPassword
-        ) {
+        )
+    }
+
+    /// The InvalidStateError the selection setters, setSelectionRange and
+    /// setRangeText throw for a type without the selection API
+    /// (html_input_element.cc:746-815, 2399-2405).
+    fn CheckInputSelectionAPI(&self) -> IDLResult<()> {
+        if self.InputSupportsSelectionAPI() {
             return Ok(());
         }
+        let input_type = self.document.InputType(self.index);
         Err(IDLException::DOM(
             "InvalidStateError",
             format!(
@@ -222,31 +232,46 @@ impl HTMLInputElementImpl for HTMLElementBinding<'_> {
     fn select(&mut self) -> IDLResult<()> {
         self.DeferSelection(SelectionRequest::Select)
     }
+    // The input type decides here, before the deferred read: the retained
+    // selection exists for every text field (number and email are text
+    // controls), so Interaction's door cannot answer SupportsSelectionAPI.
     fn selectionStartForBinding(&self) -> IDLResult<Option<u32>> {
+        if !self.InputSupportsSelectionAPI() {
+            return Ok(None);
+        }
         self.DeferSelection(SelectionRequest::Get {
             field: SelectionField::Start,
             nullable: true,
         })
     }
     fn setSelectionStartForBinding(&mut self, value: Option<u32>) -> IDLResult<()> {
+        self.CheckInputSelectionAPI()?;
         self.DeferSelection(SelectionRequest::SetStart(value.unwrap_or(0)))
     }
     fn selectionEndForBinding(&self) -> IDLResult<Option<u32>> {
+        if !self.InputSupportsSelectionAPI() {
+            return Ok(None);
+        }
         self.DeferSelection(SelectionRequest::Get {
             field: SelectionField::End,
             nullable: true,
         })
     }
     fn setSelectionEndForBinding(&mut self, value: Option<u32>) -> IDLResult<()> {
+        self.CheckInputSelectionAPI()?;
         self.DeferSelection(SelectionRequest::SetEnd(value.unwrap_or(0)))
     }
     fn selectionDirectionForBinding(&self) -> IDLResult<Option<DOMString>> {
+        if !self.InputSupportsSelectionAPI() {
+            return Ok(None);
+        }
         self.DeferSelection(SelectionRequest::Get {
             field: SelectionField::Direction,
             nullable: true,
         })
     }
     fn setSelectionDirectionForBinding(&mut self, value: Option<DOMString>) -> IDLResult<()> {
+        self.CheckInputSelectionAPI()?;
         self.DeferSelection(SelectionRequest::SetDirection(value.unwrap_or_default()))
     }
     fn setSelectionRangeForBinding(
@@ -255,6 +280,7 @@ impl HTMLInputElementImpl for HTMLElementBinding<'_> {
         end: u32,
         direction: Option<DOMString>,
     ) -> IDLResult<()> {
+        self.CheckInputSelectionAPI()?;
         self.DeferSelection(SelectionRequest::SetRange {
             start,
             end,
