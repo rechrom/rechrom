@@ -118,6 +118,19 @@ impl ScrollingUnit {
         let Some(state) = self.State(frame) else {
             return;
         };
+        // The completion callback's OnScrollFinished (scrollable_area.cc:
+        // 533-541) marks hover dirty through the frame's EventHandler; a
+        // frame whose EventHandler is not assembled has seen no mouse yet.
+        let scrolls = Rc::downgrade(&self.frames);
+        let completion = Box::new(move |_mode| {
+            let owners = scrolls
+                .upgrade()
+                .and_then(|frames| frames.borrow().get(&frame).cloned())
+                .and_then(|state| state.scroll.borrow().clone());
+            if let Some(owners) = owners {
+                owners.ProgrammaticScrollFinished();
+            }
+        });
         local_frame_scroll::SetProgrammaticScrollOffset(
             &state.doors,
             &state.animators,
@@ -125,6 +138,7 @@ impl ScrollingUnit {
             offset,
             smooth,
             source_type,
+            completion,
         );
     }
 

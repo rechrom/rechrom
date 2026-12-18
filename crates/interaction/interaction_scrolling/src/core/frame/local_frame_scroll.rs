@@ -118,6 +118,7 @@ pub fn SetProgrammaticScrollOffset(
     offset: gfx::Vector2dF,
     smooth: bool,
     source_type: ScrollSourceType,
+    completion: crate::core::scroll::scrollable_area::ScrollCallback,
 ) {
     // A node no longer in the frame's Document has no ScrollableArea to
     // scroll (its animator died with it).
@@ -147,11 +148,15 @@ pub fn SetProgrammaticScrollOffset(
     };
     // The lent LayoutEngine is released before the animator applies an
     // offset through FrameHost::SetScrollOffset.
+    // ScrollableArea::InitiateScrollAnimation (scrollable_area.cc:533-571):
+    // the completion callback (OnScrollFinished) runs when the animation
+    // ends, or at once after a scroll without animation.
     let animator = animators.GetOrCreate(element);
     if smooth {
-        animator.AnimateToOffset(request, None);
+        animator.AnimateToOffset(request, Some(completion));
     } else {
         animator.ScrollToOffsetWithoutAnimation(request);
+        completion(crate::core::scroll::scrollable_area::ScrollCompletionMode::kFinished);
     }
 }
 
@@ -348,6 +353,11 @@ impl FrameScrollOwner {
         }
         if let Some(request) = plan.request {
             if let Some(animators) = self.frame.ProgrammaticScrollAnimators() {
+                // OnScrollFinished's MarkHoverStateDirty (scrollable_area.cc:
+                // 533-541,1183-1187).
+                let frame = self.frame.clone();
+                let completion: crate::core::scroll::scrollable_area::ScrollCallback =
+                    Box::new(move |_mode| frame.MarkHoverStateDirty());
                 SetProgrammaticScrollOffset(
                     &self.doors,
                     &animators,
@@ -356,6 +366,7 @@ impl FrameScrollOwner {
                     request.behavior
                         == layout_style::style::scroll_enums::mojom::blink::ScrollBehavior::kSmooth,
                     request.source_type,
+                    completion,
                 );
             }
         }
@@ -1015,6 +1026,13 @@ impl LocalFrameScrollOwners {
 
     pub fn LayoutViewportIdentity(&self) -> usize {
         self.layout_viewport_identity
+    }
+
+    /// ScrollableArea::OnScrollFinished (scrollable_area.cc:1183-1187) for
+    /// a programmatic scroll's completion callback: the local root's
+    /// EventHandler::MarkHoverStateDirty.
+    pub fn ProgrammaticScrollFinished(&self) {
+        self.owner.frame.MarkHoverStateDirty();
     }
 
     /// This exact Rc must be passed to every EventHandler manager factory.
