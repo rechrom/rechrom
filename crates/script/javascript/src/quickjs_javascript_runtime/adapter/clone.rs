@@ -14,25 +14,12 @@ impl From<Value> for CloneFailure {
     }
 }
 type CloneResult<T> = Result<T, CloneFailure>;
-const CLONE_HEADER: &[u8] = b"RSC\0\x01";
-const C_UNDEFINED: u8 = 0;
-const C_NULL: u8 = 1;
-const C_FALSE: u8 = 2;
-const C_TRUE: u8 = 3;
-const C_NUMBER: u8 = 4;
-const C_STRING: u8 = 5;
-const C_BIGINT: u8 = 6;
-const C_REFERENCE: u8 = 7;
-const C_OBJECT: u8 = 16;
-const C_ARRAY: u8 = 17;
-const C_DATE: u8 = 18;
-const C_BOXED: u8 = 19;
-const C_MAP: u8 = 20;
-const C_SET: u8 = 21;
-const C_BUFFER: u8 = 22;
-const C_VIEW: u8 = 23;
-const C_REGEXP: u8 = 24;
-const C_ERROR: u8 = 25;
+// The wire tags and header, shared with the realm-free reader and writer
+// (`serialized_script_value::structured_value`).
+use crate::serialized_script_value::structured_value::wire::{
+    CLONE_HEADER, C_ARRAY, C_BIGINT, C_BOXED, C_BUFFER, C_DATE, C_ERROR, C_FALSE, C_MAP, C_NULL,
+    C_NUMBER, C_OBJECT, C_REFERENCE, C_REGEXP, C_SET, C_STRING, C_TRUE, C_UNDEFINED, C_VIEW,
+};
 impl Context {
     pub(in crate::quickjs_javascript_runtime) fn serialize_for_storage(
         &mut self,
