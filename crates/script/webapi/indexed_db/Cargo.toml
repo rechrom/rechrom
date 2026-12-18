@@ -1,0 +1,11 @@
+[package]
+name = "indexed_db"
+version = "0.0.1"
+edition = "2021"
+
+# WebAPI dependency root (crates/script/webapi): IndexedDB's shared values
+# (IDBKey, IDBKeyPath, IDBKeyRange, metadata) and the browser-side backend
+# boundary with its in-memory implementation (Chromium
+# content/browser/indexed_db's stand-in). It names no other crate; the
+# `webapi_indexeddb` bindings and the embedding (`browser`) name it.
+[dependencies]

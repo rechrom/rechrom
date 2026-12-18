@@ -3,6 +3,11 @@
 //! v8/src/objects/value-serializer.cc. This is a versioned engine-neutral
 //! storage representation, not QuickJS bytecode or a V8 wire-format claim.
 use std::sync::Arc;
+
+/// The storage format as a value tree, read and written without a realm
+/// (IndexedDB key paths and injected primary keys).
+pub mod structured_value;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SerializedScriptValue {
     bytes: Arc<[u8]>,

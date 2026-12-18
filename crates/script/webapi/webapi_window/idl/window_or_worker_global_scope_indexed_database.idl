@@ -1,0 +1,17 @@
+// Copyright 2025 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+// Rechrom: copied from Chromium third_party/blink/renderer/
+// modules/indexeddb/window_or_worker_global_scope_indexed_database.idl at
+// 6c1d401fcca5e1b0030563a90c2f2bba168e0c15. [ImplementedAs=GlobalIndexedDB]
+// dropped; indexedDB is a host member of the generated Window (the
+// indexeddb area's IDBFactory, the Window store's GlobalIndexedDB
+// supplement). Not [SecureContext]: Chromium exposes it to every Window;
+// IDBFactory::open throws a SecurityError for an opaque origin.
+
+// https://w3c.github.io/IndexedDB/#factory-interface
+
+partial interface mixin WindowOrWorkerGlobalScope {
+  [SameObject] readonly attribute IDBFactory indexedDB;
+};

@@ -98,6 +98,7 @@ pub(crate) fn RealmInterface(interface: &str) -> Option<&'static IDLInterfaceEnt
                 webapi_canvas::bindings::INTERFACES,
                 webapi_webgl::bindings::INTERFACES,
                 webapi_animation::bindings::INTERFACES,
+                webapi_indexeddb::bindings::INTERFACES,
             ] {
                 for &entry in entries {
                     table.entry(entry.name).or_insert(entry);

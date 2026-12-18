@@ -48,7 +48,10 @@ webapi_webgl = { path = "../webapi_webgl" }
 webapi_webgpu = { path = "../webapi_webgpu" }
 # Blink core/animation bindings (group 9c).
 webapi_animation = { path = "../webapi_animation" }
-cssom = { path = "../../../dom/cssom" }
+# Blink modules/indexeddb bindings over the `indexed_db` root's backend.
+webapi_indexeddb = { path = "../webapi_indexeddb" }
+indexed_db = { path = "../indexed_db" }
+cssom ={ path = "../../../dom/cssom" }
 
 [dev-dependencies]
 html_parser = { path = "../../../loader/html_parser" }

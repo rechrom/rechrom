@@ -63,6 +63,16 @@ impl AbortContextState {
         schedule(0, false, task);
         true
     }
+    /// One task on the Window's host task queue after `delay_ms` (the
+    /// Page's timeout door, as a DOMTimer's delayed task); `false` before
+    /// the door is bound.
+    pub fn PostDelayedTask(&self, delay_ms: u64, task: Box<dyn FnOnce(&mut dyn JavaScriptHostRuntime)>) -> bool {
+        let Some(schedule) = self.scheduler.get() else {
+            return false;
+        };
+        schedule(delay_ms, false, task);
+        true
+    }
     fn Registry(&self) -> &Rc<AbortSignalRegistry> {
         self.registry.get().unwrap()
     }

@@ -30,6 +30,20 @@ fn UpdateStyleAndLayoutForNode(doc: &FrameDocument, id: u64) -> bool {
     connected
 }
 
+/// The browser side of IndexedDB for the process. Chromium's
+/// StoragePartition owns one IndexedDBContextImpl
+/// (content/browser/indexed_db) that every renderer of the profile reaches
+/// over mojo; Rechrom's Pages share this in-memory backend, keyed by
+/// storage key, for the process lifetime (databases survive navigations
+/// but are not written to disk).
+fn ProcessIndexedDB() -> std::sync::Arc<dyn webapi::indexed_db::IDBFactoryBackend> {
+    static BACKEND: std::sync::OnceLock<std::sync::Arc<webapi::indexed_db::InMemoryIndexedDB>> =
+        std::sync::OnceLock::new();
+    BACKEND
+        .get_or_init(|| std::sync::Arc::new(webapi::indexed_db::InMemoryIndexedDB::new()))
+        .clone()
+}
+
 /// The DOM bindings host of the Window whose Document is `doc`, the frame
 /// `frame` of `domain`, in the Agent `agent` (whose Window registry converts
 /// and projects WebIDL Window values, V8Window::ToWrappable / DOMWindow::
@@ -65,6 +79,9 @@ pub(super) fn FrameWindowDOMHost(
         // The Document's AnimationEngine (Document::Timeline,
         // Element::animate): every frame's Window reaches its own.
         animation: Some(super::web_animations::CreateFrameAnimationHost(&doc)),
+        // Window.indexedDB's backend: every frame's Window of every Page
+        // shares the process's one (ProcessIndexedDB).
+        indexed_db: Some(ProcessIndexedDB()),
         project_window_view: Some(agent.WindowViewProjector()),
         read_layout_zoom: Some({
             let doc = Rc::downgrade(&doc);

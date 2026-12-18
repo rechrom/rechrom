@@ -35,6 +35,8 @@ pub(super) use webapi_window::window_members::{PerformanceTimelineTaskRunner, Wi
 
 // The Web Animations API's wiring (`webapi_animation`, group 9c).
 mod animation_port;
+// IndexedDB's wiring (`webapi_indexeddb`).
+mod indexeddb_port;
 
 type Invocation<'a, 'r> = EventInvocation<'a, 'r, WindowWrapperStore>;
 type ScriptState<'a, 'r> = ScriptStateInvocation<'a, 'r, WindowWrapperStore>;
@@ -68,6 +70,10 @@ pub(super) struct WindowWrapperStore {
     // The Window's Animation / KeyframeEffect / DocumentTimeline objects
     // (`webapi_animation::window_animations`, `animation_port`).
     animation: webapi_animation::WindowAnimationState,
+    // The Window's IndexedDB objects and its backend (`webapi_indexeddb`,
+    // `indexeddb_port`).
+    indexeddb: webapi_indexeddb::WindowIndexedDBState,
+    indexeddb_backend: RefCell<Option<Arc<dyn indexed_db::IDBFactoryBackend>>>,
 }
 
 /// The facade's facts of the generic store: `interaction`'s native objects,
@@ -142,6 +148,8 @@ impl WindowWrapperStore {
             frame_interaction: Default::default(),
             custom_elements: Default::default(),
             animation: Default::default(),
+            indexeddb: Default::default(),
+            indexeddb_backend: Default::default(),
         });
         webapi_fetch::abort_context::AbortContextState::Install(&owner);
         owner
@@ -269,6 +277,8 @@ impl WindowWrapperStore {
     /// One task with the realm runtime on the Window's host task queue (the
     /// Page's timeout door); `false` before the door is bound.
     pub(super) fn PostWindowTask(&self, task: Box<dyn FnOnce(&mut dyn JavaScriptHostRuntime)>) -> bool { self.fetch.abort.PostTask(task) }
+    /// PostWindowTask after `delay_ms`.
+    pub(super) fn PostDelayedWindowTask(&self, delay_ms: u64, task: Box<dyn FnOnce(&mut dyn JavaScriptHostRuntime)>) -> bool { self.fetch.abort.PostDelayedTask(delay_ms, task) }
     /// An owned PostWindowTask over this Window's store (none once the
     /// Window is gone).
     pub(super) fn WindowTaskPoster(&self) -> Rc<dyn Fn(Box<dyn FnOnce(&mut dyn JavaScriptHostRuntime)>) -> bool> {
@@ -378,6 +388,7 @@ impl WindowWrapperStore {
         }
         self.PerformanceContextDestroyed();
         self.GPUContextDestroyed();
+        webapi_indexeddb::ContextDestroyed(self);
         let host = self.CloseWatcherHost();
         *self.frame_interaction.borrow_mut() = None;
         if let Some(host) = host {

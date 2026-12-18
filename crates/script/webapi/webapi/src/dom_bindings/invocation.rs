@@ -151,6 +151,12 @@ impl DOMJavaScriptBindings {
                     };
                     return self.native_store.Prepare(document, "__trustedTypesFactory", &[]);
                 }
+                // GlobalIndexedDB::indexedDB
+                // (window_or_worker_global_scope_indexed_database.idl): the
+                // Window's IDBFactory (webapi_indexeddb).
+                if interface == "Window" && member == "indexedDB" {
+                    return Some(self.PrepareIndexedDBGetter());
+                }
                 if interface == "Window" && matches!(member.as_str(), "localStorage" | "sessionStorage") {
                     let owner = self.window_store.clone();
                     let local = member == "localStorage";
@@ -197,6 +203,7 @@ impl DOMJavaScriptBindings {
             .or_else(|| window_members::PreparePerformanceMember(store, call, &local))
             .or_else(|| webapi_webgpu::window_gpu::PrepareGPUMember(store, call, &local))
             .or_else(|| self.PrepareAnimationMember(call, &local))
+            .or_else(|| self.PrepareIndexedDBMember(call, &local))
             .or_else(|| webapi_canvas::path_2d::PreparePath2DMember(&**store, call, &local))
             .or_else(|| {
                 webapi_canvas::canvas_rendering_context_2d::PrepareCanvas2DMember(
