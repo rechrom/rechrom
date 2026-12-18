@@ -88,6 +88,30 @@ impl<E: Deref<Target = LayoutEngine>> ScrollQueries<E> {
         self.engine.engine.TakeScrollEventTargets()
     }
 
+    /// Node::GetLayoutObject()->IsScrollContainer() of `node_id`'s box (the
+    /// Document's is the LayoutView), as ScrollMarkerGroupData's
+    /// NearestScrollContainer reads it.
+    #[inline]
+    pub fn IsScrollContainer(&self, node_id: u64) -> bool {
+        self.engine.engine.IsScrollContainerForNode(node_id)
+    }
+
+    /// The ScrollableArea inputs of ScrollMarkerChooser for `node_id`'s area.
+    #[inline]
+    pub fn ScrollMarkerScroller(
+        &self,
+        node_id: u64,
+    ) -> Option<layout_base::engine::scroll::scroll_source::NativeScrollMarkerScroller> {
+        self.engine.engine.ScrollMarkerScroller(node_id)
+    }
+
+    /// ScrollMarkerChooser::GetScrollTargetPosition of `target_id` in
+    /// `scroller_id`'s area, for both axes; compute-only.
+    #[inline]
+    pub fn ScrollMarkerTargetOffset(&self, scroller_id: u64, target_id: u64) -> Option<Offset> {
+        self.engine.engine.ScrollMarkerTargetOffset(scroller_id, target_id)
+    }
+
     #[inline]
     pub fn SuppressScrollAnchoringForNode(
         &self,

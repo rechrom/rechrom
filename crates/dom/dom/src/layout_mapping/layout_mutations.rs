@@ -162,6 +162,7 @@ impl DOMLayoutMutations for DOM {
                     super::AttachLayoutTree(owner, interaction, update);
                 }
             }));
+            self.GetDocumentMut().ApplyPendingScrollMarkerGroupPopulations();
             EmitPendingSVGResourceInvalidations(self, &mut receive);
             return;
         }
@@ -228,6 +229,9 @@ impl DOMLayoutMutations for DOM {
                                 && resolved.first_letter.is_none()
                                 && resolved.placeholder.is_none()
                                 && resolved.marker.is_none()
+                                && resolved.scroll_marker.is_none()
+                                && resolved.scroll_marker_group_before.is_none()
+                                && resolved.scroll_marker_group_after.is_none()
                         });
                 let geometry_only = state.geometry_input_nodes.contains(&id)
                     && !state.layout_style_nodes.contains(&id);
@@ -294,6 +298,9 @@ impl DOMLayoutMutations for DOM {
             state.layout_style_nodes.clear();
             state.geometry_input_nodes.clear();
         }
+        // ScrollMarkerPseudoElement::AttachLayoutTree's SetScrollMarkerGroup
+        // for the groups this attach populated (PopulateScrollMarkerGroup).
+        self.GetDocumentMut().ApplyPendingScrollMarkerGroupPopulations();
         EmitPendingSVGResourceInvalidations(self, &mut receive);
     }
 

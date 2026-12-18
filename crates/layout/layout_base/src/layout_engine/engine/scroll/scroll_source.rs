@@ -106,6 +106,140 @@ fn ResolveToPhysicalAlignment(
     }
 }
 
+/// The ScrollableArea facts one ScrollMarkerChooser reads
+/// (scroll_marker_group_data.h:28-46): the scroll range, the visible size
+/// (VisibleWidth / VisibleHeight) and the scroll offset the marker update
+/// chooses at (ScrollableArea::GetScrollOffsetForScrollMarkerUpdate), plus
+/// the scroller box's writing mode that picks the primary axis
+/// (ScrollMarkerGroupData::ChooseMarker, scroll_marker_group_data.cc:455-458).
+#[derive(Clone, Copy, Debug)]
+pub struct NativeScrollMarkerScroller {
+    pub horizontal_writing_mode: bool,
+    pub minimum: Offset,
+    pub maximum: Offset,
+    pub visible_width: f64,
+    pub visible_height: f64,
+    pub offset: Offset,
+}
+
+/// GetAlignmentForScrollTarget (scroll_marker_group_data.cc:36-56): the
+/// target's scroll-snap-align (none taken as start), through
+/// SnapAlignmentToV8ScrollLogicalPosition and ResolveToPhysicalAlignment.
+fn ScrollMarkerTargetAlignment(
+    style: &layout_style::style::computed_style::ComputedStyle,
+    horizontal_axis: bool,
+) -> ScrollAlignment {
+    use layout_style::style::scroll_snap_data::cc::SnapAlignment;
+    let snap = style.GetScrollSnapAlign();
+    let position = |alignment: SnapAlignment| match alignment {
+        SnapAlignment::kNone | SnapAlignment::kStart => ScrollLogicalPosition::Start,
+        SnapAlignment::kEnd => ScrollLogicalPosition::End,
+        SnapAlignment::kCenter => ScrollLogicalPosition::Center,
+    };
+    let writing = style.GetWritingDirection();
+    ResolveToPhysicalAlignment(
+        position(snap.alignment_inline),
+        position(snap.alignment_block),
+        horizontal_axis,
+        style.IsHorizontalWritingMode(),
+        [
+            writing.InlineStart(),
+            writing.InlineEnd(),
+            writing.BlockStart(),
+            writing.BlockEnd(),
+        ],
+    )
+}
+
+impl LayoutEngine {
+    /// `node->GetLayoutObject() && node->GetLayoutObject()->IsScrollContainer()`
+    /// (NearestScrollContainer / ChooseMarkerRecursively,
+    /// scroll_marker_group_data.cc:520-529,566-568). The Document's object is
+    /// the LayoutView.
+    pub fn IsScrollContainerForNode(&self, node_id: u64) -> bool {
+        let Some(tree) = self.GetLayoutTree() else {
+            return false;
+        };
+        let _scope = self.NativeScrollPassScope();
+        tree.GetLayoutObjectForNode(node_id)
+            .is_some_and(|object| object.IsScrollContainer())
+    }
+
+    /// The ScrollMarkerChooser inputs of `node_id`'s ScrollableArea
+    /// (scroller->GetLayoutBox()->GetScrollableArea(),
+    /// scroll_marker_group_data.cc:599-607); the document element and the
+    /// Document reach the LayoutView's area.
+    pub fn ScrollMarkerScroller(&self, node_id: u64) -> Option<NativeScrollMarkerScroller> {
+        let tree = self.GetLayoutTree()?;
+        let _scope = self.NativeScrollPassScope();
+        let object = tree.GetScrollerObjectForNode(node_id)?;
+        let box_ = unsafe {
+            foundation::DynamicTo::<LayoutBox>(object as *const LayoutObject).as_ref()
+        }?;
+        let area = unsafe { box_.GetScrollableArea().as_ref() }?;
+        let minimum = area.MinimumScrollOffset();
+        let maximum = area.MaximumScrollOffset();
+        let visible = area.VisibleContentRect(
+            crate::internal::scroll_types::IncludeScrollbarsInRect::kExcludeScrollbars,
+        );
+        // ScrollableArea::GetScrollOffsetForScrollMarkerUpdate
+        // (scrollable_area.cc:1475-1484) prefers a running user or
+        // programmatic scroll animation's target. Rechrom's smooth scrolls
+        // animate on the compositor and commit each step through
+        // DidCompositorScroll, so the main thread's area holds no running
+        // animator: the current offset is the one to choose at.
+        let offset = area.GetScrollOffset();
+        Some(NativeScrollMarkerScroller {
+            horizontal_writing_mode: box_.StyleRef().IsHorizontalWritingMode(),
+            minimum: Offset {
+                x: f64::from(minimum.x()),
+                y: f64::from(minimum.y()),
+            },
+            maximum: Offset {
+                x: f64::from(maximum.x()),
+                y: f64::from(maximum.y()),
+            },
+            visible_width: f64::from(visible.width()),
+            visible_height: f64::from(visible.height()),
+            offset: Offset {
+                x: f64::from(offset.x()),
+                y: f64::from(offset.y()),
+            },
+        })
+    }
+
+    /// ScrollMarkerChooser::GetScrollTargetPosition (scroll_marker_group_data.
+    /// cc:83-125) along both axes: the scroll offset of `scroller_id`'s area
+    /// that exposes `target_id`'s AbsoluteBoundingBoxRectForScrollIntoView,
+    /// expanded by its scroll-margin, aligned by its scroll-snap-align. For a
+    /// ::scroll-marker the bounding box object is the marker's LayoutObject,
+    /// whose AbsoluteBoundingBoxRectForScrollIntoView is its originating
+    /// element's box (layout_object.cc), so the caller names the originating
+    /// element. None when either has no box or the scroller no area.
+    pub fn ScrollMarkerTargetOffset(&self, scroller_id: u64, target_id: u64) -> Option<Offset> {
+        let tree = self.GetLayoutTree()?;
+        let _scope = self.NativeScrollPassScope();
+        let scroller = tree.GetScrollerObjectForNode(scroller_id)?;
+        let scroller_box = unsafe {
+            foundation::DynamicTo::<LayoutBox>(scroller as *const LayoutObject).as_ref()
+        }?;
+        let target = tree.GetLayoutObjectForNode(target_id)?;
+        let style = target.StyleRef();
+        let margin = style.ScrollMarginStrut();
+        let rect = target.AbsoluteBoundingBoxRectForScrollIntoView();
+        let offset = scroller_box.ScrollOffsetToExpose(
+            rect,
+            margin,
+            ScrollMarkerTargetAlignment(style, true),
+            ScrollMarkerTargetAlignment(style, false),
+        )?;
+        Some(Offset {
+            x: f64::from(offset.x()),
+            y: f64::from(offset.y()),
+        })
+    }
+}
+
 pub struct NativeScrollSource<'a> {
     // Holding this borrow prevents tree retirement while the native identity
     // below is in use. No pointer leaves the port.

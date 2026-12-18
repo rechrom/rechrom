@@ -346,6 +346,47 @@ impl PersistentDocument {
             PseudoId::kPseudoIdBackdrop,
             style.backdrop.as_ref(),
         );
+        // Element::UpdatePseudoElement(kPseudoIdScrollMarkerGroupBefore /
+        // kPseudoIdScrollMarker / kPseudoIdScrollMarkerGroupAfter)
+        // (element.cc:5394-5436): the ScrollMarkerGroupPseudoElement /
+        // ScrollMarkerPseudoElement owners exist while the style recalc
+        // generated them.
+        self.BindGeneratedPseudoStyle(
+            parent,
+            PseudoId::kPseudoIdScrollMarkerGroupBefore,
+            style.scroll_marker_group_before.as_ref(),
+        );
+        self.BindGeneratedPseudoStyle(
+            parent,
+            PseudoId::kPseudoIdScrollMarker,
+            style.scroll_marker.as_ref(),
+        );
+        self.BindGeneratedPseudoStyle(
+            parent,
+            PseudoId::kPseudoIdScrollMarkerGroupAfter,
+            style.scroll_marker_group_after.as_ref(),
+        );
+    }
+
+    /// Whether any ScrollMarkerGroupPseudoElement exists in this document
+    /// (the layout-tree rebuild widens around their scrollers).
+    pub fn HasScrollMarkerGroups(&self) -> bool {
+        self.generated_pseudo_facts.values().any(|facts| {
+            matches!(
+                facts.pseudo_id,
+                PseudoId::kPseudoIdScrollMarkerGroupBefore
+                    | PseudoId::kPseudoIdScrollMarkerGroupAfter
+            )
+        })
+    }
+
+    /// The ScrollMarkerGroupPseudoElement `element` originates, before or
+    /// after (an element has at most one: scroll-marker-group is one value).
+    pub fn ScrollMarkerGroupPseudoElement(&self, element: usize) -> Option<usize> {
+        self.GeneratedPseudoElement(element, PseudoId::kPseudoIdScrollMarkerGroupBefore)
+            .or_else(|| {
+                self.GeneratedPseudoElement(element, PseudoId::kPseudoIdScrollMarkerGroupAfter)
+            })
     }
 
     /// ComputedStyle::IsRenderedInTopLayer (computed_style.cc:2967-2978,

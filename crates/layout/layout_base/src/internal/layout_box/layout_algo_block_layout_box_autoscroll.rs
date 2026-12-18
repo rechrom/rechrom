@@ -188,6 +188,32 @@ fn GetScrollOffsetToExpose(
     ScrollOffset::new(offset_x, offset_y)
 }
 
+// ScrollMarkerChooser::GetScrollTargetPosition (core/dom/
+// scroll_marker_group_data.cc:83-125): the offset at which `box_`'s own
+// ScrollableArea would expose `absolute` (scroller_box_->AbsoluteToLocalRect,
+// then scroll_into_view_util::GetScrollOffsetToExpose). Compute-only: no
+// offset is committed. None when `box_` has no ScrollableArea.
+pub(super) fn LayoutBoxScrollOffsetToExpose(
+    box_: &LayoutBox,
+    absolute: PhysicalRect,
+    margin: PhysicalBoxStrut,
+    align_x: ScrollAlignment,
+    align_y: ScrollAlignment,
+) -> Option<ScrollOffset> {
+    let area = unsafe { box_.GetScrollableArea().as_ref() }?;
+    let local = box_.AbsoluteToLocalRect(&absolute, MapCoordinatesFlags::default());
+    Some(GetScrollOffsetToExpose(
+        area,
+        local,
+        margin,
+        ScrollIntoViewParams {
+            align_x,
+            align_y,
+            ..Default::default()
+        },
+    ))
+}
+
 // core/paint/paint_layer_scrollable_area.cc:2554-2630. The source ScrollableArea
 // commits the new offset before the containing-block walk continues.
 fn ScrollIntoView(

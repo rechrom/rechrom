@@ -446,7 +446,7 @@ impl Page {
         trace: &mut browser_tracing::Span,
         defer_caret_for_scroll: bool,
     ) -> io::Result<()> {
-        let paint_clean = self.FramesPaintClean();
+        let mut paint_clean = self.FramesPaintClean();
         if !paint_clean {
             let _trace = browser_tracing::span("lifecycle", "Page.UpdateStyleAndLayout");
             self.state.UpdateStyleAndLayoutRecursive(LayoutUpdateKind::Paint)?;
@@ -455,6 +455,15 @@ impl Page {
             // used color-scheme just resolved selects each LocalFrameView's
             // color-adjust backdrop before Paint reads it.
             self.state.UpdateBaseBackgroundColors();
+        }
+        // LocalFrameView::UpdateLifecyclePhasesInternal runs the post-layout
+        // snapshot clients once per update, then style and layout again if
+        // one invalidated them (local_frame_view.cc:2461-2513): the
+        // scroll-marker groups apply their selected markers here.
+        if self.state.RunScrollMarkerSnapshotSteps() {
+            let _trace = browser_tracing::span("lifecycle", "Page.UpdateStyleAndLayout");
+            self.state.UpdateStyleAndLayoutRecursive(LayoutUpdateKind::Paint)?;
+            paint_clean = self.FramesPaintClean();
         }
         // Every update runs the post-layout IntersectionObserver step, a
         // clean one included (a scroll moves content-visibility: auto

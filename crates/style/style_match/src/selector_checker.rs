@@ -1124,6 +1124,28 @@ impl<'d> SelectorChecker<'d> {
             c.GetElementForMatching(r.pseudo_ancestor_index)
         }
     }
+    /// The element a scroll-marker pseudo-class tests while resolving the
+    /// ::scroll-marker request of `e`: in the rightmost compound, to the
+    /// right of the not yet matched ::scroll-marker, the pseudo-class
+    /// belongs to the ScrollMarkerPseudoElement (CSSNestedPseudoElements
+    /// styles a PseudoElement as itself, pseudo_element.cc:380-397; Rechrom
+    /// requests the pseudo on its originating element). Otherwise `e`.
+    fn ScrollMarkerForPseudoRequest(&self, c: &SelectorCheckingContext<'_>, e: &usize) -> usize {
+        if c.pseudo_element.is_none()
+            && c.pseudo_id == PseudoId::kPseudoIdScrollMarker
+            && c.in_rightmost_compound
+            && c.previously_matched_pseudo_element == PseudoId::kPseudoIdNone
+        {
+            if let Some(marker) = self
+                .document
+                .document()
+                .GeneratedPseudoElement(*e, PseudoId::kPseudoIdScrollMarker)
+            {
+                return marker;
+            }
+        }
+        *e
+    }
     // cpp: selector_checker.cc:1484-1557. Simple selector dispatch.
     fn CheckOne(&self, c: &SelectorCheckingContext<'_>, r: &mut MatchResult) -> bool {
         let element = &c.element;
@@ -2636,6 +2658,16 @@ impl<'d> SelectorChecker<'d> {
                 if b.ProbeForcePseudoState(e, p) {
                     return true;
                 }
+                // CSSNestedPseudoElements (stable) resolves a PseudoElement's
+                // style with the PseudoElement as the matched element
+                // (PseudoElement::CustomStyleForLayoutObject,
+                // pseudo_element.cc:380-397), so a pseudo-class to the right
+                // of ::scroll-marker tests the ScrollMarkerPseudoElement.
+                // Rechrom requests ::scroll-marker on its originating element;
+                // that pseudo-class names the element's ::scroll-marker.
+                let marker = self.ScrollMarkerForPseudoRequest(c, e);
+                let e = &marker;
+                let element = marker;
                 if b.ElementIs(e, C::ScrollMarker) {
                     b.ScrollMarkerIsSelected(e)
                 } else {
@@ -2646,6 +2678,10 @@ impl<'d> SelectorChecker<'d> {
                 }
             }
             kPseudoTargetBefore | kPseudoTargetAfter => {
+                // As for :target-current above.
+                let subject = self.ScrollMarkerForPseudoRequest(c, e);
+                let e = &subject;
+                let element = subject;
                 let mut marker = None;
                 let mut selected = None;
                 if b.ElementIs(e, C::ScrollMarker) && b.HasScrollMarkerGroupData(e) {

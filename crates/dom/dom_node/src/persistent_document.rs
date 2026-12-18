@@ -91,7 +91,10 @@ mod editing_node;
 mod pseudo_element_node;
 mod scroll_marker_group_data;
 pub use editing_mutation_facts::DocumentEditingMutation;
-pub use scroll_marker_group_data::{DOMScrollMarkerGroupState, DOMScrollMarkerInvalidation};
+pub use scroll_marker_group_data::{
+    DOMScrollMarkerGroupState, DOMScrollMarkerInvalidation, ScrollMarkerChooserAxis,
+    ScrollMarkerLayout, ScrollMarkerScrollerFacts,
+};
 mod spellcheck_node;
 pub use pseudo_element_node::DOMPseudoElementFacts;
 mod text_iterator_node;
@@ -1236,6 +1239,17 @@ pub struct ResolvedNodeStyle {
     /// box is a LayoutView child placed right before the originating
     /// element's top-layer box.
     pub backdrop: Option<PseudoElement>,
+    /// ::scroll-marker-group of a scroll container (or the document
+    /// element) whose `scroll-marker-group` is `before` / `after`
+    /// (Element::UpdatePseudoElement(kPseudoIdScrollMarkerGroupBefore /
+    /// After), element.cc:5394-5436). Its box is a layout sibling of the
+    /// originating element's box (a child for the document element).
+    pub scroll_marker_group_before: Option<PseudoElement>,
+    pub scroll_marker_group_after: Option<PseudoElement>,
+    /// ::scroll-marker of an element below a scroller with a
+    /// scroll-marker-group (element.cc:5406-5407). Its box is a child of
+    /// that group's box (BlockNode::PopulateScrollMarkerGroup).
+    pub scroll_marker: Option<PseudoElement>,
 }
 
 #[derive(Clone, Default, PartialEq)]
@@ -1271,6 +1285,9 @@ impl PartialEq for ResolvedNodeStyle {
             && self.placeholder == other.placeholder
             && self.marker == other.marker
             && self.backdrop == other.backdrop
+            && self.scroll_marker_group_before == other.scroll_marker_group_before
+            && self.scroll_marker_group_after == other.scroll_marker_group_after
+            && self.scroll_marker == other.scroll_marker
     }
 }
 
@@ -1291,6 +1308,9 @@ impl Default for ResolvedNodeStyle {
             placeholder: None,
             marker: None,
             backdrop: None,
+            scroll_marker_group_before: None,
+            scroll_marker_group_after: None,
+            scroll_marker: None,
         }
     }
 }
@@ -1393,6 +1413,9 @@ fn StyleImageSources(style: &ResolvedNodeStyle) -> Vec<String> {
         .chain(style.placeholder.iter())
         .chain(style.marker.iter())
         .chain(style.backdrop.iter())
+        .chain(style.scroll_marker_group_before.iter())
+        .chain(style.scroll_marker_group_after.iter())
+        .chain(style.scroll_marker.iter())
     {
         append_pseudo(pseudo, &mut output);
     }
@@ -1537,6 +1560,11 @@ pub struct PersistentDocument {
     // events for the next animation frame's ScriptedAnimationController::
     // DispatchEvents, in enqueue order.
     animation_frame_events: RefCell<Vec<AnimationFrameEvent>>,
+    // BlockNode::PopulateScrollMarkerGroup (block_node.cc:1366-1405) as the
+    // LayoutTreeBuilder attached each group: (group, its ::scroll-marker
+    // owners in layout order). The attach transaction borrows the Document
+    // shared; the focus groups take them once it ends.
+    scroll_marker_group_populations: RefCell<Vec<(usize, Vec<usize>)>>,
     date_time_custom_styles: HashMap<u64, date_time_custom_style::DateTimeCustomStyleEntry>,
     canvas_child_records: RefCell<Option<std::sync::Arc<canvas::CanvasChildRecordPublication>>>,
     display_lock_document_state: RefCell<DisplayLockDocumentState>,
@@ -1880,6 +1908,7 @@ impl PersistentDocument {
             drag_js_file_objects: std::cell::Cell::new(false),
             scroll_event_targets: RefCell::new(Vec::new()),
             animation_frame_events: RefCell::new(Vec::new()),
+            scroll_marker_group_populations: RefCell::new(Vec::new()),
             date_time_custom_styles: HashMap::new(),
             canvas_child_records: RefCell::new(None),
             display_lock_document_state: RefCell::new(DisplayLockDocumentState::default()),
@@ -11505,6 +11534,9 @@ impl PersistentDocument {
                     &style.placeholder,
                     &style.marker,
                     &style.backdrop,
+                    &style.scroll_marker_group_before,
+                    &style.scroll_marker_group_after,
+                    &style.scroll_marker,
                 ]
                 .into_iter()
                 .flatten()
@@ -12060,6 +12092,9 @@ impl PersistentDocument {
                 || !same_pseudo(&old.placeholder, &style.placeholder)
                 || !same_pseudo(&old.marker, &style.marker)
                 || !same_pseudo(&old.backdrop, &style.backdrop)
+                || !same_pseudo(&old.scroll_marker_group_before, &style.scroll_marker_group_before)
+                || !same_pseudo(&old.scroll_marker_group_after, &style.scroll_marker_group_after)
+                || !same_pseudo(&old.scroll_marker, &style.scroll_marker)
         });
         self.style_state
             .layout_style_nodes

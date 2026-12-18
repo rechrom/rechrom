@@ -16,7 +16,7 @@ pub(super) fn ContainerQueryDependent(style: &ComputedStyle) -> bool {
         || PseudoStyleKind::DIRECT.into_iter().any(|kind| {
             unsafe {
                 style
-                    .GetCachedPseudoElementStyleWithoutArgument(kind.Id())
+                    .GetCachedPseudoElementStyleWithoutArgument(kind.StylingId())
                     .as_ref()
             }
             .is_some_and(|pseudo| change.RecalcContainerQueryDependentStyle(pseudo))
@@ -957,7 +957,25 @@ impl DocumentStyleEngine {
                                     };
                                     builder.HasPseudoElementStyle(origin.Id())
                                 }
-                                _ => builder.HasPseudoElementStyle(kind.Id()),
+                                // Element::CanGeneratePseudoElement(
+                                // kPseudoIdScrollMarkerGroupBefore / After)
+                                // (element.cc:11505-11530,
+                                // computed_style.cc CanGeneratePseudoElement):
+                                // the group follows the scroll-marker-group
+                                // property, not matched ::scroll-marker-group
+                                // rules.
+                                PseudoStyleKind::ScrollMarkerGroupBefore
+                                | PseudoStyleKind::ScrollMarkerGroupAfter => {
+                                    unsafe { builder.GetScrollMarkerGroup().as_ref() }
+                                        .is_some_and(|group| {
+                                            if kind == PseudoStyleKind::ScrollMarkerGroupBefore {
+                                                group.PositionBefore()
+                                            } else {
+                                                group.PositionAfter()
+                                            }
+                                        })
+                                }
+                                _ => builder.HasPseudoElementStyle(kind.StylingId()),
                             };
                             if !can_match {
                                 continue;
@@ -995,7 +1013,7 @@ impl DocumentStyleEngine {
                             if !kind.IsNestedMarker()
                                 && rules.rules.iter().any(|rule| !rule.user_agent_pseudo_sheet)
                             {
-                                pseudo_flags.MaybeSet(kind.Id());
+                                pseudo_flags.MaybeSet(kind.StylingId());
                             }
                             pseudo_rules.push((kind, rules));
                         }
@@ -1581,9 +1599,26 @@ impl DocumentStyleEngine {
                             });
                             let mut before_custom = None;
                             let mut after_custom = None;
+                            // Element::RecalcOwnStyle's child_recalc_context
+                            // (StyleRecalcContext::ForChildren, style_recalc_
+                            // context.cc:105-108) covers this element too:
+                            // its own ::scroll-marker is generated only below
+                            // (or on) a scroll container, or the document
+                            // element, with a scroll-marker-group
+                            // (element.cc:10918-10923,10976-10980).
+                            let scroll_marker_context = has_scroller_ancestor_with_scroll_marker_group
+                                || unsafe { resolved.computed_style_owner.Get().as_ref() }
+                                    .is_some_and(|style| {
+                                        !style.ScrollMarkerGroupNone()
+                                            && (style.IsScrollContainer()
+                                                || document_element == Some(index))
+                                    });
                             for (kind, rules) in pseudo_rules
                                 .iter()
                                 .filter(|(kind, _)| !kind.IsNestedMarker())
+                                .filter(|(kind, _)| {
+                                    *kind != PseudoStyleKind::ScrollMarker || scroll_marker_context
+                                })
                             {
                                 let output = self.ResolvePseudoStyle(
                                     document,
@@ -1637,6 +1672,20 @@ impl DocumentStyleEngine {
                                     // (element.cc:10641-10678).
                                     PseudoStyleKind::Backdrop => {
                                         resolved.backdrop = output.map(|output| output.pseudo)
+                                    }
+                                    // Element::UpdatePseudoElement for the
+                                    // ::scroll-marker-group owners and
+                                    // ::scroll-marker (element.cc:5394-5436).
+                                    PseudoStyleKind::ScrollMarkerGroupBefore => {
+                                        resolved.scroll_marker_group_before =
+                                            output.map(|output| output.pseudo)
+                                    }
+                                    PseudoStyleKind::ScrollMarkerGroupAfter => {
+                                        resolved.scroll_marker_group_after =
+                                            output.map(|output| output.pseudo)
+                                    }
+                                    PseudoStyleKind::ScrollMarker => {
+                                        resolved.scroll_marker = output.map(|output| output.pseudo)
                                     }
                                     PseudoStyleKind::BeforeMarker
                                     | PseudoStyleKind::AfterMarker => {
@@ -1766,8 +1815,8 @@ impl DocumentStyleEngine {
                         // covered by ComputedStyle's public-pseudo flag loop.
                         // Its form-control lifecycle still owns a distinct cache.
                         && old_computed_style.is_some_and(|old| PseudoStyleKind::DIRECT.into_iter().all(|kind| {
-                            old.GetCachedPseudoElementStyleWithoutArgument(kind.Id())
-                                == final_style.GetCachedPseudoElementStyleWithoutArgument(kind.Id())
+                            old.GetCachedPseudoElementStyleWithoutArgument(kind.StylingId())
+                                == final_style.GetCachedPseudoElementStyleWithoutArgument(kind.StylingId())
                         }))
                         // ApplyComputedStyleDiff keeps forced descendant
                         // traversal separate from value equality. child_subtree

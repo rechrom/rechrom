@@ -925,6 +925,23 @@ impl<'a> LiveNode<'a> {
     pub fn IsPseudoElement(self) -> bool {
         self.document.PseudoElementFacts(self.index).is_some()
     }
+    /// Node::GetPseudoId (node.h): the PseudoElement's own id
+    /// (kPseudoIdScrollMarkerGroupBefore / After, not the styling alias);
+    /// kPseudoIdNone for any other node.
+    pub fn GetPseudoId(self) -> layout_style::style::computed_style_constants::PseudoId {
+        self.document.PseudoElementFacts(self.index).map_or(
+            layout_style::style::computed_style_constants::PseudoId::kPseudoIdNone,
+            |facts| facts.pseudo_id,
+        )
+    }
+    /// Node::IsScrollMarkerGroupPseudoElement (node.h).
+    pub fn IsScrollMarkerGroupPseudoElement(self) -> bool {
+        use layout_style::style::computed_style_constants::PseudoId;
+        matches!(
+            self.GetPseudoId(),
+            PseudoId::kPseudoIdScrollMarkerGroupBefore | PseudoId::kPseudoIdScrollMarkerGroupAfter
+        )
+    }
     /// PseudoElement::UltimateOriginatingElement (pseudo_element.cc): the
     /// first originating element that is not itself a pseudo-element; None
     /// for a node that is not a pseudo-element.
