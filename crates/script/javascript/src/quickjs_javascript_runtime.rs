@@ -1711,7 +1711,8 @@ fn create_realm(
     console::install(&mut context).expect("console installation");
     regexp::install(&mut context).expect("RegExp legacy state installation");
     array_from_async::install(&mut context).expect("Array.fromAsync installation");
-    // V8 WasmJs::Install: every context gets the WebAssembly namespace.
+    // V8 WasmJs::Install: every context gets the WebAssembly namespace,
+    // here as a lazy property materialized on first read.
     wasm::install(&mut context).expect("WebAssembly installation");
     if let Some(start) = services_started {
         eprintln!(

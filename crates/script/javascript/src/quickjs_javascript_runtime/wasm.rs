@@ -2,18 +2,22 @@
 //! v8/src/wasm/wasm-js.cc) on QuickJS, over the realm's `wasm_engine`.
 //!
 //! V8 installs the `WebAssembly` namespace on every context
-//! (WasmJs::Install); each realm here gets it at creation, before author
-//! code, as the ECMA-402 surface is installed. The interface objects are
+//! (WasmJs::Install), natively and cheaply. Here the interface objects are
 //! JavaScript (`wasm.js`, the wasm-js.cc constructors and methods with
-//! their argument checks and messages); this module is the native half
-//! they call: compilation, instantiation, the ToWebAssemblyValue /
-//! ToJSValue conversions, exported functions (WasmExportedFunction, the
-//! js-to-wasm wrapper), imported JavaScript functions (the wasm-to-js
-//! wrapper, `WasmHostImports`) and the memory buffers aliasing linear
-//! memory (WasmMemoryObject::array_buffer).
+//! their argument checks and messages), so a realm gets only a lazy
+//! `WebAssembly` property at creation: its first read evaluates `wasm.js`
+//! and replaces the property with the namespace object, and the wasmi
+//! engine and store are created by the first operation that needs them.
+//! Realms that never touch WebAssembly pay one accessor pair.
+//!
+//! This module is the native half `wasm.js` calls: compilation,
+//! instantiation, the ToWebAssemblyValue / ToJSValue conversions, exported
+//! functions (WasmExportedFunction, the js-to-wasm wrapper), imported
+//! JavaScript functions (the wasm-to-js wrapper, `WasmHostImports`) and the
+//! memory buffers aliasing linear memory (WasmMemoryObject::array_buffer).
 use super::adapter::*;
 use std::{
-    cell::RefCell,
+    cell::{OnceCell, RefCell},
     collections::HashMap,
     rc::{Rc, Weak},
 };
@@ -28,7 +32,7 @@ use wasm_engine::{
 const TYPE_INCOMPATIBLE: &str = "type incompatibility when transforming from/to JS";
 
 /// The error constructors and helpers `wasm.js` hands over first
-/// (`setErrors`).
+/// (`setIntrinsics`).
 #[derive(Clone, Copy)]
 enum Intrinsic {
     CompileError = 0,
@@ -40,9 +44,12 @@ enum Intrinsic {
 }
 
 struct WasmRealm {
-    /// The realm itself, for the exported functions it creates.
+    /// The realm itself, for the exported functions it creates and the
+    /// engine's host link.
     this: Weak<WasmRealm>,
-    engine: WasmEngine,
+    /// Created by the first operation that compiles, instantiates or
+    /// creates a WebAssembly object.
+    engine: OnceCell<WasmEngine>,
     context: WeakContext,
     intrinsics: RefCell<Vec<Value>>,
     /// Imported JavaScript callables, by `NewHostFunc` import id.
@@ -62,10 +69,84 @@ struct WasmRealm {
     pending: RefCell<Option<Value>>,
 }
 
+/// Defines the lazy `WebAssembly` property on the realm's global object:
+/// an accessor pair with V8's data-property attributes otherwise
+/// (configurable, non-enumerable). Reading it materializes the namespace
+/// and redefines the property as a writable, configurable, non-enumerable
+/// data property holding it (V8's attributes); writing it first redefines
+/// it as that data property holding the written value, without
+/// materializing anything. Until the first read,
+/// Object.getOwnPropertyDescriptor reports the accessor pair: QuickJS's
+/// own lazily initialized data properties (JS_PROP_AUTOINIT) are not
+/// open to embedders.
 pub(super) fn install(ctx: &mut Context) -> JsResult<()> {
+    let state = Rc::new(RefCell::new(None::<Value>));
+    let getter = ctx.new_host_function(
+        Rc::new(LazyNamespace {
+            state: state.clone(),
+            set: false,
+        }),
+        Vec::new(),
+        "get WebAssembly",
+        0,
+    );
+    let setter = ctx.new_host_function(
+        Rc::new(LazyNamespace { state, set: true }),
+        Vec::new(),
+        "set WebAssembly",
+        1,
+    );
+    let global = ctx.global();
+    let key = PropKey::from_string(&ctx.intern("WebAssembly"));
+    ctx.define_own(
+        &global,
+        key,
+        Property::accessor(
+            Some(Value::Object(getter)),
+            Some(Value::Object(setter)),
+            PropFlags::CONFIGURABLE,
+        ),
+    );
+    Ok(())
+}
+
+/// The lazy `WebAssembly` accessor's getter (`set == false`) and setter.
+struct LazyNamespace {
+    state: Rc<RefCell<Option<Value>>>,
+    set: bool,
+}
+
+impl HostCallable for LazyNamespace {
+    fn call(
+        &self,
+        ctx: &mut Context,
+        _this: &Value,
+        args: &[Value],
+        _data: &[Value],
+        _new_target: &Value,
+    ) -> JsResult<Value> {
+        if self.set {
+            let value = args.first().cloned().unwrap_or(Value::Undefined);
+            let global = ctx.global();
+            ctx.define_value(&global, "WebAssembly", value, PropFlags::C_W);
+            return Ok(Value::Undefined);
+        }
+        if let Some(namespace) = self.state.borrow().as_ref() {
+            return Ok(namespace.clone());
+        }
+        let namespace = materialize(ctx)?;
+        *self.state.borrow_mut() = Some(namespace.clone());
+        Ok(namespace)
+    }
+}
+
+/// WasmJs::Install's work, done on first use: the realm's native half and
+/// `wasm.js`, which defines `WebAssembly` as a data property and returns
+/// the namespace.
+fn materialize(ctx: &mut Context) -> JsResult<Value> {
     let realm = Rc::new_cyclic(|this| WasmRealm {
         this: this.clone(),
-        engine: WasmEngine::new(),
+        engine: OnceCell::new(),
         context: ctx.Downgrade(),
         intrinsics: RefCell::new(Vec::new()),
         imports: RefCell::new(Vec::new()),
@@ -77,8 +158,6 @@ pub(super) fn install(ctx: &mut Context) -> JsResult<()> {
         buffers: RefCell::new(HashMap::new()),
         pending: RefCell::new(None),
     });
-    let host: Weak<WasmRealm> = Rc::downgrade(&realm);
-    realm.engine.SetHost(host);
     let native = ctx.new_object();
     for (name, op, length) in OPERATIONS {
         let function = ctx.new_host_function(
@@ -93,10 +172,8 @@ pub(super) fn install(ctx: &mut Context) -> JsResult<()> {
         ctx.define_value(&native, name, Value::Object(function), PropFlags::C_W);
     }
     let factory = ctx.eval(include_str!("wasm.js"))?;
-    ctx.call(factory, Value::Undefined, &[Value::Object(native)])?;
-    Ok(())
+    ctx.call(factory, Value::Undefined, &[Value::Object(native)])
 }
-
 #[derive(Clone, Copy)]
 enum Op {
     SetIntrinsics,
@@ -201,6 +278,17 @@ fn trap_message(trap: &WasmTrap) -> &str {
 }
 
 impl WasmRealm {
+    /// The realm's engine, created on first use with this realm as the host
+    /// of its imported functions.
+    fn engine(&self) -> &WasmEngine {
+        self.engine.get_or_init(|| {
+            let engine = WasmEngine::new();
+            let host: Weak<WasmRealm> = self.this.clone();
+            engine.SetHost(host);
+            engine
+        })
+    }
+
     fn intrinsic(&self, which: Intrinsic) -> Option<Value> {
         self.intrinsics.borrow().get(which as usize).cloned()
     }
@@ -323,7 +411,7 @@ impl WasmRealm {
             return Ok(object.clone());
         }
         let ty = self
-            .engine
+            .engine()
             .FuncType(handle)
             .ok_or_else(|| ctx.type_error("invalid WebAssembly function"))?;
         let realm = self
@@ -357,7 +445,7 @@ impl WasmRealm {
             .borrow()
             .iter()
             .filter(|(memory, (data, length, _))| {
-                self.engine.MemoryBytes(MemoryHandle(**memory)).map(|(p, l)| (p as usize, l))
+                self.engine().MemoryBytes(MemoryHandle(**memory)).map(|(p, l)| (p as usize, l))
                     != Some((*data, *length))
             })
             .map(|(memory, (_, _, buffer))| (*memory, buffer.clone()))
@@ -383,7 +471,7 @@ impl WasmRealm {
             return Ok(buffer.clone());
         }
         let (data, length) = self
-            .engine
+            .engine()
             .MemoryBytes(memory)
             .ok_or_else(|| ctx.type_error("invalid WebAssembly.Memory"))?;
         // SAFETY: the engine keeps these bytes until the memory grows, and
@@ -409,7 +497,7 @@ impl WasmRealm {
         entries: &Value,
         api: &str,
     ) -> JsResult<Value> {
-        let imports = self.engine.ModuleImports(module);
+        let imports = self.engine().ModuleImports(module);
         let mut resolved = Vec::with_capacity(imports.len());
         for (index, import) in imports.iter().enumerate() {
             let entry = element(ctx, entries, index as u32)?;
@@ -436,7 +524,7 @@ impl WasmRealm {
                                 callables.push(payload.clone());
                                 callables.len() as u32 - 1
                             };
-                            WasmExtern::Func(self.engine.NewHostFunc(ty, id))
+                            WasmExtern::Func(self.engine().NewHostFunc(ty, id))
                         }
                     }
                 }
@@ -458,7 +546,7 @@ impl WasmRealm {
                         ));
                     }
                     let value = self.to_wasm(ctx, &payload, *content)?;
-                    match self.engine.NewGlobal(*content, false, value) {
+                    match self.engine().NewGlobal(*content, false, value) {
                         Ok(global) => WasmExtern::Global(global),
                         Err(message) => return Err(link_error(self, ctx, &message)),
                     }
@@ -475,7 +563,7 @@ impl WasmRealm {
                 }
             });
         }
-        let result = self.engine.Instantiate(module, &resolved);
+        let result = self.engine().Instantiate(module, &resolved);
         self.refresh_buffers(ctx);
         match result {
             Ok(instance) => Ok(Value::Int(instance.0 as i32)),
@@ -588,7 +676,7 @@ impl HostCallable for ExportedFunction {
         }
         let realm = &self.realm;
         let ty = realm
-            .engine
+            .engine()
             .FuncType(self.func)
             .ok_or_else(|| ctx.type_error("invalid WebAssembly function"))?;
         let mut values = Vec::with_capacity(ty.params.len());
@@ -596,7 +684,7 @@ impl HostCallable for ExportedFunction {
             let arg = args.get(index).cloned().unwrap_or(Value::Undefined);
             values.push(realm.to_wasm(ctx, &arg, *param)?);
         }
-        let result = realm.engine.CallFunc(self.func, &values);
+        let result = realm.engine().CallFunc(self.func, &values);
         realm.refresh_buffers(ctx);
         match result {
             Ok(results) => match results.as_slice() {
@@ -626,12 +714,13 @@ impl HostCallable for Service {
     ) -> JsResult<Value> {
         let arg = |index: usize| args.get(index).cloned().unwrap_or(Value::Undefined);
         let realm = &self.realm;
-        let engine = &realm.engine;
+        if let Op::SetIntrinsics = self.op {
+            *realm.intrinsics.borrow_mut() = (0..4).map(arg).collect();
+            return Ok(Value::Undefined);
+        }
+        let engine = realm.engine();
         match self.op {
-            Op::SetIntrinsics => {
-                *realm.intrinsics.borrow_mut() = (0..4).map(arg).collect();
-                Ok(Value::Undefined)
-            }
+            Op::SetIntrinsics => Ok(Value::Undefined),
             Op::Validate => {
                 let bytes = bytes(ctx, &arg(0))?;
                 Ok(Value::Bool(engine.Validate(&bytes).is_ok()))

@@ -307,10 +307,15 @@ pub trait WasmHostImports {
     ) -> Result<Vec<WasmValue>, WasmHostAbort>;
 }
 
-/// One handle per engine object. wasmi's handles have no `Eq`; their Debug
-/// form names the store and the arena key, which identifies the object, so
-/// a function reached twice (an export and a table entry) maps to one
-/// handle as V8's WasmInternalFunction maps to one JS function.
+/// One handle per engine object, so a function reached twice (an export
+/// and a table entry) maps to one handle as V8's WasmInternalFunction maps
+/// to one JS function. wasmi 2.0's handles (Func, Memory, Table, Global)
+/// expose no `Eq`, `Hash` or raw index, and a funcref can come back from
+/// Wasm through `table.get`, a call result or a global without ever having
+/// been handed out by this engine, so a side table of ids assigned on first
+/// export cannot find it again. The key is therefore the handle's Debug
+/// form, which names the store and the arena key (RawHandle's `key`) and
+/// so identifies the object exactly.
 struct Registry<T> {
     items: Vec<T>,
     keys: HashMap<String, u32>,

@@ -3,8 +3,9 @@
 // bindings/core/v8/v8_wasm_response_extensions.cc for the streaming
 // methods). The interface objects, argument checks and messages are here;
 // compilation, instantiation, values and memory buffers are the native
-// half (`wasm.rs`) reached through `native`. Runs once per realm before
-// author code, over the realm's intrinsics.
+// half (`wasm.rs`) reached through `native`. Runs once per realm, on the
+// first read of the lazy `WebAssembly` property, over the realm's globals
+// as they are then.
 (native => {
   'use strict';
   const global = globalThis;
@@ -469,5 +470,8 @@
   hidden(namespace, 'LinkError', LinkError);
   hidden(namespace, 'RuntimeError', RuntimeError);
   tag(namespace, 'WebAssembly');
+  // Replaces the lazy accessor wasm.rs installed with V8's data
+  // property (writable, configurable, non-enumerable).
   hidden(global, 'WebAssembly', namespace);
+  return namespace;
 })
