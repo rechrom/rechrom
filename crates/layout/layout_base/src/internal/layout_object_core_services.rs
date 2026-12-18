@@ -93,10 +93,13 @@ impl LayoutObject {
             )
     }
 
-    // cpp: layoutng/internal/layout_object_core_services.cc:362-372
+    // cpp: layoutng/internal/layout_object_core_services.cc:362-372;
+    // LayoutObject::IsScrollMarkerGroup (layout_object.h): the box of a
+    // ScrollMarkerGroupPseudoElement.
     pub fn IsScrollMarkerGroup(&self) -> bool {
         self.CheckIsNotDestroyed();
-        false
+        self.GetNode()
+            .is_some_and(|node| node.IsScrollMarkerGroupPseudoElement())
     }
 
     // Source: LayoutObject::IsInTopOrViewTransitionLayer (layout_object.cc),

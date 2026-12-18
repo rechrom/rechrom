@@ -1934,14 +1934,32 @@ impl<'d> StyleResolver<'d> {
                 );
             }
         }
-        AdjustComputedDisplayForLayout(
-            &mut state.builder,
-            StyleRef(&parent),
-            &DisplayAdjustmentContext {
-                is_root: self.collaborators.is_document_element,
-                ..Default::default()
-            },
-        );
+        // style_adjuster.cc:1213-1216: a ::scroll-marker's layout parent is
+        // its ::scroll-marker-group, not its originating element; its display
+        // is adjusted against the group at attachment
+        // (ScrollMarkerPseudoElement::AdjustedLayoutStyle).
+        if state.builder.StyleType() != PseudoId::kPseudoIdScrollMarker {
+            AdjustComputedDisplayForLayout(
+                &mut state.builder,
+                StyleRef(&parent),
+                &DisplayAdjustmentContext {
+                    is_root: self.collaborators.is_document_element,
+                    ..Default::default()
+                },
+            );
+        }
+        // style_adjuster.cc:1218-1230: a scroll marker group always needs
+        // layout containment, since it modifies its layout box structure
+        // during layout; an in-flow one also needs size containment.
+        if state.builder.StyleType() == PseudoId::kPseudoIdScrollMarkerGroup {
+            use layout_style::style::computed_style_constants::Containment;
+            let mut containment =
+                state.builder.Contain() | Containment::kContainsLayout.value() as u32;
+            if !state.builder.HasOutOfFlowPosition() {
+                containment |= Containment::kContainsSize.value() as u32;
+            }
+            state.builder.SetContain(containment);
+        }
         // style_adjuster.cc:1252,1261-1282: animated recascades start from an
         // adjusted base. Recompute forcing reasons instead of retaining a
         // former explicit z-index when the sampled value becomes auto.
@@ -2019,6 +2037,8 @@ impl<'d> StyleResolver<'d> {
                 | PseudoId::kPseudoIdFirstLetter
                 | PseudoId::kPseudoIdPlaceholder
                 | PseudoId::kPseudoIdMarker
+                | PseudoId::kPseudoIdScrollMarkerGroup
+                | PseudoId::kPseudoIdScrollMarker
                 | PseudoId::kPseudoIdSelection
                 | PseudoId::kPseudoIdSearchText
                 | PseudoId::kPseudoIdTargetText
@@ -2938,6 +2958,13 @@ impl<'d> StyleResolver<'d> {
                     | PseudoId::kPseudoIdFirstLetter
                     | PseudoId::kPseudoIdPlaceholder
                     | PseudoId::kPseudoIdMarker
+                    // ScrollMarkerGroupPseudoElement (styled as
+                    // kPseudoIdScrollMarkerGroup, pseudo_element.cc:76-87)
+                    // and ScrollMarkerPseudoElement, resolved through
+                    // PseudoElement::CustomStyleForLayoutObject like
+                    // ::before/::after.
+                    | PseudoId::kPseudoIdScrollMarkerGroup
+                    | PseudoId::kPseudoIdScrollMarker
                     | PseudoId::kPseudoIdSelection
                     | PseudoId::kPseudoIdSearchText
                     | PseudoId::kPseudoIdTargetText

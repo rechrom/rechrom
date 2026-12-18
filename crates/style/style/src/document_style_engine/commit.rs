@@ -26,6 +26,9 @@ pub(super) fn ResolvedStyleUsesViewportUnits(
             style.placeholder.as_ref(),
             style.marker.as_ref(),
             style.backdrop.as_ref(),
+            style.scroll_marker_group_before.as_ref(),
+            style.scroll_marker_group_after.as_ref(),
+            style.scroll_marker.as_ref(),
         ]
         .into_iter()
         .flatten()
@@ -138,6 +141,21 @@ pub(super) fn StyleImpact(
         old_computed_style,
         new_computed_style,
     );
+    // The ::scroll-marker-group and ::scroll-marker boxes live outside their
+    // originating element's box (a sibling of the scroller, and children of
+    // the group: BlockNode::PopulateScrollMarkerGroup); any change to them
+    // rebuilds the layout tree, which repopulates the group
+    // (ScrollMarkerPseudoElement::AttachLayoutTree marks the scroller,
+    // scroll_marker_pseudo_element.cc:229-244).
+    for (old, new) in [
+        (&old.scroll_marker_group_before, &new.scroll_marker_group_before),
+        (&old.scroll_marker_group_after, &new.scroll_marker_group_after),
+        (&old.scroll_marker, &new.scroll_marker),
+    ] {
+        if old != new {
+            return (StyleUpdateImpact::TREE, true);
+        }
+    }
     let mut pseudo_impact = StyleUpdateImpact::default();
     for (old, new) in [
         (&old.before, &new.before),

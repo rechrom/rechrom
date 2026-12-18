@@ -132,8 +132,8 @@ mod layout_algo_block_layout_box_autoscroll;
 use layout_algo_block_layout_box_autoscroll::{
     LayoutBoxAutoscroll, LayoutBoxAutoscrollScrollingBox, LayoutBoxCalculateAutoscrollDirection,
     LayoutBoxCalculateAutoscrollDirectionForRootRect, LayoutBoxFindAutoscrollable,
-    LayoutBoxFindAutoscrollableInFrame, LayoutBoxScrollIntoOwnArea, LayoutBoxScrollRectToVisible,
-    LayoutBoxScrollRectToVisibleWithMargin,
+    LayoutBoxFindAutoscrollableInFrame, LayoutBoxScrollIntoOwnArea, LayoutBoxScrollOffsetToExpose,
+    LayoutBoxScrollRectToVisible, LayoutBoxScrollRectToVisibleWithMargin,
 };
 pub use layout_algo_block_layout_box_autoscroll::{
     NativeScrollOffset, NativeScrollResult, ScrollAlignment, ScrollAlignmentBehavior,
@@ -553,6 +553,18 @@ impl LayoutBox {
         params: ScrollIntoViewParams,
     ) -> NativeScrollResult {
         LayoutBoxScrollIntoOwnArea(self, rect, margin, params)
+    }
+    /// scroll_into_view_util::GetScrollOffsetToExpose over this box's own
+    /// ScrollableArea for an absolute rect, without scrolling
+    /// (ScrollMarkerChooser::GetScrollTargetPosition).
+    pub(crate) fn ScrollOffsetToExpose(
+        &self,
+        absolute: PhysicalRect,
+        margin: PhysicalBoxStrut,
+        align_x: ScrollAlignment,
+        align_y: ScrollAlignment,
+    ) -> Option<crate::internal::scroll_types::ScrollOffset> {
+        LayoutBoxScrollOffsetToExpose(self, absolute, margin, align_x, align_y)
     }
 
     pub(crate) fn ScrollRectToVisibleWithMargin(

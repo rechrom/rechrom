@@ -1241,6 +1241,25 @@ fn AppendSelectedChildren<'a>(
                     .as_ref()
                     .and_then(|variants| tree.SelectedBrokenImageResourceId(variants))
             });
+        // The ::scroll-marker-group box is a layout sibling of its scroller's
+        // box, before or after it (Element::RebuildLayoutTree's
+        // RebuildPseudoElementLayoutTree(kPseudoIdScrollMarkerGroupBefore /
+        // After), element.cc:6130-6172); the document element's is its
+        // first / last child (Element::CanGeneratePseudoElement,
+        // element.cc:11499-11514).
+        let scroll_marker_group = document.ScrollMarkerGroupPseudoElement(child).map(|group| {
+            let before = document.PseudoElementFacts(group).is_some_and(|facts| {
+                facts.pseudo_id
+                    == layout_style::style::computed_style_constants::PseudoId::kPseudoIdScrollMarkerGroupBefore
+            });
+            (group, before)
+        });
+        let is_document_element = document.DocumentElement() == Some(child);
+        let mut scroll_marker_group_box = None;
+        if let Some((group, true)) = scroll_marker_group.filter(|_| !is_document_element) {
+            scroll_marker_group_box =
+                AppendScrollMarkerGroup(tree, document, group, parent).map(|object| (group, object));
+        }
         let created_before = tree.CreatedObjectCount();
         let object = if matches!(kind, NodeKind::kReplaced | NodeKind::kFrame) {
             tree.AddReplacedFromStyle(
@@ -1585,6 +1604,10 @@ fn AppendSelectedChildren<'a>(
                 }
             }
         }
+        if let Some((group, true)) = scroll_marker_group.filter(|_| is_document_element) {
+            scroll_marker_group_box =
+                AppendScrollMarkerGroup(tree, document, group, object).map(|box_| (group, box_));
+        }
         AppendOverscrollAreaParents(
             tree,
             document,
@@ -1687,7 +1710,27 @@ fn AppendSelectedChildren<'a>(
                 );
             }
         }
+        if is_document_element {
+            if let Some((group, false)) = scroll_marker_group {
+                scroll_marker_group_box =
+                    AppendScrollMarkerGroup(tree, document, group, object).map(|box_| (group, box_));
+            }
+            // The root's markers are attached before its box's attachment
+            // ends: the group is one of its children.
+            if let Some((group, group_box)) = scroll_marker_group_box.take() {
+                PopulateScrollMarkerGroup(tree, document, group, group_box, object);
+            }
+        }
         LayoutTreeBuilder::FinishElementLayoutTreeAttachment(unsafe { &mut *object });
+        if !is_document_element {
+            if let Some((group, false)) = scroll_marker_group {
+                scroll_marker_group_box =
+                    AppendScrollMarkerGroup(tree, document, group, parent).map(|box_| (group, box_));
+            }
+            if let Some((group, group_box)) = scroll_marker_group_box.take() {
+                PopulateScrollMarkerGroup(tree, document, group, group_box, object);
+            }
+        }
         if newly_attached_media {
             document.AttributeLifecycle().RecordMediaAttached(node.Id());
         }
@@ -1779,6 +1822,259 @@ fn AppendBackdrop(
         ) as *mut LayoutObject
     });
     LayoutTreeBuilder::SetNode(unsafe { &mut *object }, document.NodeHandle(backdrop));
+}
+
+/// PseudoElement::AttachLayoutTree for a ScrollMarkerGroupPseudoElement
+/// (kPseudoIdScrollMarkerGroupBefore / After) under `parent`: the scroller's
+/// layout parent (PseudoElement::IsLayoutSiblingOfOriginatingElement,
+/// pseudo_element.cc:399-414), or the document element's own box. Its
+/// ::scroll-marker children are attached once the scroller's subtree is
+/// (PopulateScrollMarkerGroup). Returns the group's box.
+fn AppendScrollMarkerGroup(
+    tree: &mut LayoutTreeBuilder<'_>,
+    document: &Document,
+    group: usize,
+    parent: *mut LayoutObject,
+) -> Option<*mut LayoutObject> {
+    if !unsafe { &*parent }.CanHaveChildren() {
+        return None;
+    }
+    let style = document
+        .ResolvedStyleFor(group)
+        .and_then(|style| style.ComputedStyle())?;
+    // PseudoElementLayoutObjectIsNeeded (pseudo_element.cc:826-836).
+    if style.Display() == style_values::EDisplay::kNone {
+        return None;
+    }
+    let image = None;
+    let resources = layout::values::StyleResourceBindings::FromParts(&image);
+    let id = document.Node(group).Id();
+    let object = tree.WithGeneratedPseudoElementOwner(id, |tree| {
+        tree.AddBoxFromStyle(
+            unsafe { &mut *parent },
+            id,
+            style,
+            &resources,
+            None,
+            "::scroll-marker-group".into(),
+            NodeKind::kBox,
+            false,
+        ) as *mut LayoutObject
+    });
+    LayoutTreeBuilder::SetNode(unsafe { &mut *object }, document.NodeHandle(group));
+    Some(object)
+}
+
+/// ScrollMarkerPseudoElement::AttachLayoutTree with the ::scroll-marker-group
+/// box as context.parent (scroll_marker_pseudo_element.cc:229-236): the
+/// marker's box is a child of the group, its style adjusted against the
+/// group's (ScrollMarkerPseudoElement::AdjustedLayoutStyle, cc:291-310:
+/// StyleAdjuster::AdjustStyleForDisplay with the group as layout parent),
+/// and its ContentData generates its children as ::before/::after do.
+fn AppendScrollMarker(
+    tree: &mut LayoutTreeBuilder<'_>,
+    document: &Document,
+    marker: usize,
+    group_box: *mut LayoutObject,
+) -> bool {
+    let Some(facts) = document.PseudoElementFacts(marker) else {
+        return false;
+    };
+    let Some(pseudo) = document
+        .ResolvedStyleFor(facts.originating_element)
+        .and_then(|style| style.scroll_marker.as_ref())
+    else {
+        return false;
+    };
+    let Some(source) = (unsafe { pseudo.computed_style_owner.Get().as_ref() }) else {
+        return false;
+    };
+    // PseudoElementLayoutObjectIsNeeded (pseudo_element.cc:855-860).
+    if source.Display() == style_values::EDisplay::kNone || source.ContentBehavesAsNormal() {
+        return false;
+    }
+    let group_style = unsafe { &*group_box }.StyleRef();
+    let mut builder = ComputedStyleBuilder::from_style(source);
+    layout_style::style::display_adjustment::AdjustComputedDisplayForLayout(
+        &mut builder,
+        group_style,
+        &foundation::DisplayAdjustmentContext::default(),
+    );
+    let adjusted = builder.TakeStyle();
+    let style = unsafe { &*adjusted };
+    let no_image = None;
+    let resources = layout::values::StyleResourceBindings::FromParts(&no_image);
+    let id = document.Node(marker).Id();
+    tree.WithGeneratedPseudoElementOwner(id, |tree| {
+        let object = tree.AddBoxFromStyle(
+            unsafe { &mut *group_box },
+            id,
+            style,
+            &resources,
+            None,
+            "::scroll-marker".into(),
+            NodeKind::kBox,
+            false,
+        ) as *mut LayoutObject;
+        // The marker box's node_ is the ScrollMarkerPseudoElement.
+        LayoutTreeBuilder::SetNode(unsafe { &mut *object }, document.NodeHandle(marker));
+        let text_bit = 1u64 << 49;
+        if pseudo.content.is_empty() && !pseudo.text.is_empty() {
+            tree.AddText(
+                unsafe { &mut *object },
+                id | text_bit,
+                pseudo.text.clone(),
+                "::scroll-marker-text".into(),
+                true,
+            );
+            return;
+        }
+        for (ordinal, content) in pseudo.content.iter().enumerate() {
+            let sequence = ((ordinal as u64 + 1) & 0x7ff) << 32;
+            match content {
+                PseudoContent::Text(value) if !value.is_empty() => {
+                    tree.AddText(
+                        unsafe { &mut *object },
+                        id | text_bit | sequence,
+                        value.clone(),
+                        format!("::scroll-marker-text-{ordinal}"),
+                        true,
+                    );
+                }
+                PseudoContent::Image {
+                    resource_id,
+                    shader,
+                    style_image,
+                    ..
+                } if *resource_id != 0 || shader.is_some() => {
+                    let image_bit = 1u64 << 44;
+                    let image_resources = layout::values::StyleResourceBindings::FromParts(shader);
+                    tree.AddGeneratedReplacedFromStyle(
+                        unsafe { &mut *object },
+                        id | image_bit | sequence,
+                        style,
+                        &image_resources,
+                        (*resource_id != 0).then_some(*resource_id),
+                        *style_image,
+                        false,
+                        format!("::scroll-marker-image-{ordinal}"),
+                    );
+                }
+                _ => {}
+            }
+        }
+    });
+    true
+}
+
+/// AttachScrollMarkers (block_node.cc:315-397): look for scroll markers
+/// inside `parent`'s layout subtree and attach them into `group_box`, in
+/// layout order. Out-of-flow boxes whose containing block is outside the
+/// scroller's containment are skipped, as are subtrees locked by a
+/// non-auto content-visibility, other scroll marker groups and scrollers
+/// that establish their own group. The ::column::scroll-marker branch
+/// (block_node.cc:383-396) has no ::column owner here.
+fn AttachScrollMarkers(
+    tree: &mut LayoutTreeBuilder<'_>,
+    document: &Document,
+    parent: *mut LayoutObject,
+    group_box: *mut LayoutObject,
+    mut has_absolute_containment: bool,
+    mut has_fixed_containment: bool,
+    markers: &mut Vec<usize>,
+) {
+    use layout_style::style::computed_style_constants::PseudoId;
+    let element_of = |object: &LayoutObject| {
+        object
+            .DOMNodeHandle()
+            .and_then(|node| node.Index(document))
+            .filter(|&index| document.Node(index).Type() == DOMNodeType::kElement)
+    };
+    // display_lock_blocks_markers (block_node.cc:321-332).
+    let display_lock_blocks_markers = |object: &LayoutObject| {
+        element_of(object).is_some_and(|element| {
+            document.DisplayLockIsLocked(element)
+                && (document.DisplayLockRequestedState(element)
+                    != Some(style_values::EContentVisibility::kAuto)
+                    || !document.DisplayLockShouldStyleChildren(element))
+        })
+    };
+    let parent_ref = unsafe { &*parent };
+    if display_lock_blocks_markers(parent_ref) {
+        return;
+    }
+    if parent_ref.CanContainAbsolutePositionObjects() {
+        has_absolute_containment = true;
+        if parent_ref.CanContainFixedPositionObjects() {
+            has_fixed_containment = true;
+        }
+    }
+    let mut child = parent_ref.SlowFirstChild();
+    while let Some(current) = unsafe { child.as_ref() } {
+        let next = current.NextSibling();
+        if (current.IsFixedPositioned() && !has_fixed_containment)
+            || (current.IsAbsolutePositioned() && !has_absolute_containment)
+            || display_lock_blocks_markers(current)
+        {
+            child = next;
+            continue;
+        }
+        let element = element_of(current);
+        if let Some(marker) = element
+            .and_then(|element| document.GeneratedPseudoElement(element, PseudoId::kPseudoIdScrollMarker))
+        {
+            if AppendScrollMarker(tree, document, marker, group_box) {
+                markers.push(marker);
+            }
+        }
+        // Descend unless the child is a scroll marker group or establishes
+        // one (LayoutBox::GetScrollMarkerGroup).
+        let is_group = element.is_some_and(|element| {
+            document.PseudoElementFacts(element).is_some_and(|facts| {
+                matches!(
+                    facts.pseudo_id,
+                    PseudoId::kPseudoIdScrollMarkerGroupBefore
+                        | PseudoId::kPseudoIdScrollMarkerGroupAfter
+                )
+            })
+        });
+        let establishes_group = element.is_some_and(|element| {
+            current.IsBox()
+                && (current.IsScrollContainer() || document.DocumentElement() == Some(element))
+                && document.ScrollMarkerGroupPseudoElement(element).is_some()
+        });
+        if !is_group && !establishes_group {
+            AttachScrollMarkers(
+                tree,
+                document,
+                child,
+                group_box,
+                has_absolute_containment,
+                has_fixed_containment,
+                markers,
+            );
+        }
+        child = next;
+    }
+}
+
+/// BlockNode::PopulateScrollMarkerGroup (block_node.cc:1366-1405) for the
+/// group of the scroller whose subtree was just attached: attach every
+/// ::scroll-marker under the scroller into the group's box, and record the
+/// focus group the Document takes after the transaction (ClearFocusGroup
+/// then AddToFocusGroup per marker). Rechrom's LayoutTreeBuilder runs this at
+/// attachment rather than inside layout: the group's whole box tree is then
+/// in place before BlockNode::HandleScrollMarkerGroup lays it out.
+fn PopulateScrollMarkerGroup(
+    tree: &mut LayoutTreeBuilder<'_>,
+    document: &Document,
+    group: usize,
+    group_box: *mut LayoutObject,
+    scroller_box: *mut LayoutObject,
+) {
+    let mut markers = Vec::new();
+    AttachScrollMarkers(tree, document, scroller_box, group_box, false, false, &mut markers);
+    document.RecordScrollMarkerGroupPopulation(group, markers);
 }
 
 /// The Document's LayoutView: Document::Initialize creates it over the
@@ -2019,6 +2315,27 @@ pub(super) fn RebuildLayoutTree(
     select_trace.set("selected_roots", roots.len() as f64);
     drop(select_trace);
     if roots.is_empty() {
+        return false;
+    }
+    // A subtree inside (or at) a scroller with a ::scroll-marker-group feeds
+    // that group's boxes, which live outside the subtree (a sibling of the
+    // scroller): ScrollMarkerPseudoElement::AttachLayoutTree marks the
+    // scroller so layout repopulates the group (scroll_marker_pseudo_element.
+    // cc:229-244, BlockNode::HandleScrollMarkerGroup). Rechrom populates
+    // groups at attachment, so such a rebuild takes the whole-document
+    // attach, which attaches the scroller, its group and its markers again.
+    if document.HasScrollMarkerGroups()
+        && roots.iter().any(|&root| {
+            let mut current = Some(root);
+            while let Some(node) = current {
+                if document.ScrollMarkerGroupPseudoElement(node).is_some() {
+                    return true;
+                }
+                current = document.FlatTreeParentElement(node);
+            }
+            false
+        })
+    {
         return false;
     }
     let _apply_trace = browser_tracing::span("layout", "DOM.ApplyAttachmentSubtrees");

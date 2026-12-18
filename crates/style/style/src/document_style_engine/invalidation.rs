@@ -147,7 +147,7 @@ pub(super) struct RetainedVariableDependencies {
 }
 
 pub(super) struct RuleCandidateIndex {
-    pub(super) targets: [RuleCandidateBuckets; 9],
+    pub(super) targets: [RuleCandidateBuckets; 12],
     // Source order is one-based in retained match signatures.
     pub(super) locations: Vec<(usize, usize)>,
     // Scope/container queries may emit diagnostics at matching time. Ordinary
@@ -168,6 +168,9 @@ impl RuleCandidateIndex {
             Some(PseudoStyleKind::BeforeMarker) => 6,
             Some(PseudoStyleKind::AfterMarker) => 7,
             Some(PseudoStyleKind::Backdrop) => 8,
+            Some(PseudoStyleKind::ScrollMarkerGroupBefore) => 9,
+            Some(PseudoStyleKind::ScrollMarkerGroupAfter) => 10,
+            Some(PseudoStyleKind::ScrollMarker) => 11,
         }
     }
 }
@@ -523,7 +526,7 @@ pub(super) fn PseudoStyleHasVariableDependencies(style: &ComputedStyle) -> bool 
     for kind in PseudoStyleKind::DIRECT {
         let pseudo = unsafe {
             style
-                .GetCachedPseudoElementStyleWithoutArgument(kind.Id())
+                .GetCachedPseudoElementStyleWithoutArgument(kind.StylingId())
                 .as_ref()
         };
         if pseudo.is_some_and(|pseudo| {
@@ -1675,6 +1678,13 @@ impl DocumentStyleEngine {
                             PseudoType::kPseudoPlaceholder => Some(PseudoStyleKind::Placeholder),
                             PseudoType::kPseudoMarker => Some(PseudoStyleKind::Marker),
                             PseudoType::kPseudoBackdrop => Some(PseudoStyleKind::Backdrop),
+                            PseudoType::kPseudoScrollMarker => Some(PseudoStyleKind::ScrollMarker),
+                            // ::scroll-marker-group styles both owners
+                            // (GetPseudoIdForStyling); the After entry is
+                            // compiled below.
+                            PseudoType::kPseudoScrollMarkerGroup => {
+                                Some(PseudoStyleKind::ScrollMarkerGroupBefore)
+                            }
                             _ => None,
                         }
                     }
@@ -1716,6 +1726,8 @@ impl DocumentStyleEngine {
                 selector.SetLastInSelectorList(false);
             }
             simple.last_mut().unwrap().SetLastInComplexSelector(true);
+            let group_after_subject = (kind == Some(PseudoStyleKind::ScrollMarkerGroupBefore))
+                .then(|| CSSSelectorList::AdoptSelectorVector(simple.clone()));
             let compiled_subject = CSSSelectorList::AdoptSelectorVector(simple);
             if crate::rule_set_invalidation::UnsupportedParsedFeature(
                 &compiled_subject.CopySelectors(),
@@ -1731,6 +1743,15 @@ impl DocumentStyleEngine {
                 specificity: complex.Specificity(),
                 bucket,
             });
+            if let Some(compiled_subject) = group_after_subject {
+                let bucket = SelectorBucketForSubject(compiled_subject.as_ref());
+                compiled.push(StyleSelector {
+                    compiled_subject,
+                    pseudo: Some(PseudoStyleKind::ScrollMarkerGroupAfter),
+                    specificity: complex.Specificity(),
+                    bucket,
+                });
+            }
         }
         self.style_selectors
             .entry(text.to_owned())

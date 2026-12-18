@@ -128,6 +128,17 @@ pub(super) enum PseudoStyleKind {
     /// Element::UpdateBackdropPseudoElement (element.cc:10641-10678): the
     /// ::backdrop of an element in the top layer.
     Backdrop,
+    /// Element::UpdatePseudoElement(kPseudoIdScrollMarkerGroupBefore /
+    /// After) (element.cc:5394-5395,5435-5436): the ::scroll-marker-group of a
+    /// scroll container (or the document element) whose scroll-marker-group
+    /// is before / after.
+    ScrollMarkerGroupBefore,
+    ScrollMarkerGroupAfter,
+    /// Element::UpdatePseudoElement(kPseudoIdScrollMarker) (element.cc:
+    /// 5406-5407): generated only below a scroller with a scroll-marker-group
+    /// (StyleRecalcContext::has_scroller_ancestor_with_scroll_marker_group_
+    /// property).
+    ScrollMarker,
 }
 
 /// `StyleResolver::ForEachUARulesForElement` selects exactly one namespace
@@ -165,15 +176,18 @@ pub(super) fn UserAgentSheetAppliesToDocument(
 }
 
 impl PseudoStyleKind {
-    pub(super) const DIRECT: [Self; 6] = [
+    pub(super) const DIRECT: [Self; 9] = [
         Self::Before,
         Self::After,
         Self::FirstLetter,
         Self::Placeholder,
         Self::Marker,
         Self::Backdrop,
+        Self::ScrollMarkerGroupBefore,
+        Self::ScrollMarkerGroupAfter,
+        Self::ScrollMarker,
     ];
-    pub(super) const MATCH_TARGETS: [Self; 8] = [
+    pub(super) const MATCH_TARGETS: [Self; 11] = [
         Self::Before,
         Self::After,
         Self::FirstLetter,
@@ -182,7 +196,12 @@ impl PseudoStyleKind {
         Self::BeforeMarker,
         Self::AfterMarker,
         Self::Backdrop,
+        Self::ScrollMarkerGroupBefore,
+        Self::ScrollMarkerGroupAfter,
+        Self::ScrollMarker,
     ];
+    /// The PseudoElement's own PseudoId (PseudoElement::GetPseudoId): the
+    /// DOM owner's identity and CanGeneratePseudoElement's argument.
     pub(super) fn Id(self) -> PseudoId {
         match self {
             Self::Before => PseudoId::kPseudoIdBefore,
@@ -192,7 +211,26 @@ impl PseudoStyleKind {
             Self::Marker => PseudoId::kPseudoIdMarker,
             Self::BeforeMarker | Self::AfterMarker => PseudoId::kPseudoIdMarker,
             Self::Backdrop => PseudoId::kPseudoIdBackdrop,
+            Self::ScrollMarkerGroupBefore => PseudoId::kPseudoIdScrollMarkerGroupBefore,
+            Self::ScrollMarkerGroupAfter => PseudoId::kPseudoIdScrollMarkerGroupAfter,
+            Self::ScrollMarker => PseudoId::kPseudoIdScrollMarker,
         }
+    }
+
+    /// PseudoElement::GetPseudoIdForStyling (pseudo_element.cc:76-87,
+    /// 327-329, ResolvePseudoIdAlias): both ::scroll-marker-group owners are
+    /// styled, matched and cached as kPseudoIdScrollMarkerGroup.
+    pub(super) fn StylingId(self) -> PseudoId {
+        match self {
+            Self::ScrollMarkerGroupBefore | Self::ScrollMarkerGroupAfter => {
+                PseudoId::kPseudoIdScrollMarkerGroup
+            }
+            kind => kind.Id(),
+        }
+    }
+
+    pub(super) fn IsScrollMarkerGroup(self) -> bool {
+        matches!(self, Self::ScrollMarkerGroupBefore | Self::ScrollMarkerGroupAfter)
     }
 
     pub(super) fn IsNestedMarker(self) -> bool {
@@ -682,8 +720,10 @@ impl DocumentStyleEngine {
                         PseudoId::kPseudoIdMarker,
                     )
                 }
+                // PseudoElement::CustomStyleForLayoutObject requests
+                // GetPseudoIdForStyling (pseudo_element.cc:380-397).
                 Some(pseudo) => style_resolve::element_rule_collector::StyleRequest::Pseudo(
-                    pseudo.Id(),
+                    pseudo.StylingId(),
                     None,
                 ),
             };
@@ -1155,9 +1195,26 @@ impl DocumentStyleEngine {
         trace.set("rules", rules.rules.len() as f64);
         let node = document.Node(index);
         let parent = unsafe { &*originating.computed_style_owner.Get() };
-        if !has_layout_context
-            || (kind != PseudoStyleKind::Placeholder && !parent.CanGeneratePseudoElement(kind.Id()))
-        {
+        // Element::CanGeneratePseudoElement (element.cc:11505-11530): the
+        // document element is scrolled by the viewport, never a scroll
+        // container itself, so its ::scroll-marker-group follows only the
+        // scroll-marker-group property (its box is a child of the root box).
+        let can_generate = match kind {
+            PseudoStyleKind::Placeholder => true,
+            PseudoStyleKind::ScrollMarkerGroupBefore | PseudoStyleKind::ScrollMarkerGroupAfter
+                if document.DocumentElement() == Some(index) =>
+            {
+                parent.Display() != EDisplay::kNone
+                    && !parent.IsEnsuredInDisplayNone()
+                    && if kind == PseudoStyleKind::ScrollMarkerGroupBefore {
+                        parent.HasScrollMarkerGroupBefore()
+                    } else {
+                        parent.HasScrollMarkerGroupAfter()
+                    }
+            }
+            _ => parent.CanGeneratePseudoElement(kind.Id()),
+        };
+        if !has_layout_context || !can_generate {
             return Ok(None);
         }
         if kind == PseudoStyleKind::Placeholder
@@ -1172,7 +1229,10 @@ impl DocumentStyleEngine {
         if kind == PseudoStyleKind::Marker && !parent.IsDisplayListItem() {
             return Ok(None);
         }
-        if rules.rules.is_empty() {
+        // A ::scroll-marker-group exists whenever its originating element can
+        // generate one, matched rules or not (CanGeneratePseudoElement reads
+        // the scroll-marker-group property, not the matched pseudo bits).
+        if rules.rules.is_empty() && !kind.IsScrollMarkerGroup() {
             return Ok(None);
         }
         // Replaced elements have no ::before/::after child layout tree.
@@ -1251,7 +1311,7 @@ impl DocumentStyleEngine {
         collaborators.link_color = self.text_link_colors.link_color;
         collaborators.visited_link_color = self.text_link_colors.visited_link_color;
         collaborators.active_link_color = self.text_link_colors.active_link_color;
-        collaborators.pseudo_id = kind.Id();
+        collaborators.pseudo_id = kind.StylingId();
         collaborators.originating_pseudo_id = match kind {
             PseudoStyleKind::BeforeMarker => PseudoId::kPseudoIdBefore,
             PseudoStyleKind::AfterMarker => PseudoId::kPseudoIdAfter,
@@ -1380,7 +1440,7 @@ impl DocumentStyleEngine {
                 if !has_nested_marker && !kind.IsNestedMarker() {
                     if let Some(old) = document.ResolvedStyleFor(index) {
                         let cached = unsafe { &*old.computed_style_owner.Get() }
-                            .GetCachedPseudoElementStyleWithoutArgument(kind.Id());
+                            .GetCachedPseudoElementStyleWithoutArgument(kind.StylingId());
                         if unsafe { cached.as_ref() }.is_some_and(|old| {
                             old == computed_style
                                 && old.HasAttrFunction() == computed_style.HasAttrFunction()
@@ -1392,10 +1452,16 @@ impl DocumentStyleEngine {
                 let computed_style = unsafe { &*style.Get() };
                 parent.AddCachedPseudoElementStyle(
                     style.Get(),
-                    kind.Id(),
+                    kind.StylingId(),
                     &foundation::g_null_atom,
                 );
+                // PseudoElementLayoutObjectIsNeeded (pseudo_element.cc:
+                // 826-870): a ::scroll-marker needs a box only when its
+                // content is not normal; a ::scroll-marker-group whenever it
+                // is displayed.
                 if computed_style.Display() == EDisplay::kNone
+                    || (kind == PseudoStyleKind::ScrollMarker
+                        && computed_style.ContentBehavesAsNormal())
                     || (matches!(kind, PseudoStyleKind::Before | PseudoStyleKind::After)
                         && computed_style.ContentPreventsBoxGeneration())
                     || (matches!(

@@ -699,15 +699,22 @@ impl<'d> SelectorDocument<'d> {
         assert!(mapping.BlockEnd());
         P::kPseudoIdScrollButtonBlockEnd
     }
-    /// cpp: Element::GetPseudoIdForStyling.
+    /// cpp: Element::GetPseudoIdForStyling, with PseudoElement's
+    /// ResolvePseudoIdAlias (pseudo_element.cc:76-87,327-329): both
+    /// ::scroll-marker-group owners are styled as kPseudoIdScrollMarkerGroup.
     pub fn ElementPseudoIdForStyling(
         &self,
         e: &usize,
     ) -> layout_style::style::computed_style_constants::PseudoId {
-        self.document.PseudoElementFacts(*e).map_or(
-            layout_style::style::computed_style_constants::PseudoId::kPseudoIdNone,
-            |facts| facts.pseudo_id,
-        )
+        use layout_style::style::computed_style_constants::PseudoId as P;
+        self.document
+            .PseudoElementFacts(*e)
+            .map_or(P::kPseudoIdNone, |facts| match facts.pseudo_id {
+                P::kPseudoIdScrollMarkerGroupBefore | P::kPseudoIdScrollMarkerGroupAfter => {
+                    P::kPseudoIdScrollMarkerGroup
+                }
+                pseudo_id => pseudo_id,
+            })
     }
     /// cpp: PseudoElement::GetPseudoArgument (pseudo_element.h). Only the
     /// argument-carrying pseudo-elements (view-transition names, ::part-like

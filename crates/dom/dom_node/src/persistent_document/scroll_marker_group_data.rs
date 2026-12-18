@@ -219,7 +219,323 @@ pub fn ChooseScrollMarker(
     secondary.last().copied()
 }
 
+/// The ScrollableArea facts one ScrollMarkerChooser reads for a scroller
+/// (scroll_marker_group_data.h:28-46), with the writing mode that picks the
+/// primary axis (ChooseMarker, cc:455-458).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScrollMarkerScrollerFacts {
+    pub horizontal_writing_mode: bool,
+    pub x: ScrollMarkerChooserAxis,
+    pub y: ScrollMarkerChooserAxis,
+}
+
+// Kept: the LayoutObject / LayoutBox / ScrollableArea reads of
+// ScrollMarkerGroupData::ChooseMarkerRecursively (scroll_marker_group_data.
+// cc:83-125,450-614); impl in browser over the frame's LayoutEngine. The DOM
+// sits below Layout, so Layout's facts reach the post-layout snapshot through
+// this small read-only view, named by node id.
+pub trait ScrollMarkerLayout {
+    /// `node->GetLayoutObject() && node->GetLayoutObject()->IsScrollContainer()`.
+    fn IsScrollContainer(&self, node_id: u64) -> bool;
+    /// The chooser inputs of `node_id`'s ScrollableArea
+    /// (scroller->GetLayoutBox()->GetScrollableArea()).
+    fn Scroller(&self, node_id: u64) -> Option<ScrollMarkerScrollerFacts>;
+    /// ScrollMarkerChooser::GetScrollTargetPosition for both axes (x, y):
+    /// GetScrollOffsetToExpose of `target_id`'s box in `scroller_id`'s area.
+    fn ScrollTargetOffset(&self, scroller_id: u64, target_id: u64) -> Option<(f64, f64)>;
+}
+
 impl PersistentDocument {
+    /// BlockNode::PopulateScrollMarkerGroup (block_node.cc:1366-1405) as the
+    /// LayoutTreeBuilder attached `group`'s box: the ::scroll-marker owners
+    /// AttachScrollMarkers attached into it, in layout order. Recorded while
+    /// the attach transaction borrows the Document; the focus groups take
+    /// them in ApplyPendingScrollMarkerGroupPopulations.
+    pub fn RecordScrollMarkerGroupPopulation(&self, group: usize, markers: Vec<usize>) {
+        self.scroll_marker_group_populations
+            .borrow_mut()
+            .push((group, markers));
+    }
+
+    /// The focus-group half of PopulateScrollMarkerGroup: ClearFocusGroup,
+    /// then ScrollMarkerPseudoElement::AttachLayoutTree's
+    /// SetScrollMarkerGroup -> AddToFocusGroup for each attached marker
+    /// (scroll_marker_pseudo_element.cc:116-125,229-236). A group laid out
+    /// afresh selects again at the next snapshot (PaintLayerScrollableArea::
+    /// UpdateAfterLayout -> UpdateScrollMarkers, paint_layer_scrollable_area.
+    /// cc:1146,3662-3670).
+    pub fn ApplyPendingScrollMarkerGroupPopulations(&mut self) {
+        let populations = std::mem::take(&mut *self.scroll_marker_group_populations.borrow_mut());
+        for (group, markers) in populations {
+            if self.arena[group].scroll_marker_group_data.is_none() {
+                continue;
+            }
+            self.ClearScrollMarkerFocusGroup(group);
+            for marker in markers {
+                if self
+                    .PseudoElementFacts(marker)
+                    .is_some_and(|facts| facts.pseudo_id == PseudoId::kPseudoIdScrollMarker)
+                {
+                    self.AddToScrollMarkerFocusGroup(group, marker);
+                }
+            }
+            self.UpdateSelectedScrollMarker(group);
+        }
+    }
+
+    /// The ScrollMarkerGroupPseudoElements of this document, in arena order:
+    /// the PostLayoutSnapshotClients LocalFrame::UpdatePostLayoutSnapshotClients
+    /// visits for scroll markers.
+    pub fn ScrollMarkerGroupOwners(&self) -> Vec<usize> {
+        let mut owners = self
+            .generated_pseudo_facts
+            .iter()
+            .filter(|(_, facts)| {
+                matches!(
+                    facts.pseudo_id,
+                    PseudoId::kPseudoIdScrollMarkerGroupBefore
+                        | PseudoId::kPseudoIdScrollMarkerGroupAfter
+                )
+            })
+            .map(|(&group, _)| group)
+            .filter(|&group| self.arena[group].scroll_marker_group_data.is_some())
+            .collect::<Vec<_>>();
+        owners.sort_unstable();
+        owners
+    }
+
+    /// PaintLayerScrollableArea::UpdateScrollMarkers for every group after a
+    /// layout that did work (paint_layer_scrollable_area.cc:1146, run by
+    /// UpdateAfterLayout of each laid-out scroller): mark each unpinned
+    /// group for a full choice at the next snapshot.
+    pub fn UpdateScrollMarkersAfterLayout(&mut self) {
+        for group in self.ScrollMarkerGroupOwners() {
+            self.UpdateSelectedScrollMarker(group);
+        }
+    }
+
+    /// ScrollableArea::UpdateScrollMarkers of the scroller `node_id` (its
+    /// ScrollMarkerGroupPseudoElement::UpdateSelectedScrollMarker,
+    /// scroll_marker_group_pseudo_element.cc:208-219): called where the
+    /// scroller's offset changed (scrollable_area.cc:264,406,573). The
+    /// document element's group follows the viewport's offset. Returns
+    /// whether a group was marked.
+    pub fn UpdateScrollMarkersForScroller(
+        &mut self,
+        node_id: u64,
+        scroller_has_layout_box: bool,
+        scroller_is_scroll_container: bool,
+    ) -> bool {
+        let Some(node) = self.FindNodeById(node_id) else {
+            return false;
+        };
+        let Some(group) = self.ScrollMarkerGroupPseudoElement(node) else {
+            return false;
+        };
+        let group_id = self.arena[group].id;
+        self.UpdateScrollMarkers(group_id, scroller_has_layout_box, scroller_is_scroll_container)
+    }
+
+    /// ScrollableArea::DidCompositorScroll / SetScrollOffset's
+    /// `group->UnPinSelectedMarker()` for a non-targeted scroll
+    /// (scrollable_area.cc:322-326,1106-1116): an ordinary scroll of the
+    /// scroller ends the activation's pin.
+    pub fn UnPinScrollMarkerGroupForScroller(&mut self, node_id: u64) {
+        let Some(group) = self
+            .FindNodeById(node_id)
+            .and_then(|node| self.ScrollMarkerGroupPseudoElement(node))
+        else {
+            return;
+        };
+        if let Some(data) = self.arena[group].scroll_marker_group_data.as_mut() {
+            data.selected_is_pinned = false;
+        }
+    }
+
+    /// ScrollMarkerGroupData::SelectedMarkerIsPinned of the scroller
+    /// `node_id`'s group.
+    pub fn ScrollMarkerGroupSelectedIsPinned(&self, node_id: u64) -> bool {
+        self.FindNodeById(node_id)
+            .and_then(|node| self.ScrollMarkerGroupPseudoElement(node))
+            .and_then(|group| self.arena[group].scroll_marker_group_data.as_ref())
+            .is_some_and(|data| data.selected_is_pinned)
+    }
+
+    /// LocalFrame::UpdatePostLayoutSnapshotClients for the scroll-marker
+    /// clients (ScrollMarkerGroupData::UpdateSnapshot, scroll_marker_group_
+    /// data.cc:676-691) over Layout's resident geometry. Returns true when a
+    /// group applied a pending marker, which can dirty style
+    /// (:target-current / :target-before / :target-after): the lifecycle
+    /// runs style and layout again (LocalFrameView::
+    /// RunSnapshotPostLayoutStateSteps, local_frame_view.cc:2668-2700).
+    pub fn UpdateScrollMarkerSnapshots(&mut self, layout: &dyn ScrollMarkerLayout) -> bool {
+        let mut applied = false;
+        for group in self.ScrollMarkerGroupOwners() {
+            let chosen = if self.ScrollMarkerSnapshotNeedsChoice(group) {
+                self.ChooseMarkerRecursively(group, layout)
+            } else {
+                None
+            };
+            applied |= self.UpdateScrollMarkerSnapshot(group, chosen);
+        }
+        applied
+    }
+
+    /// ScrollTargetElement (scroll_marker_group_data.cc:23-34): a
+    /// ::scroll-marker's ultimate originating element; an <a> scroll marker's
+    /// fragment target is not connected (scroll-target-group).
+    fn ScrollMarkerTargetElement(&self, marker: usize) -> Option<usize> {
+        if self
+            .PseudoElementFacts(marker)
+            .is_some_and(|facts| facts.pseudo_id == PseudoId::kPseudoIdScrollMarker)
+        {
+            let mut origin = marker;
+            while let Some(facts) = self.PseudoElementFacts(origin) {
+                origin = facts.originating_element;
+            }
+            return Some(origin);
+        }
+        if self.Node(marker).IsHTMLElement("a") {
+            return None;
+        }
+        Some(marker)
+    }
+
+    /// NearestScrollContainer (scroll_marker_group_data.cc:520-529): the
+    /// first LayoutTreeBuilderTraversal::Parent ancestor whose LayoutObject
+    /// is a scroll container.
+    fn NearestScrollContainer(&self, node: usize, layout: &dyn ScrollMarkerLayout) -> Option<usize> {
+        let mut ancestor = self.LayoutTreeBuilderTraversalParent(node);
+        while let Some(current) = ancestor {
+            if layout.IsScrollContainer(self.arena[current].id) {
+                return Some(current);
+            }
+            ancestor = self.LayoutTreeBuilderTraversalParent(current);
+        }
+        None
+    }
+
+    /// Node::CommonAncestor(other, LayoutTreeBuilderTraversal::Parent).
+    fn LayoutTreeBuilderCommonAncestor(&self, a: usize, b: usize) -> Option<usize> {
+        let mut ancestors = std::collections::HashSet::new();
+        let mut current = Some(a);
+        while let Some(node) = current {
+            ancestors.insert(node);
+            current = self.LayoutTreeBuilderTraversalParent(node);
+        }
+        let mut current = Some(b);
+        while let Some(node) = current {
+            if ancestors.contains(&node) {
+                return Some(node);
+            }
+            current = self.LayoutTreeBuilderTraversalParent(node);
+        }
+        None
+    }
+
+    /// ScrollMarkerGroupData::ChooseMarkerRecursively (scroll_marker_group_
+    /// data.cc:531-614), following
+    /// https://drafts.csswg.org/css-overflow-5/#example-d2ca6884. The
+    /// autofill-preview early return (cc:589-596) has no previewed form
+    /// control scroller here.
+    fn ChooseMarkerRecursively(&self, owner: usize, layout: &dyn ScrollMarkerLayout) -> Option<usize> {
+        let focus_group = self.ScrollMarkers(owner).to_vec();
+        if focus_group.is_empty() {
+            return None;
+        }
+        let targets: Vec<Option<usize>> = focus_group
+            .iter()
+            .map(|&marker| {
+                let is_pseudo_marker = self
+                    .PseudoElementFacts(marker)
+                    .is_some_and(|facts| facts.pseudo_id == PseudoId::kPseudoIdScrollMarker);
+                if is_pseudo_marker {
+                    Some(marker)
+                } else {
+                    self.ScrollMarkerTargetElement(marker)
+                }
+            })
+            .collect();
+        let nearest: Vec<Option<usize>> = targets
+            .iter()
+            .map(|target| target.and_then(|target| self.NearestScrollContainer(target, layout)))
+            .collect();
+        // 1. NearestCommonAncestorScrollContainer (cc:497-518).
+        let mut common = nearest[0];
+        for scroller in &nearest {
+            let Some(scroller) = *scroller else {
+                common = None;
+                break;
+            };
+            if let Some(current) = common {
+                common = self.LayoutTreeBuilderCommonAncestor(current, scroller);
+            }
+        }
+        let mut scroller = None;
+        let mut ancestor = common;
+        while let Some(node) = ancestor {
+            if layout.IsScrollContainer(self.arena[node].id) {
+                scroller = Some(node);
+                break;
+            }
+            ancestor = self.LayoutTreeBuilderTraversalParent(node);
+        }
+        // 2. Let active be scroller.
+        let mut active = scroller;
+        // 3. While active is a scroll container containing scroll target
+        // elements targeted by group:
+        while let Some(current) = active {
+            if !layout.IsScrollContainer(self.arena[current].id) {
+                break;
+            }
+            let scroller = current;
+            let mut candidates = Vec::new();
+            for index in 0..focus_group.len() {
+                let marker = focus_group[index];
+                let target_scroller = nearest[index];
+                if targets[index].is_some() && target_scroller == Some(scroller) {
+                    candidates.push(marker);
+                }
+                if let Some(target_scroller) = target_scroller {
+                    if self.NearestScrollContainer(target_scroller, layout) == Some(scroller) {
+                        candidates.push(target_scroller);
+                    }
+                }
+            }
+            if candidates.is_empty() {
+                break;
+            }
+            let scroller_id = self.arena[scroller].id;
+            let facts = layout.Scroller(scroller_id)?;
+            // ChooseMarker (cc:450-485) at
+            // GetScrollOffsetForScrollMarkerUpdate, positioned by
+            // ScrollMarkerChooser::GetScrollTargetPosition.
+            let mut offsets = std::collections::HashMap::new();
+            for &candidate in &candidates {
+                let target = self.ScrollMarkerTargetElement(candidate);
+                let offset = target.and_then(|target| {
+                    layout.ScrollTargetOffset(scroller_id, self.arena[target].id)
+                });
+                offsets.insert(candidate, offset);
+            }
+            active = ChooseScrollMarker(
+                facts.horizontal_writing_mode,
+                facts.x,
+                facts.y,
+                &candidates,
+                |candidate, is_y| {
+                    offsets
+                        .get(&candidate)
+                        .copied()
+                        .flatten()
+                        .map(|(x, y)| if is_y { y } else { x })
+                },
+            );
+        }
+        // 4-5. DynamicTo<Element>(active).
+        active.filter(|&node| self.arena[node].node_type == DOMNodeType::kElement)
+    }
+
     /// PaintLayerScrollableArea::GetScrollMarkerGroup, source.cc:3630-3650.
     /// GeneratedPseudoElement is the canonical identity lookup; CSS style bits
     /// cannot establish the existence of a ScrollMarkerGroupPseudoElement.
