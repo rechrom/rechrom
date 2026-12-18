@@ -728,6 +728,10 @@ pub struct DOMNode {
     selector_attribute_revision: u64,
     selector_identifier_revision: u64,
     selector_subtree_revision: u64,
+    // Node::kIsFinishedParsingChildrenFlag (node.h). Set for every node not
+    // being built by a parser; Element::BeginParsingChildren clears it and
+    // Element::FinishParsingChildren sets it again.
+    is_finished_parsing_children: bool,
     // Node::layout_object_ (node.h): written only by the LayoutTreeBuilder.
     layout_object: crate::element_rare_data::LayoutObjectSlot,
     // Element::GetElementRareData (element.h): allocated on first write, with
@@ -1570,6 +1574,10 @@ pub struct PersistentDocument {
     pub(crate) mutation_observers: crate::mutation_observers::MutationObservers,
     pub(crate) mutation_record_captures: crate::mutation_observers::MutationRecordCaptures,
     collection_membership_revision: u64,
+    // ChildrenChangeSource::kParser (container_node.h): set while the HTML
+    // parser inserts through ParserAppendChild / ParserInsertBefore, so the
+    // children change it records is ChildrenChange::ByParser().
+    parser_child_insertion: bool,
     stateful_form_control_revision: u64,
     pub(crate) form_controller:
         RefCell<Option<std::rc::Weak<dyn crate::form_controller::DocumentFormController>>>,
@@ -1884,6 +1892,7 @@ impl PersistentDocument {
             mutation_observers: Default::default(),
             mutation_record_captures: Default::default(),
             collection_membership_revision: 0,
+            parser_child_insertion: false,
             stateful_form_control_revision: 0,
             form_controller: RefCell::new(None),
             html_base_target: RefCell::new(None),
@@ -3340,6 +3349,7 @@ impl PersistentDocument {
             selector_attribute_revision: self.collection_membership_revision,
             selector_identifier_revision: self.collection_membership_revision,
             selector_subtree_revision: self.collection_membership_revision,
+            is_finished_parsing_children: true,
             layout_object: Default::default(),
             element_rare_data: std::cell::OnceCell::new(),
         });
@@ -6800,6 +6810,50 @@ impl PersistentDocument {
         self.node_removal_observer
             .as_ref()
             .and_then(std::rc::Weak::upgrade)
+    }
+
+    /// cpp: ContainerNode::IsFinishedParsingChildren (container_node.h):
+    /// false between Element::BeginParsingChildren and
+    /// Element::FinishParsingChildren while a parser builds this element.
+    pub fn IsFinishedParsingChildren(&self, node: usize) -> bool {
+        self.arena[node].is_finished_parsing_children
+    }
+
+    // cpp: ContainerNode::ParserAppendChild (container_node.cc). The parser's
+    // children change is ChildrenChange::ByParser(): Element::ChildrenChanged
+    // skips CheckForSiblingStyleChanges for it (element.cc:8059), and the
+    // parent checks its structural pseudo-classes once in
+    // Element::DidFinishParsingChildren.
+    pub fn ParserAppendChild(&mut self, parent: usize, child: usize) {
+        let previous = std::mem::replace(&mut self.parser_child_insertion, true);
+        self.AppendChild(parent, child);
+        self.parser_child_insertion = previous;
+    }
+
+    // cpp: ContainerNode::ParserInsertBefore (container_node.cc).
+    pub fn ParserInsertBefore(&mut self, parent: usize, child: usize, next_child: usize) {
+        let previous = std::mem::replace(&mut self.parser_child_insertion, true);
+        self.InsertBefore(parent, child, next_child);
+        self.parser_child_insertion = previous;
+    }
+
+    // HTMLConstructionSite::InsertTextNode (html_construction_site.cc): the
+    // text is merged into a preceding Text node or inserted through
+    // ParserAppendChild.
+    pub fn ParserAppendText(&mut self, parent: usize, data: &str) -> usize {
+        let previous = std::mem::replace(&mut self.parser_child_insertion, true);
+        let text = self.AppendText(parent, data);
+        self.parser_child_insertion = previous;
+        text
+    }
+
+    // HTMLConstructionSite::InsertTextNode with a foster-parenting insertion
+    // point, inserted through ParserInsertBefore.
+    pub fn ParserInsertTextBefore(&mut self, parent: usize, next_child: usize, data: &str) -> usize {
+        let previous = std::mem::replace(&mut self.parser_child_insertion, true);
+        let text = self.InsertTextBefore(parent, next_child, data);
+        self.parser_child_insertion = previous;
+        text
     }
 
     // cpp: dom/document.cc:164-175
@@ -11499,6 +11553,7 @@ impl PersistentDocument {
         | C::InlineStyle(node)
         | C::ExportParts(node)
         | C::Children(node)
+        | C::FinishedParsingChildren(node)
         | C::Animation(node)
         | C::Resource(node)) = change;
         if self.IsConnectedToDocument(node) {
@@ -11517,7 +11572,7 @@ impl PersistentDocument {
             ) {
                 self.style_state.style_recalc_dirty_nodes.insert(node);
             }
-            if !matches!(change, C::InlineStyle(_)) {
+            if !matches!(change, C::InlineStyle(_) | C::FinishedParsingChildren(_)) {
                 self.style_state.independent_inline_styles.remove(&node);
             }
             self.style_state.changes.insert(change);
@@ -11763,6 +11818,14 @@ impl PersistentDocument {
             .child_change_boundaries
             .entry(parent)
             .or_insert_with(|| Some(Vec::new()));
+        // Element::ChildrenChanged (element.cc:8059-8076): a
+        // ChildrenChange::ByParser() runs no CheckForSiblingStyleChanges. The
+        // parent records an empty boundary list, so StyleEngine neither visits
+        // sibling ranges nor falls back to the whole parent subtree;
+        // Element::DidFinishParsingChildren performs the deferred check.
+        if self.parser_child_insertion {
+            return;
+        }
         if let Some(boundary) = boundary {
             if let Some(boundaries) = entry {
                 boundaries.push(boundary);

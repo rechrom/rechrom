@@ -1,4 +1,4 @@
-#![allow(non_camel_case_types, non_snake_case, dead_code)]
+#![allow(non_camel_case_types, non_snake_case, non_upper_case_globals, dead_code)]
 
 use dom::persistent_document::{
     CompatibilityMode, DOMAttribute, DOMNamespace, DOMNode, DOMNodeType,
@@ -2325,6 +2325,28 @@ pub struct HTMLDocumentParserState {
     decoder_: Option<crate::text_decoder::TextDecoder>,
     storage_: Option<HTMLDocumentParserContinuation>,
 }
+// cpp: html_document_parser.cc:97-99. The token budget for the first
+// kNumYieldsWithDefaultBudget yields; afterwards the pump is unbounded by
+// tokens.
+const kNumYieldsWithDefaultBudget: u32 = 2;
+// cpp: html_document_parser.cc:190-208 (desktop values). After
+// kNumYieldsWithDefaultBudgetDefaultValue time-budget yields the parser
+// switches from GetDefaultTimedBudget to kLongParserBudgetDefaultValue, "to
+// allow a quick first contentful paint, followed by a larger rendering
+// lifecycle that processes the remainder of the page" (cc:715-718).
+const kNumYieldsWithDefaultTimedBudget: u32 = 6;
+const kLongParserBudget: Duration = Duration::from_millis(500);
+
+/// The yield bookkeeping of HTMLDocumentParserState (html_document_parser.h:
+/// TimesYielded / MarkYield) that PumpTokenizer's budgets read.
+#[derive(Clone, Copy, Default)]
+struct HTMLDocumentParserTaskState {
+    times_yielded: u32,
+    // A parser-blocking script ran since the last pump; PumpTokenizer then
+    // caps the pump at the default budgets (cc:748-756).
+    resumed_after_script: bool,
+}
+
 struct HTMLDocumentParserContinuation {
     lifecycle: Rc<dom::document_parser_lifecycle::DocumentParserLifecycle>,
     document: dom::Node,
@@ -2336,6 +2358,7 @@ struct HTMLDocumentParserContinuation {
     current_script: Option<ParserScript>,
     preload_scanning: Option<ParserPreloadScanning>,
     synchronization_policy: ParserSynchronizationPolicy,
+    task_runner_state: HTMLDocumentParserTaskState,
 }
 struct DocumentTreeBuilderState {
     open_elements: (Vec<usize>, ParserContentPolicy),
@@ -2556,6 +2579,9 @@ impl HTMLDocumentParserState {
         }
         storage.lifecycle.SetWaitingForScripts(false);
         storage.current_script = None;
+        // PumpTokenizer's kHaveTokensAfterScript (html_document_parser.cc:
+        // 748-756): the next pump runs with the default budgets.
+        storage.task_runner_state.resumed_after_script = true;
         if let Some(scanning) = &mut storage.preload_scanning {
             scanning.EndInsertion();
         }
@@ -2692,6 +2718,7 @@ struct HTMLDocumentParserStorage<'a> {
     current_script: Option<ParserScript>,
     preload_scanning: Option<ParserPreloadScanning>,
     synchronization_policy: ParserSynchronizationPolicy,
+    task_runner_state: HTMLDocumentParserTaskState,
 }
 
 impl<'a> HTMLDocumentParserStorage<'a> {
@@ -2754,6 +2781,7 @@ impl<'a> HTMLDocumentParserStorage<'a> {
             current_script: None,
             preload_scanning: None,
             synchronization_policy: ParserSynchronizationPolicy::AllowDeferredParsing,
+            task_runner_state: HTMLDocumentParserTaskState::default(),
         }
     }
 }
@@ -2783,6 +2811,7 @@ impl<'a> HTMLDocumentParser<'a> {
             current_script,
             preload_scanning,
             synchronization_policy,
+            task_runner_state,
         } = *self.storage_;
         let DocumentTreeBuilder {
             site_,
@@ -2828,6 +2857,7 @@ impl<'a> HTMLDocumentParser<'a> {
                 current_script,
                 preload_scanning,
                 synchronization_policy,
+                task_runner_state,
             }),
         }
     }
@@ -2855,6 +2885,7 @@ impl<'a> HTMLDocumentParser<'a> {
             current_script,
             preload_scanning,
             synchronization_policy,
+            task_runner_state,
         } = state;
         let DocumentTreeBuilderState {
             open_elements,
@@ -2903,6 +2934,7 @@ impl<'a> HTMLDocumentParser<'a> {
                 current_script,
                 preload_scanning,
                 synchronization_policy,
+                task_runner_state,
             }),
         }
     }
@@ -3084,6 +3116,37 @@ impl<'a> HTMLDocumentParser<'a> {
             };
         }
 
+        // cpp: HTMLDocumentParser::PumpTokenizer (html_document_parser.cc:
+        // 715-756). A deferred parser starts with the default budgets; once it
+        // has yielded more than kNumYieldsWithDefaultBudget times the token
+        // budget is unbounded, and after kNumYieldsWithDefaultTimedBudget
+        // yields the time budget is kLongParserBudget, so a large document
+        // parses in a few long chunks between rendering lifecycles instead of
+        // one rendering update per 10 ms of parsing. Right after a
+        // parser-blocking script in the body the pump falls back to the
+        // default budgets.
+        let (token_budget, time_budget) = match time_budget {
+            Some(default_budget) => {
+                let resumed_after_script =
+                    std::mem::take(&mut storage.task_runner_state.resumed_after_script)
+                        && storage.tree_builder.body_.is_some();
+                let times_yielded = storage.task_runner_state.times_yielded;
+                let token_budget =
+                    if resumed_after_script || times_yielded <= kNumYieldsWithDefaultBudget {
+                        token_budget
+                    } else {
+                        usize::MAX
+                    };
+                let time_budget =
+                    if resumed_after_script || times_yielded <= kNumYieldsWithDefaultTimedBudget {
+                        default_budget
+                    } else {
+                        kLongParserBudget.max(default_budget)
+                    };
+                (token_budget, Some(time_budget))
+            }
+            None => (token_budget, None),
+        };
         let started = Instant::now();
         let mut processed = 0;
         while processed < token_budget {
@@ -3149,11 +3212,20 @@ impl<'a> HTMLDocumentParser<'a> {
             if storage.tree_builder.body_.is_some()
                 && time_budget.is_some_and(|budget| started.elapsed() >= budget)
             {
+                // HTMLDocumentParserState::MarkYield (cc:847-849).
+                storage.task_runner_state.times_yielded += 1;
                 return HTMLParserResult {
                     status: HTMLParserStatus::kYielded,
                     script: None,
                 };
             }
+        }
+        // The token budget ran out: Chromium's token-budget yield
+        // (HTMLParserYieldAndDelayOftenForTesting, cc:784-786) is marked as a
+        // yield too. A synchronous pump without a time budget is not a
+        // deferred parser yield.
+        if time_budget.is_some() {
+            storage.task_runner_state.times_yielded += 1;
         }
         HTMLParserResult {
             status: HTMLParserStatus::kYielded,
@@ -3172,6 +3244,8 @@ impl<'a> HTMLDocumentParser<'a> {
         }
         self.storage_.lifecycle.SetWaitingForScripts(false);
         self.storage_.current_script = None;
+        // PumpTokenizer's kHaveTokensAfterScript (cc:748-756).
+        self.storage_.task_runner_state.resumed_after_script = true;
         if let Some(scanning) = &mut self.storage_.preload_scanning {
             scanning.EndInsertion();
         }

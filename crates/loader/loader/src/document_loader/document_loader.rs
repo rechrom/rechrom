@@ -10,9 +10,11 @@ use std::{cell::RefCell, io, rc::Rc, time::Duration};
 // Bound unread decoded input while scripts block the tree builder. The stream
 // can continue delivery and preload discovery without unbounded parser storage.
 const MAX_BUFFERED_INPUT_CHARACTERS: usize = 1024 * 1024;
-// Blink's early HTMLParserScheduler budget. A parser continuation is an
-// ordinary loading task, leaving the next BeginFrame free to paint mutations
-// produced by the completed task.
+// GetDefaultTimedBudget (html_document_parser.cc:210-215). A parser
+// continuation is an ordinary loading task, leaving the next BeginFrame free
+// to paint mutations produced by the completed task. The parser itself
+// widens it to kLongParserBudget once it has yielded often enough
+// (GetTimedBudget, html_document_parser.cc:217-230).
 const PARSER_TIME_BUDGET: Duration = Duration::from_millis(10);
 
 use loader_network::{

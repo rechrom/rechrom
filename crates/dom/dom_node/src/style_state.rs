@@ -148,6 +148,13 @@ pub enum StyleChange {
     /// at this host's attached ShadowRoot and reaches all exposed descendants.
     ExportParts(usize),
     Children(usize),
+    /// Element::FinishParsingChildren -> DidFinishParsingChildren
+    /// (element.cc:8083-8103): the parser closed this element, so its
+    /// structural pseudo-classes that waited for IsFinishedParsingChildren
+    /// (:last-child, :only-child, :last-of-type, :nth-last-*) now evaluate
+    /// against the complete child list: CheckForSiblingStyleChanges(
+    /// kFinishedParsingChildren, nullptr, lastChild(), nullptr).
+    FinishedParsingChildren(usize),
     Animation(usize),
     /// Resolved image payload changed; DOM and selector inputs are unchanged.
     Resource(usize),

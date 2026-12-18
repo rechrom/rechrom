@@ -532,6 +532,8 @@ impl PersistentDocument {
     // Node/Element parser lifecycle. Script-created elements begin finished;
     // parser insertion starts parsing AFTER attachment and finishes on pop.
     pub fn BeginParsingChildren(&mut self, element: usize) {
+        // Element::BeginParsingChildren (element.h): SetIsFinishedParsingChildren(false).
+        self.arena[element].is_finished_parsing_children = false;
         self.RenderBlockingBeginParsingChildren(element);
         if self.IsMediaElement(element) {
             self.MediaElementState(element)
@@ -543,6 +545,26 @@ impl PersistentDocument {
         }
     }
     pub fn FinishParsingChildren(&mut self, element: usize) {
+        // Element::FinishParsingChildren (element.cc:8083-8091):
+        // SetIsFinishedParsingChildren(true), then DidFinishParsingChildren's
+        // CheckForSiblingStyleChanges(kFinishedParsingChildren, nullptr,
+        // lastChild(), nullptr). Parser insertions skipped the sibling check
+        // (Element::ChildrenChanged, element.cc:8059), and :last-child and the
+        // backward positional pseudo-classes did not match while the element
+        // was still parsing (selector_checker.cc:2356-2496). StyleEngine reads
+        // the recorded fact against its ChildrenAffectedBy* flags.
+        let was_parsing = !self.arena[element].is_finished_parsing_children;
+        self.arena[element].is_finished_parsing_children = true;
+        if was_parsing
+            && self.arena[element]
+                .children
+                .iter()
+                .any(|&child| self.arena[child].node_type == super::DOMNodeType::kElement)
+        {
+            self.RecordStyleChange(crate::style_state::StyleChange::FinishedParsingChildren(
+                element,
+            ));
+        }
         self.RenderBlockingFinishParsingChildren(element);
         if self.IsMediaElement(element) {
             self.MediaElementState(element)
