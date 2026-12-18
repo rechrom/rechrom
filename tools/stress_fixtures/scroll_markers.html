@@ -1,0 +1,152 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>stress: scroll markers</title>
+<!-- CSS carousel scroll markers (CSSPseudoScrollMarkers, stable at the pinned
+     revision). A horizontal snap carousel with a ::scroll-marker-group after
+     it, and a vertical list with a group before it whose markers carry text.
+     The selected marker (:target-current) is red, markers before it are
+     light grey (:target-before) and markers after it dark grey
+     (:target-after). Probe:
+       - pixels: the red dot / red label follows the scroll position;
+       - script: markerColors("h") / markerColors("v") return each item's
+         ::scroll-marker background colour (getComputedStyle pseudo);
+       - scroll: scrollToItem("h", 3) / scrollToItem("v", 4) scroll a
+         scroller so that item is at its start (the marker for that item must
+         become red after the next frame), as do the buttons below. -->
+<style>
+  body { margin: 16px; font: 15px Arial, sans-serif; }
+  * { caret-color: transparent; }
+
+  #h {
+    width: 400px;
+    height: 160px;
+    display: flex;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scroll-snap-type: x mandatory;
+    scroll-marker-group: after;
+    border: 2px solid #446;
+  }
+  #h > .item {
+    flex: 0 0 400px;
+    height: 160px;
+    scroll-snap-align: start;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 32px;
+    color: white;
+  }
+  #h > .item:nth-child(1) { background: #2a6f97; }
+  #h > .item:nth-child(2) { background: #468faf; }
+  #h > .item:nth-child(3) { background: #61a5c2; }
+  #h > .item:nth-child(4) { background: #89c2d9; }
+  #h > .item:nth-child(5) { background: #01497c; }
+  #h::scroll-marker-group {
+    display: flex;
+    gap: 10px;
+    justify-content: center;
+    width: 404px;
+    height: 28px;
+    margin-top: 8px;
+  }
+  #h > .item::scroll-marker {
+    content: "";
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: #444;
+  }
+  #h > .item::scroll-marker:target-before { background: #bbb; }
+  #h > .item::scroll-marker:target-after { background: #444; }
+  #h > .item::scroll-marker:target-current { background: rgb(220, 20, 20); }
+
+  #v {
+    width: 300px;
+    height: 200px;
+    overflow-y: auto;
+    scroll-marker-group: before;
+    border: 2px solid #464;
+    margin-top: 24px;
+  }
+  #v > .row {
+    height: 120px;
+    border-bottom: 1px solid #ccc;
+    padding: 8px;
+    box-sizing: border-box;
+  }
+  #v::scroll-marker-group {
+    display: block;
+    width: 300px;
+    height: 120px;
+    margin-top: 24px;
+  }
+  #v > .row::scroll-marker {
+    content: attr(data-label);
+    display: block;
+    height: 20px;
+    color: #333;
+  }
+  #v > .row::scroll-marker:target-current { color: rgb(220, 20, 20); font-weight: bold; }
+
+  .controls { margin-top: 16px; }
+  .spacer { height: 800px; }
+</style>
+<h1>Scroll markers</h1>
+<div id="h">
+  <div class="item">1</div>
+  <div class="item">2</div>
+  <div class="item">3</div>
+  <div class="item">4</div>
+  <div class="item">5</div>
+</div>
+<div id="v">
+  <div class="row" data-label="Row A">Row A</div>
+  <div class="row" data-label="Row B">Row B</div>
+  <div class="row" data-label="Row C">Row C</div>
+  <div class="row" data-label="Row D">Row D</div>
+  <div class="row" data-label="Row E">Row E</div>
+</div>
+<div class="controls">
+  <button id="h-next" onclick="scrollToItem('h', currentItem('h') + 1)">Carousel next</button>
+  <button id="h-first" onclick="scrollToItem('h', 0)">Carousel first</button>
+  <button id="v-end" onclick="scrollToItem('v', 4)">List last row</button>
+</div>
+<pre id="state"></pre>
+<div class="spacer"></div>
+<script>
+  function items(id) {
+    return Array.from(document.getElementById(id).children);
+  }
+  // The scroll offset that puts item `index` at the scroller's start edge.
+  function scrollToItem(id, index) {
+    const scroller = document.getElementById(id);
+    const list = items(id);
+    const item = list[Math.max(0, Math.min(list.length - 1, index))];
+    if (id === "h") {
+      scroller.scrollTo({ left: item.offsetLeft - scroller.offsetLeft - scroller.clientLeft, behavior: "instant" });
+    } else {
+      scroller.scrollTo({ top: item.offsetTop - scroller.offsetTop - scroller.clientTop, behavior: "instant" });
+    }
+  }
+  function currentItem(id) {
+    const scroller = document.getElementById(id);
+    const size = id === "h" ? scroller.clientWidth : items(id)[0].offsetHeight;
+    const offset = id === "h" ? scroller.scrollLeft : scroller.scrollTop;
+    return Math.round(offset / size);
+  }
+  // Each item's ::scroll-marker background (carousel) or colour (list).
+  function markerColors(id) {
+    return items(id).map((item) => {
+      const style = getComputedStyle(item, "::scroll-marker");
+      return id === "h" ? style.backgroundColor : style.color;
+    });
+  }
+  function report() {
+    document.getElementById("state").textContent =
+      "h: " + JSON.stringify(markerColors("h")) + "\nv: " + JSON.stringify(markerColors("v"));
+  }
+  document.getElementById("h").addEventListener("scroll", () => requestAnimationFrame(report));
+  document.getElementById("v").addEventListener("scroll", () => requestAnimationFrame(report));
+  requestAnimationFrame(() => requestAnimationFrame(report));
+</script>
