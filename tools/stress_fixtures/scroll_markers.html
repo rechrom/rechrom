@@ -12,7 +12,34 @@
          ::scroll-marker background colour (getComputedStyle pseudo);
        - scroll: scrollToItem("h", 3) / scrollToItem("v", 4) scroll a
          scroller so that item is at its start (the marker for that item must
-         become red after the next frame), as do the buttons below. -->
+         become red after the next frame), as do the buttons below.
+     Activation (::scroll-marker clicks and keys). Markers are pseudo
+     elements, so a tap inventory may not list them: markerPoint(id, i)
+     returns the viewport point {x, y} of marker i's centre for an
+     Input.dispatchMouseEvent click, and expectedAfterClick(id, i) the
+     scroll offset that click must produce (scroll behaviour is auto, so the
+     offset is final after the next frame):
+       - click carousel marker i (markerPoint("h", i)): h.scrollLeft becomes
+         i * 400 (items are 400px wide, snap start), marker i turns red
+         (markerColors("h")[i] == "rgb(220, 20, 20)") and is focused;
+       - then ArrowRight / ArrowLeft (Input.dispatchKeyEvent, the marker
+         keeps focus) select the next / previous marker, wrapping, and scroll
+         to it: i=1 then ArrowRight gives scrollLeft 800;
+       - Enter or Space on a focused marker activates it like a click;
+       - click list marker j (markerPoint("v", j)): v.scrollTop becomes
+         min(j * 120, 400) (rows are 120px, 200px scrollport), row j's label
+         turns red;
+       - activation pins the clicked marker as selected until a scroll that
+         is not the activation's own (wheel, scrollTo) unpins it: clicking
+         row E (offset clamped to 400) selects row E.
+     scroll-target-group (CSSScrollTargetGroup, stable): the #toc anchors
+     are scroll markers of the #t scroller's sections; the anchor of the
+     section at the scroller's start is red (:target-current). Clicking an
+     anchor (anchorPoint(k), or tocAnchors()[k]) navigates to its fragment:
+     t.scrollTop becomes k * 150 (clamped to 450; the fragment scroll may
+     also move the viewport, so re-read anchorPoint afterwards) and
+     anchorColors()[k] is red after the next frame. state() returns every
+     offset and colour. -->
 <style>
   body { margin: 16px; font: 15px Arial, sans-serif; }
   * { caret-color: transparent; }
@@ -89,6 +116,28 @@
   }
   #v > .row::scroll-marker:target-current { color: rgb(220, 20, 20); font-weight: bold; }
 
+  #toc {
+    scroll-target-group: auto;
+    display: flex;
+    gap: 12px;
+    margin-top: 24px;
+  }
+  #toc a { color: #333; text-decoration: none; padding: 2px 6px; }
+  #toc a:target-current { color: rgb(220, 20, 20); font-weight: bold; }
+  #t {
+    width: 300px;
+    height: 150px;
+    overflow-y: auto;
+    border: 2px solid #644;
+    margin-top: 8px;
+  }
+  #t > section {
+    height: 150px;
+    padding: 8px;
+    box-sizing: border-box;
+    border-bottom: 1px solid #ccc;
+  }
+
   .controls { margin-top: 16px; }
   .spacer { height: 800px; }
 </style>
@@ -106,6 +155,18 @@
   <div class="row" data-label="Row C">Row C</div>
   <div class="row" data-label="Row D">Row D</div>
   <div class="row" data-label="Row E">Row E</div>
+</div>
+<nav id="toc">
+  <a href="#s1">One</a>
+  <a href="#s2">Two</a>
+  <a href="#s3">Three</a>
+  <a href="#s4">Four</a>
+</nav>
+<div id="t">
+  <section id="s1">Section one</section>
+  <section id="s2">Section two</section>
+  <section id="s3">Section three</section>
+  <section id="s4">Section four</section>
 </div>
 <div class="controls">
   <button id="h-next" onclick="scrollToItem('h', currentItem('h') + 1)">Carousel next</button>
@@ -142,11 +203,56 @@
       return id === "h" ? style.backgroundColor : style.color;
     });
   }
+  // The viewport centre of ::scroll-marker `index` of scroller `id`, from the
+  // fixed geometry above: the carousel group follows #h (8px gap), 20px dots
+  // 10px apart centred in its 404px width; the list group precedes #v (24px
+  // gap), 20px-tall block labels.
+  function markerPoint(id, index) {
+    const rect = document.getElementById(id).getBoundingClientRect();
+    if (id === "h") {
+      const count = items("h").length;
+      const start = (404 - (count * 20 + (count - 1) * 10)) / 2;
+      return { x: rect.left + start + index * 30 + 10, y: rect.bottom + 8 + 10 };
+    }
+    const groupTop = rect.top - 24 - 120;
+    return { x: rect.left + 20, y: groupTop + index * 20 + 10 };
+  }
+  // The scroll offset activating marker `index` of `id` must reach.
+  function expectedAfterClick(id, index) {
+    const scroller = document.getElementById(id);
+    if (id === "h") {
+      return { scrollLeft: Math.min(index * 400, scroller.scrollWidth - scroller.clientWidth) };
+    }
+    return { scrollTop: Math.min(index * 120, scroller.scrollHeight - scroller.clientHeight) };
+  }
+  function tocAnchors() {
+    return Array.from(document.querySelectorAll("#toc a"));
+  }
+  function anchorPoint(index) {
+    const rect = tocAnchors()[index].getBoundingClientRect();
+    return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+  }
+  // Each scroll-target-group anchor's colour (red is :target-current).
+  function anchorColors() {
+    return tocAnchors().map((anchor) => getComputedStyle(anchor).color);
+  }
+  function state() {
+    const h = document.getElementById("h");
+    const v = document.getElementById("v");
+    const t = document.getElementById("t");
+    const focused = document.activeElement;
+    return {
+      h: { scrollLeft: h.scrollLeft, markers: markerColors("h") },
+      v: { scrollTop: v.scrollTop, markers: markerColors("v") },
+      t: { scrollTop: t.scrollTop, anchors: anchorColors() },
+      focused: focused ? focused.id || focused.tagName : null,
+    };
+  }
   function report() {
-    document.getElementById("state").textContent =
-      "h: " + JSON.stringify(markerColors("h")) + "\nv: " + JSON.stringify(markerColors("v"));
+    document.getElementById("state").textContent = JSON.stringify(state(), null, 1);
   }
   document.getElementById("h").addEventListener("scroll", () => requestAnimationFrame(report));
   document.getElementById("v").addEventListener("scroll", () => requestAnimationFrame(report));
+  document.getElementById("t").addEventListener("scroll", () => requestAnimationFrame(report));
   requestAnimationFrame(() => requestAnimationFrame(report));
 </script>

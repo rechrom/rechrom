@@ -465,7 +465,7 @@ impl PageState {
                 // post-layout snapshot.
                 let mut owner = doc.document.borrow_mut();
                 let document = owner.GetDocumentMut();
-                if document.HasScrollMarkerGroups() {
+                if document.HasScrollMarkerGroupData() {
                     document.UpdateScrollMarkersAfterLayout();
                 }
             }
@@ -682,7 +682,7 @@ impl PageState {
     /// (LocalFrameView::RunSnapshotPostLayoutStateSteps, local_frame_view.cc:
     /// 2668-2700).
     pub(crate) fn UpdateFrameScrollMarkerSnapshots(&self, doc: &FrameDocument) -> bool {
-        if !doc.document.borrow().GetDocument().HasScrollMarkerGroups() {
+        if !doc.document.borrow().GetDocument().HasScrollMarkerGroupData() {
             return false;
         }
         let _trace = browser_tracing::span("lifecycle", "Page.UpdateScrollMarkerSnapshots");
@@ -719,6 +719,46 @@ impl PageState {
             re_run_lifecycles |= self.UpdateFrameScrollMarkerSnapshots(&doc);
         }
         re_run_lifecycles
+    }
+
+    /// LocalFrameView::ExecutePendingScrollMarkerSelectionUpdates (local_
+    /// frame_view.cc:2815,5648-5657) of every frame, after layout is clean:
+    /// each group whose selected marker changed scrolls it into view in the
+    /// group box's own scroller (ScrollMarkerPseudoElement::ScrollIntoView,
+    /// scroll_marker_pseudo_element.cc:166-217); the frame's scroll owner
+    /// routes each result. Returns whether an area moved.
+    pub(crate) fn ExecutePendingScrollMarkerSelectionUpdates(&self) -> bool {
+        let mut scrolled = false;
+        for frame in self.FrameTree().FramesInTreeOrder() {
+            let Some(doc) = frame.CurrentDocument() else {
+                continue;
+            };
+            if !frame.IsLocalRoot() && doc.view.ShouldSkipLifecycle(&doc) {
+                continue;
+            }
+            let updates = {
+                let mut owner = doc.document.borrow_mut();
+                let document = owner.GetDocumentMut();
+                if !document.HasPendingScrollMarkerSelectionUpdates() {
+                    continue;
+                }
+                document.TakePendingScrollMarkerSelectionUpdates()
+            };
+            for (group, marker, apply_snap_alignment) in updates {
+                let result = {
+                    let _document_lease = LeaseLayoutDocument(&doc.document);
+                    doc.layout
+                        .borrow_mut()
+                        .ScrollMut()
+                        .ScrollSelectedScrollMarkerIntoView(group, marker, apply_snap_alignment)
+                };
+                if let Some(result) = result {
+                    scrolled |= result.DidScroll();
+                    frame.ApplyNativeScrollResult(&doc, result);
+                }
+            }
+        }
+        scrolled
     }
 }
 

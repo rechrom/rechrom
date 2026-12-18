@@ -27,6 +27,32 @@ pub struct DOMScrollMarkerGroupState {
     pub invalidation: DOMScrollMarkerInvalidation,
 }
 
+/// The DOM side of one ::scroll-marker's activation, by node id
+/// (ScrollMarkerPseudoElement::DefaultEventHandler, scroll_marker_pseudo_
+/// element.cc:58-114; ScrollMarkerGroupPseudoElement::ActivateScrollMarker /
+/// ActivateNextScrollMarker / ActivatePrevScrollMarker,
+/// scroll_marker_group_pseudo_element.cc:82-143).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScrollMarkerActivationFacts {
+    /// The marker's ScrollMarkerGroupPseudoElement.
+    pub group_id: u64,
+    /// scroll_marker_group_->parentElement(): the scroller whose writing
+    /// direction maps the arrow keys.
+    pub group_parent_id: u64,
+    /// The group's UltimateOriginatingElement: the scroll container a marker
+    /// activation scrolls up to.
+    pub group_origin_id: u64,
+    /// The marker's UltimateOriginatingElement: its scroll target.
+    pub marker_origin_id: u64,
+    /// scroll_marker->parentElement(), whose style aligns the scroll
+    /// (CreateScrollIntoViewParamsForScrollMarkerTarget).
+    pub marker_parent_id: u64,
+    /// FindNextScrollMarker / FindPreviousScrollMarker of the group's
+    /// Selected() marker.
+    pub next_marker_id: Option<u64>,
+    pub previous_marker_id: Option<u64>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub(super) struct ScrollMarkerGroupData {
     // https://drafts.csswg.org/css-overflow-5/#scroll-marker-grouping: the
@@ -281,11 +307,18 @@ impl PersistentDocument {
             }
             self.UpdateSelectedScrollMarker(group);
         }
+        // HTMLAnchorElement::AttachLayoutTree / DetachLayoutTree's
+        // UpdateScrollTargetGroupMembership for the anchors this attach
+        // transaction reached (html_anchor_element.cc:614-622).
+        if !self.scroll_target_group_roots.is_empty() {
+            self.UpdateScrollTargetGroupMemberships();
+        }
     }
 
-    /// The ScrollMarkerGroupPseudoElements of this document, in arena order:
-    /// the PostLayoutSnapshotClients LocalFrame::UpdatePostLayoutSnapshotClients
-    /// visits for scroll markers.
+    /// The ScrollMarkerGroupData owners of this document, in arena order:
+    /// the ScrollMarkerGroupPseudoElements and the scroll-target-group scope
+    /// roots, the PostLayoutSnapshotClients LocalFrame::
+    /// UpdatePostLayoutSnapshotClients visits for scroll markers.
     pub fn ScrollMarkerGroupOwners(&self) -> Vec<usize> {
         let mut owners = self
             .generated_pseudo_facts
@@ -298,10 +331,177 @@ impl PersistentDocument {
                 )
             })
             .map(|(&group, _)| group)
+            .chain(self.scroll_target_group_roots.iter().copied())
             .filter(|&group| self.arena[group].scroll_marker_group_data.is_some())
             .collect::<Vec<_>>();
         owners.sort_unstable();
         owners
+    }
+
+    /// Whether any ScrollMarkerGroupData owner exists: a
+    /// ScrollMarkerGroupPseudoElement or a scroll-target-group scope root.
+    pub fn HasScrollMarkerGroupData(&self) -> bool {
+        self.HasScrollMarkerGroups() || !self.scroll_target_group_roots.is_empty()
+    }
+
+    /// The scroll-target-group scope tree's response to `element`'s new
+    /// ComputedStyle: an element whose style creates a scope becomes a scope
+    /// root with its Element::EnsureScrollTargetGroupData (element.cc:
+    /// 13930-13932); one that stops creating it loses the data
+    /// (Element::RemoveScrollTargetGroupData, element.cc:13934-13943:
+    /// ClearFocusGroup, the scroller subscriptions and the data). Anchors
+    /// move between scopes at the next UpdateScrollTargetGroupMemberships.
+    pub(super) fn UpdateScrollTargetGroupScope(&mut self, element: usize, creates_scope: bool) {
+        if creates_scope {
+            if self.scroll_target_group_roots.insert(element) {
+                self.EnsureScrollTargetGroupData(element);
+            }
+            return;
+        }
+        if !self.scroll_target_group_roots.remove(&element) {
+            return;
+        }
+        self.RemoveScrollTargetGroupData(element);
+    }
+
+    /// Element::RemoveScrollTargetGroupData (element.cc:13934-13943). The
+    /// selected anchor no longer matches :target-current once its container
+    /// data is gone (selector_checker.cc:2858-2899).
+    fn RemoveScrollTargetGroupData(&mut self, element: usize) {
+        let Some(data) = self.arena[element].scroll_marker_group_data.as_ref() else {
+            return;
+        };
+        let selected = data.selected;
+        let anchors = data.focus_group.clone();
+        self.ClearScrollMarkerFocusGroup(element);
+        for anchor in anchors {
+            self.scroll_target_group_anchor_targets.remove(&anchor);
+        }
+        self.arena[element].scroll_marker_group_data = None;
+        if let Some(selected) = selected {
+            self.ControlPseudoStateChanged(
+                selected,
+                crate::style_state::ControlPseudoState::TargetCurrent,
+            );
+        }
+    }
+
+    /// OrderedScope<HTMLAnchorElement>::CreatesScope (scroll_target_group_
+    /// scope.cc:77-82) over the element's ComputedStyle.
+    fn CreatesScrollTargetGroupScope(&self, element: usize) -> bool {
+        self.arena[element].node_type == DOMNodeType::kElement
+            && self
+                .ResolvedStyleFor(element)
+                .and_then(|style| style.ComputedStyle())
+                .is_some_and(|style| !style.ScrollTargetGroupNone())
+    }
+
+    /// HTMLAnchorElement::ResolveScrollTargetElement (html_anchor_element.
+    /// cc:707-716): the element Document::FindAnchor finds for the fragment
+    /// of the anchor's URL; None without a fragment identifier.
+    fn ResolveScrollTargetElement(&self, anchor: usize) -> Option<usize> {
+        let href = self.Node(anchor).FindAttribute("href")?;
+        let (_, fragment) = href.value.split_once('#')?;
+        self.FindFragmentAnchor(fragment)
+            .filter(|&target| self.arena[target].node_type == DOMNodeType::kElement)
+    }
+
+    /// OrderedScope<HTMLAnchorElement>::OnScopeCreated's traversal
+    /// (scroll_target_group_scope.cc:176-207): `root`'s descendants in
+    /// LayoutTreeBuilderTraversal order, skipping nested scope subtrees,
+    /// with HTMLAnchorElement::UpdateScrollTargetGroupMembership's checks
+    /// (html_anchor_element.cc:625-674) for each <a>: it has a LayoutObject
+    /// (a generated box) and a URL fragment naming an element. Returns
+    /// (anchor, its cached scroll target) in tree order.
+    fn CollectScrollTargetGroupAnchors(&self, root: usize) -> Vec<(usize, usize)> {
+        let mut anchors = Vec::new();
+        let mut stack = Vec::new();
+        let mut child = self.LayoutTreeBuilderFirstChild(root);
+        loop {
+            let Some(node) = child else {
+                match stack.pop() {
+                    Some(parent) => {
+                        child = self.LayoutTreeBuilderNextSibling(parent);
+                        continue;
+                    }
+                    None => break,
+                }
+            };
+            let descend = self.arena[node].node_type == DOMNodeType::kElement
+                && self.PseudoElementFacts(node).is_none()
+                && !self.CreatesScrollTargetGroupScope(node);
+            if descend {
+                if self.Node(node).IsHTMLElement("a")
+                    && self
+                        .ResolvedStyleFor(node)
+                        .is_some_and(|style| style.generates_box)
+                {
+                    if let Some(target) = self.ResolveScrollTargetElement(node) {
+                        anchors.push((node, target));
+                    }
+                }
+                if let Some(first) = self.LayoutTreeBuilderFirstChild(node) {
+                    stack.push(node);
+                    child = Some(first);
+                    continue;
+                }
+            }
+            child = self.LayoutTreeBuilderNextSibling(node);
+        }
+        anchors
+    }
+
+    /// The scroll-target-group scope tree after a layout-tree transaction:
+    /// each scope root's focus group is the anchors that
+    /// HTMLAnchorElement::UpdateScrollTargetGroupMembership attaches to it
+    /// (OrderedScope::AttachItem keeps tree order), an anchor that left
+    /// (ClearScrollTargetGroupMembership) is removed, and a scope whose
+    /// anchors changed chooses again at the next post-layout snapshot
+    /// (ScrollTargetGroupScopeTree::UpdateOutermostDirtyScope ->
+    /// UpdateItemsInScope -> UpdateSelectedScrollMarker, scroll_target_
+    /// group_scope.cc:160-174). A root that left the document drops its scope.
+    pub fn UpdateScrollTargetGroupMemberships(&mut self) {
+        let roots = self.scroll_target_group_roots.iter().copied().collect::<Vec<_>>();
+        for root in roots {
+            let connected = self.arena[root].node_type == DOMNodeType::kElement
+                && self.IsConnectedToDocument(root)
+                && self.CreatesScrollTargetGroupScope(root);
+            if !connected {
+                self.scroll_target_group_roots.remove(&root);
+                self.RemoveScrollTargetGroupData(root);
+                continue;
+            }
+            self.EnsureScrollTargetGroupData(root);
+            let anchors = self.CollectScrollTargetGroupAnchors(root);
+            let current = self.ScrollMarkers(root).to_vec();
+            let unchanged = current.len() == anchors.len()
+                && current.iter().zip(&anchors).all(|(&a, &(b, target))| {
+                    a == b && self.scroll_target_group_anchor_targets.get(&a) == Some(&target)
+                });
+            if unchanged {
+                continue;
+            }
+            for &anchor in &current {
+                if !anchors.iter().any(|&(kept, _)| kept == anchor) {
+                    self.RemoveFromScrollMarkerFocusGroup(root, anchor);
+                    self.scroll_target_group_anchor_targets.remove(&anchor);
+                    self.ControlPseudoStateChanged(
+                        anchor,
+                        crate::style_state::ControlPseudoState::TargetCurrent,
+                    );
+                }
+            }
+            // Re-attach in tree order: the focus group keeps its selection.
+            if let Some(data) = self.arena[root].scroll_marker_group_data.as_mut() {
+                data.focus_group.clear();
+                data.needs_scrollers_map_update = true;
+            }
+            for &(anchor, target) in &anchors {
+                self.AddToScrollMarkerFocusGroup(root, anchor);
+                self.scroll_target_group_anchor_targets.insert(anchor, target);
+            }
+            self.UpdateSelectedScrollMarker(root);
+        }
     }
 
     /// PaintLayerScrollableArea::UpdateScrollMarkers for every group after a
@@ -329,11 +529,40 @@ impl PersistentDocument {
         let Some(node) = self.FindNodeById(node_id) else {
             return false;
         };
+        // PaintLayerScrollableArea::UpdateScrollMarkers' second half
+        // (paint_layer_scrollable_area.cc:3666-3669): the scroll-target-group
+        // data subscribed to this area (ScrollMarkerGroupData::
+        // UpdateScrollableAreaSubscriptions, scroll_marker_group_data.cc:
+        // 623-652, subscribes each anchor target's containing scroll
+        // container). The DOM cannot name the containing scroll container,
+        // so every group with a target inside the moved scroller (or any
+        // group, for the viewport) chooses again.
+        let mut marked = false;
+        if !self.scroll_target_group_roots.is_empty() {
+            let is_viewport = self.arena[node].node_type == DOMNodeType::kDocument
+                || self.DocumentElement() == Some(node);
+            let roots = self.scroll_target_group_roots.iter().copied().collect::<Vec<_>>();
+            for root in roots {
+                let subscribed = is_viewport
+                    || self.ScrollMarkers(root).iter().any(|anchor| {
+                        self.scroll_target_group_anchor_targets
+                            .get(anchor)
+                            .is_some_and(|&target| {
+                                target != node && self.IsShadowIncludingInclusiveAncestor(node, target)
+                            })
+                    });
+                if subscribed {
+                    self.UpdateSelectedScrollMarker(root);
+                    marked = true;
+                }
+            }
+        }
         let Some(group) = self.ScrollMarkerGroupPseudoElement(node) else {
-            return false;
+            return marked;
         };
         let group_id = self.arena[group].id;
         self.UpdateScrollMarkers(group_id, scroller_has_layout_box, scroller_is_scroll_container)
+            || marked
     }
 
     /// ScrollableArea::DidCompositorScroll / SetScrollOffset's
@@ -402,7 +631,7 @@ impl PersistentDocument {
 
     /// ScrollTargetElement (scroll_marker_group_data.cc:23-34): a
     /// ::scroll-marker's ultimate originating element; an <a> scroll marker's
-    /// fragment target is not connected (scroll-target-group).
+    /// HTMLAnchorElement::ScrollTargetElement (its cached_scroll_target_).
     fn ScrollMarkerTargetElement(&self, marker: usize) -> Option<usize> {
         if self
             .PseudoElementFacts(marker)
@@ -415,7 +644,7 @@ impl PersistentDocument {
             return Some(origin);
         }
         if self.Node(marker).IsHTMLElement("a") {
-            return None;
+            return self.scroll_target_group_anchor_targets.get(&marker).copied();
         }
         Some(marker)
     }
@@ -707,9 +936,10 @@ impl PersistentDocument {
             self.RemoveFromScrollMarkerFocusGroup(group, marker);
         }
         if let Some(selected) = selected {
-            self.SetScrollMarkerSelected(selected, false);
+            self.SetScrollMarkerSelected(selected, false, true);
         }
         self.ClearScrollMarkerFocusGroup(group);
+        self.RemovePendingScrollMarkerSelectionUpdate(group);
     }
 
     /// ScrollMarkerPseudoElement::Dispose / RemovedFrom:
@@ -721,11 +951,14 @@ impl PersistentDocument {
     }
 
     /// ScrollMarkerPseudoElement::SetSelected (scroll_marker_pseudo_element.cc:
-    /// 127-133): the is_selected_ bit and PseudoStateChanged(kPseudoTargetCurrent).
-    /// The deferred scroll-into-view of the newly selected marker (lines
-    /// 148-163, LocalFrameView::AddPendingScrollMarkerSelectionUpdate) is not
-    /// translated.
-    fn SetScrollMarkerSelected(&mut self, marker: usize, value: bool) {
+    /// 127-164): the is_selected_ bit and PseudoStateChanged(kPseudoTargetCurrent);
+    /// a newly selected marker of a group queues its deferred scroll into
+    /// view (LocalFrameView::AddPendingScrollMarkerSelectionUpdate, lines
+    /// 148-163). The group's LayoutBox check is the executing frame view's:
+    /// a group without a scrolling box scrolls nothing. The tabs-mode
+    /// accessibility update (lines 134-147) is behind the experimental
+    /// CSSScrollMarkerGroupModes.
+    fn SetScrollMarkerSelected(&mut self, marker: usize, value: bool, apply_snap_alignment: bool) {
         if self.arena[marker].scroll_marker_is_selected == value {
             return;
         }
@@ -734,6 +967,176 @@ impl PersistentDocument {
             marker,
             crate::style_state::ControlPseudoState::TargetCurrent,
         );
+        if value {
+            if let Some(group) = self.arena[marker].scroll_marker_group_owner {
+                self.AddPendingScrollMarkerSelectionUpdate(group, apply_snap_alignment);
+            }
+        }
+    }
+
+    /// LocalFrameView::AddPendingScrollMarkerSelectionUpdate (local_frame_
+    /// view.cc:5630-5639): HeapHashMap::insert keeps an existing entry.
+    fn AddPendingScrollMarkerSelectionUpdate(&mut self, group: usize, apply_snap: bool) {
+        if !self
+            .pending_scroll_marker_selection_updates
+            .iter()
+            .any(|&(pending, _)| pending == group)
+        {
+            self.pending_scroll_marker_selection_updates
+                .push((group, apply_snap));
+        }
+    }
+
+    /// LocalFrameView::RemovePendingScrollMarkerSelectionUpdate (local_frame_
+    /// view.cc:5641-5646).
+    fn RemovePendingScrollMarkerSelectionUpdate(&mut self, group: usize) {
+        self.pending_scroll_marker_selection_updates
+            .retain(|&(pending, _)| pending != group);
+    }
+
+    /// Whether a ::scroll-marker-group waits for
+    /// ExecutePendingScrollMarkerSelectionUpdates.
+    pub fn HasPendingScrollMarkerSelectionUpdates(&self) -> bool {
+        !self.pending_scroll_marker_selection_updates.is_empty()
+    }
+
+    /// LocalFrameView::ExecutePendingScrollMarkerSelectionUpdates (local_
+    /// frame_view.cc:5648-5657) up to ScrollMarkerGroupPseudoElement::
+    /// ScrollSelectedIntoView (scroll_marker_group_pseudo_element.cc:233-237)
+    /// and ScrollMarkerPseudoElement::ScrollIntoView's DOM checks
+    /// (scroll_marker_pseudo_element.cc:166-172): takes the queue and returns
+    /// (group id, selected marker id, apply_snap_alignment) for each group
+    /// whose selected marker is still selected and in the group. Layout
+    /// performs the scroll in the group box's own ScrollableArea.
+    pub fn TakePendingScrollMarkerSelectionUpdates(&mut self) -> Vec<(u64, u64, bool)> {
+        let updates = std::mem::take(&mut self.pending_scroll_marker_selection_updates);
+        updates
+            .into_iter()
+            .filter_map(|(group, apply_snap)| {
+                let selected = self.arena[group].scroll_marker_group_data.as_ref()?.selected?;
+                let in_group = self.arena[selected].scroll_marker_is_selected
+                    && self.arena[selected].scroll_marker_group_owner == Some(group);
+                in_group.then(|| (self.arena[group].id, self.arena[selected].id, apply_snap))
+            })
+            .collect()
+    }
+
+    /// ScrollMarkerGroupData::FindNextScrollMarker /
+    /// FindPreviousScrollMarker (scroll_marker_group_data.cc:661-674): the
+    /// marker after (or before) `current` in the focus group, wrapping.
+    fn FindAdjacentScrollMarker(&self, owner: usize, current: Option<usize>, next: bool) -> Option<usize> {
+        let markers = self.ScrollMarkers(owner);
+        let current = current?;
+        let index = markers.iter().position(|&marker| marker == current)?;
+        let last = markers.len() - 1;
+        Some(if next {
+            markers[if index == last { 0 } else { index + 1 }]
+        } else {
+            markers[if index == 0 { last } else { index - 1 }]
+        })
+    }
+
+    /// What ScrollMarkerPseudoElement::DefaultEventHandler
+    /// (scroll_marker_pseudo_element.cc:58-114) and ScrollMarkerGroup
+    /// PseudoElement::ActivateScrollMarker (scroll_marker_group_pseudo_
+    /// element.cc:82-143) read from the DOM for the ::scroll-marker
+    /// `marker_id`: None unless it is a ::scroll-marker in a group whose
+    /// parentElement exists (`scroll_marker_group_ && scroll_marker_group_->
+    /// parentElement()`).
+    pub fn ScrollMarkerActivationFacts(&self, marker_id: u64) -> Option<ScrollMarkerActivationFacts> {
+        let marker = self.FindNodeById(marker_id)?;
+        let facts = self.PseudoElementFacts(marker)?;
+        if facts.pseudo_id != PseudoId::kPseudoIdScrollMarker {
+            return None;
+        }
+        let group = self.arena[marker].scroll_marker_group_owner?;
+        let group_facts = self.PseudoElementFacts(group)?;
+        let group_parent = self.Node(group).Parent()?;
+        let selected = self.SelectedScrollMarker(group);
+        let id = |node: usize| self.arena[node].id;
+        Some(ScrollMarkerActivationFacts {
+            group_id: id(group),
+            group_parent_id: id(group_parent),
+            group_origin_id: id(group_facts.originating_element),
+            marker_origin_id: id(facts.originating_element),
+            marker_parent_id: id(self.Node(marker).Parent()?),
+            next_marker_id: self
+                .FindAdjacentScrollMarker(group, selected, true)
+                .map(id),
+            previous_marker_id: self
+                .FindAdjacentScrollMarker(group, selected, false)
+                .map(id),
+        })
+    }
+
+    /// ScrollMarkerGroupPseudoElement::ActivateScrollMarker's selection
+    /// (scroll_marker_group_pseudo_element.cc:127-131): nothing once the
+    /// focus change disconnected the group, the marker or its parent;
+    /// otherwise SetSelected -> ScrollMarkerGroupData::
+    /// MaybeSetPendingSelectedMarker (cc:145-150). The ApplyPendingScrollMarker
+    /// at the next post-layout snapshot selects it. Returns whether the marker
+    /// was still connected to its group.
+    pub fn SelectActivatedScrollMarker(
+        &mut self,
+        group_id: u64,
+        marker_id: u64,
+        apply_snap_alignment: bool,
+    ) -> bool {
+        let (Some(group), Some(marker)) = (self.FindNodeById(group_id), self.FindNodeById(marker_id))
+        else {
+            return false;
+        };
+        if self.arena[marker].scroll_marker_group_owner != Some(group)
+            || self.Node(group).Parent().is_none()
+            || self.Node(marker).Parent().is_none()
+        {
+            return false;
+        }
+        let Some(data) = self.arena[group].scroll_marker_group_data.as_mut() else {
+            return false;
+        };
+        data.MaybeSetPendingSelectedMarker(Some(marker), apply_snap_alignment);
+        true
+    }
+
+    /// scroll_into_view_util::PerformBubblingScrollIntoViewWithResult's pin
+    /// for the group scroller a targeted scroll reaches (scroll_into_view_
+    /// util.cc:356-375): FindScrollMarkerForTargetedScroll (cc:48-160) of the
+    /// scrolled target element in that scroller's group, then
+    /// PinSelectedMarker of the marker found, or UnPinSelectedMarker. The
+    /// target here is the activated marker's originating element, whose own
+    /// ::scroll-marker in the group is the first match (cc:59-65); the
+    /// pre-order search for an earlier marker and the ::column check
+    /// (cc:67-160) serve targets without their own marker, which a marker
+    /// activation never scrolls to.
+    pub fn PinScrollMarkerForTargetedScroll(&mut self, group_id: u64, target_id: u64) {
+        let (Some(group), Some(target)) = (self.FindNodeById(group_id), self.FindNodeById(target_id))
+        else {
+            return;
+        };
+        if self.arena[group].scroll_marker_group_data.is_none() {
+            return;
+        }
+        let marker = if self
+            .PseudoElementFacts(target)
+            .is_some_and(|facts| facts.pseudo_id == PseudoId::kPseudoIdScrollMarker)
+        {
+            Some(target)
+        } else {
+            self.GeneratedPseudoElement(target, PseudoId::kPseudoIdScrollMarker)
+        }
+        .filter(|&marker| self.arena[marker].scroll_marker_group_owner == Some(group));
+        let data = self.arena[group]
+            .scroll_marker_group_data
+            .as_mut()
+            .expect("checked above");
+        match marker {
+            Some(marker) => {
+                data.SetPendingSelectedMarker(Some(marker), true);
+                data.selected_is_pinned = true;
+            }
+            None => data.selected_is_pinned = false,
+        }
     }
 
     // ScrollMarkerGroupPseudoElement::SetSelected, cc:146-150, delegates to
@@ -889,7 +1292,7 @@ impl PersistentDocument {
         let old = data.selected;
         let new = data.pending_selected.take();
         data.selected = new;
-        data.apply_snap_alignment = false;
+        let apply_snap_alignment = std::mem::take(&mut data.apply_snap_alignment);
         let focus_group = data.focus_group.clone();
         use crate::style_state::ControlPseudoState;
         let is_pseudo_marker = |document: &Self, marker: usize| {
@@ -899,14 +1302,14 @@ impl PersistentDocument {
         };
         if let Some(old) = old {
             if is_pseudo_marker(self, old) {
-                self.SetScrollMarkerSelected(old, false);
+                self.SetScrollMarkerSelected(old, false, true);
             } else if self.Node(old).IsHTMLElement("a") {
                 self.ControlPseudoStateChanged(old, ControlPseudoState::TargetCurrent);
             }
         }
         if let Some(new) = new {
             if is_pseudo_marker(self, new) {
-                self.SetScrollMarkerSelected(new, true);
+                self.SetScrollMarkerSelected(new, true, apply_snap_alignment);
             } else if self.Node(new).IsHTMLElement("a") {
                 self.ControlPseudoStateChanged(new, ControlPseudoState::TargetCurrent);
             }

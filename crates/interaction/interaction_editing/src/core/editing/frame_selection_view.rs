@@ -91,6 +91,26 @@ impl FrameHostRef {
         AssertNoFrameViewOpen("FrameHost::DidScroll");
         self.host.DidScroll(self.frame, result)
     }
+    /// ScrollMarkerGroupPseudoElement::ActivateScrollMarker's
+    /// ScrollIntoViewNoVisualUpdate (scroll_marker_group_pseudo_element.cc:
+    /// 96-104, element.cc:2321-2361): the ::scroll-marker's originating
+    /// element `target` is scrolled into view up to the scroll container
+    /// `container` (the group's ultimate originating element), including
+    /// that container's own area when `include_self`; the frame's scroll
+    /// owner routes the result. Nothing without a LayoutObject.
+    pub fn ScrollMarkerTargetIntoView(&self, target: u64, container: u64, include_self: bool) {
+        let result = self
+            .MutateLayout(|layout| {
+                layout
+                    .ScrollMut()
+                    .NativeScrollSource(target)
+                    .map(|mut source| source.ScrollMarkerTargetIntoView(container, include_self))
+            })
+            .flatten();
+        if let Some(result) = result {
+            self.DidScroll(result);
+        }
+    }
     /// StyleEngine's mutation door for the frame.
     pub fn ApplyStyle(
         &self,

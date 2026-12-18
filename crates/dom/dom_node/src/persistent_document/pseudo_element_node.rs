@@ -366,6 +366,12 @@ impl PersistentDocument {
             PseudoId::kPseudoIdScrollMarkerGroupAfter,
             style.scroll_marker_group_after.as_ref(),
         );
+        // The scroll-target-group scope tree follows the element's new
+        // ComputedStyle (OrderedScope<HTMLAnchorElement>::CreatesScope).
+        let creates_scope = style
+            .ComputedStyle()
+            .is_some_and(|computed| !computed.ScrollTargetGroupNone());
+        self.UpdateScrollTargetGroupScope(parent, creates_scope);
     }
 
     /// Whether any ScrollMarkerGroupPseudoElement exists in this document

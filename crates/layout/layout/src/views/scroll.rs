@@ -189,6 +189,22 @@ impl<'a> ScrollQueries<&'a mut LayoutEngine> {
         engine.engine.SetScrollOffset(node_id, offset, scroll_type)
     }
 
+    /// ScrollMarkerPseudoElement::ScrollIntoView of the ::scroll-marker
+    /// `marker_id` in the ::scroll-marker-group box `group_id`'s own
+    /// ScrollableArea (LocalFrameView::ExecutePendingScrollMarkerSelectionUpdates).
+    #[inline]
+    pub fn ScrollSelectedScrollMarkerIntoView(
+        self,
+        group_id: u64,
+        marker_id: u64,
+        apply_snap_alignment: bool,
+    ) -> Option<layout_base::engine::scroll::scroll_source::NativeScrollResult> {
+        let ScrollQueries { engine } = self;
+        engine
+            .engine
+            .ScrollSelectedScrollMarkerIntoView(group_id, marker_id, apply_snap_alignment)
+    }
+
     #[inline]
     pub fn TakeNativeScrollbarActivities(self) -> Vec<NativeScrollbarActivity> {
         let ScrollQueries { engine } = self;

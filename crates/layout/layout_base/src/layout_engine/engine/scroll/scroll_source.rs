@@ -238,6 +238,107 @@ impl LayoutEngine {
             y: f64::from(offset.y()),
         })
     }
+
+    /// ScrollMarkerPseudoElement::ScrollIntoView (scroll_marker_pseudo_
+    /// element.cc:166-217), run by LocalFrameView::
+    /// ExecutePendingScrollMarkerSelectionUpdates for a group whose selected
+    /// marker changed: the ::scroll-marker `marker_id`'s own box
+    /// (AbsoluteBoundingBoxRectHandlingEmptyInline, expanded by its
+    /// scroll-margin) is brought into view in the ScrollableArea of the
+    /// ::scroll-marker-group box `group_id` alone, at the nearest edge, or at
+    /// the marker's scroll-snap-align when `apply_snap_alignment` and the
+    /// group is a snap container on that axis; with the group's
+    /// scroll-behavior. None when either has no box or the group box does
+    /// not scroll.
+    pub fn ScrollSelectedScrollMarkerIntoView(
+        &mut self,
+        group_id: u64,
+        marker_id: u64,
+        apply_snap_alignment: bool,
+    ) -> Option<NativeScrollResult> {
+        use layout_style::style::scroll_snap_data::cc::{SnapAlignment, SnapAxis};
+        let tree = self.GetLayoutTree()?;
+        let _scope = self.NativeScrollPassScope();
+        let group_object = tree.GetLayoutObjectForNode(group_id)?;
+        let group_box = unsafe {
+            foundation::DynamicTo::<LayoutBox>(group_object as *const LayoutObject).as_ref()
+        }?;
+        if group_box.GetScrollableArea().is_null() {
+            return None;
+        }
+        let marker_object = tree.GetLayoutObjectForNode(marker_id)?;
+        let rect = marker_object.AbsoluteBoundingBoxRectHandlingEmptyInlineDefault();
+        let marker_style = marker_object.StyleRef();
+        let margin = marker_style.ScrollMarginStrut();
+        let mut align_x = ScrollAlignment::ToEdgeIfNeeded();
+        let mut align_y = ScrollAlignment::ToEdgeIfNeeded();
+        let group_style = group_box.StyleRef();
+        let group_snap_type = *group_style.GetScrollSnapType();
+        if apply_snap_alignment && !group_snap_type.is_none {
+            let marker_snap_align = marker_style.GetScrollSnapAlign();
+            let horizontal = group_style.IsHorizontalWritingMode();
+            // ShouldSnapToAreaHorizontally / ShouldSnapToAreaVertically
+            // (scroll_marker_pseudo_element.cc:34-56): both read the area's
+            // inline alignment.
+            let area_snaps = marker_snap_align.alignment_inline != SnapAlignment::kNone;
+            let snaps_x = area_snaps
+                && match group_snap_type.axis {
+                    SnapAxis::kBoth | SnapAxis::kX => true,
+                    SnapAxis::kInline => horizontal,
+                    SnapAxis::kBlock => !horizontal,
+                    _ => false,
+                };
+            let snaps_y = area_snaps
+                && match group_snap_type.axis {
+                    SnapAxis::kBoth | SnapAxis::kY => true,
+                    SnapAxis::kBlock => horizontal,
+                    SnapAxis::kInline => !horizontal,
+                    _ => false,
+                };
+            // scroll_into_view_util::PhysicalAlignmentFromSnapAlignStyle
+            // (scroll_into_view_util.cc:908-916): the marker's own
+            // scroll-snap-align through SnapAlignmentToV8ScrollLogicalPosition
+            // (none is nearest) and ResolveToPhysicalAlignment.
+            let position = |alignment: SnapAlignment| match alignment {
+                SnapAlignment::kNone => ScrollLogicalPosition::Nearest,
+                SnapAlignment::kStart => ScrollLogicalPosition::Start,
+                SnapAlignment::kEnd => ScrollLogicalPosition::End,
+                SnapAlignment::kCenter => ScrollLogicalPosition::Center,
+            };
+            let writing = marker_style.GetWritingDirection();
+            let directions = [
+                writing.InlineStart(),
+                writing.InlineEnd(),
+                writing.BlockStart(),
+                writing.BlockEnd(),
+            ];
+            let physical = |horizontal_axis: bool| {
+                ResolveToPhysicalAlignment(
+                    position(marker_snap_align.alignment_inline),
+                    position(marker_snap_align.alignment_block),
+                    horizontal_axis,
+                    marker_style.IsHorizontalWritingMode(),
+                    directions,
+                )
+            };
+            if snaps_x {
+                align_x = physical(true);
+            }
+            if snaps_y {
+                align_y = physical(false);
+            }
+        }
+        let params = ScrollIntoViewParams {
+            align_x,
+            align_y,
+            behavior: group_style.GetScrollBehavior(),
+            // is_for_scroll_sequence = true so the requested behavior is used
+            // (scroll_marker_pseudo_element.cc:207-213).
+            is_for_scroll_sequence: true,
+            ..ScrollIntoViewParams::default()
+        };
+        Some(group_box.ScrollIntoOwnArea(rect, margin, params))
+    }
 }
 
 pub struct NativeScrollSource<'a> {
@@ -787,6 +888,49 @@ impl NativeScrollSource<'_> {
             ..ScrollIntoViewParams::default()
         };
         self.ScrollElementBoundingBoxToVisible(params)
+    }
+    /// ScrollMarkerGroupPseudoElement::ActivateScrollMarker's scroll
+    /// (scroll_marker_group_pseudo_element.cc:96-104): this source is the
+    /// ::scroll-marker's ultimate originating element (Element::
+    /// ScrollIntoViewNoVisualUpdate of a PseudoElement targets its
+    /// originating element's LayoutObject, and the marker's
+    /// AbsoluteBoundingBoxRectForScrollIntoView is that element's box,
+    /// element.cc:2321-2361, layout_object.cc:2184-2222), aligned by
+    /// CreateScrollIntoViewParamsForScrollMarkerTarget (its scroll-snap-align,
+    /// none taken as start; behavior auto, scroll_marker_group_pseudo_
+    /// element.cc:17-45), bubbling up to the scroll container `container_id`
+    /// names (the group's ultimate originating element) and including that
+    /// box itself when `include_self`.
+    pub fn ScrollMarkerTargetIntoView(
+        &mut self,
+        container_id: u64,
+        include_self: bool,
+    ) -> NativeScrollResult {
+        let object = unsafe { &*self.object };
+        let style = object.StyleRef();
+        let mut params = ScrollIntoViewParams {
+            align_x: ScrollMarkerTargetAlignment(style, true),
+            align_y: ScrollMarkerTargetAlignment(style, false),
+            include_self,
+            ..ScrollIntoViewParams::default()
+        };
+        let container = self
+            ._engine
+            .GetLayoutTree()
+            .and_then(|tree| tree.GetLayoutObjectForNode(container_id))
+            .map_or(std::ptr::null(), |container| container as *const LayoutObject);
+        let bounds = object.AbsoluteBoundingBoxRectForScrollIntoView();
+        let margin = style.ScrollMarginStrut();
+        let Some(box_) = self.Box() else {
+            return NativeScrollResult::default();
+        };
+        // ScrollRectToVisible, scroll_into_view_util.cc:578-599.
+        params.is_for_scroll_sequence |= params.scroll_type
+            == layout_style::style::scroll_enums::mojom::blink::ScrollType::kProgrammatic;
+        if self.object != box_ as *const LayoutBox as *mut LayoutObject {
+            params.include_self = true;
+        }
+        box_.ScrollRectToVisibleInContainer(bounds, params, margin, container)
     }
     /// Element::scrollIntoViewIfNeeded (element.cc:2363-2385): both axes
     /// CenterIfNeeded, or ToEdgeIfNeeded, over BoundingBoxForScrollIntoView.

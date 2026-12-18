@@ -465,6 +465,12 @@ impl Page {
             self.state.UpdateStyleAndLayoutRecursive(LayoutUpdateKind::Paint)?;
             paint_clean = self.FramesPaintClean();
         }
+        // The post-layout steps' ExecutePendingScrollMarkerSelectionUpdates
+        // (local_frame_view.cc:2815): a newly selected ::scroll-marker
+        // scrolls into view in its group's own scroller.
+        if self.state.ExecutePendingScrollMarkerSelectionUpdates() {
+            paint_clean = self.FramesPaintClean();
+        }
         // Every update runs the post-layout IntersectionObserver step, a
         // clean one included (a scroll moves content-visibility: auto
         // subtrees across the viewport margin).
