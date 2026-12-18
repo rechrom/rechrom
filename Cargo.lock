@@ -2265,6 +2265,10 @@ version = "0.0.1"
 [[package]]
 name = "indexed_db"
 version = "0.0.1"
+dependencies = [
+ "crc32fast",
+ "sha2",
+]
 
 [[package]]
 name = "indexmap"
