@@ -2266,7 +2266,7 @@ version = "0.0.1"
 name = "indexed_db"
 version = "0.0.1"
 dependencies = [
- "crc32fast",
+ "record_log",
  "sha2",
 ]
 
@@ -3113,6 +3113,7 @@ dependencies = [
  "icu",
  "navigation_history",
  "percent-encoding",
+ "record_log",
  "rustls",
  "rustls-rustcrypto",
  "tokio",
@@ -4424,6 +4425,13 @@ dependencies = [
  "winit",
  "x11-dl",
  "x11rb",
+]
+
+[[package]]
+name = "record_log"
+version = "0.0.1"
+dependencies = [
+ "crc32fast",
 ]
 
 [[package]]
