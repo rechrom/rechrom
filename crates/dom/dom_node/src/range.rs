@@ -166,7 +166,10 @@ impl PersistentDocument {
                 .Children()
                 .iter()
                 .position(|&node| node == child)
-                .unwrap();
+                // Node::NodeIndex counts previous siblings; a pseudo element
+                // (::scroll-marker, ::before ...) has a parent but no siblings,
+                // so it sits at index 0 (node.cc NodeIndex).
+                .unwrap_or(0);
             return Some(if a.Offset(self) <= index {
                 Ordering::Less
             } else {
@@ -180,7 +183,10 @@ impl PersistentDocument {
                 .Children()
                 .iter()
                 .position(|&node| node == child)
-                .unwrap();
+                // Node::NodeIndex counts previous siblings; a pseudo element
+                // (::scroll-marker, ::before ...) has a parent but no siblings,
+                // so it sits at index 0 (node.cc NodeIndex).
+                .unwrap_or(0);
             return Some(if index < b.Offset(self) {
                 Ordering::Less
             } else {
@@ -198,7 +204,8 @@ impl PersistentDocument {
             children
                 .iter()
                 .position(|&candidate| candidate == node)
-                .unwrap()
+                // Node::NodeIndex: a pseudo element has no siblings (index 0).
+                .unwrap_or(0)
         };
         Some(index(a_path[a_depth - 1]).cmp(&index(b_path[b_depth - 1])))
     }
@@ -376,7 +383,8 @@ impl PersistentDocument {
             .Children()
             .iter()
             .position(|&child| child == node)
-            .unwrap()
+            // Node::NodeIndex: a pseudo element has no siblings (index 0).
+            .unwrap_or(0)
     }
 
     fn RangeNextSibling(&self, node: usize) -> Option<usize> {

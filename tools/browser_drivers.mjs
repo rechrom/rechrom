@@ -116,6 +116,9 @@ export class RechromDriver {
       "--force-device-scale-factor", "1", "--devtools-port", "0", "--force-prefers-reduced-motion",
       // Same as Edge: instant user scrolls (Settings::ScrollAnimatorEnabled).
       "--disable-smooth-scrolling",
+      // Caller-supplied switches (e.g. `--user-data-dir=DIR` for a
+      // persistent profile).
+      ...(this.options.extraArgs || []),
     ], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, TEMP: scratch, TMP: scratch } });
     this.proc.stderr.pipe(this.stderr);
     this.base = await new Promise((resolve, reject) => {
