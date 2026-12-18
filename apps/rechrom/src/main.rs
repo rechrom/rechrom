@@ -61,7 +61,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     };
     profile::InitializeStorage(&options);
-    app::run(options)
+    let result = app::run(options);
+    profile::ShutdownStorage();
+    result
 }
 
 mod window_surface;

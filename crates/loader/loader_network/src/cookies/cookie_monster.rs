@@ -1,13 +1,16 @@
-//! net/cookies/cookie_monster.cc: the in-memory cookie store. Cookies are
-//! kept per key (the eTLD+1 of their domain); every access runs on the
+//! net/cookies/cookie_monster.cc: the cookie store. Cookies are kept in
+//! memory per key (the eTLD+1 of their domain); every access runs on the
 //! caller's thread under the store's lock (the network service's cookie
 //! sequence), so the HTTP transport's tasks and the Document's
-//! RestrictedCookieManager see each other's writes immediately.
+//! RestrictedCookieManager see each other's writes immediately. With a
+//! PersistentCookieStore its persistent cookies are loaded on first use
+//! and every change to one is handed to the store (sync_to_store).
 
 use super::canonical_cookie::CanonicalCookie;
 use super::cookie_util;
+use super::persistent_cookie_store::PersistentCookieStore;
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use url::Url;
 
 /// cookie_options.h SameSiteCookieContext::ContextType, in Chromium's order.
@@ -53,6 +56,10 @@ const kDomainPurgeCookies: usize = 30;
 const kMaxCookies: usize = 3300;
 const kPurgeCookies: usize = 300;
 
+/// cookie_monster.cc:257 kDefaultAccessUpdateThresholdSeconds: an access
+/// time is not updated again within this many microseconds.
+const kDefaultAccessUpdateThreshold: i64 = 60 * cookie_util::kMicrosecondsPerSecond;
+
 /// cookie_monster.cc:706-708 GetDefaultCookieableSchemes.
 const kDefaultCookieableSchemes: [&str; 4] = ["http", "https", "ws", "wss"];
 
@@ -66,12 +73,18 @@ struct CookieMonsterState {
     /// The store's change version: services/network's shared-memory cookie
     /// version a CookieJar compares to reuse its last answer.
     version: u64,
+    /// CookieMonster::initialized_ / finished_fetching_all_cookies_: the
+    /// persistent store's cookies were loaded.
+    initialized: bool,
 }
 
 /// net::CookieMonster.
 #[derive(Default)]
 pub struct CookieMonster {
     state: Mutex<CookieMonsterState>,
+    /// CookieMonster::store_: the profile's persistent cookie store, None
+    /// for an in-memory (off-the-record) store.
+    store: Option<Arc<PersistentCookieStore>>,
 }
 
 impl std::fmt::Debug for CookieMonster {
@@ -81,12 +94,82 @@ impl std::fmt::Debug for CookieMonster {
 }
 
 impl CookieMonster {
+    /// An in-memory cookie store (CookieMonster(nullptr, ...)).
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// cookie_monster.cc:474-503: a cookie store over `store`, loaded on
+    /// its first use.
+    pub fn WithStore(store: Arc<PersistentCookieStore>) -> Self {
+        Self {
+            state: Mutex::default(),
+            store: Some(store),
+        }
+    }
+
+    /// The cookie map, loaded from the persistent store first if this is
+    /// the store's first use: DoCookieCallback's
+    /// FetchAllCookiesIfNecessary (cookie_monster.cc:2899-2930, 1000-1019)
+    /// queues every operation until OnLoaded (1021-1045) has run
+    /// StoreLoadedCookies; here the load runs under the store's lock, so
+    /// every operation waits for it the same way.
     fn Lock(&self) -> std::sync::MutexGuard<'_, CookieMonsterState> {
-        self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !state.initialized {
+            // MarkCookieStoreAsInitialized.
+            state.initialized = true;
+            if let Some(store) = &self.store {
+                let cookies = store.Load();
+                Self::StoreLoadedCookies(&mut state, cookies);
+            }
+        }
+        state
+    }
+
+    /// cookie_monster.cc:1071-1134 StoreLoadedCookies: insert the loaded
+    /// cookies without syncing them back to the store. The store keeps one
+    /// row per StrictlyUniqueKey and drops expired cookies itself, so
+    /// EnsureCookiesMapIsValid's duplicate trimming has nothing to do; its
+    /// rows were written from cookies CanonicalCookie::Create accepted, so
+    /// none holds a control character.
+    fn StoreLoadedCookies(state: &mut CookieMonsterState, cookies: Vec<CanonicalCookie>) {
+        for cookie in cookies {
+            state.last_time_seen = state.last_time_seen.max(cookie.CreationDate());
+            state.cookies.entry(Self::GetKey(cookie.Domain())).or_default().push(cookie);
+        }
+    }
+
+    /// cookie_monster.cc:1723-1726 ShouldUpdatePersistentStore
+    /// (persist_session_cookies_ is never set).
+    fn ShouldUpdatePersistentStore(&self, cc: &CanonicalCookie) -> Option<&PersistentCookieStore> {
+        self.store.as_deref().filter(|_| cc.IsPersistent())
+    }
+
+    /// InternalDeleteCookie's store half (cookie_monster.cc:1984-1987,
+    /// sync_to_store): every deletion below syncs.
+    fn SyncDeletedCookie(&self, cc: &CanonicalCookie) {
+        if let Some(store) = self.ShouldUpdatePersistentStore(cc) {
+            store.DeleteCookie(cc);
+        }
+    }
+
+    /// cookie_monster.cc:513-522 FlushStore: commit the persistent store's
+    /// queued changes (NetworkContext / CookieManager::FlushCookieStore,
+    /// and the profile's shutdown).
+    pub fn FlushStore(&self) {
+        if let Some(store) = &self.store {
+            if self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).initialized {
+                store.Flush();
+            }
+        }
+    }
+
+    /// cookie_monster.cc:524-529 SetForceKeepSessionState.
+    pub fn SetForceKeepSessionState(&self) {
+        if let Some(store) = &self.store {
+            store.SetForceKeepSessionState();
+        }
     }
 
     /// cookie_monster.cc:2641-2649 GetKey.
@@ -139,16 +222,30 @@ impl CookieMonster {
         let mut deleted = false;
         let mut included = Vec::new();
         if let Some(cookies) = state.cookies.get_mut(&key) {
-            // Expired cookies are deleted as they are found.
+            // Expired cookies are deleted as they are found
+            // (cookie_monster.cc:1312-1325, DELETE_COOKIE_EXPIRED).
             let before = cookies.len();
-            cookies.retain(|cookie| !cookie.IsExpired(current));
+            cookies.retain(|cookie| {
+                let expired = cookie.IsExpired(current);
+                if expired {
+                    self.SyncDeletedCookie(cookie);
+                }
+                !expired
+            });
             deleted = cookies.len() != before;
             for cookie in cookies.iter_mut() {
                 if !cookie.IncludeForRequestURL(url, options) {
                     continue;
                 }
-                // InternalUpdateCookieAccessTime (cookie_monster.cc:1940-1957).
-                cookie.SetLastAccessDate(current);
+                // InternalUpdateCookieAccessTime (cookie_monster.cc:1940-1957):
+                // a cookie accessed recently is not updated again, which
+                // keeps page loads from filling the store's batches.
+                if current - cookie.LastAccessDate() >= kDefaultAccessUpdateThreshold {
+                    cookie.SetLastAccessDate(current);
+                    if let Some(store) = self.ShouldUpdatePersistentStore(cookie) {
+                        store.UpdateCookieAccessTime(cookie);
+                    }
+                }
                 included.push(cookie.clone());
             }
             if cookies.is_empty() {
@@ -206,17 +303,25 @@ impl CookieMonster {
                 cc.SetCreationDate(cookies[index].CreationDate());
             }
             if include {
-                cookies.remove(index);
+                // InternalDeleteCookie(deletion_candidate_it, true, ...)
+                // (cookie_monster.cc:1598-1600).
+                let removed = cookies.remove(index);
+                self.SyncDeletedCookie(&removed);
                 changed = true;
             }
         }
         if include {
             // Setting an expired cookie only deletes the equivalent one.
             if !already_expired {
+                // InternalInsertCookie(..., sync_to_store=true)
+                // (cookie_monster.cc:1653-1656).
+                if let Some(store) = self.ShouldUpdatePersistentStore(&cc) {
+                    store.AddCookie(&cc);
+                }
                 cookies.push(cc);
                 changed = true;
             }
-            Self::GarbageCollect(&mut state, creation_date, &key);
+            self.GarbageCollect(&mut state, creation_date, &key);
         }
         if state.cookies.get(&key).is_some_and(|cookies| cookies.is_empty()) {
             state.cookies.remove(&key);
@@ -230,14 +335,23 @@ impl CookieMonster {
     /// cookie_monster.cc:2081-2260 GarbageCollect, without priority quotas:
     /// expired cookies of `key` go first; a key over kDomainMaxCookies, then
     /// the store over kMaxCookies, loses its least recently accessed cookies
-    /// (non-Secure before Secure) down to the purge target.
-    fn GarbageCollect(state: &mut CookieMonsterState, current: i64, key: &str) {
+    /// (non-Secure before Secure) down to the purge target. Every deletion
+    /// syncs to the persistent store.
+    fn GarbageCollect(&self, state: &mut CookieMonsterState, current: i64, key: &str) {
         if let Some(cookies) = state.cookies.get_mut(key) {
-            cookies.retain(|cookie| !cookie.IsExpired(current));
+            cookies.retain(|cookie| {
+                let expired = cookie.IsExpired(current);
+                if expired {
+                    self.SyncDeletedCookie(cookie);
+                }
+                !expired
+            });
             if cookies.len() > kDomainMaxCookies {
                 let purge = cookies.len() - (kDomainMaxCookies - kDomainPurgeCookies);
                 cookies.sort_by_key(|cookie| (cookie.SecureAttribute(), cookie.LastAccessDate()));
-                cookies.drain(..purge);
+                for cookie in cookies.drain(..purge) {
+                    self.SyncDeletedCookie(&cookie);
+                }
             }
         }
         let total: usize = state.cookies.values().map(Vec::len).sum();
@@ -258,7 +372,8 @@ impl CookieMonster {
                 indices.sort_unstable_by(|a, b| b.cmp(a));
                 if let Some(cookies) = state.cookies.get_mut(&key) {
                     for index in indices {
-                        cookies.remove(index);
+                        let removed = cookies.remove(index);
+                        self.SyncDeletedCookie(&removed);
                     }
                 }
             }
@@ -281,7 +396,6 @@ impl CookieMonster {
         cookies
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;

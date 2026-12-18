@@ -3,11 +3,23 @@
 //! by `--user-data-dir`) and its initial profile, `Default`
 //! (chrome/common/chrome_constants.cc kInitialProfile).
 //!
-//! Only IndexedDB is kept there so far: `<profile>/IndexedDB`
-//! (storage::kIndexedDbDirectory, the directory IndexedDBContextImpl is
-//! given by StoragePartitionImpl). Cookies stay in memory.
+//! Kept there so far:
+//! - IndexedDB: `<profile>/IndexedDB` (storage::kIndexedDbDirectory, the
+//!   directory IndexedDBContextImpl is given by StoragePartitionImpl);
+//! - cookies: `<profile>/Network/Cookies` (chrome::kNetworkDataDirname and
+//!   chrome::kCookieFilename, the `cookie_database_name` ProfileNetworkContext
+//!   Service gives the profile's NetworkContext), the persistent store under
+//!   its CookieMonster (NetworkContext::MakeSessionCleanupCookieStore).
+//!
+//! An ephemeral profile has no files: its cookies stay in memory.
 
+use loader::network::cookies::{CookieMonster, PersistentCookieStore};
 use std::path::PathBuf;
+use std::sync::{Arc, OnceLock};
+
+/// The profile's cookie store (StoragePartitionImpl's NetworkContext
+/// cookie store), one for the browser's lifetime.
+static COOKIE_STORE: OnceLock<Arc<CookieMonster>> = OnceLock::new();
 
 /// The application folder name under the platform's per-user data folder
 /// (Chromium uses "Chromium" / "chromium").
@@ -67,4 +79,38 @@ pub(crate) fn InitializeStorage(options: &crate::options::Options) {
         eprintln!("rechrom-profile\tindexeddb={}", directory.display());
     }
     browser::page::InitializeIndexedDB(indexed_db);
+    // NetworkContext::MakeSessionCleanupCookieStore: a store only when the
+    // context has a cookie file path; an in-memory CookieMonster otherwise.
+    let cookie_path = ProfileDirectory(options).map(|profile| profile.join("Network").join("Cookies"));
+    let store = cookie_path.and_then(|path| match PersistentCookieStore::new(&path) {
+        Ok(store) => {
+            eprintln!("rechrom-profile\tcookies={}", path.display());
+            Some(Arc::new(store))
+        }
+        Err(error) => {
+            eprintln!("rechrom-cookie-store-error\tcreate\t{}\t{error}", path.display());
+            None
+        }
+    });
+    let monster = match store {
+        Some(store) => CookieMonster::WithStore(store),
+        None => CookieMonster::new(),
+    };
+    let _ = COOKIE_STORE.set(Arc::new(monster));
+}
+
+/// The profile's cookie store, shared by every Page and worker the browser
+/// creates. In memory when the storage was never initialized.
+pub(crate) fn CookieStore() -> Arc<CookieMonster> {
+    COOKIE_STORE.get_or_init(|| Arc::new(CookieMonster::new())).clone()
+}
+
+/// The profile's storage at browser shutdown (BrowserContext teardown
+/// destroying the NetworkContext, whose cookie store's Close commits what
+/// is queued): commit the cookie store's pending changes before the
+/// process exits, as the process ends without running the store's drop.
+pub(crate) fn ShutdownStorage() {
+    if let Some(cookie_store) = COOKIE_STORE.get() {
+        cookie_store.FlushStore();
+    }
 }
