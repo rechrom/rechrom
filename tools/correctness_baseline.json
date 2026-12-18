@@ -352,9 +352,11 @@
       "crash": 0,
       "hang": 0,
       "panic": 0,
-      "total": 0,
-      "counts": {},
-      "run": "r22b@2026-12-18T15:27:21"
+      "total": 4,
+      "counts": {
+        "hover": 4
+      },
+      "run": "r23 (fixture extended with activation helpers and a scroll-target-group TOC; 4 = hover after a link drag, Rechrom keeps :hover on the dragged link)"
     },
     "fx-scrollers": {
       "crash": 0,
@@ -382,14 +384,12 @@
       "crash": 0,
       "hang": 0,
       "panic": 0,
-      "total": 6,
+      "total": 2,
       "counts": {
-        "target": 2,
-        "focus": 2,
         "value": 1,
         "visual": 1
       },
-      "run": "r22b@2026-12-18T15:09:06"
+      "run": "r23@2026-12-18T18:28:13"
     },
     "fx-transforms": {
       "crash": 0,
@@ -405,12 +405,9 @@
       "crash": 0,
       "hang": 0,
       "panic": 0,
-      "total": 2,
-      "counts": {
-        "event-seq": 1,
-        "focus": 1
-      },
-      "run": "r22b@2026-12-18T15:26:31"
+      "total": 0,
+      "counts": {},
+      "run": "r23@2026-12-18T18:32:18"
     },
     "headlessui-menu": {
       "crash": 1,
