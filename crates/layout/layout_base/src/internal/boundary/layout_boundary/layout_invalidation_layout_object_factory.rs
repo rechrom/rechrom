@@ -102,6 +102,15 @@ pub(crate) fn CreateLayoutObject(
                     return MakeGarbageCollected(LayoutBlockFlow::new(node)) as *mut LayoutObject;
                 }
             }
+            // RangeInputType::CreateLayoutObject (range_input_type.cc:291-294):
+            // an <input type=range> is a LayoutFlexibleBox whatever its
+            // display, so FlexLayoutAlgorithm's IsSlider branch
+            // (flex_layout_algorithm.cc:2085-2089) owns its baseline.
+            if live.is_some_and(|node| {
+                node.IsHTMLElement("input") && node.InputType() == Some(dom_node::DOMInputType::kRange)
+            }) {
+                return require(factories.flex, "flex");
+            }
         }
         NodeKind::kFieldset => return require(factories.forms, "forms"),
         NodeKind::kFrameSet => return require(factories.frameset, "frameset"),
