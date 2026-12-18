@@ -24,6 +24,17 @@ pub struct XMLHttpResponseData {
 // cpp: xhr_transport/xml_http_request_transport.h:35-46
 pub trait XMLHttpRequestOperation {
     fn Poll(&mut self) -> io::Result<Option<XMLHttpResponseData>>;
+    /// The URLLoaderClient receiver's task runner: the transport calls
+    /// `callback`, on whatever thread its work completes on, each time the
+    /// operation may have something new for `Poll` (response headers, the
+    /// completed response or an error), and once right away when it already
+    /// has. Blink binds MojoURLLoaderClient to the frame's loading task runner
+    /// (resource_request_sender.cc:294-307), so a completion arrives as a
+    /// posted kNetworking task (ResourceRequestSender::OnRequestComplete,
+    /// :591), never by polling. An operation that can return `Ok(None)` from
+    /// `Poll` must call it; the default suits operations that are complete
+    /// from their first `Poll`.
+    fn SetWakeCallback(&mut self, _callback: loader_network::URLWakeCallback) {}
 }
 pub trait XMLHttpRequestTransport {
     fn Start(

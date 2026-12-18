@@ -288,6 +288,14 @@ impl WebApiEngine {
     pub fn BindWorkerThreadHost(&self, host: Arc<dyn crate::WorkerThreadHost>) {
         self.dom.borrow().BindWorkerThreadHost(host);
     }
+    /// The Page's document thread wake (the embedding's `URLWakeCallback`,
+    /// shared by every Window of the Page): each XMLHttpRequest and fetch()
+    /// transport of this Window posts its completion to the Window's
+    /// networking task source and calls it, as MojoURLLoaderClient's
+    /// messages post to the frame's kNetworking task runner.
+    pub fn BindDocumentThreadWake(&self, wake: crate::DocumentThreadWake) {
+        self.window.borrow().BindDocumentThreadWake(wake);
+    }
     fn ConnectAbortTaskRunner(
         dom: &Rc<RefCell<DOMJavaScriptBindings>>,
         window: &Rc<RefCell<WindowJavaScriptBindings>>,

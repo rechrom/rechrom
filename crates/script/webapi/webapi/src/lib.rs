@@ -14,6 +14,9 @@ pub use webapi_animation::doors::AnimationHost;
 // The Page's worker thread service (core/workers' backing threads, the
 // worker's runtime and transport), injected per Window.
 pub use webapi_fetch::doors::WorkerThreadHost;
+// The Page's document thread wake the Windows' network completions post
+// with (shared by every Window of the Page).
+pub use webapi_fetch::xml_http_request::DocumentThreadWake;
 // The IndexedDB backend boundary the Page supplies
 // (`DOMBindingsHost::indexed_db`).
 pub use indexed_db;

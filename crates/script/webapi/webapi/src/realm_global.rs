@@ -210,6 +210,11 @@ impl WindowJavaScriptBindings {
     pub fn XMLHttpRequestLoader(&self) -> Rc<RefCell<XMLHttpRequestLoader>> {
         self.xhr.clone()
     }
+    /// The Page's document thread wake, which this Window's request
+    /// transports call after posting their networking tasks.
+    pub fn BindDocumentThreadWake(&self, wake: webapi_fetch::xml_http_request::DocumentThreadWake) {
+        self.xhr.borrow_mut().BindDocumentThreadWake(wake);
+    }
     /// The wrapper store's hand-off of a native request's completion,
     /// run by this Window's networking task.
     pub fn BindXMLHttpRequestCompletion(&mut self, completion: XMLHttpRequestCompletion) {

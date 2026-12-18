@@ -830,6 +830,10 @@ pub struct WindowScriptFactory {
     /// The Page's worker thread service every new Window's dedicated
     /// workers start their threads through (None: no workers).
     workers: Option<std::sync::Arc<dyn webapi::WorkerThreadHost>>,
+    /// The Page's document thread wake, shared by every Window this factory
+    /// creates (each reads it when a request starts, so a Window created
+    /// before the host supplied it uses it too).
+    document_wake: webapi::DocumentThreadWake,
 }
 
 impl WindowScriptFactory {
@@ -843,7 +847,15 @@ impl WindowScriptFactory {
             user_agent,
             user_agent_metadata: Rc::new(user_agent_metadata),
             workers: None,
+            document_wake: Rc::default(),
         }
+    }
+
+    /// The host's document thread wake (the Page's loading wake): every
+    /// Window's XMLHttpRequest and fetch() completions post their
+    /// networking task and call it.
+    pub fn SetDocumentThreadWake(&self, wake: loader::network::URLWakeCallback) {
+        *self.document_wake.borrow_mut() = Some(wake);
     }
 
     /// The Page's worker thread service for the Windows this factory
@@ -881,6 +893,7 @@ impl WindowScriptFactory {
         if let Some(workers) = &self.workers {
             web_api.BindWorkerThreadHost(workers.clone());
         }
+        web_api.BindDocumentThreadWake(self.document_wake.clone());
         web_api
     }
 

@@ -10,12 +10,82 @@
 //! (`StartNative`) and fetch() starts its own (`StartFetch`, the facade's
 //! FetchManager loader keyed by the request id); the Window's networking
 //! task takes their completions with `TakeCompletedNative`.
+//!
+//! Nothing here polls. Each operation's transport wake posts the request id
+//! onto the Window's networking incoming queue (`PostedNetworkTasks`) from
+//! the network thread and wakes the document thread, as MojoURLLoaderClient
+//! posts each URLLoaderClient message to the frame's kNetworking task runner
+//! (resource_request_sender.cc:294-307, ThreadableLoader::GetTaskRunner,
+//! threadable_loader.cc:438). The Window's turn then runs one networking task
+//! per posted completion; only ThreadableLoader's timeout timer
+//! (threadable_loader.cc:147, 185-189) is a deadline.
 
-use std::rc::Weak;
+use loader::network::URLWakeCallback;
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::rc::{Rc, Weak};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use loader::fetch::xhr_transport::{
     XMLHttpRequestData, XMLHttpRequestOperation, XMLHttpRequestTransport, XMLHttpResponseData,
 };
+
+/// The document thread's wake, shared by every Window of the Page (the
+/// embedding's `URLWakeCallback`, which runs a Page task turn). The Page
+/// binds it once the host supplies it; a Window created earlier reads it at
+/// each request start. `None`: a host that drives task turns itself.
+pub type DocumentThreadWake = Rc<RefCell<Option<URLWakeCallback>>>;
+
+/// The incoming queue of a Window's networking task source: the request ids
+/// whose transports posted a URLLoaderClient message (PostCrossThreadTask
+/// onto the kNetworking task runner; the base SequencedTaskRunner's incoming
+/// queue). Written on the network thread, read on the document thread.
+#[derive(Default)]
+pub struct PostedNetworkTasks {
+    ids: Mutex<VecDeque<u64>>,
+    posted: Condvar,
+}
+
+impl PostedNetworkTasks {
+    fn Post(&self, id: u64) {
+        self.ids.lock().expect("posted network tasks").push_back(id);
+        self.posted.notify_all();
+    }
+    fn Pop(&self) -> Option<u64> {
+        self.ids.lock().expect("posted network tasks").pop_front()
+    }
+    /// Whether a transport posted a networking task not yet taken.
+    pub fn HasPosted(&self) -> bool {
+        !self.ids.lock().expect("posted network tasks").is_empty()
+    }
+    /// Block the calling thread until a task is posted or `deadline`
+    /// passes (the bounded `RunFor` helper's idle wait; the sequence
+    /// manager's ThreadController waits on its work-available event).
+    pub fn WaitUntil(&self, deadline: Instant) {
+        let mut ids = self.ids.lock().expect("posted network tasks");
+        while ids.is_empty() {
+            let now = Instant::now();
+            if now >= deadline {
+                return;
+            }
+            ids = self
+                .posted
+                .wait_timeout(ids, deadline - now)
+                .expect("posted network tasks")
+                .0;
+        }
+    }
+    /// Block until a task is posted, then take every posted id
+    /// (SyncLoadContext's redirect_or_response_event, sync_load_context.cc:
+    /// 42-60, signalled by the loader's client).
+    fn WaitAndDrain(&self) {
+        let mut ids = self.ids.lock().expect("posted network tasks");
+        while ids.is_empty() {
+            ids = self.posted.wait(ids).expect("posted network tasks");
+        }
+        ids.clear();
+    }
+}
 
 mod binding;
 pub use binding::{
@@ -72,6 +142,10 @@ pub struct XMLHttpRequestLoader {
     transport: Box<dyn XMLHttpRequestTransport>,
     next_request: u64,
     native_jobs: Vec<NativeJob>,
+    /// The networking task source's incoming queue.
+    posted: Arc<PostedNetworkTasks>,
+    /// The document thread's wake each transport wake also calls.
+    document_wake: DocumentThreadWake,
 }
 impl XMLHttpRequestLoader {
     pub fn new(transport: Box<dyn XMLHttpRequestTransport>) -> Self {
@@ -79,7 +153,34 @@ impl XMLHttpRequestLoader {
             transport,
             next_request: 1,
             native_jobs: Vec::new(),
+            posted: Arc::default(),
+            document_wake: Rc::default(),
         }
+    }
+    /// The Page's document thread wake (shared by its Windows).
+    pub fn BindDocumentThreadWake(&mut self, wake: DocumentThreadWake) {
+        self.document_wake = wake;
+    }
+    /// The networking task source's incoming queue, held by the Window's
+    /// task turn so it can wait on it without borrowing this loader.
+    pub fn PostedTasks(&self) -> Arc<PostedNetworkTasks> {
+        self.posted.clone()
+    }
+    /// Whether a networking task (a posted completion) is waiting.
+    pub fn HasPostedTask(&self) -> bool {
+        self.posted.HasPosted()
+    }
+    /// The transport wake of request `id`: post its networking task and
+    /// wake the document thread (called on the network thread).
+    fn PostTaskCallback(&self, id: u64) -> URLWakeCallback {
+        let posted = self.posted.clone();
+        let wake = self.document_wake.borrow().clone();
+        Arc::new(move || {
+            posted.Post(id);
+            if let Some(wake) = &wake {
+                wake();
+            }
+        })
     }
     /// The next request id.
     pub fn AllocateRequestId(&mut self) -> u64 {
@@ -90,6 +191,8 @@ impl XMLHttpRequestLoader {
     /// Execution context teardown.
     pub fn Clear(&mut self) {
         self.native_jobs.clear();
+        // The stopped requests' posted tasks are dropped with them.
+        while self.posted.Pop().is_some() {}
     }
     pub fn HasPending(&self) -> bool {
         !self.native_jobs.is_empty()
@@ -100,21 +203,32 @@ impl XMLHttpRequestLoader {
     /// kRequestSynchronously and returns from send() only after
     /// ThreadableLoader has completed; no Window task or XHR progress event
     /// is dispatched while this operation is pending.
+    ///
+    /// The document thread blocks on the operation's own wake, as
+    /// SyncLoadContext::StartAsyncWithWaitableEvent (sync_load_context.cc:
+    /// 102-121) blocks the renderer thread on a WaitableEvent the loader's
+    /// client signals; the Window's networking queue is not involved.
     pub fn LoadSynchronously(
         &mut self,
         request: &XMLHttpRequestData,
     ) -> Result<XMLHttpResponseData, String> {
         let mut operation = self.transport.Start(request).map_err(|e| e.to_string())?;
+        let event = Arc::new(PostedNetworkTasks::default());
+        let signal = event.clone();
+        operation.SetWakeCallback(Arc::new(move || signal.Post(0)));
         loop {
             match operation.Poll() {
                 Ok(Some(response)) => return Ok(response),
-                Ok(None) => std::thread::sleep(Duration::from_millis(1)),
+                // Headers alone (or a wake before Poll saw the result):
+                // wait for the transport's next signal.
+                Ok(None) => event.WaitAndDrain(),
                 Err(e) => return Err(e.to_string()),
             }
         }
     }
     /// Start the operation of `client`, poll it once and keep the job until
-    /// the Window's networking task takes its completion.
+    /// the Window's networking task takes its completion. The operation's
+    /// wake posts that task; a result already there at start is posted now.
     fn Start(&mut self, client: LoaderClient, request: &XMLHttpRequestData, timeout_ms: u32) -> u64 {
         let id = self.AllocateRequestId();
         let mut job = NativeJob {
@@ -133,9 +247,17 @@ impl XMLHttpRequestLoader {
                     Ok(response) => job.response = response,
                     Err(e) => job.error = e.to_string(),
                 };
+                if job.response.is_none() && job.error.is_empty() {
+                    operation.SetWakeCallback(self.PostTaskCallback(id));
+                }
                 job.operation = Some(operation);
             }
             Err(e) => job.error = e.to_string(),
+        }
+        // A result the start already has (or a failed start) is delivered
+        // by a networking task too, never synchronously from send().
+        if job.response.is_some() || !job.error.is_empty() {
+            self.posted.Post(id);
         }
         self.native_jobs.push(job);
         id
@@ -193,12 +315,19 @@ impl XMLHttpRequestLoader {
             .filter_map(|job| job.timeout.map(|timeout| job.started + timeout))
             .min()
     }
-    /// Poll in-flight native operations in start order and take the first
-    /// completion: a response, a transport error, or an expired timeout
-    /// (ThreadableLoader's timeout timer, DidFail with IsTimeout()).
+    /// The Window's networking task: take the next completion its transports
+    /// posted, in posting order (ResourceLoader::DidFinishLoading / DidFail
+    /// reaching ThreadableLoader, threadable_loader.cc:391-400), or else a
+    /// request whose ThreadableLoader timeout timer fired (DidTimeout,
+    /// threadable_loader.cc:403-416). Only a posted request's operation is
+    /// read; a post that carried only response headers leaves the request
+    /// in flight until its transport posts again.
     pub fn TakeCompletedNative(&mut self) -> Option<NativeCompletion> {
-        let now = Instant::now();
-        for index in 0..self.native_jobs.len() {
+        while let Some(id) = self.posted.Pop() {
+            // A cancelled or already delivered request ignores its post.
+            let Some(index) = self.native_jobs.iter().position(|job| job.id == id) else {
+                continue;
+            };
             let job = &mut self.native_jobs[index];
             if job.response.is_none() && job.error.is_empty() {
                 match job
@@ -215,20 +344,27 @@ impl XMLHttpRequestLoader {
                 NativeResult::Finished(response)
             } else if !job.error.is_empty() {
                 NativeResult::Failed(std::mem::take(&mut job.error))
-            } else if job.timeout.is_some_and(|timeout| now >= job.started + timeout) {
-                NativeResult::TimedOut
             } else {
                 continue;
             };
-            let job = self.native_jobs.remove(index);
-            return Some(NativeCompletion {
-                client: job.client,
-                id: job.id,
-                started: job.started,
-                result,
-            });
+            return Some(self.TakeJob(index, result));
         }
-        None
+        let now = Instant::now();
+        let index = self.native_jobs.iter().position(|job| {
+            job.response.is_none()
+                && job.error.is_empty()
+                && job.timeout.is_some_and(|timeout| now >= job.started + timeout)
+        })?;
+        Some(self.TakeJob(index, NativeResult::TimedOut))
+    }
+    fn TakeJob(&mut self, index: usize, result: NativeResult) -> NativeCompletion {
+        let job = self.native_jobs.remove(index);
+        NativeCompletion {
+            client: job.client,
+            id: job.id,
+            started: job.started,
+            result,
+        }
     }
 }
 

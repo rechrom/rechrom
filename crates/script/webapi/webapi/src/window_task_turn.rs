@@ -46,11 +46,12 @@ impl WindowJavaScriptBindings {
         if self.scope.host_tasks.HasCrossThreadTasks() {
             wake = Some(now);
         }
-        if self.xhr.borrow().HasPending() {
-            // XMLHttpRequestOperation is a poll interface. Polling remains a
-            // Window task until the transport grows a typed wake callback.
-            let due = now + Duration::from_millis(1);
-            wake = Some(wake.map_or(due, |current| current.min(due)));
+        // A networking task an XMLHttpRequest's or fetch()'s transport
+        // posted (its URLLoaderClient message on the kNetworking task
+        // runner) is ready now; the transport already woke the loop. A
+        // request still in flight needs no wake: its transport posts.
+        if self.xhr.borrow().HasPostedTask() {
+            wake = Some(now);
         }
         // A native XMLHttpRequest's ThreadableLoader timeout timer.
         if let Some(due) = self.xhr.borrow().NextNativeDeadline() {
@@ -184,19 +185,29 @@ impl WindowJavaScriptBindings {
                                 ready,
                                 ready_at,
                                 never_ready,
+                                known_ready,
+                                ..
                             }) = readiness
                             else {
                                 break;
                             };
-                            let runnable = !never_ready
-                                && ready_at.is_none_or(|due| due <= Instant::now())
-                                && match ready {
-                                    None => true,
-                                    Some(HostTaskReady::Plain(ready)) => ready(),
-                                    Some(HostTaskReady::WithRuntime(ready)) => {
-                                        ready(runtime, realm)
-                                    }
-                                };
+                            let due = !never_ready
+                                && ready_at.is_none_or(|due| due <= Instant::now());
+                            let runnable = due
+                                && (known_ready
+                                    || match ready {
+                                        None => true,
+                                        Some(gate) => {
+                                            let open = match gate {
+                                                HostTaskReady::Plain(ready) => ready(),
+                                                HostTaskReady::WithRuntime(ready) => {
+                                                    ready(runtime, realm)
+                                                }
+                                            };
+                                            host_tasks.NoteGate(index, open);
+                                            open
+                                        }
+                                    });
                             if runnable {
                                 task = Some(Task::Host(
                                     window.borrow_mut().scope.host_tasks.TakeAt(index),
@@ -407,17 +418,70 @@ impl WindowJavaScriptBindings {
             if let Some(due) = scope.animation.FallbackDue() {
                 wake = wake.min(due);
             }
-            if w.xhr.borrow().HasPending() || !scope.host_tasks.IsEmpty() {
+            // Delayed host tasks at their delay.
+            if let Some(due) = scope.host_tasks.NextDeadline(now) {
+                wake = wake.min(due);
+            }
+            // This bounded helper blocks the thread, so the embedding's
+            // wakes for a readiness gate's producer cannot reach it: it
+            // re-checks a closed gate after a millisecond. The embedding's
+            // event loop (`NextTaskDeadline` + `RunTask`) never does.
+            if scope.host_tasks.HasUnreadyGatedTasks(now) {
                 wake = wake.min(now + Duration::from_millis(1));
+            }
+            // A native request's ThreadableLoader timeout timer.
+            if let Some(due) = w.xhr.borrow().NextNativeDeadline() {
+                wake = wake.min(due);
             }
             if let Some(due) = scope.idle.NextTimeoutDue() {
                 wake = wake.min(due);
             }
-            if scope.host_tasks.HasCrossThreadTasks() {
+            if scope.host_tasks.HasCrossThreadTasks() || w.xhr.borrow().HasPostedTask() {
                 wake = now;
             }
+            // In-flight requests wake this wait through the networking
+            // queue their transports post to.
+            let network = w.xhr.borrow().PostedTasks();
             drop(w);
-            std::thread::sleep(wake.saturating_duration_since(Instant::now()));
+            network.WaitUntil(wake);
+        }
+        // The readiness gates the turn did not reach: a gate whose producer
+        // woke the loop for this turn is seen open here, so the task is
+        // runnable (and the next deadline is now) even when this turn ran
+        // another task source's task.
+        Self::NoteReadyHostTasks(window, runtime, realm);
+    }
+
+    /// Ask every due, not yet open readiness gate once and remember the
+    /// answer (`WindowTaskQueue::NoteGate`).
+    fn NoteReadyHostTasks(
+        window: &Rc<RefCell<Self>>,
+        runtime: &mut dyn JavaScriptRuntime,
+        realm: &JavaScriptRealm,
+    ) {
+        let host_tasks = window.borrow().scope.host_tasks.clone();
+        let mut index = 0;
+        while let Some(HostTaskReadiness {
+            ready,
+            ready_at,
+            never_ready,
+            known_ready,
+            ..
+        }) = host_tasks.ReadinessAt(index)
+        {
+            if let Some(ready) = ready {
+                if !never_ready
+                    && !known_ready
+                    && ready_at.is_none_or(|due| due <= Instant::now())
+                {
+                    let open = match ready {
+                        HostTaskReady::Plain(ready) => ready(),
+                        HostTaskReady::WithRuntime(ready) => ready(runtime, realm),
+                    };
+                    host_tasks.NoteGate(index, open);
+                }
+            }
+            index += 1;
         }
     }
 }

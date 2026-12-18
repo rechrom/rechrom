@@ -22,6 +22,11 @@ impl XMLHttpRequestOperation for Operation {
             body: response.body,
         }))
     }
+    /// The HTTP request's completion wake (HTTPRequestOperation::
+    /// SetWakeCallback replays it when the request is already ready).
+    fn SetWakeCallback(&mut self, callback: loader_network::URLWakeCallback) {
+        self.request.SetWakeCallback(callback);
+    }
 }
 
 fn HTTPRequest(request: &XMLHttpRequestData) -> HTTPRequestData {

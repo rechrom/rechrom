@@ -39,6 +39,15 @@ struct HostTask {
     never_ready: bool,
     run: Option<HostTaskCallback>,
     ready: Option<HostTaskReady>,
+    /// A readiness gate a task turn already saw open (`NoteGate`): the
+    /// task is runnable without asking again, and the loop's next deadline
+    /// is now.
+    known_ready: bool,
+    /// Whether a task turn asked the readiness gate since the task was
+    /// posted. A gate no turn asked yet (posted outside a task turn, its
+    /// producer possibly finished already) makes the next deadline now, so
+    /// one turn asks it; after that only the producer's wake does.
+    gate_checked: bool,
 }
 
 /// What task selection reads about one queued task without running it.
@@ -46,6 +55,8 @@ pub struct HostTaskReadiness {
     pub ready: Option<HostTaskReady>,
     pub ready_at: Option<Instant>,
     pub never_ready: bool,
+    pub known_ready: bool,
+    pub gate_checked: bool,
 }
 
 /// One cross-thread task source of the Window: another thread posts its
@@ -150,6 +161,8 @@ impl WindowTaskQueue {
             identity: None,
             ready_at: None,
             never_ready: false,
+            known_ready: false,
+            gate_checked: false,
             run: Some(HostTaskCallback::Plain(task)),
             ready: ready.map(HostTaskReady::Plain),
         });
@@ -167,6 +180,8 @@ impl WindowTaskQueue {
             identity: Some(identity),
             ready_at: Some(Instant::now() + delay),
             never_ready: false,
+            known_ready: false,
+            gate_checked: false,
             run: Some(HostTaskCallback::Plain(task)),
             ready: None,
         });
@@ -187,6 +202,8 @@ impl WindowTaskQueue {
             identity: None,
             ready_at,
             never_ready: ready_at.is_none(),
+            known_ready: false,
+            gate_checked: false,
             run: Some(HostTaskCallback::WithRuntime(Box::new(
                 move |runtime, realm| {
                     let callback = captured.borrow_mut().take();
@@ -221,6 +238,8 @@ impl WindowTaskQueue {
             identity: None,
             ready_at: None,
             never_ready: false,
+            known_ready: false,
+            gate_checked: false,
             run: Some(HostTaskCallback::WithRuntime(task)),
             ready: ready.map(HostTaskReady::Plain),
         });
@@ -233,13 +252,21 @@ impl WindowTaskQueue {
             identity: None,
             ready_at: None,
             never_ready: false,
+            known_ready: false,
+            gate_checked: false,
             run: Some(HostTaskCallback::WithRuntime(task)),
             ready: Some(HostTaskReady::WithRuntime(ready)),
         });
     }
 
     /// The host-task part of the Window's next wake: a task is due at its
-    /// delay, now when ready, or polled again in one millisecond.
+    /// delay, or now when it is ready. A task whose readiness gate a turn
+    /// saw closed sets no deadline: the gate's producer (a resource load, an
+    /// off-thread compile) wakes the document thread when it completes, as
+    /// Blink's PendingScript::PendingScriptFinished posts the script's task
+    /// only then (pending_script.cc), and that turn's readiness check
+    /// (`NoteGate`) makes the task runnable. A gate no turn asked yet is
+    /// asked by the next turn (now). Nothing is polled on a timer.
     pub fn NextDeadline(&self, now: Instant) -> Option<Instant> {
         let mut wake: Option<Instant> = None;
         let mut index = 0;
@@ -249,6 +276,8 @@ impl WindowTaskQueue {
             ready,
             ready_at,
             never_ready,
+            known_ready,
+            gate_checked,
         }) = self.ReadinessAt(index)
         {
             index += 1;
@@ -258,20 +287,42 @@ impl WindowTaskQueue {
             let due = if let Some(due) = ready_at.filter(|due| *due > now) {
                 due
             } else {
-                let ready = match &ready {
-                    None => true,
-                    Some(HostTaskReady::Plain(ready)) => ready(),
-                    Some(HostTaskReady::WithRuntime(_)) => false,
-                };
-                if ready {
-                    now
-                } else {
-                    now + Duration::from_millis(1)
+                let ready = known_ready
+                    || match &ready {
+                        None => true,
+                        Some(HostTaskReady::Plain(ready)) => ready(),
+                        // Asked by the task turn, which has the runtime.
+                        Some(HostTaskReady::WithRuntime(_)) => !gate_checked,
+                    };
+                if !ready {
+                    continue;
                 }
+                now
             };
             wake = Some(wake.map_or(due, |current| current.min(due)));
         }
         wake
+    }
+
+    /// Whether a due task waits on a readiness gate no turn has seen open.
+    /// Only the bounded `RunFor` helper, which blocks its thread without an
+    /// event loop to deliver the gate producers' wakes, re-checks these.
+    pub fn HasUnreadyGatedTasks(&self, now: Instant) -> bool {
+        self.0.borrow().host_tasks.iter().any(|task| {
+            !task.never_ready
+                && !task.known_ready
+                && task.ready.is_some()
+                && task.ready_at.is_none_or(|due| due <= now)
+        })
+    }
+
+    /// A task turn asked the readiness gate of the task at `index`, which
+    /// was `open` or not.
+    pub fn NoteGate(&self, index: usize, open: bool) {
+        if let Some(task) = self.0.borrow_mut().host_tasks.get_mut(index) {
+            task.gate_checked = true;
+            task.known_ready |= open;
+        }
     }
 
     /// Readiness inputs of the task at `index`, read without running any
@@ -281,6 +332,8 @@ impl WindowTaskQueue {
             ready: t.ready.clone(),
             ready_at: t.ready_at,
             never_ready: t.never_ready,
+            known_ready: t.known_ready,
+            gate_checked: t.gate_checked,
         })
     }
 

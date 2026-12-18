@@ -81,8 +81,14 @@ impl Page {
         self.state.MainFrameLoader().Query().Status()
     }
     /// The host's loader wake, given to every frame's FrameLoader (frames
-    /// created later take it at FrameLoader::Init).
+    /// created later take it at FrameLoader::Init) and to every Window's
+    /// XMLHttpRequest / fetch() loader, whose transports post their
+    /// completions as networking tasks and wake the document thread with it
+    /// (each frame's loading task runner is the document thread's).
     pub(crate) fn SetLoadingWakeCallback(&mut self, callback: URLWakeCallback) {
+        if let Some(agent) = self.state.WindowAgent() {
+            agent.Factory().SetDocumentThreadWake(callback.clone());
+        }
         let tree = self.state.FrameTree();
         *tree.loading_wake.borrow_mut() = Some(callback.clone());
         for frame in tree.FramesInTreeOrder() {

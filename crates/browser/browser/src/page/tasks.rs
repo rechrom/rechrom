@@ -208,9 +208,10 @@ impl Page {
         }
         result
     }
-    /// Earliest ordinary Window task deadline. Document/resource transports
-    /// wake the owner through `SetLoadingWakeCallback`; this value covers
-    /// timers and the remaining poll-based Window task sources.
+    /// Earliest ordinary Window task deadline. Document/resource, XMLHttpRequest
+    /// and fetch() transports and dedicated workers wake the owner through
+    /// `SetLoadingWakeCallback` (their posted tasks then report now); this
+    /// value covers timers and tasks already runnable.
     pub fn NextTaskDeadline(&self, now: std::time::Instant) -> Option<std::time::Instant> {
         // A frame's posted text-overflow invalidation task is ready now
         // (PageState::RunTextOverflowLayoutInvalidationTasks).
