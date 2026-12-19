@@ -370,6 +370,13 @@ impl<'a> DefaultEventHandler<'a> {
                 }
                 match class {
                     HTMLElementClass::Input => {
+                        if event.IsType("mousedown") {
+                            browser_tracing::instant(
+                                "input",
+                                "DefaultEventHandler.InputMousedown",
+                                &[("target_is_input", (event.TargetNodeId() == node) as u8 as f64)],
+                            );
+                        }
                         self.InputElement(node).DefaultEventHandler(event);
                         // HTMLInputElement::DefaultEventHandler's tail reaches
                         // HTMLFormControlElement::DefaultEventHandler.

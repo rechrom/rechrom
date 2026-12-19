@@ -194,7 +194,11 @@ impl<'a> SpinButtonElement<'a> {
     }
     /// Element::GetLayoutBox() is not null.
     fn HasLayoutBox(&self) -> bool {
-        self.LayoutBoxAt(gfx::PointF::new(0.0, 0.0)).is_some()
+        // GetLayoutBox() survives a pending style/layout invalidation in
+        // Blink. The resident box read needs a clean layout, which the
+        // owner's focus (:focus restyles the spin button) takes away in the
+        // middle of these handlers, so an attached spin button answers then.
+        self.LayoutBoxAt(gfx::PointF::new(0.0, 0.0)).is_some() || self.SpinButtonOwner().is_some()
     }
 
     // Source: spin_button_element.cc:66-127. The HTMLDivElement::
@@ -216,17 +220,29 @@ impl<'a> SpinButtonElement<'a> {
         if !(event.IsType("mousedown") || event.IsType("mouseup") || event.IsType("mousemove")) {
             return;
         }
-        if !self.HasLayoutBox() {
-            return;
-        }
-        if !self.ShouldRespondToMouseEvents() {
+        let has_box = self.HasLayoutBox();
+        let responds = has_box && self.ShouldRespondToMouseEvents();
+        browser_tracing::instant(
+            "input",
+            "SpinButton.DefaultEventHandler",
+            &[
+                ("mousedown", event.IsType("mousedown") as u8 as f64),
+                ("button", button as f64),
+                ("has_box", has_box as u8 as f64),
+                ("responds", responds as u8 as f64),
+                ("up", (self.GetUpDownState() == UpDownState::kUp) as u8 as f64),
+            ],
+        );
+        if !has_box || !responds {
             return;
         }
         // WebPointerProperties::Button::kLeft.
         if event.IsType("mousedown") && button == 0 {
+            let box_before_focus = self.LayoutBoxAt(absolute);
             if let Some(owner) = self.SpinButtonOwner() {
                 owner.FocusAndSelectSpinButtonOwner();
             }
+            // `if (GetLayoutObject())` (spin_button_element.cc:86).
             if self.HasLayoutBox() {
                 // A JavaScript event handler called in DoStepAction() below
                 // might change the element state and we might need to
@@ -237,7 +253,10 @@ impl<'a> SpinButtonElement<'a> {
                 let recalc =
                     self.State(|state| std::mem::replace(&mut state.should_recalc_up_down_state_, false));
                 if recalc {
-                    self.CalculateUpDownStateByMouseLocation(absolute);
+                    match self.LayoutBoxAt(absolute).or(box_before_focus) {
+                        Some(box_at) => self.CalculateUpDownStateFromBox(box_at),
+                        None => {}
+                    }
                 }
                 let up = self.GetUpDownState() == UpDownState::kUp;
                 self.DoStepAction(if up { 1 } else { -1 });
@@ -302,6 +321,7 @@ impl<'a> SpinButtonElement<'a> {
         }
     }
     fn DoStepActionOn(owner: &NumberInputType<'_>, amount: i32) {
+        browser_tracing::instant("input", "SpinButton.DoStepAction", &[("amount", amount as f64)]);
         if amount > 0 {
             owner.SpinButtonStepUp();
         } else if amount < 0 {
@@ -382,9 +402,18 @@ impl<'a> SpinButtonElement<'a> {
 
     // Source: spin_button_element.cc:228-257.
     fn CalculateUpDownStateByMouseLocation(&self, absolute: gfx::PointF) {
-        let Some((local, size)) = self.LayoutBoxAt(absolute) else {
+        let Some(box_at) = self.LayoutBoxAt(absolute) else {
             return;
         };
+        self.CalculateUpDownStateFromBox(box_at);
+    }
+    /// CalculateUpDownStateByMouseLocation over a box read already made:
+    /// the mousedown path reads the box before focusing the owner, because
+    /// the resident box read needs a clean layout and the focus style
+    /// invalidation takes it away. Blink reads the same, not yet updated,
+    /// LayoutBox after the focus (spin_button_element.cc:84-95,229-241).
+    fn CalculateUpDownStateFromBox(&self, box_at: (gfx::Point, foundation::PhysicalSize)) {
+        let (local, size) = box_at;
         let writing_direction = ReadNode(&self.context.document, self.node, |document, _, index| {
             document
                 .ResolvedStyleFor(index)
