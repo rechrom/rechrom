@@ -289,8 +289,8 @@ pub mod values {
         NativeAutoscrollSearch, NativeLogicalScrollBoxFacts, NativeLogicalScrollNodeFacts,
     };
     pub use layout_base::engine::scroll::scroll_source::{
-        NativeLayoutSnapPlan, NativeScrollFrameGeometry, NativeScrollMarkerScroller,
-        NativeScrollResult, NativeSnapAnimationState, ScrollAlignment, ScrollAlignmentBehavior, ScrollIntoViewOptions,
+        NativeLayoutSnapPlan, NativeScrollBubble, NativeScrollFrameGeometry,
+        NativeScrollMarkerScroller, NativeScrollResult, NativeSnapAnimationState, ScrollAlignment, ScrollAlignmentBehavior, ScrollIntoViewOptions,
         ScrollIntoViewParams, ScrollLogicalPosition,
     };
     pub use layout_base::engine::scroll::user_scroll_source::{

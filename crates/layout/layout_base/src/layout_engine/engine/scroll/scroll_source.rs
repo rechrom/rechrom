@@ -2,8 +2,8 @@
 //! LayoutObject identity and returns ordinary node/offset mutations.
 use crate::internal::layout_box::LayoutBox;
 pub use crate::internal::layout_box::{
-    NativeScrollOffset, NativeScrollResult, ScrollAlignment, ScrollAlignmentBehavior,
-    ScrollIntoViewParams,
+    NativeScrollBubble, NativeScrollOffset, NativeScrollResult, ScrollAlignment,
+    ScrollAlignmentBehavior, ScrollIntoViewParams,
 };
 use crate::internal::layout_input::Offset;
 use crate::internal::layout_object::LayoutObject;
@@ -945,6 +945,23 @@ impl NativeScrollSource<'_> {
             align_y: alignment,
             ..ScrollIntoViewParams::default()
         })
+    }
+    /// scroll_into_view_util::PerformBubblingScrollIntoViewWithResult past a
+    /// child frame's LayoutView (scroll_into_view_util.cc:449-476): this
+    /// source is the child frame's owner element, `bubble` the child walk's
+    /// remaining rect, params and scroll margin. The walk continues from the
+    /// owner's EnclosingBox through this frame's scrollers and LayoutView,
+    /// and may bubble again into this frame's own parent.
+    pub fn ScrollRectToVisibleFromChildFrame(
+        &mut self,
+        bubble: NativeScrollBubble,
+    ) -> NativeScrollResult {
+        LayoutBox::ScrollRectToVisibleFromChildFrame(
+            unsafe { &*self.object },
+            bubble.rect,
+            bubble.params,
+            bubble.margin,
+        )
     }
     pub fn ScrollRectToVisible(
         &mut self,
