@@ -2233,8 +2233,28 @@ Group 9c (routed, the hand-written Web Animations script):
   invalid easings, offsets and durations throw TypeError. Limits:
   composite add / accumulate replace, commitStyles throws
   NotSupportedError, pseudo-element targets and scroll timelines are not
-  supported, getAnimations lists script animations only (no CSSAnimation
-  objects), values that do not interpolate numerically flip at 50%.
+  supported, values that do not interpolate numerically flip at 50%.
+- CSSAnimation / CSSTransition (`idl/` css_animation, css_transition;
+  css/css_animation.cc, css_transition.cc): the CSS engine's animations
+  and transitions are Animation objects of the Window store
+  (`AnimationClass`), bound to the CSS engine's object id (the effect id,
+  stable while the animation persists) through the door's `RunCSS`
+  (`animation::CSSAnimationObjects`; the Animation state they need, ready /
+  finished promises, finish notification, ignore_css_play_state_ and a
+  script cancel, lives on the CSS engine's records,
+  `animation::css_animation_objects`). getAnimations flushes styles, then
+  lists the relevant CSS transitions, CSS animations (owning elements in
+  tree order) and script animations (Animation::CompareAnimations).
+  playState / pending flush styles; currentTime, startTime, effect
+  (getTiming, getComputedTiming, getKeyframes, target), animationName /
+  transitionProperty, ready / finished (finished resolves when the CSS
+  animation finishes and rejects with AbortError when script or a style
+  change cancels it), finish / cancel events, play / pause / finish /
+  cancel are routed to the CSS engine. Gaps: pause commits at once, the
+  setters (startTime, currentTime, playbackRate, effect, timeline,
+  KeyframeEffect target / keyframes / composite, updateTiming), reverse
+  and updatePlaybackRate throw NotSupportedError, CSS keyframe changes and
+  a moved animation-name replace the object.
 
 ## Rules
 

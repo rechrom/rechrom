@@ -27,7 +27,8 @@
 //! Not translated: scroll-driven timelines and animation ranges,
 //! composite add / accumulate (every keyframe replaces), the compositor
 //! (script effects sample on the document sequence), replaceable-animation
-//! removal and CSSAnimation / CSSTransition script objects.
+//! removal. The CSSAnimation / CSSTransition script objects are
+//! `css_animation_objects`, over the CSS engine's own animations.
 
 use crate::{AnimationCascadeOrigin, AnimationStyleSample, CSSPlaybackDirection};
 use cssom::CSSDeclaration;
@@ -478,6 +479,39 @@ pub struct ScriptComputedTiming {
     pub current_iteration: Option<f64>,
 }
 
+/// AnimationEffect::getComputedTiming (timing.cc:139-198) and
+/// Animation::IsRelevant (effect current or in effect, animation.cc) of an
+/// effect of `timing` whose animation plays at rate 1 and is at
+/// `local_time` (milliseconds; None while the animation is idle): the
+/// CSSAnimation / CSSTransition objects' effects (`css_animation_objects`).
+pub(crate) fn ComputedTimingAt(
+    timing: &ScriptTiming,
+    local_time: Option<f64>,
+) -> (ScriptComputedTiming, bool) {
+    let normalized = timing.Normalized();
+    let calculated = timing.CalculateTimings(local_time, local_time.is_none(), Some(1.0));
+    let in_effect = calculated.progress.is_some();
+    (
+        ScriptComputedTiming {
+            timing: timing.clone(),
+            resolved_fill: timing.ResolvedFillMode(),
+            duration: normalized.iteration_duration,
+            end_time: normalized.end_time,
+            active_duration: normalized.active_duration,
+            local_time: calculated.local_time,
+            progress: in_effect.then_some(calculated.progress).flatten(),
+            current_iteration: in_effect.then_some(calculated.current_iteration).flatten(),
+        },
+        calculated.is_current || in_effect,
+    )
+}
+
+/// AnimationEffect::getComputedTiming of an effect of `timing` whose
+/// animation is idle (no local time, progress or iteration).
+pub fn IdleComputedTiming(timing: &ScriptTiming) -> ScriptComputedTiming {
+    ComputedTimingAt(timing, None).0
+}
+
 // ------------------------------------------------------------ keyframes
 
 /// EffectModel::CompositeOperation.
@@ -715,10 +749,10 @@ pub enum AnimationPromiseState {
 /// `finished_promise_` is non-null) and the current promise of its
 /// property. Reset makes a new pending promise (a new generation).
 #[derive(Clone, Copy, Debug)]
-struct PromiseSlot {
-    created: bool,
-    state: AnimationPromiseState,
-    generation: u64,
+pub(crate) struct PromiseSlot {
+    pub(crate) created: bool,
+    pub(crate) state: AnimationPromiseState,
+    pub(crate) generation: u64,
 }
 
 impl Default for PromiseSlot {
@@ -1186,7 +1220,7 @@ impl ScriptAnimations {
             .ok_or(ScriptAnimationError::UnknownObject)
     }
 
-    fn Notify(&mut self, notification: ScriptAnimationNotification) {
+    pub(crate) fn Notify(&mut self, notification: ScriptAnimationNotification) {
         self.notifications.push(notification);
     }
 

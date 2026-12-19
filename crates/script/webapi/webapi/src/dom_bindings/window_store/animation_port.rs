@@ -98,6 +98,38 @@ impl webapi_animation::AnimationStore for WindowWrapperStore {
     fn PostAnimationTask(&self, task: Box<dyn FnOnce(&mut dyn JavaScriptHostRuntime)>) {
         self.PostWindowTask(task);
     }
+    /// The shadow-including tree position of `node` (Node::
+    /// compareDocumentPosition's tree order over the Document arena): per
+    /// ancestor from the Document down, its child index, a shadow root
+    /// (-1) before its host's children.
+    fn TreePosition(&self, node: u64) -> Option<Vec<isize>> {
+        let document = self.events.Document().borrow().upgrade()?;
+        let owner = document.borrow();
+        let document = owner.GetDocument();
+        let mut index = document.FindNodeById(node)?;
+        let mut position = Vec::new();
+        loop {
+            if let Some(parent) = document.Node(index).Parent() {
+                let child = document
+                    .Node(parent)
+                    .Children()
+                    .iter()
+                    .position(|child| *child == index)
+                    .map_or(isize::MAX, |child| child as isize);
+                position.push(child);
+                index = parent;
+                continue;
+            }
+            if let Some(host) = document.ShadowHost(index) {
+                position.push(-1);
+                index = host;
+                continue;
+            }
+            break;
+        }
+        position.reverse();
+        Some(position)
+    }
 }
 
 impl WindowWrapperStore {
@@ -154,7 +186,7 @@ impl webapi_dom::animatable::AnimatableStore for WindowWrapperStore {
         let Some(store) = self.self_.upgrade() else {
             return HostResult::Failure(JavaScriptExceptionKind::kTypeError, "Illegal invocation");
         };
-        animations::GetAnimations(&store, &|target| {
+        animations::GetAnimations(&store, element, &|target| {
             target == element || (subtree && self.AnimationTargetIn(target, Some(element)))
         })
     }
@@ -164,11 +196,11 @@ impl webapi_dom::animatable::AnimatableStore for WindowWrapperStore {
         };
         animations::DocumentTimelineWrapper(&store)
     }
-    fn DocumentAnimations(&self, _document: u64) -> HostResult {
+    fn DocumentAnimations(&self, document: u64) -> HostResult {
         let Some(store) = self.self_.upgrade() else {
             return HostResult::Failure(JavaScriptExceptionKind::kTypeError, "Illegal invocation");
         };
-        animations::GetAnimations(&store, &|target| self.AnimationTargetIn(target, None))
+        animations::GetAnimations(&store, document, &|target| self.AnimationTargetIn(target, None))
     }
 }
 

@@ -22,6 +22,19 @@ fn main() {
             ],
             host: &[],
         },
+        // CSSAnimation / CSSTransition (css/css_animation.idl,
+        // css_transition.idl): the CSS engine's animations as Animation
+        // objects; their Animation members dispatch on Animation.
+        Binding {
+            interface: "CSSAnimation",
+            native: &["animationName"],
+            host: &[],
+        },
+        Binding {
+            interface: "CSSTransition",
+            native: &["transitionProperty"],
+            host: &[],
+        },
         Binding {
             interface: "AnimationEffect",
             native: &["getTiming", "getComputedTiming", "updateTiming"],
