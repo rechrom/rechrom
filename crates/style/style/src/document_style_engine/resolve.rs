@@ -581,6 +581,27 @@ pub(super) fn ApplyTextControlInnerEditorCustomStyle(
     });
 }
 
+// cpp: text_control_inner_elements.cc:50-71 EditingViewPortElement::
+// CustomStyleForLayoutObject: the text field's editing view port (inheriting
+// from its shadow host, see the recalc parent) fills the decoration
+// container's free inline space and is never editable itself. The host's
+// applied text decorations reach it through that inherited parent.
+pub(super) fn ApplyEditingViewPortCustomStyle(
+    document: &Document,
+    element: usize,
+    builder: &mut ComputedStyleBuilder,
+) {
+    if document.TextControlEditingViewportHost(element).is_none() {
+        return;
+    }
+    builder.SetFlexGrow(1.0);
+    builder.SetMinWidth(&foundation::Length::Fixed(0.0));
+    builder.SetMinHeight(&foundation::Length::Fixed(0.0));
+    builder.SetDisplay(EDisplay::kBlock);
+    builder.SetDirection(foundation::TextDirection::kLtr);
+    builder.SetUserModify(EUserModify::kReadOnly);
+}
+
 // text_utils.cc14-24: use original style before inherited child style exists.
 pub(super) struct DateTimeTextMetrics<'a>(
     pub(super) Option<&'a dyn style_builder::FontMetricsResolver>,

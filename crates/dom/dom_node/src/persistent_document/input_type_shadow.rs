@@ -115,6 +115,17 @@ impl PersistentDocument {
         self.TextControlContainerElement(input)?;
         self.arena[*self.text_control_inner_editors.get(&input)?].parent
     }
+    /// The text field whose EditingViewPortElement `viewport` is
+    /// (text_control_inner_elements.cc:44-48; TextFieldInputType::
+    /// CreateShadowSubtree puts the inner editor inside it): the host whose
+    /// inner editor's parent is `viewport` while the host keeps its
+    /// decoration container.
+    pub fn TextControlEditingViewportHost(&self, viewport: usize) -> Option<usize> {
+        self.arena[viewport].children.iter().find_map(|&child| {
+            let host = self.TextControlInnerEditorHost(child)?;
+            (self.TextControlEditingViewport(host) == Some(viewport)).then_some(host)
+        })
+    }
     pub fn SearchCancelButtonElement(&self, input: usize) -> Option<usize> {
         self.search_cancel_buttons.get(&input).copied()
     }

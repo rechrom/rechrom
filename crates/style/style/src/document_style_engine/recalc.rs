@@ -378,8 +378,15 @@ impl DocumentStyleEngine {
             // its shadow host's ComputedStyle: inherited values (visibility,
             // color, font, custom properties) come from the <input>, never
             // from the -webkit-textfield-decoration-container holding it.
+            // EditingViewPortElement::CustomStyleForLayoutObject
+            // (text_control_inner_elements.cc:50-71) inherits from its
+            // shadow host the same way.
             let parent_index = match element
-                .then(|| document.TextControlInnerEditorHost(index))
+                .then(|| {
+                    document
+                        .TextControlInnerEditorHost(index)
+                        .or_else(|| document.TextControlEditingViewportHost(index))
+                })
                 .flatten()
             {
                 Some(host) if computed_style.contains_key(&host) => Some(host),
@@ -923,6 +930,7 @@ impl DocumentStyleEngine {
                         }
                         let base_signature_len = matched_signatures.len();
                         ApplyTextControlInnerEditorCustomStyle(document, index, &mut builder);
+                        ApplyEditingViewPortCustomStyle(document, index, &mut builder);
                         // cpp: MatchResult::SetHasPseudoElementStyle and
                         // StyleResolver::ApplyBaseStyleNoCache (1928). Public pseudo bits
                         // describe matched rules, independently of generated boxes.

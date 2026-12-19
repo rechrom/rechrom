@@ -1545,6 +1545,73 @@ fn AppendSelectedChildren<'a>(
                     }
                 }
             }
+            // TextFieldInputType::CreateShadowSubtree (text_field_input_type.cc:
+            // 475-513): a decorated text field (search, number, ...) holds its
+            // inner editor in an EditingViewPortElement inside the
+            // -webkit-textfield-decoration-container, a display:flex
+            // TextControlInnerContainer (html.css), followed by its
+            // decorations (the SpinButtonElement, the search cancel button).
+            // Each is a real element with its own LayoutObject, as
+            // Element::AttachLayoutTree gives it in Blink, so the container is
+            // a LayoutFlexibleBox and the spin button a hit-testable box whose
+            // width TextFieldIntrinsicInlineSize adds.
+            let mut editor_parent = object;
+            let mut decorations = Vec::new();
+            let container_index = if textarea {
+                None
+            } else {
+                document.TextControlContainerElement(child)
+            };
+            if let Some(container_index) = container_index {
+                let viewport_index = document.TextControlEditingViewport(child);
+                let box_style = |index: usize| {
+                    document
+                        .ResolvedStyleFor(index)
+                        .filter(|style| style.generates_box)
+                        .and_then(|style| unsafe { style.computed_style_owner.Get().as_ref() })
+                };
+                if let (Some(container_style), Some(viewport_index)) =
+                    (box_style(container_index), viewport_index)
+                {
+                    let replaced_image_shader = None;
+                    let container_resources =
+                        layout::values::StyleResourceBindings::FromParts(&replaced_image_shader);
+                    let container = tree.AddBoxFromStyle(
+                        unsafe { &mut *object },
+                        document.Node(container_index).Id(),
+                        container_style,
+                        &container_resources,
+                        None,
+                        "::-webkit-textfield-decoration-container".into(),
+                        NodeKind::kBox,
+                        false,
+                    ) as *mut LayoutObject;
+                    if let Some(viewport_style) = box_style(viewport_index) {
+                        editor_parent = tree.AddBoxFromStyle(
+                            unsafe { &mut *container },
+                            document.Node(viewport_index).Id(),
+                            viewport_style,
+                            &container_resources,
+                            None,
+                            "#editing-view-port".into(),
+                            NodeKind::kBox,
+                            false,
+                        ) as *mut LayoutObject;
+                    } else {
+                        editor_parent = container;
+                    }
+                    // The decorations follow the view port in the container
+                    // (spin_button_element.cc; search_input_type.cc:70-82).
+                    for &decoration in document.Node(container_index).Children() {
+                        if decoration == viewport_index {
+                            continue;
+                        }
+                        if let Some(style) = box_style(decoration) {
+                            decorations.push((container, decoration, style));
+                        }
+                    }
+                }
+            }
             let editor_index = document
                 .TextControlInnerEditorElement(child)
                 .expect("text control UA shadow tree must retain an inner editor");
@@ -1563,7 +1630,7 @@ fn AppendSelectedChildren<'a>(
             let editor_resources =
                 layout::values::StyleResourceBindings::FromParts(&replaced_image_shader);
             let editor = tree.AddBoxFromStyle(
-                unsafe { &mut *object },
+                unsafe { &mut *editor_parent },
                 document.Node(editor_index).Id(),
                 editor_style,
                 &editor_resources,
@@ -1608,6 +1675,21 @@ fn AppendSelectedChildren<'a>(
                         false,
                     );
                 }
+            }
+            for (container, decoration, style) in decorations {
+                let replaced_image_shader = None;
+                let decoration_resources =
+                    layout::values::StyleResourceBindings::FromParts(&replaced_image_shader);
+                tree.AddBoxFromStyle(
+                    unsafe { &mut *container },
+                    document.Node(decoration).Id(),
+                    style,
+                    &decoration_resources,
+                    None,
+                    "::-webkit-textfield-decoration".into(),
+                    NodeKind::kBox,
+                    false,
+                );
             }
         }
         if let Some((group, true)) = scroll_marker_group.filter(|_| is_document_element) {
