@@ -802,6 +802,106 @@ impl<'listener, 'frame> DefaultActionsHost for PageEventDispatcher<'listener, 'f
             handler.DefaultKeyboardEventHandler(&*turn, event);
         }
     }
+    fn LayoutBoxLocalPointAndStitchedSize(
+        &self,
+        node: u64,
+        absolute: gfx::PointF,
+    ) -> Option<(gfx::Point, foundation::PhysicalSize)> {
+        // SpinButtonElement reads its LayoutBox without a lifecycle update
+        // (spin_button_element.cc:74,229-241): the resident layout the
+        // dispatching input was hit-tested against.
+        self.units
+            .PointerGeometry()?
+            .LayoutBoxLocalPointAndStitchedSize(node, absolute)
+            .ok()
+            .flatten()
+    }
+    fn SetMousePointerCapture(&self, node: u64) {
+        // Source: event_handler.cc SetPointerCapture ->
+        // PointerEventManager::SetPointerCapture (pointer_event_manager.cc:
+        // 1436-1443), which declines a pointer not in active-buttons state.
+        let Some(target) = self.targets.ResolveTarget(node) else {
+            return;
+        };
+        self.units.event_handling.source_input.pointer.SetPointerCapture(
+            interaction_event_dispatch::core::events::pointer_event_factory::PointerEventFactory::kMouseId,
+            target,
+        );
+    }
+    fn ReleaseMousePointerCapture(&self, node: u64) {
+        // Source: event_handler.cc ReleasePointerCapture ->
+        // PointerEventManager::ReleasePointerCapture (pointer_event_manager.cc:
+        // 1445-1459): only a capture `node` holds is released.
+        let Some(target) = self.targets.ResolveTarget(node) else {
+            return;
+        };
+        self.units.event_handling.source_input.pointer.ReleasePointerCapture(
+            interaction_event_dispatch::core::events::pointer_event_factory::PointerEventFactory::kMouseId,
+            &target,
+        );
+    }
+    fn UpdateBlockingWheelEventHandler(&self, node: u64, register: bool) {
+        // Source: text_field_input_type.cc:938-955 over LocalFrame::
+        // GetEventHandlerRegistry (the local root's registry the frame was
+        // attached with). A frame not attached yet has no registry
+        // (`if (!frame) return;`).
+        use interaction_event_handling::core::frame::event_handler_registry::EventHandlerClass;
+        let Some(source) = self.units.event_handling.Source() else {
+            return;
+        };
+        let Some(target) = self.targets.ResolveTarget(node) else {
+            return;
+        };
+        let registry = &source.event_handler_registry;
+        if register {
+            let document = self.document.borrow().GetDocument().RootHandle();
+            registry.DidAddEventHandlerForNode(
+                &target,
+                document,
+                node,
+                EventHandlerClass::kWheelEventBlocking,
+            );
+        } else {
+            registry.DidRemoveEventHandlerForNode(&target, EventHandlerClass::kWheelEventBlocking);
+        }
+    }
+    fn SetTextControlSelectionRange(&self, node: u64, start: usize, end: usize) {
+        // TextControlElement::SetSelectionRange, as Interaction's
+        // SetTextControlSelectionRange door runs it: the control's cached
+        // selection, then the FrameSelection of a focused control.
+        let focused = self.units.state.borrow().focused_element.map(dom::Element::Id) == Some(node);
+        if !self
+            .units
+            .editing
+            .editor
+            .SetControlSelectionRange(&self.document, node, start, end, false, focused)
+            || !focused
+        {
+            return;
+        }
+        let selection = self.units.editing.editor.SelectionFor(&self.document, node);
+        let endpoints = crate::ownership::ReadNode(&self.document, node, |document, _, control| {
+            document
+                .TextControlInnerEditorPosition(control, selection.anchor)
+                .zip(document.TextControlInnerEditorPosition(control, selection.focus))
+        })
+        .flatten();
+        let Some((anchor, focus)) = endpoints else {
+            return;
+        };
+        self.frame_selection.SetSelection(
+            Some(layout::values::DOMSelection {
+                anchor: layout::values::EditingPosition::new(anchor.node_id, anchor.offset),
+                focus: layout::values::EditingPosition::new(focus.node_id, focus.offset),
+                affinity: layout::values::EditingTextAffinity::Downstream,
+            }),
+            interaction_editing::core::editing::set_selection_options::SetSelectionOptions {
+                should_close_typing: true,
+                do_not_set_focus: true,
+                ..Default::default()
+            },
+        );
+    }
 }
 
 // The dispatch-cleanup observations of the LocalEventDispatch facet, which

@@ -74,6 +74,57 @@ impl DefaultActionState {
         *self.validation.engine.borrow_mut() = Some(engine);
     }
 }
+pub use crate::core::html::forms::input_validation::StepUpError;
+
+/// HTMLInputElement::stepUp(n) / stepDown(n) (html_input_element.cc:
+/// 321-327: `input_type_->StepUp(n)` / `StepUp(-1.0 * n)`) on the input
+/// `index`: InputType::StepUp over the live element's type, value and
+/// min / max / step / value attributes (`input_validation::StepUp`).
+/// Returns the value to store with HTMLInputElement::SetValue(value,
+/// kDispatchNoEvent), None when the step leaves the value as it is.
+/// The NumberTypeParser is the stateless HTML number parser every
+/// DefaultActionState builds.
+pub fn StepUpControl(
+    document: &dom::Document,
+    index: usize,
+    n: f64,
+) -> Result<Option<Vec<u16>>, StepUpError> {
+    let Some(kind) = document.InputType(index) else {
+        return Err(StepUpError::NotSteppable);
+    };
+    let node = document.Node(index);
+    let attribute = |name: &str| node.AttributeValueUTF16(name).unwrap_or_else(|| Rc::from([]));
+    let value = document.ControlValueUTF16(index);
+    let min = attribute("min");
+    let max = attribute("max");
+    let original = attribute("value");
+    let step = node.FindAttribute("step").map_or("", |a| a.value.as_str());
+    let facts = InputValidationFacts {
+        kind: super::input_types::SourceType(kind),
+        value: &value,
+        inner_editor_value: &[],
+        required: false,
+        disabled_or_readonly: false,
+        checked: false,
+        radio_group_value_missing: false,
+        files_empty: true,
+        multiple: false,
+        dirty: false,
+        user_edit: false,
+        min_length: -1,
+        max_length: -1,
+        pattern: None,
+        minimum: &min,
+        maximum: &max,
+        step,
+        value_attribute: &original,
+    };
+    let parser = crate::core::html::parser::html_parser_idioms::NumberTypeParser::FromDoubleConversion(
+        Rc::new(foundation::number_conversion::double_conversion::ChromiumDoubleConversion),
+    );
+    input_validation::StepUp(&facts, n, &parser)
+}
+
 #[derive(Clone, Debug)]
 pub struct ControlValidation {
     pub will_validate: bool,

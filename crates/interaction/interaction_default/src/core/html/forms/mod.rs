@@ -20,6 +20,7 @@ pub mod radio_input_type;
 pub mod range_input_type;
 pub mod reset_input_type;
 pub mod select_type;
+pub mod spin_button_element;
 pub mod step_range;
 pub mod submit_input_type;
 pub mod text_control_element;

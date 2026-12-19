@@ -129,6 +129,23 @@ impl FramePointerGeometry {
     ) -> Result<HitTestLocation, PointerGeometryError> {
         self.Query(|query| query.EventHandlerAbsoluteToLocalPoint(node, location))
     }
+    /// Element::GetLayoutBox() of `node` with the box reads SpinButtonElement::
+    /// CalculateUpDownStateByMouseLocation makes (spin_button_element.cc:
+    /// 229-241): the rounded local point of `absolute` and the box's
+    /// StitchedSize, over the resident layout without a lifecycle update.
+    /// None when `node` has no LayoutBox.
+    pub fn LayoutBoxLocalPointAndStitchedSize(
+        &self,
+        node: u64,
+        absolute: gfx::PointF,
+    ) -> Result<Option<(gfx::Point, PhysicalSize)>, PointerGeometryError> {
+        self.Query(|query| {
+            query
+                .layout
+                .Node(node)
+                .and_then(|node| node.LayoutBoxLocalPointAndStitchedSize(absolute))
+        })
+    }
     pub fn InteractionTextSettings(&self) -> Option<InteractionTextSettings> {
         self.text_settings.clone()
     }

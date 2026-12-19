@@ -102,6 +102,8 @@ pub trait InputTypeView<'a> {
     fn HandleKeypressEvent(&self, _event: &DefaultEvent<'_>) {}
     fn HandleKeyupEvent(&self, _event: &DefaultEvent<'_>) {}
     fn HandleBlurEvent(&self) {}
+    // Source: input_type_view.cc HandleFocusInEvent (empty base).
+    fn HandleFocusInEvent(&self) {}
     // Source: input_type_view.cc:67-71.
     fn HandleBeforeTextInsertedEvent(&self, _event: &DefaultEvent<'_>) {}
     fn HandleDOMActivateEvent(&self, _event: &DefaultEvent<'_>) {}

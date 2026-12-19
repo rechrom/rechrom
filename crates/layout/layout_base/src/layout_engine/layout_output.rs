@@ -2622,6 +2622,30 @@ impl<'a> LayoutNode<'a> {
         )
     }
 
+    /// The LayoutBox reads of SpinButtonElement::
+    /// CalculateUpDownStateByMouseLocation (spin_button_element.cc:234-241):
+    /// `gfx::ToRoundedPoint(box->AbsoluteToLocalPoint(absolute))` and
+    /// `box->StitchedSize()`. None when the object is not a LayoutBox
+    /// (Element::GetLayoutBox() is null).
+    pub fn LayoutBoxLocalPointAndStitchedSize(
+        &self,
+        absolute: gfx::PointF,
+    ) -> Option<(gfx::Point, PhysicalSize)> {
+        let _scope = LayoutPassScope::new(
+            &self.output.engine.algorithms_,
+            &self.output.engine.objects_,
+        );
+        let box_ = unsafe { DynamicTo::<LayoutBox>(self.object as *const _).as_ref() }?;
+        let local = box_.AbsoluteToLocalPointF(
+            &absolute,
+            crate::internal::map_coordinates_flags::MapCoordinatesFlags::default(),
+        );
+        Some((
+            gfx::point_conversions::ToRoundedPoint(local),
+            box_.StitchedSize(),
+        ))
+    }
+
     /// html_anchor_element.cc:149-165. Borrow the image's native LayoutBox;
     /// preserve transformed coordinates, content origin and effective zoom.
     pub fn ServerMapContentPoint(&self, absolute: &gfx::PointF) -> Option<(f32, f32, f32)> {

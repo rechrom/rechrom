@@ -283,6 +283,19 @@ impl<'a> HTMLInputElement<'a> {
     // dispatch's, before this runs.
     pub fn DefaultEventHandler(&self, event: &DefaultEvent<'_>) {
         let view = self.CreateInputTypeView();
+        // html_input_element.cc:402-415: HTMLInputElement::
+        // DispatchFocusInEvent hands DOMFocusIn to the view's
+        // HandleFocusInEvent, and TextControlElement::DispatchBlurEvent runs
+        // HandleBlurEvent, each as the element dispatches that event. The
+        // FocusUnit dispatches both without the element hook, so the view
+        // takes them when they reach the element they were fired at.
+        if event.RawTargetNodeId() == Some(self.node) {
+            if event.IsType("DOMFocusIn") {
+                view.HandleFocusInEvent();
+            } else if event.IsType("blur") {
+                view.HandleBlurEvent();
+            }
+        }
         let (is_mouse, is_keyboard, is_before_text_inserted) = {
             let native = event.Native().borrow();
             (

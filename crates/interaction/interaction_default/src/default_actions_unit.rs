@@ -204,6 +204,34 @@ pub trait DefaultActionsHost {
     fn TextEventDefaultHandler(&self, event: &EventRef);
     /// EventHandler::DefaultKeyboardEventHandler for a KeyboardEvent at `node`.
     fn KeyboardEventDefaultHandler(&self, event: &KeyboardEventRef, node: u64);
+
+    // SpinButtonElement / TextFieldInputType's edges (spin_button_element.cc,
+    // text_field_input_type.cc).
+    /// Element::GetLayoutBox() of `node` over the frame's resident layout,
+    /// with the box reads SpinButtonElement::
+    /// CalculateUpDownStateByMouseLocation makes (spin_button_element.cc:
+    /// 229-241): `gfx::ToRoundedPoint(box->AbsoluteToLocalPoint(absolute))`
+    /// and `box->StitchedSize()`. None without a LayoutBox.
+    fn LayoutBoxLocalPointAndStitchedSize(
+        &self,
+        node: u64,
+        absolute: gfx::PointF,
+    ) -> Option<(gfx::Point, foundation::PhysicalSize)>;
+    /// LocalFrame::GetEventHandler().SetPointerCapture(
+    /// PointerEventFactory::kMouseId, element) (spin_button_element.cc:
+    /// 108-110).
+    fn SetMousePointerCapture(&self, node: u64);
+    /// LocalFrame::GetEventHandler().ReleasePointerCapture(
+    /// PointerEventFactory::kMouseId, element) (spin_button_element.cc:
+    /// 181-183).
+    fn ReleaseMousePointerCapture(&self, node: u64);
+    /// frame->GetEventHandlerRegistry().DidAddEventHandler(element,
+    /// kWheelEventBlocking) when `register`, else DidRemoveEventHandler
+    /// (text_field_input_type.cc:938-955).
+    fn UpdateBlockingWheelEventHandler(&self, node: u64, register: bool);
+    /// TextControlElement::SetSelectionRange(start, end) on the text
+    /// control `node` (text_field_input_type.cc:846).
+    fn SetTextControlSelectionRange(&self, node: u64, start: usize, end: usize);
 }
 
 /// The per-turn borrow the default actions run on: the frame's live DOM

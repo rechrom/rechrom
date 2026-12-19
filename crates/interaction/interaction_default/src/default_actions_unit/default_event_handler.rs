@@ -23,6 +23,7 @@ use crate::{
         html_label_element::{
             HTMLLabelElement, LabelClickValues, PreparedLabelSelection,
         },
+        spin_button_element::SpinButtonElement,
         text_control_inner_elements::SearchFieldCancelButtonElement,
     },
     core::html::html_element_class::HTMLElementClass,
@@ -386,6 +387,14 @@ impl<'a> DefaultEventHandler<'a> {
                     // editing path and the Node tail.
                     _ => {}
                 }
+            }
+            HTMLElementClass::Other
+                if SpinButtonElement::IsSpinButtonElement(&self.context, node) =>
+            {
+                // SpinButtonElement::DefaultEventHandler (spin_button_element.
+                // cc:66-127); an event it leaves unhandled continues to the
+                // HTMLDivElement / Node defaults below.
+                SpinButtonElement::new(self.context.clone(), node).DefaultEventHandler(event);
             }
             HTMLElementClass::Other => {
                 // cpp: SearchFieldCancelButtonElement::DefaultEventHandler. The

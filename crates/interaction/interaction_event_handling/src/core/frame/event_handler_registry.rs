@@ -307,6 +307,50 @@ impl EventHandlerRegistryTargets {
         }
     }
 
+    /// EventHandlerRegistry::DidAddEventHandler(target, handler_class)
+    /// (event_handler_registry.cc:168-171) for a user-agent registration
+    /// that has no script listener behind it, such as
+    /// TextFieldInputType::UpdateWheelEventRegistration's
+    /// kWheelEventBlocking (text_field_input_type.cc:938-955). `target` is
+    /// node `node` of `document`.
+    pub fn DidAddEventHandlerForNode(
+        &self,
+        target: &EventTargetRef,
+        document: dom::Node,
+        node: u64,
+        class: EventHandlerClass,
+    ) {
+        let key = EventTargetSet::key(target);
+        self.target_nodes
+            .borrow_mut()
+            .entry(key)
+            .or_insert(TargetIdentity { document, node });
+        let before = self.HasBlockingWheelHandler(target);
+        self.Update(ChangeOperation::kAdd, class, target);
+        if before != self.HasBlockingWheelHandler(target) {
+            self.EmitBlockingWheelInvalidation(key);
+        }
+    }
+    /// EventHandlerRegistry::DidRemoveEventHandler(target, handler_class)
+    /// (event_handler_registry.cc:173-177), the counterpart of
+    /// [`Self::DidAddEventHandlerForNode`]. The target's identity is
+    /// dropped once it is in no class.
+    pub fn DidRemoveEventHandlerForNode(&self, target: &EventTargetRef, class: EventHandlerClass) {
+        let key = EventTargetSet::key(target);
+        let before = self.HasBlockingWheelHandler(target);
+        self.Update(ChangeOperation::kRemove, class, target);
+        if before != self.HasBlockingWheelHandler(target) {
+            self.EmitBlockingWheelInvalidation(key);
+        }
+        if self
+            .classes_
+            .iter()
+            .all(|set| !set.borrow().entries.contains_key(&key))
+        {
+            self.target_nodes.borrow_mut().remove(&key);
+        }
+    }
+
     fn RemoveTarget(&self, key: usize) {
         for class in &self.classes_ {
             class.borrow_mut().entries.remove(&key);
