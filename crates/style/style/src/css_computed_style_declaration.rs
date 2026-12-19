@@ -157,6 +157,12 @@ impl<'a> CSSComputedStyleDeclaration<'a> {
                 P::kGridTemplateRows => facts.grid_rows = true,
                 // Top/Right/Bottom/Left::IsLayoutDependent: a positioned box.
                 P::kTop | P::kRight | P::kBottom | P::kLeft => facts.position_offset = true,
+                // TransformOrigin/PerspectiveOrigin::IsLayoutDependent: a box
+                // resolves the origin against its border box.
+                P::kTransformOrigin | P::kPerspectiveOrigin => facts.border_box = true,
+                // Overlay reads the layout object's element top-layer state
+                // (longhands_custom.cc:12279-12294).
+                P::kOverlay => facts.top_layer = true,
                 _ => {}
             }
         }
@@ -179,6 +185,8 @@ pub struct LayoutObjectFacts {
     pub grid_columns: bool,
     pub grid_rows: bool,
     pub position_offset: bool,
+    pub border_box: bool,
+    pub top_layer: bool,
 }
 impl LayoutObjectFacts {
     pub fn Any(&self) -> bool {
@@ -188,6 +196,8 @@ impl LayoutObjectFacts {
             || self.grid_columns
             || self.grid_rows
             || self.position_offset
+            || self.border_box
+            || self.top_layer
     }
 }
 impl CSSComputedStyleDeclaration<'_> {
