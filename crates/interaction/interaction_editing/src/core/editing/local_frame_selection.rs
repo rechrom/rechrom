@@ -621,8 +621,43 @@ pub struct PageFrameSelection {
     /// command or SelectionController, which lent it one) dispatches it
     /// before it returns (`DispatchPendingSelectEvent`).
     pending_select_event: std::cell::Cell<Option<u64>>,
+    /// SelectionEditor::cached_range_ (selection_editor.cc:650-660): the
+    /// Range DomSelection cached, with the selection it was cached for
+    /// (first). DomSelection::UpdateFrameSelection caches the Selection API's
+    /// own range (dom_selection.cc:86) and getRangeAt the range it created
+    /// from the visible selection (dom_selection.cc:602-607);
+    /// SelectionEditor::SetSelectionAndEndTyping clears it whenever the
+    /// selection changes (selection_editor.cc:147), so it holds only while
+    /// that selection is still the current one.
+    document_cached_range: std::cell::Cell<Option<(DOMSelection, DOMSelection)>>,
 }
 impl PageFrameSelection {
+    /// DomSelection::CacheRangeIfSelectionOfDocument
+    /// (dom_selection.cc:712-718) after UpdateFrameSelection: the Selection
+    /// API's range, kept for the selection now current.
+    pub fn CacheRangeOfDocument(&self) {
+        self.document_cached_range
+            .set(self.Current().map(|current| (current, current)));
+    }
+    /// DomSelection::PrimaryRangeOrNull's range (dom_selection.cc:587-609):
+    /// DocumentCachedRange while its selection is current, otherwise
+    /// CreateRangeFromSelectionEditor (dom_selection.cc:93-100, 687-706)
+    /// over ComputeVisibleSelectionInDomTree, the canonical VisibleSelection
+    /// of the current selection over clean layout, which is then cached. A
+    /// user selection (SelectAll's SelectAllChildren, a drag) is read through
+    /// its visible positions, so `(root, childCount)` reads as the last caret
+    /// position in the root.
+    pub fn SelectionForDocumentRange(&self) -> Option<DOMSelection> {
+        let current = self.Current()?;
+        if let Some((cached_for, range)) = self.document_cached_range.get() {
+            if cached_for == current {
+                return Some(range);
+            }
+        }
+        let range = self.CreateVisibleSelection(Some(current))?;
+        self.document_cached_range.set(Some((current, range)));
+        Some(range)
+    }
     /// The `select` event TextControlElement::SelectionChanged dispatched for
     /// a user selection change in a text control
     /// (text_control_element.cc:893-898:
@@ -1159,6 +1194,7 @@ impl PageFrameSelection {
             focus_actions: std::cell::OnceCell::new(),
             selection_controller: std::cell::OnceCell::new(),
             pending_select_event: std::cell::Cell::new(None),
+            document_cached_range: std::cell::Cell::new(None),
         });
         owner.frame.BindFocusEffects(focus_effects);
         owner

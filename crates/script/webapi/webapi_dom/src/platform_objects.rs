@@ -987,6 +987,12 @@ impl<S: DOMObjectStore + ObserverHost> crate::selection_binding::SelectionHost
             focus: selection.focus,
         })
     }
+    fn ReadRange(&self) -> Option<crate::selection_binding::SelectionPoints> {
+        (self.host.range)().map(|selection| crate::selection_binding::SelectionPoints {
+            anchor: selection.anchor,
+            focus: selection.focus,
+        })
+    }
     fn Write(&self, selection: Option<crate::selection_binding::SelectionPoints>) {
         // The FrameSelection write keeps the anchor / focus order.
         (self.host.write)(selection.map(|selection| dom::DOMStaticRange {

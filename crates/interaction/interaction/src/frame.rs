@@ -784,14 +784,35 @@ impl<'a> Interaction<'a> {
         self.units.event_dispatch.clone()
     }
     /// Script-facing Selection reads project the retained FrameSelection's
-    /// original DOM positions.  WebAPI receives boundary values only; it does
-    /// not retain another selection or infer positions from wrappers.
+    /// original DOM positions (FrameSelection::GetSelectionInDomTree, as
+    /// DomSelection::type, direction and extend read it).  WebAPI receives
+    /// boundary values only; it does not retain another selection or infer
+    /// positions from wrappers.
     pub(crate) fn DOMSelectionSnapshot(
         &self,
         document: &InteractionDocument,
     ) -> Option<DOMSelectionSnapshot> {
-        use layout::values::EditingPositionAnchorType as A;
         let selection = self.FrameSelectionOwner()?.Current()?;
+        Self::DOMSelectionBoundaries(document, selection)
+    }
+    /// DomSelection::PrimaryRangeOrNull's endpoints (dom_selection.cc:
+    /// 587-609, 687-706): the Selection API's cached range while its
+    /// selection is current, otherwise the visible selection's
+    /// ParentAnchoredEquivalent positions. anchorNode / anchorOffset /
+    /// focusNode / focusOffset, rangeCount, isCollapsed and getRangeAt read
+    /// this range.
+    pub(crate) fn DOMSelectionRangeSnapshot(
+        &self,
+        document: &InteractionDocument,
+    ) -> Option<DOMSelectionSnapshot> {
+        let selection = self.FrameSelectionOwner()?.SelectionForDocumentRange()?;
+        Self::DOMSelectionBoundaries(document, selection)
+    }
+    fn DOMSelectionBoundaries(
+        document: &InteractionDocument,
+        selection: layout::values::DOMSelection,
+    ) -> Option<DOMSelectionSnapshot> {
+        use layout::values::EditingPositionAnchorType as A;
         let owner = document.borrow();
         let document = owner.GetDocument();
         let boundary = |position: layout::values::EditingPosition| {
@@ -854,6 +875,11 @@ impl<'a> Interaction<'a> {
                 ..Default::default()
             },
         );
+        // DomSelection::UpdateFrameSelection (dom_selection.cc:76-95):
+        // CacheRangeIfSelectionOfDocument after SetSelectionDeprecated, so
+        // the Selection API reads back the range it set, not its visible
+        // canonicalization.
+        frame.CacheRangeOfDocument();
         true
     }
     /// DomSelection::toString uses the same resident text iterator as copy and
@@ -893,8 +919,11 @@ impl<'a> Interaction<'a> {
             backward: selection.IsBackward(),
         })
     }
-    /// TextControlElement::setSelectionRange. UTF-16 clamping and the
-    /// focused-versus-cached ownership split are applied inside Interaction.
+    /// TextControlElement::setSelectionRangeForBinding
+    /// (text_control_element.cc:485-496), the script selection members'
+    /// door: SetSelectionRange, then ScheduleSelectEvent when the cached
+    /// selection changed. UTF-16 clamping and the focused-versus-cached
+    /// ownership split are applied inside Interaction.
     pub fn SetTextControlSelectionRange(
         &self,
         document: &InteractionDocument,
@@ -906,7 +935,7 @@ impl<'a> Interaction<'a> {
         let focused = self.units.state.borrow().focused_element.map(dom::Element::Id) == Some(id);
         if !self
             .units.editing.editor
-            .SetControlSelectionRange(document, id, start, end, backward, focused)
+            .SetSelectionRangeForBinding(document, id, start, end, backward, focused)
         {
             return false;
         }

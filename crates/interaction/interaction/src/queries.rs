@@ -96,6 +96,14 @@ impl<'q, 'a> InteractionQuery<'q, 'a> {
     ) -> Option<DOMSelectionSnapshot> {
         self.frame.DOMSelectionSnapshot(document)
     }
+    /// DomSelection::PrimaryRangeOrNull's endpoints (dom_selection.cc:
+    /// 587-609): the cached Selection API range, or the visible selection.
+    pub fn DOMSelectionRangeSnapshot(
+        &self,
+        document: &InteractionDocument,
+    ) -> Option<DOMSelectionSnapshot> {
+        self.frame.DOMSelectionRangeSnapshot(document)
+    }
     /// DOMSelection::toString (dom_selection.cc).
     pub fn DOMSelectionText(&self) -> Vec<u16> {
         self.frame.DOMSelectionText()

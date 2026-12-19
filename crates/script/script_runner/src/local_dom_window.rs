@@ -777,6 +777,7 @@ fn AnimationFrameEventFor(
     use interaction::events::{AnimationEvent, Event, EventRef, TransitionEvent};
     match &record.detail {
         Detail::Event => EventRef::new(Event::CreateWithType(record.event_type, clock)),
+        Detail::BubblingEvent => EventRef::new(Event::CreateBubble(record.event_type, clock)),
         Detail::Transition {
             property_name,
             elapsed_time,

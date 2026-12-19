@@ -325,9 +325,12 @@ impl DOMJavaScriptBindings {
     /// The DOM area's DOMSelection door over the frame's FrameSelection.
     pub(super) fn DOMSelectionHost(&self) -> Option<doors::DOMSelectionHost> {
         let frame = self.native_store.FrameInteraction()?;
-        let (read, write, text) = (frame.clone(), frame.clone(), frame);
+        let (read, range, write, text) = (frame.clone(), frame.clone(), frame.clone(), frame);
         Some(doors::DOMSelectionHost {
             read: Rc::new(move || read.engine.Query().DOMSelectionSnapshot(&read.document)),
+            range: Rc::new(move || {
+                range.engine.Query().DOMSelectionRangeSnapshot(&range.document)
+            }),
             write: Rc::new(move |range| write.engine.SetDOMSelectionFromRange(range)),
             text: Rc::new(move || text.engine.Query().DOMSelectionText()),
         })

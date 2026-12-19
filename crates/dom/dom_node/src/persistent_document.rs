@@ -176,6 +176,10 @@ pub struct AnimationFrameEvent {
 pub enum AnimationFrameEventDetail {
     /// A plain non-bubbling, non-cancelable Event (the dialog close event).
     Event,
+    /// A plain bubbling, non-cancelable Event (Event::CreateBubble): the
+    /// `select` event of TextControlElement::ScheduleSelectEvent
+    /// (text_control_element.cc:901-905).
+    BubblingEvent,
     /// TransitionEvent (core/events/transition_event.cc): Bubbles::kYes,
     /// Cancelable::kYes; elapsed time in seconds.
     Transition {
