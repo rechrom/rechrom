@@ -98,6 +98,12 @@ pub struct MediaValuesCachedData {
     pub scrollbar_theme_uses_overlay_scrollbars: bool,
     pub visual_viewport_supplies_scrollbars: bool,
     pub hide_scrollbars: bool,
+    /// WebThemeEngine::GetSize(kPartInnerSpinButton).width() in DIPs, which
+    /// LayoutTheme::AdjustInnerSpinButtonStyle (layout_theme.cc:550-563)
+    /// reads while a text field's spin button is styled. NativeThemeBase
+    /// returns GetVerticalScrollbarButtonSize() with a zero height for it
+    /// (native_theme_base.cc:96-107), the same width as kScrollbarUpArrow.
+    pub inner_spin_button_width_dip: i32,
     pub horizontal_viewport_segments: i32,
     pub vertical_viewport_segments: i32,
     pub device_posture: DevicePostureType,
@@ -160,6 +166,7 @@ impl Default for MediaValuesCachedData {
             scrollbar_theme_uses_overlay_scrollbars: false,
             visual_viewport_supplies_scrollbars: false,
             hide_scrollbars: false,
+            inner_spin_button_width_dip: 0,
             horizontal_viewport_segments: 0,
             vertical_viewport_segments: 0,
             device_posture: DevicePostureType::kContinuous,
@@ -291,6 +298,9 @@ impl MediaValuesCachedData {
                 .scrollbar_theme_uses_overlay_scrollbars,
             visual_viewport_supplies_scrollbars: frame.visual_viewport_supplies_scrollbars,
             hide_scrollbars: frame.hide_scrollbars,
+            // native_theme_base.cc:96-107: the inner spin button part is the
+            // vertical scrollbar button's width.
+            inner_spin_button_width_dip: frame.scrollbar_up_arrow_width_dip,
             ..Default::default()
         }
     }

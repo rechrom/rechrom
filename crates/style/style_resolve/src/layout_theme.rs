@@ -356,6 +356,12 @@ pub fn AutoAppearanceFor(document: &Document, element: usize) -> Result<Appearan
     if node.Namespace() != DOMNamespace::kHTML {
         return Ok(AppearanceValue::kNone);
     }
+    // layout_theme.cc:100-102: IsA<SpinButtonElement>(element). The text
+    // field's UA-shadow spin button carries its constructor identity
+    // (TextFieldInputType::CreateShadowSubtree).
+    if document.TextFieldSpinButtonHost(element).is_some() {
+        return Ok(AppearanceValue::kInnerSpinButton);
+    }
     Ok(match node.Name() {
         "button" => AppearanceValue::kButton,
         "meter" => AppearanceValue::kMeter,
@@ -403,10 +409,15 @@ pub fn AutoAppearanceFor(document: &Document, element: usize) -> Result<Appearan
 
 // cpp: layout_theme.cc:194-365,485-570. Common platform-neutral theme
 // adjustment for ordinary retained HTML form-control owners.
+//
+// `inner_spin_button_width_dip` is WebThemeEngine::GetSize(
+// kPartInnerSpinButton).width() of the web NativeTheme, which
+// AdjustInnerSpinButtonStyle reads (layout_theme.cc:550-563).
 pub fn AdjustStyle(
     document: &Document,
     element: usize,
     builder: &mut ComputedStyleBuilder,
+    inner_spin_button_width_dip: i32,
 ) -> Result<(), ()> {
     use AppearanceValue::*;
     let original = builder.Appearance();
@@ -550,8 +561,8 @@ pub fn AdjustStyle(
         }
         kPushButton => builder.SetLineHeight(&ComputedStyleInitialValues::InitialLineHeight()),
         kMenulist | kMenulistButton => builder.ResetLineHeight(),
-        kInnerSpinButton
-        | kSliderThumbHorizontal
+        kInnerSpinButton => AdjustInnerSpinButtonStyle(builder, inner_spin_button_width_dip),
+        kSliderThumbHorizontal
         | kSliderThumbVertical
         | kSearchFieldCancelButton => return Err(()),
         _ => {}
@@ -568,4 +579,18 @@ pub fn AdjustStyle(
         builder.SetInBaseAppearance(false);
     }
     Ok(())
+}
+
+// cpp: layout_theme.cc:550-563 LayoutTheme::AdjustInnerSpinButtonStyle: the
+// theme part's width, zoomed, as the fixed width and min-width (height in a
+// vertical writing mode).
+fn AdjustInnerSpinButtonStyle(builder: &mut ComputedStyleBuilder, part_width_dip: i32) {
+    let size = foundation::Length::Fixed(part_width_dip as f32 * builder.EffectiveZoom());
+    if foundation::IsHorizontalWritingMode(builder.GetWritingMode()) {
+        builder.SetWidth(&size);
+        builder.SetMinWidth(&size);
+    } else {
+        builder.SetHeight(&size);
+        builder.SetMinHeight(&size);
+    }
 }

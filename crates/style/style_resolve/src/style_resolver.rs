@@ -1908,7 +1908,14 @@ impl<'d> StyleResolver<'d> {
             state.builder.SetEffectiveAppearance(AppearanceValue::kNone);
             return;
         }
-        if crate::layout_theme::AdjustStyle(self.document, element, &mut state.builder).is_err() {
+        if crate::layout_theme::AdjustStyle(
+            self.document,
+            element,
+            &mut state.builder,
+            self.media.inner_spin_button_width_dip,
+        )
+        .is_err()
+        {
             self.unsupported("appearance-platform-owner");
         }
     }
