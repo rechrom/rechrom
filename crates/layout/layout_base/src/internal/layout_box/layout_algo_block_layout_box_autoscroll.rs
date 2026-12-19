@@ -70,6 +70,11 @@ pub struct ScrollIntoViewParams {
     pub include_self: bool,
     pub behavior: ScrollBehavior,
     pub is_for_scroll_sequence: bool,
+    /// ScrollIntoViewParams::cross_origin_boundaries
+    /// (scroll_into_view_params.mojom): whether the scroll may bubble from a
+    /// frame into a parent that cannot access its origin
+    /// (AllowedToPropagateToParent, scroll_into_view_util.cc:196-203).
+    pub cross_origin_boundaries: bool,
 }
 impl Default for ScrollIntoViewParams {
     fn default() -> Self {
@@ -80,6 +85,7 @@ impl Default for ScrollIntoViewParams {
             include_self: false,
             behavior: ScrollBehavior::kAuto,
             is_for_scroll_sequence: false,
+            cross_origin_boundaries: true,
         }
     }
 }
@@ -94,6 +100,24 @@ pub struct NativeScrollResult {
     pub offsets: Vec<NativeScrollOffset>,
     pub programmatic_requests: Vec<super::super::layout_scrollable_area::NativePageScrollRequest>,
     pub did_scroll: bool,
+    /// Set when the walk reached this frame's LayoutView and the scroll
+    /// continues in the owner element's frame (GetScrollParent crossing a
+    /// frame boundary, scroll_into_view_util.cc:231-249,449-476).
+    pub bubble: Option<NativeScrollBubble>,
+}
+/// The rest of a ScrollRectToVisible walk past this frame's LayoutView
+/// (scroll_into_view_util.cc:449-476): `rect` is the revealed rect in the
+/// LayoutView's absolute coordinates after this frame scrolled (the walk's
+/// `absolute_rect_to_scroll`), `params` and `margin` the walk's own
+/// (`params`, `active_scroll_margin`). A Layout domain holds one Document, so
+/// its frame owner continues the walk from the owner element's box in the
+/// parent frame (LocalFrame::ScrollRectToVisibleInParentFrame), as
+/// GetScrollParent's `owner_element->GetLayoutObject()->EnclosingBox()`.
+#[derive(Clone, Copy, Debug)]
+pub struct NativeScrollBubble {
+    pub rect: PhysicalRect,
+    pub params: ScrollIntoViewParams,
+    pub margin: PhysicalBoxStrut,
 }
 impl NativeScrollResult {
     pub fn DidScroll(&self) -> bool {
@@ -291,8 +315,8 @@ fn ScrollIntoView(
 }
 
 // core/scroll/scroll_into_view_util.cc:220-252,296-475,574-604. A Layout
-// domain has one local document. Cross-document propagation must be routed by
-// its frame owner after this local-root result, never through another Page's
+// domain has one local document. Cross-document propagation is routed by its
+// frame owner from the result's `bubble`, never through another frame's
 // LayoutObject or a callback reaching back into Page.
 pub(super) fn LayoutBoxScrollRectToVisible(
     box_: &LayoutBox,
@@ -374,6 +398,8 @@ pub(super) fn LayoutBoxScrollRectToVisibleInContainer(
             absolute = ScrollIntoView(unsafe { &mut *area }, absolute, margin, params, &mut result);
             scrolled_area = true;
         }
+        // cc:411-447: a box fixed to its frame ends the walk; the scroll
+        // does not continue into ancestor frames (crbug.com/1334265).
         if box_.IsFixedToView(std::ptr::null()) {
             break;
         }
@@ -382,9 +408,55 @@ pub(super) fn LayoutBoxScrollRectToVisibleInContainer(
         if scrolled_area && stop_at.contains(&current.cast::<LayoutObject>()) {
             break;
         }
-        current = box_.ContainingBlock().cast();
+        let next = box_.ContainingBlock();
+        if next.is_null() {
+            // GetScrollParent (cc:231-249): past the LayoutView the walk
+            // crosses into the owner element's frame. With a `container` it
+            // stops instead (cc:459-471: the next box is in another frame).
+            // AllowedToPropagateToParent's frame half (parent origin access,
+            // cc:196-203) is the frame owner's; Rechrom has no fenced frames
+            // and no vertical-scroll document policy (cc:193-194,205-211:
+            // IsVerticalScrollEnforced is false).
+            if container.is_null() {
+                result.bubble = Some(NativeScrollBubble {
+                    rect: absolute,
+                    params,
+                    margin,
+                });
+            }
+            break;
+        }
+        current = next.cast();
     }
     result
+}
+
+// scroll_into_view_util.cc:449-476 after GetScrollParent crossed a frame
+// boundary: AdjustRectAndParamsForParentFrame maps the child LayoutView's
+// rect into this (the owner's) frame through LayoutView::MapLocalToAncestor
+// with kTraverseDocumentBoundaries (layout_view.cc:338-344: the owner's
+// PhysicalContentBoxRect offset, then the owner's own mapping), and the walk
+// continues at the owner's EnclosingBox, whose area is eligible
+// (`current_box != &box`, scroll_into_view_util.cc:352-355).
+// ConvertParamsToParentFrame (cc:645-672) only adjusts for_focused_editable,
+// which Rechrom's params do not carry.
+pub(super) fn LayoutBoxScrollRectToVisibleFromChildFrame(
+    owner: &LayoutObject,
+    rect_in_child_view: PhysicalRect,
+    mut params: ScrollIntoViewParams,
+    margin: PhysicalBoxStrut,
+) -> NativeScrollResult {
+    let Some(owner_box) = (unsafe { owner.EnclosingBox().as_ref() }) else {
+        return NativeScrollResult::default();
+    };
+    let mut local = rect_in_child_view;
+    let owner_ptr = owner as *const LayoutObject;
+    if let Some(embedded) = unsafe { DynamicTo::<LayoutBox>(owner_ptr).as_ref() } {
+        local.Move(&embedded.PhysicalContentBoxRect().offset);
+    }
+    let absolute = owner.LocalToAbsoluteRect(&local, MapCoordinatesFlags::default());
+    params.include_self = true;
+    LayoutBoxScrollRectToVisibleInContainer(owner_box, absolute, params, margin, std::ptr::null())
 }
 
 // core/layout/layout_box.cc:1601-1625. Root-frame conversion is supplied by

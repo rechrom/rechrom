@@ -70,6 +70,66 @@ impl LocalFrame {
             runtime.document.borrow_mut().InvalidatePaint();
             self.ScheduleVisualUpdate();
         }
+        if let Some(bubble) = result.bubble {
+            self.ScrollRectToVisibleInParentFrame(runtime, bubble);
+        }
+    }
+    /// scroll_into_view_util.cc PerformBubblingScrollIntoViewWithResult past
+    /// this frame's LayoutView (cc:449-476): GetScrollParent (cc:218-255)
+    /// continues the walk at the owner element's EnclosingBox in the parent
+    /// frame's Document, unless AllowedToPropagateToParent (cc:178-212)
+    /// refuses: a parent that cannot access this frame's origin stops a
+    /// scroll that may not cross origin boundaries. A display:none owner
+    /// has no LayoutObject and the scroll stops (cc:243-246). The local root
+    /// has no parent: Rechrom has no remote frames, so
+    /// ScrollRectToVisibleInRemoteParent (cc:615-620) never applies. The
+    /// parent's layout is clean: Document::UpdateStyleAndLayout of this
+    /// frame updated its ancestors first (PageState::
+    /// UpdateStyleAndLayoutForFrame).
+    fn ScrollRectToVisibleInParentFrame(
+        &self,
+        runtime: &Rc<FrameDocument>,
+        bubble: layout::values::NativeScrollBubble,
+    ) {
+        let Some(owner) = self.state.Owner() else {
+            return;
+        };
+        let Some(parent) = self.Parent() else {
+            return;
+        };
+        let Some(parent_document) = parent.CurrentDocument() else {
+            return;
+        };
+        if !bubble.params.cross_origin_boundaries {
+            let can_access = parent_document
+                .document
+                .borrow()
+                .GetDocument()
+                .SecurityContext()
+                .Origin()
+                .CanAccess(
+                    runtime
+                        .document
+                        .borrow()
+                        .GetDocument()
+                        .SecurityContext()
+                        .Origin()
+                        .as_ref(),
+                );
+            if !can_access {
+                return;
+            }
+        }
+        let owner_id = owner.Id();
+        let result = parent_document
+            .layout
+            .borrow_mut()
+            .ScrollMut()
+            .NativeScrollSource(owner_id)
+            .map(|mut source| source.ScrollRectToVisibleFromChildFrame(bubble));
+        if let Some(result) = result {
+            parent.ApplyNativeScrollResult(&parent_document, result);
+        }
     }
     /// LocalFrame::Detach's Page half: FocusController::FrameDetached and
     /// ValidationMessageClient::DocumentDetached for this frame, in its

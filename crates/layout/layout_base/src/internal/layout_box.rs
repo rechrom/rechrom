@@ -133,12 +133,12 @@ use layout_algo_block_layout_box_autoscroll::{
     LayoutBoxAutoscroll, LayoutBoxAutoscrollScrollingBox, LayoutBoxCalculateAutoscrollDirection,
     LayoutBoxCalculateAutoscrollDirectionForRootRect, LayoutBoxFindAutoscrollable,
     LayoutBoxFindAutoscrollableInFrame, LayoutBoxScrollIntoOwnArea, LayoutBoxScrollOffsetToExpose,
-    LayoutBoxScrollRectToVisible, LayoutBoxScrollRectToVisibleInContainer,
-    LayoutBoxScrollRectToVisibleWithMargin,
+    LayoutBoxScrollRectToVisible, LayoutBoxScrollRectToVisibleFromChildFrame,
+    LayoutBoxScrollRectToVisibleInContainer, LayoutBoxScrollRectToVisibleWithMargin,
 };
 pub use layout_algo_block_layout_box_autoscroll::{
-    NativeScrollOffset, NativeScrollResult, ScrollAlignment, ScrollAlignmentBehavior,
-    ScrollIntoViewParams,
+    NativeScrollBubble, NativeScrollOffset, NativeScrollResult, ScrollAlignment,
+    ScrollAlignmentBehavior, ScrollIntoViewParams,
 };
 
 // The base-first Rust representation cannot use C++'s LayoutBox virtual
@@ -588,6 +588,18 @@ impl LayoutBox {
         container: *const LayoutObject,
     ) -> NativeScrollResult {
         LayoutBoxScrollRectToVisibleInContainer(self, rect, params, margin, container)
+    }
+
+    /// The ScrollRectToVisible walk continued from a child frame's
+    /// LayoutView at `owner`, the child frame's owner element's
+    /// LayoutObject (scroll_into_view_util.cc:231-249,449-476).
+    pub(crate) fn ScrollRectToVisibleFromChildFrame(
+        owner: &LayoutObject,
+        rect_in_child_view: PhysicalRect,
+        params: ScrollIntoViewParams,
+        margin: PhysicalBoxStrut,
+    ) -> NativeScrollResult {
+        LayoutBoxScrollRectToVisibleFromChildFrame(owner, rect_in_child_view, params, margin)
     }
 
     pub fn AutoscrollWithResult(&self, position: &PhysicalOffset) -> NativeScrollResult {
