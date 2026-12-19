@@ -160,12 +160,13 @@ impl DOMEventPath {
             path.entry_facts.push(DOMEventPathNodeFacts {
                 in_shadow_tree: path.tree_scopes[scope].is_shadow_root,
                 is_document,
-                is_disabled_form_control: dom_node.Namespace() == DOMNamespace::kHTML
-                    && matches!(
-                        dom_node.Name(),
-                        "button" | "fieldset" | "input" | "select" | "textarea"
-                    )
-                    && document.MatchesDisabledPseudoClass(node),
+                // Source: element.h:2799-2802 IsDisabledFormControl(const
+                // Node*): the Element virtual (fieldset and output return
+                // false, html_field_set_element.cc:240-243; options,
+                // optgroups and form-associated custom elements answer for
+                // themselves), not the :disabled match.
+                is_disabled_form_control: dom_node.Type() == DOMNodeType::kElement
+                    && document.IsDisabledFormControl(node),
                 is_svg_element: dom_node.Type() == DOMNodeType::kElement
                     && dom_node.Namespace() == DOMNamespace::kSVG,
                 is_pseudo_element: false,
