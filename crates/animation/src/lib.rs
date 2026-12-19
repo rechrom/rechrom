@@ -19,6 +19,11 @@ pub mod script_animation;
 pub mod compositor_animations;
 /// CSS transitions (CSSAnimations::transitions_ and their CSSTransitions).
 pub mod css_transitions;
+/// CSSAnimation / CSSTransition: the script objects of the CSS animations
+/// and transitions (core/animation/css/css_animation.cc, css_transition.cc).
+pub mod css_animation_objects;
+pub use css_animation_objects::{CSSAnimationObjectInfo, CSSAnimationObjectKind, CSSAnimationObjects};
+use css_animation_objects::CSSAnimationObjectState;
 pub use css_transitions::{
     CSSTransitionPropertyUpdate, CSSTransitionTiming, ElementCSSTransitionUpdate,
 };
@@ -348,6 +353,11 @@ pub struct AnimationEngine {
     /// animations: when the timeline must be serviced again although no
     /// frame was requested (compositor-driven or delayed animations).
     next_service: Option<Instant>,
+    /// The document timeline's time (milliseconds since the time origin) of
+    /// the CSS timeline's zero, learned at the first frame's
+    /// UpdateAnimationTimingForAnimationFrame: CSSAnimation /
+    /// CSSTransition start times are document timeline times.
+    css_timeline_offset: Option<f64>,
 }
 
 struct RetainedCSSAnimation {
@@ -370,6 +380,9 @@ struct RetainedCSSAnimation {
     compositor_eligible: BTreeSet<String>,
     /// Compositor keyframe snapshot of `definition.keyframes`.
     compositor_curves: Option<Vec<CompositorPropertyCurve>>,
+    /// The CSSAnimation's Animation state script sees
+    /// (`css_animation_objects`).
+    object: CSSAnimationObjectState,
 }
 
 impl RetainedCSSAnimation {
@@ -377,10 +390,7 @@ impl RetainedCSSAnimation {
     /// hold time while paused or while the play is pending, else the
     /// timeline time since the start time.
     fn LocalTime(&self, now: f64) -> f64 {
-        match self.start_time {
-            Some(start) if self.definition.timing.play_state != CSSPlayState::Paused => now - start,
-            _ => self.hold_time,
-        }
+        self.Playback().LocalTime(now)
     }
 }
 
@@ -402,6 +412,7 @@ impl Default for AnimationEngine {
             transitions: Default::default(),
             in_rendering_update: false,
             next_service: None,
+            css_timeline_offset: None,
         }
     }
 }
@@ -443,20 +454,35 @@ impl AnimationEngine {
             // CSSTransitions, then their first sample on the document
             // timeline (Animation::Update(kTimingUpdateOnDemand)).
             let mut transition_output = AnimationOutput::default();
+            let timeline_time = self.CSSTimelineTime();
             self.transitions.ApplyUpdate(
                 transitions,
                 self.css_time,
                 self.in_rendering_update,
                 &mut self.next_css_effect_id,
+                &mut self.script,
+                timeline_time,
                 &mut transition_output,
             );
-            if self.transitions.Sample(self.css_time, &mut transition_output) {
+            if self.transitions.Sample(
+                self.css_time,
+                &mut self.script,
+                timeline_time,
+                &mut transition_output,
+            ) {
                 transition_output
                     .effects
                     .push(AnimationEffect::RequestBeginFrame);
             }
             self.RecordTransitionSamples(&mut transition_output);
             output.Merge(transition_output);
+        }
+        // A CSSAnimation / CSSTransition the update cancelled settles its
+        // promises and dispatches its cancel event with the next frame's
+        // animation events (a style update outside a frame has no other
+        // frame to wait for).
+        if self.script.HasNotifications() {
+            output.effects.push(AnimationEffect::RequestBeginFrame);
         }
         output
     }
@@ -508,8 +534,16 @@ impl AnimationEngine {
             .collect::<Vec<_>>();
         trace.set("removed", removed.len() as f64);
         let mut output = AnimationOutput::default();
+        let timeline_time = self.CSSTimelineTime();
         for key in removed {
             if let Some(mut effect) = self.css_animations.remove(&key) {
+                // Animation::cancel (CSSAnimations::MaybeApplyPendingUpdate's
+                // cancelled animations): the CSSAnimation's finished promise
+                // rejects and its cancel event queues.
+                let pending = effect.Playback().Pending();
+                effect
+                    .object
+                    .Cancel(&mut self.script, effect.effect_id, pending, timeline_time);
                 // Animation::cancel -> AnimationEventDelegate::OnEventCondition
                 // with kPhaseNone: animationcancel unless it had finished.
                 let local_time = effect.LocalTime(self.css_time);
@@ -539,7 +573,13 @@ impl AnimationEngine {
                     retained += 1;
                     let was_paused = current.definition.timing.play_state == CSSPlayState::Paused;
                     let is_paused = definition.timing.play_state == CSSPlayState::Paused;
-                    if was_paused != is_paused {
+                    // CSSAnimation::ignore_css_play_state_ (css_animation.h):
+                    // after script's play() / pause() the
+                    // animation-play-state no longer drives the animation,
+                    // nor does it revive one script cancelled.
+                    let follows_css_play_state = current.object.play_state_override.is_none()
+                        && !current.object.cancelled;
+                    if was_paused != is_paused && follows_css_play_state {
                         if is_paused {
                             // Animation::pause: the hold time is the current
                             // time (the hold time itself while the play was
@@ -614,6 +654,9 @@ impl AnimationEngine {
             // CSSAnimation is cancelled (CancelAnimation in
             // CalculateAnimationUpdate) and its effect leaves the cascade.
             if let Some(mut old) = self.css_animations.remove(key) {
+                let pending = old.Playback().Pending();
+                old.object
+                    .Cancel(&mut self.script, old.effect_id, pending, timeline_time);
                 let local_time = old.LocalTime(self.css_time);
                 OnAnimationEventCondition(&mut old, Phase::None, None, local_time, &mut output.events);
                 if !old.last_sample.is_empty() {
@@ -676,6 +719,7 @@ impl AnimationEngine {
                         })
                         .collect(),
                     compositor_curves,
+                    object: CSSAnimationObjectState::default(),
                 },
             );
         }
@@ -730,6 +774,10 @@ impl AnimationEngine {
         self.css_animations
             .values()
             .filter_map(|effect| {
+                // An idle (script-cancelled) CSSAnimation has no effect.
+                if effect.object.cancelled {
+                    return None;
+                }
                 let curves = effect.compositor_curves.clone()?;
                 let local_time = effect.LocalTime(self.css_time);
                 // A running animation whose play is still pending has no
@@ -737,13 +785,20 @@ impl AnimationEngine {
                 // first tick (KeyframeModel STARTING without a start time,
                 // as Animation::StartAnimationOnCompositor passes no start
                 // time for a pending animation).
-                let pending = effect.start_time.is_none()
-                    && effect.definition.timing.play_state != CSSPlayState::Paused;
+                let pending = effect.Playback().Pending();
+                // The play state the animation runs with: animation-play-
+                // state, or script's after play() / pause().
+                let mut timing = effect.definition.timing.clone();
+                timing.play_state = if effect.IsPaused() {
+                    CSSPlayState::Paused
+                } else {
+                    CSSPlayState::Running
+                };
                 Some(CompositorAnimationCandidate {
                     key: effect.definition.key,
                     effect_id: effect.effect_id,
                     generation: effect.compositor_generation,
-                    timing: effect.definition.timing.clone(),
+                    timing,
                     local_time,
                     sample_time: if pending { None } else { self.last_frame_time },
                     curves,
@@ -768,13 +823,13 @@ impl AnimationEngine {
     fn ResolvePendingCSSAnimationStartTimes(&mut self) {
         let now = self.css_time;
         for effect in self.css_animations.values_mut() {
-            if effect.start_time.is_some()
-                || effect.definition.timing.play_state == CSSPlayState::Paused
-            {
+            if !effect.Playback().Pending() {
                 continue;
             }
             let start_time = now - effect.hold_time;
             effect.start_time = Some(start_time);
+            // CommitPendingPlay resolves the CSSAnimation's ready promise.
+            effect.object.ResolveReady(&mut self.script, effect.effect_id);
             browser_tracing::instant(
                 "animation",
                 "Animation.CSSAnimationStartTimeResolved",
@@ -794,13 +849,43 @@ impl AnimationEngine {
         let mut active = false;
         let mut time_to_next_effect: Option<f64> = None;
         let mut changed_samples = Vec::new();
+        let timeline_time = self.CSSTimelineTime();
         for effect in self.css_animations.values_mut() {
+            if effect.object.cancelled {
+                // An idle (script-cancelled) CSSAnimation: no effect, no
+                // events (its cancel already reached the event delegate).
+                if !effect.last_sample.is_empty() {
+                    effect.last_sample.clear();
+                    let sample = AnimationStyleSample {
+                        node_id: effect.definition.key.node_id,
+                        effect_id: effect.effect_id,
+                        cascade_origin: AnimationCascadeOrigin::Animation,
+                        declarations: Vec::new(),
+                    };
+                    changed_samples.push(sample.clone());
+                    output
+                        .document
+                        .push(DocumentMutation::ApplyStyleBatch(vec![sample]));
+                }
+                continue;
+            }
             let local_time = effect.LocalTime(self.css_time);
             // The timeline update's event conditions
             // (AnimationEffect::UpdateInheritedTime -> EventDelegate::
             // OnEventCondition).
             let (phase, iteration) = AnimationPhaseAndIteration(&effect.definition.timing, local_time);
             OnAnimationEventCondition(effect, phase, iteration, local_time, &mut output.events);
+            // Animation::Update -> UpdateFinishedState for the
+            // CSSAnimation (animation.cc:2029-2133): its finished promise
+            // and finish event.
+            let finished = effect.Playback().Finished(self.css_time);
+            effect.object.UpdateFinishedState(
+                &mut self.script,
+                effect.effect_id,
+                finished,
+                Some(local_time * 1000.0),
+                timeline_time,
+            );
             let mut sample = SampleCSSAnimation(effect, local_time, &mut output.unsupported);
             // A compositor-owned property keeps the computed-style value from
             // the handoff commit. Chromium stops main-thread interpolation;
@@ -823,9 +908,7 @@ impl AnimationEngine {
                 .declarations
                 .iter()
                 .any(|declaration| !effect.compositor_driven.contains(&declaration.property));
-            active |= sample.active
-                && effect.definition.timing.play_state == CSSPlayState::Running
-                && has_main_thread_property;
+            active |= sample.active && !effect.IsPaused() && has_main_thread_property;
             // DocumentTimeline::ScheduleNextService's per-animation
             // Animation::TimeToEffectChange: an animation whose properties
             // all run on the compositor still needs the main thread at its
@@ -972,9 +1055,16 @@ impl AnimationEngine {
                 // The CSS transitions of the same document timeline update;
                 // those a style update between frames played start with
                 // this frame (pending_animations.cc).
-                self.transitions.ResolvePendingStartTimes(self.css_time);
+                self.transitions
+                    .ResolvePendingStartTimes(self.css_time, &mut self.script);
                 let mut transition_output = AnimationOutput::default();
-                if self.transitions.Sample(self.css_time, &mut transition_output) {
+                let timeline_time = self.CSSTimelineTime();
+                if self.transitions.Sample(
+                    self.css_time,
+                    &mut self.script,
+                    timeline_time,
+                    &mut transition_output,
+                ) {
                     transition_output
                         .effects
                         .push(AnimationEffect::RequestBeginFrame);
@@ -1013,6 +1103,13 @@ impl AnimationEngine {
                     "animation",
                     "Animation.UpdateAnimationTimingForAnimationFrame",
                 );
+                // The CSS timeline counts from the first frame; this frame's
+                // BeginFrame set `css_time` to the same frame time.
+                if self.last_frame_time.is_some() {
+                    let css_time = self.css_time;
+                    self.css_timeline_offset
+                        .get_or_insert(timeline_time - css_time * 1000.0);
+                }
                 self.script.UpdateTime(timeline_time);
                 self.script.UpdateAnimationTimingForAnimationFrame();
                 Ok(self.ScriptOutput())
@@ -1150,7 +1247,7 @@ fn TimeToEffectChange(
     runs_on_compositor: bool,
 ) -> Option<f64> {
     let timing = &effect.definition.timing;
-    if effect.start_time.is_none() || timing.play_state == CSSPlayState::Paused {
+    if effect.start_time.is_none() || effect.IsPaused() || effect.object.cancelled {
         return None;
     }
     let start_delay = timing.delay;

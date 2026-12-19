@@ -24,6 +24,8 @@
 #![allow(non_snake_case)]
 
 use super::*;
+use crate::css_animation_objects::{CSSAnimationObjectState, CSSAnimationPlayback, CSSPlaybackMut};
+use crate::script_animation::ScriptAnimations;
 
 /// The timing CSSTransitionData::ConvertToTiming gives one transition-list
 /// entry: delay and duration in seconds, and the easing.
@@ -116,16 +118,39 @@ struct RunningTransition {
     /// with a zero hold time until PendingAnimations::Update gives it the
     /// frame's timeline time, animation.cc / pending_animations.cc).
     start_time: Option<f64>,
+    /// Animation::hold_time_ (seconds): the current time while the play is
+    /// pending (zero for a new transition) or while script paused it.
+    hold_time: f64,
     last_sample: Vec<CSSDeclaration>,
     /// TransitionEventDelegate::previous_phase_.
     previous_phase: Phase,
+    /// CSSTransition::transition_generation_ (css_transition.cc:13-24): the
+    /// document's transition generation of the style update that started
+    /// it (DocumentAnimations::TransitionGeneration, css_animations.cc:
+    /// 2474-2481).
+    generation: u64,
+    /// The CSSTransition's Animation state script sees
+    /// (`css_animation_objects`).
+    object: CSSAnimationObjectState,
 }
 
 impl RunningTransition {
-    /// Animation::CurrentTimeInternal: the hold time (0) while the play is
-    /// pending, else the timeline time since the start time.
+    /// The Animation timing of the CSSTransition (`css_animation_objects`).
+    fn Playback(&self) -> CSSAnimationPlayback {
+        CSSAnimationPlayback {
+            start_time: self.start_time,
+            hold_time: self.hold_time,
+            paused: self.object.IsPaused(CSSPlayState::Running),
+            cancelled: self.object.cancelled,
+            effect_end: (self.timing.delay + self.timing.duration.max(0.0)).max(0.0),
+        }
+    }
+
+    /// Animation::CurrentTimeInternal: the hold time while the play is
+    /// pending or script paused the transition, else the timeline time
+    /// since the start time.
     fn LocalTime(&self, now: f64) -> f64 {
-        self.start_time.map_or(0.0, |start| now - start)
+        self.Playback().LocalTime(now)
     }
 
     fn Phase(&self, local_time: f64) -> Phase {
@@ -234,6 +259,21 @@ fn TransitionValue(property: &str, from: &str, to: &str, progress: f64) -> Strin
 #[derive(Default)]
 pub(crate) struct CSSTransitions {
     transitions: BTreeMap<(u64, String), RunningTransition>,
+    /// DocumentAnimations::transition_generation_: advanced by each style
+    /// update that starts transitions.
+    generation: u64,
+}
+
+/// One CSSTransition as its script object reads it.
+pub(crate) struct CSSTransitionObject {
+    pub(crate) id: u64,
+    pub(crate) node_id: u64,
+    pub(crate) property: String,
+    pub(crate) generation: u64,
+    pub(crate) from: String,
+    pub(crate) to: String,
+    pub(crate) timing: CSSTransitionTiming,
+    pub(crate) playback: CSSAnimationPlayback,
 }
 
 /// CSSAnimationUpdate::NewTransition (css_animation_update.h).
@@ -260,11 +300,14 @@ impl CSSTransitions {
         now: f64,
         start_now: bool,
         next_effect_id: &mut u64,
+        script: &mut ScriptAnimations,
+        timeline_time: Option<f64>,
         output: &mut AnimationOutput,
     ) {
         let mut trace = browser_tracing::span("animation", "Animation.ApplyCSSTransitionUpdate");
         trace.set("elements", elements.len() as f64);
         let mut started = 0usize;
+        let mut generation = None;
         let mut cancelled_count = 0usize;
         for element in elements {
             let node_id = element.node_id;
@@ -368,6 +411,11 @@ impl CSSTransitions {
                 if let Some(mut running) = self.transitions.remove(&(node_id, property.clone())) {
                     cancelled_count += 1;
                     let local_time = running.LocalTime(now);
+                    // MaybeApplyPendingUpdate cancels the CSSTransition
+                    // (Animation::cancel, css_animations.cc:2416-2439): its
+                    // finished promise rejects and the cancel event queues.
+                    let pending = running.Playback().Pending();
+                    running.object.Cancel(script, running.effect_id, pending, timeline_time);
                     running.OnEventCondition(
                         node_id,
                         &property,
@@ -391,6 +439,10 @@ impl CSSTransitions {
             // document timeline from now.
             for (property, transition) in new_transitions {
                 started += 1;
+                let generation = *generation.get_or_insert_with(|| {
+                    self.generation += 1;
+                    self.generation
+                });
                 let effect_id = *next_effect_id;
                 *next_effect_id = next_effect_id.wrapping_add(1).max(1u64 << 63);
                 self.transitions.insert(
@@ -403,8 +455,11 @@ impl CSSTransitions {
                         reversing_shortening_factor: transition.reversing_shortening_factor,
                         timing: transition.timing,
                         start_time: start_now.then_some(now),
+                        hold_time: 0.0,
                         last_sample: Vec::new(),
                         previous_phase: Phase::None,
+                        generation,
+                        object: CSSAnimationObjectState::default(),
                     },
                 );
             }
@@ -416,10 +471,119 @@ impl CSSTransitions {
     /// PendingAnimations::Update (pending_animations.cc) for the transitions
     /// a style update between frames played: their start time is the
     /// timeline time `now` of the first frame that renders them.
-    pub(crate) fn ResolvePendingStartTimes(&mut self, now: f64) {
+    pub(crate) fn ResolvePendingStartTimes(&mut self, now: f64, script: &mut ScriptAnimations) {
         for running in self.transitions.values_mut() {
-            running.start_time.get_or_insert(now);
+            if !running.Playback().Pending() {
+                continue;
+            }
+            // Animation::CommitPendingPlay (animation.cc:1086-1145): the
+            // start time is the ready time minus the hold time, and the
+            // ready promise resolves.
+            running.start_time = Some(now - running.hold_time);
+            running.object.ResolveReady(script, running.effect_id);
         }
+    }
+
+    /// The running CSSTransitions in CSSAnimations order: by element, then
+    /// transition generation, then property name
+    /// (Animation::HasLowerCompositeOrdering, animation.cc:996-1008, sorts
+    /// them that way within one owning element).
+    pub(crate) fn Objects(&self) -> Vec<CSSTransitionObject> {
+        let mut objects = self
+            .transitions
+            .iter()
+            .map(|((node_id, property), running)| Self::Object(*node_id, property, running))
+            .collect::<Vec<_>>();
+        objects.sort_by(|left, right| {
+            (left.node_id, left.generation, &left.property).cmp(&(
+                right.node_id,
+                right.generation,
+                &right.property,
+            ))
+        });
+        objects
+    }
+
+    /// The running CSSTransition whose object (effect) id is `id`.
+    pub(crate) fn Find(&self, id: u64) -> Option<CSSTransitionObject> {
+        self.transitions
+            .iter()
+            .find(|(_, running)| running.effect_id == id)
+            .map(|((node_id, property), running)| Self::Object(*node_id, property, running))
+    }
+
+    fn Object(node_id: u64, property: &str, running: &RunningTransition) -> CSSTransitionObject {
+        CSSTransitionObject {
+            id: running.effect_id,
+            node_id,
+            property: property.to_owned(),
+            generation: running.generation,
+            from: running.from.clone(),
+            to: running.to.clone(),
+            timing: running.timing.clone(),
+            playback: running.Playback(),
+        }
+    }
+
+    /// The Animation state of the CSSTransition `id`, for one script
+    /// operation (`css_animation_objects`).
+    pub(crate) fn WithPlayback<R>(
+        &mut self,
+        id: u64,
+        operation: impl FnOnce(CSSPlaybackMut<'_>) -> R,
+    ) -> Option<R> {
+        let running = self
+            .transitions
+            .values_mut()
+            .find(|running| running.effect_id == id)?;
+        let effect_end = running.Playback().effect_end;
+        Some(operation(CSSPlaybackMut {
+            start_time: &mut running.start_time,
+            hold_time: &mut running.hold_time,
+            object: &mut running.object,
+            css_play_state: CSSPlayState::Running,
+            effect_end,
+        }))
+    }
+
+    /// Animation::cancel from script on the CSSTransition `id`
+    /// (animation.cc:3388-3434): the transition leaves
+    /// CSSAnimations::transitions_ (its effect leaves the cascade) with its
+    /// transitioncancel event, its finished promise rejects and the cancel
+    /// event queues. Returns whether the transition existed.
+    pub(crate) fn CancelFromScript(
+        &mut self,
+        id: u64,
+        now: f64,
+        script: &mut ScriptAnimations,
+        timeline_time: Option<f64>,
+        output: &mut AnimationOutput,
+    ) -> bool {
+        let Some(key) = self
+            .transitions
+            .iter()
+            .find(|(_, running)| running.effect_id == id)
+            .map(|(key, _)| key.clone())
+        else {
+            return false;
+        };
+        let Some(mut running) = self.transitions.remove(&key) else {
+            return false;
+        };
+        let (node_id, property) = key;
+        let local_time = running.LocalTime(now);
+        let pending = running.Playback().Pending();
+        running.object.Cancel(script, running.effect_id, pending, timeline_time);
+        running.OnEventCondition(node_id, &property, Phase::None, local_time, &mut output.events);
+        if !running.last_sample.is_empty() {
+            output.document.push(DocumentMutation::ApplyStyleBatch(vec![AnimationStyleSample {
+                node_id,
+                effect_id: running.effect_id,
+                cascade_origin: AnimationCascadeOrigin::Transition,
+                declarations: Vec::new(),
+            }]));
+        }
+        true
     }
 
     /// One timeline update of every running transition at `now`: its sample
@@ -430,7 +594,13 @@ impl CSSTransitions {
     /// css_animations.cc:3064-3073), so a style change to the value it
     /// ended at starts nothing. Returns whether a transition still needs
     /// animation frames.
-    pub(crate) fn Sample(&mut self, now: f64, output: &mut AnimationOutput) -> bool {
+    pub(crate) fn Sample(
+        &mut self,
+        now: f64,
+        script: &mut ScriptAnimations,
+        timeline_time: Option<f64>,
+        output: &mut AnimationOutput,
+    ) -> bool {
         if self.transitions.is_empty() {
             return false;
         }
@@ -450,9 +620,22 @@ impl CSSTransitions {
                     }]
                 })
                 .unwrap_or_default();
-            if phase != Phase::After {
+            // A transition script paused holds its value and needs no
+            // frames (DocumentTimeline::ScheduleNextService).
+            let playback = running.Playback();
+            if phase != Phase::After && !playback.paused {
                 active = true;
             }
+            // Animation::UpdateFinishedState for the CSSTransition
+            // (animation.cc:2029-2133): its finished promise and finish
+            // event.
+            running.object.UpdateFinishedState(
+                script,
+                running.effect_id,
+                playback.Finished(now),
+                Some(local_time * 1000.0),
+                timeline_time,
+            );
             if declarations != running.last_sample {
                 running.last_sample = declarations.clone();
                 samples.push(AnimationStyleSample {

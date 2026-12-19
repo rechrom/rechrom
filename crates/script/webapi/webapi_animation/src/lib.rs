@@ -9,9 +9,12 @@
 //! - `idl/`: Chromium's animation, animation_effect, keyframe_effect,
 //!   animation_timeline, document_timeline and the timing / options
 //!   dictionaries (CSSNumberish trimmed to double, scroll-driven ranges
-//!   commented out; each file's header names its adaptation). build.rs
-//!   binds Animation, AnimationEffect, KeyframeEffect, AnimationTimeline
-//!   and DocumentTimeline natively.
+//!   commented out; each file's header names its adaptation), and
+//!   css/css_animation, css/css_transition. build.rs binds Animation,
+//!   CSSAnimation, CSSTransition, AnimationEffect, KeyframeEffect,
+//!   AnimationTimeline and DocumentTimeline natively. CSSAnimation /
+//!   CSSTransition objects are views of the CSS engine's animations and
+//!   transitions (`animation::CSSAnimationObjects`, the door's `RunCSS`).
 //! - [`window_animations`]: the Window store's Animation / KeyframeEffect /
 //!   DocumentTimeline objects, their ready / finished promises, the
 //!   AnimationPlaybackEvents queued as animation-frame events, the

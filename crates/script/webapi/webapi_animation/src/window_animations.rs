@@ -14,6 +14,13 @@
 //! frame's requestAnimationFrame callbacks), the async-finish microtask and
 //! the [ActiveScriptWrappable] root of an animation that is not idle.
 //!
+//! A CSSAnimation / CSSTransition (css/css_animation.h, css_transition.h)
+//! is an Animation object of the same store whose engine id is the CSS
+//! engine's object id: its timing, promise generations and notifications
+//! are the CSS engine's records (`animation::css_animation_objects`),
+//! reached through the door's `RunCSS`; its notifications share the script
+//! animations' queue, so promises and events settle the same way.
+//!
 //! The facade implements [`AnimationStore`] for its Window store (the
 //! events area's AnimationPlaybackEvent and the CSS area's computed values
 //! are cross-area hand-offs) and routes the generated members here
@@ -28,9 +35,10 @@ use crate::idl;
 use crate::timing_input::{self, TimingInput};
 use animation::script_animation::{
     self, AnimationEventKind, AnimationPromiseKind, AnimationPromiseState, ScriptAnimationError,
-    ScriptAnimationNotification, ScriptAnimations, ScriptComposite, ScriptKeyframe,
-    DOCUMENT_TIMELINE,
+    ScriptAnimationNotification, ScriptAnimations, ScriptComposite, ScriptComputedTiming,
+    ScriptKeyframe, ScriptPlayState, ScriptTiming, DOCUMENT_TIMELINE,
 };
+use animation::{CSSAnimationObjectInfo, CSSAnimationObjectKind, CSSAnimationObjects};
 use cssom::CSSDeclaration;
 use interaction::script::ScriptNativeObject;
 use interaction::events::{EventClock, EventRef, EventTargetRef};
@@ -56,6 +64,8 @@ const PENDING_ACTIVITY_ROOT: u64 = 13;
 /// The interfaces of this area.
 pub const ANIMATION_INTERFACES: &[&str] = &[
     "Animation",
+    "CSSAnimation",
+    "CSSTransition",
     "AnimationEffect",
     "KeyframeEffect",
     "AnimationTimeline",
@@ -73,9 +83,25 @@ struct PromiseRecord {
     settle: Option<(JavaScriptFunction, JavaScriptFunction)>,
 }
 
-/// Animation (animation.h): the script object of an engine animation.
+/// Which Animation class an Animation object is.
+#[derive(Clone, Debug, PartialEq)]
+enum AnimationClass {
+    /// A Web Animations API animation of the engine's script animations.
+    Script,
+    /// CSSAnimation (css/css_animation.h) of the CSS engine: its
+    /// animation-name and owning element.
+    CSSAnimation { animation_name: String, owning_element: u64 },
+    /// CSSTransition (css/css_transition.h) of the CSS engine: its
+    /// transition property and owning element.
+    CSSTransition { transition_property: String, owning_element: u64 },
+}
+
+/// Animation (animation.h): the script object of an engine animation, or
+/// of a CSS animation / transition (CSSAnimation / CSSTransition, whose
+/// engine id is the CSS engine's object id).
 pub struct Animation {
     engine_id: u64,
+    class: AnimationClass,
     target: Rc<EventTarget>,
     id: RefCell<String>,
     ready: RefCell<Option<PromiseRecord>>,
@@ -86,6 +112,15 @@ pub struct Animation {
 impl Animation {
     pub fn EngineId(&self) -> u64 {
         self.engine_id
+    }
+    /// The owning element of a CSSAnimation / CSSTransition; None for a
+    /// script animation.
+    fn CSSOwningElement(&self) -> Option<u64> {
+        match self.class {
+            AnimationClass::Script => None,
+            AnimationClass::CSSAnimation { owning_element, .. }
+            | AnimationClass::CSSTransition { owning_element, .. } => Some(owning_element),
+        }
     }
     fn Promise(&self, kind: AnimationPromiseKind) -> &RefCell<Option<PromiseRecord>> {
         match kind {
@@ -100,7 +135,11 @@ impl ScriptNativeObject for Animation {
         self
     }
     fn ScriptInterfaceName(&self) -> &'static str {
-        "Animation"
+        match self.class {
+            AnimationClass::Script => "Animation",
+            AnimationClass::CSSAnimation { .. } => "CSSAnimation",
+            AnimationClass::CSSTransition { .. } => "CSSTransition",
+        }
     }
     fn EventTarget(&self) -> Option<Rc<EventTarget>> {
         Some(self.target.clone())
@@ -108,10 +147,16 @@ impl ScriptNativeObject for Animation {
 }
 
 /// KeyframeEffect (keyframe_effect.h): the script object of an engine
-/// effect.
+/// effect, or of a CSS animation / transition's effect.
 pub struct KeyframeEffect {
     engine_id: u64,
     pseudo_element: RefCell<Option<String>>,
+    /// The target of a CSSAnimation / CSSTransition's effect (its owning
+    /// element); None for a script effect.
+    css_target: Option<u64>,
+    /// The CSS effect's last read timing, for reads after the CSS engine
+    /// dropped the animation (the effect object outlives it).
+    css_timing: RefCell<Option<ScriptTiming>>,
 }
 
 impl ScriptNativeObject for KeyframeEffect {
@@ -213,6 +258,12 @@ pub trait AnimationStore: NativeObjectStore<Native = dyn ScriptNativeObject> {
     fn IsElement(&self, id: u64) -> bool;
     /// Post `task` on the Window's DOM manipulation task source.
     fn PostAnimationTask(&self, task: Box<dyn FnOnce(&mut dyn JavaScriptHostRuntime)>);
+    /// The shadow-including tree position of node `node` in the current
+    /// Document (each ancestor's child index from the root, a shadow root
+    /// before its host's children), for the tree-order comparison of
+    /// owning elements (Node::compareDocumentPosition); None when the node
+    /// is not in the Document.
+    fn TreePosition(&self, node: u64) -> Option<Vec<isize>>;
 }
 
 fn IllegalInvocation() -> HostResult {
@@ -250,15 +301,69 @@ fn Engine<S: AnimationStore, R>(
     result.ok_or_else(|| IDLException::DOM("InvalidStateError", "The document has no animation timeline."))
 }
 
+/// Run `operation` on the Document's CSSAnimation / CSSTransition objects.
+fn CSSEngine<S: AnimationStore, R>(
+    store: &S,
+    operation: impl FnOnce(&mut CSSAnimationObjects<'_>) -> R,
+) -> IDLResult<R> {
+    let host = store.AnimationState().Host().ok_or_else(|| {
+        IDLException::DOM("InvalidStateError", "The document has no animation timeline.")
+    })?;
+    let mut operation = Some(operation);
+    let mut result = None;
+    host.RunCSS(&mut |objects| {
+        if let Some(operation) = operation.take() {
+            result = Some(operation(objects));
+        }
+    });
+    result.ok_or_else(|| IDLException::DOM("InvalidStateError", "The document has no animation timeline."))
+}
+
+/// Document::UpdateStyleAndLayoutTree before a CSSAnimation / CSSTransition
+/// read (CSSAnimation::FlushStyles, css_animation.cc:108-114;
+/// CSSTransition::playState, css_transition.cc:30-36) or getAnimations
+/// (document_animations.cc:281, element.cc:790-799): the style update
+/// starts, updates and cancels the CSS animations first.
+fn FlushStyles<S: AnimationStore>(store: &S, node: u64) {
+    if let Some(host) = store.AnimationState().Host() {
+        host.UpdateStyle(node);
+    }
+}
+
 /// The native Animation of engine animation `engine_id`, created (with a
 /// new wrapper and EventTarget) on first use.
 fn AnimationNative<S: AnimationStore>(store: &S, engine_id: u64) -> Rc<Animation> {
+    NewAnimationNative(store, engine_id, AnimationClass::Script)
+}
+
+/// The native CSSAnimation / CSSTransition of CSS engine object `info`,
+/// created on first use; it keeps its identity while the CSS engine runs
+/// the animation.
+fn CSSAnimationNative<S: AnimationStore>(store: &S, info: &CSSAnimationObjectInfo) -> Rc<Animation> {
+    let class = match &info.kind {
+        CSSAnimationObjectKind::Animation { animation_name, .. } => AnimationClass::CSSAnimation {
+            animation_name: animation_name.clone(),
+            owning_element: info.owning_element,
+        },
+        CSSAnimationObjectKind::Transition {
+            transition_property,
+            ..
+        } => AnimationClass::CSSTransition {
+            transition_property: transition_property.clone(),
+            owning_element: info.owning_element,
+        },
+    };
+    NewAnimationNative(store, info.id, class)
+}
+
+fn NewAnimationNative<S: AnimationStore>(store: &S, engine_id: u64, class: AnimationClass) -> Rc<Animation> {
     if let Some(native) = store.AnimationState().animations.borrow().get(&engine_id) {
         return native.clone();
     }
     let id = store.Allocate();
     let native = Rc::new(Animation {
         engine_id,
+        class,
         target: store.CreateEventTarget(id),
         id: RefCell::new(String::new()),
         ready: RefCell::new(None),
@@ -284,9 +389,40 @@ fn EffectNative<S: AnimationStore>(store: &S, engine_id: u64) -> Rc<KeyframeEffe
             Rc::new(KeyframeEffect {
                 engine_id,
                 pseudo_element: RefCell::new(None),
+                css_target: None,
+                css_timing: RefCell::new(None),
             })
         })
         .clone()
+}
+
+/// The KeyframeEffect of CSS engine object `engine_id` (a CSSAnimation /
+/// CSSTransition's effect), targeting `owning_element`.
+fn CSSEffectNative<S: AnimationStore>(store: &S, engine_id: u64, owning_element: u64) -> Rc<KeyframeEffect> {
+    store
+        .AnimationState()
+        .effects
+        .borrow_mut()
+        .entry(engine_id)
+        .or_insert_with(|| {
+            Rc::new(KeyframeEffect {
+                engine_id,
+                pseudo_element: RefCell::new(None),
+                css_target: Some(owning_element),
+                css_timing: RefCell::new(None),
+            })
+        })
+        .clone()
+}
+
+/// The error of a member the CSSAnimation / CSSTransition objects do not
+/// support yet (the CSS engine has no seek, rate or effect / timeline
+/// replacement for its animations).
+fn CSSNotSupported(member: &str) -> IDLException {
+    IDLException::DOM(
+        "NotSupportedError",
+        format!("{member} is not supported on a CSS animation or transition."),
+    )
 }
 
 fn TimelineNative<S: AnimationStore>(store: &S, engine_id: u64) -> Rc<DocumentTimeline> {
@@ -451,16 +587,42 @@ fn SyncRoots<S: AnimationStore>(store: &S) {
         .iter()
         .map(|(animation, _)| animation.engine_id)
         .collect::<HashSet<_>>();
-    let states = Engine(store, |script| {
+    let script_states = Engine(store, |script| {
         animations
             .iter()
             .map(|animation| {
-                script.PlayState(animation.engine_id) != script_animation::ScriptPlayState::Idle
-                    || script.Pending(animation.engine_id)
+                animation.CSSOwningElement().is_none()
+                    && (script.PlayState(animation.engine_id) != ScriptPlayState::Idle
+                        || script.Pending(animation.engine_id))
             })
             .collect::<Vec<_>>()
     })
     .unwrap_or_default();
+    // A CSSAnimation / CSSTransition that is not idle (the CSS engine
+    // still runs it).
+    let has_css = animations
+        .iter()
+        .any(|animation| animation.CSSOwningElement().is_some());
+    let css_states = if has_css {
+        CSSEngine(store, |objects| {
+            animations
+                .iter()
+                .map(|animation| {
+                    animation.CSSOwningElement().is_some()
+                        && objects.PlayState(animation.engine_id) != ScriptPlayState::Idle
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let states = (0..animations.len())
+        .map(|index| {
+            script_states.get(index).copied().unwrap_or(false)
+                || css_states.get(index).copied().unwrap_or(false)
+        })
+        .collect::<Vec<_>>();
     let mut changes = Vec::new();
     let mut rooted = store.AnimationState().rooted.borrow_mut();
     for (animation, active) in animations.iter().zip(states) {
@@ -562,6 +724,29 @@ impl<S: AnimationStore> AnimationBinding<'_, S> {
         ProcessNotifications(self.store, &mut **self.runtime.borrow_mut());
         result.map_err(MapError)
     }
+    fn CSS<R>(&self, operation: impl FnOnce(&mut CSSAnimationObjects<'_>) -> R) -> IDLResult<R> {
+        CSSEngine(&**self.store, operation)
+    }
+    /// One script operation on a CSSAnimation / CSSTransition; an object
+    /// the CSS engine already dropped is idle and the operation does
+    /// nothing.
+    fn CSSMutate(
+        &self,
+        operation: impl FnOnce(&mut CSSAnimationObjects<'_>) -> Result<(), ScriptAnimationError>,
+    ) -> IDLResult<()> {
+        let result = self.CSS(operation)?;
+        ProcessNotifications(self.store, &mut **self.runtime.borrow_mut());
+        match result {
+            Err(ScriptAnimationError::UnknownObject) => Ok(()),
+            result => result.map_err(MapError),
+        }
+    }
+    /// The receiver's engine id and, for a CSSAnimation / CSSTransition,
+    /// its owning element.
+    fn AnimationIds(&self) -> IDLResult<(u64, Option<u64>)> {
+        let animation = self.AnimationReceiver()?;
+        Ok((animation.engine_id, animation.CSSOwningElement()))
+    }
 
     /// Animation::ready / Animation::finished: the promise of the
     /// property's current generation, created on first read and marked
@@ -569,9 +754,22 @@ impl<S: AnimationStore> AnimationBinding<'_, S> {
     fn PromiseOf(&self, kind: AnimationPromiseKind) -> IDLResult<HostValue> {
         let animation = self.AnimationReceiver()?;
         let engine_id = animation.engine_id;
-        let (generation, state) = self
-            .Engine(|script| script.ReadPromise(engine_id, kind))?
-            .ok_or_else(|| IDLException::TypeError("Illegal invocation".into()))?;
+        let read = if animation.CSSOwningElement().is_some() {
+            self.CSS(|objects| objects.ReadPromise(engine_id, kind))?
+        } else {
+            self.Engine(|script| script.ReadPromise(engine_id, kind))?
+        };
+        let (generation, state) = match read {
+            Some(read) => read,
+            // A CSSAnimation / CSSTransition the CSS engine dropped is
+            // idle: its current promise stays as it is, or is a new
+            // pending one (AnimationPromise::Reset's).
+            None if animation.CSSOwningElement().is_some() => {
+                let current = animation.Promise(kind).borrow().as_ref().map(|record| record.generation);
+                (current.unwrap_or(u64::MAX), AnimationPromiseState::Pending)
+            }
+            None => return Err(IDLException::TypeError("Illegal invocation".into())),
+        };
         if let Some(record) = animation.Promise(kind).borrow().as_ref() {
             if record.generation == generation {
                 return Ok(record.promise.clone());
@@ -618,12 +816,35 @@ impl<S: AnimationStore> AnimationBinding<'_, S> {
     fn EffectId(&self, effect: Option<HostObjectRef>) -> IDLResult<Option<u64>> {
         match effect {
             None => Ok(None),
-            Some(object) => Native::<KeyframeEffect, S>(self.store, object.id)
-                .map(|effect| Some(effect.engine_id))
-                .ok_or_else(|| {
+            Some(object) => {
+                let effect = Native::<KeyframeEffect, S>(self.store, object.id).ok_or_else(|| {
                     IDLException::TypeError("The provided value is not of type 'AnimationEffect'.".into())
-                }),
+                })?;
+                // A CSS animation's effect stays with its CSSAnimation /
+                // CSSTransition (gap: Blink moves it to the new animation).
+                if effect.css_target.is_some() {
+                    return Err(CSSNotSupported("Moving a CSS animation's effect"));
+                }
+                Ok(Some(effect.engine_id))
+            }
         }
+    }
+    /// The receiver KeyframeEffect's engine id and, for a CSS animation's
+    /// effect, its target.
+    fn EffectIds(&self) -> IDLResult<(u64, Option<u64>)> {
+        let effect = self.EffectReceiver()?;
+        Ok((effect.engine_id, effect.css_target))
+    }
+    /// The timing of a CSS animation's effect (the last read one once the
+    /// CSS engine dropped the animation).
+    fn CSSEffectTiming(&self) -> IDLResult<ScriptTiming> {
+        let effect = self.EffectReceiver()?;
+        let engine_id = effect.engine_id;
+        if let Some(timing) = self.CSS(|objects| objects.Timing(engine_id))? {
+            *effect.css_timing.borrow_mut() = Some(timing.clone());
+            return Ok(timing);
+        }
+        Ok(effect.css_timing.borrow().clone().unwrap_or_default())
     }
     fn TimelineId(&self, timeline: Option<HostObjectRef>) -> IDLResult<Option<u64>> {
         match timeline {
@@ -695,7 +916,8 @@ fn CreateKeyframeEffect<S: AnimationStore>(
     Ok(effect)
 }
 
-// cpp: third_party/blink/renderer/core/animation/animation.cc
+// cpp: third_party/blink/renderer/core/animation/animation.cc (and
+// css/css_animation.cc, css/css_transition.cc for the CSS objects)
 impl<S: AnimationStore> idl::AnimationImpl for AnimationBinding<'_, S> {
     /// Animation::Create(ExecutionContext, effect, timeline)
     /// (animation.cc:378-449): a missing timeline is the Document's, an
@@ -716,12 +938,20 @@ impl<S: AnimationStore> idl::AnimationImpl for AnimationBinding<'_, S> {
         Ok(Wrapper(&**self.store, animation))
     }
     fn effect(&self) -> IDLResult<Option<HostObjectRef>> {
-        let engine_id = self.AnimationReceiver()?.engine_id;
+        let (engine_id, css) = self.AnimationIds()?;
+        if let Some(owning_element) = css {
+            // The CSSAnimation / CSSTransition's KeyframeEffect.
+            let effect = CSSEffectNative(&**self.store, engine_id, owning_element);
+            return Ok(Some(Wrapper(&**self.store, effect)));
+        }
         let effect = self.Engine(|script| script.AnimationEffect(engine_id))?;
         Ok(effect.map(|effect| Wrapper(&**self.store, EffectNative(&**self.store, effect))))
     }
     fn setEffect(&mut self, value: Option<HostObjectRef>) -> IDLResult<()> {
-        let engine_id = self.AnimationReceiver()?.engine_id;
+        let (engine_id, css) = self.AnimationIds()?;
+        if css.is_some() {
+            return Err(CSSNotSupported("Animation.effect"));
+        }
         let effect = self.EffectId(value)?;
         self.Mutate(|script| {
             script.SetEffect(engine_id, effect);
@@ -729,12 +959,19 @@ impl<S: AnimationStore> idl::AnimationImpl for AnimationBinding<'_, S> {
         })
     }
     fn timeline(&self) -> IDLResult<Option<HostObjectRef>> {
-        let engine_id = self.AnimationReceiver()?.engine_id;
-        let timeline = self.Engine(|script| script.AnimationTimeline(engine_id))?;
+        let (engine_id, css) = self.AnimationIds()?;
+        // CSS animations and transitions run on the Document's timeline.
+        let timeline = match css {
+            Some(_) => Some(DOCUMENT_TIMELINE),
+            None => self.Engine(|script| script.AnimationTimeline(engine_id))?,
+        };
         Ok(timeline.map(|timeline| Wrapper(&**self.store, TimelineNative(&**self.store, timeline))))
     }
     fn setTimeline(&mut self, value: Option<HostObjectRef>) -> IDLResult<()> {
-        let engine_id = self.AnimationReceiver()?.engine_id;
+        let (engine_id, css) = self.AnimationIds()?;
+        if css.is_some() {
+            return Err(CSSNotSupported("Animation.timeline"));
+        }
         let timeline = self.TimelineId(value)?;
         self.Mutate(|script| {
             script.SetTimeline(engine_id, timeline);
@@ -742,33 +979,61 @@ impl<S: AnimationStore> idl::AnimationImpl for AnimationBinding<'_, S> {
         })
     }
     fn startTime(&self) -> IDLResult<Option<f64>> {
-        let engine_id = self.AnimationReceiver()?.engine_id;
+        let (engine_id, css) = self.AnimationIds()?;
+        if css.is_some() {
+            return self.CSS(|objects| objects.StartTime(engine_id));
+        }
         self.Engine(|script| script.StartTime(engine_id))
     }
     fn setStartTime(&mut self, value: Option<f64>) -> IDLResult<()> {
-        let engine_id = self.AnimationReceiver()?.engine_id;
+        let (engine_id, css) = self.AnimationIds()?;
+        if css.is_some() {
+            return Err(CSSNotSupported("Animation.startTime"));
+        }
         self.Mutate(|script| script.SetStartTime(engine_id, value))
     }
     fn currentTime(&self) -> IDLResult<Option<f64>> {
-        let engine_id = self.AnimationReceiver()?.engine_id;
+        let (engine_id, css) = self.AnimationIds()?;
+        if css.is_some() {
+            return self.CSS(|objects| objects.CurrentTime(engine_id));
+        }
         self.Engine(|script| script.CurrentTime(engine_id))
     }
     fn setCurrentTime(&mut self, value: Option<f64>) -> IDLResult<()> {
-        let engine_id = self.AnimationReceiver()?.engine_id;
+        let (engine_id, css) = self.AnimationIds()?;
+        if css.is_some() {
+            return Err(CSSNotSupported("Animation.currentTime"));
+        }
         self.Mutate(|script| script.SetCurrentTime(engine_id, value))
     }
     fn playbackRate(&self) -> IDLResult<f64> {
-        let engine_id = self.AnimationReceiver()?.engine_id;
+        let (engine_id, css) = self.AnimationIds()?;
+        if css.is_some() {
+            return Ok(1.0);
+        }
         self.Engine(|script| script.PlaybackRate(engine_id))
     }
     fn setPlaybackRate(&mut self, value: f64) -> IDLResult<()> {
-        let engine_id = self.AnimationReceiver()?.engine_id;
+        let (engine_id, css) = self.AnimationIds()?;
+        if css.is_some() {
+            return Err(CSSNotSupported("Animation.playbackRate"));
+        }
         self.Mutate(|script| script.SetPlaybackRate(engine_id, value))
     }
+    /// Animation::playState; CSSAnimation::playState and
+    /// CSSTransition::playState flush styles first (css_animation.cc:35-38,
+    /// css_transition.cc:30-36).
     fn playState(&self) -> IDLResult<idl::AnimationPlayState> {
         use script_animation::ScriptPlayState as P;
-        let engine_id = self.AnimationReceiver()?.engine_id;
-        Ok(match self.Engine(|script| script.PlayState(engine_id))? {
+        let (engine_id, css) = self.AnimationIds()?;
+        let state = match css {
+            Some(owning_element) => {
+                FlushStyles(&**self.store, owning_element);
+                self.CSS(|objects| objects.PlayState(engine_id))?
+            }
+            None => self.Engine(|script| script.PlayState(engine_id))?,
+        };
+        Ok(match state {
             P::Idle => idl::AnimationPlayState::Idle,
             P::Pending => idl::AnimationPlayState::Pending,
             P::Running => idl::AnimationPlayState::Running,
@@ -783,8 +1048,14 @@ impl<S: AnimationStore> idl::AnimationImpl for AnimationBinding<'_, S> {
             idl::ReplaceState::Active
         })
     }
+    /// Animation::pending; CSSAnimation::pending flushes styles first
+    /// (css_animation.cc:40-43).
     fn pending(&self) -> IDLResult<bool> {
-        let engine_id = self.AnimationReceiver()?.engine_id;
+        let (engine_id, css) = self.AnimationIds()?;
+        if let Some(owning_element) = css {
+            FlushStyles(&**self.store, owning_element);
+            return self.CSS(|objects| objects.Pending(engine_id));
+        }
         self.Engine(|script| script.Pending(engine_id))
     }
     /// Animation::commitStyles (animation.cc:3834-3912) writes the
@@ -798,23 +1069,42 @@ impl<S: AnimationStore> idl::AnimationImpl for AnimationBinding<'_, S> {
         ))
     }
     fn finish(&mut self) -> IDLResult<()> {
-        let engine_id = self.AnimationReceiver()?.engine_id;
+        let (engine_id, css) = self.AnimationIds()?;
+        if css.is_some() {
+            return self.CSSMutate(|objects| objects.Finish(engine_id));
+        }
         self.Mutate(|script| script.Finish(engine_id))
     }
+    /// Animation::play; CSSAnimation::play also sets
+    /// ignore_css_play_state_ (css_animation.cc:52-57).
     fn play(&mut self) -> IDLResult<()> {
-        let engine_id = self.AnimationReceiver()?.engine_id;
+        let (engine_id, css) = self.AnimationIds()?;
+        if css.is_some() {
+            return self.CSSMutate(|objects| objects.Play(engine_id));
+        }
         self.Mutate(|script| script.Play(engine_id))
     }
+    /// Animation::pause; CSSAnimation::pause also sets
+    /// ignore_css_play_state_ (css_animation.cc:45-50).
     fn pause(&mut self) -> IDLResult<()> {
-        let engine_id = self.AnimationReceiver()?.engine_id;
+        let (engine_id, css) = self.AnimationIds()?;
+        if css.is_some() {
+            return self.CSSMutate(|objects| objects.Pause(engine_id));
+        }
         self.Mutate(|script| script.Pause(engine_id))
     }
     fn reverse(&mut self) -> IDLResult<()> {
-        let engine_id = self.AnimationReceiver()?.engine_id;
+        let (engine_id, css) = self.AnimationIds()?;
+        if css.is_some() {
+            return Err(CSSNotSupported("Animation.reverse()"));
+        }
         self.Mutate(|script| script.Reverse(engine_id))
     }
     fn updatePlaybackRate(&mut self, playback_rate: f64) -> IDLResult<()> {
-        let engine_id = self.AnimationReceiver()?.engine_id;
+        let (engine_id, css) = self.AnimationIds()?;
+        if css.is_some() {
+            return Err(CSSNotSupported("Animation.updatePlaybackRate()"));
+        }
         self.Mutate(|script| script.UpdatePlaybackRate(engine_id, playback_rate))
     }
     /// Animation::persist (animation.cc:3816-3827).
@@ -832,7 +1122,10 @@ impl<S: AnimationStore> idl::AnimationImpl for AnimationBinding<'_, S> {
         Ok(())
     }
     fn cancel(&mut self) -> IDLResult<()> {
-        let engine_id = self.AnimationReceiver()?.engine_id;
+        let (engine_id, css) = self.AnimationIds()?;
+        if css.is_some() {
+            return self.CSSMutate(|objects| objects.Cancel(engine_id));
+        }
         self.Mutate(|script| script.Cancel(engine_id))
     }
     fn finished(&self) -> IDLResult<HostValue> {
@@ -840,6 +1133,33 @@ impl<S: AnimationStore> idl::AnimationImpl for AnimationBinding<'_, S> {
     }
     fn ready(&self) -> IDLResult<HostValue> {
         self.PromiseOf(AnimationPromiseKind::Ready)
+    }
+}
+
+// cpp: third_party/blink/renderer/core/animation/css/css_animation.h
+impl<S: AnimationStore> idl::CSSAnimationImpl for AnimationBinding<'_, S> {
+    /// CSSAnimation::animationName: the animation-name it runs.
+    fn animationName(&self) -> IDLResult<webapi_bindings::idl::DOMString> {
+        match &self.AnimationReceiver()?.class {
+            AnimationClass::CSSAnimation { animation_name, .. } => {
+                Ok(webapi_bindings::idl::DOMString::Text(animation_name.clone()))
+            }
+            _ => Err(IDLException::TypeError("Illegal invocation".into())),
+        }
+    }
+}
+
+// cpp: third_party/blink/renderer/core/animation/css/css_transition.cc
+impl<S: AnimationStore> idl::CSSTransitionImpl for AnimationBinding<'_, S> {
+    /// CSSTransition::transitionProperty (css_transition.cc:26-28).
+    fn transitionProperty(&self) -> IDLResult<webapi_bindings::idl::DOMString> {
+        match &self.AnimationReceiver()?.class {
+            AnimationClass::CSSTransition {
+                transition_property,
+                ..
+            } => Ok(webapi_bindings::idl::DOMString::Text(transition_property.clone())),
+            _ => Err(IDLException::TypeError("Illegal invocation".into())),
+        }
     }
 }
 
@@ -853,10 +1173,13 @@ impl<S: AnimationStore> idl::AnimationEffectImpl for AnimationBinding<'_, S> {
     /// AnimationEffect::getTiming -> Timing::ConvertToEffectTiming
     /// (timing.cc:76-100): the specified values.
     fn getTiming(&mut self) -> IDLResult<idl::EffectTiming> {
-        let engine_id = self.EffectReceiver()?.engine_id;
-        let timing = self
-            .Engine(|script| script.EffectTiming(engine_id).cloned())?
-            .ok_or_else(|| IDLException::TypeError("Illegal invocation".into()))?;
+        let (engine_id, css) = self.EffectIds()?;
+        let timing = if css.is_some() {
+            self.CSSEffectTiming()?
+        } else {
+            self.Engine(|script| script.EffectTiming(engine_id).cloned())?
+                .ok_or_else(|| IDLException::TypeError("Illegal invocation".into()))?
+        };
         Ok(idl::EffectTiming {
             delay: Number(timing.start_delay),
             endDelay: Number(timing.end_delay),
@@ -875,10 +1198,21 @@ impl<S: AnimationStore> idl::AnimationEffectImpl for AnimationBinding<'_, S> {
     /// (timing.cc:139-198): resolved fill and duration, end time, active
     /// duration, local time, progress and current iteration.
     fn getComputedTiming(&mut self) -> IDLResult<idl::ComputedEffectTiming> {
-        let engine_id = self.EffectReceiver()?.engine_id;
-        let computed = self
-            .Engine(|script| script.ComputedTiming(engine_id))?
-            .ok_or_else(|| IDLException::TypeError("Illegal invocation".into()))?;
+        let (engine_id, css) = self.EffectIds()?;
+        let computed: ScriptComputedTiming = if css.is_some() {
+            // The CSS animation's effect at its animation's current time;
+            // once the CSS engine dropped the animation it is idle.
+            match self.CSS(|objects| objects.ComputedTiming(engine_id))? {
+                Some(computed) => {
+                    *self.EffectReceiver()?.css_timing.borrow_mut() = Some(computed.timing.clone());
+                    computed
+                }
+                None => script_animation::IdleComputedTiming(&self.CSSEffectTiming()?),
+            }
+        } else {
+            self.Engine(|script| script.ComputedTiming(engine_id))?
+                .ok_or_else(|| IDLException::TypeError("Illegal invocation".into()))?
+        };
         let timing = &computed.timing;
         Ok(idl::ComputedEffectTiming {
             delay: Number(timing.start_delay),
@@ -899,7 +1233,10 @@ impl<S: AnimationStore> idl::AnimationEffectImpl for AnimationBinding<'_, S> {
     /// AnimationEffect::updateTiming (animation_effect.cc): TimingInput::
     /// Update, then the owning animation is invalidated.
     fn updateTiming(&mut self, timing: idl::OptionalEffectTiming) -> IDLResult<()> {
-        let engine_id = self.EffectReceiver()?.engine_id;
+        let (engine_id, css) = self.EffectIds()?;
+        if css.is_some() {
+            return Err(CSSNotSupported("AnimationEffect.updateTiming()"));
+        }
         let mut current = self
             .Engine(|script| script.EffectTiming(engine_id).cloned())?
             .ok_or_else(|| IDLException::TypeError("Illegal invocation".into()))?;
@@ -972,16 +1309,28 @@ impl<S: AnimationStore> idl::KeyframeEffectImpl for AnimationBinding<'_, S> {
             IDLException::TypeError("The provided value is not of type 'KeyframeEffect'.".into())
         })?;
         let source_id = source.engine_id;
-        let engine_id = self
-            .Engine(|script| {
+        let copied = if let Some(target) = source.css_target {
+            // A CSS animation's effect: its keyframes (eased by the
+            // animation's timing function) and timing.
+            let keyframes = self
+                .CSS(|objects| objects.Keyframes(source_id))?
+                .unwrap_or_default();
+            let timing = match self.CSS(|objects| objects.Timing(source_id))? {
+                Some(timing) => timing,
+                None => source.css_timing.borrow().clone().unwrap_or_default(),
+            };
+            Some((Some(target), keyframes, timing, ScriptComposite::Replace))
+        } else {
+            self.Engine(|script| {
                 let target = script.EffectTarget(source_id);
                 let keyframes = script.EffectKeyframes(source_id)?.to_vec();
                 let timing = script.EffectTiming(source_id)?.clone();
                 let composite = script.EffectComposite(source_id)?;
                 Some((target, keyframes, timing, composite))
             })?
-            .ok_or_else(|| IDLException::TypeError("Illegal invocation".into()))?;
-        let (target, keyframes, timing, composite) = engine_id;
+        };
+        let (target, keyframes, timing, composite) =
+            copied.ok_or_else(|| IDLException::TypeError("Illegal invocation".into()))?;
         let neutral = NeutralValues(&**self.store, target, &keyframes);
         let engine_id = self.Engine(|script| {
             script.CreateEffect(target, keyframes, neutral, timing, composite)
@@ -991,13 +1340,20 @@ impl<S: AnimationStore> idl::KeyframeEffectImpl for AnimationBinding<'_, S> {
         Ok(Wrapper(&**self.store, effect))
     }
     fn target(&self) -> IDLResult<Option<HostObjectRef>> {
-        let engine_id = self.EffectReceiver()?.engine_id;
+        let (engine_id, css) = self.EffectIds()?;
+        if let Some(target) = css {
+            // A CSS animation's effect targets its owning element.
+            return Ok(Some(HostObjectRef { id: target }));
+        }
         Ok(self
             .Engine(|script| script.EffectTarget(engine_id))?
             .map(|id| HostObjectRef { id }))
     }
     fn setTarget(&mut self, value: Option<HostObjectRef>) -> IDLResult<()> {
-        let engine_id = self.EffectReceiver()?.engine_id;
+        let (engine_id, css) = self.EffectIds()?;
+        if css.is_some() {
+            return Err(CSSNotSupported("KeyframeEffect.target"));
+        }
         let target = self.ElementId(value)?;
         let keyframes = self
             .Engine(|script| script.EffectKeyframes(engine_id).map(<[_]>::to_vec))?
@@ -1033,7 +1389,11 @@ impl<S: AnimationStore> idl::KeyframeEffectImpl for AnimationBinding<'_, S> {
         }
     }
     fn composite(&self) -> IDLResult<idl::CompositeOperation> {
-        let engine_id = self.EffectReceiver()?.engine_id;
+        let (engine_id, css) = self.EffectIds()?;
+        if css.is_some() {
+            // CSS animation effects replace.
+            return Ok(idl::CompositeOperation::Replace);
+        }
         Ok(match self.Engine(|script| script.EffectComposite(engine_id))? {
             Some(ScriptComposite::Add) => idl::CompositeOperation::Add,
             Some(ScriptComposite::Accumulate) => idl::CompositeOperation::Accumulate,
@@ -1041,17 +1401,24 @@ impl<S: AnimationStore> idl::KeyframeEffectImpl for AnimationBinding<'_, S> {
         })
     }
     fn setComposite(&mut self, value: idl::CompositeOperation) -> IDLResult<()> {
-        let engine_id = self.EffectReceiver()?.engine_id;
+        let (engine_id, css) = self.EffectIds()?;
+        if css.is_some() {
+            return Err(CSSNotSupported("KeyframeEffect.composite"));
+        }
         self.Engine(|script| script.SetEffectComposite(engine_id, CompositeOf(value)))
     }
     /// KeyframeEffect::getKeyframes (keyframe_effect.cc:228-276): per
     /// keyframe its offset, computed offset, easing, composite and the
     /// property values by IDL attribute name.
     fn getKeyframes(&mut self) -> IDLResult<Vec<HostValue>> {
-        let engine_id = self.EffectReceiver()?.engine_id;
-        let keyframes = self
-            .Engine(|script| script.EffectKeyframes(engine_id).map(<[_]>::to_vec))?
-            .unwrap_or_default();
+        let (engine_id, css) = self.EffectIds()?;
+        let keyframes = if css.is_some() {
+            self.CSS(|objects| objects.Keyframes(engine_id))?
+                .unwrap_or_default()
+        } else {
+            self.Engine(|script| script.EffectKeyframes(engine_id).map(<[_]>::to_vec))?
+                .unwrap_or_default()
+        };
         let offsets = script_animation::ComputedOffsets(&keyframes);
         Ok(keyframes
             .iter()
@@ -1089,7 +1456,10 @@ impl<S: AnimationStore> idl::KeyframeEffectImpl for AnimationBinding<'_, S> {
     }
     /// KeyframeEffect::setKeyframes (keyframe_effect.cc:278-300).
     fn setKeyframes(&mut self, keyframes: HostValue) -> IDLResult<()> {
-        let engine_id = self.EffectReceiver()?.engine_id;
+        let (engine_id, css) = self.EffectIds()?;
+        if css.is_some() {
+            return Err(CSSNotSupported("KeyframeEffect.setKeyframes()"));
+        }
         let keyframes = ParseKeyframesArgument(&mut **self.runtime.borrow_mut(), &keyframes)?;
         let target = self.Engine(|script| script.EffectTarget(engine_id))?;
         let neutral = NeutralValues(&**self.store, target, &keyframes);
@@ -1133,8 +1503,13 @@ impl<S: AnimationStore> idl::DocumentTimelineImpl for AnimationBinding<'_, S> {
 fn ReceiverInterfaces<S: AnimationStore>(store: &S, id: u64) -> Option<&'static [&'static str]> {
     let object = store.ScriptObject(id)?;
     let any = object.AsAny();
-    if any.is::<Animation>() {
-        Some(&["Animation"])
+    if let Some(animation) = any.downcast_ref::<Animation>() {
+        let interfaces: &'static [&'static str] = match animation.class {
+            AnimationClass::Script => &["Animation"],
+            AnimationClass::CSSAnimation { .. } => &["CSSAnimation", "Animation"],
+            AnimationClass::CSSTransition { .. } => &["CSSTransition", "Animation"],
+        };
+        Some(interfaces)
     } else if any.is::<KeyframeEffect>() {
         Some(&["KeyframeEffect", "AnimationEffect"])
     } else if any.is::<DocumentTimeline>() {
@@ -1156,6 +1531,8 @@ pub fn Implements<S: AnimationStore>(store: &S, id: u64, interface: &str) -> Opt
 fn DeclaresMember(interface: &str, member: &str) -> bool {
     let entry = match interface {
         "Animation" => &idl::Animation_INTERFACE,
+        "CSSAnimation" => &idl::CSSAnimation_INTERFACE,
+        "CSSTransition" => &idl::CSSTransition_INTERFACE,
         "AnimationEffect" => &idl::AnimationEffect_INTERFACE,
         "KeyframeEffect" => &idl::KeyframeEffect_INTERFACE,
         "AnimationTimeline" => &idl::AnimationTimeline_INTERFACE,
@@ -1187,6 +1564,8 @@ fn RunMember<S: AnimationStore>(
         }
         let result = match *interface {
             "Animation" => idl::DispatchAnimation(&mut binding, operation, member, arguments),
+            "CSSAnimation" => idl::DispatchCSSAnimation(&mut binding, operation, member, arguments),
+            "CSSTransition" => idl::DispatchCSSTransition(&mut binding, operation, member, arguments),
             "AnimationEffect" => idl::DispatchAnimationEffect(&mut binding, operation, member, arguments),
             "KeyframeEffect" => idl::DispatchKeyframeEffect(&mut binding, operation, member, arguments),
             "AnimationTimeline" => idl::DispatchAnimationTimeline(&mut binding, operation, member, arguments),
@@ -1362,11 +1741,43 @@ pub fn Animate<S: AnimationStore>(
     }
 }
 
-/// Animatable::getAnimations / DocumentOrShadowRoot::getAnimations
-/// (animatable.cc:120-149, document_animations.cc getAnimations): the
-/// relevant script animations whose effect targets an element `includes`
-/// accepts, in composite order.
-pub fn GetAnimations<S: AnimationStore>(store: &Rc<S>, includes: &dyn Fn(u64) -> bool) -> HostResult {
+/// Element::GetAnimationsInternal / DocumentAnimations::getAnimations
+/// (element.cc:790-822, document_animations.cc:276-290): after the style
+/// update of node `flush` (the element, or the Document), the relevant
+/// animations (Animation::IsRelevant: current or in effect) whose effect
+/// targets an element `includes` accepts, sorted by
+/// Animation::CompareAnimations (animation.cc:323-328, 923-1015): the CSS
+/// transitions, then the CSS animations, each by their owning element's
+/// tree order, then transition generation and property / animation-name
+/// position; then the script animations by sequence number.
+pub fn GetAnimations<S: AnimationStore>(
+    store: &Rc<S>,
+    flush: u64,
+    includes: &dyn Fn(u64) -> bool,
+) -> HostResult {
+    FlushStyles(&**store, flush);
+    let mut css = CSSEngine(&**store, |objects| objects.Objects())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|info| info.relevant && includes(info.owning_element))
+        .collect::<Vec<_>>();
+    // The owning elements in tree order (a stable sort keeps the CSS
+    // engine's order within one element and one class).
+    let positions = css
+        .iter()
+        .map(|info| (info.owning_element, store.TreePosition(info.owning_element)))
+        .collect::<HashMap<_, _>>();
+    css.sort_by(|left, right| {
+        let class = |info: &CSSAnimationObjectInfo| match info.kind {
+            CSSAnimationObjectKind::Transition { .. } => 0,
+            CSSAnimationObjectKind::Animation { .. } => 1,
+        };
+        class(left).cmp(&class(right)).then_with(|| {
+            positions
+                .get(&left.owning_element)
+                .cmp(&positions.get(&right.owning_element))
+        })
+    });
     let animations = Engine(&**store, |script| {
         script
             .Animations()
@@ -1375,9 +1786,14 @@ pub fn GetAnimations<S: AnimationStore>(store: &Rc<S>, includes: &dyn Fn(u64) ->
             .collect::<Vec<_>>()
     })
     .unwrap_or_default();
-    let values = animations
-        .into_iter()
-        .map(|id| HostValue::Object(Wrapper(&**store, AnimationNative(&**store, id))))
+    let values = css
+        .iter()
+        .map(|info| HostValue::Object(Wrapper(&**store, CSSAnimationNative(&**store, info))))
+        .chain(
+            animations
+                .into_iter()
+                .map(|id| HostValue::Object(Wrapper(&**store, AnimationNative(&**store, id)))),
+        )
         .collect();
     HostResult {
         value: HostValue::Array(values),

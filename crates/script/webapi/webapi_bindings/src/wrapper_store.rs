@@ -51,7 +51,7 @@ pub const CLASSED_INTERFACES: &[&str] = &[
     "IdleDeadline", "Performance", "PerformanceEntry", "PerformanceMark", "PerformanceMeasure",
     "PerformanceEventTiming", "PerformanceResourceTiming", "PerformanceNavigationTiming",
     "PerformanceObserver", "PerformanceObserverEntryList", "GPU",
-    "CustomElementRegistry", "NamedNodeMap", "Attr", "Animation", "KeyframeEffect", "DocumentTimeline",
+    "CustomElementRegistry", "NamedNodeMap", "Attr", "Animation", "CSSAnimation", "CSSTransition", "KeyframeEffect", "DocumentTimeline",
     "Path2D", "CanvasRenderingContext2D", "CanvasGradient", "CanvasPattern", "TextMetrics",
     "ImageData",
     "ReadableStream", "ReadableStreamDefaultController", "ReadableStreamDefaultReader",

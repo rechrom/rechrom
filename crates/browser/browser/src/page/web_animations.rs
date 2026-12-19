@@ -41,6 +41,33 @@ impl webapi::AnimationHost for FrameAnimationHost {
         page.ApplyFrameAnimationOutput(&frame, &doc, output);
     }
 
+    /// CSSAnimation / CSSTransition operations on the frame's Document's
+    /// AnimationEngine: the output reaches the Document like a CSS
+    /// animation update's, and a changed compositor animation is cancelled
+    /// or restarted (Animation::UpdateCompositorAnimation...) in the next
+    /// lifecycle, as after CSSAnimations::MaybeApplyPendingUpdate.
+    fn RunCSS(
+        &self,
+        operation: &mut dyn FnMut(&mut animation::CSSAnimationObjects<'_>),
+    ) {
+        let Some(doc) = self.document.upgrade() else {
+            return;
+        };
+        let Some(frame) = doc.CurrentFrame() else {
+            return;
+        };
+        let Some(page) = frame.Page() else {
+            return;
+        };
+        let output = {
+            let mut animations = doc.animation_engine.borrow_mut();
+            let output = animations.RunCSSAnimationObjects(operation);
+            animations.UpdateCompositorAnimations(&|time| page.compositor_executor.TimeTicks(time));
+            output
+        };
+        page.ApplyFrameAnimationOutput(&frame, &doc, output);
+    }
+
     /// Document::UpdateStyleAndLayoutTreeForElement (document.cc:2933-2954)
     /// for `node` (the CSS area's `update_style` door): the frame's style
     /// update, then the element's ensured style when it is outside the flat
