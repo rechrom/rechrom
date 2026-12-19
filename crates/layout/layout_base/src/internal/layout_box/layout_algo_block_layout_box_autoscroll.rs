@@ -459,8 +459,9 @@ pub(super) fn LayoutBoxScrollRectToVisibleFromChildFrame(
     LayoutBoxScrollRectToVisibleInContainer(owner_box, absolute, params, margin, std::ptr::null())
 }
 
-// core/layout/layout_box.cc:1601-1625. Root-frame conversion is supplied by
-// the frame-neutral source port; LayoutBox itself is in document coordinates.
+// core/layout/layout_box.cc:1563-1584. `position` is absolute (the frame's
+// coordinates after LocalFrameView::ConvertFromRootFrame, scroll offsets
+// already applied), as ScrollRectToVisible takes it.
 pub(super) fn LayoutBoxAutoscroll(
     box_: &LayoutBox,
     position: &PhysicalOffset,
