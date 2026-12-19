@@ -74,6 +74,14 @@ pub struct ComputedStyleLayoutObject {
     pub margin_outsets: Option<[f64; 4]>,
     /// LayoutBox::ComputedPaddingOutsets: top, right, bottom, left.
     pub padding_outsets: Option<[f64; 4]>,
+    /// LayoutBox::PhysicalBorderBoxRect size: width, height (`None` for a
+    /// layout object that is not a LayoutBox, Blink's empty rect).
+    /// TransformOrigin / PerspectiveOrigin resolve against it
+    /// (longhands_custom.cc:8300-8327,10515-10542).
+    pub border_box_size: Option<[f64; 2]>,
+    /// Element::IsInTopLayer of the layout object's element
+    /// (Overlay, longhands_custom.cc:12279-12294).
+    pub in_top_layer: bool,
 }
 
 fn UnzoomedPixels(value: f64) -> Rc<Value> {
@@ -100,6 +108,13 @@ pub fn CSSValueFromComputedStyleWithLayoutObject(
     // CSSProperty::CSSValueFromComputedStyle cc60-67 resolves logical and
     // surrogate properties against this exact style's writing direction.
     let property = crate::longhand_dispatch::ResolvePhysical(property, style.GetWritingDirection());
+    // Grid, SVG paint, anchor, timeline, gap-rule and text longhands, and the
+    // layout-box origins (computed_layout_values.rs).
+    if let Some(value) =
+        crate::computed_layout_values::LayoutValue(property, style, layout_object, options)
+    {
+        return value;
+    }
     if let Some(value) = BoxModelValue(property, style, layout_object, options)? {
         return Ok(value);
     }

@@ -226,9 +226,19 @@ pub fn GetPropertyValue(
             )
         };
         let element = document_owner.borrow().GetDocument().ElementHandle(node);
+        // Element::IsInTopLayer, read before any reentrant measurement.
+        let in_top_layer =
+            facts.top_layer && document_owner.borrow().GetDocument().IsInTopLayer(node);
         if let (true, Some(read), Some(element)) = (has_box, read_metric, element) {
             let mut read = |name: &str| read(element, name);
             let mut object = ComputedStyleLayoutObject::default();
+            object.in_top_layer = in_top_layer;
+            if facts.border_box {
+                // LayoutBox::PhysicalBorderBoxRect; `None` for a non-box.
+                object.border_box_size = read("borderBoxWidth")
+                    .zip(read("borderBoxHeight"))
+                    .map(|(w, h)| [w, h]);
+            }
             if facts.used_size {
                 // ComputedStyleUtils::UsedBoxSize (computed_style_utils.cc:
                 // 2360-2391): the border box for border-box sizing, else the
