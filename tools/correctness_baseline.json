@@ -28,7 +28,7 @@
     "python-org": "layout-diff",
     "rust-book": "pass",
     "rust-lang": "pass",
-    "sqlite": "layout-diff",
+    "sqlite": "pass",
     "stackoverflow": "interaction-diff",
     "stripe": "interaction-diff",
     "todomvc": "pass",
@@ -36,7 +36,7 @@
     "vimeo": "interaction-diff",
     "w3c": "layout-diff",
     "weather-gov": "pixel-diff",
-    "wikipedia-browser": "interaction-diff",
+    "wikipedia-browser": "layout-diff",
     "wikipedia-portal": "pixel-diff"
   },
   "fixtures": {
