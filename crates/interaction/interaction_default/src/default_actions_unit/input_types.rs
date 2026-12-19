@@ -77,6 +77,14 @@ pub struct DefaultActionState {
             Rc<crate::core::html::forms::html_label_element::LabelDefaultState>,
         >,
     >,
+    /// Each SpinButtonElement's own members (spin_button_element.h:97-102),
+    /// keyed by the spin button's node id.
+    spin_buttons: RefCell<
+        HashMap<u64, crate::core::html::forms::spin_button_element::SpinButtonState>,
+    >,
+    /// TextFieldInputType::has_registered_wheel_event_handler_
+    /// (text_field_input_type.h), keyed by the input's node id.
+    registered_wheel_event_handlers: RefCell<std::collections::HashSet<u64>>,
 }
 #[derive(Default)]
 pub(crate) struct RetainedFormControlSubmission {
@@ -108,6 +116,31 @@ impl Default for DefaultActionState {
             form_controls: RefCell::new(HashMap::new()),
             form_resets: RefCell::new(HashMap::new()),
             forms: RefCell::new(HashMap::new()),
+            spin_buttons: RefCell::new(HashMap::new()),
+            registered_wheel_event_handlers: RefCell::new(std::collections::HashSet::new()),
+        }
+    }
+}
+impl DefaultActionState {
+    /// The members of the SpinButtonElement `spin` (its constructor's
+    /// initial values on first use, spin_button_element.cc:46-59).
+    pub(crate) fn SpinButton<R>(
+        &self,
+        spin: u64,
+        f: impl FnOnce(&mut crate::core::html::forms::spin_button_element::SpinButtonState) -> R,
+    ) -> R {
+        f(self.spin_buttons.borrow_mut().entry(spin).or_default())
+    }
+    /// TextFieldInputType::has_registered_wheel_event_handler_ of `input`.
+    pub(crate) fn HasRegisteredWheelEventHandler(&self, input: u64) -> bool {
+        self.registered_wheel_event_handlers.borrow().contains(&input)
+    }
+    pub(crate) fn SetRegisteredWheelEventHandler(&self, input: u64, registered: bool) {
+        let mut set = self.registered_wheel_event_handlers.borrow_mut();
+        if registered {
+            set.insert(input);
+        } else {
+            set.remove(&input);
         }
     }
 }

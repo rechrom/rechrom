@@ -53,6 +53,9 @@ fn main() {
         "disabled", "formNoValidate", "multiple", "readOnly", "required", "webkitdirectory",
         "incremental", "checked", "indeterminate", "value", "form", "type", "src",
         "autocomplete",
+        // InputType::StepUp over the live element
+        // (`input_element::StepUp`, `interaction::forms::StepUpControl`).
+        "stepUp", "stepDown",
     ]
     .into_iter()
     .chain(VALIDATION)

@@ -5,7 +5,7 @@
 // Source: third_party/blink/renderer/core/html/forms/number_input_type.cc:59-61,125-129,179-188,227-232
 // Source: third_party/blink/renderer/core/html/forms/text_field_input_type.cc:338-385,816-855
 // Source: third_party/blink/renderer/core/html/forms/input_type.cc:487-489,1038-1141,1178-1272,1274-1282,1306-1336
-// Source: third_party/blink/renderer/core/html/forms/spin_button_element.cc:132-148,167-175
+// Source: third_party/blink/renderer/core/html/forms/text_field_input_type.cc:136-144,404-411,844-879,938-955 (the SpinButtonOwner half)
 // Source: third_party/blink/renderer/core/html/forms/html_input_element.cc:2019-2024 (SetNonAttributeValueByUserEdit)
 // Source: third_party/blink/renderer/core/html/forms/text_field_input_type.cc:173-238 (SetValue's event behaviours)
 //
@@ -17,6 +17,7 @@
 use super::html_input_element::HTMLInputElement;
 use super::input_type::{EventQueueScope, Type};
 use super::input_type_view::InputTypeView;
+use super::spin_button_element::{EventDispatch, SpinButtonElement};
 use super::step_range::{AnyStepHandling, StepDescription, StepRange, StepValueShouldBe};
 use super::text_control_element::TextFieldEventBehavior;
 use super::text_field_input_type::{SpinButtonKeyDirections, TextFieldInputTypeView};
@@ -358,12 +359,57 @@ impl<'a> NumberInputType<'a> {
         self.StepUpFromLayoutObject(1);
     }
 
+    // Source: text_field_input_type.cc:844-847. SetSelectionRange(0,
+    // std::numeric_limits<int>::max()).
+    pub(crate) fn FocusAndSelectSpinButtonOwner(&self) {
+        use interaction_focus::core::dom::focus_params::{FocusParams, FocusTrigger};
+        let element = self.Element();
+        let context = element.Context();
+        context.host.FocusWithParams(
+            element.NodeId(),
+            &FocusParams::WithTrigger(FocusTrigger::kUserGesture),
+        );
+        context
+            .host
+            .SetTextControlSelectionRange(element.NodeId(), 0, i32::MAX as usize);
+    }
     // Source: text_field_input_type.cc:849-855.
-    fn ShouldSpinButtonRespondToMouseEvents(&self) -> bool {
+    pub(crate) fn ShouldSpinButtonRespondToMouseEvents(&self) -> bool {
         !self.Element().IsDisabledOrReadOnly()
     }
-    fn ShouldSpinButtonRespondToWheelEvents(&self) -> bool {
+    pub(crate) fn ShouldSpinButtonRespondToWheelEvents(&self) -> bool {
         self.ShouldSpinButtonRespondToMouseEvents() && self.Element().IsFocused()
+    }
+    // Source: text_field_input_type.cc:857-861.
+    pub(crate) fn SpinButtonDidReleaseMouseCapture(&self, event_dispatch: EventDispatch) {
+        if event_dispatch == EventDispatch::kEventDispatchAllowed {
+            let element = self.Element();
+            element.Context().DispatchFormControlChangeEvent(element.NodeId());
+        }
+    }
+
+    // Source: text_field_input_type.cc:938-955. The frame check is the
+    // host's (a frame not attached yet has no EventHandlerRegistry).
+    fn UpdateWheelEventRegistration(&self, is_detaching: bool) {
+        let element = self.Element();
+        let context = element.Context();
+        let node = element.NodeId();
+        let should_register = !is_detaching
+            && self.GetSpinButtonElement().is_some()
+            && context
+                .host
+                .LayoutBoxLocalPointAndStitchedSize(node, gfx::PointF::new(0.0, 0.0))
+                .is_some()
+            && self.ShouldSpinButtonRespondToWheelEvents();
+        let state = &context.default_action_state;
+        let registered = state.HasRegisteredWheelEventHandler(node);
+        if should_register && !registered {
+            context.host.UpdateBlockingWheelEventHandler(node, true);
+            state.SetRegisteredWheelEventHandler(node, true);
+        } else if !should_register && registered {
+            context.host.UpdateBlockingWheelEventHandler(node, false);
+            state.SetRegisteredWheelEventHandler(node, false);
+        }
     }
 
     // Source: text_field_input_type.cc:338-361.
@@ -392,9 +438,10 @@ impl<'a> NumberInputType<'a> {
         event.SetDefaultHandled();
     }
 
-    // TextFieldInputType::GetSpinButtonElement with a LayoutBox (the inner
-    // spin button SpinButtonElement::ForwardEvent requires).
-    fn SpinButtonWithLayoutBox(&self) -> Option<u64> {
+    // Source: text_field_input_type.cc:136-144
+    // (TextFieldInputType::GetSpinButtonElement): the UA shadow tree's
+    // #spin-button element.
+    fn GetSpinButtonElement(&self) -> Option<SpinButtonElement<'a>> {
         let element = self.Element();
         let spin = ReadNode(&element.Context().document, element.NodeId(), |document, _, index| {
             document
@@ -402,32 +449,7 @@ impl<'a> NumberInputType<'a> {
                 .map(|spin| document.Node(spin).Id())
         })
         .flatten()?;
-        element.Context().host.HasLayoutObject(spin).then_some(spin)
-    }
-
-    // SpinButtonElement::ForwardEvent (spin_button_element.cc:132-148): a
-    // wheel event over a focused, mutable number field steps it by the
-    // sign of wheelDeltaY (SpinButtonElement::DoStepAction, 167-175).
-    fn ForwardEventToSpinButton(&self, event: &DefaultEvent<'_>) {
-        if self.SpinButtonWithLayoutBox().is_none() {
-            return;
-        }
-        let wheel_delta_y = {
-            let native = event.Native().borrow();
-            let Some(wheel) = native.AsWheelEvent() else {
-                return;
-            };
-            wheel.wheelDeltaY()
-        };
-        if !self.ShouldSpinButtonRespondToWheelEvents() {
-            return;
-        }
-        if wheel_delta_y > 0 {
-            self.SpinButtonStepUp();
-        } else if wheel_delta_y < 0 {
-            self.SpinButtonStepDown();
-        }
-        event.SetDefaultHandled();
+        Some(SpinButtonElement::new(element.Context().clone(), spin))
     }
 }
 
@@ -444,11 +466,26 @@ impl<'a> InputTypeView<'a> for NumberInputType<'a> {
     }
     // Source: text_field_input_type.cc:363-370: the spin button first.
     fn ForwardEvent(&self, event: &DefaultEvent<'_>) {
-        self.ForwardEventToSpinButton(event);
-        if event.DefaultHandled() {
-            return;
+        if let Some(spin_button) = self.GetSpinButtonElement() {
+            spin_button.ForwardEvent(event);
+            if event.DefaultHandled() {
+                return;
+            }
         }
         self.text_field.ForwardEvent(event);
+    }
+    // Source: text_field_input_type.cc:863-879. The datalist / filter
+    // half (IsBaseAppearanceCombobox, FilterTarget) is not connected.
+    fn HandleFocusInEvent(&self) {
+        self.UpdateWheelEventRegistration(false);
+    }
+    // Source: text_field_input_type.cc:404-411. EndEditing and the
+    // base-appearance combobox half run elsewhere or are not connected.
+    fn HandleBlurEvent(&self) {
+        if let Some(spin_button) = self.GetSpinButtonElement() {
+            spin_button.ReleaseCapture(EventDispatch::kEventDispatchAllowed);
+        }
+        self.UpdateWheelEventRegistration(false);
     }
     fn ShouldSubmitImplicitly(&self, event: &DefaultEvent<'_>) -> bool {
         self.text_field.ShouldSubmitImplicitly(event)

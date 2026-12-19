@@ -35,6 +35,28 @@ impl HTMLElementBinding<'_> {
         )
     }
 
+    /// HTMLInputElement::stepUp(n) / stepDown(n) (html_input_element.cc:
+    /// 321-327) -> InputType::StepUp (input_type.cc:1153-1176) over the
+    /// live element (`interaction::forms::StepUpControl`): an
+    /// InvalidStateError for a type that is not steppable or has no allowed
+    /// value step, else ApplyStep's value stored by
+    /// SetValueAsDecimal(kDispatchNoEvent) -> HTMLInputElement::SetValue,
+    /// the DOM owner's SetControlValue (the value setter's mutation).
+    /// ApplyStep's AXObjectCache::HandleValueChanged is not carried.
+    fn StepUp(&self, n: f64) -> IDLResult<()> {
+        match interaction::forms::StepUpControl(self.document, self.index, n) {
+            Err(error) => Err(IDLException::DOM("InvalidStateError", error.Message())),
+            Ok(None) => Ok(()),
+            Ok(Some(value)) => self.Mutate(DOMMutation {
+                mutation_type: DOMMutationType::kSetControlValue,
+                target_node_id: self.receiver,
+                value: String::from_utf16_lossy(&value),
+                utf16_value: Some(value.into()),
+                ..Default::default()
+            }),
+        }
+    }
+
     /// The InvalidStateError the selection setters, setSelectionRange and
     /// setRangeText throw for a type without the selection API
     /// (html_input_element.cc:746-815, 2399-2405).
@@ -191,6 +213,15 @@ impl HTMLInputElementImpl for HTMLElementBinding<'_> {
             utf16_value: value.Units(),
             ..Default::default()
         })
+    }
+
+    // cpp: html_input_element.cc:321-327 stepUp / stepDown:
+    // input_type_->StepUp(n) and StepUp(-1.0 * n).
+    fn stepUp(&mut self, n: i32) -> IDLResult<()> {
+        self.StepUp(f64::from(n))
+    }
+    fn stepDown(&mut self, n: i32) -> IDLResult<()> {
+        self.StepUp(-1.0 * f64::from(n))
     }
 
     // HTMLInputElement::type (html_input_element.cc): the input type's

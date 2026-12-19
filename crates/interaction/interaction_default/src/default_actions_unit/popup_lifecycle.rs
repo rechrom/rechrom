@@ -92,6 +92,13 @@ pub enum PopupTask {
     MenuTriangleExpire {
         triangle: MenuTriangleId,
     },
+    /// SpinButtonElement::RepeatingTimerFired (spin_button_element.cc:
+    /// 219-221): one firing of the spin button's repeating_timer_, a
+    /// HeapTaskRunnerTimer on the Document's kInternalDefault task runner
+    /// (spin_button_element.cc:54-56).
+    SpinButtonRepeatingTimer {
+        spin: u64,
+    },
 }
 /// Element's kMiscPlatformAPI task runner (element.cc:12910-12977: the
 /// toggle / close / interest tasks Blink posts with
@@ -109,10 +116,18 @@ impl PopupTaskRunner {
     /// the returned id runs no task.
     pub fn PostTask(&self, delay_seconds: f64, task: PopupTask) -> PopupTaskId {
         let delay = Duration::try_from_secs_f64(delay_seconds.max(0.0)).unwrap_or(Duration::MAX);
-        match self
-            .scheduler
-            .PostDelayedTask(self.frame, FrameTaskType::UserInteraction, delay)
-        {
+        self.PostDelayedTask(FrameTaskType::UserInteraction, delay, task)
+    }
+    /// Document::GetTaskRunner(task_type)->PostDelayedTask for a UA
+    /// element's own timer (SpinButtonElement's repeating_timer_ runs on
+    /// kInternalDefault, spin_button_element.cc:54-56).
+    pub fn PostDelayedTask(
+        &self,
+        task_type: FrameTaskType,
+        delay: Duration,
+        task: PopupTask,
+    ) -> PopupTaskId {
+        match self.scheduler.PostDelayedTask(self.frame, task_type, delay) {
             Ok(handle) => {
                 self.tasks.borrow_mut().insert(handle, task);
                 PopupTaskId(handle.0)
@@ -163,6 +178,18 @@ pub fn InstallPopupLifecycleServices(
         frame,
         host,
     }));
+}
+/// The task runner `document`'s frame installed
+/// (`InstallPopupLifecycleServices`), None before it is attached.
+pub(crate) fn DocumentTaskRunner(document: &InteractionDocument) -> Option<Rc<PopupTaskRunner>> {
+    let services = document
+        .borrow()
+        .GetDocument()
+        .PopupLifecycleState()
+        .pointer_dom_services
+        .clone()?;
+    let services = services.downcast::<PopupLifecycleServicesHandle>().ok()?;
+    Some(services.services.clone())
 }
 /// The popover / dialog task `document`'s task runner posted under
 /// `handle`, once (`InteractionMutation::RunTask`).
@@ -2331,6 +2358,13 @@ impl PopupLifecycle<'_> {
                 if PopupLifecycle::GetMenuSafeTriangle(e) == Some(triangle) {
                     menu_safe_triangle::Finish(e, triangle, true)?;
                 }
+            }
+            PopupTask::SpinButtonRepeatingTimer { spin } => {
+                crate::core::html::forms::spin_button_element::SpinButtonElement::new(
+                    self.context.clone(),
+                    spin,
+                )
+                .RepeatingTimerFired();
             }
         }
         Ok(())

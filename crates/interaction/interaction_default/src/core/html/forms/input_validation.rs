@@ -354,6 +354,121 @@ pub(super) fn range(
         description,
     )
 }
+/// The DOMException InputType::StepUp / ApplyStep throw (always an
+/// InvalidStateError).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StepUpError {
+    /// input_type.cc:1159-1163.
+    NotSteppable,
+    /// input_type.cc:1049-1054.
+    NoAllowedValueStep,
+}
+impl StepUpError {
+    pub fn Message(self) -> &'static str {
+        match self {
+            Self::NotSteppable => "This form element is not steppable.",
+            Self::NoAllowedValueStep => "This form element does not have an allowed value step.",
+        }
+    }
+}
+
+/// InputType::StepUp (input_type.cc:1153-1176) and ApplyStep
+/// (input_type.cc:1038-1141) with TextFieldEventBehavior::kDispatchNoEvent,
+/// the path of HTMLInputElement::stepUp / stepDown (html_input_element.cc:
+/// 321-327). Returns the serialized value SetValueAsDecimal stores
+/// (InputType::SetValueAsDecimal -> Serialize: SerializeForNumberType for
+/// number and range, BaseTemporalInputType::Serialize for the date and
+/// time types), or None when ApplyStep returns without a change (steps 3,
+/// 4 and 10). kDispatchNoEvent dispatches no beforeinput (step 11).
+pub fn StepUp(
+    facts: &InputValidationFacts<'_>,
+    n: f64,
+    parser: &NumberTypeParser,
+) -> Result<Option<Vec<u16>>, StepUpError> {
+    // 1.
+    if !facts.kind.IsSteppable() {
+        return Err(StepUpError::NotSteppable);
+    }
+    // 5. ParseToNumberOrNaN(Value()); an error is zero.
+    let mut current = parse(facts, facts.value, parser);
+    let current_was_invalid = !current.IsFinite();
+    if current_was_invalid {
+        current = decimal(0);
+    }
+    // ApplyStep(current, current_was_invalid, n, kRejectAny, ...).
+    let step_range = range(facts, parser);
+    // 2.
+    if !step_range.HasStep() {
+        return Err(StepUpError::NoAllowedValueStep);
+    }
+    // 3.
+    if step_range.Minimum() > step_range.Maximum() {
+        return Ok(None);
+    }
+    // 4.
+    let aligned_maximum = step_range.StepSnappedMaximum();
+    if !aligned_maximum.IsFinite() {
+        return Ok(None);
+    }
+    let base = step_range.StepBase();
+    let step = step_range.Step();
+    let mut count = n;
+    let mut new_value = current;
+    let step_is_any = facts.step.eq_ignore_ascii_case("any");
+    if !step_is_any && step_range.StepMismatch(current) {
+        debug_assert!(!step.IsZero());
+        if count < 0.0 {
+            new_value = base + ((new_value - base) / step).Floor() * step;
+            count += 1.0;
+        } else if count > 0.0 {
+            new_value = base + ((new_value - base) / step).Ceil() * step;
+            count -= 1.0;
+        }
+    }
+    new_value = new_value + step_range.Step() * parser.FromDouble(count);
+    if !step_is_any {
+        new_value = step_range.AlignValueForStep(current, new_value);
+    }
+    // 8.
+    if new_value < step_range.Minimum() {
+        let aligned_minimum = base + ((step_range.Minimum() - base) / step).Ceil() * step;
+        debug_assert!(aligned_minimum >= step_range.Minimum());
+        new_value = aligned_minimum;
+    }
+    // 9.
+    if new_value > step_range.Maximum() {
+        new_value = aligned_maximum;
+    }
+    // 10.
+    debug_assert!(!current_was_invalid || current == decimal(0));
+    if !current_was_invalid
+        && ((count < 0.0 && current < new_value) || (count > 0.0 && current > new_value))
+    {
+        return Ok(None);
+    }
+    // 11-12. SetValueAsDecimal(new_value, kDispatchNoEvent).
+    if matches!(facts.kind, Type::kNumber | Type::kRange) {
+        return Ok(Some(
+            parser.SerializeForNumberType(new_value).encode_utf16().collect(),
+        ));
+    }
+    // BaseTemporalInputType::Serialize / SerializeWithComponents
+    // (base_temporal_input_type.cc:149-168): the second format follows the
+    // allowed value step, which exists here (step 2).
+    let format = if step.Remainder(decimal(60000)).IsZero() {
+        temporal_input_type::SecondFormat::None
+    } else if step.Remainder(decimal(1000)).IsZero() {
+        temporal_input_type::SecondFormat::Second
+    } else {
+        temporal_input_type::SecondFormat::Millisecond
+    };
+    Ok(Some(temporal_input_type::Serialize(
+        facts.kind,
+        parser.ParseToDoubleForNumberType(&new_value.ToString()),
+        format,
+    )))
+}
+
 /// InputType::IsInRange and InputType::IsOutOfRange (input_type.cc:499-545)
 /// over the same kRejectAny StepRange constraint validation builds.
 /// CSSInRangeOutOfRangeReversedRanges is stable

@@ -4091,6 +4091,16 @@ impl PersistentDocument {
                 self.Remove(container);
             }
         }
+        // cpp: text_field_input_type.cc:475,505-513. A steppable text field
+        // (NumberInputType) appends its SpinButtonElement last in the
+        // decoration container; another text type has none, so a type
+        // change away from number drops it with its owner
+        // (TextFieldInputType::DestroyShadowSubtree, cc:523-528).
+        if self.InputType(element) == Some(DOMInputType::kNumber) {
+            self.EnsureTextFieldSpinButton(element);
+        } else {
+            self.RemoveTextFieldSpinButton(element);
+        }
         if self.InputType(element) == Some(DOMInputType::kSearch) {
             if !self.search_cancel_buttons.contains_key(&element) {
                 // cpp: search_input_type.cc:70-82. Search appends the cancel
@@ -4925,19 +4935,35 @@ impl PersistentDocument {
         let container = self
             .TextControlContainerElement(input)
             .expect("number decoration container");
-        let spin = self.CreateElementDefault(DOMNamespace::kHTML, "div".into());
-        self.text_field_spin_button_hosts.insert(spin, input);
-        self.SetUAShadowPseudoElementIdentity(input, spin, "-webkit-inner-spin-button");
-        self.SetAttribute(
-            spin,
-            DOMAttribute {
+        // setAttribute(kIdAttr, shadow_element_names::kIdSpinButton) in the
+        // constructor, before the element is inserted (spin_button_element.cc:58).
+        let spin = self.CreateElement(
+            DOMNamespace::kHTML,
+            "div".into(),
+            vec![DOMAttribute {
                 local_name: "id".into(),
                 value: "spin".into(),
                 ..Default::default()
-            },
+            }],
         );
+        self.text_field_spin_button_hosts.insert(spin, input);
+        self.SetUAShadowPseudoElementIdentity(input, spin, "-webkit-inner-spin-button");
         self.AppendChild(container, spin);
         spin
+    }
+    /// TextFieldInputType::DestroyShadowSubtree's spin button half
+    /// (text_field_input_type.cc:523-528): the element leaves the shadow
+    /// tree; its constructor identity (`TextFieldSpinButtonHost`) stays, as
+    /// a SpinButtonElement can outlive its owner during event handling
+    /// (spin_button_element.h:59-62).
+    fn RemoveTextFieldSpinButton(&mut self, input: usize) {
+        // Unfiltered: the decoration container may already have left the
+        // shadow root with the spin button inside it.
+        let Some(spin) = self.UAShadowPseudoElement(input, "-webkit-inner-spin-button") else {
+            return;
+        };
+        self.RemoveUAShadowPseudoElementIdentity(input, spin);
+        self.Remove(spin);
     }
     pub fn TextFieldSpinButton(&self, input: usize) -> Option<usize> {
         self.UAShadowPseudoElement(input, "-webkit-inner-spin-button")
