@@ -27,8 +27,8 @@ use interaction_event_dispatch::core::{
             event::{EventRef, EventTargetKind, EventTargetRef},
             event_dispatch_result::DispatchEventResult as NativeResult,
             event_dispatcher::{
-                EventDispatchHandlingStateRef, EventDispatcher, EventDispatcherContext,
-                ScopedEventQueue, SimulatedClickHost,
+                BaseEventDispatchHook, EventDispatchHandlingStateRef, EventDispatchHook,
+                EventDispatcher, EventDispatcherContext, ScopedEventQueue, SimulatedClickHost,
             },
             event_path::LocalEventDispatch,
             event_target::{EventTarget, ExternalEventListenerInvoker},
@@ -133,6 +133,7 @@ fn DispatchNative<'listener, 'frame>(
     dispatcher: &PageEventDispatcher<'listener, 'frame>,
     event: EventRef,
     target: &EventTargetRef,
+    direct: bool,
 ) -> Result<
     (crate::InteractionResult, DispatchEventResult),
     crate::native_interaction::InteractionError,
@@ -149,7 +150,15 @@ fn DispatchNative<'listener, 'frame>(
                 defaults: DefaultActions::new(dispatcher.Context()),
             };
             let in_flight = InFlightScope::Enter(&dispatcher.turn);
-            let hook = projection.DispatchHook(dispatcher);
+            // EventDispatcher::DispatchSimulatedClick dispatches its events with
+            // EventDispatcher(...).Dispatch() (event_dispatcher.cc:136-152),
+            // never through the Event's own DispatchEvent override: no
+            // MouseEvent path adjustment and no detail-2 dblclick.
+            let hook: Box<dyn EventDispatchHook + '_> = if direct {
+                Box::new(BaseEventDispatchHook)
+            } else {
+                projection.DispatchHook(dispatcher)
+            };
             let context = EventDispatcherContext {
                 paths: &dispatcher.paths,
                 local_events: &frame,
@@ -300,10 +309,22 @@ pub(crate) fn DispatchCanonicalWithResult(
     event: EventRef,
     target: &EventTargetRef,
 ) -> (NativeResult, DispatchEventResult) {
-    let Ok((_, result)) = DispatchNative(dispatcher, event.clone(), target) else {
+    let Ok((_, result)) = DispatchNative(dispatcher, event.clone(), target, false) else {
         return (NativeResult::kNotCanceled, DispatchEventResult::default());
     };
     (EventTarget::GetDispatchEventResult(event.borrow().BaseEvent()), result)
+}
+
+/// One event of EventDispatcher::DispatchSimulatedClick, dispatched directly.
+fn DispatchSimulatedEvent(
+    dispatcher: &PageEventDispatcher<'_, '_>,
+    event: EventRef,
+    target: &EventTargetRef,
+) -> NativeResult {
+    if DispatchNative(dispatcher, event.clone(), target, true).is_err() {
+        return NativeResult::kNotCanceled;
+    }
+    EventTarget::GetDispatchEventResult(event.borrow().BaseEvent())
 }
 
 /// A control's activation (HTMLElement::DispatchSimulatedClick) with its
@@ -325,7 +346,7 @@ pub(crate) fn DispatchSimulated(
         Some(underlying),
         SimulatedClickCreationScope::kFromUserAgent,
         dispatcher,
-        &mut |event| DispatchCanonical(dispatcher, event, &target_node),
+        &mut |event| DispatchSimulatedEvent(dispatcher, event, &target_node),
     )
 }
 
@@ -348,7 +369,7 @@ pub(crate) fn DispatchSimulatedWithoutUnderlying(
         None,
         creation_scope,
         dispatcher,
-        &mut |event| DispatchCanonical(dispatcher, event, &target_node),
+        &mut |event| DispatchSimulatedEvent(dispatcher, event, &target_node),
     )
 }
 
