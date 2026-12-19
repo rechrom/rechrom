@@ -303,7 +303,21 @@ impl DOMJavaScriptBindings {
                         runtime.CallValue(&operation.value, &window, &arguments)
                     }));
                 };
-                return Some(self.PrepareStyleDeclaration(CSSWrapperKey::ComputedStyle(element)));
+                // CSSComputedStyleDeclaration(elt, false, pseudoElt)
+                // (local_dom_window.cc getComputedStyle) parses its
+                // pseudo-element specifier once, at construction.
+                let pseudo = match arguments.get(1) {
+                    Some(HostValue::String(text)) => {
+                        webapi_css::computed_style::ParsePseudoElement(text)
+                    }
+                    Some(HostValue::String16(units)) => webapi_css::computed_style::ParsePseudoElement(
+                        &String::from_utf16_lossy(units),
+                    ),
+                    _ => webapi_css::computed_style::ComputedStylePseudo::None,
+                };
+                return Some(
+                    self.PrepareStyleDeclaration(CSSWrapperKey::ComputedStyle(element, pseudo)),
+                );
             }
             if member == "matchMedia" {
                 let owner = self.window_store.clone();

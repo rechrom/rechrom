@@ -214,13 +214,42 @@ pub fn ResolveBackgroundTileSize(
         // density separate: resolution_scale converts resource pixels to CSS
         // pixels, then effective_zoom converts those CSS pixels to this
         // artifact's coordinates.
-        let (oriented_width, oriented_height) =
-            image_orientation.oriented_size(f64::from(image.width), f64::from(image.height));
-        let intrinsic_width = oriented_width / layer.image_resolution_scale * effective_zoom;
-        let intrinsic_height = oriented_height / layer.image_resolution_scale * effective_zoom;
+        //
+        // An SVG image is sized from SVGImage::GetNaturalDimensions, not its
+        // default-object-size raster size: background_image_geometry.cc:
+        // 418-480 takes StyleImage::GetNaturalSizingInfo for the ratio and
+        // ImageSize(zoom, positioning area) for auto / auto, which is
+        // ConcreteObjectSize against the positioning area
+        // (style_fetched_image.cc:141-161).
+        let svg = image.DocumentNaturalSizing();
+        let (intrinsic_width, intrinsic_height) = match svg {
+            Some(svg) => svg.ConcreteObjectSize(
+                effective_zoom / layer.image_resolution_scale,
+                (positioning_area.width, positioning_area.height),
+            ),
+            None => {
+                let (oriented_width, oriented_height) = image_orientation
+                    .oriented_size(f64::from(image.width), f64::from(image.height));
+                (
+                    oriented_width / layer.image_resolution_scale * effective_zoom,
+                    oriented_height / layer.image_resolution_scale * effective_zoom,
+                )
+            }
+        };
+        // An SVG without a natural aspect ratio: contain / cover take the
+        // snapped positioning area, and an auto dimension its natural size
+        // or else the positioning area (background_image_geometry.cc:454-499).
+        let svg_without_ratio = svg.filter(|svg| svg.aspect_ratio.is_none());
         width = intrinsic_width;
         height = intrinsic_height;
         if matches!(
+            layer.size_mode,
+            BackgroundSizeMode::kContain | BackgroundSizeMode::kCover
+        ) && svg_without_ratio.is_some()
+        {
+            width = snapped_positioning_size.width;
+            height = snapped_positioning_size.height;
+        } else if matches!(
             layer.size_mode,
             BackgroundSizeMode::kContain | BackgroundSizeMode::kCover
         ) {
@@ -264,22 +293,32 @@ pub fn ResolveBackgroundTileSize(
                 height = specified_height;
             } else if let Some(specified_width) = specified_width {
                 width = specified_width;
-                height = ResolveClampedHeightForRatio(
-                    width,
-                    Size {
-                        width: intrinsic_width,
-                        height: intrinsic_height,
-                    },
-                );
+                height = match svg_without_ratio {
+                    Some(svg) => svg.height.map_or(positioning_area.height, |natural| {
+                        natural * effective_zoom / layer.image_resolution_scale
+                    }),
+                    None => ResolveClampedHeightForRatio(
+                        width,
+                        Size {
+                            width: intrinsic_width,
+                            height: intrinsic_height,
+                        },
+                    ),
+                };
             } else if let Some(specified_height) = specified_height {
                 height = specified_height;
-                width = ResolveClampedWidthForRatio(
-                    height,
-                    Size {
-                        width: intrinsic_width,
-                        height: intrinsic_height,
-                    },
-                );
+                width = match svg_without_ratio {
+                    Some(svg) => svg.width.map_or(positioning_area.width, |natural| {
+                        natural * effective_zoom / layer.image_resolution_scale
+                    }),
+                    None => ResolveClampedWidthForRatio(
+                        height,
+                        Size {
+                            width: intrinsic_width,
+                            height: intrinsic_height,
+                        },
+                    ),
+                };
             }
         }
     } else if layer.size_mode == BackgroundSizeMode::kExplicit {

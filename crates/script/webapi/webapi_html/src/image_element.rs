@@ -3,10 +3,11 @@
 //!
 //! Bound here: the [Reflect] attributes (src through the generated [URL]
 //! reflection), the image-loader reads of `image` (complete, naturalWidth /
-//! naturalHeight, currentSrc) and the Image() legacy factory function. The
+//! naturalHeight, currentSrc), width / height (their setters and the
+//! no-LayoutObject getter branch; the facade answers a rendered image's
+//! layout box size) and the Image() legacy factory function. The
 //! limited-to-known-values attributes (crossOrigin, referrerPolicy,
-//! decoding, fetchPriority, loading) and width / height / x / y layout are
-//! not exposed yet.
+//! decoding, fetchPriority, loading) and x / y are not exposed yet.
 
 use javascript::javascript_runtime::HostObjectRef;
 use webapi_bindings::idl::{DOMString, IDLResult};
@@ -47,6 +48,26 @@ impl HTMLImageElementImpl for HTMLElementBinding<'_> {
     }
     fn currentSrc(&self) -> IDLResult<DOMString> {
         Ok(DOMString::Text(self.document.ImageCurrentSrc(self.index)))
+    }
+
+    // cpp: html_image_element.cc:668-708 width() / height(). With a layout
+    // box the facade answers first (LayoutBoxWidth / LayoutBoxHeight through
+    // the Page's UpdateStyleAndLayoutForNode door,
+    // `HTMLHostAttribute`); this is the !GetLayoutObject() branch: the
+    // attribute's non-negative integer, else the natural size at density 1.
+    fn width(&self) -> IDLResult<u32> {
+        Ok(crate::image::ImageDimensionWithoutLayoutBox(self.document, self.index, "width"))
+    }
+    fn height(&self) -> IDLResult<u32> {
+        Ok(crate::image::ImageDimensionWithoutLayoutBox(self.document, self.index, "height"))
+    }
+    // cpp: html_image_element.cc setWidth / setHeight:
+    // SetUnsignedIntegralAttribute.
+    fn setWidth(&mut self, value: u32) -> IDLResult<()> {
+        self.SetAttribute("width", UnsignedAttribute(value))
+    }
+    fn setHeight(&mut self, value: u32) -> IDLResult<()> {
+        self.SetAttribute("height", UnsignedAttribute(value))
     }
 
     // cpp: html_image_element.cc:153-175 CreateForJSConstructor: a new

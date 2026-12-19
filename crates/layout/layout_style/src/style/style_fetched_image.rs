@@ -143,6 +143,20 @@ impl StyleFetchedImage {
         self.orientation
     }
 
+    /// `DynamicTo<SVGImage>(image_->GetImage())` and SVGImageForContainer::
+    /// GetNaturalDimensions (style_fetched_image.cc:149-155, 168-173,
+    /// 187-193): the natural sizing the SVG image's resource owner published
+    /// with its content. `None` for a bitmap image or before the content is
+    /// available.
+    pub fn DocumentNaturalSizing(&self) -> Option<image_resource::ImageNaturalSizing> {
+        if !self.is_document_image {
+            return None;
+        }
+        self.cached_image
+            .as_ref()
+            .and_then(|content| content.image.DocumentNaturalSizing())
+    }
+
     // cpp: core/style/style_fetched_image.cc:123-129, 141-160, 163-182.
     // SVG/document images use their container sizing path; bitmap images force
     // encoded orientation for cross-origin content.
@@ -196,6 +210,48 @@ fn image_size(
         .unwrap_or_default()
 }
 
+// cpp: core/style/style_fetched_image.cc:163-183, the SVGImage branch:
+// SVGImageForContainer::GetNaturalDimensions, then the natural size (never
+// the ratio) zoomed by the multiplier after ApplyImageResolution.
+fn svg_natural_sizing_info(
+    image: &StyleFetchedImage,
+    svg: image_resource::ImageNaturalSizing,
+    multiplier: f32,
+) -> NaturalSizingInfo {
+    let scale = f64::from(multiplier / image.AppliedResolutionScale());
+    NaturalSizingInfo {
+        size: SizeF::new(
+            (svg.width.unwrap_or(0.0) * scale) as f32,
+            (svg.height.unwrap_or(0.0) * scale) as f32,
+        ),
+        aspect_ratio: svg.aspect_ratio.map_or_else(SizeF::default, |(width, height)| {
+            SizeF::new(width as f32, height as f32)
+        }),
+        has_width: svg.width.is_some(),
+        has_height: svg.height.is_some(),
+    }
+}
+
+// cpp: core/style/style_fetched_image.cc:141-161, the SVGImage branch:
+// SVGImageForContainer::ConcreteObjectSize against the unzoomed default
+// object size, then zoomed.
+fn svg_image_size(
+    image: &StyleFetchedImage,
+    svg: image_resource::ImageNaturalSizing,
+    multiplier: f32,
+    default_object_size: &SizeF,
+) -> SizeF {
+    let multiplier = f64::from(multiplier / image.AppliedResolutionScale());
+    let (width, height) = svg.ConcreteObjectSize(
+        1.0,
+        (
+            f64::from(default_object_size.width()) / multiplier,
+            f64::from(default_object_size.height()) / multiplier,
+        ),
+    );
+    SizeF::new((width * multiplier) as f32, (height * multiplier) as f32)
+}
+
 // cpp: core/style/style_fetched_image.cc:96-105. Each query owns a computed
 // CSS image value retaining this exact StyleImage, never a replacement image.
 fn css_value(base: &StyleImage) -> *mut CSSValue {
@@ -222,6 +278,9 @@ static FETCHED_VTABLE: StyleImageVTable = StyleImageVTable {
     IsCorsSameOrigin: |base| fetched(base).is_cors_same_origin,
     GetNaturalSizingInfo: |base, multiplier, orientation| {
         let image = fetched(base);
+        if let Some(svg) = image.DocumentNaturalSizing() {
+            return svg_natural_sizing_info(image, svg, multiplier);
+        }
         image
             .natural_size
             .as_ref()
@@ -230,13 +289,24 @@ static FETCHED_VTABLE: StyleImageVTable = StyleImageVTable {
     },
     ImageSize: |base, multiplier, default_size, orientation| {
         let image = fetched(base);
+        if let Some(svg) = image.DocumentNaturalSizing() {
+            return svg_image_size(image, svg, multiplier, default_size);
+        }
         if image.natural_size.is_some() {
             image_size(image, multiplier, orientation)
         } else {
             default_size.clone()
         }
     },
-    HasIntrinsicSize: |base| fetched(base).natural_size.is_some(),
+    // cpp: core/style/style_fetched_image.cc:185-195: an SVG image has an
+    // intrinsic size unless its natural sizing is none.
+    HasIntrinsicSize: |base| {
+        let image = fetched(base);
+        match image.DocumentNaturalSizing() {
+            Some(svg) => !svg.IsNone(),
+            None => image.natural_size.is_some(),
+        }
+    },
     AddClient: |_, _| {},
     RemoveClient: |_, _| {},
     GetImage: |_, _: &ImageResourceObserver, _: &Node, _, _| ScopedRefPtr::default(),

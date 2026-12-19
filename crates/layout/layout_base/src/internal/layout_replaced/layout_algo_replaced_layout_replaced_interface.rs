@@ -276,6 +276,16 @@ impl LayoutImageResource {
             .as_ref()
             .and_then(|content| content.Metadata())
     }
+    /// `DynamicTo<SVGImage>(cached_image_->GetImage())` and
+    /// SVGImageForContainer::GetNaturalDimensions
+    /// (layout_image_resource.cc:153-158): the SVG image's natural sizing,
+    /// `None` for a bitmap image.
+    pub fn DocumentNaturalSizing(&self) -> Option<image_resource::ImageNaturalSizing> {
+        self.cached_image_
+            .as_ref()
+            .and_then(|content| content.ImageSnapshot())
+            .and_then(|image| image.DocumentNaturalSizing())
+    }
 }
 
 impl Default for LayoutImageResource {
@@ -429,11 +439,33 @@ impl LayoutInputReplaced {
         let Some(metadata) = resource.Metadata() else {
             return;
         };
+        let scale = self.ImageDevicePixelRatio() as f64;
+        let zoom = self.StyleRef().EffectiveZoom();
+        // layout_image_resource.cc:145-170 LayoutImageResource::
+        // GetNaturalDimensions: an SVGImage reports SVGImageForContainer::
+        // GetNaturalDimensions (only the dimensions its root <svg> specifies
+        // and its aspect ratio); the zoom multiplier and the image device
+        // pixel ratio scale the natural size, never the ratio.
+        if let Some(svg) = resource.DocumentNaturalSizing() {
+            let factor = zoom as f64 * scale;
+            let sizing_info = layout_style::style::natural_sizing_info::NaturalSizingInfo {
+                size: gfx::SizeF::new(
+                    (svg.width.unwrap_or(0.0) * factor) as f32,
+                    (svg.height.unwrap_or(0.0) * factor) as f32,
+                ),
+                aspect_ratio: svg.aspect_ratio.map_or_else(Default::default, |(width, height)| {
+                    gfx::SizeF::new(width as f32, height as f32)
+                }),
+                has_width: svg.width.is_some(),
+                has_height: svg.height.is_some(),
+            };
+            *self.natural_dimensions_.borrow_mut() =
+                PhysicalNaturalSizingInfo::FromSizingInfo(&sizing_info);
+            return;
+        }
         let respect_orientation = self.StyleRef().ImageOrientation()
             == foundation::RespectImageOrientationEnum::kRespectImageOrientation;
         let (width, height) = metadata.NaturalSize(respect_orientation);
-        let scale = self.ImageDevicePixelRatio() as f64;
-        let zoom = self.StyleRef().EffectiveZoom();
         let mut sizing_info = PhysicalNaturalSizingInfo::None();
         sizing_info.has_width = true;
         sizing_info.has_height = true;

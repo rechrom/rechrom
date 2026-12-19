@@ -174,6 +174,23 @@ impl PersistentDocument {
             .get(&kind)
             .copied()
     }
+    /// Element::GetStyledPseudoElement (element.cc) for a pseudo-element
+    /// named as CSSSelectorParser::ParsePseudoElement resolved it (the
+    /// lowercase name without colons, css_selector_parser.cc:1014-1121):
+    /// the generated pseudo-element node of `parent`, if it exists.
+    pub fn GeneratedPseudoElementNamed(&self, parent: usize, name: &str) -> Option<usize> {
+        let kind = match name {
+            "before" => PseudoId::kPseudoIdBefore,
+            "after" => PseudoId::kPseudoIdAfter,
+            "marker" => PseudoId::kPseudoIdMarker,
+            "first-letter" => PseudoId::kPseudoIdFirstLetter,
+            "backdrop" => PseudoId::kPseudoIdBackdrop,
+            "placeholder" => PseudoId::kPseudoIdPlaceholder,
+            "scroll-marker" => PseudoId::kPseudoIdScrollMarker,
+            _ => return None,
+        };
+        self.GeneratedPseudoElement(parent, kind)
+    }
     /// The pseudo node is a DOM owner, never an author-tree child or a Layout
     /// alias. Its style is the same immutable owner subsequently sent to Layout.
     pub fn EnsureGeneratedPseudoElement(

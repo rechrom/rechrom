@@ -122,7 +122,7 @@ impl CSSArea<'_> {
     /// one per call).
     pub fn PrepareStyleDeclaration(&self, key: CSSWrapperKey, prototype: Option<JavaScriptValue>) -> HostContinuation {
         let element = match key {
-            CSSWrapperKey::InlineStyle(element) | CSSWrapperKey::ComputedStyle(element) => element,
+            CSSWrapperKey::InlineStyle(element) | CSSWrapperKey::ComputedStyle(element, _) => element,
             _ => unreachable!("PrepareStyleDeclaration takes an element declaration key"),
         };
         let is_element = self.node(element).is_some_and(|index| {

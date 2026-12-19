@@ -19,6 +19,115 @@ use crate::idl::CSSStyleDeclarationImpl;
 
 use crate::doors::{ReadComputedCustomProperty, ReadUsedMetric, UpdateStyleForNode};
 
+/// CSSComputedStyleDeclaration::pseudo_element_specifier_, as
+/// CSSSelectorParser::ParsePseudoElement (css_selector_parser.cc:1014-1121)
+/// returns it for getComputedStyle's `pseudoElt`: kPseudoIdNone (the
+/// element's own style), kPseudoIdInvalid (StyledElement() is null, every
+/// property serializes as "") or a pseudo-element, kept as its lowercase
+/// name.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ComputedStylePseudo {
+    #[default]
+    None,
+    Invalid,
+    Named(&'static str),
+}
+
+/// The pseudo-element names getComputedStyle resolves
+/// (CSSSelectorParser::ParsePseudoType -> CSSSelector::GetPseudoId of a
+/// web-exposed pseudo-element).
+const PSEUDO_ELEMENT_NAMES: &[&str] = &[
+    "before",
+    "after",
+    "first-letter",
+    "first-line",
+    "marker",
+    "backdrop",
+    "placeholder",
+    "selection",
+    "file-selector-button",
+    "scroll-marker",
+    "scroll-marker-group",
+    "target-text",
+    "search-text",
+    "spelling-error",
+    "grammar-error",
+    "details-content",
+    "column",
+    "check",
+    "picker-icon",
+];
+
+/// CSSSelectorParser::ParsePseudoElement (css_selector_parser.cc:1014-1121)
+/// for getComputedStyle (CSSComputedStyleDeclaration's constructor, css_
+/// computed_style_declaration.cc:114-124): up to two leading colons and one
+/// identifier, ASCII case-insensitive. The legacy pseudo-elements (before,
+/// after, first-letter, first-line) also match with one or no colon
+/// (CSSOMGetComputedStylePseudoElementRequiresColon is experimental, so it
+/// is off); otherwise no colon ignores the argument (kPseudoIdNone), one
+/// colon is invalid, and two colons must name a web-exposed pseudo-element
+/// (::-webkit-* / ::-internal-* fall back to the element's style).
+pub fn ParsePseudoElement(text: &str) -> ComputedStylePseudo {
+    let colons = text.bytes().take(2).take_while(|byte| *byte == b':').count();
+    let rest = &text[colons..];
+    // An <ident-token> of ASCII name code points (a non-ASCII name is
+    // kPseudoIdInvalid, css_selector_parser.cc:1035-1037).
+    let bytes = rest.as_bytes();
+    let starts_number = bytes.first().is_some_and(u8::is_ascii_digit)
+        || (bytes.first() == Some(&b'-') && bytes.get(1).is_some_and(u8::is_ascii_digit));
+    let is_ident = !rest.is_empty()
+        && rest != "-"
+        && !starts_number
+        && bytes
+            .iter()
+            .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'-' || *byte == b'_');
+    if is_ident {
+        let name = rest.to_ascii_lowercase();
+        if let Some(legacy) = ["before", "after", "first-letter", "first-line"]
+            .into_iter()
+            .find(|legacy| *legacy == name)
+        {
+            return ComputedStylePseudo::Named(legacy);
+        }
+        if colons == 2 && (name.starts_with("-webkit-") || name.starts_with("-internal-")) {
+            return ComputedStylePseudo::None;
+        }
+    }
+    if colons != 2 {
+        return if colons == 1 {
+            ComputedStylePseudo::Invalid
+        } else {
+            ComputedStylePseudo::None
+        };
+    }
+    if !is_ident {
+        return ComputedStylePseudo::Invalid;
+    }
+    let name = rest.to_ascii_lowercase();
+    PSEUDO_ELEMENT_NAMES
+        .iter()
+        .find(|known| **known == name)
+        .map_or(ComputedStylePseudo::Invalid, |known| ComputedStylePseudo::Named(*known))
+}
+
+/// CSSComputedStyleDeclaration::StyledElement (css_computed_style_
+/// declaration.cc:200-214) at arena index `node`: the element itself
+/// without a pseudo specifier, its generated PseudoElement node
+/// (Element::GetStyledPseudoElement) otherwise. `None` for an invalid
+/// specifier, and (a Rechrom gap) for a pseudo-element that has no
+/// generated node: Blink's ComputeComputedStyle then resolves
+/// Element::EnsureComputedStyle(pseudo) without a node, which Style's
+/// element door does not compute yet.
+fn StyledElement(document: &DOM, node: usize, pseudo: ComputedStylePseudo) -> Option<usize> {
+    match pseudo {
+        ComputedStylePseudo::None => Some(node),
+        ComputedStylePseudo::Invalid => None,
+        ComputedStylePseudo::Named(name) => {
+            document.GetDocument().GeneratedPseudoElementNamed(node, name)
+        }
+    }
+}
+
 /// CSSComputedStyleDeclaration::GetPropertyValue for one CSS property name
 /// of the element at arena index `node`. Always `Some`; the option
 /// is the facade's CallDOMService "handled" shape.
@@ -33,6 +142,7 @@ use crate::doors::{ReadComputedCustomProperty, ReadUsedMetric, UpdateStyleForNod
 pub fn GetPropertyValue(
     document_owner: &RefCell<DOM>,
     node: usize,
+    pseudo: ComputedStylePseudo,
     property: &str,
     update_style: Option<&mut UpdateStyleForNode>,
     read_metric: Option<&mut ReadUsedMetric>,
@@ -43,12 +153,23 @@ pub fn GetPropertyValue(
     };
     let empty = || Some(host_value(HostValue::String(String::new())));
     let mut trace = browser_tracing::span("dom", "DOM.ReadComputedStyle");
+    // GetPropertyCSSValue: no StyledElement, no value.
+    if pseudo == ComputedStylePseudo::Invalid {
+        return empty();
+    }
     if let Some(update) = update_style {
         // The handle is read before the door runs: the Page borrows the
-        // Document mutably for the style update.
+        // Document mutably for the style update. The originating element's
+        // style recalc creates (or removes) its PseudoElement nodes.
         let handle = document_owner.borrow().GetDocument().NodeHandle(node);
         update(handle);
     }
+    // StyledElement after the update: the recalc may have replaced the
+    // PseudoElement (css_computed_style_declaration.cc:286-289).
+    let Some(node) = StyledElement(&document_owner.borrow(), node, pseudo) else {
+        return empty();
+    };
+    let is_pseudo_element = pseudo != ComputedStylePseudo::None;
     // Custom properties (CustomProperty::CSSValueFromComputedStyleInternal):
     // the element's computed variable, from Style's StyleVariables owner.
     // The name must be a valid custom property name (CssPropertyID).
@@ -87,8 +208,10 @@ pub fn GetPropertyValue(
             };
             let style = unsafe { resolved.computed_style_owner.Get().as_ref() };
             // No layout object for display:none/contents, including SVG
-            // hidden layout containers.
-            let has_box = resolved.generates_box
+            // hidden layout containers. A PseudoElement node exists only
+            // while its style generates content; its box follows its display
+            // (StyledLayoutObject, css_computed_style_declaration.cc:216-227).
+            let has_box = (resolved.generates_box || is_pseudo_element)
                 && style.is_none_or(|style| {
                     !matches!(
                         style.Display(),
@@ -163,13 +286,19 @@ pub fn GetPropertyValue(
 pub struct ComputedStyleDeclarationBinding<'s, 'a> {
     services: &'s CSSBindingServices<'a>,
     element: usize,
+    pseudo: ComputedStylePseudo,
 }
 
 impl<'s, 'a> ComputedStyleDeclarationBinding<'s, 'a> {
-    pub fn new(services: &'s CSSBindingServices<'a>, element: usize) -> Self {
+    pub fn new(
+        services: &'s CSSBindingServices<'a>,
+        element: usize,
+        pseudo: ComputedStylePseudo,
+    ) -> Self {
         Self {
             services,
             element,
+            pseudo,
         }
     }
 
@@ -179,6 +308,7 @@ impl<'s, 'a> ComputedStyleDeclarationBinding<'s, 'a> {
         match GetPropertyValue(
             self.services.document_owner,
             self.element,
+            self.pseudo,
             property,
             doors.update_style.as_deref_mut(),
             doors.read_metric.as_deref_mut(),
@@ -259,6 +389,7 @@ impl CSSStyleDeclarationImpl for ComputedStyleDeclarationBinding<'_, '_> {
 pub fn ComputedStyleNamedProperty(
     document_owner: &RefCell<DOM>,
     element: Option<usize>,
+    pseudo: ComputedStylePseudo,
     member: &str,
     arguments: &[HostValue],
     exception: &dyn Fn(&str, &str) -> HostValue,
@@ -295,6 +426,7 @@ pub fn ComputedStyleNamedProperty(
             GetPropertyValue(
                 document_owner,
                 element,
+                pseudo,
                 &property.name,
                 update_style,
                 read_metric,
