@@ -613,6 +613,21 @@ impl<'a> LiveNode<'a> {
             .then(|| self.PositiveIntegerAttribute("size", 20))
     }
 
+    /// HTMLInputElement::GetSizeWithDecoration (html_input_element.cc:
+    /// 1281-1283): the preferred size in characters and whether the text
+    /// field's decoration (the inner spin button) adds to it. The
+    /// InputTypeView default is `size()` without decoration
+    /// (input_type_view.cc:52-55); NumberInputType overrides it
+    /// (number_input_type.cc:190-221). None for a non-input.
+    pub fn GetSizeWithDecoration(self) -> Option<(i32, bool)> {
+        const kDefaultSize: i32 = 20; // html_input_element.cc kDefaultSize.
+        let size = self.size()? as i32;
+        if self.InputType() != Some(DOMInputType::kNumber) {
+            return Some((size, false));
+        }
+        Some(NumberInputTypeGetSizeWithDecoration(self, kDefaultSize))
+    }
+
     /// TextFieldInputType::GetSpinButtonElement (text_field_input_type.cc):
     /// the text field's UA-shadow inner spin button.
     pub fn SpinButtonElement(self) -> Option<LiveNode<'a>> {
@@ -991,3 +1006,96 @@ const kMaxColSpan: u32 = 1000;
 const kDefaultRowSpan: u32 = 1;
 const kMinRowSpan: u32 = 0;
 const kMaxRowSpan: u32 = 65534;
+
+// number_input_type.cc:61-73 RealNumberRenderSize.
+#[derive(Clone, Copy)]
+struct RealNumberRenderSize {
+    size_before_decimal_point: u32,
+    size_after_decimal_point: u32,
+}
+impl RealNumberRenderSize {
+    fn Max(self, other: Self) -> Self {
+        Self {
+            size_before_decimal_point: self
+                .size_before_decimal_point
+                .max(other.size_before_decimal_point),
+            size_after_decimal_point: self
+                .size_after_decimal_point
+                .max(other.size_after_decimal_point),
+        }
+    }
+}
+
+// number_input_type.cc:75-98 CalculateRenderSize.
+fn CalculateRenderSize(
+    value: foundation::number_conversion::decimal::Decimal,
+) -> RealNumberRenderSize {
+    debug_assert!(value.IsFinite());
+    // String::Number(value.Value().Coefficient()).length().
+    let size_of_digits = value.Value().Coefficient().to_string().len() as u32;
+    let size_of_sign = u32::from(value.IsNegative());
+    let exponent = value.Exponent();
+    if exponent >= 0 {
+        return RealNumberRenderSize {
+            size_before_decimal_point: size_of_sign + size_of_digits,
+            size_after_decimal_point: 0,
+        };
+    }
+    let size_before_decimal_point = exponent + size_of_digits as i32;
+    if size_before_decimal_point > 0 {
+        // In case of "123.456"
+        return RealNumberRenderSize {
+            size_before_decimal_point: size_of_sign + size_before_decimal_point as u32,
+            size_after_decimal_point: size_of_digits - size_before_decimal_point as u32,
+        };
+    }
+    // In case of "0.00012345"
+    const kSizeOfZero: u32 = 1;
+    let number_of_zero_after_decimal_point = (-size_before_decimal_point) as u32;
+    RealNumberRenderSize {
+        size_before_decimal_point: size_of_sign + kSizeOfZero,
+        size_after_decimal_point: number_of_zero_after_decimal_point + size_of_digits,
+    }
+}
+
+// number_input_type.cc:190-221 NumberInputType::GetSizeWithDecoration.
+fn NumberInputTypeGetSizeWithDecoration(input: LiveNode<'_>, default_size: i32) -> (i32, bool) {
+    use foundation::number_conversion::decimal::Decimal;
+    use foundation::number_conversion::double_conversion::ChromiumDoubleConversion;
+    use foundation::number_conversion::dtoa::DoubleToStringConverter;
+    let preferred_size = default_size;
+
+    let step_string = input.FastGetAttribute("step").unwrap_or("");
+    if step_string.eq_ignore_ascii_case("any") {
+        return (preferred_size, false);
+    }
+
+    let formatter = DoubleToStringConverter::new(std::rc::Rc::new(ChromiumDoubleConversion));
+    let parse = |value: Option<&str>, fallback: Decimal| {
+        crate::html_parser_idioms::ParseToDecimalForNumberType(
+            value.unwrap_or(""),
+            fallback,
+            &formatter,
+        )
+    };
+    let minimum = parse(input.FastGetAttribute("min"), Decimal::Nan());
+    if !minimum.IsFinite() {
+        return (preferred_size, false);
+    }
+
+    let maximum = parse(input.FastGetAttribute("max"), Decimal::Nan());
+    if !maximum.IsFinite() {
+        return (preferred_size, false);
+    }
+
+    let step = parse(Some(step_string), Decimal::FromInt(1));
+    debug_assert!(step.IsFinite());
+
+    let size = CalculateRenderSize(minimum)
+        .Max(CalculateRenderSize(maximum).Max(CalculateRenderSize(step)));
+
+    let preferred_size = size.size_before_decimal_point
+        + size.size_after_decimal_point
+        + u32::from(size.size_after_decimal_point != 0);
+    (preferred_size as i32, true)
+}

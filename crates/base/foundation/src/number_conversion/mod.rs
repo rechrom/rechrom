@@ -3,3 +3,5 @@
 //! dependencies; engine-specific Decimal adapters keep their original paths.
 pub mod double_conversion;
 pub mod dtoa;
+pub mod decimal;
+pub mod string_to_number;

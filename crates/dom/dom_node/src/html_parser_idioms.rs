@@ -132,3 +132,40 @@ pub fn ParseHTMLClampedNonNegativeInteger(input: &str, min: u32, max: u32) -> Op
         _ => None,
     }
 }
+
+/// ParseToDecimalForNumberType (html_parser_idioms.cc:72-96): the HTML
+/// floating-point number grammar into a WTF Decimal, `fallback_value` for
+/// anything that is not a finite double. HTMLInputElement's number reads
+/// (NumberInputType::GetSizeWithDecoration, StepRange) share it.
+pub fn ParseToDecimalForNumberType(
+    string: &str,
+    fallback_value: foundation::number_conversion::decimal::Decimal,
+    formatter: &foundation::number_conversion::dtoa::DoubleToStringConverter,
+) -> foundation::number_conversion::decimal::Decimal {
+    use foundation::number_conversion::decimal::Decimal;
+    // http://www.whatwg.org/specs/web-apps/current-work/#floating-point-numbers
+    // and parseFloat(): leading '+' and spaces are not allowed.
+    let first_character = string.encode_utf16().next().unwrap_or(0);
+    if first_character != b'-' as u16
+        && first_character != b'.' as u16
+        && !(b'0' as u16..=b'9' as u16).contains(&first_character)
+    {
+        return fallback_value;
+    }
+    let value = Decimal::FromString(string);
+    if !value.IsFinite() {
+        return fallback_value;
+    }
+    // Numbers are considered finite IEEE 754 Double-precision floating point
+    // values.
+    let double_max = Decimal::FromDouble(f64::MAX, formatter);
+    if value < -double_max || value > double_max {
+        return fallback_value;
+    }
+    // We return +0 for -0 case.
+    if value.IsZero() {
+        Decimal::FromInt(0)
+    } else {
+        value
+    }
+}

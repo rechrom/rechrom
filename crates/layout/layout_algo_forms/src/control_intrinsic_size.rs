@@ -162,14 +162,11 @@ pub fn TextAreaIntrinsicBlockSize(textarea: LiveNode<'_>, box_: &LayoutBox) -> L
     target_box.FirstLineStyleRef().ComputedLineHeightAsFixed() * rows + scrollbar_thickness
 }
 
-// cpp: layoutng_forms/control_intrinsic_size.h:38-38
-// cpp: layoutng_forms/control_intrinsic_size.cc:129-170
+// cpp: layout_box.cc:183-227 TextFieldIntrinsicInlineSize
 pub fn TextFieldIntrinsicInlineSize(input: LiveNode<'_>, box_: &LayoutBox) -> LayoutUnit {
-    // HTMLInputElement::SizeShouldIncludeDecoration: the InputType default
-    // returns size() without decoration. NumberInputType's override is not
-    // translated yet.
-    let mut factor = input.size().unwrap_or(20) as i32;
-    let includes_decoration = false;
+    // layout_box.cc:185-186: `input.GetSizeWithDecoration(factor)`
+    // (NumberInputType sizes from its min/max/step and adds the spin button).
+    let (mut factor, includes_decoration) = input.GetSizeWithDecoration().unwrap_or((20, false));
     if factor <= 0 {
         factor = 20;
     }

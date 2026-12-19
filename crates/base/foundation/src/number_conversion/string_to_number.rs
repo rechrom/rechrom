@@ -6,7 +6,7 @@
 // Source: third_party/blink/renderer/platform/wtf/text/string_to_number.cc:229-266,361-364
 // Only the no-trailing-junk double path required by Decimal and HTML number input.
 
-use crate::platform::wtf::dtoa::{DoubleConversion, ParseDoubleUtf16};
+use super::dtoa::{DoubleConversion, ParseDoubleUtf16};
 use std::rc::Rc;
 
 // Source: string_to_number.cc:229-266. The caller uses kDisallowTrailingJunk.

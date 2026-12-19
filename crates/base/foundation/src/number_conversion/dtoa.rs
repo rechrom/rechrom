@@ -126,3 +126,18 @@ pub fn StringToDoubleUtf16(input: &[u16], converter: &dyn DoubleConversion) -> O
     (parsed.parsed_length != 0 && parsed.parsed_length + leading == input.len())
         .then_some(parsed.value)
 }
+
+// Source: dtoa.cc:67-76; wtf_string.cc:341-344.
+pub struct DoubleToStringConverter {
+    converter_: std::rc::Rc<dyn DoubleConversion>,
+}
+impl DoubleToStringConverter {
+    pub fn new(converter: std::rc::Rc<dyn DoubleConversion>) -> Self {
+        Self {
+            converter_: converter,
+        }
+    }
+    pub fn ToString(&self, d: f64) -> String {
+        self.converter_.EcmaScriptToShortest(d)
+    }
+}

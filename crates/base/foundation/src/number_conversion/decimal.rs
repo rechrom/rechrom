@@ -482,7 +482,7 @@ impl Decimal {
     // no alternative binary-float formatting algorithm is substituted.
     pub fn FromDouble(
         double_value: f64,
-        formatter: &crate::platform::wtf::dtoa::DoubleToStringConverter,
+        formatter: &super::dtoa::DoubleToStringConverter,
     ) -> Self {
         if double_value.is_finite() {
             return Self::FromString(&formatter.ToString(double_value));
@@ -743,7 +743,7 @@ impl Decimal {
     // Source: decimal.cc:881-892. String conversion remains a required source leaf.
     pub fn ToDouble(
         self,
-        parser: &crate::platform::wtf::text::string_to_number::StringToNumberConverter,
+        parser: &super::string_to_number::StringToNumberConverter,
     ) -> f64 {
         if self.IsFinite() {
             return parser.StringToDouble(&self.ToString()).unwrap_or(f64::NAN);

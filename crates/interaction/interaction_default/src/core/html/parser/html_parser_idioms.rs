@@ -45,33 +45,9 @@ pub fn SerializeDoubleForNumberType(
 ) -> String {
     formatter.ToString(number)
 }
-// Source: html_parser_idioms.cc:72-96.
-pub fn ParseToDecimalForNumberType(
-    string: &str,
-    fallback_value: Decimal,
-    formatter: &DoubleToStringConverter,
-) -> Decimal {
-    let first_character = string.encode_utf16().next().unwrap_or(0);
-    if first_character != b'-' as u16
-        && first_character != b'.' as u16
-        && !(b'0' as u16..=b'9' as u16).contains(&first_character)
-    {
-        return fallback_value;
-    }
-    let value = Decimal::FromString(string);
-    if !value.IsFinite() {
-        return fallback_value;
-    }
-    let double_max = Decimal::FromDouble(f64::MAX, formatter);
-    if value < -double_max || value > double_max {
-        return fallback_value;
-    }
-    if value.IsZero() {
-        Decimal::FromInt(0)
-    } else {
-        value
-    }
-}
+// Source: html_parser_idioms.cc:72-96; one owner in the DOM's HTML idioms,
+// which HTMLInputElement::GetSizeWithDecoration reads too.
+pub use dom::html_parser_idioms::ParseToDecimalForNumberType;
 // Source: html_parser_idioms.cc:98-117.
 fn CheckDoubleValue(value: f64, valid: bool, fallback_value: f64) -> f64 {
     if !valid {
