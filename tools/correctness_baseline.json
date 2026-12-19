@@ -36,7 +36,7 @@
     "vimeo": "interaction-diff",
     "w3c": "layout-diff",
     "weather-gov": "pixel-diff",
-    "wikipedia-browser": "layout-diff",
+    "wikipedia-browser": "interaction-diff",
     "wikipedia-portal": "pixel-diff"
   },
   "fixtures": {
@@ -316,14 +316,12 @@
       "crash": 0,
       "hang": 0,
       "panic": 0,
-      "total": 6,
+      "total": 2,
       "counts": {
         "value": 1,
-        "target": 3,
-        "scroll": 1,
         "visual": 1
       },
-      "run": "r19@2026-12-18T02:53:35"
+      "run": "r27@2026-12-19T07:03:21"
     },
     "fx-long_form": {
       "crash": 0,
