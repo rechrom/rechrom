@@ -180,7 +180,11 @@ pub type DocumentEditorCommandExecutor = std::rc::Rc<
 /// second selection or derives one from JavaScript wrapper state.
 #[derive(Clone)]
 pub struct DOMSelectionHost {
+    /// FrameSelection::GetSelectionInDomTree.
     pub read: std::rc::Rc<dyn Fn() -> Option<interaction::editor::DOMSelectionSnapshot>>,
+    /// DomSelection::PrimaryRangeOrNull's endpoints: the cached Selection API
+    /// range, or the visible selection (CreateRangeFromSelectionEditor).
+    pub range: std::rc::Rc<dyn Fn() -> Option<interaction::editor::DOMSelectionSnapshot>>,
     pub write: std::rc::Rc<dyn Fn(Option<dom::DOMStaticRange>) -> bool>,
     pub text: std::rc::Rc<dyn Fn() -> Vec<u16>>,
 }

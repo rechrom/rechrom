@@ -31,6 +31,11 @@ pub struct SelectionPoints {
 pub trait SelectionHost {
     /// FrameSelection::GetSelectionInDomTree; `None` when it is none.
     fn Read(&self) -> Option<SelectionPoints>;
+    /// DomSelection::PrimaryRangeOrNull's source (dom_selection.cc:587-609):
+    /// DocumentCachedRange, else CreateRangeFromSelectionEditor's
+    /// VisibleSelection (ComputeVisibleSelectionInDomTree), as anchor and
+    /// focus before shadow adjustment; `None` when it is none.
+    fn ReadRange(&self) -> Option<SelectionPoints>;
     /// DomSelection::UpdateFrameSelection (`Some`) / FrameSelection::Clear
     /// (`None`).
     fn Write(&self, selection: Option<SelectionPoints>);
@@ -93,12 +98,13 @@ impl SelectionBinding<'_> {
         read(self.owner.borrow().GetDocument())
     }
 
-    /// cpp: dom_selection.cc:687-706 CreateRangeFromSelectionEditor: the
-    /// FrameSelection's anchor and focus as the Document's Selection exposes
-    /// them, each shadow-adjusted into the Document's tree scope. `None` when
-    /// there is no selection or a point cannot be adjusted (crbug.com/595100).
+    /// cpp: dom_selection.cc:687-706 CreateRangeFromSelectionEditor (or the
+    /// cached range, dom_selection.cc:602-603): the visible selection's
+    /// anchor and focus as the Document's Selection exposes them, each
+    /// shadow-adjusted into the Document's tree scope. `None` when there is
+    /// no selection or a point cannot be adjusted (crbug.com/595100).
     fn AdjustedPoints(&self) -> Option<SelectionPoints> {
-        let selection = self.host.Read()?;
+        let selection = self.host.ReadRange()?;
         self.Read(|document| {
             Some(SelectionPoints {
                 anchor: ShadowAdjustedPoint(document, selection.anchor)?,

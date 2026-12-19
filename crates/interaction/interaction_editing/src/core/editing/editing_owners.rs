@@ -30,6 +30,19 @@ pub fn ReadNode<R>(
     let index = document.FindNodeById(id)?;
     Some(read(document, document.Node(index), index))
 }
+/// TextControlElement::ScheduleSelectEvent (text_control_element.cc:901-905):
+/// a bubbling `select` Event targeted at the control, queued with
+/// Document::EnqueueAnimationFrameEvent for the next animation frame.
+fn ScheduleSelectEvent(document: &InteractionDocument, id: u64) {
+    let owner = document.borrow();
+    owner
+        .GetDocument()
+        .EnqueueAnimationFrameEventRecord(dom::persistent_document::AnimationFrameEvent {
+            node_id: id,
+            event_type: "select",
+            detail: dom::persistent_document::AnimationFrameEventDetail::BubblingEvent,
+        });
+}
 fn IsElement(node: &DOMNode, name: &str) -> bool {
     node.IsElement(name, DOMNamespace::kHTML)
 }
@@ -215,10 +228,40 @@ impl PageEditingOwners {
             .unwrap_or(false)
             && IsTextControl(document, id);
         if reset && is_text_field {
-            self.SetControlSelectionRange(document, id, 0, usize::MAX, false, true);
+            // select() -> setSelectionRangeForBinding(0, max): a changed
+            // cache schedules the `select` event (text_control_element.cc:
+            // 346-347, 485-496). Its RestoreCachedSelection then restores the
+            // range just cached, which changes nothing.
+            self.SetSelectionRangeForBinding(document, id, 0, usize::MAX, false, true);
             return;
         }
         self.Focus(document, id);
+    }
+    /// TextControlElement::setSelectionRangeForBinding
+    /// (text_control_element.cc:485-496): SetSelectionRange, then
+    /// ScheduleSelectEvent when the cached selection changed. Every script
+    /// selection member (select(), setSelectionRange, the selectionStart /
+    /// selectionEnd / selectionDirection setters, setRangeText) and the
+    /// kReset focus of a text field reach it. Returns false when `id` is not
+    /// a text control (SetSelectionRange's `!IsTextControl()` return).
+    pub fn SetSelectionRangeForBinding(
+        &self,
+        document: &InteractionDocument,
+        id: u64,
+        start: usize,
+        end: usize,
+        backward: bool,
+        focused: bool,
+    ) -> bool {
+        let Some(did_change) =
+            self.SetControlSelectionRange(document, id, start, end, backward, focused)
+        else {
+            return false;
+        };
+        if did_change {
+            ScheduleSelectEvent(document, id);
+        }
+        true
     }
     /// TextControlElement::RestoreCachedSelection.
     pub fn Focus(&self, document: &InteractionDocument, id: u64) {
@@ -250,8 +293,11 @@ impl PageEditingOwners {
             .unwrap_or_default()
     }
     /// TextControlElement::SetSelectionRange's canonical selection-state
-    /// update. Focused controls publish the range as FrameSelection; an
-    /// unfocused control only updates its retained selection cache.
+    /// update (text_control_element.cc:576-639). Focused controls publish the
+    /// range as FrameSelection; an unfocused control only updates its
+    /// retained selection cache. None when `id` is not a text control;
+    /// otherwise CacheSelection's `did_change` (text_control_element.cc:
+    /// 641-651), against the element's initial 0..0 cache when it has none.
     pub fn SetControlSelectionRange(
         &self,
         document: &InteractionDocument,
@@ -260,15 +306,13 @@ impl PageEditingOwners {
         end: usize,
         backward: bool,
         focused: bool,
-    ) -> bool {
+    ) -> Option<bool> {
         if !IsTextControl(document, id) {
-            return false;
+            return None;
         }
-        let Some(length) = ReadNode(document, id, |d, _, i| {
+        let length = ReadNode(document, id, |d, _, i| {
             d.TextControlInnerEditorValueUTF16(i).len()
-        }) else {
-            return false;
-        };
+        })?;
         let end = end.min(length);
         let start = start.min(end);
         let selection = if backward {
@@ -283,13 +327,15 @@ impl PageEditingOwners {
             }
         };
         let owner = document.borrow();
+        let did_change =
+            self.selections.Get(owner.GetDocument(), id).unwrap_or_default() != selection;
         if focused {
             self.selections.Set(owner.GetDocument(), id, selection);
         } else {
             self.selections
                 .SetCachedControlSelection(owner.GetDocument(), id, selection);
         }
-        true
+        Some(did_change)
     }
     pub fn PlaceCaret(&self, document: &InteractionDocument, id: u64, utf16: u32, extend: bool) {
         if !IsTextControl(document, id) {

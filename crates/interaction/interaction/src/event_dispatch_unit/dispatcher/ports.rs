@@ -868,13 +868,16 @@ impl<'listener, 'frame> DefaultActionsHost for PageEventDispatcher<'listener, 'f
     fn SetTextControlSelectionRange(&self, node: u64, start: usize, end: usize) {
         // TextControlElement::SetSelectionRange, as Interaction's
         // SetTextControlSelectionRange door runs it: the control's cached
-        // selection, then the FrameSelection of a focused control.
+        // selection, then the FrameSelection of a focused control. Unlike
+        // setSelectionRangeForBinding, SetSelectionRange itself schedules no
+        // `select` event (text_field_input_type.cc:843-846).
         let focused = self.units.state.borrow().focused_element.map(dom::Element::Id) == Some(node);
-        if !self
+        if self
             .units
             .editing
             .editor
             .SetControlSelectionRange(&self.document, node, start, end, false, focused)
+            .is_none()
             || !focused
         {
             return;
