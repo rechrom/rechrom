@@ -77,6 +77,20 @@ pub(super) struct ResolvedPseudoOutput {
     pub(super) custom_properties: Rc<CustomProperties>,
 }
 
+/// A trace span opened late and closed when its owner goes out of scope.
+/// Declared before a group of locals, it is dropped after them, so the span
+/// opened by `Begin` at the end of the work covers exactly the destruction
+/// of those locals (resolver inputs, per-element scratch), which no other
+/// span attributes.
+#[derive(Default)]
+pub(super) struct DeferredSpan(Option<browser_tracing::Span>);
+
+impl DeferredSpan {
+    pub(super) fn Begin(&mut self, category: &'static str, name: &'static str) {
+        self.0 = Some(browser_tracing::span(category, name));
+    }
+}
+
 pub(super) fn ConsumeMatchedRuleCollection(
     stats: &mut TranslatedRuleShadowStats,
     sheets: &[(&CSSStyleSheet, CascadeOrigin)],
@@ -1284,6 +1298,15 @@ impl DocumentStyleEngine {
             .translated_style_resolver_attempts += 1;
         self.translated_rule_shadow_stats
             .translated_style_cascade_pseudo_attempts += 1;
+        trace.set("resolved", 1.0);
+        trace.set(
+            "parent_custom_properties",
+            originating_custom.values.len() as f64,
+        );
+        // Declared before every resolver input so it is dropped after them:
+        // its span, opened once the result is ready, covers their teardown.
+        let mut inputs_drop = DeferredSpan::default();
+        let setup_trace = browser_tracing::span("style_resolve", "StyleEngine.PseudoStyleSetup");
         let resolver_environment = CascadeEnvironment::new(environment_variables);
         let resolver_attribute_source = PersistentAttributeSource::new(document, index, true);
         let resolver_attribute_state = AttributeResolutionState::new();
@@ -1363,8 +1386,14 @@ impl DocumentStyleEngine {
         collaborators.property_registry = Some(&self.property_registry);
         collaborators.function_registry = function_registry;
         collaborators.font_metrics = self.font_metrics.as_deref();
+        let mut interpolation_trace =
+            browser_tracing::span("style_resolve", "StyleEngine.PseudoStyleInterpolations");
         let animation_samples =
             animation_subject.map(|subject| document.AnimationStyles(document.Node(subject).Id()));
+        interpolation_trace.set(
+            "animation_effects",
+            animation_samples.map_or(0, |samples| samples.len()) as f64,
+        );
         let animation_interpolations = match animation_samples {
             Some(samples) if !samples.is_empty() => Some(
                 crate::resolver::document_cascade::ParseAnimationInterpolations(
@@ -1387,13 +1416,24 @@ impl DocumentStyleEngine {
             ),
             _ => None,
         };
+        interpolation_trace.set(
+            "transition_effects",
+            transition_samples.map_or(0, |samples| samples.len()) as f64,
+        );
+        drop(interpolation_trace);
         collaborators.animations = animation_interpolations.as_ref();
         collaborators.transitions = transition_interpolations.as_ref();
         collaborators.matched_properties_cache = Some(self.matched_properties_cache.clone());
         collaborators.selectors = Some(self.selectors.clone());
         collaborators.selector_backend = Some(selector_backend);
         collaborators.interaction = self.selectors.borrow().interaction;
-        match crate::resolver::style_resolver::StyleResolver::ResolveStyleBuilderForElement(
+        drop(setup_trace);
+        // Covers building the request, the translated resolver (whose own
+        // StyleResolver.ResolveElement span nests here) and the return of its
+        // output, so the parent span's remaining self time is attributable.
+        let resolver_trace =
+            browser_tracing::span("style_resolve", "StyleEngine.PseudoStyleResolver");
+        let resolved = crate::resolver::style_resolver::StyleResolver::ResolveStyleBuilderForElement(
             crate::resolver::style_resolver::BaseStyleInputs {
                 matching:
                     crate::resolver::style_resolver::RuleMatchingInputs {
@@ -1408,8 +1448,12 @@ impl DocumentStyleEngine {
                 parent: Some(parent_handle),
                 collaborators,
             },
-        ) {
+        );
+        drop(resolver_trace);
+        let result = match resolved {
             Ok(output) => {
+                let mut take_trace =
+                    browser_tracing::span("style_resolve", "StyleEngine.PseudoStyleTakeStyle");
                 let metrics = &output.metrics;
                 self.text_link_colors.Merge(metrics);
                 self.translated_rule_shadow_stats.translated_collector_calls +=
@@ -1427,6 +1471,15 @@ impl DocumentStyleEngine {
                     .translated_style_resolver_applied += 1;
                 self.translated_rule_shadow_stats
                     .translated_style_cascade_pseudo_applied += 1;
+                take_trace.set("custom_properties", output.custom_properties.values.len() as f64);
+                take_trace.set(
+                    "shares_parent_custom_properties",
+                    Rc::ptr_eq(&output.custom_properties, originating_custom) as u8 as f64,
+                );
+                take_trace.set(
+                    "referenced_custom_properties",
+                    output.referenced_custom_properties.len() as f64,
+                );
                 let mut builder = output.style;
                 resolver_environment.ApplyState(&mut builder);
                 resolver_attribute_state.ApplyState(&mut builder);
@@ -1458,29 +1511,46 @@ impl DocumentStyleEngine {
                         &output.referenced_custom_properties,
                     );
                 }
+                drop(take_trace);
                 if !has_nested_marker && !kind.IsNestedMarker() {
+                    let mut reuse_trace = browser_tracing::span(
+                        "style_resolve",
+                        "StyleEngine.PseudoStyleReuseCached",
+                    );
                     if let Some(old) = document.ResolvedStyleFor(index) {
                         let cached = unsafe { &*old.computed_style_owner.Get() }
                             .GetCachedPseudoElementStyleWithoutArgument(kind.StylingId());
+                        reuse_trace.set("had_cached", (!cached.is_null()) as u8 as f64);
+                        // cpp: ComputedStyle::operator== (computed_style.h:933-936)
+                        // after the identity check every Blink comparison of
+                        // style pointers performs first (base::ValuesEquivalent).
                         if unsafe { cached.as_ref() }.is_some_and(|old| {
-                            old == computed_style
-                                && old.HasAttrFunction() == computed_style.HasAttrFunction()
+                            std::ptr::eq(old, computed_style)
+                                || (old == computed_style
+                                    && old.HasAttrFunction() == computed_style.HasAttrFunction())
                         }) {
+                            reuse_trace.set("reused", 1.0);
                             style = Persistent::from_ptr(cached as *mut ComputedStyle);
                         }
                     }
                 }
                 let computed_style = unsafe { &*style.Get() };
-                parent.AddCachedPseudoElementStyle(
-                    style.Get(),
-                    kind.StylingId(),
-                    &foundation::g_null_atom,
-                );
+                {
+                    let _cache_trace = browser_tracing::span(
+                        "style_resolve",
+                        "StyleEngine.PseudoStyleAddCached",
+                    );
+                    parent.AddCachedPseudoElementStyle(
+                        style.Get(),
+                        kind.StylingId(),
+                        &foundation::g_null_atom,
+                    );
+                }
                 // PseudoElementLayoutObjectIsNeeded (pseudo_element.cc:
                 // 826-870): a ::scroll-marker needs a box only when its
                 // content is not normal; a ::scroll-marker-group whenever it
                 // is displayed.
-                if computed_style.Display() == EDisplay::kNone
+                let needs_layout_object = !(computed_style.Display() == EDisplay::kNone
                     || (kind == PseudoStyleKind::ScrollMarker
                         && computed_style.ContentBehavesAsNormal())
                     || (matches!(kind, PseudoStyleKind::Before | PseudoStyleKind::After)
@@ -1490,14 +1560,36 @@ impl DocumentStyleEngine {
                         PseudoStyleKind::Marker
                             | PseudoStyleKind::BeforeMarker
                             | PseudoStyleKind::AfterMarker
-                    ) && computed_style.ContentPreventsBoxGeneration())
+                    ) && computed_style.ContentPreventsBoxGeneration()));
+                let value = if needs_layout_object {
+                    let _project_trace = browser_tracing::span(
+                        "style_resolve",
+                        "StyleEngine.PseudoStyleProject",
+                    );
+                    Some(ResolvedPseudoOutput {
+                        pseudo: Self::ProjectPseudoElement(style)?,
+                        custom_properties: output.custom_properties,
+                    })
+                } else {
+                    let _drop_trace = browser_tracing::span(
+                        "style_resolve",
+                        "StyleEngine.PseudoStyleDropOutput",
+                    );
+                    drop(style);
+                    drop(output.custom_properties);
+                    None
+                };
                 {
-                    return Ok(None);
+                    let _drop_trace = browser_tracing::span(
+                        "style_resolve",
+                        "StyleEngine.PseudoStyleDropOutput",
+                    );
+                    drop(builder);
+                    drop(output.matched_signatures);
+                    drop(output.referenced_custom_properties);
+                    drop(output.local_custom_properties);
                 }
-                return Ok(Some(ResolvedPseudoOutput {
-                    pseudo: Self::ProjectPseudoElement(style)?,
-                    custom_properties: output.custom_properties,
-                }));
+                Ok(value)
             }
             Err(failures) => {
                 self.translated_rule_shadow_stats
@@ -1513,12 +1605,16 @@ impl DocumentStyleEngine {
                         "translated pseudo StyleResolver failure node={index} pseudo={kind:?}: {failures:?}"
                     );
                 }
-                return Err(DocumentStyleError::Unsupported(
+                Err(DocumentStyleError::Unsupported(
                     "production-pseudo-style-resolver",
-                ));
+                ))
             }
-        }
-        unreachable!("pseudo resolver returns from both result branches")
+        };
+        // The resolver inputs above (environment, attribute and image
+        // sources, container evaluator, parsed interpolations) are dropped
+        // when this returns, inside this span.
+        inputs_drop.Begin("style_resolve", "StyleEngine.PseudoStyleDropInputs");
+        result
     }
 
     pub(super) fn ResolveNestedMarkerStyle(
