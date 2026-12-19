@@ -28,7 +28,7 @@
     "python-org": "layout-diff",
     "rust-book": "pass",
     "rust-lang": "pass",
-    "sqlite": "pixel-diff",
+    "sqlite": "layout-diff",
     "stackoverflow": "interaction-diff",
     "stripe": "interaction-diff",
     "todomvc": "pass",
@@ -113,7 +113,8 @@
     "sqlite": "the page shuffles its four sponsor logos with Math.random() per load (different sizes); with the logos sorted all 205 element rects match Edge",
     "usa-gov": "scrollHeight alternates between 3235 and 3305 across runs in both Edge and Rechrom (load-dependent content); Rechrom has measured each value in different runs",
     "guardian": "verdict depends on the Edge-vs-Edge noise mask: Rechrom tabs 7 stops through the SP Consent iframe in r19, r20 and r21 alike (Edge 8; the missing Guardian logo link inside the consent dialog), but the field was masked as noise whenever Edge's two runs disagreed (r17-r20 pixel-diff). Open Rechrom gap: the consent iframe's logo and the page behind its translucent backdrop are not painted.",
-    "archive-org": "load-speed dependent: the page builds its content from script after load; when Rechrom has not finished at the measurement point scrollHeight is the 720 px shell (r25 run: 720 vs Edge 3251; other runs measure the full page)"
+    "archive-org": "load-speed dependent: the page builds its content from script after load; when Rechrom has not finished at the measurement point scrollHeight is the 720 px shell (r25 run: 720 vs Edge 3251; other runs measure the full page)",
+    "gov-uk": "scrollHeight alternates between 4692 and 4948 (a 256 px block present on some loads); measured in r25 and r29 full runs, both re-runs pass"
   },
   "flaky_fixtures": {
     "sticky": {
@@ -281,36 +282,34 @@
       "crash": 0,
       "hang": 0,
       "panic": 0,
-      "total": 2,
+      "total": 1,
       "counts": {
-        "event-seq": 1,
         "value": 1
       },
-      "run": "r19@2026-12-18T02:48:09"
+      "run": "r29@2026-12-19T11:57:14"
     },
     "fx-editing": {
       "crash": 0,
       "hang": 0,
       "panic": 0,
-      "total": 6,
+      "total": 3,
       "counts": {
-        "event-seq": 4,
-        "value": 2
+        "value": 2,
+        "event-seq": 1
       },
-      "run": "r28@2026-12-19T09:23:58"
+      "run": "r29@2026-12-19T11:30:23"
     },
     "fx-exotic_inputs": {
       "crash": 0,
       "hang": 0,
       "panic": 0,
-      "total": 15,
+      "total": 11,
       "counts": {
-        "event-seq": 4,
         "target": 2,
         "hover": 8,
         "value": 1
       },
-      "run": "r25@2026-12-19T00:21:24"
+      "run": "r29@2026-12-19T11:28:08"
     },
     "fx-iframe": {
       "crash": 0,
@@ -327,13 +326,12 @@
       "crash": 0,
       "hang": 0,
       "panic": 0,
-      "total": 19,
+      "total": 7,
       "counts": {
-        "event-seq": 12,
         "hover": 6,
         "value": 1
       },
-      "run": "r26@2026-12-19T05:32:46"
+      "run": "r29@2026-12-19T11:33:44"
     },
     "fx-overlap": {
       "crash": 0,
@@ -365,13 +363,12 @@
       "crash": 0,
       "hang": 0,
       "panic": 0,
-      "total": 7,
+      "total": 4,
       "counts": {
-        "event-seq": 3,
         "value": 3,
         "visual": 1
       },
-      "run": "r19@2026-12-18T03:03:49"
+      "run": "r29@2026-12-19T11:59:41"
     },
     "fx-sticky_scroll": {
       "crash": 0,
