@@ -844,7 +844,8 @@ impl<S: AnimationStore> AnimationBinding<'_, S> {
             *effect.css_timing.borrow_mut() = Some(timing.clone());
             return Ok(timing);
         }
-        Ok(effect.css_timing.borrow().clone().unwrap_or_default())
+        let timing = effect.css_timing.borrow().clone().unwrap_or_default();
+        Ok(timing)
     }
     fn TimelineId(&self, timeline: Option<HostObjectRef>) -> IDLResult<Option<u64>> {
         match timeline {
