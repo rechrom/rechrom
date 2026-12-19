@@ -586,6 +586,10 @@ impl DocumentStyleEngine {
                         child_inherited = false;
                         child_explicit = false;
                     } else {
+                        // Dropped after every local of this resolution (matched
+                        // rules, pseudo rule collections, resolver inputs); the
+                        // span opened at the end of the branch covers that teardown.
+                        let mut element_drop = DeferredSpan::default();
                         resolve_dirty += reason_dirty as usize;
                         resolve_inherited += inherited as usize;
                         resolve_inherited_custom += reason_inherited_custom as usize;
@@ -1176,6 +1180,11 @@ impl DocumentStyleEngine {
 
                             if !requests.is_empty() {
                                 {
+                                    let mut highlight_trace = browser_tracing::span(
+                                        "style_resolve",
+                                        "StyleEngine.ResolveHighlightStyles",
+                                    );
+                                    highlight_trace.set("requests", requests.len() as f64);
                                     let rule_sets = &production_resolver_rule_sets;
                                     let mut highlight_builder =
                                         ComputedStyleBuilder::from_style(originating_style);
@@ -1473,6 +1482,7 @@ impl DocumentStyleEngine {
                             child_inherited = false;
                             child_custom = false;
                             child_explicit = false;
+                            drop(generated_pseudo_trace);
                         } else {
                             let own_none = final_style.Display() == EDisplay::kNone;
                             // cpp: SVGGElement::CreateLayoutObject. display:none g
@@ -1614,6 +1624,14 @@ impl DocumentStyleEngine {
                             // (or on) a scroll container, or the document
                             // element, with a scroll-marker-group
                             // (element.cc:10918-10923,10976-10980).
+                            let mut pseudo_elements_trace = browser_tracing::span(
+                                "style_resolve",
+                                "StyleEngine.ResolvePseudoElementStyles",
+                            );
+                            pseudo_elements_trace.set("node_id", node.Id() as f64);
+                            pseudo_elements_trace.set("kinds", pseudo_rules.len() as f64);
+                            pseudo_elements_trace
+                                .set("custom_properties", computed_custom.values.len() as f64);
                             let scroll_marker_context = has_scroller_ancestor_with_scroll_marker_group
                                 || unsafe { resolved.computed_style_owner.Get().as_ref() }
                                     .is_some_and(|style| {
@@ -1765,6 +1783,7 @@ impl DocumentStyleEngine {
                                     _ => unreachable!(),
                                 }
                             }
+                            drop(pseudo_elements_trace);
                             generated_pseudo_trace.set("requested", pseudo_rules.len() as f64);
                             drop(generated_pseudo_trace);
                             let mut signature = RetainedRuleSignature::with_base(
@@ -1800,6 +1819,10 @@ impl DocumentStyleEngine {
                                     )
                                 }
                             };
+                            let equality_trace = browser_tracing::span(
+                                "style_diff",
+                                "StyleEngine.FinalizeEquality",
+                            );
                             let equal = final_difference == ComputedStyleDifference::kEqual
                         // Generated style equality deliberately excludes these
                         // derived flags. A real page/preference update still
@@ -1842,8 +1865,18 @@ impl DocumentStyleEngine {
                                 false
                             }
                         });
+                            drop(equality_trace);
                             finalize_trace.set("equal", equal as u8 as f64);
+                            finalize_trace.set("had_old", old.is_some() as u8 as f64);
+                            finalize_trace
+                                .set("difference", final_difference as u8 as f64);
                             child_explicit = !equal;
+                            let mut custom_trace = browser_tracing::span(
+                                "style_resolve",
+                                "StyleEngine.FinalizeCustomProperties",
+                            );
+                            custom_trace.set("custom_changed", custom_changed as u8 as f64);
+                            custom_trace.set("values", computed_custom.values.len() as f64);
                             // cpp: style_variables.cc:16-35. Chromium makes
                             // independently built equal roots canonical after
                             // equality. Reuse the complete old immutable owner
@@ -1855,6 +1888,7 @@ impl DocumentStyleEngine {
                                 .unwrap_or(computed_custom);
                             pending_custom_properties.insert(index, computed_custom.clone());
                             custom_properties.insert(index, computed_custom);
+                            drop(custom_trace);
                             // A root font change also invalidates rem users outside ordinary
                             // inheritance. Until unit dependency flags are retained, visit
                             // the connected document for that source-defined dependency.
@@ -1904,6 +1938,7 @@ impl DocumentStyleEngine {
                             next_parent = Some(index);
                             drop(finalize_trace);
                         }
+                        element_drop.Begin("style", "StyleEngine.RecalcElementDrop");
                     }
                 }
             }
