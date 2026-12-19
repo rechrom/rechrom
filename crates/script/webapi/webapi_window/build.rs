@@ -6,8 +6,8 @@
 //
 // `native` members are implemented by this area (`bindings`) over the
 // Window-owned Location, Navigator, Screen and plugin arrays. Members in no
-// list are not exposed: Location.ancestorOrigins (no DOMStringList) and
-// reload() (no FrameLoader reload door), Navigator.hardwareConcurrency (no
+// list are not exposed: Location.ancestorOrigins (no DOMStringList in this
+// area and no ancestor-frame origin door), Navigator.hardwareConcurrency (no
 // injected processor count), Screen.onchange / isExtended (window
 // management).
 //
@@ -88,8 +88,8 @@ fn main() {
         Binding {
             interface: "Location",
             native: &[
-                "assign", "replace", "href", "toString", "origin", "protocol", "host",
-                "hostname", "port", "pathname", "search", "hash",
+                "assign", "replace", "reload", "href", "toString", "origin", "protocol",
+                "host", "hostname", "port", "pathname", "search", "hash",
             ],
             host: &[],
         },

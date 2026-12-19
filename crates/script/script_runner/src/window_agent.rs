@@ -718,7 +718,11 @@ fn WindowEffects(
                 // Location::SetLocation's LocalFrame::Navigate
                 // (location.cc:335-342) of the Window's frame.
                 if let Some(frame) = active {
-                    let load = if navigation.replace_history {
+                    let load = if navigation.reload {
+                        // Location::reload's LocalFrame::Reload(kReload)
+                        // (location.cc:262-272, local_frame.cc:1127-1145).
+                        FrameLoadType::Reload
+                    } else if navigation.replace_history {
                         FrameLoadType::ReplaceCurrentItem
                     } else {
                         FrameLoadType::Standard
@@ -736,7 +740,11 @@ fn WindowEffects(
                             window.Live() && Rc::ptr_eq(&window.Document(), &original)
                         });
                     if let (Some(invocation), Some(window)) = (invocation, window) {
-                        window.NavigateForLocation(invocation, &navigation.url, load);
+                        if navigation.reload {
+                            window.ReloadFrame(invocation);
+                        } else {
+                            window.NavigateForLocation(invocation, &navigation.url, load);
+                        }
                         return;
                     }
                     // No script invocation: the plain request.

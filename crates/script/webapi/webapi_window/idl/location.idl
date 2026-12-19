@@ -28,8 +28,8 @@
 
 // Rechrom: copied from Chromium third_party/blink/renderer/
 // core/frame/location.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
-// webidl_codegen binding: ancestorOrigins (no DOMStringList) and reload() (no
-// FrameLoader reload door) are not bound.
+// webidl_codegen binding: ancestorOrigins (no DOMStringList in this area and
+// no ancestor-frame origin door) is not bound.
 
 // https://html.spec.whatwg.org/C/#the-location-interface
 

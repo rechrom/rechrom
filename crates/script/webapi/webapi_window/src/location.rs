@@ -152,6 +152,7 @@ impl Location {
                         url: url.into(),
                         referrer,
                         replace_history,
+                        reload: false,
                     },
                     Some(runtime),
                 );
@@ -202,6 +203,7 @@ impl LocationBinding<'_> {
             url: url.into(),
             referrer,
             replace_history,
+            reload: false,
         });
         Ok(())
     }
@@ -223,6 +225,28 @@ impl LocationImpl for LocationBinding<'_> {
     }
     fn replace(&mut self, url: DOMString) -> IDLResult<()> {
         self.SetLocation(&url.ToText(), true)
+    }
+    // Location::reload (location.cc:262-272): a javascript: Document URL
+    // reloads nothing; otherwise the Window's own frame runs
+    // LocalFrame::Reload(WebFrameLoadType::kReload). The !IsAttached()
+    // early return is the Page's: a Window whose Document is no longer its
+    // frame's active one navigates nothing (script_runner WindowEffects).
+    fn reload(&mut self) -> IDLResult<()> {
+        let href = self.location.Href();
+        // KURL::ProtocolIsJavaScript: the scheme, ASCII case-insensitively.
+        if href
+            .split_once(':')
+            .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("javascript"))
+        {
+            return Ok(());
+        }
+        self.navigation = Some(LocationNavigation {
+            url: href.to_owned(),
+            referrer: href.to_owned(),
+            replace_history: false,
+            reload: true,
+        });
+        Ok(())
     }
     fn href(&self) -> IDLResult<DOMString> {
         self.Read("href")

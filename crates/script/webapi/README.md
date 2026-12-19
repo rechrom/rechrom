@@ -326,13 +326,13 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   NavigatorID / Language / OnLine / Cookies / ConcurrentHardware mixins,
   core/events navigator_events and modules/plugins navigator_plugins),
   plugin_array, mime_type_array and screen `.idl` files (each header
-  names what is not bound: Location.ancestorOrigins / reload,
+  names what is not bound: Location.ancestorOrigins,
   Navigator.hardwareConcurrency and the uncopied DeviceMemory /
   AutomationInformation / UA mixins, Screen.onchange / isExtended).
   `bindings::Dispatch` maps the Window-owned LOCATION, NAVIGATOR, SCREEN,
   PLUGINS and MIME_TYPES objects to `LocationBinding` (Location::
-  SetLocation and the component setters of location.cc; the navigation
-  request is returned as `WindowOperation::navigation`),
+  SetLocation, reload and the component setters of location.cc; the
+  navigation request is returned as `WindowOperation::navigation`),
   `NavigatorBinding`, `ScreenBinding` and `EmptyPluginArray`. The
   generated interface objects are installed at the DOM bootstrap's
   `window` marker; the objects are ordinary platform objects

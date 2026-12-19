@@ -3,8 +3,9 @@
 //! callback the facade wires to a `WebApiEffect` or a `DOMBindingsHost`
 //! entry; nothing here names Page state.
 //!
-//! - Navigation: Location::SetLocation requests a navigation
-//!   (`LocationNavigator`, surfaced as `WebApiEffect::Navigate`).
+//! - Navigation: Location::SetLocation requests a navigation and
+//!   Location::reload a reload of the Window's frame (`LocationNavigator`,
+//!   surfaced as `WebApiEffect::Navigate`).
 //! - Animation ticks: ScriptedAnimationController reports the frame time to
 //!   the document's animation timeline (`AnimationTick`, surfaced as
 //!   `WebApiEffect::AnimationTick`).
@@ -42,9 +43,14 @@ pub struct LocationNavigation {
     pub url: String,
     pub referrer: String,
     pub replace_history: bool,
+    /// Location::reload (location.cc:262-272): LocalFrame::Reload(kReload)
+    /// of the Window's own frame instead of a navigation to `url` (which is
+    /// then the Document's URL).
+    pub reload: bool,
 }
 /// Location::SetLocation's FrameLoader request (kStandard or
-/// kReplaceCurrentItem), delivered to Page as `WebApiEffect::Navigate`.
+/// kReplaceCurrentItem), or Location::reload's LocalFrame::Reload (kReload),
+/// delivered to Page as `WebApiEffect::Navigate`.
 /// `runtime` is the calling script's (the incumbent Window's ScriptState)
 /// when the setter runs outside the Window's borrow: LocalFrame::Navigate
 /// then runs FrameLoader::StartNavigation synchronously in it (navigate

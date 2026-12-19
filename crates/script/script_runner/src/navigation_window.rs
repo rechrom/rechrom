@@ -151,6 +151,33 @@ impl NavigationWindowEnvironment {
         request.SetFrameType(self.IsRoot());
         NavigationApiEnvironment::Navigate(self, invocation, request, load);
     }
+    /// LocalFrame::Reload(WebFrameLoadType::kReload) of this Window's frame
+    /// (local_frame.cc:1127-1145), for Location::reload (location.cc:262-272)
+    /// and History::go(0) (history.cc:234-238), run inside the calling
+    /// script's `invocation`: nothing before the frame's first commit
+    /// (no DocumentLoader HistoryItem); otherwise a FrameLoadRequest for the
+    /// current HistoryItem's URL (FrameLoader::ResourceRequestForReload) with
+    /// kReload as its client navigation reason into
+    /// FrameLoader::StartNavigation(request, kReload), which dispatches the
+    /// navigate event and requests the cross-document reload with the
+    /// current HistoryItem (frame_loader.cc:699-819).
+    pub fn ReloadFrame(&self, invocation: &dyn ScriptInvocation) {
+        if !self.Live() {
+            return;
+        }
+        let Some(item) = self.Loader().CurrentHistoryItem() else {
+            return;
+        };
+        let request =
+            NavigationApiEnvironment::CreateFrameLoadRequest(self, invocation, &item.URL());
+        request.client_navigation_reason.set(
+            interaction::embedder::navigation::ClientNavigationReason::Reload,
+        );
+        // Blink: FrameLoader::StartNavigation's SetRequestContextFrameType
+        // (frame_loader.cc:845-847: kTopLevel for the main frame).
+        request.SetFrameType(self.IsRoot());
+        NavigationApiEnvironment::Navigate(self, invocation, request, FrameLoadType::Reload);
+    }
     pub fn TraverseToHistoryEntry(&self, key: &str) -> bool {
         if !self.Live() || !self.Api().Entries().iter().any(|entry| entry.Key() == key) {
             return false;
@@ -1266,9 +1293,8 @@ impl NavigationApiEnvironment for NavigationWindowEnvironment {
     }
     fn Go(&self, invocation: &dyn ScriptInvocation, delta: i32) {
         if delta == 0 {
-            let request =
-                NavigationApiEnvironment::CreateFrameLoadRequest(self, invocation, &self.URL());
-            NavigationApiEnvironment::Navigate(self, invocation, request, FrameLoadType::Reload);
+            // History::go (history.cc:234-238): reload the current frame.
+            self.ReloadFrame(invocation);
         } else {
             self.FrameLoader().Client().NavigateBackForward(delta);
         }
