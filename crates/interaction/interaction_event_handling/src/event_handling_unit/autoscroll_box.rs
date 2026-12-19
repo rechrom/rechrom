@@ -52,20 +52,18 @@ impl AutoscrollBox {
         (*self.host).ReadFrameView(self.frame, read).ok()
     }
     /// The LayoutObject entered for one call in its frame's Layout.
+    ///
+    /// The source works in the frame's absolute coordinates, which already
+    /// subtract the LayoutView's scroll offset (LayoutObject::
+    /// OffsetFromScrollableContainer, as Blink's LocalToAbsolute does), so
+    /// no further document translation applies: the root-frame mapping is
+    /// only LocalFrameView::ConvertToRootFrame / ConvertFromRootFrame
+    /// (layout_box.cc:1563-1584,1611-1619), done by the FrameView below.
     fn Query<T>(&self, query: impl FnOnce(&NativeAutoscrollSource<'_>) -> T) -> Option<T> {
         let native = &self.native;
         (*self.host)
             .MutateLayout(self.frame, |engine| {
-                let scroll = engine
-                    .Pointer()
-                    .MouseLayoutViewportScrollOffset()
-                    .unwrap_or_default();
-                let frame = layout::values::NativeScrollFrameGeometry {
-                    document_to_root_frame: layout::values::Offset {
-                        x: -(scroll.0 as f64),
-                        y: -(scroll.1 as f64),
-                    },
-                };
+                let frame = layout::values::NativeScrollFrameGeometry::default();
                 let source = engine.ScrollMut().NativeAutoscrollSource(native, frame)?;
                 Some(query(&source))
             })
@@ -144,23 +142,14 @@ impl AutoscrollLayout for AutoscrollBox {
         // executed by the call-scoped interaction transaction.
     }
     fn CalculateAutoscrollDirection(&self, p: PointF) -> (f64, f64) {
-        // LayoutBox::CalculateAutoscrollDirection: the scrolling box maps
-        // into the root frame (LocalFrameView::ConvertToRootFrame) first.
+        // LayoutBox::CalculateAutoscrollDirection (layout_box.cc:1611-1619):
+        // the absolute scrolling box (AbsoluteBoundingBoxRect, scroll offsets
+        // of its scroll containers already applied) maps into the root frame
+        // through LocalFrameView::ConvertToRootFrame only.
         let Some(rect) = self.Query(|source| source.ScrollingBoxRect()).flatten() else {
             return (0.0, 0.0);
         };
-        let Some(rect) = self.Read(|view| {
-            let scroll = view
-                .layout
-                .Pointer()
-                .MouseLayoutViewportScrollOffset()
-                .unwrap_or_default();
-            let rect = gfx::RectF::new(
-                gfx::PointF::new(rect.x() - scroll.0, rect.y() - scroll.1),
-                rect.size(),
-            );
-            view.ConvertToRootFrameRect(rect)
-        }) else {
+        let Some(rect) = self.Read(|view| view.ConvertToRootFrameRect(rect)) else {
             return (0.0, 0.0);
         };
         self.Query(|source| {
