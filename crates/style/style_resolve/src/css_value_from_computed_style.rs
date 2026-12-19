@@ -111,6 +111,14 @@ pub fn CSSValueFromComputedStyleWithLayoutObject(
     )? {
         return Ok(value);
     }
+    // The animation-* / transition-* lists and the single-field longhands
+    // (computed_animation_values.rs, computed_misc_values.rs).
+    if let Some(value) =
+        crate::computed_animation_values::AnimationValue(property, style, options.value_phase)
+            .or_else(|| crate::computed_misc_values::MiscValue(property, style, layout_object, options))
+    {
+        return value;
+    }
     Ok(match property {
         P::kBackfaceVisibility => Ident(
             if style.BackfaceVisibility() == style_values::EBackfaceVisibility::kHidden {
