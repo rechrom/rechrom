@@ -110,3 +110,4 @@ mod computed_shorthand_values;
 
 mod computed_animation_values;
 mod computed_misc_values;
+mod computed_effect_values;

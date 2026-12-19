@@ -577,6 +577,12 @@ impl AltCounterContentData {
         }
     }
 
+    /// The CounterContentData base (content_data.h:290: AltCounterContentData
+    /// derives from CounterContentData; Blink's To<CounterContentData>).
+    pub fn Counter(&self) -> &CounterContentData {
+        &self.parent_
+    }
+
     // cpp: layoutng_style/style/content_data.h:298-301
     pub fn GetText(&self) -> &String {
         &self.counter_value_text_

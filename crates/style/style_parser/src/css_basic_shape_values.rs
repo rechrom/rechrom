@@ -47,11 +47,20 @@ fn CenterAndRadiusText(
     String::from(format!("{name}({})", items.join(" ")).as_str())
 }
 
+fn IsClosestSide(value: Option<&Rc<Value>>) -> bool {
+    matches!(
+        value.map(|value| value.Payload()),
+        Some(CSSValuePayload::kIdentifierClass(id)) if id.0 == style_values::CSSValueID::kClosestSide
+    )
+}
+
+// css_basic_shape_values.cc:166-182: a closest-side radius is omitted.
 impl CSSValueSubclass for CSSBasicShapeCircleValue {
     fn CustomCSSText(&self) -> String {
+        let radius = self.radius.as_ref().filter(|radius| !IsClosestSide(Some(radius)));
         CenterAndRadiusText(
             "circle",
-            &[self.radius.as_ref()],
+            &[radius],
             self.center_x.as_ref(),
             self.center_y.as_ref(),
         )
@@ -71,11 +80,17 @@ impl CSSValueRandom for CSSBasicShapeCircleValue {
     }
 }
 
+// css_basic_shape_values.cc:199-218: two closest-side radii are omitted.
 impl CSSValueSubclass for CSSBasicShapeEllipseValue {
     fn CustomCSSText(&self) -> String {
+        let omit_radii = IsClosestSide(self.radius_x.as_ref()) && IsClosestSide(self.radius_y.as_ref());
         CenterAndRadiusText(
             "ellipse",
-            &[self.radius_x.as_ref(), self.radius_y.as_ref()],
+            &if omit_radii {
+                [None, None]
+            } else {
+                [self.radius_x.as_ref(), self.radius_y.as_ref()]
+            },
             self.center_x.as_ref(),
             self.center_y.as_ref(),
         )
@@ -186,7 +201,18 @@ impl CSSValueSubclass for CSSBasicShapeInsetValue {
                 .collect::<Vec<_>>()
                 .join(" ")
         );
-        if let Some(radii) = &self.radii {
+        // css_basic_shape_values.cc:116-162 AppendRoundedCorners: radii that
+        // de-duplicate to one 0px value in both directions are the default
+        // and are not serialized.
+        let is_zero_px = |value: &Rc<Value>| {
+            matches!(value.Payload(), CSSValuePayload::kNumericLiteralClass(n)
+                if n.DoubleValue() == 0.0
+                    && n.GetType() == crate::css_primitive_value::UnitType::kPixels)
+        };
+        let default_radii = self.radii.as_ref().is_some_and(|radii| {
+            radii.iter().all(|pair| is_zero_px(&pair[0]) && is_zero_px(&pair[1]))
+        });
+        if let Some(radii) = self.radii.as_ref().filter(|_| !default_radii) {
             let horizontal = radii.each_ref().map(|pair| pair[0].clone());
             let vertical = radii.each_ref().map(|pair| pair[1].clone());
             text.push_str(" round ");

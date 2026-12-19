@@ -355,7 +355,7 @@ pub(crate) fn ValueForFillRepeat(layer: &FillLayer) -> Rc<Value> {
 
 // computed_style_utils.cc:296-322 CreatePositionListForLayer for
 // background-position.
-fn CreatePositionListForLayer(layer: &FillLayer, style: &ComputedStyle) -> Rc<Value> {
+pub(crate) fn CreatePositionListForLayer(layer: &FillLayer, style: &ComputedStyle) -> Rc<Value> {
     let x = if layer.IsBackgroundXOriginSet()
         && layer.BackgroundXOrigin() == BackgroundEdgeOrigin::kRight
     {

@@ -112,10 +112,15 @@ pub fn CSSValueFromComputedStyleWithLayoutObject(
         return Ok(value);
     }
     // The animation-* / transition-* lists and the single-field longhands
-    // (computed_animation_values.rs, computed_misc_values.rs).
+    // (computed_animation_values.rs, computed_misc_values.rs), then the
+    // visual-effect, image, offset, content and list values
+    // (computed_effect_values.rs).
     if let Some(value) =
         crate::computed_animation_values::AnimationValue(property, style, options.value_phase)
             .or_else(|| crate::computed_misc_values::MiscValue(property, style, layout_object, options))
+            .or_else(|| {
+                crate::computed_effect_values::EffectValue(property, style, layout_object, options)
+            })
     {
         return value;
     }
