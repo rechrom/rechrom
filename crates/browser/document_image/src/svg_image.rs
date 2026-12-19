@@ -103,6 +103,11 @@ struct SVGDocumentAnimation {
     // SVGImage::intrinsic_size_ is resource-owned; per-use view/container
     // changes must not rewrite that immutable resource dimension identity.
     resource_intrinsic_size: IntrinsicSize,
+    /// SVGImage::GetNaturalDimensions for the resource's view specification
+    /// (svg_image.cc:238-265): the natural sizing Layout and Style read.
+    /// `resource_intrinsic_size` is only its default-object-size concrete
+    /// size, the raster record's source space.
+    resource_natural_sizing: image_resource::ImageNaturalSizing,
     resource_view_specification: String,
     container: ContainerKey,
     containers: Vec<ContainerKey>,
@@ -342,6 +347,16 @@ fn NaturalSizingInfo(
     }
 }
 
+/// The same SVGImage::GetNaturalDimensions result as the renderer-neutral
+/// value the image resource publishes to Layout and Style.
+fn ImageNaturalSizingOf(sizing: SVGIntrinsicSizing) -> image_resource::ImageNaturalSizing {
+    image_resource::ImageNaturalSizing {
+        width: sizing.width,
+        height: sizing.height,
+        aspect_ratio: sizing.aspect_ratio,
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 struct AnimationSample {
     node_id: u64,
@@ -479,6 +494,11 @@ impl SVGImageDecoder {
             &container.view_specification,
             intrinsic_sizing,
         )?;
+        let natural_sizing = ImageNaturalSizingOf(EffectiveIntrinsicSizing(
+            document.GetDocument(),
+            &container.view_specification,
+            intrinsic_sizing,
+        )?);
         if container.width == 0 && container.unrounded_size_bits.is_none() {
             container.width = intrinsic.width;
         }
@@ -585,6 +605,7 @@ impl SVGImageDecoder {
             layout_environment_dirty: true,
             intrinsic_sizing,
             resource_intrinsic_size: intrinsic,
+            resource_natural_sizing: natural_sizing,
             resource_view_specification: container.view_specification.clone(),
             containers: vec![container.clone()],
             frames: HashMap::new(),
@@ -905,6 +926,7 @@ impl SVGDocumentAnimation {
             },
             completion_state: self.load_state.CompletionState(),
             intrinsic_size,
+            natural_sizing: Some(self.resource_natural_sizing),
             container_key: self.container.clone(),
             record,
         });

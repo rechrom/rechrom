@@ -1447,6 +1447,7 @@ impl image_resource::DocumentImageDecoder for FixtureImageDecoder {
                 resource_id,
                 revision: 1,
                 intrinsic_size: size,
+                natural_sizing: None,
                 container_key: container.clone(),
                 record,
             }),

@@ -209,6 +209,10 @@ fn main() {
             native: &[
                 "alt", "src", "srcset", "sizes", "useMap", "isMap", "name", "align", "border",
                 "complete", "naturalWidth", "naturalHeight", "currentSrc", "Image",
+                // width / height: the setters and the no-LayoutObject getter
+                // branch; the facade answers a rendered image's
+                // LayoutBoxWidth / LayoutBoxHeight first.
+                "width", "height",
             ],
             host: &[],
         },

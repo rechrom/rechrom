@@ -28,6 +28,30 @@ pub fn ImageNaturalSize(document: &Document, index: usize) -> (f64, f64) {
     })
 }
 
+/// HTMLImageElement::width() / height() without a LayoutObject
+/// (html_image_element.cc:674-684, 695-705): the `width` / `height`
+/// attribute when it parses as a non-negative integer, else
+/// ImageLoader::DensityCorrectedNaturalSize(1), the natural size at density 1.
+pub fn ImageDimensionWithoutLayoutBox(document: &Document, index: usize, name: &str) -> u32 {
+    if let Some(value) = document
+        .Node(index)
+        .FindAttribute(name)
+        .and_then(|attribute| dom::html_parser_idioms::ParseHTMLNonNegativeInteger(&attribute.value))
+    {
+        return value;
+    }
+    let loader = document.EnsureHTMLImageLoader(index);
+    let size = loader
+        .GetContent()
+        .and_then(|content| content.Metadata())
+        .map_or((0.0, 0.0), |image| image.NaturalSizeForCandidate(true, Some(1.0)));
+    if name == "width" {
+        size.0 as u32
+    } else {
+        size.1 as u32
+    }
+}
+
 /// HTMLImageElement getters for the `<img>` node `index`. `None` for other
 /// nodes and members.
 // cpp: webapi/dom_bindings.cc:391-411

@@ -245,6 +245,7 @@ fn document_image_mutation_retains_recording_and_targets_its_client() {
             width: 80,
             height: 40,
         },
+        natural_sizing: None,
         container_key: ContainerKey::new(80, 40, 1.0, 1.0),
         record: next_record,
     });

@@ -288,6 +288,62 @@ pub struct IntrinsicSize {
     pub height: u32,
 }
 
+/// NaturalSizingInfo (core/layout/natural_sizing_info.h) of a document
+/// (SVG) image, as SVGImage::GetNaturalDimensions (svg_image.cc:238-265,
+/// over LayoutSVGRoot::UnscaledNaturalSizingInfo) reports it, in unzoomed
+/// CSS pixels: a natural width / height only where the root `<svg>`
+/// specifies an absolute one, and the natural aspect ratio (width and height,
+/// else the viewBox) when there is one. A bitmap image has none: its
+/// Image::Size is a fixed natural size (NaturalSizingInfo::MakeFixed).
+///
+/// This is the sizing Layout and Style consume (LayoutImageResource::
+/// GetNaturalDimensions, StyleFetchedImage::GetNaturalSizingInfo /
+/// ImageSize); the image's IntrinsicSize stays its default-object-size
+/// concrete size, which only the document-image raster uses.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ImageNaturalSizing {
+    pub width: Option<f64>,
+    pub height: Option<f64>,
+    pub aspect_ratio: Option<(f64, f64)>,
+}
+
+#[allow(non_snake_case)]
+impl ImageNaturalSizing {
+    /// NaturalSizingInfo::IsNone (natural_sizing_info.h).
+    pub fn IsNone(&self) -> bool {
+        self.width.is_none() && self.height.is_none() && self.aspect_ratio.is_none()
+    }
+
+    /// ConcreteObjectSize (natural_sizing_info.cc:53-99, the CSS Images
+    /// default sizing algorithm) of this sizing with its natural dimensions
+    /// multiplied by `zoom`, against `default_object_size` (already in the
+    /// zoomed space).
+    pub fn ConcreteObjectSize(&self, zoom: f64, default_object_size: (f64, f64)) -> (f64, f64) {
+        let ratio = self
+            .aspect_ratio
+            .filter(|(width, height)| *width > 0.0 && *height > 0.0);
+        let width = self.width.map(|width| width * zoom);
+        let height = self.height.map(|height| height * zoom);
+        match (width, height, ratio) {
+            (Some(width), Some(height), _) => (width, height),
+            (Some(width), None, None) => (width, default_object_size.1),
+            (Some(width), None, Some((rw, rh))) => (width, width * rh / rw),
+            (None, Some(height), None) => (default_object_size.0, height),
+            (None, Some(height), Some((rw, rh))) => (height * rw / rh, height),
+            (None, None, Some((rw, rh))) => {
+                // A contain constraint against the default object size.
+                let solution_width = default_object_size.1 * rw / rh;
+                if solution_width <= default_object_size.0 {
+                    (solution_width, default_object_size.1)
+                } else {
+                    (default_object_size.0, default_object_size.0 * rh / rw)
+                }
+            }
+            (None, None, None) => default_object_size,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ContainerKey {
     pub width: u32,
@@ -367,6 +423,9 @@ pub struct DocumentPaintVariant {
 #[derive(Clone, Default)]
 pub struct DocumentPaintContent {
     variants: Vec<DocumentPaintVariant>,
+    /// SVGImage::GetNaturalDimensions of the producing document image,
+    /// published with its records (`None` for producers that publish none).
+    natural_sizing: Option<ImageNaturalSizing>,
 }
 
 impl DocumentPaintContent {
@@ -376,7 +435,18 @@ impl DocumentPaintContent {
                 container_key,
                 record,
             }],
+            natural_sizing: None,
         }
+    }
+
+    /// The producer's natural sizing (DocumentImageFrame::natural_sizing).
+    pub fn with_natural_sizing(mut self, natural_sizing: Option<ImageNaturalSizing>) -> Self {
+        self.natural_sizing = natural_sizing;
+        self
+    }
+
+    pub fn natural_sizing(&self) -> Option<ImageNaturalSizing> {
+        self.natural_sizing
     }
 
     pub fn with_variant(
@@ -396,7 +466,10 @@ impl DocumentPaintContent {
                 record,
             });
         }
-        Self { variants }
+        Self {
+            variants,
+            natural_sizing: self.natural_sizing,
+        }
     }
 
     pub fn record_for(
@@ -433,6 +506,7 @@ impl fmt::Debug for DocumentPaintContent {
 impl PartialEq for DocumentPaintContent {
     fn eq(&self, other: &Self) -> bool {
         self.variants.len() == other.variants.len()
+            && self.natural_sizing == other.natural_sizing
             && self.variants.iter().zip(&other.variants).all(|(a, b)| {
                 a.container_key == b.container_key && (Arc::ptr_eq(&a.record, &b.record))
             })
@@ -490,7 +564,11 @@ pub struct DocumentImageFrame {
     /// Image::CreatePaintImageBuilder publish these from the document owner.
     pub animation_info: PaintImageAnimationInfo,
     pub completion_state: PaintImageCompletionState,
+    /// The default-object-size concrete size (SVGImage::intrinsic_size_
+    /// resolved against 300x150): the raster record's source space.
     pub intrinsic_size: IntrinsicSize,
+    /// SVGImage::GetNaturalDimensions: the sizing Layout and Style use.
+    pub natural_sizing: Option<ImageNaturalSizing>,
     pub container_key: ContainerKey,
     pub record: Arc<dyn DocumentPaintRecord>,
 }
@@ -639,6 +717,15 @@ impl PaintImage {
 
     pub fn IsDocumentImage(&self) -> bool {
         matches!(self.content, PaintImageContent::Document(_))
+    }
+
+    /// SVGImage::GetNaturalDimensions of a document image (`None` for a
+    /// bitmap, whose width / height are its fixed natural size).
+    pub fn DocumentNaturalSizing(&self) -> Option<ImageNaturalSizing> {
+        match &self.content {
+            PaintImageContent::Document(content) => content.natural_sizing(),
+            PaintImageContent::Bitmap(_) => None,
+        }
     }
 }
 

@@ -1553,10 +1553,16 @@ impl DocumentResourceFetcher {
                         content_dpr: image.content_dpr,
                         is_cors_same_origin,
                         document_container_key: Some(frame.container_key.clone()),
-                        content: PaintImageContent::Document(Arc::new(DocumentPaintContent::new(
-                            frame.container_key.clone(),
-                            frame.record.clone(),
-                        ))),
+                        // SVGImage::GetNaturalDimensions travels with the
+                        // image (ImageResourceContent::GetImage) to Layout's
+                        // LayoutImageResource and Style's StyleFetchedImage.
+                        content: PaintImageContent::Document(Arc::new(
+                            DocumentPaintContent::new(
+                                frame.container_key.clone(),
+                                frame.record.clone(),
+                            )
+                            .with_natural_sizing(frame.natural_sizing),
+                        )),
                         ..Default::default()
                     };
                     (resource_id, paint_image, true)

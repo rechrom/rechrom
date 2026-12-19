@@ -23,7 +23,10 @@ use std::rc::Rc;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CSSWrapperKey {
     InlineStyle(u64),
-    ComputedStyle(u64),
+    /// getComputedStyle(element, pseudoElt): the element wrapper id and the
+    /// parsed pseudo-element specifier (CSSComputedStyleDeclaration's
+    /// element_ and pseudo_element_specifier_).
+    ComputedStyle(u64, crate::computed_style::ComputedStylePseudo),
     StyleSheet(StyleSheetRef),
     RuleList(StyleSheetRef),
     Rule(StyleSheetRef, usize),
@@ -84,9 +87,8 @@ impl CSSWrapperTable {
                     element_id,
                 })
             }
-            CSSWrapperKey::ComputedStyle(element_id) => {
-                node(element_id).map(|element| CSSReceiver::ComputedStyle { element })
-            }
+            CSSWrapperKey::ComputedStyle(element_id, pseudo) => node(element_id)
+                .map(|element| CSSReceiver::ComputedStyle { element, pseudo }),
             CSSWrapperKey::StyleSheet(sheet) => Some(CSSReceiver::StyleSheet(sheet)),
             CSSWrapperKey::RuleList(sheet) => Some(CSSReceiver::RuleList(sheet)),
             CSSWrapperKey::Rule(sheet, index) => Some(CSSReceiver::Rule(sheet, index)),
@@ -124,7 +126,7 @@ impl CSSWrapperTable {
     /// wrapper exists).
     pub fn InterfaceName(&self, id: u64) -> Option<&'static str> {
         Some(match self.Key(id)? {
-            CSSWrapperKey::InlineStyle(_) | CSSWrapperKey::ComputedStyle(_) => {
+            CSSWrapperKey::InlineStyle(_) | CSSWrapperKey::ComputedStyle(..) => {
                 "CSSStyleDeclaration"
             }
             CSSWrapperKey::StyleSheet(_) => "CSSStyleSheet",

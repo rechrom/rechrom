@@ -363,6 +363,12 @@ impl DOMJavaScriptBindings {
             // html_element.idl:65 `[ImplementedAs=unclosedOffsetParent]
             // readonly attribute Element? offsetParent`.
             ("HTMLElement", "offsetParent") => Some(self.UnclosedOffsetParent(receiver)),
+            // html_image_element.cc:668-708 width() / height() of a rendered
+            // image; without a LayoutObject the generated native getter
+            // answers (`webapi_html::image_element`).
+            ("HTMLImageElement", "width" | "height") => {
+                self.ImageLayoutBoxDimension(receiver, member)
+            }
             (
                 "HTMLInputElement" | "HTMLSelectElement" | "HTMLTextAreaElement"
                 | "HTMLButtonElement" | "HTMLFieldSetElement" | "HTMLObjectElement"
@@ -512,6 +518,33 @@ impl DOMJavaScriptBindings {
     /// A used metric of an element (`webapi_dom::geometry_wrappers`).
     fn UsedMetric(&mut self, receiver: HostObjectId, name: &str) -> HostResult {
         webapi_dom::geometry_wrappers::UsedMetric(&self.document, self.services.host.read_metric.as_mut(), receiver, name)
+    }
+
+    /// HTMLImageElement::width() / height() (html_image_element.cc:668-708)
+    /// with a LayoutObject: the Page's door runs UpdateStyleAndLayoutForNode,
+    /// then LayoutBoxWidth / LayoutBoxHeight (html_image_element.cc:731-745):
+    /// the box's PhysicalContentBoxRect size, unzoomed, rounded. `None`
+    /// without a layout box (or without the door), for the generated
+    /// getter's attribute / natural-size branch.
+    fn ImageLayoutBoxDimension(&mut self, receiver: HostObjectId, member: &str) -> Option<HostResult> {
+        let element = webapi_dom::geometry::ElementFor(&self.document, receiver)?;
+        let read = self.services.host.read_metric.as_mut()?;
+        let metric = if member == "width" { "contentWidth" } else { "contentHeight" };
+        let value = read(element, metric)?;
+        // The door updated style and layout; GetLayoutObject() is null for
+        // an image that generates no box.
+        let generates_box = {
+            let owner = self.document.borrow();
+            let document = owner.GetDocument();
+            document
+                .FindNodeById(receiver)
+                .and_then(|index| document.ResolvedStyleFor(index))
+                .is_some_and(|resolved| resolved.generates_box)
+        };
+        if !generates_box {
+            return None;
+        }
+        Some(Self::value(HostValue::Number(value.max(0.0).round())))
     }
 
     /// HTMLElement::unclosedOffsetParent (html_element.cc:4378-4387)

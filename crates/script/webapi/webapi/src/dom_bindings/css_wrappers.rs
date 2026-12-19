@@ -165,12 +165,12 @@ impl DOMJavaScriptBindings {
     /// CSSComputedStyleDeclaration's named property callbacks
     /// (`webapi_css::computed_style::ComputedStyleNamedProperty`), whose
     /// DOMExceptions are this realm's records.
-    pub(super) fn CallComputedStyleNamedProperty(&mut self, element_id: HostObjectId, member: &str, arguments: &[HostValue]) -> HostResult {
+    pub(super) fn CallComputedStyleNamedProperty(&mut self, element_id: HostObjectId, pseudo: webapi_css::computed_style::ComputedStylePseudo, member: &str, arguments: &[HostValue]) -> HostResult {
         let element = self.node(element_id);
         let (next_id, classes, records, graph) = (&self.next_collection_id, &self.native_record_classes, &self.records, &self.host_graph);
         let exception = |name: &str, message: &str| Self::CreateDOMExceptionRecord(next_id, classes, records, graph, HostValue::String(name.into()), HostValue::String(message.into()));
         let host = &mut self.services.host;
-        webapi_css::computed_style::ComputedStyleNamedProperty(&self.document, element, member, arguments, &exception, host.update_style.as_mut(), host.read_metric.as_mut())
+        webapi_css::computed_style::ComputedStyleNamedProperty(&self.document, element, pseudo, member, arguments, &exception, host.update_style.as_mut(), host.read_metric.as_mut())
     }
 }
 
@@ -190,8 +190,8 @@ impl DOMJavaScriptBindings {
         let key = self.css_wrappers.borrow().Key(declaration);
         let receiver = match key {
             Some(CSSWrapperKey::InlineStyle(element)) => element,
-            Some(CSSWrapperKey::ComputedStyle(element)) => {
-                return self.CallComputedStyleNamedProperty(element, member, arguments);
+            Some(CSSWrapperKey::ComputedStyle(element, pseudo)) => {
+                return self.CallComputedStyleNamedProperty(element, pseudo, member, arguments);
             }
             _ => return Self::type_error("Illegal invocation"),
         };
