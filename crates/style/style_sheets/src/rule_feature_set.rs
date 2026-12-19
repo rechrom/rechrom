@@ -627,6 +627,19 @@ fn collect_user_action_subject(
     } else {
         set.SetWholeSubtreeInvalid();
     }
+    // RuleInvalidationDataVisitor::UpdateFeaturesFromCombinator
+    // (rule_invalidation_data_visitor.cc:635-637): a compound left of a
+    // kUAShadow combinator (`input:hover::-webkit-inner-spin-button`)
+    // invalidates into the host's UA shadow tree, so its descendant set is
+    // tree-boundary crossing; StyleInvalidator::InvalidateShadowRootChildren
+    // (style_invalidator.cc:236-268) descends into the shadow root only then.
+    if !set.WholeSubtreeInvalid()
+        && selector
+            .SimpleSelectors()
+            .any(|simple| simple.Relation() == RelationType::kUAShadow)
+    {
+        set.SetTreeBoundaryCrossing();
+    }
 }
 
 fn collect_scope_pseudo_states(

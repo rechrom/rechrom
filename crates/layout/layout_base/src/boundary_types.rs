@@ -710,6 +710,29 @@ pub struct FormControlPaintData {
     /// (theme_painter_default.cc:545-604).
     pub menu_list_arrow_padding_size: f32,
     pub menu_list_arrow_width_in_dip: i32,
+    /// WebThemeEngine::InnerSpinButtonExtraParams::spin_up
+    /// (theme_painter_default.cc:732-736): the SpinButtonElement's
+    /// GetUpDownState() is kUp and the element is hovered or active.
+    pub spin_up: bool,
+    /// The web NativeTheme's scrollbar arrow-button inputs
+    /// NativeThemeBase::PaintInnerSpinButton paints its two halves with
+    /// (native_theme_base.cc:652-689 through PaintArrowButton): the Fluent
+    /// theme flag, the ColorProvider colors of the used color scheme and the
+    /// arrow icon typeface. None for every other appearance.
+    pub spin_arrow_theme: Option<InnerSpinButtonArrowTheme>,
+}
+
+/// The NativeThemeFluent / NativeThemeBase facts PaintArrowButton reads for
+/// the inner spin button (native_theme_fluent.cc:154-260).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct InnerSpinButtonArrowTheme {
+    pub uses_fluent_scrollbars: bool,
+    /// NativeThemeFluent::use_overlay_scrollbar(): rounded button
+    /// backgrounds (native_theme_fluent.cc:163-186).
+    pub uses_overlay_scrollbars: bool,
+    pub colors: paint_input_types::layout_input_types::ScrollbarColors,
+    pub arrow_icon_typeface:
+        Option<&'static paint_input_types::layout_input_types::ScrollbarArrowIconTypeface>,
 }
 
 impl Default for FormControlPaintData {
@@ -736,6 +759,8 @@ impl Default for FormControlPaintData {
             },
             menu_list_arrow_padding_size: 15.0,
             menu_list_arrow_width_in_dip: 15,
+            spin_up: false,
+            spin_arrow_theme: None,
         }
     }
 }

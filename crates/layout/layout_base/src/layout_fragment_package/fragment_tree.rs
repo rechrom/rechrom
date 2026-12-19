@@ -32,7 +32,7 @@ pub use crate::boundary_types::{
     BackgroundPaintLocation,
     ColumnRule, ColumnRulePaintData, FieldsetPaintData, FormControlPaintData, FragmentBoxSides,
     FragmentKind, FragmentPaintRect, GapRule, GapRulePaintData, GapRuleSide,
-    PaintGlyph, PaintGlyphRun, PaintResources, PrePaintInvalidation, PrePaintSlot,
+    InnerSpinButtonArrowTheme, PaintGlyph, PaintGlyphRun, PaintResources, PrePaintInvalidation, PrePaintSlot,
     PreviousBoxGeometry,
     ReplacedContentPaintData, ScrollContainerPaintData, ScrollSnapAxisPaintData,
     ScrollSnapStrictnessPaintData, ScrollSnapTypePaintData, ScrollbarPaintAxis, ScrollbarPaintData,

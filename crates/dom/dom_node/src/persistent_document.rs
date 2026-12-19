@@ -1701,6 +1701,9 @@ pub struct PersistentDocument {
     generated_pseudo_facts: HashMap<usize, DOMPseudoElementFacts>,
     range_slider_shadow_parts: HashMap<usize, (usize, DOMRangeShadowPart)>,
     text_field_spin_button_hosts: HashMap<usize, usize>,
+    /// SpinButtonElement::up_down_state_ == kUp (spin_button_element.h:100);
+    /// absent is kDown, the constructor's value (spin_button_element.cc:48).
+    text_field_spin_buttons_up: HashSet<usize>,
     text_control_placeholders: HashMap<usize, usize>,
     text_control_inner_editors: HashMap<usize, usize>,
     text_control_inner_editor_hosts: HashMap<usize, usize>,
@@ -1994,6 +1997,7 @@ impl PersistentDocument {
             generated_pseudo_facts: HashMap::new(),
             range_slider_shadow_parts: HashMap::new(),
             text_field_spin_button_hosts: HashMap::new(),
+            text_field_spin_buttons_up: HashSet::new(),
             text_control_placeholders: HashMap::new(),
             text_control_inner_editors: HashMap::new(),
             text_control_inner_editor_hosts: HashMap::new(),
@@ -4972,6 +4976,22 @@ impl PersistentDocument {
     /// Native constructor identity survives detach and is never inferred by id.
     pub fn TextFieldSpinButtonHost(&self, node: usize) -> Option<usize> {
         self.text_field_spin_button_hosts.get(&node).copied()
+    }
+    /// SpinButtonElement::GetUpDownState() == kUp (spin_button_element.h:
+    /// 85): the element member Interaction's SpinButtonElement writes and
+    /// ThemePainterDefault::PaintInnerSpinButton reads
+    /// (theme_painter_default.cc:733-736).
+    pub fn SpinButtonUpDownStateIsUp(&self, spin: usize) -> bool {
+        self.text_field_spin_buttons_up.contains(&spin)
+    }
+    /// SpinButtonElement's `up_down_state_ = ...` (spin_button_element.cc:
+    /// 228-257); returns whether the state changed.
+    pub fn SetSpinButtonUpDownStateIsUp(&mut self, spin: usize, up: bool) -> bool {
+        if up {
+            self.text_field_spin_buttons_up.insert(spin)
+        } else {
+            self.text_field_spin_buttons_up.remove(&spin)
+        }
     }
     pub fn TextControlContainerElement(&self, element: usize) -> Option<usize> {
         self.text_control_containers.get(&element).copied()

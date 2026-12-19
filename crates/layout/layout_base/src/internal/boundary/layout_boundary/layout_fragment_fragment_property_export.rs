@@ -1158,6 +1158,30 @@ pub(crate) fn LiveFormControl(
             control.value_ratio = (control.r#type
                 == Some(crate::internal::form_control_types::FormControlType::kInputRange))
             .then(|| element.RatioValue());
+            // ThemePainterDefault::PaintInnerSpinButton (theme_painter_
+            // default.cc:732-736): `spin_up` when the SpinButtonElement's
+            // GetUpDownState() is kUp and the element is hovered or active.
+            // Its `read_only` reads DynamicTo<HTMLFormControlElement> of the
+            // spin button itself (lines 738-740), which is never one.
+            control.spin_up = document.TextFieldSpinButtonHost(index).is_some()
+                && document.SpinButtonUpDownStateIsUp(index)
+                && (control.hovered || control.active);
+        }
+        if appearance == AppearanceValue::kInnerSpinButton {
+            // NativeThemeBase::PaintInnerSpinButton paints through the web
+            // NativeTheme's PaintArrowButton (native_theme_base.cc:652-689),
+            // with the ColorProvider of `style.UsedColorScheme()`
+            // (theme_painter_default.cc:750-752).
+            control.spin_arrow_theme = object
+                .DocumentLayoutFacts()
+                .scrollbar_theme
+                .as_ref()
+                .map(|theme| crate::boundary_types::InnerSpinButtonArrowTheme {
+                    uses_fluent_scrollbars: theme.uses_fluent_scrollbars,
+                    uses_overlay_scrollbars: theme.uses_overlay_scrollbars,
+                    colors: *theme.ColorsForScheme(layout_style.DarkColorScheme()),
+                    arrow_icon_typeface: theme.arrow_icon_typeface,
+                });
         }
         // ThemePainterDefault::SetupMenuListArrow's LayoutThemeDefault reads
         // (layout_theme_default.cc:91-121).

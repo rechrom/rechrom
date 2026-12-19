@@ -15,14 +15,21 @@
 // PaintContext.
 
 use std::cell::RefCell;
+use std::sync::Arc;
 
 use foundation::PhysicalDirection;
 use layout_style::style::appearance::AppearanceValue;
 use layout_style::style::computed_style::ComputedStyle;
 use layout_style_paint::style_paint_values::ColorValue;
 use layout_style_paint::visited_dependent_color::{ColorLonghand, VisitedDependentColorFast};
-use paint_input_types::layout_input::{BorderLineStyle, Offset, PaintPathCommand, PaintPathVerb};
-use paint_input_types::layout_input_types::Color;
+use paint_input_types::layout_input::{
+    BorderLineStyle, FontSmoothing, Offset, PaintPathCommand, PaintPathVerb,
+};
+use paint_input_types::layout_input_types::{
+    ArrowRectF, Color, FluentArrowRect, PathForArrow, ScrollbarArrowIconTypeface,
+    ScrollbarArrowPart, ScrollbarColorOverrides, ScrollbarPartState,
+};
+use paint_input_types::paint_input::{PaintCornerRadii, PaintCornerRadius};
 
 use crate::contoured_border_geometry::UniformCornerRadii;
 use crate::paint_context::PaintContext;
@@ -734,6 +741,114 @@ impl<'n, 'f, 'c, 'o> ThemeCanvas<'n, 'f, 'c, 'o> {
             ..Default::default()
         });
     }
+
+    // cc::PaintCanvas::drawRRect of a filled SkRRect with the corner radii
+    // [upper left, upper right, lower right, lower left];
+    // SkRRect::setRectRadii scales radii that do not fit the rect.
+    fn drawRRect(&self, rect: &SkRect, radii: [f64; 4], color: Color, anti_alias: bool) {
+        let mapped = self.MapRect(rect);
+        let [ul, ur, lr, ll] = radii.map(|radius| radius.max(0.0) * self.zoom);
+        let mut scale = 1.0f64;
+        for (length, sum) in [
+            (mapped.width, ul + ur),
+            (mapped.width, ll + lr),
+            (mapped.height, ul + ll),
+            (mapped.height, ur + lr),
+        ] {
+            if sum > length && sum > 0.0 {
+                scale = scale.min(length / sum);
+            }
+        }
+        let corner = |radius: f64| PaintCornerRadius {
+            x: radius * scale,
+            y: radius * scale,
+        };
+        self.Append(DisplayItem {
+            r#type: DisplayItemType::kDrawRoundedRect,
+            phase: self.phase,
+            node_id: self.node_id(),
+            rect: mapped,
+            color,
+            corner_radius: ul.max(ur).max(lr).max(ll) * scale,
+            corner_radii: PaintCornerRadii {
+                top_left: corner(ul),
+                top_right: corner(ur),
+                bottom_right: corner(lr),
+                bottom_left: corner(ll),
+            },
+            antialias: anti_alias,
+            ..Default::default()
+        });
+    }
+
+    // NativeThemeBase::PaintArrow (native_theme_base.cc:500-508): drawPath of
+    // the closed PathForArrow triangle with default (non-anti-aliased)
+    // flags. `bounds` is the button rect the item covers.
+    fn drawArrowPath(&self, points: &[(f32, f32); 3], bounds: &SkRect, color: Color) {
+        let point = |(x, y): (f32, f32)| Offset {
+            x: self.MapX(x),
+            y: self.MapY(y),
+        };
+        let path = [
+            (PaintPathVerb::kMoveTo, point(points[0])),
+            (PaintPathVerb::kLineTo, point(points[1])),
+            (PaintPathVerb::kLineTo, point(points[2])),
+            (PaintPathVerb::kClose, point(points[0])),
+        ]
+        .into_iter()
+        .map(|(verb, point)| PaintPathCommand {
+            verb,
+            point,
+            ..Default::default()
+        })
+        .collect();
+        self.Append(DisplayItem {
+            r#type: DisplayItemType::kDrawPath,
+            phase: self.phase,
+            node_id: self.node_id(),
+            rect: self.MapRect(bounds),
+            color,
+            line_style: BorderLineStyle::kSolid,
+            path,
+            antialias: false,
+            ..Default::default()
+        });
+    }
+
+    // NativeThemeFluent::PaintArrowButton's icon branch
+    // (native_theme_fluent.cc:235-255): drawTextBlob of the kCodePointMap
+    // glyph with SkFont(typeface, bounding_rect.width()), kAntiAlias edging
+    // and subpixel positioning, at (bounding_rect.x(),
+    // bounding_rect.bottom()), with anti-aliased flags.
+    fn drawArrowGlyph(
+        &self,
+        typeface: &'static ScrollbarArrowIconTypeface,
+        part: ScrollbarArrowPart,
+        bounding_rect: &ArrowRectF,
+        bounds: &SkRect,
+        color: Color,
+    ) {
+        self.Append(DisplayItem {
+            r#type: DisplayItemType::kDrawGlyphRun,
+            phase: self.phase,
+            node_id: self.node_id(),
+            rect: self.MapRect(bounds),
+            color,
+            typeface: Some(typeface.Typeface()),
+            font_size: bounding_rect.width as f64 * self.zoom,
+            font_smoothing: FontSmoothing::kAntialiased,
+            text_blob_origin: Offset {
+                x: self.MapX(bounding_rect.x),
+                y: self.MapY(bounding_rect.y + bounding_rect.height),
+            },
+            glyphs: Arc::new(vec![paint_input_types::PaintGlyph {
+                id: u32::from(typeface.Glyph(part)),
+                ..Default::default()
+            }]),
+            antialias: true,
+            ..Default::default()
+        });
+    }
 }
 
 impl PaintFlags {
@@ -1147,6 +1262,150 @@ fn NativePaintMenuList(
     canvas.drawPolyline(&points, &flags);
 }
 
+// NativeTheme::InnerSpinButtonExtraParams (native_theme.h);
+// `spin_arrows_direction` kUpDown is `up_down`, kLeftRight its negation.
+struct InnerSpinButtonExtraParams {
+    spin_up: bool,
+    read_only: bool,
+    up_down: bool,
+}
+
+// NativeThemeBase::PaintInnerSpinButton (native_theme_base.cc:652-689).
+fn NativePaintInnerSpinButton(
+    canvas: &ThemeCanvas<'_, '_, '_, '_>,
+    theme: &layout::result::InnerSpinButtonArrowTheme,
+    mut state: State,
+    mut rect: IntRect,
+    extra_params: &InnerSpinButtonExtraParams,
+) {
+    if extra_params.read_only {
+        state = State::kDisabled;
+    }
+
+    let mut increase_state = state;
+    let mut decrease_state = state;
+    let other = if state == State::kDisabled {
+        State::kDisabled
+    } else {
+        State::kNormal
+    };
+    if extra_params.spin_up {
+        decrease_state = other;
+    } else {
+        increase_state = other;
+    }
+
+    // `const ScrollbarArrowExtraParams arrow = {.zoom = 1.0f}`: no
+    // `scrollbar-color` track or thumb, no rounded corner, left to right.
+    if extra_params.up_down {
+        rect.height /= 2;
+        NativePaintArrowButton(canvas, theme, &rect, ScrollbarArrowPart::kScrollbarUpArrow, increase_state);
+        rect.y = rect.bottom();
+        NativePaintArrowButton(canvas, theme, &rect, ScrollbarArrowPart::kScrollbarDownArrow, decrease_state);
+    } else {
+        rect.width /= 2;
+        NativePaintArrowButton(canvas, theme, &rect, ScrollbarArrowPart::kScrollbarLeftArrow, decrease_state);
+        rect.x = rect.right();
+        NativePaintArrowButton(canvas, theme, &rect, ScrollbarArrowPart::kScrollbarRightArrow, increase_state);
+    }
+}
+
+fn ToScrollbarPartState(state: State) -> ScrollbarPartState {
+    match state {
+        State::kDisabled => ScrollbarPartState::kDisabled,
+        State::kHovered => ScrollbarPartState::kHovered,
+        State::kNormal => ScrollbarPartState::kNormal,
+        State::kPressed => ScrollbarPartState::kPressed,
+    }
+}
+
+// NativeThemeBase::GetArrowRect (native_theme_base.cc:278-288).
+fn BaseArrowRect(rect: &IntRect) -> ArrowRectF {
+    let min_side = rect.width.min(rect.height);
+    let max_side = rect.width.max(rect.height);
+    let side_length_inset = (max_side + 3) / 4;
+    let side_length = min_side.min(max_side - side_length_inset * 2);
+    // When there are an odd number of pixels, put the extra on the top/left.
+    ArrowRectF {
+        x: (rect.x + (rect.width - side_length + 1) / 2) as f32,
+        y: (rect.y + (rect.height - side_length + 1) / 2) as f32,
+        width: side_length as f32,
+        height: side_length as f32,
+    }
+}
+
+// The web NativeTheme's PaintArrowButton: NativeThemeFluent's
+// (native_theme_fluent.cc:154-260) when Fluent scrollbars are enabled, else
+// NativeThemeAura's (native_theme_aura.cc:156-200)
+// (NativeTheme::GetInstanceForWeb, native_theme.cc). Forced colors and
+// increased contrast are not carried to Paint.
+fn NativePaintArrowButton(
+    canvas: &ThemeCanvas<'_, '_, '_, '_>,
+    theme: &layout::result::InnerSpinButtonArrowTheme,
+    rect: &IntRect,
+    part: ScrollbarArrowPart,
+    state: State,
+) {
+    let part_state = ToScrollbarPartState(state);
+    let overrides = ScrollbarColorOverrides::new(None, None, theme.uses_fluent_scrollbars);
+    // Paint button background.
+    let bg_color = theme.colors.ArrowBackgroundColorWith(part_state, &overrides);
+    let skrect = rect.ToSkRect();
+    if theme.uses_fluent_scrollbars && theme.uses_overlay_scrollbars {
+        // native_theme_fluent.cc:168-186: kScrollbarPartsRadius (999) on the
+        // two corners away from the track, anti-aliased.
+        const kScrollbarPartsRadius: f64 = 999.0;
+        let (ul, ur, lr, ll) = match part {
+            ScrollbarArrowPart::kScrollbarUpArrow => (kScrollbarPartsRadius, kScrollbarPartsRadius, 0.0, 0.0),
+            ScrollbarArrowPart::kScrollbarDownArrow => (0.0, 0.0, kScrollbarPartsRadius, kScrollbarPartsRadius),
+            ScrollbarArrowPart::kScrollbarLeftArrow => (kScrollbarPartsRadius, 0.0, 0.0, kScrollbarPartsRadius),
+            ScrollbarArrowPart::kScrollbarRightArrow => (0.0, kScrollbarPartsRadius, kScrollbarPartsRadius, 0.0),
+        };
+        canvas.drawRRect(&skrect, [ul, ur, lr, ll], bg_color, true);
+    } else {
+        // native_theme_fluent.cc:164-167 (non-overlay) and
+        // native_theme_aura.cc:171-173 (kNewScrollbarArrowRadius, enabled by
+        // default, without needs_rounded_corner): a plain rect.
+        let mut bg_flags = PaintFlags::new();
+        bg_flags.color = ToSkColor(bg_color);
+        canvas.drawRect(&skrect, &bg_flags);
+    }
+
+    // Paint arrow.
+    let fg_color = theme
+        .colors
+        .ArrowForegroundColorWith(bg_color, part_state, &overrides);
+    let rect_f = ArrowRectF {
+        x: rect.x as f32,
+        y: rect.y as f32,
+        width: rect.width as f32,
+        height: rect.height as f32,
+    };
+    if !theme.uses_fluent_scrollbars {
+        // NativeThemeAura: NativeThemeBase::PaintArrow over
+        // NativeThemeBase::GetArrowRect (native_theme_base.cc:500-508).
+        canvas.drawArrowPath(&PathForArrow(BaseArrowRect(rect), part), &skrect, fg_color);
+        return;
+    }
+    let bounding_rect = FluentArrowRect(
+        rect_f,
+        part,
+        part_state,
+        theme.arrow_icon_typeface.is_some(),
+    );
+    if let Some(typeface) = theme.arrow_icon_typeface {
+        // native_theme_fluent.cc:235-255: the kCodePointMap glyph of the
+        // arrow icon typeface at (bounding_rect.x(), bounding_rect.bottom()),
+        // SkFont size bounding_rect.width(), kAntiAlias edging, anti-aliased.
+        canvas.drawArrowGlyph(typeface, part, &bounding_rect, &skrect, fg_color);
+    } else {
+        // Paint regular triangular arrows if arrow icons are not available
+        // (native_theme_fluent.cc:256-259): NativeThemeBase::PaintArrow over
+        // NativeThemeFluent::GetArrowRect.
+        canvas.drawArrowPath(&PathForArrow(bounding_rect, part), &skrect, fg_color);
+    }
+}
+
 // ---------------------------------------------------------------------------
 // ThemePainterDefault helpers (theme_painter_default.cc, anonymous namespace).
 
@@ -1222,7 +1481,7 @@ fn GetDarkModeForCheckboxAccentColor(
 // ---------------------------------------------------------------------------
 // The pre-translation drawing still used for the appearances whose
 // ThemePainterDefault inputs (slider thumb position, LayoutProgress value
-// and animation, spin button up/down state, the search-cancel images) are
+// and animation, the search-cancel images) are
 // not yet carried to Paint.
 
 // cpp: paint/theme_painter.cc:12-18
@@ -1399,8 +1658,13 @@ impl<'n, 'f, 'c, 'o> ThemePainter<'n, 'f, 'c, 'o> {
                 }
                 false
             }
-            AppearanceValue::kInnerSpinButton
-            | AppearanceValue::kProgressBar
+            AppearanceValue::kInnerSpinButton => {
+                if visible {
+                    Self::PaintInnerSpinButton(&canvas, &control, style, &rect);
+                }
+                false
+            }
+            AppearanceValue::kProgressBar
             | AppearanceValue::kSliderHorizontal
             | AppearanceValue::kSliderVertical
             | AppearanceValue::kSliderThumbHorizontal
@@ -1649,6 +1913,36 @@ impl<'n, 'f, 'c, 'o> ThemePainter<'n, 'f, 'c, 'o> {
         );
     }
 
+    // ThemePainterDefault::PaintInnerSpinButton
+    // (theme_painter_default.cc:726-761), painting through the web
+    // NativeTheme's kPartInnerSpinButton.
+    fn PaintInnerSpinButton(
+        canvas: &ThemeCanvas<'_, '_, '_, '_>,
+        control: &layout::result::FormControlPaintData,
+        style: &ComputedStyle,
+        rect: &IntRect,
+    ) {
+        // The web NativeTheme facts come with the control; a frame without
+        // a scrollbar theme has no NativeTheme to paint with.
+        let Some(theme) = control.spin_arrow_theme.as_ref() else {
+            return;
+        };
+        let inner_spin = InnerSpinButtonExtraParams {
+            spin_up: control.spin_up,
+            // DynamicTo<HTMLFormControlElement>(element) of the spin button
+            // (lines 738-740), which is never a form control.
+            read_only: false,
+            up_down: style.IsHorizontalWritingMode(),
+        };
+        NativePaintInnerSpinButton(
+            canvas,
+            theme,
+            GetWebThemeState(control),
+            *rect,
+            &inner_spin,
+        );
+    }
+
     // ThemePainterDefault::SetupMenuListArrow
     // (theme_painter_default.cc:545-604).
     fn SetupMenuListArrow(
@@ -1803,37 +2097,6 @@ impl<'n, 'f, 'c, 'o> ThemePainter<'n, 'f, 'c, 'o> {
                     if control.active { accent } else { face },
                     (minimum * 0.5 - one).max(0.0),
                 );
-            }
-            AppearanceValue::kInnerSpinButton => {
-                paint_frame(face, 2.0);
-                if style.IsHorizontalWritingMode() {
-                    let mid = box_rect.y + box_rect.height * 0.5;
-                    canvas.Line(
-                        box_rect.x + one,
-                        mid,
-                        box_rect.x + box_rect.width - one,
-                        mid,
-                        edge,
-                        one,
-                        false,
-                    );
-                    let cx = box_rect.x + box_rect.width * 0.5;
-                    canvas.Line(cx - 2.0, mid - 2.0, cx, mid - 4.0, black, one, true);
-                    canvas.Line(cx, mid - 4.0, cx + 2.0, mid - 2.0, black, one, true);
-                    canvas.Line(cx - 2.0, mid + 2.0, cx, mid + 4.0, black, one, true);
-                    canvas.Line(cx, mid + 4.0, cx + 2.0, mid + 2.0, black, one, true);
-                } else {
-                    let mid = box_rect.x + box_rect.width * 0.5;
-                    canvas.Line(
-                        mid,
-                        box_rect.y + one,
-                        mid,
-                        box_rect.y + box_rect.height - one,
-                        edge,
-                        one,
-                        false,
-                    );
-                }
             }
             AppearanceValue::kSearchFieldCancelButton => {
                 let radius = minimum * 0.5;

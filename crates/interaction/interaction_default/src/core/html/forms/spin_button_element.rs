@@ -38,10 +38,10 @@
 // Gaps: PopupOpeningObserver (WillOpenPopup's ReleaseCapture) is not
 // registered with the ChromeClient, DetachLayoutTree's
 // ReleaseCapture(kEventDispatchDisallowed) does not run (Layout detaches
-// without telling Interaction), the up/down state change does not
-// SetShouldDoFullPaintInvalidation (the theme painter does not draw the
-// pressed half yet), and the accessibility event intent of the owner's
-// steps is not carried.
+// without telling Interaction), and the accessibility event intent of the
+// owner's steps is not carried. `up_down_state_` lives on the DOM element
+// (dom::Document::SpinButtonUpDownStateIsUp), where
+// ThemePainterDefault::PaintInnerSpinButton reads it through Layout.
 
 use super::html_input_element::HTMLInputElement;
 use super::number_input_type::NumberInputType;
@@ -71,10 +71,11 @@ pub enum EventDispatch {
 /// owner (`spin_button_owner_`) is not stored: it is the input whose
 /// TextFieldInputType constructed this element, while the element is still
 /// its spin button ([`SpinButtonElement::SpinButtonOwner`]).
+/// `up_down_state_` is the DOM element's (the theme painter reads it):
+/// [`SpinButtonElement::GetUpDownState`].
 #[derive(Debug)]
 pub struct SpinButtonState {
     capturing_: bool,
-    up_down_state_: UpDownState,
     // Recorded by StartRepeatingTimer; Blink reads it nowhere else either.
     #[allow(dead_code)]
     press_starting_state_: UpDownState,
@@ -86,7 +87,6 @@ impl Default for SpinButtonState {
     fn default() -> Self {
         Self {
             capturing_: false,
-            up_down_state_: UpDownState::kDown,
             press_starting_state_: UpDownState::kDown,
             should_recalc_up_down_state_: false,
             repeating_timer_: None,
@@ -135,6 +135,38 @@ impl<'a> SpinButtonElement<'a> {
 
     fn State<R>(&self, f: impl FnOnce(&mut SpinButtonState) -> R) -> R {
         self.context.default_action_state.SpinButton(self.node, f)
+    }
+
+    /// GetUpDownState (spin_button_element.h:85): the element's
+    /// `up_down_state_`, kDown for a node that is gone.
+    pub fn GetUpDownState(&self) -> UpDownState {
+        let up = ReadNode(&self.context.document, self.node, |document, _, index| {
+            document.SpinButtonUpDownStateIsUp(index)
+        })
+        .unwrap_or(false);
+        if up {
+            UpDownState::kUp
+        } else {
+            UpDownState::kDown
+        }
+    }
+
+    /// `up_down_state_ = state`, then, when it changed,
+    /// `GetLayoutObject()->SetShouldDoFullPaintInvalidation()`
+    /// (spin_button_element.cc:252-256): the theme paints the pressed or
+    /// hovered half from this state (theme_painter_default.cc:733-736).
+    fn SetUpDownState(&self, state: UpDownState) {
+        let mut owner = self.context.document.borrow_mut();
+        let changed = {
+            let document = owner.GetDocumentMut();
+            let Some(index) = document.FindNodeById(self.node) else {
+                return;
+            };
+            document.SetSpinButtonUpDownStateIsUp(index, state == UpDownState::kUp)
+        };
+        if changed {
+            owner.InvalidatePaintForNode(self.node);
+        }
     }
 
     /// spin_button_owner_: the constructing input's TextFieldInputType
@@ -207,7 +239,7 @@ impl<'a> SpinButtonElement<'a> {
                 if recalc {
                     self.CalculateUpDownStateByMouseLocation(absolute);
                 }
-                let up = self.State(|state| state.up_down_state_ == UpDownState::kUp);
+                let up = self.GetUpDownState() == UpDownState::kUp;
                 self.DoStepAction(if up { 1 } else { -1 });
             }
             // Check GetLayoutObject() again to make sure the element is not
@@ -295,7 +327,8 @@ impl<'a> SpinButtonElement<'a> {
     // Source: spin_button_element.cc:200-207. TimerBase::Start replaces a
     // pending firing.
     fn StartRepeatingTimer(&self) {
-        self.State(|state| state.press_starting_state_ = state.up_down_state_);
+        let up_down_state = self.GetUpDownState();
+        self.State(|state| state.press_starting_state_ = up_down_state);
         self.StopRepeatingTimer();
         self.PostRepeatingTimer(InitialAutoscrollTimerDelay());
     }
@@ -337,7 +370,7 @@ impl<'a> SpinButtonElement<'a> {
             return;
         }
         self.PostRepeatingTimer(AutoscrollTimerDelay());
-        let up = self.State(|state| state.up_down_state_ == UpDownState::kUp);
+        let up = self.GetUpDownState() == UpDownState::kUp;
         self.Step(if up { 1 } else { -1 });
     }
 
@@ -386,8 +419,6 @@ impl<'a> SpinButtonElement<'a> {
                 }
             }
         };
-        // The changed state's GetLayoutObject()->
-        // SetShouldDoFullPaintInvalidation() is not connected (see above).
-        self.State(|state| state.up_down_state_ = up_down_state);
+        self.SetUpDownState(up_down_state);
     }
 }

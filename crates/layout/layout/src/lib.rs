@@ -126,7 +126,7 @@ pub mod result {
     // paint, paint_walk, prepaint, the painter families and rechrom_app.
     pub use layout_base::fragment_tree::{
         BackgroundPaintLocation, CanvasBackgroundPaintView,
-        FieldsetPaintData, FormControlPaintData,
+        FieldsetPaintData, FormControlPaintData, InnerSpinButtonArrowTheme,
         FragmentBoxSides, FragmentKind, FragmentPaintData, GapRule, GapRulePaintData, GapRuleSide,
         LayoutResultHandle, PageBackgroundPaintData,
         PageContainerBackgroundPaintData, PaintResources, PrePaintSourceObject, PreviousBoxGeometry,
