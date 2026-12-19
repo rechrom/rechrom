@@ -247,8 +247,19 @@ impl Page {
                 frame.CurrentDocument()?.editing.caret.borrow().NextBlinkDeadline()
             })
             .min();
+        // Each frame's DocumentTimelineTiming timer (WakeAfter).
+        let animation_deadline = self
+            .state
+            .FrameTree()
+            .FramesInTreeOrder()
+            .iter()
+            .filter_map(|frame| {
+                frame.CurrentDocument()?.animation_engine.borrow().NextServiceDeadline()
+            })
+            .min();
         [
             script_deadline,
+            animation_deadline,
             self.NextGestureDeadline(now),
             render_blocking_deadline,
             caret_deadline,

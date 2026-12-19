@@ -251,6 +251,7 @@ impl Page {
         self.UpdateFrameIfNeededInternal()?;
         if lifecycle_deferred {
             self.ScheduleDueIntersectionObservation();
+            self.ScheduleDueAnimationService();
             return Ok(());
         }
         self.RunResizeObserverSteps()?;
@@ -346,6 +347,25 @@ impl Page {
         domain.intersection_deadline.set(None);
         self.state.animation_begin_frame_requested.set(true);
         self.RequestBeginFrameIfNeeded();
+    }
+
+    /// DocumentTimeline::DocumentTimelineTiming::TimerFired
+    /// (document_timeline.cc) -> ScheduleServiceOnNextFrame ->
+    /// LocalFrameView::ScheduleAnimation: a frame's document timeline whose
+    /// WakeAfter time is due asks for the next animation frame.
+    fn ScheduleDueAnimationService(&mut self) {
+        let now = std::time::Instant::now();
+        let mut due = false;
+        for frame in self.state.FrameTree().FramesInTreeOrder() {
+            if let Some(doc) = frame.CurrentDocument() {
+                due |= doc.animation_engine.borrow_mut().TakeDueService(now);
+            }
+        }
+        if due {
+            browser_tracing::instant("animation", "Page.AnimationServiceTimerFired", &[]);
+            self.state.animation_begin_frame_requested.set(true);
+            self.RequestBeginFrameIfNeeded();
+        }
     }
 
     /// LocalFrameView's paint_frame_count_ is non-zero for the main Document.

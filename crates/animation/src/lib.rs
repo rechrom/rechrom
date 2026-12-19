@@ -344,6 +344,10 @@ pub struct AnimationEngine {
     /// A BeginFrame opened the rendering update `css_time` belongs to and
     /// `RenderingUpdateFinished` has not closed it.
     in_rendering_update: bool,
+    /// DocumentTimelineTiming's one-shot timer (WakeAfter) for the CSS
+    /// animations: when the timeline must be serviced again although no
+    /// frame was requested (compositor-driven or delayed animations).
+    next_service: Option<Instant>,
 }
 
 struct RetainedCSSAnimation {
@@ -397,6 +401,7 @@ impl Default for AnimationEngine {
             compositor: Default::default(),
             transitions: Default::default(),
             in_rendering_update: false,
+            next_service: None,
         }
     }
 }
@@ -787,6 +792,7 @@ impl AnimationEngine {
     fn SampleCSSAnimations(&mut self) -> AnimationOutput {
         let mut output = AnimationOutput::default();
         let mut active = false;
+        let mut time_to_next_effect: Option<f64> = None;
         let mut changed_samples = Vec::new();
         for effect in self.css_animations.values_mut() {
             let local_time = effect.LocalTime(self.css_time);
@@ -820,6 +826,16 @@ impl AnimationEngine {
             active |= sample.active
                 && effect.definition.timing.play_state == CSSPlayState::Running
                 && has_main_thread_property;
+            // DocumentTimeline::ScheduleNextService's per-animation
+            // Animation::TimeToEffectChange: an animation whose properties
+            // all run on the compositor still needs the main thread at its
+            // next phase or iteration change, to queue its events and drop
+            // its effect.
+            if let Some(time) = TimeToEffectChange(effect, phase, local_time, !has_main_thread_property)
+            {
+                time_to_next_effect =
+                    Some(time_to_next_effect.map_or(time, |next: f64| next.min(time)));
+            }
             if sample.declarations != effect.last_sample {
                 effect.last_sample = sample.declarations.clone();
                 let sample = AnimationStyleSample {
@@ -835,10 +851,58 @@ impl AnimationEngine {
             }
         }
         self.RecordTargetedProperties(&changed_samples, &mut output);
+        // DocumentTimeline::ScheduleNextService (document_timeline.cc:
+        // 111-135): an effect change closer than kMinimumDelay services on
+        // the next frame, a later one wakes the timeline kMinimumDelay
+        // before it (DocumentTimelineTiming::WakeAfter).
+        self.next_service = None;
+        if let Some(delay) = time_to_next_effect {
+            if delay < DOCUMENT_TIMELINE_MINIMUM_DELAY {
+                active = true;
+            } else if let Some(frame_time) = self.last_frame_time {
+                // `css_time` is the timeline time of the last frame.
+                self.next_service = Some(
+                    frame_time
+                        + std::time::Duration::from_secs_f64(
+                            delay - DOCUMENT_TIMELINE_MINIMUM_DELAY,
+                        ),
+                );
+            } else {
+                active = true;
+            }
+            browser_tracing::instant(
+                "animation",
+                "Animation.ScheduleNextService",
+                &[
+                    ("timeline_time", self.css_time),
+                    ("time_to_next_effect", delay),
+                    ("next_frame", (delay < DOCUMENT_TIMELINE_MINIMUM_DELAY) as u8 as f64),
+                ],
+            );
+        }
         if active {
             output.effects.push(AnimationEffect::RequestBeginFrame);
         }
         output
+    }
+
+    /// DocumentTimelineTiming's timer: the time the document timeline asked
+    /// to be serviced again (`ScheduleNextService`'s WakeAfter), if any.
+    /// The embedding wakes its event loop then and calls
+    /// [`Self::TakeDueService`].
+    pub fn NextServiceDeadline(&self) -> Option<Instant> {
+        self.next_service
+    }
+
+    /// DocumentTimelineTiming::TimerFired -> ScheduleServiceOnNextFrame:
+    /// when the wake time is due at `now`, it is consumed and the caller
+    /// schedules the next animation frame.
+    pub fn TakeDueService(&mut self, now: Instant) -> bool {
+        if self.next_service.is_some_and(|deadline| deadline <= now) {
+            self.next_service = None;
+            return true;
+        }
+        false
     }
 
     /// Blink keeps transform/opacity animation samples on the paint-property
@@ -1065,6 +1129,48 @@ fn ActiveDuration(timing: &CSSAnimationTiming) -> f64 {
         0.0
     } else {
         duration * timing.iterations.max(0.0)
+    }
+}
+
+/// DocumentTimeline::kMinimumDelay (document_timeline.cc:68), in seconds.
+const DOCUMENT_TIMELINE_MINIMUM_DELAY: f64 = 0.04;
+
+/// Animation::TimeToEffectChange (animation.cc:3362-3385) over
+/// KeyframeEffect::CalculateTimeToEffectChange (keyframe_effect.cc:811-870)
+/// for a forwards-playing CSS animation in `phase` at `local_time`
+/// (seconds). `None` while the start time is unresolved or the animation
+/// is held (pending or paused), or when no later change exists. An
+/// animation sampled on the main thread needs every frame while active.
+/// Rechrom queues every animation event (no Document::HasListenerType), so
+/// iteration events are always required (RequiresIterationEvents).
+fn TimeToEffectChange(
+    effect: &RetainedCSSAnimation,
+    phase: Phase,
+    local_time: f64,
+    runs_on_compositor: bool,
+) -> Option<f64> {
+    let timing = &effect.definition.timing;
+    if effect.start_time.is_none() || timing.play_state == CSSPlayState::Paused {
+        return None;
+    }
+    let start_delay = timing.delay;
+    let after_time = start_delay + ActiveDuration(timing);
+    match phase {
+        Phase::None => None,
+        Phase::Before => Some((start_delay - local_time).max(0.0)),
+        Phase::Active if !runs_on_compositor => Some(0.0),
+        Phase::Active => {
+            let time_to_end = after_time - local_time;
+            let duration = timing.duration.max(0.0);
+            let time_to_next_iteration = if duration > 0.0 {
+                duration - (local_time - start_delay).max(0.0).rem_euclid(duration)
+            } else {
+                f64::INFINITY
+            };
+            Some(time_to_end.min(time_to_next_iteration).max(0.0))
+        }
+        // No end delay for CSS animations: the after phase needs no tick.
+        Phase::After => None,
     }
 }
 
