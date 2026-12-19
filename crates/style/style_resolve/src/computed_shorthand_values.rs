@@ -335,7 +335,7 @@ fn FillImageValue(
 }
 
 // computed_style_utils.cc:324-331 ValueForFillRepeat.
-fn ValueForFillRepeat(layer: &FillLayer) -> Rc<Value> {
+pub(crate) fn ValueForFillRepeat(layer: &FillLayer) -> Rc<Value> {
     let axis = |repeat: EFillRepeat| {
         Ident(match repeat {
             EFillRepeat::kRepeatFill => V::kRepeat,
@@ -377,7 +377,7 @@ fn CreatePositionListForLayer(layer: &FillLayer, style: &ComputedStyle) -> Rc<Va
 }
 
 // computed_style_utils.cc:260-283 ValueForFillSize.
-fn ValueForFillSize(fill_size: &FillSize, style: &ComputedStyle) -> Rc<Value> {
+pub(crate) fn ValueForFillSize(fill_size: &FillSize, style: &ComputedStyle) -> Rc<Value> {
     match fill_size.type_ {
         EFillSizeType::kContain => return Ident(V::kContain),
         EFillSizeType::kCover => return Ident(V::kCover),
@@ -396,7 +396,7 @@ fn ValueForFillSize(fill_size: &FillSize, style: &ComputedStyle) -> Rc<Value> {
 }
 
 // css_identifier_value_mappings.h CSSIdentifierValue(EFillBox).
-fn FillBoxIdent(fill_box: EFillBox) -> Result<Rc<Value>, ComputedStyleValueError> {
+pub(crate) fn FillBoxIdent(fill_box: EFillBox) -> Result<Rc<Value>, ComputedStyleValueError> {
     Ok(Ident(match fill_box {
         EFillBox::kBorder => V::kBorderBox,
         EFillBox::kPadding => V::kPaddingBox,

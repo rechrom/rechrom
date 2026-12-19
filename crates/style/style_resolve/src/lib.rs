@@ -107,3 +107,6 @@ mod computed_scalar_values;
 
 mod computed_font_values;
 mod computed_shorthand_values;
+
+mod computed_animation_values;
+mod computed_misc_values;
