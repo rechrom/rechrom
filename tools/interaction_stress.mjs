@@ -1675,16 +1675,31 @@ function compareSite(site, runs, siteDir, args, visual) {
         // For wheel-then-act actions Edge is judged against the geometric
         // expectation (the planned element): an Edge that missed it hit-tested
         // before applying the wheel scroll.
+        // Race checks compare one browser's own keys, so ids must match
+        // exactly (keyEq's id-free form would equate any two id'd elements).
         let race = false;
         if (E?.obs) {
           const first = t => (E.obs.ev || []).find(e => e.t === t);
           const pd = first("pointerdown"), pu = first("pointerup");
-          if (a.mode !== "cancel" && pd && pu && !keyEq(pd.k, pu.k)) race = true;
+          if (a.mode !== "cancel" && pd && pu && pd.k !== pu.k) race = true;
           const self = E.point?.self;
-          const within = k => !!k && !!self && (keyEq(k, self) || k.startsWith(self + ">") || k.startsWith(self + " >> ") || k.startsWith(self + " |> "));
+          const within = k => !!k && !!self && (k === self || k.startsWith(self + ">") || k.startsWith(self + " >> ") || k.startsWith(self + " |> "));
           if (a.op === "tapAfterScroll" && pd && !within(pd.k)) race = true;
           if (a.op === "hoverAfterScroll" && !within(E.obs.hover)) race = true;
           if (a.op === "clickNow" && ctx.prevRace) race = true;
+        }
+        // Rechrom racing the same way: for a wheel-then-click, a pointerdown
+        // that hit pre-scroll content and a pointerup on the planned element
+        // means its wheel scroll reached the main thread between the two
+        // (both browsers do this run to run). A Rechrom whose pointerup also
+        // misses the planned element (the scroll never landed) stays a
+        // finding.
+        if (!race && a.op === "tapAfterScroll" && R?.obs) {
+          const first = t => (R.obs.ev || []).find(e => e.t === t);
+          const pd = first("pointerdown"), pu = first("pointerup");
+          const self = R.point?.self;
+          const within = k => !!k && !!self && (k === self || k.startsWith(self + ">") || k.startsWith(self + " >> ") || k.startsWith(self + " |> "));
+          if (pd && pu && pd.k !== pu.k && within(pu.k) && !within(pd.k)) race = true;
         }
         ctx.prevRace = race;
         if (race) for (const f of fs_) if (!["crash", "hang", "panic"].includes(f.class)) f.edgeRace = true;
