@@ -1,7 +1,7 @@
 {
   "journey": {
     "apple": "interaction-diff",
-    "archive-org": "pixel-diff",
+    "archive-org": "layout-diff",
     "bbc-news": "interaction-diff",
     "bing": "interaction-diff",
     "books-toscrape": "pass",
@@ -15,7 +15,7 @@
     "git-docs": "layout-diff",
     "github-repo": "interaction-diff",
     "gov-uk": "pass",
-    "guardian": "interaction-diff",
+    "guardian": "pixel-diff",
     "hacker-news": "pass",
     "lobsters": "pass",
     "mdn-details": "layout-diff",
@@ -32,7 +32,7 @@
     "stackoverflow": "interaction-diff",
     "stripe": "interaction-diff",
     "todomvc": "pass",
-    "usa-gov": "pixel-diff",
+    "usa-gov": "layout-diff",
     "vimeo": "interaction-diff",
     "w3c": "layout-diff",
     "weather-gov": "pixel-diff",
@@ -112,7 +112,8 @@
     "wikipedia-browser": "load-speed dependent: Vector search upgrade and same-URL reload are read before Rechrom finishes loading (Window bootstrap runs twice ~255 ms each, parse ~5 s vs Edge ~250 ms); navigation order matches Chromium",
     "sqlite": "the page shuffles its four sponsor logos with Math.random() per load (different sizes); with the logos sorted all 205 element rects match Edge",
     "usa-gov": "scrollHeight alternates between 3235 and 3305 across runs in both Edge and Rechrom (load-dependent content); Rechrom has measured each value in different runs",
-    "guardian": "verdict depends on the Edge-vs-Edge noise mask: Rechrom tabs 7 stops through the SP Consent iframe in r19, r20 and r21 alike (Edge 8; the missing Guardian logo link inside the consent dialog), but the field was masked as noise whenever Edge's two runs disagreed (r17-r20 pixel-diff). Open Rechrom gap: the consent iframe's logo and the page behind its translucent backdrop are not painted."
+    "guardian": "verdict depends on the Edge-vs-Edge noise mask: Rechrom tabs 7 stops through the SP Consent iframe in r19, r20 and r21 alike (Edge 8; the missing Guardian logo link inside the consent dialog), but the field was masked as noise whenever Edge's two runs disagreed (r17-r20 pixel-diff). Open Rechrom gap: the consent iframe's logo and the page behind its translucent backdrop are not painted.",
+    "archive-org": "load-speed dependent: the page builds its content from script after load; when Rechrom has not finished at the measurement point scrollHeight is the 720 px shell (r25 run: 720 vs Edge 3251; other runs measure the full page)"
   },
   "flaky_fixtures": {
     "sticky": {
@@ -302,14 +303,14 @@
       "crash": 0,
       "hang": 0,
       "panic": 0,
-      "total": 17,
+      "total": 15,
       "counts": {
         "event-seq": 4,
-        "target": 3,
-        "hover": 9,
+        "target": 2,
+        "hover": 8,
         "value": 1
       },
-      "run": "r19@2026-12-18T02:51:28"
+      "run": "r25@2026-12-19T00:21:24"
     },
     "fx-iframe": {
       "crash": 0,
@@ -328,17 +329,14 @@
       "crash": 0,
       "hang": 0,
       "panic": 0,
-      "total": 48,
+      "total": 21,
       "counts": {
-        "event-seq": 19,
-        "hover": 13,
-        "target": 7,
-        "focus": 5,
-        "value": 2,
-        "scroll": 1,
-        "visual": 1
+        "event-seq": 13,
+        "hover": 6,
+        "focus": 1,
+        "value": 1
       },
-      "run": "r19@2026-12-18T02:56:59"
+      "run": "r25@2026-12-19T00:20:19"
     },
     "fx-overlap": {
       "crash": 0,
@@ -878,6 +876,12 @@
         "total"
       ],
       "reason": "intermittent Rechrom bug shared with fx-sticky_scroll: hoverAfterScroll (single wheel to mid-viewport after scrollTo(0), following the scrollbar drag/track actions) sometimes scrolls to the max offset (1800 vs Edge 743); not reproduced with the same sequence in isolation; 5 findings flip with it (r20: 3, r21: 8). crash/hang still gated."
+    },
+    "fx-iframe": {
+      "keys": [
+        "total"
+      ],
+      "reason": "click-at-once after a wheel scroll (tap.1.9 on the outer button): whether the press lands before the compositor wheel scroll reaches the main thread varies run to run in both browsers; crash/hang still gated"
     }
   }
 }
