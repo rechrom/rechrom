@@ -98,8 +98,12 @@ impl DocumentStyleEngine {
                     AddSubtree(document, root, &mut dirty);
                 }
             }
-            let dom_invalidation =
+            let mut dom_invalidation =
                 browser_tracing::span("style_invalidation", "StyleEngine.InvalidateDOMChanges");
+            // Candidates each change kind added (trace counters): Children,
+            // FinishedParsingChildren, AttributeValue, InlineStyle, Node /
+            // ExportParts, EmptyState, other.
+            let mut candidates_by_kind = [0usize; 7];
             for change in &state.changes {
                 let index = match *change {
                     StyleChange::PlaceholderShown(index)
@@ -553,7 +557,20 @@ impl DocumentStyleEngine {
                         let empty =
                             selectors.ElementHasInvalidationFlag(parent, E::StyleAffectedByEmpty);
                         drop(selectors);
-                        candidates.insert(parent);
+                        // cpp: ContainerNode::ChildrenChanged
+                        // (container_node.cc:1454-1495) marks only the
+                        // inserted node (SetStyleChangeOnInsertion), never the
+                        // parent. The parent's own selector state changes only
+                        // through Element::CheckForEmptyStyleChange
+                        // (element.cc:8028-8042), gated by
+                        // StyleAffectedByEmpty; :has() subjects are reached by
+                        // InvalidateHasAncestors below. Probing every parent
+                        // that received children with a matching prepass made
+                        // streaming documents pay full rule matching per
+                        // parent per frame.
+                        if empty {
+                            candidates.insert(parent);
+                        }
                         InvalidateSlotAssignmentForChildren(document, parent, &mut dirty);
                         // Child-state subjects such as :empty can be on the
                         // left side of a sibling combinator.
@@ -647,6 +664,15 @@ impl DocumentStyleEngine {
                         }
                     }
                 }
+                candidates_by_kind[match *change {
+                    StyleChange::Children(_) => 0,
+                    StyleChange::FinishedParsingChildren(_) => 1,
+                    StyleChange::AttributeValue(_) => 2,
+                    StyleChange::InlineStyle(_) => 3,
+                    StyleChange::Node(_) | StyleChange::ExportParts(_) => 4,
+                    StyleChange::EmptyState(_) => 5,
+                    _ => 6,
+                }] += candidates.len().saturating_sub(candidates_before);
                 if browser_tracing::enabled()
                     && (candidates.len() != candidates_before || dirty.len() != dirty_before)
                 {
@@ -698,6 +724,22 @@ impl DocumentStyleEngine {
             for &index in &state.inserted_style_subtrees {
                 AddSubtree(document, index, &mut dirty);
             }
+            dom_invalidation.set("changes", state.changes.len() as f64);
+            for (name, count) in [
+                "candidates_children",
+                "candidates_finished_parsing",
+                "candidates_attribute",
+                "candidates_inline_style",
+                "candidates_node",
+                "candidates_empty",
+                "candidates_other",
+            ]
+            .into_iter()
+            .zip(candidates_by_kind)
+            {
+                dom_invalidation.set(name, count as f64);
+            }
+            dom_invalidation.set("dirty", dirty.len() as f64);
             drop(dom_invalidation);
             // Rule-set invalidation checks both previously matched rules and
             // current matches. The former survives simultaneous DOM mutations.
@@ -1126,9 +1168,21 @@ impl DocumentStyleEngine {
             let mut candidates_trace =
                 browser_tracing::span("style_invalidation", "StyleEngine.InvalidateCandidates");
             candidates_trace.set("candidates", candidates.len() as f64);
+            self.candidate_check_counters = Default::default();
+            let mut skipped_dirty = 0usize;
+            let mut skipped_disconnected = 0usize;
             let dirty_before_candidates = dirty.len();
             for index in candidates {
-                if dirty.contains(&index) || !ConnectedElement(document, index) {
+                // cpp: StyleInvalidator::CheckInvalidationSetsAgainstElement
+                // skips an element already marked for recalc
+                // (Element::NeedsStyleRecalc); a removed node never reaches it
+                // (StyleEngine::ShouldSkipInvalidationFor).
+                if dirty.contains(&index) {
+                    skipped_dirty += 1;
+                    continue;
+                }
+                if !ConnectedElement(document, index) {
+                    skipped_disconnected += 1;
                     continue;
                 }
                 candidate_checks += 1;
@@ -1156,6 +1210,16 @@ impl DocumentStyleEngine {
                 }
             }
             candidates_trace.set("candidate_checks", candidate_checks as f64);
+            candidates_trace.set("skipped_dirty", skipped_dirty as f64);
+            candidates_trace.set("skipped_disconnected", skipped_disconnected as f64);
+            let counters = &self.candidate_check_counters;
+            candidates_trace.set("unstyled", counters.unstyled as f64);
+            candidates_trace.set("no_signature", counters.no_signature as f64);
+            candidates_trace.set("context_changed", counters.context_changed as f64);
+            candidates_trace.set("incomplete_signature", counters.incomplete_signature as f64);
+            candidates_trace.set("prepass", counters.prepass as f64);
+            candidates_trace.set("prepass_changed", counters.prepass_changed as f64);
+            candidates_trace.set("prepass_rules_examined", counters.rules_examined as f64);
             candidates_trace.set(
                 "recalc_from_candidates",
                 dirty.len().saturating_sub(dirty_before_candidates) as f64,

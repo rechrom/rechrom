@@ -49,35 +49,6 @@ impl RuleCandidateBuckets {
             destination.push(order);
         }
     }
-    pub(super) fn Candidates(&self, document: &Document, index: usize, quirks: bool) -> Vec<usize> {
-        let node = document.Node(index);
-        let mut result = self.universal.clone();
-        if let Some(id) = node.FindAttribute("id") {
-            let key = quirks.then(|| id.value.to_ascii_lowercase());
-            if let Some(rules) = self.ids.get(key.as_deref().unwrap_or(&id.value)) {
-                result.extend_from_slice(rules);
-            }
-        }
-        if let Some(classes) = node.FindAttribute("class") {
-            for class_name in classes.value.split_ascii_whitespace() {
-                let key = quirks.then(|| class_name.to_ascii_lowercase());
-                if let Some(rules) = self.classes.get(key.as_deref().unwrap_or(class_name)) {
-                    result.extend_from_slice(rules);
-                }
-            }
-        }
-        for attribute in node.AttributesWithoutUpdate() {
-            if let Some(rules) = self.attributes.get(&attribute.local_name) {
-                result.extend_from_slice(rules);
-            }
-        }
-        if let Some(rules) = self.tags.get(node.Name()) {
-            result.extend_from_slice(rules);
-        }
-        result.sort_unstable();
-        result.dedup();
-        result
-    }
 }
 
 /// Equality-only invalidation metadata, never cascade ordering. Each value
@@ -146,6 +117,19 @@ pub(super) struct RetainedVariableDependencies {
     pub(super) local: HashSet<std::string::String>,
 }
 
+/// Why each StyleEngine.InvalidateCandidates candidate was decided, and how
+/// much matching the signature prepass did (trace counters only).
+#[derive(Default)]
+pub(super) struct CandidateCheckCounters {
+    pub(super) unstyled: usize,
+    pub(super) no_signature: usize,
+    pub(super) context_changed: usize,
+    pub(super) incomplete_signature: usize,
+    pub(super) prepass: usize,
+    pub(super) prepass_changed: usize,
+    pub(super) rules_examined: usize,
+}
+
 pub(super) struct RuleCandidateIndex {
     pub(super) targets: [RuleCandidateBuckets; 12],
     // Source order is one-based in retained match signatures.
@@ -157,6 +141,60 @@ pub(super) struct RuleCandidateIndex {
 }
 
 impl RuleCandidateIndex {
+    /// The union of every target's RuleCandidateBuckets::Candidates for
+    /// `index`, sorted and deduplicated. ElementRuleCollector reads each
+    /// RuleSet bucket once per element (element_rule_collector.cc
+    /// CollectMatchingRules: id, class, attribute, tag and universal rules);
+    /// the element's keys are read once and probed in all targets here, not
+    /// cloned and sorted again for each pseudo target.
+    pub(super) fn CandidatesForElement(
+        &self,
+        document: &Document,
+        index: usize,
+        quirks: bool,
+    ) -> Vec<usize> {
+        let node = document.Node(index);
+        let mut result = Vec::new();
+        for target in &self.targets {
+            result.extend_from_slice(&target.universal);
+        }
+        if let Some(id) = node.FindAttribute("id") {
+            let key = quirks.then(|| id.value.to_ascii_lowercase());
+            let key = key.as_deref().unwrap_or(&id.value);
+            for target in &self.targets {
+                if let Some(rules) = target.ids.get(key) {
+                    result.extend_from_slice(rules);
+                }
+            }
+        }
+        if let Some(classes) = node.FindAttribute("class") {
+            for class_name in classes.value.split_ascii_whitespace() {
+                let key = quirks.then(|| class_name.to_ascii_lowercase());
+                let key = key.as_deref().unwrap_or(class_name);
+                for target in &self.targets {
+                    if let Some(rules) = target.classes.get(key) {
+                        result.extend_from_slice(rules);
+                    }
+                }
+            }
+        }
+        for attribute in node.AttributesWithoutUpdate() {
+            for target in &self.targets {
+                if let Some(rules) = target.attributes.get(&attribute.local_name) {
+                    result.extend_from_slice(rules);
+                }
+            }
+        }
+        for target in &self.targets {
+            if let Some(rules) = target.tags.get(node.Name()) {
+                result.extend_from_slice(rules);
+            }
+        }
+        result.sort_unstable();
+        result.dedup();
+        result
+    }
+
     pub(super) fn Target(pseudo: Option<PseudoStyleKind>) -> usize {
         match pseudo {
             None => 0,
@@ -1352,6 +1390,7 @@ impl DocumentStyleEngine {
             unsafe { resolved.computed_style_owner.Get().as_ref() }
                 .is_some_and(|style| style.IsEnsuredInDisplayNone())
         }) {
+            self.candidate_check_counters.unstyled += 1;
             return true;
         }
         // ApplyRuleSetChanges already invalidated this candidate. If its old
@@ -1360,9 +1399,11 @@ impl DocumentStyleEngine {
         // the empty/empty exception below, but do not match and discard rules
         // merely to discover the context mismatch a second time.
         let Some(old) = self.matches.get(&index) else {
+            self.candidate_check_counters.no_signature += 1;
             return true;
         };
         if !context_unchanged && !(non_rule_context_unchanged && old.values.is_empty()) {
+            self.candidate_check_counters.context_changed += 1;
             return true;
         }
         if context_unchanged
@@ -1377,8 +1418,10 @@ impl DocumentStyleEngine {
             // Full resolution is already required without a complete retained
             // signature. Do not build and discard a prepass result; the computed style
             // resolver still runs.
+            self.candidate_check_counters.incomplete_signature += 1;
             return true;
         }
+        self.candidate_check_counters.prepass += 1;
         let current = self.MatchingRules(
             document,
             index,
@@ -1392,7 +1435,7 @@ impl DocumentStyleEngine {
             current,
             ordinary_complete && OrdinarySignatureElement(document, index),
         );
-        self.matches.get(&index).is_none_or(|old| {
+        let changed = self.matches.get(&index).is_none_or(|old| {
             // Rule identities never compare across a reparsed revision. The
             // only safe exception is no matched rules in either certified flat
             // sheet; there are then neither rule values nor global inputs.
@@ -1401,7 +1444,9 @@ impl DocumentStyleEngine {
                     && old.values.is_empty()
                     && current.values.is_empty());
             !comparable || !old.Equivalent(&current)
-        })
+        });
+        self.candidate_check_counters.prepass_changed += usize::from(changed);
+        changed
     }
 
     pub(super) fn MatchingRules(
@@ -1430,13 +1475,8 @@ impl DocumentStyleEngine {
         let quirks = document.GetCompatibilityMode() == CompatibilityMode::kQuirks;
         let work = if had_index {
             let candidate_index = self.rule_candidate_index.as_ref().unwrap();
-            let mut orders = Vec::new();
-            for target in &candidate_index.targets {
-                orders.extend(target.Candidates(document, index, quirks));
-            }
-            orders.sort_unstable();
-            orders.dedup();
-            orders
+            candidate_index
+                .CandidatesForElement(document, index, quirks)
                 .into_iter()
                 .map(|order| {
                     let (sheet, rule) = candidate_index.locations[order - 1];
@@ -1493,31 +1533,48 @@ impl DocumentStyleEngine {
                 continue;
             }
             let media_matches = rule.media_conditions.iter().all(|condition| {
-                let query = self
-                    .media_query_cache
-                    .entry(condition.clone())
-                    .or_insert_with(|| Rc::new(ParseMediaQuerySet(condition)))
-                    .clone();
+                // Probe before inserting: a hit must not clone the source
+                // text key for every candidate rule.
+                let query = match self.media_query_cache.get(condition) {
+                    Some(query) => query.clone(),
+                    None => self
+                        .media_query_cache
+                        .entry(condition.clone())
+                        .or_insert_with(|| Rc::new(ParseMediaQuerySet(condition)))
+                        .clone(),
+                };
                 evaluator.Eval(query.as_ref())
             });
             if media_matches {
+                // One compiled-selector lookup per rule, then every pseudo
+                // target reads the same list (RuleData holds its compiled
+                // selector; ElementRuleCollector never re-resolves it per
+                // pseudo request).
+                self.EnsureCompiledSelectors(&rule.selector_text, &rule.scope_conditions, quirks);
+                self.candidate_check_counters.rules_examined += 1;
+                let variant = (quirks, !rule.scope_conditions.is_empty());
+                let Some(selectors) = self
+                    .style_selectors
+                    .get(rule.selector_text.as_str())
+                    .and_then(|variants| variants.get(&variant))
+                else {
+                    continue;
+                };
                 for (target, pseudo) in std::iter::once(None)
                     .chain(PseudoStyleKind::MATCH_TARGETS.into_iter().map(Some))
                     .enumerate()
                 {
-                    if !self.CompiledRuleMayMatchElement(
-                        document,
-                        index,
-                        &rule.selector_text,
-                        &rule.scope_conditions,
-                        pseudo,
-                    ) {
+                    if !selectors.iter().any(|selector| {
+                        selector.pseudo == pseudo
+                            && selector.bucket.Matches(document, index, quirks)
+                    }) {
                         continue;
                     }
-                    if let Some((specificity, proximity)) = self.MatchingRuleSpecificity(
+                    if let Some((specificity, proximity)) = BestSelectorSpecificity(
+                        &self.selectors,
                         document,
                         index,
-                        &rule.selector_text,
+                        selectors,
                         pseudo,
                         &rule.scope_conditions,
                         sheet.owner_node_id,
@@ -1533,95 +1590,6 @@ impl DocumentStyleEngine {
             }
         }
         matches
-    }
-
-    pub(super) fn CompiledRuleMayMatchElement(
-        &self,
-        document: &Document,
-        index: usize,
-        text: &str,
-        scopes: &[cssom::CSSStyleScope],
-        pseudo: Option<PseudoStyleKind>,
-    ) -> bool {
-        let quirks = document.GetCompatibilityMode() == CompatibilityMode::kQuirks;
-        let variant = (quirks, !scopes.is_empty());
-        self.style_selectors
-            .get(text)
-            .and_then(|variants| variants.get(&variant))
-            .is_none_or(|selectors| {
-                selectors
-                    .iter()
-                    .filter(|selector| selector.pseudo == pseudo)
-                    .any(|selector| selector.bucket.Matches(document, index, quirks))
-            })
-    }
-
-    pub(super) fn MatchingRuleSpecificity(
-        &mut self,
-        document: &Document,
-        index: usize,
-        text: &str,
-        pseudo: Option<PseudoStyleKind>,
-        scopes: &[cssom::CSSStyleScope],
-        owner_node_id: u64,
-        session: Option<&Rc<SelectorDocument<'_>>>,
-    ) -> Option<(u32, u32)> {
-        let quirks = document.GetCompatibilityMode() == CompatibilityMode::kQuirks;
-        let variant = (quirks, !scopes.is_empty());
-        self.EnsureCompiledSelectors(text, scopes, quirks);
-        let mut specificity = None;
-        for selector in self
-            .style_selectors
-            .get(text)
-            .unwrap()
-            .get(&variant)
-            .unwrap()
-            .iter()
-            .filter(|s| s.pseudo == pseudo)
-        {
-            let matched = if scopes.is_empty() {
-                Ok(session
-                    .map(|session| {
-                        session.MatchingCompiledSpecificity(index, &selector.compiled_subject)
-                    })
-                    .unwrap_or_else(|| {
-                        self.selectors.borrow_mut().MatchingCompiledSpecificity(
-                            document,
-                            index,
-                            &selector.compiled_subject,
-                        )
-                    })
-                    .map(|_| u32::MAX))
-            } else {
-                self.selectors
-                    .borrow_mut()
-                    .MatchingScopedSpecificity(
-                        document,
-                        index,
-                        &selector.compiled_subject,
-                        scopes,
-                        owner_node_id,
-                    )
-                    .map(|m| m.map(|m| m.proximity))
-            };
-            match matched {
-                Ok(Some(proximity)) => {
-                    let candidate = (selector.specificity, proximity);
-                    if specificity.is_none_or(|old: (u32, u32)| {
-                        (candidate.0, std::cmp::Reverse(candidate.1))
-                            > (old.0, std::cmp::Reverse(old.1))
-                    }) {
-                        specificity = Some(candidate);
-                    }
-                }
-                // This is an invalidation signature probe. Unsupported selector
-                // state already keeps the retained signature incomplete; it is
-                // not a second style-resolution diagnostic channel.
-                Err(_) => {}
-                _ => {}
-            }
-        }
-        specificity
     }
 
     // cpp: RuleSet::AddRuleToRuleSet. Selector compilation and bucketing are
@@ -1758,4 +1726,65 @@ impl DocumentStyleEngine {
             .or_default()
             .insert(variant, compiled);
     }
+}
+
+/// The best (specificity, proximity) among `selectors` compiled for `pseudo`
+/// that match `index`: SelectorChecker::Match per complex selector of one
+/// RuleData list (element_rule_collector.cc CollectMatchingRulesForList).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn BestSelectorSpecificity(
+    selector_state: &RefCell<SelectorDocumentState>,
+    document: &Document,
+    index: usize,
+    selectors: &[StyleSelector],
+    pseudo: Option<PseudoStyleKind>,
+    scopes: &[cssom::CSSStyleScope],
+    owner_node_id: u64,
+    session: Option<&Rc<SelectorDocument<'_>>>,
+) -> Option<(u32, u32)> {
+    let mut specificity = None;
+    for selector in selectors.iter().filter(|s| s.pseudo == pseudo) {
+        let matched = if scopes.is_empty() {
+            Ok(session
+                .map(|session| {
+                    session.MatchingCompiledSpecificity(index, &selector.compiled_subject)
+                })
+                .unwrap_or_else(|| {
+                    selector_state.borrow_mut().MatchingCompiledSpecificity(
+                        document,
+                        index,
+                        &selector.compiled_subject,
+                    )
+                })
+                .map(|_| u32::MAX))
+        } else {
+            selector_state
+                .borrow_mut()
+                .MatchingScopedSpecificity(
+                    document,
+                    index,
+                    &selector.compiled_subject,
+                    scopes,
+                    owner_node_id,
+                )
+                .map(|m| m.map(|m| m.proximity))
+        };
+        match matched {
+            Ok(Some(proximity)) => {
+                let candidate = (selector.specificity, proximity);
+                if specificity.is_none_or(|old: (u32, u32)| {
+                    (candidate.0, std::cmp::Reverse(candidate.1))
+                        > (old.0, std::cmp::Reverse(old.1))
+                }) {
+                    specificity = Some(candidate);
+                }
+            }
+            // This is an invalidation signature probe. Unsupported selector
+            // state already keeps the retained signature incomplete; it is
+            // not a second style-resolution diagnostic channel.
+            Err(_) => {}
+            _ => {}
+        }
+    }
+    specificity
 }
