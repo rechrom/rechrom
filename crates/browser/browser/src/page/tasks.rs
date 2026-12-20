@@ -135,10 +135,17 @@ impl Page {
             let loading_done = started.map(|start| start.elapsed());
             let ran_popup_task = self.RunDuePopupTask(std::time::Instant::now())?;
             drop(housekeeping_trace);
-            // The main frame's loader-owned module script work runs first; a
-            // turn it fills leaves ordinary Window tasks for a later turn.
+            // The main frame's loader-owned module script work runs first (a
+            // module evaluation is one task). It no longer holds back the
+            // main Window's own task sources: Blink's loading and module
+            // tasks share the main thread's normal-priority queues with
+            // networking, timers and DOM manipulation, and the scheduler
+            // keeps selecting ready tasks from all of them
+            // (MainThreadSchedulerImpl / SequenceManager), so a page that
+            // keeps loading or evaluating modules never starves its Window
+            // (its fetch() and XMLHttpRequest completions included).
             let main_window = self.MainFrame().DomWindow();
-            let run_host_tasks = match (&main_window, ran_popup_task) {
+            let module_turn_open = match (&main_window, ran_popup_task) {
                 (Some(window), false) => main_loader.RunScriptTaskTurn(
                     milliseconds,
                     |pipeline, limit| {
@@ -161,17 +168,27 @@ impl Page {
                 let Some(window) = frame.DomWindow() else {
                     continue;
                 };
-                // The main frame's module work gates its own Window's tasks.
-                if Rc::ptr_eq(&frame, &self.MainFrame()) && !run_host_tasks {
-                    // The main Window's task sources (its fetch() and
-                    // XMLHttpRequest networking task included) wait for a
-                    // later turn.
-                    browser_tracing::instant(
-                        "fetch",
-                        "MainWindowTaskTurnDeferred",
-                        &[("ran_popup_task", ran_popup_task as u8 as f64)],
-                    );
-                    continue;
+                if Rc::ptr_eq(&frame, &self.MainFrame()) {
+                    // A due popup task was this turn's main-frame task
+                    // (RunDuePopupTask); the main Window's tasks follow in
+                    // the next turn.
+                    if ran_popup_task {
+                        browser_tracing::instant(
+                            "fetch",
+                            "MainWindowTaskTurnDeferred",
+                            &[("ran_popup_task", 1.0)],
+                        );
+                        continue;
+                    }
+                    if !module_turn_open {
+                        // Module or loading work used the loader's task
+                        // budget this turn; the Window's tasks still run.
+                        browser_tracing::instant(
+                            "fetch",
+                            "MainWindowTaskTurnAfterModuleWork",
+                            &[],
+                        );
+                    }
                 }
                 window.RunTaskTurn(milliseconds);
             }

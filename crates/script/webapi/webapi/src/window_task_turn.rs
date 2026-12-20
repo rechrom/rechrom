@@ -25,6 +25,12 @@ use webapi_window::window_global::WindowTimerTask;
 /// the animation frame fallback) and the kIdleTask timeout tasks.
 const TASK_SOURCES: usize = 4;
 
+/// How long one nonblocking turn keeps running ready Window tasks: one
+/// BeginFrame interval (viz::BeginFrameArgs::DefaultInterval, 1/60 s), so a
+/// frame or input the embedding holds waits at most one interval behind
+/// ordinary tasks.
+const NONBLOCKING_TURN_SLICE: Duration = Duration::from_micros(16_667);
+
 enum Task {
     /// A native XMLHttpRequest's or fetch()'s loader completion.
     NativeNetwork(NativeCompletion),
@@ -151,13 +157,29 @@ impl WindowJavaScriptBindings {
         duration_ms: f64,
         report_error: &mut dyn FnMut(&JavaScriptException),
     ) {
-        let _trace = browser_tracing::span("task", "Window.RunTaskTurn");
-        let deadline = Instant::now() + milliseconds(duration_ms);
-        // A nonblocking host turn runs one macrotask and its complete microtask
-        // checkpoint, then returns to input/render scheduling. Work posted by
-        // that task belongs to a later turn, even when it is already ready.
-        let task_limit = if duration_ms > 0.0 { 10000 } else { 1 };
-        for _ in 0..task_limit {
+        let mut _trace = browser_tracing::span("task", "Window.RunTaskTurn");
+        // A nonblocking host turn is one task of the embedding's event loop
+        // (the SequenceManager task the Page runs). Inside it the Window runs
+        // its ready tasks back to back, each followed by its microtask
+        // checkpoint, as ThreadControllerWithMessagePumpImpl::DoWork keeps
+        // selecting ready tasks from the main thread's queues
+        // (base/task/sequence_manager/thread_controller_with_message_pump_impl.cc),
+        // until none is ready or one frame interval has passed. It never
+        // blocks; returning lets the embedding select input and BeginFrame,
+        // which Blink's MainThreadSchedulerImpl runs ahead of normal-priority
+        // tasks once rendering waits (main_thread_scheduler_impl.cc:2863-2906,
+        // kDefaultRenderingStarvationThreshold 100 ms,
+        // main_thread_scheduler_impl.h:118-119). The first ready task always
+        // runs.
+        let nonblocking = !(duration_ms > 0.0);
+        let started = Instant::now();
+        let deadline = if nonblocking {
+            started + NONBLOCKING_TURN_SLICE
+        } else {
+            started + milliseconds(duration_ms)
+        };
+        let mut ran = 0usize;
+        for _ in 0..10000 {
             // Cross-thread posted tasks join the host task queue before task
             // selection (the queue handle is taken without holding the
             // Window, which the moved tasks never borrow).
@@ -167,7 +189,7 @@ impl WindowJavaScriptBindings {
             if let Some(flusher) = flusher {
                 flusher();
             }
-            if duration_ms > 0.0 && Instant::now() >= deadline {
+            if (!nonblocking || ran != 0) && Instant::now() >= deadline {
                 break;
             }
             let next_source = window.borrow().next_task_source;
@@ -241,6 +263,7 @@ impl WindowJavaScriptBindings {
                 selected = window.borrow_mut().scope.TakeIdleTask(true).map(Task::Idle);
             }
             if let Some(task) = selected {
+                ran += 1;
                 // Profile the one selected macrotask, without interrupting its
                 // callback or splitting the mandatory microtask checkpoint.
                 // Callback time includes checkpoints performed by a host task.
@@ -414,6 +437,11 @@ impl WindowJavaScriptBindings {
                 }
                 continue;
             }
+            // Nothing is ready: a nonblocking turn returns to the embedding's
+            // event loop, which wakes at `NextTaskDeadline`.
+            if nonblocking {
+                break;
+            }
             let now = Instant::now();
             let w = window.borrow();
             let scope = &w.scope;
@@ -461,6 +489,7 @@ impl WindowJavaScriptBindings {
             drop(w);
             network.WaitUntil(wake);
         }
+        _trace.set("tasks", ran as f64);
         // The readiness gates the turn did not reach: a gate whose producer
         // woke the loop for this turn is seen open here, so the task is
         // runnable (and the next deadline is now) even when this turn ran
