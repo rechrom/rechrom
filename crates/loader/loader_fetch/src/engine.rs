@@ -67,6 +67,11 @@ pub struct ResourceFetcher {
     pub(crate) is_in_request_resource: Rc<Cell<bool>>,
     pub(crate) xmlhttp_requests: Rc<crate::XMLHttpRequestRegistry>,
     pub(crate) wake_callback: RefCell<Option<URLWakeCallback>>,
+    /// This fetcher's decode completion wake. The decode service is shared
+    /// with every Document of the Page, but each Blink ResourceFetcher posts
+    /// its completions to its own freezable task runner
+    /// (resource_fetcher.h:184-185), so Cancel clears only this slot.
+    decode_wake: crate::decode::DecodeWakeSlot,
     next_image_id: Rc<Cell<ImageId>>,
     platform_images: Rc<
         RefCell<
@@ -133,6 +138,7 @@ impl ResourceFetcher {
             is_in_request_resource: in_request_resource.clone(),
             xmlhttp_requests: Rc::new(crate::XMLHttpRequestRegistry::new(in_request_resource)),
             wake_callback: RefCell::new(None),
+            decode_wake: Default::default(),
             next_image_id: Rc::new(Cell::new(1)),
             platform_images: Rc::new(RefCell::new(HashMap::new())),
             raw_loads: RefCell::new(HashMap::new()),
@@ -164,6 +170,7 @@ impl ResourceFetcher {
             is_in_request_resource: in_request_resource.clone(),
             xmlhttp_requests: Rc::new(crate::XMLHttpRequestRegistry::new(in_request_resource)),
             wake_callback: RefCell::new(None),
+            decode_wake: Default::default(),
             next_image_id: Rc::new(Cell::new(1)),
             platform_images: Rc::new(RefCell::new(HashMap::new())),
             raw_loads: RefCell::new(HashMap::new()),
@@ -203,6 +210,9 @@ impl ResourceFetcher {
             is_in_request_resource: in_request_resource.clone(),
             xmlhttp_requests: Rc::new(crate::XMLHttpRequestRegistry::new(in_request_resource)),
             wake_callback: RefCell::new(self.wake_callback.borrow().clone()),
+            decode_wake: std::sync::Arc::new(std::sync::Mutex::new(
+                self.wake_callback.borrow().clone(),
+            )),
             next_image_id: self.next_image_id.clone(),
             platform_images: self.platform_images.clone(),
             raw_loads: RefCell::new(HashMap::new()),
@@ -481,7 +491,7 @@ impl ResourceFetcher {
 
     pub fn SetWakeCallback(&self, callback: URLWakeCallback) {
         *self.wake_callback.borrow_mut() = Some(callback.clone());
-        self.decode.SetWakeCallback(Some(callback.clone()));
+        *self.decode_wake.lock().unwrap_or_else(|e| e.into_inner()) = Some(callback.clone());
         let loads = self.loads.borrow().values().cloned().collect::<Vec<_>>();
         for shared in loads {
             ResourceLoader::FromShared(shared).SetWakeCallback(callback.clone());
@@ -518,9 +528,13 @@ impl ResourceFetcher {
             return Err(io::Error::other("resource engine is cancelled"));
         }
         let resource_id = self.AllocateImageId()?;
-        let job = self
-            .decode
-            .BeginImageDecode(resource_id, bytes, mime_type, container);
+        let job = self.decode.BeginImageDecode(
+            self.decode_wake.clone(),
+            resource_id,
+            bytes,
+            mime_type,
+            container,
+        );
         // SVG decodes synchronously on the owner (the document image path
         // never enters the executor), so a created SVGImage is known here.
         self.NoteDocumentImage(resource_id);
@@ -561,9 +575,18 @@ impl ResourceFetcher {
         if !self.active.get() {
             return Err(io::Error::other("resource engine is cancelled"));
         }
-        Ok(self
-            .decode
-            .BeginVideoFrameDecode(self.AllocateImageId()?, bytes, mime_type))
+        Ok(self.decode.BeginVideoFrameDecode(
+            self.decode_wake.clone(),
+            self.AllocateImageId()?,
+            bytes,
+            mime_type,
+        ))
+    }
+
+    /// FontResource's web-font decode on the shared decode service, woken
+    /// through this Document's fetcher.
+    pub fn BeginFontDecode(&self, bytes: Vec<u8>) -> crate::decode::DecodeJob<Vec<u8>> {
+        self.decode.BeginFontDecode(self.decode_wake.clone(), bytes)
     }
 
     pub fn DecodeImage(
@@ -695,7 +718,11 @@ impl ResourceFetcher {
         self.context_detached
             .store(true, std::sync::atomic::Ordering::Release);
         self.active.set(false);
-        self.decode.SetWakeCallback(None);
+        // Only this Document's decode completions stop waking it; the shared
+        // decode service keeps waking the Page's other Documents through
+        // their own fetchers' slots (ResourceFetcher::ClearContext,
+        // resource_fetcher.cc:2343-2372, detaches only its own context).
+        *self.decode_wake.lock().unwrap_or_else(|e| e.into_inner()) = None;
         for shared in self.loads.borrow().values() {
             ResourceLoader::CancelShared(shared);
         }

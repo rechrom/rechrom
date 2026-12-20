@@ -7,7 +7,11 @@ use std::{
     },
 };
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
-pub(crate) type WakeSlot = Arc<Mutex<Option<Wake>>>;
+/// One ResourceFetcher's completion wake: the job reads it when the work
+/// finishes, so a Document whose fetch context ended (ResourceFetcher::
+/// ClearContext) stops being woken without touching other Documents' slots.
+pub type DecodeWakeSlot = Arc<Mutex<Option<Wake>>>;
+pub(crate) type WakeSlot = DecodeWakeSlot;
 pub struct DecodeJob<T> {
     receiver: mpsc::Receiver<std::thread::Result<io::Result<T>>>,
     cancelled: Arc<AtomicBool>,
