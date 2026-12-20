@@ -206,6 +206,17 @@ fn script_condition(page: &mut Page, source: &str) -> bool {
         .as_boolean()
         .unwrap()
 }
+/// Run nonblocking Page turns until the script condition holds. A turn may
+/// run several ready tasks, so tests bound turns instead of counting them.
+fn run_until(page: &mut Page, turns: usize, condition: &str) {
+    for _ in 0..turns {
+        page.RunTask().unwrap();
+        if script_condition(page, condition) {
+            return;
+        }
+    }
+    panic!("`{condition}` did not hold within {turns} turns");
+}
 #[test]
 fn module_graph_waits_yield_frames_and_async_defer_order_matches_browser_rules() {
     crate::test_thread::run(|| {
@@ -1049,16 +1060,32 @@ fn nonblocking_page_turn_returns_between_ready_scripts_and_timer() {
         }
         assert_script(
             &mut page,
-            "setTimeout(()=>{turnRuns++;order.push('timer')},0);",
+            "setTimeout(()=>{turnRuns++;order.push('timer');Promise.resolve().then(()=>order.push('mtimer'))},0);",
         );
+        // A nonblocking Page turn may run several ready tasks back to back
+        // (MainThreadSchedulerImpl keeps selecting ready normal-priority
+        // tasks), but each script execution and each timer is its own task
+        // whose microtask checkpoint completes before the next task starts.
         for _ in 0..12 {
-            assert_script(&mut page, "turnRuns=0;");
             page.RunTask().unwrap();
-            assert_script(&mut page, "if(turnRuns>1)throw Error('multiple script jobs in one host turn: '+turnRuns);for(var n of ['a','b','c']){var i=order.indexOf(n);if(i>=0&&order[i+1]!=='m'+n)throw Error('microtask checkpoint split')}");
+            assert_script(&mut page, "for(var n of ['a','b','c','timer']){var i=order.indexOf(n);if(i>=0&&order[i+1]!=='m'+n)throw Error('microtask checkpoint split: '+JSON.stringify(order))}");
         }
-        assert_script(&mut page, "if(order.filter(x=>['a','b','c','timer'].includes(x)).length!==4)throw Error('script lost or duplicated');if(order.indexOf('c')>order.indexOf('dom')||order.indexOf('dom')>order.indexOf('load'))throw Error('load ordering');if(document.readyState!=='complete')throw Error('readyState');");
+        assert_script(&mut page, "if(turnRuns!==4||order.filter(x=>['a','b','c','timer'].includes(x)).length!==4)throw Error('script lost or duplicated');if(order.indexOf('c')>order.indexOf('dom')||order.indexOf('dom')>order.indexOf('load'))throw Error('load ordering');if(document.readyState!=='complete')throw Error('readyState');");
         assert!(!page.IsLoading());
         assert_eq!(finished.get(), 1);
+        // With nothing ready, a nonblocking turn returns to the embedding
+        // instead of waiting for a delayed task, and never runs a timer
+        // before its delay.
+        assert_script(&mut page, "globalThis.late=setTimeout(()=>order.push('late'),60000);");
+        let started = std::time::Instant::now();
+        for _ in 0..3 {
+            page.RunTask().unwrap();
+        }
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(10),
+            "a nonblocking turn waited for a delayed timer"
+        );
+        assert_script(&mut page, "if(order.includes('late'))throw Error('timer ran before its delay');clearTimeout(late);");
     });
 }
 
@@ -1143,19 +1170,23 @@ fn image_completion_and_timer_have_separate_turns_with_complete_checkpoints() {
         for _ in 0..20 {
             page.RunTask().unwrap();
         }
-        assert_script(&mut page, "document.getElementById('first').onload=()=>{turnRuns++;order.push('image');Promise.resolve().then(()=>order.push('mimage'))};setTimeout(()=>{turnRuns++;order.push('timer');Promise.resolve().then(()=>order.push('mtimer'))},0);");
+        // The image load event task sees the committed image. Timers of one
+        // source run in posting order; a timer posted by a running timer
+        // follows every timer posted before it.
+        assert_script(&mut page, "var first=document.getElementById('first');first.onload=()=>{turnRuns++;order.push(first.complete&&first.naturalWidth===7?'image':'image-uncommitted');Promise.resolve().then(()=>order.push('mimage'))};setTimeout(()=>{turnRuns++;order.push('timer');setTimeout(()=>{order.push('nested');Promise.resolve().then(()=>order.push('mnested'))},0);Promise.resolve().then(()=>order.push('mtimer'))},0);setTimeout(()=>{order.push('timer2');Promise.resolve().then(()=>order.push('mtimer2'))},0);");
         *resources.borrow()["https://stream.test/first.svg"].borrow_mut() = Some(URLResponse {
             final_url: "https://stream.test/first.svg".into(), status_code: 200,
             mime_type: "image/svg+xml".into(), text_encoding: "utf-8".into(),
             body: br#"<svg xmlns="http://www.w3.org/2000/svg" width="7" height="11"><rect width="7" height="11" fill="red"/></svg>"#.to_vec(),
         ..Default::default()
 });
-        for _ in 0..5 {
-            assert_script(&mut page, "turnRuns=0;");
+        // A turn may run the image event, the timers and the load steps back
+        // to back; each is still its own task with a complete checkpoint.
+        for _ in 0..8 {
             page.RunTask().unwrap();
-            assert_script(&mut page, "if(turnRuns>1)throw Error('resource, load or timer jobs merged');for(var n of ['image','timer','complete']){var i=order.indexOf(n);if(i>=0&&order[i+1]!=='m'+n)throw Error('unfinished checkpoint')}");
+            assert_script(&mut page, "for(var n of ['image','timer','timer2','nested','complete']){var i=order.indexOf(n);if(i>=0&&order[i+1]!=='m'+n)throw Error('unfinished checkpoint: '+JSON.stringify(order))}");
         }
-        assert_script(&mut page, "if(order.indexOf('image')<0||order.indexOf('timer')<0||order.indexOf('complete')>order.indexOf('load')||order.indexOf('mcomplete')>order.indexOf('load'))throw Error('completion/lifecycle order: '+JSON.stringify(order));");
+        assert_script(&mut page, "if(turnRuns!==3||order.indexOf('image')<0||order.indexOf('timer')<0||order.indexOf('complete')>order.indexOf('load')||order.indexOf('mcomplete')>order.indexOf('load'))throw Error('completion/lifecycle order: '+JSON.stringify(order));if(!(order.indexOf('timer')<order.indexOf('timer2')&&order.indexOf('timer2')<order.indexOf('nested')))throw Error('timer order: '+JSON.stringify(order));");
         assert!(!page.IsLoading());
         assert_eq!(finished.get(), 1);
     });
@@ -1292,24 +1323,23 @@ fn image_dom_tasks_defer_load_error_and_cancel_replaced_requests() {
         for _ in 0..20 {
             page.RunTask().unwrap();
         }
-        assert_script(&mut page, "var good=document.getElementById('good'),bad=document.getElementById('bad');good.onload=()=>{order.push('good');Promise.resolve().then(()=>order.push('mgood'))};bad.onerror=()=>{order.push('bad');Promise.resolve().then(()=>order.push('mbad'))};");
+        // The resource completion commits the image first; its load event is
+        // a later DOM manipulation task (ImageLoader::ImageNotifyFinished),
+        // so the handler sees the committed request.
+        assert_script(&mut page, "var good=document.getElementById('good'),bad=document.getElementById('bad');good.onload=()=>{order.push(good.complete&&good.naturalWidth===7&&good.naturalHeight===11?'good':'good-uncommitted');Promise.resolve().then(()=>order.push('mgood'))};bad.onerror=()=>{order.push(bad.naturalWidth===0?'bad':'bad-decoded');Promise.resolve().then(()=>order.push('mbad'))};");
         *resources.borrow()["https://stream.test/good.svg"].borrow_mut() = Some(URLResponse {
             final_url: "https://stream.test/good.svg".into(), status_code: 200,
             mime_type: "image/svg+xml".into(), text_encoding: "utf-8".into(),
             body: br#"<svg xmlns="http://www.w3.org/2000/svg" width="7" height="11"><rect width="7" height="11" fill="red"/></svg>"#.to_vec(),
         ..Default::default()
 });
-        page.RunTask().unwrap();
-        assert_script(
-            &mut page,
-            "if(order.length)throw Error('load fired during resource commit');",
-        );
-        assert_eq!(finished.get(), 0);
-        page.RunTask().unwrap();
+        run_until(&mut page, 4, "order.length>0");
         assert_script(
             &mut page,
             "if(order.join(',')!=='good,mgood')throw Error('load/checkpoint '+order);",
         );
+        // The pending bad.png still delays the Document's load event.
+        assert_eq!(finished.get(), 0);
         assert_script(&mut page, "if(windowCaptureLoads!==0||documentCaptureLoads!==1)throw Error('image load crossed Document to Window');");
         *resources.borrow()["https://stream.test/bad.png"].borrow_mut() = Some(URLResponse {
             final_url: "https://stream.test/bad.png".into(),
@@ -1319,16 +1349,11 @@ fn image_dom_tasks_defer_load_error_and_cancel_replaced_requests() {
             body: b"invalid image".to_vec(),
             ..Default::default()
         });
-        page.RunTask().unwrap();
+        run_until(&mut page, 4, "order.length>2");
         assert_script(
             &mut page,
-            "if(order.join(',')!=='good,mgood')throw Error('error fired during resource commit');",
-        );
-        assert_eq!(finished.get(), 0);
-        page.RunTask().unwrap();
-        assert_script(
-            &mut page,
-            "if(order.join(',')!=='good,mgood,bad,mbad')throw Error('error/checkpoint '+order);",
+            // The Window load event, a later task, may follow in the same turn.
+            "if(order.slice(0,4).join(',')!=='good,mgood,bad,mbad'||order.length>5)throw Error('error/checkpoint '+order);",
         );
         finish(&mut page);
         assert_script(&mut page, "if(order.join(',')!=='good,mgood,bad,mbad,window')throw Error('document load order '+order);order=[];var changed=document.createElement('img');changed.onload=()=>{order.push('changed');Promise.resolve().then(()=>order.push('mchanged'))};changed.onerror=()=>order.push('stale-error');changed.src='good.svg';document.body.appendChild(changed);changed.src='other.svg';changed.src='good.svg';document.body.style.color='red';if(order.length)throw Error('cached load must be deferred');");
