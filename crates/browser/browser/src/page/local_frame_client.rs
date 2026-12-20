@@ -843,6 +843,17 @@ impl LocalFrame {
             self.ProcessJavaScriptUrl(navigation.request.url.AsStr());
             return;
         }
+        // FrameLoader::StartNavigation (frame_loader.cc:770-776): a standard
+        // navigation away from the frame's initial empty Document replaces
+        // its entry instead of appending one (reloads and traversals keep
+        // their type).
+        if navigation.load_type == FrameLoadType::Standard
+            && self.CurrentDocument().is_some_and(|runtime| {
+                runtime.document.borrow().GetDocument().IsInitialEmptyDocument()
+            })
+        {
+            navigation.load_type = FrameLoadType::ReplaceCurrentItem;
+        }
         let loader = self.Loader();
         let parent = self.owner_document.upgrade();
         if !loader.HasParentLoadEventDelay() {
