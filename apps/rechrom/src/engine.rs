@@ -228,6 +228,11 @@ pub enum Command {
         source: String,
         reply: mpsc::Sender<Result<(), String>>,
     },
+    /// DevTools DOM.setFileInputFiles on the active Page.
+    SetFileInputFiles {
+        request: devtools::FileInputFiles,
+        reply: mpsc::Sender<Result<(), String>>,
+    },
     /// Viz CopyOutputRequest equivalent for the last completed display frame.
     /// The browser host only routes the request; Display owns the render target
     /// and performs the RGBA readback on its presentation sequence.
@@ -260,6 +265,7 @@ impl Command {
             Self::SetActive(_) => "Host.SetActive",
             Self::Reload => "Host.Reload",
             Self::Evaluate { .. } => "Host.Evaluate",
+            Self::SetFileInputFiles { .. } => "Host.SetFileInputFiles",
             Self::CopyOutput { .. } => "Host.CopyOutput",
             Self::NewTab => "Host.NewTab",
             Self::CloseActiveTab => "Host.CloseActiveTab",

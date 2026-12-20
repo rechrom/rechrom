@@ -222,6 +222,16 @@ fn attach_commands_with_expected_viewport(
             .recv_timeout(Duration::from_secs(10))
             .map_err(|error| error.to_string())?
     }));
+    let file_input_commands = commands.clone();
+    devtools::set_file_input_files_handler(Arc::new(move |request| {
+        let (reply, result) = mpsc::channel();
+        file_input_commands
+            .send(Command::SetFileInputFiles { request, reply })
+            .map_err(|error| error.to_string())?;
+        result
+            .recv_timeout(Duration::from_secs(10))
+            .map_err(|error| error.to_string())?
+    }));
     let wheel_commands = commands.clone();
     devtools::set_wheel_handler(Arc::new(move |wheel| {
         use interaction::input_events::EventModifiers;

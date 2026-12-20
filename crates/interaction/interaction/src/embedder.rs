@@ -18,6 +18,17 @@ pub mod drag {
     };
 }
 
+/// The file chooser ChromeClient::OpenFileChooser opens for a file input
+/// and its result (blink.mojom FileChooser values, choosers/
+/// file_chooser.mojom), and the DevTools probe's answer
+/// (probe::FileChooserOpened).
+pub mod file_chooser {
+    pub use interaction_hit_testing::frame::{
+        FileChooserMode, FileChooserParams, FileChooserProbe, FileChooserRequest,
+        FileChooserResult, NativeFileInfo,
+    };
+}
+
 /// Editor, FrameSelection, clipboard commands, kill ring and markup
     /// serialization services the embedding implements or reads
     /// (core/editing).

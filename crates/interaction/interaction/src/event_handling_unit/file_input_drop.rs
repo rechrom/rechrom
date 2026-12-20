@@ -1,4 +1,5 @@
-//! The frame's FileInputType host for drops and directory choices
+//! The frame's FileInputType host for drops, directory choices and the
+//! FileChooser's completion (FileChooser::DidChooseFiles)
 //! (HTMLInputElement::ReceiveDroppedFiles, FileInputType::
 //! SetFilesAndDispatchEvents, file_input_type.cc): the input's attributes
 //! and files on the frame's live Document, its input/change/cancel events
@@ -75,6 +76,37 @@ impl interaction_default::core::html::forms::file_input_type::FileInputDropOpera
             .filter(|frame| frame.EnumerateDroppedDirectory(self.node, directory.clone()))
             .map(|_| ())
             .ok_or("FileInputType host directory enumeration unavailable")
+    }
+}
+
+/// FileChooser::DidChooseFiles (file_chooser.cc:113-124) for the file input
+/// `node`: FileInputType::FilesChosen with a result, FileChooserCanceled
+/// without one (file_input_type.cc:480-516). A Document that is no longer
+/// active, or a node that is gone or no longer a file input (its
+/// FileInputType is `will_be_destroyed_`), receives nothing.
+pub(crate) fn FilesChosen(
+    dispatcher: &EventDispatcher<'_, '_>,
+    node: u64,
+    result: Option<interaction_hit_testing::frame::FileChooserResult>,
+    reader: Option<&std::sync::Arc<dyn fileapi::NativeFileReader>>,
+    connected_chooser: bool,
+) {
+    use interaction_default::core::html::forms::file_input_type::{
+        FileChooserCanceled, FilesChosen as FileInputFilesChosen,
+    };
+    let valid = crate::ownership::ReadNode(&dispatcher.document, node, |d, _, index| {
+        d.IsActive() && d.InputType(index) == Some(dom::persistent_document::DOMInputType::kFile)
+    })
+    .unwrap_or(false);
+    if !valid {
+        return;
+    }
+    let input = DropFiles { dispatcher, node };
+    match (result, reader) {
+        (Some(result), Some(reader)) => {
+            FileInputFilesChosen(&input, result, reader, connected_chooser)
+        }
+        _ => FileChooserCanceled(&input),
     }
 }
 

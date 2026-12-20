@@ -220,6 +220,86 @@ pub fn report_page_error(error: Value) {
     *last_page_error().lock().unwrap() = Some(error);
 }
 
+/// Page.setInterceptFileChooserDialog's state (InspectorPageAgent::
+/// setInterceptFileChooserDialog, inspector_page_agent.cc:1952-1959):
+/// `enabled` is suppress_file_chooser_, `cancel` is cancel_file_chooser_
+/// (only while enabled).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FileChooserInterception {
+    pub enabled: bool,
+    pub cancel: bool,
+}
+#[derive(Default)]
+struct FileChooserState {
+    interception: FileChooserInterception,
+    /// Page.fileChooserOpened events not yet taken by
+    /// `Page.getPendingFileChooser` (the HTTP transport has no event stream).
+    opened: std::collections::VecDeque<Value>,
+}
+fn file_chooser_state() -> &'static std::sync::Mutex<FileChooserState> {
+    static STATE: std::sync::OnceLock<std::sync::Mutex<FileChooserState>> =
+        std::sync::OnceLock::new();
+    STATE.get_or_init(Default::default)
+}
+/// Whether a FileInputType's chooser is intercepted now (read by the Page's
+/// probe::FileChooserOpened on its document sequence).
+pub fn file_chooser_interception() -> FileChooserInterception {
+    file_chooser_state().lock().unwrap().interception
+}
+/// InspectorPageAgent::FileChooserOpened (inspector_page_agent.cc:
+/// 1902-1916): while the dialog is intercepted, the Page.fileChooserOpened
+/// event {frameId, mode, backendNodeId}. The local HTTP transport queues it
+/// for `Page.getPendingFileChooser`. Returns the interception it applied.
+pub fn report_file_chooser_opened(
+    frame_id: &str,
+    multiple: bool,
+    backend_node_id: Option<u64>,
+) -> FileChooserInterception {
+    let mut state = file_chooser_state().lock().unwrap();
+    let interception = state.interception;
+    if interception.enabled {
+        let mut event = json!({
+            "frameId": frame_id,
+            "mode": if multiple { "selectMultiple" } else { "selectSingle" },
+        });
+        if let Some(node) = backend_node_id {
+            event["backendNodeId"] = json!(node);
+        }
+        // A test that never takes the events must not grow the queue.
+        if state.opened.len() >= 64 {
+            state.opened.pop_front();
+        }
+        state.opened.push_back(event);
+    }
+    interception
+}
+
+/// DOM.setFileInputFiles (InspectorDOMAgent::setFileInputFiles,
+/// inspector_dom_agent.cc:1789-1811). The node is Rechrom's DOM node id of
+/// the frame's current Document (what Page.fileChooserOpened reports as
+/// backendNodeId), or, as a Rechrom extension, the `id` attribute of an
+/// element of the main frame's Document.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileInputFiles {
+    pub files: Vec<String>,
+    pub backend_node_id: Option<u64>,
+    /// Rechrom extension: the frame token Page.fileChooserOpened reported
+    /// ("1" is the main frame); None for the main frame.
+    pub frame_id: Option<u64>,
+    /// Rechrom extension: an element id attribute in the main frame.
+    pub element_id: Option<String>,
+}
+pub type FileInputFilesHandler =
+    Arc<dyn Fn(FileInputFiles) -> Result<(), String> + Send + Sync>;
+fn file_input_files_handler() -> &'static std::sync::Mutex<Option<FileInputFilesHandler>> {
+    static HANDLER: std::sync::OnceLock<std::sync::Mutex<Option<FileInputFilesHandler>>> =
+        std::sync::OnceLock::new();
+    HANDLER.get_or_init(|| std::sync::Mutex::new(None))
+}
+pub fn set_file_input_files_handler(handler: FileInputFilesHandler) {
+    *file_input_files_handler().lock().unwrap() = Some(handler);
+}
+
 fn performance_status() -> Value {
     let mut status = browser_tracing::status();
     if let Some(error) = last_page_error().lock().unwrap().clone() {
@@ -1273,6 +1353,92 @@ fn dispatch(request: Value) -> Result<ApiResult, String> {
                     every_nth_frame: size("everyNthFrame")?,
                 }))
             }
+        }
+        // InspectorPageAgent::setInterceptFileChooserDialog
+        // (inspector_page_agent.cc:1952-1959).
+        "Page.setInterceptFileChooserDialog" => {
+            let enabled = params
+                .get("enabled")
+                .and_then(Value::as_bool)
+                .ok_or("enabled must be a boolean")?;
+            let cancel = params
+                .get("cancel")
+                .map(|value| value.as_bool().ok_or("cancel must be a boolean"))
+                .transpose()?
+                .unwrap_or(false);
+            let mut state = file_chooser_state().lock().unwrap();
+            state.interception = FileChooserInterception {
+                enabled,
+                // Cancel file chooser only if interception is enabled.
+                cancel: enabled && cancel,
+            };
+            if !enabled {
+                state.opened.clear();
+            }
+            Ok(json!({}))
+        }
+        // Rechrom extension: the HTTP transport has no event stream, so the
+        // Page.fileChooserOpened events an intercepted chooser produced are
+        // taken here, oldest first.
+        "Page.getPendingFileChooser" => {
+            let events: Vec<Value> = file_chooser_state().lock().unwrap().opened.drain(..).collect();
+            Ok(json!({"events": events}))
+        }
+        "DOM.setFileInputFiles" => {
+            let files = params
+                .get("files")
+                .and_then(Value::as_array)
+                .ok_or("files must be an array of strings")?
+                .iter()
+                .map(|file| {
+                    file.as_str()
+                        .map(str::to_owned)
+                        .ok_or("files must be an array of strings")
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            if params.get("objectId").is_some() {
+                return Err("objectId is not supported: use backendNodeId or elementId".into());
+            }
+            let node = |name: &str| -> Result<Option<u64>, String> {
+                params
+                    .get(name)
+                    .map(|value| {
+                        value
+                            .as_u64()
+                            .ok_or_else(|| format!("{name} must be an unsigned integer"))
+                    })
+                    .transpose()
+            };
+            let backend_node_id = node("backendNodeId")?.or(node("nodeId")?);
+            let frame_id = params
+                .get("frameId")
+                .map(|value| {
+                    value
+                        .as_str()
+                        .and_then(|value| value.parse::<u64>().ok())
+                        .ok_or("frameId must be a frame id string")
+                })
+                .transpose()?
+                .filter(|frame| *frame != 1);
+            let element_id = params
+                .get("elementId")
+                .map(|value| value.as_str().map(str::to_owned).ok_or("elementId must be a string"))
+                .transpose()?;
+            if backend_node_id.is_none() && element_id.is_none() {
+                return Err("Either backendNodeId, nodeId or elementId must be specified".into());
+            }
+            let set_files = file_input_files_handler()
+                .lock()
+                .unwrap()
+                .clone()
+                .ok_or("No browser target")?;
+            set_files(FileInputFiles {
+                files,
+                backend_node_id,
+                frame_id,
+                element_id,
+            })?;
+            Ok(json!({}))
         }
         "Emulation.setDeviceMetricsOverride" => {
             let width = params

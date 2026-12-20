@@ -13,7 +13,9 @@
 //! core/html/forms/menu_list_select_type.cc (the localized "%d selected"),
 //! core/dom/document.cc ExistingAXObjectCache, core/page/focus_controller.cc
 //! (plugin keyboard focus), core/html/forms/file_input_type.cc (directory
-//! enumeration), ui/events keyboard modifiers.
+//! enumeration, OpenPopupView), core/page/chrome_client_impl.cc
+//! (OpenFileChooser), core/inspector/inspector_page_agent.cc
+//! (FileChooserOpened), ui/events keyboard modifiers.
 //!
 //! [`FrameView`]: super::FrameView
 use std::{rc::Rc, sync::Arc};
@@ -23,6 +25,7 @@ use interaction_output::core::editing::clipboard_values::{
     ClipboardAccessPolicy, ClipboardHostError, PrimaryClipboardSnapshot,
 };
 use interaction_output::core::editing::editing_behavior::InteractionTextSettings;
+use interaction_output::core::page::file_chooser::{FileChooserProbe, FileChooserRequest};
 use interaction_output::core::page::popup_menu::PopupMenuRequest;
 use interaction_output::core::page::system_drag::{SystemDragRequest, SystemDragSupport};
 
@@ -112,4 +115,27 @@ pub trait ChromeClient {
     /// 1035-1038) for the popup of `document`'s select `select`; the caller
     /// runs the PagePopupClient's DidClosePopup / PopupDidCancel itself.
     fn ClosePopupMenu(&self, _frame: InteractionFrameId, _document: u128, _select: u64) {}
+    /// probe::FileChooserOpened(frame, input, multiple, &suppressed,
+    /// &canceled) (file_input_type.cc:198-207): the Page's DevTools agent
+    /// (InspectorPageAgent::FileChooserOpened, inspector_page_agent.cc:
+    /// 1902-1916) reports Page.fileChooserOpened and may intercept the
+    /// dialog. Not intercepted when no agent is attached.
+    fn FileChooserOpened(
+        &self,
+        _frame: InteractionFrameId,
+        _document: u128,
+        _input: u64,
+        _multiple: bool,
+    ) -> FileChooserProbe {
+        FileChooserProbe::default()
+    }
+    /// ChromeClient::OpenFileChooser(frame, file_chooser)
+    /// (chrome_client_impl.cc:850-875): the Page queues the request and
+    /// FileChooser::OpenFileChooser (file_chooser.cc:76-93) asks the browser
+    /// to show the dialog. The result comes back as
+    /// `InteractionMutation::FilesChosen`; false when the request was not
+    /// queued (too many pending choosers, no embedder dialog).
+    fn OpenFileChooser(&self, _frame: InteractionFrameId, _request: FileChooserRequest) -> bool {
+        false
+    }
 }

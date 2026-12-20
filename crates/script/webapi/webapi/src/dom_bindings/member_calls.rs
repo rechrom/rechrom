@@ -86,20 +86,30 @@ impl DOMJavaScriptBindings {
         // HTMLInputElement, `webapi_html::input_element::ShowPicker`) with
         // the frame's LocalFrame::HasTransientUserActivation.
         if member == "showPicker" {
-            let activation = self
-                .native_store
-                .FrameInteraction()
-                .is_some_and(|frame| {
-                    let active = frame.engine.Query().HasTransientUserActivation();
-                    active
-                });
-            let owner = self.document.borrow();
-            let document = owner.GetDocument();
-            if let Some(index) = document
-                .FindNodeById(receiver)
-                .filter(|&index| document.Node(index).IsHTMLElement("input"))
-            {
-                return webapi_html::input_element::ShowPicker(document, index, activation);
+            let frame = self.native_store.FrameInteraction();
+            let activation = frame.as_ref().is_some_and(|frame| {
+                let active = frame.engine.Query().HasTransientUserActivation();
+                active
+            });
+            let checked = {
+                let owner = self.document.borrow();
+                let document = owner.GetDocument();
+                document
+                    .FindNodeById(receiver)
+                    .filter(|&index| document.Node(index).IsHTMLElement("input"))
+                    .map(|index| webapi_html::input_element::ShowPicker(document, index, activation))
+            };
+            if let Some(checked) = checked {
+                if let Some(exception) = checked {
+                    return exception;
+                }
+                // html_input_element.cc:2661-2663: consume the activation
+                // and open the type's picker on the frame's Interaction,
+                // after the Document borrow is released.
+                if let Some(frame) = frame {
+                    frame.engine.ShowPicker(&frame.document, receiver);
+                }
+                return HostResult::default();
             }
         }
         if let Some(result) =

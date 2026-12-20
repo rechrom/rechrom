@@ -3,7 +3,8 @@
 //! VisualViewport facts are computed here over the frame's borrowed
 //! `FrameView` (local_frame_view.cc, visual_viewport.cc); what leaves the
 //! renderer goes through the frame's upward doors, as Blink's LocalFrame
-//! reaches them: Page::GetChromeClient (drag start, directory enumeration),
+//! reaches them: Page::GetChromeClient (drag start, directory enumeration,
+//! the file chooser),
 //! LocalFrame::Client (the dropped URL's navigation), LocalFrame::
 //! GetFrameScheduler (visual-update and animation requests) and the frame
 //! tree's FrameHost (LocalFrameView::PaintOutsideOfLifecycle for drag
@@ -227,6 +228,27 @@ impl MouseFrame {
     ) -> bool {
         self.chrome
             .EnumerateDroppedDirectory(self.frame, target, directory)
+    }
+    /// FileInputType::OpenPopupView's probe::FileChooserOpened for the file
+    /// input `input` of this frame's Document `document`
+    /// (file_input_type.cc:198-207).
+    pub fn FileChooserOpened(
+        &self,
+        document: u128,
+        input: u64,
+        multiple: bool,
+    ) -> interaction_hit_testing::frame::FileChooserProbe {
+        self.chrome
+            .FileChooserOpened(self.frame, document, input, multiple)
+    }
+    /// FileInputType::OpenPopupView's chrome_client->OpenFileChooser(
+    /// document.GetFrame(), NewFileChooser(params)) (file_input_type.cc:
+    /// 209-231).
+    pub fn OpenFileChooser(
+        &self,
+        request: interaction_hit_testing::frame::FileChooserRequest,
+    ) -> bool {
+        self.chrome.OpenFileChooser(self.frame, request)
     }
     /// LayoutBox's autoscroll box for `node` of this frame (LayoutBox::
     /// FindAutoscrollable and the autoscroll geometry, autoscroll_controller

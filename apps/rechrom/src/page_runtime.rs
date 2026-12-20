@@ -192,6 +192,21 @@ pub(crate) enum Command {
         accepted: bool,
     },
     DirectoryFilesChosen(browser::page::DirectoryEnumerationResult),
+    /// FileChooser::DidChooseFiles: the host's file dialog for the shown
+    /// FileChooser closed (`crate::file_chooser::run`).
+    FileChooserCompleted(browser::page::FileChooserCompletion),
+    /// DevTools DOM.setFileInputFiles (InspectorDOMAgent::setFileInputFiles).
+    SetFileInputFiles {
+        request: devtools::FileInputFiles,
+        reply: mpsc::Sender<Result<(), String>>,
+    },
+    /// FileChooser::EnumerateChosenDirectory's reply for a webkitdirectory
+    /// input DOM.setFileInputFiles named.
+    FileInputDirectoryFiles {
+        frame: Option<u64>,
+        input: u64,
+        result: Option<interaction::embedder::file_chooser::FileChooserResult>,
+    },
     /// The host's select popup Page closed (WebPagePopupImpl's
     /// PagePopupClient: InternalPopupMenu::SetValueAndClosePopup or
     /// CancelPopup).
@@ -2596,6 +2611,41 @@ impl WebViewClient for Client {
         }));
         true
     }
+    /// InspectorPageAgent::FileChooserOpened (inspector_page_agent.cc:
+    /// 1902-1916): while DevTools intercepts the chooser,
+    /// Page.fileChooserOpened is reported and the dialog suppressed (and
+    /// cancelled when asked). Browser UI Pages are not inspected.
+    fn FileChooserOpened(
+        &self,
+        probe: browser::page::FileChooserOpenedProbe,
+    ) -> interaction::embedder::file_chooser::FileChooserProbe {
+        if self.controls {
+            return Default::default();
+        }
+        // IdentifiersFactory::FrameId: "1" is the main frame, the frame
+        // token names a child frame (Page.navigate's frameId).
+        let frame_id = if probe.is_main_frame {
+            "1".to_owned()
+        } else {
+            probe.frame.to_string()
+        };
+        let interception =
+            devtools::report_file_chooser_opened(&frame_id, probe.multiple, Some(probe.input));
+        interaction::embedder::file_chooser::FileChooserProbe {
+            suppressed: interception.enabled,
+            canceled: interception.cancel,
+        }
+    }
+    /// WebContentsDelegate::RunFileChooser → FileSelectHelper: the platform
+    /// dialog runs off the document sequence (`crate::file_chooser`).
+    /// Browser UI Pages own no file inputs that open choosers.
+    fn RunFileChooser(&self, request: browser::page::RunFileChooserRequest) -> bool {
+        if self.controls {
+            return false;
+        }
+        crate::file_chooser::run(request, self.native_drag_window, self.document_sender.clone());
+        true
+    }
     fn StartSystemDrag(
         &self,
         request: interaction::embedder::drag::SystemDragRequest,
@@ -2787,6 +2837,38 @@ impl WebLocalFrameClient for Client {
         );
         event.stack = (!error.stack.is_empty()).then(|| error.stack.clone());
         self.reporter.emit(event);
+    }
+}
+/// InspectorDOMAgent::setFileInputFiles (inspector_dom_agent.cc:1789-1811)
+/// on this Page: the node is a DOM node id of the frame's current Document
+/// or, as a Rechrom extension, the `id` attribute of a main-frame element.
+/// A webkitdirectory input's directory is enumerated off this sequence and
+/// applied when the enumeration returns.
+fn set_file_input_files(
+    page: &mut Page,
+    request: devtools::FileInputFiles,
+    wake: &mpsc::Sender<Command>,
+) -> Result<(), String> {
+    let (frame, input) = match (request.backend_node_id, &request.element_id) {
+        (Some(node), _) => (request.frame_id, node),
+        (None, Some(id)) => (
+            None,
+            crate::page_dom::find_id(page, id).ok_or("Could not find node with given id")?,
+        ),
+        (None, None) => return Err("Either backendNodeId or elementId must be specified".into()),
+    };
+    match page
+        .SetFileInputFiles(frame, input, request.files)
+        .map_err(|error| error.to_string())?
+    {
+        browser::page::SetFileInputFilesOutcome::Done => Ok(()),
+        browser::page::SetFileInputFilesOutcome::NotFileInput => {
+            Err("Node is not a file input element".into())
+        }
+        browser::page::SetFileInputFilesOutcome::EnumerateDirectory { directory } => {
+            crate::file_chooser::enumerate_for_input(frame, input, directory, wake.clone());
+            Ok(())
+        }
     }
 }
 fn apply_patch(page: &mut Page, patch: &Patch) -> io::Result<bool> {
@@ -3063,6 +3145,21 @@ fn run_document(
             }
             Ok(Command::DirectoryFilesChosen(result)) => {
                 page.DirectoryFilesChosen(result)?;
+            }
+            Ok(Command::FileChooserCompleted(completion)) => {
+                page.FileChooserCompleted(completion)?;
+            }
+            Ok(Command::SetFileInputFiles { request, reply }) => {
+                let _task = browser_tracing::span("owner_task", "Page.SetFileInputFiles");
+                let result = set_file_input_files(&mut page, request, &wake);
+                let _ = reply.send(result);
+            }
+            Ok(Command::FileInputDirectoryFiles {
+                frame,
+                input,
+                result,
+            }) => {
+                page.SetFileInputDirectoryFiles(frame, input, result)?;
             }
             Ok(Command::PopupMenuDidClose {
                 document,

@@ -19,6 +19,7 @@ mod devtools_host;
 mod devtools_window;
 mod display;
 mod engine;
+mod file_chooser;
 mod headless;
 mod high_resolution_timer;
 mod host_time_zone;
