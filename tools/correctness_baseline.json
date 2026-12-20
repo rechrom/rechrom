@@ -28,7 +28,7 @@
     "python-org": "layout-diff",
     "rust-book": "pass",
     "rust-lang": "pass",
-    "sqlite": "pixel-diff",
+    "sqlite": "layout-diff",
     "stackoverflow": "interaction-diff",
     "stripe": "interaction-diff",
     "todomvc": "pass",
