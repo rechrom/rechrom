@@ -59,6 +59,37 @@ impl Page {
         self.UpdateFrameAndStartVisibleDeferredImages()?;
         Ok(result)
     }
+    /// Page.addScriptToEvaluateOnNewDocument's runImmediately
+    /// (InspectorPageAgent::addScriptToEvaluateOnNewDocument →
+    /// EvaluateScriptOnNewDocument for each of inspected_frames_): `source`
+    /// runs now in every frame's main world, in frame tree order. The main
+    /// frame's Window is created if no script ran yet (as Runtime.evaluate's
+    /// ExecuteScriptInMainWorld does); a child frame without a Window has no
+    /// context to run in. Exceptions are reported by the frame, not returned.
+    pub fn EvaluateInAllFramesForInspector(&mut self, source: &str) -> io::Result<()> {
+        let main = self.MainFrame();
+        for frame in self.state.FrameTree().FramesInTreeOrder() {
+            let Some(doc) = frame.CurrentDocument() else {
+                continue;
+            };
+            let window = if Rc::ptr_eq(&frame, &main) {
+                frame.EnsureDomWindow(&doc)?
+            } else {
+                doc.Window()
+            };
+            let Some(window) = window else {
+                continue;
+            };
+            if let Err(error) = window.EvaluateScriptOnNewDocument(
+                source,
+                "devtools:Page.addScriptToEvaluateOnNewDocument",
+            ) {
+                eprintln!("devtools: addScriptToEvaluateOnNewDocument runImmediately: {error}");
+            }
+        }
+        self.UpdateFrameAndStartVisibleDeferredImages()?;
+        Ok(())
+    }
     /// Execute one complete Page task turn, including its microtask checkpoint
     /// and any lifecycle update caused by that task. Task selection and wake
     /// delivery remain the responsibility of the embedding event loop.

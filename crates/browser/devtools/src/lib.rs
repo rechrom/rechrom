@@ -274,6 +274,58 @@ pub fn report_file_chooser_opened(
     interception
 }
 
+/// One Page.addScriptToEvaluateOnNewDocument entry
+/// (InspectorPageAgent::addScriptToEvaluateOnNewDocument,
+/// inspector_page_agent.cc: scripts_to_evaluate_on_load_,
+/// worlds_to_evaluate_on_load_, include_command_line_api_for_scripts_to_
+/// evaluate_on_load_, keyed by the identifier string).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScriptToEvaluateOnNewDocument {
+    pub identifier: String,
+    pub source: String,
+    /// Empty for the main world. Rechrom has no isolated worlds: a named
+    /// world's script runs in the main world (documented deviation).
+    pub world_name: String,
+    /// Accepted and stored; Rechrom has no Command Line API to expose.
+    pub include_command_line_api: bool,
+}
+#[derive(Default)]
+struct NewDocumentScripts {
+    /// Identifier order: Chromium evaluates the stored scripts sorted by
+    /// their numeric identifier (DidClearDocumentOfWindowObject).
+    scripts: BTreeMap<u64, ScriptToEvaluateOnNewDocument>,
+}
+fn new_document_scripts() -> &'static std::sync::Mutex<NewDocumentScripts> {
+    static STATE: std::sync::OnceLock<std::sync::Mutex<NewDocumentScripts>> =
+        std::sync::OnceLock::new();
+    STATE.get_or_init(Default::default)
+}
+/// The scripts every new Document's Window runs before any page script
+/// (InspectorPageAgent::DidClearDocumentOfWindowObject), in identifier
+/// order; read by the Page's probe on its document sequence.
+pub fn scripts_to_evaluate_on_new_document() -> Vec<ScriptToEvaluateOnNewDocument> {
+    new_document_scripts()
+        .lock()
+        .unwrap()
+        .scripts
+        .values()
+        .cloned()
+        .collect()
+}
+/// Page.addScriptToEvaluateOnNewDocument's runImmediately: evaluate `source`
+/// now in every frame's existing main-world context
+/// (InspectorPageAgent::EvaluateScriptOnNewDocument over inspected_frames_).
+pub type EvaluateInAllFramesHandler = Arc<dyn Fn(String) -> Result<(), String> + Send + Sync>;
+fn evaluate_in_all_frames_handler() -> &'static std::sync::Mutex<Option<EvaluateInAllFramesHandler>>
+{
+    static HANDLER: std::sync::OnceLock<std::sync::Mutex<Option<EvaluateInAllFramesHandler>>> =
+        std::sync::OnceLock::new();
+    HANDLER.get_or_init(|| std::sync::Mutex::new(None))
+}
+pub fn set_evaluate_in_all_frames_handler(handler: EvaluateInAllFramesHandler) {
+    *evaluate_in_all_frames_handler().lock().unwrap() = Some(handler);
+}
+
 /// DOM.setFileInputFiles (InspectorDOMAgent::setFileInputFiles,
 /// inspector_dom_agent.cc:1789-1811). The node is Rechrom's DOM node id of
 /// the frame's current Document (what Page.fileChooserOpened reports as
@@ -1547,6 +1599,74 @@ fn dispatch(request: Value) -> Result<ApiResult, String> {
             };
             if let Some(reply) = reply {
                 reply(color, end);
+            }
+            Ok(json!({}))
+        }
+        // InspectorPageAgent::addScriptToEvaluateOnNewDocument
+        // (inspector_page_agent.cc): the identifier is one past the largest
+        // stored identifier; with runImmediately the script also runs now in
+        // every inspected frame (EvaluateScriptOnNewDocument).
+        "Page.addScriptToEvaluateOnNewDocument" => {
+            let source = params
+                .get("source")
+                .and_then(Value::as_str)
+                .ok_or("source must be a string")?
+                .to_owned();
+            let world_name = params
+                .get("worldName")
+                .map(|value| value.as_str().map(str::to_owned).ok_or("worldName must be a string"))
+                .transpose()?
+                .unwrap_or_default();
+            let flag = |name: &str| -> Result<bool, String> {
+                params
+                    .get(name)
+                    .map(|value| value.as_bool().ok_or_else(|| format!("{name} must be a boolean")))
+                    .transpose()
+                    .map(|value| value.unwrap_or(false))
+            };
+            let include_command_line_api = flag("includeCommandLineAPI")?;
+            let run_immediately = flag("runImmediately")?;
+            let identifier = {
+                let mut state = new_document_scripts().lock().unwrap();
+                let id = state.scripts.keys().next_back().map_or(1, |last| last + 1);
+                let identifier = id.to_string();
+                state.scripts.insert(
+                    id,
+                    ScriptToEvaluateOnNewDocument {
+                        identifier: identifier.clone(),
+                        source: source.clone(),
+                        world_name,
+                        include_command_line_api,
+                    },
+                );
+                identifier
+            };
+            if run_immediately {
+                let evaluate = evaluate_in_all_frames_handler()
+                    .lock()
+                    .unwrap()
+                    .clone()
+                    .ok_or("No browser target")?;
+                // An exception of the script is reported by the page, not
+                // returned (EvaluateScriptOnNewDocument ignores the result).
+                if let Err(error) = evaluate(source) {
+                    eprintln!("devtools: addScriptToEvaluateOnNewDocument runImmediately: {error}");
+                }
+            }
+            Ok(json!({"identifier": identifier}))
+        }
+        // InspectorPageAgent::removeScriptToEvaluateOnNewDocument.
+        "Page.removeScriptToEvaluateOnNewDocument" => {
+            let identifier = params
+                .get("identifier")
+                .and_then(Value::as_str)
+                .ok_or("identifier must be a string")?;
+            let removed = identifier
+                .parse::<u64>()
+                .ok()
+                .and_then(|id| new_document_scripts().lock().unwrap().scripts.remove(&id));
+            if removed.is_none() {
+                return Err("Script not found".into());
             }
             Ok(json!({}))
         }

@@ -493,6 +493,18 @@ pub struct FileChooserOpenedProbe {
     pub input: u64,
     pub multiple: bool,
 }
+/// One Page.addScriptToEvaluateOnNewDocument script as the Page runs it
+/// (InspectorPageAgent's scripts_to_evaluate_on_load_ and
+/// worlds_to_evaluate_on_load_ entries).
+#[derive(Clone, Debug, Default)]
+pub struct ScriptToEvaluateOnNewDocument {
+    pub identifier: String,
+    pub source: String,
+    /// Empty for the main world. Rechrom has no isolated worlds
+    /// (DOMWrapperWorld::EnsureIsolatedWorld): a named world's script runs
+    /// in the main world.
+    pub world_name: String,
+}
 #[derive(Clone, Debug)]
 pub struct DropNavigationRequest {
     pub request: URLRequest,
@@ -581,6 +593,19 @@ pub trait WebViewClient {
         _probe: FileChooserOpenedProbe,
     ) -> interaction::embedder::file_chooser::FileChooserProbe {
         Default::default()
+    }
+    /// probe::DidClearDocumentOfWindowObject → InspectorPageAgent::
+    /// DidClearDocumentOfWindowObject (inspector_page_agent.cc): the
+    /// scripts the embedder's DevTools agent stored with
+    /// Page.addScriptToEvaluateOnNewDocument, in identifier order, for the
+    /// committed Document of `frame` (`is_main_frame` for the Page's main
+    /// frame). The Page runs them in the new Window before any page script.
+    fn ScriptsToEvaluateOnNewDocument(
+        &self,
+        _frame: u64,
+        _is_main_frame: bool,
+    ) -> Vec<ScriptToEvaluateOnNewDocument> {
+        Vec::new()
     }
     /// FileChooser::OpenFileChooser (file_chooser.cc:76-93) → the browser's
     /// FileChooserImpl::OpenFileChooser → WebContentsDelegate::
