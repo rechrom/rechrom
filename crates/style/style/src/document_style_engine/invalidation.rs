@@ -67,12 +67,6 @@ pub(super) struct RetainedRuleSignature {
         u32,
     )>,
     pub(super) complete: bool,
-    /// False when the element matched rules but StyleResolver handed back
-    /// no matched-rule identities: its BaseStyleOutput::matched_signatures
-    /// is refilled only by the incremental inline-style path
-    /// (StyleResolver.InlinePublishRetainedOutputs copies the previous
-    /// signature), so a fresh resolution leaves the element-rule part empty. Such a signature can never prove reuse.
-    pub(super) base_recorded: bool,
 }
 
 impl RetainedRuleSignature {
@@ -107,7 +101,6 @@ impl RetainedRuleSignature {
             base_len,
             values,
             complete,
-            base_recorded: true,
         }
     }
     pub(super) fn Equivalent(&self, other: &Self) -> bool {
@@ -122,20 +115,6 @@ impl RetainedRuleSignature {
 pub(super) struct RetainedVariableDependencies {
     pub(super) referenced: HashSet<std::string::String>,
     pub(super) local: HashSet<std::string::String>,
-}
-
-/// Why each StyleEngine.InvalidateCandidates candidate was decided, and how
-/// much matching the signature prepass did (trace counters only).
-#[derive(Default)]
-pub(super) struct CandidateCheckCounters {
-    pub(super) unstyled: usize,
-    pub(super) no_signature: usize,
-    pub(super) context_changed: usize,
-    pub(super) incomplete_signature: usize,
-    pub(super) prepass: usize,
-    pub(super) prepass_changed: usize,
-    pub(super) rules_examined: usize,
-    pub(super) unrecorded_signature: usize,
 }
 
 pub(super) struct RuleCandidateIndex {
@@ -412,7 +391,7 @@ pub(super) fn InvalidateSlotAssignmentForChildren(
 /// A structural pseudo-state change on `subject` (Element::PseudoStateChanged
 /// / an nth invalidation set): the subject goes straight to recalc, as
 /// SetNeedsStyleRecalc does; its descendants, which Chromium reaches only
-/// through the set's descendant features, stay prepass candidates. Returns
+/// through the set's descendant features, stay candidates. Returns
 /// 1 when the subject was newly marked.
 pub(super) fn AddSubjectAndDescendants(
     document: &Document,
@@ -1243,8 +1222,8 @@ impl DocumentStyleEngine {
     /// 	argets receives the elements Chromium's :has() insertion /
     /// removal invalidation marks for recalc (they go straight to recalc, as
     /// SetNeedsStyleRecalc does); allback receives the Rechrom-only
-    /// document-wide fallback of InvalidateNonSubjectHas, which keeps the
-    /// matching prepass because it is broader than Chromium's sets.
+    /// document-wide fallback of InvalidateNonSubjectHas, counted apart
+    /// because it is broader than Chromium's sets.
     pub(super) fn InvalidateHasAncestors(
         &self,
         document: &Document,
@@ -1451,6 +1430,9 @@ impl DocumentStyleEngine {
         index
     }
 
+    // Kept for the retained-signature tests; InvalidateStyle sends every
+    // candidate straight to recalc (see StyleEngine.InvalidateCandidates).
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn CandidateRequiresRecalc(
         &mut self,
         document: &Document,
@@ -1466,7 +1448,6 @@ impl DocumentStyleEngine {
             unsafe { resolved.computed_style_owner.Get().as_ref() }
                 .is_some_and(|style| style.IsEnsuredInDisplayNone())
         }) {
-            self.candidate_check_counters.unstyled += 1;
             return true;
         }
         // ApplyRuleSetChanges already invalidated this candidate. If its old
@@ -1475,19 +1456,9 @@ impl DocumentStyleEngine {
         // the empty/empty exception below, but do not match and discard rules
         // merely to discover the context mismatch a second time.
         let Some(old) = self.matches.get(&index) else {
-            self.candidate_check_counters.no_signature += 1;
             return true;
         };
         if !context_unchanged && !(non_rule_context_unchanged && old.values.is_empty()) {
-            self.candidate_check_counters.context_changed += 1;
-            return true;
-        }
-        // The retained signature lacks the element rules it matched, so the
-        // prepass would compare a full match against an empty list and
-        // always report a change: recalc directly, as Chromium does for every
-        // invalidated element, without matching twice.
-        if !old.base_recorded {
-            self.candidate_check_counters.unrecorded_signature += 1;
             return true;
         }
         if context_unchanged
@@ -1502,10 +1473,8 @@ impl DocumentStyleEngine {
             // Full resolution is already required without a complete retained
             // signature. Do not build and discard a prepass result; the computed style
             // resolver still runs.
-            self.candidate_check_counters.incomplete_signature += 1;
             return true;
         }
-        self.candidate_check_counters.prepass += 1;
         let current = self.MatchingRules(
             document,
             index,
@@ -1519,7 +1488,7 @@ impl DocumentStyleEngine {
             current,
             ordinary_complete && OrdinarySignatureElement(document, index),
         );
-        let changed = self.matches.get(&index).is_none_or(|old| {
+        self.matches.get(&index).is_none_or(|old| {
             // Rule identities never compare across a reparsed revision. The
             // only safe exception is no matched rules in either certified flat
             // sheet; there are then neither rule values nor global inputs.
@@ -1528,9 +1497,7 @@ impl DocumentStyleEngine {
                     && old.values.is_empty()
                     && current.values.is_empty());
             !comparable || !old.Equivalent(&current)
-        });
-        self.candidate_check_counters.prepass_changed += usize::from(changed);
-        changed
+        })
     }
 
     pub(super) fn MatchingRules(
@@ -1635,7 +1602,6 @@ impl DocumentStyleEngine {
                 // selector; ElementRuleCollector never re-resolves it per
                 // pseudo request).
                 self.EnsureCompiledSelectors(&rule.selector_text, &rule.scope_conditions, quirks);
-                self.candidate_check_counters.rules_examined += 1;
                 let variant = (quirks, !rule.scope_conditions.is_empty());
                 let Some(selectors) = self
                     .style_selectors

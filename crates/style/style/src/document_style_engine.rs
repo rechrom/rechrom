@@ -323,9 +323,6 @@ pub struct DocumentStyleEngine {
     // allocating a fresh String for every rule/element pair.
     style_selectors: HashMap<String, HashMap<(bool, bool), Vec<StyleSelector>>>,
     rule_candidate_index: Option<RuleCandidateIndex>,
-    /// Trace counters for StyleEngine.InvalidateCandidates, reset by each
-    /// InvalidateStyle.
-    candidate_check_counters: CandidateCheckCounters,
     // cpp: StyleRuleMedia retains a parsed MediaQuerySet and RuleSet stores
     // the evaluated result. The CSSOM projection currently carries exact
     // source strings, so retain the equivalent parsed owner here rather than

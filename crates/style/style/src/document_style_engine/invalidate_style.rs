@@ -549,9 +549,9 @@ impl DocumentStyleEngine {
                             // The nth invalidation set reaches every child
                             // whose reverse index the parse completed. The
                             // set marks those children for recalc
-                            // (SetNeedsStyleRecalc) without re-matching; their
+                            // (SetNeedsStyleRecalc); their
                             // descendants, which Chromium reaches only through
-                            // the set's descendant features, keep the prepass.
+                            // the set's descendant features, stay candidates.
                             for &child in children {
                                 if document.Node(child).Type() == DOMNodeType::kElement {
                                     finished_parsing_dirty += AddSubjectAndDescendants(
@@ -733,8 +733,8 @@ impl DocumentStyleEngine {
                         // marks the affected :has() elements for recalc
                         // (SetNeedsStyleRecalc via the :has() invalidation),
                         // without re-matching them first: they go straight
-                        // to dirty. Only the document-wide fallback keeps
-                        // the prepass.
+                        // to dirty. The document-wide fallback is counted
+                        // apart (has_fallback).
                         if dependencies.has {
                             let step = dirty.len();
                             let fallback_step = candidates.len();
@@ -1281,13 +1281,28 @@ impl DocumentStyleEngine {
             let mut candidates_trace =
                 browser_tracing::span("style_invalidation", "StyleEngine.InvalidateCandidates");
             candidates_trace.set("candidates", candidates.len() as f64);
-            self.candidate_check_counters = Default::default();
             let mut skipped_dirty = 0usize;
             let mut skipped_disconnected = 0usize;
             let dirty_before_candidates = dirty.len();
+            // cpp: StyleInvalidator::Invalidate marks every element an
+            // invalidation reaches with SetNeedsStyleRecalc; StyleRecalc then
+            // resolves it once. Rechrom used to re-match each candidate
+            // first (CandidateRequiresRecalc's retained-signature prepass), but
+            // on real pages that prepass reported a change for every element
+            // it ran on (r35 trace: prepass_changed == prepass over ~2900
+            // elements, ~460 rules each) and only doubled rule matching.
+            // Candidates now go straight to recalc; the resolver's
+            // MatchedPropertiesCache and the style difference keep unchanged
+            // styles cheap and invisible downstream.
+            let _ = (
+                media,
+                environment_variables,
+                scoped_sheets,
+                signature_non_rule_context_unchanged,
+            );
             for index in candidates {
-                // cpp: StyleInvalidator::CheckInvalidationSetsAgainstElement
-                // skips an element already marked for recalc
+                // StyleInvalidator::CheckInvalidationSetsAgainstElement skips
+                // an element already marked for recalc
                 // (Element::NeedsStyleRecalc); a removed node never reaches it
                 // (StyleEngine::ShouldSkipInvalidationFor).
                 if dirty.contains(&index) {
@@ -1304,48 +1319,15 @@ impl DocumentStyleEngine {
                         .get(&index)
                         .is_some_and(|signature| !signature.complete),
                 );
-                let element_scope = document
-                    .TreeScopeRoot(document.CorrespondingSVGElement(index).unwrap_or(index));
-                let element_sheets = scoped_sheets
-                    .get(&element_scope)
-                    .map_or(&[][..], Vec::as_slice);
-                if self.CandidateRequiresRecalc(
-                    document,
-                    index,
-                    media,
-                    element_sheets,
-                    environment_variables,
-                    signature_context_unchanged,
-                    signature_non_rule_context_unchanged,
-                    ordinary_signature_complete,
-                ) {
-                    dirty.insert(index);
-                }
+                dirty.insert(index);
             }
-            // A span or instant records at most eight fields: the span keeps
-            // the cost drivers, StyleCandidateChecks the remaining outcomes.
-            let counters = &self.candidate_check_counters;
             candidates_trace.set("candidate_checks", candidate_checks as f64);
             candidates_trace.set(
                 "recalc_from_candidates",
                 dirty.len().saturating_sub(dirty_before_candidates) as f64,
             );
             candidates_trace.set("skipped_dirty", skipped_dirty as f64);
-            candidates_trace.set("unstyled", counters.unstyled as f64);
-            candidates_trace.set("prepass", counters.prepass as f64);
-            candidates_trace.set("prepass_changed", counters.prepass_changed as f64);
-            candidates_trace.set("prepass_rules_examined", counters.rules_examined as f64);
-            browser_tracing::instant(
-                "style_invalidation",
-                "StyleCandidateChecks",
-                &[
-                    ("skipped_disconnected", skipped_disconnected as f64),
-                    ("no_signature", counters.no_signature as f64),
-                    ("context_changed", counters.context_changed as f64),
-                    ("incomplete_signature", counters.incomplete_signature as f64),
-                    ("unrecorded_signature", counters.unrecorded_signature as f64),
-                ],
-            );
+            candidates_trace.set("skipped_disconnected", skipped_disconnected as f64);
         }
         // cpp: StyleRecalcChange::RecalcContainerQueryDependent and
         // ShouldUpdatePseudoElement. Keep container-dependent subjects in the

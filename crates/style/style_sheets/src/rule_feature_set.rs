@@ -298,11 +298,30 @@ fn collect_pseudo_sibling_features(
                     if matches!(
                         simple.GetPseudoType(),
                         PseudoType::kPseudoNthChild | PseudoType::kPseudoNthLastChild
-                    ) || nested
+                    ) {
+                        return None;
+                    }
+                    if nested
                         .SimpleSelectors()
                         .any(|nested_simple| !in_compound(nested_simple.Relation()))
                     {
-                        return None;
+                        // A nested complex selector (`:is(.group:has(.x) *)`):
+                        // RuleInvalidationDataVisitor recurses into it with
+                        // the outer descendant features
+                        // (rule_invalidation_data_visitor.cc
+                        // AddFeaturesToInvalidationSetsForSelectorList).
+                        match nested_pseudo_position(nested, pseudo) {
+                            // `pseudo` on the nested rightmost compound: the
+                            // anchor is this compound's element.
+                            Some(true) => found = true,
+                            // `pseudo` only on compounds whose rightward
+                            // combinator is descendant or child: the subject
+                            // lies in the anchor's subtree, which the
+                            // descendant set reaches.
+                            Some(false) => {}
+                            None => return None,
+                        }
+                        continue;
                     }
                     found = true;
                 }
@@ -385,6 +404,64 @@ fn collect_pseudo_sibling_features(
     true
 }
 
+/// Where `pseudo` sits in the nested complex selector `nested` (an :is() /
+/// :where() / :not() argument with its own combinators): Some(true) when its
+/// rightmost compound holds it (the anchor is the outer compound's element),
+/// Some(false) when every compound holding it is joined to the compound on
+/// its right by a descendant or child combinator (the outer subject lies in
+/// the anchor's subtree), None otherwise (a sibling combinator, a shadow
+/// combinator or a deeper nesting places the subject outside the subtree the
+/// descendant set reaches). SimpleSelectors() walks right to left; a
+/// compound's last simple selector carries the combinator to the compound on
+/// its left.
+fn nested_pseudo_position(nested: CSSSelectorComplex<'_>, pseudo: PseudoType) -> Option<bool> {
+    use crate::css_selector::RelationType::*;
+    let mut rightward: Option<crate::css_selector::RelationType> = None;
+    let mut holds = false;
+    let mut rightmost_holds = false;
+    let mut in_rightmost = true;
+    for simple in nested.SimpleSelectors() {
+        if simple.GetPseudoType() == pseudo
+            && matches!(simple.Match(), MatchType::kPseudoClass | MatchType::kPseudoElement)
+        {
+            holds = true;
+        } else if let Some(list) = simple.SelectorListOrParent() {
+            if list
+                .ComplexSelectors()
+                .any(|deeper| user_action_features(deeper).0.contains(&pseudo))
+            {
+                return None;
+            }
+        }
+        let relation = simple.Relation();
+        if matches!(relation, kSubSelector | kPseudoChild) {
+            continue;
+        }
+        // End of a compound.
+        if holds {
+            if in_rightmost {
+                rightmost_holds = true;
+            } else if !matches!(rightward, Some(kDescendant | kChild)) {
+                return None;
+            }
+        }
+        if !matches!(relation, kDescendant | kChild | kDirectAdjacent | kIndirectAdjacent) {
+            return None;
+        }
+        rightward = Some(relation);
+        holds = false;
+        in_rightmost = false;
+    }
+    // The leftmost compound ends the walk without a combinator.
+    if holds {
+        if in_rightmost {
+            rightmost_holds = true;
+        } else if !matches!(rightward, Some(kDescendant | kChild)) {
+            return None;
+        }
+    }
+    Some(rightmost_holds)
+}
 // cpp: RuleInvalidationDataVisitor::AddFeaturesToInvalidationSets and
 // StyleEngine::{Class,Id,Attribute}ChangedForElement. Admit ordinary tree
 // relations here; cross-tree keys retain the owner's conservative route.

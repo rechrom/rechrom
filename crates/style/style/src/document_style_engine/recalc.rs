@@ -858,11 +858,6 @@ impl DocumentStyleEngine {
                                     let translated_output = (
                                         translated,
                                         output.custom_properties,
-                                        // Whether the element matched rules
-                                        // whose identities the resolver's
-                                        // signature did not record.
-                                        output.matched_signatures.is_empty()
-                                            && metrics.matched_property_sets != 0,
                                         output.matched_signatures,
                                         output.variable_dependencies_complete.then(|| {
                                             RetainedVariableDependencies {
@@ -891,7 +886,6 @@ impl DocumentStyleEngine {
                         let (
                             mut builder,
                             computed_custom,
-                            base_unrecorded,
                             mut matched_signatures,
                             mut variable_dependencies,
                         ) = translated_output;
@@ -1467,7 +1461,6 @@ impl DocumentStyleEngine {
                                     && OrdinarySignatureElement(document, index),
                             );
                             signature.style_complete = true;
-                            signature.base_recorded = !base_unrecorded;
                             signature.variable_dependencies = variable_dependencies.map(Rc::new);
                             pending_matches.insert(index, signature);
                             pending_custom_properties.insert(index, computed_custom.clone());
@@ -1800,7 +1793,6 @@ impl DocumentStyleEngine {
                                     && OrdinarySignatureElement(document, index),
                             );
                             signature.style_complete = true;
-                            signature.base_recorded = !base_unrecorded;
                             signature.variable_dependencies = variable_dependencies.map(Rc::new);
                             pending_matches.insert(index, signature);
                             let mut finalize_trace = browser_tracing::span(
