@@ -4193,6 +4193,13 @@ impl PersistentDocument {
             self.RecordStyleChange(crate::style_state::StyleChange::Node(element));
         }
     }
+    /// HTMLTextAreaElement::SetValueCommon (html_text_area_element.cc:
+    /// 637-640): a value change requests SetNeedsStyleRecalc(
+    /// kSubtreeStyleChange, kControlValue) on the textarea, which recalcs its
+    /// UA shadow inner editor with it.
+    fn SetControlValueSubtreeStyleRecalc(&mut self, element: usize) {
+        self.SetInputValueAttributeSubtreeStyleRecalc(element);
+    }
     pub fn UpdateInputTypeDirectionality(&mut self, element: usize) {
         self.UpdateDirectionalityForMutation(element);
     }
@@ -4915,11 +4922,22 @@ impl PersistentDocument {
                 let old_empty = self.TextControlInnerEditorValueUTF16(element).is_empty();
                 self.TextControlPlaceholderIsVisibleForValue(element, old_empty)
             });
+            // The value the inner editor still shows is the previous one;
+            // the default value already reflects the changed children.
+            let old_value = self
+                .TextControlInnerEditorElement(element)
+                .map(|_| self.TextControlInnerEditorValueUTF16(element));
             self.control_value_state.remove(&self.arena[element].id);
             self.SetTextControlInnerEditorValueUTF16(element, &self.ControlValueUTF16(element));
             self.SyncTextControlPlaceholderElement(element);
             if placeholder_was_visible != Some(self.TextControlPlaceholderIsVisible(element)) {
                 self.RecordStyleChange(crate::style_state::StyleChange::PlaceholderShown(element));
+            }
+            // SetValueCommon returns early for an equal value
+            // (html_text_area_element.cc:604-606); a changed non-dirty value
+            // recalcs the textarea subtree like a script value write.
+            if old_value.is_none_or(|old| old != self.ControlValueUTF16(element)) {
+                self.SetControlValueSubtreeStyleRecalc(element);
             }
         }
     }
@@ -10526,6 +10544,9 @@ impl PersistentDocument {
                     self.InvalidateNodeStyle(editor);
                 }
             }
+        }
+        if self.arena[node].IsElement("textarea", DOMNamespace::kHTML) {
+            self.SetControlValueSubtreeStyleRecalc(node);
         }
         self.UpdateDirectionalityForMutation(node);
         // cpp: TextControlElement::UpdatePlaceholderVisibility (282-316).
