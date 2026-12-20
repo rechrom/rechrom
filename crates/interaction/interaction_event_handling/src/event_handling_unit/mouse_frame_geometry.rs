@@ -250,6 +250,15 @@ impl MouseFrame {
     ) -> bool {
         self.chrome.OpenFileChooser(self.frame, request)
     }
+    /// ColorInputType::OpenPopupView's chrome_client->OpenColorChooser(
+    /// document.GetFrame(), this, ValueAsColor()) (color_input_type.cc:
+    /// 280-284).
+    pub fn OpenColorChooser(
+        &self,
+        request: interaction_hit_testing::frame::ColorChooserRequest,
+    ) -> bool {
+        self.chrome.OpenColorChooser(self.frame, request)
+    }
     /// LayoutBox's autoscroll box for `node` of this frame (LayoutBox::
     /// FindAutoscrollable and the autoscroll geometry, autoscroll_controller
     /// .cc), over the frame's Layout through its FrameHost.

@@ -195,6 +195,10 @@ pub(crate) enum Command {
     /// FileChooser::DidChooseFiles: the host's file dialog for the shown
     /// FileChooser closed (`crate::file_chooser::run`).
     FileChooserCompleted(browser::page::FileChooserCompletion),
+    /// The host's color chooser picked a color or closed
+    /// (WebContentsImpl::DidChooseColorInColorChooser / DidEndColorChooser;
+    /// `crate::color_chooser::run`).
+    ColorChooserReplied(browser::page::ColorChooserCompletion),
     /// DevTools DOM.setFileInputFiles (InspectorDOMAgent::setFileInputFiles).
     SetFileInputFiles {
         request: devtools::FileInputFiles,
@@ -2646,6 +2650,16 @@ impl WebViewClient for Client {
         crate::file_chooser::run(request, self.native_drag_window, self.document_sender.clone());
         true
     }
+    /// WebContentsDelegate::OpenColorChooser: the host's color chooser runs
+    /// off the document sequence (`crate::color_chooser`), or DevTools
+    /// holds it. Browser UI Pages own no color inputs that open choosers.
+    fn RunColorChooser(&self, request: browser::page::RunColorChooserRequest) -> bool {
+        if self.controls {
+            return false;
+        }
+        crate::color_chooser::run(request, self.native_drag_window, self.document_sender.clone());
+        true
+    }
     fn StartSystemDrag(
         &self,
         request: interaction::embedder::drag::SystemDragRequest,
@@ -3148,6 +3162,9 @@ fn run_document(
             }
             Ok(Command::FileChooserCompleted(completion)) => {
                 page.FileChooserCompleted(completion)?;
+            }
+            Ok(Command::ColorChooserReplied(completion)) => {
+                page.ColorChooserReplied(completion)?;
             }
             Ok(Command::SetFileInputFiles { request, reply }) => {
                 let _task = browser_tracing::span("owner_task", "Page.SetFileInputFiles");

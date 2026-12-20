@@ -12,6 +12,7 @@ mod app;
 mod begin_frame_source;
 mod browser_host;
 mod chrome;
+mod color_chooser;
 mod crash_report;
 mod cursor_screen_info;
 mod devtools_drag;

@@ -281,6 +281,10 @@ impl<'listener> Interaction<'listener> {
                     .FilesChosen(document, input, result, reader.as_ref(), connected_chooser);
                 Ok(InteractionResult::default())
             }
+            InteractionMutation::ColorChooserReply { input, reply } => {
+                self.stages.ColorChooserReply(document, input, reply);
+                Ok(InteractionResult::default())
+            }
             InteractionMutation::DragTarget {
                 event,
                 action,

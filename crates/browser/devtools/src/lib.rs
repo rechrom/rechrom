@@ -300,6 +300,79 @@ pub fn set_file_input_files_handler(handler: FileInputFilesHandler) {
     *file_input_files_handler().lock().unwrap() = Some(handler);
 }
 
+/// Rechrom extension (Chromium DevTools has no color chooser domain): how a
+/// held color chooser answers its Page. `Some(color)` is ColorChooserClient::
+/// DidChooseColor with an opaque SkColor (0xAARRGGBB); `end` closes the
+/// chooser (WebContentsImpl::DidEndColorChooser). The sink posts to the
+/// Page's document sequence.
+pub type ColorChooserReplySink = Arc<dyn Fn(Option<u32>, bool) + Send + Sync>;
+/// One color chooser opened while `Page.setInterceptColorChooserDialog` is
+/// enabled, held until `Page.handleColorChooser` answers it.
+struct PendingColorChooser {
+    chooser_id: u64,
+    /// The `Page.getPendingColorChooser` entry.
+    entry: Value,
+    reply: ColorChooserReplySink,
+}
+#[derive(Default)]
+struct ColorChooserState {
+    intercept: bool,
+    pending: std::collections::VecDeque<PendingColorChooser>,
+}
+fn color_chooser_state() -> &'static std::sync::Mutex<ColorChooserState> {
+    static STATE: std::sync::OnceLock<std::sync::Mutex<ColorChooserState>> =
+        std::sync::OnceLock::new();
+    STATE.get_or_init(Default::default)
+}
+/// `#rrggbb` of an SkColor (its RGB; alpha is not shown by the chooser).
+fn sk_color_to_hex(color: u32) -> String {
+    format!("#{:06x}", color & 0x00FF_FFFF)
+}
+/// The opaque SkColor of a `#rrggbb` string.
+fn hex_to_sk_color(value: &str) -> Option<u32> {
+    let hex = value.strip_prefix('#')?;
+    if hex.len() != 6 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    u32::from_str_radix(hex, 16).ok().map(|rgb| 0xFF00_0000 | rgb)
+}
+/// Rechrom extension: a color input opened its color chooser (the browser's
+/// WebContentsDelegate::OpenColorChooser). While
+/// `Page.setInterceptColorChooserDialog` is enabled the chooser is held for
+/// `Page.getPendingColorChooser` / `Page.handleColorChooser` and true is
+/// returned; otherwise the host shows (or, headless, ends) the chooser
+/// itself.
+pub fn report_color_chooser_opened(
+    chooser_id: u64,
+    frame_id: &str,
+    backend_node_id: u64,
+    color: u32,
+    suggestions: &[(u32, String)],
+    reply: ColorChooserReplySink,
+) -> bool {
+    let mut state = color_chooser_state().lock().unwrap();
+    if !state.intercept {
+        return false;
+    }
+    let suggestions: Vec<Value> = suggestions
+        .iter()
+        .map(|(color, label)| json!({"color": sk_color_to_hex(*color), "label": label}))
+        .collect();
+    let entry = json!({
+        "chooserId": chooser_id,
+        "frameId": frame_id,
+        "backendNodeId": backend_node_id,
+        "color": sk_color_to_hex(color),
+        "suggestions": suggestions,
+    });
+    state.pending.push_back(PendingColorChooser {
+        chooser_id,
+        entry,
+        reply,
+    });
+    true
+}
+
 fn performance_status() -> Value {
     let mut status = browser_tracing::status();
     if let Some(error) = last_page_error().lock().unwrap().clone() {
@@ -1383,6 +1456,99 @@ fn dispatch(request: Value) -> Result<ApiResult, String> {
         "Page.getPendingFileChooser" => {
             let events: Vec<Value> = file_chooser_state().lock().unwrap().opened.drain(..).collect();
             Ok(json!({"events": events}))
+        }
+        // Rechrom extension (no CDP equivalent: Chromium DevTools cannot
+        // intercept the color chooser). While enabled, a color input's
+        // chooser is held instead of shown; disabling ends every held
+        // chooser without a color.
+        "Page.setInterceptColorChooserDialog" => {
+            let enabled = params
+                .get("enabled")
+                .and_then(Value::as_bool)
+                .ok_or("enabled must be a boolean")?;
+            let ended: Vec<ColorChooserReplySink> = {
+                let mut state = color_chooser_state().lock().unwrap();
+                state.intercept = enabled;
+                if enabled {
+                    Vec::new()
+                } else {
+                    state.pending.drain(..).map(|pending| pending.reply).collect()
+                }
+            };
+            for reply in ended {
+                reply(None, true);
+            }
+            Ok(json!({}))
+        }
+        // Rechrom extension: the held color choosers, oldest first, as
+        // {chooserId, frameId, backendNodeId, color: "#rrggbb",
+        // suggestions: [{color, label}]}. They stay held until handled.
+        "Page.getPendingColorChooser" => {
+            let choosers: Vec<Value> = color_chooser_state()
+                .lock()
+                .unwrap()
+                .pending
+                .iter()
+                .map(|pending| pending.entry.clone())
+                .collect();
+            Ok(json!({"choosers": choosers}))
+        }
+        // Rechrom extension: answers the held chooser `chooserId` (the
+        // oldest when omitted). `color` ("#rrggbb") is picked
+        // (ColorChooserClient::DidChooseColor: the value and an `input`
+        // event); the chooser then closes (DidEndChooser: `change` when the
+        // value changed) unless `keepOpen` is true. `cancel: true`, or no
+        // color, closes it without a pick.
+        "Page.handleColorChooser" => {
+            let chooser_id = params
+                .get("chooserId")
+                .map(|value| value.as_u64().ok_or("chooserId must be an unsigned integer"))
+                .transpose()?;
+            let cancel = params
+                .get("cancel")
+                .map(|value| value.as_bool().ok_or("cancel must be a boolean"))
+                .transpose()?
+                .unwrap_or(false);
+            let keep_open = params
+                .get("keepOpen")
+                .map(|value| value.as_bool().ok_or("keepOpen must be a boolean"))
+                .transpose()?
+                .unwrap_or(false);
+            let color = if cancel {
+                None
+            } else {
+                params
+                    .get("color")
+                    .map(|value| {
+                        value
+                            .as_str()
+                            .and_then(hex_to_sk_color)
+                            .ok_or("color must be a #rrggbb string")
+                    })
+                    .transpose()?
+            };
+            let end = color.is_none() || !keep_open;
+            let reply = {
+                let mut state = color_chooser_state().lock().unwrap();
+                let position = match chooser_id {
+                    Some(id) => state.pending.iter().position(|pending| pending.chooser_id == id),
+                    None => (!state.pending.is_empty()).then_some(0),
+                }
+                .ok_or("No pending color chooser")?;
+                if end {
+                    state.pending.remove(position).map(|pending| pending.reply)
+                } else {
+                    let pending = &mut state.pending[position];
+                    if let Some(color) = color {
+                        pending.entry["color"] = json!(sk_color_to_hex(color));
+                    }
+                    Some(pending.reply.clone())
+                }
+            };
+            if let Some(reply) = reply {
+                reply(color, end);
+            }
+            Ok(json!({}))
         }
         "DOM.setFileInputFiles" => {
             let files = params

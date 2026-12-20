@@ -1383,6 +1383,32 @@ impl<'a> Interaction<'a> {
             connected_chooser,
         );
     }
+    /// The browser's ColorChooser reply for the color input `input`:
+    /// ColorChooserUIController::DidChooseColor → ColorInputType::
+    /// DidChooseColor, or EndChooser → ColorInputType::DidEndChooser
+    /// (color_chooser_ui_controller.cc:74-89, color_input_type.cc:341-358).
+    pub(crate) fn ColorChooserReply(
+        &self,
+        document: &InteractionDocument,
+        input: u64,
+        reply: crate::embedder::color_chooser::ColorChooserReply,
+    ) {
+        use crate::embedder::color_chooser::ColorChooserReply;
+        use interaction_default::core::html::forms::color_input_type;
+        let _emit_state = self.ExitGuard();
+        let dispatcher = self.Dispatcher(document, None);
+        let context = dispatcher.Context();
+        let element =
+            interaction_default::core::html::forms::html_input_element::HTMLInputElement::new(
+                context, input,
+            );
+        match reply {
+            ColorChooserReply::DidChooseColor(color) => {
+                color_input_type::DidChooseColor(&element, color)
+            }
+            ColorChooserReply::DidEndChooser => color_input_type::DidEndChooser(&element),
+        }
+    }
     /// HTMLInputElement::showPicker's last steps (html_input_element.cc:
     /// 2661-2663) once the bindings checked mutability and the transient
     /// activation: LocalFrame::ConsumeTransientUserActivation, then

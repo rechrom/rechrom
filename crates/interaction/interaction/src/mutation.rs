@@ -94,6 +94,16 @@ pub enum InteractionMutation<'m> {
         reader: Option<Arc<dyn fileapi::NativeFileReader>>,
         connected_chooser: bool,
     },
+    /// The browser's ColorChooser for the color input `input`, which
+    /// ColorInputType::OpenPopupView opened (ChromeClient::OpenColorChooser),
+    /// reports to its ColorChooserClient: ColorInputType::DidChooseColor
+    /// (color_input_type.cc:341-348; the value and an `input` event) or
+    /// ColorInputType::DidEndChooser (cc:350-358; `change` when the value
+    /// changed since the chooser opened, and `:open` ends).
+    ColorChooserReply {
+        input: u64,
+        reply: crate::embedder::color_chooser::ColorChooserReply,
+    },
     /// WebFrameWidgetImpl::DragTargetDragEnter / DragOver / DragLeave /
     /// Drop (web_frame_widget_impl.cc:650-750) for a system drag over this
     /// frame; the operation is written to `result`.

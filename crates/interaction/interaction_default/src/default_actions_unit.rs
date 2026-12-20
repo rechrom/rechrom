@@ -194,6 +194,13 @@ pub trait DefaultActionsHost {
         &self,
         request: interaction_output::core::page::file_chooser::FileChooserRequest,
     ) -> bool;
+    // ColorInputType's Page edge (color_input_type.cc:280-290).
+    /// chrome_client->OpenColorChooser(document.GetFrame(), this,
+    /// ValueAsColor()); false when no ColorChooser opened.
+    fn OpenColorChooser(
+        &self,
+        request: interaction_output::core::page::color_chooser::ColorChooserRequest,
+    ) -> bool;
 
     // EditingUnit.
     /// FrameSelection::ComputeVisibleSelectionInDOMTree().IsRange().

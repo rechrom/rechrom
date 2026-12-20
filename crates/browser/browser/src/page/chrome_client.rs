@@ -3,7 +3,7 @@
 //! Page::GetChromeClient(). It answers only synchronous questions (system
 //! drag, focus handoff, keyboard modifiers, the clipboard, localized select
 //! text, accessibility and plugin facts, directory enumeration, the file
-//! chooser queue); the
+//! chooser queue, the open color chooser); the
 //! notifications leave Interaction as `InteractionOutput`. A frame-scoped
 //! request carries its frame, so a child frame reaches the same services as
 //! the main frame.
@@ -43,6 +43,10 @@ pub(crate) struct ChromeClientImpl {
     /// ChromeClientImpl::file_chooser_queue_ (chrome_client_impl.h): the
     /// FileChoosers OpenFileChooser queued; the front one is shown.
     pub(super) file_chooser_queue: RefCell<std::collections::VecDeque<RunFileChooserRequest>>,
+    /// The color chooser the browser shows for this Page now
+    /// (WebContentsImpl::color_chooser_holder_, web_contents_impl.cc:
+    /// 9061-9086; one per WebContents).
+    pub(super) color_chooser: RefCell<Option<RunColorChooserRequest>>,
 }
 
 /// chrome_client_impl.cc:855 kMaximumPendingFileChooseRequests.
@@ -69,7 +73,24 @@ impl ChromeClientImpl {
             context_menu_widget_geometry: Cell::new(None),
             page_popup: RefCell::new(None),
             file_chooser_queue: RefCell::new(Default::default()),
+            color_chooser: RefCell::new(None),
         })
+    }
+    /// The open color chooser `chooser_id`, while it is the one shown.
+    pub(super) fn ShownColorChooser(&self, chooser_id: u64) -> Option<RunColorChooserRequest> {
+        self.color_chooser
+            .borrow()
+            .as_ref()
+            .filter(|open| open.chooser_id == chooser_id)
+            .cloned()
+    }
+    /// WebContentsImpl::DidEndColorChooser (web_contents_impl.cc:7566-7569):
+    /// the chooser `chooser_id` closed; its holder is released.
+    pub(super) fn DidEndColorChooser(&self, chooser_id: u64) {
+        let mut open = self.color_chooser.borrow_mut();
+        if open.as_ref().is_some_and(|open| open.chooser_id == chooser_id) {
+            *open = None;
+        }
     }
     /// FileChooser::OpenFileChooser (file_chooser.cc:76-93): the chooser's
     /// frame must still exist; the browser (WebView client) shows the
@@ -332,6 +353,56 @@ impl interaction::embedder::frame::doors::ChromeClient for ChromeClientImpl {
             input,
             multiple,
         })
+    }
+    /// ChromeClientImpl::OpenColorChooser (chrome_client_impl.cc:802-822)
+    /// over the ColorChooserUIController branch (cc:816-817; color_chooser_
+    /// ui_controller.cc:92-105): the browser's ColorChooserFactory::
+    /// OpenColorChooser (WebContentsImpl::OpenColorChooser, web_contents_
+    /// impl.cc:9061-9086) asks the WebContentsDelegate to show its color
+    /// chooser with the input's color and suggestions; the chooser replies
+    /// through `Page::ColorChooserReplied`.
+    ///
+    /// Rechrom follows the Android/iOS ColorChooserUIController path on
+    /// every platform: the desktop branch (cc:809-811,
+    /// ColorChooserPopupUIController's color_picker.js PagePopup) is not
+    /// translated, so the embedder shows its own chooser. Gaps:
+    /// NotifyPopupOpeningObservers (cc:806); a request while a chooser is
+    /// open is refused, where WebContentsImpl::OpenColorChooser ends the
+    /// open chooser and shows the new one.
+    fn OpenColorChooser(
+        &self,
+        frame: InteractionFrameId,
+        request: interaction::embedder::color_chooser::ColorChooserRequest,
+    ) -> bool {
+        let Some(page) = self.Page() else {
+            return false;
+        };
+        if self.color_chooser.borrow().is_some()
+            || page.FrameTree().FrameOrMain(frame).is_none()
+        {
+            return false;
+        }
+        static NEXT_CHOOSER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let chooser = RunColorChooserRequest {
+            chooser_id: NEXT_CHOOSER.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            frame,
+            is_main_frame: page.FrameTree().root == frame,
+            document_identity: request.document,
+            input: request.input,
+            color: request.color,
+            suggestions: request.suggestions,
+        };
+        // "Create color_chooser_holder_ before calling OpenColorChooser
+        // since OpenColorChooser may callback with results."
+        *self.color_chooser.borrow_mut() = Some(chooser.clone());
+        let opened = page
+            .view_client
+            .try_borrow()
+            .is_ok_and(|client| client.RunColorChooser(chooser.clone()));
+        if !opened {
+            self.DidEndColorChooser(chooser.chooser_id);
+        }
+        opened
     }
     /// ChromeClientImpl::OpenFileChooser (chrome_client_impl.cc:850-875):
     /// at most kMaximumPendingFileChooseRequests queued; the first is shown

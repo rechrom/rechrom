@@ -51,6 +51,9 @@ pub use interaction_output::core::input::cursor_values::{
     CursorScreenInfo, ResidentCursorHostMetrics,
 };
 pub use interaction_output::core::page::system_drag::{SystemDragRequest, SystemDragSupport};
+pub use interaction_output::core::page::color_chooser::{
+    ColorChooserReply, ColorChooserRequest, ColorSuggestion,
+};
 pub use interaction_output::core::page::file_chooser::{
     FileChooserMode, FileChooserParams, FileChooserProbe, FileChooserRequest,
     FileChooserResult, NativeFileInfo,

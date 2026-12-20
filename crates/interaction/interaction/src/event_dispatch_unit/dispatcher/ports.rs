@@ -735,6 +735,13 @@ impl<'listener, 'frame> DefaultActionsHost for PageEventDispatcher<'listener, 'f
         let frame = self.units.event_handling.mouse_frame_geometry.borrow().clone();
         frame.is_some_and(|frame| frame.OpenFileChooser(request))
     }
+    fn OpenColorChooser(
+        &self,
+        request: interaction_output::core::page::color_chooser::ColorChooserRequest,
+    ) -> bool {
+        let frame = self.units.event_handling.mouse_frame_geometry.borrow().clone();
+        frame.is_some_and(|frame| frame.OpenColorChooser(request))
+    }
     fn Focus(&self, node: u64, focus_visible: bool) {
         self.DefaultActionsFocus().Focus(node, focus_visible);
     }

@@ -3,6 +3,7 @@ pub mod base_checkable_input_type;
 pub mod base_text_input_type;
 pub mod button_input_type;
 pub mod checkbox_input_type;
+pub mod color_input_type;
 pub mod constraint_validation_message;
 pub mod html_button_element;
 pub mod html_form_element;

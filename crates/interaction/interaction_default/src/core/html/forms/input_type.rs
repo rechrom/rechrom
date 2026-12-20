@@ -105,7 +105,6 @@ impl<'a> InputType<'a> {
         use super::{
             button_input_type::ButtonInputType, checkbox_input_type::CheckboxInputType,
             image_input_type::ImageInputType,
-            keyboard_clickable_input_type_view::KeyboardClickableInputTypeView,
             radio_input_type::RadioInputType, range_input_type::RangeInputTypeView,
             reset_input_type::ResetInputType, submit_input_type::SubmitInputType,
             text_field_input_type::TextFieldInputTypeView,
@@ -122,9 +121,7 @@ impl<'a> InputType<'a> {
             Type::kImage => Box::new(ImageInputType::new(element)),
             Type::kRange => Box::new(RangeInputTypeView::new(element)),
             Type::kFile => Box::new(super::file_input_type::FileInputType::new(element)),
-            Type::kColor => {
-                Box::new(KeyboardClickableInputTypeView::new(input_type, element))
-            }
+            Type::kColor => Box::new(super::color_input_type::ColorInputType::new(element)),
             Type::kDate | Type::kDateTimeLocal | Type::kMonth | Type::kTime | Type::kWeek => {
                 crate::default_actions_unit::form_validation::CreateTemporalInputTypeView(element)
             }

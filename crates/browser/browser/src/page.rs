@@ -13,6 +13,7 @@ mod frame_api;
 mod chrome_client;
 mod file_chooser;
 pub use file_chooser::SetFileInputFilesOutcome;
+mod color_chooser;
 mod anchor_navigation;
 mod frame_dom_host;
 pub use frame_dom_host::InitializeIndexedDB;
@@ -448,6 +449,37 @@ pub struct FileChooserCompletion {
     pub request_id: u64,
     pub result: Option<interaction::embedder::file_chooser::FileChooserResult>,
 }
+/// ColorChooserFactory::OpenColorChooser's mojom request (color_chooser.mojom:
+/// 18-21; ColorChooserUIController::OpenColorChooser, color_chooser_ui_
+/// controller.cc:92-105) as WebContentsImpl::OpenColorChooser receives it
+/// and hands to WebContentsDelegate::OpenColorChooser (web_contents_impl.cc:
+/// 9061-9086): the ChromeClient's open chooser `chooser_id`, the color
+/// input's frame, Document and node, its current color (an opaque SkColor,
+/// 0xAARRGGBB) and its datalist suggestions. The chooser's replies return
+/// through `Page::ColorChooserReplied` with the same `chooser_id`.
+#[derive(Clone, Debug)]
+pub struct RunColorChooserRequest {
+    pub chooser_id: u64,
+    pub frame: u64,
+    /// `frame` is the Page's main frame (IdentifiersFactory::FrameId of
+    /// the root).
+    pub is_main_frame: bool,
+    pub document_identity: u128,
+    pub input: u64,
+    pub color: u32,
+    pub suggestions: Vec<interaction::embedder::color_chooser::ColorSuggestion>,
+}
+/// One reply of the browser's color chooser `chooser_id`: the
+/// ColorChooserClient::DidChooseColor message (WebContentsImpl::
+/// DidChooseColorInColorChooser, web_contents_impl.cc:7557-7564), or the
+/// end of the chooser (WebContentsImpl::DidEndColorChooser, cc:7566-7569,
+/// whose holder reset disconnects the client: ColorChooserUIController::
+/// EndChooser).
+#[derive(Clone, Copy, Debug)]
+pub struct ColorChooserCompletion {
+    pub chooser_id: u64,
+    pub reply: interaction::embedder::color_chooser::ColorChooserReply,
+}
 /// probe::FileChooserOpened's arguments (file_input_type.cc:200-201) as the
 /// Page's DevTools agent receives them (InspectorPageAgent::
 /// FileChooserOpened, inspector_page_agent.cc:1902-1916).
@@ -557,6 +589,16 @@ pub trait WebViewClient {
     /// host has no dialog (the chooser is then dropped as Blink drops a
     /// chooser whose frame is gone).
     fn RunFileChooser(&self, _request: RunFileChooserRequest) -> bool {
+        false
+    }
+    /// ColorChooserFactory::OpenColorChooser → WebContentsImpl::
+    /// OpenColorChooser → WebContentsDelegate::OpenColorChooser
+    /// (web_contents_impl.cc:9061-9086): the host shows its color chooser
+    /// off the document sequence and reports each picked color and the
+    /// chooser's end with `Page::ColorChooserReplied`. False when the
+    /// host opened no chooser (the delegate returned null; the input keeps
+    /// no ColorChooser).
+    fn RunColorChooser(&self, _request: RunColorChooserRequest) -> bool {
         false
     }
 

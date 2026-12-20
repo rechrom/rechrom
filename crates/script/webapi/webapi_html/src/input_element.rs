@@ -83,11 +83,11 @@ impl HTMLElementBinding<'_> {
 /// steps (cc:2661-2663) on the frame's Interaction
 /// (`Interaction::ShowPicker`: ConsumeTransientUserActivation, then
 /// InputTypeView::OpenPopupView, which opens the file chooser of a file
-/// input).
+/// input and the color chooser of a color input).
 ///
 /// Gaps: the cross-origin iframe SecurityError (2639-2646) is not checked
-/// (the bindings carry no frame-origin fact), and the date, color and
-/// datalist pickers are not translated (their OpenPopupView opens nothing).
+/// (the bindings carry no frame-origin fact), and the date and datalist
+/// pickers are not translated (their OpenPopupView opens nothing).
 pub fn ShowPicker(
     document: &dom::Document,
     index: usize,

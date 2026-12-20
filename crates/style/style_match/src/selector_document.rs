@@ -1448,11 +1448,13 @@ impl<'d> SelectorDocument<'d> {
     /// (input_type_view.cc:134-136); ColorInputType (color_input_type.cc:
     /// 301-303) and the temporal views (chooser_only_temporal_input_type_view.cc:
     /// 93-95, multiple_fields_temporal_input_type_view.cc:593-598) answer
-    /// whether their ColorChooser / DateTimeChooser popup is open. Rechrom's
-    /// embedding opens no color or date/time chooser, so no input has a
-    /// visible picker.
-    pub fn IsPickerVisible(&self, _e: &usize) -> bool {
-        false
+    /// whether their ColorChooser / DateTimeChooser popup is open. A color
+    /// input's open ColorChooser is the DOM owner's
+    /// `ColorInputHasOpenedPopup` (ColorChooserUIController::
+    /// IsPickerVisible is the bound browser chooser, color_chooser_ui_
+    /// controller.cc:83-85). Rechrom opens no date/time chooser yet.
+    pub fn IsPickerVisible(&self, e: &usize) -> bool {
+        self.document.ColorInputHasOpenedPopup(*e)
     }
     /// cpp: HTMLCapabilityElementBase::granted (selector_checker.cc:
     /// 3030-3039): the permission service's status for the element's

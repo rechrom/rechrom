@@ -14,7 +14,8 @@
 //! core/dom/document.cc ExistingAXObjectCache, core/page/focus_controller.cc
 //! (plugin keyboard focus), core/html/forms/file_input_type.cc (directory
 //! enumeration, OpenPopupView), core/page/chrome_client_impl.cc
-//! (OpenFileChooser), core/inspector/inspector_page_agent.cc
+//! (OpenFileChooser, OpenColorChooser), core/html/forms/color_input_type.cc
+//! (OpenPopupView), core/inspector/inspector_page_agent.cc
 //! (FileChooserOpened), ui/events keyboard modifiers.
 //!
 //! [`FrameView`]: super::FrameView
@@ -25,6 +26,7 @@ use interaction_output::core::editing::clipboard_values::{
     ClipboardAccessPolicy, ClipboardHostError, PrimaryClipboardSnapshot,
 };
 use interaction_output::core::editing::editing_behavior::InteractionTextSettings;
+use interaction_output::core::page::color_chooser::ColorChooserRequest;
 use interaction_output::core::page::file_chooser::{FileChooserProbe, FileChooserRequest};
 use interaction_output::core::page::popup_menu::PopupMenuRequest;
 use interaction_output::core::page::system_drag::{SystemDragRequest, SystemDragSupport};
@@ -136,6 +138,18 @@ pub trait ChromeClient {
     /// `InteractionMutation::FilesChosen`; false when the request was not
     /// queued (too many pending choosers, no embedder dialog).
     fn OpenFileChooser(&self, _frame: InteractionFrameId, _request: FileChooserRequest) -> bool {
+        false
+    }
+    /// ChromeClientImpl::OpenColorChooser(frame, chooser_client, color)
+    /// (chrome_client_impl.cc:802-822) for ColorInputType::OpenPopupView
+    /// (color_input_type.cc:280-290): the browser shows its color chooser
+    /// (ColorChooserFactory::OpenColorChooser with the client's
+    /// CurrentColor() and Suggestions(), color_chooser_ui_controller.cc:
+    /// 92-105). The chooser reports back as
+    /// `InteractionMutation::ColorChooserReply` (DidChooseColor per pick,
+    /// DidEndChooser once when it closes); false when no chooser opened, so
+    /// the input keeps no ColorChooser (`chooser_` stays null).
+    fn OpenColorChooser(&self, _frame: InteractionFrameId, _request: ColorChooserRequest) -> bool {
         false
     }
 }

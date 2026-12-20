@@ -1822,6 +1822,9 @@ pub struct PersistentDocument {
     // absent): the value a text control had before the user's first edit
     // since the last change event.
     value_before_first_user_edit: HashMap<u64, Rc<[u16]>>,
+    // cpp: color_input_type.h chooser_ (non-null while the color input's
+    // ColorChooser is open): the color inputs whose chooser is open.
+    color_chooser_open: HashSet<u64>,
     control_value_dirty: HashSet<u64>,
     input_value_attribute_utf16: HashMap<u64, Rc<[u16]>>,
     input_value_sanitizer: Option<Rc<dyn crate::input_value::DOMInputValueSanitizer>>,
@@ -2051,6 +2054,7 @@ impl PersistentDocument {
             control_indeterminate_state: HashMap::new(),
             control_value_state: HashMap::new(),
             value_before_first_user_edit: HashMap::new(),
+            color_chooser_open: HashSet::new(),
             control_value_dirty: HashSet::new(),
             input_value_attribute_utf16: HashMap::new(),
             input_value_sanitizer: None,
@@ -4268,6 +4272,29 @@ impl PersistentDocument {
             channel(color.green),
             channel(color.blue)
         )
+    }
+
+    /// cpp: ColorInputType::HasOpenedPopup / IsPickerVisible
+    /// (color_input_type.cc:297-303): the color input `element` holds an
+    /// open ColorChooser (`chooser_` is set). HTMLInputElement::
+    /// IsPickerVisible answers `:open` from it (selector_checker.cc).
+    pub fn ColorInputHasOpenedPopup(&self, element: usize) -> bool {
+        self.InputType(element) == Some(DOMInputType::kColor)
+            && self.color_chooser_open.contains(&self.arena[element].id)
+    }
+    /// cpp: ColorInputType::OpenPopupView / DidEndChooser setting and
+    /// clearing `chooser_` (color_input_type.cc:283-289,352-357), then
+    /// GetElement().PseudoStateChanged(CSSSelector::kPseudoOpen).
+    pub fn SetColorInputHasOpenedPopup(&mut self, element: usize, open: bool) {
+        let id = self.arena[element].id;
+        let changed = if open {
+            self.color_chooser_open.insert(id)
+        } else {
+            self.color_chooser_open.remove(&id)
+        };
+        if changed {
+            self.ControlPseudoStateChanged(element, crate::style_state::ControlPseudoState::Open);
+        }
     }
 
     // cpp: color_input_type.cc:225-239 ColorInputType::CreateShadowSubtree.

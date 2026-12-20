@@ -29,6 +29,18 @@ pub mod file_chooser {
     };
 }
 
+/// The color chooser ChromeClient::OpenColorChooser opens for a color input
+/// and the chooser's replies (blink.mojom ColorChooser values,
+/// choosers/color_chooser.mojom).
+pub mod color_chooser {
+    pub use interaction_hit_testing::frame::{
+        ColorChooserReply, ColorChooserRequest, ColorSuggestion,
+    };
+    pub use interaction_output::core::page::color_chooser::{
+        SimpleColorToSkColor, SkColorToSimpleColor,
+    };
+}
+
 /// Editor, FrameSelection, clipboard commands, kill ring and markup
     /// serialization services the embedding implements or reads
     /// (core/editing).

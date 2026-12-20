@@ -109,9 +109,9 @@ pub trait InputTypeView<'a> {
     fn HandleDOMActivateEvent(&self, _event: &DefaultEvent<'_>) {}
     /// InputTypeView::OpenPopupView (input_type_view.h; empty base): the
     /// type's picker, which HTMLInputElement::showPicker and the showPicker
-    /// command open (html_input_element.cc:2663,2726). Only FileInputType
-    /// overrides it here; the date, color and datalist pickers are not
-    /// translated.
+    /// command open (html_input_element.cc:2663,2726). FileInputType and
+    /// ColorInputType override it here; the date and datalist pickers are
+    /// not translated.
     fn OpenPopupView(&self) {}
     fn ForwardEvent(&self, _event: &DefaultEvent<'_>) {}
     // Source: input_type_view.cc:94-98.
