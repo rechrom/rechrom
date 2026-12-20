@@ -6,6 +6,9 @@ use std::{io, sync::Arc};
 pub type URLWakeCallback = Arc<dyn Fn() + Send + Sync>;
 #[derive(Clone, Debug, Default)]
 pub struct URLResponseHead {
+    /// The redirects followed before this response, in order (a
+    /// navigation's CommitNavigationParams::redirects).
+    pub redirects: Vec<crate::RedirectInfo>,
     pub final_url: String,
     pub status_code: i64,
     pub mime_type: String,
@@ -39,6 +42,7 @@ pub trait URLStreamOperation {
 impl URLResponse {
     pub fn Head(&self) -> URLResponseHead {
         URLResponseHead {
+            redirects: self.redirects.clone(),
             final_url: self.final_url.clone(),
             status_code: self.status_code,
             mime_type: self.mime_type.clone(),

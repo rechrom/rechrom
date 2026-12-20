@@ -337,6 +337,14 @@ impl DocumentLoader {
                 if head.final_url.is_empty() {
                     head.final_url = self.requested_url.clone();
                 }
+                // The network followed the navigation's redirects inside this
+                // one request (NavigationRequest::OnRequestRedirected); the
+                // DocumentLoader replays the chain before commit
+                // (DocumentLoader::StartLoadingInternal, document_loader.cc:
+                // 2147-2149), so one navigation commits the final URL.
+                for redirect in &head.redirects {
+                    self.navigation_state.HandleRedirect(redirect);
+                }
                 self.document_policy.Initialize(
                     &head.final_url,
                     &head.document_policy,

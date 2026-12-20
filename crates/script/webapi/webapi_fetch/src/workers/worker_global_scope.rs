@@ -439,6 +439,7 @@ impl WorkerGlobalScopeState {
                         headers: Vec::new(),
                         status: 200,
                         final_url: url.as_str().to_owned(),
+                        url_list: Vec::new(),
                         mime_type,
                         body: bytes,
                     })
@@ -456,6 +457,7 @@ impl WorkerGlobalScopeState {
                         ],
                         status: 200,
                         final_url: url.as_str().to_owned(),
+                        url_list: Vec::new(),
                         mime_type: blob.content_type.clone(),
                         body: blob.bytes.to_vec(),
                     })

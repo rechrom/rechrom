@@ -207,6 +207,7 @@ impl URLLoadOperation for HTTPURLLoad {
             send_start: response.send_start,
             response_end: response.response_end,
             expected_content_length: response.expected_content_length,
+            redirects: response.redirects,
             final_url: response.final_url,
             status_code: response.status,
             mime_type: self.mime.clone(),
@@ -359,6 +360,7 @@ impl crate::URLStreamOperation for HTTPURLStream {
         };
         Ok(operation.Poll(max_bytes)?.map(|event| match event {
             HTTPStreamEvent::Response {
+                redirects,
                 status,
                 final_url,
                 content_type,
@@ -377,6 +379,7 @@ impl crate::URLStreamOperation for HTTPURLStream {
                 require_document_policy,
             } => {
                 let mut head = URLResponseHead {
+                    redirects,
                     final_url,
                     status_code: status,
                     mime_type: self.fallback_mime.clone(),

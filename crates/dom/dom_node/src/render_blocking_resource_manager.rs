@@ -62,6 +62,10 @@ pub struct DocumentLoadTiming {
     pub navigation_start: std::cell::Cell<Option<Instant>>,
     pub unload_event: std::cell::Cell<Option<navigation_history::UnloadEventTiming>>,
     pub commit_navigation_end: std::cell::Cell<Option<Instant>>,
+    /// DocumentLoadTimingValues::redirect_count / has_cross_origin_redirect
+    /// (document_load_timing.h), written by AddRedirect.
+    redirect_count: std::cell::Cell<u16>,
+    has_cross_origin_redirect: std::cell::Cell<bool>,
     now: Rc<dyn Fn() -> Instant>,
     wall_now: Rc<dyn Fn() -> std::time::SystemTime>,
     reference_monotonic_time: std::cell::Cell<Option<Instant>>,
@@ -80,6 +84,8 @@ impl DocumentLoadTiming {
             navigation_start: Default::default(),
             unload_event: Default::default(),
             commit_navigation_end: Default::default(),
+            redirect_count: Default::default(),
+            has_cross_origin_redirect: Default::default(),
             now,
             wall_now,
             reference_monotonic_time: Default::default(),
@@ -144,6 +150,25 @@ impl DocumentLoadTiming {
         self.reference_wall_time_us.set(Some(wall));
         self.reference_monotonic_time.set(Some(start));
         self.navigation_start.set(Some(start));
+    }
+    /// DocumentLoadTiming::AddRedirect (document_load_timing.cc:184-197): one
+    /// more redirect, and whether the redirected URL's origin may not read
+    /// the redirecting URL's timing (SecurityOrigin::CanRequest, a
+    /// same-origin check for these network URLs).
+    pub fn AddRedirect(&self, redirecting_url: &str, redirected_url: &str) {
+        self.redirect_count
+            .set(self.redirect_count.get().saturating_add(1));
+        if !weborigin::referrer_policy::IsSameOrigin(redirected_url, redirecting_url) {
+            self.has_cross_origin_redirect.set(true);
+        }
+    }
+    /// DocumentLoadTiming::RedirectCount.
+    pub fn RedirectCount(&self) -> u16 {
+        self.redirect_count.get()
+    }
+    /// DocumentLoadTiming::HasCrossOriginRedirect.
+    pub fn HasCrossOriginRedirect(&self) -> bool {
+        self.has_cross_origin_redirect.get()
     }
     /// DocumentLoader.cc3908-3920; features.cc1934-1946.
     pub fn RemainingFontMaxBlockingTime(&self, now: Instant) -> Duration {

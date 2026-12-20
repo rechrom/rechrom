@@ -13,13 +13,25 @@ struct Operation {
 // cpp: xhr_transport/http_xml_http_request.cc:44-51
 impl XMLHttpRequestOperation for Operation {
     fn Poll(&mut self) -> io::Result<Option<XMLHttpResponseData>> {
-        Ok(self.request.Poll()?.map(|response| XMLHttpResponseData {
-            expected_content_length: response.expected_content_length,
-            headers: response.headers,
-            status: response.status,
-            final_url: response.final_url,
-            mime_type: response.mime_type,
-            body: response.body,
+        Ok(self.request.Poll()?.map(|response| {
+            // FetchManager::Loader's url_list_: the request URL, then each
+            // redirect's new URL (WillFollowRedirect, fetch_manager.cc:646,
+            // 694), handed to the response (:762).
+            let url_list = match response.redirects.first() {
+                Some(first) => std::iter::once(first.url_before_redirect.clone())
+                    .chain(response.redirects.iter().map(|redirect| redirect.new_url.clone()))
+                    .collect(),
+                None => vec![response.final_url.clone()],
+            };
+            XMLHttpResponseData {
+                expected_content_length: response.expected_content_length,
+                headers: response.headers,
+                status: response.status,
+                final_url: response.final_url,
+                url_list,
+                mime_type: response.mime_type,
+                body: response.body,
+            }
         }))
     }
     /// The HTTP request's completion wake (HTTPRequestOperation::
