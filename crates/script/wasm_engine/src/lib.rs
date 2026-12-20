@@ -378,6 +378,46 @@ pub struct WasmEngine {
     instances: RefCell<Vec<(Instance, Rc<Module>)>>,
 }
 
+/// The proposals V8 validates and runs by default at the pinned Chromium
+/// (M154; v8/src/wasm/wasm-feature-flags.h shipped features plus the
+/// finished proposals folded into the core spec), as far as wasmi
+/// implements them. Consumes no fuel.
+///
+/// V8 also ships exception handling (legacy `try`/`catch` and `exnref`
+/// `try_table`), threads (shared memories and atomics), GC with
+/// typed function references, JS string builtins and JSPI. wasmi 2.0.6
+/// implements none of them, so wasmparser rejects such modules and they
+/// fail with a CompileError (WebAssembly.validate returns false), as V8
+/// does for a proposal whose flag is off. Custom page sizes and wide
+/// arithmetic are wasmi proposals V8 does not ship: off.
+fn EngineConfig() -> wasmi::Config {
+    let mut config = wasmi::Config::default();
+    config
+        .wasm_mutable_global(true)
+        .wasm_sign_extension(true)
+        .wasm_saturating_float_to_int(true)
+        .wasm_multi_value(true)
+        .wasm_bulk_memory(true)
+        .wasm_reference_types(true)
+        // --experimental-wasm-tail-call, shipped in M112.
+        .wasm_tail_call(true)
+        // --experimental-wasm-extended-const, shipped in M114.
+        .wasm_extended_const(true)
+        // --experimental-wasm-multi-memory, shipped in M120.
+        .wasm_multi_memory(true)
+        // --experimental-wasm-memory64 (memory64 and table64), shipped in
+        // M133.
+        .wasm_memory64(true)
+        // Fixed-width SIMD (M91) and --experimental-wasm-relaxed-simd
+        // (M114).
+        .wasm_simd(true)
+        .wasm_relaxed_simd(true)
+        .wasm_custom_page_sizes(false)
+        .wasm_wide_arithmetic(false)
+        .consume_fuel(false);
+    config
+}
+
 impl Default for WasmEngine {
     fn default() -> Self {
         Self::new()
@@ -386,11 +426,7 @@ impl Default for WasmEngine {
 
 impl WasmEngine {
     pub fn new() -> Self {
-        // wasmi's default Config enables the proposals V8 ships by default
-        // (mutable globals, sign extension, saturating conversions,
-        // multi-value, bulk memory, reference types, tail calls, extended
-        // constants, SIMD) and consumes no fuel.
-        let engine = wasmi::Engine::default();
+        let engine = wasmi::Engine::new(&EngineConfig());
         let shared = Rc::new(Shared {
             host: RefCell::new(None),
             active: RefCell::new(Vec::new()),
@@ -659,10 +695,19 @@ impl WasmEngine {
     // --- Memories (WasmMemoryObject) --------------------------------------
 
     /// new WebAssembly.Memory (wasm-js.cc WebAssemblyMemoryImpl ->
-    /// WasmMemoryObject::New), sizes in 64 KiB pages.
-    pub fn NewMemory(&self, initial: u32, maximum: Option<u32>) -> Result<MemoryHandle, String> {
+    /// WasmMemoryObject::New), sizes in 64 KiB pages; `memory64` for the
+    /// descriptor's `address: "i64"` (AddressType::kI64).
+    pub fn NewMemory(
+        &self,
+        initial: u64,
+        maximum: Option<u64>,
+        memory64: bool,
+    ) -> Result<MemoryHandle, String> {
+        let mut builder = MemoryType::builder();
+        builder.memory64(memory64).min(initial).max(maximum);
+        let ty = builder.build().map_err(|error| error.to_string())?;
         let memory = self
-            .with_ctx(|mut ctx| Memory::new(&mut ctx, MemoryType::new(initial, maximum)))
+            .with_ctx(|mut ctx| Memory::new(&mut ctx, ty))
             .map_err(|error| error.to_string())?;
         Ok(MemoryHandle(self.shared.memories.borrow_mut().intern(memory)))
     }
@@ -672,10 +717,17 @@ impl WasmEngine {
     }
 
     /// WasmMemoryObject::Grow: the previous size in pages.
-    pub fn MemoryGrow(&self, handle: MemoryHandle, delta: u32) -> Result<u64, String> {
+    pub fn MemoryGrow(&self, handle: MemoryHandle, delta: u64) -> Result<u64, String> {
         let memory = self.memory(handle).ok_or("invalid memory")?;
-        self.with_ctx(|mut ctx| memory.grow(&mut ctx, u64::from(delta)))
+        self.with_ctx(|mut ctx| memory.grow(&mut ctx, delta))
             .map_err(|error| error.to_string())
+    }
+
+    /// Whether the memory is a memory64 (WasmMemoryObject::address_type()
+    /// is kI64).
+    pub fn MemoryIs64(&self, handle: MemoryHandle) -> Option<bool> {
+        let memory = self.memory(handle)?;
+        Some(self.with_ctx(|ctx| memory.ty(ctx.as_context()).is_64()))
     }
 
     /// The linear memory's current bytes (its backing store's base and
@@ -699,12 +751,14 @@ impl WasmEngine {
     // --- Tables (WasmTableObject) -----------------------------------------
 
     /// new WebAssembly.Table (wasm-js.cc WebAssemblyTableImpl ->
-    /// WasmTableObject::New) with every element `init`.
+    /// WasmTableObject::New) with every element `init`; `table64` for the
+    /// descriptor's `address: "i64"`.
     pub fn NewTable(
         &self,
         element: WasmValType,
-        initial: u32,
-        maximum: Option<u32>,
+        initial: u64,
+        maximum: Option<u64>,
+        table64: bool,
         init: WasmValue,
     ) -> Result<TableHandle, String> {
         let ref_type = match element {
@@ -712,10 +766,16 @@ impl WasmEngine {
             WasmValType::ExternRef => RefType::Extern,
             _ => return Err("table element type must be a reference type".to_owned()),
         };
+        let ty = if table64 {
+            TableType::new64(ref_type, initial, maximum)
+        } else {
+            let narrow = |size: u64| u32::try_from(size).map_err(|_| "table size out of range".to_owned());
+            TableType::new(ref_type, narrow(initial)?, maximum.map(narrow).transpose()?)
+        };
         let shared = self.shared.clone();
         let table = self.with_ctx(|mut ctx| {
             let init = to_ref(&shared, &mut ctx, &init, element)?;
-            Table::new(&mut ctx, TableType::new(ref_type, initial, maximum), init)
+            Table::new(&mut ctx, ty, init)
                 .map_err(|error| error.to_string())
         })?;
         Ok(TableHandle(self.shared.tables.borrow_mut().intern(table)))
@@ -736,6 +796,13 @@ impl WasmEngine {
                 ty.maximum(),
             )
         }))
+    }
+
+    /// Whether the table is a table64 (WasmTableObject::address_type() is
+    /// kI64).
+    pub fn TableIs64(&self, handle: TableHandle) -> Option<bool> {
+        let table = self.table(handle)?;
+        Some(self.with_ctx(|ctx| table.ty(ctx.as_context()).is_64()))
     }
 
     /// WasmTableObject::Get; `None` when `index` is out of bounds.

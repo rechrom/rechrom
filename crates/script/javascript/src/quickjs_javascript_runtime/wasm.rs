@@ -186,8 +186,10 @@ enum Op {
     InstanceExports,
     MemoryNew,
     MemoryBuffer,
+    MemoryIs64,
     MemoryGrow,
     TableNew,
+    TableIs64,
     TableLength,
     TableGet,
     TableSet,
@@ -206,10 +208,12 @@ const OPERATIONS: &[(&str, Op, u32)] = &[
     ("customSections", Op::CustomSections, 2),
     ("instantiate", Op::Instantiate, 3),
     ("instanceExports", Op::InstanceExports, 1),
-    ("memoryNew", Op::MemoryNew, 2),
+    ("memoryNew", Op::MemoryNew, 3),
     ("memoryBuffer", Op::MemoryBuffer, 1),
+    ("memoryIs64", Op::MemoryIs64, 1),
     ("memoryGrow", Op::MemoryGrow, 2),
-    ("tableNew", Op::TableNew, 5),
+    ("tableNew", Op::TableNew, 6),
+    ("tableIs64", Op::TableIs64, 1),
     ("tableLength", Op::TableLength, 1),
     ("tableGet", Op::TableGet, 2),
     ("tableSet", Op::TableSet, 4),
@@ -242,6 +246,27 @@ fn array(ctx: &mut Context, values: Vec<Value>) -> JsResult<Value> {
         );
     }
     Ok(Value::Object(array))
+}
+
+/// An address or size `wasm.js` already range-checked: a Number for an
+/// `i32` address type, a BigInt for `i64` (the memory64 JS API's
+/// AddressValue).
+fn address(ctx: &mut Context, value: &Value) -> JsResult<u64> {
+    if ctx.is_bigint(value) {
+        Ok(ctx.to_bigint64(value)? as u64)
+    } else {
+        Ok(ctx.to_number(value)? as u64)
+    }
+}
+
+/// ToJSValue of an AddressValue: a BigInt for an `i64` address type, a
+/// Number otherwise (wasm-js.cc AddressValueFromUnsigned).
+fn address_value(ctx: &mut Context, value: u64, is64: bool) -> JsResult<Value> {
+    if is64 {
+        ctx.new_bigint64(value as i64)
+    } else {
+        Ok(Value::number(value as f64))
+    }
 }
 
 fn element(ctx: &mut Context, list: &Value, index: u32) -> JsResult<Value> {
@@ -628,6 +653,13 @@ impl WasmRealm {
             .get(import as usize)
             .cloned()
             .unwrap_or(Value::Undefined);
+        // The wasm-to-js wrapper of a v128 signature throws without calling
+        // (V8 compiles kJSFunctionTypeMismatch wrappers for such imports).
+        if args.iter().any(|value| matches!(value, WasmValue::V128))
+            || results.contains(&WasmValType::V128)
+        {
+            return Err(ctx.type_error(TYPE_INCOMPATIBLE));
+        }
         let mut js_args = Vec::with_capacity(args.len());
         for arg in args {
             js_args.push(self.to_js(ctx, arg)?);
@@ -679,6 +711,12 @@ impl HostCallable for ExportedFunction {
             .engine()
             .FuncType(self.func)
             .ok_or_else(|| ctx.type_error("invalid WebAssembly function"))?;
+        // The js-to-wasm wrapper of a signature with v128 throws before
+        // the call (wasm::IsJSCompatibleSignature; SIMD values have no JS
+        // representation).
+        if ty.params.iter().chain(ty.results.iter()).any(|t| *t == WasmValType::V128) {
+            return Err(ctx.type_error(TYPE_INCOMPATIBLE));
+        }
         let mut values = Vec::with_capacity(ty.params.len());
         for (index, param) in ty.params.iter().enumerate() {
             let arg = args.get(index).cloned().unwrap_or(Value::Undefined);
@@ -789,25 +827,31 @@ impl HostCallable for Service {
                 array(ctx, out)
             }
             Op::MemoryNew => {
-                let initial = ctx.to_number(&arg(0))? as u32;
+                let initial = address(ctx, &arg(0))?;
                 let maximum = match arg(1) {
                     Value::Undefined => None,
-                    value => Some(ctx.to_number(&value)? as u32),
+                    value => Some(address(ctx, &value)?),
                 };
-                match engine.NewMemory(initial, maximum) {
+                let memory64 = arg(2).to_boolean();
+                match engine.NewMemory(initial, maximum, memory64) {
                     Ok(memory) => Ok(Value::Int(memory.0 as i32)),
                     Err(_) => Err(ctx.range_error("WebAssembly.Memory(): could not allocate memory")),
                 }
             }
             Op::MemoryBuffer => realm.memory_buffer(ctx, MemoryHandle(handle(&arg(0)))),
+            Op::MemoryIs64 => engine
+                .MemoryIs64(MemoryHandle(handle(&arg(0))))
+                .map(Value::Bool)
+                .ok_or_else(|| ctx.type_error("invalid WebAssembly.Memory")),
             Op::MemoryGrow => {
                 let memory = MemoryHandle(handle(&arg(0)));
-                let delta = ctx.to_number(&arg(1))? as u32;
+                let delta = address(ctx, &arg(1))?;
+                let memory64 = engine.MemoryIs64(memory).unwrap_or(false);
                 match engine.MemoryGrow(memory, delta) {
                     Ok(previous) => {
                         // "refresh the memory buffer" also for delta 0.
                         realm.detach_buffer(ctx, memory);
-                        Ok(Value::number(previous as f64))
+                        address_value(ctx, previous, memory64)
                     }
                     Err(_) => {
                         Err(ctx.range_error("WebAssembly.Memory.grow(): Maximum memory size exceeded"))
@@ -816,26 +860,32 @@ impl HostCallable for Service {
             }
             Op::TableNew => {
                 let ty = value_type(ctx, &arg(0))?;
-                let initial = ctx.to_number(&arg(1))? as u32;
+                let initial = address(ctx, &arg(1))?;
                 let maximum = match arg(2) {
                     Value::Undefined => None,
-                    value => Some(ctx.to_number(&value)? as u32),
+                    value => Some(address(ctx, &value)?),
                 };
                 let init = realm.reference_or_default(ctx, &arg(3), &arg(4), ty)?;
-                match engine.NewTable(ty, initial, maximum, init) {
+                let table64 = arg(5).to_boolean();
+                match engine.NewTable(ty, initial, maximum, table64, init) {
                     Ok(table) => Ok(Value::Int(table.0 as i32)),
                     Err(_) => Err(ctx.range_error("WebAssembly.Table(): could not allocate table")),
                 }
             }
+            Op::TableIs64 => engine
+                .TableIs64(TableHandle(handle(&arg(0))))
+                .map(Value::Bool)
+                .ok_or_else(|| ctx.type_error("invalid WebAssembly.Table")),
             Op::TableLength => {
+                let table = TableHandle(handle(&arg(0)));
                 let (_, length, _) = engine
-                    .TableType(TableHandle(handle(&arg(0))))
+                    .TableType(table)
                     .ok_or_else(|| ctx.type_error("invalid WebAssembly.Table"))?;
-                Ok(Value::number(length as f64))
+                address_value(ctx, length, engine.TableIs64(table).unwrap_or(false))
             }
             Op::TableGet => {
                 let table = TableHandle(handle(&arg(0)));
-                let index = ctx.to_number(&arg(1))? as u64;
+                let index = address(ctx, &arg(1))?;
                 match engine.TableGet(table, index) {
                     Some(value) => realm.to_js(ctx, &value),
                     None => Err(table_range_error(ctx, engine, table, "get", index)),
@@ -843,7 +893,7 @@ impl HostCallable for Service {
             }
             Op::TableSet => {
                 let table = TableHandle(handle(&arg(0)));
-                let index = ctx.to_number(&arg(1))? as u64;
+                let index = address(ctx, &arg(1))?;
                 let (ty, length, _) = engine
                     .TableType(table)
                     .ok_or_else(|| ctx.type_error("invalid WebAssembly.Table"))?;
@@ -858,13 +908,14 @@ impl HostCallable for Service {
             }
             Op::TableGrow => {
                 let table = TableHandle(handle(&arg(0)));
-                let delta = ctx.to_number(&arg(1))? as u64;
+                let delta = address(ctx, &arg(1))?;
                 let (ty, _, _) = engine
                     .TableType(table)
                     .ok_or_else(|| ctx.type_error("invalid WebAssembly.Table"))?;
                 let init = realm.reference_or_default(ctx, &arg(2), &arg(3), ty)?;
+                let table64 = engine.TableIs64(table).unwrap_or(false);
                 match engine.TableGrow(table, delta, init) {
-                    Ok(previous) => Ok(Value::number(previous as f64)),
+                    Ok(previous) => address_value(ctx, previous, table64),
                     Err(_) => Err(ctx.range_error(&format!(
                         "WebAssembly.Table.grow(): failed to grow table by {delta}"
                     ))),

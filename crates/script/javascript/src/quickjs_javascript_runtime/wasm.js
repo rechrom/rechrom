@@ -23,6 +23,7 @@
   const StringCtor = String;
   const NumberCtor = Number;
   const MathTrunc = Math.trunc;
+  const BigIntAsIntN = BigInt.asIntN;
 
   const hidden = (object, name, value) =>
     defineProperty(object, name, {value, writable: true, enumerable: false, configurable: true});
@@ -209,17 +210,43 @@
       throw new TypeErrorCtor(`${api}: ${what} must be in the unsigned long range`);
     return integer;
   };
-  const descriptorProperty = (descriptor, name, api, upper, required) => {
+  const descriptorProperty = (descriptor, name, api, upper, required, is64) => {
     const value = descriptor[name];
     if (value === undefined) {
       if (required) throw new TypeErrorCtor(`${api}: Property '${name}' is required`);
       return undefined;
     }
-    const integer = enforceRange(value, api, `Property '${name}'`);
+    const integer = enforceAddress(value, is64, api, `Property '${name}'`);
     if (integer > upper)
       throw new RangeErrorCtor(`${api}: Property '${name}': value ${integer} is above the upper bound ${upper}`);
     return integer;
   };
+  // memory64 JS API: the descriptor's `address` ('i32' or 'i64';
+  // wasm-js.cc GetAddressType). Returns whether it is i64.
+  const addressIs64 = (descriptor, api) => {
+    const value = descriptor.address;
+    if (value === undefined) return false;
+    const name = StringCtor(value);
+    if (name === 'i32') return false;
+    if (name === 'i64') return true;
+    throw new TypeErrorCtor(`${api}: Descriptor property 'address' must be 'i32' or 'i64'`);
+  };
+  // [EnforceRange] unsigned long long over ToBigInt, for an i64 address
+  // type's AddressValue (wasm-js.cc EnforceBigIntRange / AddressValueToU64).
+  const enforceBigIntRange = (value, api, what) => {
+    let big;
+    if (typeof value === 'bigint') big = value;
+    else if (typeof value === 'number')
+      throw new TypeErrorCtor(`${api}: ${what} must be convertible to a BigInt`);
+    // ToBigInt for strings, booleans and objects (asIntN applies ToBigInt;
+    // the width keeps every in-range value).
+    else big = BigIntAsIntN(128, value);
+    if (big < 0n || big > 0xFFFFFFFFFFFFFFFFn)
+      throw new TypeErrorCtor(`${api}: ${what} must be in u64 range`);
+    return big;
+  };
+  const enforceAddress = (value, is64, api, what) =>
+    is64 ? enforceBigIntRange(value, api, what) : enforceRange(value, api, what);
   const referenceType = (value, api, property) => {
     const name = StringCtor(value);
     if (name === 'anyfunc' || name === 'funcref') return 'funcref';
@@ -227,8 +254,10 @@
     throw new TypeErrorCtor(`${api}: Descriptor property '${property}' must be a WebAssembly reference type`);
   };
 
-  // kV8MaxWasmMemory32Pages and kV8MaxWasmTableInitEntries (wasm-limits.h).
+  // kV8MaxWasmMemory32Pages, kV8MaxWasmMemory64Pages (16 GiB on 64-bit
+  // hosts) and kV8MaxWasmTableInitEntries (wasm-limits.h).
   const MAX_MEMORY_PAGES = 65536;
+  const MAX_MEMORY64_PAGES = 262144;
   const MAX_TABLE_SIZE = 10000000;
 
   class Module {
@@ -282,8 +311,10 @@
     constructor(descriptor) {
       const api = 'WebAssembly.Memory()';
       if (!isObject(descriptor)) throw new TypeErrorCtor(`${api}: Argument 0 must be a memory descriptor`);
-      const initial = descriptorProperty(descriptor, 'initial', api, MAX_MEMORY_PAGES, true);
-      const maximum = descriptorProperty(descriptor, 'maximum', api, MAX_MEMORY_PAGES, false);
+      const is64 = addressIs64(descriptor, api);
+      const upper = is64 ? MAX_MEMORY64_PAGES : MAX_MEMORY_PAGES;
+      const initial = descriptorProperty(descriptor, 'initial', api, upper, true, is64);
+      const maximum = descriptorProperty(descriptor, 'maximum', api, upper, false, is64);
       if (maximum !== undefined && maximum < initial)
         throw new RangeErrorCtor(`${api}: Property 'maximum': value ${maximum} is below the lower bound ${initial}`);
       if (descriptor.shared) {
@@ -293,7 +324,7 @@
         // not run.
         throw new TypeErrorCtor(`${api}: shared WebAssembly.Memory is not supported`);
       }
-      const handle = native.memoryNew(initial, maximum);
+      const handle = native.memoryNew(initial, maximum, is64);
       memories.set(this, handle);
       memoryObjects.set(handle, this);
     }
@@ -303,7 +334,7 @@
     grow(delta) {
       const api = 'WebAssembly.Memory.grow()';
       const handle = memoryHandle(this, api);
-      return native.memoryGrow(handle, enforceRange(delta, api, 'Argument 0'));
+      return native.memoryGrow(handle, enforceAddress(delta, native.memoryIs64(handle), api, 'Argument 0'));
     }
   }
   tag(Memory.prototype, 'WebAssembly.Memory');
@@ -319,11 +350,12 @@
       const api = 'WebAssembly.Table()';
       if (!isObject(descriptor)) throw new TypeErrorCtor(`${api}: Argument 0 must be a table descriptor`);
       const element = referenceType(descriptor.element, api, 'element');
-      const initial = descriptorProperty(descriptor, 'initial', api, MAX_TABLE_SIZE, true);
-      const maximum = descriptorProperty(descriptor, 'maximum', api, 0xFFFFFFFF, false);
+      const is64 = addressIs64(descriptor, api);
+      const initial = descriptorProperty(descriptor, 'initial', api, MAX_TABLE_SIZE, true, is64);
+      const maximum = descriptorProperty(descriptor, 'maximum', api, is64 ? 0xFFFFFFFFFFFFFFFFn : 0xFFFFFFFF, false, is64);
       if (maximum !== undefined && maximum < initial)
         throw new RangeErrorCtor(`${api}: Property 'maximum': value ${maximum} is below the lower bound ${initial}`);
-      const handle = native.tableNew(element, initial, maximum, value !== undefined, value);
+      const handle = native.tableNew(element, initial, maximum, value !== undefined, value, is64);
       tables.set(this, handle);
       tableObjects.set(handle, this);
     }
@@ -334,19 +366,19 @@
       const value = arguments[1];
       const api = 'WebAssembly.Table.grow()';
       const handle = tableHandle(this, api);
-      return native.tableGrow(handle, enforceRange(delta, api, 'Argument 0'), value !== undefined, value);
+      return native.tableGrow(handle, enforceAddress(delta, native.tableIs64(handle), api, 'Argument 0'), value !== undefined, value);
     }
     get(index) {
       const api = 'WebAssembly.Table.get()';
       const handle = tableHandle(this, api);
-      return native.tableGet(handle, enforceRange(index, api, 'Argument 0'));
+      return native.tableGet(handle, enforceAddress(index, native.tableIs64(handle), api, 'Argument 0'));
     }
     set(index) {
       const value = arguments[1];
       const api = 'WebAssembly.Table.set()';
       const handle = tableHandle(this, api);
       if (arguments.length < 1) throw new TypeErrorCtor(`${api}: Argument 0 is required`);
-      native.tableSet(handle, enforceRange(index, api, 'Argument 0'), value !== undefined, value);
+      native.tableSet(handle, enforceAddress(index, native.tableIs64(handle), api, 'Argument 0'), value !== undefined, value);
     }
   }
   tag(Table.prototype, 'WebAssembly.Table');

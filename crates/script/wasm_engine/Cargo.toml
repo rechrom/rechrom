@@ -6,10 +6,12 @@ description = "WebAssembly execution for the script runtime (V8 src/wasm's objec
 
 [dependencies]
 # Pure-Rust WebAssembly interpreter. No `wat` (the JS API accepts only the
-# binary format) and no `memory64` (not exposed by the WebAssembly JS API).
+# binary format). `simd` (fixed-width and relaxed SIMD) and `memory64`
+# compile in the proposals V8 ships enabled at the pinned Chromium (M154);
+# `WasmEngine::new` turns them on in the Config.
 # `portable-dispatch`: the loop-based executor. Without `auto-dispatch` or
 # this feature wasmi uses tail-call dispatch unconditionally, and this
 # Windows build does not get sibling calls, so every executed instruction
 # took a stack frame and a long-running module (git-scm.com's search
 # worker) overflowed the worker thread's stack.
-wasmi = { version = "2.0.6", default-features = false, features = ["std", "validate", "portable-dispatch"] }
+wasmi = { version = "2.0.6", default-features = false, features = ["std", "validate", "portable-dispatch", "simd", "memory64"] }
