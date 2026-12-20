@@ -58,6 +58,10 @@ impl PostedNetworkTasks {
     pub fn HasPosted(&self) -> bool {
         !self.ids.lock().expect("posted network tasks").is_empty()
     }
+    /// The number of posted networking tasks not yet taken (trace only).
+    fn Depth(&self) -> usize {
+        self.ids.lock().expect("posted network tasks").len()
+    }
     /// Block the calling thread until a task is posted or `deadline`
     /// passes (the bounded `RunFor` helper's idle wait; the sequence
     /// manager's ThreadController waits on its work-available event).
@@ -92,6 +96,9 @@ pub use binding::{
     XMLHttpRequest, XMLHttpRequestBinding, XMLHttpRequestUpload, XMLHttpResponseValue,
 };
 
+/// The next Window loader's trace identity (`XMLHttpRequestLoader::TraceId`).
+static NEXT_LOADER_TRACE_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
 /// The client a loader completion is delivered to.
 #[derive(Clone)]
 pub enum LoaderClient {
@@ -103,6 +110,18 @@ pub enum LoaderClient {
     /// A Navigator.sendBeacon keepalive POST (`beacon`, PingLoader::
     /// SendBeacon): nobody waits for its completion.
     Beacon,
+}
+
+impl LoaderClient {
+    /// The client kind as a trace field: 0 XMLHttpRequest, 1 fetch(), 2
+    /// beacon.
+    pub fn TraceKind(&self) -> f64 {
+        match self {
+            Self::XMLHttpRequest(_) => 0.0,
+            Self::Fetch => 1.0,
+            Self::Beacon => 2.0,
+        }
+    }
 }
 
 /// One asynchronous request of a native client: XMLHttpRequest's
@@ -126,6 +145,9 @@ struct NativeJob {
 /// `XMLHttpRequest::DidFinishLoading`, `DidFail` or `DidTimeout`, or the
 /// fetch() promise's settlement.
 pub struct NativeCompletion {
+    /// The trace identity of the Window loader that delivered it
+    /// (`XMLHttpRequestLoader::TraceId`).
+    pub window: u64,
     pub client: LoaderClient,
     pub id: u64,
     pub started: Instant,
@@ -146,6 +168,8 @@ pub struct XMLHttpRequestLoader {
     posted: Arc<PostedNetworkTasks>,
     /// The document thread's wake each transport wake also calls.
     document_wake: DocumentThreadWake,
+    /// This Window loader's identity in the "fetch" trace instants.
+    trace_id: u64,
 }
 impl XMLHttpRequestLoader {
     pub fn new(transport: Box<dyn XMLHttpRequestTransport>) -> Self {
@@ -155,7 +179,13 @@ impl XMLHttpRequestLoader {
             native_jobs: Vec::new(),
             posted: Arc::default(),
             document_wake: Rc::default(),
+            trace_id: NEXT_LOADER_TRACE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         }
+    }
+    /// This Window loader's identity in the "fetch" trace instants (the
+    /// `window` field; one loader per Window).
+    pub fn TraceId(&self) -> u64 {
+        self.trace_id
     }
     /// The Page's document thread wake (shared by its Windows).
     pub fn BindDocumentThreadWake(&mut self, wake: DocumentThreadWake) {
@@ -175,8 +205,23 @@ impl XMLHttpRequestLoader {
     fn PostTaskCallback(&self, id: u64) -> URLWakeCallback {
         let posted = self.posted.clone();
         let wake = self.document_wake.borrow().clone();
+        let window = self.trace_id;
         Arc::new(move || {
             posted.Post(id);
+            // The transport's URLLoaderClient message reached the Window's
+            // kNetworking queue (network thread).
+            if browser_tracing::enabled() {
+                browser_tracing::instant(
+                    "fetch",
+                    "NativeRequestPosted",
+                    &[
+                        ("window", window as f64),
+                        ("request", id as f64),
+                        ("posted_depth", posted.Depth() as f64),
+                        ("document_wake", wake.is_some() as u8 as f64),
+                    ],
+                );
+            }
             if let Some(wake) = &wake {
                 wake();
             }
@@ -190,6 +235,15 @@ impl XMLHttpRequestLoader {
     }
     /// Execution context teardown.
     pub fn Clear(&mut self) {
+        browser_tracing::instant(
+            "fetch",
+            "NativeLoaderCleared",
+            &[
+                ("window", self.trace_id as f64),
+                ("in_flight", self.native_jobs.len() as f64),
+                ("posted_depth", self.posted.Depth() as f64),
+            ],
+        );
         self.native_jobs.clear();
         // The stopped requests' posted tasks are dropped with them.
         while self.posted.Pop().is_some() {}
@@ -256,8 +310,27 @@ impl XMLHttpRequestLoader {
         }
         // A result the start already has (or a failed start) is delivered
         // by a networking task too, never synchronously from send().
-        if job.response.is_some() || !job.error.is_empty() {
+        let ready_at_start = job.response.is_some() || !job.error.is_empty();
+        if ready_at_start {
             self.posted.Post(id);
+        }
+        if browser_tracing::enabled() {
+            // The request was handed to the transport (its HTTP admission and
+            // transfer are the "network" category's HTTPRequest* events).
+            browser_tracing::instant_with_text(
+                "fetch",
+                "NativeRequestSentToTransport",
+                &request.url,
+                &[
+                    ("window", self.trace_id as f64),
+                    ("request", id as f64),
+                    ("client", job.client.TraceKind()),
+                    ("start_failed", (job.operation.is_none()) as u8 as f64),
+                    ("ready_at_start", ready_at_start as u8 as f64),
+                    ("in_flight", (self.native_jobs.len() + 1) as f64),
+                    ("posted_depth", self.posted.Depth() as f64),
+                ],
+            );
         }
         self.native_jobs.push(job);
         id
@@ -304,7 +377,18 @@ impl XMLHttpRequestLoader {
     /// ThreadableLoader::Cancel / FetchManager::Loader::Abort of native
     /// loader `id`.
     pub fn CancelNative(&mut self, id: u64) {
+        let before = self.native_jobs.len();
         self.native_jobs.retain(|job| job.id != id);
+        browser_tracing::instant(
+            "fetch",
+            "NativeRequestCancelled",
+            &[
+                ("window", self.trace_id as f64),
+                ("request", id as f64),
+                ("released", (before != self.native_jobs.len()) as u8 as f64),
+                ("in_flight", self.native_jobs.len() as f64),
+            ],
+        );
     }
     /// The earliest timeout of an in-flight native request, for the Window's
     /// wake-up (the ThreadableLoader timeout timer).
@@ -326,6 +410,11 @@ impl XMLHttpRequestLoader {
         while let Some(id) = self.posted.Pop() {
             // A cancelled or already delivered request ignores its post.
             let Some(index) = self.native_jobs.iter().position(|job| job.id == id) else {
+                browser_tracing::instant(
+                    "fetch",
+                    "NativeRequestPostIgnored",
+                    &[("window", self.trace_id as f64), ("request", id as f64)],
+                );
                 continue;
             };
             let job = &mut self.native_jobs[index];
@@ -345,6 +434,12 @@ impl XMLHttpRequestLoader {
             } else if !job.error.is_empty() {
                 NativeResult::Failed(std::mem::take(&mut job.error))
             } else {
+                // Response headers alone: the request stays in flight.
+                browser_tracing::instant(
+                    "fetch",
+                    "NativeResponseHeadersReceived",
+                    &[("window", self.trace_id as f64), ("request", id as f64)],
+                );
                 continue;
             };
             return Some(self.TakeJob(index, result));
@@ -359,7 +454,31 @@ impl XMLHttpRequestLoader {
     }
     fn TakeJob(&mut self, index: usize, result: NativeResult) -> NativeCompletion {
         let job = self.native_jobs.remove(index);
+        if browser_tracing::enabled() {
+            // The networking task took the completion; the request's slot in
+            // this loader (and its transport operation) is released here.
+            let (outcome, status) = match &result {
+                NativeResult::Finished(response) => (0.0, response.status as f64),
+                NativeResult::Failed(_) => (1.0, 0.0),
+                NativeResult::TimedOut => (2.0, 0.0),
+            };
+            browser_tracing::instant(
+                "fetch",
+                "NativeRequestDelivered",
+                &[
+                    ("window", self.trace_id as f64),
+                    ("request", job.id as f64),
+                    ("client", job.client.TraceKind()),
+                    ("outcome", outcome),
+                    ("status", status),
+                    ("age_ms", job.started.elapsed().as_secs_f64() * 1000.0),
+                    ("in_flight", self.native_jobs.len() as f64),
+                    ("posted_depth", self.posted.Depth() as f64),
+                ],
+            );
+        }
         NativeCompletion {
+            window: self.trace_id,
             client: job.client,
             id: job.id,
             started: job.started,

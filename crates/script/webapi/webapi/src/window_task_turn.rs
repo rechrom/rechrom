@@ -283,8 +283,14 @@ impl WindowJavaScriptBindings {
                         };
                         let start = timing.MonotonicTimeToDOMHighResTimeStamp(completion.started);
                         let end = timing.MonotonicTimeToDOMHighResTimeStamp(Instant::now());
+                        let trace_fields = [
+                            ("window", completion.window as f64),
+                            ("request", completion.id as f64),
+                            ("client", completion.client.TraceKind()),
+                        ];
+                        browser_tracing::instant("fetch", "WindowNetworkTaskRun", &trace_fields);
                         let mut completion = Some(completion);
-                        match handler {
+                        let result = match handler {
                             Some(handler) => match runtime.WithHostRuntime(realm, &mut |runtime| {
                                 if let Some(completion) = completion.take() {
                                     handler(completion, start, end, runtime);
@@ -297,7 +303,17 @@ impl WindowJavaScriptBindings {
                                 },
                             },
                             None => JavaScriptResult::default(),
+                        };
+                        // A completion no client received (no handler bound,
+                        // or the realm refused the host runtime) is lost.
+                        if completion.is_some() {
+                            browser_tracing::instant(
+                                "fetch",
+                                "WindowNetworkTaskDropped",
+                                &trace_fields,
+                            );
                         }
+                        result
                     }
                     Task::Host(run) => {
                         match run {

@@ -5961,6 +5961,7 @@ dependencies = [
 name = "webapi_fetch"
 version = "0.0.1"
 dependencies = [
+ "browser_tracing",
  "dom",
  "dom_values",
  "encoding_rs",

@@ -163,6 +163,14 @@ impl Page {
                 };
                 // The main frame's module work gates its own Window's tasks.
                 if Rc::ptr_eq(&frame, &self.MainFrame()) && !run_host_tasks {
+                    // The main Window's task sources (its fetch() and
+                    // XMLHttpRequest networking task included) wait for a
+                    // later turn.
+                    browser_tracing::instant(
+                        "fetch",
+                        "MainWindowTaskTurnDeferred",
+                        &[("ran_popup_task", ran_popup_task as u8 as f64)],
+                    );
                     continue;
                 }
                 window.RunTaskTurn(milliseconds);

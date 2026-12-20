@@ -307,15 +307,23 @@ fn Native<T: Any>(store: &impl FetchBindingsHost, id: u64) -> Option<Rc<T>> {
     NativeFromValue::<T>(store, &HostValue::Object(HostObjectRef { id }))
 }
 
-fn Settle(runtime: &mut dyn JavaScriptHostRuntime, function: &JavaScriptFunction, value: HostValue) {
+/// Call a promise's resolving function; whether the call returned without
+/// throwing (the "fetch" trace's `settled` field).
+fn Settle(
+    runtime: &mut dyn JavaScriptHostRuntime,
+    function: &JavaScriptFunction,
+    value: HostValue,
+) -> bool {
     let result = runtime.CallValue(
         &HostValue::JavaScriptFunction(function.clone()),
         &HostValue::default(),
         &[value],
     );
+    let settled = result.thrown.is_none() && result.exception.is_none();
     if let Some(thrown) = result.thrown {
         runtime.ReportException(&thrown);
     }
+    settled
 }
 
 /// The thrown value of a failed call (an exception record becomes a new
@@ -550,6 +558,16 @@ pub trait WindowFetch: WindowFetchStore + Sized {
         *self.FetchState().fetch_request.borrow_mut() = Some(callback.clone());
     }
 
+    /// The Window's identity in the "fetch" trace instants (its loader's
+    /// `TraceId`; 0 before the loader is bound).
+    fn FetchTraceWindow(&self) -> f64 {
+        self.FetchState()
+            .xhr_loader
+            .get()
+            .and_then(|loader| loader.try_borrow().ok().map(|loader| loader.TraceId()))
+            .unwrap_or(0) as f64
+    }
+
     /// The Response wrapper of `response`.
     fn ResponseValue(&self, response: Rc<crate::response::Response>) -> HostValue {
         let id = self.EnsureObject(response.clone());
@@ -621,11 +639,22 @@ pub trait WindowFetch: WindowFetchStore + Sized {
             value: capability.promise.clone(),
             ..Default::default()
         };
+        let window = self.FetchTraceWindow();
+        // `reason`: 1 context destroyed, 2 no Request, 3 aborted signal, 4
+        // StartFetch failed (blob: or body), 5 no loader.
+        let rejected_at_start = |reason: f64| {
+            browser_tracing::instant(
+                "fetch",
+                "FetchRejectedAtStart",
+                &[("window", window), ("reason", reason)],
+            );
+        };
         let type_error = |runtime: &mut dyn JavaScriptHostRuntime, message: &str| {
             let error = runtime.NewError(JavaScriptExceptionKind::kTypeError, message);
             Settle(runtime, &capability.reject, error);
         };
         if self.IsContextDestroyed() {
+            rejected_at_start(1.0);
             type_error(runtime, "The global scope is shutting down.");
             return promise;
         }
@@ -633,24 +662,46 @@ pub trait WindowFetch: WindowFetchStore + Sized {
             .first()
             .and_then(|value| NativeFromValue::<Request>(self, value));
         let Some(request) = request else {
+            rejected_at_start(2.0);
             type_error(runtime, "Failed to fetch");
             return promise;
         };
+        if browser_tracing::enabled() {
+            browser_tracing::instant_with_text(
+                "fetch",
+                "FetchRequestCreated",
+                request.url.as_str(),
+                &[
+                    ("window", window),
+                    ("pending_fetches", self.FetchState().fetches.borrow().len() as f64),
+                ],
+            );
+        }
         // FetchManager::Fetch: an aborted signal rejects with its reason.
         if let Err(reason) = request.signal.ThrowIfAborted() {
+            rejected_at_start(3.0);
             Settle(runtime, &capability.reject, host(&reason));
             return promise;
         }
         let referrer = self.DocumentURL();
         match global_fetch::StartFetch(self, &request, &referrer) {
-            Err(_) => type_error(runtime, "Failed to fetch"),
+            Err(_) => {
+                rejected_at_start(4.0);
+                type_error(runtime, "Failed to fetch")
+            }
             Ok(FetchStart::Response(response)) => {
                 let value = self.ResponseValue(response);
                 Settle(runtime, &capability.resolve, value);
+                browser_tracing::instant(
+                    "fetch",
+                    "FetchPromiseResolved",
+                    &[("window", window), ("request", 0.0), ("blob", 1.0)],
+                );
             }
             Ok(FetchStart::Network(data)) => {
                 let state = self.FetchState();
                 let Some(loader) = state.xhr_loader.get().cloned() else {
+                    rejected_at_start(5.0);
                     type_error(runtime, "Failed to fetch");
                     return promise;
                 };
@@ -667,6 +718,15 @@ pub trait WindowFetch: WindowFetchStore + Sized {
                         reject: capability.reject.clone(),
                         _abort: abort,
                     },
+                );
+                browser_tracing::instant(
+                    "fetch",
+                    "FetchQueued",
+                    &[
+                        ("window", window),
+                        ("request", id as f64),
+                        ("pending_fetches", state.fetches.borrow().len() as f64),
+                    ],
                 );
             }
         }
@@ -703,17 +763,46 @@ pub trait WindowFetch: WindowFetchStore + Sized {
     /// The Window's networking task delivers fetch() load `id`: resolve
     /// with the network Response, or reject with "Failed to fetch".
     fn CompleteFetch(&self, id: u64, result: NativeResult, runtime: &mut dyn JavaScriptHostRuntime) {
+        let window = self.FetchTraceWindow();
         let Some(pending) = self.FetchState().fetches.borrow_mut().remove(&id) else {
+            // No promise waits for this load (aborted, torn down, or a
+            // completion handed to another Window's store).
+            browser_tracing::instant(
+                "fetch",
+                "FetchCompletionUnmatched",
+                &[("window", window), ("request", id as f64)],
+            );
             return;
         };
+        let pending_fetches = self.FetchState().fetches.borrow().len() as f64;
         match result {
             NativeResult::Finished(response) => {
                 let value = self.ResponseValue(global_fetch::NetworkResponse(response));
-                Settle(runtime, &pending.resolve, value);
+                let settled = Settle(runtime, &pending.resolve, value);
+                browser_tracing::instant(
+                    "fetch",
+                    "FetchPromiseResolved",
+                    &[
+                        ("window", window),
+                        ("request", id as f64),
+                        ("settled", settled as u8 as f64),
+                        ("pending_fetches", pending_fetches),
+                    ],
+                );
             }
             NativeResult::Failed(_) | NativeResult::TimedOut => {
                 let error = runtime.NewError(JavaScriptExceptionKind::kTypeError, "Failed to fetch");
-                Settle(runtime, &pending.reject, error);
+                let settled = Settle(runtime, &pending.reject, error);
+                browser_tracing::instant(
+                    "fetch",
+                    "FetchPromiseRejected",
+                    &[
+                        ("window", window),
+                        ("request", id as f64),
+                        ("settled", settled as u8 as f64),
+                        ("pending_fetches", pending_fetches),
+                    ],
+                );
             }
         }
     }
@@ -730,7 +819,16 @@ pub trait WindowFetch: WindowFetchStore + Sized {
             if let Some(loader) = state.xhr_loader.get() {
                 loader.borrow_mut().CancelNative(id);
             }
-            Settle(runtime, &pending.reject, reason);
+            let settled = Settle(runtime, &pending.reject, reason);
+            browser_tracing::instant(
+                "fetch",
+                "FetchAborted",
+                &[
+                    ("window", self.FetchTraceWindow()),
+                    ("request", id as f64),
+                    ("settled", settled as u8 as f64),
+                ],
+            );
         }
     }
 
@@ -753,6 +851,11 @@ pub trait WindowFetch: WindowFetchStore + Sized {
     fn FetchContextDestroyed(&self) {
         let state = self.FetchState();
         let ids: Vec<u64> = state.fetches.borrow_mut().drain().map(|(id, _)| id).collect();
+        browser_tracing::instant(
+            "fetch",
+            "FetchContextDestroyed",
+            &[("window", self.FetchTraceWindow()), ("dropped", ids.len() as f64)],
+        );
         if let Some(loader) = state.xhr_loader.get() {
             for id in ids {
                 loader.borrow_mut().CancelNative(id);
@@ -785,7 +888,23 @@ pub trait WindowFetch: WindowFetchStore + Sized {
             return Some(self.ConstructFormData(args, runtime));
         }
         if interface == "Response" && operation == IDLOperation::Get && member == "body" {
+            browser_tracing::instant(
+                "fetch",
+                "FetchBodyStreamRead",
+                &[("window", self.FetchTraceWindow()), ("response", receiver as f64)],
+            );
             return Some(self.ResponseBody(receiver, runtime));
+        }
+        if interface == "Response"
+            && matches!(member, "text" | "json" | "arrayBuffer" | "blob" | "formData" | "bytes")
+        {
+            // Body::text() and friends consume the body (the response holds
+            // no loader slot: the load ended before the promise resolved).
+            browser_tracing::instant(
+                "fetch",
+                "FetchBodyConsumed",
+                &[("window", self.FetchTraceWindow()), ("response", receiver as f64)],
+            );
         }
         let json = self.ScriptJSON();
         let base_url = self.BaseURL();

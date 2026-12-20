@@ -1452,6 +1452,15 @@ async fn transfer(
 
 async fn execute(mut request: HTTPRequestData, state: Arc<State>) {
     'schedule: loop {
+        // The admission window this request waits on (the scheduler's
+        // ordinary class, which Normal-priority XHR and fetch() share).
+        state.trace.event(
+            "HTTPRequestAwaitingSlot",
+            &[(
+                "ordinary_available",
+                state.scheduler.slots.available_permits() as f64,
+            )],
+        );
         let slot = loop {
             let priority = match state.priority.load(Ordering::Acquire) {
                 2 => HTTPRequestPriority::VeryHigh,
