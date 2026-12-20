@@ -21,6 +21,8 @@ pub type HTTPWakeCallback = Arc<dyn Fn() + Send + Sync>;
 #[derive(Debug)]
 pub enum HTTPStreamEvent {
     Response {
+        /// The redirects followed before this response (RedirectInfo).
+        redirects: Vec<crate::http_transport::RedirectInfo>,
         status: i64,
         final_url: String,
         content_type: String,
@@ -275,6 +277,7 @@ async fn transfer(
     attempt: usize,
 ) -> Result<(), TransferError> {
     let ResponseStart {
+        redirects,
         send_start: _,
         expected_content_length: _,
         headers: _,
@@ -301,6 +304,7 @@ async fn transfer(
     send(
         tx,
         Ok(HTTPStreamEvent::Response {
+            redirects,
             status,
             final_url,
             content_type: mime_type,

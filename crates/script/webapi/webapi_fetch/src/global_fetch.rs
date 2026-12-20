@@ -95,10 +95,18 @@ pub fn NetworkResponse(response: XMLHttpResponseData) -> Rc<Response> {
     if !headers.Has("content-type") && !response.mime_type.is_empty() {
         headers.Append("Content-Type", &response.mime_type);
     }
+    // FetchResponseData's URL list (fetch_manager.cc:762): every URL the
+    // request was redirected through, so Response.redirected and
+    // Response.url read the chain (response.cc:477-493).
+    let url_list = if response.url_list.is_empty() {
+        vec![response.final_url]
+    } else {
+        response.url_list
+    };
     Response::FromNetwork(
         u16::try_from(response.status).unwrap_or(0),
         String::new(),
-        vec![response.final_url],
+        url_list,
         &headers,
         Arc::from(response.body),
     )

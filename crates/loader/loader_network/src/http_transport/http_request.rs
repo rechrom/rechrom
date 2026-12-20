@@ -93,9 +93,32 @@ pub enum HTTPRequestPriority {
     VeryHigh = 2,
 }
 
+/// One redirect the network service followed inside a request:
+/// net::RedirectInfo (net/url_request/redirect_info.h, computed by
+/// RedirectInfo::ComputeRedirectInfo) with the redirect response's request
+/// URL. A navigation's commit carries the chain (CommitNavigationParams::
+/// redirects, WebNavigationParams::RedirectInfo) and its DocumentLoader
+/// replays it in DocumentLoader::HandleRedirect (document_loader.cc:
+/// 1571-1608, 2147-2149); a fetch() response's URL list ends with each
+/// `new_url` (FetchManager::Loader's url_list_).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RedirectInfo {
+    /// The redirect response's status code (301, 302, 303, 307 or 308).
+    pub status_code: i64,
+    /// The redirect response's CurrentRequestUrl(): the URL redirected from.
+    pub url_before_redirect: String,
+    pub new_url: String,
+    /// RedirectInfo::new_method (redirect_info.cc ComputeMethod).
+    pub new_method: String,
+    /// RedirectInfo::new_referrer after the redirect's referrer policy.
+    pub new_referrer: String,
+}
+
 // cpp: http_transport/http_request.h:20-25
 #[derive(Clone, Debug, Default)]
 pub struct HTTPResponseData {
+    /// The redirects followed before this response, in order.
+    pub redirects: Vec<RedirectInfo>,
     pub send_start: Option<Instant>,
     pub response_end: Option<Instant>,
     pub expected_content_length: Option<u64>,
@@ -693,6 +716,9 @@ pub(crate) async fn fetch_response(
     // Whether the current hop's Cookie header came from the cookie store
     // (each hop's URLRequestHttpJob builds its own).
     let mut store_cookie_header = false;
+    // The redirects followed inside this request (URLLoader's
+    // OnReceiveRedirect chain), returned with the final response.
+    let mut redirect_chain: Vec<RedirectInfo> = Vec::new();
     for redirects in 0..=10 {
         if let Some(fetch) = &request.fetch {
             // FetchContext::CanRequest and KeepAliveURLLoader's retained
@@ -713,6 +739,12 @@ pub(crate) async fn fetch_response(
                     {
                         url = http_url(&upgraded)?;
                     }
+                }
+                // The followed redirect's URL is the one actually requested
+                // (ResourceRequest::SetUrl after the upgrade in
+                // ResourceLoader::WillFollowRedirect).
+                if let Some(last) = redirect_chain.last_mut() {
+                    last.new_url = url.to_string();
                 }
                 let verdict = fetch.policy.AllowRequest(&CSPRequest {
                     url: url.as_str(),
@@ -1108,6 +1140,13 @@ pub(crate) async fn fetch_response(
                     headers.remove(header::TRANSFER_ENCODING);
                     headers.remove(header::CONTENT_TYPE);
                 }
+                redirect_chain.push(RedirectInfo {
+                    status_code: i64::from(status.as_u16()),
+                    url_before_redirect: url.to_string(),
+                    new_url: next.to_string(),
+                    new_method: method.as_str().to_owned(),
+                    new_referrer: referrer.clone(),
+                });
                 url = next;
                 drop(response);
                 continue;
@@ -1188,6 +1227,7 @@ pub(crate) async fn fetch_response(
             .collect();
         let send_start = *send_start.0.lock().expect("send start poisoned");
         return Ok(ResponseStart {
+            redirects: redirect_chain,
             send_start,
             expected_content_length,
             headers,
@@ -1216,6 +1256,7 @@ pub(crate) async fn fetch_response(
 }
 
 pub(crate) struct ResponseStart {
+    pub(crate) redirects: Vec<RedirectInfo>,
     pub(crate) send_start: Option<Instant>,
     pub expected_content_length: Option<u64>,
     pub headers: Vec<(String, String)>,
@@ -1290,6 +1331,7 @@ async fn transfer_traced(
     response_state: Option<&State>,
 ) -> Result<HTTPResponseData, TransferError> {
     let ResponseStart {
+        redirects,
         send_start,
         expected_content_length,
         headers,
@@ -1371,6 +1413,7 @@ async fn transfer_traced(
         ],
     );
     Ok(HTTPResponseData {
+        redirects,
         send_start,
         response_end,
         expected_content_length,

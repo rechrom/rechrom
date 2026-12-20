@@ -134,14 +134,23 @@ impl loader::LocalFrameClient for LocalFrameClientImpl {
             // (PerformanceNavigation::type / redirectCount,
             // performance_navigation.cc:45-71; WindowPerformance::
             // CreateNavigationTimingInstance, window_performance.cc:
-            // 461-480): the committed navigation's facts. Rechrom's loader
-            // records no redirect chain (redirectCount 0).
+            // 461-480): the committed navigation's facts. The redirect count
+            // is the DocumentLoadTiming's, 0 after a cross-origin redirect
+            // (PerformanceNavigation::redirectCount; PerformanceNavigation-
+            // Timing::redirectCount without Timing-Allow-Origin exposure,
+            // performance_navigation_timing.cc:75-88,236-242).
+            let timing = loader.LoadTiming();
+            let redirect_count = if timing.HasCrossOriginRedirect() {
+                0
+            } else {
+                timing.RedirectCount()
+            };
             window
                 .performance_timing
                 .DidCommitNavigation(webapi::realm_global::WindowNavigationTiming {
                     url: url.to_owned(),
                     navigation_type: loader.NavigationType(),
-                    redirect_count: 0,
+                    redirect_count,
                     response_status: u16::try_from(loader.ResponseHTTPStatus()).unwrap_or(0),
                     content_type: loader.MimeType(),
                 });

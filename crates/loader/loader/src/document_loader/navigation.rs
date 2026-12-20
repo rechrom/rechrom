@@ -375,6 +375,25 @@ impl DocumentLoaderNavigationState {
             .find(|(key, _)| key.eq_ignore_ascii_case("Content-Type"))
             .map(|(_, value)| value.clone());
     }
+    /// DocumentLoader::HandleRedirect (document_loader.cc:1571-1608), run for
+    /// each of the navigation's redirects before commit
+    /// (StartLoadingInternal, cc:2147-2149): the loader's URL, HTTP method
+    /// (a changed method drops the body and its content type) and referrer
+    /// follow the redirect, and the load timing counts it.
+    /// Not translated: the Timing-Allow-Origin check list
+    /// (AppendToNavigationTimingAllowCheckList; Rechrom keeps the legacy
+    /// behaviour of never exposing cross-origin redirect timing).
+    pub(crate) fn HandleRedirect(&self, redirect: &loader_network::RedirectInfo) {
+        *self.url.borrow_mut() = redirect.new_url.clone();
+        if *self.http_method.borrow() != redirect.new_method {
+            *self.http_body.borrow_mut() = None;
+            *self.content_type.borrow_mut() = None;
+            *self.http_method.borrow_mut() = redirect.new_method.clone();
+        }
+        *self.referrer.borrow_mut() = redirect.new_referrer.clone();
+        self.LoadTiming()
+            .AddRedirect(&redirect.url_before_redirect, &redirect.new_url);
+    }
     /// DocumentLoader::GetReferrer (document_loader.h): the committed
     /// navigation's referrer, or the response's request referrer.
     pub(crate) fn Referrer(&self) -> String {

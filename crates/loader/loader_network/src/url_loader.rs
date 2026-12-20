@@ -100,6 +100,9 @@ pub struct URLResponse {
     pub send_start: Option<std::time::Instant>,
     pub response_end: Option<std::time::Instant>,
     pub expected_content_length: Option<u64>,
+    /// The redirects the loader followed before this response
+    /// (network::mojom::URLLoaderClient::OnReceiveRedirect, in order).
+    pub redirects: Vec<crate::RedirectInfo>,
     pub final_url: String,
     pub status_code: i64,
     pub mime_type: String,
@@ -128,6 +131,7 @@ impl Default for URLResponse {
             send_start: None,
             response_end: None,
             expected_content_length: None,
+            redirects: Vec::new(),
             final_url: String::new(),
             status_code: 0,
             mime_type: String::new(),

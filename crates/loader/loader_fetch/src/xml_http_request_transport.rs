@@ -17,6 +17,11 @@ pub struct XMLHttpResponseData {
     pub headers: Vec<(String, String)>,
     pub status: i64,
     pub final_url: String,
+    /// The response's URL list: the request URL and each followed
+    /// redirect's URL, the last being `final_url` (ResourceResponse /
+    /// FetchResponseData url_list, FetchManager::Loader's url_list_). Empty
+    /// when the transport reports no list; `final_url` alone then.
+    pub url_list: Vec<String>,
     pub mime_type: String,
     pub body: Vec<u8>,
 }

@@ -38,5 +38,5 @@ pub use crate::http_transport::{
     FetchKeepaliveRequestState, FetchMode, FetchOrigin, FetchRedirectMode, NetworkFetchOptions,
 };
 
-pub use crate::http_transport::IPAddressSpace;
+pub use crate::http_transport::{IPAddressSpace, RedirectInfo};
 pub use crate::http_transport::http_transport_options::{PRODUCT_MAJOR_VERSION, PRODUCT_VERSION};
