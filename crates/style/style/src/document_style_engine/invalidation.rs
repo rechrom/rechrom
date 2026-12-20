@@ -1432,7 +1432,7 @@ impl DocumentStyleEngine {
 
     // Kept for the retained-signature tests; InvalidateStyle sends every
     // candidate straight to recalc (see StyleEngine.InvalidateCandidates).
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(test)]
     pub(super) fn CandidateRequiresRecalc(
         &mut self,
         document: &Document,
