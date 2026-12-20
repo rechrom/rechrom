@@ -1715,12 +1715,21 @@ impl Page {
                     || (self.MainWindow().is_some()
                         && self.state.HasPendingScrollEvents())))
             || self.state.animation_begin_frame_requested.get()
+            // Every frame's Document schedules its own SVGImage animations
+            // (SVGImageChromeClient::ScheduleAnimation per image,
+            // svg_image_chrome_client.cc:102-125); BeginMainFrame samples them
+            // frame by frame.
             || self
                 .state
-                .MainFrame()
-                .CurrentDocument()
-                .and_then(|main| main.Resources())
-                .is_some_and(|resources| resources.HasAnimatedImages())
+                .FrameTree()
+                .FramesInTreeOrder()
+                .into_iter()
+                .any(|frame| {
+                    frame
+                        .CurrentDocument()
+                        .and_then(|doc| doc.Resources())
+                        .is_some_and(|resources| resources.HasAnimatedImages())
+                })
             || self
                 .MainWindow()
                 .is_some_and(|scripts| scripts.HasPendingAnimationFrames());

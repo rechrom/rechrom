@@ -87,6 +87,11 @@ pub struct ResourceFetcher {
     >,
     /// The FetchContext's resource timing slot (Context().AddResourceTiming).
     pub(crate) resource_timing: Rc<crate::resource_timing::ResourceTimingReporter>,
+    /// The SVGImages this Document's fetches created. The decode service is
+    /// shared with every Document of the Page (ForDocument); as each Blink
+    /// ResourceFetcher's ImageResourceContents own their own SVGImage, this
+    /// fetcher advances, reports and releases only these.
+    owned_document_images: RefCell<std::collections::BTreeSet<ImageId>>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -137,6 +142,7 @@ impl ResourceFetcher {
             raw_observer: RefCell::new(None),
             loads: RefCell::new(HashMap::new()),
             resource_timing: Rc::new(Default::default()),
+            owned_document_images: RefCell::new(std::collections::BTreeSet::new()),
         }
     }
 
@@ -167,6 +173,7 @@ impl ResourceFetcher {
             raw_observer: RefCell::new(None),
             loads: RefCell::new(HashMap::new()),
             resource_timing: Rc::new(Default::default()),
+            owned_document_images: RefCell::new(std::collections::BTreeSet::new()),
         }
     }
 
@@ -205,6 +212,7 @@ impl ResourceFetcher {
             raw_observer: RefCell::new(self.raw_observer.borrow().clone()),
             loads: RefCell::new(HashMap::new()),
             resource_timing: Rc::new(Default::default()),
+            owned_document_images: RefCell::new(std::collections::BTreeSet::new()),
         })
     }
 
@@ -509,9 +517,40 @@ impl ResourceFetcher {
         if !self.active.get() {
             return Err(io::Error::other("resource engine is cancelled"));
         }
-        Ok(self
+        let resource_id = self.AllocateImageId()?;
+        let job = self
             .decode
-            .BeginImageDecode(self.AllocateImageId()?, bytes, mime_type, container))
+            .BeginImageDecode(resource_id, bytes, mime_type, container);
+        // SVG decodes synchronously on the owner (the document image path
+        // never enters the executor), so a created SVGImage is known here.
+        self.NoteDocumentImage(resource_id);
+        Ok(job)
+    }
+
+    fn NoteDocumentImage(&self, resource_id: ImageId) {
+        if self.decode.HasDocumentImage(resource_id) {
+            self.owned_document_images.borrow_mut().insert(resource_id);
+        }
+    }
+
+    /// Whether this Document's fetches created the live SVGImage
+    /// `resource_id` (ImageResourceContent::HasImage for an SVG resource).
+    pub fn HasDocumentImage(&self, resource_id: ImageId) -> bool {
+        self.owned_document_images.borrow().contains(&resource_id)
+            && self.decode.HasDocumentImage(resource_id)
+    }
+
+    /// ImageResourceContent::ClearImage for one of this Document's SVGImages
+    /// whose content was never committed (image_resource_content.cc:414-420).
+    pub fn ReleaseDocumentImage(&self, resource_id: ImageId) {
+        if self.owned_document_images.borrow_mut().remove(&resource_id) {
+            self.decode.ReleaseDocumentImages([resource_id]);
+        }
+    }
+
+    fn ReleaseOwnedDocumentImages(&self) {
+        let owned = std::mem::take(&mut *self.owned_document_images.borrow_mut());
+        self.decode.ReleaseDocumentImages(owned);
     }
 
     pub fn BeginVideoFrameDecode(
@@ -537,8 +576,11 @@ impl ResourceFetcher {
             return Err(io::Error::other("resource engine is cancelled"));
         }
         let resource_id = self.AllocateImageId()?;
-        self.decode
-            .DecodeImage(resource_id, bytes, mime_type, container)
+        let decoded = self
+            .decode
+            .DecodeImage(resource_id, bytes, mime_type, container);
+        self.NoteDocumentImage(resource_id);
+        decoded
     }
 
     /// Image::LoadPlatformResource, using the same concrete bitmap decoder and
@@ -602,7 +644,12 @@ impl ResourceFetcher {
     }
 
     pub fn HasAnimatedImages(&self) -> bool {
-        self.active.get() && self.decode.HasPendingBeginFrame()
+        let owned = self.owned_document_images.borrow();
+        self.active.get()
+            && !owned.is_empty()
+            && self
+                .decode
+                .HasPendingBeginFrameFor(&|resource_id| owned.contains(&resource_id))
     }
     pub fn ImageBitmapProvider(
         &self,
@@ -619,8 +666,18 @@ impl ResourceFetcher {
         if !self.active.get() {
             return Err(io::Error::other("resource engine is cancelled"));
         }
-        self.decode
-            .AdvanceTimelines(frame_time, begin_frame_sequence)
+        // Only this Document's SVGImages: the decode service is shared with
+        // the Page's other Documents, whose ImageResourceContents (and
+        // sources) this fetcher does not hold.
+        let owned = self.owned_document_images.borrow().clone();
+        if owned.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.decode.AdvanceTimelinesFor(
+            frame_time,
+            begin_frame_sequence,
+            &|resource_id| owned.contains(&resource_id),
+        )
     }
 
     pub fn MutateDocumentImage(
@@ -656,7 +713,9 @@ impl ResourceFetcher {
             }
         }
         self.CancelTextTrackResources();
-        self.decode.ClearDocumentImages();
+        // Only this Document's SVGImages end with its fetch context; the
+        // shared decode service keeps serving the Page's other Documents.
+        self.ReleaseOwnedDocumentImages();
     }
 
     fn DetachRawResources(&self) {
@@ -705,6 +764,7 @@ impl ResourceFetcher {
 impl Drop for ResourceFetcher {
     fn drop(&mut self) {
         self.DetachRawResources();
+        self.ReleaseOwnedDocumentImages();
     }
 }
 

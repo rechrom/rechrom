@@ -382,6 +382,32 @@ impl DecodeEngine {
             .any(|image| image.begin_frame_requested)
     }
 
+    /// Whether `resource_id` names a live SVGImage this engine created.
+    pub fn HasDocumentImage(&self, resource_id: ImageId) -> bool {
+        self.document_images.borrow().contains_key(&resource_id)
+    }
+
+    /// HasPendingBeginFrame restricted to the SVGImages one Document's
+    /// ResourceFetcher owns. The decode service is shared by every Document of
+    /// the Page; Blink's SVGImageChromeClient schedules only its own image
+    /// (svg_image_chrome_client.cc:102-146).
+    pub fn HasPendingBeginFrameFor(&self, owned: &dyn Fn(ImageId) -> bool) -> bool {
+        self.document_images
+            .borrow()
+            .iter()
+            .any(|(&resource_id, image)| image.begin_frame_requested && owned(resource_id))
+    }
+
+    /// Drop the SVGImages a detached Document's ResourceFetcher owned
+    /// (ImageResourceContent::ClearImage, image_resource_content.cc:414-420),
+    /// leaving every other Document's images active.
+    pub fn ReleaseDocumentImages(&self, resource_ids: impl IntoIterator<Item = ImageId>) {
+        let mut images = self.document_images.borrow_mut();
+        for resource_id in resource_ids {
+            images.remove(&resource_id);
+        }
+    }
+
     pub fn MutateDocumentImage(
         &self,
         resource_id: ImageId,
@@ -401,9 +427,22 @@ impl DecodeEngine {
         frame_time: Instant,
         begin_frame_sequence: u64,
     ) -> io::Result<Vec<DecodeEffect>> {
+        self.AdvanceTimelinesFor(frame_time, begin_frame_sequence, &|_| true)
+    }
+
+    /// SVGImage::ServiceAnimations for the images `owned` selects. Each
+    /// SVGImageChromeClient::AnimationTimerFired services only its own image
+    /// (svg_image_chrome_client.cc:132-146), so one Document's rendering
+    /// opportunity never advances, or reports, another Document's images.
+    pub fn AdvanceTimelinesFor(
+        &self,
+        frame_time: Instant,
+        begin_frame_sequence: u64,
+        owned: &dyn Fn(ImageId) -> bool,
+    ) -> io::Result<Vec<DecodeEffect>> {
         let mut output = Vec::new();
         for (&resource_id, image) in self.document_images.borrow_mut().iter_mut() {
-            if !image.begin_frame_requested {
+            if !image.begin_frame_requested || !owned(resource_id) {
                 continue;
             }
             image.begin_frame_requested = false;

@@ -1518,6 +1518,13 @@ impl DocumentResourceFetcher {
         result: io::Result<DecodedImageResource>,
         client: &mut dyn DocumentResourceFetcherClient,
     ) {
+        // An SVGImage the decode created but this commit rejects is cleared
+        // with its content (UpdateImage's kShouldDecodeError -> ClearImage,
+        // image_resource_content.cc:414-420,553-554).
+        let created_document_image = match &result {
+            Ok(DecodedImageResource::Document { resource_id, .. }) => Some(*resource_id),
+            _ => None,
+        };
         let decoded = ImageResultBoundary(|| -> io::Result<_> {
             let decoded_resource = result?;
             let is_multipart = image.is_multipart_response.ok_or_else(|| {
@@ -1676,6 +1683,9 @@ impl DocumentResourceFetcher {
         match decoded {
             Ok(()) => {}
             Err(e) => {
+                if let Some(resource_id) = created_document_image {
+                    self.engine.ReleaseDocumentImage(resource_id);
+                }
                 self.engine.RemoveImageFromMemoryCache(&image.resource);
                 self.CompleteHTMLImageContent(
                     &image.content,
@@ -2154,12 +2164,23 @@ impl DocumentResourceFetcher {
         view_specification: Option<&str>,
         client: &mut dyn DocumentResourceFetcherClient,
     ) -> io::Result<bool> {
-        let source = self
+        // StyleFetchedImage::GetImage / LayoutImageResource create an
+        // SVGImageForContainer only over content that HasImage() and has no
+        // ErrorOccurred() (style_fetched_image.cc:108,230-242;
+        // image_resource_content.cc:332,689-691). A resource this Document
+        // never committed as an SVGImage (failed fetch or decode, another
+        // Document's image, a released image) gets no container.
+        let Some(source) = self
             .document_image_sources
             .borrow()
             .get(&resource_id)
             .cloned()
-            .ok_or_else(|| io::Error::other("document image source is missing"))?;
+        else {
+            return Ok(false);
+        };
+        if !self.engine.HasDocumentImage(resource_id) {
+            return Ok(false);
+        }
         // The resource owner, rather than a paint caller's previous current
         // frame, supplies the view. This prevents one use from inheriting a
         // last-recorded fragment and keeps ContainerKey variant lookup exact.
@@ -2208,13 +2229,20 @@ impl DocumentResourceFetcher {
             .AdvanceDocumentImages(frame_time, begin_frame_sequence)?
         {
             match effect {
+                // SVGImage::ServiceAnimations notifies only the
+                // ImageResourceContent that owns the image
+                // (svg_image_chrome_client.cc:132-146). The engine advances
+                // only this Document's SVGImages; one whose content was never
+                // committed (no source) has no observer to notify.
                 DecodeEffect::DocumentImageFrameChanged { frame } => {
-                    let source = self
+                    let Some(source) = self
                         .document_image_sources
                         .borrow()
                         .get(&frame.resource_id)
                         .cloned()
-                        .ok_or_else(|| io::Error::other("document image source is missing"))?;
+                    else {
+                        continue;
+                    };
                     self.DocumentImageFrameChanged(&source, frame, client);
                     sampled += 1;
                 }
@@ -2223,12 +2251,14 @@ impl DocumentResourceFetcher {
                     revision,
                     size,
                 } => {
-                    let source = self
+                    let Some(source) = self
                         .document_image_sources
                         .borrow()
                         .get(&resource_id)
                         .cloned()
-                        .ok_or_else(|| io::Error::other("document image source is missing"))?;
+                    else {
+                        continue;
+                    };
                     self.DocumentImageSizeChanged(&source, resource_id, revision, size, client);
                 }
                 DecodeEffect::RequestBeginFrame { .. } => {}
