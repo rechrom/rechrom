@@ -261,6 +261,12 @@ pub fn GetPropertyValue(
                 object.padding_outsets =
                     sides(["paddingTop", "paddingRight", "paddingBottom", "paddingLeft"]);
             }
+            if facts.position_offset {
+                // ComputedStyleUtils::ValueForPositionOffset's used insets of
+                // a positioned layout object; None keeps the computed value.
+                object.position_offsets = ["insetTop", "insetRight", "insetBottom", "insetLeft"]
+                    .map(|name| read(name));
+            }
             // LayoutGrid::TrackSizesForComputedStyle, one track per read.
             let mut tracks = |axis: &str| -> Option<Vec<f64>> {
                 let count = read(format!("{axis}Count").as_str())? as usize;

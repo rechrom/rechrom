@@ -74,6 +74,12 @@ pub struct ComputedStyleLayoutObject {
     pub margin_outsets: Option<[f64; 4]>,
     /// LayoutBox::ComputedPaddingOutsets: top, right, bottom, left.
     pub padding_outsets: Option<[f64; 4]>,
+    /// ComputedStyleUtils::ValueForPositionOffset's used inset of a
+    /// positioned layout object (computed_style_utils.cc:758-893): top,
+    /// right, bottom, left; `None` for a side whose resolved value is the
+    /// computed value (no positioned object, no layout result, an
+    /// unconstrained sticky side).
+    pub position_offsets: [Option<f64>; 4],
     /// LayoutBox::PhysicalBorderBoxRect size: width, height (`None` for a
     /// layout object that is not a LayoutBox, Blink's empty rect).
     /// TransformOrigin / PerspectiveOrigin resolve against it
@@ -882,9 +888,11 @@ fn BoxModelValue(
             }
         }
         // longhands_custom.cc:10387-10394 (Top, and Left/Right/Bottom);
-        // computed_style_utils.cc:758-800 ValueForPositionOffset: the
-        // computed value without a positioned layout object, for the
-        // computed phase and for fixed offsets.
+        // computed_style_utils.cc:758-893 ValueForPositionOffset: the
+        // computed value without a (positioned) layout object, for the
+        // computed phase and for fixed offsets; otherwise the used inset
+        // Layout resolved for the positioned object (out-of-flow insets,
+        // sticky constraints, relative offsets).
         P::kTop | P::kRight | P::kBottom | P::kLeft => {
             let length: &Length = match property {
                 P::kTop => style.Top(),
@@ -892,13 +900,13 @@ fn BoxModelValue(
                 P::kBottom => style.Bottom(),
                 _ => style.Left(),
             };
-            let positioned = style.GetPosition() != style_values::EPosition::kStatic;
-            if layout_object.is_some() && positioned && Resolved(options) && !length.IsFixed() {
-                // LayoutBox::OutOfFlowInsetsForGetComputedStyle and the
-                // relative/sticky offsets are not carried yet.
-                return Err(ComputedStyleValueError::UnsupportedProperty(property));
+            let used = layout_object
+                .filter(|_| Resolved(options) && !length.IsFixed())
+                .and_then(|object| object.position_offsets[side(property)]);
+            match used {
+                Some(inset) => UnzoomedPixels(inset),
+                None => utils::ZoomAdjustedPixelValueForLength(length, style),
             }
-            utils::ZoomAdjustedPixelValueForLength(length, style)
         }
         // GridTemplateColumns/Rows::CSSValueFromComputedStyleInternal;
         // computed_style_utils.cc:2121-2246 ValueForGridTrackList. A grid

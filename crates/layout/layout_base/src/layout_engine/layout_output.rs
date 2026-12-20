@@ -2332,6 +2332,15 @@ pub enum LayoutMetric {
     PaddingRight,
     PaddingBottom,
     PaddingLeft,
+    /// ComputedStyleUtils::ValueForPositionOffset's used inset of a
+    /// positioned box, unzoomed (computed_style_utils.cc:758-893): the
+    /// resolved top/right/bottom/left getComputedStyle reads. `None` where
+    /// Blink keeps the computed value ("insetTop", "insetRight",
+    /// "insetBottom", "insetLeft").
+    InsetTop,
+    InsetRight,
+    InsetBottom,
+    InsetLeft,
     /// LayoutGrid::TrackSizesForComputedStyle, the used track sizes
     /// grid-template-columns/rows resolve to (computed_style_utils.cc:
     /// 2121-2246): their count ("gridColumnTrackCount", "gridRowTrackCount";
@@ -2384,6 +2393,10 @@ impl TryFrom<&str> for LayoutMetric {
             "paddingRight" => PaddingRight,
             "paddingBottom" => PaddingBottom,
             "paddingLeft" => PaddingLeft,
+            "insetTop" => InsetTop,
+            "insetRight" => InsetRight,
+            "insetBottom" => InsetBottom,
+            "insetLeft" => InsetLeft,
             _ => return Err(()),
         })
     }

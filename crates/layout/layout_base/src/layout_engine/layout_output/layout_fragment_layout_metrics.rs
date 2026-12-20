@@ -69,6 +69,9 @@ pub(super) fn metric(node: &LayoutNode<'_>, metric: LayoutMetric) -> Option<f64>
         }
     };
     let integer = |v: f64| unzoom(v).round();
+    if let InsetTop | InsetRight | InsetBottom | InsetLeft = metric {
+        return position_offset(node.object, metric).map(|inset| unzoom(inset));
+    }
     if node.object.IsLayoutInline() && !node.object.IsSVG() {
         let inline = unsafe { &*DynamicTo::<LayoutInline>(node.object as *const _) };
         let bounds = inline.ClientRectsInContainers().bounds;
@@ -250,10 +253,110 @@ pub(super) fn metric(node: &LayoutNode<'_>, metric: LayoutMetric) -> Option<f64>
                 })
             }),
         MarginTop | MarginRight | MarginBottom | MarginLeft | PaddingTop | PaddingRight
-        | PaddingBottom | PaddingLeft | GridTrackCount { .. } | GridTrackSize { .. } => {
+        | PaddingBottom | PaddingLeft | GridTrackCount { .. } | GridTrackSize { .. }
+        | InsetTop | InsetRight | InsetBottom | InsetLeft => {
             unreachable!("answered above")
         }
     })
+}
+
+/// ComputedStyleUtils::ValueForPositionOffset (computed_style_utils.cc:
+/// 758-893) past its computed-value returns: the used inset of a positioned
+/// layout object, in zoomed layout px (the caller unzooms it, as
+/// ZoomAdjustedPixelValue does). `None` where Blink returns the computed value
+/// (ZoomAdjustedPixelValueForLength(offset)): a non-positioned object, a fixed
+/// offset, an out-of-flow box without fragments, a sticky side without a
+/// constraint, a non-box relative percentage. A relative inline whose `auto`
+/// offset faces a percentage is Blink's `auto` identifier, which the computed
+/// `auto` serializes as too.
+fn position_offset(object: &LayoutObject, metric: LayoutMetric) -> Option<f64> {
+    use LayoutMetric::*;
+    // computed_style_utils.cc:790-795: no positioned layout object.
+    if !object.IsPositioned() {
+        return None;
+    }
+    let style = object.StyleRef();
+    let (offset, opposite, is_horizontal_property) = match metric {
+        InsetLeft => (style.Left(), style.Right(), true),
+        InsetRight => (style.Right(), style.Left(), true),
+        InsetTop => (style.Top(), style.Bottom(), false),
+        _ => (style.Bottom(), style.Top(), false),
+    };
+    // computed_style_utils.cc:797-800: fixed lengths resolve directly.
+    if offset.IsFixed() {
+        return None;
+    }
+    let box_ = unsafe { DynamicTo::<LayoutBox>(object as *const LayoutObject).as_ref() };
+    // computed_style_utils.cc:803-835.
+    if object.IsOutOfFlowPositioned() {
+        let box_ = box_.expect("an out-of-flow positioned object is a LayoutBox");
+        if box_.PhysicalFragmentCount() == 0 {
+            return None;
+        }
+        // The insets are relative to the container's writing direction.
+        let containing_block = unsafe { &*box_.ContainingBlock() };
+        let insets = box_
+            .OutOfFlowInsetsForGetComputedStyle()
+            .ConvertToPhysical(containing_block.StyleRef().GetWritingDirection());
+        let inset = match metric {
+            InsetLeft => insets.left,
+            InsetTop => insets.top,
+            InsetRight => insets.right,
+            _ => insets.bottom,
+        };
+        return Some(inset.ToDouble());
+    }
+    // computed_style_utils.cc:837-857.
+    if object.IsStickyPositioned() {
+        let model = unsafe {
+            &*DynamicTo::<crate::internal::layout_box_model_object::LayoutBoxModelObject>(
+                object as *const LayoutObject,
+            )
+        };
+        let constraints = model.StickyConstraints();
+        let inset = match metric {
+            InsetLeft => constraints.LeftInsetForGetComputedStyle(),
+            InsetTop => constraints.TopInsetForGetComputedStyle(),
+            InsetRight => constraints.RightInsetForGetComputedStyle(),
+            _ => constraints.BottomInsetForGetComputedStyle(),
+        };
+        return inset.map(|inset| inset.ToDouble());
+    }
+    debug_assert!(object.IsRelPositioned());
+    let containing_block_size = |box_: &LayoutBox| {
+        let containing_block = unsafe { &*box_.ContainingBlock() };
+        if is_horizontal_property == containing_block.IsHorizontalWritingMode() {
+            box_.ContainingBlockLogicalWidthForContent()
+        } else {
+            box_.ContainingBlockLogicalHeightForRelPositioned()
+        }
+    };
+    // computed_style_utils.cc:861-871.
+    if offset.IsPercent() || offset.IsCalculated() {
+        let box_ = box_?;
+        return Some(
+            foundation::ValueForLength(offset, containing_block_size(box_)).ToDouble(),
+        );
+    }
+    // computed_style_utils.cc:873-893.
+    if offset.IsAuto() {
+        // If e.g. left is auto and right is not auto, then left's computed
+        // value is negative right.
+        if opposite.IsAuto() {
+            return Some(0.0);
+        }
+        if opposite.IsPercent() || opposite.IsCalculated() {
+            // A relative inline: Blink's `auto` (its FIXME).
+            let box_ = box_?;
+            return Some(-f64::from(foundation::FloatValueForLength(
+                opposite,
+                containing_block_size(box_).ToDouble() as f32,
+            )));
+        }
+        // DCHECK_EQ(opposite.GetType(), Length::Type::kFixed).
+        return opposite.IsFixed().then(|| -f64::from(opposite.Pixels()));
+    }
+    None
 }
 
 // LayoutBox::OffsetWidth/Height, core/layout/layout_box.cc:4646-4672. Both
