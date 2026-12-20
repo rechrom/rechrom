@@ -7,7 +7,7 @@
 //! explicit timeline mutations, then routes the immutable effects.
 
 mod job;
-pub use job::{DecodeJob, Wake};
+pub use job::{DecodeJob, DecodeWakeSlot, Wake};
 
 use image_decoders::image_decoder::{DecodedImage, ImageDecodeInput, ImageDecoder};
 use image_resource::{
@@ -122,7 +122,6 @@ impl ImageDecodeJob {
 
 pub struct DecodeEngine {
     execution: Option<(Arc<dyn executor::Executor>, BitmapDecoderFactory)>,
-    wake: job::WakeSlot,
     bitmap_decoder: Option<Rc<RefCell<dyn ImageDecoder>>>,
     document_image_decoder: Option<Rc<RefCell<dyn DocumentImageDecoder>>>,
     web_font_decoder: web_font::WebFontDecoder,
@@ -142,7 +141,6 @@ impl DecodeEngine {
     pub fn new() -> Self {
         Self {
             execution: None,
-            wake: Default::default(),
             bitmap_decoder: None,
             document_image_decoder: None,
             web_font_decoder: web_font::WebFontDecoder::new(),
@@ -157,7 +155,6 @@ impl DecodeEngine {
     ) -> Self {
         Self {
             execution: None,
-            wake: Default::default(),
             bitmap_decoder: Some(bitmap_decoder),
             document_image_decoder: Some(document_image_decoder),
             web_font_decoder: web_font::WebFontDecoder::new(),
@@ -174,9 +171,6 @@ impl DecodeEngine {
         factory: BitmapDecoderFactory,
     ) {
         self.execution = Some((executor, factory));
-    }
-    pub fn SetWakeCallback(&self, wake: Option<Wake>) {
-        *self.wake.lock().unwrap_or_else(|e| e.into_inner()) = wake;
     }
     pub fn SetImageBitmapRasterizer(
         &mut self,
@@ -197,18 +191,26 @@ impl DecodeEngine {
                 .map(|image| image.image.clone()),
         }))
     }
-    pub fn BeginFontDecode(&self, bytes: Vec<u8>) -> DecodeJob<Vec<u8>> {
+    /// Each Begin* takes the requesting Document's wake slot: the decode
+    /// service is shared by every Document of the Page (ResourceFetcher::
+    /// ForDocument), but a completion is posted to the task runner of the
+    /// ResourceFetcher that started it (ResourceFetcher::GetTaskRunner,
+    /// resource_fetcher.h:184-185), so one Document's teardown
+    /// (ResourceFetcher::ClearContext, resource_fetcher.cc:2343-2372) never
+    /// silences another's completions.
+    pub fn BeginFontDecode(&self, wake: DecodeWakeSlot, bytes: Vec<u8>) -> DecodeJob<Vec<u8>> {
         let inline = executor::InlineExecutor;
         let executor: &dyn executor::Executor = self
             .execution
             .as_ref()
             .map_or(&inline, |(executor, _)| executor.as_ref());
-        DecodeJob::start(executor, self.wake.clone(), "FontDecode", move || {
+        DecodeJob::start(executor, wake, "FontDecode", move || {
             web_font::WebFontDecoder::new().Decode(bytes)
         })
     }
     pub fn BeginImageDecode(
         &self,
+        wake: DecodeWakeSlot,
         resource_id: ImageId,
         bytes: Arc<[u8]>,
         mime_type: &str,
@@ -239,7 +241,7 @@ impl DecodeEngine {
                 let decode_bytes = bytes.clone();
                 let job = DecodeJob::start(
                     executor.as_ref(),
-                    self.wake.clone(),
+                    wake,
                     "BitmapDecode",
                     move || {
                         factory().Decode(&ImageDecodeInput {
@@ -266,6 +268,7 @@ impl DecodeEngine {
     // cpp: media/renderers/video_renderer_impl.cc:521-571
     pub fn BeginVideoFrameDecode(
         &self,
+        wake: DecodeWakeSlot,
         resource_id: ImageId,
         bytes: Arc<[u8]>,
         mime_type: &str,
@@ -276,7 +279,7 @@ impl DecodeEngine {
             .as_ref()
             .map_or(&inline, |(executor, _)| executor.as_ref());
         let mime_type = mime_type.to_owned();
-        let job = DecodeJob::start(executor, self.wake.clone(), "VideoFrameDecode", move || {
+        let job = DecodeJob::start(executor, wake, "VideoFrameDecode", move || {
             image_decoders::video_frame_decoder::DecodeVideoFirstFrame(&bytes, &mime_type)
         });
         VideoDecodeJob { resource_id, job }

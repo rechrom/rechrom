@@ -131,7 +131,7 @@ impl FontResource {
             if self.decode.borrow().is_none() {
                 if let Some(encoded) = self.encoded.borrow_mut().take() {
                     *self.decode.borrow_mut() =
-                        Some(self.engine.GetDecodeEngine().BeginFontDecode(encoded));
+                        Some(self.engine.BeginFontDecode(encoded));
                 }
             }
             let result = self.decode.borrow_mut().as_mut().and_then(|job| job.poll());
