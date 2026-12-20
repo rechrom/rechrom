@@ -29,6 +29,7 @@ use crate::core::dom::{
 };
 use crate::core::page::{
     focus_controller::{FocusController, FocusDispatchScope, FocusFrameRef},
+    focus_navigation::FocusNavigationCounts,
     focus_navigation_owner::{
         FocusNavigationFrameEffect, FocusgroupGridQuery, FocusgroupGridResult,
         QueryGridFocusgroup,
@@ -107,6 +108,8 @@ impl LocalFrameFocus {
     /// The Document's lifecycle, whose frame view runs
     /// Document::UpdateStyleAndLayout* (core/dom/document.cc).
     fn DocumentLifecycle(&self) -> Rc<dom::document_lifecycle::DocumentLifecycle> {
+        // Every caller runs one Document::UpdateStyleAndLayout* step.
+        FocusNavigationCounts::NoteLifecycleUpdate();
         self.document.borrow().GetDocument().Lifecycle().clone()
     }
 
@@ -123,9 +126,18 @@ impl LocalFrameFocus {
             .flatten()
     }
 
-    /// LocalFrameView's LayoutView, for one read.
+    /// LocalFrameView's LayoutView, for one read (Element::GetLayoutObject):
+    /// the frame host's lean Layout door, not a whole FrameView. Sequential
+    /// focus navigation reads it per candidate element.
     fn Read<T>(&self, read: impl FnOnce(&LayoutEngine) -> T) -> Option<T> {
-        self.ReadView(|view| read(view.layout))
+        FocusNavigationCounts::NoteLayoutRead();
+        let host = self.Host()?;
+        (*host)
+            .ReadLayout(self.frame.Id(), |document, layout| {
+                Rc::ptr_eq(document, &self.document).then(|| read(layout))
+            })
+            .ok()
+            .flatten()
     }
 
     /// LocalFrameView's LayoutView lent mutably for one change, through the

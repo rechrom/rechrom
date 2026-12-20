@@ -2421,6 +2421,7 @@ dependencies = [
 name = "interaction_focus"
 version = "0.0.1"
 dependencies = [
+ "browser_tracing",
  "dom",
  "dom_values",
  "foundation",

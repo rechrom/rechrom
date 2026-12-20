@@ -20,6 +20,7 @@ use std::sync::Arc;
 
 use super::frame_view::{FrameView, FrameViewError};
 use super::InteractionFrameId;
+use crate::core::dom::node::InteractionDocument;
 
 /// HTMLFrameOwnerElement::ContentFrame: the frame an owner element hosts.
 pub use super::frame_tree::FrameRef;
@@ -206,6 +207,18 @@ pub trait FrameHost {
     ) -> Result<(), FrameViewError> {
         self.WithFrame(frame, read)
     }
+    /// Element::GetLayoutObject (element.h) for one read: `frame`'s
+    /// LayoutEngine (LocalFrameView's LayoutView) under its Document's lease,
+    /// with the Document it lays out, without assembling the whole
+    /// [`FrameView`] (Page, visual viewport and paint state). Sequential focus
+    /// navigation asks this per candidate element, where Blink dereferences
+    /// one pointer, so it must stay cheap. Shared borrows only; `Busy` when
+    /// the Document or the LayoutEngine is borrowed mutably up the stack.
+    fn WithLayout(
+        &self,
+        frame: InteractionFrameId,
+        read: &mut dyn FnMut(&InteractionDocument, &layout::LayoutEngine),
+    ) -> Result<(), FrameViewError>;
     /// Layout's mutation door for `frame` (scroll offsets, pointer and
     /// resizer state, form controls, scrollbar fades: PaintLayerScrollableArea
     /// ::SetScrollOffset and friends), routed so the Page schedules from the
@@ -304,6 +317,21 @@ impl dyn FrameHost + '_ {
         self.WithFrameView(frame, &mut |view| {
             if let Some(read) = read.take() {
                 value = Some(read(view));
+            }
+        })?;
+        value.ok_or(FrameViewError::Detached)
+    }
+    /// [`FrameHost::WithLayout`] returning the closure's value.
+    pub fn ReadLayout<T>(
+        &self,
+        frame: InteractionFrameId,
+        read: impl FnOnce(&InteractionDocument, &layout::LayoutEngine) -> T,
+    ) -> Result<T, FrameViewError> {
+        let mut read = Some(read);
+        let mut value = None;
+        self.WithLayout(frame, &mut |document, layout| {
+            if let Some(read) = read.take() {
+                value = Some(read(document, layout));
             }
         })?;
         value.ok_or(FrameViewError::Detached)

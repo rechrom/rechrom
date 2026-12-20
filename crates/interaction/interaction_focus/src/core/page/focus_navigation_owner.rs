@@ -245,12 +245,14 @@ impl PageFocusNavigationSpecialOwners {
         Some(read(document, document.FindNodeById(node_id)?))
     }
 
+    /// The Element's focus virtuals over the live node. Keyed by node id: the
+    /// traversal asks this for every candidate element, and resolving an
+    /// EventTarget per element would create one wrapper per visited node.
     fn Focusability<T>(
         &self,
-        target: &EventTargetRef,
+        id: u64,
         read: impl FnOnce(&ElementFocusability<'_>, usize) -> T,
     ) -> Option<T> {
-        let id = self.NodeId(target)?;
         let owner = self.document.borrow();
         let document = owner.GetDocument();
         let index = document.FindNodeById(id)?;
@@ -284,39 +286,36 @@ impl PageFocusNavigationSpecialOwners {
     fn KeyboardPolicy(&self) -> FocusNavigationPolicy {
         self.policy
     }
-    fn ElementFacts(&self, target: &EventTargetRef) -> FocusNavigationElementFacts {
-        self.NodeId(target)
-            .and_then(|id| {
-                self.Read(id, |document, index| {
-                    let node = document.Node(index);
-                    FocusNavigationElementFacts {
-                        has_custom_focus_logic: document.InputType(index).is_some()
-                            || node.IsHTMLElement("textarea"),
-                        is_plugin: document.ContextMenuIsPluginElement(index),
-                        is_scroll_marker_scope: document.PseudoElementFacts(index).is_some_and(
-                            |facts| facts.pseudo_id == PseudoId::kPseudoIdScrollMarker,
-                        ),
-                        integral_tab_index: document.IntegralAttribute(index, "tabindex"),
-                    }
-                })
-            })
-            .unwrap_or(FocusNavigationElementFacts {
-                has_custom_focus_logic: false,
-                is_plugin: false,
-                is_scroll_marker_scope: false,
-                integral_tab_index: None,
-            })
+    fn ElementFacts(&self, node_id: u64) -> FocusNavigationElementFacts {
+        self.Read(node_id, |document, index| {
+            let node = document.Node(index);
+            FocusNavigationElementFacts {
+                has_custom_focus_logic: document.InputType(index).is_some()
+                    || node.IsHTMLElement("textarea"),
+                is_plugin: document.ContextMenuIsPluginElement(index),
+                is_scroll_marker_scope: document
+                    .PseudoElementFacts(index)
+                    .is_some_and(|facts| facts.pseudo_id == PseudoId::kPseudoIdScrollMarker),
+                integral_tab_index: document.IntegralAttribute(index, "tabindex"),
+            }
+        })
+        .unwrap_or(FocusNavigationElementFacts {
+            has_custom_focus_logic: false,
+            is_plugin: false,
+            is_scroll_marker_scope: false,
+            integral_tab_index: None,
+        })
     }
 
-    fn IsFocusable(&self, target: &EventTargetRef) -> bool {
-        self.Focusability(target, |focusability, index| {
+    fn IsFocusable(&self, node_id: u64) -> bool {
+        self.Focusability(node_id, |focusability, index| {
             focusability.IsFocusable(index)
         })
         .unwrap_or(false)
     }
 
-    fn IsKeyboardFocusable(&self, target: &EventTargetRef) -> bool {
-        self.Focusability(target, |focusability, index| {
+    fn IsKeyboardFocusable(&self, node_id: u64) -> bool {
+        self.Focusability(node_id, |focusability, index| {
             focusability.IsKeyboardFocusable(
                 index,
                 self.policy.tabs_to_links,
@@ -663,32 +662,75 @@ impl FocusNavigationTree {
     }
 
     fn ElementFacts(&self, node: Node) -> Option<FocusNavigationElementFacts> {
-        Some(self.special.ElementFacts(&self.ElementTarget(node)?))
+        self.IsElement(node)
+            .then(|| self.special.ElementFacts(node.0))
     }
 
-    fn ElementTarget(&self, node: Node) -> Option<EventTargetRef> {
-        if self.Read(node, |document, index| {
-            document.Node(index).Type() == DOMNodeType::kElement
-        }) != Some(true)
-        {
-            return None;
-        }
-        self.targets.ResolveTarget(node.0)
-    }
-
+    /// Node::nextSibling / previousSibling: the node's own sibling links, as
+    /// ElementTraversal::Next follows them (no scan of the parent's child
+    /// list, which made a walk over a wide parent quadratic).
     fn Sibling(&self, node: Node, forward: bool) -> Option<Node> {
         self.Relation(node, |document, index| {
-            let parent = document.Node(index).Parent()?;
-            let children = document.Node(parent).Children();
-            let offset = children.iter().position(|&child| child == index)?;
-            children
-                .get(if forward {
-                    offset.checked_add(1)?
-                } else {
-                    offset.checked_sub(1)?
-                })
-                .copied()
+            let value = document.Node(index);
+            if forward {
+                value.NextSibling()
+            } else {
+                value.PreviousSibling()
+            }
         })
+    }
+
+    /// IsA<Element>(node).
+    pub fn IsElement(&self, node: Node) -> bool {
+        self.Read(node, |document, index| {
+            document.Node(index).Type() == DOMNodeType::kElement
+        }) == Some(true)
+    }
+    /// IsA<HTMLSlotElement>(node).
+    pub fn IsHTMLSlotElement(&self, node: Node) -> bool {
+        self.Read(node, |document, index| document.Node(index).IsHTMLElement("slot"))
+            == Some(true)
+    }
+    /// IsA<HTMLIFrameElement>(node).
+    pub fn IsHTMLIFrameElement(&self, node: Node) -> bool {
+        self.Read(node, |document, index| document.Node(index).IsHTMLElement("iframe"))
+            == Some(true)
+    }
+    /// Element::HasDisplayContentsStyle.
+    pub fn HasDisplayContentsStyle(&self, node: Node) -> bool {
+        self.Read(node, |document, index| {
+            document
+                .ResolvedStyleFor(index)
+                .is_some_and(|style| style.own_display_contents)
+        }) == Some(true)
+    }
+    /// Node::IsReadingFlowContainer: GetLayoutBox() &&
+    /// LayoutBox::IsReadingFlowContainer (layout_box.cc), which first reads
+    /// the box's ComputedStyle ReadingFlow(). An element's LayoutBox shares
+    /// the element's ComputedStyle owner, so an element whose style has
+    /// `reading-flow: normal` (or no style: no box) is not a container and its
+    /// LayoutObject is not read. The scope-owner ancestor walk asks this for
+    /// every ancestor of every visited element.
+    pub fn IsReadingFlowContainer(&self, node: Node) -> bool {
+        let may_be_container = self
+            .Read(node, |document, index| {
+                if document.Node(index).Type() != DOMNodeType::kElement {
+                    // Document / ShadowRoot: their LayoutObject decides.
+                    return true;
+                }
+                document
+                    .ResolvedStyleFor(index)
+                    .and_then(|style| style.ComputedStyle())
+                    .is_some_and(|style| {
+                        style.ReadingFlow() != style_values::EReadingFlow::kNormal
+                    })
+            })
+            .unwrap_or(false);
+        may_be_container
+            && self
+                .layout
+                .Facts(node.0)
+                .is_some_and(|facts| facts.is_reading_flow_container)
     }
 
     pub fn Root(&self) -> Node {
@@ -739,12 +781,10 @@ impl FocusNavigationTree {
         .expect("focus navigation node belongs to the live Document")
     }
     pub fn IsFocusable(&self, node: Node) -> bool {
-        self.ElementTarget(node)
-            .is_some_and(|target| self.special.IsFocusable(&target))
+        self.IsElement(node) && self.special.IsFocusable(node.0)
     }
     pub fn IsKeyboardFocusable(&self, node: Node) -> bool {
-        self.ElementTarget(node)
-            .is_some_and(|target| self.special.IsKeyboardFocusable(&target))
+        self.IsElement(node) && self.special.IsKeyboardFocusable(node.0)
     }
     pub fn Parent(&self, node: Node) -> Option<Node> {
         self.Relation(node, |document, index| document.Node(index).Parent())

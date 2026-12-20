@@ -403,6 +403,26 @@ impl FrameHost for FrameViewHost {
         Ok(())
     }
 
+    /// The frame Document's LayoutEngine under the Document's lease, without
+    /// the Page and paint state WithFrame assembles (Element::GetLayoutObject
+    /// reads of sequential focus navigation, once per candidate element).
+    fn WithLayout(
+        &self,
+        frame: InteractionFrameId,
+        read: &mut dyn FnMut(&std::rc::Rc<std::cell::RefCell<dom::DOM>>, &layout::LayoutEngine),
+    ) -> Result<(), FrameViewError> {
+        let (_, _, doc) = self.Owners(frame)?;
+        // LayoutObject::GetNode reads the live node for the call.
+        let _lease = layout::lifecycle::HeldDocumentLease::TryNew(doc.document.Cell())
+            .ok_or(FrameViewError::Busy)?;
+        let layout = doc.layout.try_borrow().map_err(|_| FrameViewError::Busy)?;
+        let document = doc.document.Handle();
+        // A read only: no owner door may be entered inside it.
+        let _scope = FrameViewScope::Enter();
+        read(&document, &layout);
+        Ok(())
+    }
+
     // --- LocalFrame / LocalFrameView / Document owner doors. ---
     fn UpdateLifecycle(
         &self,

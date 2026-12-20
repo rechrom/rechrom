@@ -11,7 +11,9 @@ publish = false
 # Editor / FrameSelection / control-state leaves of the focus transaction
 # reach the unit through `DocumentFocusClient`.
 [dependencies]
-dom_values = { path = "../../base/dom_values" }
+# Sequential focus navigation's trace spans and counters (`interaction_focus`).
+browser_tracing = { path = "../../base/tracing" }
+dom_values ={ path = "../../base/dom_values" }
 style_values = { path = "../../base/style_values" }
 # Document and Element focus code reads the live DOM arena
 # (core/dom/document.rs, core/dom/element.rs).

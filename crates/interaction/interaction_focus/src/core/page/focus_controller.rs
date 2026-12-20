@@ -702,6 +702,29 @@ impl FocusController {
             direction,
             FocusType::kForward | FocusType::kBackward
         ));
+        // The whole Tab traversal (search, then Element::focus with its
+        // scroll into view), with the navigation's work counters.
+        let counts_before = super::focus_navigation::FocusNavigationCounts::Current();
+        let mut trace = browser_tracing::span("interaction_focus", "FocusController.AdvanceFocus");
+        let advanced =
+            self.AdvanceFocusInDocumentOrder(direction, initial_focus, source_capabilities, scope);
+        super::focus_navigation::FocusNavigationCounts::Current()
+            .Since(counts_before)
+            .Record(&mut trace);
+        trace.set("advanced", advanced as u8 as f64);
+        advanced
+    }
+
+    // Source: focus_controller.cc:2100-2274 (AdvanceFocusInDocumentOrder).
+    fn AdvanceFocusInDocumentOrder(
+        &self,
+        direction: FocusType,
+        initial_focus: bool,
+        source_capabilities: Option<
+            interaction_event_dispatch::core::events::ui_event::InputDeviceCapabilitiesRef,
+        >,
+        scope: &FocusDispatchScope<'_>,
+    ) -> bool {
         let Some(frame) = self
             .FocusedOrMainFrame()
             .filter(|frame| frame.IsLocalFrame())
@@ -716,7 +739,13 @@ impl FocusController {
         } else {
             document.SequentialFocusNavigationStartingPoint(direction)
         };
-        document.UpdateStyleAndLayoutForFocus();
+        {
+            let _trace = browser_tracing::span(
+                "interaction_focus",
+                "FocusController.UpdateStyleAndLayoutForFocus",
+            );
+            document.UpdateStyleAndLayoutForFocus();
+        }
         let tree = document.FocusNavigation();
         if let (Some(current), Some(focused)) = (current, document.FocusedElement()) {
             if tree
@@ -752,6 +781,11 @@ impl FocusController {
         } else {
             super::focus_navigation::ScopedFocusNavigation::ForDocument(tree)
         };
+        let find_before = super::focus_navigation::FocusNavigationCounts::Current();
+        let mut find_trace = browser_tracing::span(
+            "interaction_focus",
+            "FocusController.FindFocusableElementAcrossFocusScopes",
+        );
         let mut element = navigation.FindAcrossScopes(direction);
         if element.is_none() {
             let local_root = frame.LocalFrameRoot();
@@ -785,6 +819,10 @@ impl FocusController {
             )
             .FindAcrossScopes(direction);
         }
+        super::focus_navigation::FocusNavigationCounts::Current()
+            .Since(find_before)
+            .Record(&mut find_trace);
+        drop(find_trace);
         let Some(element) = element else {
             return false;
         };
@@ -833,7 +871,13 @@ impl FocusController {
             focus_trigger: crate::core::dom::focus_params::FocusTrigger::kUserGesture,
             ..FocusParams::default()
         };
+        let focus_before = super::focus_navigation::FocusNavigationCounts::Current();
+        let mut focus_trace =
+            browser_tracing::span("interaction_focus", "FocusController.FocusElement");
         new_document.FocusElement(element, &params, scope);
+        super::focus_navigation::FocusNavigationCounts::Current()
+            .Since(focus_before)
+            .Record(&mut focus_trace);
         true
     }
 }

@@ -11,6 +11,66 @@ use dom::Element;
 use crate::public::mojom::input::focus_type::FocusType;
 use std::{collections::HashMap, rc::Rc};
 
+/// Work counters of one sequential focus navigation, reported on the
+/// `interaction_focus` trace spans of FocusController::AdvanceFocus: elements
+/// the scopes stepped over, candidates whose focusability was checked,
+/// Element::GetLayoutObject reads and Document lifecycle updates. Blink's
+/// traversal is linear in the scope with one lifecycle update up front; these
+/// make a regression from that visible in the trace.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FocusNavigationCounts {
+    pub elements_walked: u64,
+    pub candidates_checked: u64,
+    pub layout_reads: u64,
+    pub lifecycle_updates: u64,
+}
+
+thread_local! {
+    static NAVIGATION_COUNTS: std::cell::Cell<FocusNavigationCounts> =
+        const { std::cell::Cell::new(FocusNavigationCounts {
+            elements_walked: 0,
+            candidates_checked: 0,
+            layout_reads: 0,
+            lifecycle_updates: 0,
+        }) };
+}
+
+impl FocusNavigationCounts {
+    /// The counts accumulated on this sequence so far; callers subtract a
+    /// snapshot taken before the navigation.
+    pub fn Current() -> Self {
+        NAVIGATION_COUNTS.with(std::cell::Cell::get)
+    }
+    pub fn Since(self, before: Self) -> Self {
+        Self {
+            elements_walked: self.elements_walked - before.elements_walked,
+            candidates_checked: self.candidates_checked - before.candidates_checked,
+            layout_reads: self.layout_reads - before.layout_reads,
+            lifecycle_updates: self.lifecycle_updates - before.lifecycle_updates,
+        }
+    }
+    /// Records the counts as fields of `span`.
+    pub fn Record(self, span: &mut browser_tracing::Span) {
+        span.set("elements_walked", self.elements_walked as f64);
+        span.set("candidates_checked", self.candidates_checked as f64);
+        span.set("layout_reads", self.layout_reads as f64);
+        span.set("lifecycle_updates", self.lifecycle_updates as f64);
+    }
+    fn Note(update: impl FnOnce(&mut Self)) {
+        NAVIGATION_COUNTS.with(|counts| {
+            let mut value = counts.get();
+            update(&mut value);
+            counts.set(value);
+        });
+    }
+    pub(crate) fn NoteLayoutRead() {
+        Self::Note(|counts| counts.layout_reads += 1);
+    }
+    pub(crate) fn NoteLifecycleUpdate() {
+        Self::Note(|counts| counts.lifecycle_updates += 1);
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct FocusNavigationNode(pub u64);
 type Node = FocusNavigationNode;
@@ -57,27 +117,29 @@ pub fn ReadingFlowContainerOrDisplayContents(
     node: Node,
     get_closest_ancestor: bool,
 ) -> Option<Node> {
-    let facts = tree.Facts(node);
-    if facts.is_reading_flow_container {
+    // Each read is the single Node / Element accessor Blink calls: this runs
+    // for every ancestor of every visited element (FindScopeOwner), so it
+    // must not assemble the whole FocusNavigationFacts.
+    if tree.IsReadingFlowContainer(node) {
         return Some(node);
     }
-    if facts.is_element && (facts.has_display_contents_style || get_closest_ancestor) {
+    if tree.IsElement(node) && (get_closest_ancestor || tree.HasDisplayContentsStyle(node)) {
         let parent = tree.LayoutParent(node)?;
-        if tree.Facts(parent).is_reading_flow_container {
+        if tree.IsReadingFlowContainer(parent) {
             return Some(parent);
         }
     }
     None
 }
-// Source: focus_controller.cc:394-415.
+// Source: focus_controller.cc:394-415 (IsReadingFlowItemScopeOwner,
+// IsReadingFlowScopeOwner).
 pub fn IsReadingFlowScopeOwner(tree: &FocusNavigationTree, node: Node) -> bool {
-    let facts = tree.Facts(node);
     ReadingFlowContainerOrDisplayContents(tree, node, false).is_some()
-        || (!facts.is_iframe
-            && facts.is_element
+        || (!tree.IsHTMLIFrameElement(node)
+            && tree.IsElement(node)
             && tree
                 .LayoutParent(node)
-                .is_some_and(|parent| tree.Facts(parent).is_reading_flow_container))
+                .is_some_and(|parent| tree.IsReadingFlowContainer(parent)))
 }
 // Source: element.cc:877-939. Keep visual flow, slot promotion, display:contents
 // ancestry, non-reading items and stable reading-order in the original order.
@@ -144,9 +206,11 @@ fn InvokerForOpenPopover(tree: &FocusNavigationTree, node: Node) -> Option<Node>
 }
 
 fn IsNonKeyboardFocusableShadowHost(tree: &FocusNavigationTree, node: Node) -> bool {
+    if tree.ShadowRoot(node).is_none() {
+        return false;
+    }
     let facts = tree.Facts(node);
-    tree.ShadowRoot(node).is_some()
-        && !facts.has_custom_focus_logic
+    !facts.has_custom_focus_logic
         && !facts.delegates_focus
         && (!tree.IsFocusable(node)
             || (!tree.IsKeyboardFocusable(node)
@@ -273,7 +337,7 @@ impl FocusNavigation {
         } else if self
             .tree
             .Parent(node)
-            .is_some_and(|p| self.tree.Facts(p).is_slot)
+            .is_some_and(|p| self.tree.IsHTMLSlotElement(p))
         {
             self.tree.Parent(node)
         } else if node == self.tree.TreeScopeRoot(node) {
@@ -333,7 +397,7 @@ impl FocusNavigation {
         }
         let mut next = self.NextNode(node);
         while let Some(node) = next {
-            if self.tree.Facts(node).is_element && self.IsOwnedByRoot(node) {
+            if self.tree.IsElement(node) && self.IsOwnedByRoot(node) {
                 return Some(node);
             }
             next = self.NextNode(node);
@@ -349,7 +413,7 @@ impl FocusNavigation {
             if node == self.root {
                 return None;
             }
-            if self.tree.Facts(node).is_element && self.IsOwnedByRoot(node) {
+            if self.tree.IsElement(node) && self.IsOwnedByRoot(node) {
                 return Some(node);
             }
             previous = self.PreviousNode(node);
@@ -363,7 +427,7 @@ impl FocusNavigation {
         if self.first.is_some() {
             return self.first;
         }
-        if self.tree.Facts(self.root).is_element && self.IsOwnedByRoot(self.root) {
+        if self.tree.IsElement(self.root) && self.IsOwnedByRoot(self.root) {
             return Some(self.root);
         }
         self.Next(self.root)
@@ -376,7 +440,7 @@ impl FocusNavigation {
         while let Some(child) = self.tree.LastChild(last) {
             last = child;
         }
-        if self.tree.Facts(last).is_element && self.IsOwnedByRoot(last) {
+        if self.tree.IsElement(last) && self.IsOwnedByRoot(last) {
             Some(last)
         } else {
             self.Previous(last)
@@ -406,14 +470,12 @@ impl FocusNavigation {
         }
     }
     fn ShouldVisit(&self, node: Node) -> bool {
-        let facts = self.tree.Facts(node);
-        if InvokerForOpenPopover(self.tree.as_ref(), node).is_some()
-            && !self.tree.IsKeyboardFocusable(node)
-        {
+        let keyboard_focusable = self.tree.IsKeyboardFocusable(node);
+        if InvokerForOpenPopover(self.tree.as_ref(), node).is_some() && !keyboard_focusable {
             return false;
         }
-        self.tree.IsKeyboardFocusable(node)
-            || facts.delegates_focus
+        keyboard_focusable
+            || self.tree.Facts(node).delegates_focus
             || self.IsNonFocusableScopeOwner(node)
     }
     fn InnerRoot(&self, node: Node) -> Option<Node> {
@@ -482,7 +544,7 @@ impl ScopedFocusNavigation {
         let tree = &self.navigation.tree;
         let mut ancestor = tree.Parent(node);
         while let Some(parent) = ancestor {
-            if tree.Facts(parent).is_slot {
+            if tree.IsHTMLSlotElement(parent) {
                 if !tree.HasAssignedNodes(parent) {
                     return self.AtRoot(parent, Some(node));
                 }
@@ -535,6 +597,7 @@ impl ScopedFocusNavigation {
         entry != node
     }
     fn CanVisit(&mut self, node: Node) -> bool {
+        FocusNavigationCounts::Note(|counts| counts.candidates_checked += 1);
         if !self.navigation.ShouldVisit(node) {
             return false;
         }
@@ -545,6 +608,7 @@ impl ScopedFocusNavigation {
             || IsReadingFlowScopeOwner(self.navigation.tree.as_ref(), node)
     }
     fn Move(&mut self, forward: bool) {
+        FocusNavigationCounts::Note(|counts| counts.elements_walked += 1);
         self.current = self.current.and_then(|node| {
             if forward {
                 self.navigation.Next(node)
