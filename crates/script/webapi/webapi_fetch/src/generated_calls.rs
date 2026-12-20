@@ -56,6 +56,47 @@ fn Declares(interface: &str, member: &str) -> bool {
     })
 }
 
+/// Whether a receiver whose most derived interface is `actual` takes the
+/// generated member of `interface`: the same interface, or, for the body
+/// interfaces (`body_bindings::DispatchBody`, which sends a File
+/// receiver's Blob members to Blob), an interface `actual` inherits. Blink
+/// installs Blob's members once, on Blob.prototype (bind_gen), and their
+/// callbacks accept any Blob, a File included (V8Blob::HasInstance); the
+/// generated getter names the declaring interface (Blob), not the
+/// receiver's.
+fn IsOrInheritsBody(actual: &str, interface: &str) -> bool {
+    if actual == interface {
+        return true;
+    }
+    if !crate::body_bindings::IsBody(actual) {
+        return false;
+    }
+    let mut current = Interface(actual).and_then(|entry| entry.inherits);
+    while let Some(name) = current {
+        if name == interface {
+            return true;
+        }
+        current = Interface(name).and_then(|entry| entry.inherits);
+    }
+    false
+}
+
+/// Whether an interface a body receiver `actual` inherits declares the
+/// operation `member` (File's Blob.slice / text / arrayBuffer).
+fn InheritedBodyDeclares(actual: &str, member: &str) -> bool {
+    if !crate::body_bindings::IsBody(actual) {
+        return false;
+    }
+    let mut current = Interface(actual).and_then(|entry| entry.inherits);
+    while let Some(name) = current {
+        if Declares(name, member) {
+            return true;
+        }
+        current = Interface(name).and_then(|entry| entry.inherits);
+    }
+    false
+}
+
 /// The generated fetch-area call `call` carries, if any. `receiver_interface`
 /// answers a receiver value's local wrapper id and its fetch-area
 /// interface.
@@ -71,7 +112,7 @@ pub fn ReadFetchCall<'a>(
                 member,
             } => {
                 let (id, actual) = receiver_interface(value)?;
-                if actual != interface {
+                if !IsOrInheritsBody(actual, interface) {
                     return None;
                 }
                 (id, actual, IDLOperation::Get, member, &[])
@@ -95,7 +136,7 @@ pub fn ReadFetchCall<'a>(
                 value: argument,
             } => {
                 let (id, actual) = receiver_interface(value)?;
-                if actual != interface {
+                if !IsOrInheritsBody(actual, interface) {
                     return None;
                 }
                 (id, actual, IDLOperation::Set, member, std::slice::from_ref(argument))
@@ -106,7 +147,7 @@ pub fn ReadFetchCall<'a>(
                 arguments,
             } if !member.starts_with("__") || member == "__idlIterate" => {
                 let (id, actual) = receiver_interface(value)?;
-                if !Declares(actual, member) {
+                if !Declares(actual, member) && !InheritedBodyDeclares(actual, member) {
                     return None;
                 }
                 (id, actual, IDLOperation::Call, member, arguments)
