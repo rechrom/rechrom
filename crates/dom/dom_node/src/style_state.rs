@@ -158,6 +158,11 @@ pub enum StyleChange {
     Animation(usize),
     /// Resolved image payload changed; DOM and selector inputs are unchanged.
     Resource(usize),
+    /// Node::SetNeedsStyleRecalc(kSubtreeStyleChange) from a DOM owner (e.g.
+    /// HTMLTextAreaElement::SetValueCommon's kControlValue request): the node
+    /// and its flat subtree (subtree_style_recalc_roots) recalc; no
+    /// selector invalidation is scheduled.
+    SubtreeStyleChange(usize),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

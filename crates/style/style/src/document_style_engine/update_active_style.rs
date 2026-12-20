@@ -292,7 +292,11 @@ impl DocumentStyleEngine {
         if has_scope_rules {
             for change in document.StyleState().changes.iter() {
                 match *change {
-                    StyleChange::Animation(_) | StyleChange::Resource(_) => {}
+                    // A forced subtree recalc resolves every element of its
+                    // subtree, scope activation included.
+                    StyleChange::Animation(_)
+                    | StyleChange::Resource(_)
+                    | StyleChange::SubtreeStyleChange(_) => {}
                     StyleChange::Children(_)
                     | StyleChange::FinishedParsingChildren(_)
                     | StyleChange::EmptyState(_) => {

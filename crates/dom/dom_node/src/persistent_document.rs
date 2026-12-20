@@ -4198,7 +4198,10 @@ impl PersistentDocument {
     /// kSubtreeStyleChange, kControlValue) on the textarea, which recalcs its
     /// UA shadow inner editor with it.
     fn SetControlValueSubtreeStyleRecalc(&mut self, element: usize) {
-        self.SetInputValueAttributeSubtreeStyleRecalc(element);
+        if self.IsConnectedToDocument(element) {
+            self.style_state.subtree_style_recalc_roots.insert(element);
+            self.RecordStyleChange(crate::style_state::StyleChange::SubtreeStyleChange(element));
+        }
     }
     pub fn UpdateInputTypeDirectionality(&mut self, element: usize) {
         self.UpdateDirectionalityForMutation(element);
@@ -11733,7 +11736,8 @@ impl PersistentDocument {
         | C::Children(node)
         | C::FinishedParsingChildren(node)
         | C::Animation(node)
-        | C::Resource(node)) = change;
+        | C::Resource(node)
+        | C::SubtreeStyleChange(node)) = change;
         if self.IsConnectedToDocument(node) {
             self.lifecycle.ScheduleVisualUpdate();
         }
@@ -11747,6 +11751,7 @@ impl PersistentDocument {
                     | C::Directionality(_)
                     | C::Animation(_)
                     | C::Resource(_)
+                    | C::SubtreeStyleChange(_)
             ) {
                 self.style_state.style_recalc_dirty_nodes.insert(node);
             }

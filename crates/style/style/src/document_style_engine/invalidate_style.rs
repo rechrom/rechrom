@@ -132,6 +132,7 @@ impl DocumentStyleEngine {
                     | StyleChange::InlineStyle(index)
                     | StyleChange::Animation(index)
                     | StyleChange::Resource(index)
+                    | StyleChange::SubtreeStyleChange(index)
                     | StyleChange::Children(index)
                     | StyleChange::FinishedParsingChildren(index) => index,
                 };
@@ -164,6 +165,7 @@ impl DocumentStyleEngine {
                         | StyleChange::InlineStyle(index)
                         | StyleChange::Animation(index)
                         | StyleChange::Resource(index)
+                    | StyleChange::SubtreeStyleChange(index)
                         | StyleChange::Children(index)
                     | StyleChange::FinishedParsingChildren(index) => index,
                     };
@@ -528,6 +530,10 @@ impl DocumentStyleEngine {
                     StyleChange::Resource(index) => {
                         dirty.insert(index);
                     }
+                    // The subtree itself is marked from subtree_style_recalc_roots.
+                    StyleChange::SubtreeStyleChange(index) => {
+                        dirty.insert(index);
+                    }
                     StyleChange::FinishedParsingChildren(parent) => {
                         // cpp: Element::DidFinishParsingChildren ->
                         // ContainerNode::CheckForSiblingStyleChanges(
@@ -777,6 +783,7 @@ impl DocumentStyleEngine {
                         | StyleChange::InlineStyle(index)
                         | StyleChange::Animation(index)
                         | StyleChange::Resource(index)
+                    | StyleChange::SubtreeStyleChange(index)
                         | StyleChange::Children(index)
                     | StyleChange::FinishedParsingChildren(index) => index,
                     };
