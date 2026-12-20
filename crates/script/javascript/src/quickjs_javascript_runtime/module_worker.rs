@@ -1,4 +1,7 @@
 // Owner-isolated compile-only actor. No JS value, realm or callback state crosses.
+use crate::code_cache::{
+    self, CachedScriptKind, CodeCacheEvent, CodeCacheHost, RecordCodeCacheEvent,
+};
 use quickjs::{quickjs::*, quickjs_header::*};
 use std::{
     ffi::CString,
@@ -13,14 +16,42 @@ pub(crate) enum Outcome {
     Compiled {
         bytes: Vec<u8>,
         metadata: JSCompiledSourceMetadata,
+        /// Set when the bytecode came from the code cache rather than a
+        /// compile: the owner rejects the entry if hydration fails.
+        cached: Option<CodeCacheSource>,
     },
     MainFallback,
+}
+/// The code cache entry a script consumes or produces: the Page's
+/// CodeCacheHost and the resource URL (ScriptResource's
+/// CachedMetadataHandler).
+#[derive(Clone)]
+pub(crate) struct CodeCacheSource {
+    host: Arc<dyn CodeCacheHost>,
+    url: String,
+}
+impl CodeCacheSource {
+    /// Only external http(s) scripts have a cache entry.
+    pub fn ForScript(host: Option<&Arc<dyn CodeCacheHost>>, url: &str) -> Option<Self> {
+        let host = host?;
+        code_cache::IsCacheableScriptURL(url).then(|| Self {
+            host: host.clone(),
+            url: url.to_owned(),
+        })
+    }
+    /// V8CodeCache: the engine rejected a cached entry (hydration failed);
+    /// drop it so the next load compiles and produces a fresh one.
+    pub fn Reject(&self) {
+        RecordCodeCacheEvent(CodeCacheEvent::Rejected);
+        self.host.ClearCodeCacheEntry(&self.url);
+    }
 }
 struct Request {
     source: Arc<String>,
     name: String,
     stack: usize,
     module: bool,
+    code_cache: Option<CodeCacheSource>,
     trace_context: browser_tracing::Context,
     cancelled: Arc<AtomicBool>,
     reply: mpsc::Sender<Outcome>,
@@ -63,13 +94,32 @@ impl Worker {
     pub fn set_wake(&mut self, wake: Option<Wake>) {
         *self.wake.lock().unwrap_or_else(|e| e.into_inner()) = wake;
     }
-    pub fn begin(&self, source: &str, name: &str, stack: usize) -> Job {
-        self.begin_kind(source, name, stack, true)
+    pub fn begin(
+        &self,
+        source: &str,
+        name: &str,
+        stack: usize,
+        code_cache: Option<CodeCacheSource>,
+    ) -> Job {
+        self.begin_kind(source, name, stack, true, code_cache)
     }
-    pub fn begin_classic(&self, source: &str, name: &str, stack: usize) -> Job {
-        self.begin_kind(source, name, stack, false)
+    pub fn begin_classic(
+        &self,
+        source: &str,
+        name: &str,
+        stack: usize,
+        code_cache: Option<CodeCacheSource>,
+    ) -> Job {
+        self.begin_kind(source, name, stack, false, code_cache)
     }
-    fn begin_kind(&self, source: &str, name: &str, stack: usize, module: bool) -> Job {
+    fn begin_kind(
+        &self,
+        source: &str,
+        name: &str,
+        stack: usize,
+        module: bool,
+        code_cache: Option<CodeCacheSource>,
+    ) -> Job {
         let source = Arc::new(source.to_owned());
         let (reply, receiver) = mpsc::channel();
         let cancelled = Arc::new(AtomicBool::new(false));
@@ -78,6 +128,7 @@ impl Worker {
             name: name.to_owned(),
             stack,
             module,
+            code_cache,
             trace_context: browser_tracing::context(),
             cancelled: cancelled.clone(),
             reply,
@@ -161,8 +212,82 @@ impl Drop for Buffer {
     }
 }
 unsafe fn compile(request: &Request) -> Outcome {
-    // A fresh context avoids retained module names/realm records across jobs.
     let _scope = browser_tracing::scope(request.trace_context);
+    let kind = if request.module {
+        CachedScriptKind::Module
+    } else {
+        CachedScriptKind::Classic
+    };
+    // V8CodeCache::GetCompileOptions / ScriptResource's cache handler: a
+    // verified entry for this exact source replaces the compile. The hash
+    // is computed once and keys both the consume and the produce.
+    let mut cache = None;
+    if let Some(source) = &request.code_cache {
+        let hash = code_cache::HashSource(&request.source);
+        if let Some(outcome) = consume(source, kind, &hash, request) {
+            return outcome;
+        }
+        cache = Some((source, hash));
+    }
+    let outcome = compile_source(request);
+    // V8CodeCache::ProduceCache after the compile: the bytecode already
+    // serialized for the owner transfer is the cache payload. Produced off
+    // the compile span so the entry's hashing and store are attributed apart.
+    if let (Some((source, hash)), Outcome::Compiled { bytes, metadata, .. }) = (cache, &outcome) {
+        produce(source, kind, &hash, metadata, bytes);
+    }
+    outcome
+}
+fn consume(
+    cache: &CodeCacheSource,
+    kind: CachedScriptKind,
+    hash: &code_cache::SourceHash,
+    request: &Request,
+) -> Option<Outcome> {
+    let mut trace = browser_tracing::span("javascript", "CodeCacheConsume");
+    trace.set("source_bytes", request.source.len() as f64);
+    trace.set("module", request.module as u8 as f64);
+    let Some(data) = cache.host.FetchCachedCode(&cache.url) else {
+        RecordCodeCacheEvent(CodeCacheEvent::Miss);
+        trace.set("hit", 0.0);
+        return None;
+    };
+    trace.set("entry_bytes", data.len() as f64);
+    let Some(entry) = code_cache::DeserializeCachedScript(&data, kind, hash) else {
+        // Another engine build, a changed script or a damaged entry: compile;
+        // the produced entry replaces this one.
+        RecordCodeCacheEvent(CodeCacheEvent::Rejected);
+        trace.set("hit", 0.0);
+        return None;
+    };
+    let metadata =
+        JSCompiledSourceMetadata::FromCodeCache(request.source.as_str().to_owned(), entry.call_sites);
+    let bytes = entry.bytecode.to_vec();
+    RecordCodeCacheEvent(CodeCacheEvent::Hit { bytes: bytes.len() });
+    trace.set("hit", 1.0);
+    trace.set("bytecode_bytes", bytes.len() as f64);
+    Some(Outcome::Compiled {
+        bytes,
+        metadata,
+        cached: Some(cache.clone()),
+    })
+}
+fn produce(
+    cache: &CodeCacheSource,
+    kind: CachedScriptKind,
+    hash: &code_cache::SourceHash,
+    metadata: &JSCompiledSourceMetadata,
+    bytes: &[u8],
+) {
+    let mut trace = browser_tracing::span("javascript", "CodeCacheProduce");
+    let data = code_cache::SerializeCachedScript(kind, hash, &metadata.CallSites(), bytes);
+    trace.set("bytecode_bytes", bytes.len() as f64);
+    trace.set("entry_bytes", data.len() as f64);
+    RecordCodeCacheEvent(CodeCacheEvent::Produced { bytes: data.len() });
+    cache.host.DidGenerateCacheableCode(&cache.url, Arc::from(data));
+}
+unsafe fn compile_source(request: &Request) -> Outcome {
+    // A fresh context avoids retained module names/realm records across jobs.
     let mut trace = browser_tracing::span("javascript", "BackgroundScriptCompile");
     trace.set("source_bytes", request.source.len() as f64);
     trace.set("module", request.module as u8 as f64);
@@ -214,7 +339,11 @@ unsafe fn compile(request: &Request) -> Outcome {
         }
         let _buffer_owner = Buffer { ctx, ptr: buffer };
         let bytes = std::slice::from_raw_parts(buffer, len).to_vec();
-        Outcome::Compiled { bytes, metadata }
+        Outcome::Compiled {
+            bytes,
+            metadata,
+            cached: None,
+        }
     })()
 }
 
@@ -246,7 +375,7 @@ mod tests {
             let _ = send.send(());
         })));
         let mut jobs: Vec<_> = (0..8)
-            .map(|i| worker.begin("export const x=1;", &format!("queue-{i}.js"), 1024 * 1024))
+            .map(|i| worker.begin("export const x=1;", &format!("queue-{i}.js"), 1024 * 1024, None))
             .collect();
         assert!(jobs.iter_mut().all(|job| job.poll().is_none()));
         let cancelled = jobs[1].cancelled.clone();
@@ -263,7 +392,7 @@ mod tests {
                 _ => panic!("valid injected compile did not finish"),
             }
         }
-        let cancelled_owner = worker.begin("export const y=1;", "closed.js", 1024 * 1024);
+        let cancelled_owner = worker.begin("export const y=1;", "closed.js", 1024 * 1024, None);
         drop(worker);
         executor.0.lock().unwrap().pop().unwrap()();
         assert_eq!(receive.try_iter().count(), 0);

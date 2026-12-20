@@ -148,14 +148,22 @@ impl PageState {
         // at its Document's install (InteractionEngine::Attach).
         let interaction_engine =
             interaction::InteractionEngine::ForWidget(compositor_executor.clone());
+        // The Page's CodeCacheHost (CodeCacheHostImpl, bound for the
+        // Page's frames): its scripts consume and produce through it.
+        let code_cache_host = scripting
+            .as_ref()
+            .map(|_| Arc::new(code_cache_host::PageCodeCacheHost::new()));
         // WindowAgent: the Agent's ScriptController and Window factory.
         let window_agent = scripting.map(|environment| {
             let ScriptEnvironment {
-                runtime,
+                mut runtime,
                 xhr,
                 user_agent,
                 user_agent_metadata,
             } = environment;
+            runtime.SetCodeCacheHost(code_cache_host.clone().map(
+                |host| -> Arc<dyn javascript::code_cache::CodeCacheHost> { host },
+            ));
             script_runner::window_agent::WindowAgent::new(
                 runtime,
                 script_runner::local_dom_window::WindowScriptFactory::new(
@@ -174,6 +182,7 @@ impl PageState {
             // frame's Document.
             local_frames: local_frame::FrameTree::new(page.clone()),
             window_agent,
+            code_cache_host,
             widget: widget::WebFrameWidget::new(
                 compositor_executor.clone(),
                 compositor_raster_executor.clone(),
@@ -299,6 +308,11 @@ impl PageState {
             .CurrentDocument()
             .expect("a committed main frame has its Document");
         self.SetFrameEnvironment(self.EnvironmentForDocument(&main));
+        // The code cache partition follows the new top-level site.
+        if let Some(code_cache_host) = &self.code_cache_host {
+            code_cache_host
+                .DidCommitMainFrameDocument(main.document.borrow().GetDocument().DocumentURL());
+        }
         self.interaction_engine
             .Focus()
             .ValidationMessageClient()

@@ -5,7 +5,7 @@ use loader::document_loader::{DecodeText, RequireResponse, ResolveUrl, ResourceL
 use javascript::javascript_runtime::{
     JavaScriptException, JavaScriptExceptionKind, JavaScriptModuleCompilation,
     JavaScriptModuleCompilationJob, JavaScriptModuleCompilationPoll, JavaScriptModuleResolver,
-    JavaScriptModuleSource, JavaScriptRealm, JavaScriptRuntime,
+    JavaScriptModuleSource, JavaScriptRealm, JavaScriptRuntime, ScriptSourceLocationType,
 };
 use loader::fetch::ResourceFetcher;
 use std::{
@@ -212,6 +212,7 @@ impl ModuleResources {
         source: String,
         base_url: String,
         fetch_tree: bool,
+        location: ScriptSourceLocationType,
         runtime: &mut dyn JavaScriptRuntime,
         realm: &JavaScriptRealm,
     ) -> ModuleState {
@@ -227,7 +228,7 @@ impl ModuleResources {
         // Capture resolution at the original synchronous compilation point.
         // A later import map must not rebind requests while the worker runs.
         let import_map = self.import_map.borrow().clone();
-        if let Some(job) = runtime.BeginCompileModule(realm, &source, &url) {
+        if let Some(job) = runtime.BeginCompileModule(realm, &source, &url, location) {
             return ModuleState::BackgroundCompiling {
                 job,
                 url,
@@ -364,6 +365,10 @@ impl ModuleResources {
                                     source,
                                     url,
                                     fetch_tree,
+                                    // A fetched module script (its
+                                    // ScriptResource) takes part in the
+                                    // code cache.
+                                    ScriptSourceLocationType::kExternalFile,
                                     runtime,
                                     realm,
                                 ),
@@ -380,7 +385,15 @@ impl ModuleResources {
                     base_url,
                 } => {
                     progressed += 1;
-                    self.Compile(url, source, base_url, fetch_tree, runtime, realm)
+                    self.Compile(
+                        url,
+                        source,
+                        base_url,
+                        fetch_tree,
+                        ScriptSourceLocationType::kInline,
+                        runtime,
+                        realm,
+                    )
                 }
                 ModuleState::BackgroundCompiling {
                     mut job,

@@ -2542,6 +2542,7 @@ dependencies = [
  "icu_time",
  "jiff",
  "quickjs",
+ "sha2",
  "unicode-segmentation",
  "wasm_engine",
  "writeable",

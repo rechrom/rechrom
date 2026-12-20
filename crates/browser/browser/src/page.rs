@@ -14,6 +14,8 @@ mod chrome_client;
 mod anchor_navigation;
 mod frame_dom_host;
 pub use frame_dom_host::InitializeIndexedDB;
+mod code_cache_host;
+pub use code_cache_host::InitializeCodeCache;
 mod frame_events;
 mod frame_resources;
 pub(crate) use frame_document::{FrameDocument, LocalDOMWindow};
@@ -805,6 +807,9 @@ struct PageState {
     /// The Agent every Window of the Page runs in (WindowAgent with the
     /// Agent's ScriptController); None for a scriptless Page.
     window_agent: Option<Rc<script_runner::window_agent::WindowAgent>>,
+    /// The Page's CodeCacheHost over the process's script code cache,
+    /// partitioned by the main frame's site; None for a scriptless Page.
+    code_cache_host: Option<Arc<code_cache_host::PageCodeCacheHost>>,
     // The Page's compositor clock and task runners (cc's injected
     // executors), and the RasterEngine of the document sequence (drag
     // images, VideoFrameSubmitter resources; the internal presenter's impl

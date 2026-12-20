@@ -391,6 +391,32 @@ pub(crate) unsafe fn js_host_register_evaluated_source(ctx: *mut JSContext, valu
 pub struct JSCompiledSourceMetadata {
     pub(crate) source: DiagnosticArc<DiagnosticSource>,
 }
+impl JSCompiledSourceMetadata {
+    /// The parse-time call-site map (call token offset -> expression start)
+    /// the parser recorded for the compiled source. A code cache persists it
+    /// beside the bytecode: it cannot be rebuilt without reparsing.
+    pub fn CallSites(&self) -> Vec<(usize, usize)> {
+        self.source.call_sites.lock().unwrap_or_else(|e| e.into_inner())
+            .iter().map(|(&call, &start)| (call, start)).collect()
+    }
+    /// The metadata of bytecode read back from a code cache: the same source
+    /// text the bytecode was compiled from (the cache verified its hash) and
+    /// the call sites recorded at that compile. The source index is prewarmed
+    /// as JS_ExportCompiledSourceMetadata does. Owns no JS value.
+    pub fn FromCodeCache(text: String, call_sites: impl IntoIterator<Item = (usize, usize)>) -> Self {
+        let len = text.len();
+        let call_sites = call_sites.into_iter()
+            .filter(|&(call, start)| call <= len && start <= len)
+            .collect::<DiagnosticMap<usize, usize>>();
+        let source = DiagnosticArc::new(DiagnosticSource {
+            text,
+            call_sites: Mutex::new(call_sites),
+            positions: std::sync::OnceLock::new(),
+        });
+        source.positions.get_or_init(|| DiagnosticSourceIndex::new(&source.text));
+        Self { source }
+    }
+}
 pub(crate) unsafe fn js_host_compiled_source_root(value: JSValueConst) -> Option<*mut JSFunctionBytecode> {
     match JS_VALUE_GET_TAG(value) {
         JS_TAG_FUNCTION_BYTECODE => Some(JS_VALUE_GET_PTR(value).cast()),

@@ -1295,6 +1295,15 @@ impl JavaScriptModuleCompilationJob {
     }
 }
 pub type JavaScriptModuleCompilationWake = std::sync::Arc<dyn Fn() + Send + Sync>;
+/// Blink ScriptSourceLocationType (bindings/core/v8/script_source_location_
+/// type.h), reduced to what compilation needs: only a script fetched as a
+/// resource (kExternalFile) has a CachedMetadataHandler and takes part in
+/// the code cache; inline scripts never do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScriptSourceLocationType {
+    kExternalFile,
+    kInline,
+}
 pub enum JavaScriptModuleCompilationPoll {
     Pending,
     Ready(Result<JavaScriptModuleCompilation, JavaScriptException>),
@@ -1441,6 +1450,7 @@ pub trait JavaScriptRuntime {
         _realm: &JavaScriptRealm,
         _source: &str,
         _source_name: &str,
+        _location: ScriptSourceLocationType,
     ) -> Option<JavaScriptModuleCompilationJob> {
         None
     }
@@ -1469,6 +1479,13 @@ pub trait JavaScriptRuntime {
     /// A worker may invoke only this Send + Sync host work notification; it
     /// must never borrow a realm, run JS, or run a microtask in the callback.
     fn SetModuleCompilationWake(&mut self, _wake: Option<JavaScriptModuleCompilationWake>) {}
+    /// The embedder's code cache for this runtime's Page (Blink binds a
+    /// blink::mojom::CodeCacheHost per frame; ScriptResource consumes and
+    /// produces through it). External classic scripts prepared with
+    /// PrepareClassicScript and kExternalFile modules then consume cached
+    /// bytecode instead of compiling, and produce it after compiling. None
+    /// (the default) disables the cache. Configure before submitting work.
+    fn SetCodeCacheHost(&mut self, _host: Option<std::sync::Arc<dyn crate::code_cache::CodeCacheHost>>) {}
     /// Modulator::From(script_state): the realm's module map, which serves
     /// `import()` from any script of the realm, classic ones included
     /// (V8's HostImportModuleDynamically callback reaches the Modulator of

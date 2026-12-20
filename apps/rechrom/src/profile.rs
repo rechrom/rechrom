@@ -9,7 +9,9 @@
 //! - cookies: `<profile>/Network/Cookies` (chrome::kNetworkDataDirname and
 //!   chrome::kCookieFilename, the `cookie_database_name` ProfileNetworkContext
 //!   Service gives the profile's NetworkContext), the persistent store under
-//!   its CookieMonster (NetworkContext::MakeSessionCleanupCookieStore).
+//!   its CookieMonster (NetworkContext::MakeSessionCleanupCookieStore);
+//! - the script code cache: `<profile>/Code Cache/js` (the
+//!   GeneratedCodeCacheContext's JavaScript cache).
 //!
 //! An ephemeral profile has no files: its cookies stay in memory.
 
@@ -79,6 +81,15 @@ pub(crate) fn InitializeStorage(options: &crate::options::Options) {
         eprintln!("rechrom-profile\tindexeddb={}", directory.display());
     }
     browser::page::InitializeIndexedDB(indexed_db);
+    // The script code cache: `<profile>/Code Cache` (content::
+    // kCodeCacheDirectory under the partition path; its `js` directory
+    // holds the GeneratedCodeCache for JavaScript). In memory only for an
+    // ephemeral profile.
+    let code_cache = ProfileDirectory(options).map(|profile| profile.join("Code Cache"));
+    if let Some(directory) = &code_cache {
+        eprintln!("rechrom-profile\tcode_cache={}", directory.join("js").display());
+    }
+    browser::page::InitializeCodeCache(code_cache);
     // NetworkContext::MakeSessionCleanupCookieStore: a store only when the
     // context has a cookie file path; an in-memory CookieMonster otherwise.
     let cookie_path = ProfileDirectory(options).map(|profile| profile.join("Network").join("Cookies"));

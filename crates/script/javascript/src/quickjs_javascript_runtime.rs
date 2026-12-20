@@ -264,6 +264,8 @@ pub struct QuickJsJavaScriptRuntime {
     module_worker_unavailable: bool,
     prepared_classic_scripts: Vec<PreparedClassicScript>,
     module_compilation_wake: Option<JavaScriptModuleCompilationWake>,
+    /// The Page's code cache (SetCodeCacheHost); None compiles every time.
+    code_cache: Option<std::sync::Arc<dyn crate::code_cache::CodeCacheHost>>,
     intl: Rc<IntlEnvironment>,
 }
 
@@ -282,6 +284,7 @@ impl Default for QuickJsJavaScriptRuntime {
             module_worker_unavailable: false,
             prepared_classic_scripts: Vec::new(),
             module_compilation_wake: None,
+            code_cache: None,
             intl: Default::default(),
         }
     }
@@ -313,6 +316,7 @@ impl QuickJsJavaScriptRuntime {
             module_worker_unavailable: false,
             prepared_classic_scripts: Vec::new(),
             module_compilation_wake: None,
+            code_cache: None,
             intl: Default::default(),
         }
     }
@@ -2071,7 +2075,13 @@ impl JavaScriptRuntime for QuickJsJavaScriptRuntime {
             self.module_worker
                 .as_ref()
                 .unwrap()
-                .begin_classic(source, name, self.stack_budget);
+                .begin_classic(
+                    source,
+                    name,
+                    self.stack_budget,
+                    // PrepareClassicScript serves external scripts only.
+                    module_worker::CodeCacheSource::ForScript(self.code_cache.as_ref(), name),
+                );
         self.prepared_classic_scripts.push(PreparedClassicScript {
             realm: realm.clone(),
             worker,
@@ -2112,18 +2122,28 @@ impl JavaScriptRuntime for QuickJsJavaScriptRuntime {
                     Ok(roots) => roots,
                     Err(error) => return result(&mut r.context, Err(error), name),
                 };
-                let value = if let Some(module_worker::Outcome::Compiled { bytes, metadata }) =
-                    compiled
+                let value = if let Some(module_worker::Outcome::Compiled {
+                    bytes,
+                    metadata,
+                    cached,
+                }) = compiled
                 {
                     let mut hydrate = browser_tracing::span("javascript", "ClassicScriptHydrate");
                     hydrate.set("bytecode_bytes", bytes.len() as f64);
+                    hydrate.set("from_code_cache", cached.is_some() as u8 as f64);
                     let script = r.context.hydrate_classic_script(&bytes, &metadata);
                     drop(hydrate);
                     match script {
                         Ok(script) => r.context.evaluate_classic_script(&script),
                         // Hydration executes no page code. Preserve the owner
-                        // compiler's error semantics when importing fails.
-                        Err(_) => r.context.eval_named(source, SourceType::Script, name),
+                        // compiler's error semantics when importing fails;
+                        // a cached entry the engine rejects is dropped.
+                        Err(_) => {
+                            if let Some(cached) = &cached {
+                                cached.Reject();
+                            }
+                            r.context.eval_named(source, SourceType::Script, name)
+                        }
                     }
                 } else {
                     r.context.eval_named(source, SourceType::Script, name)
@@ -2205,6 +2225,7 @@ impl JavaScriptRuntime for QuickJsJavaScriptRuntime {
         realm: &JavaScriptRealm,
         source: &str,
         name: &str,
+        location: ScriptSourceLocationType,
     ) -> Option<JavaScriptModuleCompilationJob> {
         if !self.realms.borrow().contains(realm)
             || self.module_worker_unavailable
@@ -2219,11 +2240,19 @@ impl JavaScriptRuntime for QuickJsJavaScriptRuntime {
             worker.set_wake(self.module_compilation_wake.clone());
             self.module_worker = Some(worker);
         }
-        let worker = self
-            .module_worker
-            .as_ref()
-            .unwrap()
-            .begin(source, name, self.stack_budget);
+        // Inline module scripts never take part in the code cache.
+        let code_cache = match location {
+            ScriptSourceLocationType::kExternalFile => {
+                module_worker::CodeCacheSource::ForScript(self.code_cache.as_ref(), name)
+            }
+            ScriptSourceLocationType::kInline => None,
+        };
+        let worker = self.module_worker.as_ref().unwrap().begin(
+            source,
+            name,
+            self.stack_budget,
+            code_cache,
+        );
         Some(JavaScriptModuleCompilationJob::new(
             QuickJsModuleCompilationJob {
                 realm: realm.clone(),
@@ -2270,24 +2299,43 @@ impl JavaScriptRuntime for QuickJsJavaScriptRuntime {
                 // getters. A worker error must run the original owner path.
                 self.CompileModule(realm, &job.worker.source, &job.worker.name)
             }
-            module_worker::Outcome::Compiled { bytes, metadata } => realm
-                .WithImplementation::<QuickJsRealm, _>(|r| {
-                    let ctx = &mut r.context;
-                    let compiled = ctx
-                        .hydrate_module_unregistered(&job.worker.name, &bytes, &metadata)
-                        .and_then(|module| {
-                            ctx.module_requests(&module).map(|requests| {
-                                JavaScriptModuleCompilation {
-                                    module: JavaScriptValue::new_traced(module),
-                                    requests,
-                                }
-                            })
-                        });
-                    compiled.map_err(|error| {
-                        result(ctx, Err(error), &job.worker.name).exception.unwrap()
+            module_worker::Outcome::Compiled {
+                bytes,
+                metadata,
+                cached,
+            } => {
+                let mut hydrate = browser_tracing::span("javascript", "ModuleScriptHydrate");
+                hydrate.set("bytecode_bytes", bytes.len() as f64);
+                hydrate.set("from_code_cache", cached.is_some() as u8 as f64);
+                let hydrated = realm
+                    .WithImplementation::<QuickJsRealm, _>(|r| {
+                        let ctx = &mut r.context;
+                        let compiled = ctx
+                            .hydrate_module_unregistered(&job.worker.name, &bytes, &metadata)
+                            .and_then(|module| {
+                                ctx.module_requests(&module).map(|requests| {
+                                    JavaScriptModuleCompilation {
+                                        module: JavaScriptValue::new_traced(module),
+                                        requests,
+                                    }
+                                })
+                            });
+                        compiled.map_err(|error| {
+                            result(ctx, Err(error), &job.worker.name).exception.unwrap()
+                        })
                     })
-                })
-                .expect("invalid QuickJS realm"),
+                    .expect("invalid QuickJS realm");
+                drop(hydrate);
+                match (hydrated, cached) {
+                    // A cached entry the engine rejects is dropped, and the
+                    // module compiles on the owner as a worker failure does.
+                    (Err(_), Some(cached)) => {
+                        cached.Reject();
+                        self.CompileModule(realm, &job.worker.source, &job.worker.name)
+                    }
+                    (hydrated, _) => hydrated,
+                }
+            }
         };
         JavaScriptModuleCompilationPoll::Ready(compiled)
     }
@@ -2297,6 +2345,12 @@ impl JavaScriptRuntime for QuickJsJavaScriptRuntime {
             "configure compilation before submitting work"
         );
         self.compilation_executor = executor;
+    }
+    fn SetCodeCacheHost(
+        &mut self,
+        host: Option<std::sync::Arc<dyn crate::code_cache::CodeCacheHost>>,
+    ) {
+        self.code_cache = host;
     }
     fn SetModuleCompilationWake(&mut self, wake: Option<JavaScriptModuleCompilationWake>) {
         self.module_compilation_wake = wake.clone();
@@ -5382,7 +5436,7 @@ mod background_module_tests {
             .Succeeded());
         let mut job = runtime.BeginCompileModule(&realm,
             "order.push('module:'+import.meta.url);Promise.resolve().then(()=>order.push('module-job'));",
-            "https://test/background.js").expect("compiler worker");
+            "https://test/background.js", ScriptSourceLocationType::kExternalFile).expect("compiler worker");
         let compiled = finish_background_compilation(&mut runtime, &realm, &mut job).unwrap();
         assert!(compiled.requests.is_empty());
         assert_eq!(
@@ -5421,7 +5475,7 @@ mod background_module_tests {
         let background = runtime.CreateRealm(Rc::new(RefCell::new(EmptyHost)));
         let direct = runtime.CompileModule(&ordinary, source, name).unwrap();
         let mut job = runtime
-            .BeginCompileModule(&background, source, name)
+            .BeginCompileModule(&background, source, name, ScriptSourceLocationType::kExternalFile)
             .unwrap();
         let transferred =
             finish_background_compilation(&mut runtime, &background, &mut job).unwrap();
@@ -5472,7 +5526,7 @@ mod background_module_tests {
             "globalThis.formatted=0;Error.prototype.toString=function(){formatted++;return 'SyntaxError: owner-only';};",
             "setup.js").Succeeded());
         let mut job = runtime
-            .BeginCompileModule(&realm, "export const = ;", "bad.js")
+            .BeginCompileModule(&realm, "export const = ;", "bad.js", ScriptSourceLocationType::kExternalFile)
             .unwrap();
         let actual = finish_background_compilation(&mut runtime, &realm, &mut job)
             .err()
@@ -5500,6 +5554,7 @@ mod background_module_tests {
                         &realm,
                         "globalThis.mustNotRun=true;export const x=1;",
                         &format!("queued-{i}.js"),
+                        ScriptSourceLocationType::kExternalFile,
                     )
                     .unwrap()
             })
@@ -5521,7 +5576,7 @@ mod background_module_tests {
             )
             .Succeeded());
         let job = runtime
-            .BeginCompileModule(&realm, "export let x=1;", "drop.js")
+            .BeginCompileModule(&realm, "export let x=1;", "drop.js", ScriptSourceLocationType::kExternalFile)
             .unwrap();
         drop(runtime);
         drop(job); // Runtime drop never joins the compiler thread.

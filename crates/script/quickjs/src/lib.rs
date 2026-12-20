@@ -17,6 +17,12 @@ pub mod quickjs;
 pub mod quickjs_atom;
 pub mod quickjs_header;
 pub mod quickjs_opcode;
+
+/// The identity of the bytecode this build's JS_WriteObject writes and
+/// JS_ReadObject accepts: the upstream release plus a digest of the
+/// translation's sources and features (build.rs). Persisted bytecode from
+/// any other identity must be recompiled.
+pub const JS_BYTECODE_IDENTITY: &str = env!("RECHROM_QUICKJS_BYTECODE_IDENTITY");
 #[cfg(test)]
 mod source_oracles;
 #[cfg(test)]

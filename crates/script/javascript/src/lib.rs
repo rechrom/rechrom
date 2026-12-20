@@ -2,6 +2,7 @@
 
 pub mod serialized_script_value;
 pub use serialized_script_value::{JavaScriptSerializationError, SerializedScriptValue};
+pub mod code_cache;
 pub mod javascript_runtime;
 pub mod native_agent_microtasks;
 pub mod script_engine;
