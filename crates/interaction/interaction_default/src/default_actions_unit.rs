@@ -174,6 +174,26 @@ pub trait DefaultActionsHost {
     fn NotifyHistoryUserActivation(&self, now: interaction_input::base::time::time::TimeTicks);
     /// LocalFrame::ConsumeHistoryUserActivation (every frame of the page).
     fn ConsumeHistoryUserActivation(&self);
+    /// LocalFrame::HasTransientUserActivation(frame).
+    fn HasTransientUserActivation(&self) -> bool;
+    /// LocalFrame::ConsumeTransientUserActivation(frame): true when an
+    /// active transient activation was consumed.
+    fn ConsumeTransientUserActivation(&self) -> bool;
+
+    // FileInputType's Page edges (file_input_type.cc:194-235).
+    /// probe::FileChooserOpened(frame, &input, multiple, &suppressed,
+    /// &canceled): the DevTools agent's interception of the dialog.
+    fn FileChooserOpened(
+        &self,
+        input: u64,
+        multiple: bool,
+    ) -> interaction_output::core::page::file_chooser::FileChooserProbe;
+    /// chrome_client->OpenFileChooser(document.GetFrame(),
+    /// NewFileChooser(params)); false without a ChromeClient that queued it.
+    fn OpenFileChooser(
+        &self,
+        request: interaction_output::core::page::file_chooser::FileChooserRequest,
+    ) -> bool;
 
     // EditingUnit.
     /// FrameSelection::ComputeVisibleSelectionInDOMTree().IsRange().

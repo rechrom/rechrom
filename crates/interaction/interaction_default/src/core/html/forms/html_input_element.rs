@@ -70,6 +70,32 @@ impl<'a> HTMLInputElement<'a> {
     pub fn FastGetAttribute(&self, name: &str) -> String {
         crate::default_actions_unit::Attribute(&self.context.document, self.node, name)
     }
+    /// Element::FastHasAttribute(name).
+    pub fn FastHasAttribute(&self, name: &str) -> bool {
+        self.Read(|document, index| document.Node(index).FindAttribute(name).is_some())
+            .unwrap_or(false)
+    }
+    /// HTMLInputElement::files(): the FileInputType's file_list_ the DOM
+    /// owner keeps on the element; None for another type.
+    pub fn Files(
+        &self,
+    ) -> Option<std::rc::Rc<interaction_event_dispatch::core::fileapi::file_list::FileList>> {
+        self.Read(|document, index| document.InputFiles(index))
+            .flatten()
+    }
+    /// Document::Url() of the element's Document.
+    pub fn DocumentURL(&self) -> String {
+        self.Read(|document, _| document.DocumentURL().to_owned())
+            .unwrap_or_default()
+    }
+    /// HTMLInputElement::AcceptMIMETypes / AcceptFileExtensions
+    /// (html_input_element.cc:1736-1793) of the accept attribute.
+    pub fn AcceptMIMETypes(&self) -> Vec<String> {
+        InputAcceptMIMETypes(&self.FastGetAttribute("accept"))
+    }
+    pub fn AcceptFileExtensions(&self) -> Vec<String> {
+        InputAcceptFileExtensions(&self.FastGetAttribute("accept"))
+    }
     pub fn Value(&self) -> String {
         self.Read(|document, index| document.ControlValue(index))
             .unwrap_or_default()
@@ -161,6 +187,15 @@ impl<'a> HTMLInputElement<'a> {
             self.context.DispatchInputEvent(self.node);
             self.context.DispatchChangeEvent(self.node);
         }
+    }
+    /// HTMLInputElement::DispatchCancelEvent: DispatchEvent(
+    /// *Event::CreateBubble(event_type_names::kCancel)), a trusted Event.
+    pub fn DispatchCancelEvent(&self) {
+        let event = interaction_event_dispatch::core::dom::events::event::Event::CreateBubble(
+            "cancel",
+            self.context.clock.as_ref(),
+        );
+        self.context.DispatchEvent(self.node, EventRef::new(event));
     }
     /// The radio button group the DOM owner keeps for this element
     /// (RadioButtonGroupScope), in tree order; empty for a non-radio.

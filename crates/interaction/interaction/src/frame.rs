@@ -1363,6 +1363,42 @@ impl<'a> Interaction<'a> {
             files,
         );
     }
+    /// FileChooser::DidChooseFiles → FileInputType::FilesChosen /
+    /// FileChooserCanceled (file_chooser.cc:113-124, file_input_type.cc:
+    /// 480-516) for the file input `input`.
+    pub(crate) fn FilesChosen(
+        &self,
+        document: &InteractionDocument,
+        input: u64,
+        result: Option<crate::embedder::file_chooser::FileChooserResult>,
+        reader: Option<&std::sync::Arc<dyn fileapi::NativeFileReader>>,
+        connected_chooser: bool,
+    ) {
+        let _emit_state = self.ExitGuard();
+        crate::event_handling_unit::file_input_drop::FilesChosen(
+            &self.Dispatcher(document, None),
+            input,
+            result,
+            reader,
+            connected_chooser,
+        );
+    }
+    /// HTMLInputElement::showPicker's last steps (html_input_element.cc:
+    /// 2661-2663) once the bindings checked mutability and the transient
+    /// activation: LocalFrame::ConsumeTransientUserActivation, then
+    /// input_type_view_->OpenPopupView() of the input `input`.
+    pub fn ShowPicker(&self, document: &InteractionDocument, input: u64) {
+        use interaction_default::core::html::forms::input_type_view::InputTypeView as _;
+        let _emit_state = self.ExitGuard();
+        let dispatcher = self.Dispatcher(document, None);
+        let context = dispatcher.Context();
+        context.host.ConsumeTransientUserActivation();
+        let element =
+            interaction_default::core::html::forms::html_input_element::HTMLInputElement::new(
+                context, input,
+            );
+        element.CreateInputTypeView().OpenPopupView();
+    }
     pub(crate) fn DragCaretSelection(&self) -> Option<layout::values::DOMSelection> {
         // DragController's drag caret, while it is connected (drag_caret.cc).
         let caret = self.units.event_handling.DragController().DragCaret()?;

@@ -78,6 +78,22 @@ pub enum InteractionMutation<'m> {
         node: u64,
         files: Result<Vec<Arc<fileapi::File>>, fileapi::NativeFileError>,
     },
+    /// FileChooser::DidChooseFiles (file_chooser.cc:113-124) for the file
+    /// input `input` whose FileInputType::OpenPopupView opened the chooser:
+    /// FileInputType::FilesChosen with the result (file_input_type.cc:
+    /// 480-505), or FileChooserCanceled when the dialog was dismissed
+    /// (`result` None, cc:507-516). Also HTMLInputElement::SetFilesFromPaths
+    /// (DevTools DOM.setFileInputFiles, inspector_dom_agent.cc:1789-1811)
+    /// with `connected_chooser` false. `reader` is the Page's native File
+    /// reader the chosen Files read through (File::CreateForUserProvidedFile's
+    /// ExecutionContext); without one no native File can be created and a
+    /// result is treated as a cancel.
+    FilesChosen {
+        input: u64,
+        result: Option<crate::embedder::file_chooser::FileChooserResult>,
+        reader: Option<Arc<dyn fileapi::NativeFileReader>>,
+        connected_chooser: bool,
+    },
     /// WebFrameWidgetImpl::DragTargetDragEnter / DragOver / DragLeave /
     /// Drop (web_frame_widget_impl.cc:650-750) for a system drag over this
     /// frame; the operation is written to `result`.

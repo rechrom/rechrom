@@ -121,7 +121,8 @@ impl<'a> InputType<'a> {
             Type::kButton => Box::new(ButtonInputType::new(element)),
             Type::kImage => Box::new(ImageInputType::new(element)),
             Type::kRange => Box::new(RangeInputTypeView::new(element)),
-            Type::kFile | Type::kColor => {
+            Type::kFile => Box::new(super::file_input_type::FileInputType::new(element)),
+            Type::kColor => {
                 Box::new(KeyboardClickableInputTypeView::new(input_type, element))
             }
             Type::kDate | Type::kDateTimeLocal | Type::kMonth | Type::kTime | Type::kWeek => {

@@ -75,33 +75,40 @@ impl HTMLElementBinding<'_> {
     }
 }
 
-/// HTMLInputElement::showPicker (html_input_element.cc:2634-2664) on the
-/// input element `index`, a host member of the generated HTMLInputElement
-/// that the facade answers with the frame's transient user activation
-/// (LocalFrame::HasTransientUserActivation, read from Interaction).
+/// HTMLInputElement::showPicker's checks (html_input_element.cc:2634-2660)
+/// on the input element `index`, a host member of the generated
+/// HTMLInputElement that the facade answers with the frame's transient user
+/// activation (LocalFrame::HasTransientUserActivation, read from
+/// Interaction). None when the checks pass: the facade then runs the last
+/// steps (cc:2661-2663) on the frame's Interaction
+/// (`Interaction::ShowPicker`: ConsumeTransientUserActivation, then
+/// InputTypeView::OpenPopupView, which opens the file chooser of a file
+/// input).
 ///
 /// Gaps: the cross-origin iframe SecurityError (2639-2646) is not checked
-/// (the bindings carry no frame-origin fact), the activation is not
-/// consumed (Interaction has no transient-activation consume door), and
-/// InputTypeView::OpenPopupView opens nothing: Rechrom has no date, color,
-/// datalist or file chooser popup yet, so a successful call does nothing.
-pub fn ShowPicker(document: &dom::Document, index: usize, has_transient_user_activation: bool) -> HostResult {
+/// (the bindings carry no frame-origin fact), and the date, color and
+/// datalist pickers are not translated (their OpenPopupView opens nothing).
+pub fn ShowPicker(
+    document: &dom::Document,
+    index: usize,
+    has_transient_user_activation: bool,
+) -> Option<HostResult> {
     // HTMLFormControlElement::IsDisabledOrReadOnly: !isMutable().
     let mutable = !document.IsDisabledFormControl(index)
         && document.Node(index).AttributeValueUTF16("readonly").is_none();
     if !mutable {
-        return webapi_bindings::dom_exception::DOMExceptionRecord(
+        return Some(webapi_bindings::dom_exception::DOMExceptionRecord(
             "InvalidStateError",
             "HTMLInputElement::showPicker() cannot be used on immutable controls.",
-        );
+        ));
     }
     if !has_transient_user_activation {
-        return webapi_bindings::dom_exception::DOMExceptionRecord(
+        return Some(webapi_bindings::dom_exception::DOMExceptionRecord(
             "NotAllowedError",
             "HTMLInputElement::showPicker() requires a user gesture.",
-        );
+        ));
     }
-    HostResult::default()
+    None
 }
 
 // InputType::FormControlTypeAsString (core/html/forms/*_input_type.cc,

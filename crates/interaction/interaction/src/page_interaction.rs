@@ -271,6 +271,16 @@ impl<'listener> Interaction<'listener> {
                 self.stages.DirectoryFilesChosen(document, node, files);
                 Ok(InteractionResult::default())
             }
+            InteractionMutation::FilesChosen {
+                input,
+                result,
+                reader,
+                connected_chooser,
+            } => {
+                self.stages
+                    .FilesChosen(document, input, result, reader.as_ref(), connected_chooser);
+                Ok(InteractionResult::default())
+            }
             InteractionMutation::DragTarget {
                 event,
                 action,

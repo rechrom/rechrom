@@ -2,7 +2,8 @@
 //! ChromeClient, which every frame's Interaction reaches as
 //! Page::GetChromeClient(). It answers only synchronous questions (system
 //! drag, focus handoff, keyboard modifiers, the clipboard, localized select
-//! text, accessibility and plugin facts, directory enumeration); the
+//! text, accessibility and plugin facts, directory enumeration, the file
+//! chooser queue); the
 //! notifications leave Interaction as `InteractionOutput`. A frame-scoped
 //! request carries its frame, so a child frame reaches the same services as
 //! the main frame.
@@ -39,7 +40,14 @@ pub(crate) struct ChromeClientImpl {
     /// WebViewImpl::page_popup_: the select popup the embedder shows for
     /// this Page now (one at a time, WebViewImpl::HasOpenedPopup).
     pub(super) page_popup: RefCell<Option<OpenPagePopup>>,
+    /// ChromeClientImpl::file_chooser_queue_ (chrome_client_impl.h): the
+    /// FileChoosers OpenFileChooser queued; the front one is shown.
+    pub(super) file_chooser_queue: RefCell<std::collections::VecDeque<RunFileChooserRequest>>,
 }
+
+/// chrome_client_impl.cc:855 kMaximumPendingFileChooseRequests.
+#[allow(non_upper_case_globals)]
+const kMaximumPendingFileChooseRequests: usize = 4;
 
 /// The PagePopup WebViewImpl holds for an InternalPopupMenu: the frame and
 /// select whose PagePopupClient hears its close.
@@ -60,7 +68,54 @@ impl ChromeClientImpl {
             native_file_reader: RefCell::new(None),
             context_menu_widget_geometry: Cell::new(None),
             page_popup: RefCell::new(None),
+            file_chooser_queue: RefCell::new(Default::default()),
         })
+    }
+    /// FileChooser::OpenFileChooser (file_chooser.cc:76-93): the chooser's
+    /// frame must still exist; the browser (WebView client) shows the
+    /// dialog.
+    fn ShowFileChooser(&self, request: &RunFileChooserRequest) -> bool {
+        let Some(page) = self.Page() else {
+            return false;
+        };
+        if page.FrameTree().FrameOrMain(request.frame).is_none() {
+            return false;
+        }
+        let Ok(client) = page.view_client.try_borrow() else {
+            return false;
+        };
+        client.RunFileChooser(request.clone())
+    }
+    /// ChromeClientImpl::DidCompleteFileChooser (chrome_client_impl.cc:
+    /// 877-892): the front chooser `request_id` finished; show the next
+    /// queued one, skipping those that cannot open.
+    pub(super) fn DidCompleteFileChooser(&self, request_id: u64) {
+        {
+            let mut queue = self.file_chooser_queue.borrow_mut();
+            if queue.front().is_some_and(|front| front.request_id != request_id) {
+                return;
+            }
+            if queue.pop_front().is_none() {
+                return;
+            }
+        }
+        loop {
+            let Some(next) = self.file_chooser_queue.borrow().front().cloned() else {
+                return;
+            };
+            if self.ShowFileChooser(&next) {
+                return;
+            }
+            self.file_chooser_queue.borrow_mut().pop_front();
+        }
+    }
+    /// The queued chooser `request_id` while it is the shown (front) one.
+    pub(super) fn ShownFileChooser(&self, request_id: u64) -> Option<RunFileChooserRequest> {
+        self.file_chooser_queue
+            .borrow()
+            .front()
+            .filter(|front| front.request_id == request_id)
+            .cloned()
     }
     fn Page(&self) -> Option<Rc<PageState>> {
         self.page.upgrade()
@@ -251,6 +306,66 @@ impl interaction::embedder::frame::doors::ChromeClient for ChromeClientImpl {
         }
         drop(client);
         *self.page_popup.borrow_mut() = Some(popup);
+        true
+    }
+    /// probe::FileChooserOpened (file_input_type.cc:200-201) reaches the
+    /// Page's DevTools agent (InspectorPageAgent::FileChooserOpened,
+    /// inspector_page_agent.cc:1902-1916), which the embedder hosts.
+    fn FileChooserOpened(
+        &self,
+        frame: InteractionFrameId,
+        document: u128,
+        input: u64,
+        multiple: bool,
+    ) -> interaction::embedder::file_chooser::FileChooserProbe {
+        let Some(page) = self.Page() else {
+            return Default::default();
+        };
+        let is_main_frame = page.FrameTree().root == frame;
+        let Ok(client) = page.view_client.try_borrow() else {
+            return Default::default();
+        };
+        client.FileChooserOpened(FileChooserOpenedProbe {
+            frame,
+            is_main_frame,
+            document_identity: document,
+            input,
+            multiple,
+        })
+    }
+    /// ChromeClientImpl::OpenFileChooser (chrome_client_impl.cc:850-875):
+    /// at most kMaximumPendingFileChooseRequests queued; the first is shown
+    /// at once, a later one when the earlier completes
+    /// (DidCompleteFileChooser). Gap: NotifyPopupOpeningObservers
+    /// (cc:853) and the FileChooser's popup-opening observer registration
+    /// (file_chooser.cc:91) are not translated.
+    fn OpenFileChooser(
+        &self,
+        frame: InteractionFrameId,
+        request: interaction::embedder::file_chooser::FileChooserRequest,
+    ) -> bool {
+        if self.file_chooser_queue.borrow().len() > kMaximumPendingFileChooseRequests {
+            return false;
+        }
+        static NEXT_REQUEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let request_id = NEXT_REQUEST.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let chooser = RunFileChooserRequest {
+            request_id,
+            frame,
+            document_identity: request.document,
+            input: request.input,
+            params: request.params,
+        };
+        self.file_chooser_queue.borrow_mut().push_back(chooser.clone());
+        if self.file_chooser_queue.borrow().len() == 1 {
+            // Actually show the browse dialog when this is the first request.
+            if self.ShowFileChooser(&chooser) {
+                return true;
+            }
+            // Choosing failed, so try the next chooser.
+            self.DidCompleteFileChooser(request_id);
+            return false;
+        }
         true
     }
     /// InternalPopupMenu::CancelPopup → ChromeClientImpl::ClosePagePopup →

@@ -690,6 +690,51 @@ impl<'listener, 'frame> DefaultActionsHost for PageEventDispatcher<'listener, 'f
             InteractionEffect::ConsumeHistoryUserActivation,
         ));
     }
+    // LocalFrame::HasTransientUserActivation (local_frame.cc): the frame's
+    // UserActivationState (user_activation_state.cc:48-58) at the event
+    // clock's now.
+    fn HasTransientUserActivation(&self) -> bool {
+        self.units
+            .event_handling
+            .source_input
+            .pointer_frame
+            .activation
+            .borrow()
+            .IsActive(self.units.event_dispatch.clock.Now())
+    }
+    // LocalFrame::ConsumeTransientUserActivation (local_frame.cc) →
+    // UserActivationState::ConsumeIfActive (user_activation_state.cc:60-65).
+    // Gap: Blink consumes the activation of every frame of the frame tree
+    // (Frame::ConsumeTransientUserActivationInFrameTree); only this frame's
+    // state is consumed here.
+    fn ConsumeTransientUserActivation(&self) -> bool {
+        let now = self.units.event_dispatch.clock.Now();
+        self.units
+            .event_handling
+            .source_input
+            .pointer_frame
+            .activation
+            .borrow_mut()
+            .ConsumeIfActive(now)
+    }
+    fn FileChooserOpened(
+        &self,
+        input: u64,
+        multiple: bool,
+    ) -> interaction_output::core::page::file_chooser::FileChooserProbe {
+        let document = self.document.borrow().GetDocument().RootHandle().Identity();
+        let frame = self.units.event_handling.mouse_frame_geometry.borrow().clone();
+        frame
+            .map(|frame| frame.FileChooserOpened(document, input, multiple))
+            .unwrap_or_default()
+    }
+    fn OpenFileChooser(
+        &self,
+        request: interaction_output::core::page::file_chooser::FileChooserRequest,
+    ) -> bool {
+        let frame = self.units.event_handling.mouse_frame_geometry.borrow().clone();
+        frame.is_some_and(|frame| frame.OpenFileChooser(request))
+    }
     fn Focus(&self, node: u64, focus_visible: bool) {
         self.DefaultActionsFocus().Focus(node, focus_visible);
     }

@@ -11,6 +11,8 @@ pub(crate) mod lifecycle;
 mod frame_document;
 mod frame_api;
 mod chrome_client;
+mod file_chooser;
+pub use file_chooser::SetFileInputFilesOutcome;
 mod anchor_navigation;
 mod frame_dom_host;
 pub use frame_dom_host::InitializeIndexedDB;
@@ -423,6 +425,40 @@ pub struct DirectoryEnumerationResult {
     pub request: DirectoryEnumerationRequest,
     pub files: Result<Vec<Arc<fileapi::File>>, fileapi::NativeFileError>,
 }
+/// FileChooser::OpenFileChooser's mojom request (file_chooser.cc:76-93,
+/// blink.mojom.FileChooser.OpenFileChooser) as the browser's FileChooserImpl
+/// receives it and hands to WebContentsDelegate::RunFileChooser: the
+/// ChromeClient's queued chooser `request_id`, the file input's frame,
+/// Document and node, and the params. Completion returns through
+/// `Page::FileChooserCompleted` with the same `request_id`.
+#[derive(Clone, Debug)]
+pub struct RunFileChooserRequest {
+    pub request_id: u64,
+    pub frame: u64,
+    pub document_identity: u128,
+    pub input: u64,
+    pub params: interaction::embedder::file_chooser::FileChooserParams,
+}
+/// FileChooser::DidChooseFiles's reply (file_chooser.cc:113-124): the
+/// chosen files, or None when the user dismissed the dialog.
+#[derive(Clone, Debug)]
+pub struct FileChooserCompletion {
+    pub request_id: u64,
+    pub result: Option<interaction::embedder::file_chooser::FileChooserResult>,
+}
+/// probe::FileChooserOpened's arguments (file_input_type.cc:200-201) as the
+/// Page's DevTools agent receives them (InspectorPageAgent::
+/// FileChooserOpened, inspector_page_agent.cc:1902-1916).
+#[derive(Clone, Copy, Debug)]
+pub struct FileChooserOpenedProbe {
+    pub frame: u64,
+    /// `frame` is the Page's main frame (IdentifiersFactory::FrameId of
+    /// the root).
+    pub is_main_frame: bool,
+    pub document_identity: u128,
+    pub input: u64,
+    pub multiple: bool,
+}
 #[derive(Clone, Debug)]
 pub struct DropNavigationRequest {
     pub request: URLRequest,
@@ -500,6 +536,25 @@ pub trait WebViewClient {
     /// chrome_client.h `ChromeClient::OpenFileChooser` / the FileChooser's
     /// `EnumerateChosenDirectory`.
     fn EnumerateDroppedDirectory(&self, _request: DirectoryEnumerationRequest) -> bool {
+        false
+    }
+    /// probe::FileChooserOpened → InspectorPageAgent::FileChooserOpened
+    /// (inspector_page_agent.cc:1902-1916): the embedder's DevTools agent
+    /// reports Page.fileChooserOpened and intercepts the dialog while
+    /// Page.setInterceptFileChooserDialog is enabled.
+    fn FileChooserOpened(
+        &self,
+        _probe: FileChooserOpenedProbe,
+    ) -> interaction::embedder::file_chooser::FileChooserProbe {
+        Default::default()
+    }
+    /// FileChooser::OpenFileChooser (file_chooser.cc:76-93) → the browser's
+    /// FileChooserImpl::OpenFileChooser → WebContentsDelegate::
+    /// RunFileChooser: the host shows its file dialog off the document
+    /// sequence and replies with `Page::FileChooserCompleted`. False when the
+    /// host has no dialog (the chooser is then dropped as Blink drops a
+    /// chooser whose frame is gone).
+    fn RunFileChooser(&self, _request: RunFileChooserRequest) -> bool {
         false
     }
 

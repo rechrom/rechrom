@@ -1862,6 +1862,14 @@ impl Host {
                 }
                 Ok(())
             }
+            Command::SetFileInputFiles { request, reply } => {
+                if let Some(page) = &self.tabs.active.page {
+                    page.send(page::Command::SetFileInputFiles { request, reply });
+                } else {
+                    let _ = reply.send(Err("No active Page".into()));
+                }
+                Ok(())
+            }
             Command::CopyOutput {
                 expected_viewport,
                 target,
