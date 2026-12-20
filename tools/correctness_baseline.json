@@ -114,7 +114,8 @@
     "usa-gov": "scrollHeight alternates between 3235 and 3305 across runs in both Edge and Rechrom (load-dependent content); Rechrom has measured each value in different runs",
     "guardian": "verdict depends on the Edge-vs-Edge noise mask: Rechrom tabs 7 stops through the SP Consent iframe in r19, r20 and r21 alike (Edge 8; the missing Guardian logo link inside the consent dialog), but the field was masked as noise whenever Edge's two runs disagreed (r17-r20 pixel-diff). Open Rechrom gap: the consent iframe's logo and the page behind its translucent backdrop are not painted.",
     "archive-org": "load-speed dependent: the page builds its content from script after load; when Rechrom has not finished at the measurement point scrollHeight is the 720 px shell (r25 run: 720 vs Edge 3251; other runs measure the full page)",
-    "gov-uk": "scrollHeight alternates between 4692 and 4948 (a 256 px block present on some loads); measured in r25 and r29 full runs, both re-runs pass"
+    "gov-uk": "scrollHeight alternates between 4692 and 4948 (a 256 px block present on some loads); measured in r25 and r29 full runs, both re-runs pass",
+    "wikipedia-portal": "load-speed dependent: click_03 follows the footer link to wiktionary.org, whose script-built language select (styled-select.js-enabled) is sometimes not yet inserted when Rechrom is measured (r26, r35); re-runs give pixel-diff"
   },
   "flaky_fixtures": {
     "sticky": {
