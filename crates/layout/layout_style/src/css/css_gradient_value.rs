@@ -151,6 +151,13 @@ impl GeneratedGradientData {
 pub struct CSSGradientValue {
     generator: CSSImageGeneratorValue,
     data: GeneratedGradientData,
+    /// The CSS gradient value this image was resolved from. Blink's
+    /// StyleGeneratedImage keeps the CSSGradientValue itself
+    /// (style_generated_image.h:84), and CSSGradientValue::ComputedCSSValue
+    /// (css_gradient_value.cc:1117-1138) copies its geometry with computed
+    /// stop colors. The CSS value classes live above this root, so the shared
+    /// owner is held opaquely and read back by the computed-style serializer.
+    css_value: Option<std::rc::Rc<dyn std::any::Any>>,
 }
 
 impl CSSGradientValue {
@@ -180,7 +187,19 @@ impl CSSGradientValue {
         Self {
             generator: CSSImageGeneratorValue::new(class_type),
             data,
+            css_value: None,
         }
+    }
+
+    /// Shares the CSS gradient value this image was resolved from.
+    pub fn WithCSSValue(mut self, value: std::rc::Rc<dyn std::any::Any>) -> Self {
+        self.css_value = Some(value);
+        self
+    }
+
+    /// The CSS gradient value this image was resolved from, if recorded.
+    pub fn SourceCSSValue(&self) -> Option<&dyn std::any::Any> {
+        self.css_value.as_deref()
     }
 
     pub fn Generator(&self) -> &CSSImageGeneratorValue {

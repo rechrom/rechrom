@@ -245,9 +245,15 @@ pub fn BuildSvgByteStream(
     dy: f32,
     sink: &mut dyn NativePathSink,
 ) {
+    let mut builder = NativeSvgPathBuilder::new(sink, scale, dx, dy);
+    ParseSvgByteStream(bytes, |data| builder.EmitSegment(data));
+}
+
+// Source: svg_path_parser::ParsePath over SVGPathByteStreamSource::ParseSegment;
+// each decoded segment goes to `consumer` (the parser's SVGPathConsumer).
+pub fn ParseSvgByteStream(bytes: &[u8], mut consumer: impl FnMut(SvgPathSegmentData)) {
     use SvgPathCommand::*;
     let mut input = Reader { bytes, position: 0 };
-    let mut builder = NativeSvgPathBuilder::new(sink, scale, dx, dy);
     while input.position < input.bytes.len() {
         let raw = u16::from_ne_bytes(input.take());
         let command = match raw {
@@ -301,6 +307,6 @@ pub fn BuildSvgByteStream(
                 data.target = input.point();
             }
         }
-        builder.EmitSegment(data);
+        consumer(data);
     }
 }

@@ -90,6 +90,8 @@ use layout_style::{
         shape_clip_path_operation::ShapeClipPathOperation,
         style_image::StyleImage,
         style_intrinsic_length::StyleIntrinsicLength,
+        style_path::StylePath,
+        style_shape::StyleShape,
         style_ray::{RaySize, StyleRay},
     },
 };
@@ -477,10 +479,10 @@ fn Layers(first: &FillLayer) -> impl Iterator<Item = &FillLayer> {
     })
 }
 
-/// StyleImage::ComputedCSSValue, or `none` for a null image. Only url()
-/// images cross into this value vocabulary; a generated image (gradient) has
-/// no translated computed serialization yet and stays unsupported.
-fn ComputedImage(
+/// StyleImage::ComputedCSSValue, or `none` for a null image: url() images
+/// and gradients (StyleGeneratedImage::ComputedCSSValue,
+/// style_generated_image.cc:60-71).
+pub(crate) fn ComputedImage(
     image: *mut StyleImage,
     style: &ComputedStyle,
     options: ComputedStyleValueOptions,
@@ -489,6 +491,10 @@ fn ComputedImage(
     let Some(image) = (unsafe { image.as_ref() }) else {
         return Ok(Ident(V::kNone));
     };
+    if image.IsGeneratedImage() {
+        return crate::computed_gradient_values::ValueForGeneratedImage(image, style)
+            .ok_or(ComputedStyleValueError::UnsupportedProperty(property));
+    }
     use layout_style::style::forward::CSSValuePhase as ImagePhase;
     let phase = if options.value_phase == CSSValuePhase::kResolvedValue {
         ImagePhase::kResolvedValue
@@ -887,9 +893,8 @@ fn BasicShapeRadiusToCSSValue(radius: &BasicShapeRadius, zoom: f32) -> Rc<Value>
     }
 }
 
-// basic_shape_functions.cc:439-549 ValueForBasicShape. path() and shape()
-// need the SVG path string builder, which has no translation here yet.
-fn ValueForBasicShape(style: &ComputedStyle, shape: &dyn BasicShape, property: P) -> Computed {
+// basic_shape_functions.cc:439-549 ValueForBasicShape.
+fn ValueForBasicShape(style: &ComputedStyle, shape: &dyn BasicShape, _property: P) -> Computed {
     let zoom = style.EffectiveZoom();
     let pointer = shape as *const dyn BasicShape as *const u8;
     let center = |center: &LengthPoint| {
@@ -971,7 +976,15 @@ fn ValueForBasicShape(style: &ComputedStyle, shape: &dyn BasicShape, property: P
                 radii: Some([tl, tr, br, bl]),
             })
         }
-        ShapeType::kStylePathType | ShapeType::kStyleShapeType => return Unsupported(property),
+        // basic_shape_functions.cc:461-476.
+        ShapeType::kStylePathType => {
+            let path = unsafe { &*(pointer as *const StylePath) };
+            return Ok(crate::computed_path_values::ValueForStylePath(path));
+        }
+        ShapeType::kStyleShapeType => {
+            let shape = unsafe { &*(pointer as *const StyleShape) };
+            return Ok(crate::computed_path_values::ValueForStyleShape(shape, style));
+        }
     })))
 }
 

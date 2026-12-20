@@ -29,7 +29,7 @@ use layout_style::style::{
     fill_layer::{FillLayer, FillSize},
 };
 use std::rc::Rc;
-use style_model::{css_primitive_value::UnitType, properties::css_property::CSSValuePhase};
+use style_model::css_primitive_value::UnitType;
 use style_parser::css_value::CSSValuePayload;
 use style_values::{CSSPropertyID as P, CSSValueID as V};
 
@@ -310,28 +310,13 @@ fn ValuesForBackgroundShorthand(
     Ok(values::list(result, values::ListSeparator::Comma))
 }
 
-/// The layer image's StyleImage::ComputedCSSValue, or `none`. Only url()
-/// images cross into this value vocabulary; a generated image (gradient)
-/// has no translated serialization here yet.
+/// The layer image's StyleImage::ComputedCSSValue, or `none`.
 fn FillImageValue(
     layer: &FillLayer,
     style: &ComputedStyle,
     options: ComputedStyleValueOptions,
 ) -> Result<Rc<Value>, ComputedStyleValueError> {
-    let Some(image) = (unsafe { layer.GetImage().as_ref() }) else {
-        return Ok(Ident(V::kNone));
-    };
-    use layout_style::style::forward::CSSValuePhase as ImagePhase;
-    let phase = if options.value_phase == CSSValuePhase::kResolvedValue {
-        ImagePhase::kResolvedValue
-    } else {
-        ImagePhase::kComputedValue
-    };
-    let computed = image.ComputedCSSValue(style, options.allow_visited_style, phase);
-    match unsafe { computed.as_ref() }.and_then(|value| value.AsImageValue()) {
-        Some(value) => Ok(values::image_from_url_data(value.UrlData().clone())),
-        None => Err(ComputedStyleValueError::UnsupportedProperty(P::kBackground)),
-    }
+    crate::computed_effect_values::ComputedImage(layer.GetImage(), style, options, P::kBackground)
 }
 
 // computed_style_utils.cc:324-331 ValueForFillRepeat.

@@ -222,15 +222,11 @@ pub(crate) fn LayoutValue(
                 )
             }
         }
-        // longhands_custom.cc:3591-3600: StylePath::ComputedCSSValue is a
-        // CSSPathValue serialized from the byte stream
-        // (BuildStringFromByteStream), which is not translated yet.
-        P::kD => {
-            if unsafe { style.D().as_ref() }.is_some() {
-                return Some(Err(ComputedStyleValueError::UnsupportedProperty(property)));
-            }
-            Ident(V::kNone)
-        }
+        // longhands_custom.cc:3591-3600; style_path.cc:44-47.
+        P::kD => match unsafe { style.D().as_ref() } {
+            Some(path) => crate::computed_path_values::ValueForStylePath(path),
+            None => Ident(V::kNone),
+        },
 
         // ---- Anchor positioning ----
         // longhands_custom.cc:231-250.
