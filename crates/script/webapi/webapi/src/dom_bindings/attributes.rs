@@ -383,6 +383,9 @@ impl DOMJavaScriptBindings {
                 | "HTMLProgressElement",
                 "labels",
             ) => Some(Self::value(HostValue::Object(self.collection(receiver, "labels", "")))),
+            // HTMLInputElement::files (html_input_element.cc): the file
+            // input's FileList (FileInputType::Files), null for another type.
+            ("HTMLInputElement", "files") => Some(self.InputFilesOf(receiver)),
             // LinkStyle::sheet (HTMLStyleElement / HTMLLinkElement::sheet,
             // style_element.cc / link_style.cc): the owner's sheet in its
             // tree scope's style sheet list, null without one.
@@ -503,6 +506,9 @@ impl DOMJavaScriptBindings {
         {
             return result;
         }
+        if interface == "HTMLInputElement" && member == "files" {
+            return self.SetInputFiles(receiver, rest.first());
+        }
         // No second state owner and no fallback after a selected native member:
         // use the existing getter/typed setter and preserve its exception.
         let result = self.set(receiver, member, rest);
@@ -560,5 +566,50 @@ impl DOMJavaScriptBindings {
             Some(id) => HostValue::Object(HostObjectRef { id }),
             None => HostValue::Null(JavaScriptNull),
         })
+    }
+
+    /// HTMLInputElement::files (html_input_element.cc): `input_type_->
+    /// IsFileInputType() ? FileInputType::Files() : nullptr`. The DOM owner
+    /// keeps the element's one FileList, so the events area's FileList
+    /// wrapper is the same object until the list is replaced.
+    fn InputFilesOf(&mut self, receiver: HostObjectId) -> HostResult {
+        let files = {
+            let owner = self.document.borrow();
+            let document = owner.GetDocument();
+            document
+                .FindNodeById(receiver)
+                .and_then(|index| document.InputFiles(index))
+        };
+        Self::value(match files {
+            Some(files) => self.native_store.InputTransferFilesValue(files),
+            None => HostValue::Null(JavaScriptNull),
+        })
+    }
+
+    /// HTMLInputElement::setFiles (html_input_element.cc) →
+    /// FileInputType::SetFiles (file_input_type.cc:438-460): a file input
+    /// takes the FileList (no input / change event); a null value and any
+    /// other input type change nothing (InputType::SetFiles is a no-op).
+    fn SetInputFiles(&mut self, receiver: HostObjectId, value: Option<&HostValue>) -> HostResult {
+        let Some(files) = value.and_then(|value| self.native_store.InputFileListFromValue(value))
+        else {
+            return HostResult::default();
+        };
+        let is_file_input = {
+            let owner = self.document.borrow();
+            let document = owner.GetDocument();
+            document.FindNodeById(receiver).is_some_and(|index| {
+                document.InputType(index) == Some(dom::persistent_document::DOMInputType::kFile)
+            })
+        };
+        if is_file_input {
+            (self.emit_mutation.borrow_mut())(&dom::dom_mutation::DOMMutation {
+                mutation_type: dom::dom_mutation::DOMMutationType::kSetInputFiles,
+                target_node_id: receiver,
+                file_list: Some(dom::dom_mutation::DOMFileListValue(files)),
+                ..Default::default()
+            });
+        }
+        HostResult::default()
     }
 }

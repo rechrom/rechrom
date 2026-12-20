@@ -127,8 +127,10 @@ fn main() {
             interface: "HTMLInputElement",
             native: input.leak(),
             // showPicker: the facade reads the frame's transient user
-            // activation (`input_element::ShowPicker`).
-            host: &["validity", "labels", "showPicker"],
+            // activation (`input_element::ShowPicker`). files: the
+            // element's FileList, whose wrappers live in the events area
+            // (the facade's `InputFilesOf` / `SetInputFiles`).
+            host: &["validity", "labels", "showPicker", "files"],
         },
         Binding {
             interface: "HTMLOptionElement",

@@ -300,6 +300,12 @@ pub trait WindowDataTransfer: DataTransferStore + Sized {
     fn InputTransferFilesValue(&self, list: Rc<FileList>) -> HostValue {
         self.InputNativeValue(Rc::new(NativeInputFileList(list)))
     }
+    /// The FileList a script FileList value wraps (one wrapper per FileList
+    /// owner, so HTMLInputElement.files returns the same object while its
+    /// FileList is unchanged); None for any other value.
+    fn InputFileListFromValue(&self, value: &HostValue) -> Option<Rc<FileList>> {
+        NativeFromValue::<NativeInputFileList>(self, value).map(|native| native.0.clone())
+    }
     fn InputItemValue(&self, item: Option<Rc<DataTransferItem>>) -> HostValue {
         item.map_or(HostValue::Null(JavaScriptNull), |item| {
             self.InputNativeValue(Rc::new(NativeInputDataTransferItem(item)))
