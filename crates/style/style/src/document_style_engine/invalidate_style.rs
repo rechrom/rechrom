@@ -109,6 +109,13 @@ impl DocumentStyleEngine {
             // ranges, first/last child, adjacent ranges, parent-subtree
             // fallback, :has().
             let mut children_sources = [0usize; 6];
+            // Elements sent straight to recalc by :has() insertion/removal
+            // invalidation and by the deferred FinishedParsingChildren
+            // structural checks, and the :has() document-wide fallback
+            // candidates (trace counters).
+            let mut has_dirty = 0usize;
+            let mut has_fallback = 0usize;
+            let mut finished_parsing_dirty = 0usize;
             for change in &state.changes {
                 let index = match *change {
                     StyleChange::PlaceholderShown(index)
@@ -329,7 +336,16 @@ impl DocumentStyleEngine {
                                 }
                             }
                             if dependencies.has {
-                                self.InvalidateHasAncestors(document, parent, &mut candidates);
+                                let step = dirty.len();
+                                let fallback_step = candidates.len();
+                                self.InvalidateHasAncestors(
+                                    document,
+                                    parent,
+                                    &mut dirty,
+                                    &mut candidates,
+                                );
+                                has_dirty += dirty.len() - step;
+                                has_fallback += candidates.len() - fallback_step;
                             }
                         }
                     }
@@ -531,10 +547,19 @@ impl DocumentStyleEngine {
                         let children = document.Node(parent).Children();
                         if backward {
                             // The nth invalidation set reaches every child
-                            // whose reverse index the parse completed.
+                            // whose reverse index the parse completed. The
+                            // set marks those children for recalc
+                            // (SetNeedsStyleRecalc) without re-matching; their
+                            // descendants, which Chromium reaches only through
+                            // the set's descendant features, keep the prepass.
                             for &child in children {
                                 if document.Node(child).Type() == DOMNodeType::kElement {
-                                    AddSubtree(document, child, &mut candidates);
+                                    finished_parsing_dirty += AddSubjectAndDescendants(
+                                        document,
+                                        child,
+                                        &mut dirty,
+                                        &mut candidates,
+                                    );
                                 }
                             }
                         } else if last {
@@ -551,7 +576,14 @@ impl DocumentStyleEngine {
                                     )
                                 })
                             {
-                                AddSubtree(document, last_element, &mut candidates);
+                                // PseudoStateChanged(kPseudoLastChild) marks
+                                // the element itself for recalc.
+                                finished_parsing_dirty += AddSubjectAndDescendants(
+                                    document,
+                                    last_element,
+                                    &mut dirty,
+                                    &mut candidates,
+                                );
                             }
                         }
                     }
@@ -697,10 +729,24 @@ impl DocumentStyleEngine {
                                 ],
                             );
                         }
+                        // cpp: ScheduleInvalidationsForHasPseudoAffectedByInsertion
+                        // marks the affected :has() elements for recalc
+                        // (SetNeedsStyleRecalc via the :has() invalidation),
+                        // without re-matching them first: they go straight
+                        // to dirty. Only the document-wide fallback keeps
+                        // the prepass.
                         if dependencies.has {
-                            let step = candidates.len();
-                            self.InvalidateHasAncestors(document, parent, &mut candidates);
-                            children_sources[5] += candidates.len() - step;
+                            let step = dirty.len();
+                            let fallback_step = candidates.len();
+                            self.InvalidateHasAncestors(
+                                document,
+                                parent,
+                                &mut dirty,
+                                &mut candidates,
+                            );
+                            has_dirty += dirty.len() - step;
+                            has_fallback += candidates.len() - fallback_step;
+                            children_sources[5] += candidates.len() - fallback_step;
                         }
                     }
                 }
@@ -795,7 +841,16 @@ impl DocumentStyleEngine {
                     ("first_last", children_sources[2] as f64),
                     ("adjacent_ranges", children_sources[3] as f64),
                     ("parent_fallback", children_sources[4] as f64),
-                    ("has", children_sources[5] as f64),
+                    ("has_fallback", children_sources[5] as f64),
+                ],
+            );
+            browser_tracing::instant(
+                "style_invalidation",
+                "StyleDirectRecalcSources",
+                &[
+                    ("has_dirty", has_dirty as f64),
+                    ("has_fallback_candidates", has_fallback as f64),
+                    ("finished_parsing_dirty", finished_parsing_dirty as f64),
                 ],
             );
             drop(dom_invalidation);
@@ -1288,6 +1343,7 @@ impl DocumentStyleEngine {
                     ("no_signature", counters.no_signature as f64),
                     ("context_changed", counters.context_changed as f64),
                     ("incomplete_signature", counters.incomplete_signature as f64),
+                    ("unrecorded_signature", counters.unrecorded_signature as f64),
                 ],
             );
         }

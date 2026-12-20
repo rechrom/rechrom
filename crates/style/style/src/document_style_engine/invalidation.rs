@@ -67,6 +67,12 @@ pub(super) struct RetainedRuleSignature {
         u32,
     )>,
     pub(super) complete: bool,
+    /// False when the element matched rules but StyleResolver handed back
+    /// no matched-rule identities: its BaseStyleOutput::matched_signatures
+    /// is refilled only by the incremental inline-style path
+    /// (StyleResolver.InlinePublishRetainedOutputs copies the previous
+    /// signature), so a fresh resolution leaves the element-rule part empty. Such a signature can never prove reuse.
+    pub(super) base_recorded: bool,
 }
 
 impl RetainedRuleSignature {
@@ -101,6 +107,7 @@ impl RetainedRuleSignature {
             base_len,
             values,
             complete,
+            base_recorded: true,
         }
     }
     pub(super) fn Equivalent(&self, other: &Self) -> bool {
@@ -128,6 +135,7 @@ pub(super) struct CandidateCheckCounters {
     pub(super) prepass: usize,
     pub(super) prepass_changed: usize,
     pub(super) rules_examined: usize,
+    pub(super) unrecorded_signature: usize,
 }
 
 pub(super) struct RuleCandidateIndex {
@@ -401,6 +409,25 @@ pub(super) fn InvalidateSlotAssignmentForChildren(
     }
 }
 
+/// A structural pseudo-state change on `subject` (Element::PseudoStateChanged
+/// / an nth invalidation set): the subject goes straight to recalc, as
+/// SetNeedsStyleRecalc does; its descendants, which Chromium reaches only
+/// through the set's descendant features, stay prepass candidates. Returns
+/// 1 when the subject was newly marked.
+pub(super) fn AddSubjectAndDescendants(
+    document: &Document,
+    subject: usize,
+    dirty: &mut HashSet<usize>,
+    candidates: &mut HashSet<usize>,
+) -> usize {
+    for &child in document.Node(subject).Children() {
+        AddSubtree(document, child, candidates);
+    }
+    if let Some(shadow_root) = document.ShadowRoot(subject) {
+        AddSubtree(document, shadow_root, candidates);
+    }
+    usize::from(dirty.insert(subject))
+}
 pub(super) fn AddSubtree(document: &Document, root: usize, targets: &mut HashSet<usize>) {
     let mut stack = vec![root];
     while let Some(index) = stack.pop() {
@@ -1130,6 +1157,20 @@ impl DocumentStyleEngine {
         changed: usize,
         candidates: &mut HashSet<usize>,
     ) {
+        self.InvalidateHasForAttributeInto(document, changed, candidates, None);
+    }
+
+    /// InvalidateHasForAttribute writing the elements Chromium marks for
+    /// recalc (InvalidateElementAffectedByHas and the :has() invalidation
+    /// sets) into 	argets, and the Rechrom-only document-wide fallback of
+    /// InvalidateNonSubjectHas into allback when given.
+    pub(super) fn InvalidateHasForAttributeInto(
+        &self,
+        document: &Document,
+        changed: usize,
+        candidates: &mut HashSet<usize>,
+        mut fallback: Option<&mut HashSet<usize>>,
+    ) {
         use crate::selector_checker::ElementInvalidationFlag as F;
         let selectors = self.selectors.borrow();
         let flag = |index, flag| selectors.ElementHasInvalidationFlag(index, flag);
@@ -1160,20 +1201,22 @@ impl DocumentStyleEngine {
                 shadow_host = None;
             }
         }
-        let invalidate = |index, candidates: &mut HashSet<usize>| {
+        let invalidate = |index,
+                          candidates: &mut HashSet<usize>,
+                          fallback: Option<&mut HashSet<usize>>| {
             if flag(index, F::AffectedBySubjectHas) {
                 candidates.insert(index);
             }
             if flag(index, F::AffectedByNonSubjectHas) {
-                self.InvalidateNonSubjectHas(document, index, candidates);
+                self.InvalidateNonSubjectHasInto(document, index, candidates, fallback);
             }
         };
         if flag(changed, F::AffectedByLogicalCombinationsInHas) {
-            invalidate(changed, candidates);
+            invalidate(changed, candidates, fallback.as_deref_mut());
         }
         while let Some(index) = current {
             to_parent |= flag(index, F::AncestorsOrAncestorSiblingsAffectedByHas);
-            invalidate(index, candidates);
+            invalidate(index, candidates, fallback.as_deref_mut());
             if selectors.SiblingsAffectedByHasFlags(index) != 0 {
                 if let Some(sibling) = previous(index) {
                     current = Some(sibling);
@@ -1193,15 +1236,21 @@ impl DocumentStyleEngine {
             to_parent = false;
         }
         if let Some(host) = shadow_host {
-            invalidate(host, candidates);
+            invalidate(host, candidates, fallback.as_deref_mut());
         }
     }
 
+    /// 	argets receives the elements Chromium's :has() insertion /
+    /// removal invalidation marks for recalc (they go straight to recalc, as
+    /// SetNeedsStyleRecalc does); allback receives the Rechrom-only
+    /// document-wide fallback of InvalidateNonSubjectHas, which keeps the
+    /// matching prepass because it is broader than Chromium's sets.
     pub(super) fn InvalidateHasAncestors(
         &self,
         document: &Document,
         index: usize,
-        candidates: &mut HashSet<usize>,
+        targets: &mut HashSet<usize>,
+        fallback: &mut HashSet<usize>,
     ) {
         // cpp: StyleEngine::ScheduleInvalidationsForHasPseudoAffectedByInsertion
         // / ...ByRemoval (style_engine.cc). An inserted or removed child can
@@ -1233,14 +1282,14 @@ impl DocumentStyleEngine {
             .collect::<Vec<_>>();
         drop(selectors);
         if subject {
-            candidates.insert(index);
+            targets.insert(index);
         }
         if non_subject {
-            self.InvalidateNonSubjectHas(document, index, candidates);
+            self.InvalidateNonSubjectHasInto(document, index, targets, Some(&mut *fallback));
         }
-        self.InvalidateHasForAttribute(document, index, candidates);
+        self.InvalidateHasForAttributeInto(document, index, targets, Some(&mut *fallback));
         for child in sibling_sources {
-            self.InvalidateHasForAttribute(document, child, candidates);
+            self.InvalidateHasForAttributeInto(document, child, targets, Some(&mut *fallback));
         }
     }
 
@@ -1253,6 +1302,18 @@ impl DocumentStyleEngine {
         document: &Document,
         anchor: usize,
         candidates: &mut HashSet<usize>,
+    ) {
+        self.InvalidateNonSubjectHasInto(document, anchor, candidates, None);
+    }
+
+    /// InvalidateNonSubjectHas with the document-wide fallback written to
+    /// allback when given (else to candidates).
+    pub(super) fn InvalidateNonSubjectHasInto(
+        &self,
+        document: &Document,
+        anchor: usize,
+        candidates: &mut HashSet<usize>,
+        fallback: Option<&mut HashSet<usize>>,
     ) {
         use crate::invalidation::{
             invalidation_set::InvalidationLists,
@@ -1274,7 +1335,7 @@ impl DocumentStyleEngine {
                         ("reason", 1.0),
                     ],
                 );
-                AddSubtree(document, document.Root(), candidates);
+                AddSubtree(document, document.Root(), fallback.unwrap_or(candidates));
                 return;
             };
             let features = rules.Features();
@@ -1299,7 +1360,7 @@ impl DocumentStyleEngine {
                         ),
                     ],
                 );
-                AddSubtree(document, document.Root(), candidates);
+                AddSubtree(document, document.Root(), fallback.unwrap_or(candidates));
                 return;
             }
             if let Some(set) = features
@@ -1419,6 +1480,14 @@ impl DocumentStyleEngine {
         };
         if !context_unchanged && !(non_rule_context_unchanged && old.values.is_empty()) {
             self.candidate_check_counters.context_changed += 1;
+            return true;
+        }
+        // The retained signature lacks the element rules it matched, so the
+        // prepass would compare a full match against an empty list and
+        // always report a change: recalc directly, as Chromium does for every
+        // invalidated element, without matching twice.
+        if !old.base_recorded {
+            self.candidate_check_counters.unrecorded_signature += 1;
             return true;
         }
         if context_unchanged
