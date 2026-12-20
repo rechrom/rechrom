@@ -60,6 +60,9 @@ fn main() {
                 // The cached children HTMLCollection and the class
                 // DOMTokenList through `NodeBindingHost`.
                 "children", "classList",
+                // Element::part (element.cc:12845-12853): the [SameObject]
+                // DOMTokenList over `part`, through `NodeBindingHost`.
+                "part",
                 // getClientRects / getBoundingClientRect: a
                 // `node_binding::NodeRequest` (the Page's geometry door).
                 "getClientRects", "getBoundingClientRect",

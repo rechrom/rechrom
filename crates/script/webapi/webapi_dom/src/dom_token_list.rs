@@ -1,6 +1,6 @@
 //! DOMTokenList (Blink core/dom/dom_token_list.cc; idl/dom_token_list.idl)
 //! behind the generated `DOMTokenListImpl`, over an element's attribute
-//! (Element.classList: `class`). The token set is the attribute's
+//! (Element.classList: `class`; Element.part: `part`). The token set is the attribute's
 //! SpaceSplitString, read from the live attribute at each call (Blink
 //! keeps `token_set_` in sync through DidUpdateAttributeValue); every
 //! update step is one setAttribute mutation (DOMTokenList::setValue), which

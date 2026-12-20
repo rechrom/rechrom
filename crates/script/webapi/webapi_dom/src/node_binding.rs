@@ -90,6 +90,13 @@ pub trait NodeBindingHost {
         let _ = element;
         webapi_bindings::host_result::type_error("Illegal invocation")
     }
+    /// Element::part (element.cc:12845-12853: the element's [SameObject]
+    /// DOMTokenList over `part`, in its rare data; the wrapper lives in the
+    /// Window's store).
+    fn Part(&self, element: u64) -> HostResult {
+        let _ = element;
+        webapi_bindings::host_result::type_error("Illegal invocation")
+    }
     /// Document::implementation (document.cc: the [SameObject]
     /// DOMImplementation, a wrapper of the Window's store).
     fn Implementation(&self, document: u64) -> HostResult {
@@ -1208,6 +1215,13 @@ impl ElementImpl for NodeBinding<'_> {
     // DOMTokenList over `class`, a wrapper of the Window's store.
     fn classList(&self) -> IDLResult<HostObjectRef> {
         HostObjectRef::FromValue(FromHostResult(self.host.ClassList(self.receiver))?)
+    }
+    // Element::part (element.cc:12845-12853): the element's [SameObject]
+    // DOMTokenList over `part`, a wrapper of the Window's store. Its
+    // updates are setAttribute("part"), so ::part invalidation and
+    // exportparts follow the attribute path (PartAttributeChanged).
+    fn part(&self) -> IDLResult<HostObjectRef> {
+        HostObjectRef::FromValue(FromHostResult(self.host.Part(self.receiver))?)
     }
     // Element::getClientRects / getBoundingClientRect (element.cc): the
     // facade reads the Page's geometry door with the borrow released.

@@ -1,5 +1,6 @@
 //! Handoffs to the DOM area's DOMTokenList wrappers
 //! (`webapi_dom::platform_objects`): Element.classList over `class`,
+//! Element.part over `part`,
 //! HTMLIFrameElement.sandbox over `sandbox`.
 use super::*;
 

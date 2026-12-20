@@ -192,6 +192,12 @@ impl webapi_dom::bindings::NodeBindingHost for DOMJavaScriptBindings {
         self.TokenListFor(element, "class")
     }
 
+    /// Element::part: the element's DOMTokenList over `part`
+    /// (`token_lists`; element.cc:12845-12853).
+    fn Part(&self, element: HostObjectId) -> HostResult {
+        self.TokenListFor(element, "part")
+    }
+
     /// Document::implementation (`dom_objects`).
     fn Implementation(&self, document: HostObjectId) -> HostResult {
         self.DocumentImplementation(document)
