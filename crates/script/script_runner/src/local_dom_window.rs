@@ -401,6 +401,26 @@ impl LocalDOMWindow {
         Ok(result)
     }
 
+    /// InspectorPageAgent::EvaluateScriptOnNewDocument
+    /// (inspector_page_agent.cc): a DevTools new-document script in this
+    /// Window's main world, outside any page task, followed by the microtask
+    /// checkpoint. Its exceptions are reported through the frame (the
+    /// console), never thrown into the page. Errs without running when the
+    /// Agent's runtime is already lent to running script (a Document
+    /// committed synchronously from inside script): Rechrom cannot enter a
+    /// nested evaluation there.
+    pub fn EvaluateScriptOnNewDocument(&self, source: &str, source_name: &str) -> io::Result<()> {
+        let script = self
+            .Script()
+            .ok_or_else(|| io::Error::other("Window Agent destroyed"))?;
+        if script.try_borrow_mut().is_err() {
+            return Err(io::Error::other(
+                "the Window's script runtime is in use by running script",
+            ));
+        }
+        self.Evaluate(source, source_name, true).map(|_| ())
+    }
+
     /// ScriptedAnimationController::ServiceScriptedAnimations
     /// (scripted_animation_controller.cc) for this Window: animation-frame
     /// events, then requestAnimationFrame callbacks.

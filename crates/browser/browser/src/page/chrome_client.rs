@@ -120,6 +120,24 @@ impl ChromeClientImpl {
     fn Page(&self) -> Option<Rc<PageState>> {
         self.page.upgrade()
     }
+    /// probe::DidClearDocumentOfWindowObject (FrameLoader::
+    /// DispatchDidClearDocumentOfWindowObject) reaches the Page's DevTools
+    /// agent (InspectorPageAgent::DidClearDocumentOfWindowObject), which the
+    /// embedder hosts: the new-document scripts for `frame`'s committed
+    /// Document.
+    pub(crate) fn ScriptsToEvaluateOnNewDocument(
+        &self,
+        frame: InteractionFrameId,
+    ) -> Vec<super::ScriptToEvaluateOnNewDocument> {
+        let Some(page) = self.Page() else {
+            return Vec::new();
+        };
+        let is_main_frame = page.FrameTree().root == frame;
+        let Ok(client) = page.view_client.try_borrow() else {
+            return Vec::new();
+        };
+        client.ScriptsToEvaluateOnNewDocument(frame, is_main_frame)
+    }
     /// The outermost frame's WebLocalFrameClient (the host's client), which
     /// carries the platform clipboard and keyboard state.
     fn MainWebClient(&self) -> Option<Rc<RefCell<dyn WebLocalFrameClient>>> {

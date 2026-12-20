@@ -228,6 +228,12 @@ pub enum Command {
         source: String,
         reply: mpsc::Sender<Result<(), String>>,
     },
+    /// DevTools Page.addScriptToEvaluateOnNewDocument runImmediately: run
+    /// `source` in every frame of the active Page.
+    EvaluateInAllFrames {
+        source: String,
+        reply: mpsc::Sender<Result<(), String>>,
+    },
     /// DevTools DOM.setFileInputFiles on the active Page.
     SetFileInputFiles {
         request: devtools::FileInputFiles,
@@ -265,6 +271,7 @@ impl Command {
             Self::SetActive(_) => "Host.SetActive",
             Self::Reload => "Host.Reload",
             Self::Evaluate { .. } => "Host.Evaluate",
+            Self::EvaluateInAllFrames { .. } => "Host.EvaluateInAllFrames",
             Self::SetFileInputFiles { .. } => "Host.SetFileInputFiles",
             Self::CopyOutput { .. } => "Host.CopyOutput",
             Self::NewTab => "Host.NewTab",

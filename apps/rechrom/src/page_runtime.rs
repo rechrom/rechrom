@@ -281,6 +281,12 @@ pub(crate) enum Command {
         source: String,
         reply: mpsc::Sender<Result<(), String>>,
     },
+    /// Page.addScriptToEvaluateOnNewDocument's runImmediately: `source` in
+    /// every frame's main world now.
+    EvaluateInAllFrames {
+        source: String,
+        reply: mpsc::Sender<Result<(), String>>,
+    },
     /// Document-sequence half of an offscreen CopyOutput ordering fence. The
     /// impl input owner posts this only after it has consumed all preceding
     /// compositor input, so reaching it also follows preceding direct Page
@@ -556,14 +562,17 @@ impl Handle {
     pub fn send(&self, command: Command) {
         if !matches!(command, Command::Stop) {
             if let Some(error) = self.failure.lock().unwrap().as_ref() {
-                if let Command::Evaluate { reply, .. } = command {
+                if let Command::Evaluate { reply, .. } | Command::EvaluateInAllFrames { reply, .. } =
+                    command
+                {
                     let _ = reply.send(Err(error.unavailable()));
                 }
                 return;
             }
         }
-        if let Err(mpsc::SendError(Command::Evaluate { reply, .. })) =
-            self.document_sender.send(command)
+        if let Err(mpsc::SendError(
+            Command::Evaluate { reply, .. } | Command::EvaluateInAllFrames { reply, .. },
+        )) = self.document_sender.send(command)
         {
             let _ = reply.send(Err("Page document executor disconnected".into()));
         }
@@ -2399,7 +2408,9 @@ impl DocumentQueue {
                 // kInternalInspector task runner (kHighestPriority): a
                 // DevTools evaluate never waits behind the page's own queued
                 // loading work.
-                Command::Evaluate { .. } => TaskPriority::UserBlocking,
+                Command::Evaluate { .. } | Command::EvaluateInAllFrames { .. } => {
+                    TaskPriority::UserBlocking
+                }
                 _ => TaskPriority::UserBlocking,
             };
             self.post_task(command, priority, None, now);
@@ -2635,6 +2646,27 @@ impl WebViewClient for Client {
             suppressed: interception.enabled,
             canceled: interception.cancel,
         }
+    }
+    /// InspectorPageAgent::DidClearDocumentOfWindowObject
+    /// (inspector_page_agent.cc): the Page.addScriptToEvaluateOnNewDocument
+    /// scripts, for the main frame and child frames alike. Browser UI Pages
+    /// are not inspected.
+    fn ScriptsToEvaluateOnNewDocument(
+        &self,
+        _frame: u64,
+        _is_main_frame: bool,
+    ) -> Vec<browser::page::ScriptToEvaluateOnNewDocument> {
+        if self.controls {
+            return Vec::new();
+        }
+        devtools::scripts_to_evaluate_on_new_document()
+            .into_iter()
+            .map(|script| browser::page::ScriptToEvaluateOnNewDocument {
+                identifier: script.identifier,
+                source: script.source,
+                world_name: script.world_name,
+            })
+            .collect()
     }
     /// WebContentsDelegate::RunFileChooser → FileSelectHelper: the platform
     /// dialog runs off the document sequence (`crate::file_chooser`).
@@ -3648,6 +3680,13 @@ fn run_document(
                     .EvaluateForInspector(&source, "devtools:Runtime.evaluate")
                     .map_err(|e| e.to_string())
                     .and_then(|r| r.exception.map_or(Ok(()), |e| Err(e.message)));
+                let _ = reply.send(result);
+            }
+            Ok(Command::EvaluateInAllFrames { source, reply }) => {
+                let _task = browser_tracing::span("owner_task", "Page.EvaluateInAllFrames");
+                let result = page
+                    .EvaluateInAllFramesForInspector(&source)
+                    .map_err(|e| e.to_string());
                 let _ = reply.send(result);
             }
         }

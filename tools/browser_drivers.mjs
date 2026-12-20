@@ -182,6 +182,16 @@ export class RechromDriver {
     await this.api("Runtime.evaluate", { expression });
   }
   async navigate(url) { await this.api("Page.navigate", { url }); }
+  // Page.addScriptToEvaluateOnNewDocument: `source` runs in every new
+  // Document's main world (main frame and iframes) before any page script.
+  // Returns the identifier for removeInitScript.
+  async addInitScript(source, { runImmediately = false } = {}) {
+    const r = await this.api("Page.addScriptToEvaluateOnNewDocument", { source, runImmediately });
+    return r.identifier;
+  }
+  async removeInitScript(identifier) {
+    await this.api("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+  }
   async mouse(type, x, y, button = "left", clickCount = 1) {
     if (type === "mousePressed") this.buttons = 1;
     const params = { type, x: Math.max(0, x), y: Math.max(0, y), clickCount };
@@ -402,6 +412,13 @@ export class EdgeDriver {
   async navigate(url) {
     const r = await this.send("Page.navigate", { url });
     if (r.errorText) throw new Error(r.errorText);
+  }
+  async addInitScript(source, { runImmediately = false } = {}) {
+    const r = await this.send("Page.addScriptToEvaluateOnNewDocument", { source, runImmediately });
+    return r.identifier;
+  }
+  async removeInitScript(identifier) {
+    await this.send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
   }
   async mouse(type, x, y, button = "left", clickCount = 1) {
     if (type === "mousePressed") this.buttons = button === "right" ? 2 : button === "middle" ? 4 : 1;

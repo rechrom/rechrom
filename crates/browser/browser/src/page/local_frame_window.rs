@@ -54,6 +54,41 @@ impl LocalFrame {
         Ok(Some(window))
     }
 
+    /// FrameLoader::DispatchDidClearDocumentOfWindowObject (frame_loader.cc)
+    /// for the committed Document's new `window`, before the parser runs:
+    /// probe::DidClearDocumentOfWindowObject reaches the DevTools agent
+    /// (InspectorPageAgent::DidClearDocumentOfWindowObject,
+    /// inspector_page_agent.cc), which evaluates every
+    /// Page.addScriptToEvaluateOnNewDocument script in identifier order
+    /// (EvaluateScriptOnNewDocument) ahead of any page script, in the main
+    /// frame and every child frame alike. The initial empty Document never
+    /// reaches here (CreatingInitialEmptyDocument returns early in Blink).
+    /// Deviations: Rechrom has no isolated worlds, so a script with a
+    /// worldName runs in the main world; LocalDOMWindow::CanExecuteScripts
+    /// (sandboxed Documents without allow-scripts) is not consulted.
+    pub(super) fn DidClearDocumentOfWindowObject(self: &Rc<Self>, window: &Rc<LocalDOMWindow>) {
+        let Some(page) = self.Page() else {
+            return;
+        };
+        let scripts = page
+            .chrome_client
+            .ScriptsToEvaluateOnNewDocument(self.state.Identity());
+        for script in scripts {
+            let source_name = format!(
+                "devtools:Page.addScriptToEvaluateOnNewDocument#{}",
+                script.identifier
+            );
+            // EvaluateScriptOnNewDocument: an exception is the page's
+            // console error, never thrown into the page's own scripts.
+            if let Err(error) = window.EvaluateScriptOnNewDocument(&script.source, &source_name) {
+                eprintln!(
+                    "devtools: script {} to evaluate on new document did not run: {error}",
+                    script.identifier
+                );
+            }
+        }
+    }
+
     /// WindowProxy::InitializeIfNeeded (window_proxy.cc:151-156) from a host
     /// task, outside any running script: the Window of the frame's Document
     /// `doc`, created the first time script needs it. Blink creates a

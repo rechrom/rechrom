@@ -30,6 +30,11 @@ pub(crate) struct LocalFrameClientImpl {
     pub(super) frame: Weak<LocalFrame>,
     /// The frame's WebLocalFrameClient binding (WebLocalFrameImpl::Client).
     pub(super) web_client: Rc<RefCell<dyn WebLocalFrameClient>>,
+    /// The Window InstallNewDocument created (or reused) for the commit in
+    /// progress, whose FrameLoader::DispatchDidClearDocumentOfWindowObject
+    /// runs once the commit published the Document's URL and origin
+    /// (`PrepareDocumentServices`), before the parser starts.
+    pending_did_clear_window: RefCell<Option<Weak<script_runner::local_dom_window::LocalDOMWindow>>>,
 }
 
 #[allow(non_snake_case)]
@@ -38,6 +43,7 @@ impl LocalFrameClientImpl {
         Self {
             frame: Rc::downgrade(frame),
             web_client,
+            pending_did_clear_window: RefCell::new(None),
         }
     }
     /// The frame's WebLocalFrameClient (the host's for the main frame; a
@@ -103,7 +109,10 @@ impl loader::LocalFrameClient for LocalFrameClientImpl {
         let frame = self
             .Frame()
             .ok_or_else(|| io::Error::other("detached LocalFrame commit"))?;
-        frame.CommitNewDocument(commit)
+        let installation = frame.CommitNewDocument(commit)?;
+        *self.pending_did_clear_window.borrow_mut() =
+            frame.DomWindow().map(|window| Rc::downgrade(&window));
+        Ok(installation)
     }
 
     fn DidCommitNavigation(
@@ -181,7 +190,17 @@ impl loader::LocalFrameClient for LocalFrameClientImpl {
 
     fn PrepareDocumentServices(&self, url: &str) -> LoaderDocumentServices {
         let frame = self.Frame().expect("an attached LocalFrame commits its Document");
-        frame.PrepareDocumentServices(url)
+        let services = frame.PrepareDocumentServices(url);
+        // DocumentLoader::CommitNavigation's
+        // FrameLoader::DispatchDidClearDocumentOfWindowObject: after the
+        // commit published the Document's URL and origin, before the parser
+        // runs any page script, the DevTools new-document scripts run in the
+        // new Window.
+        let pending = self.pending_did_clear_window.borrow_mut().take();
+        if let Some(window) = pending.and_then(|window| window.upgrade()) {
+            frame.DidClearDocumentOfWindowObject(&window);
+        }
+        services
     }
 
     fn UpdateDocumentResources(
