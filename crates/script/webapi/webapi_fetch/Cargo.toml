@@ -9,7 +9,9 @@ edition = "2021"
 # `webapi_bindings`, value roots and its upstream engines, never the
 # `webapi` facade or another `webapi_*` area.
 [dependencies]
-dom_values = { path = "../../../base/dom_values" }
+# The fetch() / XMLHttpRequest loader's stage instants (category "fetch").
+browser_tracing = { path = "../../../base/tracing" }
+dom_values ={ path = "../../../base/dom_values" }
 weborigin = { path = "../../../base/weborigin" }
 loader = { path = "../../../loader/loader" }
 dom = { path = "../../../dom/dom" }
