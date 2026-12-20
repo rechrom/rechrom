@@ -288,6 +288,7 @@ impl DocumentStyleEngine {
             shared_selector_dependencies: HashMap::new(),
             style_selectors: HashMap::new(),
             rule_candidate_index: None,
+            candidate_check_counters: Default::default(),
             media_query_cache: HashMap::new(),
             container_states: HashMap::new(),
             layout_container_nodes: HashSet::new(),
