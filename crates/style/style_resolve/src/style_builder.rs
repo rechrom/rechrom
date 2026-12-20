@@ -796,7 +796,9 @@ fn ResolveStyleImage(
             let data = ResolveLinearGradient(id, b, gradient, root, media)
                 .map_err(|_| LonghandApplicationError::Unsupported(id))?;
             let generator =
-                foundation::MakeGarbageCollected(CSSLinearGradientValue::FromResolved(data));
+                foundation::MakeGarbageCollected(CSSLinearGradientValue::FromResolved(data).WithCSSValue(
+                    std::rc::Rc::new(Value::new(CSSValuePayload::kLinearGradientClass(gradient.clone()))),
+                ));
             foundation::MakeGarbageCollected(StyleGeneratedImage::new(
                 generator.cast::<CSSImageGeneratorValue>(),
                 layout_style::css::css_to_length_conversion_data::ContainerSizes::default(),
@@ -808,7 +810,9 @@ fn ResolveStyleImage(
             let data = ResolveRadialGradient(id, b, gradient, root, media)
                 .map_err(|_| LonghandApplicationError::Unsupported(id))?;
             let generator =
-                foundation::MakeGarbageCollected(CSSRadialGradientValue::FromRadial(data));
+                foundation::MakeGarbageCollected(CSSRadialGradientValue::FromRadial(data).WithCSSValue(
+                    std::rc::Rc::new(Value::new(CSSValuePayload::kRadialGradientClass(gradient.clone()))),
+                ));
             foundation::MakeGarbageCollected(StyleGeneratedImage::new(
                 generator.cast::<CSSImageGeneratorValue>(),
                 layout_style::css::css_to_length_conversion_data::ContainerSizes::default(),
@@ -820,7 +824,9 @@ fn ResolveStyleImage(
             let data = ResolveConicGradient(id, b, gradient, root, media)
                 .map_err(|_| LonghandApplicationError::Unsupported(id))?;
             let generator =
-                foundation::MakeGarbageCollected(CSSConicGradientValue::FromConic(data));
+                foundation::MakeGarbageCollected(CSSConicGradientValue::FromConic(data).WithCSSValue(
+                    std::rc::Rc::new(Value::new(CSSValuePayload::kConicGradientClass(gradient.clone()))),
+                ));
             foundation::MakeGarbageCollected(StyleGeneratedImage::new(
                 generator.cast::<CSSImageGeneratorValue>(),
                 layout_style::css::css_to_length_conversion_data::ContainerSizes::default(),

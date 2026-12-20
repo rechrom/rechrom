@@ -16,5 +16,5 @@ pub use crate::css::css_value::CSSValue;
 // Preserve the established public import path while the source-shaped owner
 // lives in style/style_generated_image.rs.
 pub use super::style_generated_image::{
-    ResolvedGradient, ResolvedLinearGradient, StyleGeneratedImage,
+    ResolvedGradient, ResolvedGradientValue, ResolvedLinearGradient, StyleGeneratedImage,
 };

@@ -4,7 +4,7 @@
 
 use super::{forward::CSSValue, natural_sizing_info::NaturalSizingInfo, style_image::*};
 use crate::css::{
-    css_gradient_value::{GeneratedGradientData, LinearGradientData},
+    css_gradient_value::{CSSGradientValue, GeneratedGradientData, LinearGradientData},
     css_image_generator_value::CSSImageGeneratorValue,
     css_to_length_conversion_data::ContainerSizes,
 };
@@ -53,10 +53,16 @@ fn generated(base: &StyleImage) -> &StyleGeneratedImage {
 }
 
 pub fn ResolvedGradient(base: &StyleImage) -> Option<&GeneratedGradientData> {
+    Some(ResolvedGradientValue(base)?.Data())
+}
+
+/// The generated image's CSSGradientValue (style_generated_image.h:84
+/// image_generator_value_), read by StyleGeneratedImage::ComputedCSSValue.
+pub fn ResolvedGradientValue(base: &StyleImage) -> Option<&CSSGradientValue> {
     if !base.IsGeneratedImage() {
         return None;
     }
-    Some(generated(base).generator().Value().gradient().Data())
+    Some(generated(base).generator().Value().gradient())
 }
 
 pub fn ResolvedLinearGradient(base: &StyleImage) -> Option<&LinearGradientData> {

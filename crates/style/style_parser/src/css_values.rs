@@ -756,11 +756,12 @@ pub fn uri_from_url_data(url_data: CSSUrlData) -> Rc<Value> {
 }
 // cpp: css_gradient_value.h:67-86 CSSGradientColorStop, :181-237 CSSLinearGradientValue;
 // css_gradient_value.cc:1192-1276,1649-1669 (unprefixed branches).
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct CSSGradientColorStop {
     pub color: Option<Rc<Value>>,
     pub offset: Option<Rc<Value>>,
 }
+#[derive(Clone)]
 pub struct CSSLinearGradientValue {
     pub angle: Option<Rc<Value>>,
     pub end_x: Option<CSSValueID>,
@@ -788,51 +789,44 @@ impl CSSLinearGradientValue {
     }
 }
 impl CSSValueSubclass for CSSLinearGradientValue {
+    // css_gradient_value.cc:1239-1276 (unprefixed branch).
     fn CustomCSSText(&self) -> String {
-        let mut items = Vec::new();
-        if let Some(angle) = &self.angle {
-            if self.Degrees() != Some(180.0) {
-                items.push(angle.CssText().Utf8());
-            }
-        } else if self.end_x.is_some() || self.end_y.is_some_and(|y| y != CSSValueID::kBottom) {
-            let mut direction = vec!["to".to_owned()];
-            for side in [self.end_x, self.end_y].into_iter().flatten() {
-                direction.push(GetCSSValueName(side).to_owned());
-            }
-            items.push(direction.join(" "));
+        let mut result = std::string::String::from(if self.repeating {
+            "repeating-linear-gradient("
+        } else {
+            "linear-gradient("
+        });
+        let mut wrote_something = false;
+        let angle_written = self.angle.as_ref().is_some_and(|angle| match angle.Payload() {
+            CSSValuePayload::kMathFunctionClass(_) => true,
+            CSSValuePayload::kNumericLiteralClass(_) => self.Degrees() != Some(180.0),
+            _ => false,
+        });
+        if angle_written {
+            result.push_str(&self.angle.as_ref().unwrap().CssText().Utf8());
+            wrote_something = true;
+        } else if (self.end_x.is_some() || self.end_y.is_some())
+            && !(self.end_x.is_none() && self.end_y == Some(CSSValueID::kBottom))
+        {
+            result.push_str("to ");
+            let sides = [self.end_x, self.end_y]
+                .into_iter()
+                .flatten()
+                .map(GetCSSValueName)
+                .collect::<Vec<_>>();
+            result.push_str(&sides.join(" "));
+            wrote_something = true;
         }
-        let mut interpolation = Vec::new();
-        AppendGradientInterpolationMethod(
-            &mut interpolation,
+        AppendGradientColorSpace(
+            &mut result,
+            &mut wrote_something,
             self.color_interpolation_space,
             self.hue_interpolation_method,
+            &self.stops,
         );
-        if let Some(interpolation) = interpolation.pop() {
-            if let Some(geometry) = items.last_mut() {
-                geometry.push(' ');
-                geometry.push_str(&interpolation);
-            } else {
-                items.push(interpolation);
-            }
-        }
-        for stop in &self.stops {
-            let mut pieces = Vec::new();
-            if let Some(color) = &stop.color {
-                pieces.push(color.CssText().Utf8());
-            }
-            if let Some(offset) = &stop.offset {
-                pieces.push(offset.CssText().Utf8());
-            }
-            items.push(pieces.join(" "));
-        }
-        String::from(
-            format!(
-                "{}linear-gradient({})",
-                if self.repeating { "repeating-" } else { "" },
-                items.join(", ")
-            )
-            .as_str(),
-        )
+        AppendCSSTextForColorStops(&mut result, wrote_something, &self.stops);
+        result.push(')');
+        String::from(result.as_str())
     }
     fn Equals(&self, other: &Self) -> bool {
         self.angle == other.angle
@@ -870,6 +864,7 @@ pub enum CSSRadialGradientExtent {
     FarthestCorner,
 }
 
+#[derive(Clone)]
 pub struct CSSRadialGradientValue {
     pub shape: Option<CSSRadialGradientShape>,
     pub extent: Option<CSSRadialGradientExtent>,
@@ -883,49 +878,61 @@ pub struct CSSRadialGradientValue {
     pub stops: Vec<CSSGradientColorStop>,
 }
 impl CSSValueSubclass for CSSRadialGradientValue {
+    // css_gradient_value.cc:1768-1821 (unprefixed branch).
     fn CustomCSSText(&self) -> String {
-        let mut prefix = Vec::new();
-        if let Some(shape) = self.shape {
-            prefix.push(match shape {
-                CSSRadialGradientShape::Circle => "circle".to_owned(),
-                CSSRadialGradientShape::Ellipse => "ellipse".to_owned(),
-            });
-        }
-        if let Some(extent) = self.extent {
-            prefix.push(
-                match extent {
-                    CSSRadialGradientExtent::ClosestSide => "closest-side",
-                    CSSRadialGradientExtent::ClosestCorner => "closest-corner",
-                    CSSRadialGradientExtent::FarthestSide => "farthest-side",
-                    CSSRadialGradientExtent::FarthestCorner => "farthest-corner",
-                }
-                .to_owned(),
-            );
+        let mut result = std::string::String::from(if self.repeating {
+            "repeating-radial-gradient("
         } else {
-            for size in [&self.size_x, &self.size_y].into_iter().flatten() {
-                prefix.push(size.CssText().Utf8());
+            "radial-gradient("
+        });
+        let mut wrote_something = false;
+        // The only ambiguous case that needs an explicit shape to be provided
+        // is when a sizing keyword is used (or all sizing is omitted).
+        if self.shape.is_some_and(|shape| shape != CSSRadialGradientShape::Ellipse)
+            && (self.extent.is_some() || self.size_x.is_none())
+        {
+            result.push_str("circle");
+            wrote_something = true;
+        }
+        if let Some(extent) = self
+            .extent
+            .filter(|extent| *extent != CSSRadialGradientExtent::FarthestCorner)
+        {
+            if wrote_something {
+                result.push(' ');
+            }
+            result.push_str(match extent {
+                CSSRadialGradientExtent::ClosestSide => "closest-side",
+                CSSRadialGradientExtent::ClosestCorner => "closest-corner",
+                CSSRadialGradientExtent::FarthestSide => "farthest-side",
+                CSSRadialGradientExtent::FarthestCorner => "farthest-corner",
+            });
+            wrote_something = true;
+        } else if self.extent.is_none() {
+            if let Some(size_x) = &self.size_x {
+                if wrote_something {
+                    result.push(' ');
+                }
+                result.push_str(&size_x.CssText().Utf8());
+                if let Some(size_y) = &self.size_y {
+                    result.push(' ');
+                    result.push_str(&size_y.CssText().Utf8());
+                }
+                wrote_something = true;
             }
         }
-        prefix.push(format!(
-            "at {} {}",
-            self.position_x.CssText().Utf8(),
-            self.position_y.CssText().Utf8()
-        ));
-        AppendGradientInterpolationMethod(
-            &mut prefix,
+        wrote_something |=
+            AppendGradientPosition(&mut result, &self.position_x, &self.position_y, wrote_something);
+        AppendGradientColorSpace(
+            &mut result,
+            &mut wrote_something,
             self.color_interpolation_space,
             self.hue_interpolation_method,
+            &self.stops,
         );
-        let mut items = vec![prefix.join(" ")];
-        AppendGradientStops(&mut items, &self.stops);
-        String::from(
-            format!(
-                "{}radial-gradient({})",
-                if self.repeating { "repeating-" } else { "" },
-                items.join(", ")
-            )
-            .as_str(),
-        )
+        AppendCSSTextForColorStops(&mut result, wrote_something, &self.stops);
+        result.push(')');
+        String::from(result.as_str())
     }
     fn Equals(&self, other: &Self) -> bool {
         self.shape == other.shape
@@ -952,6 +959,7 @@ impl CSSValueRandom for CSSRadialGradientValue {
     }
 }
 
+#[derive(Clone)]
 pub struct CSSConicGradientValue {
     pub angle: Option<Rc<Value>>,
     pub position_x: Rc<Value>,
@@ -962,31 +970,36 @@ pub struct CSSConicGradientValue {
     pub stops: Vec<CSSGradientColorStop>,
 }
 impl CSSValueSubclass for CSSConicGradientValue {
+    // css_gradient_value.cc:2192-2238 (AppendAngle, CustomCSSText).
     fn CustomCSSText(&self) -> String {
-        let mut prefix = Vec::new();
+        let mut result = std::string::String::from(if self.repeating {
+            "repeating-conic-gradient("
+        } else {
+            "conic-gradient("
+        });
+        let mut wrote_something = false;
         if let Some(angle) = &self.angle {
-            prefix.push(format!("from {}", angle.CssText().Utf8()));
+            // 0deg is the default, so we don't need to write it.
+            let is_zero = matches!(angle.Payload(), CSSValuePayload::kNumericLiteralClass(literal)
+                if literal.DoubleValue() == 0.0);
+            if !is_zero {
+                result.push_str("from ");
+                result.push_str(&angle.CssText().Utf8());
+                wrote_something = true;
+            }
         }
-        prefix.push(format!(
-            "at {} {}",
-            self.position_x.CssText().Utf8(),
-            self.position_y.CssText().Utf8()
-        ));
-        AppendGradientInterpolationMethod(
-            &mut prefix,
+        wrote_something |=
+            AppendGradientPosition(&mut result, &self.position_x, &self.position_y, wrote_something);
+        AppendGradientColorSpace(
+            &mut result,
+            &mut wrote_something,
             self.color_interpolation_space,
             self.hue_interpolation_method,
+            &self.stops,
         );
-        let mut items = vec![prefix.join(" ")];
-        AppendGradientStops(&mut items, &self.stops);
-        String::from(
-            format!(
-                "{}conic-gradient({})",
-                if self.repeating { "repeating-" } else { "" },
-                items.join(", ")
-            )
-            .as_str(),
-        )
+        AppendCSSTextForColorStops(&mut result, wrote_something, &self.stops);
+        result.push(')');
+        String::from(result.as_str())
     }
     fn Equals(&self, other: &Self) -> bool {
         self.angle == other.angle
@@ -1009,27 +1022,101 @@ impl CSSValueRandom for CSSConicGradientValue {
     }
 }
 
-fn AppendGradientStops(items: &mut Vec<std::string::String>, stops: &[CSSGradientColorStop]) {
+// css_gradient_value.cc:1649-1669 AppendCSSTextForColorStops.
+fn AppendCSSTextForColorStops(
+    result: &mut std::string::String,
+    mut requires_separator: bool,
+    stops: &[CSSGradientColorStop],
+) {
     for stop in stops {
-        let mut pieces = Vec::new();
+        if requires_separator {
+            result.push_str(", ");
+        } else {
+            requires_separator = true;
+        }
         if let Some(color) = &stop.color {
-            pieces.push(color.CssText().Utf8());
+            result.push_str(&color.CssText().Utf8());
+        }
+        if stop.color.is_some() && stop.offset.is_some() {
+            result.push(' ');
         }
         if let Some(offset) = &stop.offset {
-            pieces.push(offset.CssText().Utf8());
+            result.push_str(&offset.CssText().Utf8());
         }
-        items.push(pieces.join(" "));
     }
 }
 
-fn AppendGradientInterpolationMethod(
-    items: &mut Vec<std::string::String>,
+// css_gradient_value.cc:84-99 PositionCSSValueIsDefault, 102-132 AppendPosition.
+fn AppendGradientPosition(
+    result: &mut std::string::String,
+    x: &Rc<Value>,
+    y: &Rc<Value>,
+    wrote_something: bool,
+) -> bool {
+    let is_default = |position: &Rc<Value>| match position.Payload() {
+        CSSValuePayload::kNumericLiteralClass(value) => {
+            value.GetType() == UnitType::kPercentage && value.DoubleValue() == 50.0
+        }
+        // Center computes to 50%.
+        CSSValuePayload::kIdentifierClass(value) => value.0 == CSSValueID::kCenter,
+        _ => false,
+    };
+    if is_default(x) && is_default(y) {
+        return false;
+    }
+    if wrote_something {
+        result.push(' ');
+    }
+    result.push_str("at ");
+    result.push_str(&x.CssText().Utf8());
+    result.push(' ');
+    result.push_str(&y.CssText().Utf8());
+    true
+}
+
+// css_gradient_value.cc:1162-1190 ShouldSerializeColorSpace, and the
+// "in <space>" clause each CustomCSSText appends after it.
+fn AppendGradientColorSpace(
+    result: &mut std::string::String,
+    wrote_something: &mut bool,
     space: ColorSpace,
     hue: HueInterpolationMethod,
+    stops: &[CSSGradientColorStop],
 ) {
     if space == ColorSpace::kNone {
         return;
     }
+    let has_only_legacy_colors = stops.iter().all(|stop| match stop.color.as_deref() {
+        Some(color) => match color.Payload() {
+            CSSValuePayload::kColorClass(CSSColor(color)) => {
+                Color::IsLegacyColorSpace(color.GetColorSpace())
+            }
+            _ => true,
+        },
+        None => true,
+    });
+    // OKLab is the default and should not be serialized unless all colors are
+    // legacy colors.
+    if !has_only_legacy_colors && space == ColorSpace::kOklab {
+        return;
+    }
+    // sRGB is the default if all colors are legacy colors and should not be
+    // serialized.
+    if has_only_legacy_colors && space == ColorSpace::kSRGB {
+        return;
+    }
+    let Some(text) = GradientInterpolationText(space, hue) else {
+        return;
+    };
+    if *wrote_something {
+        result.push(' ');
+    }
+    *wrote_something = true;
+    result.push_str(&text);
+}
+
+// color.cc Color::SerializeInterpolationSpace, prefixed with "in ".
+fn GradientInterpolationText(space: ColorSpace, hue: HueInterpolationMethod) -> Option<std::string::String> {
     let mut text = format!(
         "in {}",
         match space {
@@ -1047,7 +1134,7 @@ fn AppendGradientInterpolationMethod(
             ColorSpace::kOklch => "oklch",
             ColorSpace::kXYZD50 => "xyz-d50",
             ColorSpace::kXYZD65 => "xyz-d65",
-            _ => return,
+            _ => return None,
         }
     );
     if Color::ColorSpaceHasHue(space) && hue != HueInterpolationMethod::kShorter {
@@ -1059,7 +1146,7 @@ fn AppendGradientInterpolationMethod(
             HueInterpolationMethod::kDecreasing => "decreasing hue",
         });
     }
-    items.push(text);
+    Some(text)
 }
 
 fn GradientStopsHaveRandom(stops: &[CSSGradientColorStop]) -> bool {
