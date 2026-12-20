@@ -1203,29 +1203,44 @@ impl DocumentStyleEngine {
         index: usize,
         candidates: &mut HashSet<usize>,
     ) {
-        // cpp: ScheduleInvalidationsForHasPseudoAffectedByInsertion/Removal.
-        // DOM batches child-list facts by parent, so conservatively inspect
-        // every retained child as a possible previous sibling. The selector
-        // flags still gate the source traversal; unrelated parent mutations
-        // must never promote the entire document to style recalc.
+        // cpp: StyleEngine::ScheduleInvalidationsForHasPseudoAffectedByInsertion
+        // / ...ByRemoval (style_engine.cc). An inserted or removed child can
+        // change the :has() state of only (a) the parent and its ancestors /
+        // ancestor siblings, gated by the parent's flags
+        // (InsertionOrRemovalPossiblyAffectHasStateOfAncestorsOrAncestorSiblings
+        // (parent)), and (b) earlier siblings, gated by sibling :has() flags
+        // (InsertionOrRemovalPossiblyAffectHasStateOfPreviousSiblings). A
+        // child that is itself a :has() subject is unaffected by a sibling's
+        // insertion: its own children did not change. DOM batches child-list
+        // facts by parent, so the children carrying sibling flags stand in
+        // for the unknown previous sibling of each change.
         use crate::selector_checker::ElementInvalidationFlag as F;
-        for changed in std::iter::once(index).chain(document.Node(index).Children().iter().copied())
-        {
-            if document.Node(changed).Type() != DOMNodeType::kElement {
-                continue;
-            }
-            let selectors = self.selectors.borrow();
-            let subject = selectors.ElementHasInvalidationFlag(changed, F::AffectedBySubjectHas);
-            let non_subject =
-                selectors.ElementHasInvalidationFlag(changed, F::AffectedByNonSubjectHas);
-            drop(selectors);
-            if subject {
-                candidates.insert(changed);
-            }
-            if non_subject {
-                self.InvalidateNonSubjectHas(document, changed, candidates);
-            }
-            self.InvalidateHasForAttribute(document, changed, candidates);
+        if document.Node(index).Type() != DOMNodeType::kElement {
+            return;
+        }
+        let selectors = self.selectors.borrow();
+        let subject = selectors.ElementHasInvalidationFlag(index, F::AffectedBySubjectHas);
+        let non_subject = selectors.ElementHasInvalidationFlag(index, F::AffectedByNonSubjectHas);
+        let sibling_sources = document
+            .Node(index)
+            .Children()
+            .iter()
+            .copied()
+            .filter(|&child| {
+                document.Node(child).Type() == DOMNodeType::kElement
+                    && selectors.SiblingsAffectedByHasFlags(child) != 0
+            })
+            .collect::<Vec<_>>();
+        drop(selectors);
+        if subject {
+            candidates.insert(index);
+        }
+        if non_subject {
+            self.InvalidateNonSubjectHas(document, index, candidates);
+        }
+        self.InvalidateHasForAttribute(document, index, candidates);
+        for child in sibling_sources {
+            self.InvalidateHasForAttribute(document, child, candidates);
         }
     }
 

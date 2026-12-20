@@ -104,6 +104,11 @@ impl DocumentStyleEngine {
             // FinishedParsingChildren, AttributeValue, InlineStyle, Node /
             // ExportParts, EmptyState, other.
             let mut candidates_by_kind = [0usize; 7];
+            // Candidates each Children step added (trace counters): :empty
+            // parent and its following siblings, nth (forward/backward)
+            // ranges, first/last child, adjacent ranges, parent-subtree
+            // fallback, :has().
+            let mut children_sources = [0usize; 6];
             for change in &state.changes {
                 let index = match *change {
                     StyleChange::PlaceholderShown(index)
@@ -533,10 +538,18 @@ impl DocumentStyleEngine {
                                 }
                             }
                         } else if last {
+                            // CheckForSiblingStyleChanges: only a last child
+                            // that is AffectedByLastChildRules.
                             if let Some(&last_element) = children
                                 .iter()
                                 .rev()
                                 .find(|&&child| document.Node(child).Type() == DOMNodeType::kElement)
+                                .filter(|&&last_element| {
+                                    self.selectors.borrow().ElementHasInvalidationFlag(
+                                        last_element,
+                                        crate::selector_checker::ElementInvalidationFlag::AffectedByLastChildRules,
+                                    )
+                                })
                             {
                                 AddSubtree(document, last_element, &mut candidates);
                             }
@@ -557,6 +570,9 @@ impl DocumentStyleEngine {
                         let empty =
                             selectors.ElementHasInvalidationFlag(parent, E::StyleAffectedByEmpty);
                         drop(selectors);
+                        let element_flag = |element, flag| {
+                            self.selectors.borrow().ElementHasInvalidationFlag(element, flag)
+                        };
                         // cpp: ContainerNode::ChildrenChanged
                         // (container_node.cc:1454-1495) marks only the
                         // inserted node (SetStyleChangeOnInsertion), never the
@@ -568,6 +584,7 @@ impl DocumentStyleEngine {
                         // that received children with a matching prepass made
                         // streaming documents pay full rule matching per
                         // parent per frame.
+                        let step = candidates.len();
                         if empty {
                             candidates.insert(parent);
                         }
@@ -584,6 +601,7 @@ impl DocumentStyleEngine {
                                 }
                             }
                         }
+                        children_sources[0] += candidates.len() - step;
                         // cpp: ContainerNode::CheckForSiblingStyleChanges.
                         // End insertion/removal has no succeeding sibling, so
                         // forward positional and adjacent rules cannot change
@@ -596,6 +614,7 @@ impl DocumentStyleEngine {
                                 // reverse index changed. A positional ancestor
                                 // may affect descendants, so each range root is
                                 // traversed without widening to the parent.
+                                let step = candidates.len();
                                 if forward {
                                     if let Some(after) = boundary.after {
                                         if let Some(position) =
@@ -618,16 +637,29 @@ impl DocumentStyleEngine {
                                         }
                                     }
                                 }
+                                children_sources[1] += candidates.len() - step;
+                                let step = candidates.len();
+                                // cpp: ContainerNode::CheckForSiblingStyleChanges
+                                // (container_node.cc:1663-1730) reaches the new
+                                // first / last child only when that element
+                                // itself is AffectedByFirstChildRules /
+                                // AffectedByLastChildRules.
                                 if first && boundary.before.is_none() {
-                                    if let Some(after) = boundary.after {
+                                    if let Some(after) = boundary.after.filter(|&after| {
+                                        element_flag(after, E::AffectedByFirstChildRules)
+                                    }) {
                                         AddSubtree(document, after, &mut candidates);
                                     }
                                 }
                                 if last && boundary.after.is_none() {
-                                    if let Some(before) = boundary.before {
+                                    if let Some(before) = boundary.before.filter(|&before| {
+                                        element_flag(before, E::AffectedByLastChildRules)
+                                    }) {
                                         AddSubtree(document, before, &mut candidates);
                                     }
                                 }
+                                children_sources[2] += candidates.len() - step;
+                                let step = candidates.len();
                                 if adjacent {
                                     if let Some(after) = boundary.after {
                                         if let Some(position) =
@@ -639,9 +671,15 @@ impl DocumentStyleEngine {
                                         }
                                     }
                                 }
+                                children_sources[3] += candidates.len() - step;
                             }
                         } else if forward || backward || first || last || adjacent {
+                            // Only a slot's flat-tree child change records no
+                            // boundary (RecordNonAppendChildrenChange(slot,
+                            // None)); every DOM insertion/removal carries one.
+                            let step = candidates.len();
                             AddSubtree(document, parent, &mut candidates);
+                            children_sources[4] += candidates.len() - step;
                         }
                         if browser_tracing::enabled() {
                             browser_tracing::instant(
@@ -660,7 +698,9 @@ impl DocumentStyleEngine {
                             );
                         }
                         if dependencies.has {
+                            let step = candidates.len();
                             self.InvalidateHasAncestors(document, parent, &mut candidates);
+                            children_sources[5] += candidates.len() - step;
                         }
                     }
                 }
@@ -724,22 +764,40 @@ impl DocumentStyleEngine {
             for &index in &state.inserted_style_subtrees {
                 AddSubtree(document, index, &mut dirty);
             }
+            // A span or instant records at most eight fields.
             dom_invalidation.set("changes", state.changes.len() as f64);
+            dom_invalidation.set("dirty", dirty.len() as f64);
             for (name, count) in [
                 "candidates_children",
                 "candidates_finished_parsing",
                 "candidates_attribute",
                 "candidates_inline_style",
                 "candidates_node",
-                "candidates_empty",
                 "candidates_other",
             ]
             .into_iter()
-            .zip(candidates_by_kind)
-            {
+            .zip([
+                candidates_by_kind[0],
+                candidates_by_kind[1],
+                candidates_by_kind[2],
+                candidates_by_kind[3],
+                candidates_by_kind[4],
+                candidates_by_kind[5] + candidates_by_kind[6],
+            ]) {
                 dom_invalidation.set(name, count as f64);
             }
-            dom_invalidation.set("dirty", dirty.len() as f64);
+            browser_tracing::instant(
+                "style_invalidation",
+                "StyleChildrenCandidateSources",
+                &[
+                    ("empty", children_sources[0] as f64),
+                    ("nth_ranges", children_sources[1] as f64),
+                    ("first_last", children_sources[2] as f64),
+                    ("adjacent_ranges", children_sources[3] as f64),
+                    ("parent_fallback", children_sources[4] as f64),
+                    ("has", children_sources[5] as f64),
+                ],
+            );
             drop(dom_invalidation);
             // Rule-set invalidation checks both previously matched rules and
             // current matches. The former survives simultaneous DOM mutations.
@@ -1209,20 +1267,28 @@ impl DocumentStyleEngine {
                     dirty.insert(index);
                 }
             }
-            candidates_trace.set("candidate_checks", candidate_checks as f64);
-            candidates_trace.set("skipped_dirty", skipped_dirty as f64);
-            candidates_trace.set("skipped_disconnected", skipped_disconnected as f64);
+            // A span or instant records at most eight fields: the span keeps
+            // the cost drivers, StyleCandidateChecks the remaining outcomes.
             let counters = &self.candidate_check_counters;
-            candidates_trace.set("unstyled", counters.unstyled as f64);
-            candidates_trace.set("no_signature", counters.no_signature as f64);
-            candidates_trace.set("context_changed", counters.context_changed as f64);
-            candidates_trace.set("incomplete_signature", counters.incomplete_signature as f64);
-            candidates_trace.set("prepass", counters.prepass as f64);
-            candidates_trace.set("prepass_changed", counters.prepass_changed as f64);
-            candidates_trace.set("prepass_rules_examined", counters.rules_examined as f64);
+            candidates_trace.set("candidate_checks", candidate_checks as f64);
             candidates_trace.set(
                 "recalc_from_candidates",
                 dirty.len().saturating_sub(dirty_before_candidates) as f64,
+            );
+            candidates_trace.set("skipped_dirty", skipped_dirty as f64);
+            candidates_trace.set("unstyled", counters.unstyled as f64);
+            candidates_trace.set("prepass", counters.prepass as f64);
+            candidates_trace.set("prepass_changed", counters.prepass_changed as f64);
+            candidates_trace.set("prepass_rules_examined", counters.rules_examined as f64);
+            browser_tracing::instant(
+                "style_invalidation",
+                "StyleCandidateChecks",
+                &[
+                    ("skipped_disconnected", skipped_disconnected as f64),
+                    ("no_signature", counters.no_signature as f64),
+                    ("context_changed", counters.context_changed as f64),
+                    ("incomplete_signature", counters.incomplete_signature as f64),
+                ],
             );
         }
         // cpp: StyleRecalcChange::RecalcContainerQueryDependent and
