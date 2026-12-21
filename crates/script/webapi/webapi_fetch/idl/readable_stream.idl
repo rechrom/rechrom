@@ -11,9 +11,10 @@
 // member of the union (a "byob" mode throws, see streams::binding). Not
 // bound (commented out): the async iterable (the generator has no
 // async_iterable support yet) and tee() (no TeeEngine). pipeThrough's
-// ReadableWritablePair and both StreamPipeOptions bind as 'any' and are
-// converted natively (streams::binding), member by member as the generated
-// dictionary conversion does.
+// ReadableWritablePair and the StreamPipeOptions convert through the
+// generated dictionary conversions (readable_writable_pair.idl,
+// stream_pipe_options.idl), whose interface members brand-check the
+// stream and signal wrappers.
 
 // https://streams.spec.whatwg.org/#rs-class
 // typedef (ReadableStreamDefaultReader or ReadableStreamBYOBReader) ReadableStreamReader;
@@ -34,8 +35,8 @@ enum ReadableStreamType { "bytes" };
     [RaisesException, CallWith=ScriptState] Promise<undefined> cancel(optional any reason);
     [RaisesException, CallWith=ScriptState, MeasureAs=ReadableStreamGetReader] ReadableStreamDefaultReader getReader(optional ReadableStreamGetReaderOptions options);
     [RaisesException, CallWith=ScriptState, MeasureAs=ReadableStreamPipeThrough] ReadableStream pipeThrough(
-        any transform, optional any options);
+        ReadableWritablePair transform, optional StreamPipeOptions options = {});
     [RaisesException, CallWith=ScriptState, MeasureAs=ReadableStreamPipeTo] Promise<undefined> pipeTo(
-        WritableStream destination, optional any options);
+        WritableStream destination, optional StreamPipeOptions options = {});
     // [RaisesException, CallWith=ScriptState] sequence<ReadableStream> tee();
 };

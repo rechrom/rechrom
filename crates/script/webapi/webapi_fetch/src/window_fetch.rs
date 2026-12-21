@@ -924,6 +924,12 @@ pub trait WindowFetch: WindowFetchStore + Sized {
             );
             return Some(self.ResponseBody(receiver, runtime));
         }
+        if interface == "Request" && operation == IDLOperation::Get && member == "body" {
+            return Some(self.RequestBody(receiver, runtime));
+        }
+        if matches!(interface, "Blob" | "File") && operation == IDLOperation::Call && member == "stream" {
+            return Some(self.BlobStream(receiver, runtime));
+        }
         if interface == "Response"
             && matches!(member, "text" | "json" | "arrayBuffer" | "blob" | "formData" | "bytes")
         {
@@ -963,45 +969,15 @@ pub trait WindowFetch: WindowFetchStore + Sized {
         let Some(response) = Native::<crate::response::Response>(self, receiver) else {
             return HostResult::Failure(JavaScriptExceptionKind::kTypeError, "Illegal invocation");
         };
-        let stream = match response.body.Stream() {
-            Some(stream) => stream,
-            None => {
-                let Some(buffer) = response.body.Buffer() else {
-                    return HostResult {
-                        value: HostValue::Null(JavaScriptNull),
-                        ..Default::default()
-                    };
-                };
-                let bytes = match buffer.ReadSync() {
-                    Ok(bytes) => bytes,
-                    Err(error) => return error.IntoHostResult(),
-                };
-                // The BytesConsumer's bytes reach the stream as a Uint8Array
-                // (an empty body enqueues nothing).
-                let chunk = if bytes.is_empty() {
-                    None
-                } else {
-                    let created = runtime.CreateTypedArray("Uint8Array", &bytes);
-                    if created.thrown.is_some() || created.exception.is_some() {
-                        return created;
-                    }
-                    Some(crate::script_value::value(created.value))
-                };
-                let mut created = None;
-                self.WithScriptInvocation(runtime, &mut |i| {
-                    let stream = crate::streams::CreateBodyStream(i, chunk.clone());
-                    i.TraceNativeObject(stream.clone());
-                    created = Some(stream);
-                });
-                let Some(stream) = created else {
-                    return HostResult::Failure(
-                        JavaScriptExceptionKind::kRuntimeError,
-                        "the Window's script state is unavailable",
-                    );
-                };
-                response.body.SetStream(stream.clone());
-                stream
+        let stream = match self.BodyStream(&response.body, runtime) {
+            Ok(Some(stream)) => stream,
+            Ok(None) => {
+                return HostResult {
+                    value: HostValue::Null(JavaScriptNull),
+                    ..Default::default()
+                }
             }
+            Err(error) => return error,
         };
         // Response::Trace reaches the body's stream.
         self.Trace(response);
@@ -1012,6 +988,104 @@ pub trait WindowFetch: WindowFetchStore + Sized {
         }
     }
 
+    /// Request::body, Body::body (body.cc:377-392), as Response::body.
+    fn RequestBody(&self, receiver: u64, runtime: &mut dyn JavaScriptHostRuntime) -> HostResult {
+        let Some(request) = Native::<crate::request::Request>(self, receiver) else {
+            return HostResult::Failure(JavaScriptExceptionKind::kTypeError, "Illegal invocation");
+        };
+        let stream = match self.BodyStream(&request.body, runtime) {
+            Ok(Some(stream)) => stream,
+            Ok(None) => {
+                return HostResult {
+                    value: HostValue::Null(JavaScriptNull),
+                    ..Default::default()
+                }
+            }
+            Err(error) => return error,
+        };
+        // Request::Trace reaches the body's stream.
+        self.Trace(request);
+        let id = self.EnsureObject(stream);
+        HostResult {
+            value: self.NativeValue(id),
+            ..Default::default()
+        }
+    }
+
+    /// Body::body's stream (body.cc:377-392): `None` for a null body, the
+    /// body's existing stream, or a new one over the body's bytes
+    /// (BodyStreamBuffer over its BytesConsumer) kept on the body.
+    fn BodyStream(
+        &self,
+        body: &crate::body::Body,
+        runtime: &mut dyn JavaScriptHostRuntime,
+    ) -> Result<Option<Rc<crate::streams::ReadableStream>>, HostResult> {
+        if let Some(stream) = body.Stream() {
+            return Ok(Some(stream));
+        }
+        let Some(buffer) = body.Buffer() else {
+            return Ok(None);
+        };
+        let bytes = buffer.ReadSync().map_err(|error| error.IntoHostResult())?;
+        let stream = self.StreamOverBytes(&bytes, runtime)?;
+        body.SetStream(stream.clone());
+        Ok(Some(stream))
+    }
+
+    /// A ReadableStream whose underlying source delivers `bytes` and closes
+    /// (BodyStreamBuffer over a BytesConsumer whose bytes are all
+    /// available): the bytes reach the stream as one Uint8Array chunk (an
+    /// empty body enqueues nothing).
+    fn StreamOverBytes(
+        &self,
+        bytes: &[u8],
+        runtime: &mut dyn JavaScriptHostRuntime,
+    ) -> Result<Rc<crate::streams::ReadableStream>, HostResult> {
+        let chunk = if bytes.is_empty() {
+            None
+        } else {
+            let created = runtime.CreateTypedArray("Uint8Array", bytes);
+            if created.thrown.is_some() || created.exception.is_some() {
+                return Err(created);
+            }
+            Some(crate::script_value::value(created.value))
+        };
+        let mut created = None;
+        self.WithScriptInvocation(runtime, &mut |i| {
+            let stream = crate::streams::CreateBodyStream(i, chunk.clone());
+            i.TraceNativeObject(stream.clone());
+            created = Some(stream);
+        });
+        created.ok_or_else(|| {
+            HostResult::Failure(
+                JavaScriptExceptionKind::kRuntimeError,
+                "the Window's script state is unavailable",
+            )
+        })
+    }
+
+    /// Blob::stream (blob.cc:290-299): a new ReadableStream over a
+    /// BlobBytesConsumer of the Blob's data (BodyStreamBuffer::Create),
+    /// here its bytes as one Uint8Array chunk. A File receiver takes
+    /// Blob's member.
+    fn BlobStream(&self, receiver: u64, runtime: &mut dyn JavaScriptHostRuntime) -> HostResult {
+        let Some(blob) = Native::<crate::blob::Blob>(self, receiver) else {
+            return HostResult::Failure(JavaScriptExceptionKind::kTypeError, "Illegal invocation");
+        };
+        let bytes = match blob.Bytes() {
+            Ok(bytes) => bytes,
+            Err(error) => return error.IntoHostResult(),
+        };
+        let stream = match self.StreamOverBytes(&bytes, runtime) {
+            Ok(stream) => stream,
+            Err(error) => return error,
+        };
+        let id = self.EnsureObject(stream);
+        HostResult {
+            value: self.NativeValue(id),
+            ..Default::default()
+        }
+    }
     // ---- ReadableStream (core/streams) ----
 
     /// One generated ReadableStream, ReadableStreamDefaultController,
