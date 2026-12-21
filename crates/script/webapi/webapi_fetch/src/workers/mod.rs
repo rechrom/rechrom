@@ -46,6 +46,7 @@ pub mod cross_thread_port;
 pub mod dedicated_worker;
 pub mod messaging_proxy;
 pub mod port_bridge;
+pub mod worker_compression;
 pub mod worker_global_scope;
 pub mod worker_module_map;
 pub mod worker_script_loader;

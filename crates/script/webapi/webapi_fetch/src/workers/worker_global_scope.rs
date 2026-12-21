@@ -30,6 +30,7 @@ use crate::workers::cross_thread_port::{CrossThreadPortEnd, CrossThreadPortMessa
 use crate::workers::messaging_proxy::{
     CrossThreadSourceLocation, DedicatedWorkerObjectProxy, TransferableMessage,
 };
+use crate::workers::worker_compression::{CompressionCodec, CompressionFormat};
 use crate::workers::worker_script_loader;
 use interaction::fileapi::{BlobData, BlobURLRegistry, MappingStatus};
 use javascript::javascript_runtime::{
@@ -95,6 +96,10 @@ const NATIVES: &[&str] = &[
     "__workerTextDecoderCreate",
     "__workerTextDecoderDecode",
     "__workerTextDecoderRelease",
+    "__workerCompressionCreate",
+    "__workerCompressionTransform",
+    "__workerCompressionFlush",
+    "__workerCompressionRelease",
 ];
 
 /// How long a synchronous load (importScripts, a synchronous
@@ -384,6 +389,10 @@ pub struct WorkerGlobalScopeState {
     /// The TextDecoders' codecs by id (text_decoder.cc's `codec_`).
     decoders: RefCell<HashMap<u64, TextDecoderOwner>>,
     next_decoder_id: Cell<u64>,
+    /// The CompressionStream / DecompressionStream transformers by id
+    /// (modules/compression deflate_transformer.cc / inflate_transformer.cc).
+    compressors: RefCell<HashMap<u64, CompressionCodec>>,
+    next_compressor_id: Cell<u64>,
 }
 
 impl WorkerGlobalScopeState {
@@ -421,6 +430,8 @@ impl WorkerGlobalScopeState {
             port_wake,
             decoders: RefCell::new(HashMap::new()),
             next_decoder_id: Cell::new(0),
+            compressors: RefCell::new(HashMap::new()),
+            next_compressor_id: Cell::new(0),
         })
     }
     /// WorkerGlobalScope::GetScriptType.
@@ -644,6 +655,7 @@ impl WorkerGlobalScopeState {
         let ports = std::mem::take(&mut *self.ports.borrow_mut());
         drop(ports);
         self.decoders.borrow_mut().clear();
+        self.compressors.borrow_mut().clear();
         if let Some(store) = &self.blob_urls {
             for url in self.registered_blob_urls.borrow_mut().drain() {
                 store.Revoke(&url);
@@ -1070,8 +1082,60 @@ fn InvokeNative(
             }
             HostResult::default()
         }
-        // XMLHttpRequest::send of a synchronous request (xml_http_request.
-        // cc:1097-1159, kRequestSynchronously): the worker blocks until the
+        // CompressionStream / DecompressionStream constructors
+        // (compression_stream.cc / decompression_stream.cc Create): (format,
+        // decompress) -> transformer id, or the TypeError of an unknown
+        // format.
+        "__workerCompressionCreate" => {
+            let format = match Text(runtime, &argument(0)) {
+                Ok(text) => text,
+                Err(error) => return error,
+            };
+            let decompress = matches!(args.get(1), Some(HostValue::Boolean(true)));
+            let Some(parsed) = CompressionFormat::Parse(&format) else {
+                return HostResult::Failure(
+                    JavaScriptExceptionKind::kTypeError,
+                    format!("Unsupported compression format: '{format}'"),
+                );
+            };
+            let id = state.next_compressor_id.get() + 1;
+            state.next_compressor_id.set(id);
+            state
+                .compressors
+                .borrow_mut()
+                .insert(id, CompressionCodec::new(parsed, decompress));
+            Value(HostValue::Number(id as f64))
+        }
+        // DeflateTransformer / InflateTransformer::Transform (id, bytes) and
+        // ::Flush (id): the output bytes, or the TypeError.
+        "__workerCompressionTransform" | "__workerCompressionFlush" => {
+            let id = Number(runtime, &argument(0));
+            let mut compressors = state.compressors.borrow_mut();
+            let Some(codec) = (id.is_finite()).then(|| compressors.get_mut(&(id as u64))).flatten() else {
+                return HostResult::Failure(JavaScriptExceptionKind::kTypeError, "Illegal invocation");
+            };
+            let output = if member == "__workerCompressionFlush" {
+                codec.Flush()
+            } else {
+                let bytes: &[u8] = match args.get(1) {
+                    Some(HostValue::Bytes(bytes)) => bytes,
+                    _ => &[],
+                };
+                codec.Transform(bytes)
+            };
+            match output {
+                Ok(bytes) => Value(HostValue::Bytes(Arc::from(bytes))),
+                Err(message) => HostResult::Failure(JavaScriptExceptionKind::kTypeError, message),
+            }
+        }
+        "__workerCompressionRelease" => {
+            let id = Number(runtime, &argument(0));
+            if id.is_finite() {
+                state.compressors.borrow_mut().remove(&(id as u64));
+            }
+            HostResult::default()
+        }
+        // XMLHttpRequest::send of a synchronous request (xml_http_request.        // cc:1097-1159, kRequestSynchronously): the worker blocks until the
         // response record, or null for a network error.
         "__workerFetchSync" => {
             let request = match RequestArguments(state, runtime, args) {
@@ -1429,7 +1493,8 @@ impl JavaScriptHostBindings for DedicatedWorkerGlobalScope {
             | "__workerDecodeUTF8"
             | "__workerEncodeUTF8"
             | "__workerBlobURLCreate"
-            | "__workerTextDecoderDecode" => HostArgumentPolicy::Values,
+            | "__workerTextDecoderDecode"
+            | "__workerCompressionTransform" => HostArgumentPolicy::Values,
             _ => HostArgumentPolicy::ValuesKeepingBuffers,
         }
     }
