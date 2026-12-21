@@ -91,6 +91,9 @@ impl<'o> PaintRecordBuilder<'o> {
         for observation in std::mem::take(&mut recording.text_paint_observations) {
             canvas.RecordTextPaintObservation(observation);
         }
+        for observation in std::mem::take(&mut recording.image_paint_observations) {
+            canvas.RecordImagePaintObservation(observation);
+        }
         let artifact = Arc::new(recording);
         let ops =
             paint_chunk_conversion::artifact_record::GetPaintRecordOps(&artifact, replay_state);

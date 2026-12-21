@@ -131,6 +131,17 @@ impl PerformanceTimeline {
         }
     }
 
+    /// An image entry's loadTime: the reported load end, or, when the
+    /// reporter has none (Rechrom's image resources keep no
+    /// ImageResourceContent::LoadEnd), the image's resource timing
+    /// responseEnd; 0 for text.
+    fn LoadTime(&self, timing: &WindowPerformanceTiming, load_time: TimeTicks, url: &str) -> f64 {
+        if !load_time.is_null() {
+            return timing.TicksToDOMHighResTimeStamp(load_time);
+        }
+        self.ResourceResponseEnd(url).unwrap_or(0.0)
+    }
+
     /// Create and add the entry of `report` (observers, buffer, drops).
     pub fn Report(&self, timing: &WindowPerformanceTiming, report: PerformanceTimelineReport) {
         match report {
@@ -147,9 +158,10 @@ impl PerformanceTimeline {
                 element,
             } => {
                 let paint_timing = Self::PaintTimingInfo(timing, info);
+                let load_time = self.LoadTime(timing, load_time, &url);
                 self.OnLargestContentfulPaintUpdated(LargestContentfulPaintData {
                     render_time: paint_timing.DefaultPaintTimestamp(),
-                    load_time: timing.TicksToDOMHighResTimeStamp(load_time),
+                    load_time,
                     size,
                     id,
                     url,
@@ -213,6 +225,7 @@ impl PerformanceTimeline {
                 element,
             } => {
                 let paint_timing = Self::PaintTimingInfo(timing, info);
+                let load_time = self.LoadTime(timing, load_time, &url);
                 self.AddElementTiming(
                     name.into(),
                     ElementTimingData {
@@ -220,7 +233,7 @@ impl PerformanceTimeline {
                         // the presentation time (window_performance.cc:
                         // 1448-1451).
                         render_time: paint_timing.DefaultPaintTimestamp(),
-                        load_time: timing.TicksToDOMHighResTimeStamp(load_time),
+                        load_time,
                         intersection_rect: Rect(rect),
                         identifier,
                         natural_width,

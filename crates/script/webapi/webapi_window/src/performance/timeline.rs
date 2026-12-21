@@ -462,6 +462,22 @@ impl PerformanceTimeline {
         }
     }
 
+    /// The responseEnd of the latest buffered resource timing entry named
+    /// `url`: an image's load end (ImageResourceContent's LoadEnd, the time
+    /// its resource timing entry reports) for the LCP and element timing
+    /// entries' loadTime.
+    pub fn ResourceResponseEnd(&self, url: &str) -> Option<f64> {
+        if url.is_empty() {
+            return None;
+        }
+        self.resource_timing_buffer
+            .borrow()
+            .iter()
+            .rev()
+            .find(|entry| entry.name() == url)
+            .map(|entry| entry.startTime() + entry.duration())
+    }
+
     /// The navigation entry (`navigation_timing_`).
     pub fn NavigationEntry(&self) -> Option<Rc<PerformanceEntry>> {
         self.navigation_timing

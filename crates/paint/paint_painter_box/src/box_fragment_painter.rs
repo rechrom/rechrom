@@ -6679,6 +6679,20 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
             },
             self.node,
         );
+        // cpp: core/paint/image_painter.cc PaintIntoRect's
+        // PaintTimingDetector::NotifyImagePaint and the image's contentful
+        // paint (PaintController::SetImagePainted), at the pixel-snapped
+        // destination rect.
+        self.context.borrow_mut().NotifyImagePaint(
+            self.node,
+            fragment.ViewNodeId(),
+            fragment
+                .GetLayoutObject()
+                .map_or(0, |object| object.PaintTimingIdentity()),
+            id,
+            destination,
+            (f64::from(image.width), f64::from(image.height)),
+        );
     }
 
     fn PaintOutline(&self, phase: PaintPhase) {
