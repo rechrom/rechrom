@@ -452,7 +452,11 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
         if name == "__compileEventHandler" {
             self.event_handler_attributes.BindCompiler(&value);
         }
-        if name == "__jsonParse" || name == "__jsonStringify" || name == "__streamsArrayBuffer" {
+        if name == "__jsonParse"
+            || name == "__jsonStringify"
+            || name == "__streamsArrayBuffer"
+            || name == "__urlPatternRegExp"
+        {
             self.native_store.BindScriptJSON(name, &value);
             if !Rc::ptr_eq(&self.native_store, &self.window_store) {
                 self.window_store.BindScriptJSON(name, &value);

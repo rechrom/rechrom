@@ -1,0 +1,15 @@
+[package]
+name = "liburlpattern"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+# Base root: Chromium third_party/liburlpattern (the path-to-regexp
+# translation URLPattern compiles its component patterns with: tokenizer,
+# parser, Pattern's pattern-string / regular-expression generation and
+# direct matching, the constructor string parser) at
+# 6c1d401fcca5e1b0030563a90c2f2bba168e0c15. It names no workspace crate.
+[dependencies]
+# utils.cc IsNameCodepoint: u_hasBinaryProperty(UCHAR_ID_START /
+# UCHAR_ID_CONTINUE), ICU4X's ID_Start / ID_Continue sets.
+icu_properties = "2.3"

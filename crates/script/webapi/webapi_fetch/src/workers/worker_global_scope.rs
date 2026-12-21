@@ -34,6 +34,7 @@ use crate::workers::messaging_proxy::{
 use crate::workers::worker_compression::{CompressionCodec, ParseFormat};
 use crate::workers::worker_network::{WorkerChannelHost, WorkerNetworkChannels};
 use crate::workers::worker_script_loader;
+use crate::workers::worker_url_pattern::WorkerURLPatterns;
 use crate::network_channels::ChannelContext;
 use interaction::fileapi::{BlobData, BlobURLRegistry, MappingStatus};
 use javascript::javascript_runtime::{
@@ -66,6 +67,8 @@ const BOOTSTRAP_PARTS: &str = concat!(
     include_str!("worker_fileapi_messaging.js"),
     "\n",
     include_str!("worker_network.js"),
+    "\n",
+    include_str!("worker_url_pattern.js"),
     "\n",
 );
 
@@ -125,6 +128,8 @@ const NATIVES: &[&str] = &[
     "__workerNetwork",
     // SubtleCrypto's operations (`webapi_bindings::web_crypto`).
     "__workerWebCrypto",
+    // URLPattern (`worker_url_pattern`).
+    "__workerURLPattern",
 ];
 
 /// How long a synchronous load (importScripts, a synchronous
@@ -430,6 +435,8 @@ pub struct WorkerGlobalScopeState {
     /// SubtleCrypto operations on the WebCrypto thread, in start order;
     /// each wakes the worker loop when its result arrives.
     crypto_operations: RefCell<Vec<CryptoOperation>>,
+    /// The worker's URLPatterns (`worker_url_pattern`).
+    url_patterns: WorkerURLPatterns,
 }
 
 impl WorkerGlobalScopeState {
@@ -495,6 +502,7 @@ impl WorkerGlobalScopeState {
             next_compressor_id: Cell::new(0),
             network,
             crypto_operations: RefCell::new(Vec::new()),
+            url_patterns: WorkerURLPatterns::default(),
         })
     }
     /// The first SubtleCrypto operation whose result arrived, removed from
@@ -744,6 +752,7 @@ impl WorkerGlobalScopeState {
         let ports = std::mem::take(&mut *self.ports.borrow_mut());
         drop(ports);
         self.decoders.borrow_mut().clear();
+        self.url_patterns.Clear();
         // BroadcastChannel::ContextDestroyed disconnects every channel.
         let channels = std::mem::take(&mut *self.broadcast_channels.borrow_mut());
         drop(channels);
@@ -1010,6 +1019,12 @@ fn InvokeNative(
             let host = state.NetworkHost();
             let context = state.NetworkContext();
             state.network.Invoke(&host, &context, args)
+        }
+        // URLPattern members (`worker_url_pattern`): the operation name,
+        // then its arguments; the expressions run on the realm's RegExp.
+        "__workerURLPattern" => {
+            let regexp = state.Callback("urlpatternregexp");
+            state.url_patterns.Invoke(regexp, runtime, args)
         }
         // SubtleCrypto (modules/crypto): the operation runs on the
         // WebCrypto thread, which wakes the worker loop; the loop settles
@@ -1654,7 +1669,8 @@ impl JavaScriptHostBindings for DedicatedWorkerGlobalScope {
             | "__workerTextDecoderDecode"
             | "__workerCompressionTransform"
             | "__workerNetwork"
-            | "__workerWebCrypto" => HostArgumentPolicy::Values,
+            | "__workerWebCrypto"
+            | "__workerURLPattern" => HostArgumentPolicy::Values,
             _ => HostArgumentPolicy::ValuesKeepingBuffers,
         }
     }

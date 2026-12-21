@@ -118,6 +118,10 @@ pub struct WindowFetchState {
     /// The bootstrap's ArrayBuffer steps of the byte streams
     /// (`__streamsArrayBuffer`, `streams::array_buffer`).
     pub streams_array_buffers: RefCell<Option<JavaScriptFunction>>,
+    /// The realm's intrinsic RegExp as URLPattern compiles and matches its
+    /// component expressions (`__urlPatternRegExp`,
+    /// `url_pattern::script_regexp`).
+    pub url_pattern_regexp: RefCell<Option<JavaScriptFunction>>,
     /// The Window's dedicated workers (core/workers).
     pub workers: crate::workers::WindowWorkersState,
     /// The FileReader wrappers rooted by pending activity (core/fileapi).
@@ -443,6 +447,19 @@ pub trait WindowFetch: WindowFetchStore + Sized {
                 args,
                 Some(&mut *runtime),
             )
+        } else if crate::url_pattern::binding::IsURLPattern(interface) {
+            // core/url_pattern: the component expressions compile and match
+            // with the realm's intrinsic RegExp.
+            let regexp = state.url_pattern_regexp.borrow().clone();
+            crate::url_pattern::binding::DispatchURLPattern(
+                self,
+                receiver,
+                operation,
+                member,
+                args,
+                regexp,
+                &mut *runtime,
+            )
         } else if interface == "FormDataEvent" {
             crate::form_data_event::DispatchFormDataEvent(self, receiver, operation, member, args)
         } else if crate::messaging::IsMessaging(interface) {
@@ -595,6 +612,10 @@ pub trait WindowFetch: WindowFetchStore + Sized {
             // core/streams' ArrayBuffer steps (`streams::array_buffer`).
             "__streamsArrayBuffer" => {
                 *self.FetchState().streams_array_buffers.borrow_mut() = Some(callback.clone())
+            }
+            // URLPattern's ScriptRegexp (`url_pattern::script_regexp`).
+            "__urlPatternRegExp" => {
+                *self.FetchState().url_pattern_regexp.borrow_mut() = Some(callback.clone())
             }
             _ => {}
         }

@@ -3041,6 +3041,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "liburlpattern"
+version = "0.0.1"
+dependencies = [
+ "icu_properties",
+]
+
+[[package]]
 name = "linux-raw-sys"
 version = "0.4.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5973,6 +5980,7 @@ dependencies = [
  "getrandom 0.4.3",
  "interaction",
  "javascript",
+ "liburlpattern",
  "loader",
  "navigation_history",
  "url",

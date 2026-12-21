@@ -26,6 +26,9 @@
 //! (`workers`) live here too: the Worker object is a messaging endpoint
 //! over this area's structured clone, MessageEvent / ErrorEvent and Window
 //! wrapper store, and its worker thread runs this area's fetch() transport.
+//! core/url_pattern's URLPattern (`url_pattern`, over the `liburlpattern`
+//! base root) lives beside URL, whose URL record and canonicalization it
+//! shares, for the Window and the worker realm.
 //! It never names the `webapi` facade or another `webapi_*`
 //! area (crates/script/webapi/README.md).
 #![allow(non_snake_case)]
@@ -68,6 +71,7 @@ pub mod storage_manager;
 pub mod streams;
 pub mod window_supplements;
 pub mod trusted_types;
+pub mod url_pattern;
 pub mod window_fetch;
 pub mod workers;
 pub mod wrapper_store;

@@ -28,6 +28,8 @@
 //! - [`worker_module_map`]: the worker's Modulator / ModuleMap /
 //!   ModuleTreeLinker / WorkerModuleScriptFetcher: module workers'
 //!   top-level tree and dynamic import() on the worker thread.
+//! - [`worker_url_pattern`]: URLPattern's natives in the worker realm (the
+//!   Window's `url_pattern::URLPattern` under `worker_url_pattern.js`).
 //! - [`cross_thread_port`]: the mojo message pipe of a MessagePort whose
 //!   ends live on different threads (MessagePortDescriptorPair), and
 //!   [`port_bridge`], the Window side of such a pipe (a Window port
@@ -52,5 +54,6 @@ pub mod worker_module_map;
 pub mod worker_network;
 pub mod worker_script_loader;
 pub mod worker_thread;
+pub mod worker_url_pattern;
 
 pub use dedicated_worker::{DedicatedWorker, WindowWorkersState, WorkerTaskRunner};
