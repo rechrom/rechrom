@@ -50,7 +50,20 @@ use webapi_bindings::idl::IDLException;
 use weborigin::security::StorageKey;
 
 /// The worker realm's bootstrap (the [Exposed=Worker] interfaces).
-pub const BOOTSTRAP_SOURCE: &str = include_str!("worker_global_scope.js");
+/// The bootstrap parts evaluated after it in the same script: each is an
+/// IIFE over `__workerInternals` (the shared helpers worker_global_scope.js
+/// publishes), and the last removes that slot.
+pub const BOOTSTRAP_SOURCE: &str = concat!(
+    include_str!("worker_global_scope.js"),
+    "\n",
+    include_str!("worker_streams.js"),
+    "\n",
+    include_str!("worker_fileapi_messaging.js"),
+    "\n",
+    include_str!("worker_network.js"),
+    "\n",
+    include_str!("worker_parts_end.js"),
+);
 
 /// The global host's native members, captured and removed by the bootstrap.
 const NATIVES: &[&str] = &[
