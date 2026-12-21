@@ -1078,11 +1078,15 @@
     get bodyUsed() { return bodyState.get(this).used; },
     arrayBuffer() { return consume(this); },
     text() { return consume(this).then((buffer) => N.DecodeUTF8(buffer, false, false)); },
-    json() { return this.text().then((text) => JSON.parse(text)); },
+    // A promise-returning operation rejects rather than throws (Web IDL
+    // 3.7.7; Blink's ExceptionToRejectPromiseScope): the receiver check is
+    // consume()'s, never a synchronous property read on `this`.
+    json() { return consume(this).then((buffer) => JSON.parse(N.DecodeUTF8(buffer, false, false))); },
     bytes() { return consume(this).then((buffer) => new Uint8Array(buffer)); },
     // Body::blob (body.cc): the Blob's type is the Content-Type header's.
     blob() {
-      const headers = this.headers;
+      const state = bodyState.get(this);
+      const headers = state ? state.headers || this.headers : null;
       return consume(this).then((buffer) =>
         createBlob(new Uint8Array(buffer), (headers && headers.get('content-type')) || ''));
     },

@@ -8,11 +8,13 @@
 // createImageBitmap is a host member of the Window; ImageBitmapSource,
 // ImageBitmapOptions and ImageBitmap belong to the canvas area (an area
 // names no other area), so the two overloads cross as one operation whose
-// arguments are `any` and whose result is `any` (the canvas area's
-// Promise<ImageBitmap>); the canvas area resolves the overload by argument
-// count and converts the source, the crop rect's longs and the options
-// dictionary (webapi_canvas `image_bitmap::CreateImageBitmap`). The
-// original lines:
+// arguments are `any` and whose result is `Promise<any>` (the canvas
+// area's Promise<ImageBitmap>; still a promise type, so the generated
+// wrapper turns an argument-count, receiver or implementation exception
+// into a rejected promise as Blink's ExceptionToRejectPromiseScope does);
+// the canvas area resolves the overload by argument count and converts the
+// source, the crop rect's longs and the options dictionary (webapi_canvas
+// `image_bitmap::CreateImageBitmap`). The original lines:
 //   typedef (HTMLImageElement or SVGImageElement or HTMLVideoElement or
 //            HTMLCanvasElement or Blob or ImageData or ImageBitmap or
 //            OffscreenCanvas or VideoFrame) ImageBitmapSource;
@@ -27,5 +29,5 @@
 [
     ImplementedAs=ImageBitmapFactories
 ] partial interface mixin WindowOrWorkerGlobalScope {
-    [CallWith=ScriptState, RaisesException] any createImageBitmap(any imageBitmap, optional any sxOrOptions, optional any sy, optional any sw, optional any sh, optional any options);
+    [CallWith=ScriptState, RaisesException] Promise<any> createImageBitmap(any imageBitmap, optional any sxOrOptions, optional any sy, optional any sw, optional any sh, optional any options);
 };

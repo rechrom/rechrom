@@ -8,13 +8,16 @@
 // is a host member of the Window; RequestInfo and RequestInit belong to the
 // fetch area (an area names no other area), so `input` and `init` cross as
 // `any` and the facade invokes the initial value of Request as constructor
-// with them (global_fetch.cc:79-85), and the result crosses as `any` (the
-// facade's Promise<Response>).
+// with them (global_fetch.cc:79-85), and the result crosses as
+// `Promise<any>` (the facade's Promise<Response>; still a promise type, so
+// the generated wrapper turns an argument-count or implementation
+// exception into a rejected promise as Blink's
+// ExceptionToRejectPromiseScope does).
 
 // https://fetch.spec.whatwg.org/#fetch-method
 
 [
     ImplementedAs=GlobalFetch
 ] partial interface mixin WindowOrWorkerGlobalScope {
-    [CallWith=ScriptState, NewObject, RaisesException] any fetch(any input, optional any init);
+    [CallWith=ScriptState, NewObject, RaisesException] Promise<any> fetch(any input, optional any init);
 };
