@@ -617,6 +617,16 @@ impl DOMJavaScriptBindings {
             }
         })
     }
+    /// PerformanceMonitor's long tasks of the Window, reported to the Window
+    /// store's timeline (WindowPerformance::ReportLongTask).
+    pub(crate) fn LongTaskReporter(&self) -> Rc<dyn Fn(f64, f64)> {
+        let owner = Rc::downgrade(&self.window_store);
+        Rc::new(move |start, end| {
+            if let Some(owner) = owner.upgrade() {
+                owner.ReportLongTask(start, end);
+            }
+        })
+    }
     /// `navigator.gpu` (NavigatorGPU, webapi_window navigator_gpu.idl): the
     /// Window store's GPU wrapper, read by the realm global host.
     pub(crate) fn GPUWrapperSource(&self) -> Rc<dyn Fn() -> Option<HostValue>> {

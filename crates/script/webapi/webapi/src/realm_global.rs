@@ -79,6 +79,10 @@ pub struct WindowJavaScriptBindings {
     pub(crate) task_registration_flusher: Option<TaskRegistrationFlusher>,
     // The wrapper store's IdleDeadline wrapping (bound by WebApiEngine).
     pub(crate) idle_deadline_wrapper: Option<IdleDeadlineWrapper>,
+    /// PerformanceMonitor's long-task report to this Window's Performance
+    /// (WindowPerformance::ReportLongTask), bound by WebApiEngine: a task
+    /// of this Window longer than 50 ms, as DOMHighResTimeStamps.
+    pub(crate) long_task_reporter: Option<Rc<dyn Fn(f64, f64)>>,
 }
 
 impl WindowJavaScriptBindings {
@@ -136,6 +140,7 @@ impl WindowJavaScriptBindings {
             animation_tick: animation_tick.map(|f| Rc::new(RefCell::new(f))),
             task_registration_flusher: None,
             idle_deadline_wrapper: None,
+            long_task_reporter: None,
         }
     }
     /// LocalDOMWindow's own state (read-only): its Location, timers,

@@ -201,7 +201,12 @@ impl LocalFrame {
         WindowInit {
             environment,
             begin_frame_source,
-            performance_timing: None,
+            // The frame's WindowPerformance: the time origin and Event
+            // Timing source LocalFrame::InstallPreparedDocument bound for
+            // this Document (BindWindowEventTiming). The Window's
+            // Performance timeline converts the Page's reported TimeTicks
+            // through it, as Blink has one WindowPerformance per Window.
+            performance_timing: Some(self.window_performance_timing.borrow().clone()),
             clock: page.InteractionEventClock(),
             interaction_state: doc.interaction_state.clone(),
             engine: doc

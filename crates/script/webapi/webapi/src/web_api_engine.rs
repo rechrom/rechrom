@@ -184,6 +184,9 @@ impl WebApiEngine {
         dom.borrow().BindPerformance(window.borrow().PerformanceTiming());
         let report = dom.borrow().EventTimingReporter();
         WindowJavaScriptBindings::BindPerformanceEffects(&window, report);
+        // PerformanceMonitor's long tasks of this Window (WindowPerformance::
+        // ReportLongTask), reported by its task turn.
+        window.borrow_mut().long_task_reporter = Some(dom.borrow().LongTaskReporter());
         let wrapper = dom.borrow().PerformanceWrapperSource();
         window.borrow_mut().SetPerformanceWrapper(wrapper);
         // navigator.gpu: the Window store's GPU (webapi_webgpu).

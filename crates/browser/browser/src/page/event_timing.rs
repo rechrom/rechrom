@@ -219,11 +219,22 @@ impl Page {
         }
     }
     pub fn EventTimingDidPresent(&self, feedback: PageFramePresentationFeedback) {
-        let PagePresentationOutcome::Presented { timestamp, .. } = feedback.outcome else {
-            return;
+        // A frame whose presentation has no timestamp (an offscreen target,
+        // a backend without presentation times, a frame discarded before
+        // presentation) still resolves its swap promises: cc runs the
+        // presentation callbacks with the failure feedback
+        // (gfx::PresentationFeedback::Failure), and the callbacks fall back
+        // to the frame's swap time (PaintTiming::ReportPresentationTime's
+        // swap-fail time; WidgetPresentationTiming::TakePresentedCallbacks
+        // uses the swap time for a null timestamp).
+        let timestamp = match feedback.outcome {
+            PagePresentationOutcome::Presented { timestamp, .. } => {
+                self.state.CompositorClock().InputTime(timestamp)
+            }
+            PagePresentationOutcome::Unavailable(_) => TimeTicks::new(),
         };
         let details = PresentationTimingDetails {
-            timestamp: self.state.CompositorClock().InputTime(timestamp),
+            timestamp,
             actual_frame_source_id: feedback.frame_id.source_id,
             manual_begin_frame: false,
             actual_source_is_manual: false,
