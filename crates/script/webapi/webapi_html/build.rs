@@ -137,6 +137,9 @@ fn main() {
             native: &[
                 "disabled", "form", "label", "defaultSelected", "selected", "value", "text",
                 "index",
+                // [LegacyFactoryFunction=Option(...)]
+                // (HTMLOptionElement::CreateForJSConstructor).
+                "Option",
             ],
             host: &[],
         },
@@ -574,6 +577,59 @@ fn main() {
                 "constructor", "define", "get", "getName", "whenDefined", "upgrade",
                 "initialize",
             ],
+            host: &[],
+        },
+        // The remaining html_tag_names.json5 interfaces (`other_elements`):
+        // HTMLUnknownElement is the interface of a local name the factory
+        // does not list; <dir>, <frame>, <frameset>, <marquee> and
+        // <selectedcontent> get their own.
+        Binding {
+            interface: "HTMLUnknownElement",
+            native: &[],
+            host: &[],
+        },
+        Binding {
+            interface: "HTMLDirectoryElement",
+            native: &["compact"],
+            host: &[],
+        },
+        Binding {
+            interface: "HTMLFrameElement",
+            native: &[
+                "name", "scrolling", "src", "frameBorder", "longDesc", "noResize",
+                "marginHeight", "marginWidth",
+            ],
+            host: &[],
+        },
+        Binding {
+            interface: "HTMLFrameSetElement",
+            native: &["cols", "rows"],
+            host: &[],
+        },
+        Binding {
+            interface: "HTMLMarqueeElement",
+            native: &[
+                "behavior", "bgColor", "direction", "height", "hspace", "loop", "scrollAmount",
+                "scrollDelay", "trueSpeed", "vspace", "width", "start", "stop",
+            ],
+            host: &[],
+        },
+        Binding {
+            interface: "HTMLSelectedContentElement",
+            native: &[],
+            host: &[],
+        },
+        // HTMLFormElement.elements' collection (the facade's live
+        // "formControls" collection): HTMLCollection's members answer it.
+        // RadioNodeList: the interface object only.
+        Binding {
+            interface: "HTMLFormControlsCollection",
+            native: &[],
+            host: &[],
+        },
+        Binding {
+            interface: "RadioNodeList",
+            native: &[],
             host: &[],
         },
     ]);

@@ -192,6 +192,11 @@ impl WebApiEngine {
         // window.getSelection: the document's Selection.
         let selection = dom.borrow().SelectionWrapperSource();
         window.borrow_mut().SetSelectionWrapper(selection);
+        // visualViewport, screen.orientation, navigator.connection and
+        // navigator.userActivation: the Window store's supplements
+        // (webapi_window `window_supplements`).
+        let supplements = dom.borrow().SupplementWrapperSource();
+        window.borrow_mut().SetSupplementWrapper(supplements);
         // The Window-owned platform objects' prototypes.
         window
             .borrow_mut()

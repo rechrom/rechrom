@@ -21,7 +21,8 @@ use webapi_bindings::idl::IDLOperation;
 use webapi_bindings::wrapper_store::GeneratedCall;
 
 use crate::bindings::{self as generated, WindowObjects, WindowOperation, GENERATED_RECEIVERS};
-use crate::window_objects::{CLIPBOARD, CRYPTO, NAVIGATOR, NAVIGATOR_UA_DATA};
+use crate::window_objects::{CLIPBOARD, CRYPTO, NAVIGATOR, NAVIGATOR_UA_DATA, SCREEN};
+use crate::window_supplements::WindowSupplement;
 
 /// The value a retained reference lends (another namespace's wrapper).
 fn Unretained(mut value: &HostValue) -> &HostValue {
@@ -206,6 +207,32 @@ pub fn IsNavigatorGPUGetter(call: &HostCall<'_>) -> bool {
     matches!(Unretained(receiver), HostValue::Object(object) if object.id == NAVIGATOR)
         && interface == "Navigator"
         && member == "gpu"
+}
+
+/// The Window supplement a generated getter reads (`window_supplements`):
+/// Navigator's connection / userActivation and Screen's orientation (host
+/// members of the generated Navigator and Screen, on the Window-owned
+/// NAVIGATOR / SCREEN objects) and the Window's visualViewport (a host
+/// member of the generated Window, on the global).
+pub fn SupplementGetter(call: &HostCall<'_>) -> Option<WindowSupplement> {
+    if call.receiver != 0 || call.operation != HostOperation::kCall || call.member != "__domAttributeGetter" {
+        return None;
+    }
+    let [receiver, HostValue::String(interface), HostValue::String(member), ..] = call.arguments else {
+        return None;
+    };
+    let receiver = match Unretained(receiver) {
+        HostValue::Object(object) => object.id,
+        HostValue::Undefined(_) | HostValue::Null(_) => 0,
+        _ => return None,
+    };
+    Some(match (receiver, interface.as_str(), member.as_str()) {
+        (NAVIGATOR, "Navigator", "connection") => WindowSupplement::NetworkInformation,
+        (NAVIGATOR, "Navigator", "userActivation") => WindowSupplement::UserActivation,
+        (SCREEN, "Screen", "orientation") => WindowSupplement::ScreenOrientation,
+        (0, "Window", "visualViewport") => WindowSupplement::VisualViewport,
+        _ => return None,
+    })
 }
 
 /// The arguments of a generated Navigator.sendBeacon call

@@ -98,6 +98,17 @@ pub struct WindowAreaState {
     /// named-property wrapper exists.
     storage: WindowStorage,
     storage_wrappers: RefCell<HashSet<u64>>,
+    /// The Window's VisualViewport, ScreenOrientation, NetworkInformation
+    /// and UserActivation (`window_supplements`).
+    pub(crate) supplements: crate::window_supplements::WindowSupplementState,
+}
+
+impl WindowAreaState {
+    /// The Window's last media values (viewport size and scale), which the
+    /// supplements read (the screen is the viewport).
+    pub(crate) fn MediaViewport(&self) -> WindowViewport {
+        self.media_viewport.borrow().clone()
+    }
 }
 
 /// The Window's wrapper store as the Window area's members borrow it.

@@ -86,6 +86,12 @@ impl ScriptNativeObject for NativeGeometry {
                 visit(Rc::new(NativeGeometry(GeometryObject::Rect(rect.clone()))));
             }
         }
+        // DOMQuad::Trace traces p1_ ... p4_.
+        if let GeometryObject::Quad(quad) = &self.0 {
+            for point in &quad.points {
+                visit(Rc::new(NativeGeometry(GeometryObject::Point(point.clone()))));
+            }
+        }
     }
 }
 

@@ -2803,6 +2803,16 @@ impl PersistentDocument {
             .unwrap_or(DOMDocumentType::kXML)
     }
 
+    /// The type the Document node `document` was created or committed with,
+    /// `None` for one created without a type (`new Document()`:
+    /// Document::Create makes the plain Document class, where an HTML
+    /// document is an HTMLDocument and an XML / SVG one an XMLDocument,
+    /// DocumentInit::CreateDocument).
+    pub fn CreatedDocumentType(&self, document: usize) -> Option<DOMDocumentType> {
+        assert_eq!(self.arena[document].Type(), DOMNodeType::kDocument);
+        self.document_types.get(&self.arena[document].id).copied()
+    }
+
     pub fn SetDocumentType(&mut self, document: usize, kind: DOMDocumentType) {
         assert_eq!(self.arena[document].Type(), DOMNodeType::kDocument);
         if self.DocumentType(document) == kind {

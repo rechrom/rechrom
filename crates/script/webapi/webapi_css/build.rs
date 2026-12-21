@@ -17,7 +17,7 @@
 use webidl_codegen::Binding;
 
 fn main() {
-    webidl_codegen::GenerateBindings(&[
+    let bound = [
         // DocumentOrShadowRoot::styleSheets (style_sheet_list.cc).
         Binding {
             interface: "StyleSheetList",
@@ -91,5 +91,29 @@ fn main() {
             native: &["supports", "escape"],
             host: &[],
         },
-    ]);
+    ];
+    // The other CSSRule subclasses and MediaList (core/css/*.idl): interface
+    // objects only, so `rule instanceof CSSMediaRule`, feature detection and
+    // prototype patching see Blink's interface objects, prototype chains,
+    // class strings and illegal constructors. The CSSOM projection
+    // (cssom::CSSStyleSheet) keeps style rules only (grouping, @import,
+    // @font-face, @keyframes, @layer, @property, ... rules are flattened or
+    // kept apart from cssRules), so no wrapper of these interfaces exists and
+    // none of their members is bound.
+    let interface_objects = [
+        "CSSGroupingRule", "CSSConditionRule", "CSSMediaRule", "CSSSupportsRule",
+        "CSSContainerRule", "CSSImportRule", "CSSFontFaceRule", "CSSKeyframesRule",
+        "CSSKeyframeRule", "CSSNamespaceRule", "CSSPageRule", "CSSMarginRule",
+        "CSSLayerBlockRule", "CSSLayerStatementRule", "CSSPropertyRule", "CSSScopeRule",
+        "CSSStartingStyleRule", "CSSCounterStyleRule", "CSSFontFeatureValuesRule",
+        "CSSFontPaletteValuesRule", "CSSNestedDeclarations", "CSSPositionTryRule",
+        "CSSViewTransitionRule", "MediaList",
+    ];
+    let mut bindings = bound.to_vec();
+    bindings.extend(interface_objects.into_iter().map(|interface| Binding {
+        interface,
+        native: &[],
+        host: &[],
+    }));
+    webidl_codegen::GenerateBindings(&bindings);
 }

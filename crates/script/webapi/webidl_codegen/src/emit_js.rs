@@ -1288,6 +1288,7 @@ fn HTMLConstructorLocalName(interface: &str) -> String {
         "HTMLTableSectionElement" => "tbody".into(),
         "HTMLTableCellElement" => "td".into(),
         "HTMLTableColElement" => "col".into(),
+        "HTMLDirectoryElement" => "dir".into(),
         other => other
             .strip_prefix("HTML")
             .and_then(|rest| rest.strip_suffix("Element"))

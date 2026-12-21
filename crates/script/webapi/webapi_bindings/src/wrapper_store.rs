@@ -36,7 +36,7 @@ pub const CLASSED_INTERFACES: &[&str] = &[
     "TrustedHTML", "TrustedScript", "TrustedScriptURL", "TrustedTypePolicy",
     "TrustedTypePolicyFactory", "Headers", "TextEncoder", "TextDecoder", "XMLHttpRequest",
     "XMLHttpRequestUpload", "Range", "DOMRectReadOnly", "DOMRect", "DOMRectList",
-    "DOMMatrixReadOnly", "DOMMatrix", "DOMPointReadOnly", "DOMPoint",
+    "DOMMatrixReadOnly", "DOMMatrix", "DOMPointReadOnly", "DOMPoint", "DOMQuad",
     "DOMTokenList", "ValidityState", "ElementInternals", "CustomStateSet", "TreeWalker",
     "NodeIterator", "MutationObserver", "MutationRecord", "XMLSerializer",
     // The SVG basic types (webapi_dom `svg_types`: SVGElement.className,
@@ -60,6 +60,8 @@ pub const CLASSED_INTERFACES: &[&str] = &[
     "IDBFactory", "IDBRequest", "IDBOpenDBRequest", "IDBDatabase", "IDBTransaction",
     "IDBObjectStore", "IDBIndex", "IDBCursor", "IDBCursorWithValue", "IDBKeyRange",
     "DOMStringList",
+    // The Window's supplements (webapi_window `window_supplements`).
+    "VisualViewport", "ScreenOrientation", "NetworkInformation", "UserActivation",
 ];
 
 /// The native-type facts the generic [`WrapperStore`] needs: the facade

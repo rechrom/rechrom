@@ -56,6 +56,7 @@
 //! (`style`, `interaction`), never `webapi` or another `webapi_*` area.
 #![allow(non_snake_case)]
 
+pub mod bar_prop;
 pub mod base64;
 pub mod bindings;
 pub mod crypto;
@@ -78,6 +79,7 @@ pub mod viewport_scroll;
 pub mod window_calls;
 pub mod window_global;
 pub mod window_members;
+pub mod window_supplements;
 
 /// Host object ids of the Window-owned platform objects (one per Window).
 // cpp: webapi/window_bindings.cc:17-23
@@ -105,8 +107,27 @@ pub mod window_objects {
     /// NavigatorClipboard::clipboard (navigator_clipboard.idl: the
     /// Navigator's one Clipboard, [SameObject]).
     pub const CLIPBOARD: u64 = BASE - 10;
+    /// LocalDOMWindow's six BarProp objects (locationbar_ ... toolbar_,
+    /// local_dom_window.cc locationbar() ... toolbar()).
+    pub const LOCATIONBAR: u64 = BASE - 11;
+    pub const MENUBAR: u64 = BASE - 12;
+    pub const PERSONALBAR: u64 = BASE - 13;
+    pub const SCROLLBARS: u64 = BASE - 14;
+    pub const STATUSBAR: u64 = BASE - 15;
+    pub const TOOLBAR: u64 = BASE - 16;
+    /// LocalDOMWindow::external (external_, [SameObject]).
+    pub const EXTERNAL: u64 = BASE - 17;
+    /// Every BarProp id.
+    pub const BAR_PROPS: [u64; 6] = [LOCATIONBAR, MENUBAR, PERSONALBAR, SCROLLBARS, STATUSBAR, TOOLBAR];
     /// Every id above, for ownership and unhandled-member checks.
-    pub const ALL: [u64; 10] = [
+    pub const ALL: [u64; 17] = [
+        LOCATIONBAR,
+        MENUBAR,
+        PERSONALBAR,
+        SCROLLBARS,
+        STATUSBAR,
+        TOOLBAR,
+        EXTERNAL,
         CLIPBOARD,
         CRYPTO,
         LOCATION,

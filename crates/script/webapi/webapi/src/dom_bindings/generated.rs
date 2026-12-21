@@ -340,8 +340,8 @@ impl DOMJavaScriptBindings {
             let document = owner.GetDocument();
             document.Node(document.Root()).Id()
         };
-        // [LegacyFactoryFunction] Image() / Audio() (webapi_html).
-        if matches!(interface, "Image" | "Audio") {
+        // [LegacyFactoryFunction] Image() / Audio() / Option() (webapi_html).
+        if matches!(interface, "Image" | "Audio" | "Option") {
             let operation = {
                 let owner = self.document.borrow();
                 let document = owner.GetDocument();

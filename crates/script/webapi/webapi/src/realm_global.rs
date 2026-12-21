@@ -336,6 +336,11 @@ impl WindowJavaScriptBindings {
     pub(crate) fn SetSelectionWrapper(&mut self, wrapper: window_global::WrapperSource) {
         self.scope.selection_wrapper = Some(wrapper);
     }
+    /// `visualViewport`, `screen.orientation`, `navigator.connection` and
+    /// `navigator.userActivation`: the Window store's supplements.
+    pub(crate) fn SetSupplementWrapper(&mut self, wrapper: window_global::SupplementWrapperSource) {
+        self.scope.supplement_wrapper = Some(wrapper);
+    }
 
     /// A host call on the realm global: the Window's own members first
     /// (`WindowGlobalScope::Invoke`), a Window EventHandler attribute read
