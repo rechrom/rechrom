@@ -53,13 +53,15 @@ fn main() {
             ],
             host: &[],
         },
-        // Wave B3 (`body_bindings`, routed). Not bound: Blob.stream / textStream / bytes, File.
+        // Wave B3 (`body_bindings`, routed). Not bound: Blob.textStream / bytes, File.
         // lastModifiedDate, Body.formData / bytes / textStream and the
         // stream body attributes (commented out in the copied idl/ files).
         Binding {
             interface: "Blob",
             native: &["constructor", "size", "type", "slice", "text", "arrayBuffer"],
-            host: &[],
+            // Blob::stream: a ReadableStream over the Blob's bytes
+            // (`window_fetch::BlobStream`).
+            host: &["stream"],
         },
         Binding {
             interface: "File",
@@ -96,7 +98,9 @@ fn main() {
                 "keepalive", "signal", "duplex", "isHistoryNavigation", "clone", "bodyUsed",
                 "arrayBuffer", "blob", "json", "text",
             ],
-            host: &[],
+            // Request::body (Body::body): the body's ReadableStream
+            // (`window_fetch::BodyStream`).
+            host: &["body"],
         },
         Binding {
             interface: "Response",

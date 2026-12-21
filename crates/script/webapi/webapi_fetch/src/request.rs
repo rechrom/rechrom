@@ -63,6 +63,10 @@ impl ScriptNativeObject for Request {
     fn VisitNativeObjects(&self, visit: &mut dyn FnMut(Rc<dyn ScriptNativeObject>)) {
         visit(self.headers.clone());
         visit(self.signal.clone());
+        // Body::Trace: the body's stream once Request.body created it.
+        if let Some(stream) = self.body.Stream() {
+            visit(stream);
+        }
     }
 }
 

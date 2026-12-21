@@ -80,7 +80,10 @@ enum ReferrerPolicy {
 
     // [RuntimeEnabled=FetchRetry] RetryOptions? getRetryOptions();
 
-    // [Affects=Everything, RuntimeEnabled=FetchUploadStreaming] readonly attribute ReadableStream? body;
+    // Rechrom: FetchUploadStreaming is status "stable" at this revision
+    // (runtime_enabled_features.json5), so the attribute is installed; it
+    // is a host member answered by webapi_fetch::window_fetch (BodyStream).
+    [Affects=Everything] readonly attribute ReadableStream? body;
 };
 
 Request includes Body;

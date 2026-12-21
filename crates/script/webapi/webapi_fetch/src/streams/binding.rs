@@ -22,6 +22,7 @@ use crate::idl::{
     ReadableStreamBYOBReaderImpl, ReadableStreamBYOBReaderReadOptions,
     ReadableStreamBYOBRequestImpl, ReadableStreamDefaultControllerImpl,
     ReadableStreamDefaultReaderImpl, ReadableStreamGetReaderOptions, ReadableStreamImpl,
+    ReadableWritablePair, StreamPipeOptions,
     TextDecoderOptions, TextDecoderStreamImpl, TextEncoderStreamImpl, TransformStreamDefaultControllerImpl,
     TransformStreamImpl, WritableStreamDefaultControllerImpl, WritableStreamDefaultWriterImpl,
     WritableStreamImpl,
@@ -122,46 +123,25 @@ impl StreamsBinding<'_> {
         controller
     }
 
-    /// The native `T` a script value read by GetV wraps.
-    fn NativeOf<T: Any>(&self, v: &Value) -> Option<Rc<T>> {
-        NativeFromValue::<T>(self.store, &host(v))
-    }
-
-    /// StreamPipeOptions conversion (stream_pipe_options.idl, PipeOptions
-    /// in pipe_options.cc): its members in lexicographic order.
-    fn PipeOptions(&self, member: &str, options: Option<HostValue>) -> IDLResult<PipeOptions> {
-        let i = self.invocation;
-        let options = value(options.unwrap_or_default());
-        if i.IsUndefined(&options) || i.IsNull(&options) {
-            return Ok(PipeOptions::default());
-        }
-        if !i.IsObject(&options) {
-            return Err(IDLException::TypeError(format!(
-                "Failed to execute '{member}' on 'ReadableStream': The provided value is not of type 'StreamPipeOptions'."
-            )));
-        }
-        let prevent_abort = i.Get(&options, "preventAbort").map_err(Thrown)?;
-        let prevent_cancel = i.Get(&options, "preventCancel").map_err(Thrown)?;
-        let prevent_close = i.Get(&options, "preventClose").map_err(Thrown)?;
-        let signal = i.Get(&options, "signal").map_err(Thrown)?;
-        let signal = if i.IsUndefined(&signal) {
-            None
-        } else {
-            Some(self.store.SignalFromValue(&host(&signal)).ok_or_else(|| {
-                IDLException::TypeError(format!(
-                    "Failed to execute '{member}' on 'ReadableStream': Failed to read the 'signal' property from 'StreamPipeOptions': Failed to convert value to 'AbortSignal'."
-                ))
-            })?)
+    /// PipeOptions::PipeOptions (pipe_options.cc) over the converted
+    /// StreamPipeOptions dictionary.
+    fn PipeOptions(&self, options: StreamPipeOptions) -> IDLResult<PipeOptions> {
+        let signal = match options.signal {
+            None => None,
+            Some(signal) => Some(
+                self.store
+                    .SignalFromValue(&HostValue::Object(signal))
+                    .ok_or_else(Illegal)?,
+            ),
         };
         Ok(PipeOptions {
-            prevent_close: i.ToBoolean(&prevent_close),
-            prevent_abort: i.ToBoolean(&prevent_abort),
-            prevent_cancel: i.ToBoolean(&prevent_cancel),
+            prevent_close: options.preventClose,
+            prevent_abort: options.preventAbort,
+            prevent_cancel: options.preventCancel,
             signal,
         })
     }
 }
-
 // cpp: third_party/blink/renderer/core/streams/readable_stream.cc
 impl ReadableStreamImpl for StreamsBinding<'_> {
     /// ReadableStream::Create(script_state, underlying_source, strategy)
@@ -218,30 +198,20 @@ impl ReadableStreamImpl for StreamsBinding<'_> {
         Ok(self.Wrap(reader))
     }
     /// ReadableStream::pipeThrough (readable_stream.cc:587-630). The
-    /// ReadableWritablePair dictionary is converted here (`transform` binds
-    /// as `any`): its members in lexicographic order.
-    fn pipeThrough(&mut self, transform: HostValue, options: Option<HostValue>) -> IDLResult<HostObjectRef> {
+    /// generated ReadableWritablePair conversion brand-checks both members.
+    fn pipeThrough(
+        &mut self,
+        transform: ReadableWritablePair,
+        options: StreamPipeOptions,
+    ) -> IDLResult<HostObjectRef> {
         let i = self.invocation;
         let stream = self.Native::<ReadableStream>()?;
-        let pair = value(transform);
-        if !i.IsObject(&pair) {
-            return Err(IDLException::TypeError(
-                "Failed to execute 'pipeThrough' on 'ReadableStream': parameter 1 is not of type 'ReadableWritablePair'.".into(),
-            ));
-        }
-        let member = |name: &str, interface: &str| {
-            IDLException::TypeError(format!(
-                "Failed to execute 'pipeThrough' on 'ReadableStream': Failed to read the '{name}' property from 'ReadableWritablePair': Failed to convert value to '{interface}'."
-            ))
-        };
-        let readable_value = i.Get(&pair, "readable").map_err(Thrown)?;
-        let readable_stream = self
-            .NativeOf::<ReadableStream>(&readable_value)
-            .ok_or_else(|| member("readable", "ReadableStream"))?;
-        let writable_value = i.Get(&pair, "writable").map_err(Thrown)?;
-        let writable_stream = self
-            .NativeOf::<WritableStream>(&writable_value)
-            .ok_or_else(|| member("writable", "WritableStream"))?;
+        let readable_stream =
+            NativeFromValue::<ReadableStream>(self.store, &HostValue::Object(transform.readable))
+                .ok_or_else(Illegal)?;
+        let writable_stream =
+            NativeFromValue::<WritableStream>(self.store, &HostValue::Object(transform.writable))
+                .ok_or_else(Illegal)?;
         // 1. If ! IsReadableStreamLocked(this) is true, throw a TypeError
         //    exception.
         if stream.IsLocked() {
@@ -253,7 +223,7 @@ impl ReadableStreamImpl for StreamsBinding<'_> {
             return Err(IDLException::TypeError("parameter 1's 'writable' is locked".into()));
         }
         // 3. Let signal be options["signal"] if it exists.
-        let pipe_options = self.PipeOptions("pipeThrough", options)?;
+        let pipe_options = self.PipeOptions(options)?;
         // 4. Let promise be ! ReadableStreamPipeTo(this, transform["writable"],
         //    ...).
         // 5. Set promise.[[PromiseIsHandled]] to true.
@@ -265,7 +235,7 @@ impl ReadableStreamImpl for StreamsBinding<'_> {
         Ok(self.Wrap(readable_stream))
     }
     /// ReadableStream::pipeTo (readable_stream.cc:641-669).
-    fn pipeTo(&mut self, destination: HostObjectRef, options: Option<HostValue>) -> IDLResult<HostValue> {
+    fn pipeTo(&mut self, destination: HostObjectRef, options: StreamPipeOptions) -> IDLResult<HostValue> {
         let i = self.invocation;
         let stream = self.Native::<ReadableStream>()?;
         let destination = NativeFromValue::<WritableStream>(self.store, &HostValue::Object(destination))
@@ -285,7 +255,7 @@ impl ReadableStreamImpl for StreamsBinding<'_> {
             return Err(IDLException::TypeError("Cannot pipe to a locked stream".into()));
         }
         // 3. Let signal be options["signal"] if it exists.
-        let pipe_options = self.PipeOptions("pipeTo", options)?;
+        let pipe_options = self.PipeOptions(options)?;
         // 4. Return ! ReadableStreamPipeTo(this, destination, ...).
         let promise = PipeToEngine::Start(i, &stream, &destination, pipe_options);
         i.TraceNativeObject(destination);
