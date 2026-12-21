@@ -1,17 +1,48 @@
 //! BaseAudioContext::decodeAudioData's decoder (AsyncAudioDecoder on its
-//! own thread over platform/audio's AudioBus::CreateBusFromInMemoryAudioFile,
-//! which Chromium backs with FFmpeg): the decoded file resampled to the
-//! context's sample rate.
+//! own thread over platform/audio's AudioBus::CreateBusFromInMemoryAudioFile):
+//! the decoded file resampled to the context's sample rate.
 //!
-//! Only RIFF/WAVE is decoded (integer PCM of 8, 16, 24 or 32 bits and
-//! 32/64-bit float, plain or WAVE_FORMAT_EXTENSIBLE). MP3, AAC, Opus,
-//! Vorbis and FLAC reject with EncodingError: the workspace has no
-//! pure-Rust decoder for them in Cargo.lock.
+//! Chromium decodes through content's DecodeAudioFileData over
+//! media::AudioFileReader: FFmpeg probes the container by content, the
+//! first audio stream is decoded (by FFmpeg, or by SymphoniaAudioDecoder /
+//! OpusAudioDecoder where enabled) to planar float in FFmpeg's channel
+//! order, and the packets are appended channel by channel. Here Symphonia
+//! is the demuxer and decoder (as Chromium's own ENABLE_SYMPHONIA path),
+//! with Opus decoded by [`opus`]. Containers: WAV, MP3 (MPEG audio), ADTS
+//! AAC, MP4 / M4A, Ogg, WebM / Matroska, FLAC; codecs: PCM (integer, float,
+//! A-law, mu-law), MP3, AAC-LC, Vorbis, Opus, FLAC and ALAC. Symphonia's
+//! canonical plane order (FL, FR, FC, LFE, BL, BR, FLC, FRC, BC, SL, SR,
+//! ...) is FFmpeg's, so channels land in the AudioBuffer in Chromium's
+//! order.
+//!
+//! Not translated: AudioFileReader::MaybeTrimAacFinalBuffer (Symphonia's
+//! gapless trimming takes the AAC priming and padding from the MP4 edit
+//! list and iTunSMPB instead). Codecs FFmpeg has and Symphonia lacks
+//! (AC-3, E-AC-3, AMR, GSM) reject with EncodingError.
 
-use std::sync::Arc;
+mod opus;
+
+use std::io::Cursor;
+use std::sync::{Arc, OnceLock};
+
+use symphonia::core::codecs::audio::AudioDecoderOptions;
+use symphonia::core::codecs::registry::CodecRegistry;
+use symphonia::core::codecs::CodecParameters;
+use symphonia::core::formats::probe::Hint;
+use symphonia::core::formats::FormatOptions;
+use symphonia::core::io::MediaSourceStream;
+use symphonia::core::meta::MetadataOptions;
 
 use crate::nodes::AudioBufferData;
 use crate::renderer::{Notification, NotificationQueue};
+
+/// Blink's AsyncAudioDecoder rejection message (EncodingError).
+const DECODE_ERROR_MESSAGE: &str = "Unable to decode audio data";
+
+// Source: media/base/limits.h:41-43
+const MAX_SAMPLE_RATE: u32 = 768_000;
+const MIN_SAMPLE_RATE: u32 = 3_000;
+const MAX_CHANNELS: usize = 32;
 
 /// Start decoding `bytes` on a decoder thread; the result is posted as
 /// `Notification::DecodeComplete { request }`.
@@ -28,17 +59,16 @@ pub fn DecodeAudioData(bytes: Vec<u8>, sample_rate: f32, request: u64, notificat
     if spawned.is_err() {
         notifications.Post(Notification::DecodeComplete {
             request,
-            result: Err("Unable to decode audio data".into()),
+            result: Err(DECODE_ERROR_MESSAGE.into()),
         });
     }
 }
 
 /// Decode and resample synchronously.
+// Source: third_party/blink/renderer/platform/audio/audio_bus.cc:815-832
+// (AudioBus::CreateBusFromInMemoryAudioFile with mix_to_mono = false).
 pub fn DecodeAudioFile(bytes: &[u8], sample_rate: f32) -> Result<AudioBufferData, String> {
-    let decoded = DecodeWave(bytes).ok_or_else(|| "Unable to decode audio data".to_owned())?;
-    if decoded.channels.is_empty() || decoded.length == 0 {
-        return Err("Unable to decode audio data".into());
-    }
+    let decoded = DecodeAudioFileData(bytes).ok_or_else(|| DECODE_ERROR_MESSAGE.to_owned())?;
     if (decoded.sample_rate - sample_rate).abs() < f32::EPSILON || sample_rate <= 0.0 {
         return Ok(decoded);
     }
@@ -55,83 +85,86 @@ pub fn DecodeAudioFile(bytes: &[u8], sample_rate: f32) -> Result<AudioBufferData
     })
 }
 
-fn U16(bytes: &[u8], at: usize) -> Option<u16> {
-    Some(u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?))
-}
-fn U32(bytes: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
+/// Symphonia's built-in decoders plus [`opus::OpusAudioDecoder`]: the
+/// decoder set AudioFileReader::OpenDecoder chooses from.
+fn FileReaderCodecs() -> &'static CodecRegistry {
+    static REGISTRY: OnceLock<CodecRegistry> = OnceLock::new();
+    REGISTRY.get_or_init(|| {
+        let mut registry = CodecRegistry::new();
+        symphonia::default::register_enabled_codecs(&mut registry);
+        registry.register_audio_decoder::<opus::OpusAudioDecoder>();
+        registry
+    })
 }
 
-const WAVE_FORMAT_PCM: u16 = 1;
-const WAVE_FORMAT_IEEE_FLOAT: u16 = 3;
-const WAVE_FORMAT_EXTENSIBLE: u16 = 0xFFFE;
+// Source: content/renderer/media/audio_decoder.cc:36-114 (DecodeAudioFileData)
+// over media/filters/audio_file_reader.cc:55-215 (Open, Read) and :316-344
+// (OnOutput).
+fn DecodeAudioFileData(bytes: &[u8]) -> Option<AudioBufferData> {
+    // AudioFileReader::OpenDemuxer: probe the container by content (no MIME
+    // type or extension hint; FFmpegGlue::OpenContext probes the bytes),
+    // then take the first audio stream.
+    let source = MediaSourceStream::new(Box::new(Cursor::new(bytes)), Default::default());
+    let mut format = symphonia::default::get_probe()
+        .probe(&Hint::new(), source, FormatOptions::default(), MetadataOptions::default())
+        .ok()?;
+    let (track_id, codec_params) = format.tracks().iter().find_map(|track| match &track.codec_params {
+        Some(CodecParameters::Audio(params)) => Some((track.id, params.clone())),
+        _ => None,
+    })?;
 
-fn DecodeWave(bytes: &[u8]) -> Option<AudioBufferData> {
-    if bytes.get(0..4)? != b"RIFF" || bytes.get(8..12)? != b"WAVE" {
-        return None;
-    }
-    let mut position = 12;
-    let mut format: Option<(u16, u16, u32, u16)> = None;
-    let mut data: Option<&[u8]> = None;
-    while position + 8 <= bytes.len() {
-        let id = &bytes[position..position + 4];
-        let size = U32(bytes, position + 4)? as usize;
-        let body_start = position + 8;
-        let body_end = (body_start + size).min(bytes.len());
-        let body = &bytes[body_start..body_end];
-        match id {
-            b"fmt " => {
-                let mut tag = U16(body, 0)?;
-                let channels = U16(body, 2)?;
-                let rate = U32(body, 4)?;
-                let bits = U16(body, 14)?;
-                if tag == WAVE_FORMAT_EXTENSIBLE {
-                    // The SubFormat GUID's first two bytes are the format tag.
-                    tag = U16(body, 24)?;
-                }
-                format = Some((tag, channels, rate, bits));
+    // AudioFileReader::OpenDecoder.
+    let mut decoder = FileReaderCodecs()
+        .make_audio_decoder(&codec_params, &AudioDecoderOptions::default())
+        .ok()?;
+
+    // AudioFileReader::Read: decode every packet of the stream. The end of
+    // the stream, a demuxer error, a decode error, or (OnOutput) a midstream
+    // sample rate or channel count change ends the read and keeps what was
+    // decoded so far. Symphonia's ResetRequired (a chained Ogg stream with
+    // a new configuration) is such a change.
+    let mut sample_rate: Option<u32> = None;
+    let mut channels: Vec<Vec<f32>> = Vec::new();
+    let mut planes: Vec<Vec<f32>> = Vec::new();
+    while let Ok(Some(packet)) = format.next_packet() {
+        if packet.track_id != track_id {
+            continue;
+        }
+        let Ok(buffer) = decoder.decode(&packet) else {
+            break;
+        };
+        if buffer.frames() == 0 {
+            continue;
+        }
+        let rate = buffer.spec().rate();
+        let channel_count = buffer.spec().channels().count();
+        match sample_rate {
+            None => {
+                sample_rate = Some(rate);
+                channels = vec![Vec::new(); channel_count];
             }
-            b"data" => data = Some(body),
-            _ => {}
+            Some(expected) if expected != rate || channel_count != channels.len() => break,
+            Some(_) => {}
         }
-        position = body_start + size + (size & 1);
-    }
-    let (tag, channel_count, rate, bits) = format?;
-    let data = data?;
-    if channel_count == 0 || rate == 0 {
-        return None;
-    }
-    let channel_count = channel_count as usize;
-    let bytes_per_sample = (bits as usize).div_ceil(8);
-    if bytes_per_sample == 0 {
-        return None;
-    }
-    let frames = data.len() / (bytes_per_sample * channel_count);
-    let mut channels = vec![Vec::with_capacity(frames); channel_count];
-    for frame in 0..frames {
-        for (channel, output) in channels.iter_mut().enumerate() {
-            let at = (frame * channel_count + channel) * bytes_per_sample;
-            let sample = &data[at..at + bytes_per_sample];
-            let value = match (tag, bytes_per_sample) {
-                (WAVE_FORMAT_PCM, 1) => (sample[0] as f32 - 128.0) / 128.0,
-                (WAVE_FORMAT_PCM, 2) => i16::from_le_bytes([sample[0], sample[1]]) as f32 / 32768.0,
-                (WAVE_FORMAT_PCM, 3) => {
-                    let value = i32::from_le_bytes([0, sample[0], sample[1], sample[2]]) >> 8;
-                    value as f32 / 8_388_608.0
-                }
-                (WAVE_FORMAT_PCM, 4) => {
-                    i32::from_le_bytes([sample[0], sample[1], sample[2], sample[3]]) as f32 / 2_147_483_648.0
-                }
-                (WAVE_FORMAT_IEEE_FLOAT, 4) => f32::from_le_bytes([sample[0], sample[1], sample[2], sample[3]]),
-                (WAVE_FORMAT_IEEE_FLOAT, 8) => f64::from_le_bytes(sample.try_into().ok()?) as f32,
-                _ => return None,
-            };
-            output.push(value);
+        buffer.copy_to_vecs_planar::<f32>(&mut planes);
+        for (channel, plane) in channels.iter_mut().zip(&planes) {
+            channel.extend_from_slice(plane);
         }
+    }
+
+    // DecodeAudioFileData's sanity checks and empty-result rejection.
+    let sample_rate = sample_rate?;
+    let length = channels.first().map_or(0, Vec::len);
+    if channels.is_empty()
+        || channels.len() > MAX_CHANNELS
+        || !(MIN_SAMPLE_RATE..=MAX_SAMPLE_RATE).contains(&sample_rate)
+        || length == 0
+    {
+        return None;
     }
     Some(AudioBufferData {
-        sample_rate: rate as f32,
-        length: frames,
+        sample_rate: sample_rate as f32,
+        length,
         channels,
     })
 }

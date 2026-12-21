@@ -43,7 +43,9 @@
 //!   reads the previous quantum.
 //! - The oscillator interpolates its tables linearly at every frequency
 //!   (Blink uses 3- and 5-point Lagrange below about 3 Hz).
-//! - decodeAudioData decodes WAV only ([`decode`]).
+//! - decodeAudioData decodes through Symphonia and a pure-Rust Opus
+//!   decoder instead of FFmpeg; codecs only FFmpeg has (AC-3, E-AC-3, ...)
+//!   reject ([`decode`]).
 //! - `renderSizeHint` and `setSinkId` are not supported: the render quantum
 //!   is always 128 frames on the default device.
 #![allow(non_snake_case)]
