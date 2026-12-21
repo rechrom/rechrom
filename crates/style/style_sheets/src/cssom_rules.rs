@@ -1376,6 +1376,31 @@ pub fn DeleteRule(
     .ok_or(NotSupported)
 }
 
+/// CSSStyleSheet::replace / replaceSync (css_style_sheet.cc): a constructed
+/// sheet's text is parsed without its @import rules (CSSParser::ParseSheet
+/// with kDisallowImportRules: StyleSheetContents keeps every other rule,
+/// and Blink reports "@import rules are not allowed here"). The second
+/// value is whether an @import rule was dropped.
+pub fn ParseConstructedStyleSheet(text: &str) -> (CSSStyleSheet, bool) {
+    let mut sheet = crate::style_sheet_projection::ParseCSS(text);
+    let mut dropped = false;
+    loop {
+        let Some(owner) = Owner(&sheet) else { break };
+        if owner.contents.ImportRules().is_empty() {
+            break;
+        }
+        let index = owner.contents.PreImportLayerStatementRules().len();
+        match DeleteRule(&sheet, &[], index) {
+            Ok(next) => {
+                sheet = next;
+                dropped = true;
+            }
+            Err(_) => break,
+        }
+    }
+    (sheet, dropped)
+}
+
 /// CSSKeyframesRule::appendRule: a keyframe rule that parses is appended;
 /// anything else is ignored (Ok(None)).
 pub fn AppendKeyframe(sheet: &CSSStyleSheet, keyframes: &[u32], rule_text: &str) -> MutationResult {

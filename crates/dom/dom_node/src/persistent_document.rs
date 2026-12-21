@@ -10819,7 +10819,9 @@ impl PersistentDocument {
         self.cssom
             .GetStyleSheets(None)
             .iter()
-            .find(|sheet| !sheet.disabled && !sheet.alternate && !sheet.title.is_empty())
+            .find(|sheet| {
+                !sheet.loading && !sheet.disabled && !sheet.alternate && !sheet.title.is_empty()
+            })
             .map_or("", |sheet| sheet.title.as_str())
     }
 

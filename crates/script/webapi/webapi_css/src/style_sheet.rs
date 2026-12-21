@@ -256,7 +256,7 @@ pub fn Call(
             if identity == 0 || identity as f64 != raw_identity {
                 return type_error("Invalid constructed stylesheet identity");
             }
-            let replacement = style::ParseCSS(text);
+            let (replacement, _) = rules::ParseConstructedStyleSheet(text);
             drop(owner);
             let mut owner = document_owner.borrow_mut();
             let changed = match owner
@@ -633,7 +633,9 @@ pub fn ReplaceSync(
             "Can't call replaceSync on non-constructed CSSStyleSheets.",
         ));
     };
-    ReplaceConstructed(document_owner, identity, style::ParseCSS(text), doors)
+    // replaceSync drops @import rules (kDisallowImportRules).
+    let (sheet, _dropped_imports) = rules::ParseConstructedStyleSheet(text);
+    ReplaceConstructed(document_owner, identity, sheet, doors)
 }
 
 /// CSSStyleSheet::Create(Document&, const CSSStyleSheetInit*): a new
