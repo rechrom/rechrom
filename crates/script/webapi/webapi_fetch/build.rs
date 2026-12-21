@@ -123,6 +123,23 @@ fn main() {
             native: &["constructor", "read", "releaseLock", "closed", "cancel"],
             host: &[],
         },
+        // The byte streams (`streams::readable_byte_stream_controller`,
+        // `readable_stream_byob_reader`, `readable_stream_byob_request`).
+        Binding {
+            interface: "ReadableByteStreamController",
+            native: &["byobRequest", "desiredSize", "close", "enqueue", "error"],
+            host: &[],
+        },
+        Binding {
+            interface: "ReadableStreamBYOBReader",
+            native: &["constructor", "read", "releaseLock", "closed", "cancel"],
+            host: &[],
+        },
+        Binding {
+            interface: "ReadableStreamBYOBRequest",
+            native: &["view", "respond", "respondWithNewView"],
+            host: &[],
+        },
         Binding {
             interface: "CountQueuingStrategy",
             native: &["constructor", "highWaterMark", "size"],

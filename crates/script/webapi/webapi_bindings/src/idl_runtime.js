@@ -61,6 +61,57 @@ wrap('__compileEventHandler',function(name,parameters,body,document,form,element
 // Response.json, XMLHttpRequest's json response).
 wrap('__jsonParse',JSON.parse);
 wrap('__jsonStringify',JSON.stringify);
+// core/streams' ArrayBuffer steps (Blink's DOMArrayBuffer /
+// DOMArrayBufferView operations in readable_byte_stream_controller.cc,
+// readable_stream_byob_reader.cc and readable_stream_byob_request.cc:
+// TransferArrayBuffer, IsDetachedBuffer, view creation and inspection, the
+// CopyDataBlockBytes and CloneArrayBuffer steps) over the realm's
+// intrinsics, captured before author script can replace them. `op`:
+// 0 view facts [constructor name, byteOffset, byteLength, element size,
+// buffer, buffer byteLength, detached] or null; 1 transfer; 2 new buffer;
+// 3 new view (name, buffer, byteOffset, length); 4 copy (to, toOffset,
+// from, fromOffset, count); 5 clone (buffer, begin, end); 6 detached;
+// 7 byteLength.
+const streamsIsView = ArrayBuffer.isView, streamsBuffer = ArrayBuffer;
+const streamsBufferPrototype = ArrayBuffer.prototype, streamsDataView = DataView;
+const streamsDescriptor = (object, name) => Object.getOwnPropertyDescriptor(object, name).get;
+const streamsBufferByteLength = streamsDescriptor(streamsBufferPrototype, 'byteLength');
+const streamsBufferDetached = streamsDescriptor(streamsBufferPrototype, 'detached');
+const streamsBufferTransfer = streamsBufferPrototype.transfer, streamsBufferSlice = streamsBufferPrototype.slice;
+const streamsTypedArray = Object.getPrototypeOf(Uint8Array);
+const streamsTypedBuffer = streamsDescriptor(streamsTypedArray.prototype, 'buffer');
+const streamsTypedOffset = streamsDescriptor(streamsTypedArray.prototype, 'byteOffset');
+const streamsTypedLength = streamsDescriptor(streamsTypedArray.prototype, 'byteLength');
+const streamsTypedTag = streamsDescriptor(streamsTypedArray.prototype, Symbol.toStringTag);
+const streamsViewBuffer = streamsDescriptor(DataView.prototype, 'buffer');
+const streamsViewOffset = streamsDescriptor(DataView.prototype, 'byteOffset');
+const streamsViewLength = streamsDescriptor(DataView.prototype, 'byteLength');
+const streamsViews = {Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array,
+  Uint32Array, Float32Array, Float64Array, BigInt64Array, BigUint64Array, DataView};
+if (typeof Float16Array === 'function') streamsViews.Float16Array = Float16Array;
+const streamsCall = Reflect.apply, streamsUint8 = Uint8Array, streamsSet = Uint8Array.prototype.set;
+wrap('__streamsArrayBuffer',function(op,a,b,c,d,e){
+  switch(op){
+  case 0:{
+    if(!streamsIsView(a))return null;
+    const tag=streamsCall(streamsTypedTag,a,[]);
+    const name=tag===undefined?'DataView':tag;
+    const buffer=name==='DataView'?streamsCall(streamsViewBuffer,a,[]):streamsCall(streamsTypedBuffer,a,[]);
+    const detached=streamsCall(streamsBufferDetached,buffer,[]);
+    const offset=detached?0:(name==='DataView'?streamsCall(streamsViewOffset,a,[]):streamsCall(streamsTypedOffset,a,[]));
+    const length=detached?0:(name==='DataView'?streamsCall(streamsViewLength,a,[]):streamsCall(streamsTypedLength,a,[]));
+    const size=name==='DataView'?1:streamsViews[name].BYTES_PER_ELEMENT;
+    return [name,offset,length,size,buffer,streamsCall(streamsBufferByteLength,buffer,[]),detached];
+  }
+  case 1:return streamsCall(streamsBufferTransfer,a,[]);
+  case 2:return new streamsBuffer(a);
+  case 3:return new streamsViews[a](b,c,d);
+  case 4:streamsCall(streamsSet,new streamsUint8(a,b,e),[new streamsUint8(c,d,e)]);return;
+  case 5:return streamsCall(streamsBufferSlice,a,[b,c]);
+  case 6:return streamsCall(streamsBufferDetached,a,[]);
+  case 7:return streamsCall(streamsBufferByteLength,a,[]);
+  }
+});
 // Blink's IDLMemberInstaller installs ordinary members on interface prototypes.
 // Let the engine choose own/author/native descriptors, then validate the native
 // declaring-interface brand of the actual receiver. Never infer it from `instanceof`.

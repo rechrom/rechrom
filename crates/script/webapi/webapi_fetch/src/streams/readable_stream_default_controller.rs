@@ -595,7 +595,8 @@ impl ReadableStreamDefaultController {
         *controller.cancel_algorithm.borrow_mut() = Some(cancel_algorithm);
 
         // 8. Set stream.[[readableStreamController]] to controller.
-        *stream.readable_stream_controller.borrow_mut() = Some(controller.clone());
+        *stream.readable_stream_controller.borrow_mut() =
+            Some(readable_stream::ReadableStreamController::Default(controller.clone()));
 
         // 9. Let startResult be the result of performing startAlgorithm. (This
         //    may throw an exception.)

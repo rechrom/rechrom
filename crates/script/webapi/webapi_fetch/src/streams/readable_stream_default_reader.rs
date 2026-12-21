@@ -2,7 +2,8 @@
 //! (Blink core/streams/readable_stream_default_reader.cc,
 //! readable_stream_generic_reader.cc and read_request.h at 6c1d401f).
 
-use super::readable_stream::{self, ReadableStream, State};
+use super::readable_byte_stream_controller::ReadableByteStreamController;
+use super::readable_stream::{self, ReadableStream, ReadableStreamController, ReadableStreamReader, State};
 use super::readable_stream_default_controller::ReadableStreamDefaultController;
 use crate::script_value::value;
 use interaction::script::{
@@ -207,11 +208,15 @@ impl ReadableStreamDefaultReader {
             State::Errored => read_request.ErrorSteps(i, stream.GetStoredError(i)),
             // 6. Otherwise,
             //   2. Perform ! stream.[[controller]].[[PullSteps]](readRequest).
-            State::Readable => {
-                if let Some(controller) = stream.Controller() {
+            State::Readable => match stream.ControllerVariant() {
+                Some(ReadableStreamController::Default(controller)) => {
                     ReadableStreamDefaultController::PullSteps(i, &controller, read_request);
                 }
-            }
+                Some(ReadableStreamController::Byte(controller)) => {
+                    ReadableByteStreamController::PullSteps(i, &controller, read_request);
+                }
+                None => {}
+            },
         }
     }
 
@@ -317,6 +322,9 @@ impl ReadableStreamDefaultReader {
 
         // 7. Perform ! stream.[[controller]].[[ReleaseSteps]]() (the default
         //    controller's ReleaseSteps return).
+        if let Some(controller) = stream.ByteController() {
+            ReadableByteStreamController::ReleaseSteps(&controller);
+        }
 
         // 8. Set stream.[[reader]] to undefined.
         *stream.reader.borrow_mut() = None;
@@ -332,7 +340,7 @@ impl ReadableStreamDefaultReader {
         *reader.owner_readable_stream.borrow_mut() = Rc::downgrade(stream);
 
         // 2. Set stream.[[reader]] to reader.
-        *stream.reader.borrow_mut() = Some(reader.clone());
+        *stream.reader.borrow_mut() = Some(ReadableStreamReader::Default(reader.clone()));
         let Some(resolver) = reader.NewClosedResolver(i) else {
             return;
         };
