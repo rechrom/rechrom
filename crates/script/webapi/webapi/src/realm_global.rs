@@ -83,6 +83,13 @@ pub struct WindowJavaScriptBindings {
     /// (WindowPerformance::ReportLongTask), bound by WebApiEngine: a task
     /// of this Window longer than 50 ms, as DOMHighResTimeStamps.
     pub(crate) long_task_reporter: Option<Rc<dyn Fn(f64, f64)>>,
+    /// The embedder's audio output for this Window's AudioContexts
+    /// (Platform::CreateAudioDevice; None: the null device).
+    pub(crate) audio_devices: Option<Arc<dyn webaudio::platform::AudioDeviceFactory>>,
+    /// The Window's Web Audio state (created by the first `__webaudio`
+    /// call) and the id of its notification queue's cross-thread task
+    /// source on the Window's task runner.
+    web_audio: Option<(Rc<webapi_webaudio::WindowWebAudio>, u64)>,
 }
 
 impl WindowJavaScriptBindings {
@@ -141,7 +148,61 @@ impl WindowJavaScriptBindings {
             task_registration_flusher: None,
             idle_deadline_wrapper: None,
             long_task_reporter: None,
+            audio_devices: None,
+            web_audio: None,
         }
+    }
+    /// The Window's Web Audio state, created on first use: its notification
+    /// queue becomes a cross-thread task source of the Window's task runner
+    /// (the render and decoder threads post, then wake the document
+    /// thread), and each notification runs as its own task calling the
+    /// bootstrap's dispatcher (PostCrossThreadTask onto kMediaElementEvent).
+    fn WebAudio(&mut self) -> Rc<webapi_webaudio::WindowWebAudio> {
+        if let Some((audio, _)) = &self.web_audio {
+            return audio.clone();
+        }
+        let audio = webapi_webaudio::WindowWebAudio::new(self.audio_devices.clone());
+        let tasks = self.scope.host_tasks.clone();
+        let has_posted = {
+            let audio = Rc::downgrade(&audio);
+            Rc::new(move || audio.upgrade().is_some_and(|audio| audio.HasPostedNotifications())) as Rc<dyn Fn() -> bool>
+        };
+        // The poster holds the task runner; the queue's source holds the
+        // audio state only weakly, so no reference cycle runs through the
+        // task queue.
+        let poster = {
+            let audio = Rc::downgrade(&audio);
+            let tasks = tasks.clone();
+            Rc::new(move |notification: webaudio::Notification| {
+                let audio = audio.clone();
+                tasks.EnqueueTaskWithRuntime(
+                    Box::new(move |runtime, realm| {
+                        let Some(audio) = audio.upgrade() else {
+                            return;
+                        };
+                        let Some((dispatcher, calls)) = audio.RunNotification(notification) else {
+                            return;
+                        };
+                        for arguments in calls {
+                            let _ = runtime.Call(realm, &dispatcher, &HostValue::default(), &arguments);
+                        }
+                    }),
+                    None,
+                );
+            }) as Rc<dyn Fn(webaudio::Notification)>
+        };
+        audio.SetPoster(poster);
+        let take = {
+            let audio = Rc::downgrade(&audio);
+            Rc::new(move || {
+                if let Some(audio) = audio.upgrade() {
+                    audio.PostTakenNotifications();
+                }
+            }) as Rc<dyn Fn()>
+        };
+        let source = tasks.RegisterCrossThreadSource(has_posted, take);
+        self.web_audio = Some((audio.clone(), source));
+        audio
     }
     /// LocalDOMWindow's own state (read-only): its Location, timers,
     /// animation frame callbacks, idle callbacks and task source.
@@ -205,6 +266,11 @@ impl WindowJavaScriptBindings {
     /// this Window's task sources. Keepalive resources live in ResourceFetcher,
     /// independently of these non-keepalive XMLHttpRequest operations.
     pub fn ResetForNewWindow(&mut self) {
+        // AudioContext::ContextDestroyed: the Window's contexts stop.
+        if let Some((audio, source)) = self.web_audio.take() {
+            self.scope.host_tasks.UnregisterCrossThreadSource(source);
+            audio.ContextDestroyed();
+        }
         self.scope.ResetForNewWindow();
         self.xhr.borrow_mut().Clear();
         self.task_registration_flusher = None;
@@ -490,6 +556,20 @@ impl JavaScriptHostBindings for WindowJavaScriptBindings {
                 );
                 HostResult::default()
             }));
+        }
+        // Web Audio's native (Blink modules/webaudio): engine operations run
+        // synchronously; render-thread results arrive as Window tasks
+        // (`WebAudio`).
+        if call.receiver == 0
+            && call.operation == HostOperation::kCall
+            && call.symbol == HostSymbol::kNone
+            && call.binding.is_none()
+            && call.member == window_global::WEB_AUDIO_NATIVE
+        {
+            let arguments = call.arguments.to_vec();
+            let audio = self.WebAudio();
+            audio.SetWake(self.xhr.borrow().DocumentWake());
+            return Some(Box::new(move |_runtime| audio.Invoke(&arguments)));
         }
         match self.scope.Prepare(call) {
             WindowPreparation::Continuation(continuation) => Some(continuation),

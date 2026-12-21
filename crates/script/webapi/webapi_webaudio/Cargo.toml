@@ -1,0 +1,16 @@
+[package]
+name = "webapi_webaudio"
+version = "0.0.1"
+edition = "2021"
+
+# WebAPI area package for Blink modules/webaudio
+# (crates/script/webapi/README.md): BaseAudioContext, AudioContext,
+# OfflineAudioContext, every AudioNode, AudioParam, AudioBuffer,
+# PeriodicWave and AudioListener over the `webaudio` side engine. The
+# interfaces are a Window bootstrap source (`web_audio.js`) over one native
+# (`__webaudio`) the facade's realm global host answers with
+# `WindowWebAudio::Invoke`. It names the bindings runtime's value types
+# (`javascript`) and `webaudio`, never `webapi` or another `webapi_*` area.
+[dependencies]
+javascript = { path = "../../javascript" }
+webaudio = { path = "../../../media/webaudio" }

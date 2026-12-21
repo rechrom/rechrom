@@ -76,6 +76,7 @@ its internal packages (`crates/paint/paint`, `crates/layout/layout`,
 | `text/` | `font_engine`, `text_break`, `web_font` |
 | `script/` | `javascript`, `script_runner`, `quickjs`, `quickjs_tools`, `wasm_engine`, `webapi/*` |
 | `graphics/` | `raster`, `canvas/*`, `gpu/*` |
+| `media/` | `webaudio` (Blink modules/webaudio + platform/audio) |
 | `browser/` | the assembly: `browser`, `platform` (system fonts, the font catalog and the pointer devices), `url_formatter`, `document`, `document_resources`, `document_image`, `event_loop`, `devtools` |
 
 `browser::Page` is the assembly root. It owns the document-side engines,
@@ -865,6 +866,16 @@ swap/present are host responsibilities.
   output is immutable frames and child records shared by `Arc`. Names no
   other engine (never `webapi` or `javascript`); see
   `crates/graphics/canvas/README.md`.
+- **`webaudio`** (`crates/media/webaudio`): Blink modules/webaudio and
+  platform/audio. Input is the control thread's typed calls on a
+  `BaseAudioContext` (nodes, connections, AudioParam automation, state),
+  queued as graph commands the render thread applies at each 128-frame
+  quantum when the graph lock is free (DeferredTaskHandler); output is
+  `Notification`s (ended, state, resume, offline completion, decode) on the
+  ExecutionContext's queue, which `webapi_webaudio` runs as Window tasks.
+  Output devices are the embedder's `platform::AudioDeviceFactory` (WASAPI
+  in `apps/rechrom` on Windows; a timer-driven null device otherwise and in
+  headless runs). Names no other engine and no script crate.
 - **`raster`**: input is raster work selected by Compositor (moved, records
   shared by `Arc`); output is raster resources and typed completions. Owns the
   backend-neutral raster-command vocabulary, Skia replay (typefaces through

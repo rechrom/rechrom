@@ -67,6 +67,9 @@ pub const WINDOW_GLOBAL_NAMES: &[&str] = &[
     // SubtleCrypto's native (`WEB_CRYPTO_NATIVE`): the Window bootstrap
     // captures and removes it.
     WEB_CRYPTO_NATIVE,
+    // Web Audio's native (`WEB_AUDIO_NATIVE`): the Window bootstrap
+    // captures and removes it.
+    WEB_AUDIO_NATIVE,
     // The embedder's `window.chrome` (`chrome_object`).
     crate::chrome_object::CHROME_GLOBAL,
 ];
@@ -77,6 +80,12 @@ pub const WINDOW_GLOBAL_NAMES: &[&str] = &[
 /// the operation's parameters; the facade's realm global host starts the
 /// operation on the WebCrypto thread and settles it in a Window task.
 pub const WEB_CRYPTO_NATIVE: &str = "__webcrypto";
+
+/// Web Audio's native operation on the realm global (Blink modules/webaudio
+/// over the `webaudio` engine): the Window bootstrap's AudioContext and
+/// AudioNode interfaces (`webapi_webaudio`) call it; the facade's realm
+/// global host answers it with the Window's `WindowWebAudio`.
+pub const WEB_AUDIO_NATIVE: &str = "__webaudio";
 
 /// A wrapper of the Window's native wrapper store (the Window store's
 /// Performance, its GPU, the document's Selection), `None` until the
@@ -461,9 +470,9 @@ impl WindowGlobalScope {
                 });
             }
         }
-        // SubtleCrypto's native: read as the global's operation (its call
-        // is the facade's prepared continuation).
-        if receiver == 0 && name == WEB_CRYPTO_NATIVE && call.operation == HostOperation::kGet {
+        // SubtleCrypto's and Web Audio's natives: read as the global's
+        // operations (their calls are the facade's prepared continuations).
+        if receiver == 0 && (name == WEB_CRYPTO_NATIVE || name == WEB_AUDIO_NATIVE) && call.operation == HostOperation::kGet {
             return Some(method(0, name));
         }
         // UniversalGlobalScope::reportError (universal_global_scope.cc:
@@ -884,7 +893,7 @@ fn DataCloneError(runtime: &mut (dyn JavaScriptHostRuntime + '_), message: &str)
 /// with the same function for every read (the bound Window members are
 /// installed by the generated bootstrap).
 pub fn IsGlobalOperation(name: &str) -> bool {
-    matches!(name, "reportError" | "structuredClone" | WEB_CRYPTO_NATIVE)
+    matches!(name, "reportError" | "structuredClone" | WEB_CRYPTO_NATIVE | WEB_AUDIO_NATIVE)
 }
 
 /// window.idl `[Replaceable] readonly attribute Navigator navigator`,

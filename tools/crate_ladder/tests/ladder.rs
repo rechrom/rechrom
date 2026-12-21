@@ -359,6 +359,8 @@ const ENGINES: &[Engine] = &[
             "webapi_animation",
             // Blink modules/indexeddb over the indexed_db root's backend.
             "webapi_indexeddb",
+            // Blink modules/webaudio's bindings over the `webaudio` engine.
+            "webapi_webaudio",
         ],
         uses: &[
             "dom",
@@ -379,7 +381,23 @@ const ENGINES: &[Engine] = &[
             // The Document's script animations (Blink core/animation's
             // timing model), below the `webapi_animation` bindings.
             "animation",
+            // Blink modules/webaudio's contexts, render graph and DSP
+            // (crates/media/webaudio), below the `webapi_webaudio` bindings;
+            // the facade names it for the Window's audio output devices.
+            "webaudio",
         ],
+    },
+    // Web Audio (crates/media/webaudio): Blink modules/webaudio and
+    // platform/audio as a script-free side engine. Its render thread pulls
+    // the graph per render quantum; output devices are the embedder's
+    // (`platform::AudioDeviceFactory`). It names no other engine and no
+    // script crate.
+    Engine {
+        name: "webaudio",
+        pipeline: false,
+        facades: &["webaudio"],
+        internals: &[],
+        uses: &[],
     },
     // GPU engines (crates/graphics/gpu/README.md): Blink modules/webgl and
     // modules/webgpu context state and validation over the GLES2 command
@@ -994,7 +1012,7 @@ fn canvas_and_gpu_name_no_script() {
     let graph = graph();
     let script = engine_packages("javascript");
     let mut violations = Vec::new();
-    for engine in ["canvas", "gpu"] {
+    for engine in ["canvas", "gpu", "webaudio"] {
         for from in engine_packages(engine) {
             let deps = graph.get(from).unwrap_or_else(|| panic!("{from} is not a workspace crate"));
             violations.extend(

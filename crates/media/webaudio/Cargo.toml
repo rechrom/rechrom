@@ -1,0 +1,14 @@
+[package]
+name = "webaudio"
+version = "0.0.1"
+edition = "2021"
+
+# Blink modules/webaudio + platform/audio as a script-free side engine
+# (AGENTS.md 1.4): BaseAudioContext / AudioContext / OfflineAudioContext
+# control-thread state, the render graph pulled per 128-frame render quantum
+# on its own thread, every AudioNode's DSP kernel, AudioParam automation,
+# decodeAudioData's WAV decoder, and the embedder's audio output device
+# boundary (`platform::AudioDeviceFactory`, Blink's WebAudioDevice). It names
+# no other engine and no script crate (`tools/crate_ladder`
+# `canvas_and_gpu_name_no_script`); the `webapi_webaudio` area binds it.
+[dependencies]

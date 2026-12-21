@@ -9,6 +9,7 @@ static ALLOCATOR: browser_tracing::allocation::PhaseAllocator =
     browser_tracing::allocation::PhaseAllocator;
 
 mod app;
+mod audio_output;
 mod begin_frame_source;
 mod browser_host;
 mod chrome;
@@ -63,6 +64,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     };
     profile::InitializeStorage(&options);
+    // The audio output Web Audio's AudioContexts open (headless keeps the
+    // null device).
+    audio_output::initialize(&options);
     let result = app::run(options);
     profile::ShutdownStorage();
     result

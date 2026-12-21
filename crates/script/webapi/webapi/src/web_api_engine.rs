@@ -155,6 +155,7 @@ impl WebApiEngine {
         performance_timing: Rc<crate::realm_global::WindowPerformanceTiming>,
     ) -> Self {
         let dom_effects = emit_effect.clone();
+        let audio_output = dom_host.audio_output.clone();
         let dom = Rc::new(RefCell::new(DOMJavaScriptBindings::WithHost(
             document,
             Box::new(move |mutation| dom_effects(WebApiEffect::DocumentMutation(mutation.clone()))),
@@ -173,6 +174,8 @@ impl WebApiEngine {
                 performance_timing,
             ),
         ));
+        // The Window's AudioContexts open the embedder's output devices.
+        window.borrow_mut().audio_devices = audio_output;
         let navigation_effects = emit_effect.clone();
         // The Window's current Document (its viewport scroll, domain and
         // cookies).
