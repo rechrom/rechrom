@@ -1,7 +1,7 @@
 {
   "journey": {
     "apple": "interaction-diff",
-    "archive-org": "layout-diff",
+    "archive-org": "pixel-diff",
     "bbc-news": "interaction-diff",
     "bing": "interaction-diff",
     "books-toscrape": "pass",
@@ -17,7 +17,7 @@
     "gov-uk": "pass",
     "guardian": "interaction-diff",
     "hacker-news": "pass",
-    "lobsters": "pass",
+    "lobsters": "interaction-diff",
     "mdn-details": "layout-diff",
     "microsoft": "interaction-diff",
     "mit": "layout-diff",
@@ -32,12 +32,12 @@
     "stackoverflow": "interaction-diff",
     "stripe": "interaction-diff",
     "todomvc": "pass",
-    "usa-gov": "layout-diff",
+    "usa-gov": "pixel-diff",
     "vimeo": "interaction-diff",
     "w3c": "layout-diff",
     "weather-gov": "pixel-diff",
     "wikipedia-browser": "interaction-diff",
-    "wikipedia-portal": "layout-diff"
+    "wikipedia-portal": "pixel-diff"
   },
   "fixtures": {
     "form_controls": {
@@ -115,7 +115,8 @@
     "guardian": "verdict depends on the Edge-vs-Edge noise mask: Rechrom tabs 7 stops through the SP Consent iframe in r19, r20 and r21 alike (Edge 8; the missing Guardian logo link inside the consent dialog), but the field was masked as noise whenever Edge's two runs disagreed (r17-r20 pixel-diff). Open Rechrom gap: the consent iframe's logo and the page behind its translucent backdrop are not painted.",
     "archive-org": "load-speed dependent: the page builds its content from script after load; when Rechrom has not finished at the measurement point scrollHeight is the 720 px shell (r25 run: 720 vs Edge 3251; other runs measure the full page)",
     "gov-uk": "scrollHeight alternates between 4692 and 4948 (a 256 px block present on some loads); measured in r25 and r29 full runs, both re-runs pass",
-    "wikipedia-portal": "load-speed dependent: click_03 follows the footer link to wiktionary.org, whose script-built language select (styled-select.js-enabled) is sometimes not yet inserted when Rechrom is measured (r26, r35); re-runs give pixel-diff"
+    "wikipedia-portal": "load-speed dependent: click_03 follows the footer link to wiktionary.org, whose script-built language select (styled-select.js-enabled) is sometimes not yet inserted when Rechrom is measured (r26, r35); re-runs give pixel-diff",
+    "lobsters": "live front page: stories and vote counts change between the Edge and Rechrom loads (r45: 90 story boxes swapped; r47: a vote count 16 vs 17 in the tab order); re-runs pass or flip"
   },
   "flaky_fixtures": {
     "sticky": {
