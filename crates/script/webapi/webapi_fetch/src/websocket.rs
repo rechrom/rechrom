@@ -21,7 +21,7 @@
 //! option bag), Content-Security-Policy connect-src, upgrade-insecure-
 //! requests, the handshake throttle and DevTools probes.
 
-use crate::idl::{BinaryType, CloseEventImpl, WebSocketImpl};
+use crate::idl::{BinaryType, WebSocketImpl};
 use crate::network_channels::{
     ChannelContext, ChannelEvent, ChannelMessageData, IsLocalhost, IsPortAllowedForScheme,
     NetworkChannelClient, NetworkChannelHost,
@@ -552,67 +552,9 @@ impl NetworkChannelClient for DOMWebSocket {
     }
 }
 
-/// CloseEvent (modules/websockets/close_event.h).
-pub struct CloseEvent {
-    event: Event,
-    was_clean: bool,
-    code: u16,
-    reason: String,
-}
-
-impl CloseEvent {
-    /// CloseEvent(was_clean, code, reason): the `close` event DOMWebSocket
-    /// dispatches (Bubbles::kNo, Cancelable::kNo).
-    pub fn Create(was_clean: bool, code: u16, reason: String, clock: &dyn EventClock) -> Self {
-        Self {
-            event: Event::CreateWithType("close", clock),
-            was_clean,
-            code,
-            reason,
-        }
-    }
-    /// CloseEvent(type, initializer).
-    pub fn WithInitializer(
-        event_type: String,
-        init: &NativeEventInit,
-        was_clean: bool,
-        code: u16,
-        reason: String,
-        clock: &dyn EventClock,
-    ) -> Self {
-        Self {
-            event: Event::CreateWithInitializer(event_type, init, clock),
-            was_clean,
-            code,
-            reason,
-        }
-    }
-    pub fn wasClean(&self) -> bool {
-        self.was_clean
-    }
-    pub fn code(&self) -> u16 {
-        self.code
-    }
-    pub fn reason(&self) -> &str {
-        &self.reason
-    }
-}
-
-impl EventInterface for CloseEvent {
-    fn BaseEvent(&self) -> &Event {
-        &self.event
-    }
-    fn BaseEventMut(&mut self) -> &mut Event {
-        &mut self.event
-    }
-    fn InterfaceName(&self) -> &str {
-        "CloseEvent"
-    }
-}
-
 /// Whether `interface` is one this module binds.
 pub fn IsWebSocket(interface: &str) -> bool {
-    matches!(interface, "WebSocket" | "CloseEvent")
+    interface == "WebSocket"
 }
 
 fn Illegal() -> IDLException {
@@ -715,45 +657,8 @@ impl WebSocketImpl for WebSocketBinding<'_> {
     }
 }
 
-// cpp: third_party/blink/renderer/modules/websockets/close_event.h
-impl CloseEventImpl for WebSocketBinding<'_> {
-    fn Constructor(
-        &mut self,
-        event_type: DOMString,
-        init: crate::idl::CloseEventInit,
-    ) -> IDLResult<HostObjectRef> {
-        let clock: Rc<dyn EventClock> = self.store.Clock().ok_or_else(Illegal)?;
-        let event = CloseEvent::WithInitializer(
-            event_type.ToText(),
-            &NativeEventInit {
-                bubbles: init.bubbles,
-                cancelable: init.cancelable,
-                composed: init.composed,
-            },
-            init.wasClean.unwrap_or(false),
-            init.code.unwrap_or(0),
-            init.reason.map(|reason| reason.ToText()).unwrap_or_default(),
-            clock.as_ref(),
-        );
-        // A CloseEvent retains no script value: the bound event is its only
-        // native (BoundEvent), read back by its getters.
-        let native = EventRef::FromShared(Rc::new(RefCell::new(event)));
-        let id = self.store.BindConstructedEvent(&native);
-        Ok(HostObjectRef { id })
-    }
-    fn wasClean(&self) -> IDLResult<bool> {
-        Ok(self.Event()?.borrow().wasClean())
-    }
-    fn code(&self) -> IDLResult<u16> {
-        Ok(self.Event()?.borrow().code())
-    }
-    fn reason(&self) -> IDLResult<DOMString> {
-        Ok(DOMString::Text(self.Event()?.borrow().reason().to_owned()))
-    }
-}
-
-/// Dispatch `member` of WebSocket or CloseEvent on wrapper `receiver` (0
-/// for a constructor). `None` when the interface binds no such member.
+/// Dispatch `member` of WebSocket on wrapper `receiver` (0 for a
+/// constructor). `None` when the interface binds no such member.
 pub fn DispatchWebSocket(
     binding: &mut WebSocketBinding<'_>,
     interface: &str,
@@ -764,7 +669,6 @@ pub fn DispatchWebSocket(
     use crate::idl;
     match interface {
         "WebSocket" => idl::DispatchWebSocket(binding, operation, member, arguments),
-        "CloseEvent" => idl::DispatchCloseEvent(binding, operation, member, arguments),
         _ => None,
     }
 }

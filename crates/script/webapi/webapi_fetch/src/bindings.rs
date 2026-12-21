@@ -55,12 +55,7 @@ pub fn ReceiverInterface(store: &dyn FetchBindingsHost, receiver: HostObjectId) 
     let name = event.InterfaceName();
     // A trusted MessageEvent (MessagePort's accept task) and FormDataEvent
     // (form submission's formdata event) likewise.
-    // A WebSocket's trusted CloseEvent likewise.
-    if !IsNavigationEvent(&name)
-        && name != "MessageEvent"
-        && name != "FormDataEvent"
-        && name != "CloseEvent"
-    {
+    if !IsNavigationEvent(&name) && name != "MessageEvent" && name != "FormDataEvent" {
         return None;
     }
     Interface(&name).map(|entry| entry.name)

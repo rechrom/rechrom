@@ -84,7 +84,7 @@ pub fn IsWindowSupplementCall(
         // CloseWatcher and PopStateEvent / ErrorEvent /
         // NavigationCurrentEntryChangeEvent were Window supplement members.
         "__idlConstruct" => {
-            matches!(GeneratedCall::Read(call), Some(GeneratedCall::Construct { interface, .. }) if matches!(interface, "EventTarget" | "AbortController" | "NavigateEvent" | "XMLHttpRequest" | "CloseWatcher" | "PopStateEvent" | "ErrorEvent" | "PromiseRejectionEvent" | "NavigationCurrentEntryChangeEvent" | "MessageChannel" | "MessageEvent" | "PerformanceMark" | "PerformanceObserver" | "Worker" | "FileReader" | "BroadcastChannel" | "WebSocket" | "CloseEvent" | "EventSource"))
+            matches!(GeneratedCall::Read(call), Some(GeneratedCall::Construct { interface, .. }) if matches!(interface, "EventTarget" | "AbortController" | "NavigateEvent" | "XMLHttpRequest" | "CloseWatcher" | "PopStateEvent" | "ErrorEvent" | "PromiseRejectionEvent" | "NavigationCurrentEntryChangeEvent" | "MessageChannel" | "MessageEvent" | "PerformanceMark" | "PerformanceObserver" | "Worker" | "FileReader" | "BroadcastChannel" | "WebSocket" | "EventSource"))
         }
         "__idlStatic" => true,
         "__domHasInterface" => call

@@ -18,6 +18,17 @@ pub struct CloseEvent {
 }
 
 impl CloseEvent {
+    // Source: close_event.h:49-56 CloseEvent(bool was_clean, int code,
+    // const String& reason): the `close` event DOMWebSocket dispatches
+    // (Event(event_type_names::kClose, Bubbles::kNo, Cancelable::kNo)).
+    pub fn Create(was_clean: bool, code: u16, reason: String, clock: &dyn EventClock) -> Self {
+        Self {
+            event: Event::CreateWithType("close", clock),
+            was_clean_: was_clean,
+            code_: code,
+            reason_: reason,
+        }
+    }
     // Source: close_event.cc:9-18 CloseEvent(type, CloseEventInit): absent
     // members keep false / 0 / the empty string.
     pub fn WithInitializer(

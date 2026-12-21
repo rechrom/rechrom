@@ -1454,7 +1454,7 @@ pub trait WindowFetch: WindowFetchStore + Sized {
                     code,
                     reason,
                 } => EventRef::FromShared(Rc::new(RefCell::new(
-                    crate::websocket::CloseEvent::Create(was_clean, code, reason, clock.as_ref()),
+                    interaction::events::CloseEvent::Create(was_clean, code, reason, clock.as_ref()),
                 ))),
             };
             // EventTarget::DispatchEvent from the engine: trusted.

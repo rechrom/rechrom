@@ -405,19 +405,14 @@ fn main() {
             host: &[],
         },
         // Routed (`websocket`, modules/websockets): WebSocket over the
-        // Window's networking task source and CloseEvent. The EventHandler
-        // attributes are generated.
+        // Window's networking task source. Its `close` event is the events
+        // area's CloseEvent. The EventHandler attributes are generated.
         Binding {
             interface: "WebSocket",
             native: &[
                 "constructor", "url", "readyState", "bufferedAmount", "extensions", "protocol",
                 "close", "binaryType", "send",
             ],
-            host: &[],
-        },
-        Binding {
-            interface: "CloseEvent",
-            native: &["constructor", "wasClean", "code", "reason"],
             host: &[],
         },
         // Routed (`event_source`, modules/eventsource).
