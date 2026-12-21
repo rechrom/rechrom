@@ -221,6 +221,12 @@ impl<'a, H: EventBindingHost + ?Sized> ScriptEventBinding<'a, H> {
     fn ObjectValue(value: HostValue) -> IDLResult<Option<HostObjectRef>> {
         match value {
             HostValue::Object(object) => Ok(Some(object)),
+            // A wrapper of the Window store (TouchList, DataTransfer,
+            // InputDeviceCapabilities) comes tagged with the namespace it
+            // was wrapped in (`WrapperStore::NativeValue`); the store and
+            // these bindings share the one host object namespace
+            // (`BindHostObjectNamespace`), so its id is this realm's.
+            HostValue::Retained(_, inner) => Self::ObjectValue(*inner),
             HostValue::Null(_) | HostValue::Undefined(_) => Ok(None),
             _ => Err(IDLException::NotImplemented),
         }
