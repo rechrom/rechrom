@@ -121,15 +121,19 @@ impl CSSArea<'_> {
     /// per element as well (Blink's [NewObject] getComputedStyle creates
     /// one per call).
     pub fn PrepareStyleDeclaration(&self, key: CSSWrapperKey, prototype: Option<JavaScriptValue>) -> HostContinuation {
-        let element = match key {
-            CSSWrapperKey::InlineStyle(element) | CSSWrapperKey::ComputedStyle(element, _) => element,
-            _ => unreachable!("PrepareStyleDeclaration takes an element declaration key"),
-        };
-        let is_element = self.node(element).is_some_and(|index| {
-            self.document.borrow().GetDocument().Node(index).Type() == DOMNodeType::kElement
-        });
-        if !is_element {
-            return Box::new(|_| type_error("Illegal invocation"));
+        match key {
+            CSSWrapperKey::InlineStyle(element) | CSSWrapperKey::ComputedStyle(element, _) => {
+                let is_element = self.node(element).is_some_and(|index| {
+                    self.document.borrow().GetDocument().Node(index).Type() == DOMNodeType::kElement
+                });
+                if !is_element {
+                    return Box::new(|_| type_error("Illegal invocation"));
+                }
+            }
+            // A rule's StyleRuleCSSStyleDeclaration (CSSStyleRule::style,
+            // CSSFontFaceRule::style, ...): one per rule wrapper.
+            CSSWrapperKey::RuleStyle(..) => {}
+            _ => unreachable!("PrepareStyleDeclaration takes a declaration key"),
         }
         let declaration = self.WrapperId(key);
         if !self.wrappers.borrow_mut().MarkInterceptorCreated(declaration) {
@@ -329,6 +333,43 @@ impl CSSArea<'_> {
             doors.invalidate_style,
             doors.emit_style_sheet,
         )
+    }
+
+    /// The `style` host member of a CSSRule wrapper `id` (CSSStyleRule,
+    /// CSSFontFaceRule, CSSKeyframeRule, CSSPageRule, CSSMarginRule,
+    /// CSSNestedDeclarations, CSSPropertyRule): the declaration wrapper key
+    /// of its rule. `None` when `id` is no such rule wrapper.
+    pub fn RuleStyleKey(&self, id: u64) -> Option<CSSWrapperKey> {
+        match self.wrappers.borrow().Key(id)? {
+            CSSWrapperKey::Rule(sheet, path, kind) if kind.HasStyle() => {
+                Some(CSSWrapperKey::RuleStyle(sheet, path))
+            }
+            _ => None,
+        }
+    }
+
+    /// V8CSSStyleDeclaration's named / indexed property callbacks on a
+    /// rule's declaration (`style_sheet::RuleStyleNamedProperty`).
+    pub fn RuleStyleNamedProperty(
+        &self,
+        cssom_document: Option<&CSSOMDocument>,
+        doors: CSSDoors<'_>,
+        declaration: u64,
+        member: &str,
+        arguments: &[HostValue],
+    ) -> HostResult {
+        let Some(CSSWrapperKey::RuleStyle(sheet, rule)) = self.wrappers.borrow().Key(declaration) else {
+            return type_error("Illegal invocation");
+        };
+        let wrappers = self.Ids();
+        let services = CSSBindingServices {
+            document_owner: self.document,
+            cssom_document,
+            cssom_world: self.cssom_world,
+            wrappers: &wrappers,
+            doors: RefCell::new(doors),
+        };
+        crate::style_sheet::RuleStyleNamedProperty(&services, sheet, rule, member, arguments)
     }
 
     /// The area receiver of CSS wrapper `id`: `None` when `id` is no CSS

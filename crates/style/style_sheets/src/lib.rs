@@ -32,6 +32,7 @@ pub mod cascade_layer;
 pub mod cascade_layer_map;
 pub mod cascade_layered;
 pub mod cssom_execution_context;
+pub mod cssom_rules;
 pub mod easy_selector_checker;
 pub mod fixed_size_cache;
 pub mod font_feature_values_registry;

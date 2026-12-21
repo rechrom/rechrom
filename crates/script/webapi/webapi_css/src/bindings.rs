@@ -24,7 +24,8 @@ use crate::doors::{
     EmitStyleSheet, FontFaceHost, InvalidateStyle, ReadComputedCustomProperty, ReadFontLoading,
     ReadUsedMetric, UpdateStyleForNode,
 };
-use crate::style_sheet::StyleSheetRef;
+use crate::style_sheet::{RulePath, StyleSheetRef};
+use style::cssom_rules::CSSOMRuleKind;
 
 pub use crate::idl::{BOOTSTRAP_SOURCE, INTERFACES};
 
@@ -42,10 +43,21 @@ pub enum CSSReceiver {
     },
     /// A CSSStyleSheet (also its StyleSheet members).
     StyleSheet(StyleSheetRef),
-    /// `sheet.cssRules` / `sheet.rules`.
-    RuleList(StyleSheetRef),
-    /// `sheet.cssRules[index]`.
-    Rule(StyleSheetRef, usize),
+    /// A CSSRuleList: `sheet.cssRules` (the root path) or the `cssRules`
+    /// of the rule at the path.
+    RuleList(StyleSheetRef, RulePath),
+    /// A CSSRule of the class `kind` (`sheet.cssRules[i]`,
+    /// `rule.cssRules[j]`, ...).
+    Rule {
+        sheet: StyleSheetRef,
+        path: RulePath,
+        kind: CSSOMRuleKind,
+    },
+    /// The MediaList of the @media / @import rule at the path.
+    MediaList(StyleSheetRef, RulePath),
+    /// `rule.style`: the CSSStyleDeclaration of the rule at the path
+    /// (StyleRuleCSSStyleDeclaration).
+    RuleStyle(StyleSheetRef, RulePath),
     /// `document.fonts` of the Document node `document`.
     FontFaceSet { document: usize },
     /// `styleSheets` of the Document or ShadowRoot node `scope`
@@ -68,8 +80,21 @@ pub enum CSSReceiver {
 /// `&self`: the facade keeps its tables behind cells, as its collection ids.
 pub trait CSSWrappers {
     fn StyleSheet(&self, sheet: StyleSheetRef) -> HostObjectRef;
-    fn RuleList(&self, sheet: StyleSheetRef) -> HostObjectRef;
-    fn Rule(&self, sheet: StyleSheetRef, index: usize) -> HostObjectRef;
+    /// The CSSRuleList of the sheet (`parent` the root) or of the rule at
+    /// `parent`.
+    fn RuleList(&self, sheet: StyleSheetRef, parent: RulePath) -> HostObjectRef;
+    /// The CSSRule wrapper of the rule at `path`, of the class `kind`.
+    fn Rule(&self, sheet: StyleSheetRef, path: RulePath, kind: CSSOMRuleKind) -> HostObjectRef;
+    /// The MediaList of the rule at `rule`.
+    fn MediaList(&self, sheet: StyleSheetRef, rule: RulePath) -> HostObjectRef;
+    /// A rule was inserted at (`inserted`) or deleted from `index` of the
+    /// list at `parent`: the wrappers after it move with their rules, the
+    /// deleted rule's wrappers leave the sheet
+    /// (child_rule_cssom_wrappers_.insert / EraseAt).
+    fn RulesMoved(&self, sheet: StyleSheetRef, parent: RulePath, index: usize, inserted: bool);
+    /// The sheet's rules were replaced (CSSStyleSheet::SetText): every rule
+    /// wrapper leaves the sheet.
+    fn RulesReplaced(&self, sheet: StyleSheetRef);
     /// ToV8 of a FontFace: its one wrapper, which keeps the face alive.
     fn FontFace(&self, face: &Rc<dom::font_loading::FontFace>) -> HostObjectRef;
     /// V8FontFace::ToWrappable: the FontFace of wrapper `wrapper`, if it is
@@ -123,19 +148,65 @@ pub enum CSSOperation {
 
 /// Whether `receiver` implements the generated interface `interface`.
 pub fn Implements(interface: &str, receiver: &CSSReceiver) -> bool {
+    if let CSSReceiver::Rule { kind, .. } = receiver {
+        // The rule class's interface and its ancestors (css_rule.idl,
+        // css_grouping_rule.idl, css_condition_rule.idl).
+        return interface == "CSSRule"
+            || interface == kind.InterfaceName()
+            || (interface == "CSSGroupingRule" && kind.IsGrouping())
+            || (interface == "CSSConditionRule" && kind.IsCondition());
+    }
     matches!(
         (interface, receiver),
         (
             "CSSStyleDeclaration",
-            CSSReceiver::InlineStyle { .. } | CSSReceiver::ComputedStyle { .. }
+            CSSReceiver::InlineStyle { .. } | CSSReceiver::ComputedStyle { .. } | CSSReceiver::RuleStyle(..)
         ) | ("CSSStyleSheet" | "StyleSheet", CSSReceiver::StyleSheet(_))
             | ("CSSStyleSheet", CSSReceiver::StyleSheetConstructor { .. })
-            | ("CSSRuleList", CSSReceiver::RuleList(_))
-            | ("CSSRule" | "CSSStyleRule", CSSReceiver::Rule(..))
+            | ("CSSRuleList", CSSReceiver::RuleList(..))
+            | ("MediaList", CSSReceiver::MediaList(..))
             | ("FontFaceSet", CSSReceiver::FontFaceSet { .. })
             | ("StyleSheetList", CSSReceiver::StyleSheetList { .. })
             | ("FontFace", CSSReceiver::FontFace { .. } | CSSReceiver::FontFaceConstructor)
     )
+}
+
+/// Dispatch `member` of the CSSRule interface `interface` on the rule
+/// wrapper's binding.
+fn DispatchRule(
+    interface: &str,
+    binding: &mut crate::style_sheet::CSSRuleBinding<'_, '_>,
+    operation: IDLOperation,
+    member: &str,
+    arguments: &[HostValue],
+) -> Option<HostResult> {
+    use crate::idl;
+    match interface {
+        "CSSRule" => idl::DispatchCSSRule(binding, operation, member, arguments),
+        "CSSGroupingRule" => idl::DispatchCSSGroupingRule(binding, operation, member, arguments),
+        "CSSConditionRule" => idl::DispatchCSSConditionRule(binding, operation, member, arguments),
+        "CSSStyleRule" => idl::DispatchCSSStyleRule(binding, operation, member, arguments),
+        "CSSMediaRule" => idl::DispatchCSSMediaRule(binding, operation, member, arguments),
+        "CSSContainerRule" => idl::DispatchCSSContainerRule(binding, operation, member, arguments),
+        "CSSImportRule" => idl::DispatchCSSImportRule(binding, operation, member, arguments),
+        "CSSKeyframesRule" => idl::DispatchCSSKeyframesRule(binding, operation, member, arguments),
+        "CSSKeyframeRule" => idl::DispatchCSSKeyframeRule(binding, operation, member, arguments),
+        "CSSNamespaceRule" => idl::DispatchCSSNamespaceRule(binding, operation, member, arguments),
+        "CSSPageRule" => idl::DispatchCSSPageRule(binding, operation, member, arguments),
+        "CSSMarginRule" => idl::DispatchCSSMarginRule(binding, operation, member, arguments),
+        "CSSLayerBlockRule" => {
+            idl::DispatchCSSLayerBlockRule(binding, operation, member, arguments)
+        }
+        "CSSLayerStatementRule" => {
+            idl::DispatchCSSLayerStatementRule(binding, operation, member, arguments)
+        }
+        "CSSPropertyRule" => idl::DispatchCSSPropertyRule(binding, operation, member, arguments),
+        "CSSScopeRule" => idl::DispatchCSSScopeRule(binding, operation, member, arguments),
+        // CSSSupportsRule, CSSStartingStyleRule, CSSFontFaceRule and
+        // CSSNestedDeclarations bind no native member (`style` is a host
+        // member the facade prepares).
+        _ => None,
+    }
 }
 
 /// Dispatch `member` of the generated interface `interface` on `receiver`,
@@ -200,27 +271,41 @@ pub fn Dispatch(
             crate::idl::DispatchStyleSheet(&mut binding, operation, member, arguments)
                 .map(CSSOperation::Done)
         }
-        ("CSSRuleList", CSSReceiver::RuleList(sheet)) => {
-            let mut binding = crate::style_sheet::CSSRuleListBinding { services, sheet };
+        ("CSSRuleList", CSSReceiver::RuleList(sheet, parent)) => {
+            let mut binding = crate::style_sheet::CSSRuleListBinding {
+                services,
+                sheet,
+                parent,
+            };
             crate::idl::DispatchCSSRuleList(&mut binding, operation, member, arguments)
                 .map(CSSOperation::Done)
         }
-        ("CSSRule", CSSReceiver::Rule(sheet, index)) => {
+        (interface, CSSReceiver::Rule { sheet, path, kind }) => {
             let mut binding = crate::style_sheet::CSSRuleBinding {
                 services,
                 sheet,
-                index,
+                path,
+                kind,
             };
-            crate::idl::DispatchCSSRule(&mut binding, operation, member, arguments)
+            DispatchRule(interface, &mut binding, operation, member, arguments)
                 .map(CSSOperation::Done)
         }
-        ("CSSStyleRule", CSSReceiver::Rule(sheet, index)) => {
-            let mut binding = crate::style_sheet::CSSRuleBinding {
+        ("MediaList", CSSReceiver::MediaList(sheet, rule)) => {
+            let mut binding = crate::style_sheet::MediaListBinding {
                 services,
                 sheet,
-                index,
+                rule,
             };
-            crate::idl::DispatchCSSStyleRule(&mut binding, operation, member, arguments)
+            crate::idl::DispatchMediaList(&mut binding, operation, member, arguments)
+                .map(CSSOperation::Done)
+        }
+        ("CSSStyleDeclaration", CSSReceiver::RuleStyle(sheet, rule)) => {
+            let mut binding = crate::style_sheet::RuleStyleDeclarationBinding {
+                services,
+                sheet,
+                rule,
+            };
+            crate::idl::DispatchCSSStyleDeclaration(&mut binding, operation, member, arguments)
                 .map(CSSOperation::Done)
         }
         ("FontFaceSet", CSSReceiver::FontFaceSet { document }) => {

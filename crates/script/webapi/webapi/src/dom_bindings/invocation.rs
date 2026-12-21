@@ -376,6 +376,25 @@ impl DOMJavaScriptBindings {
         // answers and whose promise is ToResolvedPromise in the realm.
         // FontFace.loaded / load() and FontFaceSet.load (host members whose
         // promises the CSS area settles when the faces finish loading).
+        // The `style` host member of the CSSRule interfaces with a
+        // declaration (CSSStyleRule::style, CSSFontFaceRule::style,
+        // CSSKeyframeRule::style, CSSPageRule::style, CSSMarginRule::style,
+        // CSSNestedDeclarations::style): the rule's
+        // StyleRuleCSSStyleDeclaration with its named-property interceptor.
+        if let Some(webapi_bindings::wrapper_store::GeneratedCall::Getter {
+            receiver,
+            interface:
+                "CSSStyleRule" | "CSSFontFaceRule" | "CSSKeyframeRule" | "CSSPageRule"
+                | "CSSMarginRule" | "CSSNestedDeclarations",
+            member: "style",
+        }) = webapi_bindings::wrapper_store::GeneratedCall::Read(call)
+        {
+            if let Some(continuation) =
+                self.LocalHostObject(receiver).and_then(|id| self.PrepareRuleStyle(id))
+            {
+                return Some(continuation);
+            }
+        }
         match webapi_bindings::wrapper_store::GeneratedCall::Read(call) {
             Some(webapi_bindings::wrapper_store::GeneratedCall::Getter {
                 receiver,

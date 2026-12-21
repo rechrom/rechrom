@@ -20,19 +20,23 @@
 
 // Rechrom: copied from Chromium third_party/blink/renderer/
 // core/css/css_style_rule.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
-// Only the members Rechrom binds are kept (webapi_css build.rs); the
-// file's other members are not exposed yet.
-// webidl_codegen adaptations: the parent is CSSRule (Rechrom's CSSOM
-// projection has no CSSGroupingRule), and selectorText is readonly (the
-// projected rule's selector is not mutable from script yet: setSelectorText
-// needs a CSSOM selector reparse and style invalidation). The original
-// line:
-//   [SetterCallWith=ExecutionContext] attribute DOMString selectorText;
+// webidl_codegen adaptation: styleMap (CSS Typed OM StylePropertyMap) is
+// not exposed yet; the original line:
+//   [SameObject, MeasureAs=CSSTypedOMStylePropertyMap] readonly attribute StylePropertyMap styleMap;
+// The other members are bound over the sheet's StyleRule (webapi_css
+// style_sheet.rs CSSRuleBinding, style::cssom_rules); style is a host
+// member the facade prepares with its named-property interceptor.
 
 // https://drafts.csswg.org/cssom/#the-cssstylerule-interface
 
 [
     Exposed=Window
 ] interface CSSStyleRule : CSSRule {
-    readonly attribute DOMString selectorText;
+    [SetterCallWith=ExecutionContext] attribute DOMString selectorText;
+    [SameObject, PutForwards=cssText] readonly attribute CSSStyleDeclaration style;
+
+    // https://drafts.csswg.org/css-nesting-1/#cssom-style
+    [SameObject] readonly attribute CSSRuleList cssRules;
+    [RaisesException, CallWith=ExecutionContext] unsigned long insertRule(DOMString rule, optional unsigned long index = 0);
+    [RaisesException] void deleteRule(unsigned long index);
 };

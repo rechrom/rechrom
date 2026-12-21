@@ -153,6 +153,9 @@ pub mod form_control_color;
 pub mod vtt_style;
 
 pub use style_sheets::cssom_execution_context;
+/// The CSSOM rule tree over a sheet's StyleSheetContents (CSSRule and its
+/// subclasses, MediaList, rule mutation): a CSSOM topic for `webapi_css`.
+pub use style_sheets::cssom_rules;
 pub use cssom_execution_context::{DocumentCSSOMContext, DocumentCSSOMSource};
 pub use style_parser::execution_context::{
     CSSReferrerPolicy, DOMWrapperWorld,

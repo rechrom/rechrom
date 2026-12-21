@@ -525,7 +525,17 @@ impl<'a> CSSParserImpl<'a> {
                     Some(rule.as_ref()),
                     &mut seen_import_or_namespace_rule,
                 );
+                // Rechrom: the accepted rule's source extent, for CSSOM rule
+                // mutation over the immutable sheet owner (SourceRuleExtent).
+                // StyleSheetContents keeps no @charset rule.
+                let keeps_rule = !rule.IsCharsetRule();
                 callback(self, rule, offset);
+                if keeps_rule {
+                    let end = stream.Offset();
+                    if let Some(observer) = &mut self.observer_ {
+                        observer.ObserveRuleExtent(offset, end);
+                    }
+                }
             }
             debug_assert!(stream.Offset() > offset);
         }
@@ -1465,6 +1475,7 @@ impl CSSParserImpl<'_> {
                     continue;
                 }
                 kAtKeywordToken => {
+                    let child_start = stream.LookAheadOffset();
                     let token = stream.ConsumeIncludingWhitespace();
                     let id = CssAtRuleID(&token.Value(), CSSParserImpl::AtRuleFeatures());
                     let mut ignored = false;
@@ -1487,6 +1498,12 @@ impl CSSParserImpl<'_> {
                         );
                         declarations_start = Some(self.parsed_properties_.len());
                         children.push(child);
+                        // Rechrom: the child rule's source extent
+                        // (SourceObserver::ObserveRuleExtent).
+                        let child_end = stream.Offset();
+                        if let Some(observer) = &mut self.observer_ {
+                            observer.ObserveRuleExtent(child_start, child_end);
+                        }
                     }
                     continue;
                 }
@@ -1521,6 +1538,8 @@ impl CSSParserImpl<'_> {
                 nesting,
                 CSSNestingType::kNone | CSSNestingType::kFunction | CSSNestingType::kMixin
             ) {
+                stream.EnsureLookAhead();
+                let child_start = stream.LookAheadOffset();
                 let mut invalid = false;
                 let child = self.ConsumeNestedRule(
                     None,
@@ -1541,6 +1560,12 @@ impl CSSParserImpl<'_> {
                         );
                         declarations_start = Some(self.parsed_properties_.len());
                         children.push(child);
+                        // Rechrom: the child rule's source extent
+                        // (SourceObserver::ObserveRuleExtent).
+                        let child_end = stream.Offset();
+                        if let Some(observer) = &mut self.observer_ {
+                            observer.ObserveRuleExtent(child_start, child_end);
+                        }
                     }
                     continue;
                 } else if invalid {

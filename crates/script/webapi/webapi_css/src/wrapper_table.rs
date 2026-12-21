@@ -11,12 +11,13 @@
 //! facade's collection / native-object id space.
 
 use crate::bindings::{CSSReceiver, CSSWrappers};
-use crate::style_sheet::StyleSheetRef;
+use crate::style_sheet::{RulePath, StyleSheetRef};
 use dom::font_loading::FontFace as DOMFontFace;
 use javascript::javascript_runtime::{HostObjectRef, HostValue};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use style::cssom_rules::CSSOMRuleKind;
 
 /// The native object a CSS wrapper id names. Elements are named by their
 /// wrapper id and resolved to an arena index on each call.
@@ -28,8 +29,15 @@ pub enum CSSWrapperKey {
     /// element_ and pseudo_element_specifier_).
     ComputedStyle(u64, crate::computed_style::ComputedStylePseudo),
     StyleSheet(StyleSheetRef),
-    RuleList(StyleSheetRef),
-    Rule(StyleSheetRef, usize),
+    /// The CSSRuleList of the sheet (root path) or of the rule at the path.
+    RuleList(StyleSheetRef, RulePath),
+    /// The CSSRule at the path, of the rule class its wrapper was created
+    /// for.
+    Rule(StyleSheetRef, RulePath, CSSOMRuleKind),
+    /// The MediaList of the rule at the path.
+    MediaList(StyleSheetRef, RulePath),
+    /// The CSSStyleDeclaration of the rule at the path.
+    RuleStyle(StyleSheetRef, RulePath),
     /// `document.fonts` of the Document wrapper id.
     FontFaceSet(u64),
     /// `styleSheets` of the Document or ShadowRoot wrapper id ([SameObject]
@@ -90,8 +98,10 @@ impl CSSWrapperTable {
             CSSWrapperKey::ComputedStyle(element_id, pseudo) => node(element_id)
                 .map(|element| CSSReceiver::ComputedStyle { element, pseudo }),
             CSSWrapperKey::StyleSheet(sheet) => Some(CSSReceiver::StyleSheet(sheet)),
-            CSSWrapperKey::RuleList(sheet) => Some(CSSReceiver::RuleList(sheet)),
-            CSSWrapperKey::Rule(sheet, index) => Some(CSSReceiver::Rule(sheet, index)),
+            CSSWrapperKey::RuleList(sheet, parent) => Some(CSSReceiver::RuleList(sheet, parent)),
+            CSSWrapperKey::Rule(sheet, path, kind) => Some(CSSReceiver::Rule { sheet, path, kind }),
+            CSSWrapperKey::MediaList(sheet, rule) => Some(CSSReceiver::MediaList(sheet, rule)),
+            CSSWrapperKey::RuleStyle(sheet, rule) => Some(CSSReceiver::RuleStyle(sheet, rule)),
             CSSWrapperKey::FontFaceSet(document) => {
                 node(document).map(|document| CSSReceiver::FontFaceSet { document })
             }
@@ -126,26 +136,112 @@ impl CSSWrapperTable {
     /// wrapper exists).
     pub fn InterfaceName(&self, id: u64) -> Option<&'static str> {
         Some(match self.Key(id)? {
-            CSSWrapperKey::InlineStyle(_) | CSSWrapperKey::ComputedStyle(..) => {
-                "CSSStyleDeclaration"
-            }
+            CSSWrapperKey::InlineStyle(_)
+            | CSSWrapperKey::ComputedStyle(..)
+            | CSSWrapperKey::RuleStyle(..) => "CSSStyleDeclaration",
             CSSWrapperKey::StyleSheet(_) => "CSSStyleSheet",
-            CSSWrapperKey::RuleList(_) => "CSSRuleList",
-            // The projected CSSOM exposes style rules only.
-            CSSWrapperKey::Rule(..) => "CSSStyleRule",
+            CSSWrapperKey::RuleList(..) => "CSSRuleList",
+            // StyleRuleBase::CreateCSSOMWrapper: the rule class's interface.
+            CSSWrapperKey::Rule(_, _, kind) => kind.InterfaceName(),
+            CSSWrapperKey::MediaList(..) => "MediaList",
             CSSWrapperKey::FontFaceSet(_) => "FontFaceSet",
             CSSWrapperKey::StyleSheetList(_) => "StyleSheetList",
             CSSWrapperKey::FontFace(_) => "FontFace",
         })
     }
 
-    /// Every CSS wrapper but CSSRuleList and StyleSheetList (whose indexed
-    /// getters need the host property path) resolves its members on its
-    /// prototype.
+    /// Every CSS wrapper but CSSRuleList, MediaList and StyleSheetList
+    /// (whose indexed getters need the host property path) resolves its
+    /// members on its prototype.
     pub fn UsesOrdinaryProperties(&self, id: u64) -> bool {
         self.Key(id).is_some_and(|key| {
-            !matches!(key, CSSWrapperKey::RuleList(_) | CSSWrapperKey::StyleSheetList(_))
+            !matches!(
+                key,
+                CSSWrapperKey::RuleList(..)
+                    | CSSWrapperKey::MediaList(..)
+                    | CSSWrapperKey::StyleSheetList(_)
+            )
         })
+    }
+
+    /// Rebind every wrapper key of `sheet` whose rule path `map` changes:
+    /// `Some(path)` moves the key, `None` unbinds it (the wrapper then names
+    /// no rule of the sheet).
+    fn RemapRulePaths(&mut self, sheet: StyleSheetRef, map: impl Fn(RulePath) -> Option<Option<RulePath>>) {
+        let changes: Vec<(CSSWrapperKey, u64, Option<CSSWrapperKey>)> = self
+            .ids
+            .iter()
+            .filter_map(|(key, id)| {
+                let (key_sheet, path) = key.RulePath()?;
+                if key_sheet != sheet {
+                    return None;
+                }
+                let moved = map(path)?;
+                Some((*key, *id, moved.map(|path| key.WithRulePath(path))))
+            })
+            .collect();
+        for (old, id, new) in &changes {
+            self.ids.remove(old);
+            self.keys.remove(id);
+            if new.is_none() {
+                self.interceptors.remove(id);
+            }
+        }
+        for (_, id, new) in changes {
+            if let Some(new) = new {
+                self.keys.insert(id, new);
+                self.ids.insert(new, id);
+            }
+        }
+    }
+
+    /// CSSStyleSheet::insertRule / CSSGroupingRule::insertRule /
+    /// deleteRule's child_rule_cssom_wrappers_ update: the wrappers of the
+    /// rules after `index` in the list at `parent` (and everything below
+    /// them) move with their rules; a deleted rule's wrappers leave.
+    pub fn RulesMoved(&mut self, sheet: StyleSheetRef, parent: RulePath, index: usize, inserted: bool) {
+        let depth = parent.Len();
+        self.RemapRulePaths(sheet, |path| {
+            if !path.IsBelow(&parent) {
+                return None;
+            }
+            let at = path.Indices()[depth] as usize;
+            if inserted {
+                (at >= index).then(|| Some(path.WithIndexAt(depth, at as u32 + 1)))
+            } else if at == index {
+                Some(None)
+            } else {
+                (at > index).then(|| Some(path.WithIndexAt(depth, at as u32 - 1)))
+            }
+        });
+    }
+
+    /// CSSStyleSheet::SetText: every rule wrapper of the sheet leaves it.
+    pub fn RulesReplaced(&mut self, sheet: StyleSheetRef) {
+        self.RemapRulePaths(sheet, |path| (!path.IsRoot()).then_some(None));
+    }
+}
+
+impl CSSWrapperKey {
+    /// The sheet and rule path a rule-bearing key names.
+    fn RulePath(&self) -> Option<(StyleSheetRef, RulePath)> {
+        match *self {
+            Self::RuleList(sheet, path)
+            | Self::Rule(sheet, path, _)
+            | Self::MediaList(sheet, path)
+            | Self::RuleStyle(sheet, path) => Some((sheet, path)),
+            _ => None,
+        }
+    }
+
+    fn WithRulePath(&self, path: RulePath) -> Self {
+        match *self {
+            Self::RuleList(sheet, _) => Self::RuleList(sheet, path),
+            Self::Rule(sheet, _, kind) => Self::Rule(sheet, path, kind),
+            Self::MediaList(sheet, _) => Self::MediaList(sheet, path),
+            Self::RuleStyle(sheet, _) => Self::RuleStyle(sheet, path),
+            key => key,
+        }
     }
 }
 
@@ -201,15 +297,26 @@ impl CSSWrappers for CSSWrapperIds<'_> {
             id: self.Id(CSSWrapperKey::StyleSheet(sheet)),
         }
     }
-    fn RuleList(&self, sheet: StyleSheetRef) -> HostObjectRef {
+    fn RuleList(&self, sheet: StyleSheetRef, parent: RulePath) -> HostObjectRef {
         HostObjectRef {
-            id: self.Id(CSSWrapperKey::RuleList(sheet)),
+            id: self.Id(CSSWrapperKey::RuleList(sheet, parent)),
         }
     }
-    fn Rule(&self, sheet: StyleSheetRef, index: usize) -> HostObjectRef {
+    fn Rule(&self, sheet: StyleSheetRef, path: RulePath, kind: CSSOMRuleKind) -> HostObjectRef {
         HostObjectRef {
-            id: self.Id(CSSWrapperKey::Rule(sheet, index)),
+            id: self.Id(CSSWrapperKey::Rule(sheet, path, kind)),
         }
+    }
+    fn MediaList(&self, sheet: StyleSheetRef, rule: RulePath) -> HostObjectRef {
+        HostObjectRef {
+            id: self.Id(CSSWrapperKey::MediaList(sheet, rule)),
+        }
+    }
+    fn RulesMoved(&self, sheet: StyleSheetRef, parent: RulePath, index: usize, inserted: bool) {
+        self.table.borrow_mut().RulesMoved(sheet, parent, index, inserted);
+    }
+    fn RulesReplaced(&self, sheet: StyleSheetRef) {
+        self.table.borrow_mut().RulesReplaced(sheet);
     }
 }
 
