@@ -22,7 +22,34 @@
 (function installWebAudio(global, native) {
   'use strict';
   if (typeof native !== 'function') return;
-  const DOMExceptionClass = global.DOMException;
+  // The exceptions these bindings and the engine raise (Blink's
+  // ExceptionState), as opposed to an author exception thrown while an
+  // argument converts, which propagates unchanged. Every `new TypeError`,
+  // `new RangeError` and `new DOMExceptionClass` below creates one.
+  const NativeDOMException = global.DOMException;
+  // The realm's intrinsics (the names are shadowed below).
+  const NativeTypeError = globalThis.TypeError;
+  const NativeRangeError = globalThis.RangeError;
+  const ownErrors = new WeakSet();
+  const markOwn = (error) => { ownErrors.add(error); return error; };
+  const DOMExceptionClass = function DOMException(message, name) {
+    return markOwn(new NativeDOMException(message, name));
+  };
+  const TypeError = function TypeError(message) { return markOwn(new NativeTypeError(message)); };
+  const RangeError = function RangeError(message) { return markOwn(new NativeRangeError(message)); };
+  // ExceptionState's context prefix ("Failed to construct 'I': ", "Failed
+  // to execute 'op' on 'I': ", "Failed to set the 'a' property on 'I': ",
+  // "Failed to read the 'a' property from 'I': "), added once, by the
+  // outermost binding the exception leaves.
+  const withContext = (error, prefix) => {
+    if (!ownErrors.has(error) || typeof error.message !== 'string' || error.message.startsWith('Failed to ')) {
+      return error;
+    }
+    const message = prefix + error.message;
+    if (error instanceof NativeTypeError) return markOwn(new NativeTypeError(message));
+    if (error instanceof NativeRangeError) return markOwn(new NativeRangeError(message));
+    return markOwn(new NativeDOMException(message, error.name));
+  };
   const EventTargetClass = global.EventTarget;
   const EventClass = global.Event;
   if (typeof EventTargetClass !== 'function' || typeof EventClass !== 'function') return;
@@ -625,7 +652,9 @@
         call('startRendering', record.id, id);
       } catch (error) {
         pending.delete(id);
-        return PromiseClass.reject(error);
+        // The operation's ExceptionState: the binding rejects the promise
+        // with the prefixed exception.
+        throw error;
       }
       return promise;
     }
@@ -1301,5 +1330,102 @@
     MediaStreamAudioSourceNode, MediaStreamAudioDestinationNode, MediaStreamTrackAudioSourceNode,
     AudioWorkletNode,
   };
-  for (const name of Object.keys(exposed)) define(global, name, exposed[name]);
+  // Every interface member raises through its ExceptionState context: an
+  // operation's own exceptions read "Failed to execute 'op' on 'I': ...",
+  // attribute getters and setters "Failed to read / set the 'a' property",
+  // constructors "Failed to construct 'I': ...". A promise-returning
+  // operation rejects with the prefixed exception instead of throwing
+  // (rejections its resolver makes later stay unprefixed, as Blink's).
+  const PROMISE_OPERATIONS = new Set([
+    'resume', 'suspend', 'close', 'startRendering', 'decodeAudioData', 'setSinkId', 'addModule',
+  ]);
+  const named = (fn, name, length) => {
+    Object.defineProperty(fn, 'name', { value: name, configurable: true });
+    Object.defineProperty(fn, 'length', { value: length, configurable: true });
+    return fn;
+  };
+  const wrapMembers = (cls, interfaceName) => {
+    const prototype = cls.prototype;
+    for (const key of Object.getOwnPropertyNames(prototype)) {
+      if (key === 'constructor') continue;
+      const descriptor = Object.getOwnPropertyDescriptor(prototype, key);
+      if (typeof descriptor.value === 'function') {
+        const original = descriptor.value;
+        const prefix = `Failed to execute '${key}' on '${interfaceName}': `;
+        const returnsPromise = PROMISE_OPERATIONS.has(key);
+        const wrapped = {
+          [key](...args) {
+            try {
+              return Reflect.apply(original, this, args);
+            } catch (error) {
+              const raised = withContext(error, prefix);
+              if (returnsPromise) return PromiseClass.reject(raised);
+              throw raised;
+            }
+          },
+        }[key];
+        descriptor.value = named(wrapped, key, original.length);
+      } else {
+        if (typeof descriptor.get === 'function') {
+          const getter = descriptor.get;
+          const prefix = `Failed to read the '${key}' property from '${interfaceName}': `;
+          descriptor.get = named(function () {
+            try {
+              return Reflect.apply(getter, this, []);
+            } catch (error) {
+              throw withContext(error, prefix);
+            }
+          }, `get ${key}`, 0);
+        }
+        if (typeof descriptor.set === 'function') {
+          const setter = descriptor.set;
+          const prefix = `Failed to set the '${key}' property on '${interfaceName}': `;
+          descriptor.set = named(function (value) {
+            try {
+              Reflect.apply(setter, this, [value]);
+            } catch (error) {
+              throw withContext(error, prefix);
+            }
+          }, `set ${key}`, 1);
+        }
+      }
+      Object.defineProperty(prototype, key, descriptor);
+    }
+  };
+  // The interface objects: a constructor's exceptions take the prefix of
+  // the interface `new` named (a parent interface's construct step, reached
+  // through super(), leaves its exceptions to the outermost one).
+  const interfaceObjects = new Map();
+  const outerInterfaces = new Set();
+  for (const name of Object.keys(exposed)) {
+    const cls = exposed[name];
+    wrapMembers(cls, name);
+    const prefix = `Failed to construct '${name}': `;
+    const interfaceObject = new Proxy(cls, {
+      construct(target, args, newTarget) {
+        try {
+          return Reflect.construct(target, args, newTarget);
+        } catch (error) {
+          if (newTarget !== interfaceObject && outerInterfaces.has(newTarget)) throw error;
+          throw withContext(error, prefix);
+        }
+      },
+    });
+    interfaceObjects.set(cls, interfaceObject);
+    outerInterfaces.add(interfaceObject);
+    // The create* operations construct the class itself; their own
+    // operation context applies.
+    outerInterfaces.add(cls);
+  }
+  for (const [cls, interfaceObject] of interfaceObjects) {
+    // The interface object is the prototype's constructor, and a derived
+    // interface object inherits from its parent's (super() goes through
+    // the parent's construct step).
+    Object.defineProperty(cls.prototype, 'constructor', {
+      value: interfaceObject, writable: true, configurable: true, enumerable: false,
+    });
+    const parent = interfaceObjects.get(Object.getPrototypeOf(cls));
+    if (parent) Object.setPrototypeOf(cls, parent);
+  }
+  for (const name of Object.keys(exposed)) define(global, name, interfaceObjects.get(exposed[name]));
 })
