@@ -51,6 +51,11 @@ pub enum InteractionEffect {
         target_node_id: u64,
     },
     SignalCloseWatchers,
+    /// LayoutShiftTracker::NotifyInput released the pointerdown buffering
+    /// (layout_shift_tracker.cc:752-758): the frame reports the layout shift
+    /// score deltas its geometry half buffered while the pointer was down
+    /// (ReportShift).
+    ReportBufferedLayoutShift,
     NotifyHistoryUserActivation(interaction_input::base::time::time::TimeTicks),
     ConsumeHistoryUserActivation,
     CaptureMouseEventsToWidget(bool),

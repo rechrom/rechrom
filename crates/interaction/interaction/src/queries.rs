@@ -39,6 +39,10 @@ pub struct LayoutShiftInputState {
     pub most_recent_input_timestamp: Option<interaction_input::base::time::time::TimeTicks>,
     /// `observed_input_or_scroll_`: an excluding input was observed.
     pub observed_input_or_scroll: bool,
+    /// `pointerdown_pending_data_`'s pointer and mouse button counts: a
+    /// non-hovering pointer or a mouse button is down, so PrePaint's score
+    /// deltas are buffered (layout_shift_tracker.cc:572-578).
+    pub is_buffering_pointerdown: bool,
 }
 
 impl<'q, 'a> InteractionQuery<'q, 'a> {
@@ -56,6 +60,7 @@ impl<'q, 'a> InteractionQuery<'q, 'a> {
                 .InputTimestampInitialized()
                 .then(|| tracker.MostRecentInputTimestamp()),
             observed_input_or_scroll: tracker.ObservedInputOrScroll(),
+            is_buffering_pointerdown: tracker.IsBufferingPointerdown(),
         })
     }
     /// The Document's user interaction state (focused, hovered and active

@@ -1069,15 +1069,25 @@ pub struct PrePaintTreeWalk {
     /// Walk-scoped: objects the walk must build although nothing dirtied
     /// them (deferred transform updates the direct path could not apply).
     must_build_clients: HashSet<u64>,
-    /// LocalFrameView::GetLayoutShiftTracker()'s geometry half
-    /// (layout_shift_tracker), the layout shift root's transform (the
-    /// LayoutView's LocalBorderBoxProperties, layout_shift_tracker.cc:300-301)
-    /// and, for the objects on the walk's stack, their LocalBorderBox
-    /// transform and paint offset delta (PaintInvalidatorContext's
-    /// parent_context for the local movement check).
-    layout_shift: crate::layout_shift_tracker::LayoutShiftTracker,
-    layout_shift_root_transform: Option<Arc<TransformPaintPropertyNode>>,
-    layout_shift_parents: Vec<(usize, (f64, f64))>,
+    /// The local root LocalFrameView's GetLayoutShiftTracker() geometry half
+    /// (layout_shift_tracker) and its layout shift root (the LayoutView's
+    /// LocalBorderBoxProperties, layout_shift_tracker.cc:294-297).
+    layout_shift: crate::layout_shift_tracker::LayoutShiftFrame,
+    /// Each embedded child LocalFrameView's tracker, by its owner's
+    /// DisplayItemClient.
+    layout_shift_subframes: HashMap<u64, crate::layout_shift_tracker::LayoutShiftFrame>,
+    /// Walk-scoped: the owner clients of the embedded frames the walk is
+    /// inside, innermost last (empty in the local root's document).
+    layout_shift_frame_stack: Vec<u64>,
+    /// Walk-scoped: the layout shift context of each object on the walk's
+    /// stack (PaintInvalidatorContext's parent_context and the tree
+    /// builder's layout shift root deltas its children inherit).
+    layout_shift_parents: Vec<crate::layout_shift_tracker::LayoutShiftContext>,
+    /// Blink's device scale factor over Rechrom's DIPs for this walk.
+    layout_shift_device_scale: f64,
+    /// NotifyPrePaintFinished's reports of the walks since the paint engine
+    /// last took them, one per frame and walk.
+    layout_shift_reports: Vec<crate::layout_shift_tracker::LayoutShiftReport>,
 }
 
 impl Default for PrePaintTreeWalk {
@@ -1138,8 +1148,11 @@ impl Default for PrePaintTreeWalk {
             root_context_changed: true,
             must_build_clients: HashSet::new(),
             layout_shift: Default::default(),
-            layout_shift_root_transform: None,
+            layout_shift_subframes: HashMap::new(),
+            layout_shift_frame_stack: Vec::new(),
             layout_shift_parents: Vec::new(),
+            layout_shift_device_scale: 1.0,
+            layout_shift_reports: Vec::new(),
         }
     }
 }
@@ -1156,6 +1169,38 @@ fn ClipChainRectIn(
         let mut result: Option<PaintRect> = None;
         let mut current = clip;
         while let Some(parent) = current.Parent(access) {
+            let state = current.state(access);
+            if let Some(mapped) = state.rect.and_then(|rect| {
+                paint_artifact::geometry_mapper::SourceToDestinationRect(
+                    &state.local_transform_space,
+                    transform,
+                    rect,
+                )
+            }) {
+                result = Some(result.map_or(mapped, |clip| Intersect(clip, &mapped)));
+            }
+            current = parent;
+        }
+        result
+    })
+}
+
+/// GeometryMapper::LocalToAncestorClipRect(local, ancestor)'s rect: the
+/// clips of `clip`'s chain below `ancestor` (or below the root sentinel when
+/// `ancestor` is not on the chain), each mapped into `transform`'s space;
+/// None when none of them has a rect.
+fn ClipChainRectInUntil(
+    clip: &Arc<ClipPaintPropertyNode>,
+    ancestor: Option<&Arc<ClipPaintPropertyNode>>,
+    transform: &TransformPaintPropertyNode,
+) -> Option<PaintRect> {
+    paint_artifact::property_cell::with_access(|access| {
+        let mut result: Option<PaintRect> = None;
+        let mut current = clip;
+        while let Some(parent) = current.Parent(access) {
+            if ancestor.is_some_and(|ancestor| Arc::ptr_eq(ancestor, current)) {
+                break;
+            }
             let state = current.state(access);
             if let Some(mapped) = state.rect.and_then(|rect| {
                 paint_artifact::geometry_mapper::SourceToDestinationRect(
@@ -4191,10 +4236,19 @@ struct PreviousVisit {
     /// The roles of its ObjectPaintProperties slots.
     roles: Vec<PaintPropertyRole>,
     gap_rules: Option<Arc<layout::result::GapRulePaintData>>,
+    /// The values of its property nodes the layout shift root deltas read,
+    /// before this visit's build updates the live nodes in place
+    /// (PaintPropertyTreeBuilder::InitPaintProperties, `was_layout_shift_root`,
+    /// `old_scroll_offset`).
+    layout_shift_values: crate::layout_shift_tracker::LayoutShiftPropertyValues,
 }
 
 impl PreviousVisit {
-    fn Of(data: &PrePaintFragmentData, parent_contents_cull: Option<Option<PaintRect>>) -> Self {
+    fn Of(
+        data: &PrePaintFragmentData,
+        parent_contents_cull: Option<Option<PaintRect>>,
+        object: Option<&LayoutObject>,
+    ) -> Self {
         let record = *data.WalkRecord();
         let (self_cull_rect, contents_cull_rect) = StoredCullRects(data, parent_contents_cull);
         let properties = data.PaintProperties();
@@ -4219,6 +4273,9 @@ impl PreviousVisit {
                     .collect()
             }),
             gap_rules: data.PreviousGapRules().cloned(),
+            layout_shift_values: crate::layout_shift_tracker::LayoutShiftPropertyValues::Of(
+                object, properties,
+            ),
         }
     }
 }
@@ -5076,7 +5133,9 @@ impl PrePaintTreeWalk {
         let previous = cursor
             .PrePaintData::<PrePaintFragmentData>()
             .filter(|data| data.WasWalked())
-            .map(|data| PreviousVisit::Of(data, ctx.old_parent_contents_cull));
+            .map(|data| {
+                PreviousVisit::Of(data, ctx.old_parent_contents_cull, fragment.GetLayoutObject())
+            });
         let old_paint_offset = previous.as_ref().map(|previous| previous.paint_offset);
         let old_self_cull_rect = previous.as_ref().map(|previous| previous.self_cull_rect);
         let old_contents_cull_rect = previous.as_ref().map(|previous| previous.contents_cull_rect);
@@ -5282,14 +5341,29 @@ impl PrePaintTreeWalk {
         );
         // PaintInvalidator::UpdateLayoutShiftTracking (paint_invalidator.cc),
         // before the invalidators save the box's previous geometry.
-        let layout_shift_context = self.UpdateLayoutShiftTracking(
-            &fragment,
-            &node.properties.nodes,
-            old_paint_offset,
-            new_paint_offset,
-            should_run_invalidation,
-            inherited.root,
-        );
+        let layout_shift_context = {
+            let new_values = crate::layout_shift_tracker::LayoutShiftPropertyValues::Of(
+                fragment.GetLayoutObject(),
+                cursor
+                    .PrePaintData::<PrePaintFragmentData>()
+                    .and_then(|data| data.PaintProperties()),
+            );
+            let children_paint_offset = node.cache.as_ref().unwrap().children.paint_offset;
+            self.UpdateLayoutShiftTracking(
+                &fragment,
+                &node.properties.nodes,
+                old_paint_offset,
+                new_paint_offset,
+                children_paint_offset,
+                previous
+                    .as_ref()
+                    .map(|previous| previous.layout_shift_values)
+                    .unwrap_or_default(),
+                new_values,
+                should_run_invalidation,
+                inherited.root,
+            )
+        };
         // The invalidators read the previous box geometry from the source
         // LayoutBox (PreviousBoxGeometry); no previous fragment is retained.
         let mut table_cell_geometry_changed = fragment.GetLayoutObject().is_some_and(LayoutObject::IsTableCell)
@@ -5457,98 +5531,410 @@ impl PrePaintTreeWalk {
         result
     }
 
-    /// PaintInvalidator::UpdateLayoutShiftTracking (paint_invalidator.cc)
-    /// and LayoutShiftTracker::NeedsToTrack / NotifyBoxPrePaint /
-    /// ObjectShifted's mapping into the root (layout_shift_tracker.cc:
-    /// 164-327, 438-453) for a visited box: its previous visual overflow
-    /// rect at its previous paint offset and its current one at its current
-    /// offset, both LOCAL to its LocalBorderBox transform, mapped into the
-    /// layout shift root (the LayoutView's transform) and clipped by its
-    /// clip chain and the viewport. Returns the context its children compare
-    /// their local movement against (its transform and paint offset delta).
+    /// PaintInvalidator::UpdateLayoutShiftTracking (paint_invalidator.cc:
+    /// 77-205) for a visited object, with the layout shift root deltas
+    /// PaintPropertyTreeBuilder threads through its context
+    /// (additional_offset_to_layout_shift_root_delta,
+    /// translation_2d_to_layout_shift_root_delta,
+    /// scroll_offset_to_layout_shift_root_delta, layout_shift_root_changed;
+    /// paint_property_tree_builder.cc:873-876,1594-1597,3557-3568,4024-4027,
+    /// 4316-4327,4375-4405,4467-4492), and LayoutShiftTracker::NeedsToTrack /
+    /// NotifyBoxPrePaint / NotifyTextPrePaint (layout_shift_tracker.cc:
+    /// 164-241,438-495). `old_paint_offset` and `new_paint_offset` are the
+    /// object's FragmentData::PaintOffset() before and after this visit,
+    /// LOCAL to its LocalBorderBox transform; `children_paint_offset` the
+    /// paint offset it hands its children; `old_values` / `new_values` its
+    /// property node values before and after the build. Returns the context
+    /// its children inherit (UpdateForChildren's deltas, the
+    /// PaintInvalidatorContext the local movement check compares against).
+    #[allow(clippy::too_many_arguments)]
     fn UpdateLayoutShiftTracking(
         &mut self,
         fragment: &FragmentPaintData,
         state: &paint_artifact::paint_property_tree::PropertyTreeState,
         old_paint_offset: Option<Offset>,
         new_paint_offset: Offset,
+        children_paint_offset: Offset,
+        old_values: crate::layout_shift_tracker::LayoutShiftPropertyValues,
+        new_values: crate::layout_shift_tracker::LayoutShiftPropertyValues,
         should_check_layout: bool,
         root: bool,
-    ) -> (usize, (f64, f64)) {
-        use crate::layout_shift_tracker::{kMovementThreshold, IntersectRects, ObservedShift};
+    ) -> crate::layout_shift_tracker::LayoutShiftContext {
+        use crate::layout_shift_tracker::{
+            ContainingBlockScope, LayoutShiftContext, RectBelowStartingPoint, StartingPoint,
+        };
+        let sub = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0, a.1 - b.1);
+        let add = |a: (f64, f64), b: (f64, f64)| (a.0 + b.0, a.1 + b.1);
+        let pair = |offset: Offset| (offset.x, offset.y);
         let transform_key = Arc::as_ptr(&state.transform) as usize;
-        let delta = old_paint_offset.map_or((0.0, 0.0), |old| {
+        let paint_offset_delta = old_paint_offset.map_or((0.0, 0.0), |old| {
             (new_paint_offset.x - old.x, new_paint_offset.y - old.y)
         });
-        let context = (transform_key, delta);
         if root {
-            self.layout_shift_root_transform = Some(state.transform.clone());
-            return context;
+            // A LayoutView is the layout shift root of its frame: its deltas
+            // apply to neither itself nor its descendants (:4316-4327), and
+            // it is never tracked (NeedsToTrack).
+            self.LayoutShiftRootVisited(fragment, state);
+            return LayoutShiftContext {
+                transform_key,
+                paint_offset_delta,
+                opacity_is_zero: new_values.opacity_is_zero,
+                ..LayoutShiftContext::default()
+            };
         }
-        // An embedded local frame has its own LocalFrameView tracker.
-        if !should_check_layout || self.local_frame_depth > 0 {
-            return context;
+        let parent = self.layout_shift_parents.last().cloned();
+        let inherited = parent.clone().unwrap_or_default();
+        // A fragment without a LayoutObject (a line box, a fragmentainer)
+        // has no PaintInvalidatorContext of its own in Blink: its children
+        // see its parent's.
+        if fragment.GetLayoutObject().is_none() {
+            return inherited;
         }
-        let (Some(old_paint_offset), Some(root_transform)) =
-            (old_paint_offset, self.layout_shift_root_transform.clone())
-        else {
-            return context;
+        // The object's own context after UpdateForSelf:
+        // UpdatePaintOffset / UpdatePaintOffsetTranslation net the change of
+        // its PaintOffsetTranslation (:4467-4479, 4024-4027, 873-876),
+        // InitPaintProperties / UpdateIndividualTransform the change of its
+        // CSS transforms' 2d translations (:4481-4491, 1594-1597).
+        let pot_delta = sub(
+            new_values.paint_offset_translation.unwrap_or_default(),
+            old_values.paint_offset_translation.unwrap_or_default(),
+        );
+        let self_additional = add(inherited.additional_offset, pot_delta);
+        let self_translation = add(
+            sub(inherited.translation_2d, old_values.init_translation_2d),
+            new_values.update_translation_2d,
+        );
+        let self_scroll = inherited.scroll_offset;
+        // UpdateLayoutShiftRootChanged (:4399-4405).
+        let was_root = old_values.is_layout_shift_root;
+        let is_root = new_values.is_layout_shift_root;
+        let layout_shift_root_changed = if is_root != was_root {
+            true
+        } else if is_root {
+            false
+        } else {
+            inherited.layout_shift_root_changed
         };
+        let opacity_is_zero = inherited.opacity_is_zero || new_values.opacity_is_zero;
+        // The context the children inherit (UpdateForChildren,
+        // :4375-4398): a layout shift root excludes its own paint offset
+        // delta and restarts the translation delta; a scroller's scroll
+        // offset delta reaches its descendants (:3557-3568).
+        let mut children = if was_root || is_root {
+            LayoutShiftContext {
+                additional_offset: old_paint_offset
+                    .map_or((0.0, 0.0), |old| sub(pair(old), pair(new_paint_offset))),
+                translation_2d: (0.0, 0.0),
+                scroll_offset: new_values.scroll_translation.map_or((0.0, 0.0), |scroll| {
+                    sub(scroll, old_values.scroll_translation.unwrap_or_default())
+                }),
+                ..LayoutShiftContext::default()
+            }
+        } else {
+            LayoutShiftContext {
+                additional_offset: self_additional,
+                translation_2d: self_translation,
+                scroll_offset: self_scroll,
+                ..LayoutShiftContext::default()
+            }
+        };
+        children.transform_key = transform_key;
+        children.paint_offset_delta = paint_offset_delta;
+        children.layout_shift_root_changed = layout_shift_root_changed;
+        children.opacity_is_zero = opacity_is_zero;
+        children.inside_opaque_layout_shift_root = inherited.inside_opaque_layout_shift_root;
+        children.containing_block = inherited.containing_block.clone();
+
+        if !should_check_layout {
+            return children;
+        }
         let Some(object) = fragment.GetLayoutObject() else {
-            return context;
+            return children;
         };
-        // NeedsToTrack: boxes that are not SVG children, anonymous, sticky
-        // or the LayoutView, visible, at least half a pixel in size.
+        let skip_next = |skip: bool| {
+            object.GetMutableForPainting().SetShouldSkipNextLayoutShiftTracking(skip);
+        };
+        if opacity_is_zero || inherited.inside_opaque_layout_shift_root {
+            skip_next(true);
+            return children;
+        }
+        // LayoutShiftTracker::NeedsToTrack (layout_shift_tracker.cc:164-241).
+        // Font::ShouldSkipDrawing is always false in Rechrom (no pending
+        // web font hides text).
+        let style = object.StyleRef();
+        let needs_to_track = !object.IsSVGChild()
+            && style.Visibility() == style_values::EVisibility::kVisible
+            && if object.IsText() {
+                inherited.containing_block.is_some() && !object.IsBR()
+            } else {
+                unsafe { foundation::DynamicTo::<layout::object::LayoutBox>(object).as_ref() }
+                    .is_some_and(|layout_box| {
+                        let overflow = layout_box.VisualOverflowRectAllowingUnset();
+                        !(overflow.size.width.ToDouble() < 0.5
+                            || overflow.size.height.ToDouble() < 0.5)
+                            && !layout_box.IsAnonymous()
+                            && !layout_box.IsStickyPositioned()
+                            && !layout_box.IsLayoutView()
+                            && (!layout_box.IsLayoutBlock()
+                                || !layout_box.SlowFirstChild().is_null()
+                                || layout_box.HasBoxDecorationBackground()
+                                || !layout_box.GetScrollableArea().is_null()
+                                || style.HasVisualOverflowingEffect())
+                    })
+            };
+        if !needs_to_track {
+            skip_next(true);
+            return children;
+        }
+        // Adjust old_paint_offset so that LayoutShiftTracker sees the change
+        // of offset caused by paint offset translations and scroll offsets
+        // below the layout shift root (paint_invalidator.cc:100-112).
+        let rounded = |value: (f64, f64)| {
+            (
+                foundation::LayoutUnit::FromDoubleRound(value.0).ToDouble(),
+                foundation::LayoutUnit::FromDoubleRound(value.1).ToDouble(),
+            )
+        };
+        let adjust = |old: (f64, f64)| {
+            sub(sub(old, self_additional), rounded(add(self_translation, self_scroll)))
+        };
+        let threshold =
+            crate::layout_shift_tracker::kMovementThreshold * f64::from(style.EffectiveZoom());
+        let writing_direction = style.GetWritingDirection();
+        let horizontal = object.IsHorizontalWritingMode();
+
+        if let Some(text) = unsafe { foundation::DynamicTo::<layout::object::LayoutText>(object).as_ref() } {
+            // paint_invalidator.cc:114-137.
+            let (new_starting_point, logical_height) =
+                text.LogicalStartingPointAndHeight().unwrap_or_default();
+            let old_starting_point = text.PreviousLogicalStartingPoint();
+            if new_starting_point == old_starting_point {
+                return children;
+            }
+            text.SetPreviousLogicalStartingPoint(&new_starting_point);
+            if old_starting_point == layout::object::LayoutText::UninitializedLogicalStartingPoint() {
+                return children;
+            }
+            if layout_shift_root_changed {
+                return children;
+            }
+            let Some(block) = inherited.containing_block.as_deref() else {
+                return children;
+            };
+            // NotifyTextPrePaint (layout_shift_tracker.cc:455-495). A
+            // LayoutText's paint offset is its containing block's children
+            // paint offset.
+            let size = |size: (f64, f64)| {
+                foundation::PhysicalSize::new(
+                    foundation::LayoutUnit::FromDoubleRound(size.0),
+                    foundation::LayoutUnit::FromDoubleRound(size.1),
+                )
+            };
+            let old_physical = old_starting_point.ConvertToPhysical(
+                writing_direction,
+                size(block.old_size),
+                foundation::PhysicalSize::default(),
+            );
+            let new_physical = new_starting_point.ConvertToPhysical(
+                writing_direction,
+                size(block.new_size),
+                foundation::PhysicalSize::default(),
+            );
+            let old_physical_starting_point = add(
+                adjust(block.old_children_paint_offset),
+                (old_physical.left.ToDouble(), old_physical.top.ToDouble()),
+            );
+            let new_physical_starting_point = add(
+                block.new_children_paint_offset,
+                (new_physical.left.ToDouble(), new_physical.top.ToDouble()),
+            );
+            let logical_height = logical_height.ToDouble();
+            let old_rect = RectBelowStartingPoint(
+                &block.old_rect,
+                old_physical_starting_point,
+                logical_height,
+                writing_direction,
+            );
+            if old_rect.width <= 0.0 || old_rect.height <= 0.0 {
+                return children;
+            }
+            let new_rect = RectBelowStartingPoint(
+                &block.new_rect,
+                new_physical_starting_point,
+                logical_height,
+                writing_direction,
+            );
+            if new_rect.width <= 0.0 || new_rect.height <= 0.0 {
+                return children;
+            }
+            self.LayoutShiftObjectShifted(
+                state,
+                Some(fragment.ViewNodeId()),
+                old_rect,
+                new_rect,
+                old_physical_starting_point,
+                new_physical_starting_point,
+                self_translation,
+                self_scroll,
+                threshold,
+                horizontal,
+            );
+            return children;
+        }
+
+        // paint_invalidator.cc:140-204.
         let Some(layout_box) =
             (unsafe { foundation::DynamicTo::<layout::object::LayoutBox>(object).as_ref() })
         else {
-            return context;
+            return children;
         };
-        if object.IsSVGChild()
-            || object.IsAnonymous()
-            || object.IsStickyPositioned()
-            || object.IsLayoutView()
-        {
-            return context;
-        }
-        let style = object.StyleRef();
-        if style.Visibility() != style_values::EVisibility::kVisible {
-            return context;
-        }
+        let Some(old_paint_offset) = old_paint_offset.map(pair) else {
+            // The occurrence's first walk: its LayoutObject is new and its
+            // previous geometry empty. Only the skip bit is consumed.
+            skip_next(false);
+            return children;
+        };
+        let adjusted_old_paint_offset = adjust(old_paint_offset);
+        let new_offset = pair(new_paint_offset);
         let new_overflow = layout_box.VisualOverflowRectAllowingUnset();
         let old_overflow = layout_box.PreviousVisualOverflowRect();
         let new_rect = PaintRect {
-            x: new_overflow.offset.left.ToDouble() + new_paint_offset.x,
-            y: new_overflow.offset.top.ToDouble() + new_paint_offset.y,
+            x: new_overflow.offset.left.ToDouble() + new_offset.0,
+            y: new_overflow.offset.top.ToDouble() + new_offset.1,
             width: new_overflow.size.width.ToDouble(),
             height: new_overflow.size.height.ToDouble(),
         };
         let old_rect = PaintRect {
-            x: old_overflow.offset.left.ToDouble() + old_paint_offset.x,
-            y: old_overflow.offset.top.ToDouble() + old_paint_offset.y,
+            x: old_overflow.offset.left.ToDouble() + adjusted_old_paint_offset.0,
+            y: old_overflow.offset.top.ToDouble() + adjusted_old_paint_offset.1,
             width: old_overflow.size.width.ToDouble(),
             height: old_overflow.size.height.ToDouble(),
         };
-        if new_rect.width < 0.5 || new_rect.height < 0.5 {
-            return context;
+        let block_flow =
+            unsafe { foundation::DynamicTo::<layout::object::LayoutBlockFlow>(object).as_ref() };
+        // TODO(crbug.com/1178618) in Blink: nothing inside multicol
+        // containers is reported.
+        if block_flow.is_some_and(|block_flow| block_flow.IsFragmentationContextRoot()) {
+            children.inside_opaque_layout_shift_root = true;
         }
-        if old_rect.width <= 0.0 || old_rect.height <= 0.0 {
-            return context;
-        }
-        // should_report_layout_shift: a box in its parent's transform space
-        // that moved with its parent reports nothing (the parent's shift
-        // covers it).
-        if self
-            .layout_shift_parents
-            .last()
-            .is_some_and(|(parent_transform, parent_delta)| {
-                *parent_transform == transform_key && *parent_delta == delta
+        let previous_size = layout_box.PreviousSize();
+        let previous_size = (previous_size.width.ToDouble(), previous_size.height.ToDouble());
+        let new_size = layout_box.StitchedSize();
+        let new_size = (new_size.width.ToDouble(), new_size.height.ToDouble());
+        // ContainingBlockScope for the contained LayoutTexts, on the box's
+        // first fragment only (crbug.com/1178618).
+        if layout_box.PhysicalFragmentCount() <= 1
+            && block_flow.is_some_and(|block_flow| {
+                block_flow.ChildrenInline() && !block_flow.SlowFirstChild().is_null()
             })
         {
-            return context;
+            let children_offset = pair(children_paint_offset);
+            children.containing_block = Some(std::rc::Rc::new(ContainingBlockScope {
+                old_size: previous_size,
+                new_size,
+                old_rect,
+                new_rect,
+                old_children_paint_offset: add(old_paint_offset, sub(children_offset, new_offset)),
+                new_children_paint_offset: children_offset,
+            }));
         }
-        // ObjectShifted: the starting points and rects in the root, the
-        // clip of the box's clip chain and the viewport.
+        let rect_is_empty = |rect: &PaintRect| rect.width <= 0.0 || rect.height <= 0.0;
+        let should_report_layout_shift = if object.ShouldSkipNextLayoutShiftTracking() {
+            skip_next(false);
+            false
+        } else if layout_shift_root_changed || rect_is_empty(&new_rect) || rect_is_empty(&old_rect) {
+            false
+        } else if object.HasLayer() && layout_box.HasSelfPaintingLayer() {
+            // Self-painting layers are tracked separately because their
+            // ancestors' visual overflow may not cover them.
+            true
+        } else if unsafe { object.Parent().as_ref() }
+            .is_some_and(|parent| parent.ShouldSkipNextLayoutShiftTracking())
+        {
+            true
+        } else {
+            match parent.as_ref() {
+                // Report if the parent is in a different transform space, or
+                // this object has local movement.
+                Some(parent) if parent.transform_key == transform_key => {
+                    parent.paint_offset_delta != paint_offset_delta
+                }
+                _ => true,
+            }
+        };
+        if should_report_layout_shift {
+            // NotifyBoxPrePaint (layout_shift_tracker.cc:438-453).
+            self.LayoutShiftObjectShifted(
+                state,
+                Some(fragment.ViewNodeId()),
+                old_rect,
+                new_rect,
+                StartingPoint(adjusted_old_paint_offset, writing_direction, previous_size),
+                StartingPoint(new_offset, writing_direction, new_size),
+                self_translation,
+                self_scroll,
+                threshold,
+                horizontal,
+            );
+        }
+        children
+    }
+
+    /// LayoutShiftTracker::ObjectShifted (layout_shift_tracker.cc:243-393)
+    /// in the frame whose walk is current: the checks in the object's own
+    /// space, then its rects and starting points mapped into the frame's
+    /// layout shift root (GeometryMapper::SourceToDestinationProjection,
+    /// the old ones shifted by the scroll delta), clipped by its clip chain
+    /// up to the root's (LocalToAncestorClipRect) and, in the local root,
+    /// the visual viewport.
+    #[allow(clippy::too_many_arguments)]
+    fn LayoutShiftObjectShifted(
+        &mut self,
+        state: &paint_artifact::paint_property_tree::PropertyTreeState,
+        node_id: Option<u64>,
+        old_rect: PaintRect,
+        new_rect: PaintRect,
+        old_starting_point: (f64, f64),
+        new_starting_point: (f64, f64),
+        translation_delta: (f64, f64),
+        scroll_delta: (f64, f64),
+        threshold: f64,
+        horizontal_writing_mode: bool,
+    ) {
+        use crate::layout_shift_tracker::{ExcludedInLocalSpace, IntersectRects, ObservedShift};
+        if ExcludedInLocalSpace(
+            old_starting_point,
+            new_starting_point,
+            translation_delta,
+            scroll_delta,
+            threshold,
+        ) {
+            return;
+        }
+        let main_viewport = self.viewport;
+        let in_local_root = self.layout_shift_frame_stack.is_empty();
+        let frame = match self.layout_shift_frame_stack.last() {
+            None => &mut self.layout_shift,
+            Some(owner) => match self.layout_shift_subframes.get_mut(owner) {
+                Some(frame) => frame,
+                None => return,
+            },
+        };
+        let Some(root_transform) = frame.root_transform.clone() else {
+            return;
+        };
+        let mut clip_rect = ClipChainRectInUntil(&state.clip, frame.root_clip.as_ref(), &root_transform);
+        if in_local_root {
+            // The visual viewport clip of the main frame.
+            clip_rect = match (clip_rect, main_viewport) {
+                (Some(clip), Some(viewport)) => Some(IntersectRects(&clip, &viewport)),
+                (None, viewport) => viewport,
+                (clip, None) => clip,
+            };
+        }
+        let Some(clip_rect) = clip_rect else {
+            return;
+        };
         let map = |rect: PaintRect| {
             paint_artifact::geometry_mapper::SourceToDestinationRect(
                 &state.transform,
@@ -5556,47 +5942,139 @@ impl PrePaintTreeWalk {
                 rect,
             )
         };
-        let point = |offset: Offset| {
+        let point = |(x, y): (f64, f64)| {
             map(PaintRect {
-                x: offset.x,
-                y: offset.y,
+                x,
+                y,
                 width: 0.0,
                 height: 0.0,
             })
             .map(|mapped| (mapped.x, mapped.y))
         };
+        let offset = |rect: PaintRect, by: (f64, f64)| PaintRect {
+            x: rect.x + by.0,
+            y: rect.y + by.1,
+            ..rect
+        };
+        // crbug.com/1187979: the old starting point and rect are shifted by
+        // the scroll delta.
         let (Some(old_rect_in_root), Some(new_rect_in_root), Some(old_point), Some(new_point)) = (
-            map(old_rect),
+            map(offset(old_rect, scroll_delta)),
             map(new_rect),
-            point(old_paint_offset),
-            point(new_paint_offset),
+            point((
+                old_starting_point.0 + scroll_delta.0,
+                old_starting_point.1 + scroll_delta.1,
+            )),
+            point(new_starting_point),
         ) else {
-            return context;
+            return;
         };
-        let clip = ClipChainRectIn(&state.clip, &root_transform);
-        let clip_rect = match (clip, self.viewport) {
-            (Some(clip), Some(viewport)) => IntersectRects(&clip, &viewport),
-            (Some(clip), None) => clip,
-            (None, Some(viewport)) => viewport,
-            (None, None) => return context,
-        };
-        self.layout_shift.ObjectShifted(ObservedShift {
-            node_id: Some(fragment.ViewNodeId()),
+        frame.tracker.ObjectShifted(ObservedShift {
+            node_id,
             old_rect_in_root,
             new_rect_in_root,
             old_starting_point: old_point,
             new_starting_point: new_point,
             clip_rect,
-            threshold: kMovementThreshold * f64::from(style.EffectiveZoom()),
-            horizontal_writing_mode: true,
+            threshold,
+            horizontal_writing_mode,
         });
-        context
     }
 
-    /// The layout shift of the walks since the last call
-    /// (LayoutShiftTracker::NotifyPrePaintFinished's report).
-    pub fn TakeLayoutShift(&mut self) -> Option<crate::layout_shift_tracker::LayoutShiftReport> {
-        self.layout_shift.TakeReport()
+    /// A frame's LayoutView was visited: its LocalBorderBoxProperties are
+    /// the frame's layout shift root (layout_shift_tracker.cc:294-297), and a
+    /// child frame's VisibleContentRect(kExcludeScrollbars) and size are its
+    /// viewport and its view rect (NotifyPrePaintFinished,
+    /// SubframeWeightingFactor).
+    fn LayoutShiftRootVisited(
+        &mut self,
+        fragment: &FragmentPaintData,
+        state: &paint_artifact::paint_property_tree::PropertyTreeState,
+    ) {
+        let device_scale = self.layout_shift_device_scale;
+        let frame = match self.layout_shift_frame_stack.last().copied() {
+            None => &mut self.layout_shift,
+            Some(owner) => {
+                let frame = self.layout_shift_subframes.entry(owner).or_default();
+                let size = fragment.ViewSize();
+                frame.frame_size = (size.width, size.height);
+                frame.viewport = fragment
+                    .GetLayoutObject()
+                    .and_then(|object| unsafe {
+                        foundation::DynamicTo::<layout::object::LayoutBox>(object).as_ref()
+                    })
+                    .and_then(|layout_box| unsafe { layout_box.GetScrollableArea().as_ref() })
+                    .map(|area| {
+                        let rect = area.LayoutContentRectDefault();
+                        PaintRect {
+                            x: 0.0,
+                            y: 0.0,
+                            width: rect.size.width.ToDouble(),
+                            height: rect.size.height.ToDouble(),
+                        }
+                    })
+                    .or(Some(PaintRect {
+                        x: 0.0,
+                        y: 0.0,
+                        width: size.width,
+                        height: size.height,
+                    }));
+                frame
+            }
+        };
+        frame.tracker.SetDeviceScaleFactor(device_scale);
+        frame.root_transform = Some(state.transform.clone());
+        frame.root_clip = Some(state.clip.clone());
+    }
+
+    /// LayoutShiftTracker::SubframeWeightingFactor (layout_shift_tracker.cc:
+    /// 497-535) of the child frame `owner`: the area of its view rect mapped
+    /// into the local root's LayoutView (clipped on the way and by the
+    /// visual viewport) over the visual viewport's area.
+    fn LayoutShiftSubframeWeightingFactor(&self, owner: u64) -> f64 {
+        let (Some(frame), Some(root_transform), Some(viewport)) = (
+            self.layout_shift_subframes.get(&owner),
+            self.layout_shift.root_transform.as_ref(),
+            self.viewport,
+        ) else {
+            return 0.0;
+        };
+        let viewport_area = viewport.width.round() * viewport.height.round();
+        if viewport_area <= 0.0 {
+            return 0.0;
+        }
+        let (Some(subframe_transform), Some(subframe_clip)) =
+            (frame.root_transform.as_ref(), frame.root_clip.as_ref())
+        else {
+            return 0.0;
+        };
+        let Some(mut rect) = paint_artifact::geometry_mapper::SourceToDestinationRect(
+            subframe_transform,
+            root_transform,
+            PaintRect {
+                x: 0.0,
+                y: 0.0,
+                width: frame.frame_size.0,
+                height: frame.frame_size.1,
+            },
+        ) else {
+            return 0.0;
+        };
+        if let Some(clip) =
+            ClipChainRectInUntil(subframe_clip, self.layout_shift.root_clip.as_ref(), root_transform)
+        {
+            rect = Intersect(rect, &clip);
+        }
+        rect = Intersect(rect, &viewport);
+        // PixelSnappedSize.
+        let visible_area = rect.width.round() * rect.height.round();
+        visible_area / viewport_area
+    }
+
+    /// The layout shift of each frame and walk since the last call
+    /// (LayoutShiftTracker::NotifyPrePaintFinished's reports).
+    pub fn TakeLayoutShift(&mut self) -> Vec<crate::layout_shift_tracker::LayoutShiftReport> {
+        std::mem::take(&mut self.layout_shift_reports)
     }
 
     /// Source: PaintInvalidator::InvalidatePaint (paint_invalidator.cc:
@@ -6176,6 +6654,32 @@ impl PrePaintTreeWalk {
         if let Some(base) = base.as_ref().filter(|_| ctx.inherited.root) {
             self.CaptureRootFixedPositionContext(base, None);
         }
+        // PaintInvalidator::UpdateLayoutShiftTracking on the unchanged
+        // PaintOffset and property nodes (the builder only advances the
+        // context past them), before the invalidators run.
+        let layout_shift_context = {
+            let data = cursor
+                .PrePaintData::<PrePaintFragmentData>()
+                .expect("a clean visit has FragmentData");
+            let values = crate::layout_shift_tracker::LayoutShiftPropertyValues::Of(
+                fragment.GetLayoutObject(),
+                data.PaintProperties(),
+            );
+            let state = data
+                .LocalBorderBoxPropertiesRef()
+                .unwrap_or(&ctx.inherited.properties.nodes);
+            self.UpdateLayoutShiftTracking(
+                &fragment,
+                state,
+                Some(local_paint_offset),
+                local_paint_offset,
+                base.as_ref().map_or(local_paint_offset, |base| base.paint_offset),
+                values,
+                values,
+                invalidate,
+                ctx.inherited.root,
+            )
+        };
         let mut owner = ResidentFragment::FromSource(&fragment);
         let t_admitted = checkpoint();
         self.stats.profile_admission_ns += ProfileNs(t_start, t_admitted);
@@ -6206,11 +6710,7 @@ impl PrePaintTreeWalk {
         if let Some(base) = base.as_ref() {
             // A clean object did not move: its children's local movement is
             // their own (UpdateLayoutShiftTracking's parent context).
-            let transform_key = cursor
-                .PrePaintData::<PrePaintFragmentData>()
-                .and_then(|data| data.LocalBorderBoxPropertiesRef())
-                .map_or(0, |state| Arc::as_ptr(&state.transform) as usize);
-            self.layout_shift_parents.push((transform_key, (0.0, 0.0)));
+            self.layout_shift_parents.push(layout_shift_context);
             self.WalkChildren(
                 fragment,
                 &mut owner,
@@ -6417,11 +6917,18 @@ impl PrePaintTreeWalk {
                 )
             });
             self.local_frame_depth += u32::from(is_local_frame);
+            if is_local_frame {
+                // The embedded LocalFrameView's own LayoutShiftTracker.
+                self.layout_shift_frame_stack.push(client);
+            }
             self.display_item_fragment_scope = Some(child_display_item_fragment);
             self.fragmentainer_scope = Some(child_fragmentainer);
             let t_child = checkpoint();
             let result = self.WalkObject(child, child_context);
             recursion_ns += ProfileNs(t_child, checkpoint());
+            if is_local_frame {
+                self.layout_shift_frame_stack.pop();
+            }
             self.local_frame_depth -= u32::from(is_local_frame);
             if let Some(previous) = previous_wheel_targets {
                 self.active_blocking_wheel_targets = previous;
@@ -6926,6 +7433,17 @@ impl PrePaintTreeWalk {
         self.visited_inline_outline = false;
         self.property_node_store.BeginUpdate();
         let viewport = ArtifactViewport(root.Cursor().DocumentResources().map(|resources| &**resources));
+        // The device scale factor between Rechrom's DIPs and Blink's space:
+        // the frame's DevicePixelRatio over its LayoutZoomFactor
+        // (LocalFrame::DevicePixelRatio multiplies the two).
+        self.layout_shift_device_scale = root
+            .Cursor()
+            .DocumentResources()
+            .map_or(1.0, |resources| {
+                resources.device_pixel_ratio / resources.layout_zoom_factor.max(f64::MIN_POSITIVE)
+            });
+        self.layout_shift_parents.clear();
+        self.layout_shift_frame_stack.clear();
         let environment_changed = viewport != self.viewport;
         let viewport_clip_key = PaintPropertyKey {
             owner: PaintPropertyOwner::Viewport,
@@ -7212,10 +7730,35 @@ impl PrePaintTreeWalk {
                 .max(self.property_node_store.intersection_observation_state);
             self.next_property_id = self.property_node_store.next_id();
         }
-        // LayoutShiftTracker::NotifyPrePaintFinished (layout_shift_tracker.cc:
-        // 585-592), over the frame's visible content rect.
+        // LocalFrameView::RunPrePaintLifecyclePhase: each non-throttled
+        // LocalFrameView's LayoutShiftTracker::NotifyPrePaintFinished
+        // (layout_shift_tracker.cc:537-592), over the frame's visible
+        // content rect; each walk reports its own entry.
         self.layout_shift_parents.clear();
-        self.layout_shift.NotifyPrePaintFinished(self.viewport);
+        self.layout_shift_frame_stack.clear();
+        let viewport = self.viewport;
+        if let Some(report) = self.layout_shift.tracker.NotifyPrePaintFinished(viewport, None, || 1.0) {
+            self.layout_shift_reports.push(report);
+        }
+        // A child frame whose LocalFrameView is gone takes its tracker along.
+        let live_frames = &self.local_frame_views;
+        self.layout_shift_subframes
+            .retain(|owner, _| live_frames.contains_key(owner));
+        let mut owners: Vec<u64> = self.layout_shift_subframes.keys().copied().collect();
+        owners.sort_unstable();
+        for owner in owners {
+            let weighting = self.LayoutShiftSubframeWeightingFactor(owner);
+            let frame = self
+                .layout_shift_subframes
+                .get_mut(&owner)
+                .expect("listed above");
+            let viewport = frame.viewport;
+            if let Some(report) =
+                frame.tracker.NotifyPrePaintFinished(viewport, Some(owner), || weighting)
+            {
+                self.layout_shift_reports.push(report);
+            }
+        }
         self.walked_once = true;
     }
 
