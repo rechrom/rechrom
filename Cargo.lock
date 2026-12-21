@@ -5978,12 +5978,16 @@ name = "webapi_fetch"
 version = "0.0.1"
 dependencies = [
  "browser_tracing",
+ "canvas",
  "dom",
  "dom_values",
  "encoding_rs",
  "flate2",
  "foundation",
  "getrandom 0.4.3",
+ "gfx",
+ "image_decoders",
+ "image_resource",
  "interaction",
  "javascript",
  "liburlpattern",

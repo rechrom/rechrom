@@ -67,11 +67,15 @@ pub struct HTMLCanvasElementState {
     origin_clean: bool,
     // HTMLCanvasElement.h:478; changed only by the owning context transition.
     needs_unbuffered_input: bool,
-    /// The OffscreenCanvas this placeholder canvas shows, after
-    /// transferControlToOffscreen (OffscreenCanvasPlaceholder; Blink keeps
-    /// the canvas id and receives frames, Rechrom's same-thread canvas is
-    /// read at the rendering opportunity).
+    /// The OffscreenCanvas transferControlToOffscreen created, while it is
+    /// on this canvas's thread: the placeholder pushes its frame at paint
+    /// (a canvas transferred to a worker is neutered here and pushes from
+    /// the worker thread).
     placeholder: Option<std::rc::Rc<crate::offscreen_canvas::OffscreenCanvas>>,
+    /// OffscreenCanvasPlaceholder: the frame slot this placeholder canvas
+    /// shows, after transferControlToOffscreen.
+    placeholder_frames:
+        Option<std::sync::Arc<crate::offscreen_canvas_placeholder::OffscreenCanvasPlaceholder>>,
 }
 
 impl Default for HTMLCanvasElementState {
@@ -92,6 +96,7 @@ impl HTMLCanvasElementState {
             origin_clean: true,
             needs_unbuffered_input: false,
             placeholder: None,
+            placeholder_frames: None,
         }
     }
 
@@ -99,7 +104,16 @@ impl HTMLCanvasElementState {
     /// (HTMLCanvasElement::IsOffscreenCanvasRegistered /
     /// OffscreenCanvasPlaceholder).
     pub fn IsPlaceholder(&self) -> bool {
-        self.placeholder.is_some()
+        self.placeholder_frames.is_some()
+    }
+
+    /// The placeholder's frame slot (OffscreenCanvasPlaceholder), after
+    /// transferControlToOffscreen: the embedding binds its thread wake for
+    /// frames pushed from a worker.
+    pub fn OffscreenCanvasPlaceholder(
+        &self,
+    ) -> Option<std::sync::Arc<crate::offscreen_canvas_placeholder::OffscreenCanvasPlaceholder>> {
+        self.placeholder_frames.clone()
     }
 
     /// HTMLCanvasElementModule::TransferControlToOffscreenInternal
@@ -116,21 +130,32 @@ impl HTMLCanvasElementState {
                 "Cannot transfer control from a canvas that has a rendering context.".into(),
             ));
         }
-        if self.placeholder.is_some() {
+        if self.placeholder_frames.is_some() {
             return Err(crate::CanvasException::InvalidStateError(
                 "Cannot transfer control from a canvas for more than one time.".into(),
             ));
         }
-        let offscreen =
-            crate::offscreen_canvas::OffscreenCanvas::new(self.width, self.height, Some(canvas_id));
+        // HTMLCanvasElement::RegisterPlaceholderCanvas.
+        let frames = crate::offscreen_canvas_placeholder::OffscreenCanvasPlaceholder::Register();
+        let offscreen = crate::offscreen_canvas::OffscreenCanvas::WithPlaceholder(
+            self.width,
+            self.height,
+            Some(canvas_id),
+            Some(frames.clone()),
+        );
         self.placeholder = Some(offscreen.clone());
+        self.placeholder_frames = Some(frames);
         Ok(offscreen)
     }
 
     /// The placeholder's current frame (OffscreenCanvasPlaceholder::
-    /// OffscreenCanvasFrame), pushing the OffscreenCanvas's new frame first.
+    /// OffscreenCanvasFrame), pushing the same-thread OffscreenCanvas's new
+    /// frame first; a worker's canvas pushed its frames already.
     fn PlaceholderFrame(&self) -> Option<crate::offscreen_canvas::OffscreenCanvasFrame> {
-        self.placeholder.as_ref()?.PushFrameIfNeeded()
+        if let Some(offscreen) = self.placeholder.as_ref() {
+            offscreen.PushFrameIfNeeded(false);
+        }
+        self.placeholder_frames.as_ref()?.OffscreenCanvasFrame()
     }
 
     // Source html_canvas_element.h:342-346; cc:586-591.
@@ -280,7 +305,7 @@ impl HTMLCanvasElementState {
         // A placeholder canvas's source image is its OffscreenCanvas's
         // pushed frame (HTMLCanvasElement::GetSourceImageForCanvas ->
         // OffscreenCanvasFrame).
-        if self.placeholder.is_some() {
+        if self.placeholder_frames.is_some() {
             let mut image = self.PlaceholderFrame()?.image;
             image.origin_clean &= self.origin_clean;
             return Some(image);

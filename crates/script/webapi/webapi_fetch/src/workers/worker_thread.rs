@@ -142,6 +142,9 @@ pub fn Run(
     let transport = host.CreateWorkerTransport();
     let script_url = startup.params.url.clone();
     let state = WorkerGlobalScopeState::new(startup.params, proxy.clone(), transport);
+    // The worker's canvas resource provider factory and FontCache, made on
+    // this thread (OffscreenCanvas in a WorkerGlobalScope).
+    state.Canvas().BindServices(host.CreateWorkerCanvasServices());
     let bindings: Rc<RefCell<dyn JavaScriptHostBindings>> =
         Rc::new(RefCell::new(DedicatedWorkerGlobalScope::new(state.clone())));
     // WorkerThread::InitializeOnWorkerThread -> WorkerOrWorkletScript
@@ -573,6 +576,26 @@ impl WorkerEventLoop<'_> {
                 self.DispatchMessage("message", "messageerror", None, message.message, ports)
             }
             Task::Message(WorkerTask::Wake) => None,
+            // WorkerAnimationFrameProvider::BeginFrame (worker_animation_
+            // frame_provider.cc): the animation frame callbacks run with the
+            // frame's timestamp; the canvases' frames are pushed after them
+            // (FinishTask).
+            Task::Message(WorkerTask::BeginFrame(frame_time)) => {
+                let timestamp = self.state.MonotonicTimeToDOMHighResTimeStamp(frame_time);
+                match self.state.Callback("animationframe") {
+                    Some(callback) => self.WithHostRuntime(&mut |runtime| {
+                        let result = runtime.CallValue(
+                            &HostValue::JavaScriptFunction(callback.clone()),
+                            &HostValue::default(),
+                            &[HostValue::Number(timestamp)],
+                        );
+                        if let Some(thrown) = result.thrown {
+                            runtime.ReportException(&thrown);
+                        }
+                    }),
+                    None => None,
+                }
+            }
             // MessagePort::Accept -> DispatchMessageEvent at the port
             // (message_port.cc:347-472), with its transferred ports.
             Task::Port(port, message) => {
@@ -782,6 +805,9 @@ impl WorkerEventLoop<'_> {
         for exception in self.runtime.TakePendingExceptions(self.realm) {
             self.ReportException(exception);
         }
+        // CanvasRenderingContext::DidProcessTask: the OffscreenCanvases that
+        // drew in this task push their frames to their placeholders.
+        self.state.Canvas().PushFrames();
     }
 
     /// An uncaught exception of the worker (WorkerGlobalScope::

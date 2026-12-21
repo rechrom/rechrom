@@ -13,10 +13,11 @@
 //! (cloned with its pixels, or transferred: the source is neutered),
 //! DOMPoint(ReadOnly), DOMRect(ReadOnly), DOMQuad, DOMMatrix(ReadOnly),
 //! DOMException, a transferred MessagePort (by index) and a transferred
-//! OffscreenCanvas. An OffscreenCanvas moves within the Window's thread
-//! only (another Window or iframe of the Page; the worker realm has no
-//! canvas engine, so a worker's postMessage refuses it); it keeps its size
-//! but not its placeholder canvas. Not yet: transferable streams
+//! OffscreenCanvas. An OffscreenCanvas keeps its size and its placeholder
+//! canvas (the placeholder's process-wide id, OffscreenCanvasPlaceholder):
+//! transferred to a dedicated worker, whose bootstrap reads the same
+//! payloads (`webapi_fetch::workers::worker_canvas`), it pushes its frames
+//! to the placeholder from the worker thread. Not yet: transferable streams
 //! (ReadableStream / WritableStream / TransformStream over a MessagePort
 //! pipe; a stream in the transfer list "does not have a transferable
 //! type"). Any other wrapper throws Blink's "<interface> object could not
@@ -444,9 +445,14 @@ impl ScriptValueSerializerDelegate for WindowScriptValueSerializer {
             if canvas.canvas.ContextType().is_some() {
                 return CloneError("An OffscreenCanvas could not be transferred because it had a rendering context.");
             }
+            // kOffscreenCanvasTransferTag: width, height and the
+            // placeholder canvas's id (0 without one); the canvas's index
+            // into a transfer array is not written (Rechrom moves no
+            // OffscreenCanvas object beside the value).
             writer.WriteTag(tag::kOffscreenCanvasTransferTag);
             writer.WriteUint32(canvas.canvas.Width());
             writer.WriteUint32(canvas.canvas.Height());
+            writer.WriteUint64(canvas.canvas.Placeholder().map_or(0, |placeholder| placeholder.Id()));
             return WriteDOMObjectResult::Written;
         }
         let interface = native.ScriptInterfaceName();
@@ -529,10 +535,24 @@ impl ScriptValueSerializerDelegate for WindowScriptValueSerializer {
                 let bitmap = canvas::image_bitmap::ImageBitmap::FromImage(image);
                 Some(wrap(Rc::new(ImageBitmapObject(bitmap)) as Rc<dyn ScriptNativeObject>))
             }
+            // V8ScriptValueDeserializer::ReadDOMObject's
+            // kOffscreenCanvasTransferTag: a new OffscreenCanvas of the size
+            // that keeps its placeholder (SetPlaceholderCanvasId). Only a
+            // worker's canvas pushes frames from off this thread; one that
+            // moved between this thread's Windows has no DOM id for the
+            // Page's DidDraw door.
             tag::kOffscreenCanvasTransferTag => {
                 let width = reader.ReadUint32()?;
                 let height = reader.ReadUint32()?;
-                let canvas = canvas::offscreen_canvas::OffscreenCanvas::new(width, height, None);
+                let placeholder = canvas::offscreen_canvas_placeholder::OffscreenCanvasPlaceholder::FromId(
+                    reader.ReadUint64()?,
+                );
+                let canvas = canvas::offscreen_canvas::OffscreenCanvas::WithPlaceholder(
+                    width,
+                    height,
+                    None,
+                    placeholder,
+                );
                 Some(HostValue::Object(CreateOffscreenCanvasObject(&*store, canvas)))
             }
             tag::kMessagePortTag => {

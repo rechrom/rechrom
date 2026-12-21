@@ -1553,7 +1553,10 @@ pub struct PageThreads {
 }
 
 /// The embedding's worker thread service (PageThreads::workers).
-pub use webapi::WorkerThreadHost;
+pub use webapi::{WorkerCanvasServices, WorkerThreadHost};
+/// A worker thread's canvas services (WorkerThreadHost::
+/// CreateWorkerCanvasServices): the raster backend and a worker FontCache.
+pub use canvas_2d::CreateWorkerCanvasServices;
 impl Default for PageThreads {
     fn default() -> Self {
         let executor = executor::inline();

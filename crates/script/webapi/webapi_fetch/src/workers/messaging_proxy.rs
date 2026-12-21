@@ -74,6 +74,12 @@ pub enum WorkerTask {
     /// closed: the worker loop wakes and takes it in its own task (the
     /// port connector's post to the worker's kPostedMessage task runner).
     Wake,
+    /// A BeginFrame of the parent's frame (BeginFrameProvider::OnBeginFrame
+    /// -> WorkerAnimationFrameProvider::BeginFrame): the worker's animation
+    /// frame callbacks run at this frame time, then its OffscreenCanvases
+    /// push their frames. Posted only while the worker asked for one
+    /// ([`WorkerChannels::SetNeedsBeginFrame`]).
+    BeginFrame(std::time::Instant),
 }
 
 /// Wakes the parent's document thread (the embedding's event loop wake,
@@ -92,6 +98,9 @@ pub struct WorkerChannels {
     /// The worker thread's task runner, for wakes from the worker's
     /// MessagePort pipes; dropped on termination so the runner closes.
     worker_wake: Mutex<Option<mpsc::Sender<WorkerTask>>>,
+    /// BeginFrameProvider::RequestBeginFrame: the worker wants the parent's
+    /// next BeginFrame (a requestAnimationFrame callback is registered).
+    needs_begin_frame: AtomicBool,
 }
 
 impl WorkerChannels {
@@ -102,7 +111,25 @@ impl WorkerChannels {
             exited: AtomicBool::new(false),
             wake_parent,
             worker_wake: Mutex::new(None),
+            needs_begin_frame: AtomicBool::new(false),
         })
+    }
+    /// BeginFrameProvider::RequestBeginFrame (the worker thread's side):
+    /// the parent's frame scheduling sees the request at its next turn,
+    /// which the parent thread's wake starts.
+    pub fn SetNeedsBeginFrame(&self) {
+        if !self.needs_begin_frame.swap(true, Ordering::AcqRel) {
+            (self.wake_parent)();
+        }
+    }
+    /// Whether the worker waits for a BeginFrame.
+    pub fn NeedsBeginFrame(&self) -> bool {
+        self.needs_begin_frame.load(Ordering::Acquire) && !self.IsRequestedToTerminate()
+    }
+    /// The parent's BeginFrame reaches a worker that asked for one (the
+    /// request is consumed; the worker asks again for its next frame).
+    fn TakeBeginFrameRequest(&self) -> bool {
+        self.needs_begin_frame.swap(false, Ordering::AcqRel)
     }
     /// Wake the worker loop (a message arrived on one of the worker's
     /// MessagePort pipes). No-op once the worker was asked to terminate.
@@ -221,6 +248,18 @@ impl DedicatedWorkerMessagingProxy {
             let _ = sender.send(WorkerTask::Message(message));
         }
     }
+    /// The parent frame's BeginFrame forwarded to the worker thread
+    /// (Rechrom: the worker's BeginFrameProvider is the parent frame's
+    /// BeginFrame source, delivered at the parent's rendering opportunity),
+    /// when the worker asked for one.
+    pub fn BeginFrame(&self, frame_time: std::time::Instant) {
+        if self.asked_to_terminate.get() || !self.channels.TakeBeginFrameRequest() {
+            return;
+        }
+        if let Some(sender) = self.to_worker.borrow().as_ref() {
+            let _ = sender.send(WorkerTask::BeginFrame(frame_time));
+        }
+    }
     /// ThreadedMessagingProxyBase::TerminateGlobalScope
     /// (threaded_messaging_proxy_base.cc:188-207): ask the thread to
     /// terminate once; closing its task runner wakes it and drops the
@@ -276,6 +315,15 @@ impl DedicatedWorkerObjectProxy {
     /// DedicatedWorkerObjectProxy::DidFailToFetchClassicScript.
     pub fn DidFailToFetchClassicScript(&self) {
         self.channels.PostToParent(ParentTask::ScriptFetchFailed);
+    }
+    /// BeginFrameProvider::RequestBeginFrame from the worker thread.
+    pub fn RequestBeginFrame(&self) {
+        self.channels.SetNeedsBeginFrame();
+    }
+    /// The parent document thread's wake (a placeholder canvas's frame
+    /// notification from this worker's OffscreenCanvas).
+    pub fn ParentThreadWake(&self) -> ParentThreadWake {
+        self.channels.wake_parent.clone()
     }
     /// WorkerThread::IsRequestedToTerminate, as the global scope reads it.
     pub fn IsRequestedToTerminate(&self) -> bool {

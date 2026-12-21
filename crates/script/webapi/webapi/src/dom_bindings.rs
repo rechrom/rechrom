@@ -300,6 +300,16 @@ impl DOMJavaScriptBindings {
     pub(crate) fn BindWorkerTaskRunner(&self, runner: webapi_fetch::workers::WorkerTaskRunner) {
         self.window_store.BindWorkerTaskRunner(runner);
     }
+    /// Whether one of the Window's dedicated workers registered an
+    /// animation frame callback (its BeginFrameProvider asked for a frame).
+    pub(crate) fn WorkersNeedBeginFrame(&self) -> bool {
+        webapi_fetch::workers::dedicated_worker::WorkersNeedBeginFrame(&*self.window_store)
+    }
+    /// The frame's rendering opportunity reaches the Window's dedicated
+    /// workers that asked for a BeginFrame.
+    pub(crate) fn ForwardBeginFrameToWorkers(&self, frame_time: std::time::Instant) {
+        webapi_fetch::workers::dedicated_worker::ForwardBeginFrameToWorkers(&*self.window_store, frame_time);
+    }
     /// The Page's worker thread service, which the Window's Workers start
     /// their threads through.
     pub fn BindWorkerThreadHost(

@@ -73,4 +73,10 @@ impl browser::page::WorkerThreadHost for WorkerThreads {
         std::thread::available_parallelism()
             .map_or(1, |count| u32::try_from(count.get()).unwrap_or(u32::MAX))
     }
+    /// The worker's OffscreenCanvas backend and FontCache, created on the
+    /// worker thread (the renderer's raster service and a worker
+    /// FontSelector over the platform fonts).
+    fn CreateWorkerCanvasServices(&self) -> Option<browser::page::WorkerCanvasServices> {
+        Some(browser::page::CreateWorkerCanvasServices())
+    }
 }

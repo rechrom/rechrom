@@ -15,12 +15,12 @@
 //! for an OffscreenCanvas made by transferControlToOffscreen, so the Page
 //! schedules the placeholder's frame on each draw.
 //!
-//! Rechrom's OffscreenCanvas lives on the Window's thread only: the
-//! dedicated worker bootstrap has no canvas engine, so an OffscreenCanvas
-//! cannot be transferred to a worker (Worker.postMessage throws
-//! DataCloneError). It transfers between the Window realms of the thread
-//! (the facade's `script_value_serializer`: kOffscreenCanvasTransferTag),
-//! keeping its size but not its placeholder canvas.
+//! An OffscreenCanvas transfers (the facade's `script_value_serializer`:
+//! kOffscreenCanvasTransferTag) with its size and its placeholder canvas
+//! (the engine's OffscreenCanvasPlaceholder id): to a dedicated worker,
+//! whose own canvas objects (`webapi_fetch::workers::worker_canvas`) draw
+//! and push frames to the placeholder from the worker thread, or to another
+//! Window realm of the thread.
 
 use std::any::Any;
 use std::cell::RefCell;

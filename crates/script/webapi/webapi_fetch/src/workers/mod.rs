@@ -35,6 +35,14 @@
 //!   top-level tree and dynamic import() on the worker thread.
 //! - [`worker_url_pattern`]: URLPattern's natives in the worker realm (the
 //!   Window's `url_pattern::URLPattern` under `worker_url_pattern.js`).
+//! - [`worker_canvas`]: OffscreenCanvas, OffscreenCanvasRenderingContext2D,
+//!   ImageBitmap, ImageBitmapRenderingContext, createImageBitmap, Path2D and
+//!   DedicatedWorkerGlobalScope.requestAnimationFrame over the `canvas`
+//!   engine on the worker thread (the bootstrap part `worker_canvas.js`,
+//!   which also installs ImageData and the DOMMatrix / DOMPoint / DOMRect /
+//!   DOMQuad geometry interfaces). A canvas transferred from a placeholder
+//!   canvas pushes its frames to the placeholder from this thread; the
+//!   parent Window forwards its BeginFrames to a worker that asked for one.
 //! - [`cross_thread_port`]: the mojo message pipe of a MessagePort whose
 //!   ends live on different threads (MessagePortDescriptorPair), and
 //!   [`port_bridge`], the Window side of such a pipe (a Window port
@@ -53,6 +61,7 @@ pub mod cross_thread_port;
 pub mod dedicated_worker;
 pub mod messaging_proxy;
 pub mod port_bridge;
+pub mod worker_canvas;
 pub mod worker_compression;
 pub mod worker_global_scope;
 pub mod worker_module_map;

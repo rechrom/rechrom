@@ -110,6 +110,29 @@ pub trait WorkerThreadHost: Send + Sync {
     /// NavigatorConcurrentHardware::hardwareConcurrency
     /// (base::SysInfo::NumberOfProcessors), supplied by the embedding.
     fn HardwareConcurrency(&self) -> u32;
+    /// The worker's canvas services, created on the worker thread (the
+    /// CanvasResourceProvider factory OffscreenCanvasRenderingContext2D
+    /// draws into, and the worker's own FontSelector / FontCache, as Blink's
+    /// WorkerGlobalScope has its own). `None`: the worker has no 2D canvas
+    /// backend (its getContext('2d') answers null).
+    fn CreateWorkerCanvasServices(&self) -> Option<WorkerCanvasServices> {
+        None
+    }
+}
+
+/// The canvas services of one worker thread
+/// ([`WorkerThreadHost::CreateWorkerCanvasServices`]).
+pub struct WorkerCanvasServices {
+    /// The 2D canvas resource provider factory (the raster service's
+    /// CanvasResourceProvider playback).
+    pub backend: Rc<dyn canvas::canvas_2d::Canvas2DBackendFactory>,
+    /// The worker's text services: an OffscreenCanvas in a worker has no
+    /// element, so only its `ResolveFont` (setFont over the default style,
+    /// CanvasFontCache::GetFontUsingDefaultStyle) and `ShapeText`
+    /// (PlainTextPainter over the worker's FontCache) are read. `None`: the
+    /// worker's canvases draw no text (fillText draws nothing,
+    /// measureText measures zero).
+    pub text: Option<Rc<dyn canvas::canvas_2d::Canvas2DHost>>,
 }
 
 /// ProgressEvent::Create's values (core/events/progress_event.cc).

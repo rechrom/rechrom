@@ -216,23 +216,11 @@ impl<S: WindowFetchStore> WorkerBinding<'_, S> {
         let mut port_values = Vec::new();
         let mut buffers = Vec::with_capacity(transfer.len());
         for (index, item) in transfer.into_iter().enumerate() {
-            // Rechrom's OffscreenCanvas and ImageBitmap live on the Window's
-            // thread only (the worker realm has no canvas engine and no
-            // ImageBitmap interface): they cannot move to a worker, and
-            // must not be neutered for a message the worker cannot read.
-            let canvas_interface = match &item {
-                HostValue::Object(object) => store
-                    .ScriptObject(object.id)
-                    .map(|native| native.ScriptInterfaceName())
-                    .filter(|interface| matches!(*interface, "OffscreenCanvas" | "ImageBitmap")),
-                _ => None,
-            };
-            if let Some(interface) = canvas_interface {
-                return Err(IDLException::DOM(
-                    "DataCloneError",
-                    format!("{interface} at index {index} could not be transferred to a worker."),
-                ));
-            }
+            // An ImageBitmap or OffscreenCanvas of the transfer list is a
+            // platform transferable the serializer writes and detaches
+            // (V8ScriptValueSerializer::ExtractTransferable /
+            // FinalizeTransfer); the worker's bootstrap reads it into its
+            // own canvas objects (`worker_canvas`).
             let port = match &item {
                 HostValue::Object(object) => store.ScriptObject(object.id).and_then(|native| {
                     let native: Rc<dyn Any> = native;
@@ -719,6 +707,81 @@ pub fn BindWorkerThreadHost<S: WindowFetchStore>(store: &S, host: Arc<dyn Worker
 /// The Window store's binding of its workers' parent task runner.
 pub fn BindWorkerTaskRunner<S: WindowFetchStore>(store: &S, runner: WorkerTaskRunner) {
     store.FetchState().workers.BindTaskRunner(runner);
+}
+
+/// Whether a live worker of the Window registered an animation frame
+/// callback and waits for the parent frame's next BeginFrame
+/// (WorkerAnimationFrameProvider's BeginFrameProvider::RequestBeginFrame).
+pub fn WorkersNeedBeginFrame<S: WindowFetchStore>(store: &S) -> bool {
+    store
+        .FetchState()
+        .workers
+        .live
+        .borrow()
+        .iter()
+        .filter_map(Weak::upgrade)
+        .any(|worker| worker.proxy.Channels().NeedsBeginFrame())
+}
+
+/// The parent frame's rendering opportunity reaches the Window's workers
+/// that asked for a BeginFrame (BeginFrameProvider::OnBeginFrame on each
+/// worker's thread): each gets one BeginFrame task at `frame_time`.
+pub fn ForwardBeginFrameToWorkers<S: WindowFetchStore>(store: &S, frame_time: std::time::Instant) {
+    let workers: Vec<Rc<DedicatedWorker>> = store
+        .FetchState()
+        .workers
+        .live
+        .borrow()
+        .iter()
+        .filter_map(Weak::upgrade)
+        .collect();
+    for worker in workers {
+        worker.proxy.BeginFrame(frame_time);
+    }
+}
+
+/// HTMLCanvasElement::SetOffscreenCanvasResource's main-thread task for a
+/// placeholder canvas of this Window (`did_draw` is the canvas's DidDraw,
+/// the Page's paint-resource invalidation): a frame an OffscreenCanvas
+/// pushed from a worker thread (CanvasResourceDispatcher::
+/// PostImageToPlaceholder -> UpdatePlaceholderImage, posted to the
+/// placeholder's task runner) wakes the document thread, and the Window's
+/// next turn takes it as a cross-thread task source that posts one task.
+/// The source leaves once the placeholder is gone.
+pub fn RegisterOffscreenCanvasPlaceholder<S: WindowFetchStore>(
+    store: &S,
+    placeholder: &Arc<canvas::offscreen_canvas_placeholder::OffscreenCanvasPlaceholder>,
+    did_draw: Rc<dyn Fn()>,
+) {
+    let workers = &store.FetchState().workers;
+    let (Some(runner), Some(host)) = (workers.TaskRunner(), workers.Host()) else {
+        return;
+    };
+    placeholder.SetFrameNotifier(Some(host.DocumentThreadWake()));
+    let weak = Arc::downgrade(placeholder);
+    let has_posted: Rc<dyn Fn() -> bool> = {
+        let weak = weak.clone();
+        Rc::new(move || weak.upgrade().is_none_or(|placeholder| placeholder.HasUnseenFrame()))
+    };
+    let source = Rc::new(Cell::new(None::<u64>));
+    let take: Rc<dyn Fn()> = {
+        let source = source.clone();
+        let unregister = runner.unregister.clone();
+        let post = runner.post.clone();
+        Rc::new(move || {
+            let Some(placeholder) = weak.upgrade() else {
+                if let Some(id) = source.take() {
+                    unregister(id);
+                }
+                return;
+            };
+            if placeholder.TakeUnseenFrame() {
+                let did_draw = did_draw.clone();
+                post(Box::new(move |_runtime: &mut dyn JavaScriptHostRuntime| did_draw()));
+            }
+        })
+    };
+    source.set(Some((runner.register)(has_posted, take)));
 }
 
 

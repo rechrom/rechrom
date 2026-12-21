@@ -184,9 +184,30 @@ fn ShapeCanvasText(
     text: &[u16],
     direction: foundation::TextDirection,
 ) -> Option<Canvas2DShapedText> {
-    use font_engine::{embedder::PlainTextPainter, FontCompute};
     let document = document.upgrade()?;
     let engine = document.FontEngine()?;
+    ShapeWithFontEngine(&engine, font, text, direction, &mut |engine| {
+        let Some(page) = document.Frame().and_then(|frame| frame.Page()) else {
+            return false;
+        };
+        engine
+            .with_mut(|engine| engine.CompleteSystemQueries(&mut **page.system_fonts.borrow_mut()))
+            .is_ok()
+    })
+}
+
+/// PlainTextPainter over `engine` and the primary font's metrics, with the
+/// FontEngine's compute contract: a system-font miss is completed through
+/// `complete` (the platform font service of the engine's owner) and the
+/// shape retried.
+fn ShapeWithFontEngine(
+    engine: &font_engine::FontEngineHandle,
+    font: &Canvas2DFont,
+    text: &[u16],
+    direction: foundation::TextDirection,
+    complete: &mut dyn FnMut(&font_engine::FontEngineHandle) -> bool,
+) -> Option<Canvas2DShapedText> {
+    use font_engine::{embedder::PlainTextPainter, FontCompute};
     // At most one completion per announced lookup, then give up.
     for _ in 0..4 {
         let shaped = engine.with_mut(|engine| {
@@ -214,15 +235,122 @@ fn ShapeCanvasText(
             }
             Err(false) => return None,
             Err(true) => {
-                let page = document.Frame()?.Page()?;
-                let completed = engine.with_mut(|engine| {
-                    engine.CompleteSystemQueries(&mut **page.system_fonts.borrow_mut())
-                });
-                completed.ok()?;
+                if !complete(engine) {
+                    return None;
+                }
             }
         }
     }
     None
+}
+
+/// The text services of an OffscreenCanvas on a dedicated worker thread:
+/// the worker's own FontCache (Blink's WorkerGlobalScope has its own
+/// FontSelector over the process FontCache; Rechrom's FontEngine is
+/// thread-confined, so the worker builds one over the platform faces and
+/// the platform font service, created on the worker thread). An
+/// OffscreenCanvas has no element: setFont resolves over the default style
+/// (CanvasFontCache::GetFontUsingDefaultStyle, 16px root), `currentcolor`
+/// is black and `direction: inherit` is ltr.
+struct WorkerCanvasTextHost {
+    engine: font_engine::FontEngineHandle,
+    system_fonts: std::cell::RefCell<platform::system_font_provider::BrowserSystemFontProvider>,
+}
+impl DrawElementImageGeometryHost for WorkerCanvasTextHost {
+    fn CanvasIdentity(&self) -> CanvasElementIdentity {
+        CanvasElementIdentity(0)
+    }
+    /// OffscreenCanvas::getElementTransform: "Elements cannot be drawn into
+    /// an OffscreenCanvas."
+    fn VerifyElementEligibility(
+        &self,
+        _element: CanvasElementIdentity,
+    ) -> Result<(), DrawElementImageError> {
+        Err(DrawElementImageError::OffscreenCanvas)
+    }
+    fn UpdateDrawnElementGeometry(
+        &self,
+        _element: CanvasElementIdentity,
+        _transform: gfx::Transform,
+        _hit_order: bool,
+    ) {
+    }
+}
+impl Canvas2DHost for WorkerCanvasTextHost {
+    fn HasDocumentView(&self) -> bool {
+        false
+    }
+    fn CanvasDrawElementEnabled(&self) -> bool {
+        false
+    }
+    fn ElementCanvasTransformEnabled(&self) -> bool {
+        false
+    }
+    fn GetChildPaintRecord(
+        &self,
+        _element: CanvasElementIdentity,
+    ) -> Option<PublishedCanvasChildRecord> {
+        None
+    }
+    /// The worker's canvas host reports draws itself.
+    fn DidDraw(&self) {}
+    fn ResolveFont(&self, font: &str) -> Option<Canvas2DFont> {
+        canvas_font::ResolveCanvasFont(font, None, canvas_font::DEFAULT_CANVAS_FONT_SIZE, 16.0)
+    }
+    fn ShapeText(
+        &self,
+        font: &Canvas2DFont,
+        text: &[u16],
+        direction: foundation::TextDirection,
+    ) -> Option<Canvas2DShapedText> {
+        ShapeWithFontEngine(&self.engine, font, text, direction, &mut |engine| {
+            let mut provider = self.system_fonts.borrow_mut();
+            engine
+                .with_mut(|engine| engine.CompleteSystemQueries(&mut *provider))
+                .is_ok()
+        })
+    }
+}
+
+/// WorkerThreadHost::CreateWorkerCanvasServices, called on the worker
+/// thread: the 2D canvas raster backend factory and the worker's text
+/// services over a new FontEngine (the platform faces, the system font
+/// settings and a system font provider of the worker thread; a system-font
+/// lookup completes on the worker thread itself).
+pub fn CreateWorkerCanvasServices() -> webapi::WorkerCanvasServices {
+    let mut engine = font_engine::FontEngine::new(
+        font_engine::mutation::FontContextVersion::default(),
+        crate::CreateBrowserFontBackendFactory(),
+    );
+    let mutations = [
+        font_engine::mutation::FontMutation::SetFaces(
+            crate::CreatePlatformFontCatalog().iter().cloned().collect(),
+        ),
+        font_engine::mutation::FontMutation::SystemSettingsChanged(
+            platform::system_font_provider::PlatformSystemFontSettings().clone(),
+        ),
+        font_engine::mutation::FontMutation::BindQueryCollector(Some(
+            font_engine::system::FontQueryCollector::default(),
+        )),
+    ];
+    let mut configured = true;
+    for mutation in mutations {
+        configured &= engine.Apply(mutation).is_ok();
+    }
+    let text = configured.then(|| {
+        Rc::new(WorkerCanvasTextHost {
+            engine: font_engine::FontEngineHandle::new(engine),
+            system_fonts: std::cell::RefCell::new(
+                platform::system_font_provider::BrowserSystemFontProvider::default(),
+            ),
+        }) as Rc<dyn Canvas2DHost>
+    });
+    webapi::WorkerCanvasServices {
+        backend: Rc::new(raster::Canvas2DRasterBackendFactory::new(
+            platform::system_font_provider::PlatformFontRenderSettings(),
+        )),
+        text,
+    }
 }
 
 /// The Canvas2D host of an OffscreenCanvas in this Document's Window

@@ -794,9 +794,14 @@ swap/present are host responsibilities.
   (core/workers) live in `webapi_fetch::workers`: the Worker object over
   the Window store, and a worker thread with its own runtime and
   DedicatedWorkerGlobalScope host. The Page injects the thread, runtime
-  and transport factory (`WorkerThreadHost`, `PageThreads::workers`); only
-  owned values (serialized messages, URLs, error records, MessagePort pipe
-  ends, the shared Blob URL registry) cross threads. Module workers and
+  and transport factory (`WorkerThreadHost`, `PageThreads::workers`; its
+  `CreateWorkerCanvasServices` gives each worker thread its own canvas
+  raster backend and FontEngine for `workers::worker_canvas`'s
+  OffscreenCanvas); only owned values (serialized messages, URLs, error
+  records, MessagePort pipe ends, the shared Blob URL registry, the parent
+  frame's BeginFrame times and the immutable `Arc` frames a worker's
+  OffscreenCanvas pushes to its placeholder canvas through the canvas
+  engine's `OffscreenCanvasPlaceholder`) cross threads. Module workers and
   import() fetch through the worker's own module map
   (`workers::worker_module_map`), never the Document's.
   The script-free context engines
