@@ -38,6 +38,7 @@ use crate::workers::worker_network::{WorkerChannelHost, WorkerNetworkChannels};
 use crate::workers::worker_platform::WorkerLockClient;
 use crate::workers::worker_script_loader;
 use crate::workers::worker_task_queue::WorkerTaskQueue;
+use crate::workers::worker_canvas::WorkerCanvases;
 use crate::workers::worker_url_pattern::WorkerURLPatterns;
 use crate::network_channels::ChannelContext;
 use interaction::fileapi::{BlobData, BlobURLRegistry, MappingStatus};
@@ -75,6 +76,8 @@ const BOOTSTRAP_PARTS: &str = concat!(
     include_str!("worker_platform.js"),
     "\n",
     include_str!("worker_url_pattern.js"),
+    "\n",
+    include_str!("worker_canvas.js"),
     "\n",
 );
 
@@ -139,6 +142,9 @@ const NATIVES: &[&str] = &[
     "__workerPlatform",
     // URLPattern (`worker_url_pattern`).
     "__workerURLPattern",
+    // OffscreenCanvas, its contexts, ImageBitmap, Path2D and the worker's
+    // animation frames (`worker_canvas`).
+    "__workerCanvas",
 ];
 
 /// How long a synchronous load (importScripts, a synchronous
@@ -482,6 +488,8 @@ pub struct WorkerGlobalScopeState {
     locks: WorkerLockClient,
     /// The worker's URLPatterns (`worker_url_pattern`).
     url_patterns: WorkerURLPatterns,
+    /// The worker's canvas objects (`worker_canvas`).
+    canvas: WorkerCanvases,
 }
 
 impl WorkerGlobalScopeState {
@@ -492,6 +500,15 @@ impl WorkerGlobalScopeState {
     /// The worker's LockManager client.
     pub fn Locks(&self) -> &WorkerLockClient {
         &self.locks
+    }
+    /// The worker's canvas objects.
+    pub fn Canvas(&self) -> &WorkerCanvases {
+        &self.canvas
+    }
+    /// Performance::MonotonicTimeToDOMHighResTimeStamp on the global
+    /// scope's time origin (an animation frame's timestamp).
+    pub fn MonotonicTimeToDOMHighResTimeStamp(&self, time: Instant) -> f64 {
+        time.saturating_duration_since(self.time_origin).as_secs_f64() * 1000.0
     }
     /// The worker loop's wake, callable from any thread.
     pub fn PortWake(&self) -> PortWake {
@@ -566,6 +583,7 @@ impl WorkerGlobalScopeState {
             tasks: WorkerTaskQueue::default(),
             locks: WorkerLockClient::default(),
             url_patterns: WorkerURLPatterns::default(),
+            canvas: WorkerCanvases::default(),
         })
     }
     /// The first SubtleCrypto operation whose result arrived, removed from
@@ -827,6 +845,7 @@ impl WorkerGlobalScopeState {
         drop(ports);
         self.decoders.borrow_mut().clear();
         self.url_patterns.Clear();
+        self.canvas.Clear();
         // BroadcastChannel::ContextDestroyed disconnects every channel.
         let channels = std::mem::take(&mut *self.broadcast_channels.borrow_mut());
         drop(channels);
@@ -1092,6 +1111,12 @@ fn InvokeNative(
         // The scheduler, Web Locks, Permissions and StorageManager members
         // (`worker_platform`): the operation name, then its arguments.
         "__workerPlatform" => crate::workers::worker_platform::Invoke(state, args, runtime),
+        // OffscreenCanvas, its contexts, ImageBitmap and Path2D, and the
+        // worker's requestAnimationFrame (`worker_canvas`).
+        "__workerCanvas" => {
+            let proxy = state.proxy.clone();
+            state.canvas.Invoke(args, &move || proxy.RequestBeginFrame())
+        }
         "__workerNetwork" => {
             let host = state.NetworkHost();
             let context = state.NetworkContext();
@@ -1747,7 +1772,8 @@ impl JavaScriptHostBindings for DedicatedWorkerGlobalScope {
             | "__workerCompressionTransform"
             | "__workerNetwork"
             | "__workerWebCrypto"
-            | "__workerURLPattern" => HostArgumentPolicy::Values,
+            | "__workerURLPattern"
+            | "__workerCanvas" => HostArgumentPolicy::Values,
             // The rest keep the script object itself (`__workerPlatform`'s
             // PermissionDescriptor, whose members' getters run during its
             // conversion).

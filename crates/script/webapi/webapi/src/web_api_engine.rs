@@ -660,6 +660,9 @@ impl WebApiEngine {
         self.window.borrow().HasPendingAnimationFrames()
             || self.dom.borrow().HasPendingMediaQueryChanges()
             || self.dom.borrow().HasPendingAnimationEvents()
+            // A dedicated worker's requestAnimationFrame: its BeginFrames
+            // are the frame's (WorkerAnimationFrameProvider).
+            || self.dom.borrow().WorkersNeedBeginFrame()
     }
 
     /// PendingAnimations::Update committed pending play / pause tasks after
@@ -684,6 +687,13 @@ impl WebApiEngine {
         frame_time: Instant,
         report_error: &mut dyn FnMut(&JavaScriptException),
     ) {
+        // The frame's BeginFrame reaches the Window's dedicated workers that
+        // asked for one (Rechrom's worker BeginFrameProvider is the parent
+        // frame's source); their animation frame callbacks run on their own
+        // threads.
+        if let Ok(dom) = self.dom.try_borrow() {
+            dom.ForwardBeginFrameToWorkers(frame_time);
+        }
         // DocumentAnimations::UpdateAnimationTimingForAnimationFrame's
         // promise / finish notifications and microtask checkpoint, then the
         // queued AnimationPlaybackEvents (animation-frame events), before

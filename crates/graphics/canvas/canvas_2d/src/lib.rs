@@ -13,6 +13,7 @@ pub mod image_bitmap;
 pub mod image_bitmap_rendering_context;
 pub mod image_data;
 pub mod offscreen_canvas;
+pub mod offscreen_canvas_placeholder;
 pub mod text_metrics;
 pub mod canvas_path;
 pub mod canvas_context_creation_attributes_core;

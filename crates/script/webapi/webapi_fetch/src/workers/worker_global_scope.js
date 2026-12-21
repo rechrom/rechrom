@@ -411,7 +411,8 @@
     postMessage(message, transfer = undefined) {
       required('DedicatedWorkerGlobalScope', 'postMessage', 1, arguments);
       const split = splitTransfer(transfer);
-      throwDOMException(N.PostMessage(message, split.ids.length, ...split.ids, ...split.buffers));
+      withPlatformTransfer(split.platform, () =>
+        throwDOMException(N.PostMessage(message, split.ids.length, ...split.ids, ...split.buffers)));
       neuterPorts(split.ports);
     }
     close() { N.Close(); }
@@ -426,22 +427,48 @@
       ? (transfer.transfer === undefined ? [] : Array.from(transfer.transfer))
       : Array.from(transfer);
   }
-  // structuredClone's transfer list: ArrayBuffers only.
+  // The transferable platform objects a later bootstrap part implements
+  // (the worker's ImageBitmap and OffscreenCanvas, `worker_canvas.js`):
+  // `extract(item, index, list)` is V8ScriptValueSerializer::
+  // ExtractTransferable (true when `item` is one, appended to `list`; it
+  // throws the DataCloneError of a detached or duplicate one), `active` the
+  // list being serialized (their clone hooks write them as transferred) and
+  // `finalize(list)` FinalizeTransfer once the value serialized.
+  const platformTransferables = { extract: null, finalize: null, active: null };
+  function withPlatformTransfer(platform, serialize) {
+    const previous = platformTransferables.active;
+    platformTransferables.active = platform;
+    let result;
+    try {
+      result = serialize();
+    } finally {
+      platformTransferables.active = previous;
+    }
+    if (platform.length && platformTransferables.finalize) platformTransferables.finalize(platform);
+    return result;
+  }
+  // structuredClone's transfer list: ArrayBuffers and the platform
+  // transferables.
   function transferList(transfer) {
-    const list = transferItems(transfer);
-    list.forEach((item, index) => {
-      if (!(item instanceof ArrayBuffer)) {
+    const buffers = [];
+    const platform = [];
+    transferItems(transfer).forEach((item, index) => {
+      if (item instanceof ArrayBuffer) {
+        buffers.push(item);
+      } else if (!(platformTransferables.extract && platformTransferables.extract(item, index, platform))) {
         throw new DOMException(`Value at index ${index} does not have a transferable type.`, 'DataCloneError');
       }
     });
-    return list;
+    return { buffers, platform };
   }
   // SerializedScriptValue::ExtractTransferables (serialized_script_value.
-  // cc): the transfer list splits into MessagePorts and ArrayBuffers.
+  // cc): the transfer list splits into MessagePorts, ArrayBuffers and the
+  // platform transferables.
   function splitTransfer(transfer) {
     const ids = [];
     const ports = [];
     const buffers = [];
+    const platform = [];
     transferItems(transfer).forEach((item, index) => {
       const state = portState.get(item);
       if (state) {
@@ -458,11 +485,11 @@
           throw new DOMException(`ArrayBuffer at index ${index} is a duplicate of an earlier ArrayBuffer.`, 'DataCloneError');
         }
         buffers.push(item);
-      } else {
+      } else if (!(platformTransferables.extract && platformTransferables.extract(item, index, platform))) {
         throw new DOMException(`Value at index ${index} does not have a transferable type.`, 'DataCloneError');
       }
     });
-    return { ids, ports, buffers };
+    return { ids, ports, buffers, platform };
   }
 
   // ---- core/messaging (message_channel.cc, message_port.cc) over the
@@ -505,7 +532,8 @@
       if (split.ports.includes(this)) {
         throw new DOMException(`Port at index ${split.ports.indexOf(this)} contains the source port.`, 'DataCloneError');
       }
-      throwDOMException(N.PortPostMessage(state.id, message, split.ids.length, ...split.ids, ...split.buffers));
+      withPlatformTransfer(split.platform, () =>
+        throwDOMException(N.PortPostMessage(state.id, message, split.ids.length, ...split.ids, ...split.buffers)));
       neuterPorts(split.ports);
     }
     start() {
@@ -1659,9 +1687,12 @@
   }
   function structuredClone(value, options = undefined) {
     required('WorkerGlobalScope', 'structuredClone', 1, arguments);
-    const result = N.StructuredClone(value, ...transferList(options));
-    if (result.length > 1) throw new DOMException(result[2], result[1]);
-    return result[0];
+    const list = transferList(options);
+    return withPlatformTransfer(list.platform, () => {
+      const result = N.StructuredClone(value, ...list.buffers);
+      if (result.length > 1) throw new DOMException(result[2], result[1]);
+      return result[0];
+    });
   }
   function reportError(error) {
     required('WorkerGlobalScope', 'reportError', 1, arguments);
@@ -1879,7 +1910,8 @@
     DOMException, Event, EventTarget, MessageEvent, ErrorEvent, ProgressEvent, st, dispatch,
     defineEventHandler, reportException, blobState, blobOf, createBlob, File, Blob,
     TextEncoder, TextDecoder, N, info, AbortSignal, AbortController, signalState,
-    createDependentSignal, WorkerGlobalScope, WorkerNavigator,
+    createDependentSignal, WorkerGlobalScope, WorkerNavigator, DedicatedWorkerGlobalScope,
+    platformTransferables,
   }));
   // The [Global] interfaces and their members.
   for (const [name, value] of Object.entries({

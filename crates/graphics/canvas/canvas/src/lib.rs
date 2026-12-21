@@ -10,6 +10,7 @@
 
 pub use ::canvas_2d::{
     canvas_async_blob_creator, image_bitmap, image_bitmap_rendering_context, offscreen_canvas,
+    offscreen_canvas_placeholder,
 };
 pub use ::canvas_2d::{
     canvas_2d, canvas_context_creation_attributes_core, canvas_exception, canvas_gradient, canvas_path,

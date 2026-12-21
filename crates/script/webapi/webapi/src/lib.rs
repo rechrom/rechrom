@@ -28,7 +28,7 @@ pub use webaudio;
 pub use webapi_animation::doors::AnimationHost;
 // The Page's worker thread service (core/workers' backing threads, the
 // worker's runtime and transport), injected per Window.
-pub use webapi_fetch::doors::WorkerThreadHost;
+pub use webapi_fetch::doors::{WorkerCanvasServices, WorkerThreadHost};
 // The Page's document thread wake the Windows' network completions post
 // with (shared by every Window of the Page).
 pub use webapi_fetch::xml_http_request::DocumentThreadWake;

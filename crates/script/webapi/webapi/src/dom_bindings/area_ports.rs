@@ -479,6 +479,9 @@ impl webapi_canvas::bindings::CanvasRenderingContextFactories for DOMJavaScriptB
     /// HTMLCanvasElementModule::transferControlToOffscreen: the canvas
     /// element state becomes the OffscreenCanvas's placeholder (its DOM node
     /// id names it to the Page), the OffscreenCanvas a Window store object.
+    /// The placeholder's frames pushed from a worker thread reach the
+    /// canvas's DidDraw (the Page's canvas dirty handler) in a Window task
+    /// (HTMLCanvasElement::SetOffscreenCanvasResource).
     fn TransferControlToOffscreen(
         &self,
         _canvas: HostObjectId,
@@ -486,11 +489,21 @@ impl webapi_canvas::bindings::CanvasRenderingContextFactories for DOMJavaScriptB
         index: usize,
     ) -> webapi_bindings::idl::IDLResult<javascript::javascript_runtime::HostObjectRef> {
         let owner = document.CanvasElementState(index);
-        webapi_canvas::offscreen_canvas::TransferControlToOffscreen(
+        let node = document.Node(index).Id();
+        let offscreen = webapi_canvas::offscreen_canvas::TransferControlToOffscreen(
             &*self.window_store,
             &owner,
-            document.Node(index).Id(),
-        )
+            node,
+        )?;
+        let placeholder = owner.borrow().OffscreenCanvasPlaceholder();
+        if let (Some(placeholder), Some(handler)) = (placeholder, self.canvas_dirty.clone()) {
+            webapi_fetch::workers::dedicated_worker::RegisterOffscreenCanvasPlaceholder(
+                &*self.window_store,
+                &placeholder,
+                std::rc::Rc::new(move || handler(node)),
+            );
+        }
+        Ok(offscreen)
     }
 }
 

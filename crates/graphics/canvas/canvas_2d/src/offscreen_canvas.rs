@@ -9,14 +9,20 @@
 //! the contexts come from the same factories HTMLCanvasElement uses). An
 //! OffscreenCanvas created by HTMLCanvasElement.transferControlToOffscreen
 //! names its placeholder canvas: the placeholder element shows the frames
-//! this canvas pushes. Rechrom runs such canvases on the placeholder's
-//! (main) thread only; the placeholder takes the pushed frame at the
-//! rendering opportunity (CanvasResourceDispatcher's BeginFrame ->
-//! PushFrameIfNeeded -> OffscreenCanvasPlaceholder::SetOffscreenCanvasResource).
+//! this canvas pushes into its [`OffscreenCanvasPlaceholder`]
+//! (PushFrameIfNeeded -> CanvasResourceDispatcher::PostImageToPlaceholder ->
+//! OffscreenCanvasPlaceholder::SetOffscreenCanvasResource). On the
+//! placeholder's own thread the placeholder pushes at its paint; an
+//! OffscreenCanvas transferred to a dedicated worker keeps its placeholder
+//! (placeholder_canvas_id_) and pushes from the worker thread at the end of
+//! each task that drew and after its animation frame callbacks.
 #![allow(non_snake_case)]
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::Arc;
+
+use crate::offscreen_canvas_placeholder::OffscreenCanvasPlaceholder;
 
 use crate::canvas_pattern::Canvas2DImage;
 use crate::image_bitmap_rendering_context::ImageBitmapRenderingContext;
@@ -52,20 +58,35 @@ pub struct OffscreenCanvas {
     context: RefCell<Option<Box<dyn CanvasRenderingContext>>>,
     is_neutered: Cell<bool>,
     origin_clean: Cell<bool>,
-    /// placeholder_canvas_id_: the DOM node id of the placeholder
-    /// HTMLCanvasElement, for a canvas made by transferControlToOffscreen.
+    /// The DOM node id of the placeholder HTMLCanvasElement in this
+    /// canvas's Document, for a canvas made by transferControlToOffscreen
+    /// that still lives on the placeholder's thread (the Page's DidDraw
+    /// door names the canvas by it).
     placeholder_canvas_id: Option<u64>,
+    /// placeholder_canvas_id_'s placeholder: the frame slot the placeholder
+    /// canvas shows, on whichever thread this canvas lives.
+    placeholder: Option<Arc<OffscreenCanvasPlaceholder>>,
     /// The context revision of the last pushed frame (needs_push_frame_ is
     /// a revision change).
     pushed_revision: Cell<Option<u64>>,
-    /// The last pushed frame.
-    placeholder_frame: RefCell<Option<OffscreenCanvasFrame>>,
-    frame_counter: Cell<u64>,
 }
 
 impl OffscreenCanvas {
     /// OffscreenCanvas::Create (:181-191).
     pub fn new(width: u32, height: u32, placeholder_canvas_id: Option<u64>) -> Rc<Self> {
+        Self::WithPlaceholder(width, height, placeholder_canvas_id, None)
+    }
+
+    /// OffscreenCanvas::Create with a placeholder: `placeholder_canvas_id`
+    /// is the placeholder element's DOM node id when the canvas lives in the
+    /// placeholder's Document, `placeholder` the placeholder's frame slot
+    /// (the one a canvas transferred to a worker keeps).
+    pub fn WithPlaceholder(
+        width: u32,
+        height: u32,
+        placeholder_canvas_id: Option<u64>,
+        placeholder: Option<Arc<OffscreenCanvasPlaceholder>>,
+    ) -> Rc<Self> {
         Rc::new(Self {
             width: Cell::new(width.min(i32::MAX as u32)),
             height: Cell::new(height.min(i32::MAX as u32)),
@@ -73,9 +94,8 @@ impl OffscreenCanvas {
             is_neutered: Cell::new(false),
             origin_clean: Cell::new(true),
             placeholder_canvas_id,
+            placeholder,
             pushed_revision: Cell::new(None),
-            placeholder_frame: RefCell::new(None),
-            frame_counter: Cell::new(0),
         })
     }
 
@@ -88,6 +108,15 @@ impl OffscreenCanvas {
     /// OffscreenCanvas::HasPlaceholderCanvas / PlaceholderCanvasId.
     pub fn PlaceholderCanvasId(&self) -> Option<u64> {
         self.placeholder_canvas_id
+    }
+    /// OffscreenCanvas::HasPlaceholderCanvas.
+    pub fn HasPlaceholderCanvas(&self) -> bool {
+        self.placeholder.is_some()
+    }
+    /// The placeholder's frame slot, which a structured transfer carries
+    /// by its id.
+    pub fn Placeholder(&self) -> Option<Arc<OffscreenCanvasPlaceholder>> {
+        self.placeholder.clone()
     }
     /// OffscreenCanvas::IsNeutered (a transferred canvas).
     pub fn IsNeutered(&self) -> bool {
@@ -250,39 +279,40 @@ impl OffscreenCanvas {
         })
     }
 
-    /// OffscreenCanvas::PushFrameIfNeeded (:694-705) at the placeholder's
-    /// rendering opportunity: a frame is pushed when the context drew since
-    /// the last push (needs_push_frame_). Returns the placeholder's current
-    /// frame.
-    pub fn PushFrameIfNeeded(&self) -> Option<OffscreenCanvasFrame> {
-        self.placeholder_canvas_id?;
+    /// OffscreenCanvas::PushFrameIfNeeded (:694-705): a frame is pushed to
+    /// the placeholder when the context drew since the last push
+    /// (needs_push_frame_). `cross_thread` is a push from a thread other
+    /// than the placeholder's (a worker's canvas), which wakes the
+    /// placeholder's thread. Whether a frame was pushed.
+    pub fn PushFrameIfNeeded(&self, cross_thread: bool) -> bool {
+        let Some(placeholder) = self.placeholder.as_ref() else {
+            return false;
+        };
         let (width, height) = (self.width.get(), self.height.get());
-        let revision = self
+        let Some(revision) = self
             .context
             .borrow()
             .as_ref()
-            .map(|context| context.ContentRevision());
-        if let Some(revision) = revision {
-            // PushFrame (:707-735): no frame for an empty canvas.
-            if self.pushed_revision.get() != Some(revision) && width != 0 && height != 0 {
-                self.pushed_revision.set(Some(revision));
-                let origin_clean = self.OriginClean();
-                let image = self
-                    .context
-                    .borrow_mut()
-                    .as_mut()
-                    .and_then(|context| context.GetImage());
-                if let Some(mut image) = image {
-                    image.origin_clean &= origin_clean;
-                    let counter = self.frame_counter.get() + 1;
-                    self.frame_counter.set(counter);
-                    *self.placeholder_frame.borrow_mut() = Some(OffscreenCanvasFrame {
-                        image,
-                        revision: counter,
-                    });
-                }
-            }
+            .map(|context| context.ContentRevision())
+        else {
+            return false;
+        };
+        // PushFrame (:707-735): no frame for an empty canvas.
+        if self.pushed_revision.get() == Some(revision) || width == 0 || height == 0 {
+            return false;
         }
-        self.placeholder_frame.borrow().clone()
+        self.pushed_revision.set(Some(revision));
+        let origin_clean = self.OriginClean();
+        let image = self
+            .context
+            .borrow_mut()
+            .as_mut()
+            .and_then(|context| context.GetImage());
+        let Some(mut image) = image else {
+            return false;
+        };
+        image.origin_clean &= origin_clean;
+        placeholder.SetOffscreenCanvasResource(image, cross_thread);
+        true
     }
 }
