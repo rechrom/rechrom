@@ -176,6 +176,42 @@ pub fn Create(
     Ok(stream)
 }
 
+/// ReadableStream::Create(script_state, start, pull, cancel, hwm, size)
+/// (readable_stream.cc:349-387, CreateReadableStream in the standard): a
+/// stream over native algorithms (a TransformStream's readable side). `Err`
+/// is the exception the start algorithm threw.
+pub(super) fn CreateWithAlgorithms(
+    i: &dyn ScriptInvocation,
+    start_algorithm: StreamStartAlgorithm,
+    pull_algorithm: StreamAlgorithm,
+    cancel_algorithm: StreamAlgorithm,
+    high_water_mark: f64,
+    size_algorithm: super::miscellaneous_operations::StrategySizeAlgorithm,
+) -> Result<Rc<ReadableStream>, Value> {
+    // 3. Let stream be ObjectCreate(the original value of ReadableStream's
+    //    prototype property).
+    // 4. Perform ! InitializeReadableStream(stream).
+    let stream = ReadableStream::new();
+    // 5. Let controller be ObjectCreate(the original value of
+    //    ReadableStreamDefaultController's prototype property).
+    let controller = ReadableStreamDefaultController::new();
+    // 6. Perform ? SetUpReadableStreamDefaultController(stream, controller,
+    //    startAlgorithm, pullAlgorithm, cancelAlgorithm, highWaterMark,
+    //    sizeAlgorithm).
+    ReadableStreamDefaultController::SetUp(
+        i,
+        &stream,
+        &controller,
+        start_algorithm,
+        pull_algorithm,
+        cancel_algorithm,
+        high_water_mark,
+        size_algorithm,
+    )?;
+    // 7. Return stream.
+    Ok(stream)
+}
+
 /// The stream of a body whose bytes are all received (Blink's
 /// BodyStreamBuffer over a BytesConsumer, body_stream_buffer.cc:128-167,
 /// whose underlying source delivers the consumer's bytes and then closes

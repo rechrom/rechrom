@@ -28,6 +28,9 @@ encoding_rs = "0.8"
 # base::RandBytes, the random source of the body interfaces and
 # XMLHttpRequest (`window_fetch::RandomBytes`).
 getrandom = "0.4"
+# modules/compression CompressionStream / DecompressionStream: zlib's
+# deflate / inflate (the pure-Rust backend, as loader_network uses it).
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 
 # idl/ holds Chromium's pinned .idl files (core/dom abort_controller /
 # abort_signal and core/trustedtypes at 6c1d401f); build.rs generates their

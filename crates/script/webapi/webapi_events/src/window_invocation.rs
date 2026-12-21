@@ -777,6 +777,57 @@ impl<S: InvocationStore> ScriptInvocation for ScriptStateInvocation<'_, '_, S> {
             .map(|v| self.0.Value(v))
             .map_err(|e| self.SerializationError(e))
     }
+    fn ToBoolean(&self, v: &Value) -> bool {
+        let v = self.0.Host(v);
+        self.0.runtime.borrow_mut().ToBoolean(&v)
+    }
+    /// V8BufferSource::Create + DOMArrayPiece: a TypedArray's byte range, an
+    /// ArrayBuffer's (or SharedArrayBuffer's) whole contents, or a
+    /// DataView's byte range. The ArrayBuffer and DataView cases read through
+    /// a Uint8Array over the same bytes (the realm's %Uint8Array%).
+    fn BufferSourceBytes(&self, v: &Value) -> Option<Vec<u8>> {
+        let v = self.0.Host(v);
+        if let HostValue::Bytes(bytes) = &v {
+            return Some(bytes.to_vec());
+        }
+        let mut guard = self.0.runtime.borrow_mut();
+        let runtime: &mut dyn JavaScriptHostRuntime = &mut **guard;
+        if let Some(bytes) = runtime.ReadTypedArray(&v) {
+            return Some(bytes);
+        }
+        if !runtime.IsObject(&v) {
+            return None;
+        }
+        let global = runtime.GlobalObject();
+        let object = runtime.GetProperty(&global, "Object").value;
+        let prototype = runtime.GetProperty(&object, "prototype").value;
+        let to_string = runtime.GetProperty(&prototype, "toString").value;
+        let tag = runtime.CallValue(&to_string, &v, &[]);
+        if tag.thrown.is_some() || tag.exception.is_some() {
+            return None;
+        }
+        let tag = runtime.PrimitiveString(&tag.value).map(|units| String::from_utf16_lossy(&units))?;
+        let uint8_array = runtime.GetProperty(&global, "Uint8Array").value;
+        let arguments = match tag.as_str() {
+            "[object ArrayBuffer]" | "[object SharedArrayBuffer]" => vec![v.clone()],
+            "[object DataView]" => {
+                let buffer = runtime.GetProperty(&v, "buffer").value;
+                let offset = runtime.GetProperty(&v, "byteOffset").value;
+                let length = runtime.GetProperty(&v, "byteLength").value;
+                vec![buffer, offset, length]
+            }
+            _ => return None,
+        };
+        let view = runtime.Construct(&uint8_array, &arguments, &uint8_array);
+        if view.thrown.is_some() || view.exception.is_some() {
+            return None;
+        }
+        runtime.ReadTypedArray(&view.value)
+    }
+    fn CreateUint8Array(&self, bytes: &[u8]) -> Result<Value, Value> {
+        let result = self.0.runtime.borrow_mut().CreateTypedArray("Uint8Array", bytes);
+        self.Result(result)
+    }
 }
 
 fn location(v: javascript::javascript_runtime::JavaScriptSourceLocation) -> ScriptSourceLocation {

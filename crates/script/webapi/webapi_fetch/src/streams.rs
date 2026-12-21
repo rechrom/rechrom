@@ -15,21 +15,42 @@
 //! are author callbacks, read() and cancel() create promises), and
 //! [`queuing_strategy::DispatchQueuingStrategy`] with the call's runtime.
 //!
+//! WritableStream with its default writer and controller
+//! (writable_stream.cc, writable_stream_default_writer.cc,
+//! writable_stream_default_controller.cc; the controller's `signal` is an
+//! AbortController over the Window's store), TransformStream with its
+//! default controller and the native TransformStreamTransformer path
+//! (transform_stream.cc, transform_stream_default_controller.cc) that
+//! TextEncoderStream / TextDecoderStream (`encoding_streams`) and
+//! CompressionStream / DecompressionStream (`compression_streams`) run, and
+//! ReadableStream.pipeTo / pipeThrough (pipe_to_engine.cc).
+//!
 //! Not translated: ReadableByteStreamController and ReadableStreamBYOBReader
 //! (a `type: "bytes"` source throws a TypeError; getReader({mode: "byob"})
 //! throws as SetUpBYOBReader does for a default stream), the async
-//! iterator, tee (TeeEngine), pipeTo / pipeThrough (no WritableStream /
-//! TransformStream), transfer, and the [ActiveScriptWrappable] root of a
-//! reader with pending read requests.
+//! iterator, tee (TeeEngine), transfer, transformer.cancel (not in Blink at
+//! this revision), and the [ActiveScriptWrappable] root of a reader with
+//! pending read requests.
 
 mod binding;
 mod miscellaneous_operations;
+mod pipe_to_engine;
 pub mod queuing_strategy;
 mod readable_stream;
 mod readable_stream_default_controller;
 mod readable_stream_default_reader;
+mod stream_promise;
+mod transform_stream;
+mod writable_stream;
+mod writable_stream_default_controller;
+mod writable_stream_default_writer;
 
 pub use readable_stream::{CreateBodyStream, LockAndDisturb, ReadableStream};
+pub use transform_stream::{
+    CreateWithTransformer as CreateTransformStreamWithTransformer, TransformStream,
+    TransformStreamDefaultController, TransformStreamTransformer,
+};
+pub use writable_stream::WritableStream;
 
 use binding::StreamsBinding;
 use crate::wrapper_store::FetchBindingsHost;
@@ -42,7 +63,18 @@ use webapi_bindings::idl::IDLOperation;
 pub fn IsStreams(interface: &str) -> bool {
     matches!(
         interface,
-        "ReadableStream" | "ReadableStreamDefaultController" | "ReadableStreamDefaultReader"
+        "ReadableStream"
+            | "ReadableStreamDefaultController"
+            | "ReadableStreamDefaultReader"
+            | "WritableStream"
+            | "WritableStreamDefaultWriter"
+            | "WritableStreamDefaultController"
+            | "TransformStream"
+            | "TransformStreamDefaultController"
+            | "TextEncoderStream"
+            | "TextDecoderStream"
+            | "CompressionStream"
+            | "DecompressionStream"
     )
 }
 
@@ -72,6 +104,23 @@ pub fn DispatchStreams(
         }
         "ReadableStreamDefaultReader" => {
             idl::DispatchReadableStreamDefaultReader(&mut binding, operation, member, arguments)
+        }
+        "WritableStream" => idl::DispatchWritableStream(&mut binding, operation, member, arguments),
+        "WritableStreamDefaultWriter" => {
+            idl::DispatchWritableStreamDefaultWriter(&mut binding, operation, member, arguments)
+        }
+        "WritableStreamDefaultController" => {
+            idl::DispatchWritableStreamDefaultController(&mut binding, operation, member, arguments)
+        }
+        "TransformStream" => idl::DispatchTransformStream(&mut binding, operation, member, arguments),
+        "TransformStreamDefaultController" => {
+            idl::DispatchTransformStreamDefaultController(&mut binding, operation, member, arguments)
+        }
+        "TextEncoderStream" => idl::DispatchTextEncoderStream(&mut binding, operation, member, arguments),
+        "TextDecoderStream" => idl::DispatchTextDecoderStream(&mut binding, operation, member, arguments),
+        "CompressionStream" => idl::DispatchCompressionStream(&mut binding, operation, member, arguments),
+        "DecompressionStream" => {
+            idl::DispatchDecompressionStream(&mut binding, operation, member, arguments)
         }
         _ => None,
     };

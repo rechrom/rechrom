@@ -1,0 +1,11 @@
+// Rechrom: copied from Chromium third_party/blink/renderer/
+// modules/compression/decompression_stream.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
+// webidl_codegen binding: bound natively by webapi_fetch::streams (routed).
+
+[
+    Exposed=(Window,Worker,ShadowRealm)
+] interface DecompressionStream {
+    [CallWith=ScriptState, RaisesException, MeasureAs=DecompressionStreamConstructor] constructor(DOMString format);
+    readonly attribute ReadableStream readable;
+    readonly attribute WritableStream writable;
+};

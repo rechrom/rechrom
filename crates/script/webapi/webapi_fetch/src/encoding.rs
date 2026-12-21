@@ -78,6 +78,14 @@ impl TextDecoderOwner {
             ))),
         }
     }
+    /// TextDecoder::fatal (text_decoder.h).
+    pub fn Fatal(&self) -> bool {
+        self.fatal
+    }
+    /// TextDecoder::ignoreBOM (text_decoder.h).
+    pub fn IgnoreBOM(&self) -> bool {
+        self.ignore_bom
+    }
     /// text_decoder.cc:68-76: the lowercase encoding name.
     pub fn EncodingName(&self) -> String {
         self.encoding.name().to_ascii_lowercase()
