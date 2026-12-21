@@ -376,6 +376,20 @@ pub(super) fn StateAt(registry: &NamespaceRegistry, index: usize) -> Option<Rc<R
     }
     registry.states.borrow().get(index - 1).cloned()
 }
+/// Whether `probe` holds for some state of the registry (the Context root
+/// first), visiting them in place: neither the registry nor a state handle
+/// is cloned, so the per-call clean-graph check allocates nothing.
+pub(super) fn AnyState(
+    registry: &NamespaceRegistry,
+    mut probe: impl FnMut(&RefCell<State>) -> bool,
+) -> bool {
+    if let Some(root) = registry.root.borrow().upgrade() {
+        if probe(&*root) {
+            return true;
+        }
+    }
+    registry.states.borrow().iter().any(|state| probe(&**state))
+}
 pub(super) fn States(state: &Rc<RefCell<State>>) -> Vec<Rc<RefCell<State>>> {
     let registry = state.borrow().namespaces.clone();
     let mut states = vec![registry.root.borrow().upgrade().expect("live Context root")];

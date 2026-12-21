@@ -223,6 +223,7 @@ impl MessagePort {
             self.closed.set(true);
         }
         *self.end.borrow_mut() = Some(end);
+        interaction::script::PendingActivityMayHaveChanged();
     }
     pub fn Target(&self) -> &Rc<EventTarget> {
         &self.target
@@ -338,6 +339,7 @@ impl MessagePort {
             return 0;
         }
         self.started.set(true);
+        interaction::script::PendingActivityMayHaveChanged();
         self.end
             .borrow()
             .as_ref()

@@ -665,6 +665,7 @@ impl XMLHttpRequest {
             };
         }
         self.state.borrow_mut().send_flag = true;
+        interaction::script::PendingActivityMayHaveChanged();
         if async_ {
             self.DispatchProgressEvent(events, "loadstart", 0, None);
             {
@@ -708,6 +709,7 @@ impl XMLHttpRequest {
         if async_ {
             let id = loader.Start(self.self_.clone(), request, timeout_ms);
             self.state.borrow_mut().loader = Some(id);
+            interaction::script::PendingActivityMayHaveChanged();
             return Ok(());
         }
         match loader.LoadSynchronously(request) {

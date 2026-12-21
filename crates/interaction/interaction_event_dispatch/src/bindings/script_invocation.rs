@@ -41,10 +41,11 @@ pub trait ScriptNativeObject: Any {
     /// script_wrappable_marking_visitor / ActiveScriptWrappableManager): this
     /// object's class can keep its own wrapper alive. The Window's wrapper
     /// store registers such an object when it binds it, and the host graph
-    /// asks [`Self::HasPendingActivity`] at each synchronization, rooting the
-    /// wrapper (and so its listeners and their callbacks) while it answers
-    /// true and the execution context lives. When it answers false the
-    /// wrapper is collectable again like any other.
+    /// asks [`Self::HasPendingActivity`] at a synchronization after
+    /// [`PendingActivityMayHaveChanged`] (see there), rooting the wrapper
+    /// (and so its listeners and their callbacks) while it answers true and
+    /// the execution context lives. When it answers false the wrapper is
+    /// collectable again like any other.
     fn IsActiveScriptWrappable(&self) -> bool {
         false
     }
@@ -52,7 +53,9 @@ pub trait ScriptNativeObject: Any {
     /// class: whether native work can still reach script through this
     /// object (a `change` listener on a MediaQueryList, a request in flight,
     /// an entangled started MessagePort, a running worker, ...). Must not run
-    /// script, touch the VM or mutably borrow binding state.
+    /// script, touch the VM or mutably borrow binding state. A class whose
+    /// answer can turn from false to true calls
+    /// [`PendingActivityMayHaveChanged`] where that input changes.
     fn HasPendingActivity(&self) -> bool {
         false
     }
@@ -63,6 +66,28 @@ pub trait ScriptNativeObject: Any {
             target.RemoveAllEventListeners();
         }
     }
+}
+thread_local! {
+    static PENDING_ACTIVITY_EPOCH: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+/// Rechrom: an input of some [`ScriptNativeObject::HasPendingActivity`]
+/// changed on this thread (a listener was added to an EventTarget, a
+/// MessagePort started or was entangled, a request was sent, ...).
+///
+/// Blink asks HasPendingActivity while the GC marks its roots
+/// (ActiveScriptWrappableManager, active_script_wrappable_manager.cc), so it
+/// costs nothing between collections. Rechrom's wrapper graph is published
+/// eagerly instead, before QuickJS can next collect, so the host graph asks
+/// its registered objects again only after this epoch moved (or a new object
+/// was registered): an answer can turn from false to true only through one of
+/// these inputs, and a stale true answer only delays a collection, which the
+/// graph's periodic re-poll bounds.
+pub fn PendingActivityMayHaveChanged() {
+    PENDING_ACTIVITY_EPOCH.with(|epoch| epoch.set(epoch.get().wrapping_add(1)));
+}
+/// The current [`PendingActivityMayHaveChanged`] epoch of this thread.
+pub fn PendingActivityEpoch() -> u64 {
+    PENDING_ACTIVITY_EPOCH.with(std::cell::Cell::get)
 }
 #[derive(Clone)]
 pub struct ScriptPromise(pub Value);
