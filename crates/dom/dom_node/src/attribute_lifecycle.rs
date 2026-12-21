@@ -145,6 +145,27 @@ pub struct EventHandlerAttributeChange {
     pub value: Option<Rc<[u16]>>,
 }
 
+/// One HTMLMediaElement / HTMLSourceElement lifecycle fact for the media
+/// element's owner in the Window's bindings, in DOM order: the hooks
+/// HTMLMediaElement::ParseAttribute(src) (html_media_element.cc:792-810),
+/// InsertedInto (:898-926), RemovedFrom (:932-946) and HTMLSourceElement::
+/// InsertedInto / RemovedFrom (SourceWasAdded / SourceWasRemoved) run.
+/// The DOM records them under its storage borrow; the media element owner
+/// drains them before it next reads or changes an element and from its
+/// task source.
+#[derive(Clone, Debug)]
+pub enum MediaLifecycleChange {
+    /// A no-namespace `src` attribute changed on `node` (any element; the
+    /// owner keeps the media elements'); `present` is false on removal.
+    SrcAttributeChanged { node: u64, present: bool },
+    /// A media element was inserted (connected or not).
+    Inserted(u64),
+    /// A media element was removed from its parent.
+    Removed(u64),
+    /// A `<source>` child was added to (`added`) or removed from `media`.
+    SourceChanged { media: u64, source: u64, added: bool },
+}
+
 #[derive(Default)]
 pub struct AttributeLifecycleQueue {
     select_control: RefCell<Option<Weak<dyn SelectControlLifecycle>>>,
@@ -154,8 +175,20 @@ pub struct AttributeLifecycleQueue {
     pending: RefCell<VecDeque<LifecycleChange>>,
     popup_pending: RefCell<VecDeque<PopupLifecycleChange>>,
     event_handler_pending: RefCell<VecDeque<EventHandlerAttributeChange>>,
+    media_pending: RefCell<VecDeque<MediaLifecycleChange>>,
 }
 impl AttributeLifecycleQueue {
+    /// Whether a media lifecycle fact waits for the media element owner.
+    pub fn HasMediaLifecycleChanges(&self) -> bool {
+        !self.media_pending.borrow().is_empty()
+    }
+    /// The recorded media lifecycle facts, in DOM order.
+    pub fn TakeMediaLifecycleChanges(&self) -> VecDeque<MediaLifecycleChange> {
+        std::mem::take(&mut *self.media_pending.borrow_mut())
+    }
+    fn RecordMedia(&self, change: MediaLifecycleChange) {
+        self.media_pending.borrow_mut().push_back(change);
+    }
     /// Records an `on*` content attribute change (see
     /// `EventHandlerAttributeChange`). Only no-namespace attributes can name
     /// an event handler (the AttributeTriggers table is keyed by
@@ -326,6 +359,13 @@ impl AttributeLifecycleQueue {
                 }),
             );
         }
+        // HTMLMediaElement::ParseAttribute(src) for every reason.
+        if change.namespace.is_empty() && change.name == "src" {
+            self.RecordMedia(MediaLifecycleChange::SrcAttributeChanged {
+                node: change.node,
+                present: change.new_value.is_some() || change.new_value_utf16.is_some(),
+            });
+        }
         if change.namespace.is_empty()
             && matches!(
                 change.name.as_str(),
@@ -481,16 +521,19 @@ impl AttributeLifecycleQueue {
             .push_back(LifecycleChange::InputInitialized(node));
     }
     pub fn RecordMediaSourceChanged(&self, media: u64, source: u64, added: bool) {
+        self.RecordMedia(MediaLifecycleChange::SourceChanged { media, source, added });
         self.pending
             .borrow_mut()
             .push_back(LifecycleChange::MediaSourceChanged(media, source, added));
     }
     pub fn RecordMediaRemoved(&self, node: u64) {
+        self.RecordMedia(MediaLifecycleChange::Removed(node));
         self.pending
             .borrow_mut()
             .push_back(LifecycleChange::MediaRemoved(node));
     }
     pub fn RecordMediaInserted(&self, node: u64) {
+        self.RecordMedia(MediaLifecycleChange::Inserted(node));
         self.pending
             .borrow_mut()
             .push_back(LifecycleChange::MediaInserted(node));

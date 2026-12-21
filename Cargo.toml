@@ -131,6 +131,7 @@ members = [
     "crates/script/webapi/webapi_indexeddb",
     "crates/script/webapi/webapi_webaudio",
     "crates/media/webaudio",
+    "crates/media/media",
     "crates/interaction/interaction_input",
     "crates/interaction/interaction_event_dispatch",
     "crates/interaction/interaction_editing",

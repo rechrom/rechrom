@@ -65,6 +65,30 @@ pub trait AudioDeviceFactory: Send + Sync {
     ) -> Box<dyn AudioDevice>;
 }
 
+// Kept: blink::WebAudioSourceProvider (public/platform/
+// web_audio_source_provider.h) with its AudioSourceProvider::ProvideInput,
+// impl in media (WebAudioSourceProviderImpl).
+/// A media element's decoded audio, pulled by its MediaElementAudioSourceNode
+/// on the render thread (MediaElementAudioSourceHandler::Process ->
+/// HTMLMediaElement::AudioSourceProviderImpl::ProvideInput ->
+/// WebAudioSourceProviderImpl::ProvideInput).
+pub trait MediaElementAudioSourceProvider: Send + Sync {
+    /// WebAudioSourceProviderImpl::SetClient: `true` once a
+    /// MediaElementAudioSourceNode took the element's audio; from then on it
+    /// plays through the graph instead of the element's output device.
+    fn SetClient(&self, attached: bool);
+    /// Whether a MediaElementAudioSourceNode already took this element's
+    /// audio (MediaElementAudioSourceNode::Create's "already connected").
+    fn HasClient(&self) -> bool;
+    /// AudioSourceProviderClient::SetFormat's channel count: the decoded
+    /// stream's channels, 0 before the stream's metadata is known.
+    fn NumberOfChannels(&self) -> usize;
+    /// AudioSourceProvider::ProvideInput: fill the first `frames` frames of
+    /// every channel of `destination` (planar) at `sample_rate`; silence
+    /// while the element does not play.
+    fn ProvideInput(&self, destination: &mut [Vec<f32>], frames: usize, sample_rate: f32);
+}
+
 /// The output used when the embedding has none: headless runs, and macOS /
 /// Linux until their AudioUnit / PulseAudio devices are translated.
 #[derive(Default)]

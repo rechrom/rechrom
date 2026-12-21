@@ -1,0 +1,32 @@
+[package]
+name = "media"
+version = "0.0.1"
+edition = "2021"
+
+# Chromium media/ (the playback pipeline) and Blink platform/media's
+# WebMediaPlayerImpl as a script-free side engine (AGENTS.md 1.4): the
+# document thread's WebMediaPlayerImpl, the PipelineImpl on its own media
+# thread (FFmpegDemuxer's role over a Symphonia format reader reading the
+# progressively fetched MultiBufferDataSource, the audio decoder stream,
+# AudioRendererImpl with AudioRendererAlgorithm's WSOLA and the AudioClock)
+# and the WebAudioSourceProviderImpl a MediaElementAudioSourceNode pulls.
+# Output devices and the decoders are the platform audio half of the
+# `webaudio` engine (`webaudio::platform`, `webaudio::decode`); it names no
+# other engine and no script crate (`tools/crate_ladder`).
+[dependencies]
+webaudio = { path = "../webaudio" }
+# The demuxer (FFmpegDemuxer's role): the same Symphonia readers
+# `webaudio::decode` probes with.
+symphonia = { version = "0.6.1", default-features = false, features = [
+    "wav",
+    "pcm",
+    "mp3",
+    "aac",
+    "isomp4",
+    "ogg",
+    "vorbis",
+    "flac",
+    "mkv",
+    "alac",
+    "all-meta",
+] }

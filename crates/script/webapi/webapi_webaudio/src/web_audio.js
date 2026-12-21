@@ -617,7 +617,10 @@
       if (typeof sinkId === 'string' && sinkId === '') return PromiseClass.resolve();
       return PromiseClass.reject(new DOMExceptionClass('Invalid sinkId', 'NotFoundError'));
     }
-    createMediaElementSource() { own(this, 'isRealtime'); throw notSupported('MediaElementAudioSourceNode'); }
+    createMediaElementSource(mediaElement) {
+      own(this, 'isRealtime');
+      return new MediaElementAudioSourceNode(this, { mediaElement });
+    }
     createMediaStreamSource() { own(this, 'isRealtime'); throw notSupported('MediaStreamAudioSourceNode'); }
     createMediaStreamTrackSource() { own(this, 'isRealtime'); throw notSupported('MediaStreamTrackAudioSourceNode'); }
     createMediaStreamDestination() { own(this, 'isRealtime'); throw notSupported('MediaStreamAudioDestinationNode'); }
@@ -743,7 +746,8 @@
       e.feedforward || null, e.feedback || null,
       e.bufferSize === undefined ? null : e.bufferSize,
       e.inputs === undefined ? null : e.inputs,
-      e.outputs === undefined ? null : e.outputs);
+      e.outputs === undefined ? null : e.outputs,
+      e.mediaElement === undefined ? null : e.mediaElement);
     const record = initNodeRecord(node, context, contextRec, info);
     if (releaseRegistry) releaseRegistry.register(node, [contextRec.id, record.id]);
     return record;
@@ -1326,7 +1330,30 @@
     brand(cls, name);
     return cls;
   };
-  const MediaElementAudioSourceNode = unsupported('MediaElementAudioSourceNode');
+  // MediaElementAudioSourceNode (media_element_audio_source_node.cc): the
+  // element's decoded audio, which then plays through this graph only.
+  const HTMLMediaElementClass = global.HTMLMediaElement;
+  class MediaElementAudioSourceNode extends AudioNode {
+    constructor(context, options) {
+      super(NEW);
+      const record = context !== null && typeof context === 'object' ? state.get(context) : undefined;
+      if (!record || !record.isContext || !record.isRealtime) {
+        throw new TypeError("Failed to construct 'MediaElementAudioSourceNode': parameter 1 is not of type 'AudioContext'.");
+      }
+      const o = dictionary(options, 'MediaElementAudioSourceOptions');
+      const element = o.mediaElement;
+      if (element === undefined) {
+        throw new TypeError("Failed to construct 'MediaElementAudioSourceNode': Failed to read the 'mediaElement' property from 'MediaElementAudioSourceOptions': Required member is undefined.");
+      }
+      if (typeof HTMLMediaElementClass !== 'function' || !(element instanceof HTMLMediaElementClass)) {
+        throw new TypeError("Failed to construct 'MediaElementAudioSourceNode': Failed to read the 'mediaElement' property from 'MediaElementAudioSourceOptions': Failed to convert value to 'HTMLMediaElement'.");
+      }
+      const r = createNode(this, context, 'MediaElementAudioSourceNode', 'media-element-source', {}, { mediaElement: element });
+      r.mediaElement = element;
+    }
+    get mediaElement() { return nodeRecord(this).mediaElement; }
+  }
+  brand(MediaElementAudioSourceNode, 'MediaElementAudioSourceNode');
   const MediaStreamAudioSourceNode = unsupported('MediaStreamAudioSourceNode');
   const MediaStreamAudioDestinationNode = unsupported('MediaStreamAudioDestinationNode');
   const MediaStreamTrackAudioSourceNode = unsupported('MediaStreamTrackAudioSourceNode');

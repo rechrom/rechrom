@@ -45,6 +45,8 @@ pub enum NodeKind {
     Analyser,
     ScriptProcessor,
     MediaStreamDestination,
+    /// MediaElementAudioSourceNode (MediaElementAudioSourceHandler).
+    MediaElementSource,
 }
 
 impl NodeKind {
@@ -67,6 +69,7 @@ impl NodeKind {
             "analyser" => Self::Analyser,
             "script-processor" => Self::ScriptProcessor,
             "media-stream-destination" => Self::MediaStreamDestination,
+            "media-element-source" => Self::MediaElementSource,
             _ => return None,
         })
     }
@@ -162,6 +165,19 @@ pub struct NodeOptions {
     pub buffer_size: u32,
     pub script_inputs: u32,
     pub script_outputs: u32,
+    /// MediaElementAudioSourceOptions.mediaElement's audio source provider
+    /// (HTMLMediaElement::GetAudioSourceProvider).
+    pub media_element: Option<MediaElementSource>,
+}
+
+/// A media element's audio source provider as a node option.
+#[derive(Clone)]
+pub struct MediaElementSource(pub Arc<dyn crate::platform::MediaElementAudioSourceProvider>);
+
+impl std::fmt::Debug for MediaElementSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("MediaElementSource")
+    }
 }
 
 impl NodeOptions {
@@ -178,6 +194,7 @@ impl NodeOptions {
             buffer_size: 0,
             script_inputs: 2,
             script_outputs: 2,
+            media_element: None,
         }
     }
 }
@@ -281,6 +298,7 @@ pub(crate) enum Kernel {
     Analyser(Arc<AnalyserShared>),
     ScriptProcessor(u32),
     MediaStreamDestination,
+    MediaElementSource(Option<Arc<dyn crate::platform::MediaElementAudioSourceProvider>>),
 }
 
 impl Kernel {
@@ -311,6 +329,9 @@ impl Kernel {
             NodeKind::Analyser => Self::Analyser(shared.analyser.clone().unwrap_or_default()),
             NodeKind::ScriptProcessor => Self::ScriptProcessor(options.script_outputs.max(1)),
             NodeKind::MediaStreamDestination => Self::MediaStreamDestination,
+            NodeKind::MediaElementSource => {
+                Self::MediaElementSource(options.media_element.as_ref().map(|source| source.0.clone()))
+            }
         }
     }
 
@@ -387,6 +408,7 @@ impl Kernel {
             Self::Compressor(kernel) => kernel.Process(args, outputs),
             Self::Convolver(kernel) => kernel.Process(args, outputs),
             Self::Analyser(shared) => analyser::Process(shared, args, outputs),
+            Self::MediaElementSource(provider) => sources::ProcessMediaElementSource(provider.as_deref(), args, outputs),
             Self::ScriptProcessor(channels) => {
                 // ScriptProcessorNode's audioprocess event is not dispatched:
                 // the node outputs silence (see lib.rs, "Not implemented").
@@ -436,6 +458,9 @@ impl NodeShape {
             NodeKind::ChannelMerger => shape(options.number_of_ports, 1, 1, Explicit),
             NodeKind::ScriptProcessor => shape(1, 1, options.script_inputs.max(1), Explicit),
             NodeKind::MediaStreamDestination => shape(1, 0, 2, Explicit),
+            // MediaElementAudioSourceHandler: no input, one stereo output
+            // until SetFormat reports the stream's channels.
+            NodeKind::MediaElementSource => shape(0, 1, 2, Max),
             NodeKind::Analyser => shape(1, 1, 2, Max),
             _ => shape(1, 1, 2, Max),
         }

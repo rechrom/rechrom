@@ -86,8 +86,9 @@ pub fn DecodeAudioFile(bytes: &[u8], sample_rate: f32) -> Result<AudioBufferData
 }
 
 /// Symphonia's built-in decoders plus [`opus::OpusAudioDecoder`]: the
-/// decoder set AudioFileReader::OpenDecoder chooses from.
-fn FileReaderCodecs() -> &'static CodecRegistry {
+/// decoder set AudioFileReader::OpenDecoder chooses from, and the one the
+/// media engine's AudioDecoderStream selects from (media's decoder factory).
+pub fn FileReaderCodecs() -> &'static CodecRegistry {
     static REGISTRY: OnceLock<CodecRegistry> = OnceLock::new();
     REGISTRY.get_or_init(|| {
         let mut registry = CodecRegistry::new();

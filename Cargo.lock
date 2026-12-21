@@ -3157,6 +3157,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f9f8bd3e56ce4dfc153cf470fffbfa98c7620958b312ca5c3a4b8d5181fd13c6"
 
 [[package]]
+name = "media"
+version = "0.0.1"
+dependencies = [
+ "symphonia",
+ "webaudio",
+]
+
+[[package]]
 name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6203,6 +6211,8 @@ dependencies = [
  "foundation",
  "interaction",
  "javascript",
+ "loader",
+ "media",
  "url",
  "webapi_bindings",
  "webidl_codegen",

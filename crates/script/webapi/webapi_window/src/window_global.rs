@@ -70,6 +70,9 @@ pub const WINDOW_GLOBAL_NAMES: &[&str] = &[
     // Web Audio's native (`WEB_AUDIO_NATIVE`): the Window bootstrap
     // captures and removes it.
     WEB_AUDIO_NATIVE,
+    // HTMLMediaElement's native (`MEDIA_NATIVE`): the Window bootstrap
+    // captures and removes it.
+    MEDIA_NATIVE,
     // The embedder's `window.chrome` (`chrome_object`).
     crate::chrome_object::CHROME_GLOBAL,
 ];
@@ -86,6 +89,12 @@ pub const WEB_CRYPTO_NATIVE: &str = "__webcrypto";
 /// AudioNode interfaces (`webapi_webaudio`) call it; the facade's realm
 /// global host answers it with the Window's `WindowWebAudio`.
 pub const WEB_AUDIO_NATIVE: &str = "__webaudio";
+
+/// HTMLMediaElement's native operation on the realm global (Blink core/html/
+/// media over the `media` engine): the Window bootstrap's HTMLMediaElement
+/// members (`webapi_html::html_media_element`) call it; the facade's realm
+/// global host answers it with the Window's media elements.
+pub const MEDIA_NATIVE: &str = "__media";
 
 /// A wrapper of the Window's native wrapper store (the Window store's
 /// Performance, its GPU, the document's Selection), `None` until the
@@ -453,7 +462,10 @@ impl WindowGlobalScope {
         }
         // SubtleCrypto's and Web Audio's natives: read as the global's
         // operations (their calls are the facade's prepared continuations).
-        if receiver == 0 && (name == WEB_CRYPTO_NATIVE || name == WEB_AUDIO_NATIVE) && call.operation == HostOperation::kGet {
+        if receiver == 0
+            && (name == WEB_CRYPTO_NATIVE || name == WEB_AUDIO_NATIVE || name == MEDIA_NATIVE)
+            && call.operation == HostOperation::kGet
+        {
             return Some(method(0, name));
         }
         // UniversalGlobalScope::reportError (universal_global_scope.cc:
@@ -978,7 +990,7 @@ fn DataCloneError(runtime: &mut (dyn JavaScriptHostRuntime + '_), message: &str)
 /// with the same function for every read (the bound Window members are
 /// installed by the generated bootstrap).
 pub fn IsGlobalOperation(name: &str) -> bool {
-    matches!(name, "reportError" | "structuredClone" | WEB_CRYPTO_NATIVE | WEB_AUDIO_NATIVE)
+    matches!(name, "reportError" | "structuredClone" | WEB_CRYPTO_NATIVE | WEB_AUDIO_NATIVE | MEDIA_NATIVE)
 }
 
 /// window.idl `[Replaceable] readonly attribute Navigator navigator`,

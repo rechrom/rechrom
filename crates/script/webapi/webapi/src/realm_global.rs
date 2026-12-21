@@ -90,6 +90,14 @@ pub struct WindowJavaScriptBindings {
     /// call) and the id of its notification queue's cross-thread task
     /// source on the Window's task runner.
     web_audio: Option<(Rc<webapi_webaudio::WindowWebAudio>, u64)>,
+    /// The Window's media elements (HTMLMediaElement's players), the id of
+    /// their media task source on the Window's task runner and the Document
+    /// slot they serve.
+    media: Option<(
+        Rc<webapi_html::html_media_element::WindowMediaElements>,
+        u64,
+        Rc<crate::media_host::MediaDocumentSlot>,
+    )>,
 }
 
 impl WindowJavaScriptBindings {
@@ -150,6 +158,7 @@ impl WindowJavaScriptBindings {
             long_task_reporter: None,
             audio_devices: None,
             web_audio: None,
+            media: None,
         }
     }
     /// The Window's Web Audio state, created on first use: its notification
@@ -192,6 +201,15 @@ impl WindowJavaScriptBindings {
             }) as Rc<dyn Fn(webaudio::Notification)>
         };
         audio.SetPoster(poster);
+        // createMediaElementSource's element: the Window's media elements'
+        // providers (HTMLMediaElement::GetAudioSourceProvider).
+        if let Some((media, _, _)) = &self.media {
+            let media = Rc::downgrade(media);
+            audio.SetMediaElementSourceResolver(Rc::new(move |value: &HostValue| {
+                let node = webapi_html::html_media_element::ElementArgument(value)?;
+                media.upgrade()?.AudioSourceProvider(node)
+            }));
+        }
         let take = {
             let audio = Rc::downgrade(&audio);
             Rc::new(move || {
@@ -203,6 +221,44 @@ impl WindowJavaScriptBindings {
         let source = tasks.RegisterCrossThreadSource(has_posted, take);
         self.web_audio = Some((audio.clone(), source));
         audio
+    }
+    /// The Window's media elements over the Document bindings `dom`: their
+    /// media task source (pipeline notifications and network wakes posted
+    /// from other threads, and the DOM's media lifecycle facts) becomes a
+    /// cross-thread source of the Window's task runner.
+    pub(crate) fn BindMedia(&mut self, dom: &Rc<RefCell<crate::dom_bindings::DOMJavaScriptBindings>>) {
+        if self.media.is_some() {
+            return;
+        }
+        let (media, slot) = crate::media_host::CreateWindowMedia(
+            self.scope.host_tasks.clone(),
+            self.xhr.clone(),
+            self.audio_devices.clone(),
+            dom,
+        );
+        let has_posted = {
+            let media = Rc::downgrade(&media);
+            Rc::new(move || media.upgrade().is_some_and(|media| media.HasPostedTasks())) as Rc<dyn Fn() -> bool>
+        };
+        let take = {
+            let media = Rc::downgrade(&media);
+            Rc::new(move || {
+                if let Some(media) = media.upgrade() {
+                    media.PostTakenTasks();
+                }
+            }) as Rc<dyn Fn()>
+        };
+        let source = self.scope.host_tasks.RegisterCrossThreadSource(has_posted, take);
+        self.media = Some((media, source, slot));
+    }
+    /// A new Document reuses the Window: the old Document's media elements
+    /// stop (HTMLMediaElement::ContextDestroyed) and the elements serve the
+    /// new Document's bindings.
+    pub(crate) fn RebindMediaDocument(&mut self, dom: &Rc<RefCell<crate::dom_bindings::DOMJavaScriptBindings>>) {
+        if let Some((media, _, slot)) = &self.media {
+            media.ContextDestroyed();
+            slot.Bind(dom);
+        }
     }
     /// LocalDOMWindow's own state (read-only): its Location, timers,
     /// animation frame callbacks, idle callbacks and task source.
@@ -270,6 +326,11 @@ impl WindowJavaScriptBindings {
         if let Some((audio, source)) = self.web_audio.take() {
             self.scope.host_tasks.UnregisterCrossThreadSource(source);
             audio.ContextDestroyed();
+        }
+        // HTMLMediaElement::ContextDestroyed: the Window's players stop.
+        if let Some((media, source, _)) = self.media.take() {
+            self.scope.host_tasks.UnregisterCrossThreadSource(source);
+            media.ContextDestroyed();
         }
         self.scope.ResetForNewWindow();
         self.xhr.borrow_mut().Clear();
@@ -570,6 +631,22 @@ impl JavaScriptHostBindings for WindowJavaScriptBindings {
             let audio = self.WebAudio();
             audio.SetWake(self.xhr.borrow().DocumentWake());
             return Some(Box::new(move |_runtime| audio.Invoke(&arguments)));
+        }
+        // HTMLMediaElement's native (Blink core/html/media over the `media`
+        // engine): the element's algorithms run synchronously; pipeline and
+        // network results arrive as Window tasks (`BindMedia`).
+        if call.receiver == 0
+            && call.operation == HostOperation::kCall
+            && call.symbol == HostSymbol::kNone
+            && call.binding.is_none()
+            && call.member == window_global::MEDIA_NATIVE
+        {
+            let arguments = call.arguments.to_vec();
+            let media = self.media.as_ref().map(|(media, _, _)| media.clone());
+            return Some(Box::new(move |_runtime| match media {
+                Some(media) => media.Invoke(&arguments),
+                None => HostResult::default(),
+            }));
         }
         // UniversalGlobalScope::structuredClone: serialization reaches the
         // realm's platform-object delegates and a failure constructs the

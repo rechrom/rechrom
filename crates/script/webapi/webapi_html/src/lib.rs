@@ -18,9 +18,14 @@
 //! `bindings::HTMLElementBinding`, and `bindings` routes the facade's host
 //! calls to them.
 //!
+//! HTMLMediaElement's media algorithms (`html_media_element`) run the
+//! `media` side engine's WebMediaPlayerImpl; its resource loads go through
+//! the frame's URL loader (`loader`'s transport, `media_resource_loader`).
+//!
 //! Dependencies: `webapi_bindings`, `javascript`, `dom`, `interaction`'s
-//! public core/html values and value roots only; never `webapi` or another
-//! `webapi_*` area (crates/script/webapi/README.md, `tools/crate_ladder`).
+//! public core/html values, `media`, `loader` and value roots only; never
+//! `webapi` or another `webapi_*` area (crates/script/webapi/README.md,
+//! `tools/crate_ladder`).
 #![allow(non_snake_case)]
 
 pub mod anchor_element;
@@ -43,6 +48,8 @@ pub mod html_element_text;
 pub mod idl;
 pub mod image;
 pub mod image_element;
+pub mod html_media_element;
+mod media_resource_loader;
 pub mod input_element;
 pub mod internals_bindings;
 pub mod media_element;

@@ -641,3 +641,31 @@ impl BufferSourceKernel {
         true
     }
 }
+
+/// MediaElementAudioSourceHandler::Process (modules/webaudio/
+/// media_element_audio_source_handler.cc): the element's audio for this
+/// quantum through its AudioSourceProvider, silence while the element has
+/// no media (or no provider). The provider renders at the context's rate
+/// (MediaElementAudioSourceHandler's MultiChannelResampler runs inside the
+/// media engine's sink converter here).
+pub(crate) fn ProcessMediaElementSource(
+    provider: Option<&dyn crate::platform::MediaElementAudioSourceProvider>,
+    args: &mut RenderArgs<'_>,
+    outputs: &mut [AudioBus],
+) {
+    let Some(output) = outputs.first_mut() else {
+        return;
+    };
+    let Some(provider) = provider else {
+        output.Zero();
+        return;
+    };
+    let channels = provider.NumberOfChannels();
+    if channels == 0 {
+        // SetFormat has not run: the output keeps its silent stereo bus.
+        output.Zero();
+        return;
+    }
+    output.SetNumberOfChannels(channels);
+    provider.ProvideInput(output.ChannelsMut(), RENDER_QUANTUM_FRAMES, args.sample_rate);
+}

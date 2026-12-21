@@ -23,6 +23,9 @@ pub enum HTTPStreamEvent {
     Response {
         /// The redirects followed before this response (RedirectInfo).
         redirects: Vec<crate::http_transport::RedirectInfo>,
+        /// The response's header fields (Content-Range, Accept-Ranges and
+        /// Content-Length for a ranged media load).
+        headers: Vec<(String, String)>,
         status: i64,
         final_url: String,
         content_type: String,
@@ -280,7 +283,7 @@ async fn transfer(
         redirects,
         send_start: _,
         expected_content_length: _,
-        headers: _,
+        headers,
         mut incoming,
         status,
         final_url,
@@ -305,6 +308,7 @@ async fn transfer(
         tx,
         Ok(HTTPStreamEvent::Response {
             redirects,
+            headers,
             status,
             final_url,
             content_type: mime_type,

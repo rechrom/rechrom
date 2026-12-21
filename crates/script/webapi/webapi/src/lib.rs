@@ -3,6 +3,7 @@
 pub mod dom_bindings;
 pub mod web_api_engine;
 pub mod realm_global;
+mod media_host;
 mod window_task_turn;
 
 // The bootstrap WebIDL sources live in the bindings runtime package
@@ -18,6 +19,15 @@ pub fn WindowBootstrapSource() -> String {
         "(() => {{\n'use strict';\nconst native = globalThis.{native};\ntry {{ delete globalThis.{native}; }} catch (_) {{}}\n({installer})(globalThis, native);\n}})();\n",
         native = webapi_webaudio::WEB_AUDIO_NATIVE,
         installer = webapi_webaudio::BOOTSTRAP_SOURCE,
+    ));
+    // HTMLMediaElement's playback members, MediaError and TimeRanges
+    // (`webapi_html::html_media_element::BOOTSTRAP_SOURCE`, an installer over
+    // the realm global's `__media` native), after the DOM bootstrap
+    // installed HTMLMediaElement.
+    source.push_str(&format!(
+        "(() => {{\n'use strict';\nconst native = globalThis.{native};\ntry {{ delete globalThis.{native}; }} catch (_) {{}}\n({installer})(globalThis, native);\n}})();\n",
+        native = webapi_html::html_media_element::MEDIA_NATIVE,
+        installer = webapi_html::html_media_element::BOOTSTRAP_SOURCE,
     ));
     source
 }

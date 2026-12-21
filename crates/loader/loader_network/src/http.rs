@@ -361,6 +361,7 @@ impl crate::URLStreamOperation for HTTPURLStream {
         Ok(operation.Poll(max_bytes)?.map(|event| match event {
             HTTPStreamEvent::Response {
                 redirects,
+                headers: _,
                 status,
                 final_url,
                 content_type,

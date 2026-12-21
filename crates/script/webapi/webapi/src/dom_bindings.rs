@@ -282,6 +282,39 @@ pub struct DOMHostMemoryDiagnostics {
     pub event_identities: usize,
 }
 impl DOMJavaScriptBindings {
+    /// The Document these bindings serve (the Window's media elements read
+    /// their element state from it).
+    pub(crate) fn DocumentOwner(&self) -> Rc<RefCell<DOM>> {
+        self.document.clone()
+    }
+    /// HTMLMediaElement::ScheduleNamedEvent's Event::CreateCancelable: a
+    /// trusted, cancelable, non-bubbling Event on the embedding clock.
+    pub(crate) fn CreateMediaElementEvent(&self, event_type: &str) -> interaction::events::EventRef {
+        use interaction::events::{Bubbles, Cancelable, ComposedMode, Event as NativeEvent, EventClock, EventRef};
+        let clock = self
+            .services
+            .host
+            .event_clock
+            .as_ref()
+            .expect("DOM bindings retain their embedding event clock");
+        let mut native = NativeEvent::new(event_type, Bubbles::kNo, Cancelable::kYes, ComposedMode::kScoped, clock.Now());
+        native.SetTrusted(true);
+        EventRef::new(native)
+    }
+    /// The frame's user activation (LocalFrame::HasStickyUserActivation,
+    /// HasTransientUserActivation) for the media elements' autoplay policy.
+    pub(crate) fn MediaUserActivation(&self) -> webapi_html::html_media_element::UserActivation {
+        match self.native_store.FrameInteraction() {
+            Some(frame) => {
+                let query = frame.engine.Query();
+                webapi_html::html_media_element::UserActivation {
+                    has_been_active: query.HasStickyUserActivation(),
+                    is_active: query.HasTransientUserActivation(),
+                }
+            }
+            None => Default::default(),
+        }
+    }
 
     pub(crate) fn BindAbortTaskScheduler(&self, scheduler: window_store::AbortTaskScheduler) {
         self.native_store.BindScheduler(scheduler);

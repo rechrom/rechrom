@@ -87,11 +87,15 @@ pub trait XMLHttpRequestTransport {
 /// arrives.
 #[derive(Debug)]
 pub enum XMLHttpStreamEvent {
-    /// The response head: status, final URL and the raw Content-Type.
+    /// The response head: status, final URL, the raw Content-Type and the
+    /// header fields.
     Response {
         status: i64,
         final_url: String,
         content_type: String,
+        /// The response's header fields (a media load reads Content-Range,
+        /// Accept-Ranges and Content-Length).
+        headers: Vec<(String, String)>,
     },
     Data(Vec<u8>),
     Finished,

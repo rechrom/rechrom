@@ -306,6 +306,16 @@ impl XMLHttpRequestLoader {
             }
         }
     }
+    /// A whole-response load through this Window's transport whose
+    /// operation the caller polls itself (the media element's
+    /// ResourceMultiBufferDataProvider for a scheme without streamed
+    /// loads).
+    pub fn StartOperation(
+        &mut self,
+        request: &XMLHttpRequestData,
+    ) -> std::io::Result<Box<dyn loader::fetch::xhr_transport::XMLHttpRequestOperation>> {
+        self.transport.Start(request)
+    }
     /// Start the operation of `client`, poll it once and keep the job until
     /// the Window's networking task takes its completion. The operation's
     /// wake posts that task; a result already there at start is posted now.

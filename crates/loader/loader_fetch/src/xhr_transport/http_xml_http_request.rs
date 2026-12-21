@@ -77,11 +77,13 @@ impl XMLHttpStreamOperation for StreamOperation {
                 status,
                 final_url,
                 content_type,
+                headers,
                 ..
             } => XMLHttpStreamEvent::Response {
                 status,
                 final_url,
                 content_type,
+                headers,
             },
             HTTPStreamEvent::Data(bytes) => XMLHttpStreamEvent::Data(bytes),
             HTTPStreamEvent::Finished => XMLHttpStreamEvent::Finished,

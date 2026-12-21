@@ -462,6 +462,7 @@ impl NetworkChannelClient for EventSource {
                 status,
                 final_url,
                 content_type,
+                ..
             }))) => {
                 if self.state.get() == CONNECTING {
                     self.DidReceiveResponse(host, status, final_url, &content_type, &mut events);

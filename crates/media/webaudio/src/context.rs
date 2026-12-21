@@ -701,6 +701,24 @@ impl BaseAudioContext {
                     return Err(WebAudioError::new("IndexSizeError", "too many channels for a ScriptProcessorNode"));
                 }
             }
+            // Source: third_party/blink/renderer/modules/webaudio/
+            // media_element_audio_source_node.cc:53-83
+            // (MediaElementAudioSourceNode::Create): an element whose audio a
+            // node already took cannot be taken again; otherwise the handler
+            // becomes the provider's client (SetClient), which moves the
+            // element's audio from its output device to this graph.
+            NodeKind::MediaElementSource => {
+                let Some(source) = &options.media_element else {
+                    return Err(WebAudioError::new("TypeError", "The provided value is not of type 'HTMLMediaElement'."));
+                };
+                if source.0.HasClient() {
+                    return Err(WebAudioError::new(
+                        "InvalidStateError",
+                        "HTMLMediaElement already connected previously to a different MediaElementSourceNode.",
+                    ));
+                }
+                source.0.SetClient(true);
+            }
             _ => {}
         }
         let shape = NodeShape::For(&options, 2);

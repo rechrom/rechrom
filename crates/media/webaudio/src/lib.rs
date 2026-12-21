@@ -37,8 +37,10 @@
 //! - HRTF panning (no HRTF database); PannerNode positions are read once
 //!   per quantum.
 //! - ScriptProcessorNode renders silence and never dispatches
-//!   `audioprocess`; AudioWorklet, MediaElementAudioSourceNode and the
-//!   MediaStream nodes are rejected by the bindings (NotSupportedError).
+//!   `audioprocess`; AudioWorklet and the MediaStream nodes are rejected by
+//!   the bindings (NotSupportedError). MediaElementAudioSourceNode pulls the
+//!   element's decoded audio through `platform::MediaElementAudioSourceProvider`
+//!   (the `media` engine's WebAudioSourceProviderImpl).
 //! - A cycle without a DelayNode is not muted; the connection closing it
 //!   reads the previous quantum.
 //! - The oscillator interpolates its tables linearly at every frequency
@@ -64,7 +66,7 @@ pub mod renderer;
 pub use audio_bus::{ChannelCountMode, ChannelInterpretation, RENDER_QUANTUM_FRAMES};
 pub use context::{AudioBufferContents, BaseAudioContext, ContextEvent, ContextState, NodeInfo, ParamInfo, WebAudioError};
 pub use nodes::{
-    AudioBufferData, BiquadFilterType, DistanceModel, NodeKind, NodeOptions, NodeProperty, OverSampleType, PanningModel,
+    AudioBufferData, BiquadFilterType, DistanceModel, MediaElementSource, NodeKind, NodeOptions, NodeProperty, OverSampleType, PanningModel,
     PeriodicWaveData,
 };
 pub use param::{AutomationRate, ParamCall};

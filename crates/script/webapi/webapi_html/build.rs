@@ -302,15 +302,14 @@ fn main() {
             ],
             host: &[],
         },
-        // `media_element`: Rechrom has no media pipeline; play / pause /
-        // paused stay bootstrap script.
+        // `media_element`: the reflected attributes. The playback members
+        // (currentSrc, networkState, load, canPlayType, readyState, seeking,
+        // duration, ended, paused, play, pause and the members this IDL copy
+        // omits) are the Window bootstrap's `media_element.js` over the
+        // `html_media_element` algorithms.
         Binding {
             interface: "HTMLMediaElement",
-            native: &[
-                "src", "currentSrc", "crossOrigin", "networkState", "load", "canPlayType",
-                "readyState", "seeking", "duration", "ended", "autoplay", "loop", "controls",
-                "defaultMuted", "paused", "play", "pause",
-            ],
+            native: &["src", "crossOrigin", "autoplay", "loop", "controls", "defaultMuted"],
             // textTracks: the element's [SameObject] empty TextTrackList, a
             // generic EventTarget of the Window's store (the facade's
             // `text_track_lists`).

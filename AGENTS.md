@@ -76,7 +76,7 @@ its internal packages (`crates/paint/paint`, `crates/layout/layout`,
 | `text/` | `font_engine`, `text_break`, `web_font` |
 | `script/` | `javascript`, `script_runner`, `quickjs`, `quickjs_tools`, `wasm_engine`, `webapi/*` |
 | `graphics/` | `raster`, `canvas/*`, `gpu/*` |
-| `media/` | `webaudio` (Blink modules/webaudio + platform/audio) |
+| `media/` | `webaudio` (Blink modules/webaudio + platform/audio), `media` (Chromium media/ playback + Blink platform/media WebMediaPlayerImpl) |
 | `browser/` | the assembly: `browser`, `platform` (system fonts, the font catalog and the pointer devices), `url_formatter`, `document`, `document_resources`, `document_image`, `event_loop`, `devtools` |
 
 `browser::Page` is the assembly root. It owns the document-side engines,
@@ -881,6 +881,25 @@ swap/present are host responsibilities.
   Output devices are the embedder's `platform::AudioDeviceFactory` (WASAPI
   in `apps/rechrom` on Windows; a timer-driven null device otherwise and in
   headless runs). Names no other engine and no script crate.
+- **`media`** (`crates/media/media`): Chromium media/ playback and Blink
+  platform/media's WebMediaPlayerImpl. Input is the element's typed calls on
+  its `WebMediaPlayerImpl` (load, play / pause, seek, rate, volume, pitch) on
+  the document thread, and the response bytes the element's loader writes
+  into the `MultiBufferDataSource` (HTTP range requests through the frame's
+  URL loader); output is `ClientCall`s (network / ready state, time and
+  duration changes) the element runs, and `PipelineNotification`s the media
+  thread posts on the ExecutionContext's `MediaNotificationQueue`, which the
+  Window runs as tasks. Each player's PipelineImpl runs on its own media
+  thread: the demuxer (Symphonia, probing the content) blocks in reads of the
+  data source as FFmpegDemuxer's blocking thread does, decodes with the
+  decoders `webaudio::decode` registers, and feeds `AudioRendererImpl`'s
+  `AudioRendererAlgorithm` (WSOLA for playbackRate), which the output
+  device's audio thread pulls and whose AudioClock gives currentTime; a
+  MediaElementAudioSourceNode pulls the same renderer through the element's
+  `WebAudioSourceProviderImpl` instead of the device. The video renderer is
+  the `video_renderer::VideoRenderer` seam (not implemented yet). Names only
+  `webaudio` (the platform audio half: devices and decoders) and no script
+  crate; HTMLMediaElement's algorithms are `webapi_html::html_media_element`.
 - **`raster`**: input is raster work selected by Compositor (moved, records
   shared by `Arc`); output is raster resources and typed completions. Owns the
   backend-neutral raster-command vocabulary, Skia replay (typefaces through

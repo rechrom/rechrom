@@ -176,6 +176,9 @@ impl WebApiEngine {
         ));
         // The Window's AudioContexts open the embedder's output devices.
         window.borrow_mut().audio_devices = audio_output;
+        // The Window's media elements (HTMLMediaElement's players play
+        // through the same output devices).
+        window.borrow_mut().BindMedia(&dom);
         let navigation_effects = emit_effect.clone();
         // The Window's current Document (its viewport scroll, domain and
         // cookies).
@@ -280,6 +283,7 @@ impl WebApiEngine {
         runtime.SelectDocumentHostObjectNamespace(realm, &namespace);
         self.dom.borrow().RebindForWindowReuse();
         let mut window = self.window.borrow_mut();
+        window.RebindMediaDocument(&self.dom);
         window.InstallDocumentForReuse(
             self.dom.clone(),
             crate::dom_bindings::WindowDocumentHandle(&self.dom, self.cookies.clone()),

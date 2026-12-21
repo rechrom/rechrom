@@ -385,6 +385,10 @@ const ENGINES: &[Engine] = &[
             // (crates/media/webaudio), below the `webapi_webaudio` bindings;
             // the facade names it for the Window's audio output devices.
             "webaudio",
+            // Chromium media/ playback (WebMediaPlayerImpl, the pipeline and
+            // its renderers; crates/media/media), below the `webapi_html`
+            // HTMLMediaElement algorithms.
+            "media",
         ],
     },
     // Web Audio (crates/media/webaudio): Blink modules/webaudio and
@@ -398,6 +402,20 @@ const ENGINES: &[Engine] = &[
         facades: &["webaudio"],
         internals: &[],
         uses: &[],
+    },
+    // Media (crates/media/media): Chromium media/ playback and Blink
+    // platform/media's WebMediaPlayerImpl as a script-free side engine: the
+    // pipeline on its own media thread, the demuxer over the progressively
+    // fetched data source, AudioRendererImpl and the AudioClock. It plays
+    // through the platform audio half of Web Audio (the output devices and
+    // decoders of blink/renderer/platform/audio, beside which platform/media
+    // sits) and names no script crate.
+    Engine {
+        name: "media",
+        pipeline: false,
+        facades: &["media"],
+        internals: &[],
+        uses: &["webaudio"],
     },
     // GPU engines (crates/graphics/gpu/README.md): Blink modules/webgl and
     // modules/webgpu context state and validation over the GLES2 command
@@ -1012,7 +1030,7 @@ fn canvas_and_gpu_name_no_script() {
     let graph = graph();
     let script = engine_packages("javascript");
     let mut violations = Vec::new();
-    for engine in ["canvas", "gpu", "webaudio"] {
+    for engine in ["canvas", "gpu", "webaudio", "media"] {
         for from in engine_packages(engine) {
             let deps = graph.get(from).unwrap_or_else(|| panic!("{from} is not a workspace crate"));
             violations.extend(

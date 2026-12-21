@@ -38,6 +38,13 @@ use webaudio::{
     ContextEvent, DistanceModel, NodeInfo, NodeKind, NodeOptions, NodeProperty, Notification, NotificationQueue,
     OscillatorType, OverSampleType, PanningModel, ParamCall, PeriodicWaveData, Wake, WebAudioError,
 };
+use webaudio::platform::MediaElementAudioSourceProvider;
+use webaudio::MediaElementSource;
+
+/// Resolves a MediaElementAudioSourceOptions.mediaElement argument to the
+/// element's audio source provider (HTMLMediaElement::GetAudioSourceProvider),
+/// bound by the facade over the Window's media elements.
+pub type MediaElementSourceResolver = Rc<dyn Fn(&HostValue) -> Option<Arc<dyn MediaElementAudioSourceProvider>>>;
 
 /// The Window bootstrap's Web Audio installer: `(global, native) => void`.
 pub const BOOTSTRAP_SOURCE: &str = include_str!("web_audio.js");
@@ -62,6 +69,8 @@ pub struct WindowWebAudio {
     /// Posts one notification as a task on the Window's task runner (bound
     /// by the facade).
     poster: RefCell<Option<Rc<dyn Fn(Notification)>>>,
+    /// The Window's media elements' audio source providers.
+    media_elements: RefCell<Option<MediaElementSourceResolver>>,
 }
 
 impl WindowWebAudio {
@@ -78,7 +87,14 @@ impl WindowWebAudio {
             }),
             notifications: NotificationQueue::new(),
             poster: RefCell::new(None),
+            media_elements: RefCell::new(None),
         })
+    }
+
+    /// The Window's media elements (createMediaElementSource's element
+    /// argument), bound by the facade.
+    pub fn SetMediaElementSourceResolver(&self, resolver: MediaElementSourceResolver) {
+        *self.media_elements.borrow_mut() = Some(resolver);
     }
 
     /// The Window task runner's poster for this state's notifications.
@@ -251,13 +267,30 @@ impl WindowWebAudio {
             }
             _ => {
                 let id = Number(a, 0).unwrap_or(0.0) as u64;
+                // createNode's MediaElementAudioSourceOptions.mediaElement
+                // (the 13th argument after the operation).
+                let media_element = if operation == "createNode" {
+                    let resolver = self.media_elements.borrow().clone();
+                    match (resolver, a.get(12)) {
+                        (Some(resolver), Some(element)) => resolver(element).map(MediaElementSource),
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
                 let context = Context(state, a, 0)?;
-                Self::ContextOperation(id, context, operation, &a[1.min(a.len())..])
+                Self::ContextOperation(id, context, operation, &a[1.min(a.len())..], media_element)
             }
         }
     }
 
-    fn ContextOperation(id: u64, context: &mut BaseAudioContext, operation: &str, a: &[HostValue]) -> Result<HostValue, WebAudioError> {
+    fn ContextOperation(
+        id: u64,
+        context: &mut BaseAudioContext,
+        operation: &str,
+        a: &[HostValue],
+        media_element: Option<MediaElementSource>,
+    ) -> Result<HostValue, WebAudioError> {
         let undefined = HostValue::default();
         let node = || Number(a, 0).unwrap_or(0.0) as u64;
         let param = || Number(a, 1).unwrap_or(0.0) as u32;
@@ -315,6 +348,7 @@ impl WindowWebAudio {
                 if let Some(outputs) = Number(a, 10) {
                     options.script_outputs = outputs as u32;
                 }
+                options.media_element = media_element;
                 let info = context.CreateNode(options)?;
                 Ok(NodeInfoValue(&info))
             }
