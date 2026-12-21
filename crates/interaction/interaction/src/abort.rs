@@ -4,7 +4,7 @@
 pub use interaction_default::core::dom::abort_controller::AbortController;
 pub use interaction_default::core::dom::abort_signal::{
     AbortAlgorithm, AbortSignal, AbortSignalContext, AbortSignalInvocation, AbortSignalTimeoutTask,
-    AlgorithmHandle, CancellableAbortTask,
+    AlgorithmHandle, CancellableAbortTask, ScriptAbortInvocation,
 };
 pub use interaction_default::core::dom::abort_signal_registry::{
     AbortSignalRegistry, AbortSignalRegistryObserver,

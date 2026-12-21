@@ -29,7 +29,7 @@ encoding_rs = "0.8"
 # XMLHttpRequest (`window_fetch::RandomBytes`).
 getrandom = "0.4"
 # modules/compression CompressionStream / DecompressionStream: zlib's
-# deflate / inflate (pure-Rust backend).
+# deflate / inflate (the pure-Rust backend, as loader_network uses it).
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 
 # idl/ holds Chromium's pinned .idl files (core/dom abort_controller /

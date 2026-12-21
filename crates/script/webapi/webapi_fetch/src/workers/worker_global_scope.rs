@@ -31,7 +31,7 @@ use crate::workers::cross_thread_port::{CrossThreadPortEnd, CrossThreadPortMessa
 use crate::workers::messaging_proxy::{
     CrossThreadSourceLocation, DedicatedWorkerObjectProxy, TransferableMessage,
 };
-use crate::workers::worker_compression::{CompressionCodec, CompressionFormat};
+use crate::workers::worker_compression::{CompressionCodec, ParseFormat};
 use crate::workers::worker_script_loader;
 use interaction::fileapi::{BlobData, BlobURLRegistry, MappingStatus};
 use javascript::javascript_runtime::{
@@ -1168,7 +1168,7 @@ fn InvokeNative(
                 Err(error) => return error,
             };
             let decompress = matches!(args.get(1), Some(HostValue::Boolean(true)));
-            let Some(parsed) = CompressionFormat::Parse(&format) else {
+            let Some(parsed) = ParseFormat(&format) else {
                 return HostResult::Failure(
                     JavaScriptExceptionKind::kTypeError,
                     format!("Unsupported compression format: '{format}'"),
