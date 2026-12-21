@@ -109,11 +109,24 @@ pub fn SignalFromValue(
 ) -> Option<Rc<AbortSignal>> {
     if let HostValue::Object(value) = value {
         let object: Rc<dyn Any> = owner.ScriptObject(value.id)?;
-        return object.downcast().ok();
+        // A TaskSignal is an AbortSignal (DOMTaskSignal : AbortSignal).
+        return match object.downcast::<AbortSignal>() {
+            Ok(signal) => Some(signal),
+            Err(object) => object
+                .downcast::<crate::scheduler::DOMTaskSignal>()
+                .ok()
+                .map(|signal| signal.AbortSignal().clone()),
+        };
     }
     let reference = webapi_bindings::native_reference::RetainedNativeReference(value)?;
     reference.Namespace().Upgrade()?;
-    let signal = reference.NativeOwner::<AbortSignal>()?;
+    let signal = match reference.NativeOwner::<AbortSignal>() {
+        Some(signal) => signal,
+        None => reference
+            .NativeOwner::<crate::scheduler::DOMTaskSignal>()?
+            .AbortSignal()
+            .clone(),
+    };
     owner.RememberForeignBinding(signal.Identity(), reference.BindingCell().Downgrade()?);
     Some(signal)
 }
@@ -137,15 +150,21 @@ pub fn WeakKeysReleased<S: WindowFetchStore>(owner: &S, ids: &[u64]) {
 /// ExecutionContext teardown: every signal's and the registry's
 /// ContextDestroyed.
 pub fn ContextDestroyed<S: WindowFetchStore>(owner: &S, objects: &[Rc<dyn ScriptNativeObject>]) {
+    // A TaskSignal's AbortSignal half too (DOMTaskSignal : AbortSignal).
     let signals: Vec<_> = objects
         .iter()
-        .filter_map(|object| object.AsAny().downcast_ref::<AbortSignal>())
-        .map(|signal| signal.Identity())
+        .filter_map(|object| {
+            object.AsAny().downcast_ref::<AbortSignal>().map(|signal| signal.Identity()).or_else(|| {
+                object
+                    .AsAny()
+                    .downcast_ref::<crate::scheduler::DOMTaskSignal>()
+                    .map(|signal| signal.AbortSignal().Identity())
+            })
+        })
         .collect();
     for identity in signals {
         if let Some(id) = owner.WrapperId(identity) {
-            let object: Option<Rc<dyn Any>> = owner.ScriptObject(id).map(|object| object as Rc<dyn Any>);
-            if let Some(signal) = object.and_then(|object| object.downcast::<AbortSignal>().ok()) {
+            if let Some(signal) = crate::abort_signal::Signal(owner, id) {
                 signal.ContextDestroyed();
             }
         }

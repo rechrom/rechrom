@@ -84,7 +84,7 @@ pub fn IsWindowSupplementCall(
         // CloseWatcher and PopStateEvent / ErrorEvent /
         // NavigationCurrentEntryChangeEvent were Window supplement members.
         "__idlConstruct" => {
-            matches!(GeneratedCall::Read(call), Some(GeneratedCall::Construct { interface, .. }) if matches!(interface, "EventTarget" | "AbortController" | "NavigateEvent" | "XMLHttpRequest" | "CloseWatcher" | "PopStateEvent" | "ErrorEvent" | "PromiseRejectionEvent" | "NavigationCurrentEntryChangeEvent" | "MessageChannel" | "MessageEvent" | "PerformanceMark" | "PerformanceObserver" | "Worker" | "FileReader" | "BroadcastChannel" | "WebSocket" | "EventSource"))
+            matches!(GeneratedCall::Read(call), Some(GeneratedCall::Construct { interface, .. }) if matches!(interface, "EventTarget" | "AbortController" | "NavigateEvent" | "XMLHttpRequest" | "CloseWatcher" | "PopStateEvent" | "ErrorEvent" | "PromiseRejectionEvent" | "NavigationCurrentEntryChangeEvent" | "MessageChannel" | "MessageEvent" | "PerformanceMark" | "PerformanceObserver" | "Worker" | "FileReader" | "BroadcastChannel" | "WebSocket" | "EventSource" | "TaskController" | "TaskPriorityChangeEvent"))
         }
         "__idlStatic" => true,
         "__domHasInterface" => call
@@ -231,6 +231,33 @@ pub fn SupplementGetter(call: &HostCall<'_>) -> Option<WindowSupplement> {
         (NAVIGATOR, "Navigator", "userActivation") => WindowSupplement::UserActivation,
         (SCREEN, "Screen", "orientation") => WindowSupplement::ScreenOrientation,
         (0, "Window", "visualViewport") => WindowSupplement::VisualViewport,
+        _ => return None,
+    })
+}
+
+/// The fetch area's Window store objects a generated getter reads, by
+/// interface: Window.scheduler (WindowOrWorkerScheduler::scheduler, the
+/// DOMScheduler supplement), Navigator.locks (NavigatorLocks::locks, the
+/// LockManager), Navigator.permissions (NavigatorPermissions::permissions)
+/// and Navigator.storage (NavigatorStorageQuota::storage, the
+/// StorageManager): host members of the generated Window and Navigator.
+pub fn ScriptSupplementGetter(call: &HostCall<'_>) -> Option<&'static str> {
+    if call.receiver != 0 || call.operation != HostOperation::kCall || call.member != "__domAttributeGetter" {
+        return None;
+    }
+    let [receiver, HostValue::String(interface), HostValue::String(member), ..] = call.arguments else {
+        return None;
+    };
+    let receiver = match Unretained(receiver) {
+        HostValue::Object(object) => object.id,
+        HostValue::Undefined(_) | HostValue::Null(_) => 0,
+        _ => return None,
+    };
+    Some(match (receiver, interface.as_str(), member.as_str()) {
+        (0, "Window", "scheduler") => "Scheduler",
+        (NAVIGATOR, "Navigator", "locks") => "LockManager",
+        (NAVIGATOR, "Navigator", "permissions") => "Permissions",
+        (NAVIGATOR, "Navigator", "storage") => "StorageManager",
         _ => return None,
     })
 }

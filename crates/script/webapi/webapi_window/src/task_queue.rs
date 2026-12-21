@@ -73,12 +73,41 @@ struct CrossThreadSource {
     take: Rc<dyn Fn()>,
 }
 
+/// The current WebSchedulingPriority of a WebSchedulingTaskQueue, read at
+/// task selection (a dynamic-priority queue follows its TaskSignal's
+/// priority, DOMScheduler::OnPriorityChange -> SetPriority): 0
+/// user-blocking, 1 user-visible, 2 background.
+pub type WebSchedulingPrioritySource = Rc<dyn Fn() -> u8>;
+
+/// One task posted to a WebSchedulingTaskQueue of the frame
+/// (FrameSchedulerImpl::CreateWebSchedulingTaskQueue; scheduler.postTask's
+/// DOMTask and scheduler.yield's DOMTaskContinuation).
+struct WebSchedulingTask {
+    id: u64,
+    priority: WebSchedulingPrioritySource,
+    /// WebSchedulingQueueType::kContinuationQueue (scheduler.yield()).
+    continuation: bool,
+    ready_at: Instant,
+    run: Option<RuntimeTask>,
+}
+
+/// The selection class of a web scheduling task: Blink's TaskPriority of
+/// its queue (frame_scheduler_impl.cc:1166-1181, ComputePriority of a
+/// WebSchedulingTaskQueue): kHighPriorityContinuation (0), kHighPriority
+/// (1), kNormalPriorityContinuation (2), kNormalPriority (3),
+/// kLowPriorityContinuation (4), kLowPriority (5). Lower runs first.
+pub fn WebSchedulingClass(priority: u8, continuation: bool) -> u8 {
+    priority.min(2) * 2 + u8::from(!continuation)
+}
+
 #[derive(Default)]
 struct WindowTaskQueueState {
     host_tasks: Vec<HostTask>,
     next_host_task: u64,
     cross_thread_sources: Vec<CrossThreadSource>,
     next_cross_thread_source: u64,
+    web_scheduling: Vec<WebSchedulingTask>,
+    next_web_scheduling_task: u64,
 }
 
 /// The Window's task runner (Blink `ExecutionContext::GetTaskRunner(TaskType)`
@@ -217,6 +246,75 @@ impl WindowTaskQueue {
         Rc::new(AbortTimeoutCancellation(callback))
     }
 
+    /// WebSchedulingTaskQueue::GetTaskRunner()->PostDelayedTask
+    /// (DOMTask's constructor, dom_task.cc; DOMTaskContinuation,
+    /// dom_task_continuation.cc): `task` becomes runnable after `delay` and
+    /// is selected by its queue's current priority ([`WebSchedulingClass`]).
+    /// The returned id cancels it (TaskHandle::Cancel).
+    pub fn PostWebSchedulingTask(
+        &self,
+        priority: WebSchedulingPrioritySource,
+        delay: Duration,
+        continuation: bool,
+        task: RuntimeTask,
+    ) -> u64 {
+        let mut state = self.0.borrow_mut();
+        state.next_web_scheduling_task += 1;
+        let id = state.next_web_scheduling_task;
+        let now = Instant::now();
+        state.web_scheduling.push(WebSchedulingTask {
+            id,
+            priority,
+            continuation,
+            ready_at: now.checked_add(delay).unwrap_or(now + Duration::from_secs(86400 * 365)),
+            run: Some(task),
+        });
+        id
+    }
+
+    /// TaskHandle::Cancel of a posted web scheduling task.
+    pub fn CancelWebSchedulingTask(&self, id: u64) {
+        let cancelled = {
+            let mut state = self.0.borrow_mut();
+            let index = state.web_scheduling.iter().position(|task| task.id == id);
+            index.map(|index| state.web_scheduling.remove(index))
+        };
+        drop(cancelled);
+    }
+
+    /// The SequenceManager's selection among the ready web scheduling
+    /// tasks whose class `admit` accepts: the lowest class (highest
+    /// TaskPriority), then the oldest posted (each queue is FIFO and equal
+    /// priorities select by enqueue order).
+    pub fn TakeWebSchedulingTask(&self, now: Instant, admit: &dyn Fn(u8) -> bool) -> Option<RuntimeTask> {
+        let mut state = self.0.borrow_mut();
+        let mut best: Option<(u8, u64, usize)> = None;
+        for (index, task) in state.web_scheduling.iter().enumerate() {
+            if task.ready_at > now {
+                continue;
+            }
+            let class = WebSchedulingClass((task.priority)(), task.continuation);
+            if !admit(class) {
+                continue;
+            }
+            if best.is_none_or(|(c, id, _)| (class, task.id) < (c, id)) {
+                best = Some((class, task.id, index));
+            }
+        }
+        let (_, _, index) = best?;
+        state.web_scheduling.remove(index).run
+    }
+
+    /// The earliest time a web scheduling task becomes ready.
+    fn NextWebSchedulingDeadline(&self) -> Option<Instant> {
+        self.0.borrow().web_scheduling.iter().map(|task| task.ready_at).min()
+    }
+
+    /// Whether a web scheduling task is posted (ready or delayed).
+    pub fn HasWebSchedulingTasks(&self) -> bool {
+        !self.0.borrow().web_scheduling.is_empty()
+    }
+
     pub fn CancelNativeTask(&self, identity: u64) {
         let cancelled = {
             let mut state = self.0.borrow_mut();
@@ -301,6 +399,11 @@ impl WindowTaskQueue {
             };
             wake = Some(wake.map_or(due, |current| current.min(due)));
         }
+        // The web scheduling queues' tasks at their delay (now when ready).
+        if let Some(due) = self.NextWebSchedulingDeadline() {
+            let due = due.max(now);
+            wake = Some(wake.map_or(due, |current| current.min(due)));
+        }
         wake
     }
 
@@ -344,20 +447,23 @@ impl WindowTaskQueue {
     }
 
     pub fn IsEmpty(&self) -> bool {
-        self.0.borrow().host_tasks.is_empty()
+        let state = self.0.borrow();
+        state.host_tasks.is_empty() && state.web_scheduling.is_empty()
     }
 
     pub fn Clear(&self) {
-        let (cleared, sources) = {
+        let (cleared, sources, web_scheduling) = {
             let mut state = self.0.borrow_mut();
             (
                 std::mem::take(&mut state.host_tasks),
                 std::mem::take(&mut state.cross_thread_sources),
+                std::mem::take(&mut state.web_scheduling),
             )
         };
         // The stopped tasks and sources drop after the queue borrow is
         // released.
         drop(cleared);
         drop(sources);
+        drop(web_scheduling);
     }
 }

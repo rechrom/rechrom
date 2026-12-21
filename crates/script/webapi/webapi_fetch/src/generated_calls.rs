@@ -41,7 +41,11 @@ impl FetchCall<'_> {
                 || crate::workers::dedicated_worker::IsWorker(self.interface)
                 // FileReader's loader tasks and BroadcastChannel's message
                 // tasks run on the Window's task runners.
-                || matches!(self.interface, "FileReader" | "BroadcastChannel"))
+                || matches!(self.interface, "FileReader" | "BroadcastChannel")
+                // core/scheduler: TaskController, TaskSignal.any and
+                // TaskPriorityChangeEvent bind into the Window's store, as
+                // AbortController and AbortSignal do.
+                || crate::scheduler::IsScheduler(self.interface))
     }
 
     /// Whether this is FormData's constructor (its arguments convert
@@ -73,7 +77,7 @@ fn IsOrInheritsBody(actual: &str, interface: &str) -> bool {
     if actual == interface {
         return true;
     }
-    if !crate::body_bindings::IsBody(actual) {
+    if !crate::body_bindings::IsBody(actual) && !crate::scheduler::IsScheduler(actual) {
         return false;
     }
     let mut current = Interface(actual).and_then(|entry| entry.inherits);
@@ -89,7 +93,7 @@ fn IsOrInheritsBody(actual: &str, interface: &str) -> bool {
 /// Whether an interface a body receiver `actual` inherits declares the
 /// operation `member` (File's Blob.slice / text / arrayBuffer).
 fn InheritedBodyDeclares(actual: &str, member: &str) -> bool {
-    if !crate::body_bindings::IsBody(actual) {
+    if !crate::body_bindings::IsBody(actual) && !crate::scheduler::IsScheduler(actual) {
         return false;
     }
     let mut current = Interface(actual).and_then(|entry| entry.inherits);

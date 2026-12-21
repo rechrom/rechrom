@@ -90,6 +90,10 @@ fn main() {
                 // visualViewport (window.idl): the Window store's
                 // VisualViewport (`window_supplements`).
                 "visualViewport",
+                // scheduler (window_or_worker_scheduler.idl,
+                // WindowOrWorkerGlobalScopeScheduler::scheduler): the Window
+                // store's DOMScheduler (webapi_fetch `scheduler`).
+                "scheduler",
             ],
         },
         Binding {
@@ -121,7 +125,14 @@ fn main() {
             // connection / userActivation (navigator_network_information.idl,
             // navigator_user_activation.idl): the Window store's
             // NetworkInformation and UserActivation (`window_supplements`).
-            host: &["gpu", "sendBeacon", "connection", "userActivation"],
+            // locks / permissions / storage (navigator_locks.idl,
+            // navigator_permissions.idl, navigator_storage.idl): the Window
+            // store's LockManager, Permissions and StorageManager
+            // (webapi_fetch `locks`, `permissions`, `storage_manager`).
+            host: &[
+                "gpu", "sendBeacon", "connection", "userActivation", "locks", "permissions",
+                "storage",
+            ],
         },
         // navigator_ua_data.idl (`navigator_ua`): the Window-owned
         // NAVIGATOR_UA_DATA object over the embedder's UserAgentMetadata.

@@ -1,0 +1,19 @@
+// Copyright 2014 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+// Rechrom: copied from Chromium third_party/blink/renderer/modules/
+// permissions/navigator_permissions.idl at
+// 6c1d401fcca5e1b0030563a90c2f2bba168e0c15. `permissions` is a host member
+// the facade answers with the Window store's Permissions (webapi_fetch
+// `permissions`).
+
+// Specification at:
+// https://w3c.github.io/permissions/
+
+[
+    Exposed=(Window),
+    ImplementedAs=Permissions
+] partial interface Navigator {
+    readonly attribute Permissions permissions;
+};
