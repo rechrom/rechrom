@@ -1214,6 +1214,16 @@
         });
       });
     } catch (error) {
+      // GlobalFetch::fetch runs Request::Create on fetch's own
+      // ExceptionState (global_fetch.cc:79-85): a Request construction
+      // failure carries fetch's ExceptionContext, not the constructor's.
+      // An author exception (a RequestInit getter's) rejects unchanged.
+      const requestContext = "Failed to construct 'Request': ";
+      if (error !== null && typeof error === 'object' && typeof error.message === 'string' &&
+          error.message.startsWith(requestContext)) {
+        error.message = "Failed to execute 'fetch' on 'WorkerGlobalScope': " +
+          error.message.slice(requestContext.length);
+      }
       return Promise.reject(error);
     }
   }
