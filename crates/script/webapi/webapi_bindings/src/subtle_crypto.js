@@ -31,8 +31,14 @@
   // The exceptions SubtleCrypto itself creates (its ExceptionState and its
   // CryptoResultImpl's rejections), as opposed to an author exception
   // thrown by a getter while an argument converts, which rejects unchanged.
+  // Only NormalizeAlgorithm's errors are raised through the operation's
+  // ExceptionState (subtle_crypto.cc: NormalizeAlgorithm(..., exception_state))
+  // and so carry its context prefix; key checks and the backend's Status
+  // errors reject through CryptoResultImpl::CompleteWithError without one.
+  // Argument-conversion errors build their own prefix.
   const ownErrors = new WeakSet();
-  const own = (error) => { ownErrors.add(error); return error; };
+  let normalizing = 0;
+  const own = (error) => { if (normalizing > 0) ownErrors.add(error); return error; };
   const domException = (name, message) => own(new DOMExceptionClass(message, name));
   const newTypeError = (message) => own(new TypeErrorClass(message));
   const dataError = (message) => domException('DataError', message);
@@ -307,6 +313,14 @@
   // NormalizeAlgorithm: the algorithm's canonical name and the members of
   // its params dictionary for `operation`.
   function normalize(operation, algorithm) {
+    normalizing++;
+    try {
+      return normalizeAlgorithm(operation, algorithm);
+    } finally {
+      normalizing--;
+    }
+  }
+  function normalizeAlgorithm(operation, algorithm) {
     const raw = typeof algorithm === 'string' ? { name: algorithm } : algorithm;
     if (!isObject(raw)) throw newTypeError('Algorithm: Not an object');
     const rawName = raw.name;
