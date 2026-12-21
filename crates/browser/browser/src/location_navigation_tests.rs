@@ -476,3 +476,107 @@ fn location_navigation_resolves_urls_and_preserves_outgoing_document() {
         assert_eq!(request.referrer, "https://example.test/a/b?old=1");
     }
 }
+
+/// UIEvent::view_ is a traced Member naming the Window. Collecting the
+/// Events (and so their view Member) must not retire the Window's listeners:
+/// the global lives as long as its realm, and only Document replacement or
+/// frame detach clears its EventTargetData.
+#[test]
+fn window_listeners_survive_collection_of_event_view_members() {
+    crate::test_thread::run(|| {
+        struct Response(Option<loader::network::URLResponse>);
+        impl loader::network::URLLoadOperation for Response {
+            fn Poll(&mut self) -> io::Result<Option<loader::network::URLResponse>> {
+                Ok(self.0.take())
+            }
+        }
+        struct Loader;
+        impl loader::network::URLLoader for Loader {
+            fn Load(
+                &mut self,
+                request: &loader::network::URLRequest,
+            ) -> io::Result<Box<dyn loader::network::URLLoadOperation>> {
+                Ok(Box::new(Response(Some(loader::network::URLResponse {
+                    final_url: request.url.clone(),
+                    body: b"<!doctype html><body><p id=p>view</p></body>".to_vec(),
+                    mime_type: "text/html".into(),
+                    status_code: 200,
+                    ..Default::default()
+                }))))
+            }
+        }
+        let registry = crate::CreateLayoutRegistry();
+        let mut page = crate::page::Page::Create(
+            Rc::new(RefCell::new(Loader)),
+            Rc::new(RefCell::new(
+                image_decoders::skia_image_decoder::SkiaImageDecoder,
+            )),
+            Rc::new(RefCell::new(crate::CreateSVGImageDecoder(&registry))),
+            crate::CreatePageHostEnvironment(160, 96),
+            Some(crate::page::ScriptEnvironment {
+                runtime: Box::new(QuickJsJavaScriptRuntime::with_max_stack_size(
+                    8 * 1024 * 1024,
+                )),
+                xhr: Box::new(MockTransport(Rc::new(RefCell::new(Vec::new())))),
+                user_agent: "window-view-gc-test".into(),
+                user_agent_metadata: Default::default(),
+            }),
+            None,
+        );
+        page.OpenSynchronously("https://view.test/", 4096, 4096)
+            .unwrap();
+        let check = |page: &mut crate::page::Page, script: &str| {
+            let result = page.Evaluate(script, "fixture:window-view-gc").unwrap();
+            assert!(result.Succeeded(), "{:?}", result.exception);
+            assert_eq!(
+                result
+                    .value
+                    .Implementation::<JsValue>()
+                    .unwrap()
+                    .as_boolean(),
+                Some(true),
+                "check returned false: {script}"
+            );
+        };
+        check(
+            &mut page,
+            r#"
+            globalThis.windowHits = 0;
+            globalThis.documentHits = 0;
+            addEventListener('stp', () => windowHits++, true);
+            document.addEventListener('stp', () => documentHits++, true);
+            // No script binding outlives this turn: every Event (and its
+            // view Member) becomes garbage.
+            (() => {
+                let same = true;
+                for (let i = 0; i < 500; i++) {
+                    const event = new UIEvent('x', {view: window});
+                    same = same && event.view === window;
+                }
+                const mouse = new MouseEvent('click', {view: window, bubbles: true});
+                document.getElementById('p').dispatchEvent(mouse);
+                return same && mouse.view === window;
+            })()
+        "#,
+        );
+        page.CollectJavaScriptGarbage();
+        check(
+            &mut page,
+            r#"
+            (() => {
+                const garbage = [];
+                for (let i = 0; i < 20000; i++) garbage.push({i, s: 'g' + i});
+                return garbage.length === 20000;
+            })()
+        "#,
+        );
+        page.CollectJavaScriptGarbage();
+        check(
+            &mut page,
+            r#"
+            document.documentElement.dispatchEvent(new Event('stp'));
+            windowHits === 1 && documentHits === 1 && document.defaultView === window
+        "#,
+        );
+    });
+}

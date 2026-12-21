@@ -2,7 +2,9 @@
 //! are retained only until their traced edges are committed. Engine-specific
 //! values and GC operations stay in the realm on its owner thread.
 use super::*;
-use javascript::javascript_runtime::{HostObjectTraceChange as C, HostObjectTraceSource};
+use javascript::javascript_runtime::{
+    HostObjectTraceChange as C, HostObjectTraceSource, GLOBAL_HOST_OBJECT_ID as WINDOW,
+};
 const PARENT: u64 = u64::MAX - 1;
 const SHADOW_ROOT: u64 = u64::MAX - 2;
 const SHADOW_HOST: u64 = u64::MAX - 3;
@@ -58,7 +60,7 @@ impl DOMHostGraph {
         }
     }
     pub(super) fn SetRoot(&self, id: HostObjectId, reason: u64, rooted: bool) {
-        if id != 0 {
+        if id != WINDOW {
             self.pending
                 .borrow_mut()
                 .push(C::Root { id, reason, rooted });
@@ -82,7 +84,7 @@ impl DOMHostGraph {
                 },
             ]);
         }
-        let owner = if owner == 0 {
+        let owner = if owner == WINDOW {
             let id = 1 << 60;
             changes.extend([
                 C::Object { id },
@@ -104,7 +106,7 @@ impl DOMHostGraph {
     }
     pub(super) fn ClearListenerReferences(&self, owner: u64) {
         self.Publish([C::ClearReferenceRange {
-            owner: if owner == 0 { 1 << 60 } else { owner },
+            owner: if owner == WINDOW { 1 << 60 } else { owner },
             first_slot: 1 << 61,
             end_slot: 1 << 62,
         }]);
@@ -158,7 +160,7 @@ impl DOMHostGraph {
         pending.push(C::Object { id });
         for (index, value) in fields.values().enumerate() {
             if let HostValue::Object(object) = value {
-                if object.id != 0 {
+                if object.id != WINDOW {
                     pending.push(C::Reference {
                         owner: id,
                         slot: index as u64,
@@ -189,6 +191,7 @@ impl DOMHostGraph {
             return;
         };
         for id in self.retire.borrow_mut().drain(..) {
+            debug_assert_ne!(id, WINDOW, "the Window's listeners outlive wrapper GC");
             if let Some(abort) = self.window_store.get() {
                 abort.Retire(id);
             }
@@ -380,10 +383,12 @@ impl HostObjectTraceSource for DOMHostGraph {
         }
         // DOM storage stays with DOM. Binding records and listener metadata
         // can retire after their owner cell dies, outside collector callbacks.
-        self.retire.borrow_mut().extend(
-            ids.iter()
-                .copied()
-                .filter(|id| (*id >= 1 << 61) || self.listeners.borrow().contains_key(id)),
-        );
+        // The Window is never collected while its realm lives: its listeners
+        // are cleared only when its Document is replaced or its frame
+        // detaches (LocalDOMWindow::FrameDestroyed / RemoveAllEventListeners
+        // from DocumentLoader::CommitNavigation), never by wrapper GC.
+        self.retire.borrow_mut().extend(ids.iter().copied().filter(|&id| {
+            id != WINDOW && ((id >= 1 << 61) || self.listeners.borrow().contains_key(&id))
+        }));
     }
 }

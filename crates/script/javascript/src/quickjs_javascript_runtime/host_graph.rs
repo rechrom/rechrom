@@ -67,6 +67,27 @@ impl HostGraph {
         if let Some(object) = self.cells.get(&id).and_then(|cell| cell.weak.upgrade()) {
             return Ok(object);
         }
+        if id == GLOBAL_HOST_OBJECT_ID {
+            // The realm's global (`ConvertHostValue` surfaces id 0 as the
+            // global object itself, never a wrapper over a cell). A native
+            // Member naming the Window (UIEvent::view_, CustomEvent::detail_,
+            // a MessageEvent source, ...) gets a stand-in cell that lives as
+            // long as the realm, as V8 keeps the context's global proxy alive:
+            // it has no release callback and stays rooted, so its collection
+            // can never report the Window released and retire its listeners.
+            let object = ctx.new_traced_object(None)?;
+            self.cells.insert(
+                id,
+                HostCell {
+                    weak: WeakObject::new(&object),
+                    generation: 0,
+                },
+            );
+            self.rooted_cells.insert(id, object.clone());
+            keep.push(object.clone());
+            work.push((id, object.clone()));
+            return Ok(object);
+        }
         self.next_generation += 1;
         let generation = self.next_generation;
         let released = self.released.clone();
@@ -173,6 +194,9 @@ impl HostGraph {
                     self.lists.insert(owner, targets);
                     list_changes.insert(owner);
                 }
+                // The realm's global outlives every host record: nothing
+                // retires its stand-in cell (see EnsureCell).
+                HostObjectTraceChange::Retire { id } if id == GLOBAL_HOST_OBJECT_ID => {}
                 HostObjectTraceChange::Retire { id } => {
                     self.declared.remove(&id);
                     self.edges.remove(&id);
@@ -439,7 +463,9 @@ impl HostGraph {
             }
         }
         for id in root_changes {
-            if self.roots.get(&id).is_none_or(|roots| roots.is_empty()) {
+            if id != GLOBAL_HOST_OBJECT_ID
+                && self.roots.get(&id).is_none_or(|roots| roots.is_empty())
+            {
                 if let Some(previous) = self.rooted_cells.remove(&id) {
                     keep.push(previous);
                 }
@@ -606,6 +632,62 @@ mod ephemeron_tests {
             graph.cells[&1].weak.upgrade().is_some(),
             "the registry remains rooted"
         );
+    }
+
+    /// A native Member naming the Window (UIEvent::view_) must not make the
+    /// global collectable: when its owner dies, only the owner is released.
+    #[test]
+    fn member_edge_to_the_global_never_releases_the_global() {
+        let mut context = Context::new();
+        let mut graph = HostGraph::new(None);
+        let stack_roots = graph
+            .Apply(
+                &mut context,
+                vec![
+                    HostObjectTraceChange::Object { id: 7 },
+                    HostObjectTraceChange::Root {
+                        id: 7,
+                        reason: 6,
+                        rooted: true,
+                    },
+                    HostObjectTraceChange::Reference {
+                        owner: 7,
+                        slot: 0,
+                        target: Some(GLOBAL_HOST_OBJECT_ID),
+                    },
+                ],
+            )
+            .unwrap();
+        drop(stack_roots);
+        let stack_roots = graph
+            .Apply(
+                &mut context,
+                vec![HostObjectTraceChange::Root {
+                    id: 7,
+                    reason: 6,
+                    rooted: false,
+                }],
+            )
+            .unwrap();
+        drop(stack_roots);
+        context.collect_garbage();
+        assert_eq!(graph.TakeReleased(), vec![7], "only the Member's owner dies");
+        assert!(
+            graph.cells[&GLOBAL_HOST_OBJECT_ID].weak.upgrade().is_some(),
+            "the global's cell lives with the realm"
+        );
+        let stack_roots = graph
+            .Apply(
+                &mut context,
+                vec![HostObjectTraceChange::Retire {
+                    id: GLOBAL_HOST_OBJECT_ID,
+                }],
+            )
+            .unwrap();
+        drop(stack_roots);
+        context.collect_garbage();
+        assert!(graph.TakeReleased().is_empty());
+        assert!(graph.Manages(GLOBAL_HOST_OBJECT_ID));
     }
 }
 

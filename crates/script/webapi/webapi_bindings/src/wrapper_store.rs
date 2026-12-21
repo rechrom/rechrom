@@ -18,7 +18,7 @@
 
 use javascript::javascript_runtime::{
     HostCall, HostObjectRef, HostObjectTraceChange as C, HostOperation, HostValue,
-    JavaScriptHostObjectNamespace, WeakJavaScriptHostObjectNamespace, WeakJavaScriptValue,
+    JavaScriptHostObjectNamespace, GLOBAL_HOST_OBJECT_ID, WeakJavaScriptHostObjectNamespace, WeakJavaScriptValue,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -192,6 +192,9 @@ impl<N: ?Sized + 'static> WrapperStore<N> {
                         }
                     }
                 }
+                // A Member naming the Window (UIEvent::view_): the realm's
+                // global outlives every native object, so no edge keeps it.
+                HostValue::Object(target) if target.id == GLOBAL_HOST_OBJECT_ID => {}
                 HostValue::Object(target) => self.Publish(vec![C::Reference {
                     owner: id,
                     slot,

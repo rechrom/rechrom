@@ -8,7 +8,7 @@ use interaction::events::{
 };
 use interaction::events::EventPhase;
 use javascript::javascript_runtime::{
-    HostObjectId, HostObjectTraceChange as C, HostValue, JavaScriptNull,
+    HostObjectId, HostObjectTraceChange as C, HostValue, JavaScriptNull, GLOBAL_HOST_OBJECT_ID,
     WeakJavaScriptFunction, WeakJavaScriptValue,
 };
 
@@ -36,7 +36,7 @@ pub struct BoundEvent {
 /// generic EventTarget has no wrapper reachable from the target alone.
 pub fn ToV8Identity(target: &EventTargetRef) -> Option<HostObjectId> {
     match target.Kind() {
-        EventTargetKind::Window => Some(0),
+        EventTargetKind::Window => Some(GLOBAL_HOST_OBJECT_ID),
         EventTargetKind::Node => target.ToNode().map(dom::Node::Id),
         EventTargetKind::Other => None,
     }
@@ -84,7 +84,9 @@ impl BoundEvent {
         }
         targets.extend(owner.Submitter().as_ref().and_then(ToV8Identity));
         targets.extend(owner.relatedTarget().as_ref().and_then(ToV8Identity));
-        targets.retain(|&id| id != 0);
+        // The Window outlives its Events (the realm's global); Event::Trace
+        // needs no edge to keep it.
+        targets.retain(|&id| id != GLOBAL_HOST_OBJECT_ID);
         targets
     }
 }

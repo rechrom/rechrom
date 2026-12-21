@@ -21,6 +21,7 @@ use interaction::events::{
 };
 use javascript::javascript_runtime::{
     HostObjectId, HostObjectRef, HostObjectTraceChange, HostResult, HostValue, JavaScriptNull,
+    GLOBAL_HOST_OBJECT_ID,
 };
 use webapi_bindings::host_result::{type_error, value};
 
@@ -394,13 +395,15 @@ pub(crate) fn EventViewValue<H: ScriptEventHost + ?Sized>(
         return Ok(script);
     }
     let current = host
-        .ResolveEventTarget(0)
+        .ResolveEventTarget(GLOBAL_HOST_OBJECT_ID)
         .and_then(|target| target.AsAbstractView());
     let script = if current
         .as_ref()
         .is_some_and(|current| Rc::ptr_eq(current, &view))
     {
-        Some(HostValue::Object(HostObjectRef { id: 0 }))
+        Some(HostValue::Object(HostObjectRef {
+            id: GLOBAL_HOST_OBJECT_ID,
+        }))
     } else {
         host.ProjectWindowView(&view)
     };

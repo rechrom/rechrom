@@ -8,6 +8,13 @@ use std::sync::Arc;
 // cpp: javascript/javascript_runtime.h:17-17
 pub type HostObjectId = u64;
 
+/// The host object id of a realm's global object (the Window). The global
+/// lives as long as its realm, as V8 keeps a context's global proxy alive
+/// while the context is current: no traced host edge, wrapper or collector
+/// release ever owns or retires it. Native code names it with this constant,
+/// never as a bare `0`, so "the Window" is not confused with "no object".
+pub const GLOBAL_HOST_OBJECT_ID: HostObjectId = 0;
+
 // cpp: javascript/javascript_runtime.h:19-25
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct JavaScriptUndefined;
