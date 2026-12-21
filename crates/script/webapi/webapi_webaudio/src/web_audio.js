@@ -488,12 +488,24 @@
       if (!isBuffer) {
         return PromiseClass.reject(new TypeError("Failed to execute 'decodeAudioData' on 'BaseAudioContext': parameter 1 is not of type 'ArrayBuffer'."));
       }
+      // BaseAudioContext::decodeAudioData: a detached buffer is a
+      // DataCloneError; otherwise its contents are transferred to the
+      // decoder, detaching the caller's ArrayBuffer (Web Audio 1.0 §1.1.8,
+      // "detach the audioData").
+      let bytes;
+      try {
+        bytes = typeof audioData.transfer === 'function'
+          ? audioData.transfer()
+          : structuredClone(audioData, { transfer: [audioData] });
+      } catch (_) {
+        return PromiseClass.reject(new DOMExceptionClass(
+          "Failed to execute 'decodeAudioData' on 'BaseAudioContext': Cannot decode detached ArrayBuffer",
+          'DataCloneError'));
+      }
       const [id, promise] = newPromise({
         success: typeof successCallback === 'function' ? successCallback : null,
         error: typeof errorCallback === 'function' ? errorCallback : null,
       });
-      // The ArrayBuffer is detached (transferred to the decoder).
-      const bytes = audioData.slice(0);
       call('decode', record.id, bytes, id);
       return promise;
     }
