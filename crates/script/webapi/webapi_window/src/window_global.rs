@@ -869,7 +869,15 @@ pub fn StructuredClone(runtime: &mut (dyn JavaScriptHostRuntime + '_), arguments
             value,
             ..Default::default()
         },
+        // The serializer's DataCloneError is raised on structuredClone's
+        // ExceptionState, so it carries the operation's context
+        // (exception_state.cc AddExceptionContext).
         Err(javascript::JavaScriptSerializationError::DataCloneError(message)) => {
+            let message = if message.starts_with("Failed to ") {
+                message
+            } else {
+                format!("Failed to execute 'structuredClone' on 'Window': {message}")
+            };
             DataCloneError(runtime, &message)
         }
         Err(javascript::JavaScriptSerializationError::Exception { value, exception }) => HostResult {
