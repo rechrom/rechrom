@@ -256,49 +256,79 @@ impl SynchronousPresenter {
         client: &mut WidgetClient<'_>,
         first: CompositorOutput,
     ) -> io::Result<(bool, bool, bool, bool)> {
+        // Owner turns run here at most this many times per call; a cc task
+        // that keeps reposting itself must not hold the document thread.
+        const MAX_OWNER_TURNS: usize = 16;
         let mut pending = std::collections::VecDeque::from([first]);
         let mut submitted = false;
         let mut submitted_latest_commit = false;
         let mut needs_begin_frames = false;
         let mut main_commit_pending = false;
         let mut turns = 0usize;
-        while let Some(mut output) = pending.pop_front() {
-            turns += 1;
-            if turns > 64 {
-                return Err(io::Error::other(
-                    "compositor output did not reach a stable frame boundary",
-                ));
-            }
-            // Each output reports the engine's current subscription state.
-            // Ack/reclaim outputs later in this queue supersede earlier values.
-            needs_begin_frames = output.needs_begin_frames;
-            main_commit_pending = output.main_commit_pending;
-            self.needs_begin_frames = needs_begin_frames;
-            self.work_pending = output.work_pending;
-            self.main_commit_pending = main_commit_pending;
-            self.input_effects.append(&mut output.input_effects);
-            let frame_matches_latest_commit = output.frame_matches_latest_commit;
-            let Some(frame) = output.frame else {
-                continue;
-            };
-            let (accepted, returned_resources) = self.SubmitFrame(frame)?;
-            submitted |= accepted;
-            submitted_latest_commit |= accepted && frame_matches_latest_commit;
-            pending.push_back(
-                self.compositor
-                    .Apply(CompositorMutation::DidReceiveCompositorFrameAck)
-                    .map_err(|error| io::Error::other(error.to_string()))?,
-            );
-            if !returned_resources.is_empty() {
+        let mut owner_turns = 0usize;
+        loop {
+            while let Some(mut output) = pending.pop_front() {
+                turns += 1;
+                if turns > 64 {
+                    return Err(io::Error::other(
+                        "compositor output did not reach a stable frame boundary",
+                    ));
+                }
+                // Each output reports the engine's current subscription state.
+                // Ack/reclaim outputs later in this queue supersede earlier values.
+                needs_begin_frames = output.needs_begin_frames;
+                main_commit_pending = output.main_commit_pending;
+                self.needs_begin_frames = needs_begin_frames;
+                self.work_pending = output.work_pending;
+                self.main_commit_pending = main_commit_pending;
+                self.input_effects.append(&mut output.input_effects);
+                let frame_matches_latest_commit = output.frame_matches_latest_commit;
+                let Some(frame) = output.frame else {
+                    continue;
+                };
+                let (accepted, returned_resources) = self.SubmitFrame(frame)?;
+                submitted |= accepted;
+                submitted_latest_commit |= accepted && frame_matches_latest_commit;
                 pending.push_back(
                     self.compositor
-                        .Apply(CompositorMutation::ReclaimResources(returned_resources))
+                        .Apply(CompositorMutation::DidReceiveCompositorFrameAck)
                         .map_err(|error| io::Error::other(error.to_string()))?,
                 );
+                if !returned_resources.is_empty() {
+                    pending.push_back(
+                        self.compositor
+                            .Apply(CompositorMutation::ReclaimResources(returned_resources))
+                            .map_err(|error| io::Error::other(error.to_string()))?,
+                    );
+                }
             }
+            // CompositorOutput::work_pending is the Engine owner-turn
+            // contract: Poll stops after a wall-clock budget
+            // (EngineAssembly::Poll, OWNER_TURN_BUDGET) and leaves runnable
+            // typed impl tasks queued (the deadline of the BeginFrame just
+            // sent, a pending BeginFrame, raster completions, the commit
+            // chain that sends BeginMainFrame). The native embedding posts
+            // the owner turn to its impl runner (page_runtime needs_pump).
+            // This presenter has no separate impl thread: it runs the turn
+            // here, where the compositor task runner would run the posted
+            // task, as cc's impl task runner runs every posted task in order
+            // (base::SequencedTaskRunner; no time slice). Leaving it queued
+            // made a synchronous caller's result depend on how much work fit
+            // in 1 ms of wall time: under CPU contention an input frame's
+            // BeginMainFrame was never sent, so the impl scroll offset never
+            // reached the main-thread ScrollableArea.
+            if !self.work_pending || owner_turns == MAX_OWNER_TURNS {
+                break;
+            }
+            owner_turns += 1;
+            self.clock.RunDueDelayedTasks();
+            pending.push_back(
+                self.compositor
+                    .Poll()
+                    .map_err(|error| io::Error::other(error.to_string()))?,
+            );
         }
-        // CompositorOutput::work_pending is the Engine owner-turn contract
-        // (see NeedsPump).
+        // A turn still left (MAX_OWNER_TURNS reached) is the next Pump's.
         self.owner_turn_pending |= self.work_pending;
         self.RunInProcessProxyTasks(host, client)?;
         Ok((
@@ -569,9 +599,11 @@ impl SynchronousPresenter {
 
 #[cfg(test)]
 #[test]
-fn compositor_work_pending_posts_an_owner_turn_until_pump_consumes_it() {
+fn compositor_work_pending_runs_the_owner_turn_before_returning() {
     let page = Page::ForTesting(crate::CreatePageHostEnvironment(320, 200));
     page.state.widget.WithPresenter(true, |presenter, host, client| {
+        // The owner turn an output asks for runs where the compositor task
+        // runner would, before the synchronous caller reads the result.
         presenter.AcceptOutput(
             host,
             client,
@@ -585,9 +617,11 @@ fn compositor_work_pending_posts_an_owner_turn_until_pump_consumes_it() {
                 main_commit_pending: false,
             },
         )?;
-        assert!(presenter.NeedsPump());
+        assert!(!presenter.work_pending);
+        assert!(!presenter.NeedsPump());
 
-        // A later stable output cannot erase the already queued continuation.
+        // A later stable output cannot erase a continuation left queued.
+        presenter.owner_turn_pending = true;
         presenter.AcceptOutput(
             host,
             client,
