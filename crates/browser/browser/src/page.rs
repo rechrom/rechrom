@@ -18,6 +18,7 @@ mod anchor_navigation;
 mod frame_dom_host;
 pub use frame_dom_host::InitializeIndexedDB;
 pub use frame_dom_host::InitializeAudioOutput;
+pub use frame_dom_host::InitializeVideoDecoders;
 mod code_cache_host;
 pub use code_cache_host::InitializeCodeCache;
 mod frame_events;
@@ -1458,10 +1459,13 @@ impl PageState {
         node_id: u64,
         resource: image_resource::VideoFrameResource,
     ) -> foundation::LifecycleInvalidation {
-        let foreign_layer = self
-            .widget
-            .PublishVideoFrame(node_id, &resource)
-            .unwrap_or_else(|error| panic!("video child Surface publication failed: {error}"));
+        // A frame the compositor cannot take yet (no Page compositor, the
+        // widget closing) is dropped; the next frame publishes again
+        // (VideoFrameSubmitter drops frames while it has no sink).
+        let foreign_layer = match self.widget.PublishVideoFrame(node_id, &resource) {
+            Ok(layer) => layer,
+            Err(_) => return foundation::LifecycleInvalidation::NONE,
+        };
         let invalidation = self.ApplyPaintMutation(paint::PaintMutation::SetCcLayer {
             node_id,
             layer: Some(foreign_layer),

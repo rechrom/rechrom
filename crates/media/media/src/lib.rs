@@ -27,32 +27,50 @@
 //! - [`audio_renderer::WebAudioSourceProviderImpl`]: a
 //!   MediaElementAudioSourceNode takes the element's audio through it; the
 //!   graph then pulls the renderer and the device renders silence.
-//! - [`mime_util`]: canPlayType and the `<source type>` checks.
-//! - [`video_renderer::VideoRenderer`]: the seam the next round fills
-//!   (video decoding and the compositor's video frames).
+//! - [`mime_util`]: canPlayType and the `<source type>` checks, over the
+//!   video codecs the decoders support.
+//! - The video stream: the demuxer's video packets (converted to Annex B
+//!   for H.264 / HEVC, [`video_bitstream`]) feed the decoder the
+//!   [`video_decoder::VideoDecoderSelection`] picks (the embedder's
+//!   platform [`video_decoder::VideoDecoderService`]: Media Foundation on
+//!   Windows; then the software AV1 decoder,
+//!   [`dav1d_video_decoder`]); [`video_renderer::VideoRendererImpl`] keeps
+//!   the decoded NV12 frames ahead of the AudioClock and its sink picks the
+//!   current one with the [`video_renderer_algorithm::VideoRendererAlgorithm`];
+//!   the document thread takes it for the element's VideoFrameSubmitter
+//!   (the compositor's child Surface, in the Page).
 //!
 //! Results reach the document thread as [`notification::PlayerNotification`]s
 //! on the ExecutionContext's [`notification::MediaNotificationQueue`]; the
 //! bindings run each as a task. The engine names `webaudio` (its platform
-//! audio half: output devices and decoders) and no other engine or script
-//! crate.
+//! audio half: output devices and decoders), the `image_resource` value
+//! root (the video frame value) and no other engine or script crate.
 #![allow(non_snake_case)]
 
 pub mod audio_buffer_queue;
 pub mod audio_renderer;
 pub mod audio_renderer_algorithm;
 pub mod data_source;
+pub mod dav1d_video_decoder;
 pub mod mime_util;
 pub mod notification;
 pub mod pipeline;
 pub mod ranges;
+pub mod video_bitstream;
+pub mod video_decoder;
 pub mod video_renderer;
+pub mod video_renderer_algorithm;
 pub mod web_media_player;
 
 pub use audio_renderer::WebAudioSourceProviderImpl;
 pub use data_source::MultiBufferDataSource;
 pub use notification::{MediaNotificationQueue, PipelineNotification, PlayerNotification, Wake};
 pub use ranges::Ranges;
+pub use video_decoder::{
+    NullVideoDecoderService, VideoCodec, VideoCodecSupport, VideoDecoderSelection, VideoDecoderService,
+    VideoFrameResource,
+};
+pub use video_renderer::VideoPlaybackStatistics;
 pub use web_media_player::{ClientCall, NetworkState, Preload, ReadyState, WebMediaPlayerImpl, WebMediaPlayerParams};
 // The platform audio services a player is created with (the embedder's
 // output devices) and the provider interface a MediaElementAudioSourceNode

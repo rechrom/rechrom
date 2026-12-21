@@ -37,6 +37,8 @@ pub(crate) fn CreateWindowMedia(
     tasks: WindowTaskQueue,
     xhr: Rc<RefCell<XMLHttpRequestLoader>>,
     devices: Option<Arc<dyn webaudio::platform::AudioDeviceFactory>>,
+    video_decoders: Option<Arc<dyn media::VideoDecoderService>>,
+    present_video_frame: Option<webapi_html::doors::PresentVideoFrame>,
     dom: &Rc<RefCell<DOMJavaScriptBindings>>,
 ) -> (Rc<WindowMediaElements>, Rc<MediaDocumentSlot>) {
     let slot = Rc::new(MediaDocumentSlot::default());
@@ -132,7 +134,15 @@ pub(crate) fn CreateWindowMedia(
             as Rc<dyn Fn() -> Option<Arc<dyn Fn() + Send + Sync>>>
     };
     let devices = devices.unwrap_or_else(|| Arc::new(webaudio::platform::NullAudioDeviceFactory));
+    // The platform decoders first, then the software ones (DecoderSelector).
+    let video_decoders = media::VideoDecoderSelection::new(
+        video_decoders.unwrap_or_else(|| Arc::new(media::NullVideoDecoderService)),
+    );
+    let present_video_frame = present_video_frame
+        .unwrap_or_else(|| Rc::new(|_: webapi_html::doors::VideoFramePresentation| {}) as webapi_html::doors::PresentVideoFrame);
     let media = WindowMediaElements::new(MediaElementHost {
+        video_decoders,
+        present_video_frame,
         document,
         post,
         post_delayed,

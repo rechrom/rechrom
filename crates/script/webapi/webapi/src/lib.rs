@@ -34,6 +34,11 @@ pub fn WindowBootstrapSource() -> String {
 // The Web Audio engine's embedder boundary (`DOMBindingsHost::audio_output`,
 // `webaudio::platform::AudioDeviceFactory`).
 pub use webaudio;
+// The media engine, for the embedder's video decoder service
+// (`media::VideoDecoderService`) and the video frame value.
+pub use media;
+// The Page's door for a video element's frames and layout changes.
+pub use webapi_html::doors::{PresentVideoFrame, VideoFramePresentation};
 // The animation area's Page door (`DOMBindingsHost::animation`).
 pub use webapi_animation::doors::AnimationHost;
 // The Page's worker thread service (core/workers' backing threads, the

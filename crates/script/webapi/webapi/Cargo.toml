@@ -54,6 +54,9 @@ indexed_db = { path = "../indexed_db" }
 # Blink modules/webaudio bindings over the `webaudio` side engine.
 webapi_webaudio = { path = "../webapi_webaudio" }
 webaudio = { path = "../../../media/webaudio" }
+# The media engine's video decoder service the Page installs for the
+# Window's video elements (`media::VideoDecoderService`).
+media = { path = "../../../media/media" }
 cssom ={ path = "../../../dom/cssom" }
 
 [dev-dependencies]

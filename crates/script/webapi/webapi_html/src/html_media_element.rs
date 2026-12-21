@@ -28,6 +28,15 @@
 //! promises are the bootstrap's; their resolution is scheduled here and
 //! settled through the bootstrap's dispatcher.
 //!
+//! A video element's player also renders the video stream: its natural
+//! size and first frame reach the element's LayoutVideo through the
+//! player layout facts on the DOM state (`MediaPlayerLayout`), the resize
+//! event follows each natural size change, readyState reaches
+//! HAVE_ENOUGH_DATA only once a frame is available, and each new frame
+//! goes to the Page's VideoFrameSubmitter through
+//! `MediaElementHost::present_video_frame` (HTMLMediaElement::Repaint).
+//! requestVideoFrameCallback is not translated.
+//!
 //! Deviations: the autoplay policy is DocumentUserActivationRequired with
 //! muted video autoplay allowed at once (Blink waits for the element to
 //! become visible through an IntersectionObserver); the load event is not
@@ -97,6 +106,36 @@ pub struct MediaElementHost {
     pub document_wake: Rc<dyn Fn() -> Option<Wake>>,
     /// Platform::CreateAudioDevice's service.
     pub devices: Arc<dyn media::AudioDeviceFactory>,
+    /// The video decoders a video element's player selects from (the
+    /// embedder's platform decoders, then the software ones); their codecs
+    /// answer canPlayType.
+    pub video_decoders: media::VideoDecoderSelection,
+    /// The Page's door for presented video frames and video layout changes.
+    pub present_video_frame: crate::doors::PresentVideoFrame,
+}
+
+/// The player's layout facts the element's LayoutVideo reads
+/// (HTMLVideoElement's WebMediaPlayer: NaturalSize, HasAvailableVideoFrame,
+/// the cc layer), kept by the element on the document thread.
+#[derive(Default)]
+struct MediaPlayerLayout {
+    natural_size: Cell<(u32, u32)>,
+    has_available_video_frame: Cell<bool>,
+    has_compositor_layer: Cell<bool>,
+}
+
+impl dom::persistent_document::DOMMediaPlayerLayoutSource for MediaPlayerLayout {
+    fn LayoutFacts(&self) -> dom::persistent_document::DOMMediaPlayerLayoutFacts {
+        let (width, height) = self.natural_size.get();
+        dom::persistent_document::DOMMediaPlayerLayoutFacts {
+            natural_size: gfx::Size::new(width as i32, height as i32),
+            has_available_video_frame: self.has_available_video_frame.get(),
+            has_compositor_layer: self.has_compositor_layer.get(),
+            // Deviation: cross-origin video is not tainted yet
+            // (WebMediaPlayer::WouldTaintOrigin).
+            would_taint_origin: false,
+        }
+    }
 }
 
 /// A play() promise settlement for the bootstrap.
@@ -211,6 +250,11 @@ struct MediaElement {
     played: Ranges,
     /// MediaError's identity for the bindings' [SameObject]-like cache.
     error_serial: u64,
+    /// A video element's player layout facts (installed on the DOM state's
+    /// `player_layout` while a player exists).
+    layout: Option<Rc<MediaPlayerLayout>>,
+    /// The DOM recorded a layout change the Page has not been told of.
+    layout_changed: bool,
 }
 
 const MAX_TIMEUPDATE_EVENT_FREQUENCY: Duration = Duration::from_millis(250);
@@ -266,7 +310,95 @@ impl MediaElement {
             play_promise_error: PlayPromiseError::NotSupported,
             played: Ranges::new(),
             error_serial: 0,
+            layout: None,
+            layout_changed: false,
         }
+    }
+
+    // ---- the video layer and layout facts ----
+
+    // HTMLVideoElement::UpdateLayoutObject: the DOM records the element's
+    // layout change; the Page hears of it with the next presentation.
+    fn LayoutFactsChanged(&mut self, cx: &Cx) {
+        if !self.is_video {
+            return;
+        }
+        if cx
+            .WithDoc(self.node, |document, index| document.MediaPlayerLayoutFactsChanged(index))
+            .unwrap_or(false)
+        {
+            self.layout_changed = true;
+        }
+    }
+
+    // The frame and layout changes for the Page (HTMLMediaElement::Repaint,
+    // and the layout update the facts' change needs).
+    fn PresentToPage(&mut self, cx: &Cx, frame: Option<media::VideoFrameResource>) {
+        let layout_changed = std::mem::take(&mut self.layout_changed);
+        if frame.is_none() && !layout_changed {
+            return;
+        }
+        if frame.is_some() {
+            if let Some(layout) = &self.layout {
+                layout.has_compositor_layer.set(true);
+            }
+        }
+        (cx.host().present_video_frame)(crate::doors::VideoFramePresentation {
+            node: self.node,
+            frame,
+            layout_changed,
+        });
+    }
+
+    // The player's natural size into the layout facts
+    // (WebMediaPlayer::NaturalSize).
+    fn UpdateNaturalSize(&mut self, cx: &Cx) {
+        let Some(size) = self.player.as_ref().map(WebMediaPlayerImpl::NaturalSize) else {
+            return;
+        };
+        let Some(layout) = self.layout.clone() else {
+            return;
+        };
+        if layout.natural_size.replace(size) != size {
+            self.LayoutFactsChanged(cx);
+        }
+    }
+
+    // A new player's layout facts on the element's DOM state (the
+    // HTMLVideoElement reaching its WebMediaPlayer).
+    fn InstallPlayerLayout(&mut self) {
+        if !self.is_video {
+            return;
+        }
+        let layout = Rc::new(MediaPlayerLayout::default());
+        *self.state.player_layout.borrow_mut() =
+            Some(layout.clone() as Rc<dyn dom::persistent_document::DOMMediaPlayerLayoutSource>);
+        self.layout = Some(layout);
+    }
+
+    // The player is gone: its facts leave the element (the LayoutVideo
+    // falls back to the poster or no natural size).
+    fn ClearPlayerLayout(&mut self, cx: &Cx) {
+        if self.layout.take().is_none() {
+            return;
+        }
+        *self.state.player_layout.borrow_mut() = None;
+        self.LayoutFactsChanged(cx);
+        self.PresentToPage(cx, None);
+    }
+
+    /// HTMLVideoElement::getVideoPlaybackQuality's counts:
+    /// [totalVideoFrames, droppedVideoFrames].
+    fn VideoPlaybackQuality(&self) -> HostValue {
+        let statistics = self
+            .player
+            .as_ref()
+            .map(WebMediaPlayerImpl::VideoPlaybackStatistics)
+            .unwrap_or_default();
+        HostValue::Array(vec![
+            HostValue::Number(statistics.frames_decoded as f64),
+            HostValue::Number(statistics.frames_dropped as f64),
+        ])
     }
 
     // ---- DOM-owned state ----
@@ -349,9 +481,15 @@ impl MediaElement {
         }
     }
     // HTMLMediaElement::SetShowPosterFlag (:2524-2533).
-    fn SetShowPosterFlag(&self, cx: &Cx, value: bool) {
-        if cx.ReadDoc(self.node, |document, index| document.SetMediaShowPoster(index, value)).is_none() {
-            self.state.show_poster.set(value);
+    fn SetShowPosterFlag(&mut self, cx: &Cx, value: bool) {
+        match cx.ReadDoc(self.node, |document, index| document.SetMediaShowPoster(index, value)) {
+            // UpdateLayoutObject: the LayoutVideo's display mode may change.
+            Some(true) => {
+                self.LayoutFactsChanged(cx);
+                self.PresentToPage(cx, None);
+            }
+            Some(false) => {}
+            None => self.state.show_poster.set(value),
         }
     }
     // HTMLMediaElement::SetError (:5422-5431).
@@ -690,7 +828,8 @@ impl MediaElement {
         *self.state.current_src.borrow_mut() = Some(Rc::new(url.clone()));
         *self.state.current_src_after_redirects.borrow_mut() = None;
         self.StartProgressEventTimer(cx);
-        if mime_util::CanLoadURL(url.as_str(), &content_type) {
+        let video_codecs = cx.host().video_decoders.SupportedCodecs();
+        if mime_util::CanLoadURL(url.as_str(), &content_type, &video_codecs) {
             let preload = self.EffectivePreloadType(cx);
             if url.scheme() != "blob" && preload == Preload::None {
                 self.DeferLoad(cx);
@@ -719,7 +858,11 @@ impl MediaElement {
             devices: cx.host().devices.clone(),
             notifications: cx.owner.notifications.clone(),
             audio_source_provider: self.provider.clone(),
+            // A video element renders the video stream (HTMLVideoElement's
+            // WebMediaPlayer gets a VideoFrameCompositor).
+            video_decoders: self.is_video.then(|| cx.host().video_decoders.clone()),
         });
+        self.InstallPlayerLayout();
         player.SetVolume(self.EffectiveMediaVolume(cx));
         player.SetPreload(self.EffectivePreloadType(cx));
         player.SetPreservesPitch(self.preserves_pitch);
@@ -980,6 +1123,10 @@ impl MediaElement {
             self.state.duration.set(duration);
             self.ScheduleNamedEvent(cx, "durationchange");
             if self.is_video {
+                // The metadata's natural size reaches the LayoutVideo
+                // (videoWidth / videoHeight hold from here on).
+                self.UpdateNaturalSize(cx);
+                self.PresentToPage(cx, None);
                 self.ScheduleNamedEvent(cx, "resize");
             }
             self.ScheduleNamedEvent(cx, "loadedmetadata");
@@ -1489,7 +1636,10 @@ impl MediaElement {
                 if kind.is_empty() && url.scheme() == "data" {
                     kind = mime_util::MimeTypeFromDataURL(url.as_str());
                 }
-                if !kind.is_empty() && mime_util::GetSupportsType(&kind) == mime_util::SupportsType::NotSupported {
+                if !kind.is_empty()
+                    && mime_util::GetSupportsType(&kind, &cx.host().video_decoders.SupportedCodecs())
+                        == mime_util::SupportsType::NotSupported
+                {
                     return None;
                 }
                 Some((url, kind))
@@ -1582,8 +1732,37 @@ impl MediaElement {
                 }
                 ClientCall::TimeChanged => self.TimeChanged(cx),
                 ClientCall::DurationChanged => self.DurationChanged(cx),
+                // HTMLMediaElement::SizeChanged (:4151-4160): a video
+                // element fires resize once it has metadata, and its
+                // LayoutVideo takes the new natural size.
+                ClientCall::SizeChanged => {
+                    self.UpdateNaturalSize(cx);
+                    if self.is_video && self.ReadyState() > MediaReadyState::HaveNothing {
+                        self.ScheduleNamedEvent(cx, "resize");
+                    }
+                }
+                // HTMLVideoElement::OnFirstFrame (html_video_element.cc:
+                // 770-798): the frame is available, so the LayoutVideo may
+                // leave the poster.
+                ClientCall::FirstFrame => {
+                    if let Some(layout) = self.layout.clone() {
+                        layout.has_available_video_frame.set(true);
+                        self.LayoutFactsChanged(cx);
+                    }
+                }
+                // HTMLMediaElement::Repaint: the new frame to the element's
+                // video layer.
+                ClientCall::Repaint => {
+                    let frame = self.player.as_mut().and_then(WebMediaPlayerImpl::TakePresentedFrame);
+                    if self.is_video {
+                        self.PresentToPage(cx, frame);
+                    }
+                }
             }
         }
+        // A layout change without a frame (the size or flags changed on
+        // their own).
+        self.PresentToPage(cx, None);
     }
 
     // HTMLMediaElement::TimeChanged (:4034-4080).
@@ -1746,6 +1925,7 @@ impl MediaElement {
             cx.owner.players.borrow_mut().remove(&self.player_id);
             self.player_id = 0;
         }
+        self.ClearPlayerLayout(cx);
     }
 
     // HTMLMediaElement::OnRemovedFromDocumentTimerFired (:5060-5072).
@@ -2127,7 +2307,7 @@ impl WindowMediaElements {
         if operation == "canPlayType" {
             let kind = Text(arguments, 2).unwrap_or_default();
             return NativeResult(
-                HostValue::String(mime_util::CanPlayType(&kind).into()),
+                HostValue::String(mime_util::CanPlayType(&kind, &self.host.video_decoders.SupportedCodecs()).into()),
                 HostValue::Null(JavaScriptNull),
             );
         }
@@ -2247,6 +2427,9 @@ fn Member(element: &mut MediaElement, cx: &Cx, operation: &str, a: &[HostValue])
             undefined
         }
         "isMedia" => HostValue::Boolean(true),
+        // HTMLVideoElement::getVideoPlaybackQuality (html_video_element.cc:
+        // 640-660): the player's decoded and dropped frame counts.
+        "videoPlaybackQuality" if element.is_video => element.VideoPlaybackQuality(),
         _ => NativeError("TypeError", "Illegal invocation"),
     }
 }

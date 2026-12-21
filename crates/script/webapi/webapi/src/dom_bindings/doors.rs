@@ -174,6 +174,15 @@ pub struct DOMBindingsHost {
     /// None outside a Page: the null device (rendering on a timer, the
     /// samples discarded).
     pub audio_output: Option<std::sync::Arc<dyn webaudio::platform::AudioDeviceFactory>>,
+    /// The embedder's platform video decoders a `<video>` element's player
+    /// selects first (Chromium's platform decoders behind the
+    /// InterfaceFactory). None outside a Page: only the software decoders.
+    pub video_decoders: Option<std::sync::Arc<dyn media::VideoDecoderService>>,
+    /// The Page's door for a video element's presented frames and layout
+    /// changes (`webapi_html::doors::PresentVideoFrame`: the element's
+    /// VideoFrameSubmitter and LayoutVideo update). None outside a Page:
+    /// frames are dropped.
+    pub present_video_frame: Option<webapi_html::doors::PresentVideoFrame>,
     /// CSS area doors (`webapi_css::doors`).
     /// Update normal style, then ensure the queried element's computed style.
     pub update_style: Option<webapi_css::doors::UpdateStyleForNode>,

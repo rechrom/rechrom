@@ -48,6 +48,13 @@ pub struct PipelineMetadata {
     pub duration: f64,
     pub channels: u32,
     pub sample_rate: u32,
+    /// PipelineMetadata::natural_size: the video stream's size from its
+    /// decoder config (None without a video stream).
+    pub natural_size: Option<(u32, u32)>,
+    /// A decoder was selected for the video stream, so its frames will
+    /// reach the compositor (false: the video stream is disabled and only
+    /// the audio plays).
+    pub video_rendering: bool,
 }
 
 /// One PipelineImpl callback for the document thread.
@@ -65,6 +72,12 @@ pub enum PipelineNotification {
     Ended,
     /// Pipeline::Client::OnError.
     Error(PipelineStatus),
+    /// The video renderer's sink has a new current frame
+    /// (VideoFrameCompositor's new-frame callback, WebMediaPlayerImpl::
+    /// OnNewFramePresented and Repaint); the frame itself stays with the
+    /// renderer (`VideoRendererImpl::TakeCurrentFrame`). Coalesced: at most
+    /// one waits at a time.
+    NewVideoFrame,
 }
 
 /// A notification addressed to one player of the Window.

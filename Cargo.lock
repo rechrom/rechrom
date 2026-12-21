@@ -3160,6 +3160,8 @@ checksum = "f9f8bd3e56ce4dfc153cf470fffbfa98c7620958b312ca5c3a4b8d5181fd13c6"
 name = "media"
 version = "0.0.1"
 dependencies = [
+ "image_resource",
+ "rav1d",
  "symphonia",
  "webaudio",
 ]
@@ -4441,6 +4443,7 @@ dependencies = [
  "layout",
  "libc",
  "loader",
+ "media",
  "navigation_history",
  "paint",
  "platform",
@@ -6070,6 +6073,7 @@ dependencies = [
  "layout",
  "layout_style",
  "loader",
+ "media",
  "navigation_history",
  "paint_skia",
  "skia",
@@ -6209,6 +6213,7 @@ dependencies = [
  "dom",
  "dom_values",
  "foundation",
+ "gfx",
  "interaction",
  "javascript",
  "loader",

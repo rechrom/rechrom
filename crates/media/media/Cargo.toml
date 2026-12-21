@@ -15,6 +15,12 @@ edition = "2021"
 # other engine and no script crate (`tools/crate_ladder`).
 [dependencies]
 webaudio = { path = "../webaudio" }
+# The decoded video frame value (NV12 planes behind Arcs) the compositor's
+# VideoFrameSubmitter consumes.
+image_resource = { path = "../../base/image_resource" }
+# Dav1dVideoDecoder's dav1d: rav1d, the Rust translation the AVIF decoder
+# already builds (patched to vendor/rav1d).
+rav1d = { version = "=1.1.0", default-features = false, features = ["bitdepth_8", "bitdepth_16"] }
 # The demuxer (FFmpegDemuxer's role): the same Symphonia readers
 # `webaudio::decode` probes with.
 symphonia = { version = "0.6.1", default-features = false, features = [
