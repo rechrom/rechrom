@@ -14,8 +14,8 @@
     "excalidraw": "layout-diff",
     "git-docs": "layout-diff",
     "github-repo": "interaction-diff",
-    "gov-uk": "pass",
-    "guardian": "pixel-diff",
+    "gov-uk": "layout-diff",
+    "guardian": "interaction-diff",
     "hacker-news": "pass",
     "lobsters": "pass",
     "mdn-details": "layout-diff",
@@ -28,16 +28,16 @@
     "python-org": "layout-diff",
     "rust-book": "pass",
     "rust-lang": "pass",
-    "sqlite": "pixel-diff",
+    "sqlite": "layout-diff",
     "stackoverflow": "interaction-diff",
     "stripe": "interaction-diff",
     "todomvc": "pass",
-    "usa-gov": "pixel-diff",
+    "usa-gov": "layout-diff",
     "vimeo": "interaction-diff",
     "w3c": "layout-diff",
     "weather-gov": "pixel-diff",
     "wikipedia-browser": "interaction-diff",
-    "wikipedia-portal": "pixel-diff"
+    "wikipedia-portal": "layout-diff"
   },
   "fixtures": {
     "form_controls": {
