@@ -138,7 +138,7 @@ pub(crate) fn RejectPromise<S: CanvasStore + ?Sized>(
     error: IDLException,
 ) -> IDLResult<HostValue> {
     let with_prefix = |message: &str| {
-        if message.starts_with("Failed to ") {
+        if javascript::javascript_runtime::HasExceptionContext(message) {
             message.to_owned()
         } else {
             format!("{prefix}: {message}")

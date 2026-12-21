@@ -354,9 +354,22 @@ function idlArity(count, required, prefix) {
 // already names its context keeps it (javascript's
 // HostExceptionContext::AddExceptionContext, for the host's TypeErrors).
 const idlStartsWith = Function.prototype.call.bind(String.prototype.startsWith);
+// javascript's HasExceptionContext: an ExceptionMessages context prefix
+// (FailedToConstruct / Execute / Get / Set / Delete, the named and indexed
+// property forms, FailedToEnumerate), not any message starting "Failed to".
+const idlContextForms = ["construct '", "execute '", "read the '", "set the '", "get the '",
+  "delete the '", 'read a named property', 'set a named property', 'delete a named property',
+  'read an indexed property', 'set an indexed property', 'delete an indexed property',
+  "enumerate the properties of '"];
+function idlHasExceptionContext(message) {
+  if (!idlStartsWith(message, 'Failed to ')) return false;
+  for (let i = 0; i < idlContextForms.length; i++)
+    if (idlStartsWith(message, idlContextForms[i], 10)) return true;
+  return false;
+}
 function idlAddExceptionContext(message, context) {
   if (context === undefined || typeof message !== 'string' || message === '' ||
-      idlStartsWith(message, 'Failed to ') || message === 'Illegal invocation' ||
+      idlHasExceptionContext(message) || message === 'Illegal invocation' ||
       message === 'Illegal constructor')
     return message;
   return context + message;

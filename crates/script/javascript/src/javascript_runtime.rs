@@ -531,12 +531,14 @@ impl HostExceptionContext {
     /// ExceptionMessages::FailedToConstruct / FailedToExecute / FailedToGet
     /// / FailedToSet (exception_messages.cc). An empty message stays empty,
     /// as Blink's does. A message that already carries a context (a
-    /// bindings conversion TypeError, "Failed to ...") and V8's own
+    /// bindings conversion TypeError: [`HasExceptionContext`]) and V8's own
     /// receiver / constructor checks ("Illegal invocation", "Illegal
-    /// constructor", thrown without an ExceptionState) stay unchanged.
+    /// constructor", thrown without an ExceptionState) stay unchanged. A
+    /// host message that merely begins "Failed to" ("Failed to parse URL
+    /// from ...") is not a context and gets one.
     pub fn AddExceptionContext(&self, message: &str) -> String {
         if message.is_empty()
-            || message.starts_with("Failed to ")
+            || HasExceptionContext(message)
             || message == "Illegal invocation"
             || message == "Illegal constructor"
         {
@@ -558,6 +560,33 @@ impl HostExceptionContext {
             }
         }
     }
+}
+
+/// Whether `message` already begins with an ExceptionContext prefix
+/// ExceptionMessages builds (exception_messages.cc: FailedToConstruct,
+/// FailedToExecute, FailedToGet / FailedToSet / FailedToDelete, the named
+/// and indexed property forms and FailedToEnumerate), as the generated
+/// conversions put on their TypeErrors. Any other message, one that
+/// happens to start "Failed to" included, has no context yet.
+pub fn HasExceptionContext(message: &str) -> bool {
+    const FORMS: [&str; 13] = [
+        "construct '",
+        "execute '",
+        "read the '",
+        "set the '",
+        "get the '",
+        "delete the '",
+        "read a named property",
+        "set a named property",
+        "delete a named property",
+        "read an indexed property",
+        "set an indexed property",
+        "delete an indexed property",
+        "enumerate the properties of '",
+    ];
+    message
+        .strip_prefix("Failed to ")
+        .is_some_and(|rest| FORMS.iter().any(|form| rest.starts_with(form)))
 }
 
 // cpp: javascript/javascript_runtime.h:117-197
