@@ -480,6 +480,24 @@ impl Drop for ParserArena {
             .SwapDocument(self.owner.GetDocumentMut());
     }
 }
+/// StyleElement::CreateSheet / LinkStyle::NotifyFinished: the owner's sheet
+/// exists (element.sheet) while its @import children load; it stays
+/// pending for style until they finish
+/// (DocumentResourceFetcher::AddLoadingStyleSheetToDocument).
+fn CommitLoadingStyleSheet(
+    page: &document_resources::DocumentResourceFetcher,
+    document: &Rc<RefCell<DOM>>,
+    parser: Option<&mut DocumentParser<'_, '_>>,
+    sheet: &cssom::CSSStyleSheet,
+    base: &str,
+) -> io::Result<()> {
+    let commit = |tree: &mut Document| page.AddLoadingStyleSheetToDocument(tree, sheet, base);
+    match parser {
+        Some(parser) => parser.WithDocument(commit),
+        None => commit(document.borrow_mut().GetDocumentMut()),
+    }
+}
+
 fn PollParserStyleSheets(
     resources: &Rc<RefCell<ParserResources>>,
     document: &Rc<RefCell<DOM>>,
@@ -650,6 +668,7 @@ fn PollParserStyleSheets(
                     client.DidFailResource(&failure.url, &failure.error);
                 }
                 if !poll.complete {
+                    CommitLoadingStyleSheet(page, document, parser.as_deref_mut(), &sheet, &base)?;
                     resources
                         .borrow_mut()
                         .styles
@@ -1251,6 +1270,15 @@ impl ScriptScheduler {
                 if !imports_complete {
                     if let Some(page) = &page {
                         let mut imports = page.StartStyleSheetImportLoad(&sheet, &base)?;
+                        if !imports.IsComplete() {
+                            CommitLoadingStyleSheet(
+                                page,
+                                &self.document,
+                                parser.as_deref_mut(),
+                                &sheet,
+                                &base,
+                            )?;
+                        }
                         loop {
                             let poll = page.PollStyleSheetImportLoad(&mut imports);
                             for failure in poll.failures {

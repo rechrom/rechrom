@@ -131,6 +131,20 @@ pub struct StyleSheetImportLoad {
     imports: Vec<PendingStyleSheetImport>,
 }
 
+impl StyleSheetImportLoad {
+    /// Whether no @import child is still loading.
+    pub fn IsComplete(&self) -> bool {
+        self.imports.is_empty()
+    }
+}
+
+/// A sheet committed while its @import children load: the parsed sheet's
+/// identity and the (identity, revision) the Document holds for it.
+struct LoadingStyleSheet {
+    parsed_identity: u64,
+    committed: (u64, u64),
+}
+
 pub struct StyleSheetImportFailure {
     pub url: String,
     pub error: String,
@@ -210,6 +224,10 @@ pub struct DocumentResourceFetcher {
     html_images: html_image_loader::HTMLImageFetchContext,
     archive: Option<Rc<dyn std::any::Any>>,
     style_sheet_receiver: RefCell<Option<Rc<dyn Fn(&mut Document, CSSStyleSheet)>>>,
+    /// The sheets committed for their owner while their @import children
+    /// load (CSSStyleSheet::IsLoading), by owner node: the identity and
+    /// revision committed, so the loaded sheet replaces only that one.
+    loading_style_sheets: RefCell<HashMap<u64, LoadingStyleSheet>>,
     engine: Rc<ResourceFetcher>,
     allow_stale_resources: std::cell::Cell<bool>,
     document: Rc<RefCell<DOM>>,
@@ -373,6 +391,7 @@ impl DocumentResourceFetcher {
             html_images: Default::default(),
             archive: None,
             style_sheet_receiver: RefCell::new(None),
+            loading_style_sheets: RefCell::new(HashMap::new()),
             engine,
             document,
             images: RefCell::new(Arc::from(Vec::<PaintImage>::new())),
@@ -783,6 +802,9 @@ impl DocumentResourceFetcher {
             self.AddParsedStyleSheet(sheet, base)?;
             return Ok(true);
         }
+        // StyleElement::CreateSheet: element.sheet exists at once; its
+        // @import children load into it and StyleEngine keeps it pending.
+        self.AddLoadingStyleSheetToDocument(self.document.borrow_mut().GetDocumentMut(), &sheet, base)?;
         self.pending_style_sheets
             .borrow_mut()
             .push(PendingStyleSheet {
@@ -809,6 +831,31 @@ impl DocumentResourceFetcher {
         mut sheet: CSSStyleSheet,
         base: &str,
     ) -> io::Result<()> {
+        // The owner's sheet was committed while its @import children loaded
+        // (AddLoadingStyleSheetToDocument). It is replaced by the loaded one
+        // only while it is still that sheet: a CSSOM rule mutation or a new
+        // owner sheet in the meantime is the owner's sheet now.
+        let loaded_from_committed = self
+            .loading_style_sheets
+            .borrow()
+            .get(&sheet.owner_node_id)
+            .is_some_and(|entry| entry.parsed_identity == sheet.Identity());
+        let committed = if loaded_from_committed {
+            self.loading_style_sheets.borrow_mut().remove(&sheet.owner_node_id)
+        } else {
+            None
+        };
+        if let Some(committed) = committed {
+            let current = d
+                .StyleSheets(None)
+                .iter()
+                .find(|current| current.owner_node_id == sheet.owner_node_id)
+                .map(|current| (current.Identity(), current.Revision()));
+            if current.is_some_and(|current| current != committed.committed) {
+                return Ok(());
+            }
+        }
+        sheet.loading = false;
         let detached = d
             .FindNodeById(sheet.owner_node_id)
             .is_some_and(|i| d.Node(i).OwnerDocumentNode() != Some(d.RootHandle()));
@@ -829,6 +876,44 @@ impl DocumentResourceFetcher {
         }
         crate::ResolveCSSStyleSheetURLs(&mut sheet, base)?;
         self.CommitStyleSheet(d, sheet);
+        Ok(())
+    }
+
+    /// StyleElement::ProcessStyleSheet / CreateSheet and
+    /// LinkStyle::NotifyFinished create the owner's CSSStyleSheet at once,
+    /// so `element.sheet` and `document.styleSheets` see it, while its
+    /// @import children still load (CSSImportRule::styleSheet stays null
+    /// until each loads). The sheet is committed as loading
+    /// (CSSStyleSheet::IsLoading): StyleEngine keeps it pending, not
+    /// active, until AddParsedStyleSheetToDocument commits the loaded sheet,
+    /// so when it applies to style and blocks rendering does not change.
+    pub fn AddLoadingStyleSheetToDocument(
+        &self,
+        d: &mut Document,
+        sheet: &CSSStyleSheet,
+        base: &str,
+    ) -> io::Result<()> {
+        if sheet.owner_node_id == 0 {
+            return Ok(());
+        }
+        let mut loading = sheet.clone();
+        loading.loading = true;
+        crate::ResolveCSSStyleSheetURLs(&mut loading, base)?;
+        self.CommitStyleSheet(d, loading);
+        let committed = d
+            .StyleSheets(None)
+            .iter()
+            .find(|current| current.owner_node_id == sheet.owner_node_id && current.loading)
+            .map(|current| (current.Identity(), current.Revision()));
+        if let Some(committed) = committed {
+            self.loading_style_sheets.borrow_mut().insert(
+                sheet.owner_node_id,
+                LoadingStyleSheet {
+                    parsed_identity: sheet.Identity(),
+                    committed,
+                },
+            );
+        }
         Ok(())
     }
 
@@ -1107,6 +1192,26 @@ impl DocumentResourceFetcher {
                 pending.resource = None;
                 match result {
                     Ok((sheet, base, imports)) => {
+                        if !imports.is_empty() {
+                            // LinkStyle::NotifyFinished -> SetCSSStyleSheet:
+                            // link.sheet exists while its @import children
+                            // load.
+                            let mut loading = sheet.clone();
+                            loading.SetLinkMetadata(
+                                pending.owner_node_id,
+                                pending.alternate,
+                                false,
+                                pending.title.clone(),
+                                pending.media.clone(),
+                            );
+                            if let Err(error) = self.AddLoadingStyleSheetToDocument(
+                                self.document.borrow_mut().GetDocumentMut(),
+                                &loading,
+                                &base,
+                            ) {
+                                client.Host().DidFailResource(&pending.url, &error.to_string());
+                            }
+                        }
                         pending.sheet = Some(sheet);
                         pending.base = base;
                         pending.imports = imports;

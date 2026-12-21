@@ -151,6 +151,11 @@ pub struct CSSStyleSheet {
     /// on individual rules; this outer list is prepended when the sheet is
     /// attached so the existing media evaluator sees both levels.
     pub owner_media_conditions: Vec<String>,
+    /// CSSStyleSheet::IsLoading (StyleSheetContents::IsLoading): the sheet
+    /// exists for its owner (StyleElement::sheet, LinkStyle::sheet) while
+    /// its @import children still load; StyleEngine keeps it pending, so it
+    /// is not activated until they finish (`CanBeActivated`).
+    pub loading: bool,
     // The projection stays independent of Style's concrete parser types.  The
     // erased owner is only a transfer slot: StyleEngine downcasts it into its
     // private typed-sheet sidecar, while CSSOM observes identity, revision and
@@ -185,6 +190,7 @@ impl fmt::Debug for CSSStyleSheet {
             .field("alternate", &self.alternate)
             .field("title", &self.title)
             .field("owner_media_conditions", &self.owner_media_conditions)
+            .field("loading", &self.loading)
             .field("identity", &self.provenance.identity)
             .field("revision", &self.provenance.revision)
             .field("source_text", &self.provenance.source_text)
@@ -213,6 +219,7 @@ impl PartialEq for CSSStyleSheet {
             && self.alternate == other.alternate
             && self.title == other.title
             && self.owner_media_conditions == other.owner_media_conditions
+            && self.loading == other.loading
             && self.provenance.source_text == other.provenance.source_text
             && self.provenance.user_agent_role == other.provenance.user_agent_role
     }
@@ -333,7 +340,10 @@ impl CSSStyleSheet {
     // active only when their title is the document's preferred set. An
     // alternate sheet without a title is never activatable.
     pub fn CanBeActivated(&self, preferred_set_name: &str) -> bool {
-        !self.disabled
+        // A sheet whose @import children still load stays pending in
+        // StyleEngine (Rechrom: not activated until they finish).
+        !self.loading
+            && !self.disabled
             && (self.title.is_empty() || self.title == preferred_set_name)
             && (!self.alternate || !self.title.is_empty())
     }
