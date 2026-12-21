@@ -197,6 +197,10 @@ impl WebApiEngine {
         // (webapi_window `window_supplements`).
         let supplements = dom.borrow().SupplementWrapperSource();
         window.borrow_mut().SetSupplementWrapper(supplements);
+        // scheduler, navigator.locks / permissions / storage: the fetch
+        // area's supplements of the Window store.
+        let script_supplements = dom.borrow().ScriptSupplementWrapperSource();
+        window.borrow_mut().SetScriptSupplementWrapper(script_supplements);
         // The Window-owned platform objects' prototypes.
         window
             .borrow_mut()
@@ -393,6 +397,34 @@ impl WebApiEngine {
                 None,
             );
         }));
+        // scheduler.postTask / yield (DOMScheduler's WebSchedulingTaskQueues,
+        // FrameScheduler::CreateWebSchedulingTaskQueue): the Window's task
+        // runner's web scheduling queues, selected by their priority in the
+        // Window's task turn.
+        let scheduling = Rc::downgrade(window);
+        let scheduling_post = task_runner.clone();
+        let scheduling_cancel = task_runner.clone();
+        dom.borrow().BindWebSchedulingTaskRunner(webapi_fetch::doors::WebSchedulingTaskRunner {
+            post: Rc::new(move |priority, delay_ms, continuation, callback| {
+                if scheduling.strong_count() == 0 {
+                    return 0;
+                }
+                let mut callback = Some(callback);
+                scheduling_post.PostWebSchedulingTask(
+                    priority,
+                    std::time::Duration::from_millis(delay_ms),
+                    continuation,
+                    Box::new(move |runtime, realm| {
+                        let _ = runtime.WithHostRuntime(realm, &mut |runtime| {
+                            if let Some(callback) = callback.take() {
+                                callback(runtime);
+                            }
+                        });
+                    }),
+                )
+            }),
+            cancel: Rc::new(move |id| scheduling_cancel.CancelWebSchedulingTask(id)),
+        });
         let window = Rc::downgrade(window);
         dom.borrow().BindAbortTaskScheduler(Rc::new(
             move |milliseconds, high_nesting, callback| {

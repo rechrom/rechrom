@@ -327,6 +327,11 @@ impl WindowJavaScriptBindings {
     pub(crate) fn SetGPUWrapper(&mut self, wrapper: window_global::WrapperSource) {
         self.scope.gpu_wrapper = Some(wrapper);
     }
+    /// `window.scheduler`, `navigator.locks`, `navigator.permissions` and
+    /// `navigator.storage`: the fetch area's objects in the Window store.
+    pub(crate) fn SetScriptSupplementWrapper(&mut self, wrapper: Rc<dyn Fn(&'static str) -> Option<HostValue>>) {
+        self.scope.script_supplement_wrapper = Some(wrapper);
+    }
     /// The realm's interface prototype objects (the generated bootstrap's
     /// registry), for the Window-owned platform objects.
     pub(crate) fn SetInterfacePrototypes(&mut self, prototypes: window_global::InterfacePrototypes) {

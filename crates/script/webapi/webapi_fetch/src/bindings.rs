@@ -55,7 +55,13 @@ pub fn ReceiverInterface(store: &dyn FetchBindingsHost, receiver: HostObjectId) 
     let name = event.InterfaceName();
     // A trusted MessageEvent (MessagePort's accept task) and FormDataEvent
     // (form submission's formdata event) likewise.
-    if !IsNavigationEvent(&name) && name != "MessageEvent" && name != "FormDataEvent" {
+    // A TaskPriorityChangeEvent (TaskSignal's prioritychange, or a
+    // script-constructed one) likewise.
+    if !IsNavigationEvent(&name)
+        && name != "MessageEvent"
+        && name != "FormDataEvent"
+        && name != "TaskPriorityChangeEvent"
+    {
         return None;
     }
     Interface(&name).map(|entry| entry.name)

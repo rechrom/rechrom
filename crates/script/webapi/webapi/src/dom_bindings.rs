@@ -288,6 +288,10 @@ impl DOMJavaScriptBindings {
     pub(crate) fn BindPostedMessageTaskRunner(&self, runner: window_store::PostedMessageTaskRunner) {
         self.window_store.BindPostedMessageTaskRunner(runner);
     }
+    /// The Window's web scheduling task queues (scheduler.postTask / yield).
+    pub(crate) fn BindWebSchedulingTaskRunner(&self, runner: webapi_fetch::doors::WebSchedulingTaskRunner) {
+        self.window_store.BindWebSchedulingTaskRunner(runner);
+    }
     /// The Window's task runner for its dedicated workers' parent tasks
     /// (DedicatedWorkerObjectProxy's parent ExecutionContext task runners).
     pub(crate) fn BindWorkerTaskRunner(&self, runner: webapi_fetch::workers::WorkerTaskRunner) {

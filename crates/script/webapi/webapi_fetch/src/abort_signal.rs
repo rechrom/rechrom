@@ -19,7 +19,15 @@ use webapi_bindings::idl::{IDLException, IDLResult, ScriptException};
 /// The AbortSignal bound to the wrapper `id`.
 pub fn Signal(host: &dyn FetchBindingsHost, id: u64) -> Option<Rc<AbortSignal>> {
     let object: Rc<dyn Any> = host.ScriptObject(id)?;
-    object.downcast().ok()
+    // A TaskSignal (DOMTaskSignal : AbortSignal) answers its AbortSignal
+    // half.
+    match object.downcast::<AbortSignal>() {
+        Ok(signal) => Some(signal),
+        Err(object) => object
+            .downcast::<crate::scheduler::DOMTaskSignal>()
+            .ok()
+            .map(|signal| signal.AbortSignal().clone()),
+    }
 }
 
 fn Illegal() -> IDLException {

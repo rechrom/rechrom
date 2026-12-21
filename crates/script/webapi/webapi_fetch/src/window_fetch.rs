@@ -128,12 +128,30 @@ pub struct WindowFetchState {
     /// The wrappers of the network channels (WebSocket, EventSource) with
     /// pending activity.
     network_channels_pending: RefCell<HashSet<u64>>,
+    /// The Window's DOMScheduler and its posted tasks (core/scheduler).
+    pub scheduler: crate::scheduler::SchedulerState,
+    /// The Window's LockManager and its requests (modules/locks).
+    pub locks: crate::locks::LockManagerState,
+    /// The Window's Permissions (modules/permissions).
+    pub permissions: crate::permissions::PermissionsState,
+    /// The Window's StorageManager (modules/quota).
+    pub storage: crate::storage_manager::StorageManagerState,
+    /// The promise settlements abort algorithms queued for the end of the
+    /// aborting invocation (an AbortAlgorithm has no script runtime):
+    /// DOMTask::OnAbort and LockRequestImpl::Abort rejections.
+    deferred_settlements: RefCell<Vec<Box<dyn FnOnce(&mut dyn JavaScriptHostRuntime)>>>,
 }
 
 impl WindowFetchState {
-    /// Whether a fetch() abort waits for the end of the invocation.
+    /// Whether a fetch() abort (or another abort algorithm's settlement)
+    /// waits for the end of the invocation.
     pub fn HasFetchAborts(&self) -> bool {
-        !self.fetch_aborts.borrow().is_empty()
+        !self.fetch_aborts.borrow().is_empty() || !self.deferred_settlements.borrow().is_empty()
+    }
+    /// Queue a settlement an abort algorithm caused for the end of the
+    /// current invocation (`WindowFetch::RunFetchAborts`).
+    pub(crate) fn DeferSettlement(&self, settlement: Box<dyn FnOnce(&mut dyn JavaScriptHostRuntime)>) {
+        self.deferred_settlements.borrow_mut().push(settlement);
     }
 }
 
@@ -449,6 +467,33 @@ pub trait WindowFetch: WindowFetchStore + Sized {
             self.DispatchFileReaderGenerated(receiver, operation, member, args, runtime)
         } else if interface == "BroadcastChannel" {
             self.DispatchBroadcastChannelGenerated(receiver, operation, member, args, runtime)
+        } else if interface == "Scheduler" {
+            // core/scheduler: postTask / yield create their promises in
+            // the realm runtime and post to the web scheduling queues.
+            crate::scheduler::Dispatch(self, None, Some(&mut *runtime), interface, receiver, operation, member, args)
+        } else if crate::scheduler::IsScheduler(interface) {
+            // TaskController.abort / setPriority and TaskSignal's
+            // AbortSignal members dispatch `abort` and `prioritychange` in
+            // the Window's event invocation.
+            if self.IsContextDestroyed() || self.Clock().is_none() {
+                return HostResult::Failure(
+                    JavaScriptExceptionKind::kRuntimeError,
+                    "native TaskSignal execution context is unavailable",
+                );
+            }
+            let mut result = None;
+            self.WithEventInvocation(runtime, &mut |i| {
+                result = crate::scheduler::Dispatch(self, Some(i.Signal()), None, interface, receiver, operation, member, args);
+            });
+            result
+        } else if crate::locks::IsLocks(interface) {
+            // modules/locks: request / query create their promises in the
+            // realm runtime; grants arrive as Window tasks.
+            crate::locks::Dispatch(self, Some(&mut *runtime), interface, receiver, operation, member, args)
+        } else if crate::permissions::IsPermissions(interface) {
+            crate::permissions::Dispatch(self, Some(&mut *runtime), interface, receiver, operation, member, args)
+        } else if interface == "StorageManager" {
+            crate::storage_manager::Dispatch(self, Some(&mut *runtime), operation, member, args)
         } else if crate::websocket::IsWebSocket(interface) || interface == "EventSource" {
             // modules/websockets and modules/eventsource over the Window's
             // networking task source.
@@ -857,6 +902,36 @@ pub trait WindowFetch: WindowFetchStore + Sized {
                 ],
             );
         }
+        // The scheduler tasks and lock requests their signals aborted
+        // (DOMTask::OnAbort, LockRequestImpl::Abort), in abort order; a
+        // settlement may abort again and queue more.
+        loop {
+            let settlements = std::mem::take(&mut *state.deferred_settlements.borrow_mut());
+            if settlements.is_empty() {
+                break;
+            }
+            for settlement in settlements {
+                settlement(runtime);
+            }
+        }
+    }
+
+    // ---- scheduler, locks, permissions, storage (core/scheduler,
+    // modules/locks, modules/permissions, modules/quota) ----
+
+    /// The Window's web scheduling task queues (DOMScheduler's
+    /// WebSchedulingTaskQueues).
+    fn BindWebSchedulingTaskRunner(&self, runner: crate::doors::WebSchedulingTaskRunner) {
+        self.FetchState().scheduler.BindTaskRunner(runner);
+    }
+
+    /// ExecutionContext teardown of the scheduler's posted tasks, the
+    /// Window's locks and requests, and the supplements' roots.
+    fn SchedulingContextDestroyed(&self) {
+        crate::scheduler::ContextDestroyed(self);
+        crate::locks::ContextDestroyed(self);
+        crate::window_supplements::ContextDestroyed(self);
+        self.FetchState().deferred_settlements.borrow_mut().clear();
     }
 
     // ---- dedicated workers (core/workers) ----
@@ -891,6 +966,7 @@ pub trait WindowFetch: WindowFetchStore + Sized {
         state.fetch_aborts.borrow_mut().clear();
         self.FileReaderContextDestroyed();
         self.BroadcastChannelContextDestroyed();
+        self.SchedulingContextDestroyed();
     }
 
     // ---- Blob, File, FormData, URL, URLSearchParams, Request, Response ----

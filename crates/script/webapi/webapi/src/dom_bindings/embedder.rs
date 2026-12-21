@@ -582,6 +582,15 @@ impl DOMJavaScriptBindings {
         let owner = Rc::downgrade(&self.window_store);
         Rc::new(move || owner.upgrade()?.GPUWrapper())
     }
+    /// The fetch area's supplements of the Window store by interface
+    /// (`webapi_fetch::window_supplements`: DOMScheduler, LockManager,
+    /// Permissions, StorageManager), read by the realm global host.
+    pub(crate) fn ScriptSupplementWrapperSource(&self) -> Rc<dyn Fn(&'static str) -> Option<HostValue>> {
+        let owner = Rc::downgrade(&self.window_store);
+        Rc::new(move |interface| {
+            webapi_fetch::window_supplements::Wrapper(&*owner.upgrade()?, interface)
+        })
+    }
     /// The Window store's supplements (`webapi_window::window_supplements`:
     /// VisualViewport, ScreenOrientation, NetworkInformation,
     /// UserActivation), read by the realm global host.

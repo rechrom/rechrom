@@ -17,13 +17,15 @@ use std::time::{Duration, Instant};
 use webapi_bindings::arguments::milliseconds;
 use webapi_fetch::xml_http_request::NativeCompletion;
 use webapi_window::scripted_idle_task_controller::IdleTaskInvocation;
-use webapi_window::task_queue::{HostTaskCallback, HostTaskReadiness, HostTaskReady};
+use webapi_window::task_queue::{HostTaskCallback, HostTaskReadiness, HostTaskReady, WindowTaskQueue};
 use webapi_window::timers::Timer;
 use webapi_window::window_global::WindowTimerTask;
 
 /// The round-robin task sources: network, host tasks, timers (DOMTimer and
-/// the animation frame fallback) and the kIdleTask timeout tasks.
-const TASK_SOURCES: usize = 4;
+/// the animation frame fallback), the kIdleTask timeout tasks and the
+/// user-visible (kNormalPriority) web scheduling queues. The other web
+/// scheduling priorities run around the round robin (`TakeWebScheduling`).
+const TASK_SOURCES: usize = 5;
 
 /// How long one nonblocking turn keeps running ready Window tasks: one
 /// BeginFrame interval (viz::BeginFrameArgs::DefaultInterval, 1/60 s), so a
@@ -71,6 +73,13 @@ impl WindowJavaScriptBindings {
             .borrow_mut()
             .TakeCompletedNative()
             .map(Task::NativeNetwork)
+    }
+    /// The next ready scheduler.postTask / yield task whose TaskPriority
+    /// class `admit` accepts (`task_queue::WebSchedulingClass`).
+    fn TakeWebScheduling(host_tasks: &WindowTaskQueue, admit: &dyn Fn(u8) -> bool) -> Option<Task> {
+        host_tasks
+            .TakeWebSchedulingTask(Instant::now(), admit)
+            .map(|run| Task::Host(HostTaskCallback::WithRuntime(run)))
     }
     fn take_timer(&mut self) -> Option<Task> {
         self.scope
@@ -193,8 +202,16 @@ impl WindowJavaScriptBindings {
                 break;
             }
             let next_source = window.borrow().next_task_source;
-            let mut selected = None;
+            // scheduler.postTask / yield's queues of a higher TaskPriority
+            // than the frame's normal task queues (user-blocking tasks and
+            // continuations, kHighPriority / kHighPriorityContinuation, and
+            // user-visible continuations, kNormalPriorityContinuation;
+            // frame_scheduler_impl.cc:1166-1181) run before them.
+            let mut selected = Self::TakeWebScheduling(&host_tasks, &|class| class <= 2);
             for attempt in 0..TASK_SOURCES {
+                if selected.is_some() {
+                    break;
+                }
                 let source = (next_source + attempt) % TASK_SOURCES;
                 selected = match source {
                     0 => window.borrow_mut().take_network(),
@@ -246,16 +263,26 @@ impl WindowJavaScriptBindings {
                     // (scripted_idle_task_controller.cc:211-220), so once due
                     // it competes with the other task sources instead of
                     // waiting for an idle period.
-                    _ => window
+                    3 => window
                         .borrow_mut()
                         .scope
                         .TakeIdleTask(false)
                         .map(Task::Idle),
+                    // A user-visible scheduler.postTask task: its queue has
+                    // the frame's normal TaskPriority (kNormalPriority), so
+                    // it takes turns with the other normal task sources.
+                    _ => Self::TakeWebScheduling(&host_tasks, &|class| class == 3),
                 };
                 if selected.is_some() {
                     window.borrow_mut().next_task_source = (source + 1) % TASK_SOURCES;
                     break;
                 }
+            }
+            if selected.is_none() {
+                // Background scheduler tasks and continuations
+                // (kLowPriority / kLowPriorityContinuation) run only when no
+                // normal-priority task is ready, before an idle period.
+                selected = Self::TakeWebScheduling(&host_tasks, &|class| class >= 4);
             }
             if selected.is_none() {
                 // Nothing else is runnable: an idle period

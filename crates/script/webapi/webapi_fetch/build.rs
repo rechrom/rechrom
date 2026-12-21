@@ -408,6 +408,61 @@ fn main() {
             native: &["constructor", "name", "postMessage", "close"],
             host: &[],
         },
+        // Routed (`scheduler`, core/scheduler): the Window's DOMScheduler
+        // (window.scheduler) over its web scheduling task queues,
+        // TaskController / TaskSignal over AbortController / AbortSignal,
+        // and TaskPriorityChangeEvent. onprioritychange is generated.
+        Binding {
+            interface: "Scheduler",
+            native: &["postTask", "yield"],
+            host: &[],
+        },
+        Binding {
+            interface: "TaskController",
+            native: &["constructor", "setPriority"],
+            host: &[],
+        },
+        Binding {
+            interface: "TaskSignal",
+            native: &["any", "priority"],
+            host: &[],
+        },
+        Binding {
+            interface: "TaskPriorityChangeEvent",
+            native: &["constructor", "previousPriority"],
+            host: &[],
+        },
+        // Routed (`locks`, modules/locks): navigator.locks over the
+        // process-wide lock table (content/browser/locks LockManager).
+        Binding {
+            interface: "LockManager",
+            native: &["request", "query"],
+            host: &[],
+        },
+        Binding {
+            interface: "Lock",
+            native: &["name", "mode"],
+            host: &[],
+        },
+        // Routed (`permissions`, modules/permissions): navigator.permissions
+        // over Rechrom's default permission states; onchange is generated.
+        Binding {
+            interface: "Permissions",
+            native: &["query"],
+            host: &[],
+        },
+        Binding {
+            interface: "PermissionStatus",
+            native: &["name", "state"],
+            host: &[],
+        },
+        // Routed (`storage_manager`, modules/quota and
+        // modules/file_system_access): navigator.storage.
+        Binding {
+            interface: "StorageManager",
+            native: &["persisted", "persist", "estimate", "getDirectory"],
+            host: &[],
+        },
         // Routed (`websocket`, modules/websockets): WebSocket over the
         // Window's networking task source. Its `close` event is the events
         // area's CloseEvent. The EventHandler attributes are generated.

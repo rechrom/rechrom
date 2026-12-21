@@ -14,6 +14,13 @@ pub type ContinuationSlot = Rc<RefCell<ContinuationData>>;
 static NEXT_ID: AtomicU32 = AtomicU32::new(1);
 pub trait TaskAttributionTaskState: Any {
     fn GetTaskAttributionInfo(&self) -> Option<Rc<TaskAttributionInfo>>;
+    /// TaskAttributionTaskState::GetSchedulerTaskContext
+    /// (task_attribution_task_state.h): the scheduler.postTask task's
+    /// context a WebSchedulingTaskState carries (its abort and priority
+    /// sources, which scheduler.yield() inherits); opaque here.
+    fn GetSchedulerTaskContext(&self) -> Option<Rc<dyn Any>> {
+        None
+    }
 }
 struct External(Rc<dyn TaskAttributionTaskState>);
 pub struct TaskAttributionInfo {
@@ -115,6 +122,15 @@ impl TaskAttributionTracker {
             .as_ref()
             .and_then(|v| v.downcast_ref::<External>())
             .and_then(|v| v.0.GetTaskAttributionInfo())
+    }
+    /// TaskAttributionTaskState::GetCurrent(isolate)->GetSchedulerTaskContext()
+    /// (DOMScheduler::GetSchedulerTaskContextForYield).
+    pub fn CurrentSchedulerTaskContext(&self) -> Option<Rc<dyn Any>> {
+        self.slot
+            .borrow()
+            .as_ref()
+            .and_then(|v| v.downcast_ref::<External>())
+            .and_then(|v| v.0.GetSchedulerTaskContext())
     }
     pub fn SetCurrentTaskStateIfTopLevel(
         &self,

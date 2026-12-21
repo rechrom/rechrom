@@ -1,0 +1,15 @@
+// Copyright 2019 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+// Rechrom: copied from Chromium third_party/blink/renderer/core/scheduler/
+// window_or_worker_scheduler.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
+// [ImplementedAs=WindowOrWorkerScheduler] dropped; `scheduler` is a host
+// member of the generated Window the facade answers with the Window
+// store's DOMScheduler (webapi_fetch `scheduler`).
+
+// https://wicg.github.io/scheduling-apis/#sec-scheduler
+
+partial interface mixin WindowOrWorkerGlobalScope {
+    [SameObject] readonly attribute Scheduler scheduler;
+};

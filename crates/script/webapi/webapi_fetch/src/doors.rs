@@ -21,6 +21,25 @@ pub type AbortTaskScheduler = Rc<
     ) -> Rc<dyn CancellableAbortTask>,
 >;
 
+/// The frame's web scheduling task queues (FrameOrWorkerScheduler::
+/// CreateWebSchedulingTaskQueue, frame_scheduler_impl.cc), which the
+/// Window's DOMScheduler posts scheduler.postTask tasks and
+/// scheduler.yield continuations to. The facade binds them to the
+/// Window's task runner, whose task turn selects them by priority.
+#[derive(Clone)]
+pub struct WebSchedulingTaskRunner {
+    /// PostDelayedCancellableTask: the queue's current priority (read at
+    /// each selection: 0 user-blocking, 1 user-visible, 2 background), the
+    /// delay in milliseconds, whether the queue is a continuation queue
+    /// (WebSchedulingQueueType::kContinuationQueue), and the task, which
+    /// runs with the turn's host runtime. Returns the task's handle.
+    pub post: Rc<
+        dyn Fn(Rc<dyn Fn() -> u8>, u64, bool, Box<dyn FnOnce(&mut dyn JavaScriptHostRuntime)>) -> u64,
+    >,
+    /// TaskHandle::Cancel.
+    pub cancel: Rc<dyn Fn(u64)>,
+}
+
 /// The loader transport XMLHttpRequest and fetch() start requests on
 /// (core/loader/threadable_loader.cc); the embedding supplies it.
 pub use loader::fetch::xhr_transport::XMLHttpRequestTransport;

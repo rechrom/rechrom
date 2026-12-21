@@ -1,0 +1,30 @@
+// Copyright 2014 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+// Rechrom: copied verbatim from Chromium third_party/blink/renderer/
+// modules/permissions/permission_status.idl at
+// 6c1d401fcca5e1b0030563a90c2f2bba168e0c15 (webapi_fetch::permissions);
+// onchange is a generated EventHandler attribute. PermissionState
+// (permission_state.idl) follows it.
+
+// Specification at:
+// https://w3c.github.io/permissions/
+
+[
+    ActiveScriptWrappable,
+    Exposed=(Window,Worker)
+] interface PermissionStatus : EventTarget {
+    // TODO(crbug.com/1395451): This cannot be PermissionName because
+    // it is the wrong format.
+    [CallWith=ScriptState] readonly attribute DOMString name;
+    readonly attribute PermissionState state;
+             attribute EventHandler onchange;
+};
+
+// https://w3c.github.io/permissions/#enumdef-permissionstate
+enum PermissionState {
+    "granted",
+    "denied",
+    "prompt"
+};

@@ -131,6 +131,10 @@ pub struct WindowGlobalScope {
     /// `window.visualViewport`, `screen.orientation`, `navigator.connection`
     /// and `navigator.userActivation` (the Window store's supplements).
     pub supplement_wrapper: Option<SupplementWrapperSource>,
+    /// `window.scheduler`, `navigator.locks`, `navigator.permissions` and
+    /// `navigator.storage` (the fetch area's objects in the Window store),
+    /// by interface name (`window_calls::ScriptSupplementGetter`).
+    pub script_supplement_wrapper: Option<Rc<dyn Fn(&'static str) -> Option<HostValue>>>,
     pub interface_prototypes: Option<InterfacePrototypes>,
     /// One id space for timers and animation frame callbacks.
     pub next_timer: u64,
@@ -158,6 +162,7 @@ impl WindowGlobalScope {
             gpu_wrapper: None,
             selection_wrapper: None,
             supplement_wrapper: None,
+            script_supplement_wrapper: None,
             interface_prototypes: None,
             next_timer: 1,
             timers: WindowTimers::new(),
@@ -356,6 +361,18 @@ impl WindowGlobalScope {
                     .map_or_else(|| value(HostValue::Null(JavaScriptNull)), value),
             );
         }
+        // DOMScheduler (WindowOrWorkerScheduler::scheduler), LockManager
+        // (NavigatorLocks::locks), Permissions (NavigatorPermissions::
+        // permissions) and StorageManager (NavigatorStorageQuota::storage):
+        // the Window store's one object of each ([SameObject] supplements).
+        if let Some(interface) = window_calls::ScriptSupplementGetter(call) {
+            return Some(
+                self.script_supplement_wrapper
+                    .as_ref()
+                    .and_then(|source| source(interface))
+                    .map_or_else(|| value(HostValue::Null(JavaScriptNull)), value),
+            );
+        }
         // A generated member of a Window-owned platform object without a
         // prepared continuation (a direct host call): navigate in place.
         // The Window is borrowed here, so no script runs for the request.
@@ -542,7 +559,10 @@ impl WindowGlobalScope {
     pub fn Prepare(&self, call: &HostCall<'_>) -> WindowPreparation {
         // Navigator.gpu and the supplements' getters run in Invoke (no
         // script).
-        if window_calls::IsNavigatorGPUGetter(call) || window_calls::SupplementGetter(call).is_some() {
+        if window_calls::IsNavigatorGPUGetter(call)
+            || window_calls::SupplementGetter(call).is_some()
+            || window_calls::ScriptSupplementGetter(call).is_some()
+        {
             return WindowPreparation::InInvoke;
         }
         // Crypto.getRandomValues (crypto.idl, [ViewReference]) fills the
