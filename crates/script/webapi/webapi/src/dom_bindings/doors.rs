@@ -169,6 +169,11 @@ pub struct DOMBindingsHost {
     /// IndexedDBContext). None outside a Page: the Window keeps its own
     /// in-memory backend.
     pub indexed_db: Option<std::sync::Arc<dyn indexed_db::IDBFactoryBackend>>,
+    /// The Web Audio area's output devices (Platform::CreateAudioDevice):
+    /// the embedder's audio output every AudioContext of the Window opens.
+    /// None outside a Page: the null device (rendering on a timer, the
+    /// samples discarded).
+    pub audio_output: Option<std::sync::Arc<dyn webaudio::platform::AudioDeviceFactory>>,
     /// CSS area doors (`webapi_css::doors`).
     /// Update normal style, then ensure the queried element's computed style.
     pub update_style: Option<webapi_css::doors::UpdateStyleForNode>,

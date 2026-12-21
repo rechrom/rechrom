@@ -8,7 +8,22 @@ mod window_task_turn;
 // The bootstrap WebIDL sources live in the bindings runtime package
 // (`webapi_bindings::bootstrap`); their public paths stay here for Page, the
 // loader and tests.
-pub use webapi_bindings::bootstrap::WindowBootstrapSource;
+/// The realm's Window bootstrap: the bindings runtime's (SubtleCrypto) and
+/// the Web Audio area's interfaces (`webapi_webaudio::BOOTSTRAP_SOURCE`, an
+/// installer over the realm global's `__webaudio` native, which it captures
+/// and removes).
+pub fn WindowBootstrapSource() -> String {
+    let mut source = webapi_bindings::bootstrap::WindowBootstrapSource();
+    source.push_str(&format!(
+        "(() => {{\n'use strict';\nconst native = globalThis.{native};\ntry {{ delete globalThis.{native}; }} catch (_) {{}}\n({installer})(globalThis, native);\n}})();\n",
+        native = webapi_webaudio::WEB_AUDIO_NATIVE,
+        installer = webapi_webaudio::BOOTSTRAP_SOURCE,
+    ));
+    source
+}
+// The Web Audio engine's embedder boundary (`DOMBindingsHost::audio_output`,
+// `webaudio::platform::AudioDeviceFactory`).
+pub use webaudio;
 // The animation area's Page door (`DOMBindingsHost::animation`).
 pub use webapi_animation::doors::AnimationHost;
 // The Page's worker thread service (core/workers' backing threads, the

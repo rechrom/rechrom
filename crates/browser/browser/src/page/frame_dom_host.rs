@@ -59,6 +59,27 @@ fn ProcessIndexedDB() -> std::sync::Arc<dyn webapi::indexed_db::IDBFactoryBacken
         .clone()
 }
 
+/// The process's audio output (Blink's Platform::CreateAudioDevice: the
+/// renderer's one WebAudioDevice factory over the audio service). The
+/// embedding installs its device factory before the first Page (WASAPI on
+/// Windows); without one every AudioContext renders to the null device,
+/// which advances on a timer and discards the samples, as headless Chrome's
+/// fake audio output does.
+static AUDIO_OUTPUT: std::sync::OnceLock<std::sync::Arc<dyn webapi::webaudio::platform::AudioDeviceFactory>> =
+    std::sync::OnceLock::new();
+
+/// Install the embedding's audio output devices. Returns false if one was
+/// already in use.
+pub fn InitializeAudioOutput(devices: std::sync::Arc<dyn webapi::webaudio::platform::AudioDeviceFactory>) -> bool {
+    AUDIO_OUTPUT.set(devices).is_ok()
+}
+
+fn ProcessAudioOutput() -> std::sync::Arc<dyn webapi::webaudio::platform::AudioDeviceFactory> {
+    AUDIO_OUTPUT
+        .get_or_init(|| std::sync::Arc::new(webapi::webaudio::platform::NullAudioDeviceFactory))
+        .clone()
+}
+
 /// The DOM bindings host of the Window whose Document is `doc`, the frame
 /// `frame` of `domain`, in the Agent `agent` (whose Window registry converts
 /// and projects WebIDL Window values, V8Window::ToWrappable / DOMWindow::
@@ -97,6 +118,8 @@ pub(super) fn FrameWindowDOMHost(
         // Window.indexedDB's backend: every frame's Window of every Page
         // shares the process's one (ProcessIndexedDB).
         indexed_db: Some(ProcessIndexedDB()),
+        // Every Window's AudioContexts open the process's audio output.
+        audio_output: Some(ProcessAudioOutput()),
         project_window_view: Some(agent.WindowViewProjector()),
         read_layout_zoom: Some({
             let doc = Rc::downgrade(&doc);

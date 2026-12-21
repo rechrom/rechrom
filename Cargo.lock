@@ -4432,6 +4432,7 @@ dependencies = [
  "viz",
  "wayland-backend",
  "wayland-client",
+ "webaudio",
  "weborigin",
  "winit",
  "x11-dl",
@@ -5879,9 +5880,11 @@ dependencies = [
  "webapi_fetch",
  "webapi_html",
  "webapi_indexeddb",
+ "webapi_webaudio",
  "webapi_webgl",
  "webapi_webgpu",
  "webapi_window",
+ "webaudio",
  "weborigin",
 ]
 
@@ -6019,6 +6022,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "webapi_webaudio"
+version = "0.0.1"
+dependencies = [
+ "javascript",
+ "webaudio",
+]
+
+[[package]]
 name = "webapi_webgl"
 version = "0.0.1"
 dependencies = [
@@ -6056,6 +6067,10 @@ dependencies = [
  "webidl_codegen",
  "weborigin",
 ]
+
+[[package]]
+name = "webaudio"
+version = "0.0.1"
 
 [[package]]
 name = "webcrypto"
