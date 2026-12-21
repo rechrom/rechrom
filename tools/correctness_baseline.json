@@ -15,7 +15,7 @@
     "git-docs": "layout-diff",
     "github-repo": "interaction-diff",
     "gov-uk": "pass",
-    "guardian": "interaction-diff",
+    "guardian": "pixel-diff",
     "hacker-news": "pass",
     "lobsters": "pass",
     "mdn-details": "layout-diff",
@@ -28,7 +28,7 @@
     "python-org": "layout-diff",
     "rust-book": "pass",
     "rust-lang": "pass",
-    "sqlite": "layout-diff",
+    "sqlite": "pixel-diff",
     "stackoverflow": "interaction-diff",
     "stripe": "interaction-diff",
     "todomvc": "pass",
@@ -36,7 +36,7 @@
     "vimeo": "interaction-diff",
     "w3c": "layout-diff",
     "weather-gov": "pixel-diff",
-    "wikipedia-browser": "layout-diff",
+    "wikipedia-browser": "interaction-diff",
     "wikipedia-portal": "pixel-diff"
   },
   "fixtures": {
