@@ -2,8 +2,9 @@
 //! bindings post to the frame's task runner (Blink
 //! ExecutionContext::GetTaskRunner / LocalDOMWindow task sources). Moved from
 //! crates/script/webapi/webapi/src/window_bindings.rs. The facade's Window bindings
-//! own the round-robin selection between this queue, network completions and
-//! timers (`RunTaskTurn`); this module owns the tasks and their readiness.
+//! own the selection between this queue, network completions and timers
+//! (`RunTaskTurn`, by EnqueueOrder within a priority); this module owns the
+//! tasks, their readiness and their EnqueueOrders.
 
 use javascript::javascript_runtime::{JavaScriptRealm, JavaScriptRuntime};
 use std::cell::RefCell;
@@ -22,6 +23,31 @@ impl interaction::abort::CancellableAbortTask
     fn Cancel(&self) {
         self.0.borrow_mut().take();
     }
+}
+
+thread_local! {
+    /// The document thread's EnqueueOrder generator (SequenceManagerImpl's
+    /// `enqueue_order_generator_`): one sequence over every task source of
+    /// the thread's Windows.
+    static NEXT_ENQUEUE_ORDER: std::cell::Cell<u64> = const { std::cell::Cell::new(1) };
+}
+
+/// The next EnqueueOrder of this thread: taken when an immediate task is
+/// posted and when a delayed task becomes ready (TaskQueueImpl::
+/// MoveReadyDelayedTasksToWorkQueue).
+pub fn NextEnqueueOrder() -> u64 {
+    NEXT_ENQUEUE_ORDER.with(|next| {
+        let order = next.get();
+        next.set(order + 1);
+        order
+    })
+}
+
+/// The EnqueueOrder of a host task posted now: an immediate task without a
+/// readiness gate takes it at once; a delayed or gated one when it becomes
+/// runnable.
+fn ImmediateOrder(task: &HostTask) -> Option<u64> {
+    (task.ready_at.is_none() && task.ready.is_none() && !task.never_ready).then(NextEnqueueOrder)
 }
 
 pub enum HostTaskCallback {
@@ -48,6 +74,11 @@ struct HostTask {
     /// producer possibly finished already) makes the next deadline now, so
     /// one turn asks it; after that only the producer's wake does.
     gate_checked: bool,
+    /// The task's EnqueueOrder (base/task/sequence_manager/enqueue_order.h):
+    /// taken when it is posted, or for a delayed task when it becomes due
+    /// (MoveReadyDelayedTasksToWorkQueue) and for a gated task when its gate
+    /// opens (its producer posts it then). Task selection runs the oldest.
+    enqueue_order: Option<u64>,
 }
 
 /// What task selection reads about one queued task without running it.
@@ -57,6 +88,7 @@ pub struct HostTaskReadiness {
     pub never_ready: bool,
     pub known_ready: bool,
     pub gate_checked: bool,
+    pub enqueue_order: Option<u64>,
 }
 
 /// One cross-thread task source of the Window: another thread posts its
@@ -88,7 +120,18 @@ struct WebSchedulingTask {
     /// WebSchedulingQueueType::kContinuationQueue (scheduler.yield()).
     continuation: bool,
     ready_at: Instant,
+    /// Its EnqueueOrder: at posting, or when its delay expires.
+    enqueue_order: Option<u64>,
     run: Option<RuntimeTask>,
+}
+
+/// A delayed task that became due, by queue (`WindowTaskQueue::DueUnordered`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DueTaskKey {
+    /// The host task at this index.
+    Host(usize),
+    /// The web scheduling task with this id.
+    WebScheduling(u64),
 }
 
 /// The selection class of a web scheduling task: Blink's TaskPriority of
@@ -181,7 +224,8 @@ impl WindowTaskQueue {
         }
     }
 
-    fn Push(&self, task: HostTask) {
+    fn Push(&self, mut task: HostTask) {
+        task.enqueue_order = ImmediateOrder(&task);
         self.0.borrow_mut().host_tasks.push(task);
     }
 
@@ -192,6 +236,7 @@ impl WindowTaskQueue {
             never_ready: false,
             known_ready: false,
             gate_checked: false,
+            enqueue_order: None,
             run: Some(HostTaskCallback::Plain(task)),
             ready: ready.map(HostTaskReady::Plain),
         });
@@ -211,6 +256,7 @@ impl WindowTaskQueue {
             never_ready: false,
             known_ready: false,
             gate_checked: false,
+            enqueue_order: None,
             run: Some(HostTaskCallback::Plain(task)),
             ready: None,
         });
@@ -233,6 +279,7 @@ impl WindowTaskQueue {
             never_ready: ready_at.is_none(),
             known_ready: false,
             gate_checked: false,
+            enqueue_order: None,
             run: Some(HostTaskCallback::WithRuntime(Box::new(
                 move |runtime, realm| {
                     let callback = captured.borrow_mut().take();
@@ -267,6 +314,7 @@ impl WindowTaskQueue {
             priority,
             continuation,
             ready_at: now.checked_add(delay).unwrap_or(now + Duration::from_secs(86400 * 365)),
+            enqueue_order: delay.is_zero().then(NextEnqueueOrder),
             run: Some(task),
         });
         id
@@ -283,11 +331,14 @@ impl WindowTaskQueue {
     }
 
     /// The SequenceManager's selection among the ready web scheduling
-    /// tasks whose class `admit` accepts: the lowest class (highest
-    /// TaskPriority), then the oldest posted (each queue is FIFO and equal
-    /// priorities select by enqueue order).
-    pub fn TakeWebSchedulingTask(&self, now: Instant, admit: &dyn Fn(u8) -> bool) -> Option<RuntimeTask> {
-        let mut state = self.0.borrow_mut();
+    /// tasks whose class `admit` accepts (TaskQueueSelector): the lowest
+    /// class (highest TaskPriority), then the oldest EnqueueOrder. Returns
+    /// the task's class, EnqueueOrder and index.
+    fn SelectWebScheduling(
+        state: &WindowTaskQueueState,
+        now: Instant,
+        admit: &dyn Fn(u8) -> bool,
+    ) -> Option<(u8, u64, usize)> {
         let mut best: Option<(u8, u64, usize)> = None;
         for (index, task) in state.web_scheduling.iter().enumerate() {
             if task.ready_at > now {
@@ -297,12 +348,71 @@ impl WindowTaskQueue {
             if !admit(class) {
                 continue;
             }
-            if best.is_none_or(|(c, id, _)| (class, task.id) < (c, id)) {
-                best = Some((class, task.id, index));
+            let order = task.enqueue_order.unwrap_or(u64::MAX);
+            if best.is_none_or(|(c, o, _)| (class, order) < (c, o)) {
+                best = Some((class, order, index));
             }
         }
-        let (_, _, index) = best?;
+        best
+    }
+
+    /// The EnqueueOrder of the web scheduling task
+    /// [`Self::TakeWebSchedulingTask`] would take with `admit`.
+    pub fn FrontWebSchedulingOrder(&self, now: Instant, admit: &dyn Fn(u8) -> bool) -> Option<u64> {
+        Self::SelectWebScheduling(&self.0.borrow(), now, admit).map(|(_, order, _)| order)
+    }
+
+    /// Take the web scheduling task the selector chooses among the classes
+    /// `admit` accepts.
+    pub fn TakeWebSchedulingTask(&self, now: Instant, admit: &dyn Fn(u8) -> bool) -> Option<RuntimeTask> {
+        let mut state = self.0.borrow_mut();
+        let (_, _, index) = Self::SelectWebScheduling(&state, now, admit)?;
         state.web_scheduling.remove(index).run
+    }
+
+    /// The delayed host and web scheduling tasks that became due without
+    /// an EnqueueOrder yet: (due time, key). The task turn gives every
+    /// task source's newly due tasks their orders in due-time order
+    /// (MoveReadyDelayedTasksToWorkQueue) through [`Self::SetDueOrder`].
+    pub fn DueUnordered(&self, now: Instant) -> Vec<(Instant, DueTaskKey)> {
+        let state = self.0.borrow();
+        let host = state.host_tasks.iter().enumerate().filter_map(|(index, task)| {
+            let due = task.ready_at?;
+            (task.enqueue_order.is_none() && !task.never_ready && task.ready.is_none() && due <= now)
+                .then_some((due, DueTaskKey::Host(index)))
+        });
+        let scheduling = state.web_scheduling.iter().filter_map(|task| {
+            (task.enqueue_order.is_none() && task.ready_at <= now)
+                .then_some((task.ready_at, DueTaskKey::WebScheduling(task.id)))
+        });
+        host.chain(scheduling).collect()
+    }
+
+    /// Give a due task (from [`Self::DueUnordered`]) its EnqueueOrder.
+    pub fn SetDueOrder(&self, key: DueTaskKey, order: u64) {
+        let mut state = self.0.borrow_mut();
+        match key {
+            DueTaskKey::Host(index) => {
+                if let Some(task) = state.host_tasks.get_mut(index) {
+                    task.enqueue_order.get_or_insert(order);
+                }
+            }
+            DueTaskKey::WebScheduling(id) => {
+                if let Some(task) = state.web_scheduling.iter_mut().find(|task| task.id == id) {
+                    task.enqueue_order.get_or_insert(order);
+                }
+            }
+        }
+    }
+
+    /// Give the host task at `index`, runnable now, its EnqueueOrder if it
+    /// has none (a gated task whose gate a turn just saw open); its order.
+    pub fn EnsureOrderAt(&self, index: usize) -> u64 {
+        let mut state = self.0.borrow_mut();
+        match state.host_tasks.get_mut(index) {
+            Some(task) => *task.enqueue_order.get_or_insert_with(NextEnqueueOrder),
+            None => u64::MAX,
+        }
     }
 
     /// The earliest time a web scheduling task becomes ready.
@@ -338,6 +448,7 @@ impl WindowTaskQueue {
             never_ready: false,
             known_ready: false,
             gate_checked: false,
+            enqueue_order: None,
             run: Some(HostTaskCallback::WithRuntime(task)),
             ready: ready.map(HostTaskReady::Plain),
         });
@@ -352,6 +463,7 @@ impl WindowTaskQueue {
             never_ready: false,
             known_ready: false,
             gate_checked: false,
+            enqueue_order: None,
             run: Some(HostTaskCallback::WithRuntime(task)),
             ready: Some(HostTaskReady::WithRuntime(ready)),
         });
@@ -376,6 +488,7 @@ impl WindowTaskQueue {
             never_ready,
             known_ready,
             gate_checked,
+            ..
         }) = self.ReadinessAt(index)
         {
             index += 1;
@@ -425,6 +538,11 @@ impl WindowTaskQueue {
         if let Some(task) = self.0.borrow_mut().host_tasks.get_mut(index) {
             task.gate_checked = true;
             task.known_ready |= open;
+            // The gate's producer posts the task now (PendingScript::
+            // PendingScriptFinished): its EnqueueOrder.
+            if open && task.enqueue_order.is_none() && task.ready_at.is_none_or(|due| due <= Instant::now()) {
+                task.enqueue_order = Some(NextEnqueueOrder());
+            }
         }
     }
 
@@ -437,6 +555,7 @@ impl WindowTaskQueue {
             never_ready: t.never_ready,
             known_ready: t.known_ready,
             gate_checked: t.gate_checked,
+            enqueue_order: t.enqueue_order,
         })
     }
 

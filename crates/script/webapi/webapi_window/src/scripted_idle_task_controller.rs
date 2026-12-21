@@ -47,6 +47,8 @@ struct IdleTask {
     /// The timeout task's due time (`delayed_task_handle_`), when a
     /// positive timeout was requested.
     timeout_due: Option<Instant>,
+    /// The timeout task's EnqueueOrder, taken when it becomes due.
+    timeout_order: Option<u64>,
     /// `has_scheduler_idle_task_`.
     has_scheduler_idle_task: bool,
 }
@@ -110,6 +112,7 @@ impl ScriptedIdleTaskController {
             IdleTask {
                 callback,
                 timeout_due,
+                timeout_order: None,
                 has_scheduler_idle_task: false,
             },
         );
@@ -182,8 +185,41 @@ impl ScriptedIdleTaskController {
         None
     }
 
-    /// ScriptedIdleTaskController::SchedulerTimeoutTask (:305-324) for the
-    /// first task whose timeout is due at `now` (the deadline is now).
+    /// The due timeout tasks without an EnqueueOrder yet: (due time, id).
+    pub fn DueUnorderedTimeouts(&self, now: Instant) -> Vec<(Instant, IdleCallbackId)> {
+        if self.paused {
+            return Vec::new();
+        }
+        self.idle_tasks
+            .iter()
+            .filter_map(|(id, task)| {
+                let due = task.timeout_due.filter(|due| *due <= now)?;
+                task.timeout_order.is_none().then_some((due, *id))
+            })
+            .collect()
+    }
+
+    /// Give the due timeout task of `id` its EnqueueOrder.
+    pub fn SetTimeoutOrder(&mut self, id: IdleCallbackId, order: u64) {
+        if let Some(task) = self.idle_tasks.get_mut(&id) {
+            task.timeout_order.get_or_insert(order);
+        }
+    }
+
+    /// The EnqueueOrder of the timeout task [`Self::TakeTimedOutTask`]
+    /// takes at `now`, if one is due.
+    pub fn FrontTimeoutOrder(&self, now: Instant) -> Option<u64> {
+        if self.paused {
+            return None;
+        }
+        self.idle_tasks
+            .values()
+            .filter(|task| task.timeout_due.is_some_and(|due| due <= now))
+            .min_by_key(|task| task.timeout_due)
+            .map(|task| task.timeout_order.unwrap_or(u64::MAX))
+    }
+
+    /// ScriptedIdleTaskController::SchedulerTimeoutTask (:305-324) for the    /// first task whose timeout is due at `now` (the deadline is now).
     pub fn TakeTimedOutTask(&mut self, now: Instant) -> Option<IdleTaskInvocation> {
         if self.paused {
             return None;

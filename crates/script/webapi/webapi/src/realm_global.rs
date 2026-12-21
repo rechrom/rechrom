@@ -66,7 +66,10 @@ pub struct WindowJavaScriptBindings {
     // callback itself runs after releasing Window's borrow, so retain the
     // task-owned exception queue separately from the host-task vector.
     pub(crate) posted_message_errors: Rc<RefCell<Vec<JavaScriptException>>>,
-    pub(crate) next_task_source: usize,
+    /// The EnqueueOrder of the networking task source's front task, taken
+    /// when the turn first sees it posted (its transport posts it from
+    /// another thread).
+    pub(crate) network_order: Option<u64>,
     pub(crate) animation_tick: Option<AnimationTick>,
     // Releases the Window host borrow before registering Page's deferred Rust
     // ownership adapters. Source EnqueueTask itself remains synchronous.
@@ -126,7 +129,7 @@ impl WindowJavaScriptBindings {
             xhr_completion: None,
             globals,
             posted_message_errors: Rc::new(RefCell::new(Vec::new())),
-            next_task_source: 0,
+            network_order: None,
             animation_tick: animation_tick.map(|f| Rc::new(RefCell::new(f))),
             task_registration_flusher: None,
             idle_deadline_wrapper: None,
