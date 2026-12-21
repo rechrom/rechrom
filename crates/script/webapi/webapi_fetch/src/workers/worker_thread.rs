@@ -71,7 +71,7 @@ impl Drop for ExitNotifier {
 const IDLE_WAIT: Duration = Duration::from_secs(60);
 
 /// The worker loop's task sources.
-const TASK_SOURCES: usize = 5;
+const TASK_SOURCES: usize = 6;
 
 /// How often the loop polls the transport while a fetch is in flight.
 const FETCH_POLL: Duration = Duration::from_millis(1);
@@ -146,6 +146,9 @@ enum Task {
     Fetch(FetchCompletion),
     /// A message on one of the worker's MessagePorts (MessagePort::Accept).
     Port(u64, CrossThreadPortMessage),
+    /// A message delivered to one of the worker's BroadcastChannels
+    /// (BroadcastChannel::OnMessage).
+    Broadcast(u64, Arc<[u8]>),
     /// Module fetches or compilations progressed: the microtask checkpoint
     /// resumes the dynamic imports whose tree finished.
     Modules,
@@ -320,6 +323,10 @@ impl WorkerEventLoop<'_> {
                     .state
                     .TakePortMessage()
                     .map(|(port, message)| Task::Port(port, message)),
+                4 => self
+                    .state
+                    .TakeBroadcastMessage()
+                    .map(|(channel, message)| Task::Broadcast(channel, message)),
                 _ => {
                     let requested = self.modules.TakeDynamicRequest();
                     let progressed = self.modules.HasPendingWork()
@@ -369,6 +376,16 @@ impl WorkerEventLoop<'_> {
                     ports,
                 )
             }
+            // BroadcastChannel::OnMessage (broadcast_channel.cc): a
+            // MessageEvent at the channel, or messageerror when the value
+            // cannot be deserialized here.
+            Task::Broadcast(channel, message) => self.DispatchMessage(
+                "broadcastmessage",
+                "broadcastmessageerror",
+                Some(channel),
+                message,
+                Vec::new(),
+            ),
             // The checkpoint below resumes finished dynamic imports.
             Task::Modules => None,
             // DOMTimer::Fired: the handler with the timer's nesting level.

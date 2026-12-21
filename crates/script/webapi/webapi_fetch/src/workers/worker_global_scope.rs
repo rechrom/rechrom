@@ -25,6 +25,7 @@
 //! importScripts / module scripts load through the worker's own transport
 //! (its WorkerFetchContext).
 
+use crate::broadcast_channel::{BroadcastConnection, BroadcastKey};
 use crate::encoding::TextDecoderOwner;
 use crate::workers::cross_thread_port::{CrossThreadPortEnd, CrossThreadPortMessage, PortWake};
 use crate::workers::messaging_proxy::{
@@ -95,6 +96,9 @@ const NATIVES: &[&str] = &[
     "__workerTextDecoderCreate",
     "__workerTextDecoderDecode",
     "__workerTextDecoderRelease",
+    "__workerBroadcastChannelCreate",
+    "__workerBroadcastChannelPost",
+    "__workerBroadcastChannelClose",
 ];
 
 /// How long a synchronous load (importScripts, a synchronous
@@ -384,6 +388,12 @@ pub struct WorkerGlobalScopeState {
     /// The TextDecoders' codecs by id (text_decoder.cc's `codec_`).
     decoders: RefCell<HashMap<u64, TextDecoderOwner>>,
     next_decoder_id: Cell<u64>,
+    /// The worker's BroadcastChannel connections by id (their JS objects
+    /// hold the ids), the next id and the round-robin cursor of their
+    /// message tasks; each connection wakes the worker loop.
+    broadcast_channels: RefCell<BTreeMap<u64, BroadcastConnection>>,
+    next_broadcast_id: Cell<u64>,
+    broadcast_cursor: Cell<u64>,
 }
 
 impl WorkerGlobalScopeState {
@@ -421,6 +431,9 @@ impl WorkerGlobalScopeState {
             port_wake,
             decoders: RefCell::new(HashMap::new()),
             next_decoder_id: Cell::new(0),
+            broadcast_channels: RefCell::new(BTreeMap::new()),
+            next_broadcast_id: Cell::new(0),
+            broadcast_cursor: Cell::new(0),
         })
     }
     /// WorkerGlobalScope::GetScriptType.
@@ -546,6 +559,20 @@ impl WorkerGlobalScopeState {
             .values()
             .any(|port| port.started && !port.end.IsClosed() && !port.end.IsPeerClosed())
     }
+    /// The next message delivered to one of the worker's BroadcastChannels,
+    /// round-robin over the channels (BroadcastChannel::OnMessage).
+    pub fn TakeBroadcastMessage(&self) -> Option<(u64, Arc<[u8]>)> {
+        let channels = self.broadcast_channels.borrow();
+        let cursor = self.broadcast_cursor.get();
+        let next = channels
+            .range(cursor + 1..)
+            .chain(channels.range(..=cursor))
+            .find(|(_, channel)| channel.Inbox().HasMessage())
+            .map(|(&id, _)| id)?;
+        let message = channels.get(&next)?.Inbox().TakeMessage()?;
+        self.broadcast_cursor.set(next);
+        Some((next, message))
+    }
     /// The ports `ids` give up their pipe ends to travel with a message
     /// (MessagePort::DisentanglePorts). A missing id was neutered or closed.
     fn DisentanglePorts(&self, ids: &[u64]) -> Result<Vec<CrossThreadPortEnd>, HostResult> {
@@ -644,6 +671,9 @@ impl WorkerGlobalScopeState {
         let ports = std::mem::take(&mut *self.ports.borrow_mut());
         drop(ports);
         self.decoders.borrow_mut().clear();
+        // BroadcastChannel::ContextDestroyed disconnects every channel.
+        let channels = std::mem::take(&mut *self.broadcast_channels.borrow_mut());
+        drop(channels);
         if let Some(store) = &self.blob_urls {
             for url in self.registered_blob_urls.borrow_mut().drain() {
                 store.Revoke(&url);
@@ -1067,6 +1097,52 @@ fn InvokeNative(
             let id = Number(runtime, &argument(0));
             if id.is_finite() {
                 state.decoders.borrow_mut().remove(&(id as u64));
+            }
+            HostResult::default()
+        }
+        // BroadcastChannel::BroadcastChannel (broadcast_channel.cc): connect
+        // to the process's provider under the worker's storage key (its
+        // origin; an opaque origin's channels reach no other context).
+        // Returns the connection's id.
+        "__workerBroadcastChannelCreate" => {
+            let name = match Text(runtime, &argument(0)) {
+                Ok(text) => text,
+                Err(error) => return error,
+            };
+            let key = BroadcastKey(&state.Url().origin(), Rc::as_ptr(state) as usize);
+            let wake = state.port_wake.clone();
+            let connection = BroadcastConnection::Connect(key, name, Some(wake));
+            let id = state.next_broadcast_id.get() + 1;
+            state.next_broadcast_id.set(id);
+            state.broadcast_channels.borrow_mut().insert(id, connection);
+            Value(HostValue::Number(id as f64))
+        }
+        // BroadcastChannel::postMessage (broadcast_channel.cc): (id,
+        // message). A closing worker ignores the call; a disconnected
+        // channel was checked by the bootstrap.
+        "__workerBroadcastChannelPost" => {
+            let id = Number(runtime, &argument(0));
+            if state.IsClosing() {
+                return HostResult::default();
+            }
+            let serialized = match runtime.SerializeWithTransfer(&argument(1), &[]) {
+                Ok(serialized) => serialized,
+                Err(error) => return SerializationFailure(error, false),
+            };
+            if id.is_finite() {
+                if let Some(channel) = state.broadcast_channels.borrow().get(&(id as u64)) {
+                    channel.Post(serialized.StorageBytes());
+                }
+            }
+            HostResult::default()
+        }
+        // BroadcastChannel::close / CloseInternal, also for a channel whose
+        // object was collected.
+        "__workerBroadcastChannelClose" => {
+            let id = Number(runtime, &argument(0));
+            if id.is_finite() {
+                let channel = state.broadcast_channels.borrow_mut().remove(&(id as u64));
+                drop(channel);
             }
             HostResult::default()
         }

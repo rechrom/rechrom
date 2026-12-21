@@ -191,6 +191,12 @@ impl XMLHttpRequestLoader {
     pub fn BindDocumentThreadWake(&mut self, wake: DocumentThreadWake) {
         self.document_wake = wake;
     }
+    /// The Page's document thread wake, once the host bound it (the wake
+    /// other threads call after posting to this Window, as the broadcast
+    /// channel provider does).
+    pub fn DocumentWake(&self) -> Option<URLWakeCallback> {
+        self.document_wake.borrow().clone()
+    }
     /// The networking task source's incoming queue, held by the Window's
     /// task turn so it can wait on it without borrowing this loader.
     pub fn PostedTasks(&self) -> Arc<PostedNetworkTasks> {

@@ -311,6 +311,24 @@ fn main() {
             ],
             host: &[],
         },
+        // Routed (`file_reader`, core/fileapi): FileReader over the Window
+        // store; result and error are host members (retained script
+        // values); the EventHandler attributes are generated.
+        Binding {
+            interface: "FileReader",
+            native: &[
+                "constructor", "readAsArrayBuffer", "readAsBinaryString", "readAsText",
+                "readAsDataURL", "abort", "readyState",
+            ],
+            host: &["result", "error"],
+        },
+        // Routed (`broadcast_channel`, modules/broadcastchannel): the
+        // Window's BroadcastChannels over the process-wide provider.
+        Binding {
+            interface: "BroadcastChannel",
+            native: &["constructor", "name", "postMessage", "close"],
+            host: &[],
+        },
         // Routed (`workers::dedicated_worker`, core/workers): the Worker
         // object of a dedicated worker over the Window store. onmessage and
         // AbstractWorker's onerror are generated EventHandler attributes.

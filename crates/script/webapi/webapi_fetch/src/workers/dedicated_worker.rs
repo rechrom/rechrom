@@ -156,7 +156,7 @@ fn Illegal() -> IDLException {
 
 /// The origin a Window's security origin stands for: its Document URL's,
 /// else its base URL's (an about:blank Document inherits its creator's).
-fn WindowOrigin(document_url: &str, base_url: &str) -> Origin {
+pub(crate) fn WindowOrigin(document_url: &str, base_url: &str) -> Origin {
     [document_url, base_url]
         .into_iter()
         .filter_map(|url| Url::parse(url).ok())
