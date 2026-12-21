@@ -225,15 +225,19 @@ impl FrameDocument {
     /// (Document::EnqueueScrollEventForNode) and marks the scroller dirty.
     /// The caller applies the returned invalidation to its frame.
     pub(crate) fn SetScrollOffset(&self, m: document::ScrollMutation) -> LifecycleInvalidation {
-        // PaintLayerScrollableArea::UpdateScrollOffset's
-        // PaintTimingDetector::NotifyScroll (paint_layer_scrollable_area.cc).
-        self.paint_timing.NotifyScroll(m.scroll_type);
         let before = self
             .layout
             .borrow_mut()
             .ScrollMut()
             .SetScrollOffset(m.target_node_id, m.offset, m.scroll_type)
             .unwrap_or_default();
+        // PaintLayerScrollableArea::UpdateScrollOffset's
+        // PaintTimingDetector::NotifyScroll (paint_layer_scrollable_area.cc):
+        // only an offset that actually changed reaches UpdateScrollOffset
+        // (ScrollableArea::SetScrollOffset returns early for an equal one).
+        if before != m.offset {
+            self.paint_timing.NotifyScroll(m.scroll_type);
+        }
         // paint_layer_scrollable_area.cc:478-482: the moved area's offset
         // reaches the main cc ScrollTree within the same SetScrollOffset.
         self.UpdateCompositorScrollOffsets();

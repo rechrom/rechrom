@@ -228,9 +228,11 @@ impl Page {
                     .LayoutShiftInput()
                     .is_some_and(|input| input.observed_input_or_scroll)
             });
-        let viewport = main.view.size.get();
-        let (viewport_width, viewport_height) =
-            (viewport.width() as f64, viewport.height() as f64);
+        // LocalFrameView::Size of the local root: the widget-sized layout
+        // size (`view.size` carries only a child frame's own size; it is
+        // empty for the local root, which clipped every candidate away).
+        let viewport = main.view.layout_size.get();
+        let (viewport_width, viewport_height) = (viewport.width, viewport.height);
         // PaintTimingDetector::CalculateVisualRect's viewport clip.
         let clip = |rect: &paint::artifact::PaintRect| -> Option<ReportedRect> {
             let left = rect.x.max(0.0);
