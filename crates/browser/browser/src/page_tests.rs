@@ -536,7 +536,7 @@ fn element_scroll_offsets_clamp_and_invalidate_cached_geometry() {
             if(scroller.scrollLeft!==0||scroller.scrollTop!==0)throw Error('lower clamp');
             scroller.scrollTop=NaN;
             if(scroller.scrollTop!==0)throw Error('nonfinite scroll');
-            if(document.createElement('video').canPlayType('video/mp4')!=='')throw Error('unsupported media');
+            if(document.createElement('video').canPlayType('video/mp4')!=='maybe')throw Error('media container without codecs');
         "#, "fixture:scroll").unwrap();
         assert!(result.Succeeded(), "{:?}", result.exception);
         std::fs::remove_dir_all(root).unwrap();
