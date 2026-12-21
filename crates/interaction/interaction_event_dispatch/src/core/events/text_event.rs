@@ -25,6 +25,36 @@ pub struct TextEvent {
     match_style: bool,
 }
 impl TextEvent {
+    // Source: text_event.cc:34-36,63-68 TextEvent::Create(): an uninitialized
+    // keyboard TextEvent (Document::createEvent("TextEvent")).
+    pub fn Create(clock: &dyn EventClock) -> Self {
+        Self {
+            ui_event: UIEvent::Create(clock),
+            data: std::rc::Rc::from([]),
+            input_type: TextEventInputType::Keyboard,
+            pasting_fragment: None,
+            data_transfer: None,
+            smart_replace: false,
+            match_style: false,
+        }
+    }
+
+    // Source: text_event.cc:111-123
+    pub fn initTextEvent(
+        &mut self,
+        event_type: impl Into<String>,
+        bubbles: bool,
+        cancelable: bool,
+        view: Option<AbstractViewRef>,
+        data: &[u16],
+    ) {
+        if self.ui_event.IsBeingDispatched() {
+            return;
+        }
+        self.ui_event.initUIEvent(event_type, bubbles, cancelable, view, 0);
+        self.data = data.into();
+    }
+
     pub fn new(
         view: Option<AbstractViewRef>,
         data: &[u16],

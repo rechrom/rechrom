@@ -64,3 +64,9 @@ pub mod pop_state_event;
 pub mod promise_rejection_event;
 
 pub mod submit_event;
+
+pub mod before_unload_event;
+pub mod close_event;
+pub mod content_visibility_auto_state_change_event;
+pub mod page_reveal_event;
+pub mod storage_event;

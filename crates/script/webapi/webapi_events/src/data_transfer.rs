@@ -278,6 +278,12 @@ pub trait WindowDataTransfer: DataTransferStore + Sized {
             if let Some(file) = item.0.GetDataObjectItem().GetAsFile() {
                 natives.push(self.FileObject(file));
             }
+        } else if let Some(list) = object.AsAny().downcast_ref::<crate::touch::NativeTouchList>() {
+            // TouchList::Trace visits values_.
+            let values = list.0.borrow();
+            for index in 0..values.length() {
+                natives.push(Rc::new(crate::touch::NativeTouch(values.item(index))));
+            }
         } else if let Some(list) = object.AsAny().downcast_ref::<NativeInputFileList>() {
             for i in 0..list.0.length() {
                 if let Some(file) = list.0.item(i) {
@@ -291,7 +297,28 @@ pub trait WindowDataTransfer: DataTransferStore + Sized {
         self.ScriptObject(receiver).is_some_and(|native| {
             native.AsAny().is::<NativeInputFileList>()
                 || native.AsAny().is::<NativeInputDataTransferList>()
+                || native.AsAny().is::<crate::touch::NativeTouchList>()
         })
+    }
+
+    /// The wrapper of a Touch (one per Touch owner, `touch`).
+    fn InputTouchValue(&self, touch: interaction::events::TouchRef) -> HostValue {
+        self.InputNativeValue(Rc::new(crate::touch::NativeTouch(touch)))
+    }
+    /// The Touch a script value wraps (V8Touch::ToWrappable).
+    fn InputTouchFromValue(&self, value: &HostValue) -> Option<interaction::events::TouchRef> {
+        NativeFromValue::<crate::touch::NativeTouch>(self, value).map(|native| native.0.clone())
+    }
+    /// The wrapper of a TouchEvent's TouchList, traced from Event wrapper
+    /// `event` at `slot` (TouchEvent::Trace visits touches_,
+    /// target_touches_ and changed_touches_).
+    fn InputTouchListValue(
+        &self,
+        event: u64,
+        slot: u64,
+        list: interaction::events::TouchListRef,
+    ) -> HostValue {
+        self.InputMemberValue(event, slot, Rc::new(crate::touch::NativeTouchList(list)))
     }
 
     fn InputTransferItemsValue(&self, list: Rc<DataTransferItemList>) -> HostValue {
@@ -472,6 +499,24 @@ pub trait WindowDataTransfer: DataTransferStore + Sized {
             Some(HostValue::Number(n)) => Some(*n as u32),
             _ => None,
         };
+        // TouchList's indexed getter (touch_list.h item()): no property past
+        // the end.
+        if let Some(list) = NativeFromValue::<crate::touch::NativeTouchList>(self, &object) {
+            if member != "__inputDataTransferIndexedItem" {
+                return Some(InvalidInputDataTransfer());
+            }
+            let Some(index) = index() else {
+                return Some(InvalidInputDataTransfer());
+            };
+            let touch = {
+                let values = list.0.borrow();
+                ((index as usize) < values.length()).then(|| values.item(index as usize))
+            };
+            return Some(match touch {
+                Some(touch) => result(self.InputTouchValue(touch)),
+                None => HostResult::default(),
+            });
+        }
         if let Some(list) = NativeFromValue::<NativeInputFileList>(self, &object) {
             return Some(match member {
                 "__inputDataTransferListLength" => {
@@ -779,12 +824,15 @@ use webapi_bindings::idl::{DOMString, IDLException, IDLOperation, IDLResult};
 use webapi_bindings::wrapper_store::GeneratedCall;
 
 /// The interfaces of the DataTransfer family.
-pub const DATA_TRANSFER_INTERFACES: [&str; 5] = [
+/// Touch and TouchList (`touch`) share the family's store routing.
+pub const DATA_TRANSFER_INTERFACES: [&str; 7] = [
     "DataTransfer",
     "DataTransferItemList",
     "DataTransferItem",
     "FileList",
     "InputDeviceCapabilities",
+    "Touch",
+    "TouchList",
 ];
 
 /// The DataTransfer-family interface of wrapper `receiver`'s native object
@@ -802,6 +850,10 @@ pub fn DataTransferInterfaceOf<S: DataTransferStore>(store: &S, receiver: u64) -
         Some("FileList")
     } else if any.is::<NativeInputCapabilities>() {
         Some("InputDeviceCapabilities")
+    } else if any.is::<crate::touch::NativeTouch>() {
+        Some("Touch")
+    } else if any.is::<crate::touch::NativeTouchList>() {
+        Some("TouchList")
     } else {
         None
     }
@@ -835,7 +887,7 @@ pub struct DataTransferBinding<'a, S: WindowDataTransfer> {
 }
 
 impl<S: WindowDataTransfer> DataTransferBinding<'_, S> {
-    fn Native<T: Any>(&self) -> IDLResult<Rc<T>> {
+    pub(crate) fn Native<T: Any>(&self) -> IDLResult<Rc<T>> {
         NativeFromValue::<T>(self.store, &Receiver(self.receiver))
             .ok_or_else(|| IDLException::TypeError("Illegal invocation".into()))
     }
@@ -1077,6 +1129,8 @@ pub fn DispatchDataTransfer<S: WindowDataTransfer>(
         "InputDeviceCapabilities" => {
             idl::DispatchInputDeviceCapabilities(&mut binding, operation, member, arguments)
         }
+        "Touch" => idl::DispatchTouch(&mut binding, operation, member, arguments),
+        "TouchList" => idl::DispatchTouchList(&mut binding, operation, member, arguments),
         _ => None,
     }
 }

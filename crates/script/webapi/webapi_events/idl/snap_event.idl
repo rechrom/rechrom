@@ -1,0 +1,17 @@
+// Copyright 2023 The Chromium Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+// Rechrom: [RuntimeEnabled=CSSScrollSnapEvents] dropped: the feature is
+// "stable" (runtime_enabled_features.json5), so Blink exposes it.
+[
+    Exposed=Window
+] interface SnapEvent : Event {
+    // Rechrom: CSSScrollSnapEventConstructorExposed is "experimental", so
+    // Blink installs no constructor (Illegal constructor).
+    // [RuntimeEnabled=CSSScrollSnapEventConstructorExposed] constructor(DOMString type, optional SnapEventInit eventInitDict = {});
+    // Rechrom: spelled nullable, as SnapEvent::snapTargetBlock /
+    // snapTargetInline return null for a missing target.
+    readonly attribute Node? snapTargetBlock;
+    readonly attribute Node? snapTargetInline;
+};

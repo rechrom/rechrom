@@ -1,8 +1,12 @@
 // Generate the WebIDL bindings of idl/*.idl (copied from Chromium
 // third_party/blink/renderer/core/dom/events, core/events, core/timing and
 // core/css (media_query_list_event*.idl) at the pinned revision 6c1d401fcca5e1b0030563a90c2f2bba168e0c15;
-// pointer_event*.idl are core/events' copies, unmodified;
-// keyboard_event.idl is a marked subset) into $OUT_DIR/webidl.rs and the
+// pointer_event*.idl are core/events' copies, unmodified; the UI Events,
+// clipboard, form, storage, websockets, view-transition and display-lock
+// Event interfaces are copies of their core/events, core/input,
+// core/html/forms, modules/storage, modules/websockets,
+// core/view_transition, core/scroll and core/display_lock files, each
+// adaptation marked "Rechrom:") into $OUT_DIR/webidl.rs and the
 // bootstrap installation of the bound interfaces into $OUT_DIR/webidl.js.
 //
 // `native` members are implemented by this area (`script_event_binding`,
@@ -57,9 +61,128 @@ fn main() {
         Binding {
             interface: "KeyboardEvent",
             native: &[
-                "key", "code", "location", "ctrlKey", "shiftKey", "altKey", "metaKey", "repeat",
-                "isComposing", "getModifierState", "charCode", "keyCode",
+                "constructor", "key", "code", "location", "ctrlKey", "shiftKey", "altKey",
+                "metaKey", "repeat", "isComposing", "getModifierState", "initKeyboardEvent",
+                "charCode", "keyCode",
             ],
+            host: &[],
+        },
+        // The UI Events, clipboard, form and lifecycle Event subclasses
+        // (`script_event_binding::ui_event_interfaces`) over the translated
+        // Blink Events the Interaction engine dispatches (WheelEvent from
+        // MouseWheelEventManager, CompositionEvent from the
+        // InputMethodController, DragEvent from MouseEventManager's drag
+        // steps, ClipboardEvent from the Editor's clipboard commands,
+        // SubmitEvent from HTMLFormElement, TextEvent from the
+        // EventHandler's text input, TouchEvent from TouchEventManager).
+        // StorageEvent, CloseEvent, BeforeUnloadEvent, PageRevealEvent,
+        // PageSwapEvent and ContentVisibilityAutoStateChangeEvent have no
+        // native dispatcher yet: their objects are script-created.
+        Binding {
+            interface: "WheelEvent",
+            native: &[
+                "constructor", "deltaX", "deltaY", "deltaZ", "deltaMode", "momentum",
+                "wheelDeltaX", "wheelDeltaY", "wheelDelta",
+            ],
+            host: &[],
+        },
+        Binding {
+            interface: "CompositionEvent",
+            native: &["constructor", "data", "initCompositionEvent"],
+            host: &[],
+        },
+        Binding {
+            interface: "DragEvent",
+            native: &["constructor", "dataTransfer"],
+            host: &[],
+        },
+        Binding {
+            interface: "ClipboardEvent",
+            native: &["constructor", "clipboardData"],
+            host: &[],
+        },
+        Binding {
+            interface: "SubmitEvent",
+            native: &["constructor", "submitter"],
+            host: &[],
+        },
+        Binding {
+            interface: "TextEvent",
+            native: &["data", "initTextEvent"],
+            host: &[],
+        },
+        Binding {
+            interface: "TouchEvent",
+            native: &[
+                "constructor", "touches", "targetTouches", "changedTouches", "altKey", "metaKey",
+                "ctrlKey", "shiftKey",
+            ],
+            host: &[],
+        },
+        // Touch / TouchList wrappers live in the Window store (`touch`).
+        Binding {
+            interface: "Touch",
+            native: &[
+                "constructor", "identifier", "target", "screenX", "screenY", "clientX",
+                "clientY", "pageX", "pageY", "radiusX", "radiusY", "rotationAngle", "force",
+            ],
+            host: &[],
+        },
+        Binding {
+            interface: "TouchList",
+            native: &["length", "item"],
+            host: &[],
+        },
+        Binding {
+            interface: "StorageEvent",
+            native: &[
+                "constructor", "key", "oldValue", "newValue", "url", "storageArea",
+                "initStorageEvent",
+            ],
+            host: &[],
+        },
+        Binding {
+            interface: "CloseEvent",
+            native: &["constructor", "wasClean", "code", "reason"],
+            host: &[],
+        },
+        Binding {
+            interface: "BeforeUnloadEvent",
+            native: &["returnValue"],
+            host: &[],
+        },
+        Binding {
+            interface: "CommandEvent",
+            native: &["constructor", "source", "command"],
+            host: &[],
+        },
+        Binding {
+            interface: "SecurityPolicyViolationEvent",
+            native: &[
+                "constructor", "documentURI", "referrer", "blockedURI", "violatedDirective",
+                "effectiveDirective", "originalPolicy", "disposition", "sourceFile", "statusCode",
+                "lineNumber", "columnNumber", "sample",
+            ],
+            host: &[],
+        },
+        Binding {
+            interface: "SnapEvent",
+            native: &["snapTargetBlock", "snapTargetInline"],
+            host: &[],
+        },
+        Binding {
+            interface: "PageRevealEvent",
+            native: &["constructor", "viewTransition"],
+            host: &[],
+        },
+        Binding {
+            interface: "PageSwapEvent",
+            native: &["constructor", "viewTransition", "activation"],
+            host: &[],
+        },
+        Binding {
+            interface: "ContentVisibilityAutoStateChangeEvent",
+            native: &["constructor", "skipped"],
             host: &[],
         },
         // Wave B2 (`script_event_binding::event_init_events`): plain-valued

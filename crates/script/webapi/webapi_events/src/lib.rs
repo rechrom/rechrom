@@ -28,4 +28,5 @@ pub mod lifecycle_event;
 pub mod realm_events;
 pub mod script_event;
 pub mod script_event_binding;
+pub mod touch;
 pub mod window_invocation;
