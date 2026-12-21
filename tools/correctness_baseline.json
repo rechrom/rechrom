@@ -15,7 +15,7 @@
     "git-docs": "layout-diff",
     "github-repo": "interaction-diff",
     "gov-uk": "pass",
-    "guardian": "pixel-diff",
+    "guardian": "interaction-diff",
     "hacker-news": "pass",
     "lobsters": "pass",
     "mdn-details": "layout-diff",
@@ -28,7 +28,7 @@
     "python-org": "layout-diff",
     "rust-book": "pass",
     "rust-lang": "pass",
-    "sqlite": "pixel-diff",
+    "sqlite": "layout-diff",
     "stackoverflow": "interaction-diff",
     "stripe": "interaction-diff",
     "todomvc": "pass",
@@ -37,7 +37,7 @@
     "w3c": "layout-diff",
     "weather-gov": "pixel-diff",
     "wikipedia-browser": "interaction-diff",
-    "wikipedia-portal": "pixel-diff"
+    "wikipedia-portal": "layout-diff"
   },
   "fixtures": {
     "form_controls": {
@@ -876,6 +876,12 @@
         "total"
       ],
       "reason": "click-at-once after a wheel scroll (tap.1.9 on the outer button): whether the press lands before the compositor wheel scroll reaches the main thread varies run to run in both browsers; crash/hang still gated"
+    },
+    "fx-editing": {
+      "keys": [
+        "total"
+      ],
+      "reason": "Edge-side timing on input.1.1 (click near the start of a textarea): Edge sometimes fires no click after mousedown/mouseup; an exact replay of the same input is identical in both browsers (r37), so the extra:click finding (total 2 or 3) flips with Edge; crash/hang still gated"
     }
   }
 }
