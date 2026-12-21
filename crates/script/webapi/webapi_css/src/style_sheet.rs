@@ -400,17 +400,19 @@ pub fn Call(
                 return type_error("Invalid stylesheet index");
             };
             let index = *rule_index as usize;
-            let sheet = if member.ends_with("InsertRule") {
+            let mut edited = sheet.clone();
+            let edit = if member.ends_with("InsertRule") {
                 let text = match arguments.get(2) {
                     Some(HostValue::String(text)) => text.as_str(),
                     _ => "",
                 };
-                rules::InsertRule(sheet, &[], index, text, constructed)
+                rules::InsertRule(&mut edited, &[], index, text, constructed)
             } else {
-                rules::DeleteRule(sheet, &[], index)
+                rules::DeleteRule(&mut edited, &[], index)
             };
-            let sheet = match sheet {
-                Ok(sheet) => sheet,
+            let sheet = match edit.map(|_| rules::MaterializeLiveEdits(&edited)) {
+                Ok(Some(sheet)) => sheet,
+                Ok(None) => return host_value(HostValue::Number(index as f64)),
                 Err(CSSOMRuleMutationError::IndexSize) => {
                     return HostResult::Failure(
                         JavaScriptExceptionKind::kRangeError,
@@ -520,26 +522,20 @@ pub fn InsertRule(
     index: u32,
     doors: &mut CSSDoors<'_>,
 ) -> IDLResult<u32> {
-    if sheet.IsImported() {
-        return Err(RuleMutationException(CSSOMRuleMutationError::NotSupported, rule));
-    }
-    let mutated = {
+    let length = {
         let owner = document_owner.borrow();
-        let current = ResolveStyleSheet(owner.GetDocument(), sheet).ok_or_else(SheetGone)?;
-        let length = rules::SheetContents(current, &[]).map_or(0, |contents| rules::RuleCount(&contents));
-        if index as usize > length {
-            return Err(IDLException::DOM(
-                "IndexSizeError",
-                format!(
-                    "The index provided ({index}) is larger than the maximum index ({length})."
-                ),
-            ));
-        }
-        let constructed = matches!(sheet, StyleSheetRef::Constructed(_));
-        rules::InsertRule(current, &[], index as usize, rule, constructed)
-            .map_err(|error| RuleMutationException(error, rule))?
+        SheetContents(owner.GetDocument(), sheet).map_or(0, |contents| rules::RuleCount(&contents))
     };
-    CommitRuleMutation(document_owner, sheet, mutated, doors)?;
+    if index as usize > length {
+        return Err(IDLException::DOM(
+            "IndexSizeError",
+            format!("The index provided ({index}) is larger than the maximum index ({length})."),
+        ));
+    }
+    let constructed = matches!(sheet, StyleSheetRef::Constructed(_));
+    ApplyRuleEdit(document_owner, doors, sheet, rule, |current| {
+        rules::InsertRule(current, &[], index as usize, rule, constructed)
+    })?;
     Ok(index)
 }
 
@@ -550,30 +546,90 @@ pub fn DeleteRule(
     index: u32,
     doors: &mut CSSDoors<'_>,
 ) -> IDLResult<()> {
-    if sheet.IsImported() {
-        return Err(RuleMutationException(CSSOMRuleMutationError::NotSupported, ""));
-    }
-    let mutated = {
+    let length = {
         let owner = document_owner.borrow();
-        let current = ResolveStyleSheet(owner.GetDocument(), sheet).ok_or_else(SheetGone)?;
-        let length = rules::SheetContents(current, &[]).map_or(0, |contents| rules::RuleCount(&contents));
-        if index as usize >= length {
-            return Err(IDLException::DOM(
-                "IndexSizeError",
-                if length == 0 {
-                    "Style sheet is empty (length 0).".to_owned()
-                } else {
-                    format!(
-                        "The index provided ({index}) is larger than the maximum index ({}).",
-                        length - 1
-                    )
-                },
-            ));
-        }
-        rules::DeleteRule(current, &[], index as usize)
-            .map_err(|error| RuleMutationException(error, ""))?
+        SheetContents(owner.GetDocument(), sheet).map_or(0, |contents| rules::RuleCount(&contents))
     };
-    CommitRuleMutation(document_owner, sheet, mutated, doors)
+    if index as usize >= length {
+        return Err(IDLException::DOM(
+            "IndexSizeError",
+            if length == 0 {
+                "Style sheet is empty (length 0).".to_owned()
+            } else {
+                format!(
+                    "The index provided ({index}) is larger than the maximum index ({}).",
+                    length - 1
+                )
+            },
+        ));
+    }
+    ApplyRuleEdit(document_owner, doors, sheet, "", |current| {
+        rules::DeleteRule(current, &[], index as usize)
+    })?;
+    Ok(())
+}
+
+/// The Document's own `cssom` owner of `sheet`'s source, for an in-place
+/// rule edit.
+fn ResolveStyleSheetMut(
+    document: &mut dom::Document,
+    sheet: StyleSheetRef,
+) -> Option<&mut cssom::CSSStyleSheet> {
+    match sheet.Root() {
+        StyleSheetRef::TreeScope { scope, position } => {
+            document.StyleSheetsForNodeMut(scope).get_mut(position)
+        }
+        StyleSheetRef::Constructed(identity) => document.ConstructedStyleSheetMut(identity),
+        StyleSheetRef::Imported { .. } => None,
+    }
+}
+
+/// One rule edit on `sheet` (CSSStyleSheet::RuleMutationScope): the edit
+/// changes the sheet's contents in place (`style::cssom_rules`), then
+/// CSSStyleSheet::DidMutate marks the active sheets dirty
+/// (Document::MarkCSSOMEditsPending, the `invalidate_style` door); the next
+/// style update commits every edit made since at once. An edit that adds,
+/// changes or removes an @font-face or @import rule is committed at once,
+/// so the Document's resources follow the sheet. `Ok(false)` when the edit
+/// changed nothing.
+fn ApplyRuleEdit(
+    document_owner: &RefCell<DOM>,
+    doors: &mut CSSDoors<'_>,
+    sheet: StyleSheetRef,
+    text: &str,
+    change: impl FnOnce(&mut cssom::CSSStyleSheet) -> Result<rules::CSSOMRuleEdit, CSSOMRuleMutationError>,
+) -> IDLResult<bool> {
+    if sheet.IsImported() {
+        return Err(RuleMutationException(CSSOMRuleMutationError::NotSupported, text));
+    }
+    let (edit, committed) = {
+        let mut owner = document_owner.borrow_mut();
+        let document = owner.GetDocumentMut();
+        let current = ResolveStyleSheetMut(document, sheet).ok_or_else(SheetGone)?;
+        let edit = change(current).map_err(|error| RuleMutationException(error, text))?;
+        let committed = if edit.changed && edit.needs_resources {
+            rules::MaterializeLiveEdits(current)
+        } else {
+            None
+        };
+        if edit.changed {
+            document.MarkCSSOMEditsPending();
+        }
+        (edit, committed)
+    };
+    if !edit.changed {
+        return Ok(false);
+    }
+    match committed {
+        Some(committed) => CommitRuleMutation(document_owner, sheet, committed, doors)?,
+        // StyleEngine::SetNeedsActiveStyleUpdate.
+        None => {
+            if let Some(invalidate) = doors.invalidate_style.as_deref_mut() {
+                invalidate();
+            }
+        }
+    }
+    Ok(true)
 }
 
 /// CSSStyleSheet::DidMutate for a rule edit: install the mutated sheet.
@@ -682,29 +738,15 @@ fn RuleWrapper(
     Some(services.wrappers.Rule(sheet, path, rule.Kind()))
 }
 
-/// Apply one rule mutation to `sheet`'s Document-owned source sheet and
-/// install the result (CSSStyleSheet::RuleMutationScope / DidMutate).
-/// `Ok(false)` when the mutation changed nothing.
+/// One rule edit on `sheet` through the binding's doors (ApplyRuleEdit).
 fn MutateSheet(
     services: &CSSBindingServices<'_>,
     sheet: StyleSheetRef,
     text: &str,
-    change: impl FnOnce(&cssom::CSSStyleSheet) -> Result<Option<cssom::CSSStyleSheet>, CSSOMRuleMutationError>,
+    change: impl FnOnce(&mut cssom::CSSStyleSheet) -> Result<rules::CSSOMRuleEdit, CSSOMRuleMutationError>,
 ) -> IDLResult<bool> {
-    if sheet.IsImported() {
-        return Err(RuleMutationException(CSSOMRuleMutationError::NotSupported, text));
-    }
-    let mutated = {
-        let owner = services.document_owner.borrow();
-        let current = ResolveStyleSheet(owner.GetDocument(), sheet).ok_or_else(SheetGone)?;
-        change(current).map_err(|error| RuleMutationException(error, text))?
-    };
-    let Some(mutated) = mutated else {
-        return Ok(false);
-    };
     let mut doors = services.doors.borrow_mut();
-    CommitRuleMutation(services.document_owner, sheet, mutated, &mut doors)?;
-    Ok(true)
+    ApplyRuleEdit(services.document_owner, &mut doors, sheet, text, change)
 }
 
 /// CSSGroupingRule::insertRule / CSSStyleRule::insertRule
@@ -717,7 +759,7 @@ fn InsertChildRule(
     index: u32,
 ) -> IDLResult<u32> {
     MutateSheet(services, sheet, rule, |current| {
-        rules::InsertRule(current, parent.Indices(), index as usize, rule, false).map(Some)
+        rules::InsertRule(current, parent.Indices(), index as usize, rule, false)
     })?;
     services.wrappers.RulesMoved(sheet, parent, index as usize, true);
     Ok(index)
@@ -731,7 +773,7 @@ fn DeleteChildRule(
     index: u32,
 ) -> IDLResult<()> {
     MutateSheet(services, sheet, "", |current| {
-        rules::DeleteRule(current, parent.Indices(), index as usize).map(Some)
+        rules::DeleteRule(current, parent.Indices(), index as usize)
     })?;
     services.wrappers.RulesMoved(sheet, parent, index as usize, false);
     Ok(())
@@ -1062,7 +1104,7 @@ impl CSSRuleBinding<'_, '_> {
     /// change that does not apply leaves the sheet as it is.
     fn QuietMutate(
         &self,
-        change: impl FnOnce(&cssom::CSSStyleSheet, &[u32]) -> Result<Option<cssom::CSSStyleSheet>, CSSOMRuleMutationError>,
+        change: impl FnOnce(&mut cssom::CSSStyleSheet, &[u32]) -> Result<rules::CSSOMRuleEdit, CSSOMRuleMutationError>,
     ) {
         if self.Rule().is_none() {
             return;

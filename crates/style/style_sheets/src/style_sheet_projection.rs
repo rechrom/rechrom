@@ -123,7 +123,7 @@ pub enum CSSStyleSheetRuleMutationError {
     MissingTypedBacking,
 }
 
-fn ParseCSSLikeOwner(text: &str, owner: &ParsedStyleSheet) -> CSSStyleSheet {
+pub(crate) fn ParseCSSLikeOwner(text: &str, owner: &ParsedStyleSheet) -> CSSStyleSheet {
     let context = owner.contents.ParserContext();
     match context.BaseURL().AsString() {
         Some(base_url) => ParseCSSWithModeAndBase(text, context.Mode(), &base_url.Utf8()),

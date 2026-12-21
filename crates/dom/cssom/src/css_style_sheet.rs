@@ -171,6 +171,11 @@ struct CSSStyleSheetProvenance {
     source_is_current: bool,
     parsed_backing: Option<Rc<dyn Any>>,
     user_agent_role: Option<CSSUserAgentStyleSheetRole>,
+    // CSSOM rule edits applied in place to a private StyleSheetContents
+    // (StyleSheetContents::CopyOnWrite + WrapperInsertRule), shared by the
+    // clones of this owner until StyleEngine commits them
+    // (CSSOM::CommitLiveEdits).
+    live_edits: Option<Rc<dyn Any>>,
 }
 
 static NEXT_STYLE_SHEET_IDENTITY: AtomicU64 = AtomicU64::new(1);
@@ -222,6 +227,11 @@ impl PartialEq for CSSStyleSheet {
             && self.loading == other.loading
             && self.provenance.source_text == other.provenance.source_text
             && self.provenance.user_agent_role == other.provenance.user_agent_role
+            && match (&self.provenance.live_edits, &other.provenance.live_edits) {
+                (None, None) => true,
+                (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+                _ => false,
+            }
     }
 }
 
@@ -266,6 +276,26 @@ impl CSSStyleSheet {
             .as_ref()
             .cloned()
             .and_then(|owner| owner.downcast::<T>().ok())
+    }
+
+    /// The CSSOM rule edits applied to this sheet since its last commit
+    /// (`style::cssom_rules`' live StyleSheetContents), if any.
+    pub fn LiveEdits<T: Any>(&self) -> Option<Rc<T>> {
+        self.provenance
+            .live_edits
+            .as_ref()
+            .cloned()
+            .and_then(|edits| edits.downcast::<T>().ok())
+    }
+
+    pub fn HasLiveEdits(&self) -> bool {
+        self.provenance.live_edits.is_some()
+    }
+
+    /// CSSStyleSheet::WillMutateRules: the first in-place rule edit gives
+    /// the owner its private, mutable contents.
+    pub fn AttachLiveEdits<T: Any>(&mut self, edits: Rc<T>) {
+        self.provenance.live_edits = Some(edits);
     }
 
     pub fn SetUserAgentStyleSheetRole(&mut self, role: CSSUserAgentStyleSheetRole) {

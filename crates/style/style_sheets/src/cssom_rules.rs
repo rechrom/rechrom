@@ -198,7 +198,11 @@ fn Owner(sheet: &CSSStyleSheet) -> Option<Rc<ParsedStyleSheet>> {
 /// StyleSheetContents of `sheet`, or of the sheet the chain of top-level
 /// @import rules `imports` loaded (CSSImportRule::styleSheet).
 pub fn SheetContents(sheet: &CSSStyleSheet, imports: &[u32]) -> Option<Rc<StyleSheetContents>> {
-    let mut contents = Owner(sheet)?.contents.clone();
+    // A sheet with uncommitted rule edits reads its live, edited contents.
+    let mut contents = match sheet.LiveEdits::<LiveStyleSheet>() {
+        Some(live) => live.parsed.contents.clone(),
+        None => Owner(sheet)?.contents.clone(),
+    };
     for index in imports {
         if *index as usize >= contents.RuleCount() {
             return None;
@@ -1214,7 +1218,7 @@ fn TopLevelInsertAllowed(contents: &StyleSheetContents, rule: &StyleRuleBase, in
 /// else CSSGroupingRule::insertRule / CSSStyleRule::insertRule
 /// (css_grouping_rule.cc ParseRuleForInsert) on the rule at `parent`.
 /// `constructed`: the sheet is a constructed CSSStyleSheet.
-pub fn InsertRule(
+fn SpliceInsertRule(
     sheet: &CSSStyleSheet,
     parent: &[u32],
     index: usize,
@@ -1346,7 +1350,7 @@ pub fn InsertRule(
 
 /// CSSStyleSheet::deleteRule when `parent` is empty, else
 /// CSSGroupingRule::deleteRule / CSSStyleRule::deleteRule.
-pub fn DeleteRule(
+fn SpliceDeleteRule(
     sheet: &CSSStyleSheet,
     parent: &[u32],
     index: usize,
@@ -1390,7 +1394,7 @@ pub fn ParseConstructedStyleSheet(text: &str) -> (CSSStyleSheet, bool) {
             break;
         }
         let index = owner.contents.PreImportLayerStatementRules().len();
-        match DeleteRule(&sheet, &[], index) {
+        match SpliceDeleteRule(&sheet, &[], index) {
             Ok(next) => {
                 sheet = next;
                 dropped = true;
@@ -1403,7 +1407,7 @@ pub fn ParseConstructedStyleSheet(text: &str) -> (CSSStyleSheet, bool) {
 
 /// CSSKeyframesRule::appendRule: a keyframe rule that parses is appended;
 /// anything else is ignored (Ok(None)).
-pub fn AppendKeyframe(sheet: &CSSStyleSheet, keyframes: &[u32], rule_text: &str) -> MutationResult {
+fn SpliceAppendKeyframe(sheet: &CSSStyleSheet, keyframes: &[u32], rule_text: &str) -> MutationResult {
     use CSSOMRuleMutationError::*;
     let owner = Owner(sheet).ok_or(NotSupported)?;
     let (chain, extent) = ExtentAt(&owner, keyframes).ok_or(NotSupported)?;
@@ -1434,7 +1438,7 @@ fn IsKeyframeRuleText(rule_text: &str) -> bool {
 
 /// CSSKeyframesRule::deleteRule: remove the keyframe FindKeyframeIndex
 /// selects; an unknown key does nothing.
-pub fn DeleteKeyframe(sheet: &CSSStyleSheet, keyframes: &[u32], key: &str) -> MutationResult {
+fn SpliceDeleteKeyframe(sheet: &CSSStyleSheet, keyframes: &[u32], key: &str) -> MutationResult {
     use CSSOMRuleMutationError::*;
     let owner = Owner(sheet).ok_or(NotSupported)?;
     let rule = RuleAt(&owner.contents, keyframes).ok_or(NotSupported)?;
@@ -1476,7 +1480,7 @@ fn ReplacePrelude(sheet: &CSSStyleSheet, path: &[u32], prelude: &str) -> Mutatio
 }
 
 /// CSSKeyframesRule::setName.
-pub fn SetKeyframesName(sheet: &CSSStyleSheet, path: &[u32], name: &str) -> MutationResult {
+fn SpliceSetKeyframesName(sheet: &CSSStyleSheet, path: &[u32], name: &str) -> MutationResult {
     let owner = Owner(sheet).ok_or(CSSOMRuleMutationError::NotSupported)?;
     let rule = RuleAt(&owner.contents, path).ok_or(CSSOMRuleMutationError::NotSupported)?;
     if rule.Kind() != CSSOMRuleKind::Keyframes {
@@ -1492,7 +1496,7 @@ pub fn SetKeyframesName(sheet: &CSSStyleSheet, path: &[u32], name: &str) -> Muta
 
 /// CSSKeyframeRule::setKeyText: SyntaxError for a key list that does not
 /// parse.
-pub fn SetKeyText(sheet: &CSSStyleSheet, path: &[u32], key_text: &str) -> MutationResult {
+fn SpliceSetKeyText(sheet: &CSSStyleSheet, path: &[u32], key_text: &str) -> MutationResult {
     use CSSOMRuleMutationError::*;
     let owner = Owner(sheet).ok_or(NotSupported)?;
     let keys = CSSParserImpl::ParseKeyframeKeyList(
@@ -1507,7 +1511,7 @@ pub fn SetKeyText(sheet: &CSSStyleSheet, path: &[u32], key_text: &str) -> Mutati
 
 /// CSSStyleRule::setSelectorText / CSSPageRule::setSelectorText: a selector
 /// list that does not parse leaves the rule unchanged.
-pub fn SetSelectorText(sheet: &CSSStyleSheet, path: &[u32], selector_text: &str) -> MutationResult {
+fn SpliceSetSelectorText(sheet: &CSSStyleSheet, path: &[u32], selector_text: &str) -> MutationResult {
     if !IsContainedValue(selector_text) || selector_text.trim().is_empty() {
         return Ok(None);
     }
@@ -1539,7 +1543,7 @@ fn SetMediaQueriesText(sheet: &CSSStyleSheet, path: &[u32], media_text: &str) ->
 }
 
 /// MediaList::setMediaText.
-pub fn SetMediaText(sheet: &CSSStyleSheet, path: &[u32], media_text: &str) -> MutationResult {
+fn SpliceSetMediaText(sheet: &CSSStyleSheet, path: &[u32], media_text: &str) -> MutationResult {
     SetMediaQueriesText(sheet, path, media_text)
 }
 
@@ -1558,7 +1562,7 @@ fn ParseMedium(contents: &StyleSheetContents, medium: &str) -> Vec<String> {
 
 /// MediaList::appendMedium (MediaQuerySet::CopyAndAdd): a medium that is
 /// not exactly one query, or one already listed, changes nothing.
-pub fn AppendMedium(sheet: &CSSStyleSheet, path: &[u32], medium: &str) -> MutationResult {
+fn SpliceAppendMedium(sheet: &CSSStyleSheet, path: &[u32], medium: &str) -> MutationResult {
     use CSSOMRuleMutationError::*;
     let owner = Owner(sheet).ok_or(NotSupported)?;
     let rule = RuleAt(&owner.contents, path).ok_or(NotSupported)?;
@@ -1578,7 +1582,7 @@ pub fn AppendMedium(sheet: &CSSStyleSheet, path: &[u32], medium: &str) -> Mutati
 
 /// MediaList::deleteMedium (MediaQuerySet::CopyAndRemove): NotFoundError
 /// when no listed query equals `medium`.
-pub fn DeleteMedium(sheet: &CSSStyleSheet, path: &[u32], medium: &str) -> MutationResult {
+fn SpliceDeleteMedium(sheet: &CSSStyleSheet, path: &[u32], medium: &str) -> MutationResult {
     use CSSOMRuleMutationError::*;
     let owner = Owner(sheet).ok_or(NotSupported)?;
     let rule = RuleAt(&owner.contents, path).ok_or(NotSupported)?;
@@ -1598,7 +1602,7 @@ pub fn DeleteMedium(sheet: &CSSStyleSheet, path: &[u32], medium: &str) -> Mutati
 
 /// The declaration block of the rule at `path` replaced by `declarations`
 /// (its leading declarations for a rule that also holds child rules).
-pub fn SetDeclarations(sheet: &CSSStyleSheet, path: &[u32], declarations: &str) -> MutationResult {
+fn SpliceSetDeclarations(sheet: &CSSStyleSheet, path: &[u32], declarations: &str) -> MutationResult {
     use CSSOMRuleMutationError::*;
     let units = Units(declarations);
     if !IsDeclarationBlockText(&units) {
@@ -1692,7 +1696,7 @@ fn DeclarationsWithout(rule: &CSSOMRule, name: &str) -> Option<(String, bool)> {
 /// (AbstractPropertySetCSSStyleDeclaration::setProperty over the rule's
 /// set): an unknown property or priority is ignored; an empty value removes
 /// the property.
-pub fn SetProperty(
+fn SpliceSetProperty(
     sheet: &CSSStyleSheet,
     path: &[u32],
     name: &str,
@@ -1705,7 +1709,7 @@ pub fn SetProperty(
         return Ok(None);
     }
     if value.trim().is_empty() {
-        return RemoveProperty(sheet, path, name).map(|(_, sheet)| sheet);
+        return SpliceRemoveProperty(sheet, path, name).map(|(_, sheet)| sheet);
     }
     if PropertyKeyFor(name).is_none() || !IsContainedValue(value) {
         return Ok(None);
@@ -1723,12 +1727,12 @@ pub fn SetProperty(
         declarations.push_str(" !important");
     }
     declarations.push(';');
-    SetDeclarations(sheet, path, &declarations)
+    SpliceSetDeclarations(sheet, path, &declarations)
 }
 
 /// StyleRuleCSSStyleDeclaration::removeProperty: the old value, and the
 /// rebuilt sheet when a declaration was removed.
-pub fn RemoveProperty(
+fn SpliceRemoveProperty(
     sheet: &CSSStyleSheet,
     path: &[u32],
     name: &str,
@@ -1741,5 +1745,359 @@ pub fn RemoveProperty(
     if !removed {
         return Ok((old, None));
     }
-    Ok((old, SetDeclarations(sheet, path, &declarations)?))
+    Ok((old, SpliceSetDeclarations(sheet, path, &declarations)?))
+}
+
+// ---------------------------------------------------------------------------
+// In-place rule edits (CSSStyleSheet::WillMutateRules / DidMutateRules).
+//
+// Blink edits a mutable StyleSheetContents in place: CSSStyleSheet::insertRule
+// parses only the new rule (CSSParser::ParseRule), WillMutateRules gives the
+// sheet private contents when they are shared (StyleSheetContents::
+// CopyOnWrite), StyleSheetContents::WrapperInsertRule inserts it into
+// child_rules_, and DidMutateRules only marks the active sheets dirty: the
+// RuleSet is rebuilt once, lazily, by the next StyleEngine::UpdateActiveStyle.
+//
+// Here the first edit after a commit gives the sheet a private copy of its
+// contents (one parse of its source) and keeps it on the CSSOM owner
+// (`CSSStyleSheet::AttachLiveEdits`, shared by its clones). Each edit then
+// changes those contents in place: a top-level insert or delete parses only
+// the new rule and calls WrapperInsertRule / WrapperDeleteRule; an edit
+// inside a top-level rule (a grouping rule's insertRule, a keyframes
+// rule's appendRule, selectorText, MediaList, rule.style, ...) rebuilds only
+// that top-level rule from its own source and replaces it. The sheet keeps
+// each top-level rule's source beside its rule object, so the next style
+// update commits all the edits at once (`MaterializeLiveEdits`, called by
+// StyleEngine through Document::CommitCSSOMEdits): one parse of the edited
+// source into the sheet's committed owner and one RuleSet rebuild.
+
+/// The live, privately owned contents of a sheet with uncommitted CSSOM rule
+/// edits, with the source of each top-level rule in RuleAt order.
+pub struct LiveStyleSheet {
+    parsed: Rc<ParsedStyleSheet>,
+    rule_texts: std::cell::RefCell<Vec<Vec<u16>>>,
+}
+
+/// What one rule edit did.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CSSOMRuleEdit {
+    /// The sheet's rules changed (CSSStyleSheet::DidMutate).
+    pub changed: bool,
+    /// An @font-face or @import rule was added, changed or removed: its
+    /// resources follow the sheet now, so the caller commits the edits at
+    /// once (MaterializeLiveEdits) instead of at the next style update.
+    pub needs_resources: bool,
+}
+
+impl CSSOMRuleEdit {
+    fn Unchanged() -> Self {
+        Self::default()
+    }
+}
+
+/// CSSStyleSheet::WillMutateRules: the sheet's private contents, created on
+/// the first edit after a commit (StyleSheetContents::CopyOnWrite: the
+/// committed contents may be shared by other sheets and StyleEngine's
+/// caches, so they are never edited themselves).
+fn Live(sheet: &mut CSSStyleSheet) -> Result<Rc<LiveStyleSheet>, CSSOMRuleMutationError> {
+    if let Some(live) = sheet.LiveEdits::<LiveStyleSheet>() {
+        return Ok(live);
+    }
+    let owner = Owner(sheet).ok_or(CSSOMRuleMutationError::NotSupported)?;
+    let copy = crate::style_sheet_projection::ParseCSSLikeOwner(&owner.source.Utf8(), &owner);
+    let parsed = copy
+        .ParsedBacking::<ParsedStyleSheet>()
+        .ok_or(CSSOMRuleMutationError::NotSupported)?;
+    drop(copy);
+    if parsed.rule_extents.len() != parsed.contents.RuleCount() {
+        return Err(CSSOMRuleMutationError::NotSupported);
+    }
+    let units = parsed.source.Span16().unwrap_or_default();
+    let rule_texts = parsed
+        .rule_extents
+        .iter()
+        .map(|extent| units[extent.start as usize..(extent.end as usize).min(units.len())].to_vec())
+        .collect();
+    parsed.contents.StartMutation();
+    let live = Rc::new(LiveStyleSheet {
+        parsed,
+        rule_texts: std::cell::RefCell::new(rule_texts),
+    });
+    sheet.AttachLiveEdits(live.clone());
+    Ok(live)
+}
+
+/// Whether a rule's source holds an @font-face or @import rule, whose
+/// resources follow the sheet's contents.
+fn TouchesResources(units: &[u16]) -> bool {
+    let text = String::from_utf16_lossy(units).to_ascii_lowercase();
+    text.contains("@font-face") || text.contains("@import")
+}
+
+/// Replace the top-level rule at `index` of the live contents by `rule`.
+fn ReplaceTopLevelRule(
+    contents: &Rc<StyleSheetContents>,
+    index: usize,
+    rule: Rc<StyleRuleBase>,
+) -> Result<(), CSSOMRuleMutationError> {
+    let old = contents.RuleAt(index);
+    let first_child = contents.PreImportLayerStatementRules().len()
+        + contents.ImportRules().len()
+        + contents.NamespaceRules().len();
+    if index >= first_child
+        && contents.ReplaceChildRuleIfExists(&old, rule.clone(), index - first_child) != usize::MAX
+    {
+        contents.NotifyRuleChanged(old);
+        contents.NotifyRuleChanged(rule);
+        return Ok(());
+    }
+    if !contents.WrapperDeleteRule(index) {
+        return Err(CSSOMRuleMutationError::NotSupported);
+    }
+    if !contents.WrapperInsertRule(rule, index) {
+        // Restore the rule this edit replaced.
+        contents.WrapperInsertRule(old, index);
+        return Err(CSSOMRuleMutationError::NotSupported);
+    }
+    Ok(())
+}
+
+/// Apply `edit` to the top-level rule `path[0]` (or a rule inside it): the
+/// rule's own source, behind the sheet's @namespace rules, is parsed alone,
+/// edited by the source-splicing operation and parsed again, and the result
+/// replaces the rule in the live contents. Costs the size of that rule, not
+/// of the sheet.
+fn EditTopLevelRule(
+    sheet: &mut CSSStyleSheet,
+    path: &[u32],
+    edit: impl FnOnce(&CSSStyleSheet, &[u32]) -> MutationResult,
+) -> Result<CSSOMRuleEdit, CSSOMRuleMutationError> {
+    use CSSOMRuleMutationError::*;
+    let live = Live(sheet)?;
+    let contents = live.parsed.contents.clone();
+    let top = *path.first().ok_or(NotSupported)? as usize;
+    if top >= contents.RuleCount() {
+        return Err(NotSupported);
+    }
+    let rule = contents.RuleAt(top);
+    // The sheet's @namespace rules give the rule's selectors their prefixes
+    // (StyleSheetContents::NamespaceURIFromPrefix). An @import rule stands
+    // before them.
+    let mut source = Vec::new();
+    let mut prefix = 0usize;
+    {
+        let texts = live.rule_texts.borrow();
+        if !rule.IsImportRule() {
+            let first = contents.PreImportLayerStatementRules().len() + contents.ImportRules().len();
+            for index in first..first + contents.NamespaceRules().len() {
+                source.extend_from_slice(&texts[index]);
+                source.push(b'\n' as u16);
+                prefix += 1;
+            }
+        }
+        source.extend_from_slice(&texts[top]);
+    }
+    let single = crate::style_sheet_projection::ParseCSSLikeOwner(
+        &String::from_utf16_lossy(&source),
+        &live.parsed,
+    );
+    if Owner(&single).is_none_or(|parsed| parsed.contents.RuleCount() != prefix + 1) {
+        return Err(NotSupported);
+    }
+    let mut single_path = path.to_vec();
+    single_path[0] = prefix as u32;
+    let Some(edited) = edit(&single, &single_path)? else {
+        return Ok(CSSOMRuleEdit::Unchanged());
+    };
+    let parsed = Owner(&edited).ok_or(NotSupported)?;
+    if parsed.contents.RuleCount() != prefix + 1 || parsed.rule_extents.len() != prefix + 1 {
+        return Err(NotSupported);
+    }
+    let extent = &parsed.rule_extents[prefix];
+    let units = parsed.source.Span16().unwrap_or_default();
+    let text = units[extent.start as usize..(extent.end as usize).min(units.len())].to_vec();
+    let needs_resources = TouchesResources(&text) || TouchesResources(&live.rule_texts.borrow()[top]);
+    ReplaceTopLevelRule(&contents, top, parsed.contents.RuleAt(prefix))?;
+    live.rule_texts.borrow_mut()[top] = text;
+    Ok(CSSOMRuleEdit {
+        changed: true,
+        needs_resources,
+    })
+}
+
+/// CSSStyleSheet::insertRule when `parent` is empty (CSSParser::ParseRule
+/// of the new rule only, StyleSheetContents::WrapperInsertRule in place),
+/// else CSSGroupingRule::insertRule / CSSStyleRule::insertRule
+/// (css_grouping_rule.cc ParseRuleForInsert) on the rule at `parent`.
+/// `constructed`: the sheet is a constructed CSSStyleSheet.
+pub fn InsertRule(
+    sheet: &mut CSSStyleSheet,
+    parent: &[u32],
+    index: usize,
+    rule_text: &str,
+    constructed: bool,
+) -> Result<CSSOMRuleEdit, CSSOMRuleMutationError> {
+    use CSSOMRuleMutationError::*;
+    if !parent.is_empty() {
+        return EditTopLevelRule(sheet, parent, |single, parent| {
+            SpliceInsertRule(single, parent, index, rule_text, false).map(Some)
+        });
+    }
+    let live = Live(sheet)?;
+    let contents = live.parsed.contents.clone();
+    if index > contents.RuleCount() {
+        return Err(IndexSize);
+    }
+    let mut allowed = kTopLevelRules;
+    allowed.Remove(CSSAtRuleID::kCSSAtRuleCharset);
+    let mut parse_contents = contents.clone();
+    let parsed = CSSParserImpl::ParseRule(
+        &Blink(rule_text),
+        Some(contents.ParserContext().as_ref()),
+        CSSNestingType::kNone,
+        None,
+        Some(&mut parse_contents),
+        allowed,
+    )
+    .ok_or(Syntax)?;
+    if parsed.IsImportRule() && constructed {
+        return Err(Syntax);
+    }
+    if !TopLevelInsertAllowed(&contents, &parsed, index) {
+        return Err(if parsed.IsNamespaceRule() { InvalidState } else { HierarchyRequest });
+    }
+    let needs_resources = parsed.IsImportRule() || parsed.IsFontFaceRule() || TouchesResources(&Units(rule_text));
+    if !contents.WrapperInsertRule(parsed, index) {
+        return Err(HierarchyRequest);
+    }
+    live.rule_texts.borrow_mut().insert(index, ClosedRuleText(rule_text));
+    Ok(CSSOMRuleEdit {
+        changed: true,
+        needs_resources,
+    })
+}
+
+/// CSSStyleSheet::deleteRule when `parent` is empty
+/// (StyleSheetContents::WrapperDeleteRule in place), else
+/// CSSGroupingRule::deleteRule / CSSStyleRule::deleteRule.
+pub fn DeleteRule(
+    sheet: &mut CSSStyleSheet,
+    parent: &[u32],
+    index: usize,
+) -> Result<CSSOMRuleEdit, CSSOMRuleMutationError> {
+    use CSSOMRuleMutationError::*;
+    if !parent.is_empty() {
+        return EditTopLevelRule(sheet, parent, |single, parent| {
+            SpliceDeleteRule(single, parent, index).map(Some)
+        });
+    }
+    let live = Live(sheet)?;
+    let contents = live.parsed.contents.clone();
+    if index >= contents.RuleCount() {
+        return Err(IndexSize);
+    }
+    let rule = contents.RuleAt(index);
+    if rule.IsNamespaceRule() && !contents.ChildRules().is_empty() {
+        return Err(InvalidState);
+    }
+    let needs_resources = rule.IsImportRule()
+        || rule.IsFontFaceRule()
+        || TouchesResources(&live.rule_texts.borrow()[index]);
+    if !contents.WrapperDeleteRule(index) {
+        return Err(InvalidState);
+    }
+    live.rule_texts.borrow_mut().remove(index);
+    Ok(CSSOMRuleEdit {
+        changed: true,
+        needs_resources,
+    })
+}
+
+/// CSSKeyframesRule::appendRule.
+pub fn AppendKeyframe(sheet: &mut CSSStyleSheet, keyframes: &[u32], rule_text: &str) -> Result<CSSOMRuleEdit, CSSOMRuleMutationError> {
+    EditTopLevelRule(sheet, keyframes, |single, path| SpliceAppendKeyframe(single, path, rule_text))
+}
+
+/// CSSKeyframesRule::deleteRule.
+pub fn DeleteKeyframe(sheet: &mut CSSStyleSheet, keyframes: &[u32], key: &str) -> Result<CSSOMRuleEdit, CSSOMRuleMutationError> {
+    EditTopLevelRule(sheet, keyframes, |single, path| SpliceDeleteKeyframe(single, path, key))
+}
+
+/// CSSKeyframesRule::setName.
+pub fn SetKeyframesName(sheet: &mut CSSStyleSheet, path: &[u32], name: &str) -> Result<CSSOMRuleEdit, CSSOMRuleMutationError> {
+    EditTopLevelRule(sheet, path, |single, path| SpliceSetKeyframesName(single, path, name))
+}
+
+/// CSSKeyframeRule::setKeyText.
+pub fn SetKeyText(sheet: &mut CSSStyleSheet, path: &[u32], key_text: &str) -> Result<CSSOMRuleEdit, CSSOMRuleMutationError> {
+    EditTopLevelRule(sheet, path, |single, path| SpliceSetKeyText(single, path, key_text))
+}
+
+/// CSSStyleRule::setSelectorText / CSSPageRule::setSelectorText.
+pub fn SetSelectorText(sheet: &mut CSSStyleSheet, path: &[u32], selector_text: &str) -> Result<CSSOMRuleEdit, CSSOMRuleMutationError> {
+    EditTopLevelRule(sheet, path, |single, path| SpliceSetSelectorText(single, path, selector_text))
+}
+
+/// MediaList::setMediaText.
+pub fn SetMediaText(sheet: &mut CSSStyleSheet, path: &[u32], media_text: &str) -> Result<CSSOMRuleEdit, CSSOMRuleMutationError> {
+    EditTopLevelRule(sheet, path, |single, path| SpliceSetMediaText(single, path, media_text))
+}
+
+/// MediaList::appendMedium.
+pub fn AppendMedium(sheet: &mut CSSStyleSheet, path: &[u32], medium: &str) -> Result<CSSOMRuleEdit, CSSOMRuleMutationError> {
+    EditTopLevelRule(sheet, path, |single, path| SpliceAppendMedium(single, path, medium))
+}
+
+/// MediaList::deleteMedium.
+pub fn DeleteMedium(sheet: &mut CSSStyleSheet, path: &[u32], medium: &str) -> Result<CSSOMRuleEdit, CSSOMRuleMutationError> {
+    EditTopLevelRule(sheet, path, |single, path| SpliceDeleteMedium(single, path, medium))
+}
+
+/// AbstractPropertySetCSSStyleDeclaration::setCSSText on a rule's style.
+pub fn SetDeclarations(sheet: &mut CSSStyleSheet, path: &[u32], declarations: &str) -> Result<CSSOMRuleEdit, CSSOMRuleMutationError> {
+    EditTopLevelRule(sheet, path, |single, path| SpliceSetDeclarations(single, path, declarations))
+}
+
+/// StyleRuleCSSStyleDeclaration::setProperty.
+pub fn SetProperty(
+    sheet: &mut CSSStyleSheet,
+    path: &[u32],
+    name: &str,
+    value: &str,
+    priority: &str,
+) -> Result<CSSOMRuleEdit, CSSOMRuleMutationError> {
+    EditTopLevelRule(sheet, path, |single, path| SpliceSetProperty(single, path, name, value, priority))
+}
+
+/// StyleRuleCSSStyleDeclaration::removeProperty: the old value.
+pub fn RemoveProperty(
+    sheet: &mut CSSStyleSheet,
+    path: &[u32],
+    name: &str,
+) -> Result<(String, CSSOMRuleEdit), CSSOMRuleMutationError> {
+    let old = SheetContents(sheet, &[])
+        .and_then(|contents| RuleAt(&contents, path))
+        .map(|rule| rule.PropertyValue(name))
+        .unwrap_or_default();
+    let edit = EditTopLevelRule(sheet, path, |single, path| {
+        SpliceRemoveProperty(single, path, name).map(|(_, edited)| edited)
+    })?;
+    Ok((old, edit))
+}
+
+/// The committed form of a sheet with live rule edits: its rules' source
+/// parsed once into a new owner (StyleSheetContents and its CSSOM
+/// projection), keeping the sheet's owner metadata. `None` without edits.
+pub fn MaterializeLiveEdits(sheet: &CSSStyleSheet) -> Option<CSSStyleSheet> {
+    let live = sheet.LiveEdits::<LiveStyleSheet>()?;
+    let texts = live.rule_texts.borrow();
+    let mut units = Vec::with_capacity(texts.iter().map(|text| text.len() + 1).sum());
+    for text in texts.iter() {
+        units.extend_from_slice(text);
+        units.push(b'\n' as u16);
+    }
+    let mut committed =
+        crate::style_sheet_projection::ReparseMutatedStyleSheet(sheet, &live.parsed, units);
+    committed.loading = sheet.loading;
+    Some(committed)
 }
