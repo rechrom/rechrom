@@ -131,6 +131,21 @@ impl ScriptNativeObject for XMLHttpRequest {
             visit(upload);
         }
     }
+    /// XMLHttpRequest is ActiveScriptWrappable (xml_http_request.h). The
+    /// store also roots it at each state change
+    /// (`UpdateXMLHttpRequestActivity`); the host graph's poll covers any
+    /// state change that path misses.
+    fn IsActiveScriptWrappable(&self) -> bool {
+        true
+    }
+    /// Asked between host calls; a request whose state is borrowed is
+    /// mid-transition (dispatching its own events) and so still active.
+    fn HasPendingActivity(&self) -> bool {
+        match self.state.try_borrow() {
+            Ok(state) => state.loader.is_some() || (state.send_flag && state.async_),
+            Err(_) => true,
+        }
+    }
 }
 
 /// The value of XMLHttpRequest::response (xml_http_request.cc:447-475),

@@ -97,6 +97,13 @@ impl WrapperHooks<dyn ScriptNativeObject> for Hooks {
         if let Some(target) = object.EventTarget() {
             self.2.borrow_mut().insert(id, target);
         }
+        // [ActiveScriptWrappable]: the graph asks this object
+        // HasPendingActivity at each synchronization.
+        if object.IsActiveScriptWrappable() {
+            if let Some(graph) = self.1.upgrade() {
+                graph.RegisterActiveScriptWrappable(id);
+            }
+        }
     }
     fn Publish(&self, changes: Vec<C>) {
         if let Some(graph) = self.1.upgrade() {
@@ -164,6 +171,11 @@ impl WindowWrapperStore {
     pub(super) fn NativeObject(&self, id: u64) -> Option<Rc<dyn Any>> { self.wrappers.ScriptObject(id).map(|object| object as Rc<dyn Any>) }
     pub(super) fn NativeFromValue<T: Any>(&self, v: &HostValue) -> Option<Rc<T>> { webapi_fetch::wrapper_store::NativeFromValue(self, v) }
     pub(super) fn Retire(&self, id: u64) { self.wrappers.Retire(id) }
+    /// The native object bound to wrapper `id` (the host graph's
+    /// ActiveScriptWrappable poll).
+    pub(super) fn BoundNativeObject(&self, id: u64) -> Option<Rc<dyn ScriptNativeObject>> { self.wrappers.ScriptObject(id) }
+    /// ExecutionContext::IsContextDestroyed of this Window.
+    pub(super) fn ExecutionContextDestroyed(&self) -> bool { self.wrappers.IsContextDestroyed() }
     /// The wrapper value of `object`, stored first when new.
     pub(super) fn WrapNative(&self, object: Rc<dyn ScriptNativeObject>) -> HostValue { self.NativeValue(self.EnsureObject(object)) }
     pub(super) fn NativeContext(&self) -> event_listeners::NativeEventContext { self.events.Document() }

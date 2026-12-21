@@ -37,6 +37,25 @@ pub trait ScriptNativeObject: Any {
     fn EventTarget(&self) -> Option<Rc<crate::core::dom::events::event_target::EventTarget>> {
         None
     }
+    /// [ActiveScriptWrappable] (platform/bindings/active_script_wrappable_base.h,
+    /// script_wrappable_marking_visitor / ActiveScriptWrappableManager): this
+    /// object's class can keep its own wrapper alive. The Window's wrapper
+    /// store registers such an object when it binds it, and the host graph
+    /// asks [`Self::HasPendingActivity`] at each synchronization, rooting the
+    /// wrapper (and so its listeners and their callbacks) while it answers
+    /// true and the execution context lives. When it answers false the
+    /// wrapper is collectable again like any other.
+    fn IsActiveScriptWrappable(&self) -> bool {
+        false
+    }
+    /// ScriptWrappable::HasPendingActivity of an [ActiveScriptWrappable]
+    /// class: whether native work can still reach script through this
+    /// object (a `change` listener on a MediaQueryList, a request in flight,
+    /// an entangled started MessagePort, a running worker, ...). Must not run
+    /// script, touch the VM or mutably borrow binding state.
+    fn HasPendingActivity(&self) -> bool {
+        false
+    }
     fn DidAddEventListener(&self, _event_type: &str) {}
     fn DidRemoveEventListener(&self, _event_type: &str) {}
     fn WrapperReleased(&self) {

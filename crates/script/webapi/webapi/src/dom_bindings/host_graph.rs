@@ -2,6 +2,7 @@
 //! are retained only until their traced edges are committed. Engine-specific
 //! values and GC operations stay in the realm on its owner thread.
 use super::*;
+use interaction::script::ScriptNativeObject as _;
 use javascript::javascript_runtime::{
     HostObjectTraceChange as C, HostObjectTraceSource, GLOBAL_HOST_OBJECT_ID as WINDOW,
 };
@@ -11,6 +12,9 @@ const SHADOW_HOST: u64 = u64::MAX - 3;
 const TEMPLATE_CONTENT: u64 = u64::MAX - 4;
 const COLLECTION_OWNER: u64 = u64::MAX - 5;
 const OWNER_DOCUMENT: u64 = u64::MAX - 6;
+/// The root reason of an [ActiveScriptWrappable] wrapper while its native
+/// object HasPendingActivity (ScriptNativeObject::HasPendingActivity).
+const ACTIVE_SCRIPT_WRAPPABLE_ROOT: u64 = 14;
 pub(super) type LiveCollectionIds =
     HashMap<HostObjectId, HashMap<String, HashMap<String, HostObjectId>>>;
 pub(super) struct DOMHostGraph {
@@ -31,6 +35,10 @@ pub(super) struct DOMHostGraph {
     retire: RefCell<Vec<HostObjectId>>,
     reaction_roots: RefCell<std::collections::HashSet<HostObjectId>>,
     listener_roots: RefCell<HashMap<HostObjectId, usize>>,
+    /// The Window store's [ActiveScriptWrappable] objects by wrapper id, each
+    /// with whether its wrapper is currently rooted for pending activity
+    /// (Blink's ActiveScriptWrappableManager, asked at each graph sync).
+    active_wrappables: RefCell<HashMap<HostObjectId, bool>>,
     pub(super) window_store: std::cell::OnceCell<Rc<super::window_store::WindowWrapperStore>>,
 }
 impl DOMHostGraph {
@@ -56,6 +64,7 @@ impl DOMHostGraph {
             retire: Default::default(),
             reaction_roots: Default::default(),
             listener_roots: Default::default(),
+            active_wrappables: Default::default(),
             window_store: Default::default(),
         }
     }
@@ -65,6 +74,55 @@ impl DOMHostGraph {
                 .borrow_mut()
                 .push(C::Root { id, reason, rooted });
         }
+    }
+    /// ActiveScriptWrappableBase::ActiveScriptWrappableBase: the store bound
+    /// an [ActiveScriptWrappable] native object at wrapper `id`; from now on
+    /// each synchronization asks it HasPendingActivity.
+    pub(super) fn RegisterActiveScriptWrappable(&self, id: HostObjectId) {
+        if id != WINDOW {
+            self.active_wrappables.borrow_mut().entry(id).or_insert(false);
+        }
+    }
+    /// ScriptWrappable::HasPendingActivity of wrapper `id`, gated on its
+    /// execution context (ActiveScriptWrappableBase::IsContextDestroyed):
+    /// None once the store no longer binds the object.
+    fn PendingActivity(&self, id: HostObjectId) -> Option<bool> {
+        let store = self.window_store.get()?;
+        let object = store.BoundNativeObject(id)?;
+        Some(!store.ExecutionContextDestroyed() && object.HasPendingActivity())
+    }
+    /// Whether some registered wrapper's pending activity differs from its
+    /// published root (mirrors UpdateActiveScriptWrappableRoots).
+    fn ActiveScriptWrappableRootsChanged(&self) -> bool {
+        let Ok(active) = self.active_wrappables.try_borrow() else {
+            return false;
+        };
+        active
+            .iter()
+            .any(|(&id, &rooted)| self.PendingActivity(id).unwrap_or(false) != rooted)
+    }
+    /// The marking step of ActiveScriptWrappableManager: a wrapper whose
+    /// object HasPendingActivity is a root, and stops being one (so it is
+    /// collectable again, with its listeners) once the activity ends. A
+    /// wrapper the store no longer binds leaves the registry.
+    fn UpdateActiveScriptWrappableRoots(&self) {
+        let Ok(mut active) = self.active_wrappables.try_borrow_mut() else {
+            return;
+        };
+        let mut pending = self.pending.borrow_mut();
+        active.retain(|&id, rooted| {
+            let activity = self.PendingActivity(id);
+            let wanted = activity.unwrap_or(false);
+            if wanted != *rooted {
+                *rooted = wanted;
+                pending.push(C::Root {
+                    id,
+                    reason: ACTIVE_SCRIPT_WRAPPABLE_ROOT,
+                    rooted: wanted,
+                });
+            }
+            activity.is_some()
+        });
     }
     pub(super) fn ListenerReference(
         &self,
@@ -219,6 +277,7 @@ impl DOMHostGraph {
                 }
             }
             events.Retire(id);
+            self.active_wrappables.borrow_mut().remove(&id);
             records.remove(&id);
             self.native_record_classes.borrow_mut().remove(&id);
             self.pending.borrow_mut().push(C::Retire { id });
@@ -280,6 +339,9 @@ impl HostObjectTraceSource for DOMHostGraph {
         {
             return true;
         }
+        if self.ActiveScriptWrappableRootsChanged() {
+            return true;
+        }
         // TakeChanges borrows the events mutably; a held borrow is reported
         // as dirty so that drain observes it exactly as before.
         self.events
@@ -288,6 +350,7 @@ impl HostObjectTraceSource for DOMHostGraph {
     }
     fn TakeChanges(&self) -> Vec<C> {
         self.RetireRecords();
+        self.UpdateActiveScriptWrappableRoots();
         // Parser swaps transfer the actual arena during a JS turn. Subscribe
         // once per arena; its stream moves with the document while parsing.
         if let Ok(mut owner) = self.document.try_borrow_mut() {

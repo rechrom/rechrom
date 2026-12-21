@@ -139,6 +139,13 @@ impl ScriptNativeObject for DedicatedWorker {
     fn EventTarget(&self) -> Option<Rc<EventTarget>> {
         Some(self.target.clone())
     }
+    /// DedicatedWorker is ActiveScriptWrappable (dedicated_worker.h).
+    fn IsActiveScriptWrappable(&self) -> bool {
+        true
+    }
+    fn HasPendingActivity(&self) -> bool {
+        DedicatedWorker::HasPendingActivity(self)
+    }
 }
 
 /// The receiver of one generated Worker member: wrapper `receiver` of the

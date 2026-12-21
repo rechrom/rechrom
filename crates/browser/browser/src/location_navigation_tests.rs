@@ -580,3 +580,143 @@ fn window_listeners_survive_collection_of_event_view_members() {
         );
     });
 }
+
+/// [ActiveScriptWrappable] objects with no script reference stay alive
+/// while their native owner HasPendingActivity: a MediaQueryList with a
+/// `change` listener (media_query_list.cc HasPendingActivity) and an
+/// XMLHttpRequest in flight (xml_http_request.cc HasPendingActivity).
+#[test]
+fn active_script_wrappables_outlive_their_dropped_wrappers() {
+    crate::test_thread::run(|| {
+        struct Response(Option<loader::network::URLResponse>);
+        impl loader::network::URLLoadOperation for Response {
+            fn Poll(&mut self) -> io::Result<Option<loader::network::URLResponse>> {
+                Ok(self.0.take())
+            }
+        }
+        struct Loader;
+        impl loader::network::URLLoader for Loader {
+            fn Load(
+                &mut self,
+                request: &loader::network::URLRequest,
+            ) -> io::Result<Box<dyn loader::network::URLLoadOperation>> {
+                Ok(Box::new(Response(Some(loader::network::URLResponse {
+                    final_url: request.url.clone(),
+                    body: b"<!doctype html><body>active</body>".to_vec(),
+                    mime_type: "text/html".into(),
+                    status_code: 200,
+                    ..Default::default()
+                }))))
+            }
+        }
+        struct Loaded(Option<XMLHttpResponseData>);
+        impl XMLHttpRequestOperation for Loaded {
+            fn Poll(&mut self) -> io::Result<Option<XMLHttpResponseData>> {
+                Ok(self.0.take())
+            }
+        }
+        struct Transport;
+        impl XMLHttpRequestTransport for Transport {
+            fn Start(
+                &mut self,
+                request: &XMLHttpRequestData,
+            ) -> io::Result<Box<dyn XMLHttpRequestOperation>> {
+                Ok(Box::new(Loaded(Some(XMLHttpResponseData {
+                    status: 200,
+                    final_url: request.url.clone(),
+                    mime_type: "text/plain".into(),
+                    body: b"payload".to_vec(),
+                    ..Default::default()
+                }))))
+            }
+        }
+        let registry = crate::CreateLayoutRegistry();
+        let mut page = crate::page::Page::Create(
+            Rc::new(RefCell::new(Loader)),
+            Rc::new(RefCell::new(
+                image_decoders::skia_image_decoder::SkiaImageDecoder,
+            )),
+            Rc::new(RefCell::new(crate::CreateSVGImageDecoder(&registry))),
+            crate::CreatePageHostEnvironment(160, 96),
+            Some(crate::page::ScriptEnvironment {
+                runtime: Box::new(QuickJsJavaScriptRuntime::with_max_stack_size(
+                    8 * 1024 * 1024,
+                )),
+                xhr: Box::new(Transport),
+                user_agent: "active-script-wrappable-test".into(),
+                user_agent_metadata: Default::default(),
+            }),
+            None,
+        );
+        page.OpenSynchronously("https://active.test/", 4096, 4096)
+            .unwrap();
+        let evaluate = |page: &mut crate::page::Page, script: &str| -> bool {
+            let result = page.Evaluate(script, "fixture:active-script-wrappable").unwrap();
+            assert!(result.Succeeded(), "{:?}", result.exception);
+            result
+                .value
+                .Implementation::<JsValue>()
+                .unwrap()
+                .as_boolean()
+                == Some(true)
+        };
+        assert!(evaluate(
+            &mut page,
+            r#"
+            globalThis.mediaChanges = [];
+            globalThis.loads = [];
+            // Neither object is reachable from script after this turn.
+            (() => {
+                const list = matchMedia('(prefers-color-scheme: dark)');
+                list.addEventListener('change', event => mediaChanges.push(event.matches));
+                const request = new XMLHttpRequest();
+                request.onload = () => loads.push(request.responseText);
+                request.open('GET', 'https://active.test/data');
+                request.send();
+                return list.matches === false;
+            })()
+        "#,
+        ));
+        page.CollectJavaScriptGarbage();
+        assert!(evaluate(
+            &mut page,
+            r#"
+            (() => {
+                const garbage = [];
+                for (let i = 0; i < 20000; i++) garbage.push({i, s: 'g' + i});
+                return garbage.length === 20000;
+            })()
+        "#,
+        ));
+        page.CollectJavaScriptGarbage();
+        // The request completes in a later task and still reaches onload.
+        let mut loaded = false;
+        for _ in 0..200 {
+            page.RunTask().unwrap();
+            if evaluate(&mut page, "loads.length === 1 && loads[0] === 'payload'") {
+                loaded = true;
+                break;
+            }
+        }
+        assert!(loaded, "a request in flight lost its onload with its wrapper");
+        // The media value flips; the queued `change` event dispatches before
+        // the next frame's animation frame callbacks.
+        page.CollectJavaScriptGarbage();
+        page.SetPreferredColorScheme(crate::page::PreferredColorScheme::kDark);
+        let now = std::time::Instant::now();
+        for frame in 0..3u64 {
+            page.UpdateRendering(foundation::begin_frame::BeginFrameArgs {
+                source_id: 1,
+                sequence_number: frame + 1,
+                frame_time: now + std::time::Duration::from_millis(16 * frame),
+                deadline: now + std::time::Duration::from_millis(16 * (frame + 1)),
+                interval: std::time::Duration::from_millis(16),
+            })
+            .unwrap();
+        }
+        assert!(
+            evaluate(&mut page, "mediaChanges.length === 1 && mediaChanges[0] === true"),
+            "a MediaQueryList with a change listener was collected"
+        );
+    });
+}

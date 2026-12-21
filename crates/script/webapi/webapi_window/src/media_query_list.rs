@@ -91,6 +91,19 @@ impl ScriptNativeObject for MediaQueryList {
     fn EventTarget(&self) -> Option<Rc<EventTarget>> {
         Some(self.target.clone())
     }
+    /// MediaQueryList is ActiveScriptWrappable (media_query_list.h).
+    fn IsActiveScriptWrappable(&self) -> bool {
+        true
+    }
+    /// MediaQueryList::HasPendingActivity (media_query_list.cc:117-121): a
+    /// list in a live context with `change` listeners stays alive, so a
+    /// `matchMedia(q).addEventListener('change', f)` with no script
+    /// reference still reaches `f` when the result flips. Blink's
+    /// GetExecutionContext() term is the host graph's context gate, which
+    /// asks the Window store without borrowing the Document.
+    fn HasPendingActivity(&self) -> bool {
+        self.target.HasEventListenersForType("change")
+    }
 }
 
 /// MediaQueryMatcher (media_query_matcher.h): the Window's lists.

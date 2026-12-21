@@ -442,6 +442,17 @@ impl ScriptNativeObject for MessagePort {
     fn EventTarget(&self) -> Option<Rc<EventTarget>> {
         Some(self.target.clone())
     }
+    /// MessagePort is ActiveScriptWrappable (message_port.h).
+    fn IsActiveScriptWrappable(&self) -> bool {
+        true
+    }
+    /// MessagePort::HasPendingActivity, asked between host calls: a pipe
+    /// end that is borrowed is mid-transfer and still counts as entangled.
+    fn HasPendingActivity(&self) -> bool {
+        self.started.get()
+            && !self.closed.get()
+            && self.end.try_borrow().map_or(true, |end| end.is_some())
+    }
 }
 
 /// MessageChannel (message_channel.h): its two entangled ports.
