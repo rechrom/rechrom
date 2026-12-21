@@ -15,7 +15,7 @@
     "git-docs": "layout-diff",
     "github-repo": "interaction-diff",
     "gov-uk": "pass",
-    "guardian": "layout-diff",
+    "guardian": "pixel-diff",
     "hacker-news": "pass",
     "lobsters": "pass",
     "mdn-details": "layout-diff",
@@ -28,11 +28,11 @@
     "python-org": "layout-diff",
     "rust-book": "pass",
     "rust-lang": "pass",
-    "sqlite": "layout-diff",
+    "sqlite": "pixel-diff",
     "stackoverflow": "interaction-diff",
     "stripe": "interaction-diff",
     "todomvc": "pass",
-    "usa-gov": "layout-diff",
+    "usa-gov": "pixel-diff",
     "vimeo": "interaction-diff",
     "w3c": "layout-diff",
     "weather-gov": "pixel-diff",
@@ -293,12 +293,11 @@
       "crash": 0,
       "hang": 0,
       "panic": 0,
-      "total": 3,
+      "total": 2,
       "counts": {
-        "value": 2,
-        "event-seq": 1
+        "value": 2
       },
-      "run": "r29@2026-12-19T11:30:23"
+      "run": "r40@2026-12-20T23:20:33"
     },
     "fx-exotic_inputs": {
       "crash": 0,
