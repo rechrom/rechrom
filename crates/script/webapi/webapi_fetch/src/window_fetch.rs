@@ -58,7 +58,8 @@ use interaction::script::{ScriptInvocation, ScriptNativeObject, SerializedScript
 use interaction::events::{Event, EventClock, EventRef, EventTargetRef, MessageEvent};
 use interaction::events::EventTarget;
 use javascript::javascript_runtime::{
-    HostObjectRef, HostObjectTraceChange as C, HostResult, HostValue, JavaScriptExceptionKind,
+    HostExceptionContext, HostExceptionContextType, HostObjectRef, HostObjectTraceChange as C,
+    HostResult, HostValue, JavaScriptExceptionKind,
     JavaScriptFunction, JavaScriptHostRuntime, JavaScriptNull,
 };
 use std::any::Any;
@@ -363,11 +364,58 @@ fn Settle(
     settled
 }
 
-/// The thrown value of a failed call (an exception record becomes a new
-/// error of its kind).
-fn ThrownValue(runtime: &mut dyn JavaScriptHostRuntime, result: HostResult) -> HostValue {
+/// The ExceptionContext of the Window's fetch() (V8Window's generated
+/// fetch callback, kOperationInvoke). GlobalFetch::fetch runs
+/// Request::Create on fetch's own ExceptionState (global_fetch.cc:79-85),
+/// so a Request construction failure is "Failed to execute 'fetch' on
+/// 'Window': ...", rejected by the callback's ExceptionToRejectPromiseScope.
+const FETCH_EXCEPTION_CONTEXT: HostExceptionContext = HostExceptionContext {
+    kind: HostExceptionContextType::kOperationInvoke,
+    class_name: "Window",
+    property_name: "fetch",
+};
+
+/// The context the generated Request constructor gives its exceptions
+/// (`binding_member::ExceptionContextOf`, kConstructorOperationInvoke).
+const REQUEST_CONSTRUCTOR_CONTEXT: &str = "Failed to construct 'Request': ";
+
+/// `message` of a Request construction failure under fetch()'s
+/// ExceptionContext instead of the Request constructor's.
+fn FetchExceptionMessage(message: &str) -> String {
+    FETCH_EXCEPTION_CONTEXT
+        .AddExceptionContext(message.strip_prefix(REQUEST_CONSTRUCTOR_CONTEXT).unwrap_or(message))
+}
+
+/// The rejection reason of a fetch() whose Request construction threw
+/// (`result` of invoking `__fetchRequest`). A host exception (an
+/// ExceptionState throw of Request::Create) carries fetch()'s context; a
+/// thrown error the generated Request constructor gave its own context is
+/// re-attributed to fetch(); any other thrown value (an author exception
+/// from a RequestInit getter, rethrown as Blink's RethrowV8Exception does)
+/// rejects unchanged.
+fn FetchRejectionReason(runtime: &mut dyn JavaScriptHostRuntime, result: HostResult) -> HostValue {
     match (result.thrown, result.exception) {
-        (Some(thrown), _) => thrown,
+        (Some(thrown), _) => {
+            if runtime.IsObject(&thrown) {
+                let message = runtime.GetProperty(&thrown, "message");
+                if message.thrown.is_none() && message.exception.is_none() {
+                    if let Some(text) = runtime.PrimitiveString(&message.value) {
+                        let text = String::from_utf16_lossy(&text);
+                        if text.starts_with(REQUEST_CONSTRUCTOR_CONTEXT) {
+                            let _ = runtime.SetProperty(
+                                &thrown,
+                                "message",
+                                &HostValue::String(FetchExceptionMessage(&text)),
+                            );
+                        }
+                    }
+                }
+            }
+            thrown
+        }
+        (None, Some(exception)) if exception.kind != JavaScriptExceptionKind::kRuntimeError => {
+            runtime.NewError(exception.kind, &FetchExceptionMessage(&exception.message))
+        }
         (None, Some(exception)) => runtime.NewError(exception.kind, &exception.message),
         (None, None) => HostValue::default(),
     }
@@ -703,7 +751,7 @@ pub trait WindowFetch: WindowFetchStore + Sized {
         if created.thrown.is_none() && created.exception.is_none() {
             return created;
         }
-        let reason = ThrownValue(runtime, created);
+        let reason = FetchRejectionReason(runtime, created);
         match crate::promise::RejectedWith(runtime, reason) {
             Ok(value) => HostResult {
                 value,

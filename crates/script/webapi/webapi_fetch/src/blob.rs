@@ -19,13 +19,11 @@
 use crate::idl::{
     BlobImpl, BlobPropertyBag, EndingType, FileImpl, FilePropertyBag,
 };
-use crate::promise::{Rejected, RejectedWith, Resolved, UTF8Decode};
+use crate::promise::{RejectedWith, Resolved, UTF8Decode};
 use crate::wrapper_store::{FetchBindingsHost, NativeFromValue};
 use interaction::script::ScriptNativeObject;
 use interaction::fileapi::File;
-use javascript::javascript_runtime::{
-    HostObjectRef, HostValue, JavaScriptExceptionKind, JavaScriptHostRuntime,
-};
+use javascript::javascript_runtime::{HostObjectRef, HostValue, JavaScriptHostRuntime};
 use std::{any::Any, rc::Rc, sync::Arc};
 use webapi_bindings::idl::{DOMString, IDLException, IDLResult, ScriptException};
 
@@ -316,26 +314,21 @@ impl FileImpl for BlobBinding<'_> {
     }
 }
 
-/// A promise rejected with `error`, as Blink's bindings reject the promise
-/// of a promise-returning operation that throws: a TypeError or
-/// RangeError, a DOMException (the NotReadableError of a failed native
-/// read) from the facade's factory, or the thrown script value.
+/// The exception `error` of a promise-returning operation, as Blink's
+/// bindings reject its promise. A TypeError, RangeError or DOMException
+/// (the NotReadableError of a failed native read) is thrown through the
+/// member's ExceptionState: it is raised to the generated wrapper, whose
+/// binding member adds the member's ExceptionContext ("Failed to execute
+/// 'text' on 'Response': ...", exception_state.cc AddExceptionContext) and
+/// whose promise body rejects with it (ExceptionToRejectPromiseScope,
+/// `idlRejected`). A rethrown script value rejects unchanged, as
+/// RethrowV8Exception does.
 pub(crate) fn RejectPromise(
     runtime: &mut dyn JavaScriptHostRuntime,
-    exception: &dyn Fn(&str, &str) -> HostValue,
+    _exception: &dyn Fn(&str, &str) -> HostValue,
     error: IDLException,
 ) -> IDLResult<HostValue> {
     match error {
-        IDLException::TypeError(message) => {
-            Rejected(runtime, JavaScriptExceptionKind::kTypeError, &message)
-        }
-        IDLException::RangeError(message) => {
-            Rejected(runtime, JavaScriptExceptionKind::kRangeError, &message)
-        }
-        IDLException::DOMException { name, message } => {
-            let reason = exception(&name, &message);
-            RejectedWith(runtime, reason)
-        }
         IDLException::Script(ScriptException {
             thrown: Some(reason),
             ..
