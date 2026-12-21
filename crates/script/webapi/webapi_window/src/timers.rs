@@ -22,6 +22,9 @@ pub struct Timer {
     pub interval_ms: f64,
     pub repeating: bool,
     pub nesting_level: u32,
+    /// The timer task's EnqueueOrder, taken when it becomes due
+    /// (TaskQueueImpl::MoveReadyDelayedTasksToWorkQueue); None until then.
+    pub enqueue_order: Option<u64>,
 }
 
 /// The Window's installed timers, keyed by their script-visible id, with an
@@ -82,6 +85,7 @@ impl WindowTimers {
                 interval_ms: delay.max(1.0),
                 repeating,
                 nesting_level,
+                enqueue_order: None,
             },
         );
         if let Some(timer) = replaced {
@@ -123,11 +127,41 @@ impl WindowTimers {
             stored.due = next_due;
             stored.interval_ms = timer.interval_ms;
             stored.nesting_level = timer.nesting_level;
+            stored.enqueue_order = None;
             self.timer_deadlines.insert((next_due, id));
         } else {
             self.timers.remove(&id);
         }
         Some(timer)
+    }
+
+    /// The due timers without an EnqueueOrder yet, in due order: (due
+    /// time, id). The task turn orders them with the other task sources'
+    /// newly due tasks ([Self::SetEnqueueOrder]).
+    pub fn DueUnordered(&self, now: Instant) -> Vec<(Instant, u64)> {
+        self.timer_deadlines
+            .iter()
+            .take_while(|(due, _)| *due <= now)
+            .filter(|(_, id)| self.timers.get(id).is_some_and(|timer| timer.enqueue_order.is_none()))
+            .map(|&(due, id)| (due, id))
+            .collect()
+    }
+
+    /// Give due timer `id` its EnqueueOrder.
+    pub fn SetEnqueueOrder(&mut self, id: u64, order: u64) {
+        if let Some(timer) = self.timers.get_mut(&id) {
+            timer.enqueue_order.get_or_insert(order);
+        }
+    }
+
+    /// The EnqueueOrder of the timer [`Self::TakeDue`] takes at `now`
+    /// (the timer task queue's front task), if one is due.
+    pub fn FrontOrder(&self, now: Instant) -> Option<u64> {
+        let (id, due) = self.Next()?;
+        if due > now {
+            return None;
+        }
+        Some(self.timers.get(&id)?.enqueue_order.unwrap_or(u64::MAX))
     }
 
     /// Timer callbacks install descendants at the firing timer's inherited

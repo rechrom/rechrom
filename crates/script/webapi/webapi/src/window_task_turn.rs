@@ -1,7 +1,9 @@
 //! The Window's event loop turn (Blink's frame task runners, as the
-//! embedding's event loop selects them): one round-robin over the Window's
-//! task sources (the networking task of the fetch area's loader, the host
-//! task queue, the DOMTimer / animation frame fallback source), then an
+//! embedding's event loop selects them): the Window's task sources (the
+//! networking task of the fetch area's loader, the host task queue, the
+//! DOMTimer / animation frame fallback source, the requestIdleCallback
+//! timeouts and scheduler.postTask's queues) serviced by priority, and
+//! within a priority by the oldest EnqueueOrder (TaskQueueSelector), then an
 //! idle period for requestIdleCallback, each task followed by its
 //! microtask checkpoint; and ScriptedAnimationController's frame callbacks.
 //!
@@ -17,15 +19,40 @@ use std::time::{Duration, Instant};
 use webapi_bindings::arguments::milliseconds;
 use webapi_fetch::xml_http_request::NativeCompletion;
 use webapi_window::scripted_idle_task_controller::IdleTaskInvocation;
-use webapi_window::task_queue::{HostTaskCallback, HostTaskReadiness, HostTaskReady, WindowTaskQueue};
+use webapi_window::task_queue::{
+    DueTaskKey, HostTaskCallback, HostTaskReadiness, HostTaskReady, NextEnqueueOrder, WindowTaskQueue,
+};
 use webapi_window::timers::Timer;
 use webapi_window::window_global::WindowTimerTask;
 
-/// The round-robin task sources: network, host tasks, timers (DOMTimer and
-/// the animation frame fallback), the kIdleTask timeout tasks and the
-/// user-visible (kNormalPriority) web scheduling queues. The other web
-/// scheduling priorities run around the round robin (`TakeWebScheduling`).
-const TASK_SOURCES: usize = 5;
+/// The Window's normal-priority (kNormalPriority) task sources: network,
+/// host tasks, timers (DOMTimer and the animation frame fallback), the
+/// kIdleTask timeout tasks and the user-visible web scheduling queues. The
+/// turn services the one whose front task has the oldest EnqueueOrder; the
+/// other web scheduling priorities run around them (`TakeWebScheduling`).
+#[derive(Clone, Copy)]
+enum NormalSource {
+    Network,
+    /// The host task at this index.
+    Host(usize),
+    Timer,
+    IdleTimeout,
+    WebScheduling,
+}
+
+const SOURCE_COUNT: usize = 5;
+
+impl NormalSource {
+    fn Index(self) -> usize {
+        match self {
+            Self::Network => 0,
+            Self::Host(_) => 1,
+            Self::Timer => 2,
+            Self::IdleTimeout => 3,
+            Self::WebScheduling => 4,
+        }
+    }
+}
 
 /// How long one nonblocking turn keeps running ready Window tasks: one
 /// BeginFrame interval (viz::BeginFrameArgs::DefaultInterval, 1/60 s), so a
@@ -74,6 +101,132 @@ impl WindowJavaScriptBindings {
             .TakeCompletedNative()
             .map(Task::NativeNetwork)
     }
+    /// TaskQueueImpl::MoveReadyDelayedTasksToWorkQueue over the Window's
+    /// task sources: the delayed host and web scheduling tasks, DOMTimers
+    /// and requestIdleCallback timeout tasks that became due take their
+    /// EnqueueOrders, in due-time order.
+    fn OrderDueTasks(window: &Rc<RefCell<Self>>, host_tasks: &WindowTaskQueue, now: Instant) {
+        enum Due {
+            Queue(DueTaskKey),
+            Timer(u64),
+            IdleTimeout(i32),
+        }
+        let mut due: Vec<(Instant, Due)> = host_tasks
+            .DueUnordered(now)
+            .into_iter()
+            .map(|(at, key)| (at, Due::Queue(key)))
+            .collect();
+        {
+            let w = window.borrow();
+            due.extend(w.scope.timers.DueUnordered(now).into_iter().map(|(at, id)| (at, Due::Timer(id))));
+            due.extend(
+                w.scope
+                    .idle
+                    .DueUnorderedTimeouts(now)
+                    .into_iter()
+                    .map(|(at, id)| (at, Due::IdleTimeout(id))),
+            );
+        }
+        if due.is_empty() {
+            return;
+        }
+        due.sort_by_key(|(at, _)| *at);
+        for (_, entry) in due {
+            let order = NextEnqueueOrder();
+            match entry {
+                Due::Queue(key) => host_tasks.SetDueOrder(key, order),
+                Due::Timer(id) => window.borrow_mut().scope.timers.SetEnqueueOrder(id, order),
+                Due::IdleTimeout(id) => window.borrow_mut().scope.idle.SetTimeoutOrder(id, order),
+            }
+        }
+    }
+
+    /// The normal-priority task source whose front task has the oldest
+    /// EnqueueOrder (TaskQueueSelector::SelectWorkQueueToService among the
+    /// kNormalPriority work queues), skipping the `exhausted` ones. Asks
+    /// the host tasks' readiness gates (`NoteGate`); a gated task takes its
+    /// EnqueueOrder when its gate is first seen open.
+    fn OldestNormalSource(
+        window: &Rc<RefCell<Self>>,
+        host_tasks: &WindowTaskQueue,
+        runtime: &mut dyn JavaScriptRuntime,
+        realm: &JavaScriptRealm,
+        exhausted: &[bool; SOURCE_COUNT],
+    ) -> Option<NormalSource> {
+        let now = Instant::now();
+        let mut best: Option<(u64, NormalSource)> = None;
+        let mut consider = |order: u64, source: NormalSource| {
+            if best.is_none_or(|(current, _)| order < current) {
+                best = Some((order, source));
+            }
+        };
+        // A networking task its transport posted: its order is taken when
+        // the turn first sees it.
+        if !exhausted[NormalSource::Network.Index()] {
+            let mut w = window.borrow_mut();
+            let posted = {
+                let xhr = w.xhr.borrow();
+                xhr.HasPostedTask() || xhr.NextNativeDeadline().is_some_and(|due| due <= now)
+            };
+            if posted {
+                let order = *w.network_order.get_or_insert_with(NextEnqueueOrder);
+                consider(order, NormalSource::Network);
+            }
+        }
+        // The host task queue: its runnable task with the oldest order.
+        if !exhausted[NormalSource::Host(0).Index()] {
+            let mut index = 0;
+            while let Some(HostTaskReadiness {
+                ready,
+                ready_at,
+                never_ready,
+                known_ready,
+                ..
+            }) = host_tasks.ReadinessAt(index)
+            {
+                let due = !never_ready && ready_at.is_none_or(|due| due <= now);
+                let runnable = due
+                    && (known_ready
+                        || match ready {
+                            None => true,
+                            Some(gate) => {
+                                let open = match gate {
+                                    HostTaskReady::Plain(ready) => ready(),
+                                    HostTaskReady::WithRuntime(ready) => ready(runtime, realm),
+                                };
+                                host_tasks.NoteGate(index, open);
+                                open
+                            }
+                        });
+                if runnable {
+                    consider(host_tasks.EnsureOrderAt(index), NormalSource::Host(index));
+                }
+                index += 1;
+            }
+        }
+        // The timer queue's front task; the headless animation frame
+        // fallback (rendering) goes first when it is due.
+        if !exhausted[NormalSource::Timer.Index()] {
+            let w = window.borrow();
+            if w.scope.animation.FallbackDue().is_some_and(|due| due <= now) {
+                consider(0, NormalSource::Timer);
+            } else if let Some(order) = w.scope.timers.FrontOrder(now) {
+                consider(order, NormalSource::Timer);
+            }
+        }
+        if !exhausted[NormalSource::IdleTimeout.Index()] {
+            if let Some(order) = window.borrow().scope.idle.FrontTimeoutOrder(now) {
+                consider(order, NormalSource::IdleTimeout);
+            }
+        }
+        if !exhausted[NormalSource::WebScheduling.Index()] {
+            if let Some(order) = host_tasks.FrontWebSchedulingOrder(now, &|class| class == 3) {
+                consider(order, NormalSource::WebScheduling);
+            }
+        }
+        best.map(|(_, source)| source)
+    }
+
     /// The next ready scheduler.postTask / yield task whose TaskPriority
     /// class `admit` accepts (`task_queue::WebSchedulingClass`).
     fn TakeWebScheduling(host_tasks: &WindowTaskQueue, admit: &dyn Fn(u8) -> bool) -> Option<Task> {
@@ -201,82 +354,56 @@ impl WindowJavaScriptBindings {
             if (!nonblocking || ran != 0) && Instant::now() >= deadline {
                 break;
             }
-            let next_source = window.borrow().next_task_source;
+            // TaskQueueImpl::MoveReadyDelayedTasksToWorkQueue: every task
+            // source's delayed tasks that became due take their EnqueueOrder
+            // now, in due-time order.
+            Self::OrderDueTasks(window, &host_tasks, Instant::now());
             // scheduler.postTask / yield's queues of a higher TaskPriority
             // than the frame's normal task queues (user-blocking tasks and
             // continuations, kHighPriority / kHighPriorityContinuation, and
             // user-visible continuations, kNormalPriorityContinuation;
             // frame_scheduler_impl.cc:1166-1181) run before them.
             let mut selected = Self::TakeWebScheduling(&host_tasks, &|class| class <= 2);
-            for attempt in 0..TASK_SOURCES {
-                if selected.is_some() {
+            // Among the normal-priority task sources, TaskQueueSelector
+            // services the queue whose front task has the oldest
+            // EnqueueOrder (task_queue_selector.cc SelectWorkQueueToService,
+            // work_queue_sets.cc), not a round robin. A source that answers
+            // no task after all (a network post that only carried headers)
+            // leaves the selection to the others.
+            let mut exhausted = [false; SOURCE_COUNT];
+            while selected.is_none() {
+                let Some(source) =
+                    Self::OldestNormalSource(window, &host_tasks, runtime, realm, &exhausted)
+                else {
                     break;
-                }
-                let source = (next_source + attempt) % TASK_SOURCES;
+                };
+                exhausted[source.Index()] = true;
                 selected = match source {
-                    0 => window.borrow_mut().take_network(),
-                    1 => {
-                        let mut index = 0;
-                        let mut task = None;
-                        loop {
-                            let readiness = window.borrow().scope.host_tasks.ReadinessAt(index);
-                            let Some(HostTaskReadiness {
-                                ready,
-                                ready_at,
-                                never_ready,
-                                known_ready,
-                                ..
-                            }) = readiness
-                            else {
-                                break;
-                            };
-                            let due = !never_ready
-                                && ready_at.is_none_or(|due| due <= Instant::now());
-                            let runnable = due
-                                && (known_ready
-                                    || match ready {
-                                        None => true,
-                                        Some(gate) => {
-                                            let open = match gate {
-                                                HostTaskReady::Plain(ready) => ready(),
-                                                HostTaskReady::WithRuntime(ready) => {
-                                                    ready(runtime, realm)
-                                                }
-                                            };
-                                            host_tasks.NoteGate(index, open);
-                                            open
-                                        }
-                                    });
-                            if runnable {
-                                task = Some(Task::Host(
-                                    window.borrow_mut().scope.host_tasks.TakeAt(index),
-                                ));
-                                break;
-                            }
-                            index += 1;
-                        }
+                    NormalSource::Network => {
+                        let task = window.borrow_mut().take_network();
+                        window.borrow_mut().network_order = None;
                         task
                     }
-                    2 => window.borrow_mut().take_timer(),
+                    NormalSource::Host(index) => {
+                        Some(Task::Host(window.borrow_mut().scope.host_tasks.TakeAt(index)))
+                    }
+                    NormalSource::Timer => window.borrow_mut().take_timer(),
                     // The requestIdleCallback timeout task: Blink posts it as
                     // an ordinary delayed task on the kIdleTask task runner
                     // (scripted_idle_task_controller.cc:211-220), so once due
                     // it competes with the other task sources instead of
                     // waiting for an idle period.
-                    3 => window
+                    NormalSource::IdleTimeout => window
                         .borrow_mut()
                         .scope
                         .TakeIdleTask(false)
                         .map(Task::Idle),
                     // A user-visible scheduler.postTask task: its queue has
-                    // the frame's normal TaskPriority (kNormalPriority), so
-                    // it takes turns with the other normal task sources.
-                    _ => Self::TakeWebScheduling(&host_tasks, &|class| class == 3),
+                    // the frame's normal TaskPriority (kNormalPriority).
+                    NormalSource::WebScheduling => {
+                        Self::TakeWebScheduling(&host_tasks, &|class| class == 3)
+                    }
                 };
-                if selected.is_some() {
-                    window.borrow_mut().next_task_source = (source + 1) % TASK_SOURCES;
-                    break;
-                }
             }
             if selected.is_none() {
                 // Background scheduler tasks and continuations

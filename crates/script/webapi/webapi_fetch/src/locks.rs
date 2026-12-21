@@ -390,6 +390,9 @@ pub struct LockManagerState {
     inbox: RefCell<Option<Arc<LockInbox>>>,
     keys: RefCell<Vec<String>>,
     source: Cell<Option<u64>>,
+    /// The source's `take`: moves the inbox's answers onto the Window's
+    /// task runner, one task each.
+    take: RefCell<Option<Rc<dyn Fn()>>>,
     client_id: OnceCell<String>,
     pending: RefCell<HashMap<u64, PendingRequest>>,
     held: RefCell<HashMap<u64, HeldLock>>,
@@ -466,9 +469,23 @@ fn Inbox<S: WindowFetchStore>(store: &S) -> Arc<LockInbox> {
                 }));
             }
         });
+        *state.take.borrow_mut() = Some(take.clone());
         state.source.set(Some((runner.register)(has_posted, take)));
     }
     inbox
+}
+
+/// The answers the table delivered to this Window's own inbox while one
+/// of its requests or releases ran (the browser's reply to that message):
+/// posted now as Window tasks, so they keep their order relative to the
+/// Window's later messages' replies (a query issued after an uncontended
+/// request resolves after the request's grant, as the LockManager pipe's
+/// replies arrive in message order).
+fn DrainInbox<S: WindowFetchStore>(store: &S) {
+    let take = store.FetchState().locks.take.borrow().clone();
+    if let Some(take) = take {
+        take();
+    }
 }
 
 /// The abort algorithm of a pending request (LockRequestImpl::Abort).
@@ -502,6 +519,7 @@ fn RequestAborted<S: WindowFetchStore>(owner: &S, id: u64, reason: HostValue, ru
         return;
     };
     LockTable::Get().ReleaseLock(&request.key, id);
+    DrainInbox(owner);
     if owner.IsContextDestroyed() {
         return;
     }
@@ -524,6 +542,7 @@ impl<S: WindowFetchStore> JavaScriptNativeFunction for HoldUntilReaction<S> {
             let held = owner.FetchState().locks.held.borrow_mut().remove(&self.id);
             if let Some(held) = held {
                 LockTable::Get().ReleaseLock(&held.key, self.id);
+                DrainInbox(&*owner);
                 let function = if self.fulfilled { &held.resolve } else { &held.reject };
                 Settle(runtime, function, value);
             }
@@ -632,6 +651,7 @@ fn ReleaseHeld<S: WindowFetchStore>(owner: &S, id: u64) {
     let held = owner.FetchState().locks.held.borrow_mut().remove(&id);
     if let Some(held) = held {
         LockTable::Get().ReleaseLock(&held.key, id);
+        DrainInbox(owner);
     }
 }
 
@@ -749,6 +769,7 @@ impl<S: WindowFetchStore> LocksBinding<'_, S> {
             },
         );
         table.RequestLock(&key, &name, mode, wait, &ClientId(store), &inbox, id);
+        DrainInbox(store);
         Ok(resolver.promise)
     }
 }
@@ -875,6 +896,8 @@ pub fn ContextDestroyed<S: WindowFetchStore>(store: &S) {
             LockTable::Get().ReleaseClient(key, &inbox);
         }
     }
+    let take = state.take.borrow_mut().take();
+    drop(take);
     if let Some(source) = state.source.take() {
         if let Some(runner) = store.FetchState().workers.TaskRunner() {
             (runner.unregister)(source);
