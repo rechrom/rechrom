@@ -49,6 +49,7 @@ pub mod port_bridge;
 pub mod worker_compression;
 pub mod worker_global_scope;
 pub mod worker_module_map;
+pub mod worker_network;
 pub mod worker_script_loader;
 pub mod worker_thread;
 

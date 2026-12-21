@@ -32,7 +32,9 @@ use crate::workers::messaging_proxy::{
     CrossThreadSourceLocation, DedicatedWorkerObjectProxy, TransferableMessage,
 };
 use crate::workers::worker_compression::{CompressionCodec, ParseFormat};
+use crate::workers::worker_network::{WorkerChannelHost, WorkerNetworkChannels};
 use crate::workers::worker_script_loader;
+use crate::network_channels::ChannelContext;
 use interaction::fileapi::{BlobData, BlobURLRegistry, MappingStatus};
 use javascript::javascript_runtime::{
     HostArgumentPolicy, HostCall, HostContinuation, HostMethodRef, HostObjectId, HostOperation,
@@ -104,6 +106,8 @@ const NATIVES: &[&str] = &[
     "__workerCompressionTransform",
     "__workerCompressionFlush",
     "__workerCompressionRelease",
+    // WebSocket and EventSource (`worker_network`).
+    "__workerNetwork",
 ];
 
 /// How long a synchronous load (importScripts, a synchronous
@@ -403,9 +407,32 @@ pub struct WorkerGlobalScopeState {
     /// (modules/compression deflate_transformer.cc / inflate_transformer.cc).
     compressors: RefCell<HashMap<u64, CompressionCodec>>,
     next_compressor_id: Cell<u64>,
+    /// The worker's WebSockets and EventSources and their networking task
+    /// source (`worker_network`).
+    network: WorkerNetworkChannels,
 }
 
 impl WorkerGlobalScopeState {
+    /// The worker's network channels.
+    pub fn Network(&self) -> &WorkerNetworkChannels {
+        &self.network
+    }
+    /// The worker's networking task source and network context (its
+    /// transport) as the channels use them.
+    pub fn NetworkHost(&self) -> WorkerChannelHost<'_> {
+        WorkerChannelHost {
+            channels: &self.network,
+            transport: &self.transport,
+        }
+    }
+    /// The global scope's facts its channels read: its URL (the base URL
+    /// and the origin; a dedicated worker's origin is its URL's) and its
+    /// secure context state.
+    fn NetworkContext(&self) -> ChannelContext {
+        let mut context = ChannelContext::ForURL(self.Url());
+        context.secure = self.secure_context;
+        context
+    }
     pub fn new(
         params: WorkerGlobalScopeParams,
         proxy: DedicatedWorkerObjectProxy,
@@ -415,6 +442,7 @@ impl WorkerGlobalScopeState {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0.0, |elapsed| elapsed.as_secs_f64() * 1000.0);
         let port_wake = proxy.PortWake();
+        let network = WorkerNetworkChannels::new(port_wake.clone());
         Rc::new(Self {
             url: RefCell::new(params.url),
             name: params.name,
@@ -445,6 +473,7 @@ impl WorkerGlobalScopeState {
             broadcast_cursor: Cell::new(0),
             compressors: RefCell::new(HashMap::new()),
             next_compressor_id: Cell::new(0),
+            network,
         })
     }
     /// WorkerGlobalScope::GetScriptType.
@@ -675,6 +704,9 @@ impl WorkerGlobalScopeState {
         drop(fetches);
         let callbacks = std::mem::take(&mut *self.callbacks.borrow_mut());
         drop(callbacks);
+        // The WebSockets' and EventSources' ContextDestroyed, while the
+        // transport still lives.
+        self.network.Dispose(&self.NetworkHost());
         let transport = self.transport.borrow_mut().take();
         drop(transport);
         // MessagePort::ContextDestroyed closes every port's pipe;
@@ -942,6 +974,13 @@ fn InvokeNative(
 ) -> HostResult {
     let argument = |index: usize| args.get(index).cloned().unwrap_or_default();
     match member {
+        // WebSocket and EventSource members (`worker_network`): the
+        // operation name, then its arguments.
+        "__workerNetwork" => {
+            let host = state.NetworkHost();
+            let context = state.NetworkContext();
+            state.network.Invoke(&host, &context, args)
+        }
         // DedicatedWorkerGlobalScope::postMessage (dedicated_worker_global_
         // scope.cc:413-465): serialize with the transfer list's
         // ArrayBuffers (PostMessageHelper::SerializeMessageByMove), then
@@ -1571,7 +1610,8 @@ impl JavaScriptHostBindings for DedicatedWorkerGlobalScope {
             | "__workerEncodeUTF8"
             | "__workerBlobURLCreate"
             | "__workerTextDecoderDecode"
-            | "__workerCompressionTransform" => HostArgumentPolicy::Values,
+            | "__workerCompressionTransform"
+            | "__workerNetwork" => HostArgumentPolicy::Values,
             _ => HostArgumentPolicy::ValuesKeepingBuffers,
         }
     }

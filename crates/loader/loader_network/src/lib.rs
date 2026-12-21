@@ -8,6 +8,8 @@ pub mod cookies;
 pub mod fetch_policy;
 pub mod net_filename;
 pub mod http_transport;
+/// services/network/websocket.cc over net/websockets: the WebSocket client.
+pub mod websocket;
 
 mod data;
 mod default_url_loader;

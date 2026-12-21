@@ -49,6 +49,8 @@ pub const CLASSED_INTERFACES: &[&str] = &[
     "IntersectionObserverEntry", "ResizeObserver", "ResizeObserverEntry",
     "ResizeObserverSize", "MessageChannel", "MessagePort", "MessageEvent", "Worker", "Storage",
     "FileReader", "BroadcastChannel",
+    // modules/websockets and modules/eventsource (webapi_fetch).
+    "WebSocket", "CloseEvent", "EventSource",
     "IdleDeadline", "Performance", "PerformanceEntry", "PerformanceMark", "PerformanceMeasure",
     "PerformanceEventTiming", "PerformanceResourceTiming", "PerformanceNavigationTiming",
     "PerformanceObserver", "PerformanceObserverEntryList", "GPU",

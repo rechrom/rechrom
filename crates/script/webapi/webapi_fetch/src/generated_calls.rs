@@ -36,6 +36,8 @@ impl FetchCall<'_> {
             && (crate::bindings::IsNavigation(self.interface)
                 || crate::bindings::IsXMLHttpRequest(self.interface)
                 || crate::messaging::IsMessaging(self.interface)
+                || crate::websocket::IsWebSocket(self.interface)
+                || self.interface == "EventSource"
                 || crate::workers::dedicated_worker::IsWorker(self.interface)
                 // FileReader's loader tasks and BroadcastChannel's message
                 // tasks run on the Window's task runners.

@@ -404,6 +404,28 @@ fn main() {
             native: &["constructor", "name", "postMessage", "close"],
             host: &[],
         },
+        // Routed (`websocket`, modules/websockets): WebSocket over the
+        // Window's networking task source and CloseEvent. The EventHandler
+        // attributes are generated.
+        Binding {
+            interface: "WebSocket",
+            native: &[
+                "constructor", "url", "readyState", "bufferedAmount", "extensions", "protocol",
+                "close", "binaryType", "send",
+            ],
+            host: &[],
+        },
+        Binding {
+            interface: "CloseEvent",
+            native: &["constructor", "wasClean", "code", "reason"],
+            host: &[],
+        },
+        // Routed (`event_source`, modules/eventsource).
+        Binding {
+            interface: "EventSource",
+            native: &["constructor", "url", "withCredentials", "readyState", "close"],
+            host: &[],
+        },
         // Routed (`workers::dedicated_worker`, core/workers): the Worker
         // object of a dedicated worker over the Window store. onmessage and
         // AbstractWorker's onerror are generated EventHandler attributes.
