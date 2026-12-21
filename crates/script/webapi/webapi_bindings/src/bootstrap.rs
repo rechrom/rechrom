@@ -39,9 +39,11 @@ pub fn ComposeDOMBootstrap(generated: &[(&str, &str)]) -> String {
 /// file, a loopback host; about: and blob: documents by their creator's or
 /// inner origin). (The Web Animations API, formerly the hand-written
 /// animation_webidl.js, is generated and installed with the DOM bootstrap.)
+/// CryptoKey's structured-serialization hooks register through the realm's
+/// `__structuredCloneHooks`, which the bootstrap then removes.
 pub fn WindowBootstrapSource() -> String {
     format!(
-        "(() => {{\n'use strict';\nconst native = globalThis.__webcrypto;\ntry {{ delete globalThis.__webcrypto; }} catch (_) {{}}\n{WINDOW_SECURE_CONTEXT}\n({source})(globalThis, native, isSecureContext);\n}})();\n",
+        "(() => {{\n'use strict';\nconst native = globalThis.__webcrypto;\ntry {{ delete globalThis.__webcrypto; }} catch (_) {{}}\n{WINDOW_SECURE_CONTEXT}\n({source})(globalThis, native, isSecureContext);\ntry {{ delete globalThis.__structuredCloneHooks; }} catch (_) {{}}\n}})();\n",
         source = crate::web_crypto::SUBTLE_CRYPTO_SOURCE,
     )
 }

@@ -240,6 +240,35 @@ impl ImageDataObject {
         result
     }
 
+    /// An ImageData of `width` x `height` over `data` (V8ScriptValue-
+    /// Deserializer::ReadDOMObject's kImageDataTag: ImageData::
+    /// CreateForTest-style construction from the serialized pixels,
+    /// v8_script_value_deserializer.cc). None when `data` does not hold
+    /// width * height RGBA pixels.
+    pub fn FromSerializedPixels(width: u32, height: u32, data: Vec<u8>) -> Option<Self> {
+        let length = (width as usize).checked_mul(height as usize)?.checked_mul(4)?;
+        (data.len() == length).then(|| Self {
+            width,
+            height,
+            storage: RefCell::new(ImageDataStorage::Native(data)),
+        })
+    }
+    /// V8ScriptValueSerializer::WriteDOMObject's ImageData fields
+    /// (v8_script_value_serializer.cc: width, height, the raw bytes):
+    /// the pixels as script sees them, `read` reading the
+    /// DOMUint8ClampedArray once script holds it (empty when it is
+    /// detached, IsBufferBaseDetached).
+    pub fn SerializedPixels(
+        &self,
+        read: &mut dyn FnMut(&HostValue) -> Option<Vec<u8>>,
+    ) -> (u32, u32, Vec<u8>) {
+        let data = match &*self.storage.borrow() {
+            ImageDataStorage::Native(bytes) => bytes.clone(),
+            ImageDataStorage::Script(array) => read(array).unwrap_or_default(),
+        };
+        (self.width, self.height, data)
+    }
+
     /// The pixels as they are now (the array's bytes once script has it).
     pub(crate) fn Pixels(&self, runtime: &mut dyn JavaScriptHostRuntime) -> Option<ImageDataBuffer> {
         let data = match &*self.storage.borrow() {

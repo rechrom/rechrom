@@ -106,6 +106,7 @@ pub(super) fn Create(
             .borrow()
             .NativeDocumentOwner()
             .map(|owner| Rc::downgrade(&owner));
+        state_.serializer = host.borrow().ScriptValueSerializerDelegate();
         state_.object_host = Some(host);
         state_.namespaces.document_namespaces_bound.set(true);
         *state_.namespaces.current_document.borrow_mut() = Rc::downgrade(state);
@@ -129,6 +130,9 @@ pub(super) fn Create(
             .map(|owner| Rc::downgrade(&owner)),
         object_host: None,
         global_host: root.global_host.clone(),
+        serializer: host.borrow().ScriptValueSerializerDelegate(),
+        global_serializer: root.global_serializer.clone(),
+        clone_hooks: root.clone_hooks.clone(),
         global: root.global.clone(),
         wrappers: HashMap::new(),
         host_graph: HostGraph::new(host.borrow().ObjectTraceSource()),

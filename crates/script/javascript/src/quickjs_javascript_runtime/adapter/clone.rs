@@ -6,6 +6,10 @@ use super::*;
 use crate::serialized_script_value::SerializedScriptValue;
 pub(in crate::quickjs_javascript_runtime) enum CloneFailure {
     DataClone(&'static str),
+    /// A DataCloneError whose message names the object (V8ScriptValue-
+    /// Serializer::WriteHostObject's "<interface> object could not be
+    /// cloned.", a transfer list's index).
+    DataCloneMessage(String),
     Exception(Value),
 }
 impl From<Value> for CloneFailure {
@@ -14,21 +18,40 @@ impl From<Value> for CloneFailure {
     }
 }
 type CloneResult<T> = Result<T, CloneFailure>;
+/// The realm's platform objects as the clone sees them (V8's
+/// ValueSerializer::Delegate IsHostObject / WriteHostObject and
+/// ValueDeserializer::Delegate ReadHostObject, which Blink's
+/// V8ScriptValueSerializer / V8ScriptValueDeserializer implement).
+pub(in crate::quickjs_javascript_runtime) trait CloneHostHooks {
+    /// The payload of platform object `value` (its SerializationTag
+    /// first), `None` for an ordinary object.
+    fn write_host_object(
+        &mut self,
+        ctx: &mut Context,
+        value: &Value,
+    ) -> Result<Option<Vec<u8>>, CloneFailure>;
+    /// The platform object of `payload` in the deserializing realm.
+    fn read_host_object(&mut self, ctx: &mut Context, payload: &[u8])
+        -> Result<Value, CloneFailure>;
+}
 // The wire tags and header, shared with the realm-free reader and writer
 // (`serialized_script_value::structured_value`).
 use crate::serialized_script_value::structured_value::wire::{
-    CLONE_HEADER, C_ARRAY, C_BIGINT, C_BOXED, C_BUFFER, C_DATE, C_ERROR, C_FALSE, C_MAP, C_NULL,
-    C_NUMBER, C_OBJECT, C_REFERENCE, C_REGEXP, C_SET, C_STRING, C_TRUE, C_UNDEFINED, C_VIEW,
+    CLONE_HEADER, C_ARRAY, C_BIGINT, C_BOXED, C_BUFFER, C_DATE, C_ERROR, C_FALSE, C_HOST, C_MAP,
+    C_NULL, C_NUMBER, C_OBJECT, C_REFERENCE, C_REGEXP, C_SET, C_STRING, C_TRUE, C_UNDEFINED,
+    C_VIEW,
 };
 impl Context {
     pub(in crate::quickjs_javascript_runtime) fn serialize_for_storage(
         &mut self,
         value: &Value,
+        hooks: &mut dyn CloneHostHooks,
     ) -> CloneResult<SerializedScriptValue> {
         self.validate_value(value)?;
         let mut writer = CloneWriter {
             bytes: CLONE_HEADER.to_vec(),
             seen: HashMap::new(),
+            hooks,
         };
         writer.value(self, value)?;
         Ok(SerializedScriptValue::FromBytes(writer.bytes))
@@ -36,6 +59,7 @@ impl Context {
     pub(in crate::quickjs_javascript_runtime) fn deserialize_storage(
         &mut self,
         storage: &SerializedScriptValue,
+        hooks: &mut dyn CloneHostHooks,
     ) -> CloneResult<Value> {
         let bytes = storage.Bytes();
         if !bytes.starts_with(CLONE_HEADER) {
@@ -47,6 +71,7 @@ impl Context {
             bytes,
             offset: CLONE_HEADER.len(),
             objects: Vec::new(),
+            hooks,
         };
         let value = reader.value(self)?;
         if reader.offset != bytes.len() {
@@ -97,6 +122,39 @@ impl Context {
         for buffer in buffers {
             unsafe { JS_DetachArrayBuffer(self.owner.ctx, buffer.raw()) };
         }
+    }
+    /// Whether `value` is an ordinary object or an Error: the kinds a
+    /// bootstrap-implemented platform object (a class instance) has.
+    pub(in crate::quickjs_javascript_runtime) fn clone_is_object_or_error(
+        &self,
+        value: &Value,
+    ) -> bool {
+        matches!(value, Value::Object(_))
+            && matches!(
+                unsafe { JS_CloneKind(self.owner.ctx, value.raw()) },
+                JSCloneKind::Object | JSCloneKind::Error
+            )
+    }
+    /// The first `limit` objects of `value`'s prototype chain (ordinary
+    /// [[GetPrototypeOf]]; only called for ordinary objects and Errors, so
+    /// no Proxy trap runs).
+    pub(in crate::quickjs_javascript_runtime) fn clone_prototype_chain(
+        &mut self,
+        value: &Value,
+        limit: usize,
+    ) -> Vec<Value> {
+        let mut chain = Vec::new();
+        let mut current = value.clone();
+        while chain.len() < limit {
+            let prototype =
+                unsafe { Value::take(&self.owner, JS_GetPrototype(self.owner.ctx, current.raw())) };
+            if !matches!(prototype, Value::Object(_)) {
+                break;
+            }
+            chain.push(prototype.clone());
+            current = prototype;
+        }
+        chain
     }
     fn clone_check_stack(&mut self) -> CloneResult<()> {
         if unsafe { JS_CloneCheckStack(self.owner.ctx) } < 0 {
@@ -204,13 +262,14 @@ impl Context {
         }
     }
 }
-struct CloneWriter {
+struct CloneWriter<'h> {
     bytes: Vec<u8>,
     // Handles pin every visited identity until serialization ends: an author
     // getter may remove a node and allocate another at the same raw address.
     seen: HashMap<(usize, usize), (u32, Value)>,
+    hooks: &'h mut dyn CloneHostHooks,
 }
-impl CloneWriter {
+impl CloneWriter<'_> {
     fn byte(&mut self, n: u8) {
         self.bytes.push(n);
     }
@@ -266,6 +325,15 @@ impl CloneWriter {
                 let id = u32::try_from(self.seen.len())
                     .map_err(|_| CloneFailure::DataClone("Too many structured storage objects"))?;
                 self.seen.insert(identity, (id, value.clone()));
+                // ValueSerializer::WriteJSReceiver: a host object (an API
+                // wrapper) goes to the delegate's WriteHostObject.
+                if let Some(payload) = self.hooks.write_host_object(ctx, value)? {
+                    self.byte(C_HOST);
+                    self.u32(id);
+                    self.length(payload.len())?;
+                    self.bytes.extend_from_slice(&payload);
+                    return Ok(());
+                }
                 let kind = unsafe { JS_CloneKind(ctx.owner.ctx, value.raw()) };
                 let tag = match kind {
                     JSCloneKind::Object => C_OBJECT,
@@ -433,12 +501,13 @@ impl CloneWriter {
         Ok(())
     }
 }
-struct CloneReader<'a> {
+struct CloneReader<'a, 'h> {
     bytes: &'a [u8],
     offset: usize,
     objects: Vec<Option<Value>>,
+    hooks: &'h mut dyn CloneHostHooks,
 }
-impl<'a> CloneReader<'a> {
+impl<'a> CloneReader<'a, '_> {
     fn bad() -> CloneFailure {
         CloneFailure::DataClone("Malformed structured storage value")
     }
@@ -520,7 +589,7 @@ impl<'a> CloneReader<'a> {
                     .and_then(Clone::clone)
                     .ok_or_else(Self::bad);
             }
-            C_OBJECT..=C_ERROR => {}
+            C_OBJECT..=C_HOST => {}
             _ => return Err(Self::bad()),
         }
         let id = self.u32()?;
@@ -697,6 +766,14 @@ impl<'a> CloneReader<'a> {
                     )?;
                 }
                 Ok(object)
+            }
+            // ValueDeserializer::ReadHostObject: the delegate's
+            // ReadDOMObject over the object's payload.
+            C_HOST => {
+                let length = self.u32()? as usize;
+                let payload = self.take(length)?;
+                let object = self.hooks.read_host_object(ctx, payload)?;
+                self.register(id, object)
             }
             _ => Err(Self::bad()),
         }

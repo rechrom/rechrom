@@ -7,6 +7,10 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::javascript_runtime::*;
+use crate::serialized_script_value::script_value_serializer::{
+    ExtractTransferableResult, ScriptValueReader, ScriptValueSerializerDelegate,
+    ScriptValueWriter, WriteDOMObjectResult,
+};
 mod adapter;
 mod module_worker;
 mod native_microtasks;
@@ -112,6 +116,15 @@ struct State {
     document_owner: Option<std::rc::Weak<dyn std::any::Any>>,
     object_host: Option<Rc<RefCell<dyn JavaScriptHostBindings>>>,
     global_host: Rc<RefCell<dyn JavaScriptHostBindings>>,
+    /// The WriteDOMObject / ReadDOMObject delegate of this namespace's
+    /// object host (`object_host`, else `host`) and of the global host,
+    /// asked once when each host is bound (`ScriptValueSerializerDelegate`).
+    serializer: Option<Rc<dyn ScriptValueSerializerDelegate>>,
+    global_serializer: Option<Rc<dyn ScriptValueSerializerDelegate>>,
+    /// The realm's bootstrap-implemented platform objects' serialization
+    /// hooks (`__structuredCloneHooks`, `ScriptCloneHook`), shared by its
+    /// namespaces.
+    clone_hooks: Rc<RefCell<Vec<ScriptCloneHook>>>,
     namespaces: Rc<host_namespaces::NamespaceRegistry>,
     global: Value,
     wrappers: HashMap<HostObjectId, Wrapper>,
@@ -150,6 +163,19 @@ struct Hooks {
     host_call_depth: Cell<usize>,
     // The Agent's ECMA-402 host facts; child realms share them.
     intl: Rc<IntlEnvironment>,
+}
+
+/// One bootstrap's WriteDOMObject / ReadDOMObject for the interfaces it
+/// implements in script (CryptoKey, a dedicated worker's Blob, File and
+/// DOMException): `write(object)` returns the payload (an ArrayBuffer or
+/// Uint8Array, SerializationTag first) or undefined for an object it does
+/// not own, `read(tag, bytes)` the new object. `write` runs only for an
+/// object whose prototype chain holds one of `prototypes`.
+struct ScriptCloneHook {
+    prototypes: Vec<Value>,
+    tags: Vec<u8>,
+    write: Value,
+    read: Value,
 }
 
 /// The host's default time zone as the platform names it. ICU's
@@ -247,6 +273,7 @@ impl Drop for QuickJsRealm {
         state.global = Value::Undefined;
         state.reflect_get = Value::Undefined;
         state.reflect_set = Value::Undefined;
+        state.clone_hooks.borrow_mut().clear();
         state.hooks.rejections.borrow_mut().clear();
     }
 }
@@ -1769,6 +1796,7 @@ fn create_realm(
         .get_property(&reflect, &set_key)
         .expect("Reflect.set");
     let global = context.global();
+    let serializer = host.borrow().ScriptValueSerializerDelegate();
     let state = Rc::new(RefCell::new(State {
         host: host.clone(),
         realms: Rc::downgrade(realms),
@@ -1777,6 +1805,9 @@ fn create_realm(
         document_owner: None,
         object_host: None,
         global_host: host.clone(),
+        serializer: serializer.clone(),
+        global_serializer: serializer,
+        clone_hooks: Default::default(),
         namespaces: Rc::new(host_namespaces::NamespaceRegistry::WithWrappers(
             hooks.wrappers.clone(),
         )),
@@ -1910,6 +1941,25 @@ fn create_realm(
             &global,
             key,
             Property::data(Value::Object(factory), PropFlags::C_W_E),
+        );
+    }
+    // `__structuredCloneHooks(write, read, tags, ...prototypes)`: the
+    // serialization hooks of the platform objects a bootstrap implements
+    // in script (`ScriptCloneHook`); the bootstrap removes the function.
+    {
+        let registration = context.new_host_function(
+            Rc::new(CloneHookRegistration {
+                state: Rc::downgrade(&state),
+            }),
+            Vec::new(),
+            "__structuredCloneHooks",
+            3,
+        );
+        let key = PropKey::from_string(&context.intern("__structuredCloneHooks"));
+        context.define_own(
+            &global,
+            key,
+            Property::data(Value::Object(registration), PropFlags::C_W_E),
         );
     }
     if let Some(start) = bindings_started {
@@ -2625,6 +2675,9 @@ fn serialization_error(error: adapter::CloneFailure) -> crate::JavaScriptSeriali
         adapter::CloneFailure::DataClone(message) => {
             crate::JavaScriptSerializationError::DataCloneError(message.into())
         }
+        adapter::CloneFailure::DataCloneMessage(message) => {
+            crate::JavaScriptSerializationError::DataCloneError(message)
+        }
         adapter::CloneFailure::Exception(value) => crate::JavaScriptSerializationError::Exception {
             // Keep the original engine value, including ArrayBuffer/host wrappers;
             // generic from_js may copy binary bytes and must not be used here.
@@ -2634,56 +2687,317 @@ fn serialization_error(error: adapter::CloneFailure) -> crate::JavaScriptSeriali
         },
     }
 }
+/// The wrapper `object` is in this realm: its namespace and object id.
+fn WrapperOf(state: &Rc<RefCell<State>>, object: &JsObject) -> Option<(Rc<RefCell<State>>, HostObjectId)> {
+    host_namespaces::WrapperOrigin(state, object).or_else(|| {
+        let id = state.borrow().wrapper_ids.get(&object.identity()).copied()?;
+        Some((state.clone(), id))
+    })
+}
+/// The WriteDOMObject / ReadDOMObject delegate of wrapper `id` of
+/// namespace `origin`: its object host's, or the global host's for the
+/// Window's own objects (the host ObjectHost picks).
+fn SerializerDelegate(
+    origin: &Rc<RefCell<State>>,
+    id: HostObjectId,
+) -> Option<Rc<dyn ScriptValueSerializerDelegate>> {
+    let host = host_namespaces::ObjectHost(origin, id);
+    let state = origin.borrow();
+    if Rc::ptr_eq(&host, &state.global_host) {
+        state.global_serializer.clone()
+    } else {
+        state.serializer.clone()
+    }
+}
+/// The realm's platform objects for one serialization or
+/// deserialization: V8ScriptValueSerializer::WriteHostObject ->
+/// WriteDOMObject and V8ScriptValueDeserializer::ReadHostObject ->
+/// ReadDOMObject through each wrapper's namespace delegate, and the
+/// bootstrap hooks (`ScriptCloneHook`) for the interfaces a bootstrap
+/// implements in script.
+struct RealmCloneHooks<'a> {
+    state: &'a Rc<RefCell<State>>,
+    for_storage: bool,
+    /// The transfer list's platform objects by identity, in order (their
+    /// index is the one WriteDOMObject writes).
+    transferred: &'a [(usize, usize)],
+    /// DeserializeOptions::message_ports.
+    message_ports: &'a [HostValue],
+}
+impl CloneHostHooks for RealmCloneHooks<'_> {
+    fn write_host_object(
+        &mut self,
+        ctx: &mut Context,
+        value: &Value,
+    ) -> Result<Option<Vec<u8>>, adapter::CloneFailure> {
+        let Value::Object(object) = value else {
+            return Ok(None);
+        };
+        if let Some((origin, id)) = WrapperOf(self.state, object) {
+            // V8ScriptValueSerializer::WriteHostObject
+            // (v8_script_value_serializer.cc:960-990).
+            let Some(delegate) = SerializerDelegate(&origin, id) else {
+                return Err(adapter::CloneFailure::DataClone("An object could not be cloned."));
+            };
+            let identity = object.identity();
+            let transfer_index = self
+                .transferred
+                .iter()
+                .position(|transferred| *transferred == identity)
+                .map(|index| index as u32);
+            let state = self.state;
+            let mut read = |value: &HostValue| -> Option<Vec<u8>> {
+                let value = to_js_value(ctx, state, value).ok()?;
+                ctx.read_typed_array(&value)
+            };
+            let mut writer = ScriptValueWriter::new(self.for_storage, &mut read);
+            return match delegate.WriteDOMObject(id, transfer_index, &mut writer) {
+                WriteDOMObjectResult::Written => Ok(Some(writer.Finish())),
+                WriteDOMObjectResult::NotSerializable(interface) => Err(
+                    adapter::CloneFailure::DataCloneMessage(format!(
+                        "{interface} object could not be cloned."
+                    )),
+                ),
+                WriteDOMObjectResult::Error(message) => {
+                    Err(adapter::CloneFailure::DataCloneMessage(message))
+                }
+            };
+        }
+        // A bootstrap-implemented platform object: its hook writes it when
+        // its prototype chain holds one of the hook's interface prototypes.
+        if !ctx.clone_is_object_or_error(value) {
+            return Ok(None);
+        }
+        let hooks = self.state.borrow().clone_hooks.clone();
+        if hooks.borrow().is_empty() {
+            return Ok(None);
+        }
+        let chain = ctx.clone_prototype_chain(value, 8);
+        let identities = chain
+            .iter()
+            .filter_map(|prototype| match prototype {
+                Value::Object(prototype) => Some(prototype.identity()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let write = hooks
+            .borrow()
+            .iter()
+            .find(|hook| {
+                hook.prototypes.iter().any(|prototype| {
+                    matches!(prototype, Value::Object(prototype) if identities.contains(&prototype.identity()))
+                })
+            })
+            .map(|hook| hook.write.clone());
+        let Some(write) = write else {
+            return Ok(None);
+        };
+        let payload = ctx.call(write, Value::Undefined, std::slice::from_ref(value))?;
+        if matches!(payload, Value::Undefined) {
+            return Ok(None);
+        }
+        ctx.array_buffer_copy(&payload)
+            .or_else(|| ctx.read_typed_array(&payload))
+            .filter(|bytes| !bytes.is_empty())
+            .map(Some)
+            .ok_or(adapter::CloneFailure::DataClone("An object could not be cloned."))
+    }
+    fn read_host_object(
+        &mut self,
+        ctx: &mut Context,
+        payload: &[u8],
+    ) -> Result<Value, adapter::CloneFailure> {
+        // V8ScriptValueDeserializer::ReadHostObject's failure
+        // (v8_script_value_deserializer.cc:986-987).
+        let unable = || adapter::CloneFailure::DataClone("Unable to deserialize cloned data.");
+        let (&tag, body) = payload.split_first().ok_or_else(unable)?;
+        let state = host_namespaces::Active(self.state);
+        let delegate = state.borrow().serializer.clone();
+        if let Some(delegate) = delegate {
+            let mut reader = ScriptValueReader::new(body, self.message_ports);
+            if let Some(value) = delegate.ReadDOMObject(tag, &mut reader) {
+                return to_js(ctx, &state, &value).map_err(adapter::CloneFailure::from);
+            }
+        }
+        let read = state
+            .borrow()
+            .clone_hooks
+            .borrow()
+            .iter()
+            .find(|hook| hook.tags.contains(&tag))
+            .map(|hook| hook.read.clone());
+        let Some(read) = read else {
+            return Err(unable());
+        };
+        let bytes = ctx.new_typed_array_copy("Uint8Array", body)?;
+        let value = ctx.call(read, Value::Undefined, &[Value::number(tag as f64), bytes])?;
+        if matches!(value, Value::Object(_)) {
+            Ok(value)
+        } else {
+            Err(unable())
+        }
+    }
+}
+/// `__structuredCloneHooks(write, read, tags, ...prototypes)`: a
+/// bootstrap registers the serialization hooks of the platform objects it
+/// implements in script (`ScriptCloneHook`) with its realm.
+struct CloneHookRegistration {
+    state: std::rc::Weak<RefCell<State>>,
+}
+impl HostCallable for CloneHookRegistration {
+    fn call(
+        &self,
+        context: &mut Context,
+        _: &Value,
+        arguments: &[Value],
+        _: &[Value],
+        _: &Value,
+    ) -> JsResult<Value> {
+        let Some(state) = self.state.upgrade() else {
+            return Err(context.type_error("structured clone hooks context was destroyed"));
+        };
+        let write = arguments.first().cloned().unwrap_or(Value::Undefined);
+        let read = arguments.get(1).cloned().unwrap_or(Value::Undefined);
+        if !context.is_callable(&write) || !context.is_callable(&read) {
+            return Err(context.type_error("structured clone hooks require write and read functions"));
+        }
+        let tags = match arguments.get(2) {
+            Some(Value::Str(tags)) => tags.to_string_lossy().into_bytes(),
+            _ => return Err(context.type_error("structured clone hooks require their tags")),
+        };
+        let prototypes = arguments
+            .iter()
+            .skip(3)
+            .filter(|prototype| matches!(prototype, Value::Object(_)))
+            .cloned()
+            .collect();
+        let hooks = state.borrow().clone_hooks.clone();
+        hooks.borrow_mut().push(ScriptCloneHook {
+            prototypes,
+            tags,
+            write,
+            read,
+        });
+        Ok(Value::Undefined)
+    }
+}
+fn serialize_value(
+    ctx: &mut Context,
+    state: &Rc<RefCell<State>>,
+    value: &HostValue,
+    for_storage: bool,
+) -> Result<crate::SerializedScriptValue, crate::JavaScriptSerializationError> {
+    let _roots =
+        SynchronizeHostGraph(ctx, state).map_err(|value| serialization_error(value.into()))?;
+    let value =
+        to_js_value(ctx, state, value).map_err(|value| serialization_error(value.into()))?;
+    let mut hooks = RealmCloneHooks {
+        state,
+        for_storage,
+        transferred: &[],
+        message_ports: &[],
+    };
+    ctx.serialize_for_storage(&value, &mut hooks)
+        .map_err(serialization_error)
+}
 fn serialize_for_storage(
     ctx: &mut Context,
     state: &Rc<RefCell<State>>,
     value: &HostValue,
 ) -> Result<crate::SerializedScriptValue, crate::JavaScriptSerializationError> {
-    let _roots =
-        SynchronizeHostGraph(ctx, state).map_err(|value| serialization_error(value.into()))?;
-    let value =
-        to_js_value(ctx, state, value).map_err(|value| serialization_error(value.into()))?;
-    ctx.serialize_for_storage(&value)
-        .map_err(serialization_error)
+    serialize_value(ctx, state, value, true)
 }
-/// SerializedScriptValue::Create(value, transferables) for the transfer
-/// list's ArrayBuffers (serialized_script_value.cc ExtractTransferables,
-/// Serialize, TransferArrayBufferContents). The storage carries each
-/// transferred buffer's bytes as its contents; the source buffers are
-/// detached only once serialization succeeded.
+/// SerializedScriptValue::Create(value, transferables)
+/// (serialized_script_value.cc ExtractTransferables, Serialize,
+/// TransferArrayBufferContents; V8ScriptValueSerializer::
+/// ExtractTransferable and FinalizeTransfer). The transfer list's platform
+/// objects go to their namespace delegate's ExtractTransferable and are
+/// written by index; the ArrayBuffers' bytes travel as their contents. The
+/// source buffers are detached, and the platform objects' transfer
+/// finalized, only once serialization succeeded.
 fn serialize_with_transfer(
     ctx: &mut Context,
     state: &Rc<RefCell<State>>,
     value: &HostValue,
-    buffers: &[HostValue],
+    transferables: &[HostValue],
 ) -> Result<crate::SerializedScriptValue, crate::JavaScriptSerializationError> {
     let _roots =
         SynchronizeHostGraph(ctx, state).map_err(|value| serialization_error(value.into()))?;
-    let mut transfer = Vec::with_capacity(buffers.len());
-    for buffer in buffers {
-        transfer.push(
-            to_js_value(ctx, state, buffer).map_err(|value| serialization_error(value.into()))?,
-        );
+    let mut buffers = Vec::with_capacity(transferables.len());
+    let mut platform: Vec<((usize, usize), Rc<dyn ScriptValueSerializerDelegate>, HostObjectId)> =
+        Vec::new();
+    for (index, item) in transferables.iter().enumerate() {
+        let item =
+            to_js_value(ctx, state, item).map_err(|value| serialization_error(value.into()))?;
+        let wrapper = match &item {
+            Value::Object(object) => {
+                WrapperOf(state, object).map(|origin| (object.identity(), origin))
+            }
+            _ => None,
+        };
+        let Some((identity, (origin, id))) = wrapper else {
+            buffers.push(item);
+            continue;
+        };
+        let not_transferable = || {
+            crate::JavaScriptSerializationError::DataCloneError(format!(
+                "Value at index {index} does not have a transferable type."
+            ))
+        };
+        let Some(delegate) = SerializerDelegate(&origin, id) else {
+            return Err(not_transferable());
+        };
+        match delegate.ExtractTransferable(id, index) {
+            ExtractTransferableResult::NotTransferable => return Err(not_transferable()),
+            ExtractTransferableResult::Error(message) => {
+                return Err(crate::JavaScriptSerializationError::DataCloneError(message))
+            }
+            ExtractTransferableResult::Transferable(interface) => {
+                if platform.iter().any(|(earlier, ..)| *earlier == identity) {
+                    return Err(crate::JavaScriptSerializationError::DataCloneError(format!(
+                        "{interface} at index {index} is a duplicate of an earlier {interface}."
+                    )));
+                }
+                platform.push((identity, delegate, id));
+            }
+        }
     }
-    ctx.validate_transfer_buffers(&transfer)
+    ctx.validate_transfer_buffers(&buffers)
         .map_err(serialization_error)?;
     let value =
         to_js_value(ctx, state, value).map_err(|value| serialization_error(value.into()))?;
+    let transferred = platform.iter().map(|(identity, ..)| *identity).collect::<Vec<_>>();
+    let mut hooks = RealmCloneHooks {
+        state,
+        for_storage: false,
+        transferred: &transferred,
+        message_ports: &[],
+    };
     let storage = ctx
-        .serialize_for_storage(&value)
+        .serialize_for_storage(&value, &mut hooks)
         .map_err(serialization_error)?;
-    ctx.detach_transferred_buffers(&transfer);
+    ctx.detach_transferred_buffers(&buffers);
+    for (_, delegate, id) in &platform {
+        delegate.FinalizeTransfer(&[*id]);
+    }
     Ok(storage)
 }
 fn deserialize_storage(
     ctx: &mut Context,
     state: &Rc<RefCell<State>>,
     storage: &crate::SerializedScriptValue,
+    message_ports: &[HostValue],
 ) -> Result<HostValue, crate::JavaScriptSerializationError> {
     let _roots =
         SynchronizeHostGraph(ctx, state).map_err(|value| serialization_error(value.into()))?;
+    let mut hooks = RealmCloneHooks {
+        state,
+        for_storage: false,
+        transferred: &[],
+        message_ports,
+    };
     let value = ctx
-        .deserialize_storage(storage)
+        .deserialize_storage(storage, &mut hooks)
         .map_err(serialization_error)?;
     Ok(HostValue::JavaScriptValue(JavaScriptValue::new_traced(
         value,
@@ -2691,8 +3005,8 @@ fn deserialize_storage(
 }
 
 fn clone_value(ctx: &mut Context, state: &Rc<RefCell<State>>, value: &HostValue) -> HostResult {
-    let answer = serialize_for_storage(ctx, state, value)
-        .and_then(|storage| deserialize_storage(ctx, state, &storage));
+    let answer = serialize_value(ctx, state, value, false)
+        .and_then(|storage| deserialize_storage(ctx, state, &storage, &[]));
     match answer {
         Ok(value) => HostResult {
             value,
@@ -3918,7 +4232,14 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
         &mut self,
         value: &crate::SerializedScriptValue,
     ) -> Result<HostValue, crate::JavaScriptSerializationError> {
-        deserialize_storage(self.context, self.state, value)
+        deserialize_storage(self.context, self.state, value, &[])
+    }
+    fn DeserializeWithMessagePorts(
+        &mut self,
+        value: &crate::SerializedScriptValue,
+        message_ports: &[HostValue],
+    ) -> Result<HostValue, crate::JavaScriptSerializationError> {
+        deserialize_storage(self.context, self.state, value, message_ports)
     }
     fn Clone(&mut self, value: &HostValue) -> HostResult {
         clone_value(self.context, self.state, value)

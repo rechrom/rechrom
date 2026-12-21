@@ -12,8 +12,11 @@
 //! (Disentangle), which travels with the message and is entangled with a
 //! new port of the receiving Window (MessagePort::EntanglePorts, the
 //! MessageEvent's ports); transferred ArrayBuffers are detached and their
-//! contents travel in the serialized value. A port referenced inside the
-//! message value itself is not supported by the serializer. A port that
+//! contents travel in the serialized value. A transferred port the message
+//! value itself holds is written by its index among the transferred ports
+//! (kMessagePortTag) and read back as the MessageEvent's port of that index
+//! (DeserializeOptions::message_ports); a dedicated worker's realm does not
+//! read it yet (its message fails to deserialize). A port that
 //! moves to a dedicated worker leaves its pipe end bridged ([`PortBridge`])
 //! to a cross-thread pipe (`workers::port_bridge`).
 //!
@@ -407,7 +410,8 @@ pub fn SerializeMessageByMove(
     port_of: &dyn Fn(&HostValue) -> Option<Rc<MessagePort>>,
 ) -> IDLResult<(Rc<dyn SerializedScriptValue>, Vec<Rc<MessagePort>>)> {
     let mut ports: Vec<Rc<MessagePort>> = Vec::new();
-    let mut buffers = Vec::new();
+    let mut port_values = Vec::new();
+    let mut others = Vec::new();
     for (index, item) in transfer.into_iter().enumerate() {
         if let Some(port) = port_of(&item) {
             if ports.iter().any(|earlier| Rc::ptr_eq(earlier, &port)) {
@@ -417,12 +421,19 @@ pub fn SerializeMessageByMove(
                 ));
             }
             ports.push(port);
+            port_values.push(value(item));
         } else {
-            buffers.push(value(item));
+            others.push(value(item));
         }
     }
+    // The ports lead the platform transferables, so a MessagePort the
+    // value holds is written with its index among `ports`
+    // (V8ScriptValueSerializer::WriteDOMObject's kMessagePortTag, the
+    // receiver's MessageEvent.ports); ImageBitmaps and the ArrayBuffers
+    // follow.
+    let transferables = port_values.into_iter().chain(others).collect::<Vec<_>>();
     let serialized = invocation
-        .SerializeWithTransfer(&value(message), &buffers)
+        .SerializeWithTransfer(&value(message), &transferables)
         .map_err(|error| {
             IDLException::Script(ScriptException {
                 thrown: Some(host(&error)),

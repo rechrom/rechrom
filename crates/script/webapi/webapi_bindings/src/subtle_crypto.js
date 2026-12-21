@@ -409,6 +409,136 @@
     }
   }
 
+  // ---- structured serialization (V8ScriptValueSerializerForModules::
+  // WriteCryptoKey / V8ScriptValueDeserializerForModules::ReadCryptoKey,
+  // bindings/modules/v8/serialization): kCryptoKeyTag ('K'), then the key's
+  // type, extractability, usages, algorithm and key data, in the payload
+  // layout of `javascript::serialized_script_value::script_value_serializer`
+  // (fixed-width little-endian fields, UTF-8 strings with their length) ----
+  const registerCloneHooks = global.__structuredCloneHooks;
+  if (typeof registerCloneHooks === 'function') {
+    const DataViewClass = DataView;
+    const Uint8ArrayClass = Uint8Array;
+    const fromCharCode = String.fromCharCode;
+    const binaryUTF8 = (text) => unescape(encodeURIComponent(text));
+    const cloneWriter = (tag) => {
+      const parts = [];
+      let small = [tag.charCodeAt(0)];
+      const flush = () => {
+        if (small.length) parts.push(Uint8ArrayClass.from(small));
+        small = [];
+      };
+      const uint32 = (value) => {
+        const v = value >>> 0;
+        small.push(v & 255, (v >>> 8) & 255, (v >>> 16) & 255, v >>> 24);
+      };
+      const uint64 = (value) => {
+        uint32(value % 4294967296);
+        uint32(Math.floor(value / 4294967296));
+      };
+      return {
+        uint32,
+        string(text) {
+          const bytes = binaryUTF8(String(text));
+          uint32(bytes.length);
+          for (let index = 0; index < bytes.length; index++) small.push(bytes.charCodeAt(index));
+        },
+        raw(bytes) {
+          uint64(bytes.byteLength);
+          flush();
+          parts.push(bytes);
+        },
+        finish() {
+          flush();
+          let total = 0;
+          for (const part of parts) total += part.byteLength;
+          const out = new Uint8ArrayClass(total);
+          let offset = 0;
+          for (const part of parts) {
+            out.set(part, offset);
+            offset += part.byteLength;
+          }
+          return out;
+        },
+      };
+    };
+    const cloneReader = (bytes) => {
+      let offset = 0;
+      const view = new DataViewClass(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      const need = (count) => {
+        if (offset + count > bytes.byteLength) {
+          throw new DOMExceptionClass('Unable to deserialize cloned data.', 'DataCloneError');
+        }
+      };
+      const uint32 = () => {
+        need(4);
+        const value = view.getUint32(offset, true);
+        offset += 4;
+        return value;
+      };
+      const uint64 = () => {
+        const low = uint32();
+        return uint32() * 4294967296 + low;
+      };
+      return {
+        uint32,
+        string() {
+          const count = uint32();
+          need(count);
+          let text = '';
+          for (let index = 0; index < count; index++) text += fromCharCode(bytes[offset + index]);
+          offset += count;
+          return decodeURIComponent(escape(text));
+        },
+        raw() {
+          const count = uint64();
+          need(count);
+          const out = bytes.slice(offset, offset + count);
+          offset += count;
+          return out;
+        },
+      };
+    };
+    registerCloneHooks((object) => {
+      const state = keyState.get(object);
+      if (!state) return undefined;
+      const algorithm = state.algorithm;
+      const writer = cloneWriter('K');
+      writer.string(state.type);
+      writer.uint32(state.extractable ? 1 : 0);
+      writer.string(state.usages.join(','));
+      writer.string(algorithm.name);
+      writer.uint32(algorithm.length === undefined ? 0xFFFFFFFF : algorithm.length);
+      writer.string(algorithm.hash === undefined ? '' : algorithm.hash);
+      writer.uint32(algorithm.modulusLength === undefined ? 0 : algorithm.modulusLength);
+      writer.raw(algorithm.publicExponent === undefined
+        ? new Uint8ArrayClass(0) : new Uint8ArrayClass(copyBuffer(algorithm.publicExponent)));
+      writer.string(algorithm.namedCurve === undefined ? '' : algorithm.namedCurve);
+      writer.raw(new Uint8ArrayClass(copyBuffer(state.material)));
+      return writer.finish();
+    }, (tag, bytes) => {
+      const reader = cloneReader(bytes);
+      const type = reader.string();
+      const extractable = reader.uint32() !== 0;
+      const usages = reader.string();
+      const algorithm = { name: reader.string() };
+      const length = reader.uint32();
+      if (length !== 0xFFFFFFFF) algorithm.length = length;
+      const hash = reader.string();
+      if (hash) algorithm.hash = hash;
+      const modulusLength = reader.uint32();
+      const publicExponent = reader.raw();
+      if (modulusLength) {
+        algorithm.modulusLength = modulusLength;
+        algorithm.publicExponent = publicExponent.buffer;
+      }
+      const namedCurve = reader.string();
+      if (namedCurve) algorithm.namedCurve = namedCurve;
+      const material = reader.raw().buffer;
+      return createKey(type, extractable, algorithm, usages ? usages.split(',') : [], material);
+    }, 'K', CryptoKey.prototype);
+  }
+
   // ---- the operations ----
   // CryptoKey::CanBeUsedForAlgorithm.
   const checkKey = (state, normalized, usage) => {

@@ -824,6 +824,16 @@ pub trait JavaScriptHostBindings {
     fn NativeObjectOwnerIdentity(&self) -> Option<HostObjectOwnerIdentity> {
         None
     }
+    /// The WriteDOMObject / ReadDOMObject delegate of this namespace's
+    /// wrappers (Blink's V8ScriptValueSerializer over the ScriptWrappable).
+    /// Asked once when the namespace's host is bound; serialization never
+    /// borrows the bindings themselves.
+    fn ScriptValueSerializerDelegate(
+        &self,
+    ) -> Option<Rc<dyn crate::serialized_script_value::script_value_serializer::ScriptValueSerializerDelegate>>
+    {
+        None
+    }
     /// The native Document owner whose node ids these bindings' object ids
     /// name, as opaque identity (the engine never interprets it). A host
     /// receiving another namespace's wrapper reads it to reach that node in
@@ -1248,6 +1258,11 @@ pub trait JavaScriptHostRuntime {
     /// ArrayBuffers, must be distinct, non-shared and not detached (else a
     /// DataCloneError before anything is serialized); after `value`
     /// serialized, each is detached and its contents travel with the value.
+    /// A platform object in `buffers` is a transferable its namespace's
+    /// ScriptValueSerializerDelegate extracts (ExtractTransferable: a
+    /// MessagePort, an ImageBitmap, an OffscreenCanvas); its index among
+    /// them is the index WriteDOMObject writes, and the delegate finalizes
+    /// its transfer once the value serialized.
     fn SerializeWithTransfer(
         &mut self,
         value: &HostValue,
@@ -1265,6 +1280,17 @@ pub trait JavaScriptHostRuntime {
         &mut self,
         value: &crate::SerializedScriptValue,
     ) -> Result<HostValue, crate::JavaScriptSerializationError>;
+    /// SerializedScriptValue::Deserialize with DeserializeOptions::
+    /// message_ports (MessageEvent::data, message_event.cc:329-407): a
+    /// MessagePort serialized inside the value (kMessagePortTag) is the
+    /// entry of `message_ports` at its index.
+    fn DeserializeWithMessagePorts(
+        &mut self,
+        value: &crate::SerializedScriptValue,
+        _message_ports: &[HostValue],
+    ) -> Result<HostValue, crate::JavaScriptSerializationError> {
+        self.Deserialize(value)
+    }
     fn Clone(&mut self, value: &HostValue) -> HostResult;
     fn EnqueueMicrotask(&mut self, callback: &JavaScriptFunction) -> HostResult;
     /// The element type name ("Uint8Array", ...) and byte length of a

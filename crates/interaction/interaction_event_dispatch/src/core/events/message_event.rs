@@ -143,7 +143,9 @@ impl MessageEvent {
                 {
                     return Ok(value.clone());
                 }
-                let value = invocation.Deserialize(serialized)?;
+                // SerializedScriptValue::DeserializeOptions options;
+                // options.message_ports = ports_.
+                let value = invocation.DeserializeWithMessagePorts(serialized, &self.ports)?;
                 self.deserialized.borrow_mut().push((world, value.clone()));
                 Ok(value)
             }

@@ -213,8 +213,26 @@ impl<S: WindowFetchStore> WorkerBinding<'_, S> {
         let worker = self.Native()?;
         let store = self.store;
         let mut ports: Vec<Rc<MessagePort>> = Vec::new();
+        let mut port_values = Vec::new();
         let mut buffers = Vec::with_capacity(transfer.len());
         for (index, item) in transfer.into_iter().enumerate() {
+            // Rechrom's OffscreenCanvas and ImageBitmap live on the Window's
+            // thread only (the worker realm has no canvas engine and no
+            // ImageBitmap interface): they cannot move to a worker, and
+            // must not be neutered for a message the worker cannot read.
+            let canvas_interface = match &item {
+                HostValue::Object(object) => store
+                    .ScriptObject(object.id)
+                    .map(|native| native.ScriptInterfaceName())
+                    .filter(|interface| matches!(*interface, "OffscreenCanvas" | "ImageBitmap")),
+                _ => None,
+            };
+            if let Some(interface) = canvas_interface {
+                return Err(IDLException::DOM(
+                    "DataCloneError",
+                    format!("{interface} at index {index} could not be transferred to a worker."),
+                ));
+            }
             let port = match &item {
                 HostValue::Object(object) => store.ScriptObject(object.id).and_then(|native| {
                     let native: Rc<dyn Any> = native;
@@ -234,13 +252,17 @@ impl<S: WindowFetchStore> WorkerBinding<'_, S> {
                         ));
                     }
                     ports.push(port);
+                    port_values.push(item);
                 }
                 None => buffers.push(item),
             }
         }
+        // The ports lead the platform transferables (a port the value
+        // holds is written by its index among them, kMessagePortTag).
+        let transferables = port_values.into_iter().chain(buffers).collect::<Vec<_>>();
         let serialized = self
             .runtime
-            .SerializeWithTransfer(&message, &buffers)
+            .SerializeWithTransfer(&message, &transferables)
             .map_err(|error| match error {
                 javascript::JavaScriptSerializationError::DataCloneError(message) => {
                     IDLException::DOM("DataCloneError", message)

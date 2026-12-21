@@ -3754,7 +3754,7 @@ mod tests {
 }
 
 mod clone;
-pub(in crate::quickjs_javascript_runtime) use clone::CloneFailure;
+pub(in crate::quickjs_javascript_runtime) use clone::{CloneFailure, CloneHostHooks};
 
 /// quickjs.c's JSTypedArrayEnum order (JS_TYPED_ARRAY_UINT8C ..
 /// JS_TYPED_ARRAY_FLOAT64), which is also its typed array class order.

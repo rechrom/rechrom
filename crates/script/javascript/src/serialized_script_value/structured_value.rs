@@ -38,6 +38,11 @@ pub(crate) mod wire {
     pub(crate) const C_VIEW: u8 = 23;
     pub(crate) const C_REGEXP: u8 = 24;
     pub(crate) const C_ERROR: u8 = 25;
+    /// A platform object (V8 ValueSerializer's host object): its id, then
+    /// its payload's length and the payload Blink's V8ScriptValueSerializer::
+    /// WriteDOMObject writes, beginning with its SerializationTag
+    /// (`script_value_serializer`).
+    pub(crate) const C_HOST: u8 = 26;
 }
 use wire::*;
 
@@ -99,6 +104,10 @@ pub enum StructuredObject {
         stack: Option<Vec<u16>>,
         cause: Option<Box<StructuredValue>>,
     },
+    /// A platform object's payload (its SerializationTag first), opaque
+    /// without the realm that reads it (V8ScriptValueDeserializer::
+    /// ReadDOMObject).
+    HostObject(Vec<u8>),
 }
 
 /// The id an object inserted into a parsed tree carries before
@@ -270,7 +279,7 @@ impl<'a> Reader<'a> {
             C_STRING => return Some(StructuredValue::String(self.String()?)),
             C_BIGINT => return Some(StructuredValue::BigInt(self.String()?)),
             C_REFERENCE => return Some(StructuredValue::Reference(self.U32()?)),
-            C_OBJECT..=C_ERROR => {}
+            C_OBJECT..=C_HOST => {}
             _ => return None,
         }
         let id = self.U32()?;
@@ -341,6 +350,10 @@ impl<'a> Reader<'a> {
                     stack,
                     cause,
                 }
+            }
+            C_HOST => {
+                let length = self.U32()?;
+                StructuredObject::HostObject(self.Take(length as usize)?.to_vec())
             }
             _ => return None,
         };
@@ -421,6 +434,7 @@ impl Writer {
                     StructuredObject::View { .. } => C_VIEW,
                     StructuredObject::RegExp { .. } => C_REGEXP,
                     StructuredObject::Error { .. } => C_ERROR,
+                    StructuredObject::HostObject(_) => C_HOST,
                 };
                 self.Byte(tag);
                 self.U32(id);
@@ -483,6 +497,10 @@ impl Writer {
                         if let Some(cause) = cause {
                             self.Value(cause);
                         }
+                    }
+                    StructuredObject::HostObject(payload) => {
+                        self.U32(payload.len() as u32);
+                        self.bytes.extend_from_slice(payload);
                     }
                 }
             }
