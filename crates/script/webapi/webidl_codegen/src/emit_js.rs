@@ -900,7 +900,10 @@ impl Emitter<'_> {
             let member_ext: Vec<ExtAttr> = member.ty.ext.iter().chain(member.ext.iter()).cloned().collect();
             if tail_members.contains(name) {
                 let converter = self.StructuredJS(&member.ty.ty, &member_ext, &member_prefix, site);
-                let tagged = format!("{c}_t");
+                // One tail buffer per sequence member: a dictionary may hold
+                // several (TouchEventInit's touches / targetTouches /
+                // changedTouches), each a distinct const in one scope.
+                let tagged = format!("{c}_t{index}");
                 let _ = writeln!(
                     out,
                     "    const {tagged} = [];\n    if ({raw} !== undefined) ({converter})({raw}, {tagged});\n    const {slot} = {raw} === undefined ? undefined : true;"
