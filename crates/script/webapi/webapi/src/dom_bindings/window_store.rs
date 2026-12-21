@@ -98,7 +98,8 @@ impl WrapperHooks<dyn ScriptNativeObject> for Hooks {
             self.2.borrow_mut().insert(id, target);
         }
         // [ActiveScriptWrappable]: the graph asks this object
-        // HasPendingActivity at each synchronization.
+        // HasPendingActivity at the next synchronization, and again after
+        // each PendingActivityMayHaveChanged.
         if object.IsActiveScriptWrappable() {
             if let Some(graph) = self.1.upgrade() {
                 graph.RegisterActiveScriptWrappable(id);

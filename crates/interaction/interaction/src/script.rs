@@ -6,9 +6,9 @@
 //! Each item is listed by name; this topic never re-exports a whole crate.
 
 pub use interaction_event_dispatch::bindings::script_invocation::{
-    NativeMicrotask, PromiseReaction, ScriptExceptionMessage, ScriptInvocation, ScriptNativeObject,
-    ScriptPromise, ScriptPromiseCapability, ScriptSourceLocation, ScriptValue,
-    SerializedScriptValue, Value,
+    NativeMicrotask, PendingActivityEpoch, PendingActivityMayHaveChanged, PromiseReaction,
+    ScriptExceptionMessage, ScriptInvocation, ScriptNativeObject, ScriptPromise,
+    ScriptPromiseCapability, ScriptSourceLocation, ScriptValue, SerializedScriptValue, Value,
 };
 // bindings/core/v8/js_based_event_listener.h: its free `Invoke` is named
 // through the module (one Blink file).

@@ -818,8 +818,11 @@ pub enum HostObjectTraceChange {
 pub trait HostObjectTraceSource {
     fn TakeChanges(&self) -> Vec<HostObjectTraceChange>;
     /// Conservative dirty bit: false only when TakeChanges would return no
-    /// change. Lets the backend skip the per-call ownership drain; Blink's
-    /// wrapper tracing has no per-binding-call synchronization step.
+    /// change. The backend probes it at every synchronization (after each
+    /// host call, before each host-supplied callback or job) and skips the
+    /// drain, its span and its allocations when every source and released
+    /// queue is clean, so it must be cheap and allocation-free; Blink's
+    /// wrapper tracing has no per-binding-call synchronization step at all.
     fn HasChanges(&self) -> bool {
         true
     }

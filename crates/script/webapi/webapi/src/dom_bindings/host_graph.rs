@@ -15,6 +15,12 @@ const OWNER_DOCUMENT: u64 = u64::MAX - 6;
 /// The root reason of an [ActiveScriptWrappable] wrapper while its native
 /// object HasPendingActivity (ScriptNativeObject::HasPendingActivity).
 const ACTIVE_SCRIPT_WRAPPABLE_ROOT: u64 = 14;
+/// Synchronizations after which the registered [ActiveScriptWrappable]s are
+/// asked again although no input moved the pending-activity epoch: a rooted
+/// wrapper whose activity ended (a request completed, a worker exited, the
+/// context was destroyed) becomes collectable within this many host calls,
+/// as Blink's would at its next GC.
+const ACTIVE_SCRIPT_WRAPPABLE_REPOLL_INTERVAL: u32 = 256;
 pub(super) type LiveCollectionIds =
     HashMap<HostObjectId, HashMap<String, HashMap<String, HostObjectId>>>;
 pub(super) struct DOMHostGraph {
@@ -37,8 +43,15 @@ pub(super) struct DOMHostGraph {
     listener_roots: RefCell<HashMap<HostObjectId, usize>>,
     /// The Window store's [ActiveScriptWrappable] objects by wrapper id, each
     /// with whether its wrapper is currently rooted for pending activity
-    /// (Blink's ActiveScriptWrappableManager, asked at each graph sync).
+    /// (Blink's ActiveScriptWrappableManager).
     active_wrappables: RefCell<HashMap<HostObjectId, bool>>,
+    /// When the registry was last asked: the pending-activity epoch
+    /// (interaction::script::PendingActivityEpoch) it saw, whether an object
+    /// registered since, and the synchronizations since (the periodic
+    /// re-poll, [ACTIVE_SCRIPT_WRAPPABLE_REPOLL_INTERVAL]).
+    active_wrappables_epoch: Cell<u64>,
+    active_wrappables_registered: Cell<bool>,
+    syncs_since_active_poll: Cell<u32>,
     pub(super) window_store: std::cell::OnceCell<Rc<super::window_store::WindowWrapperStore>>,
 }
 impl DOMHostGraph {
@@ -65,6 +78,9 @@ impl DOMHostGraph {
             reaction_roots: Default::default(),
             listener_roots: Default::default(),
             active_wrappables: Default::default(),
+            active_wrappables_epoch: Cell::new(interaction::script::PendingActivityEpoch()),
+            active_wrappables_registered: Cell::new(false),
+            syncs_since_active_poll: Cell::new(0),
             window_store: Default::default(),
         }
     }
@@ -77,10 +93,12 @@ impl DOMHostGraph {
     }
     /// ActiveScriptWrappableBase::ActiveScriptWrappableBase: the store bound
     /// an [ActiveScriptWrappable] native object at wrapper `id`; from now on
-    /// each synchronization asks it HasPendingActivity.
+    /// the registry's poll asks it HasPendingActivity, first at the next
+    /// synchronization (a Worker is active from construction).
     pub(super) fn RegisterActiveScriptWrappable(&self, id: HostObjectId) {
         if id != WINDOW {
             self.active_wrappables.borrow_mut().entry(id).or_insert(false);
+            self.active_wrappables_registered.set(true);
         }
     }
     /// ScriptWrappable::HasPendingActivity of wrapper `id`, gated on its
@@ -91,24 +109,41 @@ impl DOMHostGraph {
         let object = store.BoundNativeObject(id)?;
         Some(!store.ExecutionContextDestroyed() && object.HasPendingActivity())
     }
-    /// Whether some registered wrapper's pending activity differs from its
-    /// published root (mirrors UpdateActiveScriptWrappableRoots).
-    fn ActiveScriptWrappableRootsChanged(&self) -> bool {
+    /// Whether the registry must be asked again before QuickJS can next
+    /// collect: an object registered, an input of some HasPendingActivity
+    /// changed (interaction::script::PendingActivityMayHaveChanged), or the
+    /// periodic re-poll is due. Otherwise every answer is the one already
+    /// published, and a synchronization asks no object (Blink asks only at
+    /// GC; see PendingActivityMayHaveChanged).
+    fn ActiveScriptWrappablePollDue(&self) -> bool {
         let Ok(active) = self.active_wrappables.try_borrow() else {
             return false;
         };
-        active
-            .iter()
-            .any(|(&id, &rooted)| self.PendingActivity(id).unwrap_or(false) != rooted)
+        if active.is_empty() {
+            return false;
+        }
+        self.active_wrappables_registered.get()
+            || self.active_wrappables_epoch.get() != interaction::script::PendingActivityEpoch()
+            || self.syncs_since_active_poll.get() >= ACTIVE_SCRIPT_WRAPPABLE_REPOLL_INTERVAL
     }
     /// The marking step of ActiveScriptWrappableManager: a wrapper whose
     /// object HasPendingActivity is a root, and stops being one (so it is
     /// collectable again, with its listeners) once the activity ends. A
-    /// wrapper the store no longer binds leaves the registry.
+    /// wrapper the store no longer binds leaves the registry. Runs only when
+    /// [Self::ActiveScriptWrappablePollDue].
     fn UpdateActiveScriptWrappableRoots(&self) {
+        if !self.ActiveScriptWrappablePollDue() {
+            return;
+        }
         let Ok(mut active) = self.active_wrappables.try_borrow_mut() else {
             return;
         };
+        // HasPendingActivity runs no script and registers nothing, so the
+        // epoch read before the poll is the one its answers reflect.
+        self.active_wrappables_epoch
+            .set(interaction::script::PendingActivityEpoch());
+        self.active_wrappables_registered.set(false);
+        self.syncs_since_active_poll.set(0);
         let mut pending = self.pending.borrow_mut();
         active.retain(|&id, rooted| {
             let activity = self.PendingActivity(id);
@@ -312,8 +347,12 @@ impl webapi_dom::mutation_observers::HostObjectRooting for DOMHostGraph {
     }
 }
 impl HostObjectTraceSource for DOMHostGraph {
-    // Mirrors every producer drained by TakeChanges, without allocating.
+    // Mirrors every producer drained by TakeChanges, without allocating and
+    // without asking any ActiveScriptWrappable (only whether a poll is due).
+    // Called at every synchronization, so it is the clean sync's whole cost.
     fn HasChanges(&self) -> bool {
+        self.syncs_since_active_poll
+            .set(self.syncs_since_active_poll.get().saturating_add(1));
         if !self.retire.borrow().is_empty()
             || !self.pending.borrow().is_empty()
             || !self.reaction_roots.borrow().is_empty()
@@ -339,7 +378,7 @@ impl HostObjectTraceSource for DOMHostGraph {
         {
             return true;
         }
-        if self.ActiveScriptWrappableRootsChanged() {
+        if self.ActiveScriptWrappablePollDue() {
             return true;
         }
         // TakeChanges borrows the events mutably; a held borrow is reported
@@ -355,25 +394,32 @@ impl HostObjectTraceSource for DOMHostGraph {
         // once per arena; its stream moves with the document while parsing.
         if let Ok(mut owner) = self.document.try_borrow_mut() {
             let document = owner.GetDocumentMut();
-            for (owner, target) in document.ElementInternalsAnchorReferences() {
-                self.pending.borrow_mut().push(C::Reference {
-                    owner,
-                    slot: u64::MAX - 7,
-                    target,
-                });
+            if document.HasElementInternalsAnchorReferences() {
+                for (owner, target) in document.ElementInternalsAnchorReferences() {
+                    self.pending.borrow_mut().push(C::Reference {
+                        owner,
+                        slot: u64::MAX - 7,
+                        target,
+                    });
+                }
             }
-            let pending = document
-                .PendingCustomElementReferenceRoots()
-                .into_iter()
-                .collect::<std::collections::HashSet<_>>();
+            // Both sides empty (no custom element reaction queued now or at
+            // the last drain): nothing to diff, and nothing to allocate.
             let mut roots = self.reaction_roots.borrow_mut();
-            for &id in roots.difference(&pending) {
-                self.SetRoot(id, 4, false);
+            if !roots.is_empty() || document.HasPendingCustomElementReferenceRoots() {
+                let pending = document
+                    .PendingCustomElementReferenceRoots()
+                    .into_iter()
+                    .collect::<std::collections::HashSet<_>>();
+                for &id in roots.difference(&pending) {
+                    self.SetRoot(id, 4, false);
+                }
+                for &id in pending.difference(&roots) {
+                    self.SetRoot(id, 4, true);
+                }
+                *roots = pending;
             }
-            for &id in pending.difference(&roots) {
-                self.SetRoot(id, 4, true);
-            }
-            *roots = pending;
+            drop(roots);
             let key = document.RootHandle();
             if !self.streams.borrow().contains_key(&key) {
                 let stream = document.SubscribeNodeReferences();

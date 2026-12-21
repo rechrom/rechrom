@@ -415,6 +415,9 @@ impl EventTarget {
             &mut registered,
         );
         if added {
+            // A listener can start an [ActiveScriptWrappable]'s pending
+            // activity (MediaQueryList::HasPendingActivity).
+            crate::bindings::script_invocation::PendingActivityMayHaveChanged();
             let registered = registered.expect("added listener must be registered");
             if let Some(signal) = options.signal() {
                 let target = self.self_.clone();

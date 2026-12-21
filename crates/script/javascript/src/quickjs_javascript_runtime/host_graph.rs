@@ -492,6 +492,35 @@ impl HostGraph {
     }
 }
 
+thread_local! {
+    /// Synchronizations answered as clean (nothing released, queued or
+    /// reported by any source) since the last performed one: the `skipped`
+    /// field of the next `HostGraph.Sync` span, so a trace shows performed
+    /// syncs as spans and the skipped ones as their count.
+    static SKIPPED_SYNCS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+/// Whether the collector released one of this namespace's cells.
+fn NamespaceReleased(state: &RefCell<State>) -> bool {
+    // A namespace borrowed elsewhere is reported dirty: its synchronization
+    // then behaves (and fails) exactly as an unconditional one would.
+    state.try_borrow().map_or(true, |state| {
+        state.host_graph.source.is_some() && !state.host_graph.released.borrow().is_empty()
+    })
+}
+/// Whether SynchronizeNamespaceGraph would do anything for this namespace:
+/// a released cell to report, a change queued in the graph, or a change its
+/// source reports (`HostObjectTraceSource::HasChanges`, a conservative
+/// allocation-free dirty bit). A namespace without a source has nothing.
+fn NamespaceHasChanges(state: &RefCell<State>) -> bool {
+    let Ok(state) = state.try_borrow() else {
+        return true;
+    };
+    let graph = &state.host_graph;
+    let Some(source) = graph.source.as_ref() else {
+        return false;
+    };
+    !graph.pending.is_empty() || !graph.released.borrow().is_empty() || source.HasChanges()
+}
 /// Synchronize only the namespaces whose wrapper cells the collector
 /// released since their last synchronization (see `invoke`): their hosts
 /// learn the releases, and retire what they own, before the next host call.
@@ -499,37 +528,61 @@ pub(super) fn SynchronizeReleased(
     ctx: &mut Context,
     state: &Rc<RefCell<State>>,
 ) -> JsResult<Vec<JsObject>> {
+    // The common case (no collection since the last call) neither clones
+    // the registry nor a namespace handle.
+    if !host_namespaces::AnyState(&state.borrow().namespaces, NamespaceReleased) {
+        return Ok(Vec::new());
+    }
     let registry = state.borrow().namespaces.clone();
     let mut roots = Vec::new();
     let mut index = 0;
     while let Some(namespace) = host_namespaces::StateAt(&registry, index) {
-        let released = !namespace.borrow().host_graph.released.borrow().is_empty();
-        if released {
+        if NamespaceReleased(&namespace) {
             roots.extend(SynchronizeNamespaceGraph(ctx, &namespace)?);
         }
         index += 1;
     }
     Ok(roots)
 }
+/// Publish every namespace's pending wrapper-graph changes before QuickJS
+/// can next collect (after a host call, before script runs a host-supplied
+/// callback or job). A graph with nothing to publish costs one dirty-bit
+/// probe per namespace and no span, allocation or handle clone.
 pub(super) fn SynchronizeHostGraph(
     ctx: &mut Context,
     state: &Rc<RefCell<State>>,
 ) -> JsResult<Vec<JsObject>> {
-    // Walk the registry in place (no per-call Vec of namespace handles);
-    // an empty drain returns an unallocated Vec.
-    let _trace = browser_tracing::span("javascript", "HostGraph.Sync");
+    if !host_namespaces::AnyState(&state.borrow().namespaces, NamespaceHasChanges) {
+        SKIPPED_SYNCS.with(|skipped| skipped.set(skipped.get() + 1));
+        return Ok(Vec::new());
+    }
+    let mut trace = browser_tracing::span("javascript", "HostGraph.Sync");
+    trace.set(
+        "skipped",
+        SKIPPED_SYNCS.with(|skipped| skipped.replace(0)) as f64,
+    );
+    // Walk the registry in place (no per-call Vec of namespace handles),
+    // synchronizing only the dirty namespaces; an empty drain returns an
+    // unallocated Vec.
     let registry = state.borrow().namespaces.clone();
     let mut roots = Vec::new();
     let mut index = 0;
+    let mut synchronized_namespaces = 0;
     while let Some(namespace) = host_namespaces::StateAt(&registry, index) {
+        index += 1;
+        if !NamespaceHasChanges(&namespace) {
+            continue;
+        }
+        synchronized_namespaces += 1;
         let synchronized = SynchronizeNamespaceGraph(ctx, &namespace)?;
         if roots.is_empty() {
             roots = synchronized;
         } else {
             roots.extend(synchronized);
         }
-        index += 1;
     }
+    trace.set("namespaces", index as f64);
+    trace.set("synchronized_namespaces", synchronized_namespaces as f64);
     Ok(roots)
 }
 fn SynchronizeNamespaceGraph(

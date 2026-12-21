@@ -364,10 +364,17 @@ impl BoundEvents {
             });
         }
     }
-    /// Conservative: an active event may have finished dispatch since the
-    /// last drain, so it reports a change until TakeChanges retires it.
+    /// Whether TakeChanges has something to drain: a queued change, or an
+    /// active event that finished dispatch since the last drain (its stack
+    /// root drops). An event still being dispatched (the whole script turn
+    /// of a click or popstate handler) changes nothing until it finishes, so
+    /// it does not make every synchronization of that turn a full drain.
     pub fn HasChanges(&self) -> bool {
-        !self.active.is_empty() || !self.pending.is_empty()
+        !self.pending.is_empty()
+            || self
+                .active
+                .iter()
+                .any(|id| self.records.get(id).is_none_or(|bound| bound.Finished()))
     }
     pub fn TakeChanges(&mut self) -> Vec<C> {
         let records = &self.records;
