@@ -450,6 +450,36 @@ impl JavaScriptHostBindings for WindowJavaScriptBindings {
     }
 
     fn PrepareInvocation(&mut self, call: &HostCall<'_>) -> Option<HostContinuation> {
+        // SubtleCrypto's native (Blink modules/crypto): the operation runs
+        // on the WebCrypto thread, which wakes the document thread with its
+        // result; the Window's task runner then settles the promise in a
+        // task (CryptoResultImpl's reply on the context's task runner).
+        if call.receiver == 0
+            && call.operation == HostOperation::kCall
+            && call.symbol == HostSymbol::kNone
+            && call.binding.is_none()
+            && call.member == window_global::WEB_CRYPTO_NATIVE
+        {
+            let arguments = call.arguments.to_vec();
+            let tasks = self.scope.host_tasks.clone();
+            let wake = self.xhr.borrow().DocumentWake();
+            return Some(Box::new(move |_runtime| {
+                let operation = match webapi_bindings::web_crypto::StartCryptoOperation(&arguments, wake) {
+                    Ok(operation) => operation,
+                    Err(failure) => return failure,
+                };
+                let slot = operation.Slot();
+                tasks.EnqueueTaskWithRuntime(
+                    Box::new(move |runtime, realm| {
+                        if let Some((complete, arguments)) = operation.Settlement() {
+                            let _ = runtime.Call(realm, &complete, &HostValue::default(), &arguments);
+                        }
+                    }),
+                    Some(Rc::new(move || slot.IsReady())),
+                );
+                HostResult::default()
+            }));
+        }
         match self.scope.Prepare(call) {
             WindowPreparation::Continuation(continuation) => Some(continuation),
             WindowPreparation::InInvoke => None,

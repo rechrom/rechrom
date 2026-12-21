@@ -183,7 +183,8 @@ fn main() {
         // realm global host's same-object `crypto` attribute): randomUUID
         // and getRandomValues ([ViewReference]: the caller's view crosses as
         // itself and is filled in place in the facade's script invocation)
-        // are native. subtle is not exposed.
+        // are native. subtle is the Window bootstrap's getter (SubtleCrypto,
+        // `webapi_bindings::web_crypto`).
         Binding {
             interface: "Crypto",
             native: &["randomUUID", "getRandomValues"],

@@ -108,6 +108,7 @@ members = [
     "crates/script/webapi/intersection_observer",
     "crates/script/webapi/resize_observer",
     "crates/script/webapi/indexed_db",
+    "crates/script/webapi/webcrypto",
     "crates/graphics/gpu/gpu_webgl",
     "crates/graphics/gpu/webgl",
     "crates/graphics/gpu/webgpu",

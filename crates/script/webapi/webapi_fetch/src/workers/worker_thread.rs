@@ -35,7 +35,7 @@ use crate::workers::messaging_proxy::{
 use crate::workers::worker_global_scope::{
     DedicatedWorkerGlobalScope, FetchCompletion, TimerHandler, WorkerGlobalScopeParams,
     WorkerGlobalScopeState, WorkerScriptType,
-    BOOTSTRAP_SOURCE,
+    BootstrapSource,
 };
 use crate::workers::worker_module_map::{ModuleLoadError, WorkerModuleMap};
 use crate::workers::worker_script_loader::{self, WorkerMainScript};
@@ -71,7 +71,7 @@ impl Drop for ExitNotifier {
 const IDLE_WAIT: Duration = Duration::from_secs(60);
 
 /// The worker loop's task sources.
-const TASK_SOURCES: usize = 7;
+const TASK_SOURCES: usize = 8;
 
 /// How often the loop polls the transport while a fetch is in flight.
 const FETCH_POLL: Duration = Duration::from_millis(1);
@@ -95,7 +95,7 @@ pub fn Run(
     // WorkerThread::InitializeOnWorkerThread -> WorkerOrWorkletScript
     // Controller::Initialize: the global scope's realm and its bindings.
     let realm = runtime.CreateRealm(bindings);
-    let bootstrap = runtime.EvaluateBootstrap(&realm, BOOTSTRAP_SOURCE, "browser:worker-webidl");
+    let bootstrap = runtime.EvaluateBootstrap(&realm, BootstrapSource(),"browser:worker-webidl");
     if let Some(exception) = bootstrap.exception {
         eprintln!(
             "rechrom-worker-error\tbootstrap failed: {} ({}:{})",
@@ -155,6 +155,8 @@ enum Task {
     /// A networking task of a WebSocket or EventSource channel
     /// (`worker_network`).
     Network(u64),
+    /// A SubtleCrypto operation's result (CryptoResultImpl's reply task).
+    Crypto(webapi_bindings::web_crypto::CryptoOperation),
 }
 
 struct WorkerEventLoop<'a> {
@@ -344,6 +346,7 @@ impl WorkerEventLoop<'_> {
                         && self.modules.Pump(&mut *self.runtime, self.realm) > 0;
                     (requested || progressed).then_some(Task::Modules)
                 }
+                6 => self.state.TakeCompletedCryptoOperation().map(Task::Crypto),
                 _ => self.state.Network().TakeTask().map(Task::Network),
             };
             if task.is_some() {
@@ -416,6 +419,20 @@ impl WorkerEventLoop<'_> {
                 };
                 result.exception
             }
+            // The settlement of a SubtleCrypto operation's promise.
+            Task::Crypto(operation) => match operation.Settlement() {
+                Some((complete, arguments)) => self.WithHostRuntime(&mut |runtime| {
+                    let result = runtime.CallValue(
+                        &HostValue::JavaScriptFunction(complete.clone()),
+                        &HostValue::default(),
+                        &arguments,
+                    );
+                    if let Some(thrown) = result.thrown {
+                        runtime.ReportException(&thrown);
+                    }
+                }),
+                None => None,
+            },
             Task::Fetch(completion) => {
                 let mut completion = Some(completion);
                 self.WithHostRuntime(&mut |runtime| {

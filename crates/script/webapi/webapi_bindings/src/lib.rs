@@ -21,4 +21,5 @@ pub mod named_properties;
 pub mod native_reference;
 pub mod typed_array;
 pub mod url_record;
+pub mod web_crypto;
 pub mod wrapper_store;
