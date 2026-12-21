@@ -181,6 +181,15 @@ impl<'o> GraphicsContext<'o> {
         self.output.text_paint_observations.push(observation);
     }
 
+    /// ImagePaintTimingDetector::RecordImage's observation of one image
+    /// paint (PaintTimingDetector::NotifyImagePaint).
+    pub fn RecordImagePaintObservation(
+        &mut self,
+        observation: crate::paint_timing::ImagePaintObservation,
+    ) {
+        self.output.image_paint_observations.push(observation);
+    }
+
     pub fn Finish(&mut self) -> SubsequencesData {
         self.paint_controller.Finish(self.output)
     }

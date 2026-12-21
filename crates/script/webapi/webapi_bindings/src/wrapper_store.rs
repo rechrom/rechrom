@@ -61,7 +61,12 @@ pub const CLASSED_INTERFACES: &[&str] = &[
     "WebSocket", "EventSource",
     "IdleDeadline", "Performance", "PerformanceEntry", "PerformanceMark", "PerformanceMeasure",
     "PerformanceEventTiming", "PerformanceResourceTiming", "PerformanceNavigationTiming",
-    "PerformanceObserver", "PerformanceObserverEntryList", "GPU",
+    "PerformanceObserver", "PerformanceObserverEntryList",
+    // The Page-reported timing entries and their attribution objects, and
+    // the Window's EventCounts (webapi_window `performance`).
+    "PerformancePaintTiming", "LargestContentfulPaint", "LayoutShift", "LayoutShiftAttribution",
+    "PerformanceLongTaskTiming", "TaskAttributionTiming", "PerformanceElementTiming",
+    "VisibilityStateEntry", "EventCounts", "GPU",
     "CustomElementRegistry", "NamedNodeMap", "Attr", "Animation", "CSSAnimation", "CSSTransition", "KeyframeEffect", "DocumentTimeline",
     "Path2D", "CanvasRenderingContext2D", "CanvasGradient", "CanvasPattern", "TextMetrics",
     "ImageData",

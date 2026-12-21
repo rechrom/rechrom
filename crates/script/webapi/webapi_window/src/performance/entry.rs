@@ -14,7 +14,11 @@ use interaction::script::{
     ScriptInvocation, ScriptNativeObject, SerializedScriptValue, Value,
 };
 use javascript::javascript_runtime::HostObjectRef;
-use std::{any::Any, cell::RefCell, rc::Rc};
+use std::{
+    any::Any,
+    cell::{OnceCell, RefCell},
+    rc::Rc,
+};
 
 /// PerformanceEntryTypeMask (performance_entry.h:66-90).
 pub type PerformanceEntryTypeMask = u32;
@@ -203,6 +207,153 @@ pub struct NavigationTimingData {
     pub content_type: String,
 }
 
+/// DOMPaintTimingInfo (core/timing/dom_paint_timing_info.h) as
+/// PaintTimingMixin exposes it (paint_timing_mixin.cc): `paintTime`, the end
+/// of the rendering update that painted, and `presentationTime`, the
+/// frame's presentation (null when the frame reported none).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct DOMPaintTimingInfo {
+    pub paint_time: f64,
+    pub presentation_time: Option<f64>,
+}
+
+impl DOMPaintTimingInfo {
+    /// The "default paint timestamp" (paint-timing #report-paint-timing):
+    /// the presentation time when there is one, else the paint time.
+    pub fn DefaultPaintTimestamp(&self) -> f64 {
+        self.presentation_time.unwrap_or(self.paint_time)
+    }
+}
+
+/// A gfx::RectF a timing entry carries (LayoutShiftAttribution's
+/// previous / current visual rects, PerformanceElementTiming's
+/// intersectionRect) and the DOMRectReadOnly Blink creates for it once
+/// (DOMRectReadOnly::FromRectF at construction): the DOM area's object is
+/// created on the first read through the Window store and kept, so later
+/// reads answer the same object.
+pub struct TimingRect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    object: OnceCell<Rc<dyn ScriptNativeObject>>,
+}
+
+impl TimingRect {
+    pub fn new(x: f64, y: f64, width: f64, height: f64) -> Self {
+        Self {
+            x,
+            y,
+            width,
+            height,
+            object: OnceCell::new(),
+        }
+    }
+    /// The DOMRectReadOnly of this rect, `create` making it on first use.
+    pub fn Object(
+        &self,
+        create: impl FnOnce(f64, f64, f64, f64) -> Rc<dyn ScriptNativeObject>,
+    ) -> Rc<dyn ScriptNativeObject> {
+        self.object
+            .get_or_init(|| create(self.x, self.y, self.width, self.height))
+            .clone()
+    }
+    fn Visit(&self, visit: &mut dyn FnMut(Rc<dyn ScriptNativeObject>)) {
+        if let Some(object) = self.object.get() {
+            visit(object.clone());
+        }
+    }
+    /// DOMRectReadOnly::toJSON's members (the JSON of an attribution or
+    /// element timing entry).
+    pub fn JSONFields(&self) -> Vec<(String, f64)> {
+        vec![
+            ("x".into(), self.x),
+            ("y".into(), self.y),
+            ("width".into(), self.width),
+            ("height".into(), self.height),
+            ("top".into(), self.height.min(0.0) + self.y),
+            ("right".into(), self.width.max(0.0) + self.x),
+            ("bottom".into(), self.height.max(0.0) + self.y),
+            ("left".into(), self.width.min(0.0) + self.x),
+        ]
+    }
+}
+
+/// LargestContentfulPaint's own members (largest_contentful_paint.h).
+pub struct LargestContentfulPaintData {
+    pub render_time: f64,
+    pub load_time: f64,
+    pub size: u64,
+    pub id: String,
+    pub url: String,
+    /// The candidate's Element, when LargestContentfulPaint::element()
+    /// exposed it (connected, not in a shadow tree, its Document active)
+    /// as the Page reported the entry.
+    pub element: Option<HostObjectRef>,
+    pub paint_timing: DOMPaintTimingInfo,
+}
+
+/// LayoutShiftAttribution (layout_shift_attribution.h): a shifted node and
+/// its visible rects before and after the shift, in the root frame's
+/// coordinates. Not a PerformanceEntry: LayoutShift::sources holds it.
+pub struct LayoutShiftAttribution {
+    pub node: Option<HostObjectRef>,
+    pub previous_rect: TimingRect,
+    pub current_rect: TimingRect,
+}
+
+impl ScriptNativeObject for LayoutShiftAttribution {
+    fn AsAny(&self) -> &dyn Any {
+        self
+    }
+    fn ScriptInterfaceName(&self) -> &'static str {
+        "LayoutShiftAttribution"
+    }
+    // LayoutShiftAttribution::Trace traces its rects.
+    fn VisitNativeObjects(&self, visit: &mut dyn FnMut(Rc<dyn ScriptNativeObject>)) {
+        self.previous_rect.Visit(visit);
+        self.current_rect.Visit(visit);
+    }
+}
+
+/// LayoutShift's own members (layout_shift.h).
+pub struct LayoutShiftData {
+    pub value: f64,
+    pub had_recent_input: bool,
+    pub last_input_time: f64,
+    pub sources: Vec<Rc<LayoutShiftAttribution>>,
+}
+
+/// PerformanceLongTaskTiming's own members (performance_long_task_timing.h):
+/// its TaskAttributionTiming entries.
+pub struct LongTaskData {
+    pub attribution: Vec<Rc<PerformanceEntry>>,
+}
+
+/// TaskAttributionTiming's own members (task_attribution_timing.h).
+pub struct TaskAttributionData {
+    pub container_type: String,
+    pub container_src: String,
+    pub container_id: String,
+    pub container_name: String,
+}
+
+/// PerformanceElementTiming's own members (performance_element_timing.h).
+pub struct ElementTimingData {
+    pub render_time: f64,
+    pub load_time: f64,
+    pub intersection_rect: TimingRect,
+    pub identifier: String,
+    pub natural_width: u32,
+    pub natural_height: u32,
+    pub id: String,
+    /// The Element as PerformanceElementTiming::element() exposed it when
+    /// the Page reported the entry.
+    pub element: Option<HostObjectRef>,
+    pub url: String,
+    pub paint_timing: DOMPaintTimingInfo,
+}
+
 /// The subclass data of an entry.
 pub enum PerformanceEntryKind {
     /// PerformanceMark (performance_mark.h).
@@ -218,6 +369,23 @@ pub enum PerformanceEntryKind {
     Event(EventTimingData),
     /// PerformanceEventTiming::CreateFirstInputTiming ("first-input").
     FirstInput(EventTimingData),
+    /// PerformancePaintTiming ("first-paint" / "first-contentful-paint",
+    /// performance_paint_timing.cc).
+    Paint(DOMPaintTimingInfo),
+    /// LargestContentfulPaint (largest_contentful_paint.cc).
+    LargestContentfulPaint(LargestContentfulPaintData),
+    /// LayoutShift (layout_shift.cc).
+    LayoutShift(LayoutShiftData),
+    /// PerformanceLongTaskTiming (performance_long_task_timing.cc).
+    LongTask(LongTaskData),
+    /// TaskAttributionTiming (task_attribution_timing.cc), only reachable
+    /// through a long task's `attribution`.
+    TaskAttribution(TaskAttributionData),
+    /// PerformanceElementTiming (performance_element_timing.cc).
+    Element(ElementTimingData),
+    /// VisibilityStateEntry (visibility_state_entry.cc): its name is the
+    /// page's visibility state.
+    VisibilityState,
 }
 
 /// PerformanceEntry (performance_entry.h:52-200).
@@ -264,6 +432,23 @@ impl PerformanceEntry {
             PerformanceEntryKind::Navigation(_) => kNavigation,
             PerformanceEntryKind::Event(_) => kEvent,
             PerformanceEntryKind::FirstInput(_) => kFirstInput,
+            PerformanceEntryKind::Paint(_) => kPaint,
+            PerformanceEntryKind::LargestContentfulPaint(_) => kLargestContentfulPaint,
+            PerformanceEntryKind::LayoutShift(_) => kLayoutShift,
+            PerformanceEntryKind::LongTask(_) => kLongTask,
+            PerformanceEntryKind::TaskAttribution(_) => kTaskAttribution,
+            PerformanceEntryKind::Element(_) => kElement,
+            PerformanceEntryKind::VisibilityState => kVisibilityState,
+        }
+    }
+    /// PaintTimingMixin's DOMPaintTimingInfo of a paint, largest
+    /// contentful paint or element timing entry.
+    pub fn PaintTimingInfo(&self) -> Option<DOMPaintTimingInfo> {
+        match &self.kind {
+            PerformanceEntryKind::Paint(info) => Some(*info),
+            PerformanceEntryKind::LargestContentfulPaint(data) => Some(data.paint_timing),
+            PerformanceEntryKind::Element(data) => Some(data.paint_timing),
+            _ => None,
         }
     }
     /// entryType() of each subclass.
@@ -301,6 +486,13 @@ impl PerformanceEntry {
             PerformanceEntryKind::Event(_) | PerformanceEntryKind::FirstInput(_) => {
                 "PerformanceEventTiming"
             }
+            PerformanceEntryKind::Paint(_) => "PerformancePaintTiming",
+            PerformanceEntryKind::LargestContentfulPaint(_) => "LargestContentfulPaint",
+            PerformanceEntryKind::LayoutShift(_) => "LayoutShift",
+            PerformanceEntryKind::LongTask(_) => "PerformanceLongTaskTiming",
+            PerformanceEntryKind::TaskAttribution(_) => "TaskAttributionTiming",
+            PerformanceEntryKind::Element(_) => "PerformanceElementTiming",
+            PerformanceEntryKind::VisibilityState => "VisibilityStateEntry",
         }
     }
     /// Whether the entry's wrapper implements generated interface
@@ -316,6 +508,36 @@ impl PerformanceEntry {
     pub fn ResourceTiming(&self) -> Option<&ResourceTimingData> {
         match &self.kind {
             PerformanceEntryKind::Resource(data) => Some(data),
+            _ => None,
+        }
+    }
+    pub fn LargestContentfulPaint(&self) -> Option<&LargestContentfulPaintData> {
+        match &self.kind {
+            PerformanceEntryKind::LargestContentfulPaint(data) => Some(data),
+            _ => None,
+        }
+    }
+    pub fn LayoutShift(&self) -> Option<&LayoutShiftData> {
+        match &self.kind {
+            PerformanceEntryKind::LayoutShift(data) => Some(data),
+            _ => None,
+        }
+    }
+    pub fn LongTask(&self) -> Option<&LongTaskData> {
+        match &self.kind {
+            PerformanceEntryKind::LongTask(data) => Some(data),
+            _ => None,
+        }
+    }
+    pub fn TaskAttribution(&self) -> Option<&TaskAttributionData> {
+        match &self.kind {
+            PerformanceEntryKind::TaskAttribution(data) => Some(data),
+            _ => None,
+        }
+    }
+    pub fn ElementTiming(&self) -> Option<&ElementTimingData> {
+        match &self.kind {
+            PerformanceEntryKind::Element(data) => Some(data),
             _ => None,
         }
     }
@@ -340,6 +562,24 @@ impl ScriptNativeObject for PerformanceEntry {
     fn VisitScriptValues(&self, visit: &mut dyn FnMut(Value)) {
         if let Some(detail) = self.UserTimingDetail() {
             detail.Visit(visit);
+        }
+    }
+    // LayoutShift::Trace (sources_), PerformanceLongTaskTiming::Trace
+    // (attribution_) and PerformanceElementTiming's intersection rect.
+    fn VisitNativeObjects(&self, visit: &mut dyn FnMut(Rc<dyn ScriptNativeObject>)) {
+        match &self.kind {
+            PerformanceEntryKind::LayoutShift(data) => {
+                for source in &data.sources {
+                    visit(source.clone() as Rc<dyn ScriptNativeObject>);
+                }
+            }
+            PerformanceEntryKind::LongTask(data) => {
+                for attribution in &data.attribution {
+                    visit(attribution.clone() as Rc<dyn ScriptNativeObject>);
+                }
+            }
+            PerformanceEntryKind::Element(data) => data.intersection_rect.Visit(visit),
+            _ => {}
         }
     }
 }

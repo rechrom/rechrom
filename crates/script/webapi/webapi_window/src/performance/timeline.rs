@@ -3,10 +3,13 @@
 //! performance_user_timing.cc and window_performance.cc at 6c1d401f).
 
 use super::entry::{
-    entry_type, EntryTypeName, IsPerformanceTimingAttributeName, IsValidTimelineEntryType,
-    NavigationTimingData, PerformanceEntry, PerformanceEntryKind, PerformanceEntryTypeMask,
-    ResourceTimingData, ResourceTimingInfo, ToEntryTypeEnum, UserTimingDetail,
+    entry_type, DOMPaintTimingInfo, ElementTimingData, EntryTypeName,
+    IsPerformanceTimingAttributeName, IsValidTimelineEntryType, LargestContentfulPaintData,
+    LayoutShiftData, LongTaskData, NavigationTimingData, PerformanceEntry, PerformanceEntryKind,
+    PerformanceEntryTypeMask, ResourceTimingData, ResourceTimingInfo, TaskAttributionData,
+    ToEntryTypeEnum, UserTimingDetail,
 };
+use super::event_counts::EventCounts;
 use super::resource_timing::GetFilteredInitiatorType;
 use super::WindowPerformanceTiming;
 use super::observer::{
@@ -24,9 +27,18 @@ use std::{
     rc::Rc,
 };
 
-/// Performance's default buffer sizes (performance.cc:256-257).
+/// Performance's default buffer sizes (performance.cc:256-272).
 const DEFAULT_RESOURCE_TIMING_BUFFER_SIZE: usize = 250;
 const DEFAULT_EVENT_TIMING_BUFFER_SIZE: usize = 150;
+const DEFAULT_ELEMENT_TIMING_BUFFER_SIZE: usize = 150;
+const DEFAULT_LAYOUT_SHIFT_BUFFER_SIZE: usize = 150;
+const DEFAULT_LARGEST_CONTENTFUL_PAINT_SIZE: usize = 150;
+const DEFAULT_LONG_TASK_BUFFER_SIZE: usize = 200;
+const DEFAULT_SOFT_NAVIGATION_BUFFER_SIZE: usize = 50;
+/// kDefaultPaintEntriesBufferSize (performance.cc:271-272).
+const DEFAULT_PAINT_ENTRIES_BUFFER_SIZE: usize = DEFAULT_SOFT_NAVIGATION_BUFFER_SIZE * 2 + 2;
+/// kDefaultVisibilityStateEntrySize (window_performance.cc:256).
+const DEFAULT_VISIBILITY_STATE_ENTRY_SIZE: usize = 50;
 
 /// kDroppableEntryTypes (performance.cc:156-168).
 const DROPPABLE_ENTRY_TYPES: [PerformanceEntryTypeMask; 11] = [
@@ -122,6 +134,20 @@ pub struct PerformanceTimeline {
     event_timing_buffer: RefCell<Vec<Rc<PerformanceEntry>>>,
     event_timing_buffer_max_size: Cell<usize>,
     first_input_timing: RefCell<Option<Rc<PerformanceEntry>>>,
+    /// `paint_entries_timing_`, `largest_contentful_paint_buffer_`,
+    /// `layout_shift_buffer_`, `longtask_buffer_`, `element_timing_buffer_`
+    /// (performance.h) and WindowPerformance's `visibility_state_buffer_`.
+    paint_entries_timing: RefCell<Vec<Rc<PerformanceEntry>>>,
+    largest_contentful_paint_buffer: RefCell<Vec<Rc<PerformanceEntry>>>,
+    layout_shift_buffer: RefCell<Vec<Rc<PerformanceEntry>>>,
+    longtask_buffer: RefCell<Vec<Rc<PerformanceEntry>>>,
+    element_timing_buffer: RefCell<Vec<Rc<PerformanceEntry>>>,
+    visibility_state_buffer: RefCell<Vec<Rc<PerformanceEntry>>>,
+    /// The initial visibility-state entry was added
+    /// (WindowPerformance's constructor, window_performance.cc:315-316).
+    initial_visibility_state_added: Cell<bool>,
+    /// WindowPerformance::eventCounts (window_performance.cc:1655-1660).
+    event_counts: OnceCell<Rc<EventCounts>>,
     /// `navigation_timing_` (performance.h) with the commit generation of
     /// the Window navigation it was created for.
     navigation_timing: RefCell<Option<(u64, Rc<PerformanceEntry>)>>,
@@ -204,6 +230,14 @@ impl PerformanceTimeline {
             event_timing_buffer: RefCell::new(Vec::new()),
             event_timing_buffer_max_size: Cell::new(DEFAULT_EVENT_TIMING_BUFFER_SIZE),
             first_input_timing: RefCell::new(None),
+            paint_entries_timing: RefCell::new(Vec::new()),
+            largest_contentful_paint_buffer: RefCell::new(Vec::new()),
+            layout_shift_buffer: RefCell::new(Vec::new()),
+            longtask_buffer: RefCell::new(Vec::new()),
+            element_timing_buffer: RefCell::new(Vec::new()),
+            visibility_state_buffer: RefCell::new(Vec::new()),
+            initial_visibility_state_added: Cell::new(false),
+            event_counts: OnceCell::new(),
             navigation_timing: RefCell::new(None),
             dropped_entries_count: RefCell::new(
                 DROPPABLE_ENTRY_TYPES.iter().map(|t| (*t, 0)).collect(),
@@ -233,6 +267,16 @@ impl PerformanceTimeline {
         entries.extend(self.event_timing_buffer.borrow().iter().cloned());
         entries.extend(self.first_input_timing.borrow().iter().cloned());
         entries.extend(self.NavigationEntry());
+        for buffer in [
+            &self.paint_entries_timing,
+            &self.largest_contentful_paint_buffer,
+            &self.layout_shift_buffer,
+            &self.longtask_buffer,
+            &self.element_timing_buffer,
+            &self.visibility_state_buffer,
+        ] {
+            entries.extend(buffer.borrow().iter().cloned());
+        }
         entries.extend(self.marks_buffer.borrow().iter().cloned());
         entries.extend(self.measures_buffer.borrow().iter().cloned());
         entries
@@ -278,10 +322,11 @@ impl PerformanceTimeline {
     // ---------------------------------------------------- Performance Timeline
 
     /// Performance::GetEntriesForCurrentFrame (performance.cc:363-428): the
-    /// resource buffer, first-input, then the User Timing marks and
-    /// measures, merged by start time; `name` filters (getEntriesByName).
-    /// Rechrom reports no paint, back-forward cache, soft navigation, long
-    /// animation frame or visibility-state entries yet.
+    /// resource buffer, first-input, navigation, the paint entries, the
+    /// visibility-state entries, then the User Timing marks and measures,
+    /// merged by start time; `name` filters (getEntriesByName). Rechrom
+    /// reports no back-forward cache, soft navigation or long animation
+    /// frame entries.
     pub fn GetEntriesForCurrentFrame(&self, name: Option<&str>) -> Vec<Rc<PerformanceEntry>> {
         let mut entries = Merge(Vec::new(), &self.resource_timing_buffer.borrow(), name);
         if let Some(first_input) = self.first_input_timing.borrow().clone() {
@@ -295,6 +340,9 @@ impl PerformanceTimeline {
                 InsertEntryIntoSortedBuffer(&mut entries, navigation);
             }
         }
+        // performance.cc:378-381, 400-403.
+        entries = Merge(entries, &self.paint_entries_timing.borrow(), name);
+        entries = Merge(entries, &self.visibility_state_buffer.borrow(), name);
         entries = Merge(entries, &self.GetMarks(name), None);
         Merge(entries, &self.GetMeasures(name), None)
     }
@@ -317,6 +365,15 @@ impl PerformanceTimeline {
             ),
             entry_type::kMark => (self.GetMarks(name), name.is_some()),
             entry_type::kMeasure => (self.GetMeasures(name), name.is_some()),
+            // performance.cc:479-481, 526-565.
+            entry_type::kElement => (self.element_timing_buffer.borrow().clone(), false),
+            entry_type::kPaint => (self.paint_entries_timing.borrow().clone(), false),
+            entry_type::kLongTask => (self.longtask_buffer.borrow().clone(), false),
+            entry_type::kLayoutShift => (self.layout_shift_buffer.borrow().clone(), false),
+            entry_type::kLargestContentfulPaint => {
+                (self.largest_contentful_paint_buffer.borrow().clone(), false)
+            }
+            entry_type::kVisibilityState => (self.visibility_state_buffer.borrow().clone(), false),
             _ => (Vec::new(), false),
         };
         match name {
@@ -403,6 +460,22 @@ impl PerformanceTimeline {
         } else {
             self.CountDropped(entry_type::kResource);
         }
+    }
+
+    /// The responseEnd of the latest buffered resource timing entry named
+    /// `url`: an image's load end (ImageResourceContent's LoadEnd, the time
+    /// its resource timing entry reports) for the LCP and element timing
+    /// entries' loadTime.
+    pub fn ResourceResponseEnd(&self, url: &str) -> Option<f64> {
+        if url.is_empty() {
+            return None;
+        }
+        self.resource_timing_buffer
+            .borrow()
+            .iter()
+            .rev()
+            .find(|entry| entry.name() == url)
+            .map(|entry| entry.startTime() + entry.duration())
     }
 
     /// The navigation entry (`navigation_timing_`).
@@ -500,6 +573,177 @@ impl PerformanceTimeline {
     }
     pub fn HasFirstInputTiming(&self) -> bool {
         self.first_input_timing.borrow().is_some()
+    }
+
+    // ------------------------------------- Paint, LCP, layout shift, long tasks
+
+    /// Insert `entry` into `buffer` while it holds fewer than `limit`
+    /// entries, else count a drop (Performance::AddToLayoutShiftBuffer and
+    /// its siblings, performance.cc:731-790).
+    fn AddToSortedBuffer(
+        &self,
+        buffer: &RefCell<Vec<Rc<PerformanceEntry>>>,
+        limit: usize,
+        entry: &Rc<PerformanceEntry>,
+    ) {
+        if buffer.borrow().len() < limit {
+            self.Retained(entry);
+            InsertEntryIntoSortedBuffer(&mut buffer.borrow_mut(), entry.clone());
+        } else {
+            self.CountDropped(entry.EntryTypeEnum());
+        }
+    }
+
+    /// Performance::AddPaintTiming (performance.cc:1371-1384) for
+    /// WindowPerformance::AddFirstPaintTiming / AddFirstContentfulPaintTiming
+    /// (window_performance.cc:1412-1422): a PerformancePaintTiming named
+    /// "first-paint" or "first-contentful-paint" whose startTime is the
+    /// default paint timestamp (performance_paint_timing.cc:35-50).
+    pub fn AddPaintTiming(&self, first_contentful: bool, info: DOMPaintTimingInfo) {
+        let name = if first_contentful {
+            "first-contentful-paint"
+        } else {
+            "first-paint"
+        };
+        let entry = self.CreateEntry(
+            name.into(),
+            info.DefaultPaintTimestamp(),
+            0.0,
+            PerformanceEntryKind::Paint(info),
+        );
+        self.AddToSortedBuffer(&self.paint_entries_timing, DEFAULT_PAINT_ENTRIES_BUFFER_SIZE, &entry);
+        self.NotifyObserversOfEntry(&entry);
+    }
+
+    /// WindowPerformance::OnLargestContentfulPaintUpdated
+    /// (window_performance.cc:1728-1768): a LargestContentfulPaint whose
+    /// startTime and renderTime are the presentation time, then
+    /// Performance::AddLargestContentfulPaint (performance.cc:768-790).
+    pub fn OnLargestContentfulPaintUpdated(&self, data: LargestContentfulPaintData) {
+        let start = data.paint_timing.DefaultPaintTimestamp();
+        let entry = self.CreateEntry(
+            String::new(),
+            start,
+            0.0,
+            PerformanceEntryKind::LargestContentfulPaint(data),
+        );
+        if self.HasObserverFor(entry_type::kLargestContentfulPaint) {
+            self.NotifyObserversOfEntry(&entry);
+        }
+        self.AddToSortedBuffer(
+            &self.largest_contentful_paint_buffer,
+            DEFAULT_LARGEST_CONTENTFUL_PAINT_SIZE,
+            &entry,
+        );
+    }
+
+    /// LayoutShiftTracker::SubmitPerformanceEntry (layout_shift_tracker.cc:
+    /// 634-652): LayoutShift::Create at `start_time` (performance->now()),
+    /// then WindowPerformance::AddLayoutShiftEntry (window_performance.cc:
+    /// 1588-1593) and Performance::AddToLayoutShiftBuffer
+    /// (performance.cc:759-766).
+    pub fn AddLayoutShiftEntry(&self, start_time: f64, data: LayoutShiftData) {
+        let entry = self.CreateEntry(
+            String::new(),
+            start_time,
+            0.0,
+            PerformanceEntryKind::LayoutShift(data),
+        );
+        if self.HasObserverFor(entry_type::kLayoutShift) {
+            self.NotifyObserversOfEntry(&entry);
+        }
+        self.AddToSortedBuffer(&self.layout_shift_buffer, DEFAULT_LAYOUT_SHIFT_BUFFER_SIZE, &entry);
+    }
+
+    /// Performance::AddLongTaskTiming (performance.cc:821-853): a
+    /// PerformanceLongTaskTiming named by the culprit attribution, its
+    /// duration truncated to whole milliseconds, with one
+    /// TaskAttributionTiming ("unknown", performance_long_task_timing.cc).
+    #[allow(clippy::too_many_arguments)]
+    pub fn AddLongTaskTiming(
+        &self,
+        start_time: f64,
+        end_time: f64,
+        name: &str,
+        container_type: &str,
+        container_src: &str,
+        container_id: &str,
+        container_name: &str,
+    ) {
+        let attribution = self.CreateEntry(
+            "unknown".into(),
+            0.0,
+            0.0,
+            PerformanceEntryKind::TaskAttribution(TaskAttributionData {
+                container_type: container_type.into(),
+                container_src: container_src.into(),
+                container_id: container_id.into(),
+                container_name: container_name.into(),
+            }),
+        );
+        let entry = self.CreateEntry(
+            name.into(),
+            start_time,
+            ((end_time - start_time) as i64) as f64,
+            PerformanceEntryKind::LongTask(LongTaskData {
+                attribution: vec![attribution],
+            }),
+        );
+        self.AddToSortedBuffer(&self.longtask_buffer, DEFAULT_LONG_TASK_BUFFER_SIZE, &entry);
+        self.NotifyObserversOfEntry(&entry);
+    }
+
+    /// WindowPerformance::AddElementTiming (window_performance.cc:1432-1463):
+    /// a PerformanceElementTiming whose startTime is its renderTime (the
+    /// presentation time, performance_element_timing.cc), observers first,
+    /// then Performance::AddToElementTimingBuffer (performance.cc:731-737).
+    pub fn AddElementTiming(&self, name: String, data: ElementTimingData) {
+        let start = if data.render_time != 0.0 {
+            data.render_time
+        } else {
+            data.load_time
+        };
+        let entry = self.CreateEntry(name, start, 0.0, PerformanceEntryKind::Element(data));
+        if self.HasObserverFor(entry_type::kElement) {
+            self.NotifyObserversOfEntry(&entry);
+        }
+        self.AddToSortedBuffer(&self.element_timing_buffer, DEFAULT_ELEMENT_TIMING_BUFFER_SIZE, &entry);
+    }
+
+    /// WindowPerformance::AddVisibilityStateEntry (window_performance.cc:
+    /// 1595-1609): a VisibilityStateEntry named "visible" or "hidden"
+    /// (PageHiddenStateString), observers first, then the 50-entry buffer
+    /// in arrival order.
+    pub fn AddVisibilityStateEntry(&self, visible: bool, start_time: f64) {
+        let name = if visible { "visible" } else { "hidden" };
+        let entry =
+            self.CreateEntry(name.into(), start_time, 0.0, PerformanceEntryKind::VisibilityState);
+        if self.HasObserverFor(entry_type::kVisibilityState) {
+            self.NotifyObserversOfEntry(&entry);
+        }
+        if self.visibility_state_buffer.borrow().len() < DEFAULT_VISIBILITY_STATE_ENTRY_SIZE {
+            self.Retained(&entry);
+            self.visibility_state_buffer.borrow_mut().push(entry);
+        }
+    }
+
+    /// WindowPerformance's constructor adds the page's visibility state at
+    /// the time origin (`AddVisibilityStateEntry(GetPage()->IsPageVisible(),
+    /// base::TimeTicks())`, window_performance.cc:315-316). Rechrom's Page
+    /// records the visibility on the Window's [`WindowPerformanceTiming`];
+    /// the timeline adds the entry before its first script-visible read,
+    /// as it creates the navigation entry.
+    pub fn EnsureInitialVisibilityState(&self, timing: &WindowPerformanceTiming) {
+        if self.initial_visibility_state_added.replace(true) {
+            return;
+        }
+        self.AddVisibilityStateEntry(timing.InitialPageVisible(), 0.0);
+    }
+
+    /// WindowPerformance::eventCounts (window_performance.cc:1655-1660):
+    /// the Window's one EventCounts.
+    pub fn EventCounts(&self) -> Rc<EventCounts> {
+        self.event_counts.get_or_init(|| Rc::new(EventCounts)).clone()
     }
 
     // ------------------------------------------------------------ User Timing
@@ -979,5 +1223,11 @@ impl ScriptNativeObject for PerformanceTimeline {
     }
     fn EventTarget(&self) -> Option<Rc<EventTarget>> {
         self.event_target.get().cloned()
+    }
+    // WindowPerformance::Trace traces event_counts_.
+    fn VisitNativeObjects(&self, visit: &mut dyn FnMut(Rc<dyn ScriptNativeObject>)) {
+        if let Some(counts) = self.event_counts.get() {
+            visit(counts.clone() as Rc<dyn ScriptNativeObject>);
+        }
     }
 }

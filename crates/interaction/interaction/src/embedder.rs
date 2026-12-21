@@ -307,7 +307,9 @@ pub mod timing {
     };
     pub use interaction_default::core::layout::layout_shift_tracker::LayoutShiftInputTracker;
     pub use interaction_default::core::timing::event_timing::NavigationEventTiming;
-    pub use interaction_default::core::timing::widget_presentation_timing::WidgetPresentationTiming;
+    pub use interaction_default::core::timing::widget_presentation_timing::{
+        PresentationTimeCallback, WidgetPresentationTiming,
+    };
     pub use interaction_default::core::timing::window_performance::{
         PresentationTimeRequest, PresentationTimingDetails,
     };

@@ -38,10 +38,10 @@
 // bootstrap; timing and navigation are host members answering the
 // Window-owned PERFORMANCE_TIMING / PERFORMANCE_NAVIGATION objects;
 // onresourcetimingbufferfull is a generated EventHandler attribute (the
-// event is never fired: no secondary buffer). Not bound:
-// memory, eventCounts (a maplike,
-// which the generator does not support: event_counts.idl is not copied),
-// interactionCount, bind, getSpeculations and the conditional marks.
+// event is never fired: no secondary buffer); eventCounts is the
+// timeline's EventCounts (event_counts.idl, its maplike spelled as the
+// members it declares). Not bound: memory, interactionCount, bind,
+// getSpeculations and the conditional marks.
 // measureUserAgentSpecificMemory is commented out: its
 // [CrossOriginIsolatedOrRuntimeEnabled] is not a webidl_codegen attribute.
 

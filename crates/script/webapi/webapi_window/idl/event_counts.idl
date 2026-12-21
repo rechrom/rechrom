@@ -1,0 +1,23 @@
+// Copyright 2020 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+// Rechrom: copied from Chromium third_party/blink/renderer/
+// core/timing/event_counts.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
+// webidl_codegen does not lower `maplike` yet: the declaration
+// `readonly maplike<DOMString, unsigned long long>;` is spelled as the
+// members a readonly maplike declares (Web IDL 3.7.11): the pair iterable
+// (entries, keys, values, forEach, @@iterator) and size, get and has, all
+// native over the Window's EventCounts (webapi_window::performance,
+// EventCounts::GetMapEntry / CreateIterationSource). get answers undefined
+// for a key the map does not hold, as a maplike's get does.
+
+// https://w3c.github.io/event-timing/#sec-event-counts
+
+[Exposed=Window]
+interface EventCounts {
+    iterable<DOMString, unsigned long long>;
+    readonly attribute unsigned long size;
+    any get(DOMString key);
+    boolean has(DOMString key);
+};

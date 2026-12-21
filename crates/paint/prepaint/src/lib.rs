@@ -21,6 +21,7 @@ pub mod compositing_reason_finder;
 pub mod contoured_border_geometry;
 pub mod cull_rect_updater;
 pub mod fragment_data;
+pub mod layout_shift_tracker;
 pub mod nine_piece_geometry;
 pub mod nine_piece_image_grid;
 pub mod object_paint_invalidator;

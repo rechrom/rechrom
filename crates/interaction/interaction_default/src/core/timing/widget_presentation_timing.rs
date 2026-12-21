@@ -8,11 +8,18 @@ use std::{
     collections::{HashMap, VecDeque},
     rc::{Rc, Weak},
 };
+/// A presentation-time callback of another frame owner
+/// (WebFrameWidgetImpl::NotifyPresentationTime's base::OnceCallback, which
+/// PaintTiming::RegisterNotifyPresentationTime and PaintTimingDetector
+/// register, paint_timing.cc:562-579). It holds only weak references to its
+/// owners: a callback of a retired Document resolves into nothing.
+pub type PresentationTimeCallback = Box<dyn FnOnce(PresentationTimingDetails)>;
 enum Registration {
     Event {
         performance: Weak<WindowPerformance>,
         request: PresentationTimeRequest,
     },
+    Callback(PresentationTimeCallback),
 }
 impl Registration {
     fn Resolve(self, details: PresentationTimingDetails) {
@@ -25,6 +32,7 @@ impl Registration {
                     performance.OnPresentationPromiseResolved(request, details);
                 }
             }
+            Self::Callback(callback) => callback(details),
         }
     }
 }
@@ -62,18 +70,25 @@ impl WidgetPresentationTiming {
         performance: &Rc<WindowPerformance>,
         request: PresentationTimeRequest,
     ) -> u64 {
+        self.Insert(Registration::Event {
+            performance: Rc::downgrade(performance),
+            request,
+        })
+    }
+    /// WebFrameWidgetImpl::NotifyPresentationTime(callback)
+    /// (web_frame_widget_impl.cc, ReportTimeSwapPromise): `callback` runs
+    /// with the presentation details of the frame the next commit produces
+    /// (or the swap / failure time when that frame is not presented).
+    pub fn RegisterCallback(&mut self, callback: PresentationTimeCallback) -> u64 {
+        self.Insert(Registration::Callback(callback))
+    }
+    fn Insert(&mut self, registration: Registration) -> u64 {
         self.next_request = self
             .next_request
             .checked_add(1)
             .expect("widget presentation request identity");
         let id = self.next_request;
-        self.unswapped.insert(
-            id,
-            Registration::Event {
-                performance: Rc::downgrade(performance),
-                request,
-            },
-        );
+        self.unswapped.insert(id, registration);
         id
     }
     pub fn DidSwap(&mut self, request: u64, frame_token: u32, swap_time: TimeTicks) {

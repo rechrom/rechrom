@@ -624,6 +624,23 @@ impl WebApiEngine {
         );
     }
 
+    /// The Page's timing facts for the Window's Performance (Blink's
+    /// PaintTiming, LargestContentfulPaintCalculator, element timing,
+    /// LayoutShiftTracker, PerformanceMonitor and PageVisibilityObserver
+    /// calls into WindowPerformance): the timeline creates the entry,
+    /// notifies its observers and buffers it. A report arriving while the
+    /// bindings are lent to a running host call is dropped instead of
+    /// re-entering them, as a resource timing report is.
+    pub fn ReportPerformanceTimelineEntry(
+        &self,
+        report: webapi_window::performance::PerformanceTimelineReport,
+    ) {
+        let Ok(dom) = self.dom.try_borrow() else {
+            return;
+        };
+        dom.ReportPerformanceTimelineEntry(report);
+    }
+
     /// MediaQueryMatcher::MediaFeaturesChanged over the Window's current
     /// media values.
     fn MediaFeaturesChanged(&self) {

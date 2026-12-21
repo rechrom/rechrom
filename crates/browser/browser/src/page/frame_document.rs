@@ -91,6 +91,9 @@ pub(crate) struct FrameDocument {
     /// Document is replaced or its frame stops, since the Window's DOM host
     /// holds this FrameDocument.
     pub(super) window: RefCell<Option<Rc<LocalDOMWindow>>>,
+    /// The Document's PaintTiming and paint timing detectors
+    /// (`paint_timing`).
+    pub(super) paint_timing: super::paint_timing::DocumentPaintTiming,
 }
 
 /// script_runner's LocalDOMWindow (core/frame/local_dom_window.h).
@@ -136,6 +139,7 @@ impl FrameDocument {
             lazy_image_nodes: Default::default(),
             video_frame_resources: Default::default(),
             window: Default::default(),
+            paint_timing: Default::default(),
         }
     }
     /// The frame's Interaction for this Document, once attached.
@@ -221,6 +225,9 @@ impl FrameDocument {
     /// (Document::EnqueueScrollEventForNode) and marks the scroller dirty.
     /// The caller applies the returned invalidation to its frame.
     pub(crate) fn SetScrollOffset(&self, m: document::ScrollMutation) -> LifecycleInvalidation {
+        // PaintLayerScrollableArea::UpdateScrollOffset's
+        // PaintTimingDetector::NotifyScroll (paint_layer_scrollable_area.cc).
+        self.paint_timing.NotifyScroll(m.scroll_type);
         let before = self
             .layout
             .borrow_mut()

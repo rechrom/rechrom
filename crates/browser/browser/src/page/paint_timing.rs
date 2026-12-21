@@ -1,0 +1,437 @@
+//! The paint timing owners of a frame Document (Chromium 6c1d401f
+//! core/paint/timing: PaintTiming, PaintTimingDetector with its text and
+//! image detectors, LargestContentfulPaintCalculator, TextElementTiming and
+//! ImageElementTiming) over the facts Paint records into the committed
+//! artifact, their presentation-time reports to the Document's Window
+//! (WindowPerformance::AddFirstPaintTiming / AddFirstContentfulPaintTiming /
+//! OnLargestContentfulPaintUpdated / AddElementTiming), and the layout
+//! shift PrePaint reports (LayoutShiftTracker::ReportShift /
+//! SubmitPerformanceEntry).
+//!
+//! Paint records its timing facts as values (PaintController::
+//! SetFirstPainted / SetTextPainted / SetImagePainted, HTMLCanvasPainter /
+//! SVG MarkFirstContentfulPaint, TextPaintTimingDetector's aggregated text
+//! and ImagePainter's image paints with their visual rect mapped to the
+//! local root); the Page reads them from the artifact the rendering update
+//! committed, as LocalFrameView::RunPaintLifecyclePhase hands
+//! PaintController's flags to PaintTiming::NotifyPaint (local_frame_view.cc),
+//! and registers one presentation-time callback on the local root's widget
+//! (PaintTiming::RegisterNotifyPresentationTime, paint_timing.cc:562-579).
+//! The callback resolves with the frame's presentation feedback
+//! (PaintTiming::ReportPresentationTime, paint_timing.cc:581-605) and the
+//! Window's timeline creates the entries.
+//!
+//! Not translated here: background-image LCP and element timing (Paint
+//! records only ImagePainter's image paints), an image's `currentSrc` from
+//! `srcset` (the `src` attribute names the image) and ImageResourceContent's
+//! load end (the Window's timeline reads the image's resource timing
+//! entry), the first-eligible-to-paint gate and child frames' Documents
+//! (only the local root's artifact is read).
+use super::*;
+use webapi::realm_global::{
+    PerformanceTimelineReport, ReportedLayoutShiftSource, ReportedPaintTiming, ReportedRect,
+};
+
+/// The paint timing state of one Document (PaintTiming is a Document
+/// supplement; the detectors are its LocalFrameView's): a navigation's new
+/// Document starts over.
+#[derive(Default)]
+pub(crate) struct DocumentPaintTiming {
+    /// PaintTiming's first_paint_ / first_contentful_paint_ were marked.
+    first_paint: Cell<bool>,
+    first_contentful_paint: Cell<bool>,
+    /// TextPaintTimingDetector's and ImagePaintTimingDetector's recorded
+    /// LayoutObjects (`recorded_set_`, ImageRecordsManager): each is
+    /// recorded once.
+    recorded_text: RefCell<HashSet<u64>>,
+    recorded_images: RefCell<HashSet<u64>>,
+    /// LargestContentfulPaintCalculator's largest candidate size and the
+    /// largest size reported to the Window.
+    largest_candidate_size: Cell<u64>,
+    largest_reported_size: Rc<Cell<u64>>,
+    /// PaintTimingDetector::NotifyScroll stopped LCP recording.
+    stopped_by_scroll: Cell<bool>,
+    /// TextElementTiming's and ImageElementTiming's reported elements.
+    element_timing_reported: RefCell<HashSet<u64>>,
+}
+
+impl DocumentPaintTiming {
+    /// PaintTimingDetector::NotifyScroll (paint_timing_detector.cc): a user
+    /// or compositor scroll stops the largest contentful paint candidates.
+    pub(super) fn NotifyScroll(&self, scroll_type: layout_style::style::scroll_enums::mojom::blink::ScrollType) {
+        use layout_style::style::scroll_enums::mojom::blink::ScrollType;
+        if scroll_type == ScrollType::kUser || scroll_type == ScrollType::kCompositor {
+            self.stopped_by_scroll.set(true);
+        }
+    }
+}
+
+/// One entry waiting for its frame's presentation time.
+enum PendingPaintTimingReport {
+    Paint {
+        first_contentful: bool,
+    },
+    LargestContentfulPaint {
+        size: u64,
+        id: String,
+        url: String,
+        element: Option<u64>,
+    },
+    ElementTiming {
+        name: &'static str,
+        url: String,
+        rect: ReportedRect,
+        identifier: String,
+        natural_size: (u32, u32),
+        id: String,
+        element: Option<u64>,
+    },
+}
+
+/// One LCP candidate of this update.
+struct Candidate {
+    size: u64,
+    node_id: u64,
+    url: String,
+}
+
+impl Page {
+    /// PaintTiming::NotifyPaint, the paint timing detectors and their
+    /// presentation-time registration for the main frame's committed
+    /// `artifact`, at the end of its rendering update.
+    pub(super) fn NotifyPaintTiming(&self, main: &FrameDocument, artifact: &PaintArtifact) {
+        let Some(window) = main.Window() else {
+            return;
+        };
+        let timing = &main.paint_timing;
+        let mut pending = Vec::new();
+        // PaintTiming::NotifyPaint (paint_timing.cc:215-232): a first paint
+        // marks first paint; contentful content (text, image, canvas, SVG:
+        // MarkFirstContentfulPaint) marks first contentful paint, which
+        // implies first paint (SetFirstContentfulPaint, paint_timing.cc:
+        // 525-547). First paint is reported first.
+        let contentful =
+            artifact.first_contentful_painted || artifact.text_painted || artifact.image_painted;
+        if (artifact.first_painted || contentful) && !timing.first_paint.replace(true) {
+            pending.push(PendingPaintTimingReport::Paint {
+                first_contentful: false,
+            });
+        }
+        if contentful && !timing.first_contentful_paint.replace(true) {
+            pending.push(PendingPaintTimingReport::Paint {
+                first_contentful: true,
+            });
+        }
+        self.CollectContentPaintTiming(main, artifact, &mut pending);
+        if pending.is_empty() {
+            return;
+        }
+        // PaintTimingInfo::paint_time: the end of this rendering update.
+        let clock = self.state.CompositorClock();
+        let paint_time = clock.InputTime(std::time::Instant::now());
+        let window = Rc::downgrade(&window);
+        let largest_reported_size = timing.largest_reported_size.clone();
+        self.state.event_timing_widget.RegisterPresentationCallback(Box::new(
+            move |details: interaction::embedder::timing::PresentationTimingDetails| {
+                let Some(window) = window.upgrade() else {
+                    return;
+                };
+                let info = ReportedPaintTiming {
+                    paint_time,
+                    presentation_time: details.timestamp,
+                };
+                for report in pending {
+                    let report = match report {
+                        PendingPaintTimingReport::Paint { first_contentful } => {
+                            PerformanceTimelineReport::PaintTiming {
+                                first_contentful,
+                                timing: info,
+                            }
+                        }
+                        // LargestContentfulPaintCalculator::
+                        // UpdateWebExposedLargestContentfulPaintIfNeeded
+                        // (largest_contentful_paint_calculator.cc:154-267):
+                        // only a candidate larger than the last reported one.
+                        PendingPaintTimingReport::LargestContentfulPaint {
+                            size,
+                            id,
+                            url,
+                            element,
+                        } => {
+                            if size <= largest_reported_size.get() {
+                                continue;
+                            }
+                            largest_reported_size.set(size);
+                            PerformanceTimelineReport::LargestContentfulPaint {
+                                timing: info,
+                                size,
+                                load_time: interaction::events::TimeTicks::new(),
+                                id,
+                                url,
+                                element,
+                            }
+                        }
+                        // TextElementTiming / ImageElementTiming
+                        // (text_element_timing.cc, image_element_timing.cc).
+                        PendingPaintTimingReport::ElementTiming {
+                            name,
+                            url,
+                            rect,
+                            identifier,
+                            natural_size,
+                            id,
+                            element,
+                        } => PerformanceTimelineReport::ElementTiming {
+                            name,
+                            url,
+                            rect,
+                            timing: info,
+                            load_time: interaction::events::TimeTicks::new(),
+                            identifier,
+                            natural_width: natural_size.0,
+                            natural_height: natural_size.1,
+                            id,
+                            element,
+                        },
+                    };
+                    window.web_api.ReportPerformanceTimelineEntry(report);
+                }
+            },
+        ));
+    }
+
+    /// TextPaintTimingDetector::RecordAggregatedText and
+    /// ImagePaintTimingDetector::RecordImage for each text aggregation and
+    /// image painted this update: the LCP candidates
+    /// (LargestContentfulPaintCalculator::ProcessLcpCandidates; a
+    /// candidate's size is its visual rect area clipped to the viewport, an
+    /// image's downscaled to its intrinsic area, ImageRecordsManager) and the
+    /// element timing of elements with an `elementtiming` attribute.
+    fn CollectContentPaintTiming(
+        &self,
+        main: &FrameDocument,
+        artifact: &PaintArtifact,
+        pending: &mut Vec<PendingPaintTimingReport>,
+    ) {
+        if artifact.text_paint_observations.is_empty() && artifact.image_paint_observations.is_empty()
+        {
+            return;
+        }
+        let timing = &main.paint_timing;
+        // PaintTimingDetector::NotifyInputEvent / NotifyScroll stop LCP
+        // recording at the first excluding input (the frame's
+        // LayoutShiftTracker records the same events) or user scroll.
+        let lcp_stopped = timing.stopped_by_scroll.get()
+            || main.Interaction().is_some_and(|interaction| {
+                interaction
+                    .Query()
+                    .LayoutShiftInput()
+                    .is_some_and(|input| input.observed_input_or_scroll)
+            });
+        let viewport = main.view.size.get();
+        let (viewport_width, viewport_height) =
+            (viewport.width() as f64, viewport.height() as f64);
+        // PaintTimingDetector::CalculateVisualRect's viewport clip.
+        let clip = |rect: &paint::artifact::PaintRect| -> Option<ReportedRect> {
+            let left = rect.x.max(0.0);
+            let top = rect.y.max(0.0);
+            let right = (rect.x + rect.width).min(viewport_width);
+            let bottom = (rect.y + rect.height).min(viewport_height);
+            (right > left && bottom > top).then_some(ReportedRect {
+                x: left,
+                y: top,
+                width: right - left,
+                height: bottom - top,
+            })
+        };
+        let owner = main.document.borrow();
+        let document = owner.GetDocument();
+        let attribute = |index: usize, name: &str| {
+            document
+                .Node(index)
+                .AttributeValueUTF16(name)
+                .map(|value| String::from_utf16_lossy(&value))
+                .unwrap_or_default()
+        };
+        // The element is exposed while connected and outside a shadow tree
+        // (LargestContentfulPaint::element, PerformanceElementTiming::element).
+        let exposed = |index: usize, node_id: u64| {
+            (document.IsConnectedToDocument(index) && !document.IsInShadowTree(index))
+                .then_some(node_id)
+        };
+        let mut largest: Option<Candidate> = None;
+        let mut consider = |candidate: Candidate| {
+            if lcp_stopped || candidate.size <= timing.largest_candidate_size.get() {
+                return;
+            }
+            if largest.as_ref().is_none_or(|largest| candidate.size > largest.size) {
+                largest = Some(candidate);
+            }
+        };
+        for observation in &artifact.text_paint_observations {
+            // IgnorePaintTimingScope::ShouldIgnore: inside an opacity: 0
+            // subtree, unless only the document element is invisible.
+            if observation.ignore_depth > 1
+                || (observation.ignore_depth == 1 && !observation.document_element_is_invisible)
+            {
+                continue;
+            }
+            // Fully transparent text without shadow or stroke paints nothing
+            // a user sees (text_fragment_painter.cc paint timing).
+            if observation.color_is_fully_transparent
+                && !observation.has_text_shadow
+                && !observation.has_text_stroke
+            {
+                continue;
+            }
+            if !timing.recorded_text.borrow_mut().insert(observation.layout_object_identity) {
+                continue;
+            }
+            let Some(rect) = clip(&observation.local_root_visual_rect) else {
+                continue;
+            };
+            let Some(index) = document.FindNodeById(observation.node_id) else {
+                continue;
+            };
+            // TextElementTiming::NeededForElementTiming.
+            if document.TextPaintNeedsElementTiming(index).unwrap_or(false)
+                && timing.element_timing_reported.borrow_mut().insert(observation.node_id)
+            {
+                pending.push(PendingPaintTimingReport::ElementTiming {
+                    name: "text-paint",
+                    url: String::new(),
+                    rect,
+                    identifier: attribute(index, "elementtiming"),
+                    natural_size: (0, 0),
+                    id: attribute(index, "id"),
+                    element: exposed(index, observation.node_id),
+                });
+            }
+            consider(Candidate {
+                size: (rect.width * rect.height) as u64,
+                node_id: observation.node_id,
+                url: String::new(),
+            });
+        }
+        for observation in &artifact.image_paint_observations {
+            if observation.ignore_depth > 1
+                || (observation.ignore_depth == 1 && !observation.document_element_is_invisible)
+            {
+                continue;
+            }
+            if !timing.recorded_images.borrow_mut().insert(observation.layout_object_identity) {
+                continue;
+            }
+            let Some(rect) = clip(&observation.local_root_visual_rect) else {
+                continue;
+            };
+            let Some(index) = document.FindNodeById(observation.node_id) else {
+                continue;
+            };
+            // The image's absolute URL (ImageResourceContent::Url): the
+            // element's `src` completed against the Document's base URL.
+            let source = attribute(index, "src");
+            let url = main
+                .Resources()
+                .and_then(|resources| resources.CompleteURL(&source))
+                .map_or(source, |url| url.to_string());
+            // ImageElementTiming::NotifyImagePainted: "image-paint" with the
+            // image's intrinsic size.
+            if document
+                .Node(index)
+                .AttributeValueUTF16("elementtiming")
+                .is_some()
+                && !document.IsInShadowTree(index)
+                && timing.element_timing_reported.borrow_mut().insert(observation.node_id)
+            {
+                pending.push(PendingPaintTimingReport::ElementTiming {
+                    name: "image-paint",
+                    url: url.clone(),
+                    rect,
+                    identifier: attribute(index, "elementtiming"),
+                    natural_size: (
+                        observation.intrinsic_width as u32,
+                        observation.intrinsic_height as u32,
+                    ),
+                    id: attribute(index, "id"),
+                    element: exposed(index, observation.node_id),
+                });
+            }
+            // ImagePaintTimingDetector's DownScaleIfIntrinsicSizeIsSmaller:
+            // an upscaled image counts its intrinsic area.
+            let mut size = rect.width * rect.height;
+            let displayed = observation.local_root_visual_rect.width
+                * observation.local_root_visual_rect.height;
+            let intrinsic = observation.intrinsic_width * observation.intrinsic_height;
+            if intrinsic > 0.0 && displayed > 0.0 && intrinsic < displayed {
+                size *= intrinsic / displayed;
+            }
+            consider(Candidate {
+                size: size as u64,
+                node_id: observation.node_id,
+                url,
+            });
+        }
+        if let Some(candidate) = largest {
+            timing.largest_candidate_size.set(candidate.size);
+            let index = document.FindNodeById(candidate.node_id);
+            let element = index.and_then(|index| exposed(index, candidate.node_id));
+            let id = index.map(|index| attribute(index, "id")).unwrap_or_default();
+            pending.push(PendingPaintTimingReport::LargestContentfulPaint {
+                size: candidate.size,
+                id,
+                url: candidate.url,
+                element,
+            });
+        }
+    }
+}
+
+impl PageState {
+    /// LayoutShiftTracker::ReportShift / SubmitPerformanceEntry
+    /// (layout_shift_tracker.cc:634-706) for the main frame's PrePaint
+    /// shift `score`: the frame's input facts (HasRecentInput,
+    /// LastInputTimestamp) from its Interaction, the attributions whose node
+    /// is exposable, at Performance::now().
+    pub(super) fn ReportLayoutShift(
+        &self,
+        main: &FrameDocument,
+        score: f64,
+        sources: Vec<ReportedLayoutShiftSource>,
+    ) {
+        if score <= 0.0 {
+            return;
+        }
+        let Some(window) = main.Window() else {
+            return;
+        };
+        let input = main
+            .Interaction()
+            .and_then(|interaction| interaction.Query().LayoutShiftInput());
+        let sources = {
+            let owner = main.document.borrow();
+            let document = owner.GetDocument();
+            sources
+                .into_iter()
+                .map(|mut source| {
+                    source.node = source.node.filter(|id| {
+                        document.FindNodeById(*id).is_some_and(|index| {
+                            document.IsConnectedToDocument(index) && !document.IsInShadowTree(index)
+                        })
+                    });
+                    source
+                })
+                .collect()
+        };
+        let start_time = self.CompositorClock().InputTime(std::time::Instant::now());
+        window.web_api.ReportPerformanceTimelineEntry(PerformanceTimelineReport::LayoutShift {
+            start_time,
+            value: score,
+            had_recent_input: input.is_some_and(|input| input.has_recent_input),
+            last_input_time: input
+                .and_then(|input| input.most_recent_input_timestamp)
+                .unwrap_or_else(interaction::events::TimeTicks::new),
+            sources,
+        });
+    }
+}

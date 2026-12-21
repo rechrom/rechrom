@@ -1361,6 +1361,11 @@ pub struct PaintUpdateResult {
             crate::scroll_paint_update::ScrollPaintInvalidation,
         >,
     >,
+    /// LayoutShiftTracker::NotifyPrePaintFinished's report of the PrePaint
+    /// walks this update ran (layout_shift_tracker.cc:537-592): the score
+    /// and attributions the frame's LayoutShift entry carries once the Page
+    /// adds the input facts. None when nothing shifted.
+    pub layout_shift: Option<prepaint::layout_shift_tracker::LayoutShiftReport>,
 }
 
 impl PaintEngine {
@@ -1525,6 +1530,7 @@ impl PaintEngine {
                 }
             }
         }
+        result.layout_shift = self.pre_paint.TakeLayoutShift();
         result
     }
 

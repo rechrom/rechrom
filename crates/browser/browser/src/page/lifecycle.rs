@@ -638,7 +638,11 @@ impl Page {
             self.state.FrameTree().CommitPaint(child_paint);
             self.state.MainWindowPerformanceTiming().EventTimingSource().OnPaintFinished();
             // local_frame_view.cc:3185-3227.
-            self.state.CountPaintUseCounters(&output.IntoArtifact());
+            let artifact = output.IntoArtifact();
+            self.state.CountPaintUseCounters(&artifact);
+            // RunPaintLifecyclePhase's PaintTiming::NotifyPaint and the
+            // paint timing detectors' presentation-time registration.
+            self.NotifyPaintTiming(main, &artifact);
             self.state.MainFrameLoader().DidBeginRendering();
             // The hover state is marked dirty by the layout itself
             // (LocalFrameView::PerformPostLayoutTasks, PageState::
@@ -1029,7 +1033,7 @@ impl PageState {
         // Borrowed after the visual viewport, which may write the Document.
         let dom = main.document.borrow();
         let document = records.then(|| dom.GetDocument().CanvasDocumentIdentity());
-        self.paint_engine.borrow_mut().Update(
+        let mut result = self.paint_engine.borrow_mut().Update(
             paint::PaintUpdateInput {
                 layout: &layout_output,
                 dom: dom.GetDocument(),
@@ -1039,7 +1043,29 @@ impl PageState {
                 document,
             },
             until,
-        )
+        );
+        drop(dom);
+        // LayoutShiftTracker::NotifyPrePaintFinished's shift of this update's
+        // PrePaint (ReportShift), for the frame's Window.
+        if let Some(shift) = result.layout_shift.take() {
+            let rect = |rect: &paint::artifact::PaintRect| webapi::realm_global::ReportedRect {
+                x: rect.x,
+                y: rect.y,
+                width: rect.width,
+                height: rect.height,
+            };
+            let sources = shift
+                .sources
+                .iter()
+                .map(|source| webapi::realm_global::ReportedLayoutShiftSource {
+                    node: Some(source.node_id),
+                    previous_rect: rect(&source.old_visual_rect),
+                    current_rect: rect(&source.new_visual_rect),
+                })
+                .collect();
+            self.ReportLayoutShift(&main, shift.score, sources);
+        }
+        result
     }
 }
 

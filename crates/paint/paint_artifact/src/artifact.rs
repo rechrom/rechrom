@@ -308,6 +308,9 @@ pub struct PaintRecording {
     /// ScopedPaintTimingDetectorBlockPaintHook completions, in native walk
     /// order. These are immutable value records, not Interaction candidates.
     pub text_paint_observations: Vec<crate::paint_timing::TextPaintObservation>,
+    /// ImagePaintTimingDetector::RecordImage's observations (ImagePainter::
+    /// PaintIntoRect's PaintTimingDetector::NotifyImagePaint), in walk order.
+    pub image_paint_observations: Vec<crate::paint_timing::ImagePaintObservation>,
     /// Source: paint_artifact.cc:44-49. Captured from the original Paint client
     /// together with its debug name at recording time.
     pub client_owner_node_ids: SharedArtifactData<HashMap<usize, i32>>,
@@ -365,6 +368,7 @@ impl PartialEq for PaintRecording {
             && self.image_painted == other.image_painted
             && self.text_painted == other.text_painted
             && self.text_paint_observations == other.text_paint_observations
+            && self.image_paint_observations == other.image_paint_observations
             && self.compositor_viewport == other.compositor_viewport
             && self.client_owner_node_ids == other.client_owner_node_ids
             && self.client_debug_names == other.client_debug_names
@@ -634,6 +638,7 @@ impl PaintRecording {
         self.image_painted = false;
         self.text_painted = false;
         self.text_paint_observations.clear();
+        self.image_paint_observations.clear();
         self.recording_revision = 0;
         self.resources = None;
         self.caret = None;

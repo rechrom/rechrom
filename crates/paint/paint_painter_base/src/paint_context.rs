@@ -439,6 +439,71 @@ impl<'o> PaintContext<'o> {
             });
     }
 
+    /// PaintTimingDetector::NotifyImagePaint (paint_timing_detector.cc) for
+    /// ImagePainter::PaintIntoRect's drawing of `resource_id` into
+    /// `visual_rect` (LOCAL to `node`'s LocalBorderBoxProperties): the image
+    /// paint is marked (PaintController::SetImagePainted, a contentful
+    /// paint) and its rect mapped into the paint timing root for
+    /// ImagePaintTimingDetector::RecordImage.
+    pub fn NotifyImagePaint(
+        &mut self,
+        node: PaintObject<'_, '_>,
+        node_id: u64,
+        layout_object_identity: u64,
+        resource_id: u64,
+        visual_rect: PaintRect,
+        intrinsic_size: (f64, f64),
+    ) {
+        use paint_artifact::geometry_mapper_source::{
+            float_clip_rect::FloatClipRect,
+            geometry_mapper::GeometryMapper,
+            native::{NativeGeometryMapperContext, NativeGeometryState},
+        };
+        use paint_artifact::ignore_paint_timing_scope::IgnorePaintTimingScope as Ignore;
+        self.graphics.SetImagePainted();
+        if Ignore::ShouldIgnore() || node_id == 0 {
+            return;
+        }
+        let Some(root) = self.paint_timing_root_properties.as_ref() else {
+            return;
+        };
+        let mut mapped = FloatClipRect::FromRect(paint_artifact::source_geometry::RectF::FromXYWH(
+            visual_rect.x as f32,
+            visual_rect.y as f32,
+            visual_rect.width as f32,
+            visual_rect.height as f32,
+        ));
+        let context = NativeGeometryMapperContext {
+            singular_transform_fix:
+                foundation::RuntimeEnabledFeatures::GeometryMapperSingularTransformFixEnabled(),
+        };
+        GeometryMapper::<NativeGeometryMapperContext>::LocalToAncestorVisualRect(
+            &context,
+            &NativeGeometryState::from_state(LocalBorderBoxProperties(node)),
+            &NativeGeometryState::from_state(root),
+            &mut mapped,
+            foundation::OverlayScrollbarClipBehavior::kIgnoreOverlayScrollbarSize,
+            Default::default(),
+        );
+        let mapped = mapped.Rect();
+        let observation = paint_artifact::paint_timing::ImagePaintObservation {
+            node_id,
+            layout_object_identity,
+            resource_id,
+            local_root_visual_rect: PaintRect {
+                x: mapped.x() as f64,
+                y: mapped.y() as f64,
+                width: mapped.width() as f64,
+                height: mapped.height() as f64,
+            },
+            intrinsic_width: intrinsic_size.0,
+            intrinsic_height: intrinsic_size.1,
+            ignore_depth: Ignore::IgnoreDepth(),
+            document_element_is_invisible: Ignore::IsDocumentElementInvisible(),
+        };
+        self.graphics.RecordImagePaintObservation(observation);
+    }
+
     pub fn BindForeignLayers(
         &mut self,
         layers: &'o HashMap<u64, Arc<dyn paint_artifact::ForeignLayer>>,

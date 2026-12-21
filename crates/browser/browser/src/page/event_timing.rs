@@ -22,6 +22,19 @@ impl Default for PageEventTimingWidget {
         }
     }
 }
+impl PageEventTimingWidget {
+    /// WebFrameWidgetImpl::NotifyPresentationTime(callback) for the frame
+    /// owners other than WindowPerformance (PaintTiming and the paint
+    /// timing detectors): the callback rides the same swap promise as the
+    /// Event Timing requests (`TakeEventTimingPresentationRequests`).
+    pub(super) fn RegisterPresentationCallback(
+        &self,
+        callback: interaction::embedder::timing::PresentationTimeCallback,
+    ) {
+        let id = self.timing.borrow_mut().RegisterCallback(callback);
+        self.requests.borrow_mut().push(id);
+    }
+}
 struct WindowEventTimingEnvironment {
     /// The frame tree of the Window's frame (LocalDOMWindow::GetFrame).
     domain: Weak<super::local_frame::FrameTree>,
@@ -118,6 +131,10 @@ impl super::local_frame::LocalFrame {
         if let Some(performance) = timing.ExistingEventTimingSource() {
             performance.RebindEnvironmentForInitialWindowReuse(environment);
         } else {
+            // WindowPerformance's constructor reads GetPage()->IsPageVisible()
+            // for its first visibility-state entry (window_performance.cc:
+            // 315-316).
+            timing.SetInitialPageVisible(page.performance_visible.get());
             use interaction::input_events::HostInputClock;
             let origin = page
                 .compositor_executor
