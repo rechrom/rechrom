@@ -389,21 +389,24 @@ impl Page {
     }
 }
 
-impl PageState {
+impl FrameDocument {
     /// LayoutShiftTracker::ReportShift / SubmitPerformanceEntry
     /// (layout_shift_tracker.cc:634-706) for the main frame's PrePaint
     /// shift `score`: the frame's input facts (HasRecentInput,
     /// LastInputTimestamp) from its Interaction, the attributions whose node
-    /// is exposable, at Performance::now().
+    /// is exposable, at Performance::now() (start_time, read by the caller
+    /// from the Page's compositor clock). Blink: LocalFrameView owns its
+    /// LayoutShiftTracker.
     pub(super) fn ReportLayoutShift(
         &self,
-        main: &FrameDocument,
+        start_time: interaction::events::TimeTicks,
         score: f64,
         sources: Vec<ReportedLayoutShiftSource>,
     ) {
         if score <= 0.0 {
             return;
         }
+        let main = self;
         let Some(window) = main.Window() else {
             return;
         };
@@ -425,7 +428,6 @@ impl PageState {
                 })
                 .collect()
         };
-        let start_time = self.CompositorClock().InputTime(std::time::Instant::now());
         window.web_api.ReportPerformanceTimelineEntry(PerformanceTimelineReport::LayoutShift {
             start_time,
             value: score,

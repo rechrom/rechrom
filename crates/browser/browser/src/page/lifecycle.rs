@@ -1063,7 +1063,8 @@ impl PageState {
                     current_rect: rect(&source.new_visual_rect),
                 })
                 .collect();
-            self.ReportLayoutShift(&main, shift.score, sources);
+            let start_time = self.CompositorClock().InputTime(std::time::Instant::now());
+            main.ReportLayoutShift(start_time, shift.score, sources);
         }
         result
     }
