@@ -75,6 +75,20 @@ pub trait EventBindingHost: ScriptEventHost {
     /// The DataTransfer-family interface (`data_transfer::
     /// DATA_TRANSFER_INTERFACES`) wrapper `receiver` implements.
     fn DataTransferInterface(&self, receiver: HostObjectId) -> Option<&'static str>;
+    /// The Window store's wrapper of a Touch (`touch::NativeTouch`, one per
+    /// Touch owner).
+    fn TouchValue(&self, touch: interaction::events::TouchRef) -> HostValue;
+    /// The Touch a `Touch` wrapper binds (V8Touch::ToWrappable); `None` for
+    /// any other value.
+    fn TouchFromValue(&self, value: &HostValue) -> Option<interaction::events::TouchRef>;
+    /// The Window store's wrapper of TouchList `list`, traced from Event
+    /// wrapper `event` at `slot` (TouchEvent::Trace).
+    fn EventTouchListValue(
+        &self,
+        event: HostObjectId,
+        slot: u64,
+        list: interaction::events::TouchListRef,
+    ) -> HostValue;
 }
 
 /// The resolved listener options of addEventListener
@@ -162,6 +176,28 @@ pub fn Implements<H: EventBindingHost + EventTargetBindingHost + ?Sized>(
         // (IsPointerEvent).
         "PointerEvent" => owner.IsPointerEvent(),
         "KeyboardEvent" => owner.IsKeyboardEvent(),
+        // wheel_event.h / composition_event.h / drag_event.h /
+        // clipboard_event.h / touch_event.h DowncastTraits (IsWheelEvent,
+        // IsCompositionEvent, IsDragEvent, IsClipboardEvent, IsTouchEvent).
+        "WheelEvent" => owner.IsWheelEvent(),
+        "CompositionEvent" => owner.IsCompositionEvent(),
+        "DragEvent" => owner.IsDragEvent(),
+        "ClipboardEvent" => owner.IsClipboardEvent(),
+        "TouchEvent" => owner.IsTouchEvent(),
+        // before_unload_event.h DowncastTraits (IsBeforeUnloadEvent).
+        "BeforeUnloadEvent" => owner.IsBeforeUnloadEvent(),
+        // No Is* predicate: the V8 type check compares the wrapper type,
+        // which InterfaceName() names.
+        "TextEvent"
+        | "SubmitEvent"
+        | "StorageEvent"
+        | "CloseEvent"
+        | "CommandEvent"
+        | "SecurityPolicyViolationEvent"
+        | "SnapEvent"
+        | "PageRevealEvent"
+        | "PageSwapEvent"
+        | "ContentVisibilityAutoStateChangeEvent" => owner.InterfaceName() == interface,
         "InputEvent" => owner.IsInputEvent(),
         // focus_event.h:83-86 DowncastTraits<FocusEvent> (IsFocusEvent).
         "FocusEvent" => owner.IsFocusEvent(),
@@ -198,10 +234,26 @@ pub fn CreateEventForDocument<H: EventBindingHost + ?Sized>(
     event_type: &str,
 ) -> HostResult {
     let interface = match event_type.to_ascii_lowercase().as_str() {
-        "event" | "events" | "htmlevents" | "svgevents" | "beforeunloadevent"
-        | "compositionevent" | "devicemotionevent" | "deviceorientationevent" | "dragevent"
-        | "focusevent" | "hashchangeevent" | "keyboardevent" | "messageevent"
-        | "storageevent" | "textevent" => "Uninitialized",
+        "event" | "events" | "htmlevents" | "svgevents" | "devicemotionevent"
+        | "deviceorientationevent" | "hashchangeevent" | "messageevent" => "Uninitialized",
+        // The core EventFactory's Create() of each interface: an
+        // uninitialized Event of that class (`ui_event_interfaces`).
+        name @ ("beforeunloadevent" | "compositionevent" | "dragevent" | "focusevent"
+        | "keyboardevent" | "storageevent" | "textevent") => {
+            let interface = match name {
+                "beforeunloadevent" => "BeforeUnloadEvent",
+                "compositionevent" => "CompositionEvent",
+                "dragevent" => "DragEvent",
+                "focusevent" => "FocusEvent",
+                "keyboardevent" => "KeyboardEvent",
+                "storageevent" => "StorageEvent",
+                _ => "TextEvent",
+            };
+            let event = crate::script_event_binding::CreateUninitializedEvent(&*host, interface)
+                .expect("EventFactory interface");
+            let id = host.BindEvent(event);
+            return webapi_bindings::host_result::value(HostValue::Object(HostObjectRef { id }));
+        }
         "customevent" => "CustomEvent",
         "uievent" | "uievents" => "UIEvent",
         "mouseevent" | "mouseevents" => "MouseEvent",
@@ -244,6 +296,16 @@ pub fn Dispatch<H: EventBindingHost + EventTargetBindingHost + ?Sized>(
         let mut binding = EventTargetBinding::new(host, receiver);
         return idl::DispatchEventTarget(&mut binding, operation, member, arguments);
     }
+    // Touch / TouchList wrappers are the Window store's (`touch`): their
+    // members run on the store (`data_transfer::PrepareDataTransferMember`);
+    // only `new Touch(init)` resolves its target here.
+    if interface == "Touch" || interface == "TouchList" {
+        if interface != "Touch" || operation != IDLOperation::Construct {
+            return None;
+        }
+        let mut binding = crate::touch::TouchConstructor { host };
+        return idl::DispatchTouch(&mut binding, operation, member, arguments);
+    }
     let mut binding = ScriptEventBinding::new(host, receiver);
     match interface {
         "Event" => idl::DispatchEvent(&mut binding, operation, member, arguments),
@@ -270,6 +332,35 @@ pub fn Dispatch<H: EventBindingHost + EventTargetBindingHost + ?Sized>(
         "InputEvent" => idl::DispatchInputEvent(&mut binding, operation, member, arguments),
         "FocusEvent" => idl::DispatchFocusEvent(&mut binding, operation, member, arguments),
         "ToggleEvent" => idl::DispatchToggleEvent(&mut binding, operation, member, arguments),
+        "WheelEvent" => idl::DispatchWheelEvent(&mut binding, operation, member, arguments),
+        "CompositionEvent" => {
+            idl::DispatchCompositionEvent(&mut binding, operation, member, arguments)
+        }
+        "DragEvent" => idl::DispatchDragEvent(&mut binding, operation, member, arguments),
+        "ClipboardEvent" => idl::DispatchClipboardEvent(&mut binding, operation, member, arguments),
+        "SubmitEvent" => idl::DispatchSubmitEvent(&mut binding, operation, member, arguments),
+        "TextEvent" => idl::DispatchTextEvent(&mut binding, operation, member, arguments),
+        "TouchEvent" => idl::DispatchTouchEvent(&mut binding, operation, member, arguments),
+        "StorageEvent" => idl::DispatchStorageEvent(&mut binding, operation, member, arguments),
+        "CloseEvent" => idl::DispatchCloseEvent(&mut binding, operation, member, arguments),
+        "BeforeUnloadEvent" => {
+            idl::DispatchBeforeUnloadEvent(&mut binding, operation, member, arguments)
+        }
+        "CommandEvent" => idl::DispatchCommandEvent(&mut binding, operation, member, arguments),
+        "SecurityPolicyViolationEvent" => {
+            idl::DispatchSecurityPolicyViolationEvent(&mut binding, operation, member, arguments)
+        }
+        "SnapEvent" => idl::DispatchSnapEvent(&mut binding, operation, member, arguments),
+        "PageRevealEvent" => {
+            idl::DispatchPageRevealEvent(&mut binding, operation, member, arguments)
+        }
+        "PageSwapEvent" => idl::DispatchPageSwapEvent(&mut binding, operation, member, arguments),
+        "ContentVisibilityAutoStateChangeEvent" => idl::DispatchContentVisibilityAutoStateChangeEvent(
+            &mut binding,
+            operation,
+            member,
+            arguments,
+        ),
         _ => None,
     }
 }

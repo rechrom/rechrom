@@ -730,7 +730,7 @@ impl Emitter<'_> {
             let c = format!("c{index}");
             let prefix = format!("{}parameter {}", site.Prefix(), index + 1);
             let at = self.WireAt(&o.args, index);
-            let mut tail_piece: Option<String> = None;
+            let mut tail_piece: Vec<String> = Vec::new();
             let wire = if self.IsDynamic(&at) && !matches!(at, Wire::Dictionary(..)) {
                 &mut dynamic
             } else {
@@ -759,7 +759,7 @@ impl Emitter<'_> {
                     let _ = write!(wire, ", ...{c}");
                 }
                 Wire::Dictionary(dictionary, members) => {
-                    let mut tail = None;
+                    let mut tail = Vec::new();
                     let slots = self.DictionaryJS(&dictionary, &members, &a, &c, &prefix, site, &mut statements, Some(&mut tail));
                     for slot in slots {
                         let _ = write!(wire, ", {slot}");
@@ -833,7 +833,7 @@ impl Emitter<'_> {
                     let _ = write!(wire, ", {c}");
                 }
             }
-            if let Some(tail) = tail_piece {
+            for tail in tail_piece {
                 let _ = write!(dynamic, ", ...{tail}");
             }
         }
@@ -852,7 +852,7 @@ impl Emitter<'_> {
         prefix: &str,
         site: &Site<'_>,
         out: &mut String,
-        mut tail: Option<&mut Option<String>>,
+        mut tail: Option<&mut Vec<String>>,
     ) -> Vec<String> {
         let Kind::Dictionary(d) = self.model.Lookup(dictionary) else {
             unreachable!()
@@ -860,7 +860,9 @@ impl Emitter<'_> {
         // The structured member (`Emitter::DictionaryTail`) of a dictionary
         // argument: its slot is `true` when present and its tagged form goes
         // to the end of the wire.
-        let tail_member = if tail.is_some() { self.DictionaryTail(dictionary) } else { None };
+        // Several such members append their tagged forms in slot order
+        // (`Emitter::DictionaryTails`).
+        let tail_members = if tail.is_some() { self.DictionaryTails(dictionary) } else { Vec::new() };
         let all = self.DictionaryMembers(d);
         let value = if d.permissive {
             // [PermissiveDictionaryConversion] (Blink bind_gen): a value that
@@ -896,7 +898,7 @@ impl Emitter<'_> {
             let member_prefix = format!("{prefix}: The '{name}' member of '{dictionary}'");
             // Type attributes hoisted off the member (model.rs DictionaryMembers).
             let member_ext: Vec<ExtAttr> = member.ty.ext.iter().chain(member.ext.iter()).cloned().collect();
-            if tail_member.as_deref() == Some(name.as_str()) {
+            if tail_members.contains(name) {
                 let converter = self.StructuredJS(&member.ty.ty, &member_ext, &member_prefix, site);
                 let tagged = format!("{c}_t");
                 let _ = writeln!(
@@ -904,7 +906,7 @@ impl Emitter<'_> {
                     "    const {tagged} = [];\n    if ({raw} !== undefined) ({converter})({raw}, {tagged});\n    const {slot} = {raw} === undefined ? undefined : true;"
                 );
                 if let Some(tail) = tail.as_deref_mut() {
-                    *tail = Some(tagged);
+                    tail.push(tagged);
                 }
                 slots.push(slot);
                 continue;

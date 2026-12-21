@@ -543,26 +543,30 @@ impl Emitter<'_> {
     /// whose type takes the structured wire (RequestInit / ResponseInit's
     /// HeadersInit `headers`): it crosses after the dictionary's slots, in
     /// the tagged form of [`Wire::Structured`], and its slot carries
-    /// `true` when it is present. At most one such member. A plain
+    /// `true` when it is present. A plain
     /// (nullable) sequence member (MutationObserverInit.attributeFilter)
     /// takes it too: a single value slot cannot carry the converted
     /// elements, which `R::WireStructured` rebuilds as the Array the
-    /// sequence conversion reads.
+    /// sequence conversion reads. The first such member; see
+    /// [`Self::DictionaryTails`] for a dictionary with several.
     pub(crate) fn DictionaryTail(&self, name: &str) -> Option<String> {
+        self.DictionaryTails(name).into_iter().next()
+    }
+
+    /// Every member of dictionary `name` that takes the structured wire
+    /// (TouchEventInit's touches / targetTouches / changedTouches): each
+    /// present one appends its tagged form after the slots, in slot order,
+    /// and `R::WireDictionaryTails` reads them back in that order (an
+    /// absent member, whose slot is undefined, appends nothing).
+    pub(crate) fn DictionaryTails(&self, name: &str) -> Vec<String> {
         let Kind::Dictionary(d) = self.model.Lookup(name) else {
-            return None;
+            return Vec::new();
         };
-        let structured: Vec<String> = self
-            .DictionaryMembers(d)
+        self.DictionaryMembers(d)
             .iter()
             .filter(|m| self.IsStructured(&m.ty.ty) || self.IsSequence(&m.ty.ty))
             .map(|m| m.name.clone())
-            .collect();
-        assert!(
-            structured.len() <= 1,
-            "webidl_codegen: dictionary {name} has more than one structured member"
-        );
-        structured.into_iter().next()
+            .collect()
     }
 
     /// Whether `ty` (through typedefs and a nullable) is a sequence or
@@ -1449,13 +1453,25 @@ fn ArgumentCode(
         }
         Wire::Dictionary(dictionary, members) => {
             // A structured member crosses after the slots (`DictionaryTail`).
-            let tail = emitter.DictionaryTail(dictionary).map_or(String::new(), |member| {
-                format!(
+            // Several structured members cross in slot order
+            // (`DictionaryTails`).
+            let tails: Vec<String> = {
+                let tails = emitter.DictionaryTails(dictionary);
+                members.iter().filter(|m| tails.contains(m)).cloned().collect()
+            };
+            let tail = match tails.as_slice() {
+                [] => String::new(),
+                [member] => format!(
                     " let record = R::WireDictionaryTail(record, \"{}\", arguments.get({}..).unwrap_or(&[]));",
-                    Escape(&member),
+                    Escape(member),
                     offset + members.len()
-                )
-            });
+                ),
+                tails => format!(
+                    " let record = R::WireDictionaryTails(record, &[{}], arguments.get({}..).unwrap_or(&[]));",
+                    names(tails),
+                    offset + members.len()
+                ),
+            };
             let read = format!(
                 "{{ let record = R::WireDictionary(arguments.get({offset}..).unwrap_or(&[]), &[{}]);{tail} <{dictionary} as R::FromIDLValue>::FromIDLValue(&record, &ctx)? }}",
                 names(members)

@@ -32,6 +32,59 @@ impl SecurityPolicyViolationEvent {
             data,
         }
     }
+    // Source: security_policy_violation_event.cc:33-75: the script
+    // constructors. Both delegate to SecurityPolicyViolationEvent(type)
+    // (Bubbles::kYes, Cancelable::kNo, ComposedMode::kComposed), so the
+    // init's EventInit members are not read; each present member replaces
+    // its default (the dictionary defaults are the empty string / 0 /
+    // "enforce").
+    #[allow(clippy::too_many_arguments)]
+    pub fn FromInit(
+        event_type: &str,
+        document_uri: String,
+        referrer: String,
+        blocked_uri: String,
+        violated_directive: String,
+        effective_directive: String,
+        original_policy: String,
+        report: bool,
+        source_file: String,
+        line_number: i32,
+        column_number: i32,
+        status_code: u16,
+        sample: Vec<u16>,
+        clock: &dyn EventClock,
+    ) -> Self {
+        use weborigin::content_security_policy::{CSPHeaderType, CSPSourceLocation};
+        Self::WithType(
+            event_type,
+            SecurityPolicyViolationEventData {
+                document_node_id: None,
+                document_uri,
+                referrer: Some(referrer),
+                blocked_uri,
+                violated_directive,
+                effective_directive,
+                original_policy,
+                disposition: if report {
+                    CSPHeaderType::ReportOnly
+                } else {
+                    CSPHeaderType::Enforce
+                },
+                source_location: CSPSourceLocation::WebIDL {
+                    url: source_file,
+                    line: line_number,
+                    column: column_number,
+                },
+                status_code: Some(status_code),
+                sample,
+                eval_hash: String::new(),
+                url_hash: String::new(),
+                blocked_reason: None,
+            },
+            clock,
+        )
+    }
     pub fn data(&self) -> &SecurityPolicyViolationEventData {
         &self.data
     }

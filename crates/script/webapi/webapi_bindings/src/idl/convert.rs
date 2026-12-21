@@ -635,6 +635,13 @@ impl<K: IntoIDLValue, V: IntoIDLValue> IntoIDLValue for (K, V) {
 /// record, rebuilt as the `HostValue::Array` / `HostValue::Record` the
 /// sequence and record conversions read.
 pub fn WireStructured(slots: &[HostValue]) -> HostValue {
+    DecodeStructured(slots, &mut 0)
+}
+
+/// One tagged form of [`WireStructured`] starting at `*at`; `*at` moves past
+/// it, so consecutive forms decode one after another.
+fn DecodeStructured(slots: &[HostValue], at: &mut usize) -> HostValue {
+    #[allow(non_snake_case)]
     fn Decode(slots: &[HostValue], at: &mut usize) -> HostValue {
         let next = |at: &mut usize| {
             let value = slots.get(*at).cloned().unwrap_or_default();
@@ -669,7 +676,28 @@ pub fn WireStructured(slots: &[HostValue]) -> HostValue {
             _ => HostValue::Undefined(JavaScriptUndefined),
         }
     }
-    Decode(slots, &mut 0)
+    Decode(slots, at)
+}
+
+/// A dictionary with several structured members (TouchEventInit's three
+/// `sequence<Touch>` members) that crossed after its slots: each member of
+/// `names` (in slot order) whose slot holds `true` takes the next tagged
+/// form of `tail` ([`WireStructured`]); an absent member appended nothing.
+pub fn WireDictionaryTails(record: HostValue, names: &[&str], tail: &[HostValue]) -> HostValue {
+    match record {
+        HostValue::Record(mut fields) => {
+            let mut at = 0;
+            for name in names {
+                if let Some((_, value)) = fields.iter_mut().find(|(key, _)| key == name) {
+                    if matches!(value, HostValue::Boolean(true)) {
+                        *value = DecodeStructured(tail, &mut at);
+                    }
+                }
+            }
+            HostValue::Record(fields)
+        }
+        other => other,
+    }
 }
 
 /// Dictionary member lookup in a Record (the bootstrap's dictionary

@@ -1,0 +1,16 @@
+// Copyright 2020 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+// https://html.spec.whatwg.org/C/#submitevent
+
+[
+  Exposed=Window
+] interface SubmitEvent : Event {
+  constructor(DOMString type, optional SubmitEventInit eventInitDict = {});
+  readonly attribute HTMLElement? submitter;
+  // Rechrom: the WebMCP members (origin trial, off by default) are not
+  // copied: agentInvoked and respondWith(Promise<any>).
+  // [RuntimeEnabled=WebMCP] readonly attribute boolean agentInvoked;
+  // [CallWith=ScriptState, RaisesException, RuntimeEnabled=WebMCP] void respondWith(Promise<any> agentResponse);
+};

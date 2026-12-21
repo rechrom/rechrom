@@ -81,6 +81,8 @@ macro_rules! native_mouse_event_init {
 
 mod event_init_events;
 mod pointer_event_binding;
+mod ui_event_interfaces;
+pub(crate) use ui_event_interfaces::CreateUninitializedEvent;
 pub use event_init_events::{
     CreateAnimationPlaybackEvent, CreateMediaQueryListEvent, CreateProgressEvent,
 };
@@ -863,8 +865,43 @@ impl<H: EventBindingHost + ?Sized> idl::FocusEventImpl for ScriptEventBinding<'_
 }
 
 // cpp: third_party/blink/renderer/core/events/keyboard_event.{h,cc}
-// (the copied subset: attributes, constants, getModifierState).
 impl<H: EventBindingHost + ?Sized> idl::KeyboardEventImpl for ScriptEventBinding<'_, H> {
+    // keyboard_event.cc:87-96 (`ui_event_interfaces`).
+    fn Constructor(
+        &mut self,
+        kind: DOMString,
+        init: idl::KeyboardEventInit,
+    ) -> IDLResult<HostObjectRef> {
+        self.ConstructKeyboardEvent(kind, init)
+    }
+    // keyboard_event.cc:161-184 (`ui_event_interfaces`).
+    #[allow(clippy::too_many_arguments)]
+    fn initKeyboardEvent(
+        &mut self,
+        kind: DOMString,
+        bubbles: bool,
+        cancelable: bool,
+        view: Option<HostObjectRef>,
+        key_identifier: DOMString,
+        location: u32,
+        ctrl_key: bool,
+        alt_key: bool,
+        shift_key: bool,
+        meta_key: bool,
+    ) -> IDLResult<()> {
+        self.InitKeyboardEvent(
+            kind,
+            bubbles,
+            cancelable,
+            view,
+            key_identifier,
+            location,
+            ctrl_key,
+            alt_key,
+            shift_key,
+            meta_key,
+        )
+    }
     fn key(&self) -> IDLResult<DOMString> {
         self.Keyboard(|keyboard| DOMString::Text(keyboard.key().into()))
     }

@@ -8,7 +8,8 @@ use interaction::events::{
 };
 use interaction::events::EventPhase;
 use javascript::javascript_runtime::{
-    HostObjectId, HostObjectTraceChange as C, HostValue, JavaScriptNull, GLOBAL_HOST_OBJECT_ID,
+    HostObjectId, HostObjectRef, HostObjectTraceChange as C, HostValue, JavaScriptNull,
+    GLOBAL_HOST_OBJECT_ID,
     WeakJavaScriptFunction, WeakJavaScriptValue,
 };
 
@@ -140,8 +141,49 @@ pub struct BoundEvents {
     /// The wrappers that are CustomEvents (interaction has no native
     /// CustomEvent; the detail_ member lives with the wrapper).
     custom_details: HashMap<HostObjectId, CustomEventDetail>,
+    /// The platform-object members of other areas an Event subclass holds
+    /// (StorageEvent::storage_area_, PageRevealEvent / PageSwapEvent's
+    /// dom_view_transition_ and PageSwapEvent::activation_): the member's
+    /// wrapper, traced from the Event wrapper at the member's slot.
+    object_members: HashMap<(HostObjectId, u64), HostObjectId>,
 }
+
+/// The trace slots of `BoundEvents::SetObjectMember`.
+pub const STORAGE_EVENT_STORAGE_AREA: u64 = u64::MAX - 20;
+pub const PAGE_EVENT_VIEW_TRANSITION: u64 = u64::MAX - 21;
+pub const PAGE_SWAP_EVENT_ACTIVATION: u64 = u64::MAX - 22;
+/// The trace slots of a TouchEvent's touches_, target_touches_ and
+/// changed_touches_ (touch_event.cc:185-190).
+pub const TOUCH_EVENT_TOUCHES: u64 = u64::MAX - 23;
+pub const TOUCH_EVENT_TARGET_TOUCHES: u64 = u64::MAX - 24;
+pub const TOUCH_EVENT_CHANGED_TOUCHES: u64 = u64::MAX - 25;
+
 impl BoundEvents {
+    /// The wrapper Event wrapper `id` holds at member `slot`, if any.
+    pub fn ObjectMember(&self, id: HostObjectId, slot: u64) -> Option<HostObjectRef> {
+        self.object_members
+            .get(&(id, slot))
+            .map(|&target| HostObjectRef { id: target })
+    }
+
+    /// Replaces the member of Event wrapper `id` at `slot` (a Member<>
+    /// assignment) and its traced edge.
+    pub fn SetObjectMember(&mut self, id: HostObjectId, slot: u64, target: Option<HostObjectRef>) {
+        match target {
+            Some(target) => {
+                self.object_members.insert((id, slot), target.id);
+            }
+            None => {
+                self.object_members.remove(&(id, slot));
+            }
+        }
+        self.pending.push(C::Reference {
+            owner: id,
+            slot,
+            target: target.map(|target| target.id),
+        });
+    }
+
     /// CustomEvent::detail() (custom_event.cc:67-72) of wrapper `id`; `None`
     /// when the wrapper is not a CustomEvent. A collected script value
     /// reads as null.
@@ -355,6 +397,7 @@ impl BoundEvents {
             self.native_identities.remove(&bound.native.Identity());
         }
         self.custom_details.remove(&id);
+        self.object_members.retain(|&(owner, _), _| owner != id);
         self.active.remove(&id);
     }
 }

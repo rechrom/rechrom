@@ -64,6 +64,31 @@ pub use interaction_event_dispatch::core::events::ui_event::{
 };
 pub use interaction_event_dispatch::core::events::ui_event_init::UIEventInit;
 pub use interaction_event_dispatch::core::events::ui_event_with_key_state::UIEventWithKeyState;
+// The UI Events, clipboard, form and lifecycle Event subclasses the
+// bindings construct and read (webapi_events `ui_event_interfaces`).
+pub use interaction_event_dispatch::core::events::before_unload_event::BeforeUnloadEvent;
+pub use interaction_event_dispatch::core::events::clipboard_event::ClipboardEvent;
+pub use interaction_event_dispatch::core::events::close_event::CloseEvent;
+pub use interaction_event_dispatch::core::events::command_event::CommandEvent;
+pub use interaction_event_dispatch::core::events::composition_event::{
+    CompositionEvent, CompositionEventInit,
+};
+pub use interaction_event_dispatch::core::events::content_visibility_auto_state_change_event::ContentVisibilityAutoStateChangeEvent;
+pub use interaction_event_dispatch::core::events::drag_event::DragEvent;
+pub use interaction_event_dispatch::core::events::keyboard_event_init::KeyboardEventInit;
+pub use interaction_event_dispatch::core::events::page_reveal_event::{
+    PageRevealEvent, PageSwapEvent,
+};
+pub use interaction_event_dispatch::core::events::security_policy_violation_event::{
+    SecurityPolicyViolationEvent, SecurityPolicyViolationEventData,
+};
+pub use interaction_event_dispatch::core::events::snap_event::SnapEvent;
+pub use interaction_event_dispatch::core::events::storage_event::StorageEvent;
+pub use interaction_event_dispatch::core::events::submit_event::{SubmitEvent, SubmitEventInit};
+pub use interaction_event_dispatch::core::events::text_event::TextEvent;
+pub use interaction_event_dispatch::core::events::touch_event::{Touch, TouchEvent, TouchListValues};
+pub use interaction_event_dispatch::core::events::wheel_event::{WheelEvent, WheelEventInit};
+pub use interaction_event_dispatch::core::dom::events::event_path::{TouchListRef, TouchRef};
 
 // core/input/input_device_capabilities.h
 pub use interaction_event_dispatch::core::input::input_device_capabilities::InputDeviceCapabilities;

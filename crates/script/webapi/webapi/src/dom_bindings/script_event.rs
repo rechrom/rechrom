@@ -115,6 +115,20 @@ impl EventBindingHost for DOMJavaScriptBindings {
     fn DataTransferInterface(&self, receiver: HostObjectId) -> Option<&'static str> {
         webapi_events::data_transfer::DataTransferInterfaceOf(&*self.native_store, receiver)
     }
+    fn TouchValue(&self, touch: interaction::events::TouchRef) -> HostValue {
+        self.native_store.InputTouchValue(touch)
+    }
+    fn TouchFromValue(&self, value: &HostValue) -> Option<interaction::events::TouchRef> {
+        self.native_store.InputTouchFromValue(value)
+    }
+    fn EventTouchListValue(
+        &self,
+        event: HostObjectId,
+        slot: u64,
+        list: interaction::events::TouchListRef,
+    ) -> HostValue {
+        self.native_store.InputTouchListValue(event, slot, list)
+    }
 }
 
 impl DOMJavaScriptBindings {

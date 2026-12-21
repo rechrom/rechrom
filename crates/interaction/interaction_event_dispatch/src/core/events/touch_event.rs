@@ -8,6 +8,8 @@ use super::{
     ui_event_with_key_state::UIEventWithKeyState,
 };
 use crate::core::dom::events::event::{Bubbles, Cancelable, Event, EventInterface, EventTargetRef};
+use crate::core::dom::events::event_modifier_init::EventModifierInit;
+use interaction_input::base::time::time::TimeTicks;
 use crate::core::dom::events::{
     event_dispatch_result::DispatchEventResult,
     event_dispatcher::{EventDispatchHook, EventDispatcher},
@@ -44,7 +46,9 @@ pub struct TouchEvent {
     touches: path::TouchListRef,
     target_touches: path::TouchListRef,
     changed_touches: path::TouchListRef,
-    pub native_event: NativeTouchInputEvent,
+    /// None for a script-constructed TouchEvent (touch_event.cc:92-98:
+    /// native_event_ stays null).
+    pub native_event: Option<NativeTouchInputEvent>,
     pub current_touch_action: u32,
 }
 impl TouchEvent {
@@ -82,7 +86,7 @@ impl TouchEvent {
             touches: list(touches),
             target_touches: list(target_touches),
             changed_touches: list(changed_touches),
-            native_event,
+            native_event: Some(native_event),
             current_touch_action,
         };
         event
@@ -99,13 +103,69 @@ impl TouchEvent {
     pub fn changedTouches(&self) -> &path::TouchListRef {
         &self.changed_touches
     }
+    // Source: touch_event.cc:179-183: false without a native event.
     pub fn IsTouchStartOrFirstTouchMove(&self) -> bool {
-        self.native_event
-            .Event()
-            .AsAny()
-            .downcast_ref::<WebTouchEvent>()
-            .expect("canonical WebTouchEvent")
-            .touch_start_or_first_touch_move
+        self.native_event.as_ref().is_some_and(|native_event| {
+            native_event
+                .Event()
+                .AsAny()
+                .downcast_ref::<WebTouchEvent>()
+                .expect("canonical WebTouchEvent")
+                .touch_start_or_first_touch_move
+        })
+    }
+
+    // Source: touch_event.h Create(); touch_event.cc:61: an uninitialized
+    // TouchEvent (Document::createEvent).
+    pub fn Uninitialized(platform_time_stamp: TimeTicks) -> Self {
+        let mut event = Self {
+            key_state: UIEventWithKeyState::Uninitialized(platform_time_stamp),
+            touches: empty_list(),
+            target_touches: empty_list(),
+            changed_touches: empty_list(),
+            native_event: None,
+            current_touch_action: 0xff, // TouchAction::kAuto (cc/input/touch_action.h)
+        };
+        event
+            .BaseEventMut()
+            .SetEventPathClass(crate::core::dom::events::event::EventPathClass::Touch);
+        event
+    }
+
+    // Source: touch_event.cc:92-98 TouchEvent(type, TouchEventInit): the
+    // key state from the EventModifierInit, each TouchList created from its
+    // sequence<Touch> (TouchList::Create), touch action kAuto, no native
+    // event.
+    pub fn WithInitializer(
+        event_type: impl Into<String>,
+        initializer: &EventModifierInit,
+        touches: TouchList,
+        target_touches: TouchList,
+        changed_touches: TouchList,
+        platform_time_stamp: TimeTicks,
+    ) -> Self {
+        let mut event = Self {
+            key_state: UIEventWithKeyState::WithInitializer(
+                event_type,
+                initializer,
+                platform_time_stamp,
+            ),
+            touches: list(touches),
+            target_touches: list(target_touches),
+            changed_touches: list(changed_touches),
+            native_event: None,
+            current_touch_action: 0xff, // TouchAction::kAuto (cc/input/touch_action.h)
+        };
+        event
+            .BaseEventMut()
+            .SetEventPathClass(crate::core::dom::events::event::EventPathClass::Touch);
+        event
+    }
+
+    /// The key state a TouchEvent's altKey / metaKey / ctrlKey / shiftKey
+    /// read (touch_event.idl redeclares UIEventWithKeyState's members).
+    pub fn KeyState(&self) -> &UIEventWithKeyState {
+        &self.key_state
     }
 }
 impl EventInterface for TouchEvent {
@@ -146,6 +206,51 @@ impl EventInterface for TouchEvent {
 
 // Source: touch.cc CloneWithNewTarget and touch.h accessors.
 impl Touch {
+    // Source: touch.cc:99-108 Touch(LocalFrame*, const TouchInit*): every
+    // coordinate as given; the absolute location is the page position
+    // (PageToAbsolute with a zoom factor of 1 and no frame scroll offset:
+    // the frame's LocalFrameView is not reachable from the bindings).
+    #[allow(clippy::too_many_arguments)]
+    pub fn FromInit(
+        target: EventTargetRef,
+        identifier: i32,
+        client: (f64, f64),
+        screen: (f64, f64),
+        page: (f64, f64),
+        radius: (f32, f32),
+        rotation_angle: f32,
+        force: f32,
+    ) -> Self {
+        let point = |(x, y): (f64, f64)| PointF::new(x as f32, y as f32);
+        Self {
+            identifier,
+            target,
+            screen_position: point(screen),
+            document_position: point(page),
+            client_position: point(client),
+            absolute_location: PointF::new((page.0 as f32).floor(), (page.1 as f32).floor()),
+            radius_x: radius.0,
+            radius_y: radius.1,
+            rotation_angle,
+            force,
+        }
+    }
+    // Source: touch.h:61-73 (the IDL attribute getters).
+    pub fn screenX(&self) -> f64 {
+        self.screen_position.x() as f64
+    }
+    pub fn screenY(&self) -> f64 {
+        self.screen_position.y() as f64
+    }
+    pub fn clientY(&self) -> f64 {
+        self.client_position.y() as f64
+    }
+    pub fn pageX(&self) -> f64 {
+        self.document_position.x() as f64
+    }
+    pub fn pageY(&self) -> f64 {
+        self.document_position.y() as f64
+    }
     /// Touch::clientX reads the original retained client_pos_, distinct from
     /// page coordinates and AbsoluteLocation (touch.h:87, touch.cc:61-76).
     pub fn ClientX(&self) -> f64 {
@@ -169,6 +274,10 @@ impl Touch {
 /// Blink's TouchList (touch_list.h): the Touch values one list view holds.
 pub struct TouchListValues(Vec<path::TouchRef>);
 impl TouchListValues {
+    // Source: touch_list.h TouchList::Create(const HeapVector<Member<Touch>>&).
+    pub fn Create(touches: Vec<path::TouchRef>) -> path::TouchListRef {
+        Rc::new(RefCell::new(Self(touches)))
+    }
     pub fn length(&self) -> usize {
         self.0.len()
     }

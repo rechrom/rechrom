@@ -56,6 +56,15 @@ impl DragEvent {
             data_transfer,
         }
     }
+    // Source: drag_event.h DragEvent::Create(); drag_event.cc DragEvent():
+    // an uninitialized DragEvent without a DataTransfer
+    // (Document::createEvent("DragEvent")).
+    pub fn Uninitialized(timestamp: TimeTicks) -> Self {
+        Self {
+            mouse_event: MouseEvent::Uninitialized(timestamp),
+            data_transfer: None,
+        }
+    }
     pub fn dataTransfer(&self) -> Option<Rc<DataTransfer>> {
         self.data_transfer.clone()
     }
