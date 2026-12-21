@@ -5,7 +5,7 @@
 //! resolving functions, held by the native request until it settles.
 
 use javascript::javascript_runtime::{
-    HostResult, HostValue, JavaScriptExceptionKind, JavaScriptFunction, JavaScriptHostRuntime,
+    HostResult, HostValue, JavaScriptFunction, JavaScriptHostRuntime,
     JavaScriptPromiseCapability,
 };
 use webapi_bindings::idl::{IDLException, IDLResult, ScriptException};
@@ -46,8 +46,3 @@ pub(crate) fn Thrown(runtime: &mut dyn JavaScriptHostRuntime, result: &HostResul
         .map(|exception| runtime.NewError(exception.kind, &exception.message))
 }
 
-/// A promise rejected with a new TypeError (V8ThrowException::
-/// CreateTypeError), for the promise-returning members that reject.
-pub(crate) fn RejectedTypeError(runtime: &mut dyn JavaScriptHostRuntime, message: &str) -> IDLResult<HostValue> {
-    crate::promise::Rejected(runtime, JavaScriptExceptionKind::kTypeError, message)
-}

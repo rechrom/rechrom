@@ -114,7 +114,6 @@ impl EventInterface for TaskPriorityChangeEvent {
 /// AbortSignal half (the AbortSignal object itself: the native shares its
 /// identity, ScriptIdentity, and its EventTarget).
 pub struct DOMTaskSignal {
-    self_: Weak<Self>,
     signal: Rc<AbortSignal>,
     priority: Cell<TaskPriority>,
     /// `is_priority_changing_`.
@@ -129,8 +128,7 @@ pub struct DOMTaskSignal {
 
 impl DOMTaskSignal {
     fn new(signal: Rc<AbortSignal>, priority: TaskPriority, settled: bool) -> Rc<Self> {
-        Rc::new_cyclic(|self_| Self {
-            self_: self_.clone(),
+        Rc::new(Self {
             signal,
             priority: Cell::new(priority),
             is_priority_changing: Cell::new(false),
