@@ -152,9 +152,10 @@ impl Emitter<'_> {
                 "class {name}{extends} {{\n  constructor({}) {{",
                 Params(max)
             );
+            let context = Quote(&site.Prefix());
             let call = |wire: &str| {
                 format!(
-                    "const object = idlRaise({name}$construct(globalThis{wire}));\n    if (new.target !== {name}) Object.setPrototypeOf(object, new.target.prototype);\n    return object;"
+                    "const object = idlRaise({name}$construct(globalThis{wire}), {context});\n    if (new.target !== {name}) Object.setPrototypeOf(object, new.target.prototype);\n    return object;"
                 )
             };
             self.OperationBodyJS(&installed, &site, &call, out);
@@ -229,9 +230,10 @@ impl Emitter<'_> {
                 "{{\nconst FM = idlMember({q}, 0, IDL_FACTORY);\nconst F = function {function}({}) {{\n  if (new.target === undefined) throw new TypeError(\"Failed to construct '{function}': Please use the 'new' operator, this DOM object constructor cannot be called as a function.\");",
                 Params(factory.args.len())
             );
+            let context = Quote(&site.Prefix());
             let call = |wire: &str| {
                 format!(
-                    "const object = idlRaise(FM(globalThis{wire}));\n    if (new.target !== F) Object.setPrototypeOf(object, new.target.prototype);\n    return object;"
+                    "const object = idlRaise(FM(globalThis{wire}), {context});\n    if (new.target !== F) Object.setPrototypeOf(object, new.target.prototype);\n    return object;"
                 )
             };
             self.OperationBodyJS(&[factory], &site, &call, out);
@@ -306,7 +308,13 @@ impl Emitter<'_> {
                 let member_q = Quote(&attribute.name);
                 let mut value = "M(globalThis)".to_string();
                 if crate::emit::RaisesOn(&attribute.ext, "Getter") {
-                    value = format!("idlRaise({value})");
+                    value = format!(
+                        "idlRaise({value}, {})",
+                        Quote(&format!(
+                            "Failed to read the '{}' property from '{name}': ",
+                            attribute.name
+                        ))
+                    );
                 }
                 if matches!(self.Unalias(&attribute.ty.ty), IdlType::FrozenArray(_)) {
                     value = format!("Object.freeze({value})");
@@ -382,7 +390,13 @@ impl Emitter<'_> {
                     format!("S({this}, {value}, {})", Has(&attribute.ext, "CEReactions"))
                 };
                 let call = if crate::emit::RaisesOn(&attribute.ext, "Setter") {
-                    format!("idlRaise({call})")
+                    format!(
+                        "idlRaise({call}, {})",
+                        Quote(&format!(
+                            "Failed to set the '{}' property on '{}': ",
+                            attribute.name, name
+                        ))
+                    )
                 } else {
                     call
                 };
@@ -446,9 +460,10 @@ impl Emitter<'_> {
                 }
                 _ => None,
             };
+            let context = Quote(&site.Prefix());
             let call = |wire: &str| {
                 let call = format!("{callee}{wire})");
-                let call = if raises { format!("idlRaise({call})") } else { call };
+                let call = if raises { format!("idlRaise({call}, {context})") } else { call };
                 match view {
                     Some(view) => format!("return new {view}({call});"),
                     None => format!("return {call};"),
@@ -481,7 +496,11 @@ impl Emitter<'_> {
                 .members
                 .iter()
                 .any(|m| matches!(m, Member::Stringifier { raises: true }));
-            let call = if raises { "idlRaise(M(this))" } else { "M(this)" };
+            let call = if raises {
+                format!("idlRaise(M(this), {})", Quote(&format!("Failed to execute 'toString' on '{name}': ")))
+            } else {
+                "M(this)".to_string()
+            };
             let _ = writeln!(
                 out,
                 "{{ const M = idlMember({q}, 0, IDL_STRINGIFIER);\nidlOperation(P, 'toString', 0, function() {{\n    requireInterface(this, {q});\n    return {call};\n}}, false); }}"
@@ -564,9 +583,10 @@ impl Emitter<'_> {
                 .iter()
                 .any(|o| Has(&o.ext, "RaisesException") || matches!(o.ret, IdlType::Promise(_)));
             let index = Self::MemberIndex(interface, MemberTarget::Operation(op_name, group[0].is_static));
+            let context = Quote(&site.Prefix());
             let call = |wire: &str| {
                 let call = format!("M(globalThis{wire})");
-                let call = if raises { format!("idlRaise({call})") } else { call };
+                let call = if raises { format!("idlRaise({call}, {context})") } else { call };
                 format!("return {call};")
             };
             let mut body = String::new();

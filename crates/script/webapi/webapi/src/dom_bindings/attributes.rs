@@ -37,6 +37,11 @@ impl DOMJavaScriptBindings {
                 HostValue::String(member.clone()),
                 HostValue::Boolean(*lenient),
             ],
+            // The getter's ExceptionContext (kAttributeGet on the declaring
+            // interface): "Failed to read the 'm' property from 'I': ".
+            exception_context: RealmInterface(interface).and_then(|entry| {
+                webapi_bindings::binding_member::AttributeGetterContext(entry, member)
+            }),
         };
         Box::new(move |runtime| runtime.CreateHostFunction(&binding))
     }
@@ -53,7 +58,26 @@ impl DOMJavaScriptBindings {
                 fields.as_slice()
             {
                 if name_key == "exceptionName" && message_key == "message" {
-                    let thrown = self.CreateNativeDOMExceptionValues(name.clone(), message.clone());
+                    // ExceptionState::ThrowDOMException adds the getter's
+                    // ExceptionContext to the message (exception_state.cc).
+                    let context = match arguments {
+                        [_, HostValue::String(interface), HostValue::String(member), ..] => {
+                            RealmInterface(interface).and_then(|entry| {
+                                webapi_bindings::binding_member::AttributeGetterContext(entry, member)
+                            })
+                        }
+                        _ => None,
+                    };
+                    let message = match (context, message) {
+                        (Some(context), HostValue::String(text)) => {
+                            HostValue::String(context.AddExceptionContext(text))
+                        }
+                        (Some(context), HostValue::String16(text)) => HostValue::String(
+                            context.AddExceptionContext(&String::from_utf16_lossy(text)),
+                        ),
+                        _ => message.clone(),
+                    };
+                    let thrown = self.CreateNativeDOMExceptionValues(name.clone(), message);
                     return HostResult {
                         thrown: Some(thrown),
                         ..Default::default()

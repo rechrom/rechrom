@@ -14,7 +14,9 @@
 
 use std::any::Any;
 
-use javascript::javascript_runtime::{HostBindingKind, HostBindingMember, HostCall};
+use javascript::javascript_runtime::{
+    HostBindingKind, HostBindingMember, HostCall, HostExceptionContext, HostExceptionContextType,
+};
 
 use crate::idl::{IDLInterfaceEntry, IDLMemberEntry, IDLMemberKind};
 
@@ -48,6 +50,63 @@ pub fn BindingMemberOf(
         interface: interface as &'static dyn Any,
         member,
         kind,
+        context: ExceptionContextOf(interface, entry, kind),
+    })
+}
+
+/// The ExceptionContext Blink's generated callback of the member gives its
+/// ExceptionState (bind_gen's `exception_context` per callback kind:
+/// kConstructorOperationInvoke for a constructor and a legacy factory
+/// function, kOperationInvoke for an operation and the stringifier,
+/// kAttributeGet / kAttributeSet for attribute accessors). The iterable's
+/// step has none.
+fn ExceptionContextOf(
+    interface: &'static IDLInterfaceEntry,
+    entry: Option<&'static IDLMemberEntry>,
+    kind: HostBindingKind,
+) -> Option<HostExceptionContext> {
+    let attribute = matches!(entry.map(|entry| entry.kind), Some(IDLMemberKind::Attribute { .. }));
+    let (kind, class_name, property_name) = match kind {
+        HostBindingKind::Constructor => {
+            (HostExceptionContextType::kConstructorOperationInvoke, interface.name, "constructor")
+        }
+        HostBindingKind::LegacyFactoryFunction => (
+            HostExceptionContextType::kConstructorOperationInvoke,
+            interface.legacy_factory_function.unwrap_or(interface.name),
+            "constructor",
+        ),
+        HostBindingKind::Stringifier => (HostExceptionContextType::kOperationInvoke, interface.name, "toString"),
+        HostBindingKind::Iterate => return None,
+        HostBindingKind::Setter | HostBindingKind::EventHandlerSetter => {
+            (HostExceptionContextType::kAttributeSet, interface.name, entry?.name)
+        }
+        HostBindingKind::EventHandlerGetter => (HostExceptionContextType::kAttributeGet, interface.name, entry?.name),
+        HostBindingKind::Operation | HostBindingKind::Static if attribute => {
+            (HostExceptionContextType::kAttributeGet, interface.name, entry?.name)
+        }
+        HostBindingKind::Operation | HostBindingKind::Static => {
+            (HostExceptionContextType::kOperationInvoke, interface.name, entry?.name)
+        }
+    };
+    Some(HostExceptionContext {
+        kind,
+        class_name,
+        property_name,
+    })
+}
+
+/// The ExceptionContext of interface `interface`'s generated attribute
+/// getter `member` (the native getter `__domCreateGetter` creates):
+/// kAttributeGet, naming the registration's own strings.
+pub fn AttributeGetterContext(
+    interface: &'static IDLInterfaceEntry,
+    member: &str,
+) -> Option<HostExceptionContext> {
+    let entry = interface.Member(member)?;
+    Some(HostExceptionContext {
+        kind: HostExceptionContextType::kAttributeGet,
+        class_name: interface.name,
+        property_name: entry.name,
     })
 }
 
