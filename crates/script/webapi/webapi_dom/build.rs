@@ -509,6 +509,37 @@ fn main() {
                 _ => {}
             }
         }
+        // core/xml XPath (`xpath_binding`, over `dom::xpath`).
+        // document_xpath_evaluator.idl's members are host members of
+        // Document, answered (as XPathEvaluator's operations are) by the
+        // area's continuation, which calls the namespace resolver in the
+        // current script invocation (DocumentXPathEvaluator forwards to an
+        // XPathEvaluator); XPathNSResolver is a callback interface argument.
+        for binding in &mut bindings {
+            if binding.interface == "Document" {
+                binding.host = Extend(binding.host, &["createExpression", "createNSResolver", "evaluate"]);
+            }
+        }
+        bindings.extend([
+            Binding {
+                interface: "XPathEvaluator",
+                native: &["constructor", "createExpression", "createNSResolver", "evaluate"],
+                host: &[],
+            },
+            Binding {
+                interface: "XPathExpression",
+                native: &["evaluate"],
+                host: &[],
+            },
+            Binding {
+                interface: "XPathResult",
+                native: &[
+                    "resultType", "numberValue", "stringValue", "booleanValue", "singleNodeValue",
+                    "invalidIteratorState", "snapshotLength", "iterateNext", "snapshotItem",
+                ],
+                host: &[],
+            },
+        ]);
         bindings.extend([
             Binding {
                 interface: "NamedNodeMap",

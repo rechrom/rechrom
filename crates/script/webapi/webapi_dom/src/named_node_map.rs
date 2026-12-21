@@ -69,6 +69,27 @@ pub struct AttrOwner {
     standalone_value: RefCell<String>,
 }
 
+impl AttrOwner {
+    /// Attr::ownerElement (the element's id), while attached.
+    pub(crate) fn OwnerElement(&self) -> Option<u64> {
+        *self.element.borrow()
+    }
+    /// Whether `attribute` is the one this Attr names.
+    pub(crate) fn Names(&self, attribute: &DOMAttribute) -> bool {
+        self.name.Matches(attribute)
+    }
+    /// The Attr's name with its standalone value (Attr::value of a
+    /// detached Attr).
+    pub(crate) fn StandaloneAttribute(&self) -> DOMAttribute {
+        DOMAttribute {
+            prefix: self.name.prefix.clone(),
+            local_name: self.name.local.clone(),
+            namespace_uri: self.name.namespace.clone(),
+            value: self.standalone_value.borrow().clone(),
+        }
+    }
+}
+
 /// The Window's Attr nodes (ElementRareData::GetAttrNodeList of each
 /// element): one Attr per (element, attribute) while it is attached.
 #[derive(Default)]
@@ -100,6 +121,11 @@ impl AttrNodes {
                 })
             })
             .clone()
+    }
+    /// Element::EnsureAttr for another member of this area (an XPath
+    /// result's Attr nodes, `xpath_binding`).
+    pub(crate) fn EnsureAttr(&self, element: u64, attribute: &DOMAttribute) -> Rc<AttrOwner> {
+        self.Ensure(element, attribute)
     }
     /// Element::DetachAttrNodeAtIndex: the Attr keeps `value` and leaves
     /// the element's list.

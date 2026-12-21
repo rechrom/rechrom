@@ -43,6 +43,8 @@ pub use node_layout_facts::{ContentLockState, EditingNodeFacts, MediaChildKind, 
 pub mod native_execution_context_lifetime;
 pub mod node_references;
 pub mod node_iterator;
+// Blink core/xml XPath (document.evaluate, XPathEvaluator).
+pub mod xpath;
 pub use node_iterator::DOMNodeIteratorHandle;
 pub mod node_handle;
 pub use node_handle::{Element, Node};

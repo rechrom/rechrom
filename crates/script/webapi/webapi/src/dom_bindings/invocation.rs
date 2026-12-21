@@ -542,6 +542,11 @@ impl DOMJavaScriptBindings {
         if let Some(continuation) = self.PrepareTraversalMember(call) {
             return Some(continuation);
         }
+        // XPathEvaluator and Document's createExpression / createNSResolver /
+        // evaluate run the XPathNSResolver while parsing.
+        if let Some(continuation) = self.PrepareXPathMember(call) {
+            return Some(continuation);
+        }
         // Ordinary properties are resolved by the JavaScript engine. Do not
         // prepare a native mutation until an installed IDL setter is selected.
         if call.operation == HostOperation::kSet && self.UsesOrdinaryNodeProperties(call.receiver) {

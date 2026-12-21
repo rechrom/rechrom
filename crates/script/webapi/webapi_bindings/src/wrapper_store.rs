@@ -47,6 +47,8 @@ pub const CLASSED_INTERFACES: &[&str] = &[
     "SVGAnimatedString", "SVGAnimatedLength", "SVGAnimatedRect", "SVGLength", "SVGRect",
     "SVGPoint",
     "DOMParser", "DOMImplementation", "StaticRange", "Selection", "IntersectionObserver",
+    // core/xml XPath (webapi_dom `xpath_binding`).
+    "XPathEvaluator", "XPathExpression", "XPathResult",
     "IntersectionObserverEntry", "ResizeObserver", "ResizeObserverEntry",
     "ResizeObserverSize", "MessageChannel", "MessagePort", "MessageEvent", "Worker", "Storage",
     "FileReader", "BroadcastChannel",

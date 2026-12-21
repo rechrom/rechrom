@@ -88,6 +88,10 @@ impl DOMJavaScriptBindings {
         self.DOMArea().PrepareTraversalMember(call, &|value| self.LocalHostObject(value))
     }
 
+    pub(super) fn PrepareXPathMember(&self, call: &HostCall<'_>) -> Option<HostContinuation> {
+        self.DOMArea().PrepareXPathMember(call, &|value| self.LocalHostObject(value))
+    }
+
     pub(super) fn CreateTraversal(&self, member: &str, arguments: &[HostValue]) -> HostResult {
         self.DOMArea().CreateTraversal(member, arguments)
     }

@@ -64,6 +64,10 @@ const DOM_OBJECT_INTERFACES: &[&str] = &[
     "ResizeObserverSize",
     "NamedNodeMap",
     "Attr",
+    // core/xml XPath (`xpath_binding`).
+    "XPathEvaluator",
+    "XPathExpression",
+    "XPathResult",
 ];
 
 /// Root reason of a MutationObserver with registrations: Blink's
@@ -373,6 +377,21 @@ impl<'a, S: DOMObjectStore + ObserverHost> DOMArea<'a, S> {
                 }?;
                 Some(crate::operations::Run(self.emit_mutation, dom_operation))
             }
+            // XPathExpression / XPathResult (and the XPathEvaluator
+            // constructor): XPathEvaluator's operations run as a
+            // continuation (`PrepareXPathMember`).
+            _ if crate::xpath_binding::XPATH_INTERFACES.contains(&interface) => {
+                crate::xpath_binding::DispatchXPath(
+                    self.document,
+                    store,
+                    self.attr_nodes,
+                    interface,
+                    receiver,
+                    operation,
+                    member,
+                    arguments,
+                )
+            }
             "Selection" => {
                 let Some(host) = selection.cloned() else {
                     return Some(type_error("Selection host is unavailable"));
@@ -410,6 +429,7 @@ impl<'a, S: DOMObjectStore + ObserverHost> DOMArea<'a, S> {
                 | "StaticRange"
                 | "IntersectionObserver"
                 | "ResizeObserver"
+                | "XPathEvaluator"
         ) {
             return None;
         }
@@ -469,6 +489,55 @@ impl<'a, S: DOMObjectStore + ObserverHost> DOMArea<'a, S> {
                 interface,
                 receiver,
                 IDLOperation::Call,
+                &member,
+                &arguments,
+            )
+            .unwrap_or_else(unhandled)
+        }))
+    }
+
+    /// XPathEvaluator's operations and Document's document_xpath_evaluator.idl
+    /// host members (DocumentXPathEvaluator), prepared as a continuation:
+    /// parsing calls the author's XPathNSResolver in the current script
+    /// invocation with no bindings or Document borrow held. `local` reads
+    /// the local wrapper id of the receiver value.
+    pub fn PrepareXPathMember(
+        &self,
+        call: &HostCall<'_>,
+        local: &dyn Fn(&HostValue) -> Option<u64>,
+    ) -> Option<HostContinuation> {
+        let Some(webapi_bindings::wrapper_store::GeneratedCall::Operation {
+            receiver: value,
+            member,
+            arguments: rest,
+        }) = webapi_bindings::wrapper_store::GeneratedCall::Read(call)
+        else {
+            return None;
+        };
+        if !crate::xpath_binding::DOCUMENT_XPATH_MEMBERS.contains(&member) {
+            return None;
+        }
+        let receiver = local(value)?;
+        let document_receiver = webapi_bindings::binding_member::BindingMemberRef::Of(call)
+            .is_some_and(|binding| binding.interface.name == "Document");
+        if document_receiver {
+            if !self.IsDocumentNode(receiver) {
+                return None;
+            }
+        } else if self.DOMObjectInterface(receiver) != Some("XPathEvaluator") {
+            return None;
+        }
+        let owner = self.document.clone();
+        let store = self.store.clone();
+        let member = member.to_owned();
+        let arguments = rest.to_vec();
+        Some(Box::new(move |runtime| {
+            crate::xpath_binding::RunXPathEvaluatorOperation(
+                &owner,
+                &*store,
+                runtime,
+                receiver,
+                document_receiver,
                 &member,
                 &arguments,
             )

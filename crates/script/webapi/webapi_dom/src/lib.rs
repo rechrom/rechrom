@@ -55,6 +55,9 @@ pub mod svg_element;
 pub mod svg_types;
 pub mod traversal;
 pub mod wrappers;
+// core/xml XPath: XPathEvaluator / XPathExpression / XPathResult and
+// Document's XPathEvaluatorBase members over `dom::xpath`.
+pub mod xpath_binding;
 
 // Group 11a: the Window store's ScriptNativeObject adapters and the routing
 // of this area's wrappers (platform objects, Range, DOMTokenList,
