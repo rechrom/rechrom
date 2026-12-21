@@ -1148,7 +1148,7 @@ impl Default for PrePaintTreeWalk {
             root_context_changed: true,
             must_build_clients: HashSet::new(),
             layout_shift: Default::default(),
-            layout_shift_subframes: HashMap::new(),
+            layout_shift_subframes: Default::default(),
             layout_shift_frame_stack: Vec::new(),
             layout_shift_parents: Vec::new(),
             layout_shift_device_scale: 1.0,
