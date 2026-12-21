@@ -9,6 +9,9 @@
 //! re-exported module shares its package's name.
 
 pub use ::canvas_2d::{
+    canvas_async_blob_creator, image_bitmap, image_bitmap_rendering_context, offscreen_canvas,
+};
+pub use ::canvas_2d::{
     canvas_2d, canvas_context_creation_attributes_core, canvas_exception, canvas_gradient, canvas_path,
     canvas_pattern, canvas_rendering_context, canvas_rendering_context_2d_state, canvas_style, image_data,
     text_metrics,

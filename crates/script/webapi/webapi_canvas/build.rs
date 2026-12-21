@@ -32,7 +32,40 @@ fn main() {
     webidl_codegen::GenerateBindings(&[
         Binding {
             interface: "HTMLCanvasElement",
-            native: &["width", "height", "getContext"],
+            native: &["width", "height", "getContext", "transferControlToOffscreen"],
+            host: &[],
+        },
+        // OffscreenCanvas (offscreen_canvas.idl, offscreen_canvas_module.idl)
+        // is bound natively by `offscreen_canvas::OffscreenCanvasBinding`
+        // over the engine's OffscreenCanvas; its EventHandler attributes are
+        // the facade's attribute event listeners.
+        Binding {
+            interface: "OffscreenCanvas",
+            native: &[
+                "constructor", "width", "height", "transferToImageBitmap", "convertToBlob",
+                "getContext",
+            ],
+            host: &[],
+        },
+        // OffscreenCanvasRenderingContext2D shares the 2D members (and
+        // their native binding, `Canvas2DBinding`) with
+        // CanvasRenderingContext2D, as Blink's BaseRenderingContext2D.
+        Binding {
+            interface: "OffscreenCanvasRenderingContext2D",
+            native: CONTEXT_2D_NATIVE,
+            host: &[],
+        },
+        // ImageBitmap (image_bitmap.idl): `image_bitmap::ImageBitmapBinding`.
+        Binding {
+            interface: "ImageBitmap",
+            native: &["width", "height", "close"],
+            host: &[],
+        },
+        // ImageBitmapRenderingContext (image_bitmap_rendering_context.idl):
+        // `image_bitmap_rendering_context::BitmapRendererBinding`.
+        Binding {
+            interface: "ImageBitmapRenderingContext",
+            native: &["canvas", "transferFromImageBitmap"],
             host: &[],
         },
         Binding {

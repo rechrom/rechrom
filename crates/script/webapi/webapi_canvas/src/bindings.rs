@@ -57,6 +57,16 @@ pub trait CanvasRenderingContextFactories {
         index: usize,
         request: GetContextRequest<'_>,
     ) -> HostResult;
+    /// HTMLCanvasElementModule::transferControlToOffscreen for canvas
+    /// `canvas` (node `index` of `document`): the new OffscreenCanvas
+    /// object of the Window's store (`offscreen_canvas::
+    /// TransferControlToOffscreen` over the facade's store).
+    fn TransferControlToOffscreen(
+        &self,
+        canvas: u64,
+        document: &Document,
+        index: usize,
+    ) -> IDLResult<javascript::javascript_runtime::HostObjectRef>;
 }
 
 /// The native side of the generated HTMLCanvasElement for one receiver.
@@ -104,6 +114,18 @@ impl<'a> CanvasElementBinding<'a> {
     /// (html_canvas_element.cc): Element::SetUnsignedIntegralAttribute
     /// with the canvas default.
     fn SetDimension(&mut self, name: &str, default: u32, value: u32) -> IDLResult<()> {
+        // html_canvas_element.cc setWidth / setHeight: a placeholder canvas
+        // (its control moved to an OffscreenCanvas) is not resizable.
+        if self
+            .document
+            .ExistingCanvasElementState(self.index)
+            .is_some_and(|owner| owner.borrow().IsPlaceholder())
+        {
+            return Err(webapi_bindings::idl::IDLException::DOM(
+                "InvalidStateError",
+                "Cannot resize canvas after call to transferControlToOffscreen().",
+            ));
+        }
         let stored = CanvasStoredDimension(value, default);
         self.pending = Some(CanvasSetDimensionMutation(self.receiver, name, stored));
         Ok(())
@@ -136,6 +158,18 @@ impl HTMLCanvasElementImpl for CanvasElementBinding<'_> {
         contextId: DOMString,
         attributes: CanvasContextCreationAttributesModule,
     ) -> IDLResult<HostValue> {
+        // html_canvas_element_module.cc getContext: a canvas whose control
+        // moved to an OffscreenCanvas has no context of its own.
+        if self
+            .document
+            .ExistingCanvasElementState(self.index)
+            .is_some_and(|owner| owner.borrow().IsPlaceholder())
+        {
+            return Err(webapi_bindings::idl::IDLException::DOM(
+                "InvalidStateError",
+                "Cannot get context from a canvas that has transferred its control to offscreen.",
+            ));
+        }
         let arguments = [
             IntoIDLValue::IntoIDLValue(contextId),
             HostValue::Boolean(attributes.desynchronized),
@@ -148,6 +182,14 @@ impl HTMLCanvasElementImpl for CanvasElementBinding<'_> {
             Err(result) => result,
         };
         FromHostResult(result)
+    }
+
+    /// HTMLCanvasElementModule::transferControlToOffscreen
+    /// (html_canvas_element_module.cc): the facade's port creates the
+    /// OffscreenCanvas in the Window's store.
+    fn transferControlToOffscreen(&mut self) -> IDLResult<javascript::javascript_runtime::HostObjectRef> {
+        self.factories
+            .TransferControlToOffscreen(self.receiver, self.document, self.index)
     }
 }
 

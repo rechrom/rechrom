@@ -65,6 +65,10 @@ pub const CLASSED_INTERFACES: &[&str] = &[
     "CustomElementRegistry", "NamedNodeMap", "Attr", "Animation", "CSSAnimation", "CSSTransition", "KeyframeEffect", "DocumentTimeline",
     "Path2D", "CanvasRenderingContext2D", "CanvasGradient", "CanvasPattern", "TextMetrics",
     "ImageData",
+    // core/offscreencanvas, core/imagebitmap and modules/canvas's
+    // OffscreenCanvas contexts (webapi_canvas).
+    "OffscreenCanvas", "OffscreenCanvasRenderingContext2D", "ImageBitmap",
+    "ImageBitmapRenderingContext",
     "ReadableStream", "ReadableStreamDefaultController", "ReadableStreamDefaultReader",
     "CountQueuingStrategy", "ByteLengthQueuingStrategy",
     "ReadableByteStreamController", "ReadableStreamBYOBReader", "ReadableStreamBYOBRequest",

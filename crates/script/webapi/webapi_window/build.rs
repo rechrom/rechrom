@@ -94,6 +94,10 @@ fn main() {
                 // WindowOrWorkerGlobalScopeScheduler::scheduler): the Window
                 // store's DOMScheduler (webapi_fetch `scheduler`).
                 "scheduler",
+                // createImageBitmap (image_bitmap_factories.idl,
+                // ImageBitmapFactories): the canvas area's
+                // `image_bitmap::CreateImageBitmap` in the Window's store.
+                "createImageBitmap",
             ],
         },
         Binding {

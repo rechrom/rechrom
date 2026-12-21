@@ -2,9 +2,9 @@
 // 6c1d401fcca5e1b0030563a90c2f2bba168e0c15 with webidl_codegen adaptations:
 // - CanvasImageSource is a [CrossAreaUnion] typedef: its HTMLImageElement /
 //   SVGImageElement / HTMLVideoElement members are bound by other areas and
-//   are told apart by their runtime brand (CSSImageValue, ImageBitmap,
-//   OffscreenCanvas and VideoFrame have no Rechrom interface yet, so they never
-//   match).
+//   are told apart by their runtime brand (CSSImageValue and VideoFrame have
+//   no Rechrom interface yet, so they never match; ImageBitmap and
+//   OffscreenCanvas are this area's).
 // - drawFocusIfNeeded is not bound (not in build.rs's native list), nor is
 //   CanvasDrawElementImage, whose idl file is not copied (an unresolved
 //   include; drawElementImage stays an engine-only API).

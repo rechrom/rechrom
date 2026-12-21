@@ -49,30 +49,91 @@ use crate::idl::{
 use crate::path_2d::{Path2DOf, Path2DStore};
 
 pub const CONTEXT_2D_INTERFACE: &str = "CanvasRenderingContext2D";
+pub const OFFSCREEN_CONTEXT_2D_INTERFACE: &str = "OffscreenCanvasRenderingContext2D";
 pub const GRADIENT_INTERFACE: &str = "CanvasGradient";
 pub const PATTERN_INTERFACE: &str = "CanvasPattern";
 pub const TEXT_METRICS_INTERFACE: &str = "TextMetrics";
 pub const IMAGE_DATA_INTERFACE: &str = "ImageData";
+pub const OFFSCREEN_CANVAS_INTERFACE: &str = crate::offscreen_canvas::OFFSCREEN_CANVAS_INTERFACE;
+pub const IMAGE_BITMAP_INTERFACE: &str = crate::image_bitmap::IMAGE_BITMAP_INTERFACE;
+pub const BITMAP_RENDERER_INTERFACE: &str =
+    crate::image_bitmap_rendering_context::BITMAP_RENDERER_INTERFACE;
 
-/// The interfaces this module binds.
+/// The interfaces this module binds (with OffscreenCanvas, ImageBitmap and
+/// ImageBitmapRenderingContext, whose members it routes to their modules).
 pub const INTERFACES: &[&str] = &[
     CONTEXT_2D_INTERFACE,
+    OFFSCREEN_CONTEXT_2D_INTERFACE,
     GRADIENT_INTERFACE,
     PATTERN_INTERFACE,
     TEXT_METRICS_INTERFACE,
     IMAGE_DATA_INTERFACE,
+    OFFSCREEN_CANVAS_INTERFACE,
+    IMAGE_BITMAP_INTERFACE,
+    BITMAP_RENDERER_INTERFACE,
 ];
 
 // ---------------------------------------------------------------------------
 // Native objects.
 
-/// The Window store's CanvasRenderingContext2D: the engine context, the
-/// canvas element's wrapper id (`canvas`) and the element's context owner,
-/// whose address is the wrapper identity.
+/// The canvas a context object reaches back to (`canvas`).
+pub enum ContextCanvas {
+    /// The HTMLCanvasElement's wrapper id.
+    Element(u64),
+    /// The OffscreenCanvas's object (OffscreenCanvasRenderingContext2D::
+    /// offscreenCanvasForBinding); the canvas object owns the context
+    /// object, which keeps it weakly and traces it.
+    Offscreen(std::rc::Weak<crate::offscreen_canvas::OffscreenCanvasObject>),
+}
+
+impl ContextCanvas {
+    /// The canvas's wrapper id in `store` (an OffscreenCanvas's existing
+    /// wrapper, or a new one when script dropped it).
+    pub fn WrapperId<S: Path2DStore + ?Sized>(&self, store: &S) -> Option<u64> {
+        match self {
+            Self::Element(id) => Some(*id),
+            Self::Offscreen(canvas) => {
+                let canvas: Rc<dyn ScriptNativeObject> = canvas.upgrade()?;
+                Some(store.EnsureObject(canvas))
+            }
+        }
+    }
+    /// The OffscreenCanvas object, for tracing.
+    pub fn Visit(&self, visit: &mut dyn FnMut(Rc<dyn ScriptNativeObject>)) {
+        if let Self::Offscreen(canvas) = self {
+            if let Some(canvas) = canvas.upgrade() {
+                let canvas: Rc<dyn ScriptNativeObject> = canvas;
+                visit(canvas);
+            }
+        }
+    }
+}
+
+/// The Window store's CanvasRenderingContext2D or
+/// OffscreenCanvasRenderingContext2D: the engine context, its canvas and
+/// its identity (a canvas element's context owner's address, or the
+/// offscreen context's own state).
 pub struct CanvasRenderingContext2DObject {
     pub context: CanvasRenderingContext2D,
-    pub canvas: u64,
-    owner: Rc<RefCell<canvas::HTMLCanvasElementState>>,
+    pub canvas: ContextCanvas,
+    identity: usize,
+    /// The canvas element's context owner, kept with the wrapper.
+    _owner: Option<Rc<RefCell<canvas::HTMLCanvasElementState>>>,
+}
+
+impl CanvasRenderingContext2DObject {
+    /// An OffscreenCanvas's 2D context object.
+    pub fn Offscreen(
+        context: CanvasRenderingContext2D,
+        canvas: std::rc::Weak<crate::offscreen_canvas::OffscreenCanvasObject>,
+    ) -> Self {
+        Self {
+            identity: context.ScriptIdentity(),
+            context,
+            canvas: ContextCanvas::Offscreen(canvas),
+            _owner: None,
+        }
+    }
 }
 
 impl ScriptNativeObject for CanvasRenderingContext2DObject {
@@ -80,10 +141,16 @@ impl ScriptNativeObject for CanvasRenderingContext2DObject {
         self
     }
     fn ScriptIdentity(&self) -> usize {
-        Rc::as_ptr(&self.owner) as *const () as usize
+        self.identity
     }
     fn ScriptInterfaceName(&self) -> &'static str {
-        CONTEXT_2D_INTERFACE
+        match self.canvas {
+            ContextCanvas::Element(_) => CONTEXT_2D_INTERFACE,
+            ContextCanvas::Offscreen(_) => OFFSCREEN_CONTEXT_2D_INTERFACE,
+        }
+    }
+    fn VisitNativeObjects(&self, visit: &mut dyn FnMut(Rc<dyn ScriptNativeObject>)) {
+        self.canvas.Visit(visit);
     }
 }
 
@@ -174,7 +241,7 @@ impl ImageDataObject {
     }
 
     /// The pixels as they are now (the array's bytes once script has it).
-    fn Pixels(&self, runtime: &mut dyn JavaScriptHostRuntime) -> Option<ImageDataBuffer> {
+    pub(crate) fn Pixels(&self, runtime: &mut dyn JavaScriptHostRuntime) -> Option<ImageDataBuffer> {
         let data = match &*self.storage.borrow() {
             ImageDataStorage::Native(bytes) => bytes.clone(),
             ImageDataStorage::Script(array) => runtime.ReadTypedArray(array)?,
@@ -196,12 +263,12 @@ impl ScriptNativeObject for ImageDataObject {
     }
 }
 
-fn ObjectOf<T: 'static, S: Path2DStore + ?Sized>(store: &S, id: u64) -> Option<Rc<T>> {
+pub(crate) fn ObjectOf<T: 'static, S: Path2DStore + ?Sized>(store: &S, id: u64) -> Option<Rc<T>> {
     let object: Rc<dyn Any> = store.ScriptObject(id)?;
     object.downcast().ok()
 }
 
-fn Wrap<S: Path2DStore + ?Sized>(store: &S, object: Rc<dyn ScriptNativeObject>) -> HostObjectRef {
+pub(crate) fn Wrap<S: Path2DStore + ?Sized>(store: &S, object: Rc<dyn ScriptNativeObject>) -> HostObjectRef {
     HostObjectRef {
         id: store.EnsureObject(object),
     }
@@ -211,7 +278,21 @@ fn Wrap<S: Path2DStore + ?Sized>(store: &S, object: Rc<dyn ScriptNativeObject>) 
 /// brand checks); `None` for an interface this module does not bind.
 pub fn Implements<S: Path2DStore + ?Sized>(store: &S, id: u64, interface: &str) -> Option<bool> {
     Some(match interface {
-        CONTEXT_2D_INTERFACE => ObjectOf::<CanvasRenderingContext2DObject, S>(store, id).is_some(),
+        CONTEXT_2D_INTERFACE | OFFSCREEN_CONTEXT_2D_INTERFACE => {
+            ObjectOf::<CanvasRenderingContext2DObject, S>(store, id)
+                .is_some_and(|object| object.ScriptInterfaceName() == interface)
+        }
+        OFFSCREEN_CANVAS_INTERFACE => {
+            ObjectOf::<crate::offscreen_canvas::OffscreenCanvasObject, S>(store, id).is_some()
+        }
+        IMAGE_BITMAP_INTERFACE => {
+            ObjectOf::<crate::image_bitmap::ImageBitmapObject, S>(store, id).is_some()
+        }
+        BITMAP_RENDERER_INTERFACE => ObjectOf::<
+            crate::image_bitmap_rendering_context::ImageBitmapRenderingContextObject,
+            S,
+        >(store, id)
+        .is_some(),
         GRADIENT_INTERFACE => ObjectOf::<CanvasGradientObject, S>(store, id).is_some(),
         PATTERN_INTERFACE => ObjectOf::<CanvasPatternObject, S>(store, id).is_some(),
         TEXT_METRICS_INTERFACE => ObjectOf::<TextMetricsObject, S>(store, id).is_some(),
@@ -264,8 +345,9 @@ pub fn GetContext2D<S: Path2DStore + ?Sized>(
     };
     let object: Rc<dyn ScriptNativeObject> = Rc::new(CanvasRenderingContext2DObject {
         context,
-        canvas,
-        owner,
+        canvas: ContextCanvas::Element(canvas),
+        identity: Rc::as_ptr(&owner) as *const () as usize,
+        _owner: Some(owner),
     });
     webapi_bindings::host_result::value(HostValue::Object(Wrap(store, object)))
 }
@@ -274,7 +356,7 @@ pub fn GetContext2D<S: Path2DStore + ?Sized>(
 // Helpers.
 
 /// The ExceptionState of a canvas operation.
-fn Exception(exception: CanvasException) -> IDLException {
+pub(crate) fn Exception(exception: CanvasException) -> IDLException {
     match exception {
         CanvasException::IndexSizeError(message) => IDLException::DOM("IndexSizeError", message),
         CanvasException::SyntaxError(message) => IDLException::DOM("SyntaxError", message),
@@ -287,6 +369,10 @@ fn Exception(exception: CanvasException) -> IDLException {
         }
         CanvasException::RangeError(message) => IDLException::RangeError(message),
         CanvasException::TypeError(message) => IDLException::TypeError(message),
+        CanvasException::UnknownError(message) => IDLException::DOM("UnknownError", message),
+        CanvasException::NotReadableError(message) => {
+            IDLException::DOM("NotReadableError", message)
+        }
     }
 }
 
@@ -321,10 +407,47 @@ enum SourceImage {
 /// store's namespace) against the Window's Document. `pattern` asks for
 /// createPattern's frame of a canvas without a context (a transparent
 /// frame of its size, as Blink's blank canvas snapshot).
-fn ResolveImageSource(document: &RefCell<DOM>, value: &HostValue, pattern: bool) -> IDLResult<SourceImage> {
+fn ResolveImageSource<S: Path2DStore + ?Sized>(
+    store: &S,
+    document: &RefCell<DOM>,
+    value: &HostValue,
+    pattern: bool,
+) -> IDLResult<SourceImage> {
     let HostValue::Object(HostObjectRef { id }) = value else {
         return Ok(SourceImage::NotReady);
     };
+    // ImageBitmap::GetSourceImageForCanvas: its frame; a closed bitmap is
+    // an InvalidStateError (CanvasImageSource::IsNeutered, checked by
+    // BaseRenderingContext2D::drawImage / createPattern).
+    if let Some(bitmap) = ObjectOf::<crate::image_bitmap::ImageBitmapObject, S>(store, *id) {
+        return match bitmap.0.BitmapImage() {
+            Some(image) => Ok(SourceImage::Image(image)),
+            None => Err(IDLException::DOM(
+                "InvalidStateError",
+                "The image source is detached",
+            )),
+        };
+    }
+    // OffscreenCanvas::GetSourceImageForCanvas.
+    if let Some(offscreen) = ObjectOf::<crate::offscreen_canvas::OffscreenCanvasObject, S>(store, *id) {
+        use canvas::offscreen_canvas::OffscreenCanvasSourceImage as Source;
+        let source = &offscreen.canvas;
+        if source.IsNeutered() {
+            return Err(IDLException::DOM("InvalidStateError", "The image source is detached"));
+        }
+        if source.Width() == 0 || source.Height() == 0 {
+            return Err(IDLException::DOM(
+                "InvalidStateError",
+                "The image argument is an OffscreenCanvas element with a width or height of 0.",
+            ));
+        }
+        return Ok(match source.GetSourceImageForCanvas() {
+            Source::Image(image) => SourceImage::Image(image),
+            Source::NoContext if pattern => canvas::image_bitmap::MakeBlankImage(source.Width(), source.Height())
+                .map_or(SourceImage::NotReady, SourceImage::Image),
+            Source::NoContext | Source::ZeroSize => SourceImage::NotReady,
+        });
+    }
     let (canvas_owner, image_loader) = {
         let owner = document.borrow();
         let document = owner.GetDocument();
@@ -509,7 +632,7 @@ impl<S: Path2DStore + ?Sized> Canvas2DBinding<'_, S> {
         destination: [f64; 2],
         size: Option<[f64; 2]>,
     ) -> IDLResult<()> {
-        let SourceImage::Image(image) = ResolveImageSource(self.document, image, false)? else {
+        let SourceImage::Image(image) = ResolveImageSource(self.store, self.document, image, false)? else {
             return Ok(());
         };
         let (width, height) = (f64::from(image.width), f64::from(image.height));
@@ -525,8 +648,15 @@ impl<S: Path2DStore + ?Sized> Canvas2DBinding<'_, S> {
 }
 
 impl<S: Path2DStore + ?Sized> CanvasRenderingContext2DImpl for Canvas2DBinding<'_, S> {
+    /// CanvasRenderingContext2D::canvas, or OffscreenCanvasRenderingContext2D::
+    /// offscreenCanvasForBinding (both bind through this member).
     fn canvas(&self) -> IDLResult<HostObjectRef> {
-        Ok(HostObjectRef { id: self.object.canvas })
+        let id = self
+            .object
+            .canvas
+            .WrapperId(self.store)
+            .ok_or_else(|| IDLException::TypeError("Illegal invocation".into()))?;
+        Ok(HostObjectRef { id })
     }
     fn getContextAttributes(&mut self) -> IDLResult<CanvasRenderingContext2DSettings> {
         let attributes = self.ctx().CreationAttributes();
@@ -792,7 +922,7 @@ impl<S: Path2DStore + ?Sized> CanvasRenderingContext2DImpl for Canvas2DBinding<'
         Ok(Wrap(self.store, Rc::new(CanvasGradientObject(gradient))))
     }
     fn createPattern(&mut self, image: HostValue, repetition_type: DOMString) -> IDLResult<Option<HostObjectRef>> {
-        let SourceImage::Image(image) = ResolveImageSource(self.document, &image, true)? else {
+        let SourceImage::Image(image) = ResolveImageSource(self.store, self.document, &image, true)? else {
             return Ok(None);
         };
         let repetition = repetition_type.ToText();
@@ -1213,6 +1343,14 @@ fn DeclaresMember(interface: &str, member: &str) -> bool {
         PATTERN_INTERFACE => crate::idl::CanvasPattern_INTERFACE.Member(member).is_some(),
         TEXT_METRICS_INTERFACE => crate::idl::TextMetrics_INTERFACE.Member(member).is_some(),
         IMAGE_DATA_INTERFACE => crate::idl::ImageData_INTERFACE.Member(member).is_some(),
+        OFFSCREEN_CONTEXT_2D_INTERFACE => crate::idl::OffscreenCanvasRenderingContext2D_INTERFACE
+            .Member(member)
+            .is_some(),
+        OFFSCREEN_CANVAS_INTERFACE => crate::idl::OffscreenCanvas_INTERFACE.Member(member).is_some(),
+        IMAGE_BITMAP_INTERFACE => crate::idl::ImageBitmap_INTERFACE.Member(member).is_some(),
+        BITMAP_RENDERER_INTERFACE => {
+            crate::idl::ImageBitmapRenderingContext_INTERFACE.Member(member).is_some()
+        }
         _ => false,
     }
 }
@@ -1236,9 +1374,11 @@ fn Localize(value: &HostValue, local: &dyn Fn(&HostValue) -> Option<u64>) -> Hos
 
 /// Run one generated member of this module's interfaces on wrapper
 /// `receiver` (0 for a constructor) with the realm runtime.
-fn Run<S: Path2DStore + ?Sized>(
+#[allow(clippy::too_many_arguments)]
+fn Run<S: crate::CanvasStore + ?Sized>(
     store: &S,
     document: &RefCell<DOM>,
+    services: &crate::CanvasServices,
     interface: &'static str,
     receiver: u64,
     operation: IDLOperation,
@@ -1247,7 +1387,9 @@ fn Run<S: Path2DStore + ?Sized>(
     runtime: &mut dyn JavaScriptHostRuntime,
 ) -> HostResult {
     let result = match interface {
-        CONTEXT_2D_INTERFACE => {
+        // OffscreenCanvasRenderingContext2D's members are
+        // BaseRenderingContext2D's: they run through the 2D binding.
+        CONTEXT_2D_INTERFACE | OFFSCREEN_CONTEXT_2D_INTERFACE => {
             let Some(object) = ObjectOf::<CanvasRenderingContext2DObject, S>(store, receiver) else {
                 return IllegalInvocation();
             };
@@ -1292,6 +1434,31 @@ fn Run<S: Path2DStore + ?Sized>(
             let mut binding = ImageDataBinding { store, object };
             crate::idl::DispatchImageData(&mut binding, operation, member, arguments)
         }
+        OFFSCREEN_CANVAS_INTERFACE => crate::offscreen_canvas::Run(
+            store, services, receiver, operation, member, arguments, runtime,
+        ),
+        IMAGE_BITMAP_INTERFACE => {
+            let Some(object) = ObjectOf::<crate::image_bitmap::ImageBitmapObject, S>(store, receiver) else {
+                return IllegalInvocation();
+            };
+            crate::idl::DispatchImageBitmap(
+                &mut crate::image_bitmap::ImageBitmapBinding(object),
+                operation,
+                member,
+                arguments,
+            )
+        }
+        BITMAP_RENDERER_INTERFACE => {
+            let Some(object) = ObjectOf::<
+                crate::image_bitmap_rendering_context::ImageBitmapRenderingContextObject,
+                S,
+            >(store, receiver) else {
+                return IllegalInvocation();
+            };
+            let mut binding =
+                crate::image_bitmap_rendering_context::BitmapRendererBinding { store, object };
+            crate::idl::DispatchImageBitmapRenderingContext(&mut binding, operation, member, arguments)
+        }
         _ => None,
     };
     result
@@ -1307,9 +1474,10 @@ fn Run<S: Path2DStore + ?Sized>(
 /// object argument to its id in the store's namespace (resolved here, as
 /// it borrows the bindings); `document` is the Window's Document, whose
 /// elements CanvasImageSource arguments name. `None` for any other call.
-pub fn PrepareCanvas2DMember<S: Path2DStore>(
+pub fn PrepareCanvas2DMember<S: crate::CanvasStore>(
     store: &Rc<S>,
     document: &Rc<RefCell<DOM>>,
+    services: &crate::CanvasServices,
     call: &HostCall<'_>,
     local: &dyn Fn(&HostValue) -> Option<u64>,
 ) -> Option<HostContinuation> {
@@ -1322,6 +1490,14 @@ pub fn PrepareCanvas2DMember<S: Path2DStore>(
     ) = match GeneratedCall::Read(call)? {
         GeneratedCall::Construct { interface, arguments } if interface == IMAGE_DATA_INTERFACE => (
             IMAGE_DATA_INTERFACE,
+            0,
+            IDLOperation::Construct,
+            "constructor".into(),
+            arguments.to_vec(),
+        ),
+        // new OffscreenCanvas(width, height).
+        GeneratedCall::Construct { interface, arguments } if interface == OFFSCREEN_CANVAS_INTERFACE => (
+            OFFSCREEN_CANVAS_INTERFACE,
             0,
             IDLOperation::Construct,
             "constructor".into(),
@@ -1377,10 +1553,12 @@ pub fn PrepareCanvas2DMember<S: Path2DStore>(
     };
     let store = store.clone();
     let document = document.clone();
+    let services = services.clone();
     Some(Box::new(move |runtime| {
         Run(
             &*store,
             &document,
+            &services,
             interface,
             receiver,
             operation,

@@ -231,6 +231,13 @@ pub struct DOMBindingsHost {
     /// getContext('2d') is then null.
     pub create_canvas_2d:
         Option<Rc<dyn Fn(u64) -> Option<canvas::canvas_2d::Canvas2DContextFactory>>>,
+    /// OffscreenCanvas::GetCanvasRenderingContext's "2d" factory
+    /// (OffscreenCanvasRenderingContext2D::Factory) for an OffscreenCanvas
+    /// of this Window: the Page builds it over the Document's fonts and the
+    /// raster backend; the argument is the placeholder canvas's DOM node id
+    /// (transferControlToOffscreen), whose frame the Page then schedules on
+    /// each draw. None outside a Page: getContext('2d') is then null.
+    pub create_offscreen_canvas_2d: Option<webapi_canvas::CreateOffscreenCanvas2D>,
 }
 
 // The standalone Event clock lives in the events area (crate

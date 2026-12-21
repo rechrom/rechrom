@@ -508,6 +508,19 @@ impl DataTransferStore for WindowWrapperStore {
     fn FileObject(&self, file: Arc<File>) -> Rc<dyn ScriptNativeObject> { webapi_fetch::blob::Blob::FromFile(file) }
     fn PostTask(&self, task: Box<dyn FnOnce(&mut dyn JavaScriptHostRuntime)>) -> bool { self.PostWindowTask(task) }
 }
+impl webapi_canvas::CanvasStore for WindowWrapperStore {
+    // Two areas: OffscreenCanvas's EventTarget is the events area's.
+    fn CreateEventTarget(&self, id: u64) -> Rc<EventTarget> { self.events.CreateEventTarget(id) }
+    // Two areas: createImageBitmap(Blob) reads the fetch area's Blob.
+    fn BlobBytes(&self, value: &HostValue) -> Option<webapi_bindings::idl::IDLResult<Arc<[u8]>>> {
+        self.NativeFromValue::<webapi_fetch::blob::Blob>(value).map(|blob| blob.Bytes())
+    }
+    // Two areas: OffscreenCanvas.convertToBlob resolves with the fetch area's Blob.
+    fn CreateBlob(&self, bytes: Arc<[u8]>, content_type: &str) -> HostValue {
+        let blob = webapi_fetch::blob::Blob::FromBytes(bytes, webapi_fetch::blob::Blob::NormalizeType(content_type));
+        self.NativeValue(webapi_fetch::blob::Wrap(self, blob).id)
+    }
+}
 impl webapi_webgpu::window_gpu::GPUStore for WindowWrapperStore {
     fn GPUState(&self) -> &webapi_webgpu::window_gpu::WindowGPUState { &self.gpu }
 }

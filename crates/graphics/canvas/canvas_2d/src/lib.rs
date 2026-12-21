@@ -3,12 +3,16 @@
 #![allow(non_snake_case)]
 
 pub mod canvas_2d;
+pub mod canvas_async_blob_creator;
 pub mod canvas_exception;
 pub mod canvas_gradient;
 pub mod canvas_pattern;
 pub mod canvas_rendering_context_2d_state;
 pub mod canvas_style;
+pub mod image_bitmap;
+pub mod image_bitmap_rendering_context;
 pub mod image_data;
+pub mod offscreen_canvas;
 pub mod text_metrics;
 pub mod canvas_path;
 pub mod canvas_context_creation_attributes_core;

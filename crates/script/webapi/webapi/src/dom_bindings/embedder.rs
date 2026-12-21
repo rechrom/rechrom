@@ -474,6 +474,35 @@ impl DOMJavaScriptBindings {
         let arguments = arguments.to_vec();
         Box::new(move |runtime| owner.Fetch(&arguments, runtime))
     }
+    /// The Page doors the canvas area's members reach: the OffscreenCanvas
+    /// 2D factory and HTMLCanvasElement::DidDraw (the canvas dirty handler).
+    pub(crate) fn CanvasServices(&self) -> webapi_canvas::CanvasServices {
+        webapi_canvas::CanvasServices {
+            create_offscreen_canvas_2d: self.services.host.create_offscreen_canvas_2d.clone(),
+            did_draw: self
+                .canvas_dirty
+                .clone()
+                .map(|handler| -> std::rc::Rc<dyn Fn(u64)> { handler }),
+        }
+    }
+    /// The generated Window's `createImageBitmap` host member
+    /// (image_bitmap_factories.idl): ImageBitmapFactories::CreateImageBitmap
+    /// in the Window's wrapper store, once the bindings borrow is released.
+    /// Object arguments are resolved to the store's namespace here.
+    pub(crate) fn PrepareCreateImageBitmap(&self, arguments: &[HostValue]) -> HostContinuation {
+        let owner = self.window_store.clone();
+        let document = self.document.clone();
+        let arguments: Vec<HostValue> = arguments
+            .iter()
+            .map(|value| match self.LocalHostObject(value) {
+                Some(id) => HostValue::Object(javascript::javascript_runtime::HostObjectRef { id }),
+                None => value.clone(),
+            })
+            .collect();
+        Box::new(move |runtime| {
+            webapi_canvas::image_bitmap::CreateImageBitmap(&*owner, &document, &arguments, runtime)
+        })
+    }
     /// Navigator.sendBeacon (navigator_beacon.idl, a host member of the
     /// generated Navigator): NavigatorBeacon::SendBeaconImpl over the
     /// Window's loader in its wrapper store (`webapi_fetch::beacon`), once

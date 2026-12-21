@@ -464,6 +464,32 @@ impl CanvasRenderingContext2D {
         Canvas2DImage::new(s.width, s.height, pixels, Canvas2DImageAlpha::Premultiplied, origin_clean)
     }
 
+    /// The wrapper identity of this context (its shared state's address):
+    /// an OffscreenCanvas's 2D context has no canvas element owner.
+    pub fn ScriptIdentity(&self) -> usize {
+        Rc::as_ptr(&self.state) as *const () as usize
+    }
+
+    /// OffscreenCanvasRenderingContext2D::TransferToImageBitmap
+    /// (offscreen_canvas_rendering_context_2d.cc): the current frame, then a
+    /// transparent black bitmap; the state stack (matrix, clips, styles) and
+    /// the current path stay. None for a zero-sized or lost context.
+    pub fn TransferToImageBitmap(&self) -> Option<Canvas2DImage> {
+        let image = self.SnapshotImage()?;
+        {
+            let mut s = self.state.borrow_mut();
+            let (width, height) = (s.width, s.height);
+            s.commands.clear();
+            s.has_pending_draws = false;
+            s.snapshot = None;
+            s.lost = s.backend.Reshape(width, height).is_err();
+            s.RestoreMatrixClipStack();
+            s.revision = s.revision.checked_add(1).expect("canvas content revision overflow");
+        }
+        self.host.DidDraw();
+        Some(image)
+    }
+
     // ---------------------------------------------------------------
     // CanvasState: save / restore / reset.
 
@@ -1676,6 +1702,12 @@ impl CanvasRenderingContext for Canvas2DContextOwner {
     }
     fn AsCanvasRenderingContext2D(&self) -> Option<&CanvasRenderingContext2D> {
         Some(&self.0)
+    }
+    fn GetImage(&mut self) -> Option<Canvas2DImage> {
+        self.0.SnapshotImage()
+    }
+    fn TransferToImageBitmap(&mut self) -> Option<Canvas2DImage> {
+        self.0.TransferToImageBitmap()
     }
 }
 pub struct Canvas2DContextFactory {

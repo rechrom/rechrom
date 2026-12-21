@@ -15,3 +15,7 @@ skia = { path = "../../../base/skia" }
 # the font engine's PlainTextPainter (the host lends the document's engine).
 css_parser = { path = "../../../dom/css_parser", features = ["color_parser"] }
 font_engine = { path = "../../../text/font_engine" }
+# CanvasAsyncBlobCreator (OffscreenCanvas.convertToBlob): Blink's
+# ImageEncoder over Skia's PNG / JPEG / WebP encoders. The same crate (and
+# features) image_decoders already links for decoding.
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
