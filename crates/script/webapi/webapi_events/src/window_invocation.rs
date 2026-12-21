@@ -777,6 +777,22 @@ impl<S: InvocationStore> ScriptInvocation for ScriptStateInvocation<'_, '_, S> {
             .map(|v| self.0.Value(v))
             .map_err(|e| self.SerializationError(e))
     }
+    fn DeserializeWithMessagePorts(
+        &self,
+        v: &Rc<dyn navigation_history::SerializedScriptValue>,
+        message_ports: &[Value],
+    ) -> Result<Value, Value> {
+        let storage = javascript::SerializedScriptValue::FromStorageBytes(v.StorageBytes());
+        let ports = message_ports.iter().map(|port| self.0.Host(port)).collect::<Vec<_>>();
+        let result = self
+            .0
+            .runtime
+            .borrow_mut()
+            .DeserializeWithMessagePorts(&storage, &ports);
+        result
+            .map(|v| self.0.Value(v))
+            .map_err(|e| self.SerializationError(e))
+    }
     fn ToBoolean(&self, v: &Value) -> bool {
         let v = self.0.Host(v);
         self.0.runtime.borrow_mut().ToBoolean(&v)

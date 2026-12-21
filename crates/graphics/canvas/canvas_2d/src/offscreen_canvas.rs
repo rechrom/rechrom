@@ -93,6 +93,14 @@ impl OffscreenCanvas {
     pub fn IsNeutered(&self) -> bool {
         self.is_neutered.get()
     }
+    /// OffscreenCanvas::SetNeutered (offscreen_canvas.cc): a canvas
+    /// transferred away (it has no context) is neutered and its size is 0.
+    pub fn SetNeutered(&self) {
+        debug_assert!(self.context.borrow().is_none());
+        self.is_neutered.set(true);
+        self.width.set(0);
+        self.height.set(0);
+    }
 
     /// OffscreenCanvas::setWidth / setHeight -> SetSize (:250-292): a new
     /// size resets a 2D or bitmaprenderer context (and the origin-clean

@@ -4,9 +4,9 @@
 
 // Rechrom: copied from Chromium third_party/blink/renderer/core/imagebitmap/
 // image_bitmap.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
-// [Serializable] / [Transferable] are metadata here: the realm serializer
-// carries no host objects yet, so postMessage of an ImageBitmap throws
-// DataCloneError.
+// [Serializable] / [Transferable] are metadata here: the facade's
+// WriteDOMObject / ReadDOMObject delegate (webapi's dom_bindings/
+// script_value_serializer.rs) serializes and transfers ImageBitmap.
 
 // https://html.spec.whatwg.org/C/#images-2
 

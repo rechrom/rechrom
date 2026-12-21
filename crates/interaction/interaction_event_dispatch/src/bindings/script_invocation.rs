@@ -159,6 +159,17 @@ pub trait ScriptInvocation {
         buffers: &[Value],
     ) -> Result<Rc<dyn SerializedScriptValue>, Value>;
     fn Deserialize(&self, value: &Rc<dyn SerializedScriptValue>) -> Result<Value, Value>;
+    /// SerializedScriptValue::Deserialize with DeserializeOptions::
+    /// message_ports (MessageEvent::data, message_event.cc:329-407): a
+    /// MessagePort inside the value is the port of `message_ports` at its
+    /// serialized index.
+    fn DeserializeWithMessagePorts(
+        &self,
+        value: &Rc<dyn SerializedScriptValue>,
+        _message_ports: &[Value],
+    ) -> Result<Value, Value> {
+        self.Deserialize(value)
+    }
     /// ECMAScript ToBoolean (Web IDL boolean conversion of a dictionary
     /// member a native reads with `Get`, e.g. StreamPipeOptions' prevent*
     /// flags, core/streams/pipe_options.cc); no author code runs.

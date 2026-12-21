@@ -59,10 +59,16 @@
     URLMismatchError: 21, QuotaExceededError: 22, TimeoutError: 23,
     InvalidNodeTypeError: 24, DataCloneError: 25,
   };
+  // The name and message of each DOMException (its platform object's
+  // fields, which structured serialization writes).
+  const domExceptionState = new WeakMap();
   class DOMException extends Error {
     constructor(message = '', name = 'Error') {
-      super(String(message));
-      defineValue(this, 'name', String(name));
+      const text = String(message);
+      const label = String(name);
+      super(text);
+      defineValue(this, 'name', label);
+      domExceptionState.set(this, { name: label, message: text });
     }
     get code() {
       return DOM_EXCEPTION_CODES[this.name] || 0;
@@ -1662,6 +1668,191 @@
     required('URL', 'revokeObjectURL', 1, arguments);
     N.BlobURLRevoke(String(url));
   }, true);
+
+  // ---- structured serialization of the worker's Blob, File and
+  // DOMException: V8ScriptValueSerializer::WriteDOMObject /
+  // V8ScriptValueDeserializer::ReadDOMObject (bindings/core/v8/
+  // serialization), writing the payloads the Window's serializer writes
+  // (`webapi::dom_bindings::script_value_serializer`: kBlobTag 'b',
+  // kFileTag 'f', kDOMExceptionTag 'x'; fixed-width little-endian fields,
+  // UTF-8 strings with their length, the bytes inline), so these objects
+  // cross between the worker and its Window in either direction. The
+  // realm's `__structuredCloneHooks` is removed by the last bootstrap part. ----
+  const registerCloneHooks = global.__structuredCloneHooks;
+  if (typeof registerCloneHooks === 'function') {
+    const binaryUTF8 = (text) => unescape(encodeURIComponent(text));
+    const cloneWriter = (tag) => {
+      const parts = [];
+      let small = [tag.charCodeAt(0)];
+      const flush = () => {
+        if (small.length) parts.push(Uint8Array.from(small));
+        small = [];
+      };
+      const uint32 = (value) => {
+        const v = value >>> 0;
+        small.push(v & 255, (v >>> 8) & 255, (v >>> 16) & 255, v >>> 24);
+      };
+      const uint64 = (value) => {
+        uint32(value % 4294967296);
+        uint32(Math.floor(value / 4294967296));
+      };
+      return {
+        uint32,
+        uint64,
+        double(value) {
+          const view = new DataView(new ArrayBuffer(8));
+          view.setFloat64(0, value, true);
+          for (let index = 0; index < 8; index++) small.push(view.getUint8(index));
+        },
+        string(text) {
+          const bytes = binaryUTF8(String(text));
+          uint32(bytes.length);
+          for (let index = 0; index < bytes.length; index++) small.push(bytes.charCodeAt(index));
+        },
+        raw(bytes) {
+          uint64(bytes.byteLength);
+          flush();
+          parts.push(bytes);
+        },
+        finish() {
+          flush();
+          let total = 0;
+          for (const part of parts) total += part.byteLength;
+          const out = new Uint8Array(total);
+          let offset = 0;
+          for (const part of parts) {
+            out.set(part, offset);
+            offset += part.byteLength;
+          }
+          return out;
+        },
+      };
+    };
+    const cloneReader = (bytes) => {
+      let offset = 0;
+      const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      const need = (count) => {
+        if (offset + count > bytes.byteLength) {
+          throw new DOMException('Unable to deserialize cloned data.', 'DataCloneError');
+        }
+      };
+      const uint32 = () => {
+        need(4);
+        const value = view.getUint32(offset, true);
+        offset += 4;
+        return value;
+      };
+      const uint64 = () => {
+        const low = uint32();
+        return uint32() * 4294967296 + low;
+      };
+      return {
+        uint32,
+        uint64,
+        double() {
+          need(8);
+          const value = view.getFloat64(offset, true);
+          offset += 8;
+          return value;
+        },
+        string() {
+          const count = uint32();
+          need(count);
+          let text = '';
+          for (let index = 0; index < count; index++) text += String.fromCharCode(bytes[offset + index]);
+          offset += count;
+          return decodeURIComponent(escape(text));
+        },
+        raw() {
+          const count = uint64();
+          need(count);
+          const out = bytes.slice(offset, offset + count);
+          offset += count;
+          return out;
+        },
+      };
+    };
+    // V8ScriptValueSerializer::WriteFile: path, name, relative path, uuid,
+    // type, the metadata flag, size, last modified, user visibility; then
+    // the bytes.
+    const writeFile = (writer, state) => {
+      writer.string('');
+      writer.string(state.name);
+      writer.string('');
+      writer.string('');
+      writer.string(state.type);
+      writer.uint32(1);
+      writer.uint64(state.bytes.byteLength);
+      writer.double(state.lastModified);
+      writer.uint32(0);
+      writer.raw(state.bytes);
+    };
+    const readFile = (reader) => {
+      reader.string();
+      const name = reader.string();
+      reader.string();
+      reader.string();
+      const type = reader.string();
+      reader.uint32();
+      reader.uint64();
+      const lastModified = reader.double();
+      reader.uint32();
+      const bytes = reader.raw();
+      const file = Object.create(File.prototype);
+      blobState.set(file, {
+        bytes,
+        type: normalizeType(type),
+        name,
+        lastModified: Number.isFinite(lastModified) ? Math.trunc(lastModified) : Date.now(),
+      });
+      return file;
+    };
+    registerCloneHooks((object) => {
+      const blob = blobState.get(object);
+      if (blob) {
+        if (blob.name !== undefined) {
+          const writer = cloneWriter('f');
+          writeFile(writer, blob);
+          return writer.finish();
+        }
+        const writer = cloneWriter('b');
+        writer.string('');
+        writer.string(blob.type);
+        writer.uint64(blob.bytes.byteLength);
+        writer.raw(blob.bytes);
+        return writer.finish();
+      }
+      const exception = domExceptionState.get(object);
+      if (exception) {
+        const writer = cloneWriter('x');
+        writer.string(exception.name);
+        writer.string(exception.message);
+        writer.string('');
+        return writer.finish();
+      }
+      return undefined;
+    }, (tag, bytes) => {
+      const reader = cloneReader(bytes);
+      switch (String.fromCharCode(tag)) {
+        case 'b': {
+          reader.string();
+          const type = reader.string();
+          reader.uint64();
+          return createBlob(reader.raw(), type);
+        }
+        case 'f':
+          return readFile(reader);
+        case 'x': {
+          const name = reader.string();
+          const message = reader.string();
+          reader.string();
+          return new DOMException(message, name);
+        }
+        default:
+          return undefined;
+      }
+    }, 'bfx', Blob.prototype, DOMException.prototype);
+  }
 
   // The bootstrap parts (`worker_parts::SOURCES`, evaluated after this
   // script in the same realm: streams, FileReader, BroadcastChannel,

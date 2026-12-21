@@ -8,6 +8,10 @@ use std::sync::Arc;
 /// (IndexedDB key paths and injected primary keys).
 pub mod structured_value;
 
+/// The platform-object hooks of structured serialization (Blink's
+/// WriteDOMObject / ReadDOMObject) and their payload writer and reader.
+pub mod script_value_serializer;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SerializedScriptValue {
     bytes: Arc<[u8]>,

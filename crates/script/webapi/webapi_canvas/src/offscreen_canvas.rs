@@ -16,9 +16,11 @@
 //! schedules the placeholder's frame on each draw.
 //!
 //! Rechrom's OffscreenCanvas lives on the Window's thread only: the
-//! dedicated worker bootstrap has no canvas engine, and the realm
-//! serializer carries no host objects, so an OffscreenCanvas cannot be
-//! transferred to a worker (postMessage throws DataCloneError).
+//! dedicated worker bootstrap has no canvas engine, so an OffscreenCanvas
+//! cannot be transferred to a worker (Worker.postMessage throws
+//! DataCloneError). It transfers between the Window realms of the thread
+//! (the facade's `script_value_serializer`: kOffscreenCanvasTransferTag),
+//! keeping its size but not its placeholder canvas.
 
 use std::any::Any;
 use std::cell::RefCell;

@@ -436,7 +436,29 @@ impl WindowGlobalScope {
                 if args.is_empty() || !self.HasLiveRealm() || runtime.is_none() {
                     return Some(type_error("structuredClone requires a value"));
                 }
-                return Some(runtime.as_mut().unwrap().Clone(&args[0]));
+                // SerializedScriptValue::Serialize then Deserialize in the
+                // current realm; a serialization failure is the
+                // DataCloneError DOMException the serializer throws.
+                let runtime = runtime.as_mut().unwrap();
+                let cloned = runtime
+                    .SerializeWithTransfer(&args[0], &[])
+                    .and_then(|serialized| runtime.Deserialize(&serialized));
+                return Some(match cloned {
+                    Ok(value) => HostResult {
+                        value,
+                        ..Default::default()
+                    },
+                    Err(javascript::JavaScriptSerializationError::DataCloneError(message)) => {
+                        DataCloneError(&mut **runtime, &message)
+                    }
+                    Err(javascript::JavaScriptSerializationError::Exception { value, exception }) => {
+                        HostResult {
+                            thrown: Some(value),
+                            exception: Some(exception),
+                            ..Default::default()
+                        }
+                    }
+                });
             }
         }
         // SubtleCrypto's native: read as the global's operation (its call
@@ -830,6 +852,32 @@ pub fn PerformanceNow(timing: &Rc<WindowPerformanceTiming>) -> Rc<dyn Fn() -> f6
         let _trace = browser_tracing::span("javascript", "Performance.now");
         timing.Now()
     })
+}
+
+/// The DataCloneError DOMException a failed structuredClone throws
+/// (V8ScriptValueSerializer::ThrowDataCloneError), constructed through the
+/// realm's DOMException interface object.
+fn DataCloneError(runtime: &mut (dyn JavaScriptHostRuntime + '_), message: &str) -> HostResult {
+    let global = runtime.GlobalObject();
+    let constructor = runtime.GetProperty(&global, "DOMException");
+    if constructor.thrown.is_none() && constructor.exception.is_none() {
+        let created = runtime.Construct(
+            &constructor.value,
+            &[
+                HostValue::String(message.into()),
+                HostValue::String("DataCloneError".into()),
+            ],
+            &constructor.value,
+        );
+        if created.thrown.is_none() && created.exception.is_none() {
+            return HostResult {
+                thrown: Some(created.value),
+                ..Default::default()
+            };
+        }
+        return created;
+    }
+    type_error(message)
 }
 
 /// universal_global_scope.idl regular operations the realm global answers

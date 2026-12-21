@@ -46,6 +46,9 @@ use host_graph::{DOMHostGraph, LiveCollectionIds};
 mod window_store;
 use window_store::{WindowDataTransfer, WindowFetch, WindowGPU, WindowMembers};
 mod window_post_message;
+// V8ScriptValueSerializer::WriteDOMObject / ReadDOMObject over the
+// Window's platform objects (structured serialization).
+mod script_value_serializer;
 mod async_clipboard;
 mod window_properties;
 use webapi_window::window_members;
@@ -360,6 +363,15 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
                 .NativeEvent(id)
                 .map(|event| Rc::new(event) as Rc<dyn std::any::Any>)
         })
+    }
+    /// The Window's platform objects in structured serialization
+    /// (`script_value_serializer`).
+    fn ScriptValueSerializerDelegate(
+        &self,
+    ) -> Option<
+        Rc<dyn javascript::serialized_script_value::script_value_serializer::ScriptValueSerializerDelegate>,
+    > {
+        Some(Rc::new(script_value_serializer::WindowScriptValueSerializer::new(self)))
     }
     fn NativeObjectOwnerIdentity(
         &self,
