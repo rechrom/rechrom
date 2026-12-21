@@ -300,6 +300,10 @@ pub struct HostFunctionBinding {
     pub length: u32,
     pub callback: HostMethodRef,
     pub data: Vec<HostValue>,
+    /// The function's ExceptionContext (a generated attribute getter's
+    /// kAttributeGet): added to the message of an exception the callback
+    /// answers with, as for a binding member.
+    pub exception_context: Option<HostExceptionContext>,
 }
 
 /// Web IDL conversion the engine applies to a named setter's value before
@@ -481,11 +485,14 @@ impl HostBindingKind {
 /// member's index in that entry and the callback kind. The runtime never
 /// interprets `interface`; the host that created the member
 /// (`JavaScriptHostBindings::BindingMember`) reads it back.
+/// `context` is the member's ExceptionContext: the runtime adds it to the
+/// message of an exception the host answers with (`HostResult::exception`).
 #[derive(Clone, Copy)]
 pub struct HostBindingMember {
     pub interface: &'static dyn Any,
     pub member: u32,
     pub kind: HostBindingKind,
+    pub context: Option<HostExceptionContext>,
 }
 
 impl std::fmt::Debug for HostBindingMember {
@@ -493,7 +500,63 @@ impl std::fmt::Debug for HostBindingMember {
         f.debug_struct("HostBindingMember")
             .field("member", &self.member)
             .field("kind", &self.kind)
+            .field("context", &self.context)
             .finish()
+    }
+}
+
+/// ExceptionContext::Context (platform/bindings/exception_context.h at
+/// 6c1d401f): the kind of binding access an exception is thrown from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostExceptionContextType {
+    kConstructorOperationInvoke,
+    kOperationInvoke,
+    kAttributeGet,
+    kAttributeSet,
+}
+
+/// Blink's ExceptionContext of a generated member (exception_context.h):
+/// the access kind, the class name and the property name the binding
+/// passes to its ExceptionState, from which AddExceptionContext builds the
+/// "Failed to execute 'op' on 'Interface': " message prefix.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HostExceptionContext {
+    pub kind: HostExceptionContextType,
+    pub class_name: &'static str,
+    pub property_name: &'static str,
+}
+
+impl HostExceptionContext {
+    /// ExceptionState's AddExceptionContext (exception_state.cc) with
+    /// ExceptionMessages::FailedToConstruct / FailedToExecute / FailedToGet
+    /// / FailedToSet (exception_messages.cc). An empty message stays empty,
+    /// as Blink's does. A message that already carries a context (a
+    /// bindings conversion TypeError, "Failed to ...") and V8's own
+    /// receiver / constructor checks ("Illegal invocation", "Illegal
+    /// constructor", thrown without an ExceptionState) stay unchanged.
+    pub fn AddExceptionContext(&self, message: &str) -> String {
+        if message.is_empty()
+            || message.starts_with("Failed to ")
+            || message == "Illegal invocation"
+            || message == "Illegal constructor"
+        {
+            return message.to_owned();
+        }
+        let (class_name, property_name) = (self.class_name, self.property_name);
+        match self.kind {
+            HostExceptionContextType::kConstructorOperationInvoke => {
+                format!("Failed to construct '{class_name}': {message}")
+            }
+            HostExceptionContextType::kOperationInvoke => {
+                format!("Failed to execute '{property_name}' on '{class_name}': {message}")
+            }
+            HostExceptionContextType::kAttributeGet => {
+                format!("Failed to read the '{property_name}' property from '{class_name}': {message}")
+            }
+            HostExceptionContextType::kAttributeSet => {
+                format!("Failed to set the '{property_name}' property on '{class_name}': {message}")
+            }
+        }
     }
 }
 

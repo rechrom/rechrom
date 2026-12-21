@@ -25,7 +25,16 @@
   const objectToString = Object.prototype.toString;
   const hasOwn = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
   const isView = ArrayBuffer.isView;
-  const domException = (name, message) => new DOMExceptionClass(message, name);
+  const promiseThen = Promise.prototype.then;
+  const reflectApply = Reflect.apply;
+  const startsWith = Function.prototype.call.bind(String.prototype.startsWith);
+  // The exceptions SubtleCrypto itself creates (its ExceptionState and its
+  // CryptoResultImpl's rejections), as opposed to an author exception
+  // thrown by a getter while an argument converts, which rejects unchanged.
+  const ownErrors = new WeakSet();
+  const own = (error) => { ownErrors.add(error); return error; };
+  const domException = (name, message) => own(new DOMExceptionClass(message, name));
+  const newTypeError = (message) => own(new TypeErrorClass(message));
   const dataError = (message) => domException('DataError', message);
 
   const USAGES = ['encrypt', 'decrypt', 'sign', 'verify', 'deriveKey', 'deriveBits', 'wrapKey', 'unwrapKey'];
@@ -140,7 +149,7 @@
 
   // ---- the IDL conversions of SubtleCrypto's arguments ----
   const typeError = (method, message) =>
-    new TypeErrorClass(`Failed to execute '${method}' on 'SubtleCrypto': ${message}`);
+    newTypeError(`Failed to execute '${method}' on 'SubtleCrypto': ${message}`);
   const requireArguments = (method, count, present) => {
     if (present < count) {
       throw typeError(method, `${count} argument${count === 1 ? '' : 's'} required, but only ${present} present.`);
@@ -195,17 +204,17 @@
   };
 
   // ---- normalize_algorithm.cc ----
-  const missing = (context, name) => new TypeErrorClass(`${context}: ${name}: Missing required property`);
+  const missing = (context, name) => newTypeError(`${context}: ${name}: Missing required property`);
   const requiredBuffer = (context, raw, name) => {
     const value = raw[name];
     if (value === undefined) throw missing(context, name);
-    if (!isBufferSource(value)) throw new TypeErrorClass(`${context}: ${name}: Not a BufferSource`);
+    if (!isBufferSource(value)) throw newTypeError(`${context}: ${name}: Not a BufferSource`);
     return copyBuffer(value);
   };
   const optionalBuffer = (context, raw, name) => {
     const value = raw[name];
     if (value === undefined) return undefined;
-    if (!isBufferSource(value)) throw new TypeErrorClass(`${context}: ${name}: Not a BufferSource`);
+    if (!isBufferSource(value)) throw newTypeError(`${context}: ${name}: Not a BufferSource`);
     return copyBuffer(value);
   };
   // An [EnforceRange] integer member.
@@ -217,13 +226,13 @@
     }
     const number = Math.trunc(Number(value));
     if (!Number.isFinite(number) || number < 0 || number > max) {
-      throw new TypeErrorClass(`${context}: ${name}: Outside of numeric range`);
+      throw newTypeError(`${context}: ${name}: Outside of numeric range`);
     }
     return number;
   };
   const hashMember = (context, raw) => {
     const value = raw.hash;
-    if (value === undefined) throw new TypeErrorClass(`${context}: hash: Missing or not an AlgorithmIdentifier`);
+    if (value === undefined) throw newTypeError(`${context}: hash: Missing or not an AlgorithmIdentifier`);
     return normalize('digest', algorithmArgument(value)).name;
   };
   const namedCurveMember = (context, raw) => {
@@ -240,7 +249,7 @@
     const value = raw[name];
     if (value === undefined) throw missing(context, name);
     if (objectToString.call(value) !== '[object Uint8Array]') {
-      throw new TypeErrorClass(`${context}: ${name}: Not a Uint8Array`);
+      throw newTypeError(`${context}: ${name}: Not a Uint8Array`);
     }
     return copyBuffer(value);
   };
@@ -248,7 +257,7 @@
     const value = raw[name];
     if (value === undefined) throw missing(context, name);
     const state = keyState.get(value);
-    if (!state) throw new TypeErrorClass(`${context}: ${name}: Must be a CryptoKey`);
+    if (!state) throw newTypeError(`${context}: ${name}: Must be a CryptoKey`);
     return state;
   };
   const READERS = {
@@ -299,9 +308,9 @@
   // its params dictionary for `operation`.
   function normalize(operation, algorithm) {
     const raw = typeof algorithm === 'string' ? { name: algorithm } : algorithm;
-    if (!isObject(raw)) throw new TypeErrorClass('Algorithm: Not an object');
+    if (!isObject(raw)) throw newTypeError('Algorithm: Not an object');
     const rawName = raw.name;
-    if (rawName === undefined) throw new TypeErrorClass('Algorithm: name: Missing or not a string');
+    if (rawName === undefined) throw newTypeError('Algorithm: name: Missing or not a string');
     const index = UPPER_NAMES.indexOf(asciiUpper(String(rawName)));
     if (index < 0) throw domException('NotSupportedError', 'Algorithm: Unrecognized name');
     const name = NAMES[index];
@@ -319,7 +328,7 @@
   const keyState = new WeakMap();
   const stateOf = (key) => {
     const state = keyState.get(key);
-    if (!state) throw new TypeErrorClass('Illegal invocation');
+    if (!state) throw newTypeError('Illegal invocation');
     return state;
   };
   const canonicalUsages = (usages) => USAGES.filter((usage) => usages.includes(usage));
@@ -371,7 +380,7 @@
     return object;
   };
   class CryptoKey {
-    constructor() { throw new TypeErrorClass('Illegal constructor'); }
+    constructor() { throw newTypeError('Illegal constructor'); }
     get type() { return stateOf(this).type; }
     get extractable() { return stateOf(this).extractable; }
     get algorithm() {
@@ -417,7 +426,7 @@
       if (ok) {
         resolve(value);
       } else {
-        reject(value[0] === 'TypeError' ? new TypeErrorClass(value[1]) : domException(value[0], value[1]));
+        reject(value[0] === 'TypeError' ? newTypeError(value[1]) : domException(value[0], value[1]));
       }
     }];
     for (const name of Object.keys(params)) {
@@ -575,18 +584,18 @@
     }
     if (family === 'HMAC') {
       if (algorithm.length === undefined) return BLOCK_BITS[algorithm.hash];
-      if (algorithm.length === 0) throw new TypeErrorClass('HMAC key length must not be zero');
+      if (algorithm.length === 0) throw newTypeError('HMAC key length must not be zero');
       return algorithm.length;
     }
     return null;
   };
 
   const brand = (receiver) => {
-    if (receiver !== subtle) throw new TypeErrorClass('Illegal invocation');
+    if (receiver !== subtle) throw newTypeError('Illegal invocation');
   };
 
   class SubtleCrypto {
-    constructor() { throw new TypeErrorClass('Illegal constructor'); }
+    constructor() { throw newTypeError('Illegal constructor'); }
     async encrypt(algorithm, key, data) {
       brand(this);
       requireArguments('encrypt', 3, arguments.length);
@@ -702,9 +711,9 @@
       extractable = !!extractable;
       const usages = usagesArgument('importKey', keyUsages);
       if (format === 'jwk') {
-        if (!jwk) throw new TypeErrorClass('Key data must be an object for JWK import');
+        if (!jwk) throw newTypeError('Key data must be an object for JWK import');
       } else if (!bytes) {
-        throw new TypeErrorClass('Key data must be a BufferSource for non-JWK formats');
+        throw newTypeError('Key data must be a BufferSource for non-JWK formats');
       }
       const normalized = normalize('importKey', algorithm);
       return importKeyWith(format, bytes, jwk, normalized, extractable, usages);
@@ -759,6 +768,32 @@
       if (!isObject(parsed) || Array.isArray(parsed)) throw dataError('JWK input could not be parsed to a JSON dictionary');
       return importKeyWith(format, undefined, jwkArgument('unwrapKey', parsed), importAlgorithm, extractable, usages);
     }
+  }
+
+  // Each operation's ScriptPromiseResolver and ExceptionState carry its
+  // ExceptionContext (kOperationInvoke, "SubtleCrypto", the operation), so
+  // every exception SubtleCrypto creates rejects with ExceptionState's
+  // AddExceptionContext prefix (exception_state.cc;
+  // ScriptPromiseResolverBase::RejectWithDOMException / RejectWithTypeError
+  // with the resolver's exception context). A message that already names its
+  // context, and the receiver check's "Illegal invocation", stay as they are.
+  const withContext = (operation, error) => {
+    if (!ownErrors.has(error)) return error;
+    const message = error.message;
+    if (message === '' || startsWith(message, 'Failed to ') || message === 'Illegal invocation') return error;
+    const prefixed = `Failed to execute '${operation}' on 'SubtleCrypto': ${message}`;
+    return error instanceof DOMExceptionClass ? new DOMExceptionClass(prefixed, error.name) : new TypeErrorClass(prefixed);
+  };
+  for (const name of Object.getOwnPropertyNames(SubtleCrypto.prototype)) {
+    if (name === 'constructor') continue;
+    const operation = SubtleCrypto.prototype[name];
+    const method = { [name](...args) {
+      return reflectApply(promiseThen, reflectApply(operation, this, args), [undefined, (error) => {
+        throw withContext(name, error);
+      }]);
+    } }[name];
+    Object.defineProperty(method, 'length', { value: operation.length, configurable: true });
+    Object.defineProperty(SubtleCrypto.prototype, name, { value: method, writable: true, configurable: true });
   }
 
   // Web IDL: operations and attributes are enumerable, and the interface

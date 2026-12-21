@@ -666,7 +666,9 @@ enum Action {
     GlobalGet(String),
     GlobalSet(String),
     Method(HostMethodRef),
-    Callback(HostMethodRef, bool),
+    /// A host function (`CreateHostFunction`): its callback, whether it
+    /// captured a receiver, and its ExceptionContext.
+    Callback(HostMethodRef, bool, Option<HostExceptionContext>),
     /// A generated binding member function (`__idlMember`): its call is
     /// one host call naming the member, the receiver first.
     Member(HostBindingMember),
@@ -824,6 +826,23 @@ fn host_result(
     }
 }
 
+/// ExceptionState::AddExceptionContext for the exception a binding member
+/// or host function answers with: the TypeError / RangeError the host
+/// throws through its ExceptionState carries the member's context. An
+/// author exception rethrown by the host (`HostResult::thrown`) stays as
+/// it is, as Blink's RethrowV8Exception does.
+fn with_exception_context(
+    mut answer: HostResult,
+    context: Option<HostExceptionContext>,
+) -> HostResult {
+    if let (Some(context), Some(exception)) = (context, answer.exception.as_mut()) {
+        if exception.kind != JavaScriptExceptionKind::kRuntimeError {
+            exception.message = context.AddExceptionContext(&exception.message);
+        }
+    }
+    answer
+}
+
 impl HostCallable for HostFunction {
     fn call(
         &self,
@@ -837,7 +856,7 @@ impl HostCallable for HostFunction {
         let state = &self.state;
         let _namespace = host_namespaces::Enter(state);
         match &self.action {
-            Action::Callback(method, capture_receiver) => {
+            Action::Callback(method, capture_receiver, context) => {
                 let receiver_origin = this
                     .as_object()
                     .and_then(|object| host_namespaces::WrapperOrigin(state, object));
@@ -867,7 +886,7 @@ impl HostCallable for HostFunction {
                     values,
                     receiver_origin,
                 );
-                host_result(ctx, state, answer)
+                host_result(ctx, state, with_exception_context(answer, *context))
             }
             Action::Method(method) => {
                 let values: Vec<_> = {
@@ -913,7 +932,7 @@ impl HostCallable for HostFunction {
                     values,
                     None,
                 );
-                host_result(ctx, state, answer)
+                host_result(ctx, state, with_exception_context(answer, member.context))
             }
             Action::GlobalGet(name) => {
                 let cached = state.borrow().same_object_attributes.get(name).cloned();
@@ -3483,7 +3502,11 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
             Ok(self.context.new_host_function(
                 Rc::new(HostFunction {
                     state: self.state.clone(),
-                    action: Action::Callback(binding.callback.clone(), capture_receiver),
+                    action: Action::Callback(
+                        binding.callback.clone(),
+                        capture_receiver,
+                        binding.exception_context,
+                    ),
                 }),
                 data,
                 &binding.name,
@@ -3965,6 +3988,7 @@ mod tests {
                 name: "bound".into(), length: 1,
                 callback: HostMethodRef { receiver: 0, name: "callback".into() },
                 data: vec![HostValue::JavaScriptValue(JavaScriptValue::new_traced(capture))],
+                exception_context: None,
             };
             let created = HostRuntime { context: &mut r.context, state: &r.state }.CreateHostFunction(&binding);
             assert!(created.exception.is_none());
@@ -3984,6 +4008,7 @@ mod tests {
                 name: "boundReceiver".into(), length: 1,
                 callback: HostMethodRef { receiver: 77, name: "callback".into() },
                 data: vec![HostValue::Number(2.0)],
+                exception_context: None,
             };
             let created = HostRuntime { context: &mut r.context, state: &r.state }.CreateHostFunction(&binding);
             assert!(created.exception.is_none());
@@ -4003,6 +4028,7 @@ mod tests {
                 name: "foreign".into(), length: 0,
                 callback: HostMethodRef { receiver: 0, name: "callback".into() },
                 data: vec![HostValue::JavaScriptValue(JavaScriptValue::new_traced(foreign.eval("({})").unwrap()))],
+                exception_context: None,
             };
             let created = HostRuntime { context: &mut r.context, state: &r.state }.CreateHostFunction(&binding);
             assert!(created.exception.is_some(), "foreign captures must be rejected");

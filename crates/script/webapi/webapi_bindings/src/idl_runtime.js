@@ -321,10 +321,23 @@ function idlArity(count, required, prefix) {
                                  ' required, but only ' + count + ' present.');
 }
 // ExceptionState::ThrowDOMException crosses as an {exceptionName, message}
-// record (webapi_bindings::dom_exception).
-function idlRaise(result) {
+// record (webapi_bindings::dom_exception). `context` is the member's
+// ExceptionContext prefix ("Failed to execute 'op' on 'Interface': ", the
+// generated member's), which ExceptionState::AddExceptionContext
+// (exception_state.cc) puts before a non-empty message; a message that
+// already names its context keeps it (javascript's
+// HostExceptionContext::AddExceptionContext, for the host's TypeErrors).
+const idlStartsWith = Function.prototype.call.bind(String.prototype.startsWith);
+function idlAddExceptionContext(message, context) {
+  if (context === undefined || typeof message !== 'string' || message === '' ||
+      idlStartsWith(message, 'Failed to ') || message === 'Illegal invocation' ||
+      message === 'Illegal constructor')
+    return message;
+  return context + message;
+}
+function idlRaise(result, context) {
   if (result !== null && typeof result === 'object' && typeof result.exceptionName === 'string')
-    throw new DOMException(result.message, result.exceptionName);
+    throw new DOMException(idlAddExceptionContext(result.message, context), result.exceptionName);
   return result;
 }
 function idlDOMString(value) {
