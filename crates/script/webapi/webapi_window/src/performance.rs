@@ -20,12 +20,16 @@
 //! ([`ReportEventTimingRecord`]).
 mod binding;
 mod entry;
+mod event_counts;
 mod observer;
+mod report;
 mod resource_timing;
 mod timeline;
 pub use binding::*;
 pub use entry::*;
+pub use event_counts::*;
 pub use observer::*;
+pub use report::*;
 pub use resource_timing::*;
 pub use timeline::*;
 
@@ -90,6 +94,11 @@ pub struct WindowPerformanceTiming {
     /// navigation entry (WindowPerformance::CreateNavigationTimingInstance
     /// replaces `navigation_timing_`, window_performance.cc:461-480).
     navigation_generation: Cell<u64>,
+    /// `GetPage()->IsPageVisible()` when the Window's Performance was
+    /// created (WindowPerformance's constructor adds it as the first
+    /// visibility-state entry, window_performance.cc:315-316). The Page
+    /// sets it when it binds the Window's event timing.
+    initial_page_visible: Cell<bool>,
 }
 impl WindowPerformanceTiming {
     pub fn new() -> Self {
@@ -103,7 +112,27 @@ impl WindowPerformanceTiming {
             event_timing: OnceCell::new(),
             navigation: RefCell::new(None),
             navigation_generation: Cell::new(0),
+            initial_page_visible: Cell::new(true),
         }
+    }
+    /// The Page's visibility when the Window's Performance was created.
+    pub fn SetInitialPageVisible(&self, visible: bool) {
+        self.initial_page_visible.set(visible);
+    }
+    pub fn InitialPageVisible(&self) -> bool {
+        self.initial_page_visible.get()
+    }
+    /// Performance::MonotonicTimeToDOMHighResTimeStamp of a TimeTicks of
+    /// the Page's clock (presentation feedback, input timestamps), through
+    /// the Window's WindowPerformance (its time origin and clamping); 0
+    /// before the Page bound it, as for a null TimeTicks.
+    pub fn TicksToDOMHighResTimeStamp(&self, time: TimeTicks) -> f64 {
+        if time.is_null() {
+            return 0.0;
+        }
+        self.event_timing
+            .get()
+            .map_or(0.0, |performance| performance.MonotonicTimeToDOMHighResTimeStamp(time))
     }
     /// The DocumentLoader of the Window's Document committed `navigation`.
     pub fn DidCommitNavigation(&self, navigation: WindowNavigationTiming) {

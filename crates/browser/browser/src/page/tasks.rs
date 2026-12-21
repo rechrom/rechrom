@@ -105,6 +105,8 @@ impl Page {
     }
 
     pub(super) fn RunTaskTurn(&mut self, milliseconds: f64) -> io::Result<()> {
+        // PerformanceMonitor::WillProcessTask's start time.
+        let turn_start = std::time::Instant::now();
         let mut trace = browser_tracing::span("lifecycle", "Page.RunTask");
         trace.set("budget_ms", milliseconds);
         let main_loader = self.MainFrameLoader();
@@ -262,7 +264,46 @@ impl Page {
             let _trace = browser_tracing::span("lifecycle", "Page.UpdateCursor");
             self.UpdateCursor();
         }
+        // One event-loop task (RunTask; a RunFor budget drives many tasks
+        // and reports none).
+        if milliseconds == 0.0 {
+            self.ReportLongTask(turn_start, std::time::Instant::now());
+        }
         result
+    }
+
+    /// PerformanceMonitor::DidProcessTask's long-task report
+    /// (performance_monitor.cc) to each subscribed WindowPerformance of the
+    /// local root's frames: a task longer than kLongTaskObserverThreshold
+    /// (50 ms, window_performance.cc:135-136) becomes a longtask entry.
+    /// The Page's task turn has no per-task ExecutionContext attribution,
+    /// so WindowPerformance::ReportLongTask's SanitizedAttribution answers
+    /// "unknown" with no culprit Window (window_performance.cc:525-580,
+    /// 610-636): container type "window", no container src, id or name.
+    fn ReportLongTask(&self, start: std::time::Instant, end: std::time::Instant) {
+        const LONG_TASK_OBSERVER_THRESHOLD: std::time::Duration =
+            std::time::Duration::from_millis(50);
+        if end.saturating_duration_since(start) <= LONG_TASK_OBSERVER_THRESHOLD {
+            return;
+        }
+        let clock = self.state.CompositorClock();
+        let (start_time, end_time) = (clock.InputTime(start), clock.InputTime(end));
+        for frame in self.state.FrameTree().FramesInTreeOrder() {
+            let Some(window) = frame.DomWindow() else {
+                continue;
+            };
+            window.web_api.ReportPerformanceTimelineEntry(
+                webapi::realm_global::PerformanceTimelineReport::LongTask {
+                    start_time,
+                    end_time,
+                    name: "unknown",
+                    container_type: "window",
+                    container_src: String::new(),
+                    container_id: String::new(),
+                    container_name: String::new(),
+                },
+            );
+        }
     }
     /// Earliest ordinary Window task deadline. Document/resource, XMLHttpRequest
     /// and fetch() transports and dedicated workers wake the owner through

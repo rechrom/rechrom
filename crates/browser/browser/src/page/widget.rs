@@ -1958,11 +1958,24 @@ impl Page {
         self.state
             .performance_visibility_changed_at
             .set(Some(changed_at));
+        let time = self.state.widget.CompositorClock().InputTime(changed_at);
         if !visible {
-            let time = self.state.widget.CompositorClock().InputTime(changed_at);
             self.state
                 .FrameTree()
                 .ForEachWindowPerformance(|performance| performance.PageHidden(time));
+        }
+        // WindowPerformance::PageVisibilityChangedWithTimestamp's
+        // AddVisibilityStateEntry (window_performance.cc:1636-1650), every
+        // local frame's Window.
+        for frame in self.state.FrameTree().FramesInTreeOrder() {
+            if let Some(window) = frame.DomWindow() {
+                window.web_api.ReportPerformanceTimelineEntry(
+                    webapi::realm_global::PerformanceTimelineReport::VisibilityState {
+                        visible,
+                        time,
+                    },
+                );
+            }
         }
     }
 

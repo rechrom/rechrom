@@ -27,7 +27,37 @@ impl<'a> Interaction<'a> {
     }
 }
 
+/// LocalFrameView::GetLayoutShiftTracker()'s input facts, read by the
+/// tracker's geometry half and the paint timing detector in the Page.
+#[derive(Clone, Copy)]
+pub struct LayoutShiftInputState {
+    /// LayoutShiftTracker::HasRecentInput (layout_shift_tracker.cc:772-788):
+    /// an excluding input happened within the last 500 ms.
+    pub has_recent_input: bool,
+    /// LayoutShiftTracker's most recent input timestamp (`None` before any
+    /// input, LastInputTimestamp's 0, layout_shift_tracker.cc:827-838).
+    pub most_recent_input_timestamp: Option<interaction_input::base::time::time::TimeTicks>,
+    /// `observed_input_or_scroll_`: an excluding input was observed.
+    pub observed_input_or_scroll: bool,
+}
+
 impl<'q, 'a> InteractionQuery<'q, 'a> {
+    /// The frame's LayoutShiftTracker input state, once the frame is
+    /// attached.
+    pub fn LayoutShiftInput(&self) -> Option<LayoutShiftInputState> {
+        let tracker = self.frame.units.event_handling.LayoutShiftTracker()?;
+        // The tracker is not timestamp-based (its 500 ms timer answers
+        // HasRecentInput), so the current task start is not read.
+        let has_recent_input =
+            tracker.HasRecentInput(interaction_input::base::time::time::TimeTicks::new());
+        Some(LayoutShiftInputState {
+            has_recent_input,
+            most_recent_input_timestamp: tracker
+                .InputTimestampInitialized()
+                .then(|| tracker.MostRecentInputTimestamp()),
+            observed_input_or_scroll: tracker.ObservedInputOrScroll(),
+        })
+    }
     /// The Document's user interaction state (focused, hovered and active
     /// elements; Document::FocusedElement, HoverElement, ActiveElement).
     pub fn State(&self) -> InteractionState {

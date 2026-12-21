@@ -1482,6 +1482,7 @@ pub use interaction::embedder::focus::{
 mod begin_frame;
 mod drag_image;
 mod event_timing;
+mod paint_timing;
 mod frame_caret;
 mod frame_owner_loading;
 mod frame_scheduler;

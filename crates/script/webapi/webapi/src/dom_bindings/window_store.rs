@@ -528,6 +528,13 @@ impl WindowAreaStore for WindowWrapperStore {
     fn CreateMediaQueryListEvent(&self, clock: &dyn EventClock, media: String, matches: bool) -> EventRef {
         webapi_events::script_event_binding::CreateMediaQueryListEvent(clock, media, matches)
     }
+    // Two areas: a timing entry's DOMRectReadOnly is the DOM area's geometry object.
+    fn CreateDOMRectReadOnly(&self, x: f64, y: f64, width: f64, height: f64) -> Rc<dyn ScriptNativeObject> {
+        use webapi_dom::geometry::{DOMRectNative, GeometryObject};
+        Rc::new(webapi_dom::script_wrappers::NativeGeometry(GeometryObject::Rect(Rc::new(
+            DOMRectNative::new(x, y, width, height, false),
+        ))))
+    }
 }
 /// The fetch area's script values, for the Window area.
 struct ScriptValues;

@@ -514,6 +514,18 @@ impl DOMJavaScriptBindings {
     pub(crate) fn BindPerformance(&self, timing: Rc<webapi_window::performance::WindowPerformanceTiming>) {
         self.window_store.BindPerformance(timing);
     }
+    /// A timing fact the Page reports for the Window's Performance (paint
+    /// timing, largest contentful paint, layout shift, long task, element
+    /// timing, visibility state), in the Window store's timeline.
+    pub(crate) fn ReportPerformanceTimelineEntry(
+        &self,
+        report: webapi_window::performance::PerformanceTimelineReport,
+    ) {
+        webapi_window::window_members::WindowMembers::ReportPerformanceTimelineEntry(
+            &*self.window_store,
+            report,
+        );
+    }
     /// Performance::AddResourceTiming (performance.cc:641-669) for a
     /// document subresource load (its FrameFetchContext's report), in the
     /// Window store's Performance; `start` / `end` are DOMHighResTimeStamps.

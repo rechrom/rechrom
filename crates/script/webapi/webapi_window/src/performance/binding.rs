@@ -13,7 +13,10 @@
 //! value conversion (`HistoryScriptValues`, the facade's
 //! `webapi_fetch::script_value`).
 
-use super::entry::{PerformanceEntry, PerformanceEntryKind};
+use super::entry::{
+    DOMPaintTimingInfo, LayoutShiftAttribution, PerformanceEntry, PerformanceEntryKind, TimingRect,
+};
+use super::event_counts::EventCounts;
 use super::observer::{PerformanceObserver, PerformanceObserverDelivery, PerformanceObserverEntryList};
 use super::resource_timing::{
     AppendResourceTimingJSON, EntryDuration, NavigationTimingValues, NavigationTimingValuesOf,
@@ -48,10 +51,13 @@ pub trait PerformanceWrapperStore {
     /// The wrapper of `object` as a value of the store's namespace (a
     /// callback argument outside any host call).
     fn WrapValue(&self, object: Rc<dyn ScriptNativeObject>) -> HostValue;
+    /// DOMRectReadOnly::FromRectF: a new DOMRectReadOnly native of the DOM
+    /// area (geometry), for the store to wrap.
+    fn CreateDOMRectReadOnly(&self, x: f64, y: f64, width: f64, height: f64) -> Rc<dyn ScriptNativeObject>;
 }
 
 /// The generated interfaces this module binds.
-pub const PERFORMANCE_INTERFACES: [&str; 9] = [
+pub const PERFORMANCE_INTERFACES: [&str; 18] = [
     "Performance",
     "PerformanceEntry",
     "PerformanceMark",
@@ -61,6 +67,15 @@ pub const PERFORMANCE_INTERFACES: [&str; 9] = [
     "PerformanceNavigationTiming",
     "PerformanceObserver",
     "PerformanceObserverEntryList",
+    "PerformancePaintTiming",
+    "LargestContentfulPaint",
+    "LayoutShift",
+    "LayoutShiftAttribution",
+    "PerformanceLongTaskTiming",
+    "TaskAttributionTiming",
+    "PerformanceElementTiming",
+    "VisibilityStateEntry",
+    "EventCounts",
 ];
 
 /// Whether the native object of a Window store wrapper implements the
@@ -74,6 +89,8 @@ pub fn PerformanceImplements(object: &Rc<dyn ScriptNativeObject>, interface: &st
         "Performance" => any.is::<PerformanceTimeline>(),
         "PerformanceObserver" => any.is::<PerformanceObserver>(),
         "PerformanceObserverEntryList" => any.is::<PerformanceObserverEntryList>(),
+        "LayoutShiftAttribution" => any.is::<LayoutShiftAttribution>(),
+        "EventCounts" => any.is::<EventCounts>(),
         _ => false,
     }
 }
@@ -91,13 +108,28 @@ pub fn PerformanceOperationInterface(
         match entry.InterfaceName() {
             own @ ("PerformanceEventTiming"
             | "PerformanceResourceTiming"
-            | "PerformanceNavigationTiming")
+            | "PerformanceNavigationTiming"
+            | "PerformancePaintTiming"
+            | "LargestContentfulPaint"
+            | "LayoutShift"
+            | "PerformanceLongTaskTiming"
+            | "TaskAttributionTiming"
+            | "PerformanceElementTiming")
                 if member == "toJSON" =>
             {
                 own
             }
             _ => "PerformanceEntry",
         }
+    } else if any.is::<EventCounts>() {
+        // An iterable's step (`__idlIterate`) is no declared member: it runs
+        // on the interface that declares the iterable.
+        if member == "__idlIterate" {
+            return Some("EventCounts");
+        }
+        "EventCounts"
+    } else if any.is::<LayoutShiftAttribution>() {
+        "LayoutShiftAttribution"
     } else if any.is::<PerformanceTimeline>() {
         "Performance"
     } else if any.is::<PerformanceObserver>() {
@@ -185,7 +217,7 @@ impl PerformanceBinding<'_> {
     /// 204-213) and PerformanceResourceTiming /
     /// PerformanceNavigationTiming::BuildJSONValue
     /// (`resource_timing::AppendResourceTimingJSON`).
-    fn EntryJSON(&self, entry: &PerformanceEntry) -> HostValue {
+    fn EntryJSON(&self, entry: &Rc<PerformanceEntry>) -> HostValue {
         let mut fields = vec![
             ("name".to_string(), HostValue::String(entry.name().into())),
             ("entryType".to_string(), HostValue::String(entry.entryType().into())),
@@ -202,7 +234,95 @@ impl PerformanceBinding<'_> {
             fields.push(("cancelable".into(), HostValue::Boolean(timing.cancelable)));
         }
         AppendResourceTimingJSON(entry, self.timing_attributes, &mut fields);
+        self.AppendTimingEntryJSON(entry, &mut fields);
         HostValue::Record(fields)
+    }
+    /// The BuildJSONValue members of the paint, LCP, layout shift, long
+    /// task, task attribution and element timing entries
+    /// (largest_contentful_paint.cc:46-53, layout_shift.cc:43-51,
+    /// performance_long_task_timing.cc, task_attribution_timing.cc,
+    /// performance_element_timing.cc): their objects (sources,
+    /// attribution, intersectionRect) are the entry's own wrappers.
+    fn AppendTimingEntryJSON(&self, entry: &Rc<PerformanceEntry>, fields: &mut Vec<(String, HostValue)>) {
+        let number = |name: &str, value: f64| (name.to_string(), HostValue::Number(value));
+        let string = |name: &str, value: &str| (name.to_string(), HostValue::String(value.into()));
+        match entry.Kind() {
+            PerformanceEntryKind::LargestContentfulPaint(data) => {
+                fields.push(number("size", data.size as f64));
+                fields.push(number("renderTime", data.render_time));
+                fields.push(number("loadTime", data.load_time));
+                fields.push(string("id", &data.id));
+                fields.push(string("url", &data.url));
+            }
+            PerformanceEntryKind::LayoutShift(data) => {
+                fields.push(number("value", data.value));
+                fields.push(("hadRecentInput".into(), HostValue::Boolean(data.had_recent_input)));
+                fields.push(number("lastInputTime", data.last_input_time));
+                let sources = data
+                    .sources
+                    .iter()
+                    .map(|source| self.store.WrapValue(source.clone() as Rc<dyn ScriptNativeObject>))
+                    .collect();
+                fields.push(("sources".into(), HostValue::Array(sources)));
+                self.store.Trace(entry.clone() as Rc<dyn ScriptNativeObject>);
+            }
+            PerformanceEntryKind::LongTask(data) => {
+                let attribution = data
+                    .attribution
+                    .iter()
+                    .map(|item| self.store.WrapValue(item.clone() as Rc<dyn ScriptNativeObject>))
+                    .collect();
+                fields.push(("attribution".into(), HostValue::Array(attribution)));
+                self.store.Trace(entry.clone() as Rc<dyn ScriptNativeObject>);
+            }
+            PerformanceEntryKind::TaskAttribution(data) => {
+                fields.push(string("containerType", &data.container_type));
+                fields.push(string("containerSrc", &data.container_src));
+                fields.push(string("containerId", &data.container_id));
+                fields.push(string("containerName", &data.container_name));
+            }
+            PerformanceEntryKind::Element(data) => {
+                fields.push(number("renderTime", data.render_time));
+                fields.push(number("loadTime", data.load_time));
+                let rect = self.RectObject(&data.intersection_rect);
+                fields.push(("intersectionRect".into(), self.store.WrapValue(rect)));
+                self.store.Trace(entry.clone() as Rc<dyn ScriptNativeObject>);
+                fields.push(string("identifier", &data.identifier));
+                fields.push(number("naturalWidth", data.natural_width as f64));
+                fields.push(number("naturalHeight", data.natural_height as f64));
+                fields.push(string("id", &data.id));
+                fields.push(string("url", &data.url));
+            }
+            _ => {}
+        }
+    }
+    /// The DOMRectReadOnly native of `rect` (created once).
+    fn RectObject(&self, rect: &TimingRect) -> Rc<dyn ScriptNativeObject> {
+        rect.Object(|x, y, width, height| self.store.CreateDOMRectReadOnly(x, y, width, height))
+    }
+    /// The wrapper of `rect`'s DOMRectReadOnly, its owner `owner` traced
+    /// (the owner keeps the rect).
+    fn WrapRect(&self, owner: Rc<dyn ScriptNativeObject>, rect: &TimingRect) -> HostObjectRef {
+        let object = self.RectObject(rect);
+        let wrapper = self.Wrap(object);
+        self.store.Trace(owner);
+        wrapper
+    }
+    /// PaintTimingMixin's DOMPaintTimingInfo of the receiving entry.
+    fn PaintTiming<R>(&self, read: impl FnOnce(DOMPaintTimingInfo) -> R) -> IDLResult<R> {
+        let entry = self.Native::<PerformanceEntry>()?;
+        let info = entry.PaintTimingInfo().ok_or_else(Illegal)?;
+        Ok(read(info))
+    }
+    fn Entry(&self) -> IDLResult<Rc<PerformanceEntry>> {
+        self.Native::<PerformanceEntry>()
+    }
+    /// The Window's WindowPerformance event count of `name`
+    /// (EventCounts' value of a key).
+    fn EventCount(&self, name: &str) -> u64 {
+        self.timing
+            .ExistingEventTimingSource()
+            .map_or(0, |performance| performance.EventCount(name))
     }
     /// The PerformanceResourceTiming members of the receiving entry.
     fn Resource<R>(&self, read: impl FnOnce(ResourceTimingValues) -> R) -> IDLResult<R> {
@@ -249,6 +369,14 @@ impl idl::PerformanceImpl for PerformanceBinding<'_> {
     /// Performance::timeOrigin (performance.cc:350-357).
     fn timeOrigin(&self) -> IDLResult<f64> {
         Ok(self.timing.TimeOrigin())
+    }
+    /// WindowPerformance::eventCounts (window_performance.cc:1655-1660,
+    /// [SameObject]): the timeline's one EventCounts, traced by the
+    /// Performance (Performance::Trace).
+    fn eventCounts(&self) -> IDLResult<HostObjectRef> {
+        let counts = self.timeline.EventCounts();
+        let wrapper = self.Wrap(counts as Rc<dyn ScriptNativeObject>);
+        Ok(wrapper)
     }
     fn getEntries(&mut self) -> IDLResult<Vec<HostObjectRef>> {
         Ok(self.WrapEntries(self.timeline.GetEntriesForCurrentFrame(None)))
@@ -714,6 +842,248 @@ impl idl::PerformanceObserverEntryListImpl for PerformanceBinding<'_> {
     }
 }
 
+// cpp: third_party/blink/renderer/core/timing/performance_paint_timing.cc
+// (PaintTimingMixin: paint_timing_mixin.cc).
+impl idl::PerformancePaintTimingImpl for PerformanceBinding<'_> {
+    fn paintTime(&self) -> IDLResult<f64> {
+        self.PaintTiming(|info| info.paint_time)
+    }
+    fn presentationTime(&self) -> IDLResult<Option<f64>> {
+        self.PaintTiming(|info| info.presentation_time)
+    }
+    fn toJSONForBinding(&mut self) -> IDLResult<HostValue> {
+        let entry = self.Entry()?;
+        Ok(self.EntryJSON(&entry))
+    }
+}
+
+// cpp: third_party/blink/renderer/core/timing/largest_contentful_paint.cc
+impl idl::LargestContentfulPaintImpl for PerformanceBinding<'_> {
+    fn renderTime(&self) -> IDLResult<f64> {
+        Ok(self.Entry()?.LargestContentfulPaint().ok_or_else(Illegal)?.render_time)
+    }
+    fn loadTime(&self) -> IDLResult<f64> {
+        Ok(self.Entry()?.LargestContentfulPaint().ok_or_else(Illegal)?.load_time)
+    }
+    fn size(&self) -> IDLResult<u64> {
+        Ok(self.Entry()?.LargestContentfulPaint().ok_or_else(Illegal)?.size)
+    }
+    fn id(&self) -> IDLResult<DOMString> {
+        let entry = self.Entry()?;
+        let data = entry.LargestContentfulPaint().ok_or_else(Illegal)?;
+        Ok(DOMString::Text(data.id.clone()))
+    }
+    fn url(&self) -> IDLResult<DOMString> {
+        let entry = self.Entry()?;
+        let data = entry.LargestContentfulPaint().ok_or_else(Illegal)?;
+        Ok(DOMString::Text(data.url.clone()))
+    }
+    /// LargestContentfulPaint::element (largest_contentful_paint.cc:33-44):
+    /// the element the Page found exposable when it reported the entry.
+    fn element(&self) -> IDLResult<Option<HostObjectRef>> {
+        Ok(self.Entry()?.LargestContentfulPaint().ok_or_else(Illegal)?.element)
+    }
+    fn paintTime(&self) -> IDLResult<f64> {
+        self.PaintTiming(|info| info.paint_time)
+    }
+    fn presentationTime(&self) -> IDLResult<Option<f64>> {
+        self.PaintTiming(|info| info.presentation_time)
+    }
+    fn toJSONForBinding(&mut self) -> IDLResult<HostValue> {
+        let entry = self.Entry()?;
+        Ok(self.EntryJSON(&entry))
+    }
+}
+
+// cpp: third_party/blink/renderer/core/timing/layout_shift.cc
+impl idl::LayoutShiftImpl for PerformanceBinding<'_> {
+    fn value(&self) -> IDLResult<f64> {
+        Ok(self.Entry()?.LayoutShift().ok_or_else(Illegal)?.value)
+    }
+    fn hadRecentInput(&self) -> IDLResult<bool> {
+        Ok(self.Entry()?.LayoutShift().ok_or_else(Illegal)?.had_recent_input)
+    }
+    fn lastInputTime(&self) -> IDLResult<f64> {
+        Ok(self.Entry()?.LayoutShift().ok_or_else(Illegal)?.last_input_time)
+    }
+    /// LayoutShift::sources: the entry's LayoutShiftAttributions, traced by
+    /// the entry (LayoutShift::Trace).
+    fn sources(&self) -> IDLResult<Vec<HostObjectRef>> {
+        let entry = self.Entry()?;
+        let data = entry.LayoutShift().ok_or_else(Illegal)?;
+        let sources = data
+            .sources
+            .iter()
+            .map(|source| self.Wrap(source.clone() as Rc<dyn ScriptNativeObject>))
+            .collect();
+        self.store.Trace(entry.clone() as Rc<dyn ScriptNativeObject>);
+        Ok(sources)
+    }
+    fn toJSONForBinding(&mut self) -> IDLResult<HostValue> {
+        let entry = self.Entry()?;
+        Ok(self.EntryJSON(&entry))
+    }
+}
+
+// cpp: third_party/blink/renderer/core/timing/layout_shift_attribution.cc
+impl idl::LayoutShiftAttributionImpl for PerformanceBinding<'_> {
+    fn node(&self) -> IDLResult<Option<HostObjectRef>> {
+        Ok(self.Native::<LayoutShiftAttribution>()?.node)
+    }
+    fn previousRect(&self) -> IDLResult<HostObjectRef> {
+        let attribution = self.Native::<LayoutShiftAttribution>()?;
+        Ok(self.WrapRect(attribution.clone(), &attribution.previous_rect))
+    }
+    fn currentRect(&self) -> IDLResult<HostObjectRef> {
+        let attribution = self.Native::<LayoutShiftAttribution>()?;
+        Ok(self.WrapRect(attribution.clone(), &attribution.current_rect))
+    }
+    /// LayoutShiftAttribution::toJSONForBinding: node, previousRect and
+    /// currentRect.
+    fn toJSONForBinding(&mut self) -> IDLResult<HostValue> {
+        let attribution = self.Native::<LayoutShiftAttribution>()?;
+        let previous = self.RectObject(&attribution.previous_rect);
+        let current = self.RectObject(&attribution.current_rect);
+        let node = attribution
+            .node
+            .map_or(HostValue::Null(javascript::javascript_runtime::JavaScriptNull), HostValue::Object);
+        let fields = vec![
+            ("node".to_string(), node),
+            ("previousRect".to_string(), self.store.WrapValue(previous)),
+            ("currentRect".to_string(), self.store.WrapValue(current)),
+        ];
+        self.store.Trace(attribution as Rc<dyn ScriptNativeObject>);
+        Ok(HostValue::Record(fields))
+    }
+}
+
+// cpp: third_party/blink/renderer/core/timing/performance_long_task_timing.cc
+impl idl::PerformanceLongTaskTimingImpl for PerformanceBinding<'_> {
+    fn attribution(&self) -> IDLResult<Vec<HostObjectRef>> {
+        let entry = self.Entry()?;
+        let data = entry.LongTask().ok_or_else(Illegal)?;
+        let attribution = data
+            .attribution
+            .iter()
+            .map(|item| self.Wrap(item.clone() as Rc<dyn ScriptNativeObject>))
+            .collect();
+        self.store.Trace(entry.clone() as Rc<dyn ScriptNativeObject>);
+        Ok(attribution)
+    }
+    fn toJSONForBinding(&mut self) -> IDLResult<HostValue> {
+        let entry = self.Entry()?;
+        Ok(self.EntryJSON(&entry))
+    }
+}
+
+// cpp: third_party/blink/renderer/core/timing/task_attribution_timing.cc
+impl idl::TaskAttributionTimingImpl for PerformanceBinding<'_> {
+    fn containerType(&self) -> IDLResult<DOMString> {
+        let entry = self.Entry()?;
+        let data = entry.TaskAttribution().ok_or_else(Illegal)?;
+        Ok(DOMString::Text(data.container_type.clone()))
+    }
+    fn containerSrc(&self) -> IDLResult<DOMString> {
+        let entry = self.Entry()?;
+        let data = entry.TaskAttribution().ok_or_else(Illegal)?;
+        Ok(DOMString::Text(data.container_src.clone()))
+    }
+    fn containerId(&self) -> IDLResult<DOMString> {
+        let entry = self.Entry()?;
+        let data = entry.TaskAttribution().ok_or_else(Illegal)?;
+        Ok(DOMString::Text(data.container_id.clone()))
+    }
+    fn containerName(&self) -> IDLResult<DOMString> {
+        let entry = self.Entry()?;
+        let data = entry.TaskAttribution().ok_or_else(Illegal)?;
+        Ok(DOMString::Text(data.container_name.clone()))
+    }
+    fn toJSONForBinding(&mut self) -> IDLResult<HostValue> {
+        let entry = self.Entry()?;
+        Ok(self.EntryJSON(&entry))
+    }
+}
+
+// cpp: third_party/blink/renderer/core/timing/performance_element_timing.cc
+impl idl::PerformanceElementTimingImpl for PerformanceBinding<'_> {
+    fn renderTime(&self) -> IDLResult<f64> {
+        Ok(self.Entry()?.ElementTiming().ok_or_else(Illegal)?.render_time)
+    }
+    fn loadTime(&self) -> IDLResult<f64> {
+        Ok(self.Entry()?.ElementTiming().ok_or_else(Illegal)?.load_time)
+    }
+    fn intersectionRect(&self) -> IDLResult<HostObjectRef> {
+        let entry = self.Entry()?;
+        let data = entry.ElementTiming().ok_or_else(Illegal)?;
+        Ok(self.WrapRect(entry.clone() as Rc<dyn ScriptNativeObject>, &data.intersection_rect))
+    }
+    fn identifier(&self) -> IDLResult<DOMString> {
+        let entry = self.Entry()?;
+        let data = entry.ElementTiming().ok_or_else(Illegal)?;
+        Ok(DOMString::Text(data.identifier.clone()))
+    }
+    fn naturalWidth(&self) -> IDLResult<u32> {
+        Ok(self.Entry()?.ElementTiming().ok_or_else(Illegal)?.natural_width)
+    }
+    fn naturalHeight(&self) -> IDLResult<u32> {
+        Ok(self.Entry()?.ElementTiming().ok_or_else(Illegal)?.natural_height)
+    }
+    fn id(&self) -> IDLResult<DOMString> {
+        let entry = self.Entry()?;
+        let data = entry.ElementTiming().ok_or_else(Illegal)?;
+        Ok(DOMString::Text(data.id.clone()))
+    }
+    fn element(&self) -> IDLResult<Option<HostObjectRef>> {
+        Ok(self.Entry()?.ElementTiming().ok_or_else(Illegal)?.element)
+    }
+    fn url(&self) -> IDLResult<DOMString> {
+        let entry = self.Entry()?;
+        let data = entry.ElementTiming().ok_or_else(Illegal)?;
+        Ok(DOMString::Text(data.url.clone()))
+    }
+    fn paintTime(&self) -> IDLResult<f64> {
+        self.PaintTiming(|info| info.paint_time)
+    }
+    fn presentationTime(&self) -> IDLResult<Option<f64>> {
+        self.PaintTiming(|info| info.presentation_time)
+    }
+    fn toJSONForBinding(&mut self) -> IDLResult<HostValue> {
+        let entry = self.Entry()?;
+        Ok(self.EntryJSON(&entry))
+    }
+}
+
+// cpp: third_party/blink/renderer/core/timing/event_counts.cc
+impl idl::EventCountsImpl for PerformanceBinding<'_> {
+    /// EventCountsIterationSource::FetchNextItem (event_counts.cc:19-30).
+    fn iterationItem(&mut self, index: u32) -> IDLResult<Option<(DOMString, u64)>> {
+        let counts = self.Native::<EventCounts>()?;
+        Ok(counts
+            .Entry(index as usize, |name| self.EventCount(name))
+            .map(|(name, count)| (DOMString::Text(name.into()), count)))
+    }
+    /// The maplike's size.
+    fn size(&self) -> IDLResult<u32> {
+        Ok(self.Native::<EventCounts>()?.Size() as u32)
+    }
+    /// The maplike's get: EventCounts::GetMapEntry (event_counts.cc:
+    /// 106-116), undefined for a key the map does not hold.
+    fn get(&mut self, key: DOMString) -> IDLResult<HostValue> {
+        let counts = self.Native::<EventCounts>()?;
+        Ok(counts
+            .GetMapEntry(&key.ToText(), |name| self.EventCount(name))
+            .map_or(
+                HostValue::Undefined(javascript::javascript_runtime::JavaScriptUndefined),
+                |count| HostValue::Number(count as f64),
+            ))
+    }
+    /// The maplike's has.
+    fn has(&mut self, key: DOMString) -> IDLResult<bool> {
+        let counts = self.Native::<EventCounts>()?;
+        Ok(counts.GetMapEntry(&key.ToText(), |_| 0).is_some())
+    }
+}
+
 /// Dispatch `member` of the generated Performance-family `interface` (the
 /// most derived declaring interface the receiver implements:
 /// `PerformanceOperationInterface`). `None` when the interface binds
@@ -747,6 +1117,26 @@ pub fn DispatchPerformance(
         "PerformanceObserverEntryList" => {
             idl::DispatchPerformanceObserverEntryList(binding, operation, member, arguments)
         }
+        "PerformancePaintTiming" => {
+            idl::DispatchPerformancePaintTiming(binding, operation, member, arguments)
+        }
+        "LargestContentfulPaint" => {
+            idl::DispatchLargestContentfulPaint(binding, operation, member, arguments)
+        }
+        "LayoutShift" => idl::DispatchLayoutShift(binding, operation, member, arguments),
+        "LayoutShiftAttribution" => {
+            idl::DispatchLayoutShiftAttribution(binding, operation, member, arguments)
+        }
+        "PerformanceLongTaskTiming" => {
+            idl::DispatchPerformanceLongTaskTiming(binding, operation, member, arguments)
+        }
+        "TaskAttributionTiming" => {
+            idl::DispatchTaskAttributionTiming(binding, operation, member, arguments)
+        }
+        "PerformanceElementTiming" => {
+            idl::DispatchPerformanceElementTiming(binding, operation, member, arguments)
+        }
+        "EventCounts" => idl::DispatchEventCounts(binding, operation, member, arguments),
         _ => None,
     }
 }

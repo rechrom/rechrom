@@ -638,7 +638,11 @@ impl Page {
             self.state.FrameTree().CommitPaint(child_paint);
             self.state.MainWindowPerformanceTiming().EventTimingSource().OnPaintFinished();
             // local_frame_view.cc:3185-3227.
-            self.state.CountPaintUseCounters(&output.IntoArtifact());
+            let artifact = output.IntoArtifact();
+            self.state.CountPaintUseCounters(&artifact);
+            // RunPaintLifecyclePhase's PaintTiming::NotifyPaint and the
+            // paint timing detectors' presentation-time registration.
+            self.NotifyPaintTiming(main, &artifact);
             self.state.MainFrameLoader().DidBeginRendering();
             // The hover state is marked dirty by the layout itself
             // (LocalFrameView::PerformPostLayoutTasks, PageState::

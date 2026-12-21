@@ -41,8 +41,8 @@ use crate::media_query_list::{
 };
 use crate::performance::{
     DispatchPerformance, PerformanceBinding, PerformanceEntry, PerformanceObserverCallbackArguments,
-    PerformanceTimeline, PerformanceTimingAttributes, PerformanceWrapperStore,
-    ReportEventTimingRecord, ResourceTimingInfo, WindowPerformanceTiming,
+    PerformanceTimeline, PerformanceTimelineReport, PerformanceTimingAttributes,
+    PerformanceWrapperStore, ReportEventTimingRecord, ResourceTimingInfo, WindowPerformanceTiming,
 };
 use crate::storage::{DispatchStorage, StorageArea, WindowStorage};
 use crate::viewport::WindowViewport;
@@ -145,6 +145,9 @@ pub trait WindowAreaStore: NativeObjectStore<Native = dyn ScriptNativeObject> {
         media: String,
         matches: bool,
     ) -> EventRef;
+    /// DOMRectReadOnly::FromRectF (the DOM area's geometry object) for a
+    /// timing entry's rect (LayoutShiftAttribution, PerformanceElementTiming).
+    fn CreateDOMRectReadOnly(&self, x: f64, y: f64, width: f64, height: f64) -> Rc<dyn ScriptNativeObject>;
 }
 
 impl<S: WindowAreaStore> PerformanceWrapperStore for S {
@@ -160,6 +163,9 @@ impl<S: WindowAreaStore> PerformanceWrapperStore for S {
     fn WrapValue(&self, object: Rc<dyn ScriptNativeObject>) -> HostValue {
         let id = NativeObjectStore::EnsureObject(self, object);
         self.NativeValue(id)
+    }
+    fn CreateDOMRectReadOnly(&self, x: f64, y: f64, width: f64, height: f64) -> Rc<dyn ScriptNativeObject> {
+        WindowAreaStore::CreateDOMRectReadOnly(self, x, y, width, height)
     }
 }
 
@@ -358,8 +364,10 @@ pub trait WindowMembers: WindowAreaStore + Sized {
         }
         let attributes = WindowTimingAttributes(timing.TimeOrigin() as u64);
         // The navigation entry of the Window's committed navigation
-        // (WindowPerformance::CreateNavigationTimingInstance).
+        // (WindowPerformance::CreateNavigationTimingInstance) and the
+        // constructor's visibility-state entry.
         self.WindowState().performance.EnsureNavigationTiming(&timing);
+        self.WindowState().performance.EnsureInitialVisibilityState(&timing);
         let mut result = None;
         self.WithScriptInvocation(runtime, &mut |invocation| {
             let mut binding = PerformanceBinding {
@@ -373,6 +381,10 @@ pub trait WindowMembers: WindowAreaStore + Sized {
             };
             result = DispatchPerformance(&mut binding, interface, operation, member, args);
         });
+        if member == "eventCounts" {
+            // Performance traces its EventCounts.
+            NativeObjectStore::Trace(self, self.WindowState().performance.clone());
+        }
         self.UpdatePerformanceActivity();
         let mut result = result
             .filter(|result| result.handled)
@@ -408,6 +420,21 @@ pub trait WindowMembers: WindowAreaStore + Sized {
             return;
         }
         ReportEventTimingRecord(&self.WindowState().performance, record);
+        self.UpdatePerformanceActivity();
+    }
+
+    /// A timing fact the Page reports for this Window (paint timing,
+    /// largest contentful paint, layout shift, long task, element timing,
+    /// visibility state: `performance::PerformanceTimelineReport`), entered
+    /// into the timeline as its Blink WindowPerformance callee does.
+    fn ReportPerformanceTimelineEntry(&self, report: PerformanceTimelineReport) {
+        if self.IsContextDestroyed() {
+            return;
+        }
+        let Some(timing) = self.WindowState().performance_timing.get().cloned() else {
+            return;
+        };
+        self.WindowState().performance.Report(&timing, report);
         self.UpdatePerformanceActivity();
     }
 
@@ -1034,7 +1061,7 @@ pub fn PreparePerformanceMember<S: WindowMembers>(
             receiver,
             member,
             arguments,
-        } if !member.starts_with("__") => {
+        } if !member.starts_with("__") || member == "__idlIterate" => {
             let (id, object) = object(receiver)?;
             let interface = PerformanceOperationInterface(&object, member)?;
             (id, interface, IDLOperation::Call, member, arguments)

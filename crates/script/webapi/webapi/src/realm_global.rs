@@ -31,7 +31,10 @@ use loader::fetch::xhr_transport::XMLHttpRequestTransport;
 // The Window area's native members keep their facade paths for Page, the
 // loader and tests.
 pub use webapi_window::doors::LocationNavigation;
-pub use webapi_window::performance::{WindowNavigationTiming, WindowPerformanceTiming};
+pub use webapi_window::performance::{
+    PerformanceTimelineReport, ReportedLayoutShiftSource, ReportedPaintTiming, ReportedRect,
+    WindowNavigationTiming, WindowPerformanceTiming,
+};
 /// The Window's task runner handle (`WindowJavaScriptBindings::TaskRunner`).
 pub use webapi_window::task_queue::WindowTaskQueue;
 

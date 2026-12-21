@@ -203,7 +203,7 @@ fn main() {
             native: &[
                 "timeOrigin", "getEntries", "getEntriesByType", "getEntriesByName",
                 "clearResourceTimings", "setResourceTimingBufferSize", "mark", "clearMarks",
-                "measure", "clearMeasures", "toJSON",
+                "measure", "clearMeasures", "toJSON", "eventCounts",
             ],
             // timing / navigation ([SameObject]): the Window-owned
             // PerformanceTiming and PerformanceNavigation objects (the
@@ -288,6 +288,62 @@ fn main() {
         Binding {
             interface: "PerformanceObserverEntryList",
             native: &["getEntries", "getEntriesByType", "getEntriesByName"],
+            host: &[],
+        },
+        // The paint, largest-contentful-paint, layout-shift, longtask,
+        // element and visibility-state entries the Page reports to the
+        // timeline (`performance::entry`), their attribution objects and
+        // the Window's EventCounts (event_counts.idl: its maplike spelled
+        // as the members it declares).
+        Binding {
+            interface: "PerformancePaintTiming",
+            native: &["paintTime", "presentationTime", "toJSON"],
+            host: &[],
+        },
+        Binding {
+            interface: "LargestContentfulPaint",
+            native: &[
+                "renderTime", "loadTime", "size", "id", "url", "element", "paintTime",
+                "presentationTime", "toJSON",
+            ],
+            host: &[],
+        },
+        Binding {
+            interface: "LayoutShift",
+            native: &["value", "hadRecentInput", "lastInputTime", "sources", "toJSON"],
+            host: &[],
+        },
+        Binding {
+            interface: "LayoutShiftAttribution",
+            native: &["node", "previousRect", "currentRect", "toJSON"],
+            host: &[],
+        },
+        Binding {
+            interface: "PerformanceLongTaskTiming",
+            native: &["attribution", "toJSON"],
+            host: &[],
+        },
+        Binding {
+            interface: "TaskAttributionTiming",
+            native: &["containerType", "containerSrc", "containerId", "containerName", "toJSON"],
+            host: &[],
+        },
+        Binding {
+            interface: "PerformanceElementTiming",
+            native: &[
+                "renderTime", "loadTime", "intersectionRect", "identifier", "naturalWidth",
+                "naturalHeight", "id", "element", "url", "paintTime", "presentationTime", "toJSON",
+            ],
+            host: &[],
+        },
+        Binding {
+            interface: "VisibilityStateEntry",
+            native: &[],
+            host: &[],
+        },
+        Binding {
+            interface: "EventCounts",
+            native: &["iterable", "size", "get", "has"],
             host: &[],
         },
         // `scripted_idle_task_controller`: deadlines are wrappers of the
