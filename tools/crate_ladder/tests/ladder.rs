@@ -1310,7 +1310,8 @@ const STYLE_DOORS: &[&str] = &["StyleEngine", "StyleUpdateResult", "DocumentStyl
 
 /// Topic modules of the `style` facade other engines may name: the
 /// `StyleMutation` input, the `StyleQuery` read view and value topics.
-const STYLE_TOPICS: &[&str] = &["mutation", "queries", "media_queries", "editing_style", "responsive_image"];
+const STYLE_TOPICS: &[&str] =
+    &["mutation", "queries", "media_queries", "editing_style", "responsive_image", "cssom_rules"];
 
 /// Facade items outside crates still name directly. They predate the
 /// three doors; each moves under a topic (`style::mutation` /
@@ -1323,18 +1324,15 @@ const STYLE_OUTSIDE_ALLOWANCES: &[&str] = &[
     "CSSOMPropertyID",                         // TODO(style-three-doors): remove
     "CSSStyleSheetImportRequest",              // TODO(style-three-doors): remove
     "CSSStyleSheetImportRequests",             // TODO(style-three-doors): remove
-    "CSSStyleSheetRuleMutationError",          // TODO(style-three-doors): remove
     "CSSSupportsCondition",                    // TODO(style-three-doors): remove
     "CSSSupportsPropertyValue",                // TODO(style-three-doors): remove
     "DOMWrapperWorld",                         // TODO(style-three-doors): remove
-    "DeleteCSSStyleSheetRule",                 // TODO(style-three-doors): remove
     "DocumentCSSOMContext",                    // TODO(style-three-doors): remove
     "DocumentCSSOMSource",                     // TODO(style-three-doors): remove
     "GetInlineCSSDeclaration",                 // TODO(style-three-doors): remove
     "GetInlineCSSDeclarationWithContext",      // TODO(style-three-doors): remove
     "GetInlineCSSPropertyPriority",            // TODO(style-three-doors): remove
     "GetInlineCSSText",                        // TODO(style-three-doors): remove
-    "InsertCSSStyleSheetRule",                 // TODO(style-three-doors): remove
     "ParseCSS",                                // TODO(style-three-doors): remove
     "ParseCSSDeclarationList",                 // TODO(style-three-doors): remove
     "ParseCSSWithBase",                        // TODO(style-three-doors): remove

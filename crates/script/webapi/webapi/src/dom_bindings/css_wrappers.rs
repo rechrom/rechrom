@@ -58,6 +58,16 @@ impl DOMJavaScriptBindings {
         css_area!(self).PrepareStyleDeclaration(key, self.prototypes.get("CSSStyleDeclaration").cloned())
     }
 
+    /// The `style` host member of a CSSRule wrapper (CSSStyleRule::style,
+    /// CSSFontFaceRule::style, ...): the rule's one
+    /// StyleRuleCSSStyleDeclaration, whose named properties are
+    /// intercepted as an element's inline declaration's are. `None` when
+    /// `rule` is no rule wrapper with a style.
+    pub(super) fn PrepareRuleStyle(&self, rule: HostObjectId) -> Option<HostContinuation> {
+        let key = css_area!(self).RuleStyleKey(rule)?;
+        Some(self.PrepareStyleDeclaration(key))
+    }
+
     pub(super) fn OwnedStyleSheet(&self, element: HostObjectId) -> HostResult {
         css_area!(self).OwnedStyleSheet(element)
     }
@@ -192,6 +202,11 @@ impl DOMJavaScriptBindings {
             Some(CSSWrapperKey::InlineStyle(element)) => element,
             Some(CSSWrapperKey::ComputedStyle(element, pseudo)) => {
                 return self.CallComputedStyleNamedProperty(element, pseudo, member, arguments);
+            }
+            // A rule's StyleRuleCSSStyleDeclaration (`rule.style.color`).
+            Some(CSSWrapperKey::RuleStyle(..)) => {
+                let (cssom, doors) = Doors(&mut self.services.host);
+                return css_area!(self).RuleStyleNamedProperty(cssom, doors, declaration, member, arguments);
             }
             _ => return Self::type_error("Illegal invocation"),
         };

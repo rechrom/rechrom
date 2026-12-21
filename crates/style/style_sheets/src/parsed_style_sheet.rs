@@ -225,11 +225,35 @@ pub struct SourceRange {
     pub declaration_end: u32,
     pub font_feature_type: Option<crate::style_rule_font_feature_values::FontFeatureType>,
 }
+/// The source extent of one child rule of a rule list, as CSSOM rule
+/// mutation needs it: `start` is the offset of the rule's first token (its
+/// at-keyword or selector), `end` the offset after its last token (`}` or
+/// `;`). Blink mutates StyleSheetContents in place
+/// (StyleSheetContents::WrapperInsertRule, StyleRuleGroup::WrapperInsertRule);
+/// Rechrom's sheet owner is immutable and rebuilt from its exact source, so
+/// each accepted child rule records where it lives. `source` is the rule's
+/// observed header/body range and its own children, when the parser observed
+/// one (an @namespace rule has none).
+#[derive(Clone, Debug)]
+pub struct SourceRuleExtent {
+    pub start: u32,
+    pub end: u32,
+    pub source: Option<Rc<SourceRuleNode>>,
+}
+/// One observed rule (InspectorCSSParserObserver's CSSRuleSourceData) with
+/// the extents of the child rules its rule list accepted, in order.
+#[derive(Debug)]
+pub struct SourceRuleNode {
+    pub range: SourceRange,
+    pub children: Vec<SourceRuleExtent>,
+}
 struct SourceFrame {
     range: SourceRange,
     body: bool,
     properties: Vec<(u32, u32)>,
     children: Vec<SourceRange>,
+    child_extents: Vec<SourceRuleExtent>,
+    ended_child: Option<Rc<SourceRuleNode>>,
 }
 #[derive(Default)]
 pub struct SourceObserver {
@@ -238,6 +262,24 @@ pub struct SourceObserver {
     ranges: Vec<SourceRange>,
     pub diagnostics: Vec<Diagnostic>,
     selector_ranges: Vec<std::ops::Range<u32>>,
+    root_extents: Vec<SourceRuleExtent>,
+    root_ended_child: Option<Rc<SourceRuleNode>>,
+}
+impl SourceObserver {
+    /// A rule list accepted one child rule spanning `start..end`
+    /// (CSSParserImpl::ConsumeRuleList's callback, ConsumeBlockContents'
+    /// child rules). It belongs to the innermost open rule body, or to the
+    /// sheet; the rule's own observed range, ended just before, goes with it.
+    pub fn ObserveRuleExtent(&mut self, start: u32, end: u32) {
+        let (extents, ended) = match self.stack.iter_mut().rev().find(|frame| frame.body) {
+            Some(frame) => (&mut frame.child_extents, &mut frame.ended_child),
+            None => (&mut self.root_extents, &mut self.root_ended_child),
+        };
+        let source = ended
+            .take()
+            .filter(|node| node.range.header_start >= start && node.range.header_start <= end);
+        extents.push(SourceRuleExtent { start, end, source });
+    }
 }
 impl SourceObserver {
     // cpp: CSSParserObserver::ObserveSelector(start, end).
@@ -299,6 +341,8 @@ impl SourceObserver {
             body: false,
             properties: Vec::new(),
             children: Vec::new(),
+            child_extents: Vec::new(),
+            ended_child: None,
         });
     }
     pub fn EndRuleHeader(&mut self, offset: u32) {
@@ -342,8 +386,16 @@ impl SourceObserver {
             } else {
                 offset
             };
+        let node = Rc::new(SourceRuleNode {
+            range: frame.range.clone(),
+            children: std::mem::take(&mut frame.child_extents),
+        });
         if let Some(parent) = self.stack.last_mut() {
             parent.children.push(frame.range.clone());
+        }
+        match self.stack.iter_mut().rev().find(|parent| parent.body) {
+            Some(parent) => parent.ended_child = Some(node),
+            None => self.root_ended_child = Some(node),
         }
         self.ranges.push(frame.range);
     }
@@ -445,6 +497,10 @@ pub struct ParsedStyleSheet {
     pub mixins: Vec<ParsedMixinRule>,
     pub selector_ranges: Vec<std::ops::Range<u32>>,
     pub diagnostics: Vec<Diagnostic>,
+    /// The source extent of each top-level rule, in StyleSheetContents
+    /// RuleAt order (charset rules are not kept), with each rule's own
+    /// children below it: what CSSOM rule mutation splices (`cssom_rules`).
+    pub rule_extents: Vec<SourceRuleExtent>,
     projected_rule_declarations: Vec<ProjectedRuleDeclaration>,
     projected_rule_indices: HashMap<usize, usize>,
 }
@@ -979,6 +1035,7 @@ pub fn ParseStyleSheetWithContext(
         mixins: Vec::new(),
         selector_ranges: observer.selector_ranges,
         diagnostics: observer.diagnostics,
+        rule_extents: observer.root_extents,
         projected_rule_declarations: Vec::new(),
         projected_rule_indices: HashMap::new(),
     };

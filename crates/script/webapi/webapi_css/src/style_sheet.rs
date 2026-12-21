@@ -1,28 +1,198 @@
-//! CSSStyleSheet, CSSRuleList and DocumentOrShadowRoot style-sheet members
-//! (Blink core/css/css_style_sheet.cc, style_sheet_list.cc,
-//! core/dom/tree_scope.cc adoptedStyleSheets), moved from the
-//! `stylesheet*` / `adoptedStyleSheet*` / `constructedStylesheet*` arms of
-//! `DOMJavaScriptBindings::call` in crates/script/webapi/webapi/src/dom_bindings.rs.
-//! The sheets themselves are the Document's `cssom` owners; Style lifecycle
-//! work leaves through `doors::InvalidateStyle` / `doors::EmitStyleSheet`.
+//! CSSStyleSheet, CSSRuleList, the CSSRule family, MediaList and
+//! DocumentOrShadowRoot style-sheet members (Blink core/css/css_style_sheet.cc,
+//! css_rule_list.cc, css_rule.cc and its subclasses, media_list.cc,
+//! style_sheet_list.cc, core/dom/tree_scope.cc adoptedStyleSheets), moved
+//! from the `stylesheet*` / `adoptedStyleSheet*` / `constructedStylesheet*`
+//! arms of `DOMJavaScriptBindings::call` in
+//! crates/script/webapi/webapi/src/dom_bindings.rs.
+//!
+//! The sheets themselves are the Document's `cssom` owners; their rules are
+//! the StyleSheetContents rule objects `style::cssom_rules` reads in place.
+//! A CSSRule wrapper names its rule by its index path from the sheet, as
+//! Blink's CSSStyleSheet::item / CSSGroupingRule::Item reach
+//! `ChildRules()[index]`, and the wrapper table moves the paths of the
+//! existing wrappers when a rule is inserted or deleted before them
+//! (child_rule_cssom_wrappers_.insert / EraseAt). Style lifecycle work
+//! leaves through `doors::InvalidateStyle` / `doors::EmitStyleSheet`.
 
 use std::cell::RefCell;
+use std::rc::Rc;
 
 use dom::persistent_document::DOMNodeType;
 use dom::DOM;
 use javascript::javascript_runtime::{
     HostObjectRef, HostResult, HostValue, JavaScriptExceptionKind,
 };
-use webapi_bindings::host_result::{type_error, value as host_value};
+use style::cssom_rules::{self as rules, CSSOMRule, CSSOMRuleKind, CSSOMRuleMutationError};
+use webapi_bindings::host_result::{type_error, unhandled, value as host_value};
+use webapi_bindings::named_properties::{NAMED_QUERY, NAMED_SETTER};
 
 use webapi_bindings::idl::{DOMString, IDLException, IDLResult};
 
 use crate::bindings::{CSSBindingServices, CSSDoors};
 use crate::doors::{EmitStyleSheet, InvalidateStyle};
 use crate::idl::{
-    CSSRuleImpl, CSSRuleListImpl, CSSStyleRuleImpl, CSSStyleSheetImpl, CSSStyleSheetInit,
-    StyleSheetImpl, StyleSheetListImpl,
+    CSSConditionRuleImpl, CSSContainerRuleImpl, CSSGroupingRuleImpl, CSSImportRuleImpl,
+    CSSKeyframeRuleImpl, CSSKeyframesRuleImpl, CSSLayerBlockRuleImpl, CSSLayerStatementRuleImpl,
+    CSSMarginRuleImpl, CSSMediaRuleImpl, CSSNamespaceRuleImpl, CSSPageRuleImpl,
+    CSSPropertyRuleImpl, CSSRuleImpl, CSSRuleListImpl, CSSScopeRuleImpl,
+    CSSStyleDeclarationImpl, CSSStyleRuleImpl, CSSStyleSheetImpl, CSSStyleSheetInit,
+    MediaListImpl, StyleSheetImpl, StyleSheetListImpl,
 };
+
+/// The deepest rule nesting a CSSRule wrapper names.
+pub const MAX_RULE_DEPTH: usize = 16;
+
+/// A rule's index path from its sheet: `[i]` is CSSStyleSheet::item(i),
+/// `[i, j]` that rule's CSSGroupingRule::Item(j) (or its nested rule, or
+/// its keyframe), and so on. The root path names the sheet itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct RulePath {
+    len: u8,
+    indices: [u32; MAX_RULE_DEPTH],
+}
+
+impl RulePath {
+    pub const ROOT: Self = Self {
+        len: 0,
+        indices: [0; MAX_RULE_DEPTH],
+    };
+
+    pub fn Indices(&self) -> &[u32] {
+        &self.indices[..self.len as usize]
+    }
+
+    pub fn Len(&self) -> usize {
+        self.len as usize
+    }
+
+    pub fn IsRoot(&self) -> bool {
+        self.len == 0
+    }
+
+    /// The path of child `index` of this rule (or of this sheet).
+    pub fn Child(&self, index: usize) -> Option<Self> {
+        if self.Len() == MAX_RULE_DEPTH || index > u32::MAX as usize {
+            return None;
+        }
+        let mut child = *self;
+        child.indices[child.Len()] = index as u32;
+        child.len += 1;
+        Some(child)
+    }
+
+    /// The parent rule's path (the root for a top-level rule); `None` for
+    /// the root.
+    pub fn Parent(&self) -> Option<Self> {
+        if self.IsRoot() {
+            return None;
+        }
+        let mut parent = *self;
+        parent.len -= 1;
+        parent.indices[parent.Len()] = 0;
+        Some(parent)
+    }
+
+    /// The index of this rule in its parent's list.
+    pub fn Last(&self) -> Option<usize> {
+        self.Indices().last().map(|index| *index as usize)
+    }
+
+    /// Whether `ancestor`'s indices are a proper prefix of this path.
+    pub fn IsBelow(&self, ancestor: &Self) -> bool {
+        self.Len() > ancestor.Len() && self.Indices()[..ancestor.Len()] == *ancestor.Indices()
+    }
+
+    /// This path with the index at `depth` replaced.
+    pub fn WithIndexAt(&self, depth: usize, index: u32) -> Self {
+        let mut path = *self;
+        path.indices[depth] = index;
+        path
+    }
+}
+
+/// A CSSStyleSheet a CSS wrapper names: the Document's own sheet list
+/// entry, a constructed sheet, or a sheet an @import rule loaded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum StyleSheetRef {
+    /// `styleSheets[position]` of the Document or ShadowRoot node `scope`
+    /// (Document::StyleSheetsForNode).
+    TreeScope { scope: usize, position: usize },
+    /// A constructed sheet (`new CSSStyleSheet()`), by identity.
+    Constructed(u64),
+    /// CSSImportRule::styleSheet: the sheet of `styleSheets[position]` of
+    /// `scope` reached through the top-level @import rules at `imports`
+    /// (one index per nested sheet).
+    Imported { scope: usize, position: usize, imports: RulePath },
+}
+
+impl StyleSheetRef {
+    /// The Document-owned sheet whose source holds this sheet's rules.
+    fn Root(self) -> Self {
+        match self {
+            Self::Imported { scope, position, .. } => Self::TreeScope { scope, position },
+            sheet => sheet,
+        }
+    }
+
+    fn Imports(self) -> RulePath {
+        match self {
+            Self::Imported { imports, .. } => imports,
+            _ => RulePath::ROOT,
+        }
+    }
+
+    pub fn IsImported(self) -> bool {
+        matches!(self, Self::Imported { .. })
+    }
+
+    /// The sheet the top-level @import rule `index` of this sheet loaded.
+    pub fn ImportedBy(self, index: usize) -> Option<Self> {
+        match self {
+            Self::TreeScope { scope, position } => Some(Self::Imported {
+                scope,
+                position,
+                imports: RulePath::ROOT.Child(index)?,
+            }),
+            Self::Imported {
+                scope,
+                position,
+                imports,
+            } => Some(Self::Imported {
+                scope,
+                position,
+                imports: imports.Child(index)?,
+            }),
+            // A constructed sheet holds no @import rule.
+            Self::Constructed(_) => None,
+        }
+    }
+
+    /// The sheet that holds this imported sheet's @import rule, and that
+    /// rule's index (CSSStyleSheet::ownerRule's parentStyleSheet).
+    pub fn ImportOwner(self) -> Option<(Self, usize)> {
+        let Self::Imported {
+            scope,
+            position,
+            imports,
+        } = self
+        else {
+            return None;
+        };
+        let index = imports.Last()?;
+        let parent = imports.Parent()?;
+        let owner = if parent.IsRoot() {
+            Self::TreeScope { scope, position }
+        } else {
+            Self::Imported {
+                scope,
+                position,
+                imports: parent,
+            }
+        };
+        Some((owner, index))
+    }
+}
 
 /// The host members `Call` implements.
 pub fn IsStyleSheetMember(member: &str) -> bool {
@@ -188,18 +358,23 @@ pub fn Call(
                     HostValue::Null(Default::default())
                 });
             }
+            let Some(contents) = rules::SheetContents(sheet, &[]) else {
+                return host_value(HostValue::Number(0.0));
+            };
             if member.ends_with("RuleCount") {
-                return host_value(HostValue::Number(sheet.rules.len() as f64));
+                return host_value(HostValue::Number(rules::RuleCount(&contents) as f64));
             }
             let Some(HostValue::Number(rule_index)) = arguments.get(1) else {
                 return host_value(HostValue::String(String::new()));
             };
-            if *rule_index < 0.0 || *rule_index >= sheet.rules.len() as f64 {
+            if *rule_index < 0.0 {
                 return host_value(HostValue::String(String::new()));
             }
-            host_value(HostValue::String(RuleCSSText(
-                &sheet.rules[*rule_index as usize],
-            )))
+            host_value(HostValue::String(
+                rules::RuleAt(&contents, &[*rule_index as u32])
+                    .map(|rule| rule.CssText())
+                    .unwrap_or_default(),
+            ))
         }
         // cpp: webapi/dom_bindings.cc:847-869
         "stylesheetInsertRule"
@@ -224,42 +399,34 @@ pub fn Call(
             let Some(sheet) = sheet else {
                 return type_error("Invalid stylesheet index");
             };
-            if *rule_index > sheet.rules.len() as f64
-                || (member.ends_with("DeleteRule") && *rule_index == sheet.rules.len() as f64)
-            {
-                return HostResult::Failure(
-                    JavaScriptExceptionKind::kRangeError,
-                    "CSS rule index out of bounds",
-                );
-            }
             let index = *rule_index as usize;
             let sheet = if member.ends_with("InsertRule") {
                 let text = match arguments.get(2) {
                     Some(HostValue::String(text)) => text.as_str(),
                     _ => "",
                 };
-                style::InsertCSSStyleSheetRule(sheet, index, text)
+                rules::InsertRule(sheet, &[], index, text, constructed)
             } else {
-                style::DeleteCSSStyleSheetRule(sheet, index)
+                rules::DeleteRule(sheet, &[], index)
             };
             let sheet = match sheet {
                 Ok(sheet) => sheet,
-                Err(style::CSSStyleSheetRuleMutationError::IndexSize) => {
+                Err(CSSOMRuleMutationError::IndexSize) => {
                     return HostResult::Failure(
                         JavaScriptExceptionKind::kRangeError,
                         "CSS rule index out of bounds",
                     );
                 }
-                Err(style::CSSStyleSheetRuleMutationError::Syntax) => {
+                Err(CSSOMRuleMutationError::Syntax) => {
                     return HostResult::Failure(
                         JavaScriptExceptionKind::kSyntaxError,
-                        "Expected one CSS style rule",
+                        "Expected one CSS rule",
                     );
                 }
-                Err(style::CSSStyleSheetRuleMutationError::MissingTypedBacking) => {
+                Err(_) => {
                     return HostResult::Failure(
                         JavaScriptExceptionKind::kTypeError,
-                        "Stylesheet has no current parsed owner",
+                        "The rule cannot be changed",
                     );
                 }
             };
@@ -289,52 +456,63 @@ pub fn Call(
     }
 }
 
-/// The text the CSSOM projection serves as a style rule's cssText
-/// (`selector {property:value;...}`).
-pub fn RuleCSSText(rule: &cssom::CSSStyleRule) -> String {
-    let mut text = rule.selector_text.clone() + " {";
-    for declaration in &rule.declarations {
-        text.push_str(&declaration.property);
-        text.push(':');
-        text.push_str(&declaration.value);
-        text.push(';');
-    }
-    text.push('}');
-    text
-}
-
-/// A CSSStyleSheet a CSS wrapper names: the Document's own sheet list
-/// entry or a constructed sheet.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum StyleSheetRef {
-    /// `styleSheets[position]` of the Document or ShadowRoot node `scope`
-    /// (Document::StyleSheetsForNode).
-    TreeScope { scope: usize, position: usize },
-    /// A constructed sheet (`new CSSStyleSheet()`), by identity.
-    Constructed(u64),
-}
-
-/// The live `cssom` owner of `sheet`, if it still exists.
+/// The live `cssom` owner of `sheet`'s source (an imported sheet's is the
+/// Document-owned sheet that imports it), if it still exists.
 pub fn ResolveStyleSheet(
     document: &dom::Document,
     sheet: StyleSheetRef,
 ) -> Option<&cssom::CSSStyleSheet> {
-    match sheet {
+    match sheet.Root() {
         StyleSheetRef::TreeScope { scope, position } => {
             document.StyleSheetsForNode(scope).get(position)
         }
         StyleSheetRef::Constructed(identity) => document.ConstructedStyleSheet(identity),
+        StyleSheetRef::Imported { .. } => None,
     }
+}
+
+/// The StyleSheetContents of `sheet` (CSSStyleSheet::Contents()).
+pub fn SheetContents(
+    document: &dom::Document,
+    sheet: StyleSheetRef,
+) -> Option<Rc<rules::StyleSheetContents>> {
+    rules::SheetContents(ResolveStyleSheet(document, sheet)?, sheet.Imports().Indices())
 }
 
 fn SheetGone() -> IDLException {
     IDLException::TypeError("Illegal invocation".into())
 }
 
+/// The DOMException Blink throws for a rule mutation failure.
+fn RuleMutationException(error: CSSOMRuleMutationError, text: &str) -> IDLException {
+    match error {
+        CSSOMRuleMutationError::IndexSize => {
+            IDLException::DOM("IndexSizeError", "The index provided is out of range.")
+        }
+        CSSOMRuleMutationError::Syntax => {
+            IDLException::DOM("SyntaxError", format!("Failed to parse the rule '{text}'."))
+        }
+        CSSOMRuleMutationError::HierarchyRequest => {
+            IDLException::DOM("HierarchyRequestError", "Failed to insert the rule.")
+        }
+        CSSOMRuleMutationError::InvalidState => {
+            IDLException::DOM("InvalidStateError", "Failed to change the rule.")
+        }
+        CSSOMRuleMutationError::NotFound => {
+            IDLException::DOM("NotFoundError", format!("Failed to delete '{text}'."))
+        }
+        CSSOMRuleMutationError::NotSupported => {
+            IDLException::DOM("NotSupportedError", "This rule cannot be changed.")
+        }
+    }
+}
+
 /// CSSStyleSheet::insertRule (core/css/css_style_sheet.cc): IndexSizeError
-/// past the end, SyntaxError for text that is not one rule, then the
-/// mutated sheet replaces the owner (constructed: the Document's registry,
-/// then Style invalidation; document-owned: the Page's style owner).
+/// past the end, SyntaxError for text that is not one rule,
+/// HierarchyRequestError where StyleSheetContents::WrapperInsertRule
+/// refuses it; then the mutated sheet replaces the owner (constructed: the
+/// Document's registry, then Style invalidation; document-owned: the Page's
+/// style owner).
 pub fn InsertRule(
     document_owner: &RefCell<DOM>,
     sheet: StyleSheetRef,
@@ -342,10 +520,13 @@ pub fn InsertRule(
     index: u32,
     doors: &mut CSSDoors<'_>,
 ) -> IDLResult<u32> {
+    if sheet.IsImported() {
+        return Err(RuleMutationException(CSSOMRuleMutationError::NotSupported, rule));
+    }
     let mutated = {
         let owner = document_owner.borrow();
         let current = ResolveStyleSheet(owner.GetDocument(), sheet).ok_or_else(SheetGone)?;
-        let length = current.rules.len();
+        let length = rules::SheetContents(current, &[]).map_or(0, |contents| rules::RuleCount(&contents));
         if index as usize > length {
             return Err(IDLException::DOM(
                 "IndexSizeError",
@@ -354,7 +535,8 @@ pub fn InsertRule(
                 ),
             ));
         }
-        style::InsertCSSStyleSheetRule(current, index as usize, rule)
+        let constructed = matches!(sheet, StyleSheetRef::Constructed(_));
+        rules::InsertRule(current, &[], index as usize, rule, constructed)
             .map_err(|error| RuleMutationException(error, rule))?
     };
     CommitRuleMutation(document_owner, sheet, mutated, doors)?;
@@ -368,37 +550,30 @@ pub fn DeleteRule(
     index: u32,
     doors: &mut CSSDoors<'_>,
 ) -> IDLResult<()> {
+    if sheet.IsImported() {
+        return Err(RuleMutationException(CSSOMRuleMutationError::NotSupported, ""));
+    }
     let mutated = {
         let owner = document_owner.borrow();
         let current = ResolveStyleSheet(owner.GetDocument(), sheet).ok_or_else(SheetGone)?;
-        let length = current.rules.len();
+        let length = rules::SheetContents(current, &[]).map_or(0, |contents| rules::RuleCount(&contents));
         if index as usize >= length {
             return Err(IDLException::DOM(
                 "IndexSizeError",
-                format!(
-                    "The index provided ({index}) is larger than the maximum index ({}).",
-                    length as i64 - 1
-                ),
+                if length == 0 {
+                    "Style sheet is empty (length 0).".to_owned()
+                } else {
+                    format!(
+                        "The index provided ({index}) is larger than the maximum index ({}).",
+                        length - 1
+                    )
+                },
             ));
         }
-        style::DeleteCSSStyleSheetRule(current, index as usize)
+        rules::DeleteRule(current, &[], index as usize)
             .map_err(|error| RuleMutationException(error, ""))?
     };
     CommitRuleMutation(document_owner, sheet, mutated, doors)
-}
-
-fn RuleMutationException(error: style::CSSStyleSheetRuleMutationError, rule: &str) -> IDLException {
-    match error {
-        style::CSSStyleSheetRuleMutationError::IndexSize => {
-            IDLException::DOM("IndexSizeError", "The index provided is out of range.")
-        }
-        style::CSSStyleSheetRuleMutationError::Syntax => {
-            IDLException::DOM("SyntaxError", format!("Failed to parse the rule '{rule}'."))
-        }
-        style::CSSStyleSheetRuleMutationError::MissingTypedBacking => {
-            IDLException::TypeError("Stylesheet has no current parsed owner".into())
-        }
-    }
 }
 
 /// CSSStyleSheet::DidMutate for a rule edit: install the mutated sheet.
@@ -418,6 +593,10 @@ fn CommitRuleMutation(
             }
             Ok(())
         }
+        StyleSheetRef::Imported { .. } => Err(RuleMutationException(
+            CSSOMRuleMutationError::NotSupported,
+            "",
+        )),
     }
 }
 
@@ -481,6 +660,81 @@ pub fn Construct(
         .map_err(|_| IDLException::TypeError("Could not construct CSSStyleSheet".into()))
 }
 
+/// The rule at `path` of `sheet`, read in place.
+fn RuleOf(services: &CSSBindingServices<'_>, sheet: StyleSheetRef, path: RulePath) -> Option<CSSOMRule> {
+    let contents = {
+        let owner = services.document_owner.borrow();
+        SheetContents(owner.GetDocument(), sheet)?
+    };
+    rules::RuleAt(&contents, path.Indices())
+}
+
+/// The wrapper of the rule at `path` (CSSRule wrappers are created lazily,
+/// one per rule: StyleRuleBase::CreateCSSOMWrapper).
+fn RuleWrapper(
+    services: &CSSBindingServices<'_>,
+    sheet: StyleSheetRef,
+    path: RulePath,
+) -> Option<HostObjectRef> {
+    let rule = RuleOf(services, sheet, path)?;
+    Some(services.wrappers.Rule(sheet, path, rule.Kind()))
+}
+
+/// Apply one rule mutation to `sheet`'s Document-owned source sheet and
+/// install the result (CSSStyleSheet::RuleMutationScope / DidMutate).
+/// `Ok(false)` when the mutation changed nothing.
+fn MutateSheet(
+    services: &CSSBindingServices<'_>,
+    sheet: StyleSheetRef,
+    text: &str,
+    change: impl FnOnce(&cssom::CSSStyleSheet) -> Result<Option<cssom::CSSStyleSheet>, CSSOMRuleMutationError>,
+) -> IDLResult<bool> {
+    if sheet.IsImported() {
+        return Err(RuleMutationException(CSSOMRuleMutationError::NotSupported, text));
+    }
+    let mutated = {
+        let owner = services.document_owner.borrow();
+        let current = ResolveStyleSheet(owner.GetDocument(), sheet).ok_or_else(SheetGone)?;
+        change(current).map_err(|error| RuleMutationException(error, text))?
+    };
+    let Some(mutated) = mutated else {
+        return Ok(false);
+    };
+    let mut doors = services.doors.borrow_mut();
+    CommitRuleMutation(services.document_owner, sheet, mutated, &mut doors)?;
+    Ok(true)
+}
+
+/// CSSGroupingRule::insertRule / CSSStyleRule::insertRule
+/// (css_grouping_rule.cc ParseRuleForInsert) on the rule at `parent`.
+fn InsertChildRule(
+    services: &CSSBindingServices<'_>,
+    sheet: StyleSheetRef,
+    parent: RulePath,
+    rule: &str,
+    index: u32,
+) -> IDLResult<u32> {
+    MutateSheet(services, sheet, rule, |current| {
+        rules::InsertRule(current, parent.Indices(), index as usize, rule, false).map(Some)
+    })?;
+    services.wrappers.RulesMoved(sheet, parent, index as usize, true);
+    Ok(index)
+}
+
+/// CSSGroupingRule::deleteRule / CSSStyleRule::deleteRule.
+fn DeleteChildRule(
+    services: &CSSBindingServices<'_>,
+    sheet: StyleSheetRef,
+    parent: RulePath,
+    index: u32,
+) -> IDLResult<()> {
+    MutateSheet(services, sheet, "", |current| {
+        rules::DeleteRule(current, parent.Indices(), index as usize).map(Some)
+    })?;
+    services.wrappers.RulesMoved(sheet, parent, index as usize, false);
+    Ok(())
+}
+
 /// What a generated CSSStyleSheet / StyleSheet member runs on: a sheet, or
 /// the interface object's constructor on the current Document.
 #[derive(Clone, Copy, Debug)]
@@ -504,15 +758,13 @@ impl CSSStyleSheetBinding<'_, '_> {
             SheetTarget::Constructor { .. } => Err(SheetGone()),
         }
     }
-    fn Read<T>(&self, read: impl FnOnce(&cssom::CSSStyleSheet) -> T) -> IDLResult<T> {
+    /// CSSStyleSheet::length (StyleSheetContents::RuleCount).
+    fn RuleCount(&self) -> IDLResult<u32> {
         let sheet = self.Sheet()?;
         let owner = self.services.document_owner.borrow();
-        ResolveStyleSheet(owner.GetDocument(), sheet)
-            .map(read)
+        SheetContents(owner.GetDocument(), sheet)
+            .map(|contents| rules::RuleCount(&contents) as u32)
             .ok_or_else(SheetGone)
-    }
-    fn RuleCount(&self) -> IDLResult<u32> {
-        self.Read(|sheet| sheet.rules.len() as u32)
     }
     /// For the non-throwing getters: the wrapper may outlive its sheet (a
     /// removed <style>), which then reads as detached.
@@ -533,9 +785,11 @@ impl StyleSheetImpl for CSSStyleSheetBinding<'_, '_> {
         Ok(DOMString::Text("text/css".into()))
     }
     // CSSStyleSheet::ownerNode(): the owning <style>/<link>, null for a
-    // constructed sheet.
+    // constructed or an imported sheet.
     fn ownerNode(&self) -> IDLResult<Option<HostObjectRef>> {
-        if let SheetTarget::Sheet(StyleSheetRef::Constructed(_)) = self.target {
+        if let SheetTarget::Sheet(StyleSheetRef::Constructed(_) | StyleSheetRef::Imported { .. }) =
+            self.target
+        {
             return Ok(None);
         }
         Ok(self.ReadOr(None, |sheet| {
@@ -544,12 +798,21 @@ impl StyleSheetImpl for CSSStyleSheetBinding<'_, '_> {
             })
         }))
     }
-    // No @import CSSOM: every exposed sheet is top level.
+    // StyleSheet::parentStyleSheet: the importing sheet of an imported
+    // sheet (its owner rule's parentStyleSheet), null otherwise.
     fn parentStyleSheet(&self) -> IDLResult<Option<HostObjectRef>> {
-        Ok(None)
+        let SheetTarget::Sheet(sheet) = self.target else {
+            return Ok(None);
+        };
+        Ok(sheet
+            .ImportOwner()
+            .map(|(owner, _)| self.services.wrappers.StyleSheet(owner)))
     }
-    // CSSStyleSheet::title(): null when empty.
+    // CSSStyleSheet::title(): null when empty (an imported sheet has none).
     fn title(&self) -> IDLResult<Option<DOMString>> {
+        if let SheetTarget::Sheet(StyleSheetRef::Imported { .. }) = self.target {
+            return Ok(None);
+        }
         Ok(self.ReadOr(None, |sheet| {
             (!sheet.title.is_empty()).then(|| DOMString::Text(sheet.title.clone()))
         }))
@@ -575,34 +838,55 @@ impl CSSStyleSheetImpl for CSSStyleSheetBinding<'_, '_> {
             .wrappers
             .StyleSheet(StyleSheetRef::Constructed(identity)))
     }
+    // CSSStyleSheet::ownerRule: the @import rule that loaded an imported
+    // sheet, null otherwise.
     fn ownerRule(&self) -> IDLResult<Option<HostObjectRef>> {
-        Ok(None)
+        let SheetTarget::Sheet(sheet) = self.target else {
+            return Ok(None);
+        };
+        Ok(sheet.ImportOwner().and_then(|(owner, index)| {
+            RuleWrapper(self.services, owner, RulePath::ROOT.Child(index)?)
+        }))
     }
     // [SameObject] cssRules: the facade keeps one CSSRuleList wrapper per
     // sheet.
     fn cssRules(&self) -> IDLResult<HostObjectRef> {
-        Ok(self.services.wrappers.RuleList(self.Sheet()?))
+        Ok(self.services.wrappers.RuleList(self.Sheet()?, RulePath::ROOT))
     }
     fn insertRule(&mut self, rule: DOMString, index: u32) -> IDLResult<u32> {
         let sheet = self.Sheet()?;
-        let mut doors = self.services.doors.borrow_mut();
-        InsertRule(
-            self.services.document_owner,
-            sheet,
-            &rule.ToText(),
-            index,
-            &mut doors,
-        )
+        let inserted = {
+            let mut doors = self.services.doors.borrow_mut();
+            InsertRule(
+                self.services.document_owner,
+                sheet,
+                &rule.ToText(),
+                index,
+                &mut doors,
+            )?
+        };
+        // child_rule_cssom_wrappers_.insert(index, nullptr).
+        self.services.wrappers.RulesMoved(sheet, RulePath::ROOT, inserted as usize, true);
+        Ok(inserted)
     }
     fn deleteRule(&mut self, index: u32) -> IDLResult<()> {
         let sheet = self.Sheet()?;
-        let mut doors = self.services.doors.borrow_mut();
-        DeleteRule(self.services.document_owner, sheet, index, &mut doors)
+        {
+            let mut doors = self.services.doors.borrow_mut();
+            DeleteRule(self.services.document_owner, sheet, index, &mut doors)?;
+        }
+        self.services.wrappers.RulesMoved(sheet, RulePath::ROOT, index as usize, false);
+        Ok(())
     }
     fn replaceSync(&mut self, text: DOMString) -> IDLResult<()> {
         let sheet = self.Sheet()?;
-        let mut doors = self.services.doors.borrow_mut();
-        ReplaceSync(self.services.document_owner, sheet, &text.ToText(), &mut doors)
+        {
+            let mut doors = self.services.doors.borrow_mut();
+            ReplaceSync(self.services.document_owner, sheet, &text.ToText(), &mut doors)?;
+        }
+        // CSSStyleSheet::SetText clears child_rule_cssom_wrappers_.
+        self.services.wrappers.RulesReplaced(sheet);
+        Ok(())
     }
     // cpp: css_style_sheet.cc CSSStyleSheet::replace (Chromium core/css at
     // 6c1d401f, css_style_sheet.cc:556-573): a constructed sheet's text is
@@ -622,6 +906,7 @@ impl CSSStyleSheetImpl for CSSStyleSheetBinding<'_, '_> {
             let mut doors = self.services.doors.borrow_mut();
             ReplaceSync(self.services.document_owner, sheet, &text.ToText(), &mut doors)?;
         }
+        self.services.wrappers.RulesReplaced(sheet);
         Ok(HostValue::Object(self.services.wrappers.StyleSheet(sheet)))
     }
     // CSSStyleSheet::rules() is cssRules().
@@ -694,69 +979,636 @@ pub fn AdoptedStyleSheets(document: &dom::Document, scope: usize) -> Vec<StyleSh
         .collect()
 }
 
-/// CSSRuleList of a sheet (core/css/css_rule_list.cc) behind the generated
-/// `CSSRuleListImpl`.
+/// A CSSRuleList (core/css/css_rule_list.cc LiveCSSRuleList) behind the
+/// generated `CSSRuleListImpl`: the rules of a sheet (`parent` is the root)
+/// or the child rules of the rule at `parent` (CSSGroupingRule,
+/// CSSStyleRule, CSSKeyframesRule cssRules). Live: each call reads the
+/// current rules.
 pub struct CSSRuleListBinding<'s, 'a> {
     pub services: &'s CSSBindingServices<'a>,
     pub sheet: StyleSheetRef,
+    pub parent: RulePath,
+}
+
+impl CSSRuleListBinding<'_, '_> {
+    fn Count(&self) -> usize {
+        let contents = {
+            let owner = self.services.document_owner.borrow();
+            SheetContents(owner.GetDocument(), self.sheet)
+        };
+        let Some(contents) = contents else {
+            return 0;
+        };
+        if self.parent.IsRoot() {
+            return rules::RuleCount(&contents);
+        }
+        rules::RuleAt(&contents, self.parent.Indices())
+            .and_then(|rule| rule.ChildCount())
+            .unwrap_or(0)
+    }
 }
 
 impl CSSRuleListImpl for CSSRuleListBinding<'_, '_> {
+    // LiveCSSRuleList::item -> CSSStyleSheet::item / CSSGroupingRule::Item:
+    // null past the end.
     fn item(&mut self, index: u32) -> IDLResult<Option<HostObjectRef>> {
-        let count = self.length()?;
-        Ok((index < count).then(|| self.services.wrappers.Rule(self.sheet, index as usize)))
+        if index as usize >= self.Count() {
+            return Ok(None);
+        }
+        Ok(self
+            .parent
+            .Child(index as usize)
+            .and_then(|path| RuleWrapper(self.services, self.sheet, path)))
     }
     fn length(&self) -> IDLResult<u32> {
-        let owner = self.services.document_owner.borrow();
-        Ok(ResolveStyleSheet(owner.GetDocument(), self.sheet)
-            .map_or(0, |sheet| sheet.rules.len() as u32))
+        Ok(self.Count() as u32)
     }
 }
 
-/// One style rule of a sheet (core/css/css_rule.cc, css_style_rule.cc)
-/// behind the generated `CSSRuleImpl`.
+/// One rule of a sheet (core/css/css_rule.cc and its subclasses) behind the
+/// generated CSSRule interfaces: `kind` is the rule class its wrapper was
+/// created for (StyleRuleBase::CreateCSSOMWrapper).
 pub struct CSSRuleBinding<'s, 'a> {
     pub services: &'s CSSBindingServices<'a>,
     pub sheet: StyleSheetRef,
-    pub index: usize,
+    pub path: RulePath,
+    pub kind: CSSOMRuleKind,
 }
 
-// cpp: core/css/css_style_rule.cc selectorText: the rule's selector list
-// serialized (the projected rule keeps its selector text).
-impl CSSStyleRuleImpl for CSSRuleBinding<'_, '_> {
-    fn selectorText(&self) -> IDLResult<DOMString> {
-        let owner = self.services.document_owner.borrow();
-        Ok(DOMString::Text(
-            ResolveStyleSheet(owner.GetDocument(), self.sheet)
-                .and_then(|sheet| sheet.rules.get(self.index))
-                .map(|rule| rule.selector_text.trim().to_owned())
-                .unwrap_or_default(),
-        ))
+impl CSSRuleBinding<'_, '_> {
+    /// The wrapped rule, while it is still the rule at its path.
+    fn Rule(&self) -> Option<CSSOMRule> {
+        RuleOf(self.services, self.sheet, self.path).filter(|rule| rule.Kind() == self.kind)
+    }
+
+    fn Read<T: Default>(&self, read: impl FnOnce(&CSSOMRule) -> Option<T>) -> T {
+        self.Rule().and_then(|rule| read(&rule)).unwrap_or_default()
+    }
+
+    fn ReadText(&self, read: impl FnOnce(&CSSOMRule) -> Option<String>) -> IDLResult<DOMString> {
+        Ok(DOMString::Text(self.Read(read)))
+    }
+
+    fn ReadOptionalText(
+        &self,
+        read: impl FnOnce(&CSSOMRule) -> Option<Option<String>>,
+    ) -> IDLResult<Option<DOMString>> {
+        Ok(self.Read(read).map(DOMString::Text))
+    }
+
+    /// A mutation on this rule that Blink applies without an exception: a
+    /// change that does not apply leaves the sheet as it is.
+    fn QuietMutate(
+        &self,
+        change: impl FnOnce(&cssom::CSSStyleSheet, &[u32]) -> Result<Option<cssom::CSSStyleSheet>, CSSOMRuleMutationError>,
+    ) {
+        if self.Rule().is_none() {
+            return;
+        }
+        let path = self.path;
+        let _ = MutateSheet(self.services, self.sheet, "", |current| change(current, path.Indices()));
+    }
+
+    fn ChildRules(&self) -> HostObjectRef {
+        self.services.wrappers.RuleList(self.sheet, self.path)
+    }
+
+    fn InsertChild(&self, rule: DOMString, index: u32) -> IDLResult<u32> {
+        if self.Rule().is_none() {
+            return Err(SheetGone());
+        }
+        InsertChildRule(self.services, self.sheet, self.path, &rule.ToText(), index)
+    }
+
+    fn DeleteChild(&self, index: u32) -> IDLResult<()> {
+        let count = self.Rule().and_then(|rule| rule.ChildCount()).ok_or_else(SheetGone)?;
+        if index as usize >= count {
+            return Err(IDLException::DOM(
+                "IndexSizeError",
+                format!("the index {index} is greated than the length of the rule list."),
+            ));
+        }
+        DeleteChildRule(self.services, self.sheet, self.path, index)
+    }
+
+    fn Media(&self) -> HostObjectRef {
+        self.services.wrappers.MediaList(self.sheet, self.path)
+    }
+
+    fn SetSelector(&self, value: DOMString) {
+        let text = value.ToText();
+        self.QuietMutate(|current, path| rules::SetSelectorText(current, path, &text));
     }
 }
 
 impl CSSRuleImpl for CSSRuleBinding<'_, '_> {
-    // The CSSOM projection exposes style rules only (STYLE_RULE).
+    // CSSRule::type(): STYLE_RULE ... SUPPORTS_RULE, 0 for newer classes.
     fn r#type(&self) -> IDLResult<u16> {
-        Ok(1)
+        Ok(self.Read(|rule| Some(rule.Type())))
     }
+    // Each subclass's cssText (css_style_rule.cc, css_media_rule.cc, ...).
     fn cssText(&self) -> IDLResult<DOMString> {
-        let owner = self.services.document_owner.borrow();
-        Ok(DOMString::Text(
-            ResolveStyleSheet(owner.GetDocument(), self.sheet)
-                .and_then(|sheet| sheet.rules.get(self.index))
-                .map(RuleCSSText)
-                .unwrap_or_default(),
-        ))
+        self.ReadText(|rule| Some(rule.CssText()))
     }
     // CSSRule::setCSSText does nothing (CSSOM: "on setting, do nothing").
     fn setCssText(&mut self, _value: DOMString) -> IDLResult<()> {
         Ok(())
     }
+    // CSSRule::parentRule: the enclosing grouping, style or keyframes rule.
     fn parentRule(&self) -> IDLResult<Option<HostObjectRef>> {
-        Ok(None)
+        Ok(self
+            .path
+            .Parent()
+            .filter(|parent| !parent.IsRoot())
+            .and_then(|parent| RuleWrapper(self.services, self.sheet, parent)))
     }
+    // CSSRule::parentStyleSheet: the sheet of the rule (a nested rule's
+    // through its parent rule).
     fn parentStyleSheet(&self) -> IDLResult<Option<HostObjectRef>> {
+        if self.Rule().is_none() {
+            return Ok(None);
+        }
         Ok(Some(self.services.wrappers.StyleSheet(self.sheet)))
+    }
+}
+
+impl CSSGroupingRuleImpl for CSSRuleBinding<'_, '_> {
+    // [SameObject] CSSGroupingRule::cssRules (LiveCSSRuleList).
+    fn cssRules(&self) -> IDLResult<HostObjectRef> {
+        Ok(self.ChildRules())
+    }
+    // css_grouping_rule.cc CSSGroupingRule::insertRule.
+    fn insertRule(&mut self, rule: DOMString, index: u32) -> IDLResult<u32> {
+        self.InsertChild(rule, index)
+    }
+    // css_grouping_rule.cc CSSGroupingRule::deleteRule.
+    fn deleteRule(&mut self, index: u32) -> IDLResult<()> {
+        self.DeleteChild(index)
+    }
+}
+
+impl CSSConditionRuleImpl for CSSRuleBinding<'_, '_> {
+    // CSSConditionRule::conditionText (ConditionTextInternal).
+    fn conditionText(&self) -> IDLResult<DOMString> {
+        self.ReadText(|rule| rule.ConditionText())
+    }
+}
+
+impl CSSMediaRuleImpl for CSSRuleBinding<'_, '_> {
+    // [SameObject] CSSMediaRule::media.
+    fn media(&self) -> IDLResult<HostObjectRef> {
+        Ok(self.Media())
+    }
+}
+
+impl CSSContainerRuleImpl for CSSRuleBinding<'_, '_> {
+    fn containerName(&self) -> IDLResult<DOMString> {
+        self.ReadText(|rule| rule.ContainerName())
+    }
+    fn containerQuery(&self) -> IDLResult<DOMString> {
+        self.ReadText(|rule| rule.ContainerQuery())
+    }
+}
+
+impl CSSStyleRuleImpl for CSSRuleBinding<'_, '_> {
+    // CSSStyleRule::selectorText (StyleRule::SelectorsText).
+    fn selectorText(&self) -> IDLResult<DOMString> {
+        self.ReadText(|rule| rule.SelectorText())
+    }
+    // CSSStyleRule::setSelectorText: a selector list that does not parse
+    // leaves the rule unchanged.
+    fn setSelectorText(&mut self, value: DOMString) -> IDLResult<()> {
+        self.SetSelector(value);
+        Ok(())
+    }
+    // [SameObject] CSSStyleRule::cssRules (CSS nesting).
+    fn cssRules(&self) -> IDLResult<HostObjectRef> {
+        Ok(self.ChildRules())
+    }
+    // CSSStyleRule::insertRule: ParseRuleForInsert in the rule's nesting
+    // context.
+    fn insertRule(&mut self, rule: DOMString, index: u32) -> IDLResult<u32> {
+        self.InsertChild(rule, index)
+    }
+    fn deleteRule(&mut self, index: u32) -> IDLResult<()> {
+        self.DeleteChild(index)
+    }
+}
+
+impl CSSImportRuleImpl for CSSRuleBinding<'_, '_> {
+    fn href(&self) -> IDLResult<DOMString> {
+        self.ReadText(|rule| rule.Href())
+    }
+    fn media(&self) -> IDLResult<HostObjectRef> {
+        Ok(self.Media())
+    }
+    // CSSImportRule::styleSheet: null until the imported sheet loaded.
+    fn styleSheet(&self) -> IDLResult<Option<HostObjectRef>> {
+        let loaded = self.Read(|rule| Some(rule.ImportHasStyleSheet()));
+        if !loaded || self.path.Len() != 1 {
+            return Ok(None);
+        }
+        Ok(self
+            .sheet
+            .ImportedBy(self.path.Last().unwrap_or_default())
+            .map(|sheet| self.services.wrappers.StyleSheet(sheet)))
+    }
+    fn layerName(&self) -> IDLResult<Option<DOMString>> {
+        self.ReadOptionalText(|rule| rule.ImportLayerName())
+    }
+    fn supportsText(&self) -> IDLResult<Option<DOMString>> {
+        self.ReadOptionalText(|rule| rule.ImportSupportsText())
+    }
+}
+
+impl CSSKeyframesRuleImpl for CSSRuleBinding<'_, '_> {
+    fn name(&self) -> IDLResult<DOMString> {
+        self.ReadText(|rule| rule.Name())
+    }
+    // CSSKeyframesRule::setName.
+    fn setName(&mut self, value: DOMString) -> IDLResult<()> {
+        let name = value.ToText();
+        self.QuietMutate(|current, path| rules::SetKeyframesName(current, path, &name));
+        Ok(())
+    }
+    fn cssRules(&self) -> IDLResult<HostObjectRef> {
+        Ok(self.ChildRules())
+    }
+    fn length(&self) -> IDLResult<u32> {
+        Ok(self.Read(|rule| rule.ChildCount()) as u32)
+    }
+    // CSSKeyframesRule::appendRule: a keyframe that does not parse is
+    // ignored.
+    fn appendRule(&mut self, rule: DOMString) -> IDLResult<()> {
+        let text = rule.ToText();
+        self.QuietMutate(|current, path| rules::AppendKeyframe(current, path, &text));
+        Ok(())
+    }
+    // CSSKeyframesRule::deleteRule(select): the keyframe FindKeyframeIndex
+    // selects; its wrapper leaves the list.
+    fn deleteRule(&mut self, select: DOMString) -> IDLResult<()> {
+        let key = select.ToText();
+        let Some(index) = self.KeyframeIndex(&key) else {
+            return Ok(());
+        };
+        let path = self.path;
+        let changed = MutateSheet(self.services, self.sheet, "", |current| {
+            rules::DeleteKeyframe(current, path.Indices(), &key)
+        })
+        .unwrap_or(false);
+        if changed {
+            self.services.wrappers.RulesMoved(self.sheet, self.path, index, false);
+        }
+        Ok(())
+    }
+    // CSSKeyframesRule::findRule.
+    fn findRule(&mut self, select: DOMString) -> IDLResult<Option<HostObjectRef>> {
+        let key = select.ToText();
+        Ok(self
+            .KeyframeIndex(&key)
+            .and_then(|index| self.path.Child(index))
+            .and_then(|path| RuleWrapper(self.services, self.sheet, path)))
+    }
+}
+
+impl CSSRuleBinding<'_, '_> {
+    // StyleRuleKeyframes::FindKeyframeIndex.
+    fn KeyframeIndex(&self, key: &str) -> Option<usize> {
+        let contents = {
+            let owner = self.services.document_owner.borrow();
+            SheetContents(owner.GetDocument(), self.sheet)?
+        };
+        let rule = rules::RuleAt(&contents, self.path.Indices())?;
+        rule.FindKeyframe(&contents, key)
+    }
+}
+
+impl CSSKeyframeRuleImpl for CSSRuleBinding<'_, '_> {
+    fn keyText(&self) -> IDLResult<DOMString> {
+        self.ReadText(|rule| rule.KeyText())
+    }
+    // CSSKeyframeRule::setKeyText: SyntaxError for a key list that does not
+    // parse.
+    fn setKeyText(&mut self, value: DOMString) -> IDLResult<()> {
+        let text = value.ToText();
+        if self.Rule().is_none() {
+            return Ok(());
+        }
+        let path = self.path;
+        MutateSheet(self.services, self.sheet, &text, |current| {
+            rules::SetKeyText(current, path.Indices(), &text)
+        })
+        .map_err(|error| match error {
+            IDLException::DOMException { name, .. } if name == "SyntaxError" => IDLException::DOM(
+                "SyntaxError",
+                format!("The key '{text}' is invalid and cannot be parsed"),
+            ),
+            error => error,
+        })?;
+        Ok(())
+    }
+}
+
+impl CSSNamespaceRuleImpl for CSSRuleBinding<'_, '_> {
+    fn namespaceURI(&self) -> IDLResult<DOMString> {
+        self.ReadText(|rule| rule.NamespaceURI())
+    }
+    fn prefix(&self) -> IDLResult<DOMString> {
+        self.ReadText(|rule| rule.NamespacePrefix())
+    }
+}
+
+impl CSSPageRuleImpl for CSSRuleBinding<'_, '_> {
+    fn selectorText(&self) -> IDLResult<DOMString> {
+        self.ReadText(|rule| rule.SelectorText())
+    }
+    // CSSPageRule::setSelectorText: an invalid page selector is ignored.
+    fn setSelectorText(&mut self, value: DOMString) -> IDLResult<()> {
+        self.SetSelector(value);
+        Ok(())
+    }
+}
+
+impl CSSMarginRuleImpl for CSSRuleBinding<'_, '_> {
+    fn name(&self) -> IDLResult<DOMString> {
+        self.ReadText(|rule| rule.Name())
+    }
+}
+
+impl CSSLayerBlockRuleImpl for CSSRuleBinding<'_, '_> {
+    fn name(&self) -> IDLResult<DOMString> {
+        self.ReadText(|rule| rule.Name())
+    }
+}
+
+impl CSSLayerStatementRuleImpl for CSSRuleBinding<'_, '_> {
+    fn nameList(&self) -> IDLResult<Vec<DOMString>> {
+        Ok(self
+            .Read(|rule| rule.LayerNameList())
+            .into_iter()
+            .map(DOMString::Text)
+            .collect())
+    }
+}
+
+impl CSSPropertyRuleImpl for CSSRuleBinding<'_, '_> {
+    fn name(&self) -> IDLResult<DOMString> {
+        self.ReadText(|rule| rule.Name())
+    }
+    fn syntax(&self) -> IDLResult<DOMString> {
+        self.ReadText(|rule| rule.PropertySyntax().flatten())
+    }
+    fn inherits(&self) -> IDLResult<bool> {
+        Ok(self.Read(|rule| rule.PropertyInherits()))
+    }
+    fn initialValue(&self) -> IDLResult<Option<DOMString>> {
+        self.ReadOptionalText(|rule| rule.PropertyInitialValue())
+    }
+}
+
+impl CSSScopeRuleImpl for CSSRuleBinding<'_, '_> {
+    fn start(&self) -> IDLResult<Option<DOMString>> {
+        self.ReadOptionalText(|rule| rule.ScopeStart())
+    }
+    fn end(&self) -> IDLResult<Option<DOMString>> {
+        self.ReadOptionalText(|rule| rule.ScopeEnd())
+    }
+}
+
+/// The MediaList of a CSSMediaRule or CSSImportRule (media_list.cc
+/// MediaList(CSSRule*)) behind the generated `MediaListImpl`: the rule's
+/// MediaQuerySet, read in place; a change replaces the set
+/// (Owner()->SetMediaQueries) and the sheet notices the mutation.
+pub struct MediaListBinding<'s, 'a> {
+    pub services: &'s CSSBindingServices<'a>,
+    pub sheet: StyleSheetRef,
+    pub rule: RulePath,
+}
+
+impl MediaListBinding<'_, '_> {
+    fn Queries(&self) -> Vec<String> {
+        RuleOf(self.services, self.sheet, self.rule)
+            .and_then(|rule| rule.MediaQueries())
+            .unwrap_or_default()
+    }
+}
+
+impl MediaListImpl for MediaListBinding<'_, '_> {
+    // MediaList::mediaText (MediaQuerySet::MediaText); also its stringifier.
+    fn mediaText(&self) -> IDLResult<DOMString> {
+        Ok(DOMString::Text(self.Queries().join(", ")))
+    }
+    // MediaList::setMediaText: the parsed set replaces the rule's.
+    fn setMediaText(&mut self, value: DOMString) -> IDLResult<()> {
+        let text = value.ToText();
+        let rule = self.rule;
+        let _ = MutateSheet(self.services, self.sheet, "", |current| {
+            rules::SetMediaText(current, rule.Indices(), &text)
+        });
+        Ok(())
+    }
+    fn length(&self) -> IDLResult<u32> {
+        Ok(self.Queries().len() as u32)
+    }
+    // MediaList::item: null past the end.
+    fn item(&mut self, index: u32) -> IDLResult<Option<DOMString>> {
+        Ok(self
+            .Queries()
+            .into_iter()
+            .nth(index as usize)
+            .map(DOMString::Text))
+    }
+    // MediaList::appendMedium (MediaQuerySet::CopyAndAdd).
+    fn appendMedium(&mut self, medium: DOMString) -> IDLResult<()> {
+        let text = medium.ToText();
+        let rule = self.rule;
+        let _ = MutateSheet(self.services, self.sheet, "", |current| {
+            rules::AppendMedium(current, rule.Indices(), &text)
+        });
+        Ok(())
+    }
+    // MediaList::deleteMedium: NotFoundError when no query matches.
+    fn deleteMedium(&mut self, medium: DOMString) -> IDLResult<()> {
+        let text = medium.ToText();
+        let rule = self.rule;
+        MutateSheet(self.services, self.sheet, &text, |current| {
+            rules::DeleteMedium(current, rule.Indices(), &text)
+        })?;
+        Ok(())
+    }
+}
+
+/// The CSSStyleDeclaration of a rule's property set
+/// (StyleRuleCSSStyleDeclaration, KeyframeStyleRuleCSSStyleDeclaration;
+/// core/css/style_rule_css_style_declaration.cc over
+/// abstract_property_set_css_style_declaration.cc) behind the generated
+/// `CSSStyleDeclarationImpl`. Reads go to the rule's CSSPropertyValueSet;
+/// a write changes the rule's declarations and the sheet notices it
+/// (StyleRuleCSSStyleDeclaration::DidMutate -> CSSStyleSheet::DidMutate).
+pub struct RuleStyleDeclarationBinding<'s, 'a> {
+    pub services: &'s CSSBindingServices<'a>,
+    pub sheet: StyleSheetRef,
+    pub rule: RulePath,
+}
+
+impl RuleStyleDeclarationBinding<'_, '_> {
+    fn Rule(&self) -> Option<CSSOMRule> {
+        RuleOf(self.services, self.sheet, self.rule).filter(|rule| rule.Kind().HasStyle())
+    }
+
+    fn Value(&self, property: &str) -> String {
+        self.Rule().map(|rule| rule.PropertyValue(property)).unwrap_or_default()
+    }
+
+    /// AbstractPropertySetCSSStyleDeclaration::SetPropertyInternal.
+    fn Write(&self, property: &str, value: &str, priority: &str) -> IDLResult<()> {
+        let rule = self.rule;
+        MutateSheet(self.services, self.sheet, property, |current| {
+            rules::SetProperty(current, rule.Indices(), property, value, priority)
+        })?;
+        Ok(())
+    }
+}
+
+impl CSSStyleDeclarationImpl for RuleStyleDeclarationBinding<'_, '_> {
+    // PropertySet().AsText().
+    fn cssText(&self) -> IDLResult<DOMString> {
+        Ok(DOMString::Text(
+            self.Rule().and_then(|rule| rule.DeclarationsText()).unwrap_or_default(),
+        ))
+    }
+    // AbstractPropertySetCSSStyleDeclaration::setCSSText: the declaration
+    // list replaces the rule's declarations.
+    fn setCssText(&mut self, value: DOMString) -> IDLResult<()> {
+        let text = value.ToText();
+        let rule = self.rule;
+        MutateSheet(self.services, self.sheet, "", |current| {
+            rules::SetDeclarations(current, rule.Indices(), &text)
+        })?;
+        Ok(())
+    }
+    fn length(&self) -> IDLResult<u32> {
+        Ok(self.Rule().map_or(0, |rule| rule.PropertyNames().len()) as u32)
+    }
+    fn item(&mut self, index: u32) -> IDLResult<DOMString> {
+        Ok(DOMString::Text(
+            self.Rule()
+                .and_then(|rule| rule.PropertyNames().into_iter().nth(index as usize))
+                .unwrap_or_default(),
+        ))
+    }
+    fn getPropertyValue(&mut self, property: DOMString) -> IDLResult<DOMString> {
+        Ok(DOMString::Text(self.Value(&property.ToText())))
+    }
+    fn getPropertyPriority(&mut self, property: DOMString) -> IDLResult<DOMString> {
+        let important = self
+            .Rule()
+            .is_some_and(|rule| rule.PropertyIsImportant(&property.ToText()));
+        Ok(DOMString::Text(if important { "important" } else { "" }.into()))
+    }
+    fn setProperty(
+        &mut self,
+        property: DOMString,
+        value: DOMString,
+        priority: DOMString,
+    ) -> IDLResult<()> {
+        self.Write(&property.ToText(), &value.ToText(), &priority.ToText())
+    }
+    // AbstractPropertySetCSSStyleDeclaration::removeProperty: the old value.
+    fn removeProperty(&mut self, property: DOMString) -> IDLResult<DOMString> {
+        let property = property.ToText();
+        let rule = self.rule;
+        let mut old = String::new();
+        MutateSheet(self.services, self.sheet, &property, |current| {
+            let (value, mutated) = rules::RemoveProperty(current, rule.Indices(), &property)?;
+            old = value;
+            Ok(mutated)
+        })?;
+        Ok(DOMString::Text(old))
+    }
+    // StyleRuleCSSStyleDeclaration::parentRule: the rule.
+    fn parentRule(&self) -> IDLResult<Option<HostObjectRef>> {
+        Ok(RuleWrapper(self.services, self.sheet, self.rule))
+    }
+    fn cssFloat(&self) -> IDLResult<DOMString> {
+        Ok(DOMString::Text(self.Value("float")))
+    }
+    fn setCssFloat(&mut self, value: DOMString) -> IDLResult<()> {
+        self.Write("float", &value.ToText(), "")
+    }
+}
+
+/// V8CSSStyleDeclaration's named / indexed property callbacks on a rule's
+/// declaration (CSSStyleDeclaration::AnonymousNamedGetter /
+/// AnonymousNamedSetter, css_style_declaration.cc:173-243, over
+/// StyleRuleCSSStyleDeclaration), as
+/// `css_style_declaration::ResolveNamedPropertyCall` answers them for an
+/// element's inline declaration.
+pub fn RuleStyleNamedProperty(
+    services: &CSSBindingServices<'_>,
+    sheet: StyleSheetRef,
+    rule: RulePath,
+    member: &str,
+    arguments: &[HostValue],
+) -> HostResult {
+    let mut declaration = RuleStyleDeclarationBinding {
+        services,
+        sheet,
+        rule,
+    };
+    let key = match arguments.first() {
+        Some(HostValue::String(key)) => Some(key.as_str()),
+        _ => None,
+    };
+    let item_index = if member == "__cssStyleItem" {
+        Some(match arguments.first() {
+            Some(HostValue::Number(index)) if *index >= 0.0 => *index as usize,
+            _ => usize::MAX,
+        })
+    } else if member == "__cssStyleLength" {
+        None
+    } else {
+        key.and_then(crate::css_style_declaration::CSSStyleArrayIndex)
+    };
+    if member == "__cssStyleLength" || item_index.is_some() {
+        // No indexed setter: an index assignment is ignored.
+        if member == NAMED_SETTER {
+            return HostResult::default();
+        }
+        let names = declaration.Rule().map(|rule| rule.PropertyNames()).unwrap_or_default();
+        if member == "__cssStyleLength" {
+            return host_value(HostValue::Number(names.len() as f64));
+        }
+        let property = names.into_iter().nth(item_index.unwrap_or(usize::MAX));
+        return match (member, property) {
+            ("__cssStyleItem", property) => host_value(HostValue::String(property.unwrap_or_default())),
+            (NAMED_QUERY, property) => host_value(HostValue::Boolean(property.is_some())),
+            (_, Some(property)) => host_value(HostValue::String(property)),
+            (_, None) => unhandled(),
+        };
+    }
+    let Some(property) = key.and_then(crate::css_style_declaration::CssPropertyInfo) else {
+        return unhandled();
+    };
+    match member {
+        NAMED_QUERY => host_value(HostValue::Boolean(true)),
+        NAMED_SETTER => {
+            let Some(HostValue::String(value)) = arguments.get(1) else {
+                return type_error("style value is required");
+            };
+            match declaration.Write(&property.name, value, "") {
+                Ok(()) => HostResult::default(),
+                Err(error) => error.IntoHostResult(),
+            }
+        }
+        _ => {
+            let value = CSSStyleDeclarationImpl::getPropertyValue(
+                &mut declaration,
+                DOMString::Text(property.name.clone()),
+            )
+            .map(|value| value.ToText())
+            .unwrap_or_default();
+            host_value(HostValue::String(value))
+        }
     }
 }

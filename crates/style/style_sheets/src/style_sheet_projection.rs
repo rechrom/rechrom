@@ -162,7 +162,7 @@ fn PreserveStyleSheetOwnerMetadata(source: &CSSStyleSheet, target: &mut CSSStyle
     }
 }
 
-fn ReparseMutatedStyleSheet(
+pub(crate) fn ReparseMutatedStyleSheet(
     source: &CSSStyleSheet,
     owner: &ParsedStyleSheet,
     units: Vec<u16>,

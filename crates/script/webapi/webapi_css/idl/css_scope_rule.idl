@@ -4,13 +4,14 @@
 
 // Rechrom: copied from Chromium third_party/blink/renderer/
 // core/css/css_scope_rule.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
-// webidl_codegen binding: the interface object only (build.rs binds no
-// member). The CSSOM projection (cssom::CSSStyleSheet) keeps style rules
-// only, so no wrapper of this interface is created yet.
+// webidl_codegen binding: the members build.rs lists are bound over the
+// rule objects of the sheet's StyleSheetContents (webapi_css style_sheet.rs,
+// style::cssom_rules). CSSOMString is spelled DOMString (Blink's
+// CSSOMString typedef; css_om_string.idl is not copied).
 
 [
     Exposed=Window
 ] interface CSSScopeRule : CSSGroupingRule {
-    readonly attribute CSSOMString? start;
-    readonly attribute CSSOMString? end;
+    readonly attribute DOMString? start;
+    readonly attribute DOMString? end;
 };

@@ -20,9 +20,10 @@
 
 // Rechrom: copied from Chromium third_party/blink/renderer/
 // core/css/css_import_rule.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
-// webidl_codegen binding: the interface object only (build.rs binds no
-// member). The CSSOM projection (cssom::CSSStyleSheet) keeps style rules
-// only, so no wrapper of this interface is created yet.
+// webidl_codegen binding: the members build.rs lists are bound over the
+// rule objects of the sheet's StyleSheetContents (webapi_css style_sheet.rs,
+// style::cssom_rules). CSSOMString is spelled DOMString (Blink's
+// CSSOMString typedef; css_om_string.idl is not copied).
 
 // https://drafts.csswg.org/cssom/#the-cssimportrule-interface
 
@@ -32,8 +33,10 @@
     // TODO(bhagirathi.s@samsung.com): href should be USVString.
     readonly attribute DOMString href;
     [SameObject, PutForwards=mediaText] readonly attribute MediaList media;
-    [SameObject] readonly attribute CSSStyleSheet styleSheet;
+    // Rechrom: nullable, as CSSImportRule::styleSheet returns null before the
+    // imported sheet loaded (the CSSOM's CSSStyleSheet? styleSheet).
+    [SameObject] readonly attribute CSSStyleSheet? styleSheet;
 
-    readonly attribute CSSOMString? layerName;
-    readonly attribute CSSOMString? supportsText;
+    readonly attribute DOMString? layerName;
+    readonly attribute DOMString? supportsText;
 };
