@@ -688,7 +688,7 @@ impl DOMJavaScriptBindings {
         }
         self.event_handler_attributes
             .InheritMainWorld(&previous.event_handler_attributes);
-        for name in ["__jsonParse", "__jsonStringify", "__streamsArrayBuffer"] {
+        for name in ["__jsonParse", "__jsonStringify", "__streamsArrayBuffer", "__urlPatternRegExp"] {
             if let Some(callback) = previous.method_wrappers.get(name) {
                 self.native_store.BindScriptJSON(name, callback);
             }

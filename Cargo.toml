@@ -88,6 +88,7 @@ members = [
     "crates/dom/dom_node",
     "crates/base/navigation_history",
     "crates/base/record_log",
+    "crates/base/liburlpattern",
     "crates/loader/html_parser",
     "vendor/xml",
     "crates/dom/css_parser",

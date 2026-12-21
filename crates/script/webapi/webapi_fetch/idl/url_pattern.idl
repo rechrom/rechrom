@@ -1,0 +1,61 @@
+// Copyright 2020 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+// Rechrom: copied from Chromium third_party/blink/renderer/
+// core/url_pattern/url_pattern.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
+// webidl_codegen binding: bound natively by webapi_fetch::url_pattern
+// (`binding::URLPatternBinding`). Adaptations:
+// - exec() returns `any`: the URLPatternResult dictionary
+//   (url_pattern_result.idl, url_pattern_component_result.idl) carries a
+//   `record<USVString, any>` and a `sequence<URLPatternInput>`, which the
+//   native builds as the host Record the generated dictionary writer would
+//   (members in lexicographic order, groups in capture order), so those
+//   two files are not copied.
+// - generate (RuntimeEnabled=URLPatternGenerate) and the static
+//   compareComponent (RuntimeEnabled=URLPatternCompareComponent) are
+//   "experimental" at this revision and not exposed; they are commented
+//   out with the URLPatternCompatible typedef and the URLPatternComponent
+//   enum only they use (`url_pattern::URLPattern::compareComponent` is
+//   translated).
+
+typedef (USVString or URLPatternInit) URLPatternInput;
+// typedef (USVString or URLPatternInit or URLPattern) URLPatternCompatible;
+
+// enum URLPatternComponent { "protocol", "username", "password", "hostname",
+//                            "port", "pathname", "search", "hash" };
+
+// https://wicg.github.io/urlpattern/
+[
+  Exposed=(Window,Worker,ShadowRealm) // TODO(crbug.com/41480387): This should be Exposed=*
+] interface URLPattern {
+  [RaisesException, CallWith=Isolate, Measure]
+  constructor(URLPatternInput input, USVString baseURL, optional URLPatternOptions options = {});
+
+  [RaisesException, CallWith=Isolate, Measure]
+  constructor(optional URLPatternInput input = {}, optional URLPatternOptions options = {});
+
+  [RaisesException, CallWith=Isolate, Measure]
+  boolean test(optional URLPatternInput input = {}, optional USVString baseURL);
+
+  [RaisesException, CallWith=Isolate, Measure]
+  any exec(optional URLPatternInput input = {}, optional USVString baseURL);
+
+  // [RuntimeEnabled=URLPatternGenerate, RaisesException, Measure]
+  // USVString generate(URLPatternComponent component, record<USVString, USVString> groups);
+
+  readonly attribute USVString protocol;
+  readonly attribute USVString username;
+  readonly attribute USVString password;
+  readonly attribute USVString hostname;
+  readonly attribute USVString port;
+  readonly attribute USVString pathname;
+  readonly attribute USVString search;
+  readonly attribute USVString hash;
+
+  readonly attribute boolean hasRegExpGroups;
+
+  // [RuntimeEnabled=URLPatternCompareComponent, Measure]
+  // static short compareComponent(URLPatternComponent component,
+  //                               URLPattern left, URLPattern right);
+};

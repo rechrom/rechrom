@@ -19,6 +19,9 @@
 // FormData (core/html/forms; its constructor is a host member) and
 // Request / Response with the Body mixin (core/fetch).
 //
+// core/url_pattern (`url_pattern`): URLPattern (url_pattern.idl,
+// url_pattern_init.idl, url_pattern_options.idl; exec returns `any`).
+//
 // fetch() is a host member of the generated Window (webapi_window); the
 // facade runs `global_fetch` over the Window's loader.
 //
@@ -79,6 +82,18 @@ fn main() {
                 "constructor", "parse", "canParse", "href", "toString", "origin", "protocol",
                 "username", "password", "host", "hostname", "port", "pathname", "search",
                 "searchParams", "hash", "toJSON", "createObjectURL", "revokeObjectURL",
+            ],
+            host: &[],
+        },
+        // core/url_pattern (`url_pattern::binding`, routed like TextEncoder):
+        // URLPattern with its URLPatternInit / URLPatternOptions
+        // dictionaries. generate and compareComponent are experimental at
+        // this revision and commented out of the copied idl.
+        Binding {
+            interface: "URLPattern",
+            native: &[
+                "constructor", "test", "exec", "protocol", "username", "password", "hostname",
+                "port", "pathname", "search", "hash", "hasRegExpGroups",
             ],
             host: &[],
         },
