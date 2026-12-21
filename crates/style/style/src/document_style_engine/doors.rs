@@ -146,6 +146,7 @@ impl DocumentStyleEngine {
         &mut self,
         document: &mut DOM,
     ) -> Result<crate::StyleUpdateResult, DocumentStyleError> {
+        CommitCSSOMEdits(document);
         self.ConsumeFontsNeedUpdate(document);
         let media = self.media_values.clone();
         let user_agent = self.UserAgentStyleSheets();
@@ -177,6 +178,7 @@ impl DocumentStyleEngine {
         let Some(node) = element.Index(document.GetDocument()) else {
             return Ok(());
         };
+        CommitCSSOMEdits(document);
         self.ConsumeFontsNeedUpdate(document);
         let media = self.media_values.clone();
         let user_agent = self.UserAgentStyleSheets();
@@ -683,5 +685,22 @@ impl DocumentStyleEngine {
         debug_assert!(!document.StyleState().all_dirty);
         self.UpdateForStyleRequest(document, media, ua.into(), None, Some(node))?;
         Ok(())
+    }
+}
+
+/// CSSStyleSheet::DidMutate -> StyleEngine::UpdateActiveStyle: the sheets
+/// CSSOM rule edits changed in place (`cssom_rules`' live StyleSheetContents)
+/// are committed once, here, before the active sheets and their RuleSets are
+/// read, however many edits script made since the last update.
+fn CommitCSSOMEdits(document: &mut DOM) {
+    let document = document.GetDocumentMut();
+    if document.HasPendingCSSOMEdits() {
+        let mut trace = browser_tracing::span("style_rules", "StyleEngine.CommitCSSOMEdits");
+        let mut committed = 0;
+        document.CommitCSSOMEdits(|sheet| {
+            committed += 1;
+            crate::cssom_rules::MaterializeLiveEdits(sheet)
+        });
+        trace.set("sheets", committed as f64);
     }
 }

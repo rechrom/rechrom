@@ -40,6 +40,9 @@ pub struct CSSOM<Owner: Eq + Hash = ()> {
     constructed_style_sheets: HashMap<u64, CSSStyleSheet>,
     adopted_style_sheet_ids: HashMap<Owner, Vec<u64>>,
     generation: u64,
+    /// A sheet carries CSSOM rule edits not committed yet
+    /// (CSSStyleSheet::DidMutate -> StyleEngine::SetNeedsActiveStyleUpdate).
+    pending_edits: bool,
 }
 
 impl<Owner: Eq + Hash> Default for CSSOM<Owner> {
@@ -51,6 +54,7 @@ impl<Owner: Eq + Hash> Default for CSSOM<Owner> {
             constructed_style_sheets: HashMap::new(),
             adopted_style_sheet_ids: HashMap::new(),
             generation: 0,
+            pending_edits: false,
         }
     }
 }
@@ -106,6 +110,83 @@ impl<Owner: Eq + Hash> CSSOM<Owner> {
 
     pub fn GetConstructedStyleSheet(&self, identity: u64) -> Option<&CSSStyleSheet> {
         self.constructed_style_sheets.get(&identity)
+    }
+
+    /// The sheets of `owner`'s collection, for CSSOM rule edits applied in
+    /// place (`CSSStyleSheet::AttachLiveEdits`); nothing else changes here.
+    pub fn GetStyleSheetsMut(&mut self, owner: Option<&Owner>) -> &mut [CSSStyleSheet] {
+        match owner {
+            None => &mut self.style_sheets,
+            Some(owner) => match self.detached_style_sheets.get_mut(owner) {
+                Some(sheets) => sheets.as_mut_slice(),
+                None => &mut [],
+            },
+        }
+    }
+
+    pub fn GetConstructedStyleSheetMut(&mut self, identity: u64) -> Option<&mut CSSStyleSheet> {
+        self.constructed_style_sheets.get_mut(&identity)
+    }
+
+    /// CSSStyleSheet::DidMutate: a sheet carries rule edits for the next
+    /// style update to commit.
+    pub fn MarkEditsPending(&mut self) {
+        self.pending_edits = true;
+    }
+
+    pub fn HasPendingEdits(&self) -> bool {
+        self.pending_edits
+    }
+
+    /// StyleEngine::UpdateActiveStyle after CSSOM rule edits: every sheet
+    /// with live edits is replaced by its committed form (`materialize`),
+    /// keeping its identity and advancing its revision, once for all the
+    /// edits since the last commit. Whether an active sheet changed.
+    pub fn CommitLiveEdits(
+        &mut self,
+        mut materialize: impl FnMut(&CSSStyleSheet) -> Option<CSSStyleSheet>,
+    ) -> bool {
+        if !std::mem::take(&mut self.pending_edits) {
+            return false;
+        }
+        let mut commit = |sheet: &mut CSSStyleSheet| -> bool {
+            if !sheet.HasLiveEdits() {
+                return false;
+            }
+            let Some(mut next) = materialize(sheet) else {
+                return false;
+            };
+            next.PrepareOwnerReplacement(sheet);
+            *sheet = next;
+            true
+        };
+        let mut active_changed = false;
+        for sheet in &mut self.style_sheets {
+            active_changed |= commit(sheet);
+        }
+        for sheets in self.detached_style_sheets.values_mut() {
+            for sheet in sheets {
+                commit(sheet);
+            }
+        }
+        let adopted = self
+            .adopted_style_sheet_ids
+            .values()
+            .flatten()
+            .copied()
+            .collect::<HashSet<_>>();
+        for (identity, sheet) in &mut self.constructed_style_sheets {
+            if commit(sheet) && adopted.contains(identity) {
+                active_changed = true;
+            }
+        }
+        if active_changed {
+            self.generation = self
+                .generation
+                .checked_add(1)
+                .expect("CSSOM generation exhausted");
+        }
+        active_changed
     }
 
     /// Replace the contents owned by one constructed CSSStyleSheet while

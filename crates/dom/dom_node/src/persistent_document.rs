@@ -6249,6 +6249,52 @@ impl PersistentDocument {
         self.cssom.GetConstructedStyleSheet(identity)
     }
 
+    /// A constructed sheet for an in-place CSSOM rule edit
+    /// (CSSStyleSheet::AttachLiveEdits).
+    pub fn ConstructedStyleSheetMut(&mut self, identity: u64) -> Option<&mut CSSStyleSheet> {
+        self.cssom.GetConstructedStyleSheetMut(identity)
+    }
+
+    /// StyleSheetsForNode for an in-place CSSOM rule edit.
+    pub fn StyleSheetsForNodeMut(&mut self, node: usize) -> &mut [CSSStyleSheet] {
+        let owner = crate::Node {
+            arena_id: self.arena_id,
+            node_id: self.arena[node].id,
+        };
+        let root_handle = crate::Node {
+            arena_id: self.arena_id,
+            node_id: self.arena[self.root].id,
+        };
+        if owner == root_handle {
+            self.cssom.GetStyleSheetsMut(None)
+        } else {
+            self.cssom.GetStyleSheetsMut(Some(&owner))
+        }
+    }
+
+    /// CSSStyleSheet::DidMutate after an in-place rule edit:
+    /// StyleEngine::SetNeedsActiveStyleUpdate. The edits are committed once,
+    /// by the next style update (CommitCSSOMEdits).
+    pub fn MarkCSSOMEditsPending(&mut self) {
+        self.cssom.MarkEditsPending();
+    }
+
+    pub fn HasPendingCSSOMEdits(&self) -> bool {
+        self.cssom.HasPendingEdits()
+    }
+
+    /// StyleEngine::UpdateActiveStyle: commit the CSSOM rule edits of every
+    /// sheet (`materialize` gives a sheet's committed form) and advance the
+    /// active-sheet revision when an active sheet changed.
+    pub fn CommitCSSOMEdits(
+        &mut self,
+        materialize: impl FnMut(&CSSStyleSheet) -> Option<CSSStyleSheet>,
+    ) {
+        if self.cssom.CommitLiveEdits(materialize) {
+            self.style_state.sheet_revision += 1;
+        }
+    }
+
     pub fn ReplaceConstructedStyleSheet(
         &mut self,
         identity: u64,
