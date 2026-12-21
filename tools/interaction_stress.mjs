@@ -138,7 +138,7 @@ const PAGE_LIB = String.raw`
   const S = { log: [], moved: false, wheel: 0, scrolled: new Set(), selchg: false, cache: new Map() };
   const TYPES = ["pointerdown", "pointerup", "pointermove", "mousedown", "mouseup", "click", "dblclick", "auxclick",
     "contextmenu", "focusin", "focusout", "beforeinput", "input", "change", "keydown", "keyup", "select", "submit",
-    "touchstart", "touchmove", "touchend", "touchcancel"];
+    "touchstart", "touchmove", "touchend", "touchcancel", "stprobe"];
   // The element's own window: Rechrom rejects a cross-realm getComputedStyle.
   function cssOf(e) { const w = (e.ownerDocument && e.ownerDocument.defaultView) || window; return w.getComputedStyle(e); }
   function rootOf(e) { try { return e.getRootNode(); } catch (_) { return document; } }
@@ -265,6 +265,8 @@ const PAGE_LIB = String.raw`
     } catch (_) { return true; }
   }
   function rec(e) {
+    S.calls = (S.calls || 0) + 1;
+    if (e.type === "stprobe") return;
     try {
       if (e.type === "pointermove") { if (S.moved) return; S.moved = true; }
       if (e.type === "touchmove") { if (S.tmoved) return; S.tmoved = true; }
@@ -288,7 +290,7 @@ const PAGE_LIB = String.raw`
         }
       }
       if (S.log.length < 300) S.log.push(en);
-    } catch (_) {}
+    } catch (err) { S.err = String(err && err.stack || err).slice(0, 300); }
   }
   function onWheel() { S.wheel++; }
   function onScroll(e) { S.scrolled.add(e.target); }
@@ -584,7 +586,11 @@ const PAGE_LIB = String.raw`
   }
   function obs(o) {
     installAll();
-    const r = { ev: S.log.splice(0, S.log.length), sel: S.selchg, wheel: S.wheel, sc: {} };
+    // Recorder health: a synthetic event must reach the window capture
+    // listener; synth 0 means the page lost the recorder's window listeners.
+    const before = S.calls || 0;
+    try { document.documentElement.dispatchEvent(new CustomEvent("stprobe", { bubbles: true })); } catch (_) {}
+    const r = { ev: S.log.splice(0, S.log.length), sel: S.selchg, wheel: S.wheel, sc: {}, rc: before, synth: (S.calls || 0) - before, re: S.err || null };
     for (const t of S.scrolled) {
       try {
         if (t.nodeType === 9) { const w = t.defaultView; r.sc[pk(t)] = [Math.round(w.scrollX), Math.round(w.scrollY)]; }
