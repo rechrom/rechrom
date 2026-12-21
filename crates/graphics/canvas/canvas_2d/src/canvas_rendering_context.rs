@@ -61,6 +61,34 @@ pub trait CanvasRenderingContext {
     fn AsCanvasRenderingContext2D(&self) -> Option<&crate::canvas_2d::CanvasRenderingContext2D> {
         None
     }
+    /// The ImageBitmapRenderingContext behind this rendering context
+    /// (getContext('bitmaprenderer')'s script object).
+    fn AsImageBitmapRenderingContext(
+        &self,
+    ) -> Option<&crate::image_bitmap_rendering_context::ImageBitmapRenderingContext> {
+        None
+    }
+    /// CanvasRenderingContext::GetImage: the context's current frame as an
+    /// immutable image (premultiplied unless the context keeps another
+    /// representation), or None when it has none.
+    fn GetImage(&mut self) -> Option<crate::canvas_pattern::Canvas2DImage> {
+        let snapshot = self.PaintRenderingResultsToCanvas()?;
+        let (width, height) = (snapshot.width, snapshot.height);
+        let pixels = snapshot.IntoTightlyPackedPixels()?;
+        crate::canvas_pattern::Canvas2DImage::new(
+            width,
+            height,
+            pixels,
+            crate::canvas_pattern::Canvas2DImageAlpha::Premultiplied,
+            self.OriginClean(),
+        )
+    }
+    /// CanvasRenderingContext::TransferToImageBitmap (an OffscreenCanvas
+    /// context): the current frame, after which the context's bitmap is
+    /// transparent black again. None for a context that cannot transfer.
+    fn TransferToImageBitmap(&mut self) -> Option<crate::canvas_pattern::Canvas2DImage> {
+        None
+    }
 }
 
 /// Injection point implemented by Canvas2D/WebGL packages. Returning `None`

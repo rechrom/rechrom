@@ -160,6 +160,15 @@ pub(super) fn FrameWindowDOMHost(
             let doc = Rc::downgrade(&doc);
             Rc::new(move |canvas_node: u64| doc.upgrade()?.CreateCanvas2DContextFactory(canvas_node))
         }),
+        // OffscreenCanvas::GetCanvasRenderingContext's "2d" factory for the
+        // Window's OffscreenCanvases (OffscreenCanvasRenderingContext2D::
+        // Factory), with the placeholder canvas's node id when it has one.
+        create_offscreen_canvas_2d: Some({
+            let doc = Rc::downgrade(&doc);
+            Rc::new(move |placeholder: Option<u64>| {
+                doc.upgrade()?.CreateOffscreenCanvas2DContextFactory(placeholder)
+            })
+        }),
         write_viewport_scroll: Some({
             let scroll = scroll.clone();
             Box::new(move |target_node_id, offset, behavior| {

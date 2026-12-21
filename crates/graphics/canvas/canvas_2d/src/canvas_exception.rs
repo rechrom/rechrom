@@ -19,6 +19,12 @@ pub enum CanvasException {
     RangeError(String),
     /// ThrowTypeError.
     TypeError(String),
+    /// DOMExceptionCode::kUnknownError (OffscreenCanvas::
+    /// transferToImageBitmap's undocumented construction failure).
+    UnknownError(String),
+    /// DOMExceptionCode::kNotReadableError (OffscreenCanvas::convertToBlob's
+    /// failed readback).
+    NotReadableError(String),
 }
 
 impl From<crate::canvas_path::CanvasPathException> for CanvasException {

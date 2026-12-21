@@ -415,6 +415,7 @@ dependencies = [
  "font_engine",
  "foundation",
  "gfx",
+ "image",
  "skia",
 ]
 
@@ -5906,6 +5907,8 @@ version = "0.0.1"
 dependencies = [
  "canvas",
  "dom",
+ "image_decoders",
+ "image_resource",
  "interaction",
  "javascript",
  "webapi_bindings",

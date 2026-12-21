@@ -66,7 +66,8 @@ pub struct GetContextRequest<'a> {
 /// the converted CanvasContextCreationAttributesModule members
 /// `desynchronized` and `alpha`. `Err` is the call's final result: a
 /// TypeError, or null for an unknown context id and for context types
-/// without a script binding (everything but 2D and WebGL 1/2).
+/// without a script binding (everything but 2D, WebGL 1/2 and
+/// bitmaprenderer).
 pub fn ParseGetContext(arguments: &[HostValue]) -> Result<GetContextRequest<'_>, HostResult> {
     let Some(HostValue::String(context_id)) = arguments.first() else {
         return Err(type_error("getContext requires a context identifier"));
@@ -79,6 +80,7 @@ pub fn ParseGetContext(arguments: &[HostValue]) -> Result<GetContextRequest<'_>,
         canvas::CanvasContextType::Canvas2D
             | canvas::CanvasContextType::WebGL1
             | canvas::CanvasContextType::WebGL2
+            | canvas::CanvasContextType::BitmapRenderer
     ) {
         return Err(value(HostValue::Null(JavaScriptNull)));
     }

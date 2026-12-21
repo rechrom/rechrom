@@ -1,0 +1,30 @@
+// Copyright 2016 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+// Rechrom: copied from Chromium third_party/blink/renderer/modules/canvas/
+// offscreencanvas2d/offscreen_canvas_rendering_context_2d.idl at
+// 6c1d401fcca5e1b0030563a90c2f2bba168e0c15. As in
+// canvas_rendering_context_2d.idl, CanvasDrawElementImage's idl file is not
+// copied (an unresolved include). The mixin members run through the same
+// native binding as CanvasRenderingContext2D's
+// (`canvas_rendering_context_2d::Canvas2DBinding`), as Blink's
+// OffscreenCanvasRenderingContext2D shares BaseRenderingContext2D.
+
+// https://html.spec.whatwg.org/C/#the-offscreen-2d-rendering-context
+
+[
+    ActiveScriptWrappable,
+    Exposed=(Window,Worker)
+] interface OffscreenCanvasRenderingContext2D {
+    // back-reference to the canvas
+    [ImplementedAs=offscreenCanvasForBinding] readonly attribute OffscreenCanvas canvas;
+
+    [RuntimeEnabled=OffscreenCanvasGetContextAttributes] CanvasRenderingContext2DSettings getContextAttributes();
+
+};
+
+OffscreenCanvasRenderingContext2D includes BaseRenderingContext2D;
+OffscreenCanvasRenderingContext2D includes CanvasPath;
+OffscreenCanvasRenderingContext2D includes CanvasDrawElementImage;
+OffscreenCanvasRenderingContext2D includes Canvas2DRecorderContext;

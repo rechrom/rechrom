@@ -1,0 +1,33 @@
+// Copyright 2015 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+// Rechrom: copied from Chromium third_party/blink/renderer/core/
+// offscreencanvas/offscreen_canvas.idl at
+// 6c1d401fcca5e1b0030563a90c2f2bba168e0c15 with one webidl_codegen
+// adaptation: the [RuntimeEnabled=CanvasDrawElement] getElementTransform is
+// commented out (its DOMMatrix and ElementImage types have no binding in
+// this area, and Blink does not install it with the feature disabled). The
+// original line:
+//   [RuntimeEnabled=CanvasDrawElement, RaisesException] DOMMatrix getElementTransform((Element or ElementImage) element, DOMMatrix draw_transform);
+// Exposed=(Window,Worker) is kept; Rechrom installs it in Windows only (the
+// dedicated worker bootstrap has no canvas engine).
+
+// https://html.spec.whatwg.org/C/#the-offscreencanvas-interface
+
+[
+    Exposed=(Window,Worker),
+    Transferable
+] interface OffscreenCanvas : EventTarget {
+    [CallWith=ScriptState, MeasureAs=OffscreenCanvas] constructor([EnforceRange] unsigned long width, [EnforceRange] unsigned long height);
+    attribute [EnforceRange] unsigned long width;
+    attribute [EnforceRange] unsigned long height;
+
+    [CallWith=ScriptState, MeasureAs=OffscreenCanvasTransferToImageBitmap, RaisesException] ImageBitmap transferToImageBitmap();
+    [CallWith=ScriptState, MeasureAs=OffscreenCanvasConvertToBlob, RaisesException] Promise<Blob> convertToBlob(optional ImageEncodeOptions options = {});
+
+    // Rechrom: getElementTransform is not exposed (see the header).
+
+    attribute EventHandler oncontextlost;
+    attribute EventHandler oncontextrestored;
+};

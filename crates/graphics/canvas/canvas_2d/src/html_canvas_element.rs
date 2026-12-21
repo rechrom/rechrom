@@ -32,6 +32,22 @@ pub fn ParseCanvasDimension(input: &str) -> Option<u32> {
     (!negative || value == 0).then_some(value)
 }
 
+/// Unpremultiplied RGBA8 `pixels` premultiplied (SkPremultiplyARGBInline),
+/// the representation of a canvas paint resource.
+fn PremultipliedPixels(pixels: &[u8]) -> Vec<u8> {
+    pixels
+        .chunks_exact(4)
+        .flat_map(|p| {
+            let a = p[3] as u32;
+            let premultiply = |c: u8| {
+                let product = c as u32 * a + 128;
+                ((product + (product >> 8)) >> 8) as u8
+            };
+            [premultiply(p[0]), premultiply(p[1]), premultiply(p[2]), p[3]]
+        })
+        .collect()
+}
+
 /// State owned by one `HTMLCanvasElement` DOM node.
 ///
 /// Blink permits one rendering-context family for an element. Repeated calls
@@ -51,6 +67,11 @@ pub struct HTMLCanvasElementState {
     origin_clean: bool,
     // HTMLCanvasElement.h:478; changed only by the owning context transition.
     needs_unbuffered_input: bool,
+    /// The OffscreenCanvas this placeholder canvas shows, after
+    /// transferControlToOffscreen (OffscreenCanvasPlaceholder; Blink keeps
+    /// the canvas id and receives frames, Rechrom's same-thread canvas is
+    /// read at the rendering opportunity).
+    placeholder: Option<std::rc::Rc<crate::offscreen_canvas::OffscreenCanvas>>,
 }
 
 impl Default for HTMLCanvasElementState {
@@ -70,7 +91,46 @@ impl HTMLCanvasElementState {
             hit_testable_descendants: Default::default(),
             origin_clean: true,
             needs_unbuffered_input: false,
+            placeholder: None,
         }
+    }
+
+    /// Whether control of this canvas was transferred to an OffscreenCanvas
+    /// (HTMLCanvasElement::IsOffscreenCanvasRegistered /
+    /// OffscreenCanvasPlaceholder).
+    pub fn IsPlaceholder(&self) -> bool {
+        self.placeholder.is_some()
+    }
+
+    /// HTMLCanvasElementModule::TransferControlToOffscreenInternal
+    /// (html_canvas_element_module.cc): an InvalidStateError when the
+    /// canvas has a rendering context or was transferred already; else the
+    /// new OffscreenCanvas of the canvas's size, whose placeholder is this
+    /// canvas (DOM node id `canvas_id`).
+    pub fn TransferControlToOffscreen(
+        &mut self,
+        canvas_id: u64,
+    ) -> Result<std::rc::Rc<crate::offscreen_canvas::OffscreenCanvas>, crate::CanvasException> {
+        if self.context.is_some() {
+            return Err(crate::CanvasException::InvalidStateError(
+                "Cannot transfer control from a canvas that has a rendering context.".into(),
+            ));
+        }
+        if self.placeholder.is_some() {
+            return Err(crate::CanvasException::InvalidStateError(
+                "Cannot transfer control from a canvas for more than one time.".into(),
+            ));
+        }
+        let offscreen =
+            crate::offscreen_canvas::OffscreenCanvas::new(self.width, self.height, Some(canvas_id));
+        self.placeholder = Some(offscreen.clone());
+        Ok(offscreen)
+    }
+
+    /// The placeholder's current frame (OffscreenCanvasPlaceholder::
+    /// OffscreenCanvasFrame), pushing the OffscreenCanvas's new frame first.
+    fn PlaceholderFrame(&self) -> Option<crate::offscreen_canvas::OffscreenCanvasFrame> {
+        self.placeholder.as_ref()?.PushFrameIfNeeded()
     }
 
     // Source html_canvas_element.h:342-346; cc:586-591.
@@ -148,10 +208,36 @@ impl HTMLCanvasElementState {
         dom_node_id: u64,
         origin_clean: bool,
     ) -> Option<CanvasPaintResource> {
+        // A placeholder canvas paints the frame its OffscreenCanvas pushed
+        // (HTMLCanvasElement::PaintInternal's OffscreenCanvasFrame branch),
+        // drawn into the canvas box at the frame's own size.
+        if let Some(frame) = self.PlaceholderFrame() {
+            let image = frame.image;
+            let origin_clean = origin_clean && self.origin_clean && image.origin_clean;
+            let pixels = match image.alpha {
+                crate::canvas_pattern::Canvas2DImageAlpha::Premultiplied => image.pixels,
+                crate::canvas_pattern::Canvas2DImageAlpha::Unpremultiplied => {
+                    std::sync::Arc::new(PremultipliedPixels(&image.pixels))
+                }
+            };
+            return Some(CanvasPaintResource {
+                dom_node_id,
+                resource_id: self.paint_resource_id,
+                revision: frame.revision,
+                width: image.width,
+                height: image.height,
+                origin_clean,
+                is_clear: false,
+                pixels,
+            });
+        }
         if self.width == 0 || self.height == 0 {
             return None;
         }
         let context = self.context.as_mut()?;
+        // A bitmaprenderer canvas shows its output bitmap at the bitmap's
+        // size, scaled into the canvas box.
+        let any_size = context.GetContextType() == CanvasContextType::BitmapRenderer;
         let revision = context.ContentRevision();
         let is_clear = self.clear_revision == Some(revision);
         let context_clean = context.OriginClean();
@@ -171,7 +257,7 @@ impl HTMLCanvasElementState {
                 (width, height, snapshot.IntoTightlyPackedPixels()?)
             }
         };
-        if width != self.width || height != self.height {
+        if !any_size && (width != self.width || height != self.height) {
             return None;
         }
         Some(CanvasPaintResource {
@@ -191,6 +277,14 @@ impl HTMLCanvasElementState {
     /// None for a zero-sized canvas or one without a context.
     pub fn SnapshotImage(&mut self) -> Option<crate::canvas_pattern::Canvas2DImage> {
         use crate::canvas_pattern::{Canvas2DImage, Canvas2DImageAlpha};
+        // A placeholder canvas's source image is its OffscreenCanvas's
+        // pushed frame (HTMLCanvasElement::GetSourceImageForCanvas ->
+        // OffscreenCanvasFrame).
+        if self.placeholder.is_some() {
+            let mut image = self.PlaceholderFrame()?.image;
+            image.origin_clean &= self.origin_clean;
+            return Some(image);
+        }
         if self.width == 0 || self.height == 0 {
             return None;
         }
@@ -218,6 +312,13 @@ impl HTMLCanvasElementState {
     /// getContext('2d') returns).
     pub fn RenderingContext2D(&self) -> Option<crate::canvas_2d::CanvasRenderingContext2D> {
         self.context.as_ref()?.AsCanvasRenderingContext2D().cloned()
+    }
+
+    /// The canvas's bitmaprenderer context, when it has one.
+    pub fn BitmapRenderingContext(
+        &self,
+    ) -> Option<crate::image_bitmap_rendering_context::ImageBitmapRenderingContext> {
+        self.context.as_ref()?.AsImageBitmapRenderingContext().cloned()
     }
 
     /// Equivalent to Blink's context-family arbitration in

@@ -450,12 +450,46 @@ impl webapi_canvas::bindings::CanvasRenderingContextFactories for DOMJavaScriptB
                     .map(|create| &**create as &dyn Fn(u64) -> Option<::canvas::canvas_2d::Canvas2DContextFactory>),
             );
         }
+        // The "bitmaprenderer" factory modules/canvas registers
+        // (ImageBitmapRenderingContext::Factory); its DidDraw is the
+        // Page's canvas dirty handler.
+        if request.context_type == ::canvas::CanvasContextType::BitmapRenderer {
+            let did_draw = self.canvas_dirty.clone().map(|handler| {
+                let node = document.Node(index).Id();
+                std::rc::Rc::new(move || handler(node)) as std::rc::Rc<dyn Fn()>
+            });
+            return webapi_canvas::image_bitmap_rendering_context::GetContextBitmapRenderer(
+                &*self.window_store,
+                document,
+                index,
+                canvas,
+                request.attributes,
+                did_draw,
+            );
+        }
         self.webgl_contexts.GetContext(
             canvas,
             || document.CanvasElementState(index),
             request.context_id,
             request.context_type,
             request.attributes,
+        )
+    }
+
+    /// HTMLCanvasElementModule::transferControlToOffscreen: the canvas
+    /// element state becomes the OffscreenCanvas's placeholder (its DOM node
+    /// id names it to the Page), the OffscreenCanvas a Window store object.
+    fn TransferControlToOffscreen(
+        &self,
+        _canvas: HostObjectId,
+        document: &dom::Document,
+        index: usize,
+    ) -> webapi_bindings::idl::IDLResult<javascript::javascript_runtime::HostObjectRef> {
+        let owner = document.CanvasElementState(index);
+        webapi_canvas::offscreen_canvas::TransferControlToOffscreen(
+            &*self.window_store,
+            &owner,
+            document.Node(index).Id(),
         )
     }
 }

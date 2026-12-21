@@ -142,55 +142,14 @@ impl Canvas2DHost for PageCanvas2DHost {
             ),
         }
     }
-    /// PlainTextPainter over the document's FontEngine (Font::DrawBidiText's
-    /// shaping) and the primary font's metrics. A system-font miss is
-    /// completed through the Page's platform font service and the shape
-    /// retried (FontEngine's compute contract).
+    /// PlainTextPainter over the document's FontEngine ([`ShapeCanvasText`]).
     fn ShapeText(
         &self,
         font: &Canvas2DFont,
         text: &[u16],
         direction: foundation::TextDirection,
     ) -> Option<Canvas2DShapedText> {
-        use font_engine::{embedder::PlainTextPainter, FontCompute};
-        let document = self.document.upgrade()?;
-        let engine = document.FontEngine()?;
-        // At most one completion per announced lookup, then give up.
-        for _ in 0..4 {
-            let shaped = engine.with_mut(|engine| {
-                let version = engine.Query().ContextVersion();
-                let metrics = match engine.GetMetrics(&font.description, version) {
-                    FontCompute::Ready(metrics) => metrics,
-                    FontCompute::Pending(_) => return Err(true),
-                    FontCompute::Error(_) => return Err(false),
-                };
-                match PlainTextPainter::Shape(engine, text, &font.description, direction, true) {
-                    FontCompute::Ready(paint) => {
-                        Ok((paint, metrics.FloatAscent(), metrics.FloatDescent()))
-                    }
-                    FontCompute::Pending(_) => Err(true),
-                    FontCompute::Error(_) => Err(false),
-                }
-            });
-            match shaped {
-                Ok((paint, ascent, descent)) => {
-                    return Some(Canvas2DShapedText {
-                        paint: Rc::new(paint),
-                        ascent,
-                        descent,
-                    })
-                }
-                Err(false) => return None,
-                Err(true) => {
-                    let page = document.Frame()?.Page()?;
-                    let completed = engine.with_mut(|engine| {
-                        engine.CompleteSystemQueries(&mut **page.system_fonts.borrow_mut())
-                    });
-                    completed.ok()?;
-                }
-            }
-        }
-        None
+        ShapeCanvasText(&self.document, font, text, direction)
     }
     /// The canvas element's computed `color` (CanvasRenderingContext2D::
     /// ParseColorOrCurrentColor); black without computed style.
@@ -211,6 +170,155 @@ impl Canvas2DHost for PageCanvas2DHost {
     /// computed direction.
     fn InheritedDirection(&self) -> foundation::TextDirection {
         self.WithCanvasStyle(|style| style.Direction())
+            .unwrap_or(foundation::TextDirection::kLtr)
+    }
+}
+
+/// PlainTextPainter over the document's FontEngine (Font::DrawBidiText's
+/// shaping) and the primary font's metrics. A system-font miss is
+/// completed through the Page's platform font service and the shape
+/// retried (FontEngine's compute contract).
+fn ShapeCanvasText(
+    document: &Weak<FrameDocument>,
+    font: &Canvas2DFont,
+    text: &[u16],
+    direction: foundation::TextDirection,
+) -> Option<Canvas2DShapedText> {
+    use font_engine::{embedder::PlainTextPainter, FontCompute};
+    let document = document.upgrade()?;
+    let engine = document.FontEngine()?;
+    // At most one completion per announced lookup, then give up.
+    for _ in 0..4 {
+        let shaped = engine.with_mut(|engine| {
+            let version = engine.Query().ContextVersion();
+            let metrics = match engine.GetMetrics(&font.description, version) {
+                FontCompute::Ready(metrics) => metrics,
+                FontCompute::Pending(_) => return Err(true),
+                FontCompute::Error(_) => return Err(false),
+            };
+            match PlainTextPainter::Shape(engine, text, &font.description, direction, true) {
+                FontCompute::Ready(paint) => {
+                    Ok((paint, metrics.FloatAscent(), metrics.FloatDescent()))
+                }
+                FontCompute::Pending(_) => Err(true),
+                FontCompute::Error(_) => Err(false),
+            }
+        });
+        match shaped {
+            Ok((paint, ascent, descent)) => {
+                return Some(Canvas2DShapedText {
+                    paint: Rc::new(paint),
+                    ascent,
+                    descent,
+                })
+            }
+            Err(false) => return None,
+            Err(true) => {
+                let page = document.Frame()?.Page()?;
+                let completed = engine.with_mut(|engine| {
+                    engine.CompleteSystemQueries(&mut **page.system_fonts.borrow_mut())
+                });
+                completed.ok()?;
+            }
+        }
+    }
+    None
+}
+
+/// The Canvas2D host of an OffscreenCanvas in this Document's Window
+/// (OffscreenCanvas as CanvasRenderingContextHost, offscreen_canvas.cc):
+/// no canvas element, so fonts resolve over the default style
+/// (CanvasFontCache::GetFontUsingDefaultStyle), `currentcolor` is black and
+/// `direction: inherit` is the document element's direction (the
+/// constructor's text_direction_ snapshot). An OffscreenCanvas with a
+/// placeholder canvas (`placeholder`, its DOM node id) asks for a frame on
+/// each draw, so the placeholder takes the pushed frame at the next
+/// rendering opportunity (OffscreenCanvas::DidDraw -> SetNeedsBeginFrame).
+struct PageOffscreenCanvas2DHost {
+    document: Weak<FrameDocument>,
+    placeholder: Option<u64>,
+}
+impl PageOffscreenCanvas2DHost {
+    fn Document(&self) -> Option<Rc<FrameDocument>> {
+        let document = self.document.upgrade()?;
+        let current = document.Frame()?.CurrentDocument()?;
+        Rc::ptr_eq(&document, &current).then_some(document)
+    }
+}
+impl DrawElementImageGeometryHost for PageOffscreenCanvas2DHost {
+    fn CanvasIdentity(&self) -> CanvasElementIdentity {
+        CanvasElementIdentity(0)
+    }
+    /// OffscreenCanvas::getElementTransform: "Elements cannot be drawn into
+    /// an OffscreenCanvas."
+    fn VerifyElementEligibility(
+        &self,
+        _element: CanvasElementIdentity,
+    ) -> Result<(), DrawElementImageError> {
+        Err(DrawElementImageError::OffscreenCanvas)
+    }
+    fn UpdateDrawnElementGeometry(
+        &self,
+        _element: CanvasElementIdentity,
+        _transform: gfx::Transform,
+        _hit_order: bool,
+    ) {
+    }
+}
+impl Canvas2DHost for PageOffscreenCanvas2DHost {
+    fn HasDocumentView(&self) -> bool {
+        self.Document()
+            .is_some_and(|document| document.document.borrow().GetDocument().IsActive())
+    }
+    fn CanvasDrawElementEnabled(&self) -> bool {
+        false
+    }
+    fn ElementCanvasTransformEnabled(&self) -> bool {
+        false
+    }
+    fn GetChildPaintRecord(
+        &self,
+        _element: CanvasElementIdentity,
+    ) -> Option<PublishedCanvasChildRecord> {
+        None
+    }
+    fn DidDraw(&self) {
+        if self.placeholder.is_none() {
+            return;
+        }
+        if let Some(page) = self.Document().and_then(|document| document.Frame()?.Page()) {
+            page.paint_resources_dirty.set(true);
+            page.ScheduleFrame();
+        }
+    }
+    fn ResolveFont(&self, font: &str) -> Option<Canvas2DFont> {
+        let document = self.document.upgrade()?;
+        let owner = document.document.borrow();
+        let tree = owner.GetDocument();
+        let root_size = tree
+            .DocumentElement()
+            .and_then(|node| tree.ResolvedStyleFor(node))
+            .map(|resolved| unsafe { &*resolved.computed_style_owner.Get() })
+            .map_or(16.0, |style| style.ComputedFontSize());
+        canvas_font::ResolveCanvasFont(font, None, canvas_font::DEFAULT_CANVAS_FONT_SIZE, root_size)
+    }
+    fn ShapeText(
+        &self,
+        font: &Canvas2DFont,
+        text: &[u16],
+        direction: foundation::TextDirection,
+    ) -> Option<Canvas2DShapedText> {
+        ShapeCanvasText(&self.document, font, text, direction)
+    }
+    fn InheritedDirection(&self) -> foundation::TextDirection {
+        let Some(document) = self.document.upgrade() else {
+            return foundation::TextDirection::kLtr;
+        };
+        let owner = document.document.borrow();
+        let tree = owner.GetDocument();
+        tree.DocumentElement()
+            .and_then(|node| tree.ResolvedStyleFor(node))
+            .map(|resolved| unsafe { &*resolved.computed_style_owner.Get() }.Direction())
             .unwrap_or(foundation::TextDirection::kLtr)
     }
 }
@@ -285,6 +393,27 @@ impl FrameDocument {
                 canvas,
                 canvas_node,
                 geometry,
+            }),
+            Rc::new(raster::Canvas2DRasterBackendFactory::new(
+                platform::system_font_provider::PlatformFontRenderSettings(),
+            )),
+        ))
+    }
+
+    /// OffscreenCanvasRenderingContext2D::Factory (the "2d" factory
+    /// modules/canvas registers for OffscreenCanvas::
+    /// GetCanvasRenderingContext) for an OffscreenCanvas of this Document's
+    /// Window; `placeholder` is its placeholder canvas's DOM node id, if any.
+    /// The Window's bindings reach it through the
+    /// `create_offscreen_canvas_2d` door.
+    pub(super) fn CreateOffscreenCanvas2DContextFactory(
+        self: &Rc<Self>,
+        placeholder: Option<u64>,
+    ) -> Option<Canvas2DContextFactory> {
+        Some(Canvas2DContextFactory::new(
+            Rc::new(PageOffscreenCanvas2DHost {
+                document: Rc::downgrade(self),
+                placeholder,
             }),
             Rc::new(raster::Canvas2DRasterBackendFactory::new(
                 platform::system_font_provider::PlatformFontRenderSettings(),

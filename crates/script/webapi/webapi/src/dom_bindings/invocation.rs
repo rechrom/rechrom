@@ -209,6 +209,7 @@ impl DOMJavaScriptBindings {
                 webapi_canvas::canvas_rendering_context_2d::PrepareCanvas2DMember(
                     store,
                     &self.document,
+                    &self.CanvasServices(),
                     call,
                     &local,
                 )
@@ -246,6 +247,12 @@ impl DOMJavaScriptBindings {
         {
             if member == "fetch" {
                 return Some(self.PrepareWindowFetch(arguments));
+            }
+            // ImageBitmapFactories::createImageBitmap
+            // (image_bitmap_factories.idl): the canvas area's factory in the
+            // Window's store, once the bindings borrow is released.
+            if member == "createImageBitmap" {
+                return Some(self.PrepareCreateImageBitmap(arguments));
             }
             // DOMWindow::postMessage (`window_post_message`): serialize in
             // this call, schedule the MessageEvent on this Window.

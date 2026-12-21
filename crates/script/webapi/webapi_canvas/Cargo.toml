@@ -6,15 +6,21 @@ edition = "2021"
 # WebAPI area package for Blink modules/canvas and core/html/canvas: the
 # HTMLCanvasElement and Path2D script faces over the `canvas` engine facade.
 # It names only `webapi_bindings`, the `javascript` embedding API, `dom`,
-# `interaction` (ScriptNativeObject, the Window store's native object trait)
-# and the `canvas` engine, never the `webapi` facade or another `webapi_*`
-# area (crates/script/webapi/README.md).
+# `interaction` (ScriptNativeObject, the Window store's native object trait),
+# the `canvas` engine and the platform roots `image_decoders` /
+# `image_resource`, never the `webapi` facade or another `webapi_*` area
+# (crates/script/webapi/README.md).
 [dependencies]
 javascript = { path = "../../javascript" }
 webapi_bindings = { path = "../webapi_bindings" }
 dom = { path = "../../../dom/dom" }
 interaction = { path = "../../../interaction/interaction" }
 canvas = { path = "../../../graphics/canvas/canvas" }
+# createImageBitmap(Blob): ImageBitmapLoader decodes the Blob's bytes with
+# the platform image decoders (ImageDecoder::Create's sniffing) and reads
+# the decoded frame's alpha representation.
+image_decoders = { path = "../../../loader/image_decoders" }
+image_resource = { path = "../../../base/image_resource" }
 
 # idl/ holds Chromium's pinned .idl files (core/html/canvas,
 # modules/canvas/htmlcanvas, modules/canvas/canvas2d and the core/geometry
