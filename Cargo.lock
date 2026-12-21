@@ -5967,6 +5967,7 @@ dependencies = [
  "dom",
  "dom_values",
  "encoding_rs",
+ "flate2",
  "foundation",
  "getrandom 0.4.3",
  "interaction",

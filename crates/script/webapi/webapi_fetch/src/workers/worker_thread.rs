@@ -71,7 +71,7 @@ impl Drop for ExitNotifier {
 const IDLE_WAIT: Duration = Duration::from_secs(60);
 
 /// The worker loop's task sources.
-const TASK_SOURCES: usize = 5;
+const TASK_SOURCES: usize = 7;
 
 /// How often the loop polls the transport while a fetch is in flight.
 const FETCH_POLL: Duration = Duration::from_millis(1);
@@ -146,9 +146,15 @@ enum Task {
     Fetch(FetchCompletion),
     /// A message on one of the worker's MessagePorts (MessagePort::Accept).
     Port(u64, CrossThreadPortMessage),
+    /// A message delivered to one of the worker's BroadcastChannels
+    /// (BroadcastChannel::OnMessage).
+    Broadcast(u64, Arc<[u8]>),
     /// Module fetches or compilations progressed: the microtask checkpoint
     /// resumes the dynamic imports whose tree finished.
     Modules,
+    /// A networking task of a WebSocket or EventSource channel
+    /// (`worker_network`).
+    Network(u64),
 }
 
 struct WorkerEventLoop<'a> {
@@ -289,6 +295,14 @@ impl WorkerEventLoop<'_> {
             if self.state.HasPendingFetches() || self.modules.HasPendingWork() {
                 wait = wait.min(FETCH_POLL);
             }
+            // A WebSocket or EventSource channel's timer; their network
+            // messages wake the loop themselves.
+            if let Some(due) = self.state.Network().NextDeadline() {
+                wait = wait.min(due.saturating_duration_since(now));
+            }
+            if self.state.Network().HasPostedTask() {
+                wait = Duration::ZERO;
+            }
             match inbox.recv_timeout(wait) {
                 Ok(WorkerTask::Wake) => {}
                 Ok(task) => self.queue.push_back(task),
@@ -320,12 +334,17 @@ impl WorkerEventLoop<'_> {
                     .state
                     .TakePortMessage()
                     .map(|(port, message)| Task::Port(port, message)),
-                _ => {
+                4 => self
+                    .state
+                    .TakeBroadcastMessage()
+                    .map(|(channel, message)| Task::Broadcast(channel, message)),
+                5 => {
                     let requested = self.modules.TakeDynamicRequest();
                     let progressed = self.modules.HasPendingWork()
                         && self.modules.Pump(&mut *self.runtime, self.realm) > 0;
                     (requested || progressed).then_some(Task::Modules)
                 }
+                _ => self.state.Network().TakeTask().map(Task::Network),
             };
             if task.is_some() {
                 self.next_source = (source + 1) % TASK_SOURCES;
@@ -369,6 +388,16 @@ impl WorkerEventLoop<'_> {
                     ports,
                 )
             }
+            // BroadcastChannel::OnMessage (broadcast_channel.cc): a
+            // MessageEvent at the channel, or messageerror when the value
+            // cannot be deserialized here.
+            Task::Broadcast(channel, message) => self.DispatchMessage(
+                "broadcastmessage",
+                "broadcastmessageerror",
+                Some(channel),
+                message,
+                Vec::new(),
+            ),
             // The checkpoint below resumes finished dynamic imports.
             Task::Modules => None,
             // DOMTimer::Fired: the handler with the timer's nesting level.
@@ -394,6 +423,44 @@ impl WorkerEventLoop<'_> {
                         completion.Settle(runtime);
                     }
                 })
+            }
+            // A WebSocket's or EventSource's networking task: its network
+            // steps, then each event they dispatch through the bootstrap's
+            // `network` callback (the script object's EventTarget), while
+            // the client still dispatches it.
+            Task::Network(id) => {
+                let state = self.state.clone();
+                let host = state.NetworkHost();
+                match state.Network().RunTask(&host, id) {
+                    Some((object, client, events)) => {
+                        let callback = state.Callback("network");
+                        let mut events = Some(events);
+                        let exception = self.WithHostRuntime(&mut |runtime| {
+                            for event in events.take().unwrap_or_default() {
+                                if !client.ShouldDispatch(&event) {
+                                    continue;
+                                }
+                                let arguments = crate::workers::worker_network::WorkerNetworkChannels::EventArguments(
+                                    object, &*client, event,
+                                );
+                                let Some(callback) = &callback else {
+                                    continue;
+                                };
+                                let result = runtime.CallValue(
+                                    &HostValue::JavaScriptFunction(callback.clone()),
+                                    &HostValue::default(),
+                                    &arguments,
+                                );
+                                if let Some(thrown) = result.thrown {
+                                    runtime.ReportException(&thrown);
+                                }
+                            }
+                        });
+                        state.Network().FinishTask(object);
+                        exception
+                    }
+                    None => None,
+                }
             }
         };
         self.FinishTask(exception);

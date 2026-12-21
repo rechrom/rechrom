@@ -15,6 +15,9 @@ use super::miscellaneous_operations::{
     RejectedPromise, ScriptValueToObject, StrategyUnpacker, StreamAlgorithm,
     StreamStartAlgorithm, ToResolvedUndefinedPromise,
 };
+use super::array_buffer::ArrayBuffers;
+use super::readable_byte_stream_controller::{ReadIntoRequest, ReadableByteStreamController};
+use super::readable_stream_byob_reader::ReadableStreamBYOBReader;
 use super::readable_stream_default_controller::ReadableStreamDefaultController;
 use super::readable_stream_default_reader::{ReadRequest, ReadableStreamDefaultReader};
 use interaction::script::{
@@ -38,16 +41,40 @@ pub enum State {
     Errored,
 }
 
-/// ReadableStream (readable_stream.h). Only the default controller exists
-/// here (no ReadableByteStreamController), so `readable_stream_controller_`
-/// is always a ReadableStreamDefaultController and `reader_` a
-/// ReadableStreamDefaultReader.
+/// ReadableStreamController (readable_stream_controller.h): the stream's
+/// default or byte controller.
+#[derive(Clone)]
+pub enum ReadableStreamController {
+    Default(Rc<ReadableStreamDefaultController>),
+    Byte(Rc<ReadableByteStreamController>),
+}
+
+/// ReadableStreamGenericReader (readable_stream_generic_reader.h): the
+/// stream's default or BYOB reader.
+#[derive(Clone)]
+pub enum ReadableStreamReader {
+    Default(Rc<ReadableStreamDefaultReader>),
+    BYOB(Rc<ReadableStreamBYOBReader>),
+}
+
+impl ReadableStreamReader {
+    fn AsNative(&self) -> Rc<dyn ScriptNativeObject> {
+        match self {
+            Self::Default(reader) => reader.clone(),
+            Self::BYOB(reader) => reader.clone(),
+        }
+    }
+}
+
+/// ReadableStream (readable_stream.h): `readable_stream_controller_` is a
+/// ReadableStreamDefaultController or a ReadableByteStreamController,
+/// `reader_` a ReadableStreamDefaultReader or a ReadableStreamBYOBReader.
 pub struct ReadableStream {
     pub(super) state: Cell<State>,
     pub(super) is_disturbed: Cell<bool>,
     pub(super) stored_error: RefCell<Option<Value>>,
-    pub(super) readable_stream_controller: RefCell<Option<Rc<ReadableStreamDefaultController>>>,
-    pub(super) reader: RefCell<Option<Rc<ReadableStreamDefaultReader>>>,
+    pub(super) readable_stream_controller: RefCell<Option<ReadableStreamController>>,
+    pub(super) reader: RefCell<Option<ReadableStreamReader>>,
 }
 
 impl ScriptNativeObject for ReadableStream {
@@ -64,11 +91,13 @@ impl ScriptNativeObject for ReadableStream {
         }
     }
     fn VisitNativeObjects(&self, visit: &mut dyn FnMut(Rc<dyn ScriptNativeObject>)) {
-        if let Some(controller) = self.readable_stream_controller.borrow().clone() {
-            visit(controller);
+        match self.readable_stream_controller.borrow().clone() {
+            Some(ReadableStreamController::Default(controller)) => visit(controller),
+            Some(ReadableStreamController::Byte(controller)) => visit(controller),
+            None => {}
         }
         if let Some(reader) = self.reader.borrow().clone() {
-            visit(reader);
+            visit(reader.AsNative());
         }
     }
 }
@@ -101,12 +130,51 @@ impl ReadableStream {
         self.state.get() == State::Readable
     }
 
+    /// The stream's controller when it is a ReadableStreamDefaultController.
     pub(super) fn Controller(&self) -> Option<Rc<ReadableStreamDefaultController>> {
+        match &*self.readable_stream_controller.borrow() {
+            Some(ReadableStreamController::Default(controller)) => Some(controller.clone()),
+            _ => None,
+        }
+    }
+
+    /// stream.[[controller]], default or byte.
+    pub(super) fn ControllerVariant(&self) -> Option<ReadableStreamController> {
         self.readable_stream_controller.borrow().clone()
     }
 
+    /// The stream's controller when it is a ReadableByteStreamController.
+    pub(super) fn ByteController(&self) -> Option<Rc<ReadableByteStreamController>> {
+        match &*self.readable_stream_controller.borrow() {
+            Some(ReadableStreamController::Byte(controller)) => Some(controller.clone()),
+            _ => None,
+        }
+    }
+
+    /// The stream's reader when it is a ReadableStreamDefaultReader.
     pub(super) fn Reader(&self) -> Option<Rc<ReadableStreamDefaultReader>> {
-        self.reader.borrow().clone()
+        match &*self.reader.borrow() {
+            Some(ReadableStreamReader::Default(reader)) => Some(reader.clone()),
+            _ => None,
+        }
+    }
+
+    /// The stream's reader when it is a ReadableStreamBYOBReader.
+    pub(super) fn BYOBReader(&self) -> Option<Rc<ReadableStreamBYOBReader>> {
+        match &*self.reader.borrow() {
+            Some(ReadableStreamReader::BYOB(reader)) => Some(reader.clone()),
+            _ => None,
+        }
+    }
+
+    /// ReadableStream::HasDefaultReader (readable_stream.cc).
+    pub(super) fn HasDefaultReader(&self) -> bool {
+        self.Reader().is_some()
+    }
+
+    /// ReadableStream::HasBYOBReader (readable_stream.cc).
+    pub(super) fn HasBYOBReader(&self) -> bool {
+        self.BYOBReader().is_some()
     }
 
     /// ReadableStream::GetStoredError (readable_stream.cc:1017-1020).
@@ -126,6 +194,7 @@ pub fn Create(
     i: &dyn ScriptInvocation,
     raw_underlying_source: Value,
     raw_strategy: Value,
+    array_buffers: Option<ArrayBuffers>,
 ) -> Result<Rc<ReadableStream>, Value> {
     // 1. Perform ! InitializeReadableStream(this).
     let stream = ReadableStream::new();
@@ -142,15 +211,29 @@ pub fn Create(
     if !i.IsUndefined(&r#type) {
         // 5. Let typeString be ? ToString(type).
         let type_string = i.ToString(&r#type)?;
-        // 6. If typeString is "bytes", set up a ReadableByteStreamController
-        //    (ReadableByteStreamController::SetUpFromUnderlyingSource).
+        // 6. If typeString is "bytes",
         if String::from_utf16_lossy(&type_string) == "bytes" {
-            // The byte stream classes (ReadableByteStreamController,
-            // ReadableStreamBYOBReader) are not translated: refuse the byte
-            // source instead of treating it as a default source.
-            return Err(i.TypeError(&Units(
-                "ReadableStream: byte streams (type: 'bytes') are not supported",
-            )));
+            //   a. If strategy.[[size]] is not undefined, throw a RangeError.
+            if !strategy_unpacker.IsSizeUndefined(i) {
+                return Err(i.RangeError(&Units(
+                    "Cannot create byte stream with size() defined on the strategy",
+                )));
+            }
+            //   b. Let highWaterMark be ? ExtractHighWaterMark(strategy, 0).
+            let high_water_mark = strategy_unpacker.GetHighWaterMark(i, 0.0)?;
+            //   c. Perform ? SetUpReadableByteStreamControllerFromUnderlyingSource(
+            //      this, underlyingSource, highWaterMark).
+            let Some(array_buffers) = array_buffers else {
+                return Err(i.TypeError(&Units("The realm's ArrayBuffer operations are unavailable")));
+            };
+            ReadableByteStreamController::SetUpFromUnderlyingSource(
+                i,
+                &stream,
+                &underlying_source,
+                high_water_mark,
+                array_buffers,
+            )?;
+            return Ok(stream);
         }
         // 8. Otherwise, throw a RangeError exception.
         return Err(i.RangeError(&Units("Invalid type is specified")));
@@ -173,6 +256,42 @@ pub fn Create(
         high_water_mark,
         size_algorithm,
     )?;
+    Ok(stream)
+}
+
+/// ReadableStream::Create(script_state, start, pull, cancel, hwm, size)
+/// (readable_stream.cc:349-387, CreateReadableStream in the standard): a
+/// stream over native algorithms (a TransformStream's readable side). `Err`
+/// is the exception the start algorithm threw.
+pub(super) fn CreateWithAlgorithms(
+    i: &dyn ScriptInvocation,
+    start_algorithm: StreamStartAlgorithm,
+    pull_algorithm: StreamAlgorithm,
+    cancel_algorithm: StreamAlgorithm,
+    high_water_mark: f64,
+    size_algorithm: super::miscellaneous_operations::StrategySizeAlgorithm,
+) -> Result<Rc<ReadableStream>, Value> {
+    // 3. Let stream be ObjectCreate(the original value of ReadableStream's
+    //    prototype property).
+    // 4. Perform ! InitializeReadableStream(stream).
+    let stream = ReadableStream::new();
+    // 5. Let controller be ObjectCreate(the original value of
+    //    ReadableStreamDefaultController's prototype property).
+    let controller = ReadableStreamDefaultController::new();
+    // 6. Perform ? SetUpReadableStreamDefaultController(stream, controller,
+    //    startAlgorithm, pullAlgorithm, cancelAlgorithm, highWaterMark,
+    //    sizeAlgorithm).
+    ReadableStreamDefaultController::SetUp(
+        i,
+        &stream,
+        &controller,
+        start_algorithm,
+        pull_algorithm,
+        cancel_algorithm,
+        high_water_mark,
+        size_algorithm,
+    )?;
+    // 7. Return stream.
     Ok(stream)
 }
 
@@ -281,13 +400,30 @@ pub fn Cancel(
     // 4. Perform ! ReadableStreamClose(stream).
     Close(i, stream);
 
-    // 5-6. (A ReadableStreamBYOBReader's read-into requests: no BYOB reader
-    //      exists here.)
+    // 5. Let reader be stream.[[reader]].
+    // 6. If reader is not undefined and reader implements
+    //    ReadableStreamBYOBReader,
+    if let Some(reader) = stream.BYOBReader() {
+        //   a. Let readIntoRequests be reader.[[readIntoRequests]].
+        //   b. Set reader.[[readIntoRequests]] to an empty list.
+        let requests = std::mem::take(&mut *reader.read_into_requests.borrow_mut());
+        //   c. For each readIntoRequest of readIntoRequests, perform
+        //      readIntoRequest's close steps, given undefined.
+        for request in requests {
+            request.CloseSteps(i, i.Undefined());
+        }
+    }
 
     // 7. Let sourceCancelPromise be !
     //    stream.[[controller]].[[CancelSteps]](reason).
-    let controller = stream.Controller()?;
-    let source_cancel_promise = ReadableStreamDefaultController::CancelSteps(i, &controller, reason)?;
+    let source_cancel_promise = match stream.ControllerVariant()? {
+        ReadableStreamController::Default(controller) => {
+            ReadableStreamDefaultController::CancelSteps(i, &controller, reason)?
+        }
+        ReadableStreamController::Byte(controller) => {
+            ReadableByteStreamController::CancelSteps(i, &controller, reason)?
+        }
+    };
 
     // 8. Return the result of reacting to sourceCancelPromise with a
     //    fulfillment step that returns undefined.
@@ -319,6 +455,13 @@ pub fn Close(i: &dyn ScriptInvocation, stream: &ReadableStream) {
 
     // 3. Let reader be stream.[[reader]].
     // 4. If reader is undefined, return.
+    if let Some(reader) = stream.BYOBReader() {
+        if i.ContextIsValid() {
+            // 5. Resolve reader.[[closedPromise]] with undefined.
+            reader.ResolveClosed(i);
+        }
+        return;
+    }
     let Some(reader) = stream.Reader() else {
         return;
     };
@@ -357,6 +500,14 @@ pub fn Error(i: &dyn ScriptInvocation, stream: &ReadableStream, e: Value) {
 
     // 4. Let reader be stream.[[reader]].
     // 5. If reader is undefined, return.
+    if let Some(reader) = stream.BYOBReader() {
+        // 6-7. Reject reader.[[closedPromise]] with e, handled.
+        reader.RejectClosed(i, e.clone());
+        // 9. Otherwise, perform ! ReadableStreamBYOBReaderErrorReadIntoRequests(
+        //    reader, e).
+        ReadableStreamBYOBReader::ErrorReadIntoRequests(i, &reader, e);
+        return;
+    }
     let Some(reader) = stream.Reader() else {
         return;
     };
@@ -405,4 +556,56 @@ pub(super) fn GetNumReadRequests(stream: &ReadableStream) -> usize {
     stream
         .Reader()
         .map_or(0, |reader| reader.read_requests.borrow().len())
+}
+
+/// ReadableStream::AddReadIntoRequest (readable_stream.cc).
+pub(super) fn AddReadIntoRequest(stream: &ReadableStream, read_into_request: Rc<dyn ReadIntoRequest>) {
+    // 1. Assert: stream.[[reader]] implements ReadableStreamBYOBReader.
+    // 2. Assert: stream.[[state]] is "readable" or "closed".
+    // 3. Append readRequest to stream.[[reader]].[[readIntoRequests]].
+    if let Some(reader) = stream.BYOBReader() {
+        reader.read_into_requests.borrow_mut().push_back(read_into_request);
+    }
+}
+
+/// ReadableStream::FulfillReadIntoRequest (readable_stream.cc).
+pub(super) fn FulfillReadIntoRequest(i: &dyn ScriptInvocation, stream: &ReadableStream, chunk: Value, done: bool) {
+    // 1. Assert: ! ReadableStreamHasBYOBReader(stream) is true.
+    // 2. Let reader be stream.[[reader]].
+    let Some(reader) = stream.BYOBReader() else {
+        return;
+    };
+    // 3. Assert: reader.[[readIntoRequests]] is not empty.
+    // 4. Let readIntoRequest be reader.[[readIntoRequests]][0].
+    // 5. Remove readIntoRequest from reader.[[readIntoRequests]].
+    let Some(read_into_request) = reader.read_into_requests.borrow_mut().pop_front() else {
+        return;
+    };
+    // 6. If done is true, perform readIntoRequest's close steps, given chunk.
+    if done {
+        read_into_request.CloseSteps(i, chunk);
+    } else {
+        // 7. Otherwise, perform readIntoRequest's chunk steps, given chunk.
+        read_into_request.ChunkSteps(i, chunk);
+    }
+}
+
+/// ReadableStream::GetNumReadIntoRequests (readable_stream.cc).
+pub(super) fn GetNumReadIntoRequests(stream: &ReadableStream) -> usize {
+    stream
+        .BYOBReader()
+        .map_or(0, |reader| reader.read_into_requests.borrow().len())
+}
+
+/// ReadableStream::AcquireBYOBReader (readable_stream.cc).
+pub fn AcquireBYOBReader(
+    i: &dyn ScriptInvocation,
+    stream: &Rc<ReadableStream>,
+) -> Result<Rc<ReadableStreamBYOBReader>, Value> {
+    // 1. Let reader be a new ReadableStreamBYOBReader.
+    // 2. Perform ? SetUpReadableStreamBYOBReader(reader, stream).
+    let reader = ReadableStreamBYOBReader::new();
+    ReadableStreamBYOBReader::SetUpBYOBReader(i, &reader, stream)?;
+    // 3. Return reader.
+    Ok(reader)
 }

@@ -10,8 +10,10 @@
 // commented out and getReader() returns the ReadableStreamDefaultReader
 // member of the union (a "byob" mode throws, see streams::binding). Not
 // bound (commented out): the async iterable (the generator has no
-// async_iterable support yet), pipeThrough / pipeTo (no WritableStream /
-// TransformStream) and tee() (no TeeEngine).
+// async_iterable support yet) and tee() (no TeeEngine). pipeThrough's
+// ReadableWritablePair and both StreamPipeOptions bind as 'any' and are
+// converted natively (streams::binding), member by member as the generated
+// dictionary conversion does.
 
 // https://streams.spec.whatwg.org/#rs-class
 // typedef (ReadableStreamDefaultReader or ReadableStreamBYOBReader) ReadableStreamReader;
@@ -31,9 +33,9 @@ enum ReadableStreamType { "bytes" };
     // TODO(yhirano): function length is different from what's specced. Fix it.
     [RaisesException, CallWith=ScriptState] Promise<undefined> cancel(optional any reason);
     [RaisesException, CallWith=ScriptState, MeasureAs=ReadableStreamGetReader] ReadableStreamDefaultReader getReader(optional ReadableStreamGetReaderOptions options);
-    // [RaisesException, CallWith=ScriptState, MeasureAs=ReadableStreamPipeThrough] ReadableStream pipeThrough(
-    //     ReadableWritablePair transform, optional StreamPipeOptions options);
-    // [RaisesException, CallWith=ScriptState, MeasureAs=ReadableStreamPipeTo] Promise<undefined> pipeTo(
-    //     WritableStream destination, optional StreamPipeOptions options);
+    [RaisesException, CallWith=ScriptState, MeasureAs=ReadableStreamPipeThrough] ReadableStream pipeThrough(
+        any transform, optional any options);
+    [RaisesException, CallWith=ScriptState, MeasureAs=ReadableStreamPipeTo] Promise<undefined> pipeTo(
+        WritableStream destination, optional any options);
     // [RaisesException, CallWith=ScriptState] sequence<ReadableStream> tee();
 };

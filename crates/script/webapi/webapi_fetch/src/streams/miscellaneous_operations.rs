@@ -9,8 +9,9 @@
 //! which their controller visits (ReadableStreamDefaultController::Trace).
 
 use crate::script_value::value;
-use interaction::script::{ScriptInvocation, ScriptPromise, Value};
+use interaction::script::{ScriptInvocation, ScriptNativeObject, ScriptPromise, Value};
 use javascript::javascript_runtime::HostValue;
+use std::rc::Rc;
 
 fn Units(message: &str) -> Vec<u16> {
     message.encode_utf16().collect()
@@ -67,6 +68,26 @@ pub enum StreamAlgorithm {
         recv: Value,
         extra_arg: Value,
     },
+    /// JavaScriptStreamAlgorithmWithoutExtraArg (miscellaneous_operations.cc:
+    /// 89-124): `method` called on the underlying object with the
+    /// algorithm's arguments only (a WritableStream's close / abort).
+    WithoutExtraArg { method: Value, recv: Value },
+    /// A native algorithm (TransformStream's default sink and source
+    /// algorithms, the TransformStreamTransformer algorithms).
+    Native(Rc<dyn NativeStreamAlgorithm>),
+}
+
+/// A StreamAlgorithm subclass implemented natively (transform_stream.cc's
+/// DefaultSink* / DefaultSource* / TransformAlgorithm / FlushAlgorithm and
+/// transform_stream_default_controller.cc's DefaultTransformAlgorithm).
+// Kept: StreamAlgorithm, a Blink virtual class with several native
+// implementations in this module.
+pub trait NativeStreamAlgorithm {
+    /// StreamAlgorithm::Run. `None` only when the realm cannot create a
+    /// promise.
+    fn Run(&self, i: &dyn ScriptInvocation, argv: &[Value]) -> Option<ScriptPromise>;
+    /// The algorithm's Member edges (its Trace).
+    fn VisitNativeObjects(&self, _visit: &mut dyn FnMut(Rc<dyn ScriptNativeObject>)) {}
 }
 
 impl StreamAlgorithm {
@@ -74,6 +95,8 @@ impl StreamAlgorithm {
     pub fn Run(&self, i: &dyn ScriptInvocation, argv: &[Value]) -> Option<ScriptPromise> {
         match self {
             Self::Trivial => ToResolvedUndefinedPromise(i),
+            Self::WithoutExtraArg { method, recv } => PromiseCall(i, method, recv, argv),
+            Self::Native(algorithm) => algorithm.Run(i, argv),
             Self::WithExtraArg {
                 method,
                 recv,
@@ -101,6 +124,17 @@ impl StreamAlgorithm {
             visit(recv.clone());
             visit(extra_arg.clone());
         }
+        if let Self::WithoutExtraArg { method, recv } = self {
+            visit(method.clone());
+            visit(recv.clone());
+        }
+    }
+
+    /// The algorithm's native Member edges (its Trace).
+    pub fn VisitNativeObjects(&self, visit: &mut dyn FnMut(Rc<dyn ScriptNativeObject>)) {
+        if let Self::Native(algorithm) = self {
+            algorithm.VisitNativeObjects(visit);
+        }
     }
 }
 
@@ -115,6 +149,9 @@ pub enum StreamStartAlgorithm {
         method_name_for_error: &'static str,
         controller: Value,
     },
+    /// TransformStream::ReturnStartPromiseAlgorithm (transform_stream.cc:
+    /// 287-305): the TransformStream's start promise.
+    ReturnPromise(ScriptPromise),
 }
 
 impl StreamStartAlgorithm {
@@ -122,6 +159,7 @@ impl StreamStartAlgorithm {
     /// start method threw (Blink's empty promise with a pending exception).
     pub fn Run(&self, i: &dyn ScriptInvocation) -> Result<ScriptPromise, Value> {
         let result = match self {
+            Self::ReturnPromise(promise) => return Ok(promise.clone()),
             Self::Trivial => i.Undefined(),
             Self::JavaScript {
                 recv,
@@ -206,6 +244,39 @@ pub fn CreateAlgorithmFromUnderlyingMethod(
         recv: underlying_object.clone(),
         extra_arg,
     })
+}
+
+/// CreateAlgorithmFromUnderlyingMethod (miscellaneous_operations.cc:258-285)
+/// with no extra argument (`extra_arg` empty: a WritableStream's close and
+/// abort algorithms).
+pub fn CreateAlgorithmFromUnderlyingMethodWithoutExtraArg(
+    i: &dyn ScriptInvocation,
+    underlying_object: &Value,
+    method_name: &str,
+    method_name_for_error: &str,
+) -> Result<StreamAlgorithm, Value> {
+    let method = ResolveMethod(i, underlying_object, method_name, method_name_for_error)?;
+    if i.IsUndefined(&method) {
+        return Ok(StreamAlgorithm::Trivial);
+    }
+    Ok(StreamAlgorithm::WithoutExtraArg {
+        method,
+        recv: underlying_object.clone(),
+    })
+}
+
+/// CreateAlgorithmFromResolvedMethod (miscellaneous_operations.cc:317-338)
+/// with an extra argument: `method`, already resolved and callable.
+pub fn CreateAlgorithmFromResolvedMethod(
+    underlying_object: &Value,
+    method: Value,
+    extra_arg: Value,
+) -> StreamAlgorithm {
+    StreamAlgorithm::WithExtraArg {
+        method,
+        recv: underlying_object.clone(),
+        extra_arg,
+    }
 }
 
 /// CallOrNoop1 (miscellaneous_operations.cc:382-409): call

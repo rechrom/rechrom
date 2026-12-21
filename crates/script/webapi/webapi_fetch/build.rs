@@ -22,10 +22,14 @@
 // fetch() is a host member of the generated Window (webapi_window); the
 // facade runs `global_fetch` over the Window's loader.
 //
-// core/streams (`streams`): ReadableStream, ReadableStreamDefaultController,
-// ReadableStreamDefaultReader (with the ReadableStreamGenericReader mixin),
-// CountQueuingStrategy and ByteLengthQueuingStrategy; Response.body is a
-// host member over the body's stream.
+// core/streams (`streams`): ReadableStream (with pipeTo / pipeThrough),
+// ReadableStreamDefaultController, ReadableStreamDefaultReader (with the
+// ReadableStreamGenericReader mixin), WritableStream with its default writer
+// and controller, TransformStream with its default controller,
+// CountQueuingStrategy and ByteLengthQueuingStrategy, and the TransformStreams
+// of modules/encoding (TextEncoderStream, TextDecoderStream) and
+// modules/compression (CompressionStream, DecompressionStream); Response.body
+// is a host member over the body's stream.
 //
 // The Navigation API is routed (`navigation::NavigationBinding`; the
 // NavigateEvent constructor, formData and sourceElement are host members;
@@ -106,11 +110,65 @@ fn main() {
         },
         // core/streams (`streams`, routed): ReadableStream with its default
         // controller and default reader, and the two queuing strategies.
-        // Not bound: the async iterable, pipeThrough / pipeTo, tee and the
-        // byte stream classes (see idl/readable_stream.idl).
+        // Not bound: the async iterable, tee and the byte stream classes
+        // (see idl/readable_stream.idl).
         Binding {
             interface: "ReadableStream",
-            native: &["constructor", "locked", "cancel", "getReader"],
+            native: &["constructor", "locked", "cancel", "getReader", "pipeThrough", "pipeTo"],
+            host: &[],
+        },
+        // core/streams (`streams`, routed): WritableStream with its default
+        // writer and controller, TransformStream with its default
+        // controller.
+        Binding {
+            interface: "WritableStream",
+            native: &["constructor", "locked", "abort", "close", "getWriter"],
+            host: &[],
+        },
+        Binding {
+            interface: "WritableStreamDefaultWriter",
+            native: &[
+                "constructor", "closed", "desiredSize", "ready", "abort", "close", "releaseLock",
+                "write",
+            ],
+            host: &[],
+        },
+        Binding {
+            interface: "WritableStreamDefaultController",
+            native: &["signal", "error"],
+            host: &[],
+        },
+        Binding {
+            interface: "TransformStream",
+            native: &["constructor", "readable", "writable"],
+            host: &[],
+        },
+        Binding {
+            interface: "TransformStreamDefaultController",
+            native: &["desiredSize", "enqueue", "error", "terminate"],
+            host: &[],
+        },
+        // modules/encoding and modules/compression TransformStreams
+        // (`encoding_streams`, `compression_streams`), routed with the
+        // streams.
+        Binding {
+            interface: "TextEncoderStream",
+            native: &["constructor", "encoding", "readable", "writable"],
+            host: &[],
+        },
+        Binding {
+            interface: "TextDecoderStream",
+            native: &["constructor", "encoding", "fatal", "ignoreBOM", "readable", "writable"],
+            host: &[],
+        },
+        Binding {
+            interface: "CompressionStream",
+            native: &["constructor", "readable", "writable"],
+            host: &[],
+        },
+        Binding {
+            interface: "DecompressionStream",
+            native: &["constructor", "readable", "writable"],
             host: &[],
         },
         Binding {
@@ -121,6 +179,23 @@ fn main() {
         Binding {
             interface: "ReadableStreamDefaultReader",
             native: &["constructor", "read", "releaseLock", "closed", "cancel"],
+            host: &[],
+        },
+        // The byte streams (`streams::readable_byte_stream_controller`,
+        // `readable_stream_byob_reader`, `readable_stream_byob_request`).
+        Binding {
+            interface: "ReadableByteStreamController",
+            native: &["byobRequest", "desiredSize", "close", "enqueue", "error"],
+            host: &[],
+        },
+        Binding {
+            interface: "ReadableStreamBYOBReader",
+            native: &["constructor", "read", "releaseLock", "closed", "cancel"],
+            host: &[],
+        },
+        Binding {
+            interface: "ReadableStreamBYOBRequest",
+            native: &["view", "respond", "respondWithNewView"],
             host: &[],
         },
         Binding {
@@ -309,6 +384,46 @@ fn main() {
                 "constructor", "data", "origin", "lastEventId", "source", "ports",
                 "initMessageEvent",
             ],
+            host: &[],
+        },
+        // Routed (`file_reader`, core/fileapi): FileReader over the Window
+        // store; result and error are host members (retained script
+        // values); the EventHandler attributes are generated.
+        Binding {
+            interface: "FileReader",
+            native: &[
+                "constructor", "readAsArrayBuffer", "readAsBinaryString", "readAsText",
+                "readAsDataURL", "abort", "readyState",
+            ],
+            host: &["result", "error"],
+        },
+        // Routed (`broadcast_channel`, modules/broadcastchannel): the
+        // Window's BroadcastChannels over the process-wide provider.
+        Binding {
+            interface: "BroadcastChannel",
+            native: &["constructor", "name", "postMessage", "close"],
+            host: &[],
+        },
+        // Routed (`websocket`, modules/websockets): WebSocket over the
+        // Window's networking task source and CloseEvent. The EventHandler
+        // attributes are generated.
+        Binding {
+            interface: "WebSocket",
+            native: &[
+                "constructor", "url", "readyState", "bufferedAmount", "extensions", "protocol",
+                "close", "binaryType", "send",
+            ],
+            host: &[],
+        },
+        Binding {
+            interface: "CloseEvent",
+            native: &["constructor", "wasClean", "code", "reason"],
+            host: &[],
+        },
+        // Routed (`event_source`, modules/eventsource).
+        Binding {
+            interface: "EventSource",
+            native: &["constructor", "url", "withCredentials", "readyState", "close"],
             host: &[],
         },
         // Routed (`workers::dedicated_worker`, core/workers): the Worker

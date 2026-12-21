@@ -39,9 +39,13 @@ use crate::messaging::{
     DispatchMessaging, MessagePort, MessagePortChannel, MessagingBinding, MessagingTasks,
     PortTask, PortTaskRunner,
 };
+use crate::network_channels::{
+    ChannelContext, ChannelEvent, ChannelMessageData, NetworkChannelClient,
+};
 use crate::promise::ScriptJSON;
 use crate::request::Request;
-use crate::script_value::host;
+use crate::script_value::{host, value};
+use interaction::events::EventInit as NativeEventInit;
 use crate::wrapper_store::{FetchBindingsHost, NativeFromValue};
 use crate::xml_http_request::{
     LoaderClient, NativeCompletion, NativeResult, XMLHttpRequest, XMLHttpRequestLoader,
@@ -111,8 +115,19 @@ pub struct WindowFetchState {
     pub abort: crate::abort_context::AbortContextState,
     /// The realm's queuing strategy size functions (core/streams).
     pub queuing_strategies: crate::streams::queuing_strategy::QueuingStrategyState,
+    /// The bootstrap's ArrayBuffer steps of the byte streams
+    /// (`__streamsArrayBuffer`, `streams::array_buffer`).
+    pub streams_array_buffers: RefCell<Option<JavaScriptFunction>>,
     /// The Window's dedicated workers (core/workers).
     pub workers: crate::workers::WindowWorkersState,
+    /// The FileReader wrappers rooted by pending activity (core/fileapi).
+    file_readers_pending: RefCell<HashSet<u64>>,
+    /// The BroadcastChannel wrappers rooted by their connection
+    /// (modules/broadcastchannel).
+    broadcast_channels_pending: RefCell<HashSet<u64>>,
+    /// The wrappers of the network channels (WebSocket, EventSource) with
+    /// pending activity.
+    network_channels_pending: RefCell<HashSet<u64>>,
 }
 
 impl WindowFetchState {
@@ -430,6 +445,14 @@ pub trait WindowFetch: WindowFetchStore + Sized {
             self.DispatchStreamsGenerated(interface, receiver, operation, member, args, runtime)
         } else if crate::bindings::IsXMLHttpRequest(interface) {
             self.DispatchXMLHttpRequestGenerated(interface, receiver, operation, member, args, runtime)
+        } else if interface == "FileReader" {
+            self.DispatchFileReaderGenerated(receiver, operation, member, args, runtime)
+        } else if interface == "BroadcastChannel" {
+            self.DispatchBroadcastChannelGenerated(receiver, operation, member, args, runtime)
+        } else if crate::websocket::IsWebSocket(interface) || interface == "EventSource" {
+            // modules/websockets and modules/eventsource over the Window's
+            // networking task source.
+            self.DispatchNetworkChannelGenerated(interface, receiver, operation, member, args)
         } else if crate::bindings::IsNavigation(interface) {
             // The Navigation API runs in the Window's script invocation
             // ([CallWith=ScriptState]: promises, serialization, intercept
@@ -524,6 +547,10 @@ pub trait WindowFetch: WindowFetchStore + Sized {
         match name {
             "__jsonParse" => json.0 = Some(callback.clone()),
             "__jsonStringify" => json.1 = Some(callback.clone()),
+            // core/streams' ArrayBuffer steps (`streams::array_buffer`).
+            "__streamsArrayBuffer" => {
+                *self.FetchState().streams_array_buffers.borrow_mut() = Some(callback.clone())
+            }
             _ => {}
         }
     }
@@ -790,7 +817,7 @@ pub trait WindowFetch: WindowFetchStore + Sized {
                     ],
                 );
             }
-            NativeResult::Failed(_) | NativeResult::TimedOut => {
+            NativeResult::Failed(_) | NativeResult::TimedOut | NativeResult::ChannelTask => {
                 let error = runtime.NewError(JavaScriptExceptionKind::kTypeError, "Failed to fetch");
                 let settled = Settle(runtime, &pending.reject, error);
                 browser_tracing::instant(
@@ -862,6 +889,8 @@ pub trait WindowFetch: WindowFetchStore + Sized {
             }
         }
         state.fetch_aborts.borrow_mut().clear();
+        self.FileReaderContextDestroyed();
+        self.BroadcastChannelContextDestroyed();
     }
 
     // ---- Blob, File, FormData, URL, URLSearchParams, Request, Response ----
@@ -1023,8 +1052,21 @@ pub trait WindowFetch: WindowFetchStore + Sized {
         }
         let mut result = None;
         self.WithScriptInvocation(runtime, &mut |invocation| {
+            let array_buffers = self
+                .FetchState()
+                .streams_array_buffers
+                .borrow()
+                .clone()
+                .map(|function| HostValue::JavaScriptFunction(function));
             result = crate::streams::DispatchStreams(
-                self, invocation, interface, receiver, operation, member, args,
+                self,
+                invocation,
+                array_buffers,
+                interface,
+                receiver,
+                operation,
+                member,
+                args,
             );
         });
         result
@@ -1196,6 +1238,10 @@ pub trait WindowFetch: WindowFetchStore + Sized {
                 }
                 return;
             }
+            // A WebSocket's or EventSource's networking task.
+            LoaderClient::Channel(client) => {
+                return self.RunNetworkChannelTask(client.clone(), runtime);
+            }
         };
         let Some(request) = request else {
             return;
@@ -1229,9 +1275,233 @@ pub trait WindowFetch: WindowFetchStore + Sized {
                 }
                 NativeResult::Failed(_) => request.DidFail(&events, &*loader),
                 NativeResult::TimedOut => request.DidTimeout(&events, &*loader),
+                NativeResult::ChannelTask => {}
             }
         });
         self.UpdateXMLHttpRequestActivity(&request);
+    }
+
+    // ---- WebSocket, CloseEvent, EventSource ----
+
+    /// The Window's facts its network channels read: the document's origin
+    /// and security, and the base URL CompleteURL resolves against.
+    fn NetworkChannelContext(&self) -> ChannelContext {
+        let document = url::Url::parse(&self.DocumentURL())
+            .or_else(|_| url::Url::parse("about:blank"))
+            .expect("about:blank parses");
+        let mut context = ChannelContext::ForURL(document);
+        if let Ok(base) = url::Url::parse(&self.BaseURL()) {
+            context.url = base;
+        }
+        context
+    }
+
+    /// One generated WebSocket, CloseEvent or EventSource member on wrapper
+    /// `receiver` (0 for a constructor). Their events are dispatched only by
+    /// networking tasks, so no listener runs inside a member.
+    fn DispatchNetworkChannelGenerated(
+        &self,
+        interface: &str,
+        receiver: u64,
+        operation: IDLOperation,
+        member: &str,
+        args: &[HostValue],
+    ) -> Option<HostResult> {
+        let loader = self.FetchState().xhr_loader.get()?.clone();
+        if self.IsContextDestroyed() {
+            return Some(HostResult::Failure(
+                JavaScriptExceptionKind::kRuntimeError,
+                "the execution context is destroyed",
+            ));
+        }
+        let context = self.NetworkChannelContext();
+        let result = if interface == "EventSource" {
+            let mut binding = crate::event_source::EventSourceBinding {
+                store: self,
+                host: &*loader,
+                context: &context,
+                receiver,
+            };
+            crate::event_source::DispatchEventSource(&mut binding, operation, member, args)
+        } else {
+            let mut binding = crate::websocket::WebSocketBinding {
+                store: self,
+                host: &*loader,
+                context: &context,
+                receiver,
+            };
+            crate::websocket::DispatchWebSocket(&mut binding, interface, operation, member, args)
+        };
+        // The receiver, or the object a constructor created.
+        let id = match (&result, receiver) {
+            (_, receiver) if receiver != 0 => receiver,
+            (Some(HostResult { value: HostValue::Object(object), .. }), _) => object.id,
+            _ => 0,
+        };
+        if let Some(client) = self.NetworkChannelClientOf(id) {
+            self.UpdateNetworkChannelActivity(&client);
+        }
+        result
+    }
+
+    /// The WebSocket or EventSource bound to wrapper `id`.
+    fn NetworkChannelClientOf(&self, id: u64) -> Option<Rc<dyn NetworkChannelClient>> {
+        if id == 0 {
+            return None;
+        }
+        if let Some(socket) = Native::<crate::websocket::DOMWebSocket>(self, id) {
+            return Some(socket as Rc<dyn NetworkChannelClient>);
+        }
+        Native::<crate::event_source::EventSource>(self, id)
+            .map(|source| source as Rc<dyn NetworkChannelClient>)
+    }
+
+    /// One networking task of a WebSocket or EventSource: its network steps,
+    /// then the events they dispatch, in order, at its EventTarget.
+    fn RunNetworkChannelTask(
+        &self,
+        client: std::rc::Weak<dyn NetworkChannelClient>,
+        runtime: &mut dyn JavaScriptHostRuntime,
+    ) {
+        let Some(client) = client.upgrade() else {
+            return;
+        };
+        let Some(loader) = self.FetchState().xhr_loader.get().cloned() else {
+            return;
+        };
+        if self.IsContextDestroyed() {
+            return;
+        }
+        let events = client.RunTask(&*loader);
+        self.DispatchNetworkChannelEvents(&client, events, runtime);
+        self.UpdateNetworkChannelActivity(&client);
+    }
+
+    /// EventTarget::DispatchEvent of each trusted event a networking task
+    /// produced, while the client still dispatches it.
+    fn DispatchNetworkChannelEvents(
+        &self,
+        client: &Rc<dyn NetworkChannelClient>,
+        events: Vec<ChannelEvent>,
+        runtime: &mut dyn JavaScriptHostRuntime,
+    ) {
+        let Some(target) = client.Target() else {
+            return;
+        };
+        for event in events {
+            let Some(clock) = self.Clock() else {
+                return;
+            };
+            if self.IsContextDestroyed() || target.GetExecutionContext().is_none() {
+                return;
+            }
+            if !client.ShouldDispatch(&event) {
+                continue;
+            }
+            let native = match event {
+                ChannelEvent::Simple(event_type) => {
+                    EventRef::new(Event::CreateWithType(event_type, clock.as_ref()))
+                }
+                ChannelEvent::Message {
+                    event_type,
+                    data,
+                    origin,
+                    last_event_id,
+                } => {
+                    let data = match data {
+                        ChannelMessageData::Text(text) => HostValue::String(text),
+                        // MessageEvent::Create(blob, origin): a Blob of the
+                        // message's bytes.
+                        ChannelMessageData::Blob(bytes) => {
+                            let blob = crate::blob::Blob::FromBytes(bytes.into(), String::new());
+                            let id = self.EnsureObject(blob);
+                            self.NativeValue(id)
+                        }
+                        // DOMArrayBuffer::Create: one ArrayBuffer, whose
+                        // identity `data` keeps.
+                        ChannelMessageData::ArrayBuffer(bytes) => {
+                            let bytes = HostValue::Bytes(bytes.into());
+                            let created = runtime.GetPropertyWithKey(
+                                &HostValue::Array(vec![bytes.clone()]),
+                                &HostValue::Number(0.0),
+                            );
+                            if created.thrown.is_none() && created.exception.is_none() {
+                                created.value
+                            } else {
+                                bytes
+                            }
+                        }
+                    };
+                    let message = MessageEvent::WithInitializer(
+                        event_type,
+                        &NativeEventInit {
+                            bubbles: false,
+                            cancelable: false,
+                            composed: false,
+                        },
+                        Some(value(data)),
+                        origin,
+                        last_event_id,
+                        None,
+                        Vec::new(),
+                        None,
+                        clock.as_ref(),
+                    );
+                    EventRef::FromShared(Rc::new(RefCell::new(message)))
+                }
+                ChannelEvent::Close {
+                    was_clean,
+                    code,
+                    reason,
+                } => EventRef::FromShared(Rc::new(RefCell::new(
+                    crate::websocket::CloseEvent::Create(was_clean, code, reason, clock.as_ref()),
+                ))),
+            };
+            // EventTarget::DispatchEvent from the engine: trusted.
+            native.borrow_mut().BaseEventMut().SetTrusted(true);
+            self.WithEventInvocation(runtime, &mut |invocation| {
+                let current: EventTargetRef = target.clone();
+                target.DispatchEventInternalWithTarget(
+                    &native,
+                    current,
+                    Some(invocation.Signal().EventListenerInvoker()),
+                );
+            });
+        }
+    }
+
+    /// [ActiveScriptWrappable] DOMWebSocket / EventSource::
+    /// HasPendingActivity: the wrapper of a live channel is a root.
+    fn UpdateNetworkChannelActivity(&self, client: &Rc<dyn NetworkChannelClient>) {
+        let Some(id) = self.WrapperId(client.ScriptIdentity()) else {
+            return;
+        };
+        let pending = client.HasPendingActivity() && !self.IsContextDestroyed();
+        let changed = if pending {
+            self.FetchState().network_channels_pending.borrow_mut().insert(id)
+        } else {
+            self.FetchState().network_channels_pending.borrow_mut().remove(&id)
+        };
+        if changed {
+            self.PublishChange(C::Root {
+                id,
+                reason: PENDING_ACTIVITY_ROOT,
+                rooted: pending,
+            });
+        }
+    }
+
+    /// ExecutionContext teardown of the Window's WebSockets and
+    /// EventSources (ContextDestroyed: channels released, roots dropped).
+    fn NetworkChannelsContextDestroyed(&self) {
+        let Some(loader) = self.FetchState().xhr_loader.get().cloned() else {
+            return;
+        };
+        let clients = loader.borrow().ChannelClients();
+        for client in clients {
+            client.ContextDestroyed(&*loader);
+            self.UpdateNetworkChannelActivity(&client);
+        }
     }
 
     /// [ActiveScriptWrappable] XMLHttpRequest::HasPendingActivity: the
@@ -1258,6 +1528,9 @@ pub trait WindowFetch: WindowFetchStore + Sized {
     /// ExecutionContext teardown (XMLHttpRequest::ContextDestroyed):
     /// requests in flight are disposed and their roots released.
     fn XMLHttpRequestContextDestroyed(&self) {
+        // The Window's WebSockets and EventSources observe the same
+        // ExecutionContext teardown.
+        self.NetworkChannelsContextDestroyed();
         let Some(loader) = self.FetchState().xhr_loader.get().cloned() else {
             return;
         };
@@ -1455,6 +1728,383 @@ pub trait WindowFetch: WindowFetchStore + Sized {
         // by pending activity.
         for port in &tasks.neutered {
             self.UpdateMessagePortActivity(port);
+        }
+    }
+
+    // ---- FileReader (core/fileapi) ----
+
+    /// One generated FileReader member on wrapper `receiver` (0 for the
+    /// constructor): abort() fires its events synchronously in the Window's
+    /// event invocation; a started read posts its loader tasks. `result`
+    /// and `error` are host members over the reader's retained values.
+    fn DispatchFileReaderGenerated(
+        &self,
+        receiver: u64,
+        operation: IDLOperation,
+        member: &str,
+        args: &[HostValue],
+        runtime: &mut dyn JavaScriptHostRuntime,
+    ) -> Option<HostResult> {
+        if operation == IDLOperation::Get && matches!(member, "result" | "error") {
+            let reader = Native::<crate::file_reader::FileReader>(self, receiver)?;
+            let value = if member == "result" {
+                reader.Result()
+            } else {
+                reader.Error()
+            };
+            return Some(HostResult {
+                value,
+                ..Default::default()
+            });
+        }
+        if self.Clock().is_none() {
+            return Some(HostResult::Failure(
+                JavaScriptExceptionKind::kRuntimeError,
+                "native FileReader execution context is unavailable",
+            ));
+        }
+        let mut dispatched = None;
+        self.WithEventInvocation(runtime, &mut |invocation| {
+            let exception = |name: &str, message: &str| self.Exception(name, message);
+            let events = XMLHttpRequestEvents {
+                store: self,
+                invocation,
+            };
+            let mut binding = crate::file_reader::FileReaderBinding {
+                store: self,
+                events: &events,
+                exception: &exception,
+                receiver,
+                started: Vec::new(),
+            };
+            let result = crate::idl::DispatchFileReader(&mut binding, operation, member, args);
+            dispatched = Some((result, std::mem::take(&mut binding.started)));
+        });
+        let (result, started) = dispatched?;
+        for (reader, generation) in started {
+            self.ScheduleFileRead(reader, generation);
+        }
+        if let Some(reader) = Native::<crate::file_reader::FileReader>(self, receiver) {
+            self.UpdateFileReaderActivity(&reader);
+        }
+        result
+    }
+
+    /// The loader tasks of a started read on the Window's task source
+    /// (FileReaderLoader's client callbacks on TaskType::kFileReading):
+    /// DidStartLoading, then DidFinishLoading or DidFail. A task whose
+    /// loader was cancelled meanwhile does nothing.
+    fn ScheduleFileRead(&self, reader: Rc<crate::file_reader::FileReader>, generation: u64) {
+        let Some(post) = self.FetchState().posted_message.get().cloned() else {
+            return;
+        };
+        let start_owner = self.WeakSelf();
+        let start_reader = reader.clone();
+        post(Box::new(move |runtime: &mut dyn JavaScriptHostRuntime| {
+            let Some(owner) = start_owner.upgrade() else {
+                return;
+            };
+            if owner.IsContextDestroyed() || owner.Clock().is_none() {
+                return;
+            }
+            owner.WithEventInvocation(runtime, &mut |invocation| {
+                let events = XMLHttpRequestEvents {
+                    store: &*owner,
+                    invocation,
+                };
+                start_reader.DidStartLoading(&events, generation);
+            });
+            owner.UpdateFileReaderActivity(&start_reader);
+        }));
+        let owner = self.WeakSelf();
+        post(Box::new(move |runtime: &mut dyn JavaScriptHostRuntime| {
+            let Some(owner) = owner.upgrade() else {
+                return;
+            };
+            if owner.IsContextDestroyed() || owner.Clock().is_none() {
+                return;
+            }
+            owner.FinishFileRead(&reader, generation, runtime);
+            owner.UpdateFileReaderActivity(&reader);
+        }));
+    }
+
+    /// The finishing loader task of `reader`'s read `generation`: the
+    /// result (FileReaderData::AsDOMArrayBuffer / AsString, the
+    /// ArrayBuffer created in the realm) and DidFinishLoading, or the
+    /// failure's DOMException and DidFail.
+    fn FinishFileRead(
+        &self,
+        reader: &Rc<crate::file_reader::FileReader>,
+        generation: u64,
+        runtime: &mut dyn JavaScriptHostRuntime,
+    ) {
+        use crate::file_reader::{
+            FileErrorCode, FileErrorException, FileReadOutcome, FileReadType, ToBinaryString,
+            ToDataURL, ToTextString,
+        };
+        let Some(outcome) = reader.TakeLoadOutcome(generation) else {
+            return;
+        };
+        let result = match outcome {
+            FileReadOutcome::Loaded {
+                bytes,
+                read_type,
+                encoding,
+                blob_type,
+            } => match read_type {
+                FileReadType::ArrayBuffer => {
+                    let view = runtime.CreateTypedArray("Uint8Array", &bytes);
+                    if view.thrown.is_some() || view.exception.is_some() {
+                        Err(FileErrorCode::NotReadable)
+                    } else {
+                        let buffer = runtime.GetProperty(&view.value, "buffer");
+                        if buffer.thrown.is_some() || buffer.exception.is_some() {
+                            Err(FileErrorCode::NotReadable)
+                        } else {
+                            Ok(buffer.value)
+                        }
+                    }
+                }
+                FileReadType::BinaryString => {
+                    Ok(HostValue::String16(ToBinaryString(&bytes).into()))
+                }
+                FileReadType::Text => Ok(HostValue::String(ToTextString(&bytes, &encoding))),
+                FileReadType::DataURL => Ok(HostValue::String(ToDataURL(&bytes, &blob_type))),
+            },
+            FileReadOutcome::Failed(code) => Err(code),
+        };
+        let error = result.as_ref().err().map(|&code| {
+            let (name, message) = FileErrorException(code);
+            crate::script_value::value(self.Exception(name, message))
+        });
+        let result = result.ok().map(crate::script_value::value);
+        self.WithEventInvocation(runtime, &mut |invocation| {
+            let events = XMLHttpRequestEvents {
+                store: self,
+                invocation,
+            };
+            match (&result, &error) {
+                (Some(result), _) => reader.DidFinishLoading(&events, result.clone()),
+                (None, Some(error)) => reader.DidFail(&events, error.clone()),
+                (None, None) => {}
+            }
+        });
+        // FileReader::Trace reaches the retained result or error.
+        self.Trace(reader.clone());
+    }
+
+    /// [ActiveScriptWrappable] FileReader::HasPendingActivity: a reader
+    /// that is loading or firing its events roots its wrapper.
+    fn UpdateFileReaderActivity(&self, reader: &Rc<crate::file_reader::FileReader>) {
+        let Some(id) = self.WrapperId(reader.ScriptIdentity()) else {
+            return;
+        };
+        let pending = reader.HasPendingActivity() && !self.IsContextDestroyed();
+        let changed = if pending {
+            self.FetchState().file_readers_pending.borrow_mut().insert(id)
+        } else {
+            self.FetchState().file_readers_pending.borrow_mut().remove(&id)
+        };
+        if changed {
+            self.PublishChange(C::Root {
+                id,
+                reason: PENDING_ACTIVITY_ROOT,
+                rooted: pending,
+            });
+        }
+    }
+
+    /// ExecutionContext teardown (FileReader::ContextDestroyed): the
+    /// loading readers terminate and their roots are released.
+    fn FileReaderContextDestroyed(&self) {
+        let readers: Vec<Rc<crate::file_reader::FileReader>> = self
+            .FetchState()
+            .file_readers_pending
+            .borrow()
+            .iter()
+            .filter_map(|&id| Native::<crate::file_reader::FileReader>(self, id))
+            .collect();
+        for reader in readers {
+            reader.ContextDestroyed();
+            self.UpdateFileReaderActivity(&reader);
+        }
+    }
+
+    // ---- BroadcastChannel (modules/broadcastchannel) ----
+
+    /// The document thread's wake other threads call after posting to
+    /// this Window (the Page's `URLWakeCallback`).
+    fn DocumentThreadWakeForPosts(&self) -> Option<crate::broadcast_channel::BroadcastWake> {
+        let state = self.FetchState();
+        state
+            .xhr_loader
+            .get()
+            .and_then(|loader| loader.borrow().DocumentWake())
+            .or_else(|| state.workers.Host().map(|host| host.DocumentThreadWake()))
+    }
+
+    /// One generated BroadcastChannel member on wrapper `receiver` (0 for
+    /// the constructor), in the Window's script invocation (postMessage
+    /// serializes). A new channel's connection becomes a cross-thread task
+    /// source of the Window's task runner; a closed one leaves it.
+    fn DispatchBroadcastChannelGenerated(
+        &self,
+        receiver: u64,
+        operation: IDLOperation,
+        member: &str,
+        args: &[HostValue],
+        runtime: &mut dyn JavaScriptHostRuntime,
+    ) -> Option<HostResult> {
+        use crate::broadcast_channel::{BroadcastChannel, BroadcastChannelBinding, BroadcastKey};
+        // The channel's storage key: the Window's origin (an opaque origin
+        // partitions per Window).
+        let origin = crate::workers::dedicated_worker::WindowOrigin(&self.DocumentURL(), &self.BaseURL());
+        let key = BroadcastKey(&origin, self.FetchState() as *const WindowFetchState as usize);
+        let origin = origin.ascii_serialization();
+        let wake = self.DocumentThreadWakeForPosts();
+        let mut dispatched = None;
+        self.WithScriptInvocation(runtime, &mut |invocation| {
+            let mut binding = BroadcastChannelBinding {
+                store: self,
+                invocation,
+                receiver,
+                origin: origin.clone(),
+                key: key.clone(),
+                wake: wake.clone(),
+                created: None,
+            };
+            let result = crate::idl::DispatchBroadcastChannel(&mut binding, operation, member, args);
+            dispatched = Some((result, binding.created.take()));
+        });
+        let (result, created) = dispatched?;
+        if let Some(channel) = created {
+            self.RegisterBroadcastSource(&channel);
+            self.UpdateBroadcastChannelActivity(&channel);
+        }
+        if let Some(channel) = Native::<BroadcastChannel>(self, receiver) {
+            self.UpdateBroadcastChannelActivity(&channel);
+        }
+        result
+    }
+
+    /// The channel's connection as a cross-thread task source of the
+    /// Window's task runner: each message the provider delivered becomes
+    /// one Window task (BroadcastChannel::OnMessage).
+    fn RegisterBroadcastSource(&self, channel: &Rc<crate::broadcast_channel::BroadcastChannel>) {
+        let Some(runner) = self.FetchState().workers.TaskRunner() else {
+            return;
+        };
+        let Some(inbox) = channel.Inbox() else {
+            return;
+        };
+        let has_inbox = inbox.clone();
+        let has_posted: Rc<dyn Fn() -> bool> = Rc::new(move || has_inbox.HasMessage());
+        let owner = self.WeakSelf();
+        let weak_channel = Rc::downgrade(channel);
+        let take: Rc<dyn Fn()> = Rc::new(move || {
+            let (Some(owner), Some(channel)) = (owner.upgrade(), weak_channel.upgrade()) else {
+                return;
+            };
+            while let Some(message) = inbox.TakeMessage() {
+                owner.PostBroadcastMessage(&channel, message);
+            }
+        });
+        channel.source.set(Some((runner.register)(has_posted, take)));
+    }
+
+    /// BroadcastChannel::OnMessage (broadcast_channel.cc): a task that
+    /// dispatches the trusted MessageEvent (the serialized data, this
+    /// Window's origin) at the channel.
+    fn PostBroadcastMessage(
+        &self,
+        channel: &Rc<crate::broadcast_channel::BroadcastChannel>,
+        message: std::sync::Arc<[u8]>,
+    ) {
+        let Some(post) = self.FetchState().posted_message.get().cloned() else {
+            return;
+        };
+        let owner = self.WeakSelf();
+        let channel = channel.clone();
+        post(Box::new(move |runtime: &mut dyn JavaScriptHostRuntime| {
+            let Some(owner) = owner.upgrade() else {
+                return;
+            };
+            if owner.IsContextDestroyed() {
+                return;
+            }
+            let Some(clock) = owner.Clock() else {
+                return;
+            };
+            let target = channel.Target().clone();
+            if target.GetExecutionContext().is_none() {
+                return;
+            }
+            let serialized: Rc<dyn SerializedScriptValue> =
+                navigation_history::StoredSerializedScriptValue::new(message);
+            let event = MessageEvent::CreatePosted(
+                serialized,
+                channel.Origin().to_owned(),
+                None,
+                Vec::new(),
+                clock.as_ref(),
+            );
+            let event = EventRef::FromShared(Rc::new(RefCell::new(event)));
+            // EventTarget::DispatchEvent from the engine: trusted.
+            event.borrow_mut().BaseEventMut().SetTrusted(true);
+            owner.WithEventInvocation(runtime, &mut |invocation| {
+                let current: EventTargetRef = target.clone();
+                target.DispatchEventInternalWithTarget(
+                    &event,
+                    current,
+                    Some(invocation.Signal().EventListenerInvoker()),
+                );
+            });
+        }));
+    }
+
+    /// [ActiveScriptWrappable] BroadcastChannel::HasPendingActivity: a
+    /// connected channel's wrapper is a root. A disconnected channel also
+    /// leaves the Window's task runner.
+    fn UpdateBroadcastChannelActivity(&self, channel: &Rc<crate::broadcast_channel::BroadcastChannel>) {
+        if !channel.IsConnected() {
+            if let Some(source) = channel.source.take() {
+                if let Some(runner) = self.FetchState().workers.TaskRunner() {
+                    (runner.unregister)(source);
+                }
+            }
+        }
+        let Some(id) = self.WrapperId(channel.ScriptIdentity()) else {
+            return;
+        };
+        let pending = channel.HasPendingActivity() && !self.IsContextDestroyed();
+        let changed = if pending {
+            self.FetchState().broadcast_channels_pending.borrow_mut().insert(id)
+        } else {
+            self.FetchState().broadcast_channels_pending.borrow_mut().remove(&id)
+        };
+        if changed {
+            self.PublishChange(C::Root {
+                id,
+                reason: PENDING_ACTIVITY_ROOT,
+                rooted: pending,
+            });
+        }
+    }
+
+    /// ExecutionContext teardown (BroadcastChannel::ContextDestroyed):
+    /// every connected channel disconnects.
+    fn BroadcastChannelContextDestroyed(&self) {
+        let channels: Vec<Rc<crate::broadcast_channel::BroadcastChannel>> = self
+            .FetchState()
+            .broadcast_channels_pending
+            .borrow()
+            .iter()
+            .filter_map(|&id| Native::<crate::broadcast_channel::BroadcastChannel>(self, id))
+            .collect();
+        for channel in channels {
+            channel.CloseInternal();
+            self.UpdateBroadcastChannelActivity(&channel);
         }
     }
 

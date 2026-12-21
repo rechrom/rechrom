@@ -49,6 +49,9 @@ pub const CLASSED_INTERFACES: &[&str] = &[
     "DOMParser", "DOMImplementation", "StaticRange", "Selection", "IntersectionObserver",
     "IntersectionObserverEntry", "ResizeObserver", "ResizeObserverEntry",
     "ResizeObserverSize", "MessageChannel", "MessagePort", "MessageEvent", "Worker", "Storage",
+    "FileReader", "BroadcastChannel",
+    // modules/websockets and modules/eventsource (webapi_fetch).
+    "WebSocket", "CloseEvent", "EventSource",
     "IdleDeadline", "Performance", "PerformanceEntry", "PerformanceMark", "PerformanceMeasure",
     "PerformanceEventTiming", "PerformanceResourceTiming", "PerformanceNavigationTiming",
     "PerformanceObserver", "PerformanceObserverEntryList", "GPU",
@@ -57,6 +60,10 @@ pub const CLASSED_INTERFACES: &[&str] = &[
     "ImageData",
     "ReadableStream", "ReadableStreamDefaultController", "ReadableStreamDefaultReader",
     "CountQueuingStrategy", "ByteLengthQueuingStrategy",
+    "ReadableByteStreamController", "ReadableStreamBYOBReader", "ReadableStreamBYOBRequest",
+    "WritableStream", "WritableStreamDefaultWriter", "WritableStreamDefaultController",
+    "TransformStream", "TransformStreamDefaultController", "TextEncoderStream",
+    "TextDecoderStream", "CompressionStream", "DecompressionStream",
     // modules/indexeddb (webapi_indexeddb).
     "IDBFactory", "IDBRequest", "IDBOpenDBRequest", "IDBDatabase", "IDBTransaction",
     "IDBObjectStore", "IDBIndex", "IDBCursor", "IDBCursorWithValue", "IDBKeyRange",

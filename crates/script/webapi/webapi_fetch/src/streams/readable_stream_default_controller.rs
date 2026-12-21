@@ -123,6 +123,13 @@ impl ScriptNativeObject for ReadableStreamDefaultController {
         if let Some(stream) = self.Stream() {
             visit(stream);
         }
+        // A native pull / cancel algorithm's Members (a TransformStream's
+        // readable side holds its TransformStream).
+        for algorithm in [&self.pull_algorithm, &self.cancel_algorithm] {
+            if let Some(algorithm) = &*algorithm.borrow() {
+                algorithm.VisitNativeObjects(visit);
+            }
+        }
     }
 }
 
@@ -394,8 +401,15 @@ impl ReadableStreamDefaultController {
         !controller.is_close_requested.get() && state == State::Readable
     }
 
+    /// ReadableStreamDefaultControllerHasBackpressure
+    /// (readable_stream_default_controller.cc:296-303): the opposite of
+    /// ShouldCallPull.
+    pub(super) fn HasBackpressure(controller: &Self) -> bool {
+        !Self::ShouldCallPull(controller)
+    }
+
     /// EnqueueExceptionMessage (readable_stream_default_controller.cc:305-320).
-    fn EnqueueExceptionMessage(controller: &Self) -> &'static str {
+    pub(super) fn EnqueueExceptionMessage(controller: &Self) -> &'static str {
         if controller.is_close_requested.get() {
             return "Cannot enqueue a chunk into a readable stream that is closed or has been requested to be closed";
         }
@@ -595,7 +609,8 @@ impl ReadableStreamDefaultController {
         *controller.cancel_algorithm.borrow_mut() = Some(cancel_algorithm);
 
         // 8. Set stream.[[readableStreamController]] to controller.
-        *stream.readable_stream_controller.borrow_mut() = Some(controller.clone());
+        *stream.readable_stream_controller.borrow_mut() =
+            Some(readable_stream::ReadableStreamController::Default(controller.clone()));
 
         // 9. Let startResult be the result of performing startAlgorithm. (This
         //    may throw an exception.)

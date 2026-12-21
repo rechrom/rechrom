@@ -159,6 +159,25 @@ pub trait ScriptInvocation {
         buffers: &[Value],
     ) -> Result<Rc<dyn SerializedScriptValue>, Value>;
     fn Deserialize(&self, value: &Rc<dyn SerializedScriptValue>) -> Result<Value, Value>;
+    /// ECMAScript ToBoolean (Web IDL boolean conversion of a dictionary
+    /// member a native reads with `Get`, e.g. StreamPipeOptions' prevent*
+    /// flags, core/streams/pipe_options.cc); no author code runs.
+    fn ToBoolean(&self, value: &Value) -> bool {
+        !self.IsUndefined(value) && !self.IsNull(value)
+    }
+    /// The bytes of a BufferSource `value` (an ArrayBuffer, a TypedArray or
+    /// a DataView: V8BufferSource::Create + DOMArrayPiece, as
+    /// modules/compression's transformers and TextDecoderStream read a
+    /// chunk); `None` when `value` is no BufferSource.
+    fn BufferSourceBytes(&self, _value: &Value) -> Option<Vec<u8>> {
+        None
+    }
+    /// A new Uint8Array holding a copy of `bytes` (DOMUint8Array::Create +
+    /// ToV8), the chunk type of TextEncoderStream and the compression
+    /// transformers.
+    fn CreateUint8Array(&self, _bytes: &[u8]) -> Result<Value, Value> {
+        Err(self.TypeError(&"Uint8Array creation is unavailable".encode_utf16().collect::<Vec<_>>()))
+    }
 }
 /// A scriptless Window still has the native event/default-action lifecycle.
 /// These values carry a precise failure if a branch actually needs the VM.

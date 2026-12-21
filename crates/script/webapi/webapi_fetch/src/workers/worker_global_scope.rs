@@ -25,12 +25,16 @@
 //! importScripts / module scripts load through the worker's own transport
 //! (its WorkerFetchContext).
 
+use crate::broadcast_channel::{BroadcastConnection, BroadcastKey};
 use crate::encoding::TextDecoderOwner;
 use crate::workers::cross_thread_port::{CrossThreadPortEnd, CrossThreadPortMessage, PortWake};
 use crate::workers::messaging_proxy::{
     CrossThreadSourceLocation, DedicatedWorkerObjectProxy, TransferableMessage,
 };
+use crate::workers::worker_compression::{CompressionCodec, ParseFormat};
+use crate::workers::worker_network::{WorkerChannelHost, WorkerNetworkChannels};
 use crate::workers::worker_script_loader;
+use crate::network_channels::ChannelContext;
 use interaction::fileapi::{BlobData, BlobURLRegistry, MappingStatus};
 use javascript::javascript_runtime::{
     HostArgumentPolicy, HostCall, HostContinuation, HostMethodRef, HostObjectId, HostOperation,
@@ -50,7 +54,20 @@ use webapi_bindings::idl::IDLException;
 use weborigin::security::StorageKey;
 
 /// The worker realm's bootstrap (the [Exposed=Worker] interfaces).
-pub const BOOTSTRAP_SOURCE: &str = include_str!("worker_global_scope.js");
+/// The bootstrap parts evaluated after it in the same script: each is an
+/// IIFE over `__workerInternals` (the shared helpers worker_global_scope.js
+/// publishes), and the last removes that slot.
+pub const BOOTSTRAP_SOURCE: &str = concat!(
+    include_str!("worker_global_scope.js"),
+    "\n",
+    include_str!("worker_streams.js"),
+    "\n",
+    include_str!("worker_fileapi_messaging.js"),
+    "\n",
+    include_str!("worker_network.js"),
+    "\n",
+    include_str!("worker_parts_end.js"),
+);
 
 /// The global host's native members, captured and removed by the bootstrap.
 const NATIVES: &[&str] = &[
@@ -82,6 +99,15 @@ const NATIVES: &[&str] = &[
     "__workerTextDecoderCreate",
     "__workerTextDecoderDecode",
     "__workerTextDecoderRelease",
+    "__workerBroadcastChannelCreate",
+    "__workerBroadcastChannelPost",
+    "__workerBroadcastChannelClose",
+    "__workerCompressionCreate",
+    "__workerCompressionTransform",
+    "__workerCompressionFlush",
+    "__workerCompressionRelease",
+    // WebSocket and EventSource (`worker_network`).
+    "__workerNetwork",
 ];
 
 /// How long a synchronous load (importScripts, a synchronous
@@ -371,9 +397,42 @@ pub struct WorkerGlobalScopeState {
     /// The TextDecoders' codecs by id (text_decoder.cc's `codec_`).
     decoders: RefCell<HashMap<u64, TextDecoderOwner>>,
     next_decoder_id: Cell<u64>,
+    /// The worker's BroadcastChannel connections by id (their JS objects
+    /// hold the ids), the next id and the round-robin cursor of their
+    /// message tasks; each connection wakes the worker loop.
+    broadcast_channels: RefCell<BTreeMap<u64, BroadcastConnection>>,
+    next_broadcast_id: Cell<u64>,
+    broadcast_cursor: Cell<u64>,
+    /// The CompressionStream / DecompressionStream transformers by id
+    /// (modules/compression deflate_transformer.cc / inflate_transformer.cc).
+    compressors: RefCell<HashMap<u64, CompressionCodec>>,
+    next_compressor_id: Cell<u64>,
+    /// The worker's WebSockets and EventSources and their networking task
+    /// source (`worker_network`).
+    network: WorkerNetworkChannels,
 }
 
 impl WorkerGlobalScopeState {
+    /// The worker's network channels.
+    pub fn Network(&self) -> &WorkerNetworkChannels {
+        &self.network
+    }
+    /// The worker's networking task source and network context (its
+    /// transport) as the channels use them.
+    pub fn NetworkHost(&self) -> WorkerChannelHost<'_> {
+        WorkerChannelHost {
+            channels: &self.network,
+            transport: &self.transport,
+        }
+    }
+    /// The global scope's facts its channels read: its URL (the base URL
+    /// and the origin; a dedicated worker's origin is its URL's) and its
+    /// secure context state.
+    fn NetworkContext(&self) -> ChannelContext {
+        let mut context = ChannelContext::ForURL(self.Url());
+        context.secure = self.secure_context;
+        context
+    }
     pub fn new(
         params: WorkerGlobalScopeParams,
         proxy: DedicatedWorkerObjectProxy,
@@ -383,6 +442,7 @@ impl WorkerGlobalScopeState {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0.0, |elapsed| elapsed.as_secs_f64() * 1000.0);
         let port_wake = proxy.PortWake();
+        let network = WorkerNetworkChannels::new(port_wake.clone());
         Rc::new(Self {
             url: RefCell::new(params.url),
             name: params.name,
@@ -408,6 +468,12 @@ impl WorkerGlobalScopeState {
             port_wake,
             decoders: RefCell::new(HashMap::new()),
             next_decoder_id: Cell::new(0),
+            broadcast_channels: RefCell::new(BTreeMap::new()),
+            next_broadcast_id: Cell::new(0),
+            broadcast_cursor: Cell::new(0),
+            compressors: RefCell::new(HashMap::new()),
+            next_compressor_id: Cell::new(0),
+            network,
         })
     }
     /// WorkerGlobalScope::GetScriptType.
@@ -533,6 +599,20 @@ impl WorkerGlobalScopeState {
             .values()
             .any(|port| port.started && !port.end.IsClosed() && !port.end.IsPeerClosed())
     }
+    /// The next message delivered to one of the worker's BroadcastChannels,
+    /// round-robin over the channels (BroadcastChannel::OnMessage).
+    pub fn TakeBroadcastMessage(&self) -> Option<(u64, Arc<[u8]>)> {
+        let channels = self.broadcast_channels.borrow();
+        let cursor = self.broadcast_cursor.get();
+        let next = channels
+            .range(cursor + 1..)
+            .chain(channels.range(..=cursor))
+            .find(|(_, channel)| channel.Inbox().HasMessage())
+            .map(|(&id, _)| id)?;
+        let message = channels.get(&next)?.Inbox().TakeMessage()?;
+        self.broadcast_cursor.set(next);
+        Some((next, message))
+    }
     /// The ports `ids` give up their pipe ends to travel with a message
     /// (MessagePort::DisentanglePorts). A missing id was neutered or closed.
     fn DisentanglePorts(&self, ids: &[u64]) -> Result<Vec<CrossThreadPortEnd>, HostResult> {
@@ -624,6 +704,9 @@ impl WorkerGlobalScopeState {
         drop(fetches);
         let callbacks = std::mem::take(&mut *self.callbacks.borrow_mut());
         drop(callbacks);
+        // The WebSockets' and EventSources' ContextDestroyed, while the
+        // transport still lives.
+        self.network.Dispose(&self.NetworkHost());
         let transport = self.transport.borrow_mut().take();
         drop(transport);
         // MessagePort::ContextDestroyed closes every port's pipe;
@@ -631,6 +714,10 @@ impl WorkerGlobalScopeState {
         let ports = std::mem::take(&mut *self.ports.borrow_mut());
         drop(ports);
         self.decoders.borrow_mut().clear();
+        // BroadcastChannel::ContextDestroyed disconnects every channel.
+        let channels = std::mem::take(&mut *self.broadcast_channels.borrow_mut());
+        drop(channels);
+        self.compressors.borrow_mut().clear();
         if let Some(store) = &self.blob_urls {
             for url in self.registered_blob_urls.borrow_mut().drain() {
                 store.Revoke(&url);
@@ -887,6 +974,13 @@ fn InvokeNative(
 ) -> HostResult {
     let argument = |index: usize| args.get(index).cloned().unwrap_or_default();
     match member {
+        // WebSocket and EventSource members (`worker_network`): the
+        // operation name, then its arguments.
+        "__workerNetwork" => {
+            let host = state.NetworkHost();
+            let context = state.NetworkContext();
+            state.network.Invoke(&host, &context, args)
+        }
         // DedicatedWorkerGlobalScope::postMessage (dedicated_worker_global_
         // scope.cc:413-465): serialize with the transfer list's
         // ArrayBuffers (PostMessageHelper::SerializeMessageByMove), then
@@ -1054,6 +1148,105 @@ fn InvokeNative(
             let id = Number(runtime, &argument(0));
             if id.is_finite() {
                 state.decoders.borrow_mut().remove(&(id as u64));
+            }
+            HostResult::default()
+        }
+        // BroadcastChannel::BroadcastChannel (broadcast_channel.cc): connect
+        // to the process's provider under the worker's storage key (its
+        // origin; an opaque origin's channels reach no other context).
+        // Returns the connection's id.
+        "__workerBroadcastChannelCreate" => {
+            let name = match Text(runtime, &argument(0)) {
+                Ok(text) => text,
+                Err(error) => return error,
+            };
+            let key = BroadcastKey(&state.Url().origin(), Rc::as_ptr(state) as usize);
+            let wake = state.port_wake.clone();
+            let connection = BroadcastConnection::Connect(key, name, Some(wake));
+            let id = state.next_broadcast_id.get() + 1;
+            state.next_broadcast_id.set(id);
+            state.broadcast_channels.borrow_mut().insert(id, connection);
+            Value(HostValue::Number(id as f64))
+        }
+        // BroadcastChannel::postMessage (broadcast_channel.cc): (id,
+        // message). A closing worker ignores the call; a disconnected
+        // channel was checked by the bootstrap.
+        "__workerBroadcastChannelPost" => {
+            let id = Number(runtime, &argument(0));
+            if state.IsClosing() {
+                return HostResult::default();
+            }
+            let serialized = match runtime.SerializeWithTransfer(&argument(1), &[]) {
+                Ok(serialized) => serialized,
+                Err(error) => return SerializationFailure(error, false),
+            };
+            if id.is_finite() {
+                if let Some(channel) = state.broadcast_channels.borrow().get(&(id as u64)) {
+                    channel.Post(serialized.StorageBytes());
+                }
+            }
+            HostResult::default()
+        }
+        // BroadcastChannel::close / CloseInternal, also for a channel whose
+        // object was collected.
+        "__workerBroadcastChannelClose" => {
+            let id = Number(runtime, &argument(0));
+            if id.is_finite() {
+                let channel = state.broadcast_channels.borrow_mut().remove(&(id as u64));
+                drop(channel);
+            }
+            HostResult::default()
+        }
+        // CompressionStream / DecompressionStream constructors
+        // (compression_stream.cc / decompression_stream.cc Create): (format,
+        // decompress) -> transformer id, or the TypeError of an unknown
+        // format.
+        "__workerCompressionCreate" => {
+            let format = match Text(runtime, &argument(0)) {
+                Ok(text) => text,
+                Err(error) => return error,
+            };
+            let decompress = matches!(args.get(1), Some(HostValue::Boolean(true)));
+            let Some(parsed) = ParseFormat(&format) else {
+                return HostResult::Failure(
+                    JavaScriptExceptionKind::kTypeError,
+                    format!("Unsupported compression format: '{format}'"),
+                );
+            };
+            let id = state.next_compressor_id.get() + 1;
+            state.next_compressor_id.set(id);
+            state
+                .compressors
+                .borrow_mut()
+                .insert(id, CompressionCodec::new(parsed, decompress));
+            Value(HostValue::Number(id as f64))
+        }
+        // DeflateTransformer / InflateTransformer::Transform (id, bytes) and
+        // ::Flush (id): the output bytes, or the TypeError.
+        "__workerCompressionTransform" | "__workerCompressionFlush" => {
+            let id = Number(runtime, &argument(0));
+            let mut compressors = state.compressors.borrow_mut();
+            let Some(codec) = (id.is_finite()).then(|| compressors.get_mut(&(id as u64))).flatten() else {
+                return HostResult::Failure(JavaScriptExceptionKind::kTypeError, "Illegal invocation");
+            };
+            let output = if member == "__workerCompressionFlush" {
+                codec.Flush()
+            } else {
+                let bytes: &[u8] = match args.get(1) {
+                    Some(HostValue::Bytes(bytes)) => bytes,
+                    _ => &[],
+                };
+                codec.Transform(bytes)
+            };
+            match output {
+                Ok(bytes) => Value(HostValue::Bytes(Arc::from(bytes))),
+                Err(message) => HostResult::Failure(JavaScriptExceptionKind::kTypeError, message),
+            }
+        }
+        "__workerCompressionRelease" => {
+            let id = Number(runtime, &argument(0));
+            if id.is_finite() {
+                state.compressors.borrow_mut().remove(&(id as u64));
             }
             HostResult::default()
         }
@@ -1416,7 +1609,9 @@ impl JavaScriptHostBindings for DedicatedWorkerGlobalScope {
             | "__workerDecodeUTF8"
             | "__workerEncodeUTF8"
             | "__workerBlobURLCreate"
-            | "__workerTextDecoderDecode" => HostArgumentPolicy::Values,
+            | "__workerTextDecoderDecode"
+            | "__workerCompressionTransform"
+            | "__workerNetwork" => HostArgumentPolicy::Values,
             _ => HostArgumentPolicy::ValuesKeepingBuffers,
         }
     }
