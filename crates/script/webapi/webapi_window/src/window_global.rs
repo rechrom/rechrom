@@ -75,6 +75,11 @@ pub type WrapperSource = Rc<dyn Fn() -> Option<HostValue>>;
 /// The realm's interface prototype objects by interface name (the generated
 /// registry's), for the Window-owned platform objects.
 pub type InterfacePrototypes = Rc<dyn Fn(&str) -> Option<HostValue>>;
+/// The Window store's wrapper of one of the Window's supplements
+/// (`window_supplements::Wrapper`), None until the store's namespace
+/// exists.
+pub type SupplementWrapperSource =
+    Rc<dyn Fn(crate::window_supplements::WindowSupplement) -> Option<HostValue>>;
 
 /// The Window's own task a turn of its event loop selected from the timer
 /// task source (`WindowGlobalScope::TakeTimerTask`).
@@ -123,6 +128,9 @@ pub struct WindowGlobalScope {
     pub gpu_wrapper: Option<WrapperSource>,
     /// `window.getSelection()` (the Document's DOMSelection).
     pub selection_wrapper: Option<WrapperSource>,
+    /// `window.visualViewport`, `screen.orientation`, `navigator.connection`
+    /// and `navigator.userActivation` (the Window store's supplements).
+    pub supplement_wrapper: Option<SupplementWrapperSource>,
     pub interface_prototypes: Option<InterfacePrototypes>,
     /// One id space for timers and animation frame callbacks.
     pub next_timer: u64,
@@ -149,6 +157,7 @@ impl WindowGlobalScope {
             performance_wrapper: None,
             gpu_wrapper: None,
             selection_wrapper: None,
+            supplement_wrapper: None,
             interface_prototypes: None,
             next_timer: 1,
             timers: WindowTimers::new(),
@@ -335,6 +344,18 @@ impl WindowGlobalScope {
         if window_calls::IsNavigatorGPUGetter(call) {
             return Some(Self::Wrapper(self.gpu_wrapper.as_ref()));
         }
+        // DOMVisualViewport (LocalDOMWindow::visualViewport), Screen's
+        // ScreenOrientation, NavigatorNetworkInformation::connection and
+        // NavigatorUserActivation::userActivation: the Window store's one
+        // supplement of each ([SameObject]; `window_supplements`).
+        if let Some(kind) = window_calls::SupplementGetter(call) {
+            return Some(
+                self.supplement_wrapper
+                    .as_ref()
+                    .and_then(|source| source(kind))
+                    .map_or_else(|| value(HostValue::Null(JavaScriptNull)), value),
+            );
+        }
         // A generated member of a Window-owned platform object without a
         // prepared continuation (a direct host call): navigate in place.
         // The Window is borrowed here, so no script runs for the request.
@@ -519,8 +540,9 @@ impl WindowGlobalScope {
     /// Prepare a host call on the realm global
     /// (`JavaScriptHostBindings::PrepareInvocation`).
     pub fn Prepare(&self, call: &HostCall<'_>) -> WindowPreparation {
-        // Navigator.gpu runs in Invoke (no script).
-        if window_calls::IsNavigatorGPUGetter(call) {
+        // Navigator.gpu and the supplements' getters run in Invoke (no
+        // script).
+        if window_calls::IsNavigatorGPUGetter(call) || window_calls::SupplementGetter(call).is_some() {
             return WindowPreparation::InInvoke;
         }
         // Crypto.getRandomValues (crypto.idl, [ViewReference]) fills the

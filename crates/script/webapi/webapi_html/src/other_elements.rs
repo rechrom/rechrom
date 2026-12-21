@@ -33,7 +33,10 @@ use crate::idl::{
     HTMLTableCaptionElementImpl, HTMLTableCellElementImpl, HTMLTableColElementImpl,
     HTMLTableElementImpl, HTMLTableRowElementImpl, HTMLTableSectionElementImpl,
     HTMLTimeElementImpl, HTMLTitleElementImpl, HTMLTrackElementImpl, HTMLUListElementImpl,
+    HTMLDirectoryElementImpl, HTMLFrameElementImpl, HTMLFrameSetElementImpl,
+    HTMLMarqueeElementImpl, HTMLSelectedContentElementImpl, HTMLUnknownElementImpl,
 };
+use foundation::number_conversion::string_to_number::StringToIntLoose;
 
 impl HTMLBodyElementImpl for HTMLElementBinding<'_> {}
 impl HTMLBRElementImpl for HTMLElementBinding<'_> {}
@@ -60,6 +63,82 @@ impl HTMLTableSectionElementImpl for HTMLElementBinding<'_> {}
 impl HTMLTableRowElementImpl for HTMLElementBinding<'_> {}
 impl HTMLTimeElementImpl for HTMLElementBinding<'_> {}
 impl HTMLUListElementImpl for HTMLElementBinding<'_> {}
+impl HTMLUnknownElementImpl for HTMLElementBinding<'_> {}
+impl HTMLDirectoryElementImpl for HTMLElementBinding<'_> {}
+impl HTMLFrameElementImpl for HTMLElementBinding<'_> {}
+impl HTMLFrameSetElementImpl for HTMLElementBinding<'_> {}
+impl HTMLSelectedContentElementImpl for HTMLElementBinding<'_> {}
+
+// html_marquee_element.h: kDefaultScrollAmount, kDefaultScrollDelayMS,
+// kDefaultLoopLimit.
+const MARQUEE_DEFAULT_SCROLL_AMOUNT: u32 = 6;
+const MARQUEE_DEFAULT_SCROLL_DELAY_MS: u32 = 85;
+const MARQUEE_DEFAULT_LOOP_LIMIT: i32 = -1;
+
+impl HTMLElementBinding<'_> {
+    /// HTMLMarqueeElement::scrollAmount / scrollDelay: the attribute's
+    /// non-negative integer, `default` when missing, invalid or above
+    /// 0x7fffffff.
+    fn MarqueeUnsigned(&self, name: &str, default: u32) -> u32 {
+        self.Node()
+            .AttributeValueUTF16(name)
+            .filter(|value| !value.is_empty())
+            .and_then(|value| ParseHTMLNonNegativeInteger(&value))
+            .filter(|value| *value <= 0x7fff_ffff)
+            .unwrap_or(default)
+    }
+    /// Element::SetUnsignedIntegralAttribute(name, value, default).
+    fn SetMarqueeUnsigned(&mut self, name: &str, value: u32, default: u32) -> IDLResult<()> {
+        let value = if value > 0x7fff_ffff { default } else { value };
+        self.SetAttribute(name, DOMString::Text(value.to_string()))
+    }
+}
+
+// cpp: core/html/html_marquee_element.cc at 6c1d401f. The reflected
+// attributes are the generated defaults. Rechrom runs no marquee animation
+// (HTMLMarqueeElement::start's requestAnimationFrame loop over the shadow
+// mover's transform), so start() and stop() have nothing to start or stop.
+impl HTMLMarqueeElementImpl for HTMLElementBinding<'_> {
+    // HTMLMarqueeElement::loop: StringToIntLoose of the loop attribute,
+    // kDefaultLoopLimit when absent, invalid or not positive.
+    fn r#loop(&self) -> IDLResult<i32> {
+        Ok(self
+            .Node()
+            .AttributeValueUTF16("loop")
+            .and_then(|value| StringToIntLoose(&value))
+            .filter(|value| *value > 0)
+            .unwrap_or(MARQUEE_DEFAULT_LOOP_LIMIT))
+    }
+    // HTMLMarqueeElement::setLoop: IndexSizeError unless positive or -1,
+    // then SetIntegralAttribute.
+    fn setLoop(&mut self, value: i32) -> IDLResult<()> {
+        if value <= 0 && value != -1 {
+            return Err(webapi_bindings::idl::IDLException::DOM(
+                "IndexSizeError",
+                format!("The provided value ({value}) is neither positive nor -1."),
+            ));
+        }
+        self.SetAttribute("loop", DOMString::Text(value.to_string()))
+    }
+    fn scrollAmount(&self) -> IDLResult<u32> {
+        Ok(self.MarqueeUnsigned("scrollamount", MARQUEE_DEFAULT_SCROLL_AMOUNT))
+    }
+    fn setScrollAmount(&mut self, value: u32) -> IDLResult<()> {
+        self.SetMarqueeUnsigned("scrollamount", value, MARQUEE_DEFAULT_SCROLL_AMOUNT)
+    }
+    fn scrollDelay(&self) -> IDLResult<u32> {
+        Ok(self.MarqueeUnsigned("scrolldelay", MARQUEE_DEFAULT_SCROLL_DELAY_MS))
+    }
+    fn setScrollDelay(&mut self, value: u32) -> IDLResult<()> {
+        self.SetMarqueeUnsigned("scrolldelay", value, MARQUEE_DEFAULT_SCROLL_DELAY_MS)
+    }
+    fn start(&mut self) -> IDLResult<()> {
+        Ok(())
+    }
+    fn stop(&mut self) -> IDLResult<()> {
+        Ok(())
+    }
+}
 
 /// The constraint-validation members of a listed element (ListedElement:
 /// willValidate, validationMessage, checkValidity, reportValidity,

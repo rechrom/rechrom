@@ -31,6 +31,7 @@ pub mod element;
 pub mod geometry;
 pub mod dom_matrix;
 pub mod dom_point;
+pub mod dom_quad;
 pub mod idl;
 pub mod mutation_observers;
 pub mod named_node_map;

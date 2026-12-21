@@ -1,0 +1,32 @@
+// Copyright 2022 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+// Rechrom: copied from Chromium third_party/blink/renderer/
+// core/css/css_font_feature_values_rule.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
+// webidl_codegen binding: the interface object only (build.rs binds no
+// member). The CSSOM projection (cssom::CSSStyleSheet) keeps style rules
+// only, so no wrapper of this interface is created yet. Adaptations:
+// `Exposed(Window ExposeCSSFontFeatureValuesRule)` is spelled `Exposed=Window`
+// (the ExposeCSSFontFeatureValuesRule feature is stable in Chromium's
+// runtime_enabled_features.json5); CSSFontFeatureValuesMap is commented out
+// (the generator has no maplike).
+
+// https://drafts.csswg.org/css-fonts-4/#om-fontfeaturevalues
+[Exposed=Window]
+interface CSSFontFeatureValuesRule : CSSRule {
+  attribute CSSOMString fontFamily;
+
+  [SameObject] readonly attribute CSSFontFeatureValuesMap annotation;
+  [SameObject] readonly attribute CSSFontFeatureValuesMap ornaments;
+  [SameObject] readonly attribute CSSFontFeatureValuesMap stylistic;
+  [SameObject] readonly attribute CSSFontFeatureValuesMap swash;
+  [SameObject] readonly attribute CSSFontFeatureValuesMap characterVariant;
+  [SameObject] readonly attribute CSSFontFeatureValuesMap styleset;
+};
+
+// interface CSSFontFeatureValuesMap {
+//    maplike<CSSOMString, sequence<unsigned long>>;
+//    undefined set(CSSOMString featureValueName,
+//      (unsigned long or sequence<unsigned long>) values);
+// };

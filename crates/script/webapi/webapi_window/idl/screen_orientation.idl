@@ -1,0 +1,40 @@
+// Copyright 2014 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+// Rechrom: copied from Chromium third_party/blink/renderer/
+// modules/screen_orientation/screen_orientation.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
+// webidl_codegen binding: every member (`window_supplements`); onchange is
+// generated. The Screen's ScreenOrientation is a native EventTarget of the
+// Window's wrapper store; no orientation change is ever reported.
+
+// https://w3c.github.io/screen-orientation/#screenorientation-interface
+
+enum OrientationLockType {
+    "any",
+    "natural",
+    "landscape",
+    "portrait",
+    "portrait-primary",
+    "portrait-secondary",
+    "landscape-primary",
+    "landscape-secondary"
+};
+
+enum OrientationType {
+    "portrait-primary",
+    "portrait-secondary",
+    "landscape-primary",
+    "landscape-secondary"
+};
+
+[Exposed=Window]
+interface ScreenOrientation : EventTarget {
+    [MeasureAs=ScreenOrientationAngle] readonly attribute unsigned short angle;
+    [MeasureAs=ScreenOrientationType] readonly attribute OrientationType type;
+
+    [CallWith=ScriptState, MeasureAs=ScreenOrientationLock, RaisesException] Promise<undefined> lock(OrientationLockType orientation);
+    [MeasureAs=ScreenOrientationUnlock] void unlock();
+
+    attribute EventHandler onchange;
+};

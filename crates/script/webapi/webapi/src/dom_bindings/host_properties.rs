@@ -468,10 +468,12 @@ pub(super) fn is_method(node_type: DOMNodeType, member: &str) -> bool {
 
 /// The interface of a live collection of `kind`: the static and live
 /// NodeLists (selector snapshots, childNodes, labels, getElementsByName),
-/// HTMLSelectElement.options' HTMLOptionsCollection, or an HTMLCollection.
+/// HTMLSelectElement.options' HTMLOptionsCollection, HTMLFormElement.
+/// elements' HTMLFormControlsCollection, or an HTMLCollection.
 pub(super) fn CollectionInterfaceName(kind: &str) -> &'static str {
     match kind {
         "options" => "HTMLOptionsCollection",
+        "formControls" => "HTMLFormControlsCollection",
         "snapshot" | "childNodes" | "labels" | "getElementsByName" => "NodeList",
         _ => "HTMLCollection",
     }

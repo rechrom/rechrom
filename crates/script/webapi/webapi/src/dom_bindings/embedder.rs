@@ -582,6 +582,64 @@ impl DOMJavaScriptBindings {
         let owner = Rc::downgrade(&self.window_store);
         Rc::new(move || owner.upgrade()?.GPUWrapper())
     }
+    /// The Window store's supplements (`webapi_window::window_supplements`:
+    /// VisualViewport, ScreenOrientation, NetworkInformation,
+    /// UserActivation), read by the realm global host.
+    pub(crate) fn SupplementWrapperSource(
+        &self,
+    ) -> Rc<dyn Fn(webapi_window::window_supplements::WindowSupplement) -> Option<HostValue>> {
+        let owner = Rc::downgrade(&self.window_store);
+        Rc::new(move |kind| {
+            webapi_window::window_supplements::Wrapper(&*owner.upgrade()?, kind)
+        })
+    }
+    /// The Page facts a generated member of supplement `kind` reads, taken
+    /// when the call is prepared: DOMVisualViewport's layout viewport
+    /// (pageLeft / pageTop: LocalDOMWindow's web-exposed scroll offset;
+    /// width / height: VisualViewport::Width / Height, the visible size
+    /// without scrollbars, which the document element's clientWidth /
+    /// clientHeight answer through the Page's used-metric door) and
+    /// UserActivation's frame state (LocalFrame::HasTransientUserActivation
+    /// / HasStickyUserActivation).
+    pub(super) fn SupplementFacts(
+        &mut self,
+        kind: webapi_window::window_supplements::WindowSupplement,
+    ) -> webapi_window::window_supplements::SupplementFacts {
+        use webapi_window::window_supplements::{SupplementFacts, UserActivationFacts, WindowSupplement};
+        let mut facts = SupplementFacts::default();
+        match kind {
+            WindowSupplement::VisualViewport => {
+                facts.visual_viewport.page_left = self.ViewportScrollOffset(true);
+                facts.visual_viewport.page_top = self.ViewportScrollOffset(false);
+                let root = {
+                    let owner = self.document.borrow();
+                    let document = owner.GetDocument();
+                    document.DocumentElement().map(|index| document.Node(index).Id())
+                };
+                let element = root.and_then(|id| webapi_dom::geometry::ElementFor(&self.document, id));
+                if let (Some(element), Some(read)) = (element, self.services.host.read_metric.as_mut()) {
+                    facts.visual_viewport.width = read(element, "clientWidth");
+                    facts.visual_viewport.height = read(element, "clientHeight");
+                }
+            }
+            WindowSupplement::UserActivation => {
+                if let Some(frame) = self.native_store.FrameInteraction() {
+                    let query = frame.engine.Query();
+                    facts.user_activation = UserActivationFacts {
+                        is_active: query.HasTransientUserActivation(),
+                        has_been_active: query.HasStickyUserActivation(),
+                    };
+                }
+            }
+            WindowSupplement::ScreenOrientation | WindowSupplement::NetworkInformation => {}
+        }
+        facts
+    }
+    /// Whether wrapper `receiver` is one of the Window store's supplements
+    /// implementing `interface` (`None`: not a supplement interface).
+    pub(super) fn SupplementImplements(&self, receiver: HostObjectId, interface: &str) -> Option<bool> {
+        webapi_window::window_supplements::Implements(&*self.window_store, receiver, interface)
+    }
     /// Whether wrapper `receiver` is the Window store's GPU.
     pub(super) fn GPUImplements(&self, receiver: HostObjectId) -> bool {
         self.window_store.GPUOf(receiver).is_some()

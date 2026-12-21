@@ -1,0 +1,16 @@
+// Copyright 2018 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+// Rechrom: copied from Chromium third_party/blink/renderer/
+// core/frame/user_activation.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
+// webidl_codegen binding: both attributes (`window_supplements`, over the
+// frame's user activation state).
+
+// https://github.com/dtapuska/useractivation
+[
+    Exposed=(Window,Worker,AudioWorklet)
+] interface UserActivation {
+  [Measure] readonly attribute boolean hasBeenActive;
+  [Measure] readonly attribute boolean isActive;
+};

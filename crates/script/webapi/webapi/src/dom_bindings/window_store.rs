@@ -400,6 +400,7 @@ impl WindowWrapperStore {
         }
         self.PerformanceContextDestroyed();
         self.GPUContextDestroyed();
+        webapi_window::window_supplements::ContextDestroyed(self);
         webapi_indexeddb::ContextDestroyed(self);
         let host = self.CloseWatcherHost();
         *self.frame_interaction.borrow_mut() = None;

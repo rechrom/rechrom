@@ -5,10 +5,63 @@
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use webapi_bindings::idl::{DOMString, HostObjectRef, IDLResult};
 
-use crate::bindings::{reflect_boolean, HTMLElementBinding};
+use crate::bindings::{reflect_boolean, HTMLElementBinding, Pending, SetAttributeMutation};
 use crate::idl::HTMLOptionElementImpl;
 
 impl HTMLOptionElementImpl for HTMLElementBinding<'_> {
+    // cpp: html_option_element.cc HTMLOptionElement::CreateForJSConstructor
+    // (the [LegacyFactoryFunction=Option(...)] of html_option_element.idl,
+    // [CallWith=Document]): a new <option> in the Window's document; a
+    // non-empty `data` becomes its one Text child, a present `value` its
+    // value attribute, `defaultSelected` its selected attribute, then
+    // SetSelected(selected). The receiver is the Window's document node
+    // (`bindings::ConstructFactory`).
+    fn Option(
+        &mut self,
+        data: DOMString,
+        value: Option<DOMString>,
+        default_selected: bool,
+        selected: bool,
+    ) -> IDLResult<HostObjectRef> {
+        let id = self.document.NextNodeId();
+        let mut mutations = vec![DOMMutation {
+            mutation_type: DOMMutationType::kCreateElement,
+            target_node_id: self.receiver,
+            child_node_id: id,
+            name: "option".into(),
+            ..Default::default()
+        }];
+        if !data.ToText().is_empty() {
+            mutations.push(DOMMutation {
+                mutation_type: DOMMutationType::kSetTextContent,
+                target_node_id: id,
+                value: data.ToText(),
+                utf16_value: data.Units(),
+                ..Default::default()
+            });
+        }
+        if let Some(value) = value {
+            mutations.push(SetAttributeMutation(id, "value", &value));
+        }
+        if default_selected {
+            mutations.push(SetAttributeMutation(id, "selected", &DOMString::Text(String::new())));
+        }
+        // SetSelected(selected) returns early when the selectedness the
+        // selected attribute gave is already `selected`; the new option has
+        // no owner select, so only its selectedness changes (not its
+        // dirtiness, which the selected IDL attribute's setter sets).
+        if selected != default_selected {
+            mutations.push(DOMMutation {
+                mutation_type: DOMMutationType::kSetOptionSelectedState,
+                target_node_id: id,
+                bool_value: selected,
+                ..Default::default()
+            });
+        }
+        self.Record(Pending::Mutations(mutations));
+        Ok(HostObjectRef { id })
+    }
+
     reflect_boolean! {
         disabled / setDisabled = "disabled",
         defaultSelected / setDefaultSelected = "selected",

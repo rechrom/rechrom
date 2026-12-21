@@ -1,0 +1,14 @@
+// Copyright 2024 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+// Rechrom: copied from Chromium third_party/blink/renderer/
+// core/html/forms/html_selected_content_element.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
+// webidl_codegen binding: no members (the element's cloning of the
+// selected option is the DOM owner's).
+
+[
+    Exposed=Window
+] interface HTMLSelectedContentElement : HTMLElement {
+    [HTMLConstructor] constructor();
+};

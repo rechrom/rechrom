@@ -55,6 +55,10 @@ fn main() {
                 // viewport scroll doors (scroll() is
                 // [ImplementedAs=scrollTo]).
                 "scroll", "scrollTo", "scrollBy",
+                // LocalDOMWindow's BarProps and External (Window-owned
+                // objects, `bar_prop`).
+                "locationbar", "menubar", "personalbar", "scrollbars", "statusbar", "toolbar",
+                "external",
             ],
             // fetch() (window_or_worker_global_scope_fetch.idl): the facade
             // runs the fetch area's GlobalFetch over the Window's loader.
@@ -83,6 +87,9 @@ fn main() {
                 "fetch", "matchMedia", "localStorage", "sessionStorage", "getSelection",
                 "getComputedStyle", "history", "navigation", "customElements", "trustedTypes",
                 "postMessage", "closed", "length", "opener", "indexedDB",
+                // visualViewport (window.idl): the Window store's
+                // VisualViewport (`window_supplements`).
+                "visualViewport",
             ],
         },
         Binding {
@@ -111,7 +118,10 @@ fn main() {
             // Window store's GPU (webapi_webgpu). NavigatorBeacon
             // (navigator_beacon.idl): the facade runs sendBeacon over the
             // Window's loader (webapi_fetch `beacon`).
-            host: &["gpu", "sendBeacon"],
+            // connection / userActivation (navigator_network_information.idl,
+            // navigator_user_activation.idl): the Window store's
+            // NetworkInformation and UserActivation (`window_supplements`).
+            host: &["gpu", "sendBeacon", "connection", "userActivation"],
         },
         // navigator_ua_data.idl (`navigator_ua`): the Window-owned
         // NAVIGATOR_UA_DATA object over the embedder's UserAgentMetadata.
@@ -283,12 +293,62 @@ fn main() {
             native: &["length", "key", "getItem", "setItem", "removeItem", "clear"],
             host: &[],
         },
+        // bar_prop.idl / external.idl (`bar_prop`): Window-owned objects.
+        Binding {
+            interface: "BarProp",
+            native: &["visible"],
+            host: &[],
+        },
+        Binding {
+            interface: "External",
+            native: &["AddSearchProvider", "IsSearchProviderInstalled"],
+            host: &[],
+        },
+        // plugin.idl / mime_type.idl: interface objects only (the plugin
+        // arrays are empty: no PDF viewer, DOMPluginArray::
+        // IsPdfViewerAvailable).
+        Binding {
+            interface: "Plugin",
+            native: &[],
+            host: &[],
+        },
+        Binding {
+            interface: "MimeType",
+            native: &[],
+            host: &[],
+        },
         Binding {
             interface: "Screen",
             native: &[
                 "availWidth", "availHeight", "width", "height", "colorDepth", "pixelDepth",
                 "availLeft", "availTop",
             ],
+            // orientation (screen_screen_orientation.idl): the Window store's
+            // ScreenOrientation (`window_supplements`).
+            host: &["orientation"],
+        },
+        // The Window's supplements in its wrapper store
+        // (`window_supplements`): VisualViewport, ScreenOrientation,
+        // NetworkInformation and UserActivation. Their EventHandler
+        // attributes are generated.
+        Binding {
+            interface: "VisualViewport",
+            native: &["offsetLeft", "offsetTop", "pageLeft", "pageTop", "width", "height", "scale"],
+            host: &[],
+        },
+        Binding {
+            interface: "ScreenOrientation",
+            native: &["angle", "type", "lock", "unlock"],
+            host: &[],
+        },
+        Binding {
+            interface: "NetworkInformation",
+            native: &["effectiveType", "rtt", "downlink", "saveData"],
+            host: &[],
+        },
+        Binding {
+            interface: "UserActivation",
+            native: &["hasBeenActive", "isActive"],
             host: &[],
         },
     ]);

@@ -72,6 +72,8 @@ pub enum GeometryObject {
     Matrix(Rc<crate::dom_matrix::DOMMatrixNative>),
     /// A DOMPointReadOnly / DOMPoint (`dom_point`).
     Point(Rc<crate::dom_point::DOMPointNative>),
+    /// A DOMQuad (`dom_quad`).
+    Quad(Rc<crate::dom_quad::DOMQuadNative>),
 }
 
 impl GeometryObject {
@@ -85,6 +87,7 @@ impl GeometryObject {
             Self::Matrix(_) => "DOMMatrixReadOnly",
             Self::Point(point) if point.writable => "DOMPoint",
             Self::Point(_) => "DOMPointReadOnly",
+            Self::Quad(_) => "DOMQuad",
         }
     }
     /// The native's identity (one wrapper per native).
@@ -94,6 +97,7 @@ impl GeometryObject {
             Self::List(list) => Rc::as_ptr(list) as *const () as usize,
             Self::Matrix(matrix) => Rc::as_ptr(matrix) as *const () as usize,
             Self::Point(point) => Rc::as_ptr(point) as *const () as usize,
+            Self::Quad(quad) => Rc::as_ptr(quad) as *const () as usize,
         }
     }
     /// Whether the native implements geometry interface `interface`.
@@ -106,6 +110,7 @@ impl GeometryObject {
             (Self::Matrix(matrix), "DOMMatrix") => matrix.writable,
             (Self::Point(_), "DOMPointReadOnly") => true,
             (Self::Point(point), "DOMPoint") => point.writable,
+            (Self::Quad(_), "DOMQuad") => true,
             _ => false,
         }
     }
@@ -128,18 +133,19 @@ pub fn IsGeometryInterface(interface: &str) -> bool {
             | "DOMMatrix"
             | "DOMPointReadOnly"
             | "DOMPoint"
+            | "DOMQuad"
     )
 }
 
 /// geometry_util.h NanSafeMin / NanSafeMax.
-fn NanSafeMin(a: f64, b: f64) -> f64 {
+pub(crate) fn NanSafeMin(a: f64, b: f64) -> f64 {
     if a.is_nan() || b.is_nan() {
         f64::NAN
     } else {
         a.min(b)
     }
 }
-fn NanSafeMax(a: f64, b: f64) -> f64 {
+pub(crate) fn NanSafeMax(a: f64, b: f64) -> f64 {
     if a.is_nan() || b.is_nan() {
         f64::NAN
     } else {
@@ -336,6 +342,13 @@ pub fn DispatchGeometry(
                 _ => None,
             };
             crate::dom_point::DispatchDOMPointFamily(interface, point, wrappers, operation, member, arguments)
+        }
+        ("DOMQuad", None | Some(GeometryObject::Quad(_))) => {
+            let quad = match object {
+                Some(GeometryObject::Quad(quad)) => Some(quad.clone()),
+                _ => None,
+            };
+            crate::dom_quad::DispatchDOMQuad(quad, wrappers, operation, member, arguments)
         }
         _ => None,
     }?;

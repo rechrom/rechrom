@@ -162,6 +162,13 @@ fn main() {
             native: &["constructor", "fromPoint", "x", "y", "z", "w"],
             host: &[],
         },
+        // dom_quad.idl (`dom_quad`): a geometry wrapper of the Window's
+        // store over four DOMPoints (fromQuad is commented out).
+        Binding {
+            interface: "DOMQuad",
+            native: &["constructor", "fromRect", "p1", "p2", "p3", "p4", "getBounds", "toJSON"],
+            host: &[],
+        },
         Binding {
             interface: "CharacterData",
             native: &[
@@ -614,6 +621,27 @@ fn main() {
             ),
             ("SVGRect", &["x", "y", "width", "height"]),
             ("SVGPoint", &["x", "y"]),
+            // The other SVG DOM basic types (core/svg): interface objects and
+            // constants only, no element member returns them yet.
+            ("SVGAngle", &[]),
+            ("SVGAnimatedAngle", &[]),
+            ("SVGAnimatedBoolean", &[]),
+            ("SVGAnimatedEnumeration", &[]),
+            ("SVGAnimatedInteger", &[]),
+            ("SVGAnimatedLengthList", &[]),
+            ("SVGAnimatedNumber", &[]),
+            ("SVGAnimatedNumberList", &[]),
+            ("SVGAnimatedPreserveAspectRatio", &[]),
+            ("SVGAnimatedTransformList", &[]),
+            ("SVGLengthList", &[]),
+            ("SVGMatrix", &[]),
+            ("SVGNumber", &[]),
+            ("SVGNumberList", &[]),
+            ("SVGPointList", &[]),
+            ("SVGPreserveAspectRatio", &[]),
+            ("SVGStringList", &[]),
+            ("SVGTransform", &[]),
+            ("SVGTransformList", &[]),
         ];
         bindings.extend(SVG_ELEMENT_MEMBERS.iter().map(|&(interface, native)| Binding {
             interface,
@@ -621,6 +649,14 @@ fn main() {
             host: &[],
         }));
     }
+    // core/html/html_document.idl and core/dom/xml_document.idl: the wrapper
+    // interfaces of an HTML and an XML / SVG Document (`bindings::
+    // WrapperInterfaceName`); every member is Document's.
+    bindings.extend(["HTMLDocument", "XMLDocument"].map(|interface| Binding {
+        interface,
+        native: &[],
+        host: &[],
+    }));
     webidl_codegen::GenerateBindings(&bindings);
 }
 

@@ -72,6 +72,11 @@ pub fn Implements(interface: &str, document: &Document, index: usize) -> bool {
         // area).
         "ShadowRoot" => document.ShadowHost(index).is_some(),
         "Document" => node.Type() == DOMNodeType::kDocument,
+        // html_document.idl / xml_document.idl: the Document's class
+        // (`DocumentInterfaceName`).
+        "HTMLDocument" | "XMLDocument" => {
+            node.Type() == DOMNodeType::kDocument && DocumentInterfaceName(document, index) == interface
+        }
         // core/svg: every SVG-namespace element is an SVGElement; the
         // other element interfaces by the class SVGElementFactory creates
         // for its tag (svg_tag_names.json5) and their inheritance.
@@ -241,6 +246,18 @@ fn DispatchRange_(
     crate::idl::DispatchRange(binding, operation, member, arguments)
 }
 
+/// The class of the Document node `index` (DocumentInit::CreateDocument:
+/// an HTML document is an HTMLDocument, an XML or SVG one an XMLDocument;
+/// Document::Create, `new Document()`, the plain Document).
+fn DocumentInterfaceName(document: &Document, index: usize) -> &'static str {
+    use dom::persistent_document::DOMDocumentType;
+    match document.CreatedDocumentType(index) {
+        Some(DOMDocumentType::kHTML) => "HTMLDocument",
+        Some(DOMDocumentType::kXML | DOMDocumentType::kSVG) => "XMLDocument",
+        None => "Document",
+    }
+}
+
 /// The wrapper interface of node `index` (Blink: the WrapperTypeInfo of
 /// the node's C++ class selects its per-context prototype,
 /// v8_per_context_data.cc:96-140): its node type's interface, an SVG or
@@ -254,7 +271,7 @@ pub fn WrapperInterfaceName(
 ) -> &'static str {
     let node = document.Node(index);
     match node.Type() {
-        DOMNodeType::kDocument => "Document",
+        DOMNodeType::kDocument => DocumentInterfaceName(document, index),
         DOMNodeType::kElement => match node.Namespace() {
             DOMNamespace::kHTML => html_interface(node.Name()),
             DOMNamespace::kSVG => crate::svg_element::SVGInterfaceName(node.Name()),

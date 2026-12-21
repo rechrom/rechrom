@@ -521,6 +521,23 @@ impl DOMJavaScriptBindings {
         {
             return Some(continuation);
         }
+        // The generated members of the Window's supplements (webapi_window
+        // `window_supplements`: VisualViewport, ScreenOrientation,
+        // NetworkInformation, UserActivation), with the Page facts each
+        // reads taken now.
+        let supplement = webapi_window::window_supplements::ReadSupplementCall(
+            &*self.window_store,
+            call,
+            &|value| self.LocalHostObject(value),
+        );
+        if let Some(supplement) = supplement {
+            let facts = self.SupplementFacts(supplement.supplement);
+            return Some(webapi_window::window_supplements::PrepareSupplementMember(
+                &self.window_store,
+                supplement,
+                facts,
+            ));
+        }
         // TreeWalker / NodeIterator traversals run the NodeFilter.
         if let Some(continuation) = self.PrepareTraversalMember(call) {
             return Some(continuation);

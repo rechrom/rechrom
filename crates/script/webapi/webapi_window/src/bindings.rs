@@ -23,14 +23,22 @@ use interaction::navigation::History;
 use interaction::script::ScriptInvocation;
 use crate::navigator::{EmptyPluginArray, NavigatorBinding, ScreenBinding};
 use crate::window_objects::{
-    CLIPBOARD, CRYPTO, LOCATION, MIME_TYPES, NAVIGATOR, NAVIGATOR_UA_DATA,
-    PERFORMANCE_NAVIGATION, PERFORMANCE_TIMING, PLUGINS, SCREEN,
+    BAR_PROPS, CLIPBOARD, CRYPTO, EXTERNAL, LOCATION, LOCATIONBAR, MENUBAR, MIME_TYPES, NAVIGATOR,
+    NAVIGATOR_UA_DATA, PERFORMANCE_NAVIGATION, PERFORMANCE_TIMING, PERSONALBAR, PLUGINS, SCREEN,
+    SCROLLBARS, STATUSBAR, TOOLBAR,
 };
 
 pub use crate::idl::{BOOTSTRAP_SOURCE, INTERFACES};
 
 /// The Window-owned objects that are receivers of generated interfaces.
-pub const GENERATED_RECEIVERS: [HostObjectId; 10] = [
+pub const GENERATED_RECEIVERS: [HostObjectId; 17] = [
+    LOCATIONBAR,
+    MENUBAR,
+    PERSONALBAR,
+    SCROLLBARS,
+    STATUSBAR,
+    TOOLBAR,
+    EXTERNAL,
     LOCATION,
     NAVIGATOR,
     NAVIGATOR_UA_DATA,
@@ -56,6 +64,8 @@ pub fn InterfaceOf(receiver: HostObjectId) -> Option<&'static str> {
         CRYPTO => "Crypto",
         PERFORMANCE_TIMING => "PerformanceTiming",
         PERFORMANCE_NAVIGATION => "PerformanceNavigation",
+        id if BAR_PROPS.contains(&id) => "BarProp",
+        EXTERNAL => "External",
         _ => return None,
     })
 }
@@ -192,6 +202,19 @@ pub fn Dispatch(
                 navigation_type: objects.navigation_type,
                 redirect_count: objects.redirect_count,
             },
+            operation,
+            member,
+            arguments,
+        )),
+        // LocalDOMWindow's BarProps and External (bar_prop).
+        id if BAR_PROPS.contains(&id) => done(idl::DispatchBarProp(
+            &mut crate::bar_prop::BarPropBinding { is_popup: false },
+            operation,
+            member,
+            arguments,
+        )),
+        EXTERNAL => done(idl::DispatchExternal(
+            &mut crate::bar_prop::ExternalBinding,
             operation,
             member,
             arguments,
@@ -386,6 +409,30 @@ impl crate::idl::WindowImpl for WindowGlobalBinding<'_, '_> {
     }
     fn devicePixelRatio(&self) -> IDLResult<f64> {
         Ok(self.viewport.scale)
+    }
+    // LocalDOMWindow::locationbar ... toolbar (local_dom_window.cc): the
+    // Window's BarProp of each, created once ([Replaceable]; `bar_prop`).
+    fn locationbar(&self) -> IDLResult<javascript::javascript_runtime::HostObjectRef> {
+        Ok(javascript::javascript_runtime::HostObjectRef { id: LOCATIONBAR })
+    }
+    fn menubar(&self) -> IDLResult<javascript::javascript_runtime::HostObjectRef> {
+        Ok(javascript::javascript_runtime::HostObjectRef { id: MENUBAR })
+    }
+    fn personalbar(&self) -> IDLResult<javascript::javascript_runtime::HostObjectRef> {
+        Ok(javascript::javascript_runtime::HostObjectRef { id: PERSONALBAR })
+    }
+    fn scrollbars(&self) -> IDLResult<javascript::javascript_runtime::HostObjectRef> {
+        Ok(javascript::javascript_runtime::HostObjectRef { id: SCROLLBARS })
+    }
+    fn statusbar(&self) -> IDLResult<javascript::javascript_runtime::HostObjectRef> {
+        Ok(javascript::javascript_runtime::HostObjectRef { id: STATUSBAR })
+    }
+    fn toolbar(&self) -> IDLResult<javascript::javascript_runtime::HostObjectRef> {
+        Ok(javascript::javascript_runtime::HostObjectRef { id: TOOLBAR })
+    }
+    // LocalDOMWindow::external ([SameObject]): the Window's External.
+    fn external(&self) -> IDLResult<javascript::javascript_runtime::HostObjectRef> {
+        Ok(javascript::javascript_runtime::HostObjectRef { id: EXTERNAL })
     }
     // The scroll offsets read through the scroll door (`DispatchWindow`),
     // which the `&self` getters cannot call.

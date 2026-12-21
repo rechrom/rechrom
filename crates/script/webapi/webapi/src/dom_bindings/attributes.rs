@@ -251,11 +251,15 @@ impl DOMJavaScriptBindings {
         }
         // NodeList / HTMLCollection / HTMLOptionsCollection (generated, host
         // members): a live collection of the facade's table.
-        if matches!(interface, "NodeList" | "HTMLCollection" | "HTMLOptionsCollection") {
+        if matches!(
+            interface,
+            "NodeList" | "HTMLCollection" | "HTMLOptionsCollection" | "HTMLFormControlsCollection"
+        ) {
             return self.collections.borrow().get(&receiver).is_some_and(|collection| {
                 let name = CollectionInterfaceName(&collection.kind);
                 name == interface
-                    || (interface == "HTMLCollection" && name == "HTMLOptionsCollection")
+                    || (interface == "HTMLCollection"
+                        && matches!(name, "HTMLOptionsCollection" | "HTMLFormControlsCollection"))
             });
         }
         // TreeWalker, NodeIterator, MutationObserver, MutationRecord,
@@ -318,6 +322,10 @@ impl DOMJavaScriptBindings {
         // The Window's MediaQueryLists (webapi_window media_query_list.idl).
         if interface == "MediaQueryList" {
             return self.MediaQueryListImplements(receiver);
+        }
+        // The Window's supplements (webapi_window `window_supplements`).
+        if let Some(implements) = self.SupplementImplements(receiver, interface) {
+            return implements;
         }
         if let Some(implements) = self.CSSImplements(receiver, interface) {
             return implements;

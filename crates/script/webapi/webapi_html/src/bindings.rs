@@ -485,6 +485,16 @@ pub fn Implements(interface: &str, document: &Document, index: usize) -> bool {
         "HTMLTitleElement" => node.IsHTMLElement("title"),
         "HTMLTrackElement" => node.IsHTMLElement("track"),
         "HTMLUListElement" => node.IsHTMLElement("ul"),
+        "HTMLDirectoryElement" => node.IsHTMLElement("dir"),
+        "HTMLFrameElement" => node.IsHTMLElement("frame"),
+        "HTMLFrameSetElement" => node.IsHTMLElement("frameset"),
+        "HTMLMarqueeElement" => node.IsHTMLElement("marquee"),
+        "HTMLSelectedContentElement" => node.IsHTMLElement("selectedcontent"),
+        "HTMLUnknownElement" => {
+            node.Type() == DOMNodeType::kElement
+                && node.Namespace() == DOMNamespace::kHTML
+                && InterfaceName(node.Name()) == "HTMLUnknownElement"
+        }
         _ => false,
     }
 }
@@ -578,6 +588,10 @@ pub fn Dispatch(
         "HTMLTitleElement" => idl::DispatchHTMLTitleElement(b, operation, member, arguments)?,
         "HTMLTrackElement" => idl::DispatchHTMLTrackElement(b, operation, member, arguments)?,
         "HTMLUListElement" => idl::DispatchHTMLUListElement(b, operation, member, arguments)?,
+        "HTMLDirectoryElement" => idl::DispatchHTMLDirectoryElement(b, operation, member, arguments)?,
+        "HTMLFrameElement" => idl::DispatchHTMLFrameElement(b, operation, member, arguments)?,
+        "HTMLFrameSetElement" => idl::DispatchHTMLFrameSetElement(b, operation, member, arguments)?,
+        "HTMLMarqueeElement" => idl::DispatchHTMLMarqueeElement(b, operation, member, arguments)?,
         _ => return None,
     };
     binding.Finish(result)
@@ -604,6 +618,12 @@ pub fn ConstructFactory(
             arguments,
         )?,
         "Audio" => idl::DispatchHTMLAudioElement(
+            &mut binding,
+            IDLOperation::Construct,
+            function,
+            arguments,
+        )?,
+        "Option" => idl::DispatchHTMLOptionElement(
             &mut binding,
             IDLOperation::Construct,
             function,
@@ -712,6 +732,25 @@ pub fn InterfaceName(name: &str) -> &'static str {
         "title" => "HTMLTitleElement",
         "track" => "HTMLTrackElement",
         "ul" => "HTMLUListElement",
-        _ => "HTMLElement",
+        "dir" => "HTMLDirectoryElement",
+        "frame" => "HTMLFrameElement",
+        "frameset" => "HTMLFrameSetElement",
+        "marquee" => "HTMLMarqueeElement",
+        "selectedcontent" => "HTMLSelectedContentElement",
+        // The tags whose interfaceName (or JSInterfaceName) is HTMLElement.
+        "abbr" | "acronym" | "address" | "article" | "aside" | "b" | "basefont" | "bdi"
+        | "bdo" | "big" | "center" | "cite" | "code" | "dd" | "dfn" | "dt" | "em"
+        | "figcaption" | "figure" | "footer" | "header" | "hgroup" | "i" | "kbd" | "layer"
+        | "main" | "mark" | "nav" | "nobr" | "noembed" | "noframes" | "nolayer"
+        | "noscript" | "plaintext" | "rb" | "rp" | "rt" | "rtc" | "ruby" | "s" | "samp"
+        | "search" | "section" | "small" | "strike" | "strong" | "sub" | "summary" | "sup"
+        | "tt" | "u" | "var" | "wbr" => "HTMLElement",
+        // HTMLElementFactory::Create's fallback (html_tag_names.json5
+        // `fallbackInterfaceName`): a valid custom element name creates an
+        // HTMLElement (CustomElement::ShouldCreateCustomElement), any other
+        // unlisted name an HTMLUnknownElement (applet, bgsound, command,
+        // image and keygen are listed as HTMLUnknownElement themselves).
+        name if dom::custom_elements::IsValidCustomElementName(name) => "HTMLElement",
+        _ => "HTMLUnknownElement",
     }
 }
