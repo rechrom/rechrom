@@ -53,6 +53,14 @@ pub(crate) struct DocumentPaintTiming {
     stopped_by_scroll: Cell<bool>,
     /// TextElementTiming's and ImageElementTiming's reported elements.
     element_timing_reported: RefCell<HashSet<u64>>,
+    /// LayoutShiftTracker's `pointerdown_pending_data_` score deltas
+    /// (score_delta, weighted_score_delta), buffered while a pointer is down
+    /// (layout_shift_tracker.cc:572-578).
+    layout_shift_pointerdown_pending: Cell<(f64, f64)>,
+    /// LayoutShiftTracker's `score_` and `weighted_score_`: the cumulative
+    /// scores of the shifts without recent input.
+    layout_shift_score: Cell<f64>,
+    layout_shift_weighted_score: Cell<f64>,
 }
 
 impl DocumentPaintTiming {
@@ -390,29 +398,86 @@ impl Page {
 }
 
 impl FrameDocument {
-    /// LayoutShiftTracker::ReportShift / SubmitPerformanceEntry
-    /// (layout_shift_tracker.cc:634-706) for the main frame's PrePaint
-    /// shift `score`: the frame's input facts (HasRecentInput,
-    /// LastInputTimestamp) from its Interaction, the attributions whose node
-    /// is exposable, at Performance::now() (start_time, read by the caller
-    /// from the Page's compositor clock). Blink: LocalFrameView owns its
-    /// LayoutShiftTracker.
-    pub(super) fn ReportLayoutShift(
+    /// The end of LayoutShiftTracker::NotifyPrePaintFinishedInternal
+    /// (layout_shift_tracker.cc:572-578) for one walk's shift of this
+    /// frame: while a pointer or a mouse button is down the score deltas
+    /// are buffered (pointerdown_pending_data_) until the input half
+    /// releases them ([`Self::ReportBufferedLayoutShift`]); otherwise the
+    /// shift is reported.
+    pub(super) fn NotifyLayoutShift(
         &self,
         start_time: interaction::events::TimeTicks,
         score: f64,
+        weighted_score: f64,
+        sources: Vec<ReportedLayoutShiftSource>,
+    ) {
+        let buffering = self
+            .Interaction()
+            .and_then(|interaction| interaction.Query().LayoutShiftInput())
+            .is_some_and(|input| input.is_buffering_pointerdown);
+        if buffering {
+            let timing = &self.paint_timing;
+            let (pending, weighted) = timing.layout_shift_pointerdown_pending.get();
+            timing
+                .layout_shift_pointerdown_pending
+                .set((pending + score, weighted + weighted_score));
+            return;
+        }
+        self.ReportLayoutShift(start_time, score, weighted_score, sources);
+    }
+
+    /// LayoutShiftTracker::NotifyInput's release of the pointerdown buffer
+    /// (layout_shift_tracker.cc:752-758): a positive buffered score is
+    /// reported, after the releasing input updated the exclusion state.
+    pub(super) fn ReportBufferedLayoutShift(&self, start_time: interaction::events::TimeTicks) {
+        let (score, weighted_score) = self.paint_timing.layout_shift_pointerdown_pending.take();
+        if score > 0.0 {
+            self.ReportLayoutShift(start_time, score, weighted_score, Vec::new());
+        }
+    }
+
+    /// LayoutShiftTracker::ReportShift / SubmitPerformanceEntry
+    /// (layout_shift_tracker.cc:634-706) for this frame's PrePaint shift
+    /// `score`: the frame's input facts (HasRecentInput, LastInputTimestamp)
+    /// from its Interaction, the cumulative scores, the attributions whose
+    /// node is exposable, at Performance::now() (start_time, read by the
+    /// caller from the Page's compositor clock). Blink: LocalFrameView owns
+    /// its LayoutShiftTracker.
+    fn ReportLayoutShift(
+        &self,
+        start_time: interaction::events::TimeTicks,
+        score: f64,
+        weighted_score: f64,
         sources: Vec<ReportedLayoutShiftSource>,
     ) {
         if score <= 0.0 {
             return;
         }
         let main = self;
-        let Some(window) = main.Window() else {
-            return;
-        };
         let input = main
             .Interaction()
             .and_then(|interaction| interaction.Query().LayoutShiftInput());
+        let had_recent_input = input.is_some_and(|input| input.has_recent_input);
+        let timing = &main.paint_timing;
+        if !had_recent_input {
+            timing.layout_shift_score.set(timing.layout_shift_score.get() + score);
+            if weighted_score > 0.0 {
+                timing
+                    .layout_shift_weighted_score
+                    .set(timing.layout_shift_weighted_score.get() + weighted_score);
+            }
+        }
+        // TRACE_EVENT_INSTANT("loading", "LayoutShift", PerFrameTraceData).
+        if browser_tracing::enabled() {
+            let mut trace = browser_tracing::span("loading", "LayoutShift");
+            trace.set("score", score);
+            trace.set("weighted_score_delta", weighted_score);
+            trace.set("cumulative_score", timing.layout_shift_score.get());
+            trace.set("had_recent_input", f64::from(u8::from(had_recent_input)));
+        }
+        let Some(window) = main.Window() else {
+            return;
+        };
         let sources = {
             let owner = main.document.borrow();
             let document = owner.GetDocument();
@@ -431,7 +496,7 @@ impl FrameDocument {
         window.web_api.ReportPerformanceTimelineEntry(PerformanceTimelineReport::LayoutShift {
             start_time,
             value: score,
-            had_recent_input: input.is_some_and(|input| input.has_recent_input),
+            had_recent_input,
             last_input_time: input
                 .and_then(|input| input.most_recent_input_timestamp)
                 .unwrap_or_else(interaction::events::TimeTicks::new),

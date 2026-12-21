@@ -5,8 +5,10 @@
 // Source: third_party/blink/renderer/core/layout/layout_shift_tracker.h:237-268
 // Source: third_party/blink/renderer/core/layout/layout_shift_tracker.cc:47,708-837,900-909
 //! The retained input-notification portion of LocalFrameView's tracker.
-//! Layout-shift geometry, scoring and PerformanceEntry publication remain with
-//! the unimplemented prepaint observer; no shift values are synthesized here.
+//! Layout-shift geometry and scoring are PrePaint's (prepaint
+//! layout_shift_tracker); the frame's Page owner buffers the scores while a
+//! pointer is down and publishes the PerformanceEntry. No shift values are
+//! synthesized here.
 //! Its kInternalDefault timer posts on the frame's FrameScheduler
 //! (LocalFrame::GetTaskRunner, layout_shift_tracker.cc:47 timer_); the
 //! scheduler holds only the handle and the due task comes back as
@@ -94,7 +96,11 @@ impl LayoutShiftInputTracker {
 
     // Source: layout_shift_tracker.cc:708-763. Preserve release-before-exclusion
     // and reset-before-increment order, including unmatched up notifications.
-    pub fn NotifyInput(&self, event: &dyn WebInputEventPayload) {
+    /// Returns whether the input released the pointerdown buffering
+    /// (cc:752-758): the caller reports the buffered score deltas, which the
+    /// geometry half's owner keeps, after this call updated the exclusion
+    /// state.
+    pub fn NotifyInput(&self, event: &dyn WebInputEventPayload) -> bool {
         let kind = event.Event().GetType();
         let mut release_all_mouse_buttons = false;
         if kind == Type::kMouseUp {
@@ -132,9 +138,12 @@ impl LayoutShiftInputTracker {
             }
             self.UpdateInputTimestamps(event.Event().TimeStamp());
         }
-        if stops_pointerdown_buffering || release_all_mouse_buttons || release_all_pointers {
-            // Chromium also reports accumulated prepaint score deltas here.
-            // This input-only owner has no geometry observer or score buffer.
+        let released =
+            stops_pointerdown_buffering || release_all_mouse_buttons || release_all_pointers;
+        if released {
+            // Chromium reports the accumulated prepaint score deltas here;
+            // the score buffer is the geometry half's owner's, which the
+            // caller notifies.
             self.num_pointerdowns.set(0);
             self.num_pressed_mouse_buttons.set(0);
         }
@@ -145,6 +154,7 @@ impl LayoutShiftInputTracker {
             self.num_pressed_mouse_buttons
                 .set(self.num_pressed_mouse_buttons.get() + 1);
         }
+        released
     }
 
     // Source: layout_shift_tracker.cc:765-770. Original event time never moves

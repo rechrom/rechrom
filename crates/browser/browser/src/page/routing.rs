@@ -281,6 +281,12 @@ impl LocalFrame {
                     result.unwrap_or_else(|error| std::panic::panic_any(error))
                 });
             }
+            // LayoutShiftTracker::NotifyInput's release of the pointerdown
+            // buffer: the frame's LocalFrameView reports the buffered shift.
+            O::Effect(E::ReportBufferedLayoutShift) => {
+                let start_time = page.CompositorClock().InputTime(std::time::Instant::now());
+                doc.ReportBufferedLayoutShift(start_time);
+            }
             O::Effect(E::NotifyHistoryUserActivation(now)) => {
                 page.interaction_engine
                     .EventHandling()

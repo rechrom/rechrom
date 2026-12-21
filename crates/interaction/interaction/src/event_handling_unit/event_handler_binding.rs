@@ -73,7 +73,14 @@ impl PageEventHandlerSource {
     /// SetCurrentInteractionEventQueuedTimestamp).
     pub(crate) fn NotifyInput(&self, event: &dyn WebInputEventPayload) {
         if let Some(tracker) = self.interaction.units.event_handling.LayoutShiftTracker() {
-            tracker.NotifyInput(event);
+            if tracker.NotifyInput(event) {
+                // LayoutShiftTracker::NotifyInput reports the score deltas
+                // buffered while the pointer was down
+                // (layout_shift_tracker.cc:752-758); the frame owns them.
+                (self.interaction.units.emit)(crate::interaction_contract::InteractionOutput::Effect(
+                    crate::interaction_contract::InteractionEffect::ReportBufferedLayoutShift,
+                ));
+            }
         }
         let performance = self.interaction.units.event_dispatch.event_timing.borrow().clone();
         if let Some(performance) = performance {

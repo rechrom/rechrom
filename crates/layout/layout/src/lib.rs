@@ -332,6 +332,13 @@ pub mod object {
     // (core/paint/paint_property_tree_builder.cc UpdateOffset,
     // core/layout/transform_utils.h ComputeReferenceBox). Read by prepaint.
     pub use layout_base::internal::transform_utils::ComputeReferenceBoxForLayoutBox;
+    // PaintInvalidator::UpdateLayoutShiftTracking reads `To<LayoutText>`
+    // (LogicalStartingPointAndHeight, Previous/SetPreviousLogicalStartingPoint)
+    // and `DynamicTo<LayoutBlockFlow>` (IsFragmentationContextRoot,
+    // ChildrenInline) of the visited object (core/paint/
+    // paint_invalidator.cc:77-205). Read by prepaint.
+    pub use layout_base::internal::layout_block_flow::LayoutBlockFlow;
+    pub use layout_base::internal::layout_text::LayoutText;
     // EventHandler reads the hit layer's PaintLayerScrollableArea for the
     // resize control (core/input/event_handler.cc:540-542, 978-979). Read by
     // interaction_event_handling.

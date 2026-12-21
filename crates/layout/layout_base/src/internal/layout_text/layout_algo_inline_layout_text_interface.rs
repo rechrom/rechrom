@@ -636,6 +636,54 @@ impl LayoutText {
             PhysicalOffset::default()
         }
     }
+    /// Source: core/layout/layout_text.cc LayoutText::
+    /// LogicalStartingPointAndHeight: the logical offset of the text's first
+    /// fragment item in its container fragment and the logical height from
+    /// it to the end of its last item, for LayoutShiftTracker::
+    /// NotifyTextPrePaint. `None` keeps Blink's untouched out-parameters
+    /// (no inline formatting context or no item).
+    pub fn LogicalStartingPointAndHeight(&self) -> Option<(LogicalOffset, LayoutUnit)> {
+        self.CheckIsNotDestroyed();
+        if !self.IsInLayoutNGInlineFormattingContext() {
+            return None;
+        }
+        let mut cursor = crate::inline_cursor::InlineCursor::default();
+        cursor.MoveToLayoutObject(self);
+        if !cursor.IsNotNull() {
+            return None;
+        }
+        let physical_offset = cursor.Current().OffsetInContainerFragment();
+        let writing_direction = self.StyleRef().GetWritingDirection();
+        if writing_direction.IsHorizontalLtr() {
+            cursor.MoveToLastForSameLayoutObject();
+            let logical_height =
+                cursor.Current().RectInContainerFragment().Bottom() - physical_offset.top;
+            return Some((
+                LogicalOffset::new(physical_offset.left, physical_offset.top),
+                logical_height,
+            ));
+        }
+        let containing_block = self.ContainingBlock();
+        let outer_size = if containing_block.is_null() {
+            foundation::PhysicalSize::default()
+        } else {
+            unsafe { &*containing_block }.StitchedSize()
+        };
+        let converter =
+            layout_geometry::geometry::writing_mode_converter::WritingModeConverter::new(
+                writing_direction,
+                outer_size,
+            );
+        let logical_starting_point =
+            converter.ToLogicalOffset(physical_offset, cursor.Current().Size());
+        cursor.MoveToLastForSameLayoutObject();
+        let last_physical_rect = cursor.Current().RectInContainerFragment();
+        let logical_ending_point = converter.ToLogicalRect(last_physical_rect).EndOffset();
+        Some((
+            logical_starting_point,
+            logical_ending_point.block_offset - logical_starting_point.block_offset,
+        ))
+    }
     pub fn SetTextIfNeeded(&mut self, text: String) {
         unsafe { LayoutTextSetTextIfNeeded(self, text) }
     }

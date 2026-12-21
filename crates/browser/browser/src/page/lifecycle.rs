@@ -1030,6 +1030,12 @@ impl PageState {
             &child_outputs,
             &child_documents,
         );
+        // Each child LocalFrameView by its owner's DisplayItemClient, which
+        // names the frame of its LayoutShiftTracker's reports.
+        let child_owner_clients: Vec<u64> = views
+            .iter()
+            .map(|view| view.owner.paint.DisplayItemClientId())
+            .collect();
         // Borrowed after the visual viewport, which may write the Document.
         let dom = main.document.borrow();
         let document = records.then(|| dom.GetDocument().CanvasDocumentIdentity());
@@ -1045,9 +1051,20 @@ impl PageState {
             until,
         );
         drop(dom);
-        // LayoutShiftTracker::NotifyPrePaintFinished's shift of this update's
-        // PrePaint (ReportShift), for the frame's Window.
-        if let Some(shift) = result.layout_shift.take() {
+        // Each LocalFrameView's LayoutShiftTracker::NotifyPrePaintFinished
+        // shift of this update's PrePaint walks (ReportShift, or the
+        // pointerdown buffer), for that frame's Window, one entry per walk.
+        for shift in std::mem::take(&mut result.layout_shift) {
+            let document = match shift.frame {
+                None => Some(&main),
+                Some(owner) => child_owner_clients
+                    .iter()
+                    .position(|client| *client == owner)
+                    .map(|index| &child_paint[index].runtime),
+            };
+            let Some(document) = document else {
+                continue;
+            };
             let rect = |rect: &paint::artifact::PaintRect| webapi::realm_global::ReportedRect {
                 x: rect.x,
                 y: rect.y,
@@ -1064,7 +1081,7 @@ impl PageState {
                 })
                 .collect();
             let start_time = self.CompositorClock().InputTime(std::time::Instant::now());
-            main.ReportLayoutShift(start_time, shift.score, sources);
+            document.NotifyLayoutShift(start_time, shift.score, shift.weighted_score, sources);
         }
         result
     }
