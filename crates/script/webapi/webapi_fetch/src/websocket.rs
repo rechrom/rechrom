@@ -576,12 +576,6 @@ impl WebSocketBinding<'_> {
         NativeFromValue::<DOMWebSocket>(self.store, &HostValue::Object(HostObjectRef { id: self.receiver }))
             .ok_or_else(Illegal)
     }
-    fn Event(&self) -> IDLResult<Rc<RefCell<CloseEvent>>> {
-        self.store
-            .BoundEvent(self.receiver)
-            .and_then(|event| event.Typed::<CloseEvent>())
-            .ok_or_else(Illegal)
-    }
 }
 
 // cpp: third_party/blink/renderer/modules/websockets/dom_websocket.cc

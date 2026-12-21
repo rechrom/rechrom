@@ -198,7 +198,7 @@ impl WorkerNetworkChannels {
             .clients
             .borrow()
             .get(&id)
-            .is_some_and(|client| !client.HasPendingActivity());
+            .is_some_and(|client| !NetworkChannelClient::HasPendingActivity(client.as_ref()));
         if finished {
             self.clients.borrow_mut().remove(&id);
         }

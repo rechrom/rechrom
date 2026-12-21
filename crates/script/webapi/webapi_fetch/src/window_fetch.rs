@@ -1476,7 +1476,8 @@ pub trait WindowFetch: WindowFetchStore + Sized {
         let Some(id) = self.WrapperId(client.ScriptIdentity()) else {
             return;
         };
-        let pending = client.HasPendingActivity() && !self.IsContextDestroyed();
+        let pending = NetworkChannelClient::HasPendingActivity(client.as_ref())
+            && !self.IsContextDestroyed();
         let changed = if pending {
             self.FetchState().network_channels_pending.borrow_mut().insert(id)
         } else {
