@@ -110,18 +110,31 @@ pub enum LoaderClient {
     /// A Navigator.sendBeacon keepalive POST (`beacon`, PingLoader::
     /// SendBeacon): nobody waits for its completion.
     Beacon,
+    /// A long-lived network client (WebSocket, EventSource) whose network
+    /// messages and timer run as networking tasks
+    /// (`network_channels::NetworkChannelClient::RunTask`).
+    Channel(Weak<dyn crate::network_channels::NetworkChannelClient>),
 }
 
 impl LoaderClient {
     /// The client kind as a trace field: 0 XMLHttpRequest, 1 fetch(), 2
-    /// beacon.
+    /// beacon, 3 a network channel.
     pub fn TraceKind(&self) -> f64 {
         match self {
             Self::XMLHttpRequest(_) => 0.0,
             Self::Fetch => 1.0,
             Self::Beacon => 2.0,
+            Self::Channel(_) => 3.0,
         }
     }
+}
+
+/// One network channel of the Window (`LoaderClient::Channel`): its client
+/// and its one-shot timer.
+struct NetworkChannel {
+    id: u64,
+    client: Weak<dyn crate::network_channels::NetworkChannelClient>,
+    deadline: Option<Instant>,
 }
 
 /// One asynchronous request of a native client: XMLHttpRequest's
@@ -157,6 +170,9 @@ pub enum NativeResult {
     Finished(XMLHttpResponseData),
     Failed(String),
     TimedOut,
+    /// A networking task of a `LoaderClient::Channel` (a posted network
+    /// message or its timer).
+    ChannelTask,
 }
 
 /// The Window's request loader over the embedding's transport door.
@@ -164,6 +180,8 @@ pub struct XMLHttpRequestLoader {
     transport: Box<dyn XMLHttpRequestTransport>,
     next_request: u64,
     native_jobs: Vec<NativeJob>,
+    /// The Window's network channels (WebSocket, EventSource).
+    channels: Vec<NetworkChannel>,
     /// The networking task source's incoming queue.
     posted: Arc<PostedNetworkTasks>,
     /// The document thread's wake each transport wake also calls.
@@ -177,6 +195,7 @@ impl XMLHttpRequestLoader {
             transport,
             next_request: 1,
             native_jobs: Vec::new(),
+            channels: Vec::new(),
             posted: Arc::default(),
             document_wake: Rc::default(),
             trace_id: NEXT_LOADER_TRACE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
@@ -245,6 +264,7 @@ impl XMLHttpRequestLoader {
             ],
         );
         self.native_jobs.clear();
+        self.channels.clear();
         // The stopped requests' posted tasks are dropped with them.
         while self.posted.Pop().is_some() {}
     }
@@ -397,7 +417,71 @@ impl XMLHttpRequestLoader {
             .iter()
             .filter(|job| job.response.is_none() && job.error.is_empty())
             .filter_map(|job| job.timeout.map(|timeout| job.started + timeout))
+            .chain(self.channels.iter().filter_map(|channel| channel.deadline))
             .min()
+    }
+
+    // ---- network channels (WebSocket, EventSource) ----
+
+    /// A new network channel of `client`: its id and the wake that posts
+    /// its networking task (called on the network thread).
+    pub fn RegisterChannel(
+        &mut self,
+        client: Weak<dyn crate::network_channels::NetworkChannelClient>,
+    ) -> (u64, URLWakeCallback) {
+        let id = self.AllocateRequestId();
+        self.channels.push(NetworkChannel {
+            id,
+            client,
+            deadline: None,
+        });
+        (id, self.PostTaskCallback(id))
+    }
+    /// The channel ends; its later posts are ignored.
+    pub fn UnregisterChannel(&mut self, id: u64) {
+        self.channels.retain(|channel| channel.id != id);
+    }
+    /// Post one networking task of channel `id` (from the document thread).
+    pub fn PostChannelTask(&self, id: u64) {
+        if self.channels.iter().any(|channel| channel.id == id) {
+            self.posted.Post(id);
+        }
+    }
+    /// The channel's one-shot timer (EventSource's connect timer).
+    pub fn SetChannelDeadline(&mut self, id: u64, deadline: Option<Instant>) {
+        if let Some(channel) = self.channels.iter_mut().find(|channel| channel.id == id) {
+            channel.deadline = deadline;
+        }
+    }
+    /// NetworkContext::CreateWebSocket through this Window's transport.
+    pub fn StartWebSocket(
+        &mut self,
+        request: loader::network::websocket::WebSocketRequest,
+    ) -> std::io::Result<loader::network::websocket::WebSocketChannel> {
+        self.transport.StartWebSocket(request)
+    }
+    /// A streamed load through this Window's transport.
+    pub fn StartStream(
+        &mut self,
+        request: &XMLHttpRequestData,
+    ) -> std::io::Result<Box<dyn loader::fetch::xhr_transport::XMLHttpStreamOperation>> {
+        self.transport.StartStream(request)
+    }
+    /// The live clients of the Window's channels (context teardown).
+    pub fn ChannelClients(&self) -> Vec<Rc<dyn crate::network_channels::NetworkChannelClient>> {
+        self.channels
+            .iter()
+            .filter_map(|channel| channel.client.upgrade())
+            .collect()
+    }
+    fn ChannelCompletion(&self, index: usize) -> NativeCompletion {
+        NativeCompletion {
+            window: self.trace_id,
+            client: LoaderClient::Channel(self.channels[index].client.clone()),
+            id: self.channels[index].id,
+            started: Instant::now(),
+            result: NativeResult::ChannelTask,
+        }
     }
     /// The Window's networking task: take the next completion its transports
     /// posted, in posting order (ResourceLoader::DidFinishLoading / DidFail
@@ -408,6 +492,11 @@ impl XMLHttpRequestLoader {
     /// in flight until its transport posts again.
     pub fn TakeCompletedNative(&mut self) -> Option<NativeCompletion> {
         while let Some(id) = self.posted.Pop() {
+            // A network channel's task (its network message or a posted
+            // step).
+            if let Some(index) = self.channels.iter().position(|channel| channel.id == id) {
+                return Some(self.ChannelCompletion(index));
+            }
             // A cancelled or already delivered request ignores its post.
             let Some(index) = self.native_jobs.iter().position(|job| job.id == id) else {
                 browser_tracing::instant(
@@ -445,6 +534,15 @@ impl XMLHttpRequestLoader {
             return Some(self.TakeJob(index, result));
         }
         let now = Instant::now();
+        // A network channel's timer fired.
+        if let Some(index) = self
+            .channels
+            .iter()
+            .position(|channel| channel.deadline.is_some_and(|deadline| now >= deadline))
+        {
+            self.channels[index].deadline = None;
+            return Some(self.ChannelCompletion(index));
+        }
         let index = self.native_jobs.iter().position(|job| {
             job.response.is_none()
                 && job.error.is_empty()
@@ -461,6 +559,7 @@ impl XMLHttpRequestLoader {
                 NativeResult::Finished(response) => (0.0, response.status as f64),
                 NativeResult::Failed(_) => (1.0, 0.0),
                 NativeResult::TimedOut => (2.0, 0.0),
+                NativeResult::ChannelTask => (3.0, 0.0),
             };
             browser_tracing::instant(
                 "fetch",
@@ -508,5 +607,37 @@ impl crate::doors::XMLHttpRequestLoaderHost for std::cell::RefCell<XMLHttpReques
     }
     fn LoadSynchronously(&self, request: XMLHttpRequestData) -> Result<XMLHttpResponseData, String> {
         self.borrow_mut().LoadSynchronously(&request)
+    }
+}
+
+/// The Window's loader as its network channels' networking task source and
+/// network context; each call borrows it only for the loader operation.
+impl crate::network_channels::NetworkChannelHost for std::cell::RefCell<XMLHttpRequestLoader> {
+    fn RegisterChannel(
+        &self,
+        client: Weak<dyn crate::network_channels::NetworkChannelClient>,
+    ) -> (u64, URLWakeCallback) {
+        self.borrow_mut().RegisterChannel(client)
+    }
+    fn UnregisterChannel(&self, id: u64) {
+        self.borrow_mut().UnregisterChannel(id);
+    }
+    fn PostChannelTask(&self, id: u64) {
+        self.borrow().PostChannelTask(id);
+    }
+    fn SetChannelDeadline(&self, id: u64, deadline: Option<Instant>) {
+        self.borrow_mut().SetChannelDeadline(id, deadline);
+    }
+    fn StartWebSocket(
+        &self,
+        request: loader::network::websocket::WebSocketRequest,
+    ) -> std::io::Result<loader::network::websocket::WebSocketChannel> {
+        self.borrow_mut().StartWebSocket(request)
+    }
+    fn StartStream(
+        &self,
+        request: &XMLHttpRequestData,
+    ) -> std::io::Result<Box<dyn loader::fetch::xhr_transport::XMLHttpStreamOperation>> {
+        self.borrow_mut().StartStream(request)
     }
 }

@@ -2,5 +2,5 @@
 // ResourceFetcher registry. Preserve the original API and Rust type identity.
 pub use crate::{
     SharedXMLHttpRequestTransport, XMLHttpRequestData, XMLHttpRequestOperation, XMLHttpRequestTransport,
-    XMLHttpResponseData,
+    XMLHttpResponseData, XMLHttpStreamEvent, XMLHttpStreamOperation,
 };

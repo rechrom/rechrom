@@ -439,6 +439,32 @@ fn root_certificates(certificate_file: Option<&Path>) -> io::Result<rustls::Root
     Ok(roots)
 }
 
+/// The TLS client configuration of a wss: connection (the network context's
+/// SSLConfig, shared with the HTTP client's roots: webpki roots plus
+/// SSL_CERT_FILE), advertising only HTTP/1.1, over which the WebSocket
+/// opening handshake runs (net/websockets/websocket_stream.cc requests
+/// HTTP/1.1 for a basic handshake). Built once per process.
+pub(crate) fn websocket_tls_config() -> io::Result<Arc<rustls::ClientConfig>> {
+    static CONFIG: OnceLock<Result<Arc<rustls::ClientConfig>, String>> = OnceLock::new();
+    let config = CONFIG.get_or_init(|| {
+        let certificate_file = std::env::var_os("SSL_CERT_FILE");
+        let roots = root_certificates(certificate_file.as_deref().map(Path::new))
+            .map_err(|error| error.to_string())?;
+        let mut config =
+            rustls::ClientConfig::builder_with_provider(Arc::new(rustls_rustcrypto::provider()))
+                .with_safe_default_protocol_versions()
+                .map_err(|error| error.to_string())?
+                .with_root_certificates(roots)
+                .with_no_client_auth();
+        config.alpn_protocols = vec![b"http/1.1".to_vec()];
+        Ok(Arc::new(config))
+    });
+    match config {
+        Ok(config) => Ok(config.clone()),
+        Err(error) => Err(io::Error::other(error.clone())),
+    }
+}
+
 fn build_client(roots: rustls::RootCertStore, timeout: Option<Duration>) -> io::Result<HTTPClient> {
     build_client_with_proxy(roots, timeout, Matcher::from_env())
 }

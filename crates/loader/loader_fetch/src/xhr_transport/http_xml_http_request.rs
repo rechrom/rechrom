@@ -63,8 +63,40 @@ pub fn StartHTTPXMLHttpRequest(
     }))
 }
 
+/// A streamed HTTP load (HTTPRequestTransport::StartStream) as an
+/// XMLHttpStreamOperation.
+struct StreamOperation {
+    stream: Box<dyn loader_network::http_transport::HTTPStreamOperation>,
+}
+
+impl XMLHttpStreamOperation for StreamOperation {
+    fn Poll(&mut self, max_bytes: usize) -> io::Result<Option<XMLHttpStreamEvent>> {
+        use loader_network::http_transport::HTTPStreamEvent;
+        Ok(self.stream.Poll(max_bytes)?.map(|event| match event {
+            HTTPStreamEvent::Response {
+                status,
+                final_url,
+                content_type,
+                ..
+            } => XMLHttpStreamEvent::Response {
+                status,
+                final_url,
+                content_type,
+            },
+            HTTPStreamEvent::Data(bytes) => XMLHttpStreamEvent::Data(bytes),
+            HTTPStreamEvent::Finished => XMLHttpStreamEvent::Finished,
+        }))
+    }
+    fn SetWakeCallback(&mut self, callback: loader_network::URLWakeCallback) {
+        self.stream.SetWakeCallback(callback);
+    }
+}
+
 struct Transport {
     transport: HTTPRequestTransport,
+    /// The network context's options (WebSocket connections share its user
+    /// agent, accept language, cookie store and connect timeout).
+    options: HTTPTransportOptions,
     /// The options' cookie store, shared with every transport built from
     /// the same options.
     cookie_store: Option<std::sync::Arc<loader_network::cookies::CookieMonster>>,
@@ -86,6 +118,20 @@ impl XMLHttpRequestTransport for Transport {
             .clone()
             .map(loader_network::cookies::RestrictedCookieManager::new)
     }
+    fn StartStream(
+        &mut self,
+        request: &XMLHttpRequestData,
+    ) -> io::Result<Box<dyn XMLHttpStreamOperation>> {
+        Ok(Box::new(StreamOperation {
+            stream: self.transport.StartStream(&HTTPRequest(request))?,
+        }))
+    }
+    fn StartWebSocket(
+        &mut self,
+        request: loader_network::websocket::WebSocketRequest,
+    ) -> io::Result<loader_network::websocket::WebSocketChannel> {
+        loader_network::websocket::StartWebSocket(request, &self.options)
+    }
 }
 
 // cpp: xhr_transport/http_xml_http_request.cc:33-38,63-64
@@ -95,6 +141,7 @@ pub fn CreateHTTPXMLHttpRequestTransport(
 ) -> io::Result<Box<dyn XMLHttpRequestTransport>> {
     Ok(Box::new(Transport {
         transport: HTTPRequestTransport::new(defaults.clone())?,
+        options: defaults.clone(),
         cookie_store: defaults.cookie_store.clone(),
     }))
 }
