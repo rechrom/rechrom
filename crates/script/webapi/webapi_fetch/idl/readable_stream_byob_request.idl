@@ -1,0 +1,19 @@
+// Copyright 2023 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+// Rechrom: copied from Chromium third_party/blink/renderer/
+// core/streams/readable_stream_byob_request.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
+// webidl_codegen binding: bound natively by webapi_fetch::streams (routed).
+// Adaptations: `view` is typed `any` (the ArrayBufferView? the request
+// holds, returned as itself, not as copied bytes) and respondWithNewView
+// carries [ViewReference] (its view crosses as itself).
+
+// https://streams.spec.whatwg.org/#rs-byob-request-class-definition
+[
+    Exposed=*
+] interface ReadableStreamBYOBRequest {
+    readonly attribute any view;
+    [CallWith=ScriptState, RaisesException] void respond([EnforceRange] unsigned long long bytesWritten);
+    [CallWith=ScriptState, RaisesException, ViewReference] void respondWithNewView(ArrayBufferView view);
+};

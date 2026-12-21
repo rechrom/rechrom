@@ -56,6 +56,7 @@ pub const CLASSED_INTERFACES: &[&str] = &[
     "ImageData",
     "ReadableStream", "ReadableStreamDefaultController", "ReadableStreamDefaultReader",
     "CountQueuingStrategy", "ByteLengthQueuingStrategy",
+    "ReadableByteStreamController", "ReadableStreamBYOBReader", "ReadableStreamBYOBRequest",
     // modules/indexeddb (webapi_indexeddb).
     "IDBFactory", "IDBRequest", "IDBOpenDBRequest", "IDBDatabase", "IDBTransaction",
     "IDBObjectStore", "IDBIndex", "IDBCursor", "IDBCursorWithValue", "IDBKeyRange",

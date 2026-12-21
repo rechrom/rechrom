@@ -111,6 +111,9 @@ pub struct WindowFetchState {
     pub abort: crate::abort_context::AbortContextState,
     /// The realm's queuing strategy size functions (core/streams).
     pub queuing_strategies: crate::streams::queuing_strategy::QueuingStrategyState,
+    /// The bootstrap's ArrayBuffer steps of the byte streams
+    /// (`__streamsArrayBuffer`, `streams::array_buffer`).
+    pub streams_array_buffers: RefCell<Option<JavaScriptFunction>>,
     /// The Window's dedicated workers (core/workers).
     pub workers: crate::workers::WindowWorkersState,
 }
@@ -524,6 +527,10 @@ pub trait WindowFetch: WindowFetchStore + Sized {
         match name {
             "__jsonParse" => json.0 = Some(callback.clone()),
             "__jsonStringify" => json.1 = Some(callback.clone()),
+            // core/streams' ArrayBuffer steps (`streams::array_buffer`).
+            "__streamsArrayBuffer" => {
+                *self.FetchState().streams_array_buffers.borrow_mut() = Some(callback.clone())
+            }
             _ => {}
         }
     }
@@ -1023,8 +1030,21 @@ pub trait WindowFetch: WindowFetchStore + Sized {
         }
         let mut result = None;
         self.WithScriptInvocation(runtime, &mut |invocation| {
+            let array_buffers = self
+                .FetchState()
+                .streams_array_buffers
+                .borrow()
+                .clone()
+                .map(|function| HostValue::JavaScriptFunction(function));
             result = crate::streams::DispatchStreams(
-                self, invocation, interface, receiver, operation, member, args,
+                self,
+                invocation,
+                array_buffers,
+                interface,
+                receiver,
+                operation,
+                member,
+                args,
             );
         });
         result

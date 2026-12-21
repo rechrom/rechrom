@@ -15,17 +15,23 @@
 //! are author callbacks, read() and cancel() create promises), and
 //! [`queuing_strategy::DispatchQueuingStrategy`] with the call's runtime.
 //!
-//! Not translated: ReadableByteStreamController and ReadableStreamBYOBReader
-//! (a `type: "bytes"` source throws a TypeError; getReader({mode: "byob"})
-//! throws as SetUpBYOBReader does for a default stream), the async
-//! iterator, tee (TeeEngine), pipeTo / pipeThrough (no WritableStream /
+//! The byte streams (readable_byte_stream_controller.cc,
+//! readable_stream_byob_reader.cc, readable_stream_byob_request.cc) run
+//! their ArrayBuffer steps through the realm's `__streamsArrayBuffer`
+//! ([`array_buffer::ArrayBuffers`]).
+//!
+//! Not translated: the async iterator, tee (TeeEngine), pipeTo / pipeThrough (no WritableStream /
 //! TransformStream), transfer, and the [ActiveScriptWrappable] root of a
 //! reader with pending read requests.
 
+pub mod array_buffer;
 mod binding;
 mod miscellaneous_operations;
 pub mod queuing_strategy;
+mod readable_byte_stream_controller;
 mod readable_stream;
+mod readable_stream_byob_reader;
+mod readable_stream_byob_request;
 mod readable_stream_default_controller;
 mod readable_stream_default_reader;
 
@@ -42,17 +48,25 @@ use webapi_bindings::idl::IDLOperation;
 pub fn IsStreams(interface: &str) -> bool {
     matches!(
         interface,
-        "ReadableStream" | "ReadableStreamDefaultController" | "ReadableStreamDefaultReader"
+        "ReadableStream"
+            | "ReadableStreamDefaultController"
+            | "ReadableStreamDefaultReader"
+            | "ReadableByteStreamController"
+            | "ReadableStreamBYOBReader"
+            | "ReadableStreamBYOBRequest"
     )
 }
 
 /// Dispatch `member` of a stream interface on wrapper `receiver` (0 for a
 /// constructor) in the Window's ScriptState invocation `invocation`, then
-/// publish the Trace of the receiver and its stream. `None` when the
-/// interface binds no such member for `operation`.
+/// publish the Trace of the receiver and its stream. `array_buffers` is the
+/// realm's `__streamsArrayBuffer` (the byte streams' ArrayBuffer steps).
+/// `None` when the interface binds no such member for `operation`.
+#[allow(clippy::too_many_arguments)]
 pub fn DispatchStreams(
     store: &dyn FetchBindingsHost,
     invocation: &dyn ScriptInvocation,
+    array_buffers: Option<HostValue>,
     interface: &str,
     receiver: u64,
     operation: IDLOperation,
@@ -64,6 +78,8 @@ pub fn DispatchStreams(
         store,
         invocation,
         receiver,
+        array_buffers: array_buffers
+            .map(|function| array_buffer::ArrayBuffers::new(crate::script_value::value(function))),
     };
     let result = match interface {
         "ReadableStream" => idl::DispatchReadableStream(&mut binding, operation, member, arguments),
@@ -72,6 +88,15 @@ pub fn DispatchStreams(
         }
         "ReadableStreamDefaultReader" => {
             idl::DispatchReadableStreamDefaultReader(&mut binding, operation, member, arguments)
+        }
+        "ReadableByteStreamController" => {
+            idl::DispatchReadableByteStreamController(&mut binding, operation, member, arguments)
+        }
+        "ReadableStreamBYOBReader" => {
+            idl::DispatchReadableStreamBYOBReader(&mut binding, operation, member, arguments)
+        }
+        "ReadableStreamBYOBRequest" => {
+            idl::DispatchReadableStreamBYOBRequest(&mut binding, operation, member, arguments)
         }
         _ => None,
     };
