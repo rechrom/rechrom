@@ -10,3 +10,5 @@ edition = "2021"
 javascript = { path = "../../javascript" }
 # WHATWG URL parsing behind `url_record` (shared by Location, History and URL).
 url = "2.5.8"
+# components/webcrypto (SubtleCrypto's backend), behind web_crypto.
+webcrypto = { path = "../webcrypto" }

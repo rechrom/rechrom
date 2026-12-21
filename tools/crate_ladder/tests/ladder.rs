@@ -95,6 +95,9 @@ const ROOTS: &[(&str, Root)] = &[
     // (crates/script/webapi/indexed_db): the webapi_indexeddb bindings and
     // the embedding that provides the backend name it.
     ("indexed_db", Root::Value),
+    // components/webcrypto (crates/script/webapi/webcrypto): the Web Crypto
+    // backend under SubtleCrypto; the bindings runtime names it.
+    ("webcrypto", Root::Value),
     // cc shared roots (crates/compositor/README.md).
     ("scroll_snap", Root::Value),
     ("scroll_animation", Root::Value),

@@ -6,7 +6,9 @@
 //! members. getRandomValues is a [ViewReference] operation: the caller's
 //! view crosses as itself, and the native reads its type and length and
 //! fills it in place through the realm runtime (crypto.cc:50-74).
-//! `subtle` (SubtleCrypto) is not exposed.
+//! `subtle` (SubtleCrypto, [SecureContext]) is installed by the Window bootstrap
+//! (`webapi_bindings::web_crypto`) over the realm global's `__webcrypto`
+//! native, which the facade runs on the WebCrypto thread.
 
 use javascript::javascript_runtime::{HostResult, HostValue, JavaScriptHostRuntime};
 use webapi_bindings::idl::{DOMString, IDLBufferView, IDLException, IDLOperation, IDLResult};

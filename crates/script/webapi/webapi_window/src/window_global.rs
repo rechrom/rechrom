@@ -64,9 +64,19 @@ pub const WINDOW_GLOBAL_NAMES: &[&str] = &[
     "__performanceNow",
     "__performanceTiming",
     "__performanceNavigation",
+    // SubtleCrypto's native (`WEB_CRYPTO_NATIVE`): the Window bootstrap
+    // captures and removes it.
+    WEB_CRYPTO_NATIVE,
     // The embedder's `window.chrome` (`chrome_object`).
     crate::chrome_object::CHROME_GLOBAL,
 ];
+
+/// SubtleCrypto's native operation on the realm global (Blink modules/crypto
+/// SubtleCrypto -> WebCryptoImpl): the Window bootstrap's SubtleCrypto
+/// (`webapi_bindings::web_crypto`) calls it with the completion callback and
+/// the operation's parameters; the facade's realm global host starts the
+/// operation on the WebCrypto thread and settles it in a Window task.
+pub const WEB_CRYPTO_NATIVE: &str = "__webcrypto";
 
 /// A wrapper of the Window's native wrapper store (the Window store's
 /// Performance, its GPU, the document's Selection), `None` until the
@@ -411,6 +421,11 @@ impl WindowGlobalScope {
                 }
                 return Some(runtime.as_mut().unwrap().Clone(&args[0]));
             }
+        }
+        // SubtleCrypto's native: read as the global's operation (its call
+        // is the facade's prepared continuation).
+        if receiver == 0 && name == WEB_CRYPTO_NATIVE && call.operation == HostOperation::kGet {
+            return Some(method(0, name));
         }
         // UniversalGlobalScope::reportError (universal_global_scope.cc:
         // 112-119): V8ScriptRunner::ReportException in the current context.
@@ -801,7 +816,7 @@ pub fn PerformanceNow(timing: &Rc<WindowPerformanceTiming>) -> Rc<dyn Fn() -> f6
 /// with the same function for every read (the bound Window members are
 /// installed by the generated bootstrap).
 pub fn IsGlobalOperation(name: &str) -> bool {
-    matches!(name, "reportError" | "structuredClone")
+    matches!(name, "reportError" | "structuredClone" | WEB_CRYPTO_NATIVE)
 }
 
 /// window.idl `[Replaceable] readonly attribute Navigator navigator`,

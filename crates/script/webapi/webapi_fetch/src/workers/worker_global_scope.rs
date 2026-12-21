@@ -51,13 +51,14 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use url::{quirks, Url};
 use webapi_bindings::idl::IDLException;
+use webapi_bindings::web_crypto::CryptoOperation;
 use weborigin::security::StorageKey;
 
 /// The worker realm's bootstrap (the [Exposed=Worker] interfaces).
 /// The bootstrap parts evaluated after it in the same script: each is an
 /// IIFE over `__workerInternals` (the shared helpers worker_global_scope.js
 /// publishes), and the last removes that slot.
-pub const BOOTSTRAP_SOURCE: &str = concat!(
+const BOOTSTRAP_PARTS: &str = concat!(
     include_str!("worker_global_scope.js"),
     "\n",
     include_str!("worker_streams.js"),
@@ -66,8 +67,22 @@ pub const BOOTSTRAP_SOURCE: &str = concat!(
     "\n",
     include_str!("worker_network.js"),
     "\n",
-    include_str!("worker_parts_end.js"),
 );
+
+/// The bootstrap: its parts, SubtleCrypto and CryptoKey (modules/crypto,
+/// [Exposed=(Window,Worker)], `webapi_bindings::web_crypto`) over the
+/// `__workerWebCrypto` native, and the end part. Crypto.subtle is
+/// [SecureContext]: it follows the scope's isSecureContext.
+pub fn BootstrapSource() -> &'static str {
+    static SOURCE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    SOURCE.get_or_init(|| {
+        format!(
+            "{BOOTSTRAP_PARTS}(() => {{\n'use strict';\nconst native = globalThis.__workerWebCrypto;\ndelete globalThis.__workerWebCrypto;\nconst secure = globalThis.isSecureContext === true;\n({source})(globalThis, native, () => secure);\n}})();\n{end}",
+            source = webapi_bindings::web_crypto::SUBTLE_CRYPTO_SOURCE,
+            end = include_str!("worker_parts_end.js"),
+        )
+    })
+}
 
 /// The global host's native members, captured and removed by the bootstrap.
 const NATIVES: &[&str] = &[
@@ -108,6 +123,8 @@ const NATIVES: &[&str] = &[
     "__workerCompressionRelease",
     // WebSocket and EventSource (`worker_network`).
     "__workerNetwork",
+    // SubtleCrypto's operations (`webapi_bindings::web_crypto`).
+    "__workerWebCrypto",
 ];
 
 /// How long a synchronous load (importScripts, a synchronous
@@ -410,6 +427,9 @@ pub struct WorkerGlobalScopeState {
     /// The worker's WebSockets and EventSources and their networking task
     /// source (`worker_network`).
     network: WorkerNetworkChannels,
+    /// SubtleCrypto operations on the WebCrypto thread, in start order;
+    /// each wakes the worker loop when its result arrives.
+    crypto_operations: RefCell<Vec<CryptoOperation>>,
 }
 
 impl WorkerGlobalScopeState {
@@ -474,7 +494,15 @@ impl WorkerGlobalScopeState {
             compressors: RefCell::new(HashMap::new()),
             next_compressor_id: Cell::new(0),
             network,
+            crypto_operations: RefCell::new(Vec::new()),
         })
+    }
+    /// The first SubtleCrypto operation whose result arrived, removed from
+    /// the in-flight list (its settlement is one worker task).
+    pub fn TakeCompletedCryptoOperation(&self) -> Option<CryptoOperation> {
+        let mut operations = self.crypto_operations.borrow_mut();
+        let index = operations.iter().position(CryptoOperation::IsReady)?;
+        Some(operations.remove(index))
     }
     /// WorkerGlobalScope::GetScriptType.
     pub fn ScriptType(&self) -> WorkerScriptType {
@@ -702,6 +730,8 @@ impl WorkerGlobalScopeState {
         self.timers.borrow_mut().Clear();
         let fetches = std::mem::take(&mut *self.fetches.borrow_mut());
         drop(fetches);
+        let crypto_operations = std::mem::take(&mut *self.crypto_operations.borrow_mut());
+        drop(crypto_operations);
         let callbacks = std::mem::take(&mut *self.callbacks.borrow_mut());
         drop(callbacks);
         // The WebSockets' and EventSources' ContextDestroyed, while the
@@ -980,6 +1010,18 @@ fn InvokeNative(
             let host = state.NetworkHost();
             let context = state.NetworkContext();
             state.network.Invoke(&host, &context, args)
+        }
+        // SubtleCrypto (modules/crypto): the operation runs on the
+        // WebCrypto thread, which wakes the worker loop; the loop settles
+        // it in a task (`TakeCompletedCryptoOperation`).
+        "__workerWebCrypto" => {
+            match webapi_bindings::web_crypto::StartCryptoOperation(args, Some(state.port_wake.clone())) {
+                Ok(operation) => {
+                    state.crypto_operations.borrow_mut().push(operation);
+                    HostResult::default()
+                }
+                Err(failure) => failure,
+            }
         }
         // DedicatedWorkerGlobalScope::postMessage (dedicated_worker_global_
         // scope.cc:413-465): serialize with the transfer list's
@@ -1611,7 +1653,8 @@ impl JavaScriptHostBindings for DedicatedWorkerGlobalScope {
             | "__workerBlobURLCreate"
             | "__workerTextDecoderDecode"
             | "__workerCompressionTransform"
-            | "__workerNetwork" => HostArgumentPolicy::Values,
+            | "__workerNetwork"
+            | "__workerWebCrypto" => HostArgumentPolicy::Values,
             _ => HostArgumentPolicy::ValuesKeepingBuffers,
         }
     }

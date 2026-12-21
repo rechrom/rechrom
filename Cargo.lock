@@ -5897,6 +5897,7 @@ version = "0.0.1"
 dependencies = [
  "javascript",
  "url",
+ "webcrypto",
 ]
 
 [[package]]
@@ -6043,6 +6044,24 @@ dependencies = [
  "webapi_bindings",
  "webidl_codegen",
  "weborigin",
+]
+
+[[package]]
+name = "webcrypto"
+version = "0.0.1"
+dependencies = [
+ "aes",
+ "base64 0.22.1",
+ "digest",
+ "ed25519-dalek",
+ "getrandom 0.4.3",
+ "ghash",
+ "p256",
+ "p384",
+ "rand_core",
+ "rsa",
+ "sha2",
+ "x25519-dalek",
 ]
 
 [[package]]

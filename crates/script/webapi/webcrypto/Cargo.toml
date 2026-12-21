@@ -1,0 +1,25 @@
+[package]
+name = "webcrypto"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+# Chromium components/webcrypto: the Web Crypto backend under Blink
+# modules/crypto (SubtleCrypto). Chromium implements it over BoringSSL; this
+# value root implements the same algorithms over the pure-Rust RustCrypto
+# crates already pinned in Cargo.lock. It names no engine and no script
+# crate: the bindings (`webapi_bindings::web_crypto`) hand it owned
+# parameters and receive owned results on the WebCrypto thread.
+[dependencies]
+aes = "0.8"
+ghash = "0.5"
+digest = "0.10"
+sha2 = "0.10"
+rsa = "0.9"
+p256 = { version = "0.13", default-features = false, features = ["ecdsa", "ecdh", "pkcs8", "alloc"] }
+p384 = { version = "0.13", default-features = false, features = ["ecdsa", "ecdh", "pkcs8", "alloc"] }
+ed25519-dalek = "2"
+x25519-dalek = { version = "2", features = ["static_secrets"] }
+rand_core = "0.6"
+getrandom = "0.4"
+base64 = "0.22"
