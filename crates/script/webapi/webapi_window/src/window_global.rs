@@ -445,29 +445,10 @@ impl WindowGlobalScope {
                 if args.is_empty() || !self.HasLiveRealm() || runtime.is_none() {
                     return Some(type_error("structuredClone requires a value"));
                 }
-                // SerializedScriptValue::Serialize then Deserialize in the
-                // current realm; a serialization failure is the
-                // DataCloneError DOMException the serializer throws.
-                let runtime = runtime.as_mut().unwrap();
-                let cloned = runtime
-                    .SerializeWithTransfer(&args[0], &[])
-                    .and_then(|serialized| runtime.Deserialize(&serialized));
-                return Some(match cloned {
-                    Ok(value) => HostResult {
-                        value,
-                        ..Default::default()
-                    },
-                    Err(javascript::JavaScriptSerializationError::DataCloneError(message)) => {
-                        DataCloneError(&mut **runtime, &message)
-                    }
-                    Err(javascript::JavaScriptSerializationError::Exception { value, exception }) => {
-                        HostResult {
-                            thrown: Some(value),
-                            exception: Some(exception),
-                            ..Default::default()
-                        }
-                    }
-                });
+                // The realm global host's PrepareInvocation normally runs
+                // this as a continuation (outside the host borrow); this
+                // arm answers a host without that preparation.
+                return Some(StructuredClone(&mut **runtime.as_mut().unwrap(), args));
             }
         }
         // SubtleCrypto's and Web Audio's natives: read as the global's
@@ -863,6 +844,102 @@ pub fn PerformanceNow(timing: &Rc<WindowPerformanceTiming>) -> Rc<dyn Fn() -> f6
     })
 }
 
+/// UniversalGlobalScope::structuredClone (universal_global_scope.cc:70-110):
+/// the options' transfer list (StructuredSerializeOptions), then
+/// SerializedScriptValue::Serialize with those transferables (the
+/// transferred ArrayBuffers are detached, ImageBitmaps neutered) and
+/// Unpack / Deserialize in the current realm; a serialization failure is
+/// the DataCloneError DOMException the serializer throws. Runs outside the
+/// realm global host's borrow (a continuation): reading the options runs
+/// author getters and constructing that DOMException calls the generated
+/// DOMException constructor, host calls of their own.
+pub fn StructuredClone(runtime: &mut (dyn JavaScriptHostRuntime + '_), arguments: &[HostValue]) -> HostResult {
+    let Some(value) = arguments.first() else {
+        return type_error("Failed to execute 'structuredClone' on 'Window': 1 argument required, but only 0 present.");
+    };
+    let transfer = match TransferList(runtime, arguments.get(1)) {
+        Ok(transfer) => transfer,
+        Err(failure) => return failure,
+    };
+    let cloned = runtime
+        .SerializeWithTransfer(value, &transfer)
+        .and_then(|serialized| runtime.Deserialize(&serialized));
+    match cloned {
+        Ok(value) => HostResult {
+            value,
+            ..Default::default()
+        },
+        Err(javascript::JavaScriptSerializationError::DataCloneError(message)) => {
+            DataCloneError(runtime, &message)
+        }
+        Err(javascript::JavaScriptSerializationError::Exception { value, exception }) => HostResult {
+            thrown: Some(value),
+            exception: Some(exception),
+            ..Default::default()
+        },
+    }
+}
+
+/// StructuredSerializeOptions' `sequence<object> transfer = []`
+/// (structured_serialize_options.idl) as the generated dictionary
+/// conversion reads it: undefined / null options are `{}`, a missing
+/// member is empty, the member converts through its @@iterator. The
+/// failure is the conversion's TypeError or the thrown author exception.
+fn TransferList(
+    runtime: &mut (dyn JavaScriptHostRuntime + '_),
+    options: Option<&HostValue>,
+) -> Result<Vec<HostValue>, HostResult> {
+    const CONTEXT: &str = "Failed to execute 'structuredClone' on 'Window'";
+    let thrown = |result: &HostResult| result.thrown.is_some() || result.exception.is_some();
+    let options = match options {
+        None | Some(HostValue::Undefined(_)) | Some(HostValue::Null(_)) => return Ok(Vec::new()),
+        Some(options) => options.clone(),
+    };
+    if !runtime.IsObject(&options) {
+        return Err(type_error(&format!(
+            "{CONTEXT}: The provided value is not of type 'StructuredSerializeOptions'."
+        )));
+    }
+    let transfer = runtime.GetProperty(&options, "transfer");
+    if thrown(&transfer) {
+        return Err(transfer);
+    }
+    let transfer = transfer.value;
+    if matches!(transfer, HostValue::Undefined(_)) {
+        return Ok(Vec::new());
+    }
+    let not_sequence = || {
+        type_error(&format!(
+            "{CONTEXT}: Failed to read the 'transfer' property from 'StructuredSerializeOptions': The provided value cannot be converted to a sequence."
+        ))
+    };
+    if !runtime.IsObject(&transfer) {
+        return Err(not_sequence());
+    }
+    let key = runtime.WellKnownSymbol(HostSymbol::kIterator);
+    let method = runtime.GetPropertyWithKey(&transfer, &key);
+    if thrown(&method) {
+        return Err(method);
+    }
+    if !runtime.IsCallable(&method.value) {
+        return Err(not_sequence());
+    }
+    let items = runtime.IterateSequence(&transfer, &method.value);
+    if thrown(&items) {
+        return Err(items);
+    }
+    let HostValue::Array(items) = items.value else {
+        return Ok(Vec::new());
+    };
+    for item in &items {
+        if !runtime.IsObject(item) {
+            return Err(type_error(&format!(
+                "{CONTEXT}: Failed to read the 'transfer' property from 'StructuredSerializeOptions': The provided value is not of type 'object'."
+            )));
+        }
+    }
+    Ok(items)
+}
 /// The DataCloneError DOMException a failed structuredClone throws
 /// (V8ScriptValueSerializer::ThrowDataCloneError), constructed through the
 /// realm's DOMException interface object.

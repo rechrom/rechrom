@@ -571,6 +571,23 @@ impl JavaScriptHostBindings for WindowJavaScriptBindings {
             audio.SetWake(self.xhr.borrow().DocumentWake());
             return Some(Box::new(move |_runtime| audio.Invoke(&arguments)));
         }
+        // UniversalGlobalScope::structuredClone: serialization reaches the
+        // realm's platform-object delegates and a failure constructs the
+        // DataCloneError DOMException through the generated constructor (a
+        // host call), so it runs as a continuation, outside this host's
+        // borrow.
+        if call.receiver == 0
+            && call.operation == HostOperation::kCall
+            && call.symbol == HostSymbol::kNone
+            && call.binding.is_none()
+            && call.member == "structuredClone"
+            && !call.arguments.is_empty()
+        {
+            let arguments = call.arguments.to_vec();
+            return Some(Box::new(move |runtime| {
+                window_global::StructuredClone(runtime, &arguments)
+            }));
+        }
         match self.scope.Prepare(call) {
             WindowPreparation::Continuation(continuation) => Some(continuation),
             WindowPreparation::InInvoke => None,

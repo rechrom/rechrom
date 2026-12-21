@@ -60,6 +60,7 @@ pub(super) struct WindowScriptValueSerializer {
     classes: Weak<RefCell<HashMap<HostObjectId, &'static str>>>,
     next_id: Weak<Cell<HostObjectId>>,
     host_graph: Weak<DOMHostGraph>,
+    events: Weak<RefCell<webapi_events::bound_events::BoundEvents>>,
 }
 
 fn CloneError(message: &str) -> WriteDOMObjectResult {
@@ -130,6 +131,7 @@ impl WindowScriptValueSerializer {
             classes: Rc::downgrade(&bindings.native_record_classes),
             next_id: Rc::downgrade(&bindings.next_collection_id),
             host_graph: Rc::downgrade(&bindings.host_graph),
+            events: Rc::downgrade(&bindings.services.events),
         }
     }
 
@@ -184,11 +186,28 @@ impl WindowScriptValueSerializer {
                 let interface = classes.borrow().get(&id).copied();
                 interface
             })
-            .or_else(|| self.NodeInterfaceName(id));
+            .or_else(|| self.NodeInterfaceName(id))
+            .map(str::to_owned)
+            .or_else(|| self.EventInterfaceName(id));
         match interface {
-            Some(interface) => WriteDOMObjectResult::NotSerializable(interface.to_owned()),
+            Some(interface) => WriteDOMObjectResult::NotSerializable(interface),
             None => CloneError("An object could not be cloned."),
         }
+    }
+
+    /// The interface of an Event wrapper (Event::InterfaceName; a
+    /// PointerEvent's own).
+    fn EventInterfaceName(&self, id: HostObjectId) -> Option<String> {
+        let events = self.events.upgrade()?;
+        let events = events.try_borrow().ok()?;
+        let event = events.NativeEvent(id)?;
+        let event = event.borrow();
+        let interface = if event.IsPointerEvent() {
+            "PointerEvent".to_owned()
+        } else {
+            event.InterfaceName().to_owned()
+        };
+        Some(interface)
     }
 
     fn WriteBlob(blob: &Blob, writer: &mut ScriptValueWriter<'_>) -> WriteDOMObjectResult {

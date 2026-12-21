@@ -414,6 +414,10 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
             // ArrayBuffers themselves (PostMessageHelper::
             // SerializeMessageByMove detaches them).
             "postMessage" => P::ValuesKeepingBuffers,
+            // structuredClone(value, {transfer}): the value and the
+            // transfer list's ArrayBuffers keep their identity (the
+            // transferred buffers are detached).
+            "structuredClone" => P::ValuesKeepingBuffers,
             _ => P::Values,
         }
     }

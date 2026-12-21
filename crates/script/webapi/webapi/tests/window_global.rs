@@ -428,11 +428,18 @@ fn structured_clone_cache_preserves_public_freshness_globals_and_current_transfe
       check(first.self===first&&second.self===second,'cycles');
       check(Object.getPrototypeOf(first)===Object.prototype,'prototype');
       let reads=0;const buffer=new ArrayBuffer(4);new Uint8Array(buffer)[2]=42;
-      const copy=structuredClone(buffer,{get transfer(){reads++;throw Error('read transfer')}});
-      check(reads===0&&buffer.byteLength===4&&copy.byteLength===4&&new Uint8Array(copy)[2]===42,'current ignored transfer');
-      check(structuredClone(buffer,{transfer:[buffer,buffer]}).byteLength===4,'current ignored duplicate transfer');
-      check(structuredClone(buffer,{transfer:[{}]}).byteLength===4,'current ignored invalid transfer');
-      check(structuredClone(undefined,{transfer:[buffer]})===undefined,'undefined value');
+      let readError=null;try{structuredClone(buffer,{get transfer(){reads++;throw Error('read transfer')}})}catch(e){readError=e}
+      check(reads===1&&readError&&readError.message==='read transfer'&&buffer.byteLength===4,'transfer getter');
+      const copy=structuredClone(buffer);
+      check(copy.byteLength===4&&new Uint8Array(copy)[2]===42&&buffer.byteLength===4,'clone keeps source');
+      let duplicate=false;try{structuredClone(buffer,{transfer:[buffer,buffer]})}catch(e){duplicate=true}
+      check(duplicate&&buffer.byteLength===4,'duplicate transfer');
+      let invalid=false;try{structuredClone(buffer,{transfer:[{}]})}catch(e){invalid=true}
+      check(invalid&&buffer.byteLength===4,'invalid transfer');
+      const moved=structuredClone(buffer,{transfer:[buffer]});
+      check(moved.byteLength===4&&new Uint8Array(moved)[2]===42&&buffer.byteLength===0,'transferred buffer detached');
+      const other=new ArrayBuffer(2);
+      check(structuredClone(undefined,{transfer:[other]})===undefined&&other.byteLength===0,'undefined value');
       let missing=false;try{structuredClone()}catch(e){missing=true}check(missing,'missing value');
       let caught=false;try{structuredClone({bad:()=>{}})}catch(e){caught=true}
       check(caught&&structuredClone({ok:8}).ok===8,'failure recovery');
