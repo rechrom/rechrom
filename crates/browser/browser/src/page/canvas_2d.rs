@@ -186,43 +186,72 @@ fn ShapeCanvasText(
 ) -> Option<Canvas2DShapedText> {
     let document = document.upgrade()?;
     let engine = document.FontEngine()?;
-    ShapeWithFontEngine(&engine, font, text, direction, &mut |engine| {
+    ShapeWithFontEngine(&engine, font, text, direction, &mut |engine, pending| {
         let Some(page) = document.Frame().and_then(|frame| frame.Page()) else {
             return false;
         };
-        engine
-            .with_mut(|engine| engine.CompleteSystemQueries(&mut **page.system_fonts.borrow_mut()))
-            .is_ok()
+        let mut provider = page.system_fonts.borrow_mut();
+        CompletePendingFontQueries(engine, pending, &mut **provider)
+    })
+}
+
+/// FontCache's platform half for one announced miss: the provider answers
+/// each system query the compute call returned (the platform family
+/// lookups a generic family such as `sans-serif` and its face opens need,
+/// FontCache::GetFontPlatformData), then the glyph-fallback misses the
+/// engine's collector recorded. Whether any lookup was answered (a miss
+/// that only waits for a web font download cannot progress here).
+fn CompletePendingFontQueries(
+    engine: &font_engine::FontEngineHandle,
+    pending: font_engine::FontPending,
+    provider: &mut dyn font_engine::system::SystemFontProvider,
+) -> bool {
+    if pending.system_queries.is_empty() {
+        return false;
+    }
+    engine.with_mut(|engine| {
+        for request in pending.system_queries {
+            let answer = provider.Resolve(&request);
+            let response = font_engine::system::SystemFontResponse { request, answer };
+            if engine
+                .Apply(font_engine::mutation::FontMutation::SystemFontResponse(response))
+                .is_err()
+            {
+                return false;
+            }
+        }
+        engine.CompleteSystemQueries(provider).is_ok()
     })
 }
 
 /// PlainTextPainter over `engine` and the primary font's metrics, with the
-/// FontEngine's compute contract: a system-font miss is completed through
-/// `complete` (the platform font service of the engine's owner) and the
-/// shape retried.
+/// FontEngine's compute contract: a pending system-font lookup is completed
+/// through `complete` (the platform font service of the engine's owner) and
+/// the call retried.
 fn ShapeWithFontEngine(
     engine: &font_engine::FontEngineHandle,
     font: &Canvas2DFont,
     text: &[u16],
     direction: foundation::TextDirection,
-    complete: &mut dyn FnMut(&font_engine::FontEngineHandle) -> bool,
+    complete: &mut dyn FnMut(&font_engine::FontEngineHandle, font_engine::FontPending) -> bool,
 ) -> Option<Canvas2DShapedText> {
     use font_engine::{embedder::PlainTextPainter, FontCompute};
-    // At most one completion per announced lookup, then give up.
-    for _ in 0..4 {
+    // A family lookup, then its face open, then glyph fallback: a bounded
+    // number of completions, then give up.
+    for _ in 0..8 {
         let shaped = engine.with_mut(|engine| {
             let version = engine.Query().ContextVersion();
             let metrics = match engine.GetMetrics(&font.description, version) {
                 FontCompute::Ready(metrics) => metrics,
-                FontCompute::Pending(_) => return Err(true),
-                FontCompute::Error(_) => return Err(false),
+                FontCompute::Pending(pending) => return Err(Some(pending)),
+                FontCompute::Error(_) => return Err(None),
             };
             match PlainTextPainter::Shape(engine, text, &font.description, direction, true) {
                 FontCompute::Ready(paint) => {
                     Ok((paint, metrics.FloatAscent(), metrics.FloatDescent()))
                 }
-                FontCompute::Pending(_) => Err(true),
-                FontCompute::Error(_) => Err(false),
+                FontCompute::Pending(pending) => Err(Some(pending)),
+                FontCompute::Error(_) => Err(None),
             }
         });
         match shaped {
@@ -233,9 +262,9 @@ fn ShapeWithFontEngine(
                     descent,
                 })
             }
-            Err(false) => return None,
-            Err(true) => {
-                if !complete(engine) {
+            Err(None) => return None,
+            Err(Some(pending)) => {
+                if !complete(engine, pending) {
                     return None;
                 }
             }
@@ -303,11 +332,9 @@ impl Canvas2DHost for WorkerCanvasTextHost {
         text: &[u16],
         direction: foundation::TextDirection,
     ) -> Option<Canvas2DShapedText> {
-        ShapeWithFontEngine(&self.engine, font, text, direction, &mut |engine| {
+        ShapeWithFontEngine(&self.engine, font, text, direction, &mut |engine, pending| {
             let mut provider = self.system_fonts.borrow_mut();
-            engine
-                .with_mut(|engine| engine.CompleteSystemQueries(&mut *provider))
-                .is_ok()
+            CompletePendingFontQueries(engine, pending, &mut *provider)
         })
     }
 }
