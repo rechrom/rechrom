@@ -418,6 +418,8 @@ impl WindowJavaScriptBindings {
             }
             if let Some(task) = selected {
                 ran += 1;
+                // PerformanceMonitor::WillProcessTask's start time.
+                let long_task_started = Instant::now();
                 // Profile the one selected macrotask, without interrupting its
                 // callback or splitting the mandatory microtask checkpoint.
                 // Callback time includes checkpoints performed by a host task.
@@ -577,6 +579,23 @@ impl WindowJavaScriptBindings {
                 }
                 if timer_task {
                     window.borrow_mut().scope.timers.SetNestingLevel(0);
+                }
+                // PerformanceMonitor::DidProcessTask (performance_monitor.cc):
+                // a task longer than kLongTaskObserverThreshold (50 ms,
+                // window_performance.cc:135-136) that ran in this Window is a
+                // long task of its WindowPerformance.
+                let long_task_ended = Instant::now();
+                if long_task_ended.duration_since(long_task_started) > Duration::from_millis(50) {
+                    let (reporter, timing) = {
+                        let w = window.borrow();
+                        (w.long_task_reporter.clone(), w.scope.performance_timing.clone())
+                    };
+                    if let Some(reporter) = reporter {
+                        reporter(
+                            timing.MonotonicTimeToDOMHighResTimeStamp(long_task_started),
+                            timing.MonotonicTimeToDOMHighResTimeStamp(long_task_ended),
+                        );
+                    }
                 }
                 if let Some(started) = task_started {
                     let elapsed = started.elapsed();

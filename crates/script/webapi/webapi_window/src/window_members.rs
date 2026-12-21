@@ -423,6 +423,22 @@ pub trait WindowMembers: WindowAreaStore + Sized {
         self.UpdatePerformanceActivity();
     }
 
+    /// WindowPerformance::ReportLongTask (window_performance.cc:610-636) for
+    /// a task this Window ran (its task turn's task, start and end on the
+    /// Window's time origin): the task's ExecutionContext is this Window, so
+    /// SanitizedAttribution names it "self" (window_performance.cc:525-580)
+    /// with no culprit frame owner, and Performance::AddLongTaskTiming
+    /// creates the entry (performance.cc:821-853).
+    fn ReportLongTask(&self, start: f64, end: f64) {
+        if self.IsContextDestroyed() {
+            return;
+        }
+        self.WindowState()
+            .performance
+            .AddLongTaskTiming(start, end, "self", "window", "", "", "");
+        self.UpdatePerformanceActivity();
+    }
+
     /// A timing fact the Page reports for this Window (paint timing,
     /// largest contentful paint, layout shift, long task, element timing,
     /// visibility state: `performance::PerformanceTimelineReport`), entered
