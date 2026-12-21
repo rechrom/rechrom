@@ -3,7 +3,8 @@
 //! Chromium modules/locks/lock_manager.cc and lock.cc at 6c1d401f) and the
 //! process-wide lock table their requests join (the browser process's
 //! LockManager, content/browser/locks/lock_manager.cc, keyed by StorageKey:
-//! one table per origin shared by every Window of this browser process).
+//! one table per origin shared by every Window and dedicated worker of this
+//! browser process; a worker's LockManager is `workers::worker_platform`).
 //!
 //! A request crosses to the [`LockTable`] with its wait mode (WAIT,
 //! NO_WAIT for `ifAvailable`, PREEMPT for `steal`). The table grants in
@@ -103,7 +104,8 @@ impl LockInbox {
         !self.closed.load(Ordering::Acquire)
             && !self.events.lock().unwrap_or_else(|error| error.into_inner()).is_empty()
     }
-    fn Close(&self) {
+    /// The context's teardown: no answer is delivered or taken any more.
+    pub(crate) fn Close(&self) {
         self.closed.store(true, Ordering::Release);
         self.events.lock().unwrap_or_else(|error| error.into_inner()).clear();
         *self.wake.lock().unwrap_or_else(|error| error.into_inner()) = None;
@@ -420,28 +422,73 @@ fn LockKey<S: WindowFetchStore>(store: &S) -> Option<String> {
     origin.is_tuple().then(|| origin.ascii_serialization())
 }
 
+/// A new ExecutionContext client id (a random UUID), the Window's or a
+/// worker global scope's.
+pub(crate) fn NewClientId() -> String {
+    let mut bytes = [0u8; 16];
+    crate::window_fetch::RandomBytes(&mut bytes);
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let hex: Vec<String> = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    format!(
+        "{}-{}-{}-{}-{}",
+        hex[0..4].concat(),
+        hex[4..6].concat(),
+        hex[6..8].concat(),
+        hex[8..10].concat(),
+        hex[10..16].concat()
+    )
+}
+
 /// The Window's client id (ExecutionContext's client id, a UUID).
 fn ClientId<S: WindowFetchStore>(store: &S) -> String {
-    store
-        .FetchState()
-        .locks
-        .client_id
-        .get_or_init(|| {
-            let mut bytes = [0u8; 16];
-            crate::window_fetch::RandomBytes(&mut bytes);
-            bytes[6] = (bytes[6] & 0x0f) | 0x40;
-            bytes[8] = (bytes[8] & 0x3f) | 0x80;
-            let hex: Vec<String> = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
-            format!(
-                "{}-{}-{}-{}-{}",
-                hex[0..4].concat(),
-                hex[4..6].concat(),
-                hex[6..8].concat(),
-                hex[8..10].concat(),
-                hex[10..16].concat()
-            )
-        })
-        .clone()
+    store.FetchState().locks.client_id.get_or_init(NewClientId).clone()
+}
+
+/// LockManager::request's option checks (lock_manager.cc:248-300), shared
+/// by the Window's and the workers' LockManager: the name, then the option
+/// combinations. The request's WaitMode.
+pub(crate) fn ValidateLockRequest(
+    name: &str,
+    mode: LockMode,
+    if_available: bool,
+    steal: bool,
+    has_signal: bool,
+) -> IDLResult<WaitMode> {
+    if name.starts_with('-') {
+        return Err(IDLException::DOM("NotSupportedError", "Names cannot start with '-'."));
+    }
+    if steal && if_available {
+        return Err(IDLException::DOM(
+            "NotSupportedError",
+            "The 'steal' and 'ifAvailable' options cannot be used together.",
+        ));
+    }
+    if steal && mode != LockMode::Exclusive {
+        return Err(IDLException::DOM(
+            "NotSupportedError",
+            "The 'steal' option may only be used with 'exclusive' locks.",
+        ));
+    }
+    if has_signal && if_available {
+        return Err(IDLException::DOM(
+            "NotSupportedError",
+            "The 'signal' and 'ifAvailable' options cannot be used together.",
+        ));
+    }
+    if has_signal && steal {
+        return Err(IDLException::DOM(
+            "NotSupportedError",
+            "The 'signal' and 'steal' options cannot be used together.",
+        ));
+    }
+    Ok(if steal {
+        WaitMode::Preempt
+    } else if if_available {
+        WaitMode::NoWait
+    } else {
+        WaitMode::Wait
+    })
 }
 
 /// The Window's inbox, created with its cross-thread task source on the
@@ -690,33 +737,13 @@ impl<S: WindowFetchStore> LocksBinding<'_, S> {
             idl::LockMode::Exclusive => LockMode::Exclusive,
         };
         let name = name.ToText();
-        if name.starts_with('-') {
-            return Err(IDLException::DOM("NotSupportedError", "Names cannot start with '-'."));
-        }
-        if options.steal && options.ifAvailable {
-            return Err(IDLException::DOM(
-                "NotSupportedError",
-                "The 'steal' and 'ifAvailable' options cannot be used together.",
-            ));
-        }
-        if options.steal && mode != LockMode::Exclusive {
-            return Err(IDLException::DOM(
-                "NotSupportedError",
-                "The 'steal' option may only be used with 'exclusive' locks.",
-            ));
-        }
-        if options.signal.is_some() && options.ifAvailable {
-            return Err(IDLException::DOM(
-                "NotSupportedError",
-                "The 'signal' and 'ifAvailable' options cannot be used together.",
-            ));
-        }
-        if options.signal.is_some() && options.steal {
-            return Err(IDLException::DOM(
-                "NotSupportedError",
-                "The 'signal' and 'steal' options cannot be used together.",
-            ));
-        }
+        let wait = ValidateLockRequest(
+            &name,
+            mode,
+            options.ifAvailable,
+            options.steal,
+            options.signal.is_some(),
+        )?;
         let signal = match options.signal {
             Some(signal) => Some(store.SignalFromValue(&HostValue::Object(signal)).ok_or_else(|| {
                 IDLException::TypeError(
@@ -734,13 +761,6 @@ impl<S: WindowFetchStore> LocksBinding<'_, S> {
         }
         let runtime = self.Runtime()?;
         let resolver = NewResolver(runtime)?;
-        let wait = if options.steal {
-            WaitMode::Preempt
-        } else if options.ifAvailable {
-            WaitMode::NoWait
-        } else {
-            WaitMode::Wait
-        };
         let table = LockTable::Get();
         let id = table.NextRequestId();
         let inbox = Inbox(store);
@@ -791,6 +811,16 @@ fn LockInfoValue(record: LockRecord) -> HostValue {
     ])
 }
 
+/// The LockManagerSnapshot of origin `key` (LockManager::QueryState's
+/// reply): its held locks and pending requests, read when the reply runs.
+pub(crate) fn QuerySnapshot(key: &str) -> HostValue {
+    let (held, pending) = LockTable::Get().Query(key);
+    HostValue::Record(vec![
+        ("held".into(), HostValue::Array(held.into_iter().map(LockInfoValue).collect())),
+        ("pending".into(), HostValue::Array(pending.into_iter().map(LockInfoValue).collect())),
+    ])
+}
+
 // cpp: third_party/blink/renderer/modules/locks/lock_manager.cc
 impl<S: WindowFetchStore> LockManagerImpl for LocksBinding<'_, S> {
     /// request(name, callback): the default LockOptions.
@@ -838,12 +868,7 @@ impl<S: WindowFetchStore> LockManagerImpl for LocksBinding<'_, S> {
             if owner.IsContextDestroyed() {
                 return;
             }
-            let (held, pending) = LockTable::Get().Query(&key);
-            let snapshot = HostValue::Record(vec![
-                ("held".into(), HostValue::Array(held.into_iter().map(LockInfoValue).collect())),
-                ("pending".into(), HostValue::Array(pending.into_iter().map(LockInfoValue).collect())),
-            ]);
-            Settle(runtime, &resolve, snapshot);
+            Settle(runtime, &resolve, QuerySnapshot(&key));
         }));
         Ok(resolver.promise)
     }

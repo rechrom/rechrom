@@ -23,6 +23,11 @@
 //! - [`worker_global_scope`]: WorkerGlobalScope /
 //!   DedicatedWorkerGlobalScope: the realm global host of the worker's
 //!   runtime, its native members and its bootstrap script.
+//! - [`worker_task_queue`]: the worker thread's EnqueueOrders, the tasks
+//!   the global scope posts to its own task runners and its web scheduling
+//!   task queues (WorkerSchedulerImpl::CreateWebSchedulingTaskQueue).
+//! - [`worker_platform`]: the worker's scheduler, Web Locks (one process
+//!   lock table with the Windows), Permissions and StorageManager natives.
 //! - [`worker_script_loader`]: WorkerClassicScriptLoader (the top-level
 //!   script and importScripts' synchronous loads).
 //! - [`worker_module_map`]: the worker's Modulator / ModuleMap /
@@ -50,7 +55,9 @@ pub mod worker_compression;
 pub mod worker_global_scope;
 pub mod worker_module_map;
 pub mod worker_network;
+pub mod worker_platform;
 pub mod worker_script_loader;
+pub mod worker_task_queue;
 pub mod worker_thread;
 
 pub use dedicated_worker::{DedicatedWorker, WindowWorkersState, WorkerTaskRunner};

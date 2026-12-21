@@ -28,7 +28,21 @@ use webapi_bindings::idl::{IDLException, IDLOperation, IDLResult};
 /// Rechrom reports this constant instead of probing the disk).
 pub const QUOTA_BYTES: u64 = 10 * 1024 * 1024 * 1024;
 
-const UNIQUE_ORIGIN_ERROR: &str = "The operation is not supported in this context.";
+/// The TypeError of an opaque origin (storage_manager.cc kUniqueOriginErrorMessage).
+pub(crate) const UNIQUE_ORIGIN_ERROR: &str = "The operation is not supported in this context.";
+
+/// getDirectory()'s NotSupportedError: no origin private file system.
+pub(crate) const NO_FILE_SYSTEM_ERROR: &str = "The origin private file system is not available.";
+
+/// The StorageEstimate estimate() answers (QueryStorageUsageAndQuotaCallback),
+/// shared by the Window's and the workers' StorageManager.
+pub(crate) fn Estimate() -> HostValue {
+    HostValue::Record(vec![
+        ("quota".into(), HostValue::Number(QUOTA_BYTES as f64)),
+        ("usage".into(), HostValue::Number(0.0)),
+        ("usageDetails".into(), HostValue::Record(Vec::new())),
+    ])
+}
 
 /// StorageManager: the Window's `navigator.storage`.
 pub struct StorageManager;
@@ -131,20 +145,12 @@ impl<S: WindowFetchStore> StorageManagerImpl for StorageManagerBinding<'_, S> {
     /// StorageManager::estimate (QueryStorageUsageAndQuotaCallback).
     fn estimate(&mut self) -> IDLResult<HostValue> {
         self.CheckOrigin()?;
-        self.Reply(Box::new(|_, _| {
-            Ok(HostValue::Record(vec![
-                ("quota".into(), HostValue::Number(QUOTA_BYTES as f64)),
-                ("usage".into(), HostValue::Number(0.0)),
-                ("usageDetails".into(), HostValue::Record(Vec::new())),
-            ]))
-        }))
+        self.Reply(Box::new(|_, _| Ok(Estimate())))
     }
     /// StorageManagerFileSystemAccess::getDirectory: no origin private file
     /// system in Rechrom.
     fn getDirectory(&mut self) -> IDLResult<HostValue> {
-        self.Reply(Box::new(|owner, _| {
-            Err(owner.Exception("NotSupportedError", "The origin private file system is not available."))
-        }))
+        self.Reply(Box::new(|owner, _| Err(owner.Exception("NotSupportedError", NO_FILE_SYSTEM_ERROR))))
     }
 }
 

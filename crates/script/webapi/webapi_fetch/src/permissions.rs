@@ -93,13 +93,24 @@ impl PermissionsState {
 /// mojom::blink::PermissionName of a parsed descriptor, as
 /// PermissionNameToString spells it (permission_utils.cc), and whether
 /// the permission needs a secure context.
-struct Descriptor {
-    mojom_name: &'static str,
+pub(crate) struct Descriptor {
+    pub(crate) mojom_name: &'static str,
     secure_only: bool,
 }
 
-/// The default state the permission service answers for `descriptor`.
-fn DefaultState(descriptor: &Descriptor, secure: bool) -> PermissionState {
+/// PermissionStatus.state's IDL spelling.
+pub(crate) fn PermissionStateName(state: PermissionState) -> &'static str {
+    match state {
+        PermissionState::Granted => "granted",
+        PermissionState::Denied => "denied",
+        PermissionState::Prompt => "prompt",
+    }
+}
+
+/// The default state the permission service answers for `descriptor` in a
+/// context whose secure-context state is `secure` (a Window's, or a
+/// worker's from its creation params).
+pub(crate) fn DefaultState(descriptor: &Descriptor, secure: bool) -> PermissionState {
     if descriptor.secure_only && !secure {
         return PermissionState::Denied;
     }
@@ -152,26 +163,32 @@ impl<S: WindowFetchStore> PermissionsBinding<'_, S> {
         )
         .ok_or_else(|| IDLException::TypeError("Illegal invocation".into()))
     }
-    /// A boolean dictionary member of the raw descriptor (the extended
-    /// descriptors' members: PushPermissionDescriptor.userVisibleOnly,
-    /// MidiPermissionDescriptor.sysex, ...), ToBoolean of its value.
-    fn BooleanMember(&mut self, raw: &HostValue, member: &str) -> IDLResult<bool> {
-        let runtime = self.Runtime()?;
-        let result = runtime.GetProperty(raw, member);
-        if let Some(thrown) = crate::script_tasks::Thrown(runtime, &result) {
-            return Err(IDLException::Script(webapi_bindings::idl::ScriptException {
-                thrown: Some(thrown),
-                exception: None,
-            }));
-        }
-        Ok(runtime.ToBoolean(&result.value))
+}
+
+/// A boolean dictionary member of the raw descriptor (the extended
+/// descriptors' members: PushPermissionDescriptor.userVisibleOnly,
+/// MidiPermissionDescriptor.sysex, ...), ToBoolean of its value.
+fn BooleanMember(runtime: &mut dyn JavaScriptHostRuntime, raw: &HostValue, member: &str) -> IDLResult<bool> {
+    let result = runtime.GetProperty(raw, member);
+    if let Some(thrown) = crate::script_tasks::Thrown(runtime, &result) {
+        return Err(IDLException::Script(webapi_bindings::idl::ScriptException {
+            thrown: Some(thrown),
+            exception: None,
+        }));
     }
-    /// ParsePermissionDescriptor (permission_utils.cc): the
-    /// PermissionDescriptor conversion of `raw`, then the per-name checks.
-    fn ParseDescriptor(&mut self, raw: &HostValue) -> IDLResult<Descriptor> {
+    Ok(runtime.ToBoolean(&result.value))
+}
+
+/// ParsePermissionDescriptor (permission_utils.cc): the
+/// PermissionDescriptor conversion of `raw`, then the per-name checks.
+/// Shared by the Window's and the workers' Permissions.query.
+pub(crate) fn ParsePermissionDescriptor(
+    runtime: &mut dyn JavaScriptHostRuntime,
+    raw: &HostValue,
+) -> IDLResult<Descriptor> {
+    {
         const PREFIX: &str =
             "Failed to execute 'query' on 'Permissions': Failed to read the 'name' property from 'PermissionDescriptor'";
-        let runtime = self.Runtime()?;
         if !runtime.IsObject(raw) {
             return Err(IDLException::TypeError(
                 "Failed to execute 'query' on 'Permissions': The provided value is not of type 'PermissionDescriptor'."
@@ -215,7 +232,7 @@ impl<S: WindowFetchStore> PermissionsBinding<'_, S> {
             N::Notifications => plain("notifications", true),
             N::Push => {
                 // Only "userVisibleOnly" push is supported for now.
-                if !self.BooleanMember(raw, "userVisibleOnly")? {
+                if !BooleanMember(runtime, raw, "userVisibleOnly")? {
                     return Err(IDLException::DOM(
                         "NotSupportedError",
                         "Push Permission without userVisibleOnly:true isn't supported yet.",
@@ -245,7 +262,6 @@ impl<S: WindowFetchStore> PermissionsBinding<'_, S> {
             N::LocalFonts => plain("local_fonts", true),
             N::TopLevelStorageAccess => {
                 // TopLevelStorageAccessPermissionDescriptor.requestedOrigin.
-                let runtime = self.Runtime()?;
                 let origin = runtime.GetProperty(raw, "requestedOrigin");
                 let text = runtime
                     .PrimitiveString(&origin.value)
@@ -262,7 +278,7 @@ impl<S: WindowFetchStore> PermissionsBinding<'_, S> {
             N::PointerLock => plain("pointer-lock", true),
             N::Fullscreen => {
                 // FullscreenPermissionDescriptor: only allowWithoutGesture.
-                if !self.BooleanMember(raw, "allowWithoutGesture")? {
+                if !BooleanMember(runtime, raw, "allowWithoutGesture")? {
                     return Err(IDLException::TypeError(
                         "Fullscreen Permission only supports allowWithoutGesture:true.".into(),
                     ));
@@ -286,7 +302,7 @@ impl<S: WindowFetchStore> PermissionsImpl for PermissionsBinding<'_, S> {
         if store.IsContextDestroyed() {
             return Err(IDLException::DOM("InvalidStateError", "The document is not active"));
         }
-        let descriptor = self.ParseDescriptor(&permission)?;
+        let descriptor = ParsePermissionDescriptor(self.Runtime()?, &permission)?;
         let state = DefaultState(&descriptor, IsSecureContext(&store.DocumentURL()));
         let runtime = self.Runtime()?;
         let resolver = NewResolver(runtime)?;

@@ -15,10 +15,21 @@
 //! (the Worker's `error` Event); a parse error is reported like any
 //! uncaught exception of the worker.
 //!
-//! The event loop selects one task at a time, round-robin over its task
-//! sources (posted messages, DOMTimers, fetch completions, MessagePort
-//! messages, module fetch progress for dynamic import()), each followed
-//! by its microtask checkpoint and the report of its exceptions
+//! The event loop selects one task at a time as the worker thread's
+//! SequenceManager does (TaskQueueSelector): by TaskPriority first (the
+//! scheduler.postTask queues of a higher priority than the worker's normal
+//! task queues, user-blocking tasks and continuations and user-visible
+//! continuations, run before them; background ones after them), then among
+//! the normal-priority task sources (posted messages, DOMTimers, fetch
+//! completions, MessagePort and BroadcastChannel messages, module fetch
+//! progress for dynamic import(), SubtleCrypto results, networking tasks,
+//! the global scope's own posted tasks such as Web Locks answers, and
+//! user-visible scheduler tasks) the one whose front task has the oldest
+//! EnqueueOrder (`worker_task_queue`): an immediate task takes its order
+//! when posted, a delayed one (DOMTimer, delayed postTask) when it becomes
+//! due, and a task another thread posted (a message, a network or crypto
+//! completion) when the loop first sees it. Each task is followed by its
+//! microtask checkpoint and the report of its exceptions
 //! (WorkerOrWorkletScriptController / V8 error reporting: an ErrorEvent at
 //! the global scope, then DedicatedWorkerObjectProxy::ReportException when
 //! it was not canceled). It blocks on its task runner until a message
@@ -38,6 +49,11 @@ use crate::workers::worker_global_scope::{
     BootstrapSource,
 };
 use crate::workers::worker_module_map::{ModuleLoadError, WorkerModuleMap};
+use crate::workers::worker_task_queue::{
+    PostedTask, ScheduledWebSchedulingTask, WorkerSchedulerTaskContext, WorkerSchedulingTaskState,
+    NORMAL_CLASS,
+};
+use dom_values::task_attribution::{TaskAttributionTaskState, TaskScopeType};
 use crate::workers::worker_script_loader::{self, WorkerMainScript};
 use crate::doors::WorkerThreadHost;
 use javascript::javascript_runtime::{
@@ -70,8 +86,44 @@ impl Drop for ExitNotifier {
 /// termination closes the task runner, which wakes it at once.
 const IDLE_WAIT: Duration = Duration::from_secs(60);
 
-/// The worker loop's task sources.
-const TASK_SOURCES: usize = 8;
+/// The worker loop's normal-priority (kNormalPriority) task sources; the
+/// loop services the one whose front task has the oldest EnqueueOrder.
+#[derive(Clone, Copy)]
+enum NormalSource {
+    Message,
+    Timer,
+    Fetch,
+    Port,
+    Broadcast,
+    Modules,
+    Crypto,
+    Network,
+    /// The global scope's own posted tasks (Web Locks answers, the
+    /// LockManager / PermissionService / QuotaManagerHost replies).
+    Posted,
+    /// The user-visible scheduler.postTask queues.
+    WebScheduling,
+}
+
+const SOURCE_COUNT: usize = 10;
+
+impl NormalSource {
+    const ALL: [NormalSource; SOURCE_COUNT] = [
+        Self::Message,
+        Self::Timer,
+        Self::Fetch,
+        Self::Port,
+        Self::Broadcast,
+        Self::Modules,
+        Self::Crypto,
+        Self::Network,
+        Self::Posted,
+        Self::WebScheduling,
+    ];
+    fn Index(self) -> usize {
+        self as usize
+    }
+}
 
 /// How often the loop polls the transport while a fetch is in flight.
 const FETCH_POLL: Duration = Duration::from_millis(1);
@@ -116,7 +168,11 @@ pub fn Run(
         modules: &modules,
         queue: VecDeque::new(),
         completed_fetches: VecDeque::new(),
-        next_source: 0,
+        completed_crypto: VecDeque::new(),
+        port_order: None,
+        broadcast_order: None,
+        network_order: None,
+        modules_order: None,
     };
     let evaluated = match state.ScriptType() {
         WorkerScriptType::Classic => thread.RunClassicScript(&script_url, &startup.main_script),
@@ -157,6 +213,10 @@ enum Task {
     Network(u64),
     /// A SubtleCrypto operation's result (CryptoResultImpl's reply task).
     Crypto(webapi_bindings::web_crypto::CryptoOperation),
+    /// A task the global scope posted to its own task runner.
+    Posted(PostedTask),
+    /// A scheduler.postTask task or scheduler.yield continuation.
+    WebScheduling(ScheduledWebSchedulingTask),
 }
 
 struct WorkerEventLoop<'a> {
@@ -165,11 +225,21 @@ struct WorkerEventLoop<'a> {
     state: &'a Rc<WorkerGlobalScopeState>,
     proxy: &'a DedicatedWorkerObjectProxy,
     modules: &'a Rc<WorkerModuleMap>,
-    /// Messages received from the task runner and not run yet.
-    queue: VecDeque<WorkerTask>,
+    /// Messages received from the task runner and not run yet, with their
+    /// EnqueueOrders.
+    queue: VecDeque<(u64, WorkerTask)>,
     /// Finished fetches, each settled in its own task, in order.
-    completed_fetches: VecDeque<FetchCompletion>,
-    next_source: usize,
+    completed_fetches: VecDeque<(u64, FetchCompletion)>,
+    /// Arrived SubtleCrypto results, each settled in its own task.
+    completed_crypto: VecDeque<(u64, webapi_bindings::web_crypto::CryptoOperation)>,
+    /// The EnqueueOrder of the front task of the task sources whose
+    /// producers post from another thread (MessagePort and BroadcastChannel
+    /// pipes, the network channels) or whose progress the loop polls
+    /// (module fetches): taken when the loop first sees it.
+    port_order: Option<u64>,
+    broadcast_order: Option<u64>,
+    network_order: Option<u64>,
+    modules_order: Option<u64>,
 }
 
 impl WorkerEventLoop<'_> {
@@ -278,7 +348,7 @@ impl WorkerEventLoop<'_> {
                 match inbox.try_recv() {
                     // A MessagePort pipe's wake: the port source has it.
                     Ok(WorkerTask::Wake) => {}
-                    Ok(task) => self.queue.push_back(task),
+                    Ok(task) => self.queue.push_back((self.state.Tasks().NextEnqueueOrder(), task)),
                     Err(mpsc::TryRecvError::Empty) => break,
                     // The parent's task runner closed: TerminateGlobalScope
                     // or ParentObjectDestroyed.
@@ -294,6 +364,10 @@ impl WorkerEventLoop<'_> {
             if let Some(due) = self.state.Timers().borrow().NextDue() {
                 wait = wait.min(due.saturating_duration_since(now));
             }
+            // A delayed scheduler.postTask task.
+            if let Some(due) = self.state.Tasks().NextWebSchedulingDeadline() {
+                wait = wait.min(due.saturating_duration_since(now));
+            }
             if self.state.HasPendingFetches() || self.modules.HasPendingWork() {
                 wait = wait.min(FETCH_POLL);
             }
@@ -307,54 +381,178 @@ impl WorkerEventLoop<'_> {
             }
             match inbox.recv_timeout(wait) {
                 Ok(WorkerTask::Wake) => {}
-                Ok(task) => self.queue.push_back(task),
+                Ok(task) => self.queue.push_back((self.state.Tasks().NextEnqueueOrder(), task)),
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => return,
             }
         }
     }
 
-    /// The next runnable task, round-robin over the task sources.
-    fn SelectTask(&mut self) -> Option<Task> {
-        for attempt in 0..TASK_SOURCES {
-            let source = (self.next_source + attempt) % TASK_SOURCES;
-            let task = match source {
-                0 => self.queue.pop_front().map(Task::Message),
-                1 => self
-                    .state
-                    .Timers()
-                    .borrow_mut()
-                    .TakeDue(Instant::now())
-                    .map(Task::Timer),
-                2 => {
-                    if self.completed_fetches.is_empty() {
-                        self.completed_fetches.extend(self.state.TakeCompletedFetches());
-                    }
-                    self.completed_fetches.pop_front().map(Task::Fetch)
-                }
-                3 => self
-                    .state
-                    .TakePortMessage()
-                    .map(|(port, message)| Task::Port(port, message)),
-                4 => self
-                    .state
-                    .TakeBroadcastMessage()
-                    .map(|(channel, message)| Task::Broadcast(channel, message)),
-                5 => {
-                    let requested = self.modules.TakeDynamicRequest();
-                    let progressed = self.modules.HasPendingWork()
-                        && self.modules.Pump(&mut *self.runtime, self.realm) > 0;
-                    (requested || progressed).then_some(Task::Modules)
-                }
-                6 => self.state.TakeCompletedCryptoOperation().map(Task::Crypto),
-                _ => self.state.Network().TakeTask().map(Task::Network),
-            };
-            if task.is_some() {
-                self.next_source = (source + 1) % TASK_SOURCES;
-                return task;
+    /// The tasks the loop finds posted: every cross-thread completion and
+    /// polled source takes its EnqueueOrder when first seen, the Web Locks
+    /// answers in the worker's inbox become posted tasks, and the DOMTimers
+    /// and delayed scheduler tasks that became due take theirs in due-time
+    /// order (TaskQueueImpl::MoveReadyDelayedTasksToWorkQueue).
+    fn ObserveSources(&mut self, now: Instant) {
+        let tasks = self.state.Tasks();
+        for completion in self.state.TakeCompletedFetches() {
+            self.completed_fetches.push_back((tasks.NextEnqueueOrder(), completion));
+        }
+        while let Some(operation) = self.state.TakeCompletedCryptoOperation() {
+            self.completed_crypto.push_back((tasks.NextEnqueueOrder(), operation));
+        }
+        if self.port_order.is_none() && self.state.HasPortMessage() {
+            self.port_order = Some(tasks.NextEnqueueOrder());
+        }
+        if self.broadcast_order.is_none() && self.state.HasBroadcastMessage() {
+            self.broadcast_order = Some(tasks.NextEnqueueOrder());
+        }
+        if self.network_order.is_none() {
+            let network = self.state.Network();
+            if network.HasPostedTask() || network.NextDeadline().is_some_and(|due| due <= now) {
+                self.network_order = Some(tasks.NextEnqueueOrder());
             }
         }
-        None
+        if self.modules_order.is_none() {
+            let requested = self.modules.TakeDynamicRequest();
+            let progressed =
+                self.modules.HasPendingWork() && self.modules.Pump(&mut *self.runtime, self.realm) > 0;
+            if requested || progressed {
+                self.modules_order = Some(tasks.NextEnqueueOrder());
+            }
+        }
+        crate::workers::worker_platform::DrainLockInbox(self.state);
+        enum Due {
+            Timer(i32),
+            WebScheduling(u64),
+        }
+        let mut due: Vec<(Instant, Due)> = self
+            .state
+            .Timers()
+            .borrow()
+            .DueUnordered(now)
+            .into_iter()
+            .map(|(at, id)| (at, Due::Timer(id)))
+            .collect();
+        due.extend(
+            tasks
+                .DueUnordered(now)
+                .into_iter()
+                .map(|(at, id)| (at, Due::WebScheduling(id))),
+        );
+        due.sort_by_key(|(at, _)| *at);
+        for (_, entry) in due {
+            let order = tasks.NextEnqueueOrder();
+            match entry {
+                Due::Timer(id) => self.state.Timers().borrow_mut().SetEnqueueOrder(id, order),
+                Due::WebScheduling(id) => tasks.SetDueOrder(id, order),
+            }
+        }
+    }
+
+    /// The EnqueueOrder of `source`'s front task, if it has one.
+    fn FrontOrder(&self, source: NormalSource, now: Instant) -> Option<u64> {
+        match source {
+            NormalSource::Message => self.queue.front().map(|(order, _)| *order),
+            NormalSource::Timer => self.state.Timers().borrow().FrontOrder(now),
+            NormalSource::Fetch => self.completed_fetches.front().map(|(order, _)| *order),
+            NormalSource::Port => self.port_order,
+            NormalSource::Broadcast => self.broadcast_order,
+            NormalSource::Modules => self.modules_order,
+            NormalSource::Crypto => self.completed_crypto.front().map(|(order, _)| *order),
+            NormalSource::Network => self.network_order,
+            NormalSource::Posted => self.state.Tasks().FrontPostedOrder(),
+            NormalSource::WebScheduling => self
+                .state
+                .Tasks()
+                .FrontWebSchedulingOrder(now, &|class| class == NORMAL_CLASS),
+        }
+    }
+
+    /// Take `source`'s front task (None when a polled source answers no
+    /// task after all, such as a network post that only carried headers).
+    fn TakeFrom(&mut self, source: NormalSource, now: Instant) -> Option<Task> {
+        match source {
+            NormalSource::Message => self.queue.pop_front().map(|(_, task)| Task::Message(task)),
+            NormalSource::Timer => self.state.Timers().borrow_mut().TakeDue(now).map(Task::Timer),
+            NormalSource::Fetch => self.completed_fetches.pop_front().map(|(_, fetch)| Task::Fetch(fetch)),
+            NormalSource::Port => {
+                self.port_order = None;
+                self.state
+                    .TakePortMessage()
+                    .map(|(port, message)| Task::Port(port, message))
+            }
+            NormalSource::Broadcast => {
+                self.broadcast_order = None;
+                self.state
+                    .TakeBroadcastMessage()
+                    .map(|(channel, message)| Task::Broadcast(channel, message))
+            }
+            // The checkpoint after the task resumes the dynamic imports whose
+            // tree finished.
+            NormalSource::Modules => self.modules_order.take().map(|_| Task::Modules),
+            NormalSource::Crypto => self
+                .completed_crypto
+                .pop_front()
+                .map(|(_, operation)| Task::Crypto(operation)),
+            NormalSource::Network => {
+                self.network_order = None;
+                self.state.Network().TakeTask().map(Task::Network)
+            }
+            NormalSource::Posted => self.state.Tasks().TakePosted().map(Task::Posted),
+            NormalSource::WebScheduling => self
+                .state
+                .Tasks()
+                .TakeWebSchedulingTask(now, &|class| class == NORMAL_CLASS)
+                .map(Task::WebScheduling),
+        }
+    }
+
+    /// The next runnable task (TaskQueueSelector::SelectWorkQueueToService):
+    /// the scheduler queues above the normal TaskPriority, then the
+    /// normal-priority source whose front task has the oldest EnqueueOrder
+    /// (task_queue_selector.cc, work_queue_sets.cc), then the background
+    /// scheduler queues.
+    fn SelectTask(&mut self) -> Option<Task> {
+        let now = Instant::now();
+        self.ObserveSources(now);
+        // kHighPriorityContinuation, kHighPriority and
+        // kNormalPriorityContinuation (non_main_thread_task_queue.cc
+        // OnWebSchedulingPriorityChanged).
+        if let Some(task) = self
+            .state
+            .Tasks()
+            .TakeWebSchedulingTask(now, &|class| class < NORMAL_CLASS)
+        {
+            return Some(Task::WebScheduling(task));
+        }
+        let mut exhausted = [false; SOURCE_COUNT];
+        loop {
+            let mut best: Option<(u64, NormalSource)> = None;
+            for source in NormalSource::ALL {
+                if exhausted[source.Index()] {
+                    continue;
+                }
+                if let Some(order) = self.FrontOrder(source, now) {
+                    if best.is_none_or(|(current, _)| order < current) {
+                        best = Some((order, source));
+                    }
+                }
+            }
+            let Some((_, source)) = best else {
+                break;
+            };
+            exhausted[source.Index()] = true;
+            if let Some(task) = self.TakeFrom(source, now) {
+                return Some(task);
+            }
+        }
+        // kLowPriorityContinuation and kLowPriority: background scheduler
+        // tasks run when no normal-priority task is runnable.
+        self.state
+            .Tasks()
+            .TakeWebSchedulingTask(now, &|class| class > NORMAL_CLASS)
+            .map(Task::WebScheduling)
     }
 
 
@@ -441,6 +639,46 @@ impl WorkerEventLoop<'_> {
                     }
                 })
             }
+            Task::Posted(task) => {
+                let mut task = Some(task);
+                self.WithHostRuntime(&mut |runtime| {
+                    if let Some(task) = task.take() {
+                        task(runtime);
+                    }
+                })
+            }
+            // DOMTask::Invoke: the task body in the task's
+            // WebSchedulingTaskState, which carries its SchedulerTaskContext
+            // into the callback's promise reactions (a later
+            // scheduler.yield() inherits it); DOMTaskContinuation::Invoke
+            // resolves the yield() promise.
+            Task::WebScheduling(task) => self.WithHostRuntime(&mut |runtime| {
+                let scope = match (&task.context, task.continuation) {
+                    (Some(context), false) => {
+                        let state: Rc<dyn TaskAttributionTaskState> = Rc::new(WorkerSchedulingTaskState {
+                            parent: task.parent.clone(),
+                            context: Rc::new(WorkerSchedulerTaskContext {
+                                context: context.clone(),
+                            }),
+                        });
+                        Some(
+                            runtime
+                                .TaskAttributionTracker()
+                                .SetCurrentTaskState(state, TaskScopeType::SchedulerPostTask),
+                        )
+                    }
+                    _ => None,
+                };
+                let result = runtime.CallValue(
+                    &HostValue::JavaScriptFunction(task.run.clone()),
+                    &HostValue::default(),
+                    &[],
+                );
+                drop(scope);
+                if let Some(thrown) = result.thrown {
+                    runtime.ReportException(&thrown);
+                }
+            }),
             // A WebSocket's or EventSource's networking task: its network
             // steps, then each event they dispatch through the bootstrap's
             // `network` callback (the script object's EventTarget), while

@@ -23,7 +23,9 @@
 //! BlobURLRegistry as the parent's PublicURLManager, MessagePorts are
 //! cross-thread pipes (`cross_thread_port`), fetch() / XMLHttpRequest /
 //! importScripts / module scripts load through the worker's own transport
-//! (its WorkerFetchContext).
+//! (its WorkerFetchContext). scheduler, navigator.locks / permissions /
+//! storage share the Window's native logic (`worker_platform`): Web Locks
+//! requests join the same process-wide lock table as the Windows'.
 
 use crate::broadcast_channel::{BroadcastConnection, BroadcastKey};
 use crate::encoding::TextDecoderOwner;
@@ -33,7 +35,9 @@ use crate::workers::messaging_proxy::{
 };
 use crate::workers::worker_compression::{CompressionCodec, ParseFormat};
 use crate::workers::worker_network::{WorkerChannelHost, WorkerNetworkChannels};
+use crate::workers::worker_platform::WorkerLockClient;
 use crate::workers::worker_script_loader;
+use crate::workers::worker_task_queue::WorkerTaskQueue;
 use crate::network_channels::ChannelContext;
 use interaction::fileapi::{BlobData, BlobURLRegistry, MappingStatus};
 use javascript::javascript_runtime::{
@@ -66,6 +70,8 @@ const BOOTSTRAP_PARTS: &str = concat!(
     include_str!("worker_fileapi_messaging.js"),
     "\n",
     include_str!("worker_network.js"),
+    "\n",
+    include_str!("worker_platform.js"),
     "\n",
 );
 
@@ -125,6 +131,9 @@ const NATIVES: &[&str] = &[
     "__workerNetwork",
     // SubtleCrypto's operations (`webapi_bindings::web_crypto`).
     "__workerWebCrypto",
+    // The scheduler, Web Locks, Permissions and StorageManager
+    // (`worker_platform`).
+    "__workerPlatform",
 ];
 
 /// How long a synchronous load (importScripts, a synchronous
@@ -247,6 +256,9 @@ pub struct WorkerTimer {
     pub interval_ms: f64,
     pub repeating: bool,
     pub nesting_level: u32,
+    /// The timer task's EnqueueOrder, taken when it becomes due
+    /// (TaskQueueImpl::MoveReadyDelayedTasksToWorkQueue); None until then.
+    pub enqueue_order: Option<u64>,
 }
 
 /// DOMTimerCoordinator of the worker global scope: the installed timers by
@@ -297,6 +309,7 @@ impl WorkerTimers {
                 interval_ms: timeout.max(1.0),
                 repeating,
                 nesting_level,
+                enqueue_order: None,
             },
         ) {
             self.deadlines.remove(&(previous.due, id));
@@ -312,6 +325,32 @@ impl WorkerTimers {
     }
     pub fn NextDue(&self) -> Option<Instant> {
         self.deadlines.first().map(|&(due, _)| due)
+    }
+    /// The due timers without an EnqueueOrder yet, in due order: (due
+    /// time, id). The worker loop orders them with its other task sources'
+    /// newly due tasks ([`Self::SetEnqueueOrder`]).
+    pub fn DueUnordered(&self, now: Instant) -> Vec<(Instant, i32)> {
+        self.deadlines
+            .iter()
+            .take_while(|(due, _)| *due <= now)
+            .filter(|(_, id)| self.timers.get(id).is_some_and(|timer| timer.enqueue_order.is_none()))
+            .map(|&(due, id)| (due, id))
+            .collect()
+    }
+    /// Give due timer `id` its EnqueueOrder.
+    pub fn SetEnqueueOrder(&mut self, id: i32, order: u64) {
+        if let Some(timer) = self.timers.get_mut(&id) {
+            timer.enqueue_order.get_or_insert(order);
+        }
+    }
+    /// The EnqueueOrder of the timer [`Self::TakeDue`] takes at `now` (the
+    /// timer task queue's front task), if one is due.
+    pub fn FrontOrder(&self, now: Instant) -> Option<u64> {
+        let &(due, id) = self.deadlines.first()?;
+        if due > now {
+            return None;
+        }
+        Some(self.timers.get(&id)?.enqueue_order.unwrap_or(u64::MAX))
     }
     /// The earliest timer due at `now`; a repeating timer is rescheduled
     /// (with the nesting clamp) before its handler runs.
@@ -332,6 +371,7 @@ impl WorkerTimers {
                 stored.due = next;
                 stored.interval_ms = timer.interval_ms;
                 stored.nesting_level = timer.nesting_level;
+                stored.enqueue_order = None;
             }
             self.deadlines.insert((next, id));
         } else {
@@ -430,9 +470,30 @@ pub struct WorkerGlobalScopeState {
     /// SubtleCrypto operations on the WebCrypto thread, in start order;
     /// each wakes the worker loop when its result arrives.
     crypto_operations: RefCell<Vec<CryptoOperation>>,
+    /// The thread's EnqueueOrders, the tasks the global scope posts to its
+    /// own task runners and its web scheduling queues (`worker_task_queue`).
+    tasks: WorkerTaskQueue,
+    /// The worker's LockManager client (`worker_platform`).
+    locks: WorkerLockClient,
 }
 
 impl WorkerGlobalScopeState {
+    /// The worker thread's task queues.
+    pub fn Tasks(&self) -> &WorkerTaskQueue {
+        &self.tasks
+    }
+    /// The worker's LockManager client.
+    pub fn Locks(&self) -> &WorkerLockClient {
+        &self.locks
+    }
+    /// The worker loop's wake, callable from any thread.
+    pub fn PortWake(&self) -> PortWake {
+        self.port_wake.clone()
+    }
+    /// The global scope's secure context state (isSecureContext).
+    pub fn IsSecureContext(&self) -> bool {
+        self.secure_context
+    }
     /// The worker's network channels.
     pub fn Network(&self) -> &WorkerNetworkChannels {
         &self.network
@@ -495,6 +556,8 @@ impl WorkerGlobalScopeState {
             next_compressor_id: Cell::new(0),
             network,
             crypto_operations: RefCell::new(Vec::new()),
+            tasks: WorkerTaskQueue::default(),
+            locks: WorkerLockClient::default(),
         })
     }
     /// The first SubtleCrypto operation whose result arrived, removed from
@@ -611,6 +674,13 @@ impl WorkerGlobalScopeState {
         let message = ports.get(&next)?.end.TakeMessage()?;
         self.port_cursor.set(next);
         Some((next, message))
+    }
+    /// Whether one of the worker's BroadcastChannels has a message.
+    pub fn HasBroadcastMessage(&self) -> bool {
+        self.broadcast_channels
+            .borrow()
+            .values()
+            .any(|channel| channel.Inbox().HasMessage())
     }
     /// Whether a started port has a message to dispatch.
     pub fn HasPortMessage(&self) -> bool {
@@ -734,6 +804,10 @@ impl WorkerGlobalScopeState {
         drop(crypto_operations);
         let callbacks = std::mem::take(&mut *self.callbacks.borrow_mut());
         drop(callbacks);
+        // DOMScheduler::ContextDestroyed drops the posted tasks; the Web
+        // Locks client leaves the table (LockManager::ContextDestroyed).
+        self.tasks.Clear();
+        self.locks.Dispose();
         // The WebSockets' and EventSources' ContextDestroyed, while the
         // transport still lives.
         self.network.Dispose(&self.NetworkHost());
@@ -1006,6 +1080,9 @@ fn InvokeNative(
     match member {
         // WebSocket and EventSource members (`worker_network`): the
         // operation name, then its arguments.
+        // The scheduler, Web Locks, Permissions and StorageManager members
+        // (`worker_platform`): the operation name, then its arguments.
+        "__workerPlatform" => crate::workers::worker_platform::Invoke(state, args, runtime),
         "__workerNetwork" => {
             let host = state.NetworkHost();
             let context = state.NetworkContext();
@@ -1655,6 +1732,9 @@ impl JavaScriptHostBindings for DedicatedWorkerGlobalScope {
             | "__workerCompressionTransform"
             | "__workerNetwork"
             | "__workerWebCrypto" => HostArgumentPolicy::Values,
+            // The rest keep the script object itself (`__workerPlatform`'s
+            // PermissionDescriptor, whose members' getters run during its
+            // conversion).
             _ => HostArgumentPolicy::ValuesKeepingBuffers,
         }
     }

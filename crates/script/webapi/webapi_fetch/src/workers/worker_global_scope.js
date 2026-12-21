@@ -1665,14 +1665,16 @@
 
   // The bootstrap parts (`worker_parts::SOURCES`, evaluated after this
   // script in the same realm: streams, FileReader, BroadcastChannel,
-  // EventSource, WebSocket) take this script's shared helpers from
+  // EventSource, WebSocket, the scheduler, Web Locks, Permissions and
+  // StorageManager) take this script's shared helpers from
   // `__workerInternals`; the last part removes it before any worker script
   // runs. Each part captures and deletes its own `__worker*` natives.
   defineValue(global, '__workerInternals', Object.freeze({
     global, defineValue, exposeGlobal, illegalConstructor, required, throwDOMException,
     DOMException, Event, EventTarget, MessageEvent, ErrorEvent, ProgressEvent, st, dispatch,
     defineEventHandler, reportException, blobState, blobOf, createBlob, File, Blob,
-    TextEncoder, TextDecoder, N,
+    TextEncoder, TextDecoder, N, info, AbortSignal, AbortController, signalState,
+    createDependentSignal, WorkerGlobalScope, WorkerNavigator,
   }));
   // The [Global] interfaces and their members.
   for (const [name, value] of Object.entries({
