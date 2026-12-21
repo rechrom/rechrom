@@ -842,9 +842,9 @@ impl<S: WindowFetchStore> LockImpl for LocksBinding<'_, S> {
 }
 
 /// One generated LockManager / Lock member on wrapper `receiver`.
-pub fn Dispatch<S: WindowFetchStore>(
-    store: &S,
-    runtime: Option<&mut dyn JavaScriptHostRuntime>,
+pub fn Dispatch<'a, S: WindowFetchStore>(
+    store: &'a S,
+    runtime: Option<&'a mut dyn JavaScriptHostRuntime>,
     interface: &str,
     receiver: u64,
     operation: IDLOperation,

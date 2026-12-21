@@ -815,10 +815,10 @@ impl<S: WindowFetchStore> TaskPriorityChangeEventImpl for SchedulerBinding<'_, S
 /// `abort` on a TaskController and AbortSignal's members on a TaskSignal
 /// run over the AbortController / AbortSignal halves.
 #[allow(clippy::too_many_arguments)]
-pub fn Dispatch<S: WindowFetchStore>(
-    store: &S,
-    invocation: Option<&dyn AbortSignalInvocation>,
-    runtime: Option<&mut dyn JavaScriptHostRuntime>,
+pub fn Dispatch<'a, S: WindowFetchStore>(
+    store: &'a S,
+    invocation: Option<&'a dyn AbortSignalInvocation>,
+    runtime: Option<&'a mut dyn JavaScriptHostRuntime>,
     interface: &str,
     receiver: u64,
     operation: IDLOperation,

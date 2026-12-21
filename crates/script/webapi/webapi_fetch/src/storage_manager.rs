@@ -149,9 +149,9 @@ impl<S: WindowFetchStore> StorageManagerImpl for StorageManagerBinding<'_, S> {
 }
 
 /// One generated StorageManager member.
-pub fn Dispatch<S: WindowFetchStore>(
-    store: &S,
-    runtime: Option<&mut dyn JavaScriptHostRuntime>,
+pub fn Dispatch<'a, S: WindowFetchStore>(
+    store: &'a S,
+    runtime: Option<&'a mut dyn JavaScriptHostRuntime>,
     operation: IDLOperation,
     member: &str,
     arguments: &[HostValue],
