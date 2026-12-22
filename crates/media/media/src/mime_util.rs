@@ -9,9 +9,15 @@
 //! no platform AC-3 / E-AC-3 / DTS / AC-4 / MPEG-H / IAMF decoders). Codec
 //! support follows what this engine decodes (media::IsDecoderSupportedAudioType
 //! for Symphonia's and the Opus decoders): PCM, MP3, AAC, Vorbis, Opus and
-//! FLAC. Deviations: every video codec is reported unsupported until the
-//! VideoRenderer lands (Chrome decodes H.264, VP8, VP9, AV1 and HEVC), and
-//! the HLS MIME types are not registered (no HLS demuxer).
+//! FLAC; video codec support is the decoders' (`VideoCodecSupport`: the
+//! embedder's platform decoders and the software AV1 decoder), as
+//! media::IsSupportedVideoType asks the platform. Deviations: the video
+//! codec strings' profiles and levels are not parsed (a known codec prefix
+//! with any profile counts as that codec), Theora and Dolby Vision are
+//! never supported, and the HLS MIME types are not registered (no HLS
+//! demuxer).
+
+use crate::video_decoder::{VideoCodec, VideoCodecSupport};
 
 /// MIMETypeRegistry::SupportsType / media::SupportsType.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,7 +27,7 @@ pub enum SupportsType {
     Supported,
 }
 
-/// MimeUtil::Codec, with every video codec folded into `Video`.
+/// MimeUtil::Codec.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Codec {
     Invalid,
@@ -39,7 +45,14 @@ enum Codec {
     Dtse,
     DtsXp2,
     Ac4,
-    Video,
+    H264,
+    Hevc,
+    Vp8,
+    Vp9,
+    Av1,
+    Theora,
+    /// Dolby Vision, which no decoder here handles.
+    OtherVideo,
 }
 
 const AAC: &[Codec] = &[Codec::Mpeg2Aac, Codec::Mpeg4Aac, Codec::Mpeg4XheAac];
@@ -54,27 +67,27 @@ fn ContainerCodecs(mime_type: &str) -> Option<Vec<Codec>> {
     Some(match mime_type {
         "audio/wav" | "audio/x-wav" => vec![Pcm],
         "audio/webm" => vec![Opus, Vorbis],
-        "video/webm" => vec![Opus, Vorbis, Video],
+        "video/webm" => vec![Opus, Vorbis, Vp8, Vp9, Av1],
         "audio/ogg" => vec![Flac, Opus, Vorbis],
-        "video/ogg" | "application/ogg" => vec![Flac, Opus, Vorbis, Video],
+        "video/ogg" | "application/ogg" => vec![Flac, Opus, Vorbis, Theora, Vp8],
         "audio/flac" | "audio/mp3" | "audio/x-mp3" | "audio/aac" => Vec::new(),
         "audio/mpeg" => vec![Mp3],
         "audio/mp4" => mp4_audio,
         "video/mp4" => {
             let mut codecs = mp4_audio;
-            codecs.push(Video);
+            codecs.extend([H264, Hevc, Vp9, Av1, OtherVideo]);
             codecs
         }
         "audio/matroska" | "audio/x-matroska" => mkv_audio,
         "video/matroska" | "video/x-matroska" => {
             let mut codecs = mkv_audio;
-            codecs.push(Video);
+            codecs.extend([H264, Hevc, Vp8, Vp9, Av1]);
             codecs
         }
         "audio/x-m4a" => AAC.to_vec(),
         "video/x-m4v" | "video/3gpp" => {
             let mut codecs = AAC.to_vec();
-            codecs.push(Video);
+            codecs.push(H264);
             codecs
         }
         _ => return None,
@@ -106,7 +119,8 @@ fn StringToCodec(codec_id: &str) -> Option<Codec> {
         "vorbis" => Vorbis,
         "opus" | "Opus" => Opus,
         "flac" | "fLaC" => Flac,
-        "vp8" | "vp8.0" | "theora" => Video,
+        "vp8" | "vp8.0" => Vp8,
+        "theora" => Theora,
         "dtsc" | "mp4a.a9" | "mp4a.A9" => Dts,
         "dtse" | "mp4a.ac" | "mp4a.AC" => Dtse,
         "dtsx" | "mp4a.b2" | "mp4a.B2" => DtsXp2,
@@ -117,26 +131,37 @@ fn StringToCodec(codec_id: &str) -> Option<Codec> {
 
 // MimeUtil::ParseCodecHelper (mime_util_internal.cc:760-902): the codec
 // and whether the string is ambiguous. The video codec parsers (VP9, AV1,
-// AVC, HEVC, Dolby Vision) are reduced to their prefixes, since every
-// video codec answers NotSupported here.
+// AVC, HEVC, Dolby Vision) are reduced to their prefixes.
 fn ParseCodecHelper(mime_type_lower_case: &str, codec_id: &str) -> Option<(Codec, bool)> {
     if let Some(codec) = StringToCodec(codec_id) {
         return Some((codec, false));
     }
     if codec_id == "avc1" || codec_id == "avc3" {
-        return Some((Codec::Video, true));
+        return Some((Codec::H264, true));
     }
     if codec_id == "mp4a.40" {
         return Some((Codec::Mpeg4Aac, true));
     }
-    let legacy_vp9 = mime_type_lower_case == "video/webm" && (codec_id == "vp9" || codec_id == "vp9.0");
-    let video_prefix = ["vp09.", "av01.", "avc1.", "avc3.", "hev1.", "hvc1.", "dvh1.", "dvhe.", "dva1.", "dvav.", "dav1."]
-        .iter()
-        .any(|prefix| codec_id.starts_with(prefix));
-    if legacy_vp9 || video_prefix {
-        return Some((Codec::Video, false));
+    if mime_type_lower_case == "video/webm" && (codec_id == "vp9" || codec_id == "vp9.0") {
+        return Some((Codec::Vp9, false));
     }
-    None
+    const PREFIXED: [(&str, Codec); 11] = [
+        ("vp09.", Codec::Vp9),
+        ("av01.", Codec::Av1),
+        ("avc1.", Codec::H264),
+        ("avc3.", Codec::H264),
+        ("hev1.", Codec::Hevc),
+        ("hvc1.", Codec::Hevc),
+        ("dvh1.", Codec::OtherVideo),
+        ("dvhe.", Codec::OtherVideo),
+        ("dva1.", Codec::OtherVideo),
+        ("dvav.", Codec::OtherVideo),
+        ("dav1.", Codec::OtherVideo),
+    ];
+    PREFIXED
+        .iter()
+        .find(|(prefix, _)| codec_id.starts_with(prefix))
+        .map(|(_, codec)| (*codec, false))
 }
 
 // MimeUtil::ParseCodecStrings (mime_util_internal.cc:674-758).
@@ -175,21 +200,32 @@ fn ParseCodecStrings(mime_type_lower_case: &str, codecs: &[String]) -> Option<Ve
 }
 
 // MimeUtil::IsCodecSupported (mime_util_internal.cc:904-986) over this
-// engine's decoders.
-fn IsCodecSupported(codec: Codec) -> SupportsType {
-    match codec {
+// engine's audio decoders and the video decoders' support
+// (IsSupportedVideoType).
+fn IsCodecSupported(codec: Codec, video: &VideoCodecSupport) -> SupportsType {
+    let video_codec = match codec {
         Codec::Pcm | Codec::Mp3 | Codec::Mpeg2Aac | Codec::Mpeg4Aac | Codec::Vorbis | Codec::Opus | Codec::Flac => {
-            SupportsType::Supported
+            return SupportsType::Supported;
         }
-        _ => SupportsType::NotSupported,
+        Codec::H264 => VideoCodec::H264,
+        Codec::Hevc => VideoCodec::Hevc,
+        Codec::Vp8 => VideoCodec::Vp8,
+        Codec::Vp9 => VideoCodec::Vp9,
+        Codec::Av1 => VideoCodec::Av1,
+        _ => return SupportsType::NotSupported,
+    };
+    if video.Supports(video_codec) {
+        SupportsType::Supported
+    } else {
+        SupportsType::NotSupported
     }
 }
 
 // MimeUtil::AreSupportedCodecs (mime_util_internal.cc:220-288).
-fn AreSupportedCodecs(parsed_codecs: &[(Codec, bool)]) -> SupportsType {
+fn AreSupportedCodecs(parsed_codecs: &[(Codec, bool)], video: &VideoCodecSupport) -> SupportsType {
     let mut combined_result = SupportsType::Supported;
     for &(codec, ambiguous) in parsed_codecs {
-        let result = IsCodecSupported(codec);
+        let result = IsCodecSupported(codec, video);
         if result == SupportsType::NotSupported {
             return SupportsType::NotSupported;
         }
@@ -212,7 +248,7 @@ fn SplitCodecs(codecs: &str) -> Vec<String> {
 
 /// MimeUtil::IsSupportedMediaFormat (mime_util_internal.cc:546-573) as
 /// MIMETypeRegistry::SupportsMediaMIMEType calls it.
-pub fn SupportsMediaMIMEType(mime_type: &str, codecs: &str) -> SupportsType {
+pub fn SupportsMediaMIMEType(mime_type: &str, codecs: &str, video: &VideoCodecSupport) -> SupportsType {
     let mime_type_lower_case = mime_type.to_ascii_lowercase();
     let codecs = SplitCodecs(codecs);
     let Some(parsed) = ParseCodecStrings(&mime_type_lower_case, &codecs) else {
@@ -224,7 +260,7 @@ pub fn SupportsMediaMIMEType(mime_type: &str, codecs: &str) -> SupportsType {
     if codecs.is_empty() && parsed.len() == 1 && parsed[0].0 == Codec::Invalid {
         return SupportsType::MaybeSupported;
     }
-    AreSupportedCodecs(&parsed)
+    AreSupportedCodecs(&parsed, video)
 }
 
 /// ContentType::GetType: the type before any parameter, trimmed.
@@ -265,18 +301,18 @@ fn IsHTMLSpace(c: char) -> bool {
 }
 
 /// HTMLMediaElement::GetSupportsType (html_media_element.cc:382-404).
-pub fn GetSupportsType(content_type: &str) -> SupportsType {
+pub fn GetSupportsType(content_type: &str, video: &VideoCodecSupport) -> SupportsType {
     let mime_type = ContentTypeType(content_type).to_ascii_lowercase();
     let codecs = ContentTypeParameter(content_type, "codecs");
     if mime_type.is_empty() || mime_type == "application/octet-stream" {
         return SupportsType::NotSupported;
     }
-    SupportsMediaMIMEType(&mime_type, &codecs)
+    SupportsMediaMIMEType(&mime_type, &codecs, video)
 }
 
 /// HTMLMediaElement::canPlayType: "", "maybe" or "probably".
-pub fn CanPlayType(content_type: &str) -> &'static str {
-    match GetSupportsType(content_type) {
+pub fn CanPlayType(content_type: &str, video: &VideoCodecSupport) -> &'static str {
+    match GetSupportsType(content_type, video) {
         SupportsType::NotSupported => "",
         SupportsType::MaybeSupported => "maybe",
         SupportsType::Supported => "probably",
@@ -296,7 +332,7 @@ pub fn MimeTypeFromDataURL(url: &str) -> String {
 /// CanLoadURL (html_media_element.cc:293-323): whether a resource of
 /// `content_type` (a `<source type>`, empty for `src`) at `url` may be
 /// loaded.
-pub fn CanLoadURL(url: &str, content_type: &str) -> bool {
+pub fn CanLoadURL(url: &str, content_type: &str, video: &VideoCodecSupport) -> bool {
     let mut content_mime_type = ContentTypeType(content_type).to_ascii_lowercase();
     let content_type_codecs = ContentTypeParameter(content_type, "codecs");
     if content_mime_type.is_empty()
@@ -311,7 +347,7 @@ pub fn CanLoadURL(url: &str, content_type: &str) -> bool {
         return true;
     }
     if content_mime_type != "application/octet-stream" || content_type_codecs.is_empty() {
-        return SupportsMediaMIMEType(&content_mime_type, &content_type_codecs) != SupportsType::NotSupported;
+        return SupportsMediaMIMEType(&content_mime_type, &content_type_codecs, video) != SupportsType::NotSupported;
     }
     false
 }

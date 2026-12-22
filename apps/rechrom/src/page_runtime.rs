@@ -3336,13 +3336,20 @@ fn run_document(
                         embedder_revision: applied_embedder_revision,
                         resize: pending_resize_provenance.take(),
                     };
+                    let child_frames = page.TakeChildCompositorFrames();
+                    // A new video Surface frame needs a parent frame to carry
+                    // it into the window's Viz even when the main frame
+                    // committed nothing (Chromium's Viz redraws on the child
+                    // Surface's damage).
+                    let has_child_frames = !child_frames.is_empty();
                     impl_sender
                         .send(ImplCommand::MainFrameFinished {
                             content,
-                            child_frames: page.TakeChildCompositorFrames(),
+                            child_frames,
                             input_scale: page.CompositorInputScale(),
                             redraw: !committed
                                 && (embedder_revision_changed
+                                    || has_child_frames
                                     || std::mem::take(&mut copy_output_fence_pending)),
                         })
                         .map_err(|_| io::Error::other("Page compositor executor stopped"))?;

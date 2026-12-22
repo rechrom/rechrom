@@ -227,6 +227,11 @@ pub enum VideoTransferFunction {
     /// macOS maps kCVImageBufferTransferFunction_ITU_R_709_2 to Chromium's
     /// BT709_APPLE transfer first (a pure gamma 1.961 curve).
     Bt709Apple,
+    /// gfx::ColorSpace::TransferID::BT709 (also SMPTE170M content), as the
+    /// media pipeline's decoders tag SDR frames. ColorSpace::
+    /// GetTransferFunction (ui/gfx/color_space.cc) renders it with the sRGB
+    /// curve ("use the same transfer function as sRGB").
+    Bt709,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

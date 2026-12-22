@@ -5,9 +5,9 @@
 //! volume, muted, the rates, buffered / seekable / played, error,
 //! srcObject, preload) run the element's media algorithms in
 //! `html_media_element` through the Window bootstrap's `media_element.js`.
-//! videoWidth / videoHeight read the frame the DOM owner retains for the
-//! element (the poster or first frame; video playback is the next round's
-//! VideoRenderer).
+//! videoWidth / videoHeight read the player's natural size from the layout
+//! facts the element's player publishes (else the first frame the DOM
+//! owner retains for the element).
 
 use webapi_bindings::idl::{DOMString, IDLResult};
 
@@ -23,19 +23,31 @@ impl HTMLMediaElementImpl for HTMLElementBinding<'_> {
     }
 }
 
-impl HTMLVideoElementImpl for HTMLElementBinding<'_> {
-    // HTMLVideoElement::videoWidth / videoHeight: the natural size of the
-    // current frame (0 without one).
-    fn videoWidth(&self) -> IDLResult<u32> {
-        Ok(self
+impl HTMLElementBinding<'_> {
+    // HTMLVideoElement::videoWidth / videoHeight (html_video_element.cc:
+    // 345-357): the player's natural size (WebMediaPlayer::NaturalSize,
+    // known from the metadata on); without a player, the frame the DOM
+    // owner retains for the element (the platform first-frame decode).
+    fn VideoNaturalSize(&self) -> (u32, u32) {
+        let player = self
             .document
+            .VideoLayoutStateForElement(self.index)
+            .and_then(|state| state.player_natural_size)
+            .filter(|size| !size.IsEmpty());
+        if let Some(size) = player {
+            return (size.width() as u32, size.height() as u32);
+        }
+        self.document
             .VideoFrameMetadataFor(self.receiver)
-            .map_or(0, |frame| frame.width))
+            .map_or((0, 0), |frame| (frame.width, frame.height))
+    }
+}
+
+impl HTMLVideoElementImpl for HTMLElementBinding<'_> {
+    fn videoWidth(&self) -> IDLResult<u32> {
+        Ok(self.VideoNaturalSize().0)
     }
     fn videoHeight(&self) -> IDLResult<u32> {
-        Ok(self
-            .document
-            .VideoFrameMetadataFor(self.receiver)
-            .map_or(0, |frame| frame.height))
+        Ok(self.VideoNaturalSize().1)
     }
 }

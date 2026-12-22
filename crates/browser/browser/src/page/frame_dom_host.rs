@@ -80,6 +80,60 @@ fn ProcessAudioOutput() -> std::sync::Arc<dyn webapi::webaudio::platform::AudioD
         .clone()
 }
 
+/// The process's platform video decoders (Chromium's renderer reaches the
+/// GPU process's platform decoders through its InterfaceFactory). The
+/// embedding installs its service before the first Page (Media Foundation
+/// on Windows, headless runs included); without one every video element
+/// decodes with the software decoders only.
+static VIDEO_DECODERS: std::sync::OnceLock<std::sync::Arc<dyn webapi::media::VideoDecoderService>> =
+    std::sync::OnceLock::new();
+
+/// Install the embedding's platform video decoders. Returns false if a
+/// service was already in use.
+pub fn InitializeVideoDecoders(decoders: std::sync::Arc<dyn webapi::media::VideoDecoderService>) -> bool {
+    VIDEO_DECODERS.set(decoders).is_ok()
+}
+
+fn ProcessVideoDecoders() -> std::sync::Arc<dyn webapi::media::VideoDecoderService> {
+    VIDEO_DECODERS
+        .get_or_init(|| std::sync::Arc::new(webapi::media::NullVideoDecoderService))
+        .clone()
+}
+
+/// HTMLMediaElement::Repaint / SetCcLayer and HTMLVideoElement's
+/// UpdateLayoutObject for this Document's video elements: a presented
+/// frame goes to the local root's VideoFrameSubmitter for the element (its
+/// child Surface and cc::SurfaceLayer), and a layout change the DOM
+/// recorded reaches the frame's lifecycle.
+fn FrameVideoPresentation(doc: &Rc<FrameDocument>) -> webapi::PresentVideoFrame {
+    let doc = Rc::downgrade(doc);
+    Rc::new(move |presentation: webapi::VideoFramePresentation| {
+        let Some(doc) = doc.upgrade() else {
+            return;
+        };
+        let Some(frame) = doc.CurrentFrame() else {
+            return;
+        };
+        let mut invalidation = if presentation.layout_changed {
+            LifecycleInvalidation::LAYOUT | LifecycleInvalidation::PAINT
+        } else {
+            LifecycleInvalidation::NONE
+        };
+        if let Some(resource) = presentation.frame {
+            if let Some(page) = frame.Page() {
+                invalidation |= page.PresentVideoFrame(&doc, presentation.node, resource);
+                // The child CompositorFrame rides with the next main frame
+                // (the embedding submits a video Surface's frame with the
+                // parent frame that embeds it), so a new frame requests one.
+                invalidation |= LifecycleInvalidation::VISUAL_UPDATE;
+            }
+        }
+        if invalidation != LifecycleInvalidation::NONE {
+            frame.ApplyInvalidation(invalidation);
+        }
+    })
+}
+
 /// The DOM bindings host of the Window whose Document is `doc`, the frame
 /// `frame` of `domain`, in the Agent `agent` (whose Window registry converts
 /// and projects WebIDL Window values, V8Window::ToWrappable / DOMWindow::
@@ -120,6 +174,10 @@ pub(super) fn FrameWindowDOMHost(
         indexed_db: Some(ProcessIndexedDB()),
         // Every Window's AudioContexts open the process's audio output.
         audio_output: Some(ProcessAudioOutput()),
+        // Every Window's video elements decode with the process's platform
+        // decoders first.
+        video_decoders: Some(ProcessVideoDecoders()),
+        present_video_frame: Some(FrameVideoPresentation(&doc)),
         project_window_view: Some(agent.WindowViewProjector()),
         read_layout_zoom: Some({
             let doc = Rc::downgrade(&doc);

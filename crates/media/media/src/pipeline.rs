@@ -1,38 +1,61 @@
 //! media::PipelineImpl (media/base/pipeline_impl.cc) and its
 //! RendererWrapper on the media thread, with the demuxer (FFmpegDemuxer's
-//! role, over a Symphonia format reader) and the audio decoder stream.
+//! role, over a Symphonia format reader) and the audio and video decoder
+//! streams (media/filters/decoder_stream.cc).
 //!
 //! One thread per player runs the pipeline: it opens the demuxer on the
 //! MultiBufferDataSource (blocking in reads while the bytes download, as
 //! FFmpegDemuxer's blocking thread does), reports the metadata, decodes
-//! packets while the AudioRendererImpl's queue has room (AttemptRead /
-//! DecodedAudioReady), and runs the document thread's commands (rate,
-//! volume, pitch, seek, stop) in order. Results go back to the document
-//! thread as [`PipelineNotification`]s on the ExecutionContext's queue.
+//! packets while a renderer's queue has room (the AudioRendererImpl's
+//! AttemptRead / DecodedAudioReady, the VideoRendererImpl's
+//! AttemptRead_Locked / FrameReady), and runs the document thread's
+//! commands (rate, volume, pitch, seek, stop) in order. Results go back to
+//! the document thread as [`PipelineNotification`]s on the
+//! ExecutionContext's queue.
+//!
+//! The demuxer reads the container's interleaved packets once and keeps the
+//! packets of the stream not being read in that stream's queue
+//! (FFmpegDemuxerStream's buffer_queue_), so the audio and video decoder
+//! streams read independently.
 //!
 //! Deviations: Chromium runs the pipeline on a shared media thread and the
 //! demuxer's reads on a separate blocking thread; here one thread per
-//! player does both (Symphonia's reader blocks its caller). Only the first
-//! audio stream is opened: video streams wait for the
-//! [`crate::video_renderer::VideoRenderer`] of the next round, and a
-//! video-only resource plays a silent stream as its time source (Chromium
-//! renders against a WallClockTimeSource when there is no audio). A seek
-//! the container cannot do reopens the demuxer and decodes up to the
-//! target.
+//! player does both (Symphonia's reader blocks its caller), and the video
+//! decoder decodes on it too (Chromium's VideoDecoderStream runs on the
+//! media thread as well; its platform decoders hand the work to the GPU
+//! process). A video-only resource plays a silent stream as its time
+//! source (Chromium renders against a WallClockTimeSource when there is no
+//! audio). A seek the container cannot do reopens the demuxer and decodes
+//! up to the target. Symphonia's MP4 reader applies neither `ctts` nor
+//! `stss`: packet timestamps are decode times, so the video decoder
+//! stream gives each output frame (decoders output in presentation order)
+//! the smallest pending input timestamp, which is the presentation time up
+//! to the stream's constant composition offset, and a seek searches back
+//! for a packet whose bitstream starts a keyframe. A video decode error
+//! ends the video stream while the audio plays on (Chromium reports
+//! PIPELINE_ERROR_DECODE).
 
-use std::collections::VecDeque;
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap, VecDeque};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
 use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
+use symphonia::core::codecs::video::well_known::extra_data::{
+    VIDEO_EXTRA_DATA_ID_AV1_DECODER_CONFIG, VIDEO_EXTRA_DATA_ID_AVC_DECODER_CONFIG,
+    VIDEO_EXTRA_DATA_ID_HEVC_DECODER_CONFIG, VIDEO_EXTRA_DATA_ID_VP9_DECODER_CONFIG,
+};
+use symphonia::core::codecs::video::well_known::{CODEC_ID_AV1, CODEC_ID_H264, CODEC_ID_HEVC, CODEC_ID_VP8, CODEC_ID_VP9};
+use symphonia::core::codecs::video::VideoCodecParameters;
 use symphonia::core::codecs::CodecParameters;
 use symphonia::core::errors::Error as SymphoniaError;
 use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
+use symphonia::core::packet::Packet;
 use symphonia::core::units::{Time, TimeBase};
 
 use webaudio::platform::{AudioDevice, AudioDeviceFactory, AudioDeviceParams};
@@ -41,6 +64,9 @@ use crate::audio_buffer_queue::AudioBuffer;
 use crate::audio_renderer::{AudioRendererImpl, SinkCallback};
 use crate::data_source::{DataSourceReader, MultiBufferDataSource};
 use crate::notification::{MediaNotificationQueue, PipelineMetadata, PipelineNotification, PipelineStatus};
+use crate::video_bitstream::{self, ParameterSets};
+use crate::video_decoder::{DecoderBuffer, VideoCodec, VideoDecoder, VideoDecoderConfig, VideoDecoderSelection};
+use crate::video_renderer::{VideoFrame, VideoRendererImpl};
 
 /// The hardware buffer the algorithm's thresholds assume before the
 /// device is open (10 ms at 48 kHz, the fake output stream's buffer).
@@ -49,6 +75,15 @@ const DEFAULT_FRAMES_PER_BUFFER: usize = 480;
 /// The rate and block size of a video-only resource's silent time source.
 const SILENT_SAMPLE_RATE: u32 = 48000;
 const SILENT_FRAMES_PER_READ: usize = 1024;
+
+/// The decoder's reorder depth the pending timestamps cover (H.264's
+/// max_num_reorder_frames bound): older ones belong to frames the decoder
+/// dropped.
+const MAX_PENDING_TIMESTAMPS: usize = 16;
+
+/// How far back (seconds) a video seek searches for a keyframe, in turn,
+/// before it starts from the beginning.
+const KEYFRAME_SEARCH: [f64; 7] = [0.0, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0];
 
 /// A document-thread call into the pipeline (PipelineImpl's methods posting
 /// to the media task runner).
@@ -89,7 +124,7 @@ impl PipelineControl {
         }
         self.wake.notify_one();
     }
-    /// AttemptRead posted by the renderer: the loop decodes again.
+    /// AttemptRead posted by a renderer: the loop decodes again.
     pub fn Notify(&self) {
         if let Ok(mut state) = self.state.lock() {
             state.woken = true;
@@ -116,6 +151,14 @@ impl PipelineControl {
     }
 }
 
+/// The video half of a pipeline: the renderer and the decoders the video
+/// decoder stream selects from (RendererFactory's video renderer and its
+/// decoder list).
+pub struct VideoPipelineParams {
+    pub renderer: Arc<VideoRendererImpl>,
+    pub decoders: VideoDecoderSelection,
+}
+
 /// What the pipeline thread is started with.
 pub struct PipelineParams {
     pub player: u64,
@@ -124,6 +167,9 @@ pub struct PipelineParams {
     pub control: Arc<PipelineControl>,
     pub notifications: Arc<MediaNotificationQueue>,
     pub devices: Arc<dyn AudioDeviceFactory>,
+    /// None: the element renders no video (an `<audio>` element), so a
+    /// video stream is not decoded.
+    pub video: Option<VideoPipelineParams>,
 }
 
 /// Pipeline::Start: the media thread for one player.
@@ -142,15 +188,64 @@ pub fn StartPipeline(params: PipelineParams) -> Option<JoinHandle<()>> {
     }
 }
 
-/// The opened container and the selected audio stream's decoder.
+/// The selected video stream and its decoder stream (VideoDecoderStream).
+struct VideoStream {
+    track_id: u32,
+    time_base: Option<TimeBase>,
+    codec: VideoCodec,
+    /// H.264 / HEVC: the configuration record's NAL length size and
+    /// parameter sets (frames are converted to Annex B).
+    parameter_sets: Option<ParameterSets>,
+    decoder: Box<dyn VideoDecoder>,
+    /// After an open or a seek the decoder takes a keyframe first.
+    awaiting_keyframe: bool,
+    /// The input timestamps (microseconds) not yet given to an output frame.
+    pending_timestamps: BinaryHeap<Reverse<i64>>,
+    /// The time after the last packet (for packets without a time base).
+    next_timestamp: f64,
+    annexb: Vec<u8>,
+}
+
+impl VideoStream {
+    fn Reset(&mut self) {
+        self.decoder.Reset();
+        self.awaiting_keyframe = true;
+        self.pending_timestamps.clear();
+    }
+
+    // The presentation timestamp of the next output frame.
+    fn NextOutputTimestamp(&mut self, fallback: f64) -> f64 {
+        match self.pending_timestamps.pop() {
+            Some(Reverse(micros)) => micros as f64 / 1_000_000.0,
+            None => fallback,
+        }
+    }
+
+    fn Frames(&mut self, resources: Vec<crate::video_decoder::VideoFrameResource>, fallback: f64) -> Vec<VideoFrame> {
+        resources
+            .into_iter()
+            .map(|resource| VideoFrame {
+                timestamp: self.NextOutputTimestamp(fallback),
+                resource,
+            })
+            .collect()
+    }
+}
+
+/// The opened container, the selected audio stream's decoder and the
+/// selected video stream.
 struct Demuxer {
     format: Box<dyn FormatReader>,
     /// None for a video-only resource, whose time source is a silent
     /// stream (Chromium's WallClockTimeSource when no audio renders).
     decoder: Option<Box<dyn AudioDecoder>>,
-    /// The container has a video stream (not rendered yet: the
-    /// VideoRenderer seam).
+    /// The container has a video stream.
     has_video: bool,
+    /// The video stream's natural size from its config.
+    natural_size: Option<(u32, u32)>,
+    /// The video stream being decoded (None: no video stream, no decoder
+    /// for it, or the element renders no video).
+    video: Option<VideoStream>,
     track_id: u32,
     time_base: Option<TimeBase>,
     sample_rate: u32,
@@ -160,6 +255,11 @@ struct Demuxer {
     /// without a time base continue from it).
     next_timestamp: f64,
     planes: Vec<Vec<f32>>,
+    /// The packets read for the stream that was not being read
+    /// (FFmpegDemuxerStream::buffer_queue_), by track.
+    queued: HashMap<u32, VecDeque<Packet>>,
+    /// The container has no more packets.
+    format_ended: bool,
 }
 
 enum ReadResult {
@@ -171,10 +271,60 @@ enum ReadResult {
     Aborted,
 }
 
+enum VideoReadResult {
+    Frames(Vec<VideoFrame>),
+    /// The stream ended; the decoder's drained frames.
+    EndOfStream(Vec<VideoFrame>),
+    /// The decoder failed: the video stream ends.
+    DecodeError,
+    Error(PipelineStatus),
+    Aborted,
+}
+
+enum PacketRead {
+    Packet(Packet),
+    EndOfStream,
+    Error(PipelineStatus),
+    Aborted,
+}
+
+// The decoder config of a Symphonia video track (FFmpegDemuxerStream's
+// VideoDecoderConfig from AVStreamToVideoDecoderConfig).
+fn VideoConfig(params: &VideoCodecParameters) -> Option<(VideoDecoderConfig, Option<ParameterSets>)> {
+    let (codec, extra_data_id) = match params.codec {
+        CODEC_ID_H264 => (VideoCodec::H264, Some(VIDEO_EXTRA_DATA_ID_AVC_DECODER_CONFIG)),
+        CODEC_ID_HEVC => (VideoCodec::Hevc, Some(VIDEO_EXTRA_DATA_ID_HEVC_DECODER_CONFIG)),
+        CODEC_ID_VP8 => (VideoCodec::Vp8, None),
+        CODEC_ID_VP9 => (VideoCodec::Vp9, Some(VIDEO_EXTRA_DATA_ID_VP9_DECODER_CONFIG)),
+        CODEC_ID_AV1 => (VideoCodec::Av1, Some(VIDEO_EXTRA_DATA_ID_AV1_DECODER_CONFIG)),
+        _ => return None,
+    };
+    let extra_data = extra_data_id
+        .and_then(|id| params.extra_data.iter().find(|extra| extra.id == id))
+        .map(|extra| extra.data.to_vec())
+        .unwrap_or_default();
+    let parameter_sets = match codec {
+        VideoCodec::H264 => Some(video_bitstream::ParseAVCDecoderConfigurationRecord(&extra_data)?),
+        VideoCodec::Hevc => Some(video_bitstream::ParseHEVCDecoderConfigurationRecord(&extra_data)?),
+        _ => None,
+    };
+    Some((
+        VideoDecoderConfig {
+            codec,
+            coded_width: params.width.map_or(0, u32::from),
+            coded_height: params.height.map_or(0, u32::from),
+            extra_data,
+        },
+        parameter_sets,
+    ))
+}
+
 impl Demuxer {
-    /// FFmpegDemuxer::Initialize + AudioDecoderStream initialization:
-    /// probe the container by content and open its first audio stream.
-    fn Open(source: &Arc<MultiBufferDataSource>) -> Result<Self, PipelineStatus> {
+    /// FFmpegDemuxer::Initialize + the decoder streams' initialization:
+    /// probe the container by content, open its first audio stream and,
+    /// when `video` is given, its first video stream with the first decoder
+    /// of the selection that accepts it.
+    fn Open(source: &Arc<MultiBufferDataSource>, video: Option<&VideoDecoderSelection>) -> Result<Self, PipelineStatus> {
         let reader = DataSourceReader::new(source.clone());
         let stream = MediaSourceStream::new(Box::new(reader), Default::default());
         let format = symphonia::default::get_probe()
@@ -185,10 +335,35 @@ impl Demuxer {
                 }
                 _ => PipelineStatus::DemuxerErrorCouldNotOpen,
             })?;
-        let has_video = format
-            .tracks()
-            .iter()
-            .any(|track| matches!(track.codec_params, Some(CodecParameters::Video(_))));
+        let video_track = format.tracks().iter().find_map(|track| match &track.codec_params {
+            Some(CodecParameters::Video(params)) => Some((track.id, params.clone(), track.time_base, track.duration)),
+            _ => None,
+        });
+        let has_video = video_track.is_some();
+        let natural_size = video_track.as_ref().and_then(|(_, params, _, _)| match (params.width, params.height) {
+            (Some(width), Some(height)) if width > 0 && height > 0 => Some((u32::from(width), u32::from(height))),
+            _ => None,
+        });
+        // VideoDecoderStream initialization: the first decoder that takes the
+        // config (DecoderSelector); without one the video stream is
+        // disabled and the audio plays alone.
+        let video_stream = match (video, &video_track) {
+            (Some(selection), Some((track_id, params, time_base, _))) => VideoConfig(params).and_then(|(config, parameter_sets)| {
+                let decoder = selection.SelectDecoder(&config)?;
+                Some(VideoStream {
+                    track_id: *track_id,
+                    time_base: *time_base,
+                    codec: config.codec,
+                    parameter_sets,
+                    decoder,
+                    awaiting_keyframe: true,
+                    pending_timestamps: BinaryHeap::new(),
+                    next_timestamp: 0.0,
+                    annexb: Vec::new(),
+                })
+            }),
+            _ => None,
+        };
         let audio = format.tracks().iter().find_map(|track| match &track.codec_params {
             Some(CodecParameters::Audio(params)) => {
                 Some((track.id, params.clone(), track.time_base, track.duration, track.num_frames))
@@ -197,13 +372,8 @@ impl Demuxer {
         });
         let Some((track_id, params, time_base, track_duration, num_frames)) = audio else {
             // A video-only resource: its video stream's duration with a
-            // silent time source (the video frames wait for the
-            // VideoRenderer).
-            let video = format.tracks().iter().find_map(|track| match &track.codec_params {
-                Some(CodecParameters::Video(_)) => Some((track.id, track.time_base, track.duration)),
-                _ => None,
-            });
-            let Some((track_id, time_base, track_duration)) = video else {
+            // silent time source.
+            let Some((track_id, _, time_base, track_duration)) = video_track else {
                 return Err(PipelineStatus::DemuxerErrorNoSupportedStreams);
             };
             let duration = match (time_base, track_duration) {
@@ -217,6 +387,8 @@ impl Demuxer {
                 format,
                 decoder: None,
                 has_video,
+                natural_size,
+                video: video_stream,
                 track_id,
                 time_base,
                 sample_rate: SILENT_SAMPLE_RATE,
@@ -224,6 +396,8 @@ impl Demuxer {
                 duration,
                 next_timestamp: 0.0,
                 planes: Vec::new(),
+                queued: HashMap::new(),
+                format_ended: false,
             });
         };
         let decoder = webaudio::decode::FileReaderCodecs()
@@ -246,6 +420,8 @@ impl Demuxer {
             format,
             decoder: Some(decoder),
             has_video,
+            natural_size,
+            video: video_stream,
             track_id,
             time_base,
             sample_rate,
@@ -253,38 +429,160 @@ impl Demuxer {
             duration,
             next_timestamp: 0.0,
             planes: Vec::new(),
+            queued: HashMap::new(),
+            format_ended: false,
         })
     }
 
-    /// FFmpegDemuxer::Seek on the audio stream; false when the container
-    /// cannot seek.
-    fn Seek(&mut self, time: f64) -> bool {
-        if self.decoder.is_none() {
-            self.next_timestamp = time.max(0.0).min(self.duration);
-            return true;
+    // Whether packets of `track` are read by a decoder stream.
+    fn IsReadTrack(&self, track: u32) -> bool {
+        (self.decoder.is_some() && track == self.track_id) || self.video.as_ref().is_some_and(|video| video.track_id == track)
+    }
+
+    /// FFmpegDemuxerStream::Read: the next packet of `track`, from its
+    /// queue or the container (queuing the other read stream's packets).
+    fn NextPacket(&mut self, track: u32) -> PacketRead {
+        if let Some(packet) = self.queued.get_mut(&track).and_then(VecDeque::pop_front) {
+            return PacketRead::Packet(packet);
         }
+        loop {
+            if self.format_ended {
+                return PacketRead::EndOfStream;
+            }
+            match self.format.next_packet() {
+                Ok(Some(packet)) => {
+                    if packet.track_id == track {
+                        return PacketRead::Packet(packet);
+                    }
+                    if self.IsReadTrack(packet.track_id) {
+                        self.queued.entry(packet.track_id).or_default().push_back(packet);
+                    }
+                }
+                Ok(None) => {
+                    self.format_ended = true;
+                    return PacketRead::EndOfStream;
+                }
+                Err(SymphoniaError::IoError(error)) => match error.kind() {
+                    std::io::ErrorKind::Interrupted => return PacketRead::Aborted,
+                    std::io::ErrorKind::ConnectionAborted => return PacketRead::Error(PipelineStatus::PipelineErrorNetwork),
+                    _ => {
+                        self.format_ended = true;
+                        return PacketRead::EndOfStream;
+                    }
+                },
+                // A chained stream with a new configuration, or a malformed
+                // tail: the streams end here (AudioFileReader keeps what it
+                // decoded).
+                Err(_) => {
+                    self.format_ended = true;
+                    return PacketRead::EndOfStream;
+                }
+            }
+        }
+    }
+
+    // The container seek of every stream to `time` (the video track's
+    // when there is one, so its keyframe search sees its own packets).
+    fn SeekContainer(&mut self, time: f64) -> bool {
         let Some(target) = Time::try_from_secs_f64(time.max(0.0)) else {
             return false;
         };
-        match self.format.seek(
+        let track_id = self.video.as_ref().map_or(self.track_id, |video| video.track_id);
+        let seeked = self.format.seek(
             SeekMode::Accurate,
             SeekTo::Time {
                 time: target,
-                track_id: Some(self.track_id),
+                track_id: Some(track_id),
             },
-        ) {
-            Ok(seeked) => {
-                if let Some(decoder) = &mut self.decoder {
-                    decoder.reset();
-                }
-                self.next_timestamp = self
-                    .time_base
-                    .and_then(|time_base| time_base.calc_time(seeked.actual_ts))
-                    .map_or(time, |time| time.as_secs_f64());
-                true
-            }
-            Err(_) => false,
+        );
+        if seeked.is_err() {
+            return false;
         }
+        self.queued.clear();
+        self.format_ended = false;
+        if let Some(decoder) = &mut self.decoder {
+            decoder.reset();
+        }
+        if let Some(video) = &mut self.video {
+            video.Reset();
+            video.next_timestamp = time;
+        }
+        self.next_timestamp = time;
+        true
+    }
+
+    // Whether the video stream's first packet after the current position
+    // starts a keyframe (None: no packet).
+    fn VideoStartsWithKeyframe(&mut self) -> Option<bool> {
+        let track = self.video.as_ref()?.track_id;
+        let PacketRead::Packet(packet) = self.NextPacket(track) else {
+            return None;
+        };
+        let video = self.video.as_mut()?;
+        Some(match &video.parameter_sets {
+            Some(parameter_sets) => {
+                let mut scratch = Vec::new();
+                video_bitstream::ConvertFrameToAnnexB(video.codec, parameter_sets, &packet.data, &mut scratch)
+                    .unwrap_or(false)
+            }
+            None => video_bitstream::IsKeyframe(video.codec, &packet.data),
+        })
+    }
+
+    /// FFmpegDemuxer::Seek; false when the container cannot seek. With a
+    /// video stream the position moves back to a keyframe at or before
+    /// `time` (FFmpeg's AVSEEK_FLAG_BACKWARD); the renderers drop what
+    /// precedes `time`.
+    fn Seek(&mut self, time: f64) -> bool {
+        if self.decoder.is_none() && self.video.is_none() {
+            self.next_timestamp = time.max(0.0).min(self.duration);
+            return true;
+        }
+        if self.video.is_none() {
+            let Some(target) = Time::try_from_secs_f64(time.max(0.0)) else {
+                return false;
+            };
+            return match self.format.seek(
+                SeekMode::Accurate,
+                SeekTo::Time {
+                    time: target,
+                    track_id: Some(self.track_id),
+                },
+            ) {
+                Ok(seeked) => {
+                    if let Some(decoder) = &mut self.decoder {
+                        decoder.reset();
+                    }
+                    self.queued.clear();
+                    self.format_ended = false;
+                    self.next_timestamp = self
+                        .time_base
+                        .and_then(|time_base| time_base.calc_time(seeked.actual_ts))
+                        .map_or(time, |time| time.as_secs_f64());
+                    true
+                }
+                Err(_) => false,
+            };
+        }
+        for back in KEYFRAME_SEARCH {
+            let target = (time - back).max(0.0);
+            if !self.SeekContainer(target) {
+                return false;
+            }
+            match self.VideoStartsWithKeyframe() {
+                Some(false) if target > 0.0 => continue,
+                _ => return self.SeekContainer(target) && self.SetSilentStart(time),
+            }
+        }
+        self.SeekContainer(0.0) && self.SetSilentStart(time)
+    }
+
+    // A video-only resource's silent time source starts at the seek time.
+    fn SetSilentStart(&mut self, time: f64) -> bool {
+        if self.decoder.is_none() {
+            self.next_timestamp = time.max(0.0).min(self.duration);
+        }
+        true
     }
 
     /// A video-only resource's time source: silence up to the duration.
@@ -308,24 +606,12 @@ impl Demuxer {
         if self.decoder.is_none() {
             return self.ReadSilence();
         }
-        let packet = match self.format.next_packet() {
-            Ok(Some(packet)) => packet,
-            Ok(None) => return ReadResult::EndOfStream,
-            Err(SymphoniaError::IoError(error)) => {
-                return match error.kind() {
-                    std::io::ErrorKind::Interrupted => ReadResult::Aborted,
-                    std::io::ErrorKind::ConnectionAborted => ReadResult::Error(PipelineStatus::PipelineErrorNetwork),
-                    _ => ReadResult::EndOfStream,
-                };
-            }
-            // A chained stream with a new configuration, or a malformed
-            // tail: the stream ends here (AudioFileReader keeps what it
-            // decoded).
-            Err(_) => return ReadResult::EndOfStream,
+        let packet = match self.NextPacket(self.track_id) {
+            PacketRead::Packet(packet) => packet,
+            PacketRead::EndOfStream => return ReadResult::EndOfStream,
+            PacketRead::Error(status) => return ReadResult::Error(status),
+            PacketRead::Aborted => return ReadResult::Aborted,
         };
-        if packet.track_id != self.track_id {
-            return ReadResult::Nothing;
-        }
         let timestamp = self
             .time_base
             .and_then(|time_base| time_base.calc_time(packet.pts))
@@ -364,6 +650,81 @@ impl Demuxer {
             timestamp,
         })
     }
+
+    /// One video DemuxerStream::Read + VideoDecoder::Decode
+    /// (VideoDecoderStream::ReadFromDemuxerStream / DecodeInternal).
+    fn ReadVideo(&mut self) -> VideoReadResult {
+        let Some(track) = self.video.as_ref().map(|video| video.track_id) else {
+            return VideoReadResult::EndOfStream(Vec::new());
+        };
+        let packet = match self.NextPacket(track) {
+            PacketRead::Packet(packet) => packet,
+            PacketRead::EndOfStream => {
+                let Some(video) = self.video.as_mut() else {
+                    return VideoReadResult::EndOfStream(Vec::new());
+                };
+                let fallback = video.next_timestamp;
+                let drained = video.decoder.Flush().unwrap_or_default();
+                return VideoReadResult::EndOfStream(video.Frames(drained, fallback));
+            }
+            PacketRead::Error(status) => return VideoReadResult::Error(status),
+            PacketRead::Aborted => return VideoReadResult::Aborted,
+        };
+        let Some(video) = self.video.as_mut() else {
+            return VideoReadResult::EndOfStream(Vec::new());
+        };
+        let timestamp = video
+            .time_base
+            .and_then(|time_base| time_base.calc_time(packet.pts))
+            .map(|time| time.as_secs_f64())
+            .unwrap_or(video.next_timestamp);
+        let duration = video
+            .time_base
+            .and_then(|time_base| time_base.calc_duration(packet.dur))
+            .map(|time| time.as_secs_f64())
+            .filter(|duration| *duration > 0.0)
+            .unwrap_or(1.0 / 30.0);
+        video.next_timestamp = timestamp + duration;
+        let mut annexb = std::mem::take(&mut video.annexb);
+        let (data, keyframe): (&[u8], bool) = match &video.parameter_sets {
+            Some(parameter_sets) => {
+                match video_bitstream::ConvertFrameToAnnexB(video.codec, parameter_sets, &packet.data, &mut annexb) {
+                    Some(keyframe) => (annexb.as_slice(), keyframe),
+                    None => {
+                        video.annexb = annexb;
+                        return VideoReadResult::Frames(Vec::new());
+                    }
+                }
+            }
+            None => (&packet.data[..], video_bitstream::IsKeyframe(video.codec, &packet.data)),
+        };
+        // A decoder after a reset starts at a keyframe; the frames before
+        // the next one cannot be decoded.
+        if video.awaiting_keyframe && !keyframe {
+            video.annexb = annexb;
+            return VideoReadResult::Frames(Vec::new());
+        }
+        video.awaiting_keyframe = false;
+        video.pending_timestamps.push(Reverse((timestamp * 1_000_000.0).round() as i64));
+        let decoded = video.decoder.Decode(&DecoderBuffer {
+            data,
+            timestamp,
+            duration,
+            is_keyframe: keyframe,
+        });
+        video.annexb = annexb;
+        match decoded {
+            Ok(resources) => {
+                let frames = video.Frames(resources, timestamp);
+                // Timestamps of frames the decoder dropped.
+                while video.pending_timestamps.len() > MAX_PENDING_TIMESTAMPS {
+                    video.pending_timestamps.pop();
+                }
+                VideoReadResult::Frames(frames)
+            }
+            Err(_) => VideoReadResult::DecodeError,
+        }
+    }
 }
 
 struct PipelineThread {
@@ -372,6 +733,7 @@ struct PipelineThread {
     output_rate: Arc<AtomicU32>,
     sink_running: bool,
     end_of_stream: bool,
+    video_end_of_stream: bool,
     duration: f64,
 }
 
@@ -383,6 +745,7 @@ impl PipelineThread {
             output_rate: Arc::new(AtomicU32::new(48000f32.to_bits())),
             sink_running: false,
             end_of_stream: false,
+            video_end_of_stream: false,
             duration: f64::INFINITY,
         }
     }
@@ -404,10 +767,21 @@ impl PipelineThread {
         }
     }
 
+    fn VideoRenderer(&self) -> Option<Arc<VideoRendererImpl>> {
+        self.params.video.as_ref().map(|video| video.renderer.clone())
+    }
+
+    fn StopVideo(&self) {
+        if let Some(renderer) = self.VideoRenderer() {
+            renderer.StopSink();
+        }
+    }
+
     // PipelineImpl::RendererWrapper::Start -> InitializeDemuxer ->
     // InitializeRenderer -> ReportMetadata -> StartPlayback.
     fn Run(mut self) {
-        let mut demuxer = match Demuxer::Open(&self.params.source) {
+        let selection = self.params.video.as_ref().map(|video| video.decoders.clone());
+        let mut demuxer = match Demuxer::Open(&self.params.source, selection.as_ref()) {
             Ok(demuxer) => demuxer,
             Err(status) => {
                 self.Post(PipelineNotification::Error(status));
@@ -419,14 +793,21 @@ impl PipelineThread {
         self.params
             .renderer
             .Initialize(demuxer.channels, demuxer.sample_rate, DEFAULT_FRAMES_PER_BUFFER);
+        let video_renderer = if demuxer.video.is_some() { self.VideoRenderer() } else { None };
         self.Post(PipelineNotification::Metadata(PipelineMetadata {
             has_audio: demuxer.decoder.is_some(),
             has_video: demuxer.has_video,
             duration: demuxer.duration,
             channels: demuxer.channels as u32,
             sample_rate: demuxer.sample_rate,
+            natural_size: demuxer.natural_size,
+            video_rendering: video_renderer.is_some(),
         }));
         self.params.renderer.StartPlayingFrom(0.0);
+        if let Some(renderer) = &video_renderer {
+            renderer.StartPlayingFrom(0.0);
+            renderer.StartSink();
+        }
 
         loop {
             for command in self.params.control.Take() {
@@ -438,36 +819,83 @@ impl PipelineThread {
                     PipelineCommand::SetVolume(volume) => self.params.renderer.SetVolume(volume),
                     PipelineCommand::SetPreservesPitch(preserves) => self.params.renderer.SetPreservesPitch(preserves),
                     PipelineCommand::Seek(time) => {
-                        demuxer = self.Seek(demuxer, time);
+                        demuxer = self.Seek(demuxer, time, video_renderer.as_ref());
                     }
                     PipelineCommand::Stop => {
                         self.SetSinkRunning(false);
+                        self.StopVideo();
                         self.device = None;
                         return;
                     }
                 }
             }
+            let mut worked = false;
             if !self.end_of_stream && self.params.renderer.CanRead() {
+                worked = true;
                 match demuxer.Read() {
                     ReadResult::Buffer(buffer) => self.params.renderer.EnqueueBuffer(buffer),
                     ReadResult::Nothing => {}
                     ReadResult::EndOfStream => self.EndOfStream(&demuxer),
                     ReadResult::Error(status) => {
-                        self.Post(PipelineNotification::Error(status));
-                        self.SetSinkRunning(false);
-                        self.WaitForStop();
+                        self.Fail(status);
                         return;
                     }
                     ReadResult::Aborted => {
-                        self.SetSinkRunning(false);
-                        self.WaitForStop();
+                        self.Abort();
                         return;
                     }
                 }
-                continue;
             }
-            self.params.control.Wait(Duration::from_millis(100));
+            if let Some(renderer) = &video_renderer {
+                if !self.video_end_of_stream && renderer.CanRead() {
+                    worked = true;
+                    match demuxer.ReadVideo() {
+                        VideoReadResult::Frames(frames) => {
+                            for frame in frames {
+                                renderer.EnqueueFrame(frame);
+                            }
+                        }
+                        VideoReadResult::EndOfStream(frames) => {
+                            for frame in frames {
+                                renderer.EnqueueFrame(frame);
+                            }
+                            self.video_end_of_stream = true;
+                            renderer.MarkEndOfStream();
+                        }
+                        VideoReadResult::DecodeError => {
+                            self.video_end_of_stream = true;
+                            renderer.MarkEndOfStream();
+                        }
+                        VideoReadResult::Error(status) => {
+                            self.Fail(status);
+                            return;
+                        }
+                        VideoReadResult::Aborted => {
+                            self.Abort();
+                            return;
+                        }
+                    }
+                }
+            }
+            if !worked {
+                self.params.control.Wait(Duration::from_millis(100));
+            }
         }
+    }
+
+    // Pipeline::Client::OnError; the thread then waits for Stop.
+    fn Fail(&mut self, status: PipelineStatus) {
+        self.Post(PipelineNotification::Error(status));
+        self.SetSinkRunning(false);
+        self.StopVideo();
+        self.WaitForStop();
+    }
+
+    // The data source was aborted (the player is going away).
+    fn Abort(&mut self) {
+        self.SetSinkRunning(false);
+        self.StopVideo();
+        self.WaitForStop();
     }
 
     fn EndOfStream(&mut self, demuxer: &Demuxer) {
@@ -481,19 +909,30 @@ impl PipelineThread {
         }
     }
 
-    // PipelineImpl::RendererWrapper::Seek: flush the renderer, seek the
+    // PipelineImpl::RendererWrapper::Seek: flush the renderers, seek the
     // demuxer, restart reading from the target.
-    fn Seek(&mut self, mut demuxer: Demuxer, time: f64) -> Demuxer {
+    fn Seek(&mut self, mut demuxer: Demuxer, time: f64, video_renderer: Option<&Arc<VideoRendererImpl>>) -> Demuxer {
         self.params.renderer.Flush();
+        if let Some(renderer) = video_renderer {
+            renderer.Flush();
+        }
         if !demuxer.Seek(time) {
-            // The container cannot seek: reopen it and let the renderer
+            // The container cannot seek: reopen it and let the renderers
             // drop what precedes the target.
-            if let Ok(reopened) = Demuxer::Open(&self.params.source) {
-                demuxer = reopened;
+            let selection = self.params.video.as_ref().map(|video| video.decoders.clone());
+            if let Ok(reopened) = Demuxer::Open(&self.params.source, selection.as_ref()) {
+                // The reopened demuxer keeps the stream selection.
+                if reopened.video.is_some() == demuxer.video.is_some() {
+                    demuxer = reopened;
+                }
             }
         }
         self.end_of_stream = false;
+        self.video_end_of_stream = false;
         self.params.renderer.StartPlayingFrom(time);
+        if let Some(renderer) = video_renderer {
+            renderer.StartPlayingFrom(time);
+        }
         self.Post(PipelineNotification::Seeked);
         demuxer
     }

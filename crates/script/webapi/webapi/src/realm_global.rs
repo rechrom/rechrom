@@ -86,6 +86,10 @@ pub struct WindowJavaScriptBindings {
     /// The embedder's audio output for this Window's AudioContexts
     /// (Platform::CreateAudioDevice; None: the null device).
     pub(crate) audio_devices: Option<Arc<dyn webaudio::platform::AudioDeviceFactory>>,
+    /// The embedder's platform video decoders (None: the software decoders
+    /// only) and the Page's door for video frames (None: dropped).
+    pub(crate) video_decoders: Option<Arc<dyn media::VideoDecoderService>>,
+    pub(crate) present_video_frame: Option<webapi_html::doors::PresentVideoFrame>,
     /// The Window's Web Audio state (created by the first `__webaudio`
     /// call) and the id of its notification queue's cross-thread task
     /// source on the Window's task runner.
@@ -157,6 +161,8 @@ impl WindowJavaScriptBindings {
             idle_deadline_wrapper: None,
             long_task_reporter: None,
             audio_devices: None,
+            video_decoders: None,
+            present_video_frame: None,
             web_audio: None,
             media: None,
         }
@@ -234,6 +240,8 @@ impl WindowJavaScriptBindings {
             self.scope.host_tasks.clone(),
             self.xhr.clone(),
             self.audio_devices.clone(),
+            self.video_decoders.clone(),
+            self.present_video_frame.clone(),
             dom,
         );
         let has_posted = {

@@ -156,6 +156,8 @@ impl WebApiEngine {
     ) -> Self {
         let dom_effects = emit_effect.clone();
         let audio_output = dom_host.audio_output.clone();
+        let video_decoders = dom_host.video_decoders.clone();
+        let present_video_frame = dom_host.present_video_frame.clone();
         let dom = Rc::new(RefCell::new(DOMJavaScriptBindings::WithHost(
             document,
             Box::new(move |mutation| dom_effects(WebApiEffect::DocumentMutation(mutation.clone()))),
@@ -176,8 +178,11 @@ impl WebApiEngine {
         ));
         // The Window's AudioContexts open the embedder's output devices.
         window.borrow_mut().audio_devices = audio_output;
+        window.borrow_mut().video_decoders = video_decoders;
+        window.borrow_mut().present_video_frame = present_video_frame;
         // The Window's media elements (HTMLMediaElement's players play
-        // through the same output devices).
+        // through the same output devices; a video element's frames go to
+        // the Page's compositor through `present_video_frame`).
         window.borrow_mut().BindMedia(&dom);
         let navigation_effects = emit_effect.clone();
         // The Window's current Document (its viewport scroll, domain and

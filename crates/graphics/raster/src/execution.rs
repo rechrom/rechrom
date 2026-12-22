@@ -659,6 +659,7 @@ impl RasterEngine {
             },
             transfer: match frame.color_space.transfer {
                 image_resource::VideoTransferFunction::Bt709Apple => ColorTransferId::Bt709Apple,
+                image_resource::VideoTransferFunction::Bt709 => ColorTransferId::Bt709,
             },
             matrix: match frame.color_space.matrix {
                 image_resource::VideoColorMatrix::Bt709 => ColorMatrixId::Bt709,

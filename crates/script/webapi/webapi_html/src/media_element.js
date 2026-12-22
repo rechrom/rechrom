@@ -196,7 +196,51 @@
   });
   method('pause', function pause() { call('pause', this); });
 
-  const exposed = { TimeRanges, MediaError };
+  // ---- VideoPlaybackQuality (core/html/media/video_playback_quality.idl)
+  // and HTMLVideoElement.getVideoPlaybackQuality ----
+  const QUALITY = new WeakMapClass();
+  class VideoPlaybackQuality {
+    constructor() { throw new TypeError('Illegal constructor'); }
+    get creationTime() {
+      const quality = QUALITY.get(this);
+      if (!quality) throw new TypeError('Illegal invocation');
+      return quality.creationTime;
+    }
+    get totalVideoFrames() {
+      const quality = QUALITY.get(this);
+      if (!quality) throw new TypeError('Illegal invocation');
+      return quality.totalVideoFrames;
+    }
+    get droppedVideoFrames() {
+      const quality = QUALITY.get(this);
+      if (!quality) throw new TypeError('Illegal invocation');
+      return quality.droppedVideoFrames;
+    }
+    get corruptedVideoFrames() {
+      const quality = QUALITY.get(this);
+      if (!quality) throw new TypeError('Illegal invocation');
+      return 0;
+    }
+  }
+  ObjectDefineProperty(VideoPlaybackQuality.prototype, Symbol.toStringTag, { value: 'VideoPlaybackQuality', configurable: true });
+  const exposed = { TimeRanges, MediaError, VideoPlaybackQuality };
+  const HTMLVideoElement = global.HTMLVideoElement;
+  if (typeof HTMLVideoElement === 'function') {
+    ObjectDefineProperty(HTMLVideoElement.prototype, 'getVideoPlaybackQuality', {
+      value: function getVideoPlaybackQuality() {
+        const counts = call('videoPlaybackQuality', this);
+        const quality = Object.create(VideoPlaybackQuality.prototype);
+        const performance = global.performance;
+        QUALITY.set(quality, {
+          creationTime: performance && typeof performance.now === 'function' ? performance.now() : 0,
+          totalVideoFrames: counts[0],
+          droppedVideoFrames: counts[1],
+        });
+        return quality;
+      },
+      writable: true, enumerable: true, configurable: true,
+    });
+  }
   for (const name of Object.keys(exposed)) {
     ObjectDefineProperty(global, name, { value: exposed[name], writable: true, enumerable: false, configurable: true });
   }

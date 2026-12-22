@@ -17,6 +17,27 @@ use interaction::fileapi::{
 };
 use javascript::javascript_runtime::{HostObjectId, JavaScriptHostRuntime};
 
+/// What a video element hands the Page when its player presents a frame
+/// or its layout facts change.
+pub struct VideoFramePresentation {
+    /// The HTMLVideoElement's node id.
+    pub node: u64,
+    /// HTMLMediaElement::Repaint (html_media_element.cc:4142-4149) with the
+    /// player's new current frame: the element's VideoFrameSubmitter
+    /// (VideoFrameCompositor -> the child Surface and its cc::SurfaceLayer,
+    /// HTMLMediaElement::SetCcLayer) publishes it.
+    pub frame: Option<media::VideoFrameResource>,
+    /// The player's natural size or frame availability, or the show-poster
+    /// flag, changed and the DOM recorded the element's layout change
+    /// (HTMLMediaElement::SizeChanged -> LayoutVideo::IntrinsicSizeChanged,
+    /// HTMLVideoElement::OnFirstFrame and SetShowPosterFlag ->
+    /// UpdateLayoutObject): the frame needs a layout update.
+    pub layout_changed: bool,
+}
+
+/// The Page's video frame and layout door for the Window's video elements.
+pub type PresentVideoFrame = Rc<dyn Fn(VideoFramePresentation)>;
+
 /// Element::innerText (core/editing/element_inner_text.cc:502-513): the
 /// Page's ElementInnerTextCollector over the resident layout tree for the
 /// element; `None` when the element is unknown.

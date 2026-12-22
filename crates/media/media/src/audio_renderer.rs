@@ -321,6 +321,24 @@ impl AudioRendererImpl {
             .unwrap_or(0.0)
     }
 
+    /// The TimeSource's state for the video renderer (TimeSource::
+    /// GetWallClockTimes): the media time now and the rate media time
+    /// advances per wall second, 0 while time is stopped (paused, not yet
+    /// rendering, or starved: the clock's last written span is empty).
+    pub fn MediaTimeAndRate(&self) -> (f64, f64) {
+        self.state
+            .lock()
+            .map(|state| {
+                let time = state.clock.CurrentMediaTime(Instant::now(), state.rendering);
+                let progressing = state.rendering
+                    && state.playing_state
+                    && state.clock.written_at.is_some()
+                    && state.clock.back > state.clock.front;
+                (time, if progressing { state.clock.rate } else { 0.0 })
+            })
+            .unwrap_or((0.0, 0.0))
+    }
+
     /// AudioRendererImpl::Render (audio_renderer_impl.cc:1291-1520) for the
     /// output device: `frames` interleaved frames of `channels` channels at
     /// `output_rate`.

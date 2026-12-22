@@ -19,8 +19,10 @@ use webaudio::platform::AudioDeviceFactory;
 use crate::audio_renderer::{AudioRendererImpl, WebAudioSourceProviderImpl};
 use crate::data_source::MultiBufferDataSource;
 use crate::notification::{BufferingState, MediaNotificationQueue, PipelineNotification, PipelineStatus};
-use crate::pipeline::{PipelineCommand, PipelineControl, PipelineParams, StartPipeline};
+use crate::pipeline::{PipelineCommand, PipelineControl, PipelineParams, StartPipeline, VideoPipelineParams};
 use crate::ranges::Ranges;
+use crate::video_decoder::{VideoDecoderSelection, VideoFrameResource};
+use crate::video_renderer::{VideoFrame, VideoPlaybackStatistics, VideoRendererImpl};
 
 /// WebMediaPlayer::NetworkState.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,6 +61,15 @@ pub enum ClientCall {
     ReadyStateChanged,
     TimeChanged,
     DurationChanged,
+    /// WebMediaPlayerClient::SizeChanged (OnVideoNaturalSizeChange): the
+    /// natural size changed.
+    SizeChanged,
+    /// WebMediaPlayerClient::OnFirstFrame: the first video frame is
+    /// available (HTMLVideoElement's display mode may leave the poster).
+    FirstFrame,
+    /// WebMediaPlayerClient::Repaint: a new current frame waits in
+    /// `TakePresentedFrame` for the element's compositor layer.
+    Repaint,
 }
 
 /// WebMediaPlayerImpl's construction values (LocalFrameClient::
@@ -71,6 +82,10 @@ pub struct WebMediaPlayerParams {
     pub notifications: Arc<MediaNotificationQueue>,
     /// The element's WebAudioSourceProviderImpl (it outlives each player).
     pub audio_source_provider: Arc<WebAudioSourceProviderImpl>,
+    /// The video decoders (the embedder's platform service, then the
+    /// software decoders) for a `<video>` element; None for an `<audio>`
+    /// element, which renders no video stream.
+    pub video_decoders: Option<VideoDecoderSelection>,
 }
 
 struct Pipeline {
@@ -106,6 +121,21 @@ pub struct WebMediaPlayerImpl {
     preload: Preload,
     downloading: bool,
     stopped: bool,
+    video_decoders: Option<VideoDecoderSelection>,
+    video_renderer: Option<Arc<VideoRendererImpl>>,
+    /// PipelineMetadata::natural_size, then each new frame's size.
+    natural_size: Option<(u32, u32)>,
+    /// A decoder renders the video stream.
+    video_rendering: bool,
+    /// The video renderer painted its first frame since the last load or
+    /// seek (its share of HAVE_ENOUGH).
+    has_first_frame: bool,
+    /// A frame has been presented since the load (HasAvailableVideoFrame).
+    has_available_video_frame: bool,
+    /// The audio side reported HAVE_ENOUGH before the video's first frame.
+    pending_have_enough: bool,
+    /// The frame the last Repaint announced, for the element.
+    presented_frame: Option<Arc<VideoFrame>>,
 }
 
 impl WebMediaPlayerImpl {
@@ -115,6 +145,14 @@ impl WebMediaPlayerImpl {
             devices: params.devices,
             notifications: params.notifications,
             audio_source_provider: params.audio_source_provider,
+            video_decoders: params.video_decoders,
+            video_renderer: None,
+            natural_size: None,
+            video_rendering: false,
+            has_first_frame: false,
+            has_available_video_frame: false,
+            pending_have_enough: false,
+            presented_frame: None,
             data_source: None,
             renderer: None,
             pipeline: None,
@@ -155,10 +193,21 @@ impl WebMediaPlayerImpl {
             let control = control.clone();
             Arc::new(move || control.Notify()) as Arc<dyn Fn() + Send + Sync>
         };
-        let renderer = AudioRendererImpl::new(self.id, self.notifications.clone(), wake);
+        let renderer = AudioRendererImpl::new(self.id, self.notifications.clone(), wake.clone());
         renderer.SetVolume(self.volume as f32);
         renderer.SetPreservesPitch(self.preserves_pitch);
         self.audio_source_provider.Wrap(Some(renderer.clone()));
+        // RendererFactory::CreateRenderer: the VideoRendererImpl over the
+        // AudioRendererImpl's TimeSource, for a video element.
+        let video = self.video_decoders.clone().map(|decoders| {
+            let video_renderer =
+                VideoRendererImpl::new(self.id, self.notifications.clone(), wake.clone(), renderer.clone());
+            self.video_renderer = Some(video_renderer.clone());
+            VideoPipelineParams {
+                renderer: video_renderer,
+                decoders,
+            }
+        });
         let thread = StartPipeline(PipelineParams {
             player: self.id,
             source: source.clone(),
@@ -166,6 +215,7 @@ impl WebMediaPlayerImpl {
             control: control.clone(),
             notifications: self.notifications.clone(),
             devices: self.devices.clone(),
+            video,
         });
         self.data_source = Some(source.clone());
         self.renderer = Some(renderer);
@@ -220,6 +270,10 @@ impl WebMediaPlayerImpl {
         self.seeking = true;
         self.pending_seek = true;
         self.seek_time = seconds;
+        // The video renderer paints the first frame at the new time before
+        // the pipeline has enough again.
+        self.has_first_frame = false;
+        self.pending_have_enough = false;
         if self.paused {
             self.paused_time = seconds;
         }
@@ -409,6 +463,8 @@ impl WebMediaPlayerImpl {
                 self.has_audio = metadata.has_audio;
                 self.has_video = metadata.has_video;
                 self.duration = metadata.duration;
+                self.natural_size = metadata.natural_size;
+                self.video_rendering = metadata.video_rendering;
                 self.SetReadyState(ReadyState::HaveMetadata, &mut calls);
             }
             // web_media_player_impl.cc:2354-2451.
@@ -419,21 +475,52 @@ impl WebMediaPlayerImpl {
                 }
                 match state {
                     BufferingState::HaveEnough => {
-                        let next = if self.CanPlayThrough() {
-                            ReadyState::HaveEnoughData
-                        } else {
-                            ReadyState::HaveFutureData
-                        };
-                        self.SetReadyState(next, &mut calls);
-                        if self.should_notify_time_changed {
-                            self.should_notify_time_changed = false;
-                            calls.push(ClientCall::TimeChanged);
+                        // RendererImpl reports HAVE_ENOUGH once every renderer
+                        // has enough: the video renderer's share is its first
+                        // frame (renderer_impl.cc WaitingForEnoughData).
+                        if self.video_rendering && !self.has_first_frame {
+                            self.pending_have_enough = true;
+                            return calls;
                         }
+                        self.HaveEnough(&mut calls);
                     }
                     BufferingState::HaveNothing => {
+                        self.pending_have_enough = false;
                         if self.highest_ready_state > ReadyState::HaveCurrentData {
                             self.SetReadyState(ReadyState::HaveCurrentData, &mut calls);
                         }
+                    }
+                }
+            }
+            // VideoFrameCompositor's new frame: WebMediaPlayerImpl::
+            // OnNewFramePresented, OnVideoNaturalSizeChange
+            // (web_media_player_impl.cc:2562-2600), OnFirstFrame and Repaint.
+            PipelineNotification::NewVideoFrame => {
+                let Some(renderer) = &self.video_renderer else {
+                    return calls;
+                };
+                let update = renderer.TakeCurrentFrame();
+                if let Some(frame) = update.frame {
+                    let size = frame.NaturalSize();
+                    if self.natural_size != Some(size) {
+                        self.natural_size = Some(size);
+                        if self.ready_state > ReadyState::HaveNothing {
+                            calls.push(ClientCall::SizeChanged);
+                        }
+                    }
+                    if !self.has_available_video_frame {
+                        self.has_available_video_frame = true;
+                        calls.push(ClientCall::FirstFrame);
+                    }
+                    self.presented_frame = Some(frame);
+                    calls.push(ClientCall::Repaint);
+                }
+                // A notification posted before a pending seek's Seeked
+                // describes the renderer before its flush.
+                if update.has_first_frame && !self.has_first_frame && !self.pending_seek {
+                    self.has_first_frame = true;
+                    if std::mem::take(&mut self.pending_have_enough) {
+                        self.HaveEnough(&mut calls);
                     }
                 }
             }
@@ -453,6 +540,12 @@ impl WebMediaPlayerImpl {
                     self.paused_time = self.PipelineMediaTime();
                 }
                 self.should_notify_time_changed = true;
+                // The renderer flushed and restarted before the pipeline
+                // posted Seeked: a first frame it already painted (whose
+                // coalesced notification ran during the seek) counts now.
+                if self.video_renderer.as_ref().is_some_and(|renderer| renderer.HasFirstFrame()) {
+                    self.has_first_frame = true;
+                }
             }
             // web_media_player_impl.cc:2109-2131.
             PipelineNotification::Ended => {
@@ -485,6 +578,46 @@ impl WebMediaPlayerImpl {
             }
         }
         calls
+    }
+
+    // OnBufferingStateChange(BUFFERING_HAVE_ENOUGH).
+    fn HaveEnough(&mut self, calls: &mut Vec<ClientCall>) {
+        let next = if self.CanPlayThrough() {
+            ReadyState::HaveEnoughData
+        } else {
+            ReadyState::HaveFutureData
+        };
+        self.SetReadyState(next, calls);
+        if self.should_notify_time_changed {
+            self.should_notify_time_changed = false;
+            calls.push(ClientCall::TimeChanged);
+        }
+    }
+
+    /// WebMediaPlayerImpl::NaturalSize: the video's size (0x0 before the
+    /// metadata or without video).
+    pub fn NaturalSize(&self) -> (u32, u32) {
+        self.natural_size.unwrap_or((0, 0))
+    }
+
+    /// WebMediaPlayerImpl::HasAvailableVideoFrame.
+    pub fn HasAvailableVideoFrame(&self) -> bool {
+        self.has_available_video_frame
+    }
+
+    /// The frame the last Repaint announced (VideoFrameCompositor::
+    /// GetCurrentFrame), taken once for the element's video layer.
+    pub fn TakePresentedFrame(&mut self) -> Option<VideoFrameResource> {
+        self.presented_frame.take().map(|frame| frame.resource.clone())
+    }
+
+    /// WebMediaPlayerImpl::GetPipelineStatistics' video counts
+    /// (HTMLVideoElement::getVideoPlaybackQuality).
+    pub fn VideoPlaybackStatistics(&self) -> VideoPlaybackStatistics {
+        self.video_renderer
+            .as_ref()
+            .map(|renderer| renderer.Statistics())
+            .unwrap_or_default()
     }
 
     /// WebMediaPlayerImpl::CanPlayThrough: a fully cached resource, or a
@@ -533,6 +666,10 @@ impl WebMediaPlayerImpl {
         self.stopped = true;
         self.StopPipeline();
         self.audio_source_provider.Wrap(None);
+        if let Some(renderer) = self.video_renderer.take() {
+            renderer.StopSink();
+        }
+        self.presented_frame = None;
         self.renderer = None;
         self.pipeline = None;
     }

@@ -54,6 +54,9 @@ layout = { path = "../../crates/layout/layout" }
 # The Web Audio engine's output device boundary (audio_output.rs implements
 # its AudioDeviceFactory over WASAPI).
 webaudio = { path = "../../crates/media/webaudio" }
+# The media engine's video decoder boundary (video_decoder.rs implements its
+# VideoDecoderService over Media Foundation).
+media = { path = "../../crates/media/media" }
 url = "2.5"
 serde_json = "1"
 png = "0.18"

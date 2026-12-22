@@ -47,6 +47,7 @@ mod scrollbar_theme_settings;
 mod tabs;
 mod temporal_input_locale;
 mod user_agent_metadata;
+mod video_decoder;
 mod window_runtime;
 mod worker_threads;
 
@@ -67,6 +68,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // The audio output Web Audio's AudioContexts open (headless keeps the
     // null device).
     audio_output::initialize(&options);
+    // The platform video decoders a `<video>` element's player selects
+    // first (Media Foundation on Windows, headless runs included).
+    video_decoder::initialize();
     let result = app::run(options);
     profile::ShutdownStorage();
     result

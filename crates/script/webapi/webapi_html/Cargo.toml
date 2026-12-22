@@ -23,6 +23,9 @@ url = "2.5.8"
 # HTMLMediaElement's WebMediaPlayer (`html_media_element`): the `media`
 # side engine's WebMediaPlayerImpl, pipeline and MIME support.
 media = { path = "../../../media/media" }
+# gfx::Size of the player's natural size in the layout facts a video
+# element's LayoutVideo reads (DOMMediaPlayerLayoutFacts).
+gfx = { path = "../../../base/gfx" }
 # The media resource loader's streamed requests (ResourceMultiBufferDataProvider
 # over the frame's URL loader: `loader::fetch::xhr_transport`).
 loader = { path = "../../../loader/loader" }

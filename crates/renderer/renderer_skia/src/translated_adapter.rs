@@ -474,15 +474,33 @@ fn convert_nv12_bt709_apple_to_srgb(
     video: Nv12Planes<'_>,
     matrix_id: gfx::color_space::ColorMatrixId,
 ) -> io::Result<Vec<u8>> {
-    convert_nv12_bt709_apple_to_srgb_scaled(video, matrix_id, video.width, video.height)
+    convert_nv12_bt709_apple_to_srgb_scaled(video, matrix_id, video.width, video.height, false)
 }
 
+/// An encoded value already on the sRGB curve, quantized as the BT709_APPLE
+/// path quantizes (nearest-even).
+#[inline]
+fn srgb_encoded_byte(encoded: f32) -> u8 {
+    (encoded.clamp(0.0, 1.0) * 255.0)
+        .round_ties_even()
+        .clamp(0.0, 255.0) as u8
+}
+
+/// `srgb_transfer`: the frame's transfer is BT709 (rendered with the sRGB
+/// curve, so the YUV->RGB result is the output value); otherwise
+/// BT709_APPLE.
 fn convert_nv12_bt709_apple_to_srgb_scaled(
     video: Nv12Planes<'_>,
     matrix_id: gfx::color_space::ColorMatrixId,
     output_width: usize,
     output_height: usize,
+    srgb_transfer: bool,
 ) -> io::Result<Vec<u8>> {
+    let transfer: fn(f32) -> u8 = if srgb_transfer {
+        srgb_encoded_byte
+    } else {
+        bt709_apple_to_srgb_byte
+    };
     use gfx::color_space::ColorMatrixId;
 
     let chroma_width = video.width.div_ceil(2);
@@ -620,9 +638,9 @@ fn convert_nv12_bt709_apple_to_srgb_scaled(
                 ];
                 let encoded = yuv_row(matrix, translate, yuv);
                 let offset = x * 4;
-                row[offset] = bt709_apple_to_srgb_byte(encoded[0]);
-                row[offset + 1] = bt709_apple_to_srgb_byte(encoded[1]);
-                row[offset + 2] = bt709_apple_to_srgb_byte(encoded[2]);
+                row[offset] = transfer(encoded[0]);
+                row[offset + 1] = transfer(encoded[1]);
+                row[offset + 2] = transfer(encoded[2]);
                 row[offset + 3] = 255;
             }
         }
@@ -666,12 +684,30 @@ pub(crate) fn video_lease_image_scaled(
     let video = MapVideoResourceForRead(lease.as_ref())?;
     let width = video.size.width();
     let height = video.size.height();
-    if width <= 0
-        || height <= 0
-        || video.color_space.range != ColorRangeId::Limited
-        || video.color_space.transfer != ColorTransferId::Bt709Apple
-        || video.color_space.primaries != ColorPrimaryId::Bt709
-    {
+    // ui/gfx/color_space.cc GetTransferFunction: BT709 / SMPTE170M content
+    // renders with the sRGB curve, so its encoded values pass to the sRGB
+    // output unchanged; BT709_APPLE is the macOS gamma 1.961 curve.
+    // Deviation: SMPTE170M primaries are not gamut-mapped to the BT709 /
+    // sRGB output primaries (the difference is below one 8-bit step for
+    // most colors).
+    let srgb_transfer = match video.color_space.transfer {
+        ColorTransferId::Bt709Apple if video.color_space.primaries == ColorPrimaryId::Bt709 => false,
+        ColorTransferId::Bt709
+            if matches!(
+                video.color_space.primaries,
+                ColorPrimaryId::Bt709 | ColorPrimaryId::Smpte170M
+            ) =>
+        {
+            true
+        }
+        _ => {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "translated video renderer received an unsupported color space",
+            ));
+        }
+    };
+    if width <= 0 || height <= 0 || video.color_space.range != ColorRangeId::Limited {
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,
             "translated video renderer received an unsupported color space",
@@ -694,6 +730,7 @@ pub(crate) fn video_lease_image_scaled(
         video.color_space.matrix,
         output_width as usize,
         output_height as usize,
+        srgb_transfer,
     )?;
     image_from_bytes(
         &rgba,

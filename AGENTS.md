@@ -896,10 +896,20 @@ swap/present are host responsibilities.
   `AudioRendererAlgorithm` (WSOLA for playbackRate), which the output
   device's audio thread pulls and whose AudioClock gives currentTime; a
   MediaElementAudioSourceNode pulls the same renderer through the element's
-  `WebAudioSourceProviderImpl` instead of the device. The video renderer is
-  the `video_renderer::VideoRenderer` seam (not implemented yet). Names only
-  `webaudio` (the platform audio half: devices and decoders) and no script
-  crate; HTMLMediaElement's algorithms are `webapi_html::html_media_element`.
+  `WebAudioSourceProviderImpl` instead of the device. A `<video>` element's
+  pipeline also decodes the video stream (H.264 / HEVC converted to Annex
+  B) with the decoder `video_decoder::VideoDecoderSelection` picks: the
+  embedder's platform `VideoDecoderService` (Media Foundation in
+  `apps/rechrom` on Windows, headless included; a null service elsewhere),
+  then the in-process software AV1 decoder (rav1d); `VideoRendererImpl`
+  keeps the NV12 frames ahead of the AudioClock and its sink selects the
+  current one (`VideoRendererAlgorithm`), which the document thread hands
+  to the Page's VideoFrameSubmitter for the element (a child Surface and
+  its cc::SurfaceLayer, the video ForeignLayer VideoPainter records)
+  through `webapi_html::doors::PresentVideoFrame`. Names only `webaudio`
+  (the platform audio half: devices and decoders) and value roots, and no
+  script crate; HTMLMediaElement's algorithms are
+  `webapi_html::html_media_element`.
 - **`raster`**: input is raster work selected by Compositor (moved, records
   shared by `Arc`); output is raster resources and typed completions. Owns the
   backend-neutral raster-command vocabulary, Skia replay (typefaces through

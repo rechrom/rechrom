@@ -295,6 +295,24 @@ impl PersistentDocument {
     pub fn SetMediaShowPoster(&self, node: usize, value: bool) -> bool {
         self.MediaElementState(node).show_poster.replace(value) != value
     }
+    /// HTMLVideoElement::UpdateLayoutObject / LayoutVideo::
+    /// IntrinsicSizeChanged (core/html/media/html_video_element.cc,
+    /// core/layout/layout_video.cc:49-54): the element's player layout facts
+    /// (natural size, first frame) or its show-poster flag changed, so its
+    /// LayoutVideo re-reads them (UpdateFromElement: display mode and
+    /// natural size) at the next layout. Returns whether a layout change
+    /// was recorded.
+    pub fn MediaPlayerLayoutFactsChanged(&mut self, node: usize) -> bool {
+        if !self.IsVideoElement(node) {
+            return false;
+        }
+        let node_id = self.arena[node].id;
+        if self.RecordLayoutGeometryChange(node) {
+            self.style_state.geometry_input_nodes.insert(node_id);
+            return true;
+        }
+        false
+    }
     pub fn MediaMuted(&self, node: usize) -> bool {
         let state = self.MediaElementState(node);
         state.Muted(
