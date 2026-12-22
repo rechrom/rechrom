@@ -8,12 +8,40 @@
 
 use foundation::begin_frame::BeginFrameSource;
 use javascript::javascript_runtime::JavaScriptFunction;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// One registered frame callback; a cancelled entry that is being invoked
 /// keeps its slot without a callback.
 pub type FrameCallbackEntry = (u64, Option<JavaScriptFunction>);
+
+/// ScriptedAnimationController's vfc_execution_queue_ presence
+/// (scripted_animation_controller.cc ScheduleVideoFrameCallbacksExecution),
+/// shared with the Window's media elements: their
+/// VideoFrameCallbackRequesterImpl::ScheduleWindowRaf runs from a media task
+/// without the Window, queues its execution on the elements' own queue and
+/// marks it here, which requests the frame (ScheduleAnimationIfNeeded with
+/// BeginMainFrameReason::kVideoFrameCallback).
+#[derive(Default)]
+pub struct VideoFrameCallbackScheduling {
+    pending: Cell<bool>,
+    begin_frame_source: RefCell<Option<Arc<dyn BeginFrameSource>>>,
+    fallback_due: Cell<Option<Instant>>,
+}
+
+impl VideoFrameCallbackScheduling {
+    /// ScriptedAnimationController::ScheduleVideoFrameCallbacksExecution.
+    pub fn ScheduleVideoFrameCallbacksExecution(&self) {
+        self.pending.set(true);
+        if let Some(source) = &*self.begin_frame_source.borrow() {
+            source.request_begin_frame();
+        } else if self.fallback_due.get().is_none() {
+            self.fallback_due.set(Some(Instant::now() + Duration::from_millis(16)));
+        }
+    }
+}
 
 #[derive(Default)]
 pub struct ScriptedAnimationController {
@@ -29,6 +57,7 @@ pub struct ScriptedAnimationController {
     animation_dispatching: bool,
     last_animation_frame: Option<Instant>,
     begin_frame_source: Option<Arc<dyn BeginFrameSource>>,
+    video_frame_callbacks: Rc<VideoFrameCallbackScheduling>,
 }
 
 impl ScriptedAnimationController {
@@ -73,8 +102,33 @@ impl ScriptedAnimationController {
         }
     }
 
+    /// The scheduling the Window's media elements share (bound when they
+    /// are created).
+    pub fn VideoFrameCallbackScheduling(&self) -> Rc<VideoFrameCallbackScheduling> {
+        self.video_frame_callbacks.clone()
+    }
+
+    /// ScriptedAnimationController::ExecuteVideoFrameCallbacks' gate, run
+    /// before the frame's requestAnimationFrame callbacks
+    /// (page_animator.cc:326-337): whether executions are queued for a
+    /// frame newer than the last one; the queue's mark is taken.
+    pub fn TakeVideoFrameCallbacksExecution(&mut self, frame_time: Instant) -> bool {
+        if self.animation_dispatching
+            || !self.video_frame_callbacks.pending.get()
+            || self.last_animation_frame.is_some_and(|last| frame_time <= last)
+        {
+            return false;
+        }
+        self.video_frame_callbacks.pending.set(false);
+        self.video_frame_callbacks.fallback_due.set(None);
+        true
+    }
+
+    /// HasFrameCallback: requestAnimationFrame callbacks or queued video
+    /// frame callback executions.
     pub fn HasPendingAnimationFrames(&self) -> bool {
-        !self.animation_callbacks.is_empty()
+        self.video_frame_callbacks.pending.get()
+            || !self.animation_callbacks.is_empty()
             || self
                 .animation_callbacks_to_invoke
                 .iter()
@@ -93,6 +147,8 @@ impl ScriptedAnimationController {
     }
 
     pub fn SetBeginFrameSource(&mut self, source: Option<Arc<dyn BeginFrameSource>>) {
+        *self.video_frame_callbacks.begin_frame_source.borrow_mut() = source.clone();
+        self.video_frame_callbacks.fallback_due.set(None);
         self.begin_frame_source = source;
         self.animation_fallback_due = None;
         self.ScheduleAnimationFrame();
@@ -101,14 +157,17 @@ impl ScriptedAnimationController {
     /// Headless users without an embedder source retain a natural timed
     /// frame fallback; this is its deadline.
     pub fn FallbackDue(&self) -> Option<Instant> {
-        self.animation_fallback_due
+        match (self.animation_fallback_due, self.video_frame_callbacks.fallback_due.get()) {
+            (Some(raf), Some(vfc)) => Some(raf.min(vfc)),
+            (raf, vfc) => raf.or(vfc),
+        }
     }
 
     /// Take the timed fallback frame if it is due at `now` and not later
     /// than the next timer. Attached sources exclusively drive animation
     /// frames.
     pub fn TakeFallbackFrame(&mut self, now: Instant, next_timer_due: Option<Instant>) -> bool {
-        let Some(due) = self.animation_fallback_due else {
+        let Some(due) = self.FallbackDue() else {
             return false;
         };
         if self.begin_frame_source.is_none()
@@ -117,6 +176,7 @@ impl ScriptedAnimationController {
             && next_timer_due.is_none_or(|timer_due| due <= timer_due)
         {
             self.animation_fallback_due = None;
+            self.video_frame_callbacks.fallback_due.set(None);
             return true;
         }
         false
@@ -187,5 +247,8 @@ impl ScriptedAnimationController {
         self.animation_callbacks_to_invoke.clear();
         self.animation_fallback_due = None;
         self.begin_frame_source = None;
+        self.video_frame_callbacks.pending.set(false);
+        self.video_frame_callbacks.fallback_due.set(None);
+        *self.video_frame_callbacks.begin_frame_source.borrow_mut() = None;
     }
 }

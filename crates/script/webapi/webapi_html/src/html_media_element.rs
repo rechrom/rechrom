@@ -35,7 +35,13 @@
 //! HAVE_ENOUGH_DATA only once a frame is available, and each new frame
 //! goes to the Page's VideoFrameSubmitter through
 //! `MediaElementHost::present_video_frame` (HTMLMediaElement::Repaint).
-//! requestVideoFrameCallback is not translated.
+//! requestVideoFrameCallback is VideoFrameCallbackRequesterImpl
+//! (modules/video_rvfc): a presented frame the element asked for queues the
+//! element's execution on the Window's ScriptedAnimationController
+//! (`MediaElementHost::schedule_video_frame_callbacks`), and the rendering
+//! steps run `WindowMediaElements::ExecuteVideoFrameCallbacks` before the
+//! requestAnimationFrame callbacks. Deviation: the metadata has no
+//! processingDuration (the decoders record no processing time).
 //!
 //! Deviations: the autoplay policy is DocumentUserActivationRequired with
 //! muted video autoplay allowed at once (Blink waits for the element to
@@ -112,6 +118,10 @@ pub struct MediaElementHost {
     pub video_decoders: media::VideoDecoderSelection,
     /// The Page's door for presented video frames and video layout changes.
     pub present_video_frame: crate::doors::PresentVideoFrame,
+    /// ScriptedAnimationController::ScheduleVideoFrameCallbacksExecution:
+    /// marks the Window's video frame callback queue and requests the
+    /// frame whose rendering steps run `ExecuteVideoFrameCallbacks`.
+    pub schedule_video_frame_callbacks: Rc<dyn Fn()>,
 }
 
 /// The player's layout facts the element's LayoutVideo reads
@@ -254,6 +264,61 @@ struct MediaElement {
     layout: Option<Rc<MediaPlayerLayout>>,
     /// The DOM recorded a layout change the Page has not been told of.
     layout_changed: bool,
+    // VideoFrameCallbackRequesterImpl (modules/video_rvfc) and its
+    // VideoFrameRequestCallbackCollection: frame_callbacks_ in id order,
+    // callbacks_to_invoke_ while they run (a cancelled entry keeps its slot
+    // without a callback) and next_callback_id_.
+    video_frame_callbacks: Vec<(u64, Option<JavaScriptFunction>)>,
+    video_frame_callbacks_to_invoke: Vec<(u64, Option<JavaScriptFunction>)>,
+    next_video_frame_callback_id: u64,
+    /// WebMediaPlayer::RequestVideoFrameCallback: the next presented frame
+    /// calls OnRequestVideoFrameCallback.
+    video_frame_callback_requested: bool,
+    /// pending_execution_: an execution is queued for the rendering steps.
+    video_frame_callback_pending_execution: bool,
+    last_presented_frames: u64,
+    consecutive_stale_frames: u32,
+}
+
+/// VideoFrameCallbackRequesterImpl's IsFrameRateRelativelyHigh
+/// (video_frame_callback_requester_impl.cc:28-36): the video's frame rate is
+/// within 5% of the rendering rate.
+fn IsFrameRateRelativelyHigh(rendering_interval: f64, average_frame_duration: f64) -> bool {
+    if average_frame_duration == 0.0 {
+        return false;
+    }
+    const THRESHOLD: f64 = 0.05;
+    THRESHOLD > (1.0 - rendering_interval / average_frame_duration).abs()
+}
+
+/// VideoFrameCallbackRequesterImpl::ExecuteVideoFrameCallbacks
+/// (video_frame_callback_requester_impl.cc:207-266): the
+/// VideoFrameCallbackMetadata dictionary. Its times are DOMHighResTimeStamps
+/// of the Window's clock: `high_res_now_ms` is the rendering steps'
+/// `frame_time`, and each presentation time keeps its offset from it
+/// (DocumentLoadTiming::MonotonicTimeToZeroBasedDocumentTime), clamped to
+/// Performance::ClampTimeResolution's 100 us grid.
+fn VideoFrameCallbackMetadata(
+    metadata: &media::VideoFramePresentationMetadata,
+    high_res_now_ms: f64,
+    frame_time: Instant,
+) -> HostValue {
+    let to_dom_time = |time: Instant| -> f64 {
+        let offset_ms = if time >= frame_time {
+            time.duration_since(frame_time).as_secs_f64() * 1000.0
+        } else {
+            -(frame_time.duration_since(time).as_secs_f64() * 1000.0)
+        };
+        ((high_res_now_ms + offset_ms) * 10.0).floor() / 10.0
+    };
+    HostValue::Record(vec![
+        ("presentationTime".to_owned(), HostValue::Number(to_dom_time(metadata.presentation_time))),
+        ("expectedDisplayTime".to_owned(), HostValue::Number(to_dom_time(metadata.expected_display_time))),
+        ("width".to_owned(), HostValue::Number(metadata.width as f64)),
+        ("height".to_owned(), HostValue::Number(metadata.height as f64)),
+        ("mediaTime".to_owned(), HostValue::Number(metadata.media_time)),
+        ("presentedFrames".to_owned(), HostValue::Number(metadata.presented_frames as f64)),
+    ])
 }
 
 const MAX_TIMEUPDATE_EVENT_FREQUENCY: Duration = Duration::from_millis(250);
@@ -311,6 +376,121 @@ impl MediaElement {
             error_serial: 0,
             layout: None,
             layout_changed: false,
+            video_frame_callbacks: Vec::new(),
+            video_frame_callbacks_to_invoke: Vec::new(),
+            next_video_frame_callback_id: 0,
+            video_frame_callback_requested: false,
+            video_frame_callback_pending_execution: false,
+            last_presented_frames: 0,
+            consecutive_stale_frames: 0,
+        }
+    }
+
+    // ---- requestVideoFrameCallback (VideoFrameCallbackRequesterImpl,
+    // modules/video_rvfc/video_frame_callback_requester_impl.cc) ----
+
+    // requestVideoFrameCallback (:330-342): the player calls back on its
+    // next presented frame; VideoFrameRequestCallbackCollection::
+    // RegisterFrameCallback numbers the callback.
+    fn requestVideoFrameCallback(&mut self, callback: JavaScriptFunction) -> u64 {
+        if self.player.is_some() {
+            self.video_frame_callback_requested = true;
+        }
+        self.next_video_frame_callback_id += 1;
+        let id = self.next_video_frame_callback_id;
+        self.video_frame_callbacks.push((id, Some(callback)));
+        id
+    }
+
+    // cancelVideoFrameCallback (:351-353) ->
+    // VideoFrameRequestCallbackCollection::CancelFrameCallback: a pending
+    // callback is erased, one of the running frame only marked cancelled.
+    fn cancelVideoFrameCallback(&mut self, id: u64) {
+        if let Some(index) = self.video_frame_callbacks.iter().position(|(entry, _)| *entry == id) {
+            self.video_frame_callbacks.remove(index);
+            return;
+        }
+        if let Some(entry) = self.video_frame_callbacks_to_invoke.iter_mut().find(|(entry, _)| *entry == id) {
+            entry.1 = None;
+        }
+    }
+
+    // OnRequestVideoFrameCallback (:194-205).
+    fn OnRequestVideoFrameCallback(&mut self, cx: &Cx) {
+        if self.video_frame_callbacks.is_empty() {
+            return;
+        }
+        self.ScheduleVideoFrameCallbackExecution(cx);
+    }
+
+    // ScheduleExecution (:108-121) -> ScheduleWindowRaf (:98-106): the
+    // element's OnExecution joins the ScriptedAnimationController's video
+    // frame callback queue for the next rendering steps.
+    fn ScheduleVideoFrameCallbackExecution(&mut self, cx: &Cx) {
+        if self.video_frame_callback_pending_execution {
+            return;
+        }
+        self.video_frame_callback_pending_execution = true;
+        cx.owner.video_frame_callback_queue.borrow_mut().push(self.node);
+        (cx.host().schedule_video_frame_callbacks)();
+    }
+
+    // OnWebMediaPlayerCleared (:77-93): the queued executions are dropped
+    // (the weak factory's invalidation) and the presented-frame count
+    // restarts with the next player.
+    fn OnWebMediaPlayerCleared(&mut self, cx: &Cx) {
+        let node = self.node;
+        cx.owner.video_frame_callback_queue.borrow_mut().retain(|queued| *queued != node);
+        self.video_frame_callback_requested = false;
+        self.video_frame_callback_pending_execution = false;
+        self.last_presented_frames = 0;
+        self.consecutive_stale_frames = 0;
+    }
+
+    // OnExecution (:268-306), up to the callbacks: None when nothing runs
+    // and nothing reschedules (no callbacks, no player, no frame yet);
+    // otherwise the metadata to run the callbacks with
+    // (ExecuteVideoFrameCallbacks, :207-266, which moves them into
+    // callbacks_to_invoke_; None for a stale frame) and whether the video's
+    // frame rate is close to the rendering rate, for
+    // FinishVideoFrameCallbacks.
+    fn OnExecution(&mut self, high_res_now_ms: f64, frame_time: Instant) -> Option<(Option<HostValue>, bool)> {
+        self.video_frame_callback_pending_execution = false;
+        if self.video_frame_callbacks.is_empty() {
+            return None;
+        }
+        let metadata = self.player.as_ref()?.GetVideoFramePresentationMetadata()?;
+        let is_hfr = IsFrameRateRelativelyHigh(metadata.rendering_interval, metadata.average_frame_duration);
+        if self.last_presented_frames == metadata.presented_frames {
+            self.consecutive_stale_frames += 1;
+            return Some((None, is_hfr));
+        }
+        self.consecutive_stale_frames = 0;
+        self.last_presented_frames = metadata.presented_frames;
+        let value = VideoFrameCallbackMetadata(&metadata, high_res_now_ms, frame_time);
+        // VideoFrameRequestCallbackCollection::ExecuteFrameCallbacks:
+        // callbacks registered from now on wait for the next frame.
+        self.video_frame_callbacks_to_invoke.clear();
+        std::mem::swap(&mut self.video_frame_callbacks_to_invoke, &mut self.video_frame_callbacks);
+        Some((Some(value), is_hfr))
+    }
+
+    // The callback at `index` of the running execution (None past the end,
+    // Some(None) for a cancelled one), taken out of its slot.
+    fn TakeVideoFrameCallbackToInvoke(&mut self, index: usize) -> Option<Option<JavaScriptFunction>> {
+        self.video_frame_callbacks_to_invoke
+            .get_mut(index)
+            .map(|(_, callback)| callback.take())
+    }
+
+    // The end of OnExecution (:288-306): callbacks_to_invoke_ empties, and a
+    // video whose frame rate is close to the rendering rate schedules its
+    // next execution at once (unless paused or stale twice), so thread
+    // hops never make OnRequestVideoFrameCallback miss the rendering steps.
+    fn FinishVideoFrameCallbacks(&mut self, cx: &Cx, is_hfr: bool) {
+        self.video_frame_callbacks_to_invoke.clear();
+        if is_hfr && !self.video_frame_callbacks.is_empty() && self.consecutive_stale_frames < 2 {
+            self.ScheduleVideoFrameCallbackExecution(cx);
         }
     }
 
@@ -881,6 +1061,11 @@ impl MediaElement {
         self.loader = Some(MediaResourceLoader::new(request_url.to_string(), referrer, source, cors));
         self.player = Some(player);
         self.player_id = id;
+        // VideoFrameCallbackRequesterImpl::OnWebMediaPlayerCreated: pending
+        // callbacks ask the new player for its next presented frame.
+        if !self.video_frame_callbacks.is_empty() {
+            self.video_frame_callback_requested = true;
+        }
         self.RunClientCalls(cx, calls);
     }
 
@@ -1765,8 +1950,15 @@ impl MediaElement {
                         // The current frame drawImage reads.
                         *self.state.current_video_frame.borrow_mut() = frame.clone();
                     }
+                    let presented = frame.is_some();
                     if self.is_video {
                         self.PresentToPage(cx, frame);
+                    }
+                    // VideoFrameCompositor's OnFramePresented callback
+                    // (WebMediaPlayerImpl::RequestVideoFrameCallback is one
+                    // shot): the requester hears of the new frame.
+                    if self.is_video && presented && std::mem::take(&mut self.video_frame_callback_requested) {
+                        self.OnRequestVideoFrameCallback(cx);
                     }
                 }
             }
@@ -1936,6 +2128,7 @@ impl MediaElement {
             cx.owner.players.borrow_mut().remove(&self.player_id);
             self.player_id = 0;
         }
+        self.OnWebMediaPlayerCleared(cx);
         self.ClearPlayerLayout(cx);
     }
 
@@ -2031,6 +2224,10 @@ pub struct WindowMediaElements {
     weak: RefCell<Weak<WindowMediaElements>>,
     /// The loaders' transport wake (posts on the media task source).
     network_wake: Wake,
+    /// The elements whose VideoFrameCallbackRequesterImpl::OnExecution is
+    /// queued on the ScriptedAnimationController (vfc_execution_queue_),
+    /// in scheduling order.
+    video_frame_callback_queue: RefCell<Vec<u64>>,
 }
 
 impl WindowMediaElements {
@@ -2051,6 +2248,7 @@ impl WindowMediaElements {
             turn_posted: Cell::new(false),
             weak: RefCell::new(Weak::new()),
             network_wake,
+            video_frame_callback_queue: RefCell::new(Vec::new()),
         });
         *media.weak.borrow_mut() = Rc::downgrade(&media);
         media
@@ -2309,6 +2507,78 @@ impl WindowMediaElements {
         self.players.borrow_mut().clear();
         self.dispatcher.borrow_mut().take();
         self.settlements.borrow_mut().clear();
+        self.video_frame_callback_queue.borrow_mut().clear();
+    }
+
+    /// ScriptedAnimationController::ExecuteVideoFrameCallbacks
+    /// (scripted_animation_controller.cc:167-176), run in the rendering
+    /// steps before the requestAnimationFrame callbacks (page_animator.cc:
+    /// 326-337): each queued element's OnExecution with the frame's
+    /// DOMHighResTimeStamp `high_res_now_ms` (of `frame_time`). The callbacks
+    /// run with no element borrowed, each followed by the microtask
+    /// checkpoint; their exceptions are reported
+    /// (InvokeAndReportException).
+    pub fn ExecuteVideoFrameCallbacks(
+        &self,
+        runtime: &mut dyn JavaScriptRuntime,
+        realm: &JavaScriptRealm,
+        high_res_now_ms: f64,
+        frame_time: Instant,
+        report_error: &mut dyn FnMut(&javascript::javascript_runtime::JavaScriptException),
+    ) {
+        let queue = std::mem::take(&mut *self.video_frame_callback_queue.borrow_mut());
+        for node in queue {
+            let execution = {
+                let mut elements = self.elements.borrow_mut();
+                let Some(element) = elements.get_mut(&node) else {
+                    continue;
+                };
+                element.OnExecution(high_res_now_ms, frame_time)
+            };
+            let Some((metadata, is_hfr)) = execution else {
+                continue;
+            };
+            if let Some(metadata) = metadata {
+                let mut index = 0;
+                loop {
+                    // VideoFrameRequestCallbackCollection::
+                    // ExecuteFrameCallbacks stops when the context is
+                    // destroyed; a cancelled callback is skipped.
+                    if !realm.IsValid() {
+                        break;
+                    }
+                    let entry = self
+                        .elements
+                        .borrow_mut()
+                        .get_mut(&node)
+                        .and_then(|element| element.TakeVideoFrameCallbackToInvoke(index));
+                    let Some(callback) = entry else {
+                        break;
+                    };
+                    index += 1;
+                    let Some(callback) = callback else {
+                        continue;
+                    };
+                    let result = runtime.Call(
+                        realm,
+                        &callback,
+                        &HostValue::default(),
+                        &[HostValue::Number(high_res_now_ms), metadata.clone()],
+                    );
+                    if let Some(error) = result.exception {
+                        report_error(&error);
+                    }
+                    runtime.PerformMicrotaskCheckpoint();
+                    for error in runtime.TakePendingExceptions(realm) {
+                        report_error(&error);
+                    }
+                }
+            }
+            let cx = self.Cx();
+            if let Some(element) = self.elements.borrow_mut().get_mut(&node) {
+                element.FinishVideoFrameCallbacks(&cx, is_hfr);
+            }
+        }
     }
 
     /// The `__media` native: `arguments[0]` names the member, `arguments[1]`
@@ -2448,6 +2718,20 @@ fn Member(element: &mut MediaElement, cx: &Cx, operation: &str, a: &[HostValue])
         // HTMLVideoElement::getVideoPlaybackQuality (html_video_element.cc:
         // 640-660): the player's decoded and dropped frame counts.
         "videoPlaybackQuality" if element.is_video => element.VideoPlaybackQuality(),
+        // HTMLVideoElement.requestVideoFrameCallback /
+        // cancelVideoFrameCallback (video_frame_callback_requester_impl.cc:
+        // 330-353); the bootstrap checks the callback is callable.
+        "requestVideoFrameCallback" if element.is_video => match a.first().and_then(CallbackArgument) {
+            Some(callback) => HostValue::Number(element.requestVideoFrameCallback(callback) as f64),
+            None => NativeError("TypeError", "Failed to execute 'requestVideoFrameCallback' on 'HTMLVideoElement': The callback provided as parameter 1 is not a function."),
+        },
+        "cancelVideoFrameCallback" if element.is_video => {
+            let id = number(0);
+            if id.is_finite() && id >= 0.0 {
+                element.cancelVideoFrameCallback(id as u64);
+            }
+            undefined
+        }
         _ => NativeError("TypeError", "Illegal invocation"),
     }
 }
@@ -2494,6 +2778,15 @@ fn Receiver(a: &[HostValue]) -> Option<u64> {
             HostValue::Object(object) => Some(object.id),
             _ => None,
         },
+        _ => None,
+    }
+}
+
+// A callback argument (V8VideoFrameRequestCallback).
+fn CallbackArgument(value: &HostValue) -> Option<JavaScriptFunction> {
+    match value {
+        HostValue::JavaScriptFunction(function) => Some(function.clone()),
+        HostValue::Retained(_, inner) => CallbackArgument(inner),
         _ => None,
     }
 }

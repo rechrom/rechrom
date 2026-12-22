@@ -33,7 +33,9 @@
 //! to the stream's constant composition offset, and a seek searches back
 //! for a packet whose bitstream starts a keyframe. (VP8, VP9 and AV1 have
 //! no reordering, so each of their frames takes its own packet's
-//! timestamp.) A video element whose video stream no decoder takes fails
+//! timestamp; a frame-threaded decoder outputs them in order too, so they
+//! go through the same pending timestamps.) A video element whose video
+//! stream no decoder takes fails
 //! with DECODER_ERROR_NOT_SUPPORTED, and a video decode error fails the
 //! pipeline with PIPELINE_ERROR_DECODE, as in Chromium.
 
@@ -82,6 +84,10 @@ const SILENT_FRAMES_PER_READ: usize = 1024;
 /// max_num_reorder_frames bound): older ones belong to frames the decoder
 /// dropped.
 const MAX_PENDING_TIMESTAMPS: usize = 16;
+
+/// The most audio reads one pipeline turn makes before the video stream
+/// decodes and the commands run again.
+const MAX_AUDIO_READS_PER_TURN: usize = 64;
 
 /// How far back (seconds) a video seek searches for a keyframe, in turn,
 /// before it starts from the beginning.
@@ -824,11 +830,12 @@ impl Demuxer {
             return VideoReadResult::Frames(Vec::new());
         }
         video.awaiting_keyframe = false;
-        // H.264 / HEVC reorder (MP4 packets carry decode times); the other
-        // codecs output each packet's frame in order, with its own time.
-        if matches!(video.codec, VideoCodec::H264 | VideoCodec::Hevc) {
-            video.pending_timestamps.push(Reverse((timestamp * 1_000_000.0).round() as i64));
-        }
+        // Every input's timestamp waits for its output frame: H.264 / HEVC
+        // reorder (MP4 packets carry decode times), and a frame-threaded
+        // decoder (Dav1dVideoDecoder) outputs a packet's frame from a later
+        // Decode, as Chromium's decoders carry the buffer timestamp through
+        // (dav1d's Dav1dData::m.timestamp).
+        video.pending_timestamps.push(Reverse((timestamp * 1_000_000.0).round() as i64));
         let decoded = video.decoder.Decode(&DecoderBuffer {
             data,
             timestamp,
@@ -953,7 +960,17 @@ impl PipelineThread {
                 }
             }
             let mut worked = false;
-            if !self.end_of_stream && self.params.renderer.CanRead() {
+            // The audio decoder stream reads until the AudioRendererImpl's
+            // queue is full before the video stream decodes its next
+            // buffer: in Chromium each decoded audio buffer posts the next
+            // AttemptRead at once, and a video decode does not hold the
+            // media thread (its decoders work on their own threads), so a
+            // slow video frame never starves the audio clock. Here one
+            // thread does both, so the audio side catches up first.
+            for _ in 0..MAX_AUDIO_READS_PER_TURN {
+                if self.end_of_stream || !self.params.renderer.CanRead() {
+                    break;
+                }
                 worked = true;
                 match demuxer.Read() {
                     ReadResult::Buffer(buffer) => self.params.renderer.EnqueueBuffer(buffer),

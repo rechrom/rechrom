@@ -39,6 +39,7 @@ pub(crate) fn CreateWindowMedia(
     devices: Option<Arc<dyn webaudio::platform::AudioDeviceFactory>>,
     video_decoders: Option<Arc<dyn media::VideoDecoderService>>,
     present_video_frame: Option<webapi_html::doors::PresentVideoFrame>,
+    video_frame_callbacks: Rc<webapi_window::scripted_animation::VideoFrameCallbackScheduling>,
     dom: &Rc<RefCell<DOMJavaScriptBindings>>,
 ) -> (Rc<WindowMediaElements>, Rc<MediaDocumentSlot>) {
     let slot = Rc::new(MediaDocumentSlot::default());
@@ -140,9 +141,14 @@ pub(crate) fn CreateWindowMedia(
     );
     let present_video_frame = present_video_frame
         .unwrap_or_else(|| Rc::new(|_: webapi_html::doors::VideoFramePresentation| {}) as webapi_html::doors::PresentVideoFrame);
+    // The element's ScheduleWindowRaf on the Window's
+    // ScriptedAnimationController.
+    let schedule_video_frame_callbacks =
+        Rc::new(move || video_frame_callbacks.ScheduleVideoFrameCallbacksExecution()) as Rc<dyn Fn()>;
     let media = WindowMediaElements::new(MediaElementHost {
         video_decoders,
         present_video_frame,
+        schedule_video_frame_callbacks,
         document,
         post,
         post_delayed,

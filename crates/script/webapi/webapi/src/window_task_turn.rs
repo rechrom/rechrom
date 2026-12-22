@@ -253,6 +253,32 @@ impl WindowJavaScriptBindings {
         report_error: &mut dyn FnMut(&JavaScriptException),
     ) {
         let _trace = browser_tracing::span("task", "Window.AnimationFrameCallbacks");
+        // PageAnimator::ServiceScriptedAnimations (page_animator.cc:326-337):
+        // ScriptedAnimationController::ExecuteVideoFrameCallbacks runs the
+        // queued video frame callback executions before the
+        // requestAnimationFrame callbacks, with the same frame time; a rAF
+        // they register runs in this frame.
+        let video_frame_callbacks = {
+            let mut w = window.borrow_mut();
+            if w.scope.animation.TakeVideoFrameCallbacksExecution(frame_time) {
+                w.MediaElements().map(|media| {
+                    (
+                        media,
+                        w.scope
+                            .performance_timing
+                            .MonotonicTimeToDOMHighResTimeStamp(frame_time),
+                    )
+                })
+            } else {
+                None
+            }
+        };
+        if let Some((media, timestamp)) = video_frame_callbacks {
+            if realm.IsValid() {
+                let _trace = browser_tracing::span("task", "Window.VideoFrameCallbacks");
+                media.ExecuteVideoFrameCallbacks(runtime, realm, timestamp, frame_time, report_error);
+            }
+        }
         let (timestamp, tick) = {
             let mut w = window.borrow_mut();
             if !w.scope.animation.BeginFrame(frame_time) {

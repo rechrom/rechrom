@@ -240,6 +240,31 @@
       },
       writable: true, enumerable: true, configurable: true,
     });
+    // HTMLVideoElement.requestVideoFrameCallback / cancelVideoFrameCallback
+    // (modules/video_rvfc/html_video_element_video_frame_callback.idl):
+    // the callback runs in the rendering steps with (now, metadata) for the
+    // next presented frame.
+    ObjectDefineProperty(HTMLVideoElement.prototype, 'requestVideoFrameCallback', {
+      value: function requestVideoFrameCallback(callback) {
+        if (arguments.length < 1) {
+          throw new TypeError("Failed to execute 'requestVideoFrameCallback' on 'HTMLVideoElement': 1 argument required, but only 0 present.");
+        }
+        if (typeof callback !== 'function') {
+          throw new TypeError("Failed to execute 'requestVideoFrameCallback' on 'HTMLVideoElement': The callback provided as parameter 1 is not a function.");
+        }
+        return call('requestVideoFrameCallback', this, callback);
+      },
+      writable: true, enumerable: true, configurable: true,
+    });
+    ObjectDefineProperty(HTMLVideoElement.prototype, 'cancelVideoFrameCallback', {
+      value: function cancelVideoFrameCallback(handle) {
+        if (arguments.length < 1) {
+          throw new TypeError("Failed to execute 'cancelVideoFrameCallback' on 'HTMLVideoElement': 1 argument required, but only 0 present.");
+        }
+        call('cancelVideoFrameCallback', this, handle >>> 0);
+      },
+      writable: true, enumerable: true, configurable: true,
+    });
   }
   for (const name of Object.keys(exposed)) {
     ObjectDefineProperty(global, name, { value: exposed[name], writable: true, enumerable: false, configurable: true });

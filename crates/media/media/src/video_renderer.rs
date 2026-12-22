@@ -27,7 +27,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::audio_renderer::{AudioRendererImpl, PipelineWake};
 use crate::notification::{MediaNotificationQueue, PipelineNotification};
@@ -70,6 +70,27 @@ pub struct VideoPlaybackStatistics {
     pub frames_presented: u64,
 }
 
+/// WebMediaPlayer::VideoFramePresentationMetadata (third_party/blink/public/
+/// platform/web_media_player.h), the last presented frame's facts
+/// requestVideoFrameCallback reports.
+#[derive(Clone, Copy, Debug)]
+pub struct VideoFramePresentationMetadata {
+    /// The frames presented since the load.
+    pub presented_frames: u64,
+    /// When the frame was handed to the compositor.
+    pub presentation_time: Instant,
+    /// When the frame is expected on the display.
+    pub expected_display_time: Instant,
+    pub width: u32,
+    pub height: u32,
+    /// The frame's media timestamp, in seconds.
+    pub media_time: f64,
+    /// The sink's render interval, in seconds.
+    pub rendering_interval: f64,
+    /// The stream's average frame duration, in seconds.
+    pub average_frame_duration: f64,
+}
+
 /// What the document thread takes when a NewVideoFrame notification runs.
 #[derive(Clone, Debug, Default)]
 pub struct VideoFrameUpdate {
@@ -91,6 +112,11 @@ struct VideoState {
     /// PaintFirstFrame ran since the last StartPlayingFrom.
     first_frame_painted: bool,
     current: Option<Arc<VideoFrame>>,
+    /// When the current frame became current and when it is expected on
+    /// the display (VideoFrameCompositor's last_presentation_time_ and
+    /// last_expected_display_time_).
+    presentation_time: Option<Instant>,
+    expected_display_time: Option<Instant>,
     current_serial: u64,
     taken_serial: u64,
     /// A NewVideoFrame notification is posted and not yet taken.
@@ -124,6 +150,8 @@ impl VideoRendererImpl {
                 received_end_of_stream: false,
                 first_frame_painted: false,
                 current: None,
+                presentation_time: None,
+                expected_display_time: None,
                 current_serial: 0,
                 taken_serial: 0,
                 notification_pending: false,
@@ -231,11 +259,20 @@ impl VideoRendererImpl {
     fn PaintFirstFrameLocked(state: &mut VideoState) -> bool {
         state.first_frame_painted = true;
         if let Some(frame) = state.algorithm.FirstFrameFor(state.start_timestamp) {
-            state.current = Some(frame);
-            state.current_serial += 1;
-            state.statistics.frames_presented += 1;
+            let now = Instant::now();
+            Self::SetCurrentLocked(state, frame, now, now);
         }
         Self::PostLocked(state)
+    }
+
+    // A new current frame (VideoFrameCompositor::ProcessNewFrame and its
+    // presentation counter).
+    fn SetCurrentLocked(state: &mut VideoState, frame: Arc<VideoFrame>, presented: Instant, expected: Instant) {
+        state.current = Some(frame);
+        state.current_serial += 1;
+        state.statistics.frames_presented += 1;
+        state.presentation_time = Some(presented);
+        state.expected_display_time = Some(expected);
     }
 
     fn PostLocked(state: &mut VideoState) -> bool {
@@ -288,9 +325,8 @@ impl VideoRendererImpl {
             if let Some(frame) = frame {
                 let changed = state.current.as_ref().is_none_or(|current| !Arc::ptr_eq(current, &frame));
                 if changed {
-                    state.current = Some(frame);
-                    state.current_serial += 1;
-                    state.statistics.frames_presented += 1;
+                    let now = Instant::now();
+                    Self::SetCurrentLocked(&mut state, frame, now, now + PRESENTATION_DELAY);
                     post = Self::PostLocked(&mut state);
                 }
             }
@@ -327,6 +363,24 @@ impl VideoRendererImpl {
     /// stream ended without one).
     pub fn HasFirstFrame(&self) -> bool {
         self.state.lock().map(|state| state.first_frame_painted).unwrap_or(false)
+    }
+
+    /// VideoFrameCompositor::GetLastPresentedFrameMetadata: the current
+    /// frame's presentation facts (None before a first frame).
+    pub fn PresentationMetadata(&self) -> Option<VideoFramePresentationMetadata> {
+        let state = self.state.lock().ok()?;
+        let frame = state.current.as_ref()?;
+        let presentation_time = state.presentation_time?;
+        Some(VideoFramePresentationMetadata {
+            presented_frames: state.statistics.frames_presented,
+            presentation_time,
+            expected_display_time: state.expected_display_time.unwrap_or(presentation_time),
+            width: frame.resource.width,
+            height: frame.resource.height,
+            media_time: frame.timestamp,
+            rendering_interval: SINK_INTERVAL.as_secs_f64(),
+            average_frame_duration: state.algorithm.AverageFrameDuration(),
+        })
     }
 
     /// The video counts of PipelineStatistics.
