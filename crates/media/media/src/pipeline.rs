@@ -39,7 +39,7 @@
 
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, VecDeque};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -50,7 +50,7 @@ use symphonia::core::codecs::video::well_known::extra_data::{
     VIDEO_EXTRA_DATA_ID_HEVC_DECODER_CONFIG, VIDEO_EXTRA_DATA_ID_VP9_DECODER_CONFIG,
 };
 use symphonia::core::codecs::video::well_known::{CODEC_ID_AV1, CODEC_ID_H264, CODEC_ID_HEVC, CODEC_ID_VP8, CODEC_ID_VP9};
-use symphonia::core::codecs::video::VideoCodecParameters;
+use symphonia::core::codecs::video::{VideoCodecParameters, CODEC_ID_NULL_VIDEO};
 use symphonia::core::codecs::CodecParameters;
 use symphonia::core::errors::Error as SymphoniaError;
 use symphonia::core::formats::probe::Hint;
@@ -290,27 +290,127 @@ enum PacketRead {
     Aborted,
 }
 
+/// The ISO-BMFF sample entry types (`stsd` entries) seen in the bytes the
+/// demuxer read while opening. Symphonia's MP4 reader names only the codecs
+/// whose configuration box it parses (avcC, hvcC, esds): an `av01`, `vp09`
+/// or `vp08` sample entry reaches the pipeline as a video track with no
+/// codec id, so the pipeline takes the codec from the entry's type, as
+/// Chromium's MP4StreamParser does from the VisualSampleEntry format
+/// (media/formats/mp4/box_definitions.cc).
+struct SampleEntryScanner {
+    inner: DataSourceReader,
+    entries: Arc<Mutex<Vec<[u8; 4]>>>,
+    active: Arc<AtomicBool>,
+    /// The tail of the previous read (a box header split across reads).
+    carry: Vec<u8>,
+}
+
+/// `stsd` + version/flags + entry_count + the first entry's size, then the
+/// entry's type.
+const STSD_ENTRY_TYPE_OFFSET: usize = 4 + 4 + 4 + 4;
+
+impl SampleEntryScanner {
+    fn Scan(&mut self, bytes: &[u8]) {
+        let mut window = std::mem::take(&mut self.carry);
+        window.extend_from_slice(bytes);
+        let mut found = Vec::new();
+        let mut at = 0;
+        while at + STSD_ENTRY_TYPE_OFFSET + 4 <= window.len() {
+            if &window[at..at + 4] == b"stsd" {
+                let start = at + STSD_ENTRY_TYPE_OFFSET;
+                let mut entry = [0u8; 4];
+                entry.copy_from_slice(&window[start..start + 4]);
+                found.push(entry);
+            }
+            at += 1;
+        }
+        let keep = window.len().min(STSD_ENTRY_TYPE_OFFSET + 3);
+        self.carry = window[window.len() - keep..].to_vec();
+        if !found.is_empty() {
+            if let Ok(mut entries) = self.entries.lock() {
+                for entry in found {
+                    if !entries.contains(&entry) {
+                        entries.push(entry);
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl std::io::Read for SampleEntryScanner {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        let count = std::io::Read::read(&mut self.inner, buffer)?;
+        if self.active.load(Ordering::Relaxed) {
+            self.Scan(&buffer[..count]);
+        }
+        Ok(count)
+    }
+}
+
+impl std::io::Seek for SampleEntryScanner {
+    fn seek(&mut self, to: std::io::SeekFrom) -> std::io::Result<u64> {
+        self.carry.clear();
+        std::io::Seek::seek(&mut self.inner, to)
+    }
+}
+
+impl symphonia::core::io::MediaSource for SampleEntryScanner {
+    fn is_seekable(&self) -> bool {
+        symphonia::core::io::MediaSource::is_seekable(&self.inner)
+    }
+    fn byte_len(&self) -> Option<u64> {
+        symphonia::core::io::MediaSource::byte_len(&self.inner)
+    }
+}
+
+// The codec of a video track Symphonia left without a codec id, from the
+// one video sample entry type of the container.
+fn CodecFromSampleEntries(entries: &[[u8; 4]]) -> Option<VideoCodec> {
+    let mut codecs = entries.iter().filter_map(|entry| match entry {
+        b"av01" => Some(VideoCodec::Av1),
+        b"vp09" => Some(VideoCodec::Vp9),
+        b"vp08" => Some(VideoCodec::Vp8),
+        _ => None,
+    });
+    let codec = codecs.next()?;
+    codecs.all(|other| other == codec).then_some(codec)
+}
+
 // The decoder config of a Symphonia video track (FFmpegDemuxerStream's
 // VideoDecoderConfig from AVStreamToVideoDecoderConfig).
-fn VideoConfig(params: &VideoCodecParameters) -> Option<(VideoDecoderConfig, Option<ParameterSets>)> {
+fn VideoConfig(
+    params: &VideoCodecParameters,
+    sample_entries: &[[u8; 4]],
+) -> Result<(VideoDecoderConfig, Option<ParameterSets>), String> {
     let (codec, extra_data_id) = match params.codec {
         CODEC_ID_H264 => (VideoCodec::H264, Some(VIDEO_EXTRA_DATA_ID_AVC_DECODER_CONFIG)),
         CODEC_ID_HEVC => (VideoCodec::Hevc, Some(VIDEO_EXTRA_DATA_ID_HEVC_DECODER_CONFIG)),
         CODEC_ID_VP8 => (VideoCodec::Vp8, None),
         CODEC_ID_VP9 => (VideoCodec::Vp9, Some(VIDEO_EXTRA_DATA_ID_VP9_DECODER_CONFIG)),
         CODEC_ID_AV1 => (VideoCodec::Av1, Some(VIDEO_EXTRA_DATA_ID_AV1_DECODER_CONFIG)),
-        _ => return None,
+        CODEC_ID_NULL_VIDEO => match CodecFromSampleEntries(sample_entries) {
+            Some(codec) => (codec, None),
+            None => return Err("the video track names no codec".into()),
+        },
+        other => return Err(format!("unsupported video codec id {other}")),
     };
     let extra_data = extra_data_id
         .and_then(|id| params.extra_data.iter().find(|extra| extra.id == id))
         .map(|extra| extra.data.to_vec())
         .unwrap_or_default();
     let parameter_sets = match codec {
-        VideoCodec::H264 => Some(video_bitstream::ParseAVCDecoderConfigurationRecord(&extra_data)?),
-        VideoCodec::Hevc => Some(video_bitstream::ParseHEVCDecoderConfigurationRecord(&extra_data)?),
+        VideoCodec::H264 => Some(
+            video_bitstream::ParseAVCDecoderConfigurationRecord(&extra_data)
+                .ok_or("invalid AVCDecoderConfigurationRecord")?,
+        ),
+        VideoCodec::Hevc => Some(
+            video_bitstream::ParseHEVCDecoderConfigurationRecord(&extra_data)
+                .ok_or("invalid HEVCDecoderConfigurationRecord")?,
+        ),
         _ => None,
     };
-    Some((
+    Ok((
         VideoDecoderConfig {
             codec,
             coded_width: params.width.map_or(0, u32::from),
@@ -320,14 +420,20 @@ fn VideoConfig(params: &VideoCodecParameters) -> Option<(VideoDecoderConfig, Opt
         parameter_sets,
     ))
 }
-
 impl Demuxer {
     /// FFmpegDemuxer::Initialize + the decoder streams' initialization:
     /// probe the container by content, open its first audio stream and,
     /// when `video` is given, its first video stream with the first decoder
     /// of the selection that accepts it.
     fn Open(source: &Arc<MultiBufferDataSource>, video: Option<&VideoDecoderSelection>) -> Result<Self, PipelineStatus> {
-        let reader = DataSourceReader::new(source.clone());
+        let sample_entries = Arc::new(Mutex::new(Vec::new()));
+        let scanning = Arc::new(AtomicBool::new(true));
+        let reader = SampleEntryScanner {
+            inner: DataSourceReader::new(source.clone()),
+            entries: sample_entries.clone(),
+            active: scanning.clone(),
+            carry: Vec::new(),
+        };
         let stream = MediaSourceStream::new(Box::new(reader), Default::default());
         let format = symphonia::default::get_probe()
             .probe(&Hint::new(), stream, FormatOptions::default(), MetadataOptions::default())
@@ -337,6 +443,9 @@ impl Demuxer {
                 }
                 _ => PipelineStatus::DemuxerErrorCouldNotOpen,
             })?;
+        // The moov (and its stsd boxes) has been read.
+        scanning.store(false, Ordering::Relaxed);
+        let sample_entries = sample_entries.lock().map(|entries| entries.clone()).unwrap_or_default();
         let video_track = format.tracks().iter().find_map(|track| match &track.codec_params {
             Some(CodecParameters::Video(params)) => Some((track.id, params.clone(), track.time_base, track.duration)),
             _ => None,
@@ -352,9 +461,12 @@ impl Demuxer {
         // whole pipeline (RendererImpl::OnVideoRendererInitializeDone), even
         // when the resource also has audio.
         let video_stream = match (video, &video_track) {
-            (Some(selection), Some((track_id, params, time_base, _))) => VideoConfig(params).and_then(|(config, parameter_sets)| {
-                let decoder = selection.SelectDecoder(&config)?;
-                Some(VideoStream {
+            (Some(selection), Some((track_id, params, time_base, _))) => match VideoConfig(params, &sample_entries) {
+                Err(reason) => {
+                    eprintln!("rechrom-media: video stream not decodable: {reason}");
+                    None
+                }
+                Ok((config, parameter_sets)) => selection.SelectDecoder(&config).map(|decoder| VideoStream {
                     track_id: *track_id,
                     time_base: *time_base,
                     codec: config.codec,
@@ -364,8 +476,8 @@ impl Demuxer {
                     pending_timestamps: BinaryHeap::new(),
                     next_timestamp: 0.0,
                     annexb: Vec::new(),
-                })
-            }),
+                }),
+            },
             _ => None,
         };
         if video.is_some() && video_track.is_some() && video_stream.is_none() {

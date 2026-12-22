@@ -175,13 +175,28 @@ impl VideoDecoderSelection {
     }
 
     /// DecoderSelector::SelectDecoder: the first decoder that initializes.
+    /// Every candidate is tried in order; each one that cannot take the
+    /// config is reported on one stderr line (MediaLog's decoder selection
+    /// messages), and only when all fail is there no decoder.
     pub fn SelectDecoder(&self, config: &VideoDecoderConfig) -> Option<Box<dyn VideoDecoder>> {
-        if self.platform.SupportedCodecs().Supports(config.codec) {
-            if let Some(decoder) = self.platform.CreateVideoDecoder(config) {
-                return Some(decoder);
+        let codec = config.codec;
+        if self.platform.SupportedCodecs().Supports(codec) {
+            match self.platform.CreateVideoDecoder(config) {
+                Some(decoder) => return Some(decoder),
+                None => eprintln!(
+                    "rechrom-media: platform video decoder failed to initialize for {codec:?} {}x{}",
+                    config.coded_width, config.coded_height
+                ),
             }
         }
-        crate::dav1d_video_decoder::Create(config)
+        if crate::dav1d_video_decoder::SupportedCodecs().Supports(codec) {
+            match crate::dav1d_video_decoder::Create(config) {
+                Some(decoder) => return Some(decoder),
+                None => eprintln!("rechrom-media: Dav1dVideoDecoder failed to initialize for {codec:?}"),
+            }
+        }
+        eprintln!("rechrom-media: no video decoder for {codec:?}");
+        None
     }
 }
 

@@ -145,6 +145,7 @@ impl Dav1dVideoDecoder {
         // SAFETY: valid settings and output slot.
         let result = unsafe { dav1d_open(Some(NonNull::from(&mut context)), Some(NonNull::from(&mut settings))).0 };
         if result != 0 || context.is_none() {
+            eprintln!("rechrom-media: dav1d_open returned {result}");
             return None;
         }
         // av1C (ISO/IEC 14496-15 AV1CodecConfigurationRecord): 4 bytes, then
