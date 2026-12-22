@@ -20,6 +20,7 @@ pub(crate) fn serve(port: u16, address: &str) -> io::Result<String> {
             Err(error)
         }
     })?;
+    crate::sampling_profiler::attach();
     println!("devtools-url\t{url}");
     Ok(url)
 }

@@ -41,6 +41,7 @@ mod page_presentation;
 mod page_runtime;
 mod presentation_runtime;
 mod profile;
+mod sampling_profiler;
 mod primary_clipboard;
 mod screencast;
 mod scrollbar_theme_settings;

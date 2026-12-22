@@ -50,6 +50,32 @@ pub fn set_screencast_handler(handler: ScreencastHandler) {
     *screencast_handler().lock().unwrap() = Some(handler);
 }
 
+/// `Profiler.startSampling` parameters. A Rechrom extension: the embedding's
+/// native sampling CPU profiler, which suspends the named threads at a fixed
+/// interval and records their native call stacks (unlike CDP's JavaScript
+/// `Profiler.start`, it sees every Rust frame of the engine).
+pub struct SamplingOptions {
+    /// Sampling period in microseconds.
+    pub interval_us: u64,
+    /// Thread-name patterns; `*` matches any run of characters.
+    pub threads: Vec<String>,
+    /// Include the collapsed-stack (flamegraph) text in the report.
+    pub folded: bool,
+    /// Keep samples of threads that consumed no CPU since the last sample.
+    pub include_idle: bool,
+}
+/// `Some` starts sampling, `None` stops it and returns the report.
+pub type SamplingProfilerHandler =
+    Arc<dyn Fn(Option<SamplingOptions>) -> Result<Value, String> + Send + Sync>;
+fn sampling_profiler_handler() -> &'static std::sync::Mutex<Option<SamplingProfilerHandler>> {
+    static HANDLER: std::sync::OnceLock<std::sync::Mutex<Option<SamplingProfilerHandler>>> =
+        std::sync::OnceLock::new();
+    HANDLER.get_or_init(|| std::sync::Mutex::new(None))
+}
+pub fn set_sampling_profiler_handler(handler: SamplingProfilerHandler) {
+    *sampling_profiler_handler().lock().unwrap() = Some(handler);
+}
+
 pub type NavigateHandler = Arc<dyn Fn(String) -> Result<(), String> + Send + Sync>;
 fn navigate_handler() -> &'static std::sync::Mutex<Option<NavigateHandler>> {
     static HANDLER: std::sync::OnceLock<std::sync::Mutex<Option<NavigateHandler>>> =
@@ -1476,6 +1502,54 @@ fn dispatch(request: Value) -> Result<ApiResult, String> {
                     max_width: size("maxWidth")?,
                     max_height: size("maxHeight")?,
                     every_nth_frame: size("everyNthFrame")?,
+                }))
+            }
+        }
+        "Profiler.startSampling" | "Profiler.stopSampling" => {
+            let profiler = sampling_profiler_handler()
+                .lock()
+                .unwrap()
+                .clone()
+                .ok_or("Sampling profiler is not available in this host")?;
+            if method == "Profiler.stopSampling" {
+                profiler(None)
+            } else {
+                let interval_us = match params.get("interval_us") {
+                    None | Some(Value::Null) => 1000,
+                    Some(value) => value
+                        .as_u64()
+                        .filter(|value| (100..=1_000_000).contains(value))
+                        .ok_or("interval_us must be an integer in 100..=1000000")?,
+                };
+                let threads = match params.get("threads") {
+                    None | Some(Value::Null) => vec!["page-document*".to_owned()],
+                    Some(Value::Array(items)) => items
+                        .iter()
+                        .map(|item| {
+                            item.as_str()
+                                .filter(|name| !name.is_empty() && name.len() <= 256)
+                                .map(str::to_owned)
+                                .ok_or("threads must be non-empty strings")
+                        })
+                        .collect::<Result<Vec<_>, _>>()?,
+                    Some(_) => return Err("threads must be an array of strings".into()),
+                };
+                if threads.is_empty() || threads.len() > 64 {
+                    return Err("threads must name 1..=64 patterns".into());
+                }
+                let flag = |name: &str, default: bool| -> Result<bool, String> {
+                    match params.get(name) {
+                        None | Some(Value::Null) => Ok(default),
+                        Some(value) => value
+                            .as_bool()
+                            .ok_or_else(|| format!("{name} must be a boolean")),
+                    }
+                };
+                profiler(Some(SamplingOptions {
+                    interval_us,
+                    threads,
+                    folded: flag("folded", true)?,
+                    include_idle: flag("include_idle", false)?,
                 }))
             }
         }
