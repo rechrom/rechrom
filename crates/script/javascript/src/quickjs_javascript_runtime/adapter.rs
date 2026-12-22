@@ -1338,6 +1338,9 @@ impl Context {
         let rt = agent.rt;
         let ctx = JS_NewContext(rt);
         assert!(!ctx.is_null(), "QuickJS context allocation");
+        // V8 CompilationCache::LookupRegExp / PutRegExp: repeated RegExp
+        // construction from the same source and flags reuses its bytecode.
+        JS_EnableRegExpCompileCache(ctx, true);
         let ordinary = JS_NewObject(ctx);
         let object_prototype = JS_GetPrototype(ctx, ordinary);
         JS_FreeValue(ctx, ordinary);

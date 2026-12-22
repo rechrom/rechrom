@@ -196,6 +196,171 @@ pub unsafe fn JS_SetRegExpLegacyInput(ctx: *mut JSContext, value: JSValueConst) 
     JS_FreeValue(ctx, old);
     0
 }
+// Embedder-only RegExp compilation cache. Official QuickJS runs lre_compile
+// for every RegExp it creates from a source string (`new RegExp(src, flags)`,
+// String.prototype.match / matchAll / search with a string pattern). V8 keeps
+// compiled regular expressions in a compilation cache keyed by (source,
+// flags): RegExp::Compile (v8/src/regexp/regexp.cc) asks
+// CompilationCache::LookupRegExp before parsing and stores its result with
+// CompilationCache::PutRegExp (v8/src/codegen/compilation-cache.h,
+// CompilationCacheRegExp). Library code that builds the same pattern on every
+// call (escaping helpers, `new RegExp(name, 'i')` in render paths) then pays
+// the Unicode class construction of lre_compile (cr_op, cr_invert,
+// unicode_case1) once.
+//
+// The cached value is exactly the bytecode JSString js_compile_regexp returns.
+// RegExp objects already share one bytecode string by reference (RegExp(re)
+// and RegExp.prototype.compile dup it), lre_exec only reads it, and lastIndex,
+// the pattern string and the legacy statics are per object or per context, so
+// handing several objects the same bytecode changes no observable behaviour.
+// The key is the exact byte string lre_compile parsed (its encoding already
+// depends on the u / v flags) plus every flag bit, since the flags are encoded
+// in the bytecode header.
+pub(crate) const JS_REGEXP_COMPILE_CACHE_SIZE: usize = 64;
+// Longer sources are compiled every time instead of being retained.
+const JS_REGEXP_COMPILE_CACHE_MAX_SOURCE: usize = 16 * 1024;
+#[repr(C)]
+pub(crate) struct JSRegExpCompileCacheEntry {
+    // Zeroed by JS_NewContextRaw (js_mallocz_rt): both null means empty.
+    // `source` is an 8-bit JSString holding the parsed source bytes.
+    pub(crate) source: *mut JSString,
+    pub(crate) bytecode: *mut JSString,
+    pub(crate) flags: i32,
+    pub(crate) hash: u32,
+    pub(crate) last_use: u32,
+}
+#[repr(C)]
+pub(crate) struct JSRegExpCompileCache {
+    // Off until the embedder enables it (JS_EnableRegExpCompileCache), so a
+    // context created by JS_NewContext keeps official QuickJS's allocation
+    // behaviour, which the C differential tests compare.
+    pub(crate) enabled: i32,
+    pub(crate) clock: u32,
+    pub(crate) entries: [JSRegExpCompileCacheEntry; JS_REGEXP_COMPILE_CACHE_SIZE],
+}
+/// Enable (or disable and release) the compiled-RegExp cache of `ctx`.
+pub unsafe fn JS_EnableRegExpCompileCache(ctx: *mut JSContext, enable: bool) {
+    if !enable {
+        js_regexp_compile_cache_free(ctx);
+    }
+    (*ctx).regexp_compile_cache.enabled = enable as i32;
+}
+pub(crate) unsafe fn js_regexp_compile_cache_hash(text: *const c_char, len: usize, flags: i32) -> u32 {
+    let bytes = core::slice::from_raw_parts(text.cast::<u8>(), len);
+    let mut hash = 0x811c_9dc5u32 ^ (flags as u32);
+    for &byte in bytes {
+        hash ^= byte as u32;
+        hash = hash.wrapping_mul(0x0100_0193);
+    }
+    hash
+}
+unsafe fn js_regexp_compile_cache_source_equals(
+    source: *mut JSString, text: *const c_char, len: usize,
+) -> bool {
+    (*source).is_wide_char() == 0
+        && (*source).len() as usize == len
+        && core::slice::from_raw_parts(ptr::addr_of!((*source).u).cast::<u8>(), len)
+            == core::slice::from_raw_parts(text.cast::<u8>(), len)
+}
+/// CompilationCache::LookupRegExp: a new reference to the bytecode compiled
+/// earlier for these exact source bytes and flags.
+pub(crate) unsafe fn js_regexp_compile_cache_lookup(
+    ctx: *mut JSContext, text: *const c_char, len: usize, flags: i32, hash: u32,
+) -> Option<JSValue> {
+    let cache = ptr::addr_of_mut!((*ctx).regexp_compile_cache);
+    if (*cache).enabled == 0 {
+        return None;
+    }
+    for i in 0..JS_REGEXP_COMPILE_CACHE_SIZE {
+        let entry = ptr::addr_of_mut!((*cache).entries[i]);
+        if (*entry).bytecode.is_null()
+            || (*entry).hash != hash
+            || (*entry).flags != flags
+            || !js_regexp_compile_cache_source_equals((*entry).source, text, len)
+        {
+            continue;
+        }
+        (*cache).clock = (*cache).clock.wrapping_add(1);
+        (*entry).last_use = (*cache).clock;
+        return Some(JS_DupValue(ctx, JS_MKPTR(JS_TAG_STRING, (*entry).bytecode.cast())));
+    }
+    None
+}
+/// The cache key for a source about to be compiled, allocated without
+/// throwing (null when the source is not retained or memory is short).
+pub(crate) unsafe fn js_regexp_compile_cache_key(
+    ctx: *mut JSContext, text: *const c_char, len: usize,
+) -> *mut JSString {
+    if (*ctx).regexp_compile_cache.enabled == 0 || len > JS_REGEXP_COMPILE_CACHE_MAX_SOURCE {
+        return ptr::null_mut();
+    }
+    let source = js_alloc_string_rt((*ctx).rt, len as i32, 0);
+    if source.is_null() {
+        return ptr::null_mut();
+    }
+    let dst = ptr::addr_of_mut!((*source).u).cast::<u8>();
+    ptr::copy_nonoverlapping(text.cast::<u8>(), dst, len);
+    *dst.add(len) = 0;
+    source
+}
+pub(crate) unsafe fn js_regexp_compile_cache_key_free(ctx: *mut JSContext, key: *mut JSString) {
+    if !key.is_null() {
+        JS_FreeValueRT((*ctx).rt, JS_MKPTR(JS_TAG_STRING, key.cast()));
+    }
+}
+/// CompilationCache::PutRegExp: retain `bytecode` (borrowed) under `key`
+/// (owned), replacing the least recently used entry when full.
+pub(crate) unsafe fn js_regexp_compile_cache_insert(
+    ctx: *mut JSContext, key: *mut JSString, flags: i32, hash: u32, bytecode: JSValueConst,
+) {
+    if key.is_null() {
+        return;
+    }
+    if JS_VALUE_GET_TAG(bytecode) != JS_TAG_STRING {
+        js_regexp_compile_cache_key_free(ctx, key);
+        return;
+    }
+    let cache = ptr::addr_of_mut!((*ctx).regexp_compile_cache);
+    let mut victim = 0;
+    for i in 0..JS_REGEXP_COMPILE_CACHE_SIZE {
+        let entry = ptr::addr_of!((*cache).entries[i]);
+        if (*entry).bytecode.is_null() {
+            victim = i;
+            break;
+        }
+        let oldest = ptr::addr_of!((*cache).entries[victim]);
+        if (*cache).clock.wrapping_sub((*entry).last_use)
+            > (*cache).clock.wrapping_sub((*oldest).last_use)
+        {
+            victim = i;
+        }
+    }
+    let entry = ptr::addr_of_mut!((*cache).entries[victim]);
+    js_regexp_compile_cache_entry_free(ctx, entry);
+    (*cache).clock = (*cache).clock.wrapping_add(1);
+    (*entry).source = key;
+    (*entry).bytecode = JS_VALUE_GET_PTR(JS_DupValue(ctx, bytecode)).cast();
+    (*entry).flags = flags;
+    (*entry).hash = hash;
+    (*entry).last_use = (*cache).clock;
+}
+unsafe fn js_regexp_compile_cache_entry_free(ctx: *mut JSContext, entry: *mut JSRegExpCompileCacheEntry) {
+    let rt = (*ctx).rt;
+    if !(*entry).source.is_null() {
+        JS_FreeValueRT(rt, JS_MKPTR(JS_TAG_STRING, (*entry).source.cast()));
+    }
+    if !(*entry).bytecode.is_null() {
+        JS_FreeValueRT(rt, JS_MKPTR(JS_TAG_STRING, (*entry).bytecode.cast()));
+    }
+    (*entry).source = ptr::null_mut();
+    (*entry).bytecode = ptr::null_mut();
+}
+pub(crate) unsafe fn js_regexp_compile_cache_free(ctx: *mut JSContext) {
+    let cache = ptr::addr_of_mut!((*ctx).regexp_compile_cache);
+    for i in 0..JS_REGEXP_COMPILE_CACHE_SIZE {
+        js_regexp_compile_cache_entry_free(ctx, ptr::addr_of_mut!((*cache).entries[i]));
+    }
+}
 pub(crate) unsafe fn lre_exec(
     capture: *mut *mut u8, bytecode: *const u8, text: *const u8,
     index: i32, len: i32, wide: i32, opaque: *mut c_void,

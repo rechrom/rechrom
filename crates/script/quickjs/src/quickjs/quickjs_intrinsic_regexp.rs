@@ -13,6 +13,10 @@ let mut len: usize = core::mem::zeroed();
 let mut re_bytecode_len: i32 = core::mem::zeroed();
 let mut ret: JSValue = core::mem::zeroed();
 let mut error_msg: [c_char; 64] = core::mem::zeroed();
+// Embedder addition: the compiled-RegExp cache key and hash (see
+// quickjs_intrinsic_regexp_support, V8 CompilationCache::LookupRegExp).
+let mut cache_key: *mut JSString = ptr::null_mut();
+let mut cache_hash: u32 = 0;
 let mut vm_block: usize = 44;
 loop { match vm_block {
 // C line ?
@@ -31,6 +35,9 @@ vm_block = 1; continue;
 // C line 47411
 3 => {
 let _ = { let assigned = js_new_string8_len(ctx, ((re_bytecode_buf) as *const c_char), re_bytecode_len); ret = assigned; assigned };
+// CompilationCache::PutRegExp: retain the bytecode for the next request.
+js_regexp_compile_cache_insert(ctx, cache_key, re_flags, cache_hash, ret);
+cache_key = ptr::null_mut();
 vm_block = 2; continue;
 }
 // C line 47408
@@ -39,6 +46,8 @@ return JSValue { u: JSValueUnion { uint64: (((((0 as i32)) as u32)) as u64) }, t
 }
 // C line 47407
 5 => {
+js_regexp_compile_cache_key_free(ctx, cache_key);
+cache_key = ptr::null_mut();
 let _ = JS_ThrowSyntaxError(ctx, JSErrorMessage::Pieces(&[core::ffi::CStr::from_ptr((error_msg).as_mut_ptr()).to_bytes()]));
 vm_block = 4; continue;
 }
@@ -53,6 +62,14 @@ vm_block = 6; continue;
 }
 // C line 47403
 8 => {
+// CompilationCache::LookupRegExp before parsing: the same source bytes and
+// flags reuse the bytecode compiled earlier.
+cache_hash = js_regexp_compile_cache_hash(str, len, re_flags);
+if let Some(cached) = js_regexp_compile_cache_lookup(ctx, str, len, re_flags, cache_hash) {
+    let _ = JS_FreeCString(ctx, str);
+    return cached;
+}
+cache_key = js_regexp_compile_cache_key(ctx, str, len);
 let _ = { let assigned = lre_compile(core::ptr::addr_of_mut!(re_bytecode_len), (error_msg).as_mut_ptr(), (((size_of::<[c_char; 64]>() as usize)) as i32), str, len, re_flags, ((ctx) as *mut c_void)); re_bytecode_buf = assigned; assigned };
 vm_block = 7; continue;
 }

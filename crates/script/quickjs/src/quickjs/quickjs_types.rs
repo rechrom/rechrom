@@ -213,6 +213,8 @@ pub struct JSContext {
     pub(crate) user_opaque: *mut c_void,
     // Embedder-only legacy RegExp statics; see quickjs_intrinsic_regexp_support.
     pub(crate) regexp_legacy: JSRegExpLegacyStatics,
+    // Embedder-only compiled RegExp cache; see quickjs_intrinsic_regexp_support.
+    pub(crate) regexp_compile_cache: JSRegExpCompileCache,
 }
 #[repr(C)]
 pub(crate) union JSFloat64Union {

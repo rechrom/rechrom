@@ -307,6 +307,7 @@ unsafe fn compile_source(request: &Request) -> Outcome {
         return Outcome::MainFallback;
     }
     let ctx = runtime.ctx;
+    JS_EnableRegExpCompileCache(ctx, true);
     let mut source = request.source.as_bytes().to_vec();
     source.push(0);
     let Ok(name) = CString::new(request.name.as_bytes()) else {
