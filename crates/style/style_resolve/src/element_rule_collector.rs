@@ -1794,6 +1794,108 @@ pub fn PartRuleScopes(document: &Document, element: usize) -> Vec<(usize, PartNa
     result
 }
 
+// cpp: ScopedStyleResolver (scoped_style_resolver.h:60-160) keeps the
+// RuleSetGroups of its TreeScope's active sheets (rule_set_groups_), its
+// CascadeLayerMap and its implicit @scope triggers across style recalcs,
+// rebuilding them only when AppendActiveStyleSheets / RebuildCascadeLayerMap
+// see the active sheets change. The direct collectors below run once per
+// element and pseudo request; this keeps the same preparation for each exact
+// RuleSet input list so a request matches against the retained groups and
+// resolver instead of rebuilding them (AddRuleSet, the layer map's and
+// implicit-root HashMaps) for every element.
+pub struct PreparedRuleSetInputs {
+    rule_sets: Vec<(Rc<RuleSet>, Option<usize>)>,
+    with_layers: bool,
+    groups: Vec<RuleSetGroup>,
+    resolver: ScopedStyleResolver,
+}
+
+impl PreparedRuleSetInputs {
+    fn new(inputs: &[RuleSetInput], with_layers: bool) -> Self {
+        let mut groups = Vec::new();
+        for input in inputs {
+            AddRuleSetToRuleSetGroupList(input.rule_set.clone(), &mut groups);
+        }
+        let layers = with_layers.then(|| CascadeLayerMapFor(inputs));
+        let implicit_scope_roots = ImplicitScopeRoots(
+            inputs
+                .iter()
+                .map(|input| (input.rule_set.as_ref(), input.implicit_scope_trigger)),
+        );
+        Self {
+            rule_sets: inputs
+                .iter()
+                .map(|input| (input.rule_set.clone(), input.implicit_scope_trigger))
+                .collect(),
+            with_layers,
+            groups,
+            resolver: ScopedStyleResolver::new(layers, implicit_scope_roots),
+        }
+    }
+
+    fn Matches(&self, inputs: &[RuleSetInput], with_layers: bool) -> bool {
+        self.with_layers == with_layers
+            && self.rule_sets.len() == inputs.len()
+            && self
+                .rule_sets
+                .iter()
+                .zip(inputs)
+                .all(|((rule_set, trigger), input)| {
+                    Rc::ptr_eq(rule_set, &input.rule_set) && *trigger == input.implicit_scope_trigger
+                })
+    }
+}
+
+/// The StyleEngine-owned set of retained ScopedStyleResolver preparations
+/// for the direct collectors. Entries hold their RuleSets, so a pointer match
+/// is an identity match; the owner clears the cache whenever the active
+/// RuleSets are synchronized again, and it is bounded in between.
+#[derive(Default)]
+pub struct RuleSetInputPreparationCache {
+    entries: RefCell<Vec<Rc<PreparedRuleSetInputs>>>,
+}
+
+impl RuleSetInputPreparationCache {
+    const kMaxEntries: usize = 32;
+
+    pub fn Clear(&self) {
+        self.entries.borrow_mut().clear();
+    }
+
+    fn Prepare(&self, inputs: &[RuleSetInput], with_layers: bool) -> Rc<PreparedRuleSetInputs> {
+        let mut entries = self.entries.borrow_mut();
+        if let Some(position) = entries
+            .iter()
+            .rposition(|entry| entry.Matches(inputs, with_layers))
+        {
+            let entry = entries[position].clone();
+            // Most recently used last.
+            if position + 1 != entries.len() {
+                entries.remove(position);
+                entries.push(entry.clone());
+            }
+            return entry;
+        }
+        let prepared = Rc::new(PreparedRuleSetInputs::new(inputs, with_layers));
+        if entries.len() == Self::kMaxEntries {
+            entries.remove(0);
+        }
+        entries.push(prepared.clone());
+        prepared
+    }
+}
+
+fn PrepareRuleSetInputs(
+    preparations: Option<&RuleSetInputPreparationCache>,
+    inputs: &[RuleSetInput],
+    with_layers: bool,
+) -> Rc<PreparedRuleSetInputs> {
+    match preparations {
+        Some(cache) => cache.Prepare(inputs, with_layers),
+        None => Rc::new(PreparedRuleSetInputs::new(inputs, with_layers)),
+    }
+}
+
 fn CascadeLayerMapFor(inputs: &[RuleSetInput]) -> Rc<CascadeLayerMap> {
     let active = inputs
         .iter()
@@ -1846,9 +1948,12 @@ pub fn CollectRuleMatchesInto<'d>(
         container_runtime,
         cascade_result,
         false,
+        None,
     )
 }
 
+/// `preparations` is the caller's retained ScopedStyleResolver state for
+/// these inputs (None builds it for this call only).
 pub fn CollectRuleMatchesIntoWithPurpose<'d>(
     inputs: &[RuleSetInput],
     document: &'d Document,
@@ -1859,6 +1964,7 @@ pub fn CollectRuleMatchesIntoWithPurpose<'d>(
     container_runtime: Option<&'d ContainerQueryEvaluator<'d>>,
     cascade_result: &mut MatchResult,
     for_serialization: bool,
+    preparations: Option<&RuleSetInputPreparationCache>,
 ) -> RuleMatchCollection {
     let node = document.Node(element_index);
     if node.Type() != DOMNodeType::kElement || inputs.is_empty() {
@@ -1884,25 +1990,18 @@ pub fn CollectRuleMatchesIntoWithPurpose<'d>(
 
     let mut report = RuleMatchReport::default();
 
-    let mut groups = Vec::new();
-    for input in inputs {
-        AddRuleSetToRuleSetGroupList(input.rule_set.clone(), &mut groups);
-    }
-    let author_layer_map = (origin == CascadeOrigin::kAuthor).then(|| CascadeLayerMapFor(inputs));
-
-    // cpp: scoped_style_resolver.cc:453-485. Detect every implicit scope,
-    // including implicit parents that do not directly own a StyleRule, and
-    // attach the trigger set to the interval's full scope chain. The same
-    // StyleScope may be shared by multiple CSSStyleSheet clients, so this is a
-    // vector rather than a single reconstructed root.
-    let implicit_scope_roots = ImplicitScopeRoots(
-        inputs
-            .iter()
-            .map(|input| (input.rule_set.as_ref(), input.implicit_scope_trigger)),
-    );
+    // The RuleSetGroups, the author CascadeLayerMap and, per
+    // scoped_style_resolver.cc:453-485, every implicit scope (including
+    // implicit parents that do not directly own a StyleRule) with the trigger
+    // set of its interval's full scope chain. The same StyleScope may be
+    // shared by multiple CSSStyleSheet clients, so the triggers are a vector
+    // rather than a single reconstructed root.
+    let prepared =
+        PrepareRuleSetInputs(preparations, inputs, origin == CascadeOrigin::kAuthor);
+    let groups = &prepared.groups;
+    let scoped_resolver = &prepared.resolver;
 
     let session = selectors.BindDocument(document);
-    let scoped_resolver = ScopedStyleResolver::new(author_layer_map, implicit_scope_roots);
     let context = ElementResolveContext::ForElement(matching_element);
     let recalc = StyleRecalcContext::ForStyleRequest(
         document,
@@ -1935,8 +2034,8 @@ pub fn CollectRuleMatchesIntoWithPurpose<'d>(
         // when applying author declarations.
         collector.BeginAddingAuthorRulesForTreeScope(document.Root());
     }
-    for group in &groups {
-        let request = MatchRequest::new(group, None, None, &scoped_resolver);
+    for group in groups {
+        let request = MatchRequest::new(group, None, None, scoped_resolver);
         collector.CollectMatchingRules(&request, None);
         report.collector_invocations += 1;
     }
@@ -1995,9 +2094,12 @@ pub fn CollectShadowRuleMatchesInto(
         container_runtime,
         cascade_result,
         false,
+        None,
     )
 }
 
+/// `preparations` is the caller's retained ScopedStyleResolver state for
+/// these inputs (None builds it for this call only).
 pub fn CollectShadowRuleMatchesIntoWithPurpose(
     inputs: &[RuleSetInput],
     document: &Document,
@@ -2008,6 +2110,7 @@ pub fn CollectShadowRuleMatchesIntoWithPurpose(
     container_runtime: Option<&ContainerQueryEvaluator<'_>>,
     cascade_result: &mut MatchResult,
     for_serialization: bool,
+    preparations: Option<&RuleSetInputPreparationCache>,
 ) -> RuleMatchCollection {
     let node = document.Node(element_index);
     if node.Type() != DOMNodeType::kElement || inputs.is_empty() {
@@ -2015,19 +2118,12 @@ pub fn CollectShadowRuleMatchesIntoWithPurpose(
     }
     debug_assert_eq!(document.TreeScopeRoot(scope_root), scope_root);
 
-    let mut groups = Vec::new();
-    for input in inputs {
-        AddRuleSetToRuleSetGroupList(input.rule_set.clone(), &mut groups);
-    }
-    let author_layer_map = Some(CascadeLayerMapFor(inputs));
-
-    let implicit_scope_roots = ImplicitScopeRoots(
-        inputs
-            .iter()
-            .map(|input| (input.rule_set.as_ref(), input.implicit_scope_trigger)),
-    );
+    // The scope's retained RuleSetGroups, CascadeLayerMap and implicit
+    // @scope triggers (ScopedStyleResolver).
+    let prepared = PrepareRuleSetInputs(preparations, inputs, true);
+    let groups = &prepared.groups;
+    let scoped_resolver = &prepared.resolver;
     let session = selectors.BindDocument(document);
-    let scoped_resolver = ScopedStyleResolver::new(author_layer_map, implicit_scope_roots);
     let context = ElementResolveContext::ForElement(element_index);
     let recalc = StyleRecalcContext::ForElement(
         document,
@@ -2058,8 +2154,8 @@ pub fn CollectShadowRuleMatchesIntoWithPurpose(
         scope_root
     };
     collector.BeginAddingAuthorRulesForTreeScope(matching_scope);
-    for group in &groups {
-        let request = MatchRequest::new(group, Some(matching_scope), None, &scoped_resolver);
+    for group in groups {
+        let request = MatchRequest::new(group, Some(matching_scope), None, scoped_resolver);
         match pass {
             ShadowRulePass::Host => collector.CollectMatchingShadowHostRules(&request),
             ShadowRulePass::Slotted => collector.CollectMatchingSlottedRules(&request),

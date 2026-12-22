@@ -5,6 +5,23 @@
 #![allow(non_snake_case)]
 use super::*;
 
+/// The retained parsed MediaQuerySet of an owner media condition (Blink
+/// keeps it on the owner's MediaQuerySet). Looked up by borrow first: a
+/// per-element request allocates no key for a condition already parsed.
+pub(super) fn CachedMediaQuerySet<V>(
+    cache: &mut HashMap<std::string::String, Rc<V>>,
+    condition: &str,
+    parse: impl FnOnce() -> V,
+) -> Rc<V> {
+    if let Some(query) = cache.get(condition) {
+        return query.clone();
+    }
+    cache
+        .entry(condition.to_owned())
+        .or_insert_with(|| Rc::new(parse()))
+        .clone()
+}
+
 // cpp: style_cascade.cc:2351-2390,2924-2930.  Environment lookup is supplied
 // by the document host, while the style bits always belong to the current
 // builder.  Keeping these per-cascade flags here prevents an environment owner
@@ -714,11 +731,9 @@ impl DocumentStyleEngine {
             .enumerate()
             .filter_map(|(sheet_index, &(sheet, _))| {
                 (!sheet.owner_media_conditions.iter().all(|condition| {
-                    let query = self
-                        .media_query_cache
-                        .entry(condition.clone())
-                        .or_insert_with(|| Rc::new(ParseMediaQuerySet(condition)))
-                        .clone();
+                    let query = CachedMediaQuerySet(&mut self.media_query_cache, condition, || {
+                        ParseMediaQuerySet(condition)
+                    });
                     evaluator.Eval(query.as_ref())
                 }))
                 .then_some(sheet_index)
@@ -859,6 +874,7 @@ impl DocumentStyleEngine {
                         Some(&container_runtime),
                         &mut cascade_result,
                         for_serialization,
+                        Some(&self.rule_set_input_preparations),
                     );
                 ConsumeMatchedRuleCollection(
                     &mut self.translated_rule_shadow_stats,
@@ -910,11 +926,11 @@ impl DocumentStyleEngine {
                     for (sheet_index, &(sheet, origin)) in scope_sheets.iter().enumerate() {
                         if origin != CascadeOrigin::kAuthor
                             || !sheet.owner_media_conditions.iter().all(|condition| {
-                                let query = self
-                                    .media_query_cache
-                                    .entry(condition.clone())
-                                    .or_insert_with(|| Rc::new(ParseMediaQuerySet(condition)))
-                                    .clone();
+                                let query = CachedMediaQuerySet(
+                                    &mut self.media_query_cache,
+                                    condition,
+                                    || ParseMediaQuerySet(condition),
+                                );
                                 evaluator.Eval(query.as_ref())
                             })
                         {
@@ -971,6 +987,7 @@ impl DocumentStyleEngine {
                             Some(&container_runtime),
                             &mut cascade_result,
                     for_serialization,
+                            Some(&self.rule_set_input_preparations),
                         );
                     ConsumeMatchedRuleCollection(
                         &mut self.translated_rule_shadow_stats,
@@ -1062,6 +1079,7 @@ impl DocumentStyleEngine {
                             Some(&container_runtime),
                             &mut cascade_result,
                     for_serialization,
+                            Some(&self.rule_set_input_preparations),
                         );
                     ConsumeMatchedRuleCollection(
                         &mut self.translated_rule_shadow_stats,

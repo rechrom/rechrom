@@ -105,9 +105,33 @@ pub(super) struct RetainedResolverRuleSets {
     // style write, so a per-frame `element.style` mutation keeps the bundle.
     pub(super) structure: (dom::Node, u64),
     pub(super) rule_sets: Rc<ResolverRuleSets>,
+    // The one DOM-dependent input of the bundle: each assembled sheet's
+    // implicit @scope trigger (ScopedStyleResolver::ImplicitScopeTrigger), as
+    // (index into the active sheets, tree scope, trigger). A structure change
+    // that leaves every trigger in place keeps the bundle, as Blink's
+    // ScopedStyleResolver survives DOM mutations that do not change its
+    // active sheets.
+    pub(super) triggers: Vec<(usize, Option<usize>, Option<usize>)>,
     // Diagnostic counters the assembly would have reported, replayed on reuse.
     pub(super) rule_sets_consulted: usize,
     pub(super) skipped_owner_media: usize,
+}
+
+/// cpp: ScopedStyleResolver::ImplicitScopeTrigger (scoped_style_resolver.cc):
+/// an adopted sheet's trigger is its adopting shadow host; otherwise the
+/// owner node's parent (or shadow host) element.
+pub(super) fn ActiveSheetImplicitScopeTrigger(
+    document: &Document,
+    sheet: &CSSStyleSheet,
+    tree_scope_root: Option<usize>,
+) -> Option<usize> {
+    tree_scope_root
+        .and_then(|scope| document.AdoptedStyleSheetImplicitScopeTrigger(sheet.Identity(), scope))
+        .or_else(|| {
+            document
+                .FindNodeById(sheet.owner_node_id)
+                .and_then(|owner| document.ParentOrShadowHostElement(owner))
+        })
 }
 
 // Layout owns the renderer input projection. Style passes the same immutable
@@ -302,6 +326,7 @@ impl DocumentStyleEngine {
         self.retained_rule_collections = None;
         self.retained_resolver_batch = None;
         self.retained_resolver_rule_sets = None;
+        self.rule_set_input_preparations.Clear();
     }
 
     pub(super) fn SynchronizeTypedSheets(
@@ -645,12 +670,22 @@ impl DocumentStyleEngine {
         active_sheet_scopes: &Arc<Vec<Option<usize>>>,
     ) -> Option<Rc<ResolverRuleSets>> {
         let structure = document.CollectionMembershipKey();
-        if let Some(retained) = self.retained_resolver_rule_sets.as_ref() {
-            if structure == Some(retained.structure)
-                && Arc::ptr_eq(&retained.sheets, active_sheets)
+        if let Some(retained) = self.retained_resolver_rule_sets.as_mut() {
+            if Arc::ptr_eq(&retained.sheets, active_sheets)
                 && Arc::ptr_eq(&retained.scopes, active_sheet_scopes)
                 && retained.media == *media
+                && structure.is_some()
+                && (structure == Some(retained.structure)
+                    // A DOM mutation elsewhere (a script style request
+                    // after any insertion or attribute change): only the
+                    // owners' implicit @scope triggers can have moved.
+                    || retained.triggers.iter().all(|&(sheet_index, scope, trigger)| {
+                        sheets.get(sheet_index).is_some_and(|&(sheet, _)| {
+                            ActiveSheetImplicitScopeTrigger(document, sheet, scope) == trigger
+                        })
+                    }))
             {
+                retained.structure = structure.unwrap();
                 self.translated_rule_shadow_stats.rule_sets_consulted +=
                     retained.rule_sets_consulted;
                 self.translated_rule_shadow_stats.skipped_owner_media +=
@@ -660,11 +695,13 @@ impl DocumentStyleEngine {
         }
         let consulted_before = self.translated_rule_shadow_stats.rule_sets_consulted;
         let skipped_before = self.translated_rule_shadow_stats.skipped_owner_media;
+        let mut triggers = Vec::new();
         let rule_sets = Rc::new(self.ResolverRuleSets(
             document,
             media,
             sheets,
             active_sheet_scopes.as_slice(),
+            &mut triggers,
         )?);
         self.retained_resolver_rule_sets = structure.map(|structure| RetainedResolverRuleSets {
             sheets: active_sheets.clone(),
@@ -672,6 +709,7 @@ impl DocumentStyleEngine {
             media: media.clone(),
             structure,
             rule_sets: rule_sets.clone(),
+            triggers,
             rule_sets_consulted: self.translated_rule_shadow_stats.rule_sets_consulted
                 - consulted_before,
             skipped_owner_media: self.translated_rule_shadow_stats.skipped_owner_media
@@ -690,6 +728,7 @@ impl DocumentStyleEngine {
         media: &MediaValuesCachedData,
         sheets: &[(&CSSStyleSheet, CascadeOrigin)],
         sheet_scopes: &[Option<usize>],
+        triggers: &mut Vec<(usize, Option<usize>, Option<usize>)>,
     ) -> Option<ResolverRuleSets> {
         let values = DocumentMediaValues::new(document, media);
         let evaluator = crate::media_queries::MediaQueryEvaluator::new(&values);
@@ -738,15 +777,9 @@ impl DocumentStyleEngine {
                 return None;
             }
             self.translated_rule_shadow_stats.rule_sets_consulted += 1;
-            let implicit_scope_trigger = tree_scope_root
-                .and_then(|scope| {
-                    document.AdoptedStyleSheetImplicitScopeTrigger(sheet.Identity(), scope)
-                })
-                .or_else(|| {
-                    document
-                        .FindNodeById(sheet.owner_node_id)
-                        .and_then(|owner| document.ParentOrShadowHostElement(owner))
-                });
+            let implicit_scope_trigger =
+                ActiveSheetImplicitScopeTrigger(document, sheet, tree_scope_root);
+            triggers.push((sheet_index, tree_scope_root, implicit_scope_trigger));
             let input =
                 crate::resolver::style_resolver::ActiveStyleSheetRuleSet {
                     rule_set,

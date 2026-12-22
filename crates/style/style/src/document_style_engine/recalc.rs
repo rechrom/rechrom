@@ -23,6 +23,65 @@ pub(super) fn ContainerQueryDependent(style: &ComputedStyle) -> bool {
         })
 }
 
+/// cpp: style_engine.cc:290-316. The retained equivalent of one
+/// StyleSheetCollection / ScopedStyleResolver per active TreeScope: UA sheets
+/// are document-wide, author sheets stay in their owner scope. One pass over
+/// the active sheets groups the author sheets by scope, so a style request
+/// costs O(sheets + scopes x UA sheets) instead of rescanning every active
+/// sheet for every TreeScope (each UA shadow root is one).
+pub(super) fn ScopedSheetLists<'s>(
+    document: &Document,
+    active_sheets: &'s [(Rc<CSSStyleSheet>, CascadeOrigin)],
+    active_sheet_scopes: &[Option<usize>],
+) -> HashMap<usize, Vec<(&'s CSSStyleSheet, CascadeOrigin)>> {
+    let tree_scopes = document.ActiveTreeScopes();
+    let mut user_agent = Vec::new();
+    let mut owned_by_scope = HashMap::<usize, Vec<(&'s CSSStyleSheet, CascadeOrigin)>>::new();
+    let mut user_agent_follows_other = false;
+    let mut seen_other = false;
+    for ((sheet, origin), scope) in active_sheets.iter().zip(active_sheet_scopes.iter()) {
+        if *origin == CascadeOrigin::kUserAgent {
+            user_agent_follows_other |= seen_other;
+            user_agent.push((sheet.as_ref(), *origin));
+        } else {
+            seen_other = true;
+            if let Some(scope) = scope {
+                owned_by_scope
+                    .entry(*scope)
+                    .or_default()
+                    .push((sheet.as_ref(), *origin));
+            }
+        }
+    }
+    if user_agent_follows_other {
+        // Keep the active-sheet order exactly when UA sheets are interleaved.
+        return tree_scopes
+            .into_iter()
+            .map(|scope| {
+                let owned = active_sheets
+                    .iter()
+                    .zip(active_sheet_scopes.iter())
+                    .filter(|((_, origin), candidate)| {
+                        *origin == CascadeOrigin::kUserAgent || **candidate == Some(scope)
+                    })
+                    .map(|((sheet, origin), _)| (sheet.as_ref(), *origin))
+                    .collect::<Vec<_>>();
+                (scope, owned)
+            })
+            .collect();
+    }
+    tree_scopes
+        .into_iter()
+        .map(|scope| {
+            let authored = owned_by_scope.get(&scope).map_or(&[][..], Vec::as_slice);
+            let mut owned = Vec::with_capacity(user_agent.len() + authored.len());
+            owned.extend_from_slice(&user_agent);
+            owned.extend_from_slice(authored);
+            (scope, owned)
+        })
+        .collect()
+}
+
 pub(super) fn PatchInheritedCustomProperties(
     old: &Rc<CustomProperties>,
     parent: &Rc<CustomProperties>,
@@ -97,21 +156,8 @@ impl DocumentStyleEngine {
         // cpp: style_engine.cc:290-316. This is the retained equivalent of one
         // StyleSheetCollection/ScopedStyleResolver per active TreeScope. UA
         // sheets are document-wide; author sheets remain in their owner scope.
-        let scoped_sheets = document
-            .ActiveTreeScopes()
-            .into_iter()
-            .map(|scope| {
-                let owned = active_sheets
-                    .iter()
-                    .zip(active_sheet_scopes.iter())
-                    .filter(|((_, origin), candidate)| {
-                        *origin == CascadeOrigin::kUserAgent || **candidate == Some(scope)
-                    })
-                    .map(|((sheet, origin), _)| (sheet.as_ref(), *origin))
-                    .collect::<Vec<_>>();
-                (scope, owned)
-            })
-            .collect::<HashMap<_, _>>();
+        let scoped_sheets =
+            ScopedSheetLists(document, active_sheets.as_slice(), active_sheet_scopes.as_slice());
         drop(global_invalidation);
         let invalidation = self.InvalidateStyle(
             document,

@@ -275,6 +275,7 @@ impl DocumentStyleEngine {
             retained_rule_collections: None,
             retained_resolver_batch: None,
             retained_resolver_rule_sets: None,
+            rule_set_input_preparations: Default::default(),
             empty_user_agent_rules: Rc::new(crate::rule_set::RuleSet::new()),
             viewport_dependent_elements: HashSet::new(),
             container_dependent_elements: HashSet::new(),

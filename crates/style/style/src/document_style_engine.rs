@@ -282,6 +282,12 @@ pub struct DocumentStyleEngine {
     retained_resolver_batch:
         Option<Rc<crate::resolver::style_resolver::CSSDefaultStyleSheets>>,
     retained_resolver_rule_sets: Option<RetainedResolverRuleSets>,
+    // cpp: ScopedStyleResolver's retained RuleSetGroups, CascadeLayerMap and
+    // implicit @scope triggers for the generated-pseudo and serialization
+    // collectors (CollectRules), which match one element and pseudo request
+    // at a time. Cleared with the collections above on every synchronization.
+    rule_set_input_preparations:
+        style_resolve::element_rule_collector::RuleSetInputPreparationCache,
     empty_user_agent_rules: RetainedRuleSet,
     // Blink discovers viewport-unit users by walking the live element tree
     // when the viewport dirty flags are consumed. Keep the equivalent exact

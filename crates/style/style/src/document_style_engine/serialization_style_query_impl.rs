@@ -202,23 +202,34 @@ impl DocumentStyleEngine {
             return Ok(None);
         }
         let inline = node.InlineStyle();
-        let parsed = self
-            .CSSOMSource()
-            .ContextForCurrentElement(document, index)
-            .as_ref()
-            .map_or_else(
-                || {
-                    crate::style_sheet_projection::ResolveInlineStyle(
-                        &inline,
-                        DocumentParserMode(document),
-                    )
-                },
-                |context| {
-                    crate::style_sheet_projection::ResolveInlineStyleWithContext(
-                        &inline, context,
-                    )
-                },
-            );
-        Ok(Some(parsed.Declarations().as_ref().clone()))
+        // CSSParserImpl::ParseInlineStyleDeclarationForElement
+        // (css_parser_impl.cc:370-387): standard mode only for an HTML
+        // element outside quirks mode, the mode StyleResolver's inline-style
+        // read and the CSSOM context use, so all three share one retained
+        // parse (Element::InlineStyle()).
+        let mode = if node.Namespace() == DOMNamespace::kHTML
+            && DocumentParserMode(document) == CSSParserMode::kHTMLStandardMode
+        {
+            CSSParserMode::kHTMLStandardMode
+        } else {
+            CSSParserMode::kHTMLQuirksMode
+        };
+        let parsed = match crate::style_sheet_projection::RetainedInlineStyle(&inline, mode) {
+            Some(parsed) => parsed,
+            None => self
+                .CSSOMSource()
+                .ContextForCurrentElement(document, index)
+                .as_ref()
+                .map_or_else(
+                    || crate::style_sheet_projection::ResolveInlineStyle(&inline, mode),
+                    |context| {
+                        crate::style_sheet_projection::ResolveInlineStyleWithContext(
+                            &inline, context,
+                        )
+                    },
+                ),
+        };
+        // The element's retained declaration handle, shared (no copy).
+        Ok(Some(Rc::clone(&*parsed.Declarations())))
     }
 }

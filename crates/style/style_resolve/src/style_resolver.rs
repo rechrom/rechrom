@@ -205,6 +205,13 @@ impl StyleResolverDeclarationCache {
         mode: CSSParserMode,
     ) -> Rc<Rc<CSSPropertyValueSetRuleHandle>> {
         let inline = document.Node(index).InlineStyle();
+        // Element::InlineStyle() returns the retained parsed set; the
+        // ElementSheet parser context is only needed for its first parse.
+        if let Some(parsed) =
+            style_sheets::style_sheet_projection::RetainedInlineStyle(&inline, mode)
+        {
+            return parsed.Declarations();
+        }
         self.cssom_document
             .ContextForCurrentElement(document, index)
             .as_ref()

@@ -442,6 +442,22 @@ fn RetainLazyInlineProperties(
     style
 }
 
+/// Element::InlineStyle() (core/dom/element.h, ElementData::inline_style_):
+/// the parsed declaration block ElementData retains. It is parsed once by
+/// StyledElement::StyleAttributeChanged -> SetInlineStyleFromString
+/// (core/dom/styled_element.cc) or replaced by a CSSOM write
+/// (InlineCSSStyleDeclaration::DidMutate), never re-parsed by a reader.
+/// Readers that already know the element's parser mode use this before
+/// building a CSSOM parser context, which only a first parse needs.
+pub fn RetainedInlineStyle(
+    style: &cssom::CSSInlineStyle,
+    mode: crate::parser::css_parser_mode::CSSParserMode,
+) -> Option<Rc<ParsedInlineStyle>> {
+    style
+        .ParsedBacking::<ParsedInlineStyle>()
+        .filter(|parsed| parsed.mode == mode)
+}
+
 pub fn ResolveInlineStyle(
     style: &cssom::CSSInlineStyle,
     mode: crate::parser::css_parser_mode::CSSParserMode,
