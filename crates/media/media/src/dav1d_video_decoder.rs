@@ -8,6 +8,14 @@
 //! to 8 bits. Deviations: full-range content is tagged limited range (the
 //! frame vocabulary has no full range yet), and 4:2:2 / 4:4:4 pictures are
 //! subsampled to 4:2:0 by taking every other chroma sample.
+//!
+//! As in Chromium, the decoder runs dav1d's thread pool with frame
+//! threading (GetDecoderThreadCounts / GetRecommendedThreadCount), so a
+//! picture may come out of a later Decode than its buffer's; the pipeline's
+//! VideoDecoderStream gives each output its input timestamp in order.
+//! rav1d is built without its `asm` feature (its x86 assembly needs NASM,
+//! a system tool the build does not require), so the DSP runs its Rust
+//! fallbacks.
 
 use std::mem::MaybeUninit;
 use std::ptr::NonNull;
@@ -40,9 +48,39 @@ const DAV1D_EAGAIN: i32 = -35;
 #[cfg(not(any(target_os = "macos", target_os = "ios")))]
 const DAV1D_EAGAIN: i32 = -11;
 
-/// The most pictures one call drains before it gives up (a decoder that
-/// neither accepts data nor returns pictures).
+/// The most send / get rounds one call makes before it gives up (a decoder
+/// that neither accepts data nor returns pictures).
 const MAX_ITERATIONS: usize = 1024;
+
+/// media::limits::kMinVideoDecodeThreads / kMaxVideoDecodeThreads
+/// (media/base/limits.h:96-99).
+const MIN_VIDEO_DECODE_THREADS: usize = 2;
+const MAX_VIDEO_DECODE_THREADS: usize = 16;
+/// media::limits::kMaxCanvas (media/base/limits.h:24): 23170 x 23170.
+const MAX_CANVAS: u32 = (1 << 29) - 1;
+
+/// GetDecoderThreadCounts (dav1d_video_decoder.cc:32-56): (tile threads,
+/// frame threads) for the coded height.
+fn GetDecoderThreadCounts(coded_height: u32) -> (usize, usize) {
+    if coded_height >= 700 {
+        (4, 3)
+    } else if coded_height >= 300 {
+        (3, 2)
+    } else {
+        (2, 2)
+    }
+}
+
+/// VideoDecoder::GetRecommendedThreadCount (media/base/video_decoder.cc:
+/// 39-64): the desired count bounded by the logical processors, then
+/// clamped to [kMinVideoDecodeThreads, kMaxVideoDecodeThreads] (two threads
+/// at least, so decoding progresses outside each Decode call).
+fn GetRecommendedThreadCount(desired_threads: usize) -> i32 {
+    let processors = std::thread::available_parallelism().map_or(1, usize::from);
+    desired_threads
+        .min(processors)
+        .clamp(MIN_VIDEO_DECODE_THREADS, MAX_VIDEO_DECODE_THREADS) as i32
+}
 
 /// The codecs this software decoder covers.
 pub fn SupportedCodecs() -> VideoCodecSupport {
@@ -124,23 +162,21 @@ impl Dav1dVideoDecoder {
             dav1d_default_settings(NonNull::new(settings.as_mut_ptr())?);
             settings.assume_init()
         };
-        // GetDecoderThreadCounts (dav1d_video_decoder.cc): more threads for
-        // larger frames, bounded by the processors.
-        let processors = std::thread::available_parallelism().map_or(1, usize::from);
-        let wanted = if config.coded_height >= 1080 {
-            8
-        } else if config.coded_height >= 720 {
-            4
-        } else {
-            2
-        };
-        settings.n_threads = wanted.min(processors).max(1) as i32;
-        // One frame in flight: each temporal unit's picture comes out of
-        // the send that decoded it (the pipeline stamps it with that
-        // packet's time), and dav1d_get_picture never waits on frame
-        // threads that have not finished (dav1d_video_decoder.cc sets the
-        // same for low-delay streams).
-        settings.max_frame_delay = 1;
+        // dav1d_video_decoder.cc:291-303: the tile and frame thread counts
+        // for the coded height, as one pool of
+        // frame_threads * (tile_threads + 1), through
+        // VideoDecoder::GetRecommendedThreadCount.
+        let (tile_threads, frame_threads) = GetDecoderThreadCounts(config.coded_height);
+        settings.n_threads = GetRecommendedThreadCount(frame_threads * (tile_threads + 1));
+        // dav1d_video_decoder.cc:305-309: max_frame_delay = 1 only for
+        // low-delay (realtime) streams; a media element's stream keeps
+        // dav1d's default frame threading, so a Decode returns while its
+        // frame decodes on the pool and the picture comes out of a later
+        // Decode (the pipeline gives it its own input timestamp).
+        // Only the highest spatial layer (dav1d_video_decoder.cc:311-312).
+        settings.all_layers = 0;
+        // dav1d_video_decoder.cc:317-318: limits::kMaxCanvas.
+        settings.frame_size_limit = MAX_CANVAS;
         let mut context: Option<Dav1dContext> = None;
         // SAFETY: valid settings and output slot.
         let result = unsafe { dav1d_open(Some(NonNull::from(&mut context)), Some(NonNull::from(&mut settings))).0 };
@@ -158,31 +194,30 @@ impl Dav1dVideoDecoder {
         })
     }
 
+    // Dav1dVideoDecoder::DecodeBuffer (dav1d_video_decoder.cc:427-516) for
+    // a buffer: while the data is not fully taken, dav1d_send_data (EAGAIN:
+    // a picture must be taken first), then one dav1d_get_picture, whose
+    // EAGAIN only means no picture is ready yet. The loop ends right after
+    // the get that follows the send which took the last byte: a further
+    // get would drain (block on) the frames still decoding on the pool,
+    // which is what frame threading lets the next Decode overlap.
     fn SendData(&mut self, payload: &[u8], frames: &mut Vec<VideoFrameResource>) -> Result<(), VideoDecodeError> {
         let Some(mut data) = DataWrapper::Wrap(payload) else {
             return Ok(());
         };
         let context = self.context;
         for _ in 0..MAX_ITERATIONS {
-            let mut sent = false;
-            if data.HasData() {
-                // SAFETY: live context and data.
-                let result = unsafe { dav1d_send_data(context, NonNull::new(&mut data.0 as *mut Dav1dData)).0 };
-                if result < 0 && result != DAV1D_EAGAIN {
-                    return Err(VideoDecodeError::Failed(format!("dav1d_send_data returned {result}")));
-                }
-                sent = result == 0;
+            if !data.HasData() {
+                return Ok(());
             }
-            match self.GetPicture()? {
-                Some(frame) => frames.push(frame),
-                None if data.HasData() => {
-                    // Neither accepted nor output: the decoder's threads
-                    // are still working on the frame in flight.
-                    if !sent {
-                        std::thread::sleep(std::time::Duration::from_millis(1));
-                    }
-                }
-                None => return Ok(()),
+            // SAFETY: live context and data.
+            let result = unsafe { dav1d_send_data(context, NonNull::new(&mut data.0 as *mut Dav1dData)).0 };
+            if result < 0 && result != DAV1D_EAGAIN {
+                return Err(VideoDecodeError::Failed(format!("dav1d_send_data returned {result}")));
+            }
+            // Even if dav1d_send_data returned EAGAIN, try dav1d_get_picture.
+            if let Some(frame) = self.GetPicture()? {
+                frames.push(frame);
             }
         }
         Err(VideoDecodeError::Failed("dav1d made no progress".into()))
@@ -310,12 +345,31 @@ fn ConvertPicture(picture: &Dav1dPicture) -> Option<VideoFrameResource> {
             DAV1D_PIXEL_LAYOUT_I444 => (2, 2),
             _ => return None,
         };
-        for row in 0..chroma_height {
-            for column in 0..chroma_width {
-                let source_x = column * x_step;
-                let source_y = row * y_step;
-                uv[row * uv_stride + column * 2] = sample(u_plane, c_stride, source_x, source_y);
-                uv[row * uv_stride + column * 2 + 1] = sample(v_plane, c_stride, source_x, source_y);
+        if !high && layout == DAV1D_PIXEL_LAYOUT_I420 {
+            // 8-bit 4:2:0 (the common case): interleave whole rows.
+            for row in 0..chroma_height {
+                // SAFETY: an 8-bit 4:2:0 chroma row holds `chroma_width`
+                // samples at its stride, for `chroma_height` rows.
+                let (u_row, v_row) = unsafe {
+                    (
+                        std::slice::from_raw_parts(u_plane.offset(c_stride * row as isize), chroma_width),
+                        std::slice::from_raw_parts(v_plane.offset(c_stride * row as isize), chroma_width),
+                    )
+                };
+                let out = &mut uv[row * uv_stride..(row + 1) * uv_stride];
+                for ((pair, u), v) in out.chunks_exact_mut(2).zip(u_row).zip(v_row) {
+                    pair[0] = *u;
+                    pair[1] = *v;
+                }
+            }
+        } else {
+            for row in 0..chroma_height {
+                for column in 0..chroma_width {
+                    let source_x = column * x_step;
+                    let source_y = row * y_step;
+                    uv[row * uv_stride + column * 2] = sample(u_plane, c_stride, source_x, source_y);
+                    uv[row * uv_stride + column * 2 + 1] = sample(v_plane, c_stride, source_x, source_y);
+                }
             }
         }
     }
