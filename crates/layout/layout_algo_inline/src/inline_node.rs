@@ -83,22 +83,22 @@ unsafe extern "Rust" {
 }
 
 // cpp: layoutng_inline/inline_node.cc:138-150
-fn list_support() -> *const ListLayoutSupport {
-    let algorithms = LayoutPassScope::Algorithms();
-    if algorithms.is_null()
-        || unsafe { &*algorithms }
-            .list_support
-            .update_marker_text
-            .is_none()
-        || unsafe { &*algorithms }
-            .list_support
-            .symbol_marker_text
-            .is_none()
-        || unsafe { &*algorithms }.list_support.symbol_width.is_none()
+// CollectInlines also runs outside a layout pass: InlineNode::GetOffsetMapping
+// (inline_node.cc:1128-1145) computes a clean block's OffsetMapping lazily for
+// editing (TextIterator, plain-text and find runs) and selection paint, and a
+// list item's IFC reads ListMarker there. Chromium calls ListMarker directly;
+// the registry stand-in must therefore resolve as the other post-layout
+// readers do (the active pass's set, else the resident one), never only the
+// active pass's set.
+fn list_support() -> ListLayoutSupport {
+    let support = LayoutPassScope::ResidentListSupport();
+    if support.update_marker_text.is_none()
+        || support.symbol_marker_text.is_none()
+        || support.symbol_width.is_none()
     {
         panic!("list layout module is not installed");
     }
-    &unsafe { &*algorithms }.list_support
+    support
 }
 
 // cpp: layoutng_inline/inline_node.cc:226-398
@@ -363,7 +363,7 @@ fn collect_inlines_internal<MappingMode: InlineItemsMappingMode>(
 
     let symbol =
         if unsafe { &*block }.IsListItem() || unsafe { &*block }.IsLayoutOutsideListMarker() {
-            unsafe { &*list_support() }.symbol_marker_text.unwrap()(block.cast())
+            list_support().symbol_marker_text.unwrap()(block.cast())
         } else {
             std::ptr::null()
         };
@@ -450,7 +450,7 @@ fn collect_inlines_internal<MappingMode: InlineItemsMappingMode>(
             let layout_inline = DynamicTo::<LayoutInline>(node);
             if !layout_inline.is_null() {
                 if unsafe { &*node }.IsInlineListItem() {
-                    let support = unsafe { &*list_support() };
+                    let support = list_support();
                     support.update_marker_text.unwrap()(unsafe { &mut *node });
                     inline_list_item_marker = support.symbol_marker_text.unwrap()(node);
                 }
@@ -1652,7 +1652,7 @@ pub fn InlineNodeShapeText(
             let mut end_offset = start_item.EndOffset();
 
             if start_item.IsSymbolMarker() {
-                let support = unsafe { &*list_support() };
+                let support = list_support();
                 let list_style =
                     LayoutCounter::ListStyle(start_item.GetLayoutObject(), start_style);
                 let symbol_width = support.symbol_width.expect("installed list symbol width")(

@@ -335,6 +335,55 @@ fn document_editor_insert_link_and_format_commands_use_native_undo() {
         }
     });
 }
+// The interaction stress tester stopped MDN pages with "list layout module is
+// not installed": Backspace in a contenteditable list read a list item's
+// OffsetMapping outside a layout pass (InlineNode::GetOffsetMapping ->
+// CollectInlines -> ListMarker), where only the active pass's algorithm set
+// was consulted.
+#[test]
+fn backspace_in_contenteditable_list_item_reads_list_marker_offsets() {
+    test_thread::run(|| {
+        let _heap = foundation::LayoutHeapScope::new();
+        let mut page = editing_fixture();
+        page.Apply(browser::page::PageHostInput::Active(true)).unwrap();
+        let setup = page
+            .Evaluate(
+                r#"var c=document.createElement('div'); c.id='list-editor';
+                c.setAttribute('contenteditable','true');
+                c.innerHTML='<ul><li>one</li><li>two</li></ul><ol><li>three</li><li>four</li></ol>';
+                document.body.appendChild(c); c.focus();
+                var r=document.createRange(); r.setStart(c.querySelectorAll('li')[1].firstChild,0);
+                r.collapse(true); var s=window.getSelection(); s.removeAllRanges(); s.addRange(r);"#,
+                "test:list-editor",
+            )
+            .unwrap();
+        assert!(setup.Succeeded());
+        let editor = edit_id(&page, "list-editor");
+        edit_focus(&mut page, editor);
+        edit_key(&mut page, "ArrowRight", false, false);
+        edit_key(&mut page, "ArrowLeft", false, false);
+        edit_key(&mut page, "Backspace", false, false);
+        edit_key(&mut page, "End", false, false);
+        edit_key(&mut page, "Backspace", false, false);
+        assert!(page.Caret().is_some());
+        let check = page
+            .Evaluate(
+                "var c=document.getElementById('list-editor');if(c.textContent.indexOf('three')<0||c.textContent.indexOf('four')<0)throw new Error(c.innerHTML)",
+                "test:list-editor-check",
+            )
+            .unwrap();
+        assert!(
+            check.Succeeded(),
+            "{}",
+            check
+                .exception
+                .as_ref()
+                .map(|exception| exception.message.as_str())
+                .unwrap_or("")
+        );
+    });
+}
+
 fn edit_mouse(
     page: &mut Page,
     kind: interaction::input_events::MouseEventType,
