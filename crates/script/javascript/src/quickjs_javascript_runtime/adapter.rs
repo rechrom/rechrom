@@ -1243,6 +1243,21 @@ impl Context {
     pub(super) fn set_regexp_backtrack_limit(&mut self, limit: u32) {
         unsafe { JS_SetRegExpBacktrackLimit(self.owner.rt, limit) }
     }
+    /// One legacy RegExp static recorded by the native matcher
+    /// (`JS_GetRegExpLegacyStatic`: 0 input, 1 lastMatch, 2 lastParen,
+    /// 3 leftContext, 4 rightContext, 5..=13 $1..$9).
+    pub(super) fn regexp_legacy_static(&mut self, which: usize) -> JsResult<Value> {
+        let raw = unsafe { JS_GetRegExpLegacyStatic(self.owner.ctx, which as i32) };
+        self.accept(raw)
+    }
+    /// RegExp.input / RegExp.$_ setter (`JS_SetRegExpLegacyInput`).
+    pub(super) fn set_regexp_legacy_input(&mut self, value: &Value) -> JsResult<()> {
+        let raw = value.checked(self)?;
+        if unsafe { JS_SetRegExpLegacyInput(self.owner.ctx, raw) } < 0 {
+            self.accept(JS_EXCEPTION)?;
+        }
+        Ok(())
+    }
     pub fn new() -> Self {
         Self::with_max_stack_size(1024 * 1024)
     }

@@ -1,9 +1,13 @@
-//! Browser legacy RegExp statics observed through public built-in RegExp calls.
-//! Matching remains in QuickJS; this host service owns only the legacy record.
+//! Browser legacy RegExp statics (RegExp.$1..$9, input, lastMatch, ...).
+//! The native matcher records each successful match in its context
+//! (`JS_GetRegExpLegacyStatic`, as V8 keeps RegExpLastMatchInfo beside its
+//! matcher); these accessors only read that record. RegExp.prototype.exec
+//! stays the original native function, so QuickJS keeps its
+//! js_is_standard_regexp fast paths (Symbol.replace) and no substring is
+//! built until a static is read.
 use super::adapter::*;
-use std::{cell::RefCell, rc::Rc};
+use std::rc::Rc;
 struct Accessor {
-    state: Rc<RefCell<Vec<Value>>>,
     index: usize,
     set: bool,
 }
@@ -18,71 +22,12 @@ impl HostCallable for Accessor {
     ) -> JsResult<Value> {
         if self.set {
             if self.index == 0 {
-                let value = ctx.to_js_string(args.first().unwrap_or(&Value::Undefined))?;
-                self.state.borrow_mut()[0] = Value::Str(value);
+                ctx.set_regexp_legacy_input(args.first().unwrap_or(&Value::Undefined))?;
             }
             Ok(Value::Undefined)
         } else {
-            Ok(self.state.borrow()[self.index].clone())
+            ctx.regexp_legacy_static(self.index)
         }
-    }
-}
-struct Exec {
-    state: Rc<RefCell<Vec<Value>>>,
-}
-impl HostCallable for Exec {
-    fn call(
-        &self,
-        ctx: &mut Context,
-        this: &Value,
-        args: &[Value],
-        data: &[Value],
-        _: &Value,
-    ) -> JsResult<Value> {
-        // The original source getter performs brand validation before coercion.
-        ctx.call(data[1].clone(), this.clone(), &[])?;
-        let input = Value::Str(ctx.to_js_string(args.first().unwrap_or(&Value::Undefined))?);
-        let result = ctx.call(data[0].clone(), this.clone(), &[input.clone()])?;
-        if result.is_null() {
-            return Ok(result);
-        }
-        let key = PropKey::from_string(&ctx.intern("length"));
-        let length = ctx.get_property(&result, &key)?.as_number().unwrap_or(0.0) as usize;
-        let key = PropKey::from_string(&ctx.intern("index"));
-        let index = ctx.get_property(&result, &key)?.as_number().unwrap_or(0.0);
-        let matched = ctx.get_property(&result, &PropKey::Index(0))?;
-        let key = PropKey::from_string(&ctx.intern("length"));
-        let width = ctx.get_property(&matched, &key)?.as_number().unwrap_or(0.0);
-        let left = ctx.call(
-            data[2].clone(),
-            input.clone(),
-            &[Value::Int(0), Value::number(index)],
-        )?;
-        let right = ctx.call(
-            data[2].clone(),
-            input.clone(),
-            &[Value::number(index + width)],
-        )?;
-        let empty = Value::Str(ctx.intern(""));
-        let mut record = vec![empty.clone(); 14];
-        record[0] = input;
-        record[1] = matched;
-        record[3] = left;
-        record[4] = right;
-        for i in 1..length {
-            let value = ctx.get_property(&result, &PropKey::Index(i as u32))?;
-            let value = if matches!(value, Value::Undefined) {
-                empty.clone()
-            } else {
-                value
-            };
-            record[2] = value.clone();
-            if i <= 9 {
-                record[i + 4] = value;
-            }
-        }
-        *self.state.borrow_mut() = record;
-        Ok(result)
     }
 }
 struct Source;
@@ -103,26 +48,12 @@ impl HostCallable for Source {
     }
 }
 pub(super) fn install(ctx: &mut Context) -> JsResult<()> {
-    let empty = Value::Str(ctx.intern(""));
-    let state = Rc::new(RefCell::new(vec![empty; 14]));
     let ctor = ctx.global_value("RegExp");
     let constructor = ctor.as_object().expect("RegExp constructor").clone();
     let key = PropKey::from_string(&ctx.intern("prototype"));
     let proto = ctx.get_property(&ctor, &key)?;
-    let prototype = proto.as_object().unwrap().clone();
     let key = PropKey::from_string(&ctx.intern("exec"));
-    let original = ctx.get_property(&proto, &key)?;
-    let brand = ctx.eval("Object.getOwnPropertyDescriptor(RegExp.prototype,'source').get")?;
-    let slice = ctx.eval("String.prototype.slice")?;
-    let exec = Value::Object(ctx.new_host_function(
-        Rc::new(Exec {
-            state: state.clone(),
-        }),
-        vec![original, brand, slice],
-        "exec",
-        1,
-    ));
-    ctx.define_value(&prototype, "exec", exec.clone(), PropFlags::C_W);
+    let exec = ctx.get_property(&proto, &key)?;
     let mut names = vec![
         ("input".to_owned(), 0),
         ("$_".into(), 0),
@@ -140,21 +71,13 @@ pub(super) fn install(ctx: &mut Context) -> JsResult<()> {
     }
     for (name, index) in names {
         let get = Value::Object(ctx.new_host_function(
-            Rc::new(Accessor {
-                state: state.clone(),
-                index,
-                set: false,
-            }),
+            Rc::new(Accessor { index, set: false }),
             Vec::new(),
             &format!("get {name}"),
             0,
         ));
         let set = Value::Object(ctx.new_host_function(
-            Rc::new(Accessor {
-                state: state.clone(),
-                index,
-                set: true,
-            }),
+            Rc::new(Accessor { index, set: true }),
             Vec::new(),
             &format!("set {name}"),
             1,
@@ -166,7 +89,8 @@ pub(super) fn install(ctx: &mut Context) -> JsResult<()> {
             Property::accessor(Some(get), Some(set), PropFlags::CONFIGURABLE),
         );
     }
-    // Native source spelling is a browser compatibility surface, outside matching.
+    // V8 spells the native exec source on one line; QuickJS's native
+    // Function.prototype.toString breaks it over three.
     let function_proto = ctx.eval("Function.prototype")?;
     let key = PropKey::from_string(&ctx.intern("toString"));
     let original = ctx.get_property(&function_proto, &key)?;
@@ -180,7 +104,6 @@ pub(super) fn install(ctx: &mut Context) -> JsResult<()> {
     );
     Ok(())
 }
-
 #[cfg(test)]
 mod tests {
     use crate::{

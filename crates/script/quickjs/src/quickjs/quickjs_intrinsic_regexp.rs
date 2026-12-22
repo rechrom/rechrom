@@ -2176,7 +2176,9 @@ vm_block = if ((((js_regexp_set_lastIndex(ctx, this_val, (((((*(capture).offset(
 }
 // C line 47954
 100 => {
-vm_block = if (((re_flags) & (((((1 as i32)).wrapping_shl(((0 as i32)) as u32)) | (((1 as i32)).wrapping_shl(((5 as i32)) as u32)))))) != 0 { 99 } else { 97 }; continue;
+// Embedder: legacy RegExp statics record this successful native match.
+js_regexp_legacy_record(ctx, str_val, capture, capture_count, str_buf, shift);
+vm_block =if (((re_flags) & (((((1 as i32)).wrapping_shl(((0 as i32)) as u32)) | (((1 as i32)).wrapping_shl(((5 as i32)) as u32)))))) != 0 { 99 } else { 97 }; continue;
 }
 // C line 47936
 101 => {
@@ -2481,7 +2483,9 @@ vm_block = 26; continue;
 }
 // C line 48178
 28 => {
-let _ = { let assigned = (((((*(capture).offset(((0 as i32)) as isize)).offset_from(str_buf) as i64)).wrapping_shr((shift) as u32)) as i32); start = assigned; assigned };
+// Embedder: legacy RegExp statics record this successful native match.
+js_regexp_legacy_record(ctx, str_val, capture, capture_count, str_buf, shift);
+let _ ={ let assigned = (((((*(capture).offset(((0 as i32)) as isize)).offset_from(str_buf) as i64)).wrapping_shr((shift) as u32)) as i32); start = assigned; assigned };
 vm_block = 27; continue;
 }
 // C line 48176

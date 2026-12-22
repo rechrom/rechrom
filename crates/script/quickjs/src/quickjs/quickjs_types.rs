@@ -211,6 +211,8 @@ pub struct JSContext {
         ) -> JSValue,
     >,
     pub(crate) user_opaque: *mut c_void,
+    // Embedder-only legacy RegExp statics; see quickjs_intrinsic_regexp_support.
+    pub(crate) regexp_legacy: JSRegExpLegacyStatics,
 }
 #[repr(C)]
 pub(crate) union JSFloat64Union {

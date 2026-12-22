@@ -48,6 +48,7 @@ pub unsafe fn JS_FreeContext(ctx: *mut JSContext) {
     JS_FreeValue(ctx, (*ctx).regexp_ctor);
     JS_FreeValue(ctx, (*ctx).function_ctor);
     JS_FreeValue(ctx, (*ctx).function_proto);
+    js_regexp_legacy_free(ctx);
     js_free_shape_null(rt, (*ctx).array_shape);
     js_free_shape_null(rt, (*ctx).arguments_shape);
     js_free_shape_null(rt, (*ctx).mapped_arguments_shape);
