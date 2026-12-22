@@ -185,9 +185,28 @@ fn ResolveSource<S: CanvasStore + ?Sized>(
             Element::Canvas(document.CanvasElementState(index))
         } else if node.IsHTMLElement("img") {
             Element::Image(document.ExistingHTMLImageLoader(index))
-        } else if node.IsHTMLElement("video")
-            || node.IsElement("image", dom::persistent_document::DOMNamespace::kSVG)
-        {
+        } else if node.IsHTMLElement("video") {
+            // HTMLVideoElement::CheckUsability / ImageBitmap(HTMLVideoElement*):
+            // the player's current frame; none yet (readyState below
+            // HAVE_CURRENT_DATA) is an InvalidStateError.
+            let state = document.MediaElementState(index);
+            let frame = state.current_video_frame.borrow().clone();
+            let Some(frame) = frame else {
+                return Err(SourceError(ERROR_NOT_USABLE));
+            };
+            CheckSize(frame.width, frame.height)?;
+            let origin_clean = !state.video_would_taint_origin.get();
+            let image = frame.ConvertToRGBA().and_then(|rgba| {
+                Canvas2DImage::new(
+                    frame.width,
+                    frame.height,
+                    Arc::new(rgba),
+                    Canvas2DImageAlpha::Unpremultiplied,
+                    origin_clean,
+                )
+            });
+            return Ok(image.map_or(BitmapSource::Nothing, |image| BitmapSource::Image(image, 1)));
+        } else if node.IsElement("image", dom::persistent_document::DOMNamespace::kSVG) {
             Element::Unsupported
         } else {
             return Err(not_a_source());

@@ -196,7 +196,13 @@ mod platform {
     struct ComPtr<V>(*mut c_void, std::marker::PhantomData<V>);
     impl<V> ComPtr<V> {
         fn new(pointer: *mut c_void) -> Option<Self> {
-            (!pointer.is_null()).then_some(Self(pointer, std::marker::PhantomData))
+            // Not `then_some(Self(..))`: that builds the value eagerly and, for a
+            // null pointer, drops it, releasing through a null vtable.
+            if pointer.is_null() {
+                None
+            } else {
+                Some(Self(pointer, std::marker::PhantomData))
+            }
         }
         unsafe fn vtbl(&self) -> &V {
             &**(self.0 as *mut *const V)

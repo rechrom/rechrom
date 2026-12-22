@@ -488,6 +488,28 @@ fn ResolveImageSource<S: Path2DStore + ?Sized>(
             (Some(document.CanvasElementState(index)), None)
         } else if node.IsHTMLElement("img") {
             (None, document.ExistingHTMLImageLoader(index))
+        } else if node.IsHTMLElement("video") {
+            // HTMLVideoElement::GetSourceImageForCanvas: the player's
+            // current frame (none before HAVE_CURRENT_DATA: nothing is
+            // drawn), tainting the canvas when the player would taint
+            // (CanvasImageSource::WouldTaintOrigin).
+            let state = document.MediaElementState(index);
+            let frame = state.current_video_frame.borrow().clone();
+            let Some(frame) = frame else {
+                return Ok(SourceImage::NotReady);
+            };
+            let origin_clean = !state.video_would_taint_origin.get();
+            let Some(rgba) = frame.ConvertToRGBA() else {
+                return Ok(SourceImage::NotReady);
+            };
+            return Ok(Canvas2DImage::new(
+                frame.width,
+                frame.height,
+                std::sync::Arc::new(rgba),
+                Canvas2DImageAlpha::Unpremultiplied,
+                origin_clean,
+            )
+            .map_or(SourceImage::NotReady, SourceImage::Image));
         } else {
             return Ok(SourceImage::NotReady);
         }

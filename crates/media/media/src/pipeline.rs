@@ -31,9 +31,11 @@
 //! stream gives each output frame (decoders output in presentation order)
 //! the smallest pending input timestamp, which is the presentation time up
 //! to the stream's constant composition offset, and a seek searches back
-//! for a packet whose bitstream starts a keyframe. A video decode error
-//! ends the video stream while the audio plays on (Chromium reports
-//! PIPELINE_ERROR_DECODE).
+//! for a packet whose bitstream starts a keyframe. (VP8, VP9 and AV1 have
+//! no reordering, so each of their frames takes its own packet's
+//! timestamp.) A video element whose video stream no decoder takes fails
+//! with DECODER_ERROR_NOT_SUPPORTED, and a video decode error fails the
+//! pipeline with PIPELINE_ERROR_DECODE, as in Chromium.
 
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, VecDeque};
@@ -345,8 +347,10 @@ impl Demuxer {
             _ => None,
         });
         // VideoDecoderStream initialization: the first decoder that takes the
-        // config (DecoderSelector); without one the video stream is
-        // disabled and the audio plays alone.
+        // config (DecoderSelector). Without one, VideoRendererImpl::
+        // Initialize fails with DECODER_ERROR_NOT_SUPPORTED and so does the
+        // whole pipeline (RendererImpl::OnVideoRendererInitializeDone), even
+        // when the resource also has audio.
         let video_stream = match (video, &video_track) {
             (Some(selection), Some((track_id, params, time_base, _))) => VideoConfig(params).and_then(|(config, parameter_sets)| {
                 let decoder = selection.SelectDecoder(&config)?;
@@ -364,6 +368,9 @@ impl Demuxer {
             }),
             _ => None,
         };
+        if video.is_some() && video_track.is_some() && video_stream.is_none() {
+            return Err(PipelineStatus::VideoDecoderErrorNotSupported);
+        }
         let audio = format.tracks().iter().find_map(|track| match &track.codec_params {
             Some(CodecParameters::Audio(params)) => {
                 Some((track.id, params.clone(), track.time_base, track.duration, track.num_frames))
@@ -705,7 +712,11 @@ impl Demuxer {
             return VideoReadResult::Frames(Vec::new());
         }
         video.awaiting_keyframe = false;
-        video.pending_timestamps.push(Reverse((timestamp * 1_000_000.0).round() as i64));
+        // H.264 / HEVC reorder (MP4 packets carry decode times); the other
+        // codecs output each packet's frame in order, with its own time.
+        if matches!(video.codec, VideoCodec::H264 | VideoCodec::Hevc) {
+            video.pending_timestamps.push(Reverse((timestamp * 1_000_000.0).round() as i64));
+        }
         let decoded = video.decoder.Decode(&DecoderBuffer {
             data,
             timestamp,
@@ -862,9 +873,11 @@ impl PipelineThread {
                             self.video_end_of_stream = true;
                             renderer.MarkEndOfStream();
                         }
+                        // VideoDecoderStream's decode error fails the
+                        // pipeline (PIPELINE_ERROR_DECODE).
                         VideoReadResult::DecodeError => {
-                            self.video_end_of_stream = true;
-                            renderer.MarkEndOfStream();
+                            self.Fail(PipelineStatus::PipelineErrorDecode);
+                            return;
                         }
                         VideoReadResult::Error(status) => {
                             self.Fail(status);

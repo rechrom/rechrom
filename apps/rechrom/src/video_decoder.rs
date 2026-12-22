@@ -352,7 +352,13 @@ mod platform {
     struct ComPtr<V>(*mut c_void, std::marker::PhantomData<V>);
     impl<V> ComPtr<V> {
         fn new(pointer: *mut c_void) -> Option<Self> {
-            (!pointer.is_null()).then_some(Self(pointer, std::marker::PhantomData))
+            // Not `then_some(Self(..))`: that builds the value eagerly and, for a
+            // null pointer, drops it, releasing through a null vtable.
+            if pointer.is_null() {
+                None
+            } else {
+                Some(Self(pointer, std::marker::PhantomData))
+            }
         }
         unsafe fn vtbl(&self) -> &V {
             &**(self.0 as *mut *const V)
@@ -826,29 +832,40 @@ mod platform {
                 }
             };
             let required = pitch * (plane_rows + chroma_rows);
-            let frame = (length == 0 && locked_2d || length >= required).then(|| {
+            // Every read stays inside the locked planes: a picture that does
+            // not fit its buffer is dropped, never read past.
+            let copy = || -> Option<(Vec<u8>, Vec<u8>, usize, usize, usize)> {
+                if !(length >= required || (length == 0 && locked_2d)) || pitch == 0 {
+                    return None;
+                }
                 let width = output.visible_width as usize;
                 let height = output.visible_height as usize;
                 let x = output.visible_x as usize;
                 let y = output.visible_y as usize;
+                if width == 0 || height == 0 || x + width > pitch || y + height > plane_rows {
+                    return None;
+                }
                 let y_plane = std::slice::from_raw_parts(data, pitch * plane_rows);
                 let uv_plane = std::slice::from_raw_parts(data.add(pitch * plane_rows), pitch * chroma_rows);
                 let mut y_out = vec![0u8; width * height];
                 for row in 0..height {
                     let start = (y + row) * pitch + x;
-                    y_out[row * width..(row + 1) * width].copy_from_slice(&y_plane[start..start + width]);
+                    y_out[row * width..(row + 1) * width].copy_from_slice(y_plane.get(start..start + width)?);
                 }
                 let chroma_width = width.div_ceil(2) * 2;
                 let chroma_height = height.div_ceil(2);
                 let mut uv_out = vec![128u8; chroma_width * chroma_height];
+                let available = chroma_width.min(pitch - x);
                 for row in 0..chroma_height {
                     let start = (y / 2 + row) * pitch + x;
-                    let available = chroma_width.min(pitch.saturating_sub(x));
-                    uv_out[row * chroma_width..row * chroma_width + available]
-                        .copy_from_slice(&uv_plane[start..start + available]);
+                    let Some(source) = uv_plane.get(start..start + available) else {
+                        break;
+                    };
+                    uv_out[row * chroma_width..row * chroma_width + available].copy_from_slice(source);
                 }
-                (y_out, uv_out, width, height, chroma_width)
-            });
+                Some((y_out, uv_out, width, height, chroma_width))
+            };
+            let frame = copy();
             match &two_d {
                 Some(buffer) if locked_2d => {
                     (buffer.vtbl().unlock_2d)(buffer.0);

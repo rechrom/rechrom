@@ -135,6 +135,12 @@ impl Dav1dVideoDecoder {
             2
         };
         settings.n_threads = wanted.min(processors).max(1) as i32;
+        // One frame in flight: each temporal unit's picture comes out of
+        // the send that decoded it (the pipeline stamps it with that
+        // packet's time), and dav1d_get_picture never waits on frame
+        // threads that have not finished (dav1d_video_decoder.cc sets the
+        // same for low-delay streams).
+        settings.max_frame_delay = 1;
         let mut context: Option<Dav1dContext> = None;
         // SAFETY: valid settings and output slot.
         let result = unsafe { dav1d_open(Some(NonNull::from(&mut context)), Some(NonNull::from(&mut settings))).0 };
@@ -157,16 +163,24 @@ impl Dav1dVideoDecoder {
         };
         let context = self.context;
         for _ in 0..MAX_ITERATIONS {
+            let mut sent = false;
             if data.HasData() {
                 // SAFETY: live context and data.
                 let result = unsafe { dav1d_send_data(context, NonNull::new(&mut data.0 as *mut Dav1dData)).0 };
                 if result < 0 && result != DAV1D_EAGAIN {
                     return Err(VideoDecodeError::Failed(format!("dav1d_send_data returned {result}")));
                 }
+                sent = result == 0;
             }
             match self.GetPicture()? {
                 Some(frame) => frames.push(frame),
-                None if data.HasData() => continue,
+                None if data.HasData() => {
+                    // Neither accepted nor output: the decoder's threads
+                    // are still working on the frame in flight.
+                    if !sent {
+                        std::thread::sleep(std::time::Duration::from_millis(1));
+                    }
+                }
                 None => return Ok(()),
             }
         }

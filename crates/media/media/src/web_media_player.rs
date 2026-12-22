@@ -695,7 +695,8 @@ fn PipelineErrorToNetworkState(status: PipelineStatus) -> NetworkState {
         PipelineStatus::PipelineErrorDecode => NetworkState::DecodeError,
         PipelineStatus::DemuxerErrorCouldNotOpen
         | PipelineStatus::DemuxerErrorNoSupportedStreams
-        | PipelineStatus::DecoderErrorNotSupported => NetworkState::FormatError,
+        | PipelineStatus::DecoderErrorNotSupported
+        | PipelineStatus::VideoDecoderErrorNotSupported => NetworkState::FormatError,
     }
 }
 
@@ -708,6 +709,9 @@ fn ErrorMessage(status: PipelineStatus) -> &'static str {
             "DEMUXER_ERROR_NO_SUPPORTED_STREAMS: FFmpegDemuxer: no supported streams"
         }
         PipelineStatus::DecoderErrorNotSupported => "DECODER_ERROR_NOT_SUPPORTED: audio decoder initialization failed",
+        PipelineStatus::VideoDecoderErrorNotSupported => {
+            "DECODER_ERROR_NOT_SUPPORTED: video decoder initialization failed"
+        }
         PipelineStatus::PipelineErrorNetwork => "PIPELINE_ERROR_NETWORK: network error",
         PipelineStatus::PipelineErrorDecode => "PIPELINE_ERROR_DECODE: audio decode error",
     }

@@ -267,6 +267,41 @@ pub struct VideoFrameResource {
 }
 
 impl VideoFrameResource {
+    /// PaintCanvasVideoRenderer::ConvertVideoFrameToRGBPixels
+    /// (media/renderers/paint_canvas_video_renderer.cc) for a CPU NV12
+    /// frame: libyuv's NV12ToABGR with the frame's limited-range matrix
+    /// (kYuvI601Constants for SMPTE 170M, kYuvH709Constants for BT.709),
+    /// each chroma sample covering its 2x2 luma block. Returns opaque,
+    /// unpremultiplied RGBA rows of `width * 4` bytes; None for an invalid
+    /// frame.
+    pub fn ConvertToRGBA(&self) -> Option<Vec<u8>> {
+        if !self.Validate() {
+            return None;
+        }
+        let (red_v, green_u, green_v, blue_u) = match self.color_space.matrix {
+            VideoColorMatrix::Smpte170M => (1.596_f32, 0.391_f32, 0.813_f32, 2.018_f32),
+            VideoColorMatrix::Bt709 => (1.793_f32, 0.213_f32, 0.533_f32, 2.112_f32),
+        };
+        let width = self.width as usize;
+        let height = self.height as usize;
+        let mut rgba = vec![255u8; width * height * 4];
+        let clamp = |value: f32| value.round().clamp(0.0, 255.0) as u8;
+        for row in 0..height {
+            let luma = &self.y_plane[row * self.y_stride..row * self.y_stride + width];
+            let chroma = &self.uv_plane[(row / 2) * self.uv_stride..];
+            let out = &mut rgba[row * width * 4..(row + 1) * width * 4];
+            for column in 0..width {
+                let y = (f32::from(luma[column]) - 16.0) * 1.164;
+                let u = f32::from(chroma[(column / 2) * 2]) - 128.0;
+                let v = f32::from(chroma[(column / 2) * 2 + 1]) - 128.0;
+                out[column * 4] = clamp(y + red_v * v);
+                out[column * 4 + 1] = clamp(y - green_u * u - green_v * v);
+                out[column * 4 + 2] = clamp(y + blue_u * u);
+            }
+        }
+        Some(rgba)
+    }
+
     pub fn Validate(&self) -> bool {
         let y_rows = self.height as usize;
         let uv_rows = y_rows.div_ceil(2);

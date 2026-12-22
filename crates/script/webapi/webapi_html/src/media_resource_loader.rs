@@ -37,10 +37,15 @@ pub(crate) struct MediaResourceLoader {
     whole: Option<Box<dyn XMLHttpRequestOperation>>,
     /// The first byte the running load asked for.
     offset: u64,
+    /// The element's CORS mode (its crossorigin attribute): None for no
+    /// CORS, Some(true) for use-credentials.
+    cors: Option<bool>,
+    /// MultiBufferDataSource::IsCorsCrossOrigin of the responses so far.
+    would_taint: bool,
 }
 
 impl MediaResourceLoader {
-    pub(crate) fn new(url: String, referrer: String, source: Arc<MultiBufferDataSource>) -> Self {
+    pub(crate) fn new(url: String, referrer: String, source: Arc<MultiBufferDataSource>, cors: Option<bool>) -> Self {
         Self {
             url,
             referrer,
@@ -48,7 +53,45 @@ impl MediaResourceLoader {
             stream: None,
             whole: None,
             offset: 0,
+            cors,
+            would_taint: false,
         }
+    }
+
+    /// WebMediaPlayer::WouldTaintOrigin: a response came from another
+    /// origin without passing a CORS check.
+    pub(crate) fn WouldTaintOrigin(&self) -> bool {
+        self.would_taint
+    }
+
+    // The response's CORS outcome (ResourceMultiBufferDataProvider::
+    // DidReceiveResponse with UrlData's CORS mode): false when the
+    // element asked for CORS and the check failed (the load fails, as
+    // Chromium's CORS-enabled fetch does); otherwise records whether the
+    // response taints.
+    fn CheckAccess(&mut self, final_url: &str, headers: &[(String, String)]) -> bool {
+        let response_url = if final_url.is_empty() { self.url.as_str() } else { final_url };
+        let Ok(response) = url::Url::parse(response_url) else {
+            return true;
+        };
+        // data: and blob: media are the document's own.
+        if matches!(response.scheme(), "data" | "blob") {
+            return true;
+        }
+        let document = url::Url::parse(&self.referrer).ok();
+        let same_origin = document.as_ref().is_some_and(|document| document.origin() == response.origin());
+        if same_origin {
+            return true;
+        }
+        let Some(credentials) = self.cors else {
+            self.would_taint = true;
+            return true;
+        };
+        let document_origin = document.map(|document| document.origin().ascii_serialization()).unwrap_or_default();
+        let allowed = Header(headers, "access-control-allow-origin").is_some_and(|value| {
+            (value == "*" && !credentials) || value == document_origin
+        });
+        allowed
     }
 
     /// ResourceMultiBufferDataProvider::Start for `offset`.
@@ -56,12 +99,23 @@ impl MediaResourceLoader {
         self.stream = None;
         self.whole = None;
         self.offset = offset;
+        let mut headers = vec![("Range".to_owned(), format!("bytes={offset}-"))];
+        // A CORS request names its origin (the server's Access-Control-
+        // Allow-Origin answers it).
+        if self.cors.is_some() {
+            if let Ok(document) = url::Url::parse(&self.referrer) {
+                let origin = document.origin();
+                if origin.is_tuple() {
+                    headers.push(("Origin".to_owned(), origin.ascii_serialization()));
+                }
+            }
+        }
         let request = XMLHttpRequestData {
             method: "GET".into(),
             url: self.url.clone(),
             referrer: self.referrer.clone(),
             body: Vec::new(),
-            headers: vec![("Range".to_owned(), format!("bytes={offset}-"))],
+            headers,
         };
         match (host.start_stream)(&request) {
             Ok(mut stream) => {
@@ -110,6 +164,11 @@ impl MediaResourceLoader {
                         self.source.DidFail();
                         break;
                     }
+                    if !self.CheckAccess(&final_url, &headers) {
+                        self.stream = None;
+                        self.source.DidFail();
+                        break;
+                    }
                     let (offset, total, range_supported) = ResponseRange(status, self.offset, &headers);
                     self.source
                         .DidReceiveResponse(offset, total, range_supported, Some(final_url).filter(|url| !url.is_empty()));
@@ -133,7 +192,10 @@ impl MediaResourceLoader {
             match operation.Poll() {
                 Ok(Some(response)) => {
                     self.whole = None;
-                    if response.status == 0 || (200..300).contains(&response.status) {
+                    let headers = response.headers.clone();
+                    if (response.status == 0 || (200..300).contains(&response.status))
+                        && self.CheckAccess(&response.final_url, &headers)
+                    {
                         let total = response.body.len() as u64;
                         self.source.DidReceiveResponse(0, Some(total), false, Some(response.final_url).filter(|url| !url.is_empty()));
                         self.source.DidReceiveData(&response.body);

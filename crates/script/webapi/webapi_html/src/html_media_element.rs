@@ -122,6 +122,7 @@ struct MediaPlayerLayout {
     natural_size: Cell<(u32, u32)>,
     has_available_video_frame: Cell<bool>,
     has_compositor_layer: Cell<bool>,
+    would_taint_origin: Cell<bool>,
 }
 
 impl dom::persistent_document::DOMMediaPlayerLayoutSource for MediaPlayerLayout {
@@ -131,9 +132,7 @@ impl dom::persistent_document::DOMMediaPlayerLayoutSource for MediaPlayerLayout 
             natural_size: gfx::Size::new(width as i32, height as i32),
             has_available_video_frame: self.has_available_video_frame.get(),
             has_compositor_layer: self.has_compositor_layer.get(),
-            // Deviation: cross-origin video is not tainted yet
-            // (WebMediaPlayer::WouldTaintOrigin).
-            would_taint_origin: false,
+            would_taint_origin: self.would_taint_origin.get(),
         }
     }
 }
@@ -383,6 +382,8 @@ impl MediaElement {
             return;
         }
         *self.state.player_layout.borrow_mut() = None;
+        *self.state.current_video_frame.borrow_mut() = None;
+        self.state.video_would_taint_origin.set(false);
         self.LayoutFactsChanged(cx);
         self.PresentToPage(cx, None);
     }
@@ -871,7 +872,13 @@ impl MediaElement {
             .Document()
             .and_then(|document| document.try_borrow().ok().map(|owner| owner.GetDocument().DocumentURL().to_owned()))
             .unwrap_or_default();
-        self.loader = Some(MediaResourceLoader::new(request_url.to_string(), referrer, source));
+        // The element's CORS settings attribute (HTMLMediaElement::
+        // CorsMode): no attribute fetches without CORS (the frame may then
+        // taint), use-credentials sends credentials.
+        let cors = self
+            .Attribute(cx, "crossorigin")
+            .map(|mode| mode.trim().eq_ignore_ascii_case("use-credentials"));
+        self.loader = Some(MediaResourceLoader::new(request_url.to_string(), referrer, source, cors));
         self.player = Some(player);
         self.player_id = id;
         self.RunClientCalls(cx, calls);
@@ -1754,6 +1761,10 @@ impl MediaElement {
                 // video layer.
                 ClientCall::Repaint => {
                     let frame = self.player.as_mut().and_then(WebMediaPlayerImpl::TakePresentedFrame);
+                    if self.is_video && frame.is_some() {
+                        // The current frame drawImage reads.
+                        *self.state.current_video_frame.borrow_mut() = frame.clone();
+                    }
                     if self.is_video {
                         self.PresentToPage(cx, frame);
                     }
@@ -2266,6 +2277,13 @@ impl WindowMediaElements {
                     return;
                 };
                 loader.Poll(cx.host(), &cx.owner.network_wake);
+                // WebMediaPlayer::WouldTaintOrigin for drawImage and the
+                // LayoutVideo.
+                let taint = loader.WouldTaintOrigin();
+                element.state.video_would_taint_origin.set(taint);
+                if let Some(layout) = &element.layout {
+                    layout.would_taint_origin.set(taint);
+                }
                 let calls = element.player.as_mut().map(WebMediaPlayerImpl::NotifyDownloading).unwrap_or_default();
                 element.RunClientCalls(cx, calls);
             });

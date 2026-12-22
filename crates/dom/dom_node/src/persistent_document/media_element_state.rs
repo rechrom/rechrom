@@ -103,6 +103,14 @@ pub struct HTMLMediaElementState {
     pub user_wants_controls_visible: Cell<Option<bool>>,
     pub previous_progress_time_micros: Cell<Option<i64>>,
     pub video_has_played: Cell<bool>,
+    /// HTMLVideoElement's WebMediaPlayer current frame (VideoFrameCompositor::
+    /// GetCurrentFrame), the frame drawImage / createImageBitmap read
+    /// (HTMLVideoElement::GetSourceImageForCanvas); set by the element's
+    /// player on each Repaint.
+    pub current_video_frame: RefCell<Option<::image_resource::VideoFrameResource>>,
+    /// WebMediaPlayer::WouldTaintOrigin: the resource is cross-origin and was
+    /// not fetched with a passing CORS check.
+    pub video_would_taint_origin: Cell<bool>,
 }
 impl HTMLMediaElementState {
     fn new(parser_muted_attribute: bool, src: bool, poster: bool) -> Self {
@@ -176,6 +184,8 @@ impl HTMLMediaElementState {
             user_wants_controls_visible: Cell::new(None),
             previous_progress_time_micros: Cell::new(None),
             video_has_played: Cell::new(false),
+            current_video_frame: RefCell::new(None),
+            video_would_taint_origin: Cell::new(false),
         }
     }
     pub fn Muted(&self, default_state_enabled: bool, muted_attribute: bool) -> bool {

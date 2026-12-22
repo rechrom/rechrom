@@ -32,6 +32,9 @@ pub enum PipelineStatus {
     DemuxerErrorNoSupportedStreams,
     /// DECODER_ERROR_NOT_SUPPORTED.
     DecoderErrorNotSupported,
+    /// DECODER_ERROR_NOT_SUPPORTED from the video decoder stream (no
+    /// decoder takes the video stream's config).
+    VideoDecoderErrorNotSupported,
     /// PIPELINE_ERROR_NETWORK.
     PipelineErrorNetwork,
     /// PIPELINE_ERROR_DECODE.
