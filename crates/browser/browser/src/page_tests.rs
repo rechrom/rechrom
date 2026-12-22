@@ -502,6 +502,40 @@ fn image_mipmap_sampling_matches_repository_chromium() {
     });
 }
 
+// html_select_element.cc ResetToDefaultSelection picks the first option that
+// is not IsDisabledFormControl(); a select disabled by its fieldset (which
+// makes the option match :disabled) still selects its first option.
+#[test]
+fn disabled_select_still_selects_first_option() {
+    crate::test_thread::run(|| {
+        let root =
+            std::env::temp_dir().join(format!("disabled-select-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join("page.html"),
+            r#"<!doctype html><fieldset disabled><select id=a><option>A</option></select></fieldset>
+            <select id=b disabled><option>B</option></select>
+            <select id=c><option disabled>X</option><option>C</option></select>"#,
+        )
+        .unwrap();
+        let trace = Rc::new(RefCell::new(Vec::new()));
+        let frames = Rc::new(RefCell::new(Vec::new()));
+        let mut page = create_page(&root, &trace, &frames);
+        page.OpenSynchronously("https://page.test/page.html", 16384, 4096)
+            .unwrap();
+        let result = page.Evaluate(r#"
+            var a=document.getElementById('a'),b=document.getElementById('b'),c=document.getElementById('c');
+            if(a.selectedIndex!==0||a.value!=='A')throw Error('fieldset-disabled select '+a.selectedIndex);
+            if(b.selectedIndex!==0||b.value!=='B')throw Error('disabled select '+b.selectedIndex);
+            if(c.selectedIndex!==1||c.value!=='C')throw Error('disabled option skipped '+c.selectedIndex);
+            var d=document.createElement('select');d.disabled=true;d.appendChild(new Option('D'));
+            if(d.selectedIndex!==0)throw Error('inserted option '+d.selectedIndex);
+        "#, "fixture:disabled-select").unwrap();
+        assert!(result.Succeeded(), "{:?}", result.exception);
+        std::fs::remove_dir_all(root).unwrap();
+    });
+}
+
 #[test]
 fn element_scroll_offsets_clamp_and_invalidate_cached_geometry() {
     crate::test_thread::run(|| {

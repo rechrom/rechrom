@@ -9644,7 +9644,10 @@ impl PersistentDocument {
                 }
                 last_selected = Some(option);
             }
-            if first_enabled.is_none() && !self.MatchesDisabledPseudoClass(option) {
+            // Blink tests option.IsDisabledFormControl() here, not the :disabled
+            // selector state that also reads the ancestor select
+            // (html_option_element.cc MatchesDisabledPseudoClass).
+            if first_enabled.is_none() && !self.IsDisabledFormControl(option) {
                 first_enabled = Some(option);
             }
         }
@@ -9821,7 +9824,8 @@ impl PersistentDocument {
                 );
             } else if self.FirstSelectedOption(select).is_none()
                 && self.SelectSize(select) <= 1
-                && !self.MatchesDisabledPseudoClass(option)
+                // html_select_element.cc OptionInserted: !option.IsDisabledFormControl().
+                && !self.IsDisabledFormControl(option)
             {
                 self.ResetSelectToDefaultSelection(select);
             }
