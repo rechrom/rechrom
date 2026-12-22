@@ -145,7 +145,7 @@ pub(crate) fn official_c_truth_conversion_space_scanning_and_buffer_policy_match
         for cp in 0..0x110000 {
             let mut text = [0u8; 32];
             text[0] = b' ';
-            let n = super::super::cutils::unicode_to_utf8(text.as_mut_ptr().add(1), cp) as usize;
+            let n = crate::cutils::unicode_to_utf8(text.as_mut_ptr().add(1), cp) as usize;
             text[n + 1] = b'\t';
             text[n + 2] = b'x';
             num(&mut out, skip_spaces(text.as_ptr().cast()) as u64, 4);
@@ -155,7 +155,7 @@ pub(crate) fn official_c_truth_conversion_space_scanning_and_buffer_policy_match
             num(&mut out, is_digit(c) as u64, 4);
         }
         for trial in 0..64 {
-            let mut db: super::super::cutils_header::DynBuf = core::mem::zeroed();
+            let mut db: crate::cutils_header::DynBuf = core::mem::zeroed();
             js_dbuf_bytecode_init(&mut ctx, &mut db);
             num(&mut out, (db.opaque == rt.cast()) as u64, 4);
             num(
