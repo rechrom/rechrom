@@ -242,6 +242,7 @@ impl WindowJavaScriptBindings {
             self.audio_devices.clone(),
             self.video_decoders.clone(),
             self.present_video_frame.clone(),
+            self.scope.animation.VideoFrameCallbackScheduling(),
             dom,
         );
         let has_posted = {
@@ -258,6 +259,11 @@ impl WindowJavaScriptBindings {
         };
         let source = self.scope.host_tasks.RegisterCrossThreadSource(has_posted, take);
         self.media = Some((media, source, slot));
+    }
+    /// The Window's media elements, once bound (their video frame callbacks
+    /// run in the rendering steps).
+    pub(crate) fn MediaElements(&self) -> Option<Rc<webapi_html::html_media_element::WindowMediaElements>> {
+        self.media.as_ref().map(|(media, _, _)| media.clone())
     }
     /// A new Document reuses the Window: the old Document's media elements
     /// stop (HTMLMediaElement::ContextDestroyed) and the elements serve the

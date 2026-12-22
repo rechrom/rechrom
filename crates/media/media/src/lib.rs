@@ -70,7 +70,7 @@ pub use video_decoder::{
     NullVideoDecoderService, VideoCodec, VideoCodecSupport, VideoDecoderSelection, VideoDecoderService,
     VideoFrameResource,
 };
-pub use video_renderer::VideoPlaybackStatistics;
+pub use video_renderer::{VideoFramePresentationMetadata, VideoPlaybackStatistics};
 pub use web_media_player::{ClientCall, NetworkState, Preload, ReadyState, WebMediaPlayerImpl, WebMediaPlayerParams};
 // The platform audio services a player is created with (the embedder's
 // output devices) and the provider interface a MediaElementAudioSourceNode

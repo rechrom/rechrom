@@ -22,7 +22,7 @@ use crate::notification::{BufferingState, MediaNotificationQueue, PipelineNotifi
 use crate::pipeline::{PipelineCommand, PipelineControl, PipelineParams, StartPipeline, VideoPipelineParams};
 use crate::ranges::Ranges;
 use crate::video_decoder::{VideoDecoderSelection, VideoFrameResource};
-use crate::video_renderer::{VideoFrame, VideoPlaybackStatistics, VideoRendererImpl};
+use crate::video_renderer::{VideoFrame, VideoFramePresentationMetadata, VideoPlaybackStatistics, VideoRendererImpl};
 
 /// WebMediaPlayer::NetworkState.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -609,6 +609,13 @@ impl WebMediaPlayerImpl {
     /// GetCurrentFrame), taken once for the element's video layer.
     pub fn TakePresentedFrame(&mut self) -> Option<VideoFrameResource> {
         self.presented_frame.take().map(|frame| frame.resource.clone())
+    }
+
+    /// WebMediaPlayerImpl::GetVideoFramePresentationMetadata
+    /// (web_media_player_impl.cc): the last presented frame's facts for
+    /// requestVideoFrameCallback; None without a presented frame.
+    pub fn GetVideoFramePresentationMetadata(&self) -> Option<VideoFramePresentationMetadata> {
+        self.video_renderer.as_ref()?.PresentationMetadata()
     }
 
     /// WebMediaPlayerImpl::GetPipelineStatistics' video counts
