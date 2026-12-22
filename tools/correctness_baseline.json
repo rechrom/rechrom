@@ -32,7 +32,7 @@
     "stackoverflow": "interaction-diff",
     "stripe": "interaction-diff",
     "todomvc": "pass",
-    "usa-gov": "pixel-diff",
+    "usa-gov": "layout-diff",
     "vimeo": "interaction-diff",
     "w3c": "layout-diff",
     "weather-gov": "pixel-diff",
