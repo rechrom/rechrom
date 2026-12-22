@@ -719,6 +719,8 @@ pub(crate) unsafe fn js_host_error_creation(
         js_host_pending_location(rt).or_else(|| js_host_current_location(ctx))
     } else { js_host_current_location(ctx) };
     if let Some(location) = location {
+        // free_object removes the entry only for flagged objects.
+        (*JS_VALUE_GET_PTR(value).cast::<JSObject>()).set_has_host_creation(1);
         with_exception_diagnostics(rt, |state| {
             state.creations.insert(key, location.clone());
             if !filename.is_null() {

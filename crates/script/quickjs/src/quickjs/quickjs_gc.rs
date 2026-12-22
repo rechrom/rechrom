@@ -324,7 +324,12 @@ pub(crate) unsafe fn free_function_bytecode(rt: *mut JSRuntime, b: *mut JSFuncti
     }
 }
 pub(crate) unsafe fn free_object(rt: *mut JSRuntime, p: *mut JSObject) {
-    js_host_free_object_diagnostics(rt, p);
+    // Only objects that received a creation entry pay the sidecar lookup
+    // (thread-local cache, Mutex and map removal); every other free skips it.
+    if (*p).has_host_creation() != 0 {
+        (*p).set_has_host_creation(0);
+        js_host_free_object_diagnostics(rt, p);
+    }
     (*p).set_free_mark(1);
     let sh = (*p).shape;
     let pr = get_shape_prop(sh);

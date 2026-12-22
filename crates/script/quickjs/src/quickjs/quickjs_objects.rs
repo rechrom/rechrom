@@ -111,6 +111,9 @@ impl JSObject {
     object_flag!(has_immutable_prototype, set_has_immutable_prototype, 0, 6);
     object_flag!(tmp_mark, set_tmp_mark, 0, 7);
     object_flag!(is_HTMLDDA, set_is_HTMLDDA, 1, 0);
+    // Embedder-only: the exception-metadata sidecar holds a creation entry
+    // for this object (js_host_error_creation), so free_object must drop it.
+    object_flag!(has_host_creation, set_has_host_creation, 1, 1);
 }
 #[repr(C)]
 pub(crate) struct JSMapRecord {
