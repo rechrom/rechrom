@@ -8,7 +8,7 @@ use crate::css_selector::{
 };
 use crate::selector_checker::CSSAttributeValueCaseSensitiveNonHTMLEnabled;
 use crate::selector_document::{AttributeMatches, SelectorDocument};
-use foundation::AtomicString;
+use foundation::{g_star_atom, AtomicString};
 use layout_style::style::computed_style_constants::PseudoId;
 
 pub struct EasySelectorChecker;
@@ -74,7 +74,7 @@ impl EasySelectorChecker {
     ) -> bool {
         let actual = b.ElementTagQName(element);
         if actual.NamespaceURI() != name.NamespaceURI()
-            && *name.NamespaceURI() != AtomicString::from_str("*")
+            && *name.NamespaceURI() != *g_star_atom
         {
             return false;
         }
@@ -107,7 +107,7 @@ impl EasySelectorChecker {
             ),
             kUniversalTag => {
                 b.ElementNamespaceURI(element) == *selector.TagQName().NamespaceURI()
-                    || *selector.TagQName().NamespaceURI() == AtomicString::from_str("*")
+                    || *selector.TagQName().NamespaceURI() == *g_star_atom
             }
             kClass => {
                 b.CouldHaveClass(element, &selector.Value())

@@ -247,6 +247,13 @@ pub struct ContainerQueryResult {
     pub unit_flags: u32,
 }
 
+/// The per-node ComputedStyle and custom-property maps of a style recalc,
+/// keyed by dom arena index. Blink reads both from the Element itself; these
+/// side tables hash the index WTF-style (foundation::TrustedIdentityHashMap),
+/// not with SipHash, because recalc inserts and probes them per element.
+pub type NodeComputedStyleMap = foundation::TrustedIdentityHashMap<usize, ComputedStyleHandle>;
+pub type NodeCustomPropertiesMap = foundation::TrustedIdentityHashMap<usize, Rc<CustomProperties>>;
+
 /// Blink ContainerQueryEvaluator (container_query_evaluator.h:32-298): its static
 /// FindContainer selection and Eval over the document-owned container state.
 /// Immutable inputs needed by Blink's container selection/evaluation.
@@ -257,9 +264,9 @@ pub struct ContainerQueryEvaluator<'a> {
     pub media: &'a MediaValuesCachedData,
     pub states: &'a HashMap<usize, ContainerState>,
     pub snapped_dependencies: Option<&'a std::cell::RefCell<std::collections::HashSet<usize>>>,
-    pub stored_custom: &'a HashMap<usize, Rc<CustomProperties>>,
-    pub current_styles: Option<&'a HashMap<usize, ComputedStyleHandle>>,
-    pub current_custom: Option<&'a HashMap<usize, Rc<CustomProperties>>>,
+    pub stored_custom: &'a NodeCustomPropertiesMap,
+    pub current_styles: Option<&'a NodeComputedStyleMap>,
+    pub current_custom: Option<&'a NodeCustomPropertiesMap>,
     pub environment: Option<&'a dyn EnvironmentVariableResolver>,
     pub registered: Option<&'a PropertyRegistry>,
 }
@@ -563,7 +570,7 @@ mod tests {
         let subject = node_with_id(document, "subject");
         let query = width_query();
         let selector = ContainerSelector::FromQuery(&query);
-        let mut styles = HashMap::new();
+        let mut styles = NodeComputedStyleMap::default();
         styles.insert(container, size_container_style());
         let mut root = container;
         while let Some(parent) = document.Node(root).Parent() {
@@ -585,7 +592,7 @@ mod tests {
         );
         state.width = width;
         let states = HashMap::from([(container, state)]);
-        let custom = HashMap::new();
+        let custom = NodeCustomPropertiesMap::default();
         let media = MediaValuesCachedData {
             media_type: String::from("screen"),
             viewport_width: 800.0,
@@ -666,7 +673,7 @@ mod tests {
         document.AppendChild(slot, fallback);
         document.AppendChild(shadow, shadow_child);
 
-        let mut styles = HashMap::from([
+        let mut styles = NodeComputedStyleMap::from_iter([
             (container, size_container_style()),
             (host, size_container_style()),
         ]);
@@ -689,7 +696,7 @@ mod tests {
                 unsafe { &*styles[&container].Get() }.GetWritingDirection(),
             ),
         )]);
-        let custom = HashMap::new();
+        let custom = NodeCustomPropertiesMap::default();
         let media = MediaValuesCachedData::default();
         let runtime = ContainerQueryEvaluator {
             document,

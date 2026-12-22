@@ -334,7 +334,7 @@ impl DocumentStyleEngine {
         let mut changed_style_nodes = HashSet::with_capacity(dirty.len());
         let mut pending_reattach = HashSet::new();
         let mut cleared = Vec::new();
-        let mut computed_style = HashMap::<usize, Persistent<ComputedStyle>>::new();
+        let mut computed_style = NodeComputedStyleMap::default();
         let mut stack = vec![(
             document.Root(),
             None,
@@ -376,12 +376,14 @@ impl DocumentStyleEngine {
         let mut resolve_ensured = 0usize;
         let mut impact = StyleUpdateImpact::default();
         let mut pending_matches = HashMap::new();
-        let mut pending_custom_properties = HashMap::new();
+        let mut pending_custom_properties = NodeCustomPropertiesMap::default();
         let mut retained_suppressed = HashSet::new();
         let mut pending_container_dependencies = Vec::new();
-        let mut custom_properties = HashMap::<usize, Rc<CustomProperties>>::new();
+        let mut custom_properties = NodeCustomPropertiesMap::default();
+        // Keyed by the (old, new) parent custom-property root identities; WTF-style
+        // pointer hashing, not SipHash.
         let mut custom_property_change_cache =
-            HashMap::<(usize, usize), Rc<HashSet<std::string::String>>>::new();
+            TrustedIdentityHashMap::<(usize, usize), Rc<HashSet<std::string::String>>>::default();
         // StyleResolverState::RootElementStyle (style_resolver_state.cc:
         // 198-206, 219-223): `rem` resolves against the document element's
         // font, never against another parentless style root (inactive slot

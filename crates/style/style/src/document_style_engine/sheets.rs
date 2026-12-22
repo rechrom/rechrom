@@ -224,7 +224,7 @@ pub(super) fn ChangedRuleSetSheetIdentities(
     old: &[(Rc<CSSStyleSheet>, CascadeOrigin)],
     new: &[(Rc<CSSStyleSheet>, CascadeOrigin)],
     old_rules: &[Option<RetainedRuleSet>],
-    current_rules: &HashMap<(u64, u64), RetainedRuleSet>,
+    current_rules: &TrustedIdentityHashMap<(u64, u64), RetainedRuleSet>,
 ) -> Option<HashSet<(u64, u64)>> {
     use crate::active_style_sheets::{ActiveStyleSheet, ChangedRuleSets, CompareActiveStyleSheets};
     // Layer reordering retains the existing full invalidation boundary.

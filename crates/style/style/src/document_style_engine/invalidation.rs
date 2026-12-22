@@ -489,7 +489,7 @@ pub(super) fn InvalidateChangedTreeScopes(
 // this batch, as mutation-time PendingInvalidations do in Blink. None when a
 // sheet has no retained RuleSet.
 pub(super) fn AttributeInvalidationRuleSets(
-    rule_sets: &HashMap<(u64, u64), RetainedRuleSet>,
+    rule_sets: &TrustedIdentityHashMap<(u64, u64), RetainedRuleSet>,
     active_sheets: &[(Rc<CSSStyleSheet>, CascadeOrigin)],
     old_rule_sets: Option<&[Option<RetainedRuleSet>]>,
 ) -> Option<Vec<RetainedRuleSet>> {
@@ -665,9 +665,9 @@ pub(super) fn ContainerConditionsMatch(
     conditions: &[cssom::CSSContainerQuerySet],
     states: &HashMap<usize, ContainerState>,
     registered: Option<&crate::property_registry::PropertyRegistry>,
-    stored_custom: &HashMap<usize, Rc<CustomProperties>>,
-    computed_style: Option<&HashMap<usize, Persistent<ComputedStyle>>>,
-    current_custom: Option<&HashMap<usize, Rc<CustomProperties>>>,
+    stored_custom: &NodeCustomPropertiesMap,
+    computed_style: Option<&NodeComputedStyleMap>,
+    current_custom: Option<&NodeCustomPropertiesMap>,
     environment_variables: Option<&dyn EnvironmentVariableResolver>,
     diagnostics: &mut Vec<DocumentStyleError>,
 ) -> bool {
@@ -1506,8 +1506,8 @@ impl DocumentStyleEngine {
         index: usize,
         media: &MediaValuesCachedData,
         sheets: &[(&CSSStyleSheet, CascadeOrigin)],
-        computed_style: Option<&HashMap<usize, Persistent<ComputedStyle>>>,
-        custom: Option<&HashMap<usize, Rc<CustomProperties>>>,
+        computed_style: Option<&NodeComputedStyleMap>,
+        custom: Option<&NodeCustomPropertiesMap>,
         environment_variables: Option<&dyn EnvironmentVariableResolver>,
     ) -> Vec<(
         crate::resolver::style_resolver::MatchedRuleIdentity,

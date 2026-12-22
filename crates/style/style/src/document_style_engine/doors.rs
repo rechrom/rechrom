@@ -258,12 +258,12 @@ impl DocumentStyleEngine {
             diagnostics: vec![],
             active_sheets: Default::default(),
             active_sheet_scopes: Default::default(),
-            typed_sheets: HashMap::new(),
+            typed_sheets: Default::default(),
             inline_sheet_contents: HashMap::new(),
             shared_rule_sets: HashMap::new(),
             typed_sheet_source_parses: 0,
-            translated_rule_sets: HashMap::new(),
-            translated_forced_media_rule_sets: HashMap::new(),
+            translated_rule_sets: Default::default(),
+            translated_forced_media_rule_sets: Default::default(),
             matched_properties_cache: Default::default(),
             declarations,
             vtt_style_sheets: Default::default(),
@@ -276,6 +276,7 @@ impl DocumentStyleEngine {
             retained_resolver_batch: None,
             retained_resolver_rule_sets: None,
             rule_set_input_preparations: Default::default(),
+            collect_rules_origin_inputs: Default::default(),
             empty_user_agent_rules: Rc::new(crate::rule_set::RuleSet::new()),
             viewport_dependent_elements: HashSet::new(),
             container_dependent_elements: HashSet::new(),
@@ -285,8 +286,8 @@ impl DocumentStyleEngine {
             environment: None,
             global_style_inputs: None,
             initial_style: None,
-            matches: HashMap::new(),
-            custom_properties: HashMap::new(),
+            matches: Default::default(),
+            custom_properties: Default::default(),
             sheet_dependencies: vec![],
             shared_selector_dependencies: HashMap::new(),
             style_selectors: HashMap::new(),
@@ -330,6 +331,7 @@ impl DocumentStyleEngine {
         self.translated_rule_sets = Default::default();
         self.translated_forced_media_rule_sets = Default::default();
         self.shared_rule_sets = Default::default();
+        self.collect_rules_origin_inputs = Default::default();
         self.vtt_style_sheets.Dispose();
         self.vtt_style_sheets = Default::default();
         // CSSGlobalRuleSet::Dispose and the scoped-resolver feature owners.

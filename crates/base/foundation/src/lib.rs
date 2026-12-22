@@ -88,7 +88,9 @@ pub mod string_view;
 pub mod text_position;
 pub mod transform_operation_type;
 pub mod unique_object_id;
-pub use atomic_string::{g_empty_atom, g_null_atom, AtomicString, AtomicStringHashTraits};
+pub use atomic_string::{
+    g_empty_atom, g_null_atom, g_star_atom, AtomicString, AtomicStringHashTraits,
+};
 pub use blink_geometry::geometry::transform_state::{TransformAccumulation, TransformState};
 pub use blink_string::BlinkString;
 pub use color::{Color, ColorSpace, HueInterpolationMethod, RGBA32};
@@ -120,7 +122,10 @@ pub use heap_hash_containers::{
     WeakHeapHashMap,
 };
 pub use heap_vector::{BasicHeapVector, GCedHeapVector, HeapVector};
-pub use identity_hash::{TrustedIdentityHashMap, TrustedIdentityHashSet, TrustedIdentityHasher};
+pub use identity_hash::{
+    TrustedIdentityBuildHasher, TrustedIdentityHashMap, TrustedIdentityHashSet,
+    TrustedIdentityHasher,
+};
 pub use image_animation_enum::ImageAnimationEnum;
 pub use infinite_int_rect::InfiniteIntRect;
 pub use layout_boundary_geometry::{

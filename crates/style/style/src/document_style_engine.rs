@@ -49,7 +49,8 @@ use dom::{
     style_state::{StyleChange, StyleUpdateImpact, StyleUpdateStats},
     Document, UserInteractionState, DOM,
 };
-use foundation::{AtomicString, DisplayAdjustmentContext, Persistent};
+use foundation::{AtomicString, DisplayAdjustmentContext, Persistent, TrustedIdentityHashMap};
+use crate::container_query_evaluator::{NodeComputedStyleMap, NodeCustomPropertiesMap};
 use style_values::{CSSPropertyID, EDisplay, EOverflow, EOverflowWrap, EScrollbarWidth, EUserModify, EUserSelect};
 use layout_style::css::white_space::EWhiteSpace;
 use layout_style::style::{
@@ -233,7 +234,11 @@ pub struct DocumentStyleEngine {
     // construction. CSSOM carries a type-erased transfer owner so this engine
     // can retain the translated typed sheet without exposing it across the
     // package boundary or reparsing its source projection.
-    typed_sheets: HashMap<(u64, u64), Rc<crate::parsed_style_sheet::ParsedStyleSheet>>,
+    // Keyed by (CSSStyleSheet identity, revision): engine-internal integer keys,
+    // hashed WTF-style (foundation::TrustedIdentityHashMap) rather than with
+    // SipHash; the generated-pseudo collector looks these up per sheet.
+    typed_sheets:
+        TrustedIdentityHashMap<(u64, u64), Rc<crate::parsed_style_sheet::ParsedStyleSheet>>,
     // cpp: StyleEngine::FindStyleSheetContents/CreateSheet. Inline sheets in
     // different shadow roots share immutable parsed contents, not CSSOM owners.
     inline_sheet_contents:
@@ -247,9 +252,9 @@ pub struct DocumentStyleEngine {
     >,
     typed_sheet_source_parses: usize,
     translated_rule_sets:
-        HashMap<(u64, u64), Rc<crate::rule_set::RuleSet>>,
+        TrustedIdentityHashMap<(u64, u64), Rc<crate::rule_set::RuleSet>>,
     translated_forced_media_rule_sets:
-        HashMap<(u64, u64), Rc<crate::rule_set::RuleSet>>,
+        TrustedIdentityHashMap<(u64, u64), Rc<crate::rule_set::RuleSet>>,
     matched_properties_cache:
         crate::resolver::style_resolver::SharedMatchedPropertiesCache,
     declarations: Rc<crate::resolver::style_resolver::StyleResolverDeclarationCache>,
@@ -288,6 +293,11 @@ pub struct DocumentStyleEngine {
     // at a time. Cleared with the collections above on every synchronization.
     rule_set_input_preparations:
         style_resolve::element_rule_collector::RuleSetInputPreparationCache,
+    // cpp: ElementRuleCollector / MatchResult keep their working vectors as
+    // reused members (with inline capacity) across the elements of a recalc.
+    // CollectRules' per-origin RuleSet inputs (UA, user, author), emptied
+    // between requests so they keep capacity but no RuleSet reference.
+    collect_rules_origin_inputs: [Vec<style_resolve::element_rule_collector::RuleSetInput>; 3],
     empty_user_agent_rules: RetainedRuleSet,
     // Blink discovers viewport-unit users by walking the live element tree
     // when the viewport dirty flags are consumed. Keep the equivalent exact
@@ -312,8 +322,8 @@ pub struct DocumentStyleEngine {
         style_builder::ColorSchemeSettings,
         Persistent<ComputedStyle>,
     )>,
-    matches: HashMap<usize, RetainedRuleSignature>,
-    custom_properties: HashMap<usize, Rc<CustomProperties>>,
+    matches: TrustedIdentityHashMap<usize, RetainedRuleSignature>,
+    custom_properties: crate::container_query_evaluator::NodeCustomPropertiesMap,
     sheet_dependencies: Vec<SelectorDependencies>,
     // RuleFeatureSet-style metadata belongs to immutable parsed contents, not
     // its position or CSSOM attachment. Weak ownership follows the text cache.

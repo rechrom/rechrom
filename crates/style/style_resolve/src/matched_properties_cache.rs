@@ -36,11 +36,10 @@ use super::match_result::{
     MixinParameterBindings,
 };
 use super::style_resolver_state::ComputedStyleHandle;
-use foundation::HashInts;
+use foundation::{HashInts, TrustedIdentityHashMap};
 use layout_style::style::computed_style::{ComputedStyle, ComputedStyleBuilder};
 use layout_style::style::computed_style_constants::PseudoId;
 use layout_style::style::computed_style_initial_values::ComputedStyleInitialValues;
-use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 // cpp: matched_properties_cache.h:52-57
 pub struct CachedMatchedPropertiesKey {
@@ -247,7 +246,10 @@ fn style(handle: &ComputedStyleHandle) -> &ComputedStyle {
 }
 // cpp: matched_properties_cache.h:119-201
 pub struct MatchedPropertiesCache<E, D = ()> {
-    cache_: HashMap<u32, CachedMatchedProperties<E, D>>,
+    // cpp: matched_properties_cache.h HashMap<unsigned, ..., AlreadyHashedTraits>:
+    // the key is already the MatchedProperties hash, so it is not rehashed with
+    // SipHash.
+    cache_: TrustedIdentityHashMap<u32, CachedMatchedProperties<E, D>>,
     cache_entries_: u32,
     clock_: u32,
 }
@@ -260,7 +262,7 @@ impl<E: Eq, D: Clone + Default> MatchedPropertiesCache<E, D> {
     // cpp: matched_properties_cache.cc:86
     pub fn new() -> Self {
         Self {
-            cache_: HashMap::new(),
+            cache_: Default::default(),
             cache_entries_: 0,
             clock_: 0,
         }

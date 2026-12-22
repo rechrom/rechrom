@@ -377,6 +377,11 @@ pub static g_null_atom: LazyLock<AtomicString> = LazyLock::new(AtomicString::def
 #[allow(non_upper_case_globals)]
 pub static g_empty_atom: LazyLock<AtomicString> =
     LazyLock::new(|| AtomicString(Arc::clone(&EMPTY_ATOM)));
+// cpp: wtf/text/atomic_string.h g_star_atom (atomic_string.cc
+// AtomicString::Init). Selector matching compares namespaces and prefixes
+// against it by identity on every check.
+#[allow(non_upper_case_globals)]
+pub static g_star_atom: LazyLock<AtomicString> = LazyLock::new(|| AtomicString::from_str("*"));
 
 // cpp: foundation/blink_base/wtf/text/atomic_string_hash.h:36-57
 pub struct AtomicStringHashTraits;

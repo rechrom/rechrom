@@ -43,7 +43,7 @@ use dom::persistent_document::{
 };
 use dom::user_interaction_state::UserInteractionState;
 use dom::Document;
-use foundation::AtomicString;
+use foundation::{AtomicString, TrustedIdentityHashMap};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -120,7 +120,7 @@ struct ElementDataCache {
     // compact DOM boundary keeps UTF-8 strings, so retain their exact atoms in
     // the document-owned selector cache instead of re-entering the global atom
     // table for every RuleData candidate.
-    attribute_atoms: HashMap<String, AtomicString>,
+    attribute_atoms: TrustedIdentityHashMap<String, AtomicString>,
     empty_classes: Rc<[AtomicString]>,
     local_name_atoms: Vec<Option<AtomicString>>,
     id_atoms: Vec<Option<(u64, AtomicString)>>,
@@ -153,8 +153,13 @@ fn NamespaceURI(namespace: DOMNamespace) -> AtomicString {
     }
 }
 
-type ElementFlags = Rc<RefCell<HashMap<usize, Vec<ElementInvalidationFlag>>>>;
-type ContainerFlags = Rc<RefCell<HashMap<usize, Vec<ContainerInvalidationFlag>>>>;
+// Blink keeps these flags on the Element / ContainerNode itself; the side
+// tables are keyed by dom arena index, so they use WTF-style integer hashing
+// (foundation::TrustedIdentityHashMap) rather than SipHash.
+type ElementFlags = Rc<RefCell<TrustedIdentityHashMap<usize, Vec<ElementInvalidationFlag>>>>;
+type ContainerFlags = Rc<RefCell<TrustedIdentityHashMap<usize, Vec<ContainerInvalidationFlag>>>>;
+type SubjectFlags = Rc<RefCell<TrustedIdentityHashMap<usize, MatchFlags>>>;
+type SiblingHasFlags = Rc<RefCell<TrustedIdentityHashMap<usize, u8>>>;
 
 /// One live dom Document as the selector code reaches it through
 /// `Element::GetDocument()`, bound for one lifecycle pass.
@@ -171,8 +176,8 @@ pub struct SelectorDocument<'d> {
     // cpp: Document::in_pseudo_has_checking_ via CheckPseudoHasCacheScope.
     has_depth: Cell<u32>,
     element_flags: ElementFlags,
-    subject_flags: Rc<RefCell<HashMap<usize, MatchFlags>>>,
-    sibling_has_flags: Rc<RefCell<HashMap<usize, u8>>>,
+    subject_flags: SubjectFlags,
+    sibling_has_flags: SiblingHasFlags,
     container_flags: ContainerFlags,
     logical_pseudo_enabled: Cell<bool>,
 }
@@ -1601,7 +1606,7 @@ impl<'d> SelectorDocument<'d> {
                             && self.IsInHTMLDocument(&index)
                             && local.EqualsUtf8IgnoringAsciiCase(&name.LocalName().Utf8()));
                     local_matches
-                        && (name.NamespaceURI() == &AtomicString::from_str("*")
+                        && (name.NamespaceURI() == &*foundation::g_star_atom
                             || name.NamespaceURI() == &self.ElementNamespaceURI(&index))
                 }
                 _ => true,
@@ -1689,8 +1694,8 @@ impl<'d> SelectorDocument<'d> {
 pub struct SelectorDocumentState {
     container_flags: ContainerFlags,
     element_flags: ElementFlags,
-    subject_flags: Rc<RefCell<HashMap<usize, MatchFlags>>>,
-    sibling_has_flags: Rc<RefCell<HashMap<usize, u8>>>,
+    subject_flags: SubjectFlags,
+    sibling_has_flags: SiblingHasFlags,
     filter_owner: Option<(dom::Node, u64, CompatibilityMode)>,
     element_data: Rc<RefCell<ElementDataCache>>,
     // cpp: Document::GetSelectorQueryCache.

@@ -663,6 +663,53 @@ impl dom::persistent_document::DateTimeCustomStyleTextMetrics for DateTimeTextMe
     }
 }
 
+/// The slot of CollectRules' per-origin RuleSet input lists for `origin`:
+/// StyleResolver::MatchUARules, MatchUserRules and MatchAuthorRules
+/// (style_resolver.cc:715-879) each match one origin's sheets.
+fn CollectRulesOriginSlot(origin: CascadeOrigin) -> Option<usize> {
+    match origin {
+        CascadeOrigin::kUserAgent => Some(0),
+        CascadeOrigin::kUser => Some(1),
+        CascadeOrigin::kAuthor => Some(2),
+        _ => None,
+    }
+}
+
+/// cpp: ScopedStyleResolver::ForEachImplicitScopeTrigger
+/// (scoped_style_resolver.cc:453-485) / ImplicitScopeTrigger. Blink reaches a
+/// sheet's owner parent (or the adopting TreeScope's host) only from
+/// StyleScopeData::TriggersScope, i.e. only for a RuleSet holding an implicit
+/// @scope. ImplicitScopeRoots ignores the trigger of every other RuleSet, so
+/// it is not computed for them: no owner-node lookup or
+/// ParentOrShadowHostElement walk per sheet per request.
+fn ImplicitScopeTriggerForRuleSet(
+    document: &Document,
+    sheet: &CSSStyleSheet,
+    rule_set: &crate::rule_set::RuleSet,
+    scope_root: usize,
+) -> Option<usize> {
+    let has_implicit_scope = rule_set.ScopeIntervals().iter().any(|interval| {
+        let mut scope = interval.value.as_deref();
+        while let Some(current) = scope {
+            if current.IsImplicit() {
+                return true;
+            }
+            scope = current.Parent();
+        }
+        false
+    });
+    if !has_implicit_scope {
+        return None;
+    }
+    if document.IsStyleSheetAdoptedByTreeScope(sheet.Identity(), scope_root) {
+        document.AdoptedStyleSheetImplicitScopeTrigger(sheet.Identity(), scope_root)
+    } else {
+        document
+            .FindNodeById(sheet.owner_node_id)
+            .and_then(|owner| document.ParentOrShadowHostElement(owner))
+    }
+}
+
 impl DocumentStyleEngine {
     // CSSFontSelector resolves a copy of the description independently for each
     // requested CSS family before selecting a face. The immutable family map
@@ -713,8 +760,8 @@ impl DocumentStyleEngine {
         sheets: &[(&CSSStyleSheet, CascadeOrigin)],
         scoped_sheets: &HashMap<usize, Vec<(&CSSStyleSheet, CascadeOrigin)>>,
         pseudo: Option<PseudoStyleKind>,
-        computed_style: Option<&HashMap<usize, Persistent<ComputedStyle>>>,
-        custom: Option<&HashMap<usize, Rc<CustomProperties>>>,
+        computed_style: Option<&NodeComputedStyleMap>,
+        custom: Option<&NodeCustomPropertiesMap>,
         environment_variables: Option<&dyn EnvironmentVariableResolver>,
         serialization_scope: Option<crate::serialization_style_query::SerializationRuleScope>,
     ) -> Result<CollectedRules, DocumentStyleError> {
@@ -726,19 +773,20 @@ impl DocumentStyleEngine {
         let node = document.Node(index);
         let values = DocumentMediaValues::new(document, media);
         let evaluator = crate::media_queries::MediaQueryEvaluator::new(&values);
-        let owner_media_rejected = sheets
-            .iter()
-            .enumerate()
-            .filter_map(|(sheet_index, &(sheet, _))| {
-                (!sheet.owner_media_conditions.iter().all(|condition| {
-                    let query = CachedMediaQuerySet(&mut self.media_query_cache, condition, || {
-                        ParseMediaQuerySet(condition)
-                    });
-                    evaluator.Eval(query.as_ref())
-                }))
-                .then_some(sheet_index)
-            })
-            .collect::<HashSet<_>>();
+        // cpp: StyleResolver::MatchAllRules (style_resolver.cc:715-879) walks
+        // the TreeScope's retained ScopedStyleResolver sheets for each origin;
+        // it builds no per-element set of rejected sheets. The owner media of
+        // each sheet is evaluated where the sheet is visited below, and the
+        // element's TreeScope root is read once, not once per sheet.
+        let element_scope_root = document.TreeScopeRoot(index);
+        // cpp: ElementRuleCollector / MatchResult keep their candidate vectors
+        // as reused members. The per-origin RuleSet inputs are the engine's
+        // retained buffers, emptied (keeping capacity) on every request and
+        // returned to the engine below.
+        let mut origin_inputs = std::mem::take(&mut self.collect_rules_origin_inputs);
+        for inputs in origin_inputs.iter_mut() {
+            inputs.clear();
+        }
         let mut cascade_result = MatchResult::default();
         let mut direct_rules = Vec::new();
         let mut serialization_declarations = Vec::new();
@@ -781,37 +829,39 @@ impl DocumentStyleEngine {
                 kind.Id()
                     == layout_style::style::computed_style_constants::PseudoId::kPseudoIdPlaceholder
             });
-            let mut direct = Vec::<(
-                usize,
-                CascadeOrigin,
-                Rc<crate::rule_set::RuleSet>,
-                Option<usize>,
-            )>::new();
+            // One pass over the active sheets sorts each applicable RuleSet
+            // into its origin's input list (UA, user, author), in active-sheet
+            // order, as the ScopedStyleResolver / CSSDefaultStyleSheets lists
+            // StyleResolver::MatchUARules / MatchUserRules / MatchAuthorRules
+            // iterate already are.
             for (sheet_index, &(sheet, origin)) in sheets.iter().enumerate() {
                 if serialization_scope.is_some_and(|scope| !scope.Includes(origin)) {
                     continue;
                 }
+                let key = (sheet.Identity(), sheet.Revision());
+                let Some(typed) = self.typed_sheets.get(&key) else {
+                    continue;
+                };
                 let expected_mode = if for_serialization && origin == CascadeOrigin::kUser {
-                    self.typed_sheets
-                        .get(&(sheet.Identity(), sheet.Revision()))
-                        .map(|typed| typed.contents.ParserContext().Mode())
+                    Some(typed.contents.ParserContext().Mode())
                 } else {
                     ExpectedSheetParserMode(document, origin)
                 };
                 let Some(expected_mode) = expected_mode else {
                     continue;
                 };
-                let key = (sheet.Identity(), sheet.Revision());
-                let (Some(typed), Some(rule_set)) = (
-                    self.typed_sheets.get(&key),
-                    self.translated_rule_sets.get(&key).cloned(),
-                ) else {
+                let Some(rule_set) = self.translated_rule_sets.get(&key) else {
                     continue;
                 };
                 if typed.contents.ParserContext().Mode() != expected_mode {
                     continue;
                 }
-                if owner_media_rejected.contains(&sheet_index) {
+                if !sheet.owner_media_conditions.iter().all(|condition| {
+                    let query = CachedMediaQuerySet(&mut self.media_query_cache, condition, || {
+                        ParseMediaQuerySet(condition)
+                    });
+                    evaluator.Eval(query.as_ref())
+                }) {
                     self.translated_rule_shadow_stats.skipped_owner_media += 1;
                     continue;
                 }
@@ -820,16 +870,19 @@ impl DocumentStyleEngine {
                 {
                     continue;
                 }
-                let scope_root = document.TreeScopeRoot(index);
-                let implicit_scope_trigger =
-                    if document.IsStyleSheetAdoptedByTreeScope(sheet.Identity(), scope_root) {
-                        document.AdoptedStyleSheetImplicitScopeTrigger(sheet.Identity(), scope_root)
-                    } else {
-                        document
-                            .FindNodeById(sheet.owner_node_id)
-                            .and_then(|owner| document.ParentOrShadowHostElement(owner))
-                    };
-                direct.push((sheet_index, origin, rule_set, implicit_scope_trigger));
+                let Some(slot) = CollectRulesOriginSlot(origin) else {
+                    continue;
+                };
+                origin_inputs[slot].push(style_resolve::element_rule_collector::RuleSetInput {
+                    sheet_index,
+                    rule_set: rule_set.clone(),
+                    implicit_scope_trigger: ImplicitScopeTriggerForRuleSet(
+                        document,
+                        sheet,
+                        rule_set,
+                        element_scope_root,
+                    ),
+                });
             }
             for origin in [
                 CascadeOrigin::kUserAgent,
@@ -852,20 +905,11 @@ impl DocumentStyleEngine {
                     // outer author scope second (style_resolver.cc:1043-1048).
                     continue;
                 }
-                let inputs = direct
-                    .iter()
-                    .filter(|(_, candidate_origin, _, _)| *candidate_origin == origin)
-                    .map(|(sheet_index, _, rule_set, implicit_scope_trigger)| {
-                        style_resolve::element_rule_collector::RuleSetInput {
-                            sheet_index: *sheet_index,
-                            rule_set: rule_set.clone(),
-                            implicit_scope_trigger: *implicit_scope_trigger,
-                        }
-                    })
-                    .collect::<Vec<_>>();
+                let inputs = &origin_inputs[CollectRulesOriginSlot(origin)
+                    .expect("UA, user and author origins have input lists")];
                 let collection =
                     style_resolve::element_rule_collector::CollectRuleMatchesIntoWithPurpose(
-                        &inputs,
+                        inputs,
                         document,
                         index,
                         &mut self.selectors.borrow_mut(),
@@ -918,11 +962,8 @@ impl DocumentStyleEngine {
                     let scope_sheets = scoped_sheets
                         .get(&scope_root)
                         .map_or(&[][..], Vec::as_slice);
-                    let mut owners = Vec::<(
-                        usize,
-                        Rc<crate::rule_set::RuleSet>,
-                        Option<usize>,
-                    )>::new();
+                    let mut inputs =
+                        Vec::<style_resolve::element_rule_collector::RuleSetInput>::new();
                     for (sheet_index, &(sheet, origin)) in scope_sheets.iter().enumerate() {
                         if origin != CascadeOrigin::kAuthor
                             || !sheet.owner_media_conditions.iter().all(|condition| {
@@ -939,43 +980,24 @@ impl DocumentStyleEngine {
                         let key = (sheet.Identity(), sheet.Revision());
                         let (Some(typed), Some(rule_set)) = (
                             self.typed_sheets.get(&key),
-                            self.translated_rule_sets.get(&key).cloned(),
+                            self.translated_rule_sets.get(&key),
                         ) else {
                             continue;
                         };
                         if typed.contents.ParserContext().Mode() != DocumentParserMode(document) {
                             continue;
                         }
-                        let implicit_scope_trigger = if document
-                            .IsStyleSheetAdoptedByTreeScope(sheet.Identity(), scope_root)
-                        {
-                            document.AdoptedStyleSheetImplicitScopeTrigger(
-                                sheet.Identity(),
-                                scope_root,
-                            )
-                        } else {
-                            document
-                                .FindNodeById(sheet.owner_node_id)
-                                .and_then(|owner| document.ParentOrShadowHostElement(owner))
-                        };
-                        owners.push((
+                        inputs.push(style_resolve::element_rule_collector::RuleSetInput {
                             sheet_index,
-                            rule_set,
-                            implicit_scope_trigger,
-                        ));
+                            rule_set: rule_set.clone(),
+                            implicit_scope_trigger: ImplicitScopeTriggerForRuleSet(
+                                document,
+                                sheet,
+                                rule_set,
+                                scope_root,
+                            ),
+                        });
                     }
-                    let inputs = owners
-                        .iter()
-                        .map(
-                            |(sheet_index, rule_set, implicit_scope_trigger)| {
-                                style_resolve::element_rule_collector::RuleSetInput {
-                                    sheet_index: *sheet_index,
-                                    rule_set: rule_set.clone(),
-                                    implicit_scope_trigger: *implicit_scope_trigger,
-                                }
-                            },
-                        )
-                        .collect::<Vec<_>>();
                     let collection =
                         style_resolve::element_rule_collector::CollectShadowRuleMatchesIntoWithPurpose(
                             &inputs,
@@ -1057,20 +1079,11 @@ impl DocumentStyleEngine {
                 }
 
                 if defer_author_until_after_slotted {
-                    let inputs = direct
-                        .iter()
-                        .filter(|(_, origin, _, _)| *origin == CascadeOrigin::kAuthor)
-                        .map(|(sheet_index, _, rule_set, implicit_scope_trigger)| {
-                            style_resolve::element_rule_collector::RuleSetInput {
-                                sheet_index: *sheet_index,
-                                rule_set: rule_set.clone(),
-                                implicit_scope_trigger: *implicit_scope_trigger,
-                            }
-                        })
-                        .collect::<Vec<_>>();
+                    let inputs = &origin_inputs[CollectRulesOriginSlot(CascadeOrigin::kAuthor)
+                        .expect("author origin has an input list")];
                     let collection =
                         style_resolve::element_rule_collector::CollectRuleMatchesIntoWithPurpose(
-                            &inputs,
+                            inputs,
                             document,
                             index,
                             &mut self.selectors.borrow_mut(),
@@ -1093,6 +1106,12 @@ impl DocumentStyleEngine {
                 }
             }
         }
+        // Return the emptied buffers (their capacity, not their RuleSet
+        // references) to the engine for the next request.
+        for inputs in origin_inputs.iter_mut() {
+            inputs.clear();
+        }
+        self.collect_rules_origin_inputs = origin_inputs;
         debug_assert!(
             for_serialization || pseudo.is_some(),
             "CollectRules is the generated-pseudo inventory path"
@@ -1126,8 +1145,8 @@ impl DocumentStyleEngine {
             crate::resolver::style_resolver::ScopedRuleCollectionCache,
         >,
         resolver_batch: &Rc<crate::resolver::style_resolver::CSSDefaultStyleSheets>,
-        current_styles: &HashMap<usize, Persistent<ComputedStyle>>,
-        current_custom: &HashMap<usize, Rc<CustomProperties>>,
+        current_styles: &NodeComputedStyleMap,
+        current_custom: &NodeCustomPropertiesMap,
     ) -> Result<Persistent<ComputedStyle>, DocumentStyleError> {
         let sheet =
             rule_sets
@@ -1238,8 +1257,8 @@ impl DocumentStyleEngine {
             crate::resolver::style_resolver::ScopedRuleCollectionCache,
         >,
         resolver_batch: &Rc<crate::resolver::style_resolver::CSSDefaultStyleSheets>,
-        current_styles: &HashMap<usize, Persistent<ComputedStyle>>,
-        current_custom: &HashMap<usize, Rc<CustomProperties>>,
+        current_styles: &NodeComputedStyleMap,
+        current_custom: &NodeCustomPropertiesMap,
         root_style: Option<&ComputedStyle>,
     ) -> Result<Option<ResolvedPseudoOutput>, DocumentStyleError> {
         let mut trace = browser_tracing::span("style_resolve", "StyleEngine.ResolvePseudoStyle");
@@ -1656,8 +1675,8 @@ impl DocumentStyleEngine {
             crate::resolver::style_resolver::ScopedRuleCollectionCache,
         >,
         resolver_batch: &Rc<crate::resolver::style_resolver::CSSDefaultStyleSheets>,
-        current_styles: &HashMap<usize, Persistent<ComputedStyle>>,
-        current_custom: &HashMap<usize, Rc<CustomProperties>>,
+        current_styles: &NodeComputedStyleMap,
+        current_custom: &NodeCustomPropertiesMap,
         root_style: Option<&ComputedStyle>,
     ) -> Result<Option<PseudoElement>, DocumentStyleError> {
         let mut trace =

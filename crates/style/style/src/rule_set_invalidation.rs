@@ -368,7 +368,6 @@ mod tests {
         parser::css_parser_mode::CSSParserMode,
         container_query_evaluator::ContainerQueryEvaluator,
     };
-    use style_resolve::custom_properties::CustomProperties;
     use dom::persistent_document::{DOMAttribute, DOMNamespace, DOMShadowRootMode};
     use foundation::{AtomicString, Persistent, String as WTFString};
     use layout_style::style::computed_style::{ComputedStyle, ComputedStyleBuilder};
@@ -1167,12 +1166,16 @@ mod tests {
         builder.SetContainerType(1);
         let container_style = Persistent::from_ptr(builder.TakeStyle() as *mut ComputedStyle);
         let writing_direction = unsafe { &*container_style.Get() }.GetWritingDirection();
-        let current_styles = HashMap::from([(container, container_style)]);
+        let current_styles =
+            style_resolve::container_query_evaluator::NodeComputedStyleMap::from_iter([(
+                container,
+                container_style,
+            )]);
         let states = HashMap::from([(
             container,
             ContainerState::SizeOnly(200.0, 50.0, writing_direction),
         )]);
-        let custom = HashMap::<usize, Rc<CustomProperties>>::new();
+        let custom = style_resolve::container_query_evaluator::NodeCustomPropertiesMap::default();
         let media = MediaValuesCachedData {
             media_type: foundation::String::from("screen"),
             viewport_width: 800.0,

@@ -48,7 +48,7 @@ use crate::container_query_evaluator::{
 use dom::persistent_document::{CompatibilityMode, DOMAttribute, DOMNodeType};
 use crate::style_resolver_state::ComputedStyleHandle;
 use dom::Document;
-use foundation::{AtomicString};
+use foundation::{g_star_atom, AtomicString};
 use style_values::{CSSPropertyID, EInsideLink};
 use layout_style::style::computed_style_constants::{IsHighlightPseudoElement, PseudoId};
 use std::borrow::Cow;
@@ -1311,7 +1311,14 @@ impl<'a, 'd> ElementRuleCollector<'a, 'd> {
                 index += 1;
             }
         }
-        if selector_document.ElementLocalName(&element) == AtomicString::from_str("input") {
+        // cpp: element_rule_collector.cc IsA<HTMLInputElement>(element) /
+        // html_names::kInputTag: a static atom compared by identity. Interning
+        // "input" here per request took the global atom-table lock and hashed
+        // and compared the string for every element.
+        #[allow(non_upper_case_globals)]
+        static kInputTag: std::sync::LazyLock<AtomicString> =
+            std::sync::LazyLock::new(|| AtomicString::from_str("input"));
+        if selector_document.ElementLocalName(&element) == *kInputTag {
             let value = document
                 .Node(element)
                 .FindAttribute("type")
@@ -1574,7 +1581,7 @@ impl<'a, 'd> ElementRuleCollector<'a, 'd> {
                     next.IsLastInComplexSelector()
                         && GetPseudoId(next.GetPseudoType()) == pseudo
                         && selector.Match() == MatchType::kUniversalTag
-                        && selector.TagQName().Prefix() == &AtomicString::from_str("*")
+                        && *selector.TagQName().Prefix() == *g_star_atom
                 } else {
                     false
                 };

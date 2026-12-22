@@ -47,7 +47,7 @@ use crate::selector_document::{AttributeMatches, SelectorDocument};
 use crate::style_scope_frame::{
     StyleScope, StyleScopeActivation, StyleScopeActivations, StyleScopeFrame,
 };
-use foundation::AtomicString;
+use foundation::{g_star_atom, AtomicString};
 use layout_style::style::computed_style_constants::PseudoId;
 use std::cell::RefCell;
 use std::ops::{Deref, DerefMut};
@@ -1105,7 +1105,7 @@ impl<'d> SelectorChecker<'d> {
             ) {
                 return true;
             }
-            if name.NamespaceURI() != &AtomicString::from_str("*") {
+            if name.NamespaceURI() != &*g_star_atom {
                 return false;
             }
         }
@@ -1372,12 +1372,12 @@ impl<'d> SelectorChecker<'d> {
                 return false;
             }
         }
-        name.NamespaceURI() == &AtomicString::from_str("*")
+        name.NamespaceURI() == &*g_star_atom
             || name.NamespaceURI() == &self.document.ElementNamespaceURI(e)
     }
     fn MatchesUniversalTagName(&self, e: &usize, name: &QualifiedName) -> bool {
         name == &QualifiedName::AnyQName()
-            || name.NamespaceURI() == &AtomicString::from_str("*")
+            || name.NamespaceURI() == &*g_star_atom
             || name.NamespaceURI() == &self.document.ElementNamespaceURI(e)
     }
     fn MatchesExternalSVGUseTarget(&self, e: &usize) -> bool {
@@ -1738,7 +1738,7 @@ impl<'d> SelectorChecker<'d> {
                 } else {
                     self.pseudo_argument_.clone()
                 };
-                if names[0] != AtomicString::from_str("*") && names[0] != argument {
+                if names[0] != *g_star_atom && names[0] != argument {
                     return false;
                 }
                 let classes = if b.IsPseudoElement(e) {
