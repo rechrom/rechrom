@@ -361,6 +361,7 @@ pub type JSInterruptHandler = unsafe fn(*mut JSRuntime, *mut c_void) -> i32;
 pub type JS_MarkFunc = unsafe fn(*mut JSRuntime, *mut JSGCObjectHeader);
 pub type JSFreeArrayBufferDataFunc = unsafe fn(*mut JSRuntime, *mut c_void, *mut c_void);
 
+#[inline]
 pub unsafe fn JS_FreeValue(ctx: *mut JSContext, v: JSValue) {
     if JS_VALUE_HAS_REF_COUNT(v) != 0 {
         let p = __js_rc(JS_VALUE_GET_PTR(v));
@@ -370,6 +371,7 @@ pub unsafe fn JS_FreeValue(ctx: *mut JSContext, v: JSValue) {
         }
     }
 }
+#[inline]
 pub unsafe fn JS_FreeValueRT(rt: *mut JSRuntime, v: JSValue) {
     if JS_VALUE_HAS_REF_COUNT(v) != 0 {
         let p = __js_rc(JS_VALUE_GET_PTR(v));

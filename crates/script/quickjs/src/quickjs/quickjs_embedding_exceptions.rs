@@ -315,10 +315,15 @@ pub(crate) unsafe fn js_host_free_object_diagnostics(rt: *mut JSRuntime, object:
 // Errors only over-count, which keeps the original scan.
 static SUSPENDED_DIAGNOSTICS: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
+#[inline(always)]
 pub(crate) unsafe fn js_host_free_frame_diagnostics(rt: *mut JSRuntime, frame: *mut JSStackFrame) {
     if SUSPENDED_DIAGNOSTICS.load(std::sync::atomic::Ordering::Relaxed) == 0 {
         return;
     }
+    js_host_free_frame_diagnostics_slow(rt, frame);
+}
+#[inline(never)]
+unsafe fn js_host_free_frame_diagnostics_slow(rt: *mut JSRuntime, frame: *mut JSStackFrame) {
     with_exception_diagnostics(rt, |state| {
         let before = state.suspended.len();
         state.suspended.retain(|(owner, _), _| *owner != frame as usize);
@@ -746,10 +751,19 @@ pub(crate) unsafe fn js_host_parser_callsite(
 }
 // V8's formatted stack no longer retains the structured creation location.
 // This affects only opt-in message diagnostics, never the actual stack value.
+// Called from every property read (JS_GetPropertyInternal, OP_get_field):
+// the atom test stays inline and only `stack` reads of objects holding a
+// creation entry reach the sidecar.
+#[inline(always)]
 pub(crate) unsafe fn js_host_error_stack_read(ctx: *mut JSContext, value: JSValueConst, prop: JSAtom) {
     if prop != crate::quickjs_atom::JS_ATOM_stack as JSAtom
         || JS_VALUE_GET_TAG(value) != JS_TAG_OBJECT
+        || (*JS_VALUE_GET_PTR(value).cast::<JSObject>()).has_host_creation() == 0
     { return; }
+    js_host_error_stack_read_slow(ctx, value);
+}
+#[inline(never)]
+unsafe fn js_host_error_stack_read_slow(ctx: *mut JSContext, value: JSValueConst) {
     with_exception_diagnostics((*ctx).rt, |state| {
         if state.consume_creation_on_stack_read {
             state.creations.remove(&(JS_VALUE_GET_PTR(value) as usize));

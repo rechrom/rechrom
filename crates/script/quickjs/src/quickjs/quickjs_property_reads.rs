@@ -134,6 +134,7 @@ pub unsafe fn JS_GetPropertyInternal(
     }
 }
 // quickjs.h inline wrapper.
+#[inline]
 pub unsafe fn JS_GetProperty(ctx: *mut JSContext, obj: JSValueConst, prop: JSAtom) -> JSValue {
     JS_GetPropertyInternal(ctx, obj, prop, obj, 0)
 }
