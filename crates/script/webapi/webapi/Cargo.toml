@@ -51,6 +51,9 @@ webapi_animation = { path = "../webapi_animation" }
 # Blink modules/indexeddb bindings over the `indexed_db` root's backend.
 webapi_indexeddb = { path = "../webapi_indexeddb" }
 indexed_db = { path = "../indexed_db" }
+# Web Storage's shared areas the Page supplies (`DOMBindingsHost::
+# local_storage` / `session_storage`).
+dom_storage = { path = "../dom_storage" }
 # Blink modules/webaudio bindings over the `webaudio` side engine.
 webapi_webaudio = { path = "../webapi_webaudio" }
 webaudio = { path = "../../../media/webaudio" }

@@ -1100,6 +1100,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "dom_storage"
+version = "0.0.1"
+dependencies = [
+ "record_log",
+]
+
+[[package]]
 name = "dom_values"
 version = "0.0.1"
 dependencies = [
@@ -6062,6 +6069,7 @@ dependencies = [
  "canvas",
  "cssom",
  "dom",
+ "dom_storage",
  "dom_values",
  "fileapi",
  "foundation",
@@ -6269,6 +6277,7 @@ name = "webapi_window"
 version = "0.0.1"
 dependencies = [
  "browser_tracing",
+ "dom_storage",
  "foundation",
  "getrandom 0.4.3",
  "gfx",

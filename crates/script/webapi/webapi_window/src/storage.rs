@@ -1,26 +1,42 @@
 //! Web Storage: the Window's `localStorage` and `sessionStorage` behind the
 //! generated `StorageImpl` (idl/storage.idl; Chromium modules/storage/
-//! storage_area.cc and cached_storage_area.cc at 6c1d401f).
+//! storage_area.cc and dom_window_storage.cc at 6c1d401f).
 //!
-//! Rechrom has no StorageArea backend (DOMStorage mojo service, disk
-//! persistence or StorageEvent fan-out to other Windows), so each Window
-//! keeps both areas in memory for its lifetime, as window_webidl.js does
-//! today; the per-area quota and the QuotaExceededError are Blink's.
+//! Each Window keeps one StorageArea of each type (DOMWindowStorage::
+//! local_storage_ / session_storage_), the script object over a shared
+//! area (`dom_storage::StorageAreaImpl`, Blink's CachedStorageArea): the
+//! profile's localStorage area of the Window's storage key
+//! (StorageController::GetLocalStorageArea, storage_controller.cc:114-122)
+//! or the Page's sessionStorage area of it (StorageNamespace::
+//! GetCachedArea, storage_namespace.cc:73-121). The shared areas outlive
+//! the Window, so a navigation, a reload and every same-origin frame see
+//! the same items. The per-area quota and the QuotaExceededError are
+//! Blink's.
+//!
+//! Not yet: the `storage` event fan-out to the other Windows of an area
+//! (CachedStorageArea::EnqueueStorageEvent, cached_storage_area.cc) and
+//! CanAccessStorage's SecurityError for opaque origins (dom_window_storage.
+//! cc:117-125, 161-169): a Window of an opaque origin keeps its own areas.
 //!
 //! Routed: Window.localStorage / sessionStorage are host members of the
 //! generated Window; the facade keeps both areas in the Window's wrapper
 //! store and gives each one wrapper with Storage's named-property
-//! interceptor (`NamedPropertyQuery`, getItem / setItem). The runtime's
-//! interceptor has no deleter or enumerator yet, so `delete storage[key]`
-//! and own-key enumeration do not reach the area.
+//! interceptor (`NamedPropertyQuery`, getItem / setItem, the deleter and the
+//! enumerator).
 
 use crate::idl::StorageImpl;
+use dom_storage::StorageAreaImpl;
 use interaction::script::ScriptNativeObject;
-use std::{any::Any, cell::RefCell, rc::Rc};
+use std::{
+    any::Any,
+    cell::OnceCell,
+    rc::Rc,
+    sync::Arc,
+};
 use webapi_bindings::idl::{DOMString, IDLException, IDLResult};
 
 /// mojom::blink::StorageArea::kPerStorageAreaQuota (10 MiB).
-pub const PER_STORAGE_AREA_QUOTA: usize = 10 * 1024 * 1024;
+pub const PER_STORAGE_AREA_QUOTA: usize = dom_storage::kPerStorageAreaQuota;
 
 /// StorageArea::StorageType.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,33 +45,19 @@ pub enum StorageType {
     SessionStorage,
 }
 
-/// One storage area's map (StorageAreaMap): the key / value pairs in
-/// insertion order (Blink iterates its hash map; window_webidl.js's Map
-/// keeps insertion order, which this preserves) and the quota used, in
-/// UTF-16 bytes of keys and values (StorageAreaMap::QuotaUsed).
-#[derive(Default)]
-struct StorageAreaMap {
-    entries: Vec<(Vec<u16>, Vec<u16>)>,
-    quota_used: usize,
-}
-
-impl StorageAreaMap {
-    fn Find(&self, key: &[u16]) -> Option<usize> {
-        self.entries.iter().position(|(k, _)| k == key)
-    }
-}
-
-/// StorageArea (storage_area.h) over its CachedStorageArea.
+/// StorageArea (storage_area.h): one Window's script object over its
+/// CachedStorageArea, the shared area of its storage key.
 pub struct StorageArea {
     storage_type: StorageType,
-    map: RefCell<StorageAreaMap>,
+    cached_area: Arc<StorageAreaImpl>,
 }
 
 impl StorageArea {
-    pub fn new(storage_type: StorageType) -> Rc<Self> {
+    /// StorageArea::Create (storage_area.cc).
+    pub fn new(storage_type: StorageType, cached_area: Arc<StorageAreaImpl>) -> Rc<Self> {
         Rc::new(Self {
             storage_type,
-            map: RefCell::new(StorageAreaMap::default()),
+            cached_area,
         })
     }
     pub fn StorageType(&self) -> StorageType {
@@ -63,64 +65,33 @@ impl StorageArea {
     }
     /// CachedStorageArea::GetLength.
     pub fn GetLength(&self) -> u32 {
-        self.map.borrow().entries.len() as u32
+        self.cached_area.GetLength()
     }
     /// CachedStorageArea::GetKey: the key at `index`, null past the end.
     pub fn GetKey(&self, index: u32) -> Option<Vec<u16>> {
-        self.map
-            .borrow()
-            .entries
-            .get(index as usize)
-            .map(|(key, _)| key.clone())
+        self.cached_area.GetKey(index)
     }
     /// CachedStorageArea::GetItem: null without the key.
     pub fn GetItem(&self, key: &[u16]) -> Option<Vec<u16>> {
-        let map = self.map.borrow();
-        map.Find(key).map(|index| map.entries[index].1.clone())
+        self.cached_area.GetItem(key)
     }
     /// CachedStorageArea::SetItem: false when the new value would exceed
-    /// the area's quota (StorageAreaMap::SetItemInternal: only a size
-    /// increase past the quota fails).
+    /// the area's quota.
     pub fn SetItem(&self, key: Vec<u16>, value: Vec<u16>) -> bool {
-        let mut map = self.map.borrow_mut();
-        let new_size = (key.len() + value.len()) * 2;
-        let old = map.Find(&key);
-        let old_size = old.map_or(0, |index| {
-            let (k, v) = &map.entries[index];
-            (k.len() + v.len()) * 2
-        });
-        let quota_used = map.quota_used - old_size + new_size;
-        if new_size > old_size && quota_used > PER_STORAGE_AREA_QUOTA {
-            return false;
-        }
-        map.quota_used = quota_used;
-        match old {
-            Some(index) => map.entries[index].1 = value,
-            None => map.entries.push((key, value)),
-        }
-        true
+        self.cached_area.SetItem(key, value)
     }
     /// CachedStorageArea::RemoveItem.
     pub fn RemoveItem(&self, key: &[u16]) {
-        let mut map = self.map.borrow_mut();
-        if let Some(index) = map.Find(key) {
-            let (k, v) = map.entries.remove(index);
-            map.quota_used -= (k.len() + v.len()) * 2;
-        }
+        self.cached_area.RemoveItem(key)
     }
     /// CachedStorageArea::Clear.
     pub fn Clear(&self) {
-        *self.map.borrow_mut() = StorageAreaMap::default();
+        self.cached_area.Clear()
     }
     /// StorageArea::NamedPropertyEnumerator (storage_area.cc:150-167): the
     /// keys in order, for the facade's named-property interceptor.
     pub fn Keys(&self) -> Vec<Vec<u16>> {
-        self.map
-            .borrow()
-            .entries
-            .iter()
-            .map(|(key, _)| key.clone())
-            .collect()
+        self.cached_area.Keys()
     }
     /// StorageArea::NamedPropertyQuery (storage_area.cc:169-175).
     pub fn NamedPropertyQuery(&self, name: &[u16]) -> bool {
@@ -138,19 +109,30 @@ impl ScriptNativeObject for StorageArea {
     }
 }
 
-/// The Window's two areas (DOMWindowStorage::localStorage /
-/// sessionStorage, created on first access and kept for the Window).
+/// The Window's two StorageAreas (DOMWindowStorage::local_storage_ /
+/// session_storage_), created on first access over the shared area and
+/// kept for the Window (DOMWindowStorage::GetOrCreateLocalStorage /
+/// GetOrCreateSessionStorage, dom_window_storage.cc:109-187).
+#[derive(Default)]
 pub struct WindowStorage {
-    pub local: Rc<StorageArea>,
-    pub session: Rc<StorageArea>,
+    local: OnceCell<Rc<StorageArea>>,
+    session: OnceCell<Rc<StorageArea>>,
 }
 
-impl Default for WindowStorage {
-    fn default() -> Self {
-        Self {
-            local: StorageArea::new(StorageType::LocalStorage),
-            session: StorageArea::new(StorageType::SessionStorage),
-        }
+impl WindowStorage {
+    /// The Window's StorageArea of `storage_type`; the first access binds
+    /// it to the shared area `cached_area` gives.
+    pub fn GetOrCreate(
+        &self,
+        storage_type: StorageType,
+        cached_area: impl FnOnce() -> Arc<StorageAreaImpl>,
+    ) -> Rc<StorageArea> {
+        let slot = match storage_type {
+            StorageType::LocalStorage => &self.local,
+            StorageType::SessionStorage => &self.session,
+        };
+        slot.get_or_init(|| StorageArea::new(storage_type, cached_area()))
+            .clone()
     }
 }
 
@@ -160,8 +142,6 @@ pub struct StorageBinding<'a> {
 }
 
 // cpp: third_party/blink/renderer/modules/storage/storage_area.cc:93-146.
-// CanAccessStorage (the sandbox / opaque-origin SecurityError) has no
-// Rechrom origin check yet: every Window may access its areas.
 impl StorageImpl for StorageBinding<'_> {
     fn length(&self) -> IDLResult<u32> {
         Ok(self.area.GetLength())

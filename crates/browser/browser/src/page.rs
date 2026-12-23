@@ -17,6 +17,7 @@ mod color_chooser;
 mod anchor_navigation;
 mod frame_dom_host;
 pub use frame_dom_host::InitializeIndexedDB;
+pub use frame_dom_host::InitializeLocalStorage;
 pub use frame_dom_host::InitializeAudioOutput;
 pub use frame_dom_host::InitializeVideoDecoders;
 mod code_cache_host;

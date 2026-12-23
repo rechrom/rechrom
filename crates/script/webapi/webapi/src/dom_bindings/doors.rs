@@ -169,6 +169,16 @@ pub struct DOMBindingsHost {
     /// IndexedDBContext). None outside a Page: the Window keeps its own
     /// in-memory backend.
     pub indexed_db: Option<std::sync::Arc<dyn indexed_db::IDBFactoryBackend>>,
+    /// Window.localStorage's areas: the profile's LocalStorageImpl, shared
+    /// by every Window of the process (Blink's StorageController::
+    /// GetInstance, storage_controller.cc:44-51). None outside a Page: the
+    /// Window keeps its own areas.
+    pub local_storage: Option<std::sync::Arc<dom_storage::LocalStorageImpl>>,
+    /// Window.sessionStorage's areas: the Page's session storage namespace
+    /// (StorageNamespace::From(page), dom_window_storage.cc:134-136), shared
+    /// by every frame of the Page and kept across its navigations. None
+    /// outside a Page: the Window keeps its own areas.
+    pub session_storage: Option<std::sync::Arc<dom_storage::SessionStorageNamespace>>,
     /// The Web Audio area's output devices (Platform::CreateAudioDevice):
     /// the embedder's audio output every AudioContext of the Window opens.
     /// None outside a Page: the null device (rendering on a timer, the
