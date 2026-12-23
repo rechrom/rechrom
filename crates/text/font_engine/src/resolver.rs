@@ -235,56 +235,205 @@ struct InputFontFace {
     fallback_locales: Vec<String>,
 }
 
+/// The size-independent half of a catalog face's FontPlatformData: the
+/// parsed OpenType face and its platform typeface (FontPlatformData's
+/// sk_sp<SkTypeface>), plus one typeface per resolved axis coordinate set.
+/// Clones share every owner, so the FontEngine's FontPlatformDataCache and
+/// each resolver's catalog hold the same typefaces.
+#[derive(Clone)]
 struct PreparedFontFace {
     font: Arc<OpenTypeFont>,
     backend: Option<Arc<dyn FontBackend>>,
     supports_optical_size: bool,
     supports_weight: bool,
+    /// Variation instances of `backend`, keyed by the resolved (sorted) axis
+    /// coordinates. A typeface is size-independent: every font size of the
+    /// same face and coordinates shares one instance, as FontPlatformData
+    /// shares its SkTypeface across text sizes (font_platform_data.h).
+    instances: Rc<RefCell<Vec<(Vec<FontVariation>, Arc<dyn FontBackend>)>>>,
+}
+
+impl PreparedFontFace {
+    /// Bound on the variation instances kept per face. `opsz` follows the
+    /// specified size, so a page with many sizes of an optical-size font adds
+    /// one instance per size; the oldest instance is dropped first (its
+    /// SimpleFontData owners keep it alive).
+    const MAX_INSTANCES: usize = 64;
+
+    /// FontPlatformData's typeface for `variations`: the face's own typeface
+    /// when no axis is set, else the variation instance created once for
+    /// these coordinates (FontPlatformDataCache::GetOrCreateFontPlatformData,
+    /// font_platform_data_cache.cc:49-72, returns the cached FontPlatformData
+    /// and its SkTypeface for a repeated FontCacheKey instead of creating a
+    /// typeface again).
+    fn BackendWithVariations(&self, variations: &[FontVariation]) -> Option<Arc<dyn FontBackend>> {
+        let backend = self.backend.as_ref()?;
+        if variations.is_empty() {
+            return Some(backend.clone());
+        }
+        let mut instances = self.instances.borrow_mut();
+        if let Some((_, instance)) = instances
+            .iter()
+            .find(|(coordinates, _)| coordinates.as_slice() == variations)
+        {
+            return Some(instance.clone());
+        }
+        let instance = backend.WithVariations(variations);
+        if instances.len() >= Self::MAX_INSTANCES {
+            instances.remove(0);
+        }
+        instances.push((variations.to_vec(), instance.clone()));
+        Some(instance)
+    }
+}
+
+/// FontCache's FontPlatformDataCache (font_platform_data_cache.cc:49-72) for
+/// the size-independent platform face: one `PreparedFontFace` per catalog
+/// face, created on first use and shared by every resolver the FontEngine
+/// builds afterwards. A font-set change (an @font-face load, a new system
+/// face) rebuilds the resolver and its Font bindings, but, as in Blink, the
+/// platform typefaces of faces that are still in the catalog survive it;
+/// only FontCache::Invalidate (font_cache.cc:265-276) clears the cache.
+#[derive(Default)]
+pub(crate) struct FontPlatformDataCache {
+    faces: RefCell<std::collections::HashMap<u64, Vec<(FontFace, PreparedFontFace)>>>,
+}
+
+/// The same catalog face: every FontFace field, with the bytes compared by
+/// identity (a cache entry retains its bytes, so the same storage cannot be
+/// reused for other contents while it is cached). Two catalog entries share
+/// one prepared face, and so one face identity (FontPlatformData::UniqueID),
+/// only when they are the same face in every respect, so the fallback
+/// iterator's per-face deduplication sees no new merges.
+fn SamePlatformFace(left: &FontFace, right: &FontFace) -> bool {
+    crate::SharedFontBytes::ptr_eq(&left.bytes, &right.bytes)
+        && left.face_index == right.face_index
+        && left.variations == right.variations
+        && left.weight.to_bits() == right.weight.to_bits()
+        && left.italic == right.italic
+        && left.family == right.family
+        && left.resolved_family == right.resolved_family
+        && left.metrics_family == right.metrics_family
+        && left.unicode_ranges == right.unicode_ranges
+        && left.font_feature_settings == right.font_feature_settings
+        && left.fallback_role == right.fallback_role
+        && left.fallback_locales == right.fallback_locales
+}
+
+fn PlatformFaceHash(face: &FontFace) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    (face.bytes.as_ptr() as usize).hash(&mut hasher);
+    face.bytes.len().hash(&mut hasher);
+    face.face_index.hash(&mut hasher);
+    hasher.finish()
+}
+
+impl FontPlatformDataCache {
+    fn GetOrCreate(
+        &self,
+        face: &FontFace,
+        factory: Option<&dyn FontBackendFactory>,
+    ) -> PreparedFontFace {
+        let key = PlatformFaceHash(face);
+        if let Some((_, prepared)) = self
+            .faces
+            .borrow()
+            .get(&key)
+            .and_then(|bucket| bucket.iter().find(|(cached, _)| SamePlatformFace(cached, face)))
+        {
+            return prepared.clone();
+        }
+        let prepared = PrepareFontFace(face, factory);
+        self.faces
+            .borrow_mut()
+            .entry(key)
+            .or_default()
+            .push((face.clone(), prepared.clone()));
+        prepared
+    }
+
+    /// Drop the platform faces a rebuilt catalog no longer lists (a removed
+    /// @font-face, a replaced face set), so the cache retains no font bytes
+    /// the FontEngine has released.
+    pub(crate) fn RetainCatalogFaces(&self, faces: &[FontFace]) {
+        let mut cached = self.faces.borrow_mut();
+        if cached.is_empty() {
+            return;
+        }
+        let mut catalog: std::collections::HashMap<u64, Vec<&FontFace>> =
+            std::collections::HashMap::with_capacity(faces.len());
+        for face in faces {
+            catalog.entry(PlatformFaceHash(face)).or_default().push(face);
+        }
+        cached.retain(|key, bucket| {
+            let Some(listed) = catalog.get(key) else {
+                return false;
+            };
+            bucket.retain(|(cached_face, _)| {
+                listed.iter().any(|face| SamePlatformFace(cached_face, face))
+            });
+            !bucket.is_empty()
+        });
+    }
+
+    /// FontCache::Invalidate (font_cache.cc:265-276):
+    /// `font_platform_data_cache_.Clear()`.
+    pub(crate) fn Clear(&self) {
+        self.faces.borrow_mut().clear();
+    }
 }
 
 impl InputFontFace {
-    fn Prepare(&self, factory: Option<&dyn FontBackendFactory>) -> &PreparedFontFace {
-        self.prepared.get_or_init(|| {
-            let face = &self.source;
-            let variations: Vec<OpenTypeVariation> = face
-                .variations
-                .iter()
-                .map(|variation| OpenTypeVariation {
-                    tag: variation.tag,
-                    value: variation.value,
-                })
-                .collect();
-            let font = Arc::new(OpenTypeFont::new_shared(
-                face.bytes.clone(),
-                face.face_index,
-                1.0,
-                &variations,
-            ));
-            PreparedFontFace {
-                // FontPlatformDataFromNSFont applies registered CSS axes to
-                // system-ui too. In particular, font-optical-sizing:auto uses
-                // the specified CSS size before explicit variation settings.
-                supports_optical_size: face
-                    .variations
-                    .iter()
-                    .any(|axis| axis.tag == OPTICAL_SIZE_TAG)
-                    || font.HasVariationAxis(OPTICAL_SIZE_TAG),
-                supports_weight: face.variations.iter().any(|axis| axis.tag == WEIGHT_TAG)
-                    || font.HasVariationAxis(WEIGHT_TAG),
-                font,
-                backend: factory.map(|factory| {
-                    factory.Create(
-                        &face.bytes,
-                        face.face_index,
-                        &face.variations,
-                        &face.resolved_family,
-                        &face.metrics_family,
-                        face.weight,
-                        face.italic,
-                    )
-                }),
-            }
+    fn Prepare(
+        &self,
+        factory: Option<&dyn FontBackendFactory>,
+        platform_data: &FontPlatformDataCache,
+    ) -> &PreparedFontFace {
+        self.prepared
+            .get_or_init(|| platform_data.GetOrCreate(&self.source, factory))
+    }
+}
+
+fn PrepareFontFace(face: &FontFace, factory: Option<&dyn FontBackendFactory>) -> PreparedFontFace {
+    let variations: Vec<OpenTypeVariation> = face
+        .variations
+        .iter()
+        .map(|variation| OpenTypeVariation {
+            tag: variation.tag,
+            value: variation.value,
         })
+        .collect();
+    let font = Arc::new(OpenTypeFont::new_shared(
+        face.bytes.clone(),
+        face.face_index,
+        1.0,
+        &variations,
+    ));
+    PreparedFontFace {
+        // FontPlatformDataFromNSFont applies registered CSS axes to
+        // system-ui too. In particular, font-optical-sizing:auto uses
+        // the specified CSS size before explicit variation settings.
+        supports_optical_size: face
+            .variations
+            .iter()
+            .any(|axis| axis.tag == OPTICAL_SIZE_TAG)
+            || font.HasVariationAxis(OPTICAL_SIZE_TAG),
+        supports_weight: face.variations.iter().any(|axis| axis.tag == WEIGHT_TAG)
+            || font.HasVariationAxis(WEIGHT_TAG),
+        font,
+        backend: factory.map(|factory| {
+            factory.Create(
+                &face.bytes,
+                face.face_index,
+                &face.variations,
+                &face.resolved_family,
+                &face.metrics_family,
+                face.weight,
+                face.italic,
+            )
+        }),
+        instances: Rc::default(),
     }
 }
 
@@ -306,6 +455,9 @@ struct InputFontEntry {
 struct FontCatalog {
     faces: Vec<InputFontFace>,
     backend_factory: Option<Arc<dyn FontBackendFactory>>,
+    /// The FontEngine's FontPlatformDataCache, shared by every catalog it
+    /// builds until FontCache::Invalidate.
+    platform_data: Rc<FontPlatformDataCache>,
 }
 
 struct ResolvedFontData {
@@ -350,6 +502,7 @@ impl ResolvedFontSource {
             catalog: Rc::new(FontCatalog {
                 faces: Vec::new(),
                 backend_factory: None,
+                platform_data: Rc::default(),
             }),
             description: FontDescription::default(),
             specified_size: 16.0,
@@ -380,7 +533,10 @@ impl ResolvedFontSource {
                 let selection = &self.selections[position];
                 let index = selection.face_index;
                 let face = &self.catalog.faces[index];
-                let prepared = face.Prepare(self.catalog.backend_factory.as_deref());
+                let prepared = face.Prepare(
+                    self.catalog.backend_factory.as_deref(),
+                    &self.catalog.platform_data,
+                );
                 let description = &self.description;
                 let effective_size = description.EffectiveFontSize();
                 let variations = ResolveFontVariations(
@@ -407,13 +563,11 @@ impl ResolvedFontSource {
                     &open_type_variations,
                     self.specified_size,
                 );
-                let backend = prepared.backend.as_ref().map(|backend| {
-                    if variations.is_empty() {
-                        backend.clone()
-                    } else {
-                        backend.WithVariations(&variations)
-                    }
-                });
+                // The typeface is shared by every size of this face and axis
+                // coordinate set (FontPlatformDataCache, see
+                // PreparedFontFace::BackendWithVariations); only the
+                // size-dependent FontPlatformData below is per request.
+                let backend = prepared.BackendWithVariations(&variations);
                 let platform = MakeGarbageCollected(FontPlatformData::new(
                     open_type_font,
                     backend,
@@ -590,6 +744,24 @@ impl FontResolver {
         backend_factory: Option<Arc<dyn FontBackendFactory>>,
         device_scale_factor: f32,
     ) -> Self {
+        Self::new_with_platform_data_cache(
+            faces,
+            backend_factory,
+            device_scale_factor,
+            Rc::default(),
+        )
+    }
+
+    /// A resolver over the FontEngine's FontPlatformDataCache: faces the
+    /// cache already prepared reuse their parsed face and platform typefaces
+    /// (FontCache::GetFontPlatformData, font_cache.cc:155-170). The cache
+    /// must belong to the same backend factory.
+    pub(crate) fn new_with_platform_data_cache(
+        faces: &[FontFace],
+        backend_factory: Option<Arc<dyn FontBackendFactory>>,
+        device_scale_factor: f32,
+        platform_data: Rc<FontPlatformDataCache>,
+    ) -> Self {
         assert!(
             !faces.is_empty(),
             "font catalog must contain an OpenType face"
@@ -624,6 +796,7 @@ impl FontResolver {
             catalog: Rc::new(FontCatalog {
                 faces: faces_,
                 backend_factory,
+                platform_data,
             }),
             fonts_: Vec::new(),
             fonts_index: std::collections::HashMap::new(),

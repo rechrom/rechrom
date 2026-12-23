@@ -1,7 +1,8 @@
 //! Pure, retained font computation. Platform discovery and byte acquisition are
 //! explicit effects, completed by the embedding through `Apply`.
 use crate::resolver::{
-    EqualFamilyName, FontFace, FontFaceCatalog, FontRequest, FontResolver, FontSmoothing,
+    EqualFamilyName, FontFace, FontFaceCatalog, FontPlatformDataCache, FontRequest, FontResolver,
+    FontSmoothing,
 };
 use crate::system_fonts::*;
 use crate::{
@@ -163,8 +164,17 @@ pub struct FontEngine {
     /// cpp: FontCache / FontFallbackList. Style repeatedly requests metrics
     /// for the same immutable FontDescription while cascading a large
     /// inherited subtree. Cache the resolved primary metrics at the retained
-    /// font-engine boundary; every font mutation below revokes these entries.
+    /// font-engine boundary; every mutation that rebuilds the resolver's
+    /// Font bindings revokes these entries.
     metrics_cache: MetricsCache,
+    /// cpp: FontCache::font_platform_data_cache_ (font_cache.h,
+    /// font_platform_data_cache.cc:49-72). The parsed face and platform
+    /// typefaces of each catalog face, created once and shared by every
+    /// resolver this engine builds: a font-set mutation rebuilds the
+    /// resolver's Font bindings, not the typefaces. Only
+    /// FontCache::Invalidate (`EnvironmentChanged`, font_cache.cc:265-276)
+    /// clears it; faces a rebuilt catalog no longer lists are released.
+    platform_data: Rc<FontPlatformDataCache>,
     /// cpp: FontCache's renderer-preference statics (font_cache.h:173-211),
     /// read by LayoutThemeFontProviderWin through Style's font resolver.
     system_font_settings: Arc<crate::fonts::font_cache_win::SystemFontSettings>,
@@ -263,6 +273,7 @@ impl FontEngine {
             discover_system: true,
             queries: Some(FontQueryCollector::default()),
             metrics_cache: MetricsCache::default(),
+            platform_data: Rc::default(),
             system_font_settings: Arc::default(),
         }
     }
@@ -426,6 +437,9 @@ impl FontEngine {
                 }
                 self.resolver = None;
                 self.resolved_faces = None;
+                // FontCache::Invalidate (font_cache.cc:265-268):
+                // font_platform_data_cache_.Clear().
+                self.platform_data.Clear();
             }
             FontMutation::SystemSettingsChanged(settings) => {
                 // FontCache::Set*FontMetrics (font_cache_skia_win.cc:134-153)
@@ -522,7 +536,17 @@ impl FontEngine {
                 }
             }
         }
-        self.metrics_cache.clear();
+        // The cached primary metrics are those of the resolver's Font
+        // bindings (FontFallbackList's primary SimpleFontData). They are
+        // revoked exactly when those bindings are: a mutation that rebuilds
+        // the resolver (font set, rules, family matches, opened faces,
+        // FontCache::Invalidate). Fallback-rank answers and system font
+        // settings leave every primary binding intact, as Blink's Font keeps
+        // its FontFallbackList while only fallback fonts change, so their
+        // metrics stay valid.
+        if self.resolver.is_none() {
+            self.metrics_cache.clear();
+        }
         Ok(invalidation)
     }
     fn RequestSystemQuery(
@@ -762,10 +786,15 @@ impl FontEngine {
     fn Resolver(&mut self) -> &mut FontResolver {
         if self.resolver.is_none() {
             let faces = self.ResolvedFaces();
-            let mut resolver = FontResolver::new_with_device_scale_factor(
+            // The platform typefaces of faces the new catalog still lists
+            // are reused (FontPlatformDataCache); faces it dropped release
+            // their bytes.
+            self.platform_data.RetainCatalogFaces(&faces);
+            let mut resolver = FontResolver::new_with_platform_data_cache(
                 &faces,
                 self.backend.clone(),
                 self.device_scale_factor,
+                self.platform_data.clone(),
             );
             resolver.SetQueryCollector(self.queries.clone());
             self.resolver = Some(resolver);
