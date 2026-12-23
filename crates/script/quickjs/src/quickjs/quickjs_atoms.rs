@@ -65,6 +65,14 @@ pub unsafe fn JS_SetInterruptHandler(
 pub unsafe fn JS_SetRegExpBacktrackLimit(rt: *mut JSRuntime, limit: u32) {
     (*rt).regexp_backtrack_limit = limit;
 }
+/// Format `Error.stack` as V8 does (v8/src/execution/messages.cc
+/// ErrorUtils::FormatStackTrace): `ErrorUtils::ToString(error)` followed by
+/// one "\n    at ..." line per frame, and install the V8 extension
+/// `Error.captureStackTrace` on contexts created afterwards. The default
+/// (disabled) preserves the original engine's headerless backtrace.
+pub unsafe fn JS_SetV8ErrorStack(rt: *mut JSRuntime, enabled: bool) {
+    (*rt).v8_error_stack = enabled as i8;
+}
 pub unsafe fn JS_SetCanBlock(rt: *mut JSRuntime, can_block: JS_BOOL) {
     (*rt).can_block = can_block as i8;
 }

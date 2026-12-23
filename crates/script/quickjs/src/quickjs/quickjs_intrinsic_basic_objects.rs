@@ -56,6 +56,12 @@ pub(crate) unsafe fn JS_AddIntrinsicBasicObjects(ctx: *mut JSContext) -> i32 {
     if JS_IsException(obj) != 0 {
         return -1;
     }
+    if (*(*ctx).rt).v8_error_stack != 0
+        && JS_SetPropertyFunctionList(ctx, obj, ptr::addr_of!(js_error_v8_funcs).cast(), 1) < 0
+    {
+        JS_FreeValue(ctx, obj);
+        return -1;
+    }
     for i in 0..JS_NATIVE_ERROR_COUNT {
         let mut buf = [0 as c_char; ATOM_GET_STR_BUF_SIZE];
         let name = JS_AtomGetStr(

@@ -302,6 +302,7 @@ unsafe fn compile_source(request: &Request) -> Outcome {
     JS_SetMaxStackSize(rt, request.stack);
     JS_EnableExceptionMetadata(rt, true);
     JS_SetExceptionMetadataStackReadPolicy(rt, true);
+    JS_SetV8ErrorStack(rt, true);
     runtime.ctx = JS_NewContext(rt);
     if runtime.ctx.is_null() {
         return Outcome::MainFallback;
