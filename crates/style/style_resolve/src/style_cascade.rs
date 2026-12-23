@@ -49,7 +49,8 @@ pub use active_interpolations::{
     ParseAnimationInterpolations, ParseTransitionInterpolations,
 };
 pub use apply::{
-    ApplyInlineProperties, ApplyMatchResult, ApplyMatchResultWithFilter, CascadeFallback,
+    ApplyInlineProperties, ApplyLentMatchResultWithFilter, ApplyMatchResult,
+    ApplyMatchResultWithFilter, CascadeFallback,
     DocumentScope, StyleCascadeInputs, StyleCascadeOutput,
 };
 pub use cascade_resolver::CascadeResolver;
@@ -346,9 +347,22 @@ pub struct StyleCascade<'a, 's> {
 impl<'a, 's> StyleCascade<'a, 's> {
     // cpp: style_cascade.h:79
     pub fn new(state: &'a StyleResolverState<'s>) -> Self {
+        Self::new_with(state, MatchResult::default())
+    }
+    // cpp: style_cascade.h:79 followed by MutableMatchResult
+    // (style_cascade.cc:284-288). Blink's collector fills the cascade's own
+    // MatchResult in place; Rechrom's resolver collects into its element
+    // owner and lends that one MatchResult here instead of allocating a
+    // fresh one and copying into it.
+    pub fn WithMatchResult(state: &'a StyleResolverState<'s>, match_result: MatchResult) -> Self {
+        let mut cascade = Self::new_with(state, match_result);
+        cascade.needs_collect_from_match_result_ = true;
+        cascade
+    }
+    fn new_with(state: &'a StyleResolverState<'s>, match_result: MatchResult) -> Self {
         Self {
             state_: state,
-            match_result_: MatchResult::default(),
+            match_result_: match_result,
             interpolations_: CascadeInterpolations::new(),
             map_: CascadeMap::new(),
             has_applied_: false,
@@ -357,6 +371,12 @@ impl<'a, 's> StyleCascade<'a, 's> {
             depends_on_cascade_affecting_property_: false,
             effective_zoom_changed_: false,
         }
+    }
+    /// Returns the lent MatchResult to its owner (with the dependency flags
+    /// the cascade's container queries added, as Blink's
+    /// `cascade.GetMatchResult()` shows them, style_resolver.cc:1824).
+    pub fn TakeMatchResult(&mut self) -> MatchResult {
+        std::mem::replace(&mut self.match_result_, MatchResult::Unallocated())
     }
     pub fn GetMatchResult(&self) -> &MatchResult {
         &self.match_result_

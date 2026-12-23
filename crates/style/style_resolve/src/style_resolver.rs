@@ -93,8 +93,8 @@ use crate::element_rule_collector::{
 };
 use crate::layout_theme::SystemColorContext;
 use crate::matched_properties_cache::{
-    AdditionalHash, Entry as MatchedPropertiesCacheEntry, MatchedPropertiesCache,
-    OwnedKey as MatchedPropertiesCacheKey,
+    AdditionalHash, Entry as MatchedPropertiesCacheEntry, Key as MatchedPropertiesCacheKey,
+    MatchedPropertiesCache,
 };
 use crate::media_queries::forced_colors::ForcedColors;
 use crate::media_queries::{MediaValuesCachedData, PreferredColorScheme};
@@ -146,6 +146,16 @@ fn InitialStyleSingleton() -> &'static ComputedStyle {
 
 fn InitialStyleSingletonHandle() -> Persistent<ComputedStyle> {
     Persistent::from_ptr(ComputedStyle::GetInitialStyleSingleton() as *mut ComputedStyle)
+}
+
+// Unions a cascade pass's custom-property name set into the resolver's,
+// moving the set when the resolver has none yet (the common single pass).
+fn MergeNameSet(into: &mut HashSet<std::string::String>, from: HashSet<std::string::String>) {
+    if into.is_empty() {
+        *into = from;
+    } else {
+        into.extend(from);
+    }
 }
 
 fn TakeBuilderStyle(mut builder: ComputedStyleBuilder) -> Persistent<ComputedStyle> {
@@ -495,9 +505,12 @@ struct ElementAnimations {
 }
 
 // cpp: style_resolver.h:348,353-366. The unused source is_hit field is
-// source-only.
+// source-only. Blink's CacheSuccess holds the stack Key over the cascade's
+// MatchResult; this one keeps the key's hash and the resolver rebuilds the
+// key over the same element MatchResult when it adds the entry
+// (MatchedPropertiesCacheKey::WithHash), so the MatchResult is not copied.
 struct CacheSuccess {
-    key: MatchedPropertiesCacheKey,
+    key_hash: u32,
     cached_matched_properties:
         Option<Rc<MatchedPropertiesCacheEntry<ElementTypeForCache, CachedCustomProperties>>>,
 }
@@ -539,7 +552,8 @@ const kLengthFlagElementDependentRandom: u32 = 1 << 20;
 
 // cpp: Document::Printing.
 fn Printing(media: &MediaValuesCachedData) -> bool {
-    media.media_type.Utf8().eq_ignore_ascii_case("print")
+    // Compare the retained string in place (no UTF-8 copy per call).
+    media.media_type.as_str().eq_ignore_ascii_case("print")
 }
 
 // cpp: style_resolver.cc:2372-2378; h:106
@@ -1024,8 +1038,11 @@ impl<'d> StyleResolver<'d> {
 
     // cpp: style_resolver.cc:2352-2357; h:90
     pub fn InitialStyle(&self) -> &Persistent<ComputedStyle> {
+        // The document-lifetime initial style is retained by the resolver
+        // batch (CSSDefaultStyleSheets::InitialStyle), not rebuilt for each
+        // element's resolver.
         self.initial_style_
-            .get_or_init(|| CreateInitialStyle(self.media))
+            .get_or_init(|| self.default_style_sheets.InitialStyle(self.media))
     }
 
     // cpp: style_resolver.cc:2359-2361; h:91
@@ -1128,12 +1145,15 @@ impl<'d> StyleResolver<'d> {
     }
 
     // cpp: Element::IsLink (HTMLAnchorElement, HTMLAreaElement, HTMLLinkElement).
+    // The tag-name test compares in place, as Blink's HasTagName compares
+    // QualifiedNames, instead of lowercasing a copy per call.
     fn IsLink(&self, element: usize) -> bool {
         let node = self.document.Node(element);
-        matches!(
-            node.Name().to_ascii_lowercase().as_str(),
-            "a" | "area" | "link"
-        ) && node.FindAttribute("href").is_some()
+        let name = node.Name();
+        (name.eq_ignore_ascii_case("a")
+            || name.eq_ignore_ascii_case("area")
+            || name.eq_ignore_ascii_case("link"))
+            && node.FindAttribute("href").is_some()
     }
 
     fn IsBodyElement(&self, element: usize) -> bool {
@@ -1145,14 +1165,9 @@ impl<'d> StyleResolver<'d> {
 
     // cpp: IsA<HTMLAnchorElementBase>.
     fn IsAnchorOrAreaElement(&self, element: usize) -> bool {
-        matches!(
-            self.document
-                .Node(element)
-                .Name()
-                .to_ascii_lowercase()
-                .as_str(),
-            "a" | "area"
-        )
+        let node = self.document.Node(element);
+        let name = node.Name();
+        name.eq_ignore_ascii_case("a") || name.eq_ignore_ascii_case("area")
     }
 
     // cpp: Element::IsAtShadowBoundary (style_resolver.cc:1553-1557
@@ -2160,13 +2175,18 @@ impl<'d> StyleResolver<'d> {
             collector.SetPseudoElementStyleRequest(&matching_request);
             self.MatchAllRules(state, &mut collector);
         }
-        let match_result = cascade.result.borrow().clone();
-        if self.IsForPseudoElement(element, request) && match_result.GetMatchedProperties().is_empty()
+        // cpp: style_resolver.cc:1824. `match_result` is the cascade's own
+        // MatchResult, read in place (never copied): the cascade passes below
+        // borrow it in turn and hand it back.
+        if self.IsForPseudoElement(element, request)
+            && cascade.result.borrow().GetMatchedProperties().is_empty()
         {
             state.had_no_matched_properties = true;
         }
-        let (cache_success, element_type_for_cache) =
-            self.ApplyMatchedCache(state, request, &match_result);
+        let (cache_success, element_type_for_cache) = {
+            let match_result = cascade.result.borrow();
+            self.ApplyMatchedCache(state, request, &match_result)
+        };
         let element_if_not_pseudo = if self.IsForPseudoElement(element, request) {
             None
         } else {
@@ -2186,13 +2206,15 @@ impl<'d> StyleResolver<'d> {
                 self.AdjustComputedStyle(state, element_if_not_pseudo);
                 self.MaybeAddToMatchedPropertiesCache(
                     state,
-                    &cache_success.key,
+                    &cascade.result.borrow(),
+                    cache_success.key_hash,
                     &element_type_for_cache,
                 );
             } else {
                 self.MaybeAddToMatchedPropertiesCache(
                     state,
-                    &cache_success.key,
+                    &cascade.result.borrow(),
+                    cache_success.key_hash,
                     &ElementTypeForCache {
                         element_type: ElementType::kIsNotElement,
                     },
@@ -2202,6 +2224,7 @@ impl<'d> StyleResolver<'d> {
         }
         let is_for_pseudo_element = state.pseudo;
         self.RunUncacheableAdjustment(state, element, is_for_pseudo_element);
+        let match_result = cascade.result.borrow();
         let builder = &mut state.builder;
         builder.SetHasNonUniversalHighlightPseudoStyles(
             match_result.HasNonUniversalHighlightPseudoStyles(),
@@ -2500,14 +2523,22 @@ impl<'d> StyleResolver<'d> {
             ));
         }
         let current_custom = self.cascade_custom_output.borrow().clone();
-        match crate::style_cascade::ApplyMatchResultWithFilter(
+        // cpp: style_resolver.cc:1398,1785,1824. Blink's StyleCascade owns the
+        // MatchResult the collector filled; lend this element's MatchResult
+        // to the cascade pass and take it back afterwards instead of copying
+        // it per pass.
+        let match_result = std::mem::replace(
+            &mut *cascade.result.borrow_mut(),
+            MatchResult::Unallocated(),
+        );
+        let (outcome, match_result) = crate::style_cascade::ApplyLentMatchResultWithFilter(
             StyleCascadeInputs {
                 document: Some(self.document),
                 media: self.media.clone(),
                 base,
                 parent,
                 root_style: self.collaborators.root_style.clone(),
-                match_result: cascade.result.borrow().clone(),
+                match_result,
                 root_font_size: self.collaborators.root_font_size,
                 color_scheme_settings: self.collaborators.color_scheme_settings,
                 system_colors: self.collaborators.system_colors,
@@ -2533,7 +2564,9 @@ impl<'d> StyleResolver<'d> {
                 font_metrics: self.collaborators.font_metrics,
             },
             filter,
-        ) {
+        );
+        *cascade.result.borrow_mut() = match_result;
+        match outcome {
             Ok(output) => {
                 trace.set("output_opacity", StyleRef(&output.style).Opacity() as f64);
                 state.builder = ComputedStyleBuilder::from_style(StyleRef(&output.style));
@@ -2544,12 +2577,16 @@ impl<'d> StyleResolver<'d> {
                     // interpolation pass unchanged.
                     state.builder.SetBaseData(base_data.Get());
                 }
-                self.referenced_custom_properties
-                    .borrow_mut()
-                    .extend(output.referenced_custom_properties.iter().cloned());
-                self.local_custom_properties
-                    .borrow_mut()
-                    .extend(output.local_custom_properties.iter().cloned());
+                // The first cascade pass publishes its dependency sets by
+                // move; a later pass (legacy-overlapping, animations) unions.
+                MergeNameSet(
+                    &mut self.referenced_custom_properties.borrow_mut(),
+                    output.referenced_custom_properties,
+                );
+                MergeNameSet(
+                    &mut self.local_custom_properties.borrow_mut(),
+                    output.local_custom_properties,
+                );
                 self.variable_dependencies_complete.set(true);
                 *self.cascade_custom_output.borrow_mut() = Some(output.custom_properties);
                 cascade.important_set = output.important_set.map(Rc::new);
@@ -2584,7 +2621,7 @@ impl<'d> StyleResolver<'d> {
     // Chromium's reusable animation base, and never enters or hits the cache.
     fn FindMatchedProperties(
         &self,
-        key: &MatchedPropertiesCacheKey,
+        key: &MatchedPropertiesCacheKey<'_>,
         element_type: &ElementTypeForCache,
         style_type: PseudoId,
         state: &StyleResolverState,
@@ -2628,7 +2665,7 @@ impl<'d> StyleResolver<'d> {
             *self.local_custom_properties.borrow_mut() = entry.additional_data.local.clone();
             self.variable_dependencies_complete.set(true);
         }
-        entry.map(Rc::new)
+        entry
     }
 
     // cpp: MatchedPropertiesCache::IsCacheable (matched_properties_cache.cc:369-409)
@@ -2779,7 +2816,7 @@ impl<'d> StyleResolver<'d> {
         }
         (
             CacheSuccess {
-                key,
+                key_hash: key.GetHash(),
                 cached_matched_properties: entry,
             },
             element_type,
@@ -2792,9 +2829,11 @@ impl<'d> StyleResolver<'d> {
     fn MaybeAddToMatchedPropertiesCache(
         &self,
         state: &mut StyleResolverState,
-        key: &MatchedPropertiesCacheKey,
+        match_result: &MatchResult,
+        key_hash: u32,
         element_type: &ElementTypeForCache,
     ) {
+        let key = MatchedPropertiesCacheKey::WithHash(match_result, key_hash);
         if !(key.IsCacheable() && self.MatchedPropertiesIsCacheable(state)) {
             return;
         }
@@ -2807,8 +2846,8 @@ impl<'d> StyleResolver<'d> {
         } else {
             None
         };
-        self.matched_properties_cache_.borrow_mut().AddOwnedWithData(
-            key,
+        self.matched_properties_cache_.borrow_mut().AddWithData(
+            &key,
             *element_type,
             Persistent::from_ptr(state.builder.CloneStyle() as *mut ComputedStyle),
             parent.as_ref().clone(),

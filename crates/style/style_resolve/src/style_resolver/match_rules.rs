@@ -61,6 +61,20 @@ pub struct MatchedRuleIdentity {
 #[derive(Default)]
 pub struct ScopedRuleCollectionCache {
     entries: RefCell<Vec<Rc<ScopedRuleCollection>>>,
+    // cpp: TreeScope::GetScopedStyleResolver (tree_scope.h) is a member
+    // read: Blink keeps each TreeScope's ScopedStyleResolver on the scope.
+    // Rechrom's per-element resolver would otherwise filter the active
+    // author list and compare it against `entries` for every element; this
+    // remembers the answer per (active author list, TreeScope root). The
+    // retained list `Rc` pins the identity, and the filter is a pure
+    // function of the list and the root.
+    by_scope: RefCell<Vec<ScopeCollectionEntry>>,
+}
+
+struct ScopeCollectionEntry {
+    author_rule_sets: Rc<Vec<ActiveStyleSheetRuleSet>>,
+    scope: usize,
+    collection: Option<Rc<ScopedRuleCollection>>,
 }
 
 // cpp: ScopedStyleResolver (scoped_style_resolver.h:60-160): one TreeScope's
@@ -179,6 +193,40 @@ impl ScopedRuleCollection {
 }
 
 impl ScopedRuleCollectionCache {
+    // More TreeScopes with author sheets than this are looked up through
+    // `Prepare` without being remembered.
+    const kMaxScopeEntries: usize = 64;
+
+    fn ForScope(
+        &self,
+        author_rule_sets: &Rc<Vec<ActiveStyleSheetRuleSet>>,
+        scope: usize,
+    ) -> Option<Option<Rc<ScopedRuleCollection>>> {
+        self.by_scope
+            .borrow()
+            .iter()
+            .find(|entry| entry.scope == scope && Rc::ptr_eq(&entry.author_rule_sets, author_rule_sets))
+            .map(|entry| entry.collection.clone())
+    }
+
+    fn RememberScope(
+        &self,
+        author_rule_sets: &Rc<Vec<ActiveStyleSheetRuleSet>>,
+        scope: usize,
+        collection: Option<Rc<ScopedRuleCollection>>,
+    ) {
+        let mut by_scope = self.by_scope.borrow_mut();
+        // A new active author list replaces every remembered answer.
+        by_scope.retain(|entry| Rc::ptr_eq(&entry.author_rule_sets, author_rule_sets));
+        if by_scope.len() < Self::kMaxScopeEntries {
+            by_scope.push(ScopeCollectionEntry {
+                author_rule_sets: author_rule_sets.clone(),
+                scope,
+                collection,
+            });
+        }
+    }
+
     fn Prepare(
         &self,
         inputs: &[ActiveStyleSheetRuleSet],
@@ -209,6 +257,17 @@ pub struct CSSDefaultStyleSheets {
     forced_colors_media_controls_rules: Rc<RuleSet>,
     // cpp: CSSDefaultStyleSheets::RuleSetGroupCache (style_resolver.cc:1158-1248).
     ua_group_cache: RefCell<Vec<(u32, RuleSetGroup)>>,
+    // cpp: StyleResolver::initial_style_ (style_resolver.h:421,
+    // style_resolver.cc:2352-2357). Blink's document-lifetime StyleResolver
+    // creates its initial style once; Rechrom binds a StyleResolver per
+    // element, so the batch keeps it, keyed by the initial zoom
+    // (CreateInitialStyle's only input, style_resolver.cc:2380-2384).
+    initial_style: RefCell<Option<(u32, Persistent<ComputedStyle>)>>,
+    // The empty ScopedStyleResolver of a UA RuleSetGroup MatchRequest
+    // (style_resolver.cc:1214-1217,1240-1246): UA sheets have no TreeScope,
+    // cascade layers or implicit @scope owners. One shared instance instead
+    // of a fresh resolver (and its maps) per element.
+    ua_scoped_resolver: ScopedStyleResolver,
 }
 
 impl Default for CSSDefaultStyleSheets {
@@ -219,11 +278,27 @@ impl Default for CSSDefaultStyleSheets {
             media_controls_inputs: Rc::new(Vec::new()),
             forced_colors_media_controls_rules: Rc::new(RuleSet::new()),
             ua_group_cache: RefCell::new(Vec::new()),
+            initial_style: RefCell::new(None),
+            ua_scoped_resolver: ScopedStyleResolver::Empty(),
         }
     }
 }
 
 impl CSSDefaultStyleSheets {
+    // cpp: StyleResolver::InitialStyle (style_resolver.cc:2352-2357).
+    pub(super) fn InitialStyle(&self, media: &MediaValuesCachedData) -> Persistent<ComputedStyle> {
+        let zoom = InitialZoomFor(media).to_bits();
+        let mut cached = self.initial_style.borrow_mut();
+        if let Some((key, style)) = cached.as_ref() {
+            if *key == zoom {
+                return style.clone();
+            }
+        }
+        let style = CreateInitialStyle(media);
+        *cached = Some((zoom, style.clone()));
+        style
+    }
+
     /// The source media-controls loader supplies two compiled RuleSets from
     /// the same StyleSheetContents: screen and ua-forced-colors.
     pub fn ForMediaControls(
@@ -502,6 +577,20 @@ impl<'d> StyleResolver<'d> {
     // RuleSetGroups, cascade layer map and implicit @scope triggers. None when
     // the scope owns no active sheet (nothing to collect).
     fn ScopedRuleCollectionFor(&self, resolver: usize) -> Option<Rc<ScopedRuleCollection>> {
+        let cache = self.collaborators.rule_collections.as_ref();
+        if let Some(remembered) =
+            cache.and_then(|cache| cache.ForScope(&self.author_rule_sets, resolver))
+        {
+            return remembered;
+        }
+        let collection = self.PrepareScopedRuleCollection(resolver);
+        if let Some(cache) = cache {
+            cache.RememberScope(&self.author_rule_sets, resolver, collection.clone());
+        }
+        collection
+    }
+
+    fn PrepareScopedRuleCollection(&self, resolver: usize) -> Option<Rc<ScopedRuleCollection>> {
         let inputs = self
             .author_rule_sets
             .iter()
@@ -548,8 +637,8 @@ impl<'d> StyleResolver<'d> {
         collector: &mut ElementRuleCollector<'_, 'd>,
         group: &RuleSetGroup,
     ) -> usize {
-        let scoped_resolver = ScopedStyleResolver::Empty();
-        collector.CollectMatchingRules(&MatchRequest::new(group, None, None, &scoped_resolver), None);
+        let scoped_resolver = &self.default_style_sheets.ua_scoped_resolver;
+        collector.CollectMatchingRules(&MatchRequest::new(group, None, None, scoped_resolver), None);
         // The collector calls StyleEngine reports count groups with an active
         // UA sheet; absent optional sheets are the shared empty RuleSet.
         group

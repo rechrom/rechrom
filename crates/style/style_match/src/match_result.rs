@@ -241,10 +241,24 @@ pub struct MatchResult {
 
 impl Default for MatchResult {
     fn default() -> Self {
+        Self::WithCapacity(64, 4)
+    }
+}
+
+impl MatchResult {
+    /// An empty MatchResult that reserves no storage. It is the placeholder
+    /// an owner keeps while its MatchResult is lent to a StyleCascade
+    /// (Blink's StyleCascade owns the one MatchResult the collector filled,
+    /// style_resolver.cc:1398,1785,1824), so lending it never allocates.
+    pub fn Unallocated() -> Self {
+        Self::WithCapacity(0, 0)
+    }
+
+    fn WithCapacity(properties: usize, tree_scopes: usize) -> Self {
         Self {
-            matched_properties_: Vec::with_capacity(64),
-            matched_properties_hashes_: Vec::with_capacity(64),
-            tree_scopes_: Vec::with_capacity(4),
+            matched_properties_: Vec::with_capacity(properties),
+            matched_properties_hashes_: Vec::with_capacity(properties),
+            tree_scopes_: Vec::with_capacity(tree_scopes),
             custom_highlight_names_: HashSet::new(),
             is_cacheable_: true,
             depends_on_size_container_queries_: false,

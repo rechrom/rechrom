@@ -462,6 +462,29 @@ impl CustomProperties {
         }
         result
     }
+    /// ComputeWithRegistry(parent, no declarations, registry) when no
+    /// registration can change the inherited maps: `registry` is absent, or
+    /// empty while the parent carries no registered value. The child then
+    /// shares the parent's maps and hashes as Blink's
+    /// ComputedStyleBuilder shares the parent's StyleInheritedVariables
+    /// (style_variables.h), without the resolver's scratch tables.
+    pub fn InheritedWithoutRegistrations(
+        parent: Option<&Self>,
+        registry: Option<&PropertyRegistry>,
+    ) -> Option<Self> {
+        let no_registrations = registry.is_none_or(|registry| {
+            registry.IsEmpty()
+                && parent.is_none_or(|parent| parent.registered_values.keys().next().is_none())
+        });
+        no_registrations.then(|| Self {
+            values: parent.map_or_else(PersistentHashTrieMap::default, |p| p.values.clone()),
+            registered_values: parent
+                .map_or_else(PersistentHashTrieMap::default, |p| p.registered_values.clone()),
+            data_hash: parent.map_or(0, |parent| parent.data_hash),
+            registered_hash: parent.map_or(0, |parent| parent.registered_hash),
+            ..Default::default()
+        })
+    }
     pub fn Get(&self, name: &str) -> Option<&Rc<CSSVariableData>> {
         match self.values.get(name) {
             Some(ComputedVariableValue::Data(data)) => Some(data),

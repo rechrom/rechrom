@@ -233,6 +233,19 @@ pub fn ApplyMatchResultWithFilter(
     inputs: StyleCascadeInputs<'_>,
     filter: CascadeFilter,
 ) -> Result<StyleCascadeOutput, Vec<CascadeFallback>> {
+    ApplyLentMatchResultWithFilter(inputs, filter).0
+}
+
+/// ApplyMatchResultWithFilter for a MatchResult lent by its owner
+/// (StyleResolver's element cascade): the cascade takes `inputs.match_result`
+/// by move and hands the same MatchResult back beside the outcome, so one
+/// element's collected rules are never copied for its cascade passes
+/// (Blink's StyleCascade owns the one MatchResult, style_resolver.cc:1398,
+/// 1785,1824).
+pub fn ApplyLentMatchResultWithFilter(
+    mut inputs: StyleCascadeInputs<'_>,
+    filter: CascadeFilter,
+) -> (Result<StyleCascadeOutput, Vec<CascadeFallback>>, MatchResult) {
     let matched_property_sets = inputs.match_result.GetMatchedProperties().len();
     let registry_dependent = inputs
         .property_registry
@@ -288,9 +301,12 @@ pub fn ApplyMatchResultWithFilter(
         }),
         ..StyleRequest::Pseudo(inputs.pseudo_id, None)
     };
+    // The inputs own this cascade's media values; move them into the state
+    // as ApplyInlineProperties does.
+    let media = std::mem::take(&mut inputs.media);
     let state = StyleResolverState::new(
         &inputs,
-        inputs.media.clone(),
+        media,
         inputs.custom_properties.cloned(),
         element.clone(),
         &request,
@@ -310,9 +326,8 @@ pub fn ApplyMatchResultWithFilter(
     if inputs.pseudo_id != PseudoId::kPseudoIdNone {
         state.StyleBuilderMut().SetStyleType(inputs.pseudo_id);
     }
-    let (important_set, inline_style_lost) = {
-        let mut cascade = StyleCascade::new(&state);
-        *cascade.MutableMatchResult() = inputs.match_result;
+    let (important_set, inline_style_lost, match_result) = {
+        let mut cascade = StyleCascade::WithMatchResult(&state, inputs.match_result);
         if let Some(animations) = inputs.animations.filter(|map| !map.IsEmpty()) {
             cascade.AddInterpolations(animations, CascadeOrigin::kAnimation);
         }
@@ -321,20 +336,24 @@ pub fn ApplyMatchResultWithFilter(
         }
         cascade.Apply(filter);
         let inline_style_lost = cascade.InlineStyleLost();
-        (cascade.ReleaseImportantSet(), inline_style_lost)
+        let important_set = cascade.ReleaseImportantSet();
+        (important_set, inline_style_lost, cascade.TakeMatchResult())
     };
     let fallbacks = state.take_fallbacks();
     if !fallbacks.is_empty() {
-        return Err(fallbacks);
+        return (Err(fallbacks), match_result);
     }
     let rejected_legacy_overlapping = state.RejectedLegacyOverlapping();
     let length_conversion_flags = state.TakeLengthConversionFlags();
-    let style = state.TakeStyle().ok_or_else(|| {
-        vec![CascadeFallback::UnsupportedFeature(
-            "cascade-produced-null-style",
-        )]
-    })?;
-    Ok(StyleCascadeOutput {
+    let Some(style) = state.TakeStyle() else {
+        return (
+            Err(vec![CascadeFallback::UnsupportedFeature(
+                "cascade-produced-null-style",
+            )]),
+            match_result,
+        );
+    };
+    let output = StyleCascadeOutput {
         style,
         custom_properties: state.take_custom_properties(),
         matched_property_sets,
@@ -346,7 +365,8 @@ pub fn ApplyMatchResultWithFilter(
         length_conversion_flags,
         referenced_custom_properties: state.take_referenced_custom_properties(),
         local_custom_properties: state.take_local_custom_properties(),
-    })
+    };
+    (Ok(output), match_result)
 }
 
 fn StyleRef(handle: &ComputedStyleHandle) -> &ComputedStyle {

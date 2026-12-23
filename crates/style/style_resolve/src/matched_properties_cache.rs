@@ -40,6 +40,7 @@ use foundation::{HashInts, TrustedIdentityHashMap};
 use layout_style::style::computed_style::{ComputedStyle, ComputedStyleBuilder};
 use layout_style::style::computed_style_constants::PseudoId;
 use layout_style::style::computed_style_initial_values::ComputedStyleInitialValues;
+use std::cell::Cell;
 use std::rc::{Rc, Weak};
 // cpp: matched_properties_cache.h:52-57
 pub struct CachedMatchedPropertiesKey {
@@ -59,15 +60,18 @@ impl CachedMatchedPropertiesKey {
         }
     }
 }
-// cpp: matched_properties_cache.h:59-90
-#[derive(Clone)]
+// cpp: matched_properties_cache.h:59-90. Entry is a GarbageCollected object
+// in Blink: Find hands the caller the cached entry itself
+// (matched_properties_cache.cc:98-234 returns `const CachedMatchedProperties::
+// Entry*`), so a hit shares the entry's ComputedStyle and data instead of
+// copying them. `last_used` is the entry's mutable LRU stamp.
 pub struct Entry<E, D = ()> {
     pub computed_style: ComputedStyleHandle,
     pub parent_computed_style: ComputedStyleHandle,
     pub layout_parent_style: ComputedStyleHandle,
     pub originating_element_computed_style: Option<ComputedStyleHandle>,
     pub element_type: E,
-    pub last_used: u32,
+    pub last_used: Cell<u32>,
     /// Typed computed-style data retained outside the computed style style owner.
     /// Eviction and weak-key cleanup release it with the source cache entry.
     pub additional_data: D,
@@ -75,7 +79,7 @@ pub struct Entry<E, D = ()> {
 // cpp: matched_properties_cache.h:45-57,98-117
 pub struct CachedMatchedProperties<E, D = ()> {
     pub matched_properties: Vec<CachedMatchedPropertiesKey>,
-    pub entries: Vec<Entry<E, D>>,
+    pub entries: Vec<Rc<Entry<E, D>>>,
 }
 impl<E, D> CachedMatchedProperties<E, D> {
     // cpp: matched_properties_cache.cc:64-79
@@ -85,7 +89,7 @@ impl<E, D> CachedMatchedProperties<E, D> {
                 .iter()
                 .map(CachedMatchedPropertiesKey::new)
                 .collect(),
-            entries: vec![entry],
+            entries: vec![Rc::new(entry)],
         }
     }
     // cpp: matched_properties_cache.cc:81-84
@@ -151,37 +155,18 @@ impl<E, D> CachedMatchedProperties<E, D> {
 pub struct AdditionalHash {
     pub hash: u32,
 }
+// cpp: matched_properties_cache.h:128-149. A stack-only view of the
+// element's MatchResult and its hash; StyleResolver keeps the hash
+// (`GetHash`) between Find and Add and rebuilds the view over the same
+// MatchResult (`WithHash`), so the MatchResult is never copied.
 pub struct Key<'a> {
     result_: &'a MatchResult,
     hash_: u32,
 }
-
-/// Owning form of Chromium's stack-only `MatchedPropertiesCache::Key` for
-/// adapters whose `StyleResolver` instance is short-lived while the cache is
-/// retained by a longer-lived StyleEngine owner.  The cache bucket still keeps
-/// only weak property references; this clone exists solely for the lookup/add
-/// operation and is dropped with `CacheSuccess`.
-#[derive(Clone)]
-pub struct OwnedKey {
-    result_: MatchResult,
-    hash_: u32,
-}
-impl OwnedKey {
-    pub fn new(result: &MatchResult, additional: AdditionalHash) -> Self {
-        Self {
-            result_: result.clone(),
-            hash_: if result.IsCacheable() {
-                ComputeMatchedPropertiesHash(result, additional.hash)
-            } else {
-                0
-            },
-        }
-    }
-    pub fn IsCacheable(&self) -> bool {
-        self.result_.IsCacheable()
-    }
-}
 impl<'a> Key<'a> {
+    pub fn GetHash(&self) -> u32 {
+        self.hash_
+    }
     // cpp: matched_properties_cache.cc:88-96
     pub fn new(result: &'a MatchResult, additional: AdditionalHash) -> Self {
         Self {
@@ -209,25 +194,36 @@ fn ComputeMatchedPropertiesHash(result: &MatchResult, additional_hash: u32) -> u
     // Serialize the exact initialized 12-byte MatchedPropertiesHash layout,
     // avoiding unsafe reads of Rust padding. The Data representation is the
     // existing MatchResult's eight-byte source layout, including padding.
+    // Blink hashes the MatchedPropertiesHash vector's storage in place
+    // (matched_properties_cache.cc:50-62); serialize it into a stack buffer
+    // for the usual element (at most 64 matched declaration blocks) instead
+    // of a heap Vec per lookup.
     let hashes = result.GetMatchedPropertiesHash();
-    let mut bytes = Vec::with_capacity(hashes.len() * 12);
-    for entry in hashes {
-        bytes.extend_from_slice(&entry.hash.to_ne_bytes());
+    const kEntryBytes: usize = 12;
+    const kInlineEntries: usize = 64;
+    let mut inline = [0u8; kEntryBytes * kInlineEntries];
+    let mut heap = Vec::new();
+    let bytes: &mut [u8] = if hashes.len() <= kInlineEntries {
+        &mut inline[..hashes.len() * kEntryBytes]
+    } else {
+        heap.resize(hashes.len() * kEntryBytes, 0);
+        &mut heap
+    };
+    for (entry, out) in hashes.iter().zip(bytes.chunks_exact_mut(kEntryBytes)) {
+        out[0..4].copy_from_slice(&entry.hash.to_ne_bytes());
         let data = entry.data;
-        bytes.extend_from_slice(&data.tree_order.to_ne_bytes());
-        bytes.push(
-            data.link_match_type()
-                | (data.valid_property_filter() << 2)
-                | ((data.is_inline_style() as u8) << 6)
-                | ((data.is_try_style() as u8) << 7),
-        );
-        bytes.push(data.origin as u8);
-        bytes.extend_from_slice(&data.layer_order.to_ne_bytes());
-        bytes.push(data.is_try_tactics_style as u8);
-        bytes.push(data.padding);
+        out[4..6].copy_from_slice(&data.tree_order.to_ne_bytes());
+        out[6] = data.link_match_type()
+            | (data.valid_property_filter() << 2)
+            | ((data.is_inline_style() as u8) << 6)
+            | ((data.is_try_style() as u8) << 7);
+        out[7] = data.origin as u8;
+        out[8..10].copy_from_slice(&data.layer_order.to_ne_bytes());
+        out[10] = data.is_try_tactics_style as u8;
+        out[11] = data.padding;
     }
     let hash = HashInts(
-        foundation::rapidhash::rapidhash(&bytes) as u32,
+        foundation::rapidhash::rapidhash(bytes) as u32,
         additional_hash,
     );
     // cpp: platform/wtf/hash_traits.h:396-401, EnsureValidHash.
@@ -272,7 +268,7 @@ impl<E: Eq, D: Clone + Default> MatchedPropertiesCache<E, D> {
     /// StyleEngine boundary typed without introducing a second cache model.
     pub fn FindForNonHighlightWithStyles(
         &mut self,
-        key: &OwnedKey,
+        key: &Key<'_>,
         element_type: &E,
         style_type: PseudoId,
         parent: &ComputedStyleHandle,
@@ -285,10 +281,7 @@ impl<E: Eq, D: Clone + Default> MatchedPropertiesCache<E, D> {
             &ComputedStyle,
             &ComputedStyle,
         ) -> bool,
-    ) -> Option<Entry<E, D>>
-    where
-        E: Clone,
-    {
+    ) -> Option<Rc<Entry<E, D>>> {
         self.FindForNonHighlightWithStylesAndData(
             key,
             element_type,
@@ -303,7 +296,7 @@ impl<E: Eq, D: Clone + Default> MatchedPropertiesCache<E, D> {
     }
     pub fn FindForNonHighlightWithStylesAndData(
         &mut self,
-        key: &OwnedKey,
+        key: &Key<'_>,
         element_type: &E,
         style_type: PseudoId,
         parent: &ComputedStyleHandle,
@@ -317,10 +310,7 @@ impl<E: Eq, D: Clone + Default> MatchedPropertiesCache<E, D> {
             &ComputedStyle,
             &ComputedStyle,
         ) -> bool,
-    ) -> Option<Entry<E, D>>
-    where
-        E: Clone,
-    {
+    ) -> Option<Rc<Entry<E, D>>> {
         let item = self.cache_.get(&key.hash_)?;
         if !item.CorrespondsTo(key.result_.GetMatchedProperties()) {
             self.cache_entries_ = self.cache_entries_.wrapping_sub(item.entries.len() as u32);
@@ -378,10 +368,10 @@ impl<E: Eq, D: Clone + Default> MatchedPropertiesCache<E, D> {
             break;
         }
         let index = hit?;
-        item.entries[index].last_used = self.clock_;
+        item.entries[index].last_used.set(self.clock_);
         self.clock_ = self.clock_.wrapping_add(1);
         item.RefreshKey(key.result_.GetMatchedProperties());
-        Some(item.entries[index].clone())
+        Some(Rc::clone(&item.entries[index]))
     }
     // cpp: matched_properties_cache.cc:281-309
     pub fn Add(
@@ -393,40 +383,7 @@ impl<E: Eq, D: Clone + Default> MatchedPropertiesCache<E, D> {
         layout_parent_style: ComputedStyleHandle,
         originating_element_computed_style: Option<ComputedStyleHandle>,
     ) {
-        let entry = Entry {
-            computed_style,
-            parent_computed_style,
-            layout_parent_style,
-            originating_element_computed_style,
-            element_type,
-            last_used: self.clock_,
-            additional_data: D::default(),
-        };
-        self.clock_ = self.clock_.wrapping_add(1);
-        match self.cache_.entry(key.hash_) {
-            std::collections::hash_map::Entry::Vacant(bucket) => {
-                bucket.insert(CachedMatchedProperties::new(
-                    entry,
-                    key.result_.GetMatchedProperties(),
-                ));
-            }
-            std::collections::hash_map::Entry::Occupied(mut bucket) => {
-                bucket.get_mut().entries.push(entry);
-            }
-        }
-        self.cache_entries_ = self.cache_entries_.wrapping_add(1);
-    }
-
-    pub fn AddOwned(
-        &mut self,
-        key: &OwnedKey,
-        element_type: E,
-        computed_style: ComputedStyleHandle,
-        parent_computed_style: ComputedStyleHandle,
-        layout_parent_style: ComputedStyleHandle,
-        originating_element_computed_style: Option<ComputedStyleHandle>,
-    ) {
-        self.AddOwnedWithData(
+        self.AddWithData(
             key,
             element_type,
             computed_style,
@@ -436,9 +393,11 @@ impl<E: Eq, D: Clone + Default> MatchedPropertiesCache<E, D> {
             D::default(),
         );
     }
-    pub fn AddOwnedWithData(
+    // cpp: matched_properties_cache.cc:281-309, with the entry's typed
+    // side-table data (see Entry::additional_data).
+    pub fn AddWithData(
         &mut self,
-        key: &OwnedKey,
+        key: &Key<'_>,
         element_type: E,
         computed_style: ComputedStyleHandle,
         parent_computed_style: ComputedStyleHandle,
@@ -452,7 +411,7 @@ impl<E: Eq, D: Clone + Default> MatchedPropertiesCache<E, D> {
             layout_parent_style,
             originating_element_computed_style,
             element_type,
-            last_used: self.clock_,
+            last_used: Cell::new(self.clock_),
             additional_data,
         };
         self.clock_ = self.clock_.wrapping_add(1);
@@ -464,7 +423,7 @@ impl<E: Eq, D: Clone + Default> MatchedPropertiesCache<E, D> {
                 ));
             }
             std::collections::hash_map::Entry::Occupied(mut bucket) => {
-                bucket.get_mut().entries.push(entry);
+                bucket.get_mut().entries.push(Rc::new(entry));
             }
         }
         self.cache_entries_ = self.cache_entries_.wrapping_add(1);
@@ -510,7 +469,7 @@ impl<E: Eq, D: Clone + Default> MatchedPropertiesCache<E, D> {
     fn EraseEntriesIf(&mut self, mut predicate: impl FnMut(&Entry<E, D>) -> bool) {
         self.cache_.retain(|_, item| {
             let before = item.entries.len();
-            item.entries.retain(|entry| !predicate(entry));
+            item.entries.retain(|entry| !predicate(&**entry));
             self.cache_entries_ = self
                 .cache_entries_
                 .wrapping_sub((before - item.entries.len()) as u32);
@@ -565,7 +524,7 @@ impl<E: Eq, D: Clone + Default> MatchedPropertiesCache<E, D> {
                 self.cache_entries_ = self.cache_entries_.wrapping_sub(item.entries.len() as u32);
                 false
             } else {
-                live_entries.extend(item.entries.iter().map(|entry| entry.last_used));
+                live_entries.extend(item.entries.iter().map(|entry| entry.last_used.get()));
                 true
             }
         });
@@ -573,7 +532,7 @@ impl<E: Eq, D: Clone + Default> MatchedPropertiesCache<E, D> {
             let cutoff_index = live_entries.len() - PRUNE_TARGET - 1;
             live_entries.select_nth_unstable(cutoff_index);
             let cutoff = live_entries[cutoff_index];
-            self.EraseEntriesIf(|entry| entry.last_used <= cutoff);
+            self.EraseEntriesIf(|entry| entry.last_used.get() <= cutoff);
         }
     }
 }

@@ -455,6 +455,11 @@ impl<'a> StyleResolverState<'a> {
         parent: Option<&CustomProperties>,
         font_size: f32,
     ) -> CustomProperties {
+        if let Some(inherited) =
+            CustomProperties::InheritedWithoutRegistrations(parent, self.property_registry)
+        {
+            return inherited;
+        }
         let length = |number, unit| {
             style_builder::Pixels(
                 CSSPropertyID::kVariable,
@@ -566,12 +571,11 @@ impl<'a> StyleResolverState<'a> {
             .property_registry
             .and_then(|registry| registry.Registration(&name))
         else {
+            // The data and registered maps are independent; clearing the
+            // registered value first lets the data map take the owned name.
             let mut custom = self.custom_properties.borrow_mut();
-            custom.SetData(
-                name.clone(),
-                crate::custom_properties::ComputedVariableValue::Data(data),
-            );
             custom.RemoveRegistered(&name);
+            custom.SetData(name, crate::custom_properties::ComputedVariableValue::Data(data));
             return;
         };
         let typed = match registration.Syntax().ParseTokens(&data) {
@@ -988,15 +992,41 @@ impl<'a> StyleResolverState<'a> {
         stream: &mut TokenStream<'_>,
         context: &ParserContext,
     ) -> Option<Rc<ResolverValue>> {
-        let text = stream.RemainingText().ToString().Utf8();
-        let keyword = match text.trim().to_ascii_lowercase().as_str() {
-            "inherit" => CSSValueID::kInherit,
-            "initial" => CSSValueID::kInitial,
-            "unset" => CSSValueID::kUnset,
-            "revert" => CSSValueID::kRevert,
-            "revert-layer" => CSSValueID::kRevertLayer,
-            "revert-rule" => CSSValueID::kRevertRule,
-            _ => return None,
+        // cpp: css_parsing_utils::ConsumeCSSWideKeyword reads the ident token
+        // in place; compare the remaining text's code units directly instead
+        // of copying it to a String, trimming and lowercasing a second copy
+        // for every substituted value.
+        let text = stream.RemainingText();
+        let units = text.Span16();
+        let is_space =
+            |unit: &u16| char::from_u32(u32::from(*unit)).is_some_and(char::is_whitespace);
+        let start = units.iter().position(|unit| !is_space(unit)).unwrap_or(units.len());
+        let end = units
+            .iter()
+            .rposition(|unit| !is_space(unit))
+            .map_or(start, |index| index + 1);
+        let trimmed = &units[start..end];
+        let is = |keyword: &str| {
+            trimmed.len() == keyword.len()
+                && trimmed
+                    .iter()
+                    .zip(keyword.bytes())
+                    .all(|(unit, byte)| *unit < 0x80 && (*unit as u8).to_ascii_lowercase() == byte)
+        };
+        let keyword = if is("inherit") {
+            CSSValueID::kInherit
+        } else if is("initial") {
+            CSSValueID::kInitial
+        } else if is("unset") {
+            CSSValueID::kUnset
+        } else if is("revert") {
+            CSSValueID::kRevert
+        } else if is("revert-layer") {
+            CSSValueID::kRevertLayer
+        } else if is("revert-rule") {
+            CSSValueID::kRevertRule
+        } else {
+            return None;
         };
         css_values::wide(keyword)
     }
@@ -1059,13 +1089,20 @@ impl<'a> StyleResolverState<'a> {
     ) -> CSSPropertyName {
         CSSPropertyName::custom(name.clone())
     }
+    // cpp: PropertyRegistry::Registration(const AtomicString&)
+    // (property_registry.cc). A document without @property / registerProperty
+    // answers without touching the name; otherwise the lookup reads the
+    // atom's text in place (WithUtf8Name).
     pub(crate) fn PropertyRegistrationSyntax(
         &self,
         name: &AtomicString,
     ) -> Option<Rc<CSSSyntaxDefinition>> {
-        self.property_registry
-            .and_then(|registry| registry.Registration(&name.Utf8()))
-            .map(|registration| Rc::new(registration.Syntax().clone()))
+        let registry = self.property_registry.filter(|registry| !registry.IsEmpty())?;
+        WithUtf8Name(name, |name| {
+            registry
+                .Registration(name)
+                .map(|registration| Rc::new(registration.Syntax().clone()))
+        })
     }
     pub(crate) fn SyntaxIsUniversal(&self, syntax: &CSSSyntaxDefinition) -> bool {
         syntax.IsUniversal()
@@ -1138,7 +1175,7 @@ impl<'a> StyleResolverState<'a> {
         name: &AtomicString,
         inherited: bool,
     ) -> Option<Variable> {
-        self.custom_properties.borrow().Get(&name.Utf8()).cloned()
+        WithUtf8Name(name, |name| self.custom_properties.borrow().Get(name).cloned())
     }
     pub(crate) fn BuilderInitialData(
         &self,
@@ -1151,14 +1188,17 @@ impl<'a> StyleResolverState<'a> {
         initial: &(),
         name: &AtomicString,
     ) -> Option<Variable> {
-        self.property_registry
-            .and_then(|registry| registry.Registration(&name.Utf8()))
-            .and_then(|registration| {
-                registration
-                    .Initial()
-                    .zip(registration.initial_data.as_ref())
-            })
-            .map(|(value, data)| crate::custom_properties::RegisteredVariableData(value, data))
+        let registry = self.property_registry.filter(|registry| !registry.IsEmpty())?;
+        WithUtf8Name(name, |name| {
+            registry
+                .Registration(name)
+                .and_then(|registration| {
+                    registration
+                        .Initial()
+                        .zip(registration.initial_data.as_ref())
+                })
+                .map(|(value, data)| crate::custom_properties::RegisteredVariableData(value, data))
+        })
     }
     pub(crate) fn ParentSetChildHasExplicitInheritance(&self, state: &StyleResolverState<'_>) {
         ()
@@ -1168,21 +1208,25 @@ impl<'a> StyleResolverState<'a> {
         state: &StyleResolverState<'_>,
         name: &AtomicString,
     ) -> Option<Variable> {
-        self.parent_custom_properties
-            .and_then(|custom| custom.Get(&name.Utf8()).cloned())
+        let custom = self.parent_custom_properties?;
+        WithUtf8Name(name, |name| custom.Get(name).cloned())
     }
     pub(crate) fn MarkVariableReferenced(&self, name: &AtomicString) {
-        self.referenced_custom_properties
-            .borrow_mut()
-            .insert(name.Utf8());
-    }
-    pub(crate) fn MarkPropertyRegistryReferenced(&self, name: &AtomicString) {
-        if let Some(registry) = self.property_registry {
-            registry.MarkReferenced(&name.Utf8());
+        // Only a first reference stores an owned name.
+        let mut referenced = self.referenced_custom_properties.borrow_mut();
+        if !WithUtf8Name(name, |name| referenced.contains(name)) {
+            referenced.insert(name.Utf8());
         }
     }
+    pub(crate) fn MarkPropertyRegistryReferenced(&self, name: &AtomicString) {
+        if let Some(registry) = self.property_registry.filter(|registry| !registry.IsEmpty()) {
+            WithUtf8Name(name, |name| registry.MarkReferenced(name));
+        }
+    }
+    // cpp: style_cascade.cc:270-280 (IsVariableNameOnly's CSSVariableParser::
+    // IsValidVariableName): a "--" prefix, read from the view in place.
     pub(crate) fn IsValidVariableName(&self, name: StringView) -> bool {
-        name.ToString().Utf8().starts_with("--")
+        name.Span16().starts_with(&[b'-' as u16, b'-' as u16])
     }
     pub(crate) fn ConsumeIdentFunction(
         &self,
@@ -2537,4 +2581,23 @@ impl<'a> StyleResolverState<'a> {
     pub(crate) fn CSSLineClampAsShorthandEnabled(&self) -> bool {
         false
     }
+}
+
+// Runs `f` over the atom's text as UTF-8 without a heap String for the usual
+// short custom-property name. Blink looks its variable maps and the
+// PropertyRegistry up by the AtomicString itself; Rechrom's side tables are
+// keyed by UTF-8 text, so the per-lookup `AtomicString::Utf8` copy is avoided
+// by encoding into a stack buffer (same lossy conversion as `Utf8`).
+pub(crate) fn WithUtf8Name<R>(name: &AtomicString, f: impl FnOnce(&str) -> R) -> R {
+    let units = name.utf16_units().unwrap_or_default();
+    let mut buffer = [0u8; 256];
+    let mut length = 0;
+    for character in char::decode_utf16(units.iter().copied()) {
+        let character = character.unwrap_or(char::REPLACEMENT_CHARACTER);
+        if length + character.len_utf8() > buffer.len() {
+            return f(&name.Utf8());
+        }
+        length += character.encode_utf8(&mut buffer[length..]).len();
+    }
+    f(std::str::from_utf8(&buffer[..length]).expect("encoded UTF-8 is valid"))
 }
