@@ -443,18 +443,8 @@ impl EngineAssembly {
                 input.is_some_and(|input| input.IsCurrentlyScrolling(runtime))
             });
             if compositor_owned {
-                // Chromium's RequiresHighResToDraw gate keeps the previous
-                // complete frame when visible required-for-draw tiles have not
-                // finished yet, then Scheduler redraws from the tile-ready
-                // callback. Rechrom's injected CPU raster endpoint has no GPU
-                // fallback coverage, so admit compositor-owned precision-wheel
-                // motion through that existing gate before its frame-aligned
-                // update can reach a newly visible tile. This changes only the
-                // draw readiness policy; tile priority, raster selection and
-                // scroll ownership stay in their translated cc owners.
-                if !host.use_gpu_rasterization() {
-                    host.SetRequiresHighResToDraw();
-                }
+                // ProxyImpl::RenewTreePriority (proxy_impl.cc:615-643)
+                // owns the high-resolution requirement for scrolling.
                 let position = point(position)?;
                 if !delta.x().is_finite() || !delta.y().is_finite() {
                     return Err(CompositorError::Backend(std::io::Error::new(
@@ -1091,8 +1081,7 @@ impl EngineAssembly {
         match effect {
             E::NotifyReadyToActivate { .. } => self.scheduler.NotifyReadyToActivate(&mut self.core),
             E::NotifyReadyToDraw { .. } => self.scheduler.NotifyReadyToDraw(&mut self.core),
-            E::DidPrepareTiles { .. } => self.scheduler.DidPrepareTiles(),
-            E::SetNeedsPrepareTiles { .. } => self.scheduler.SetNeedsPrepareTiles(&mut self.core),
+            E::TilePreparation(event) => self.core.ApplyTilePreparation(event, &mut self.scheduler),
             // Source: cc/trees/proxy_impl.cc:763-782. An impl-side commit
             // request enters Scheduler; the Scheduler's SEND_BEGIN_MAIN_FRAME
             // action owns delta collection and the embedder request ordering.

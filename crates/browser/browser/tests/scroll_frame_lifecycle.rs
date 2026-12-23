@@ -202,6 +202,29 @@ fn phased_wheel_refreshes_cull_projection_during_scroll() {
 }
 
 #[test]
+fn cached_box_decoration_includes_the_edge_outside_the_initial_cull_rect() {
+    test_thread::run(|| {
+        // One DrawingDisplayItem spans both viewports. Its bottom edge is
+        // outside the initial expanded cull rect (cull_rect.cc:507-530).
+        let mut page = fixture(
+            "body{height:10000px}div{box-sizing:border-box;width:180px;height:8000px;\
+             background:lime;border:16px solid red;border-bottom-color:blue}",
+            "<div></div>",
+            true,
+        );
+        let top = pixels(&mut page);
+        assert_eq!(top[8 * 300 + 90].to_ne_bytes(), [255, 0, 0, 255]);
+        check(&mut page, "scrollTo(0,7900)");
+        for _ in 0..3 {
+            page.RunTask().unwrap();
+        }
+        let bottom = pixels(&mut page);
+        assert_eq!(bottom[70 * 300 + 90].to_ne_bytes(), [0, 255, 0, 255]);
+        assert_eq!(bottom[92 * 300 + 90].to_ne_bytes(), [0, 0, 255, 255]);
+    });
+}
+
+#[test]
 fn root_sticky_fixed_and_clipped_pixels_follow_scroll_and_return() {
     test_thread::run(|| {
         let mut page = fixture(

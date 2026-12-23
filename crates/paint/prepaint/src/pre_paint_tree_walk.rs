@@ -545,24 +545,12 @@ fn CullRectChangeNeedsRepaint(
             || old_contents.is_some_and(|old| old != new_contents))
 }
 
-// Cull-aware painters may omit individual border sides, shadows, images, or
-// descendants from a DrawingDisplayItem while the layer reports
-// kMayBeClippedByCullRect.  When the sliding cull window moves, rejecting only
-// the cached PaintLayer subsequence is insufficient: the freshly walked layer
-// can otherwise move one of those incomplete drawing records into the new
-// artifact.  Chromium's CullRectUpdater marks the PaintLayer for repaint and
-// invalidates its display-item client.  Rechrom has separate projected client
-// records, so raise each client owned by this fragment at the same boundary.
-fn InvalidateClientsForCullRectChange(fragment: &mut FragmentPaintData) {
-    use crate::object_paint_invalidator::ObjectPaintInvalidator;
-    let reason = PaintInvalidationReason::kLayout;
-    // CullRectUpdater: layer.SetNeedsRepaint() on a repainting cull change.
+// Source: cull_rect_updater.cc:44-49, paint_layer.cc:2688-2695.
+// Revisit the layer's subsequence to discover items entering or leaving
+// the cull rect. PaintLayer::SetNeedsRepaint invalidates the layer client
+// itself, leaving unchanged drawing and selection clients cacheable.
+fn SetLayerNeedsRepaintOnCullRectChange(fragment: &FragmentPaintData) {
     fragment.paint.SetPaintingLayerNeedsRepaint();
-    ObjectPaintInvalidator::InvalidateDisplayItemClient(fragment, reason);
-    ObjectPaintInvalidator::InvalidatePaintLayerClient(fragment, reason);
-    if fragment.paint.SelectionClientId() != 0 {
-        ObjectPaintInvalidator::InvalidateSelectionClient(fragment, reason);
-    }
 }
 
 impl<'a> Default for PaintTreeNode<'a> {
@@ -5226,11 +5214,7 @@ impl PrePaintTreeWalk {
                     node.cull_rect_expanded,
                 );
             }
-            InvalidateClientsForCullRectChange(
-                node.fragment
-                    .as_mut()
-                    .expect("PrePaint node must own a fragment"),
-            );
+            SetLayerNeedsRepaintOnCullRectChange(&fragment);
         }
         node.previous_paint_result.set(old_previous_paint_result);
         // ObjectPaintProperties::Clear* of a slot this object no longer owns
@@ -6547,8 +6531,7 @@ impl PrePaintTreeWalk {
                     expanded,
                 );
             }
-            let mut owner = ResidentFragment::FromSource(fragment);
-            InvalidateClientsForCullRectChange(&mut owner);
+            SetLayerNeedsRepaintOnCullRectChange(fragment);
         }
         if new_self == old_self && new_contents == old_contents {
             return;
@@ -8711,7 +8694,7 @@ mod tests {
     use super::{
         ClipsOverflow, CullRectChangeNeedsRepaint, EnclosingMaskClipRect,
         FilterTaintChanged, HasFilterThatMovesPixels, HasPerspective,
-        InvalidateClientsForCullRectChange, NeedsOverflowClip, NeedsPaintOffsetTranslation,
+        SetLayerNeedsRepaintOnCullRectChange, NeedsOverflowClip, NeedsPaintOffsetTranslation,
         OwnFilterOriginTainted, PaintPropertyRole, PaintPropertyTreeBuilder, PaintRect,
         PaintTreeNode, PixelSnappedRect, PrePaintTreeWalk, PropertyTreeState,
         ResolveClipPath, ResolveFragmentGeometry, ResolveMaskLayers,
@@ -8734,36 +8717,17 @@ mod tests {
     use std::sync::Arc;
 
     #[test]
-    fn cull_rect_change_invalidates_fragment_drawing_clients() {
+    fn cull_change_preserves_drawing_and_selection_invalidation_reasons() {
+        use foundation::PaintInvalidationReason::{kJustCreated, kNone};
         let mut fragment = FragmentPaintData::default();
-        fragment.paint.paint_layer_client_invalidation_reason =
-            Some(foundation::PaintInvalidationReason::kNone);
         fragment.paint.selection_client_id = 42;
-        fragment.paint.selection_client_invalidation_reason =
-            Some(foundation::PaintInvalidationReason::kNone);
-
-        InvalidateClientsForCullRectChange(&mut fragment);
-
-        assert_eq!(
-            fragment.paint.display_item_client_invalidation_reason,
-            Some(foundation::PaintInvalidationReason::kLayout)
-        );
-        assert_eq!(
-            fragment.paint.paint_layer_client_invalidation_reason,
-            Some(foundation::PaintInvalidationReason::kLayout)
-        );
-        assert_eq!(
-            fragment.paint.selection_client_invalidation_reason,
-            Some(foundation::PaintInvalidationReason::kLayout)
-        );
-
-        fragment.paint.display_item_client_invalidation_reason =
-            Some(foundation::PaintInvalidationReason::kJustCreated);
-        InvalidateClientsForCullRectChange(&mut fragment);
-        assert_eq!(
-            fragment.paint.display_item_client_invalidation_reason,
-            Some(foundation::PaintInvalidationReason::kJustCreated)
-        );
+        fragment.paint.selection_client_invalidation_reason = Some(kNone);
+        for reason in [kNone, kJustCreated] {
+            fragment.paint.display_item_client_invalidation_reason = Some(reason);
+            SetLayerNeedsRepaintOnCullRectChange(&fragment);
+            assert_eq!(fragment.paint.display_item_client_invalidation_reason, Some(reason));
+            assert_eq!(fragment.paint.selection_client_invalidation_reason, Some(kNone));
+        }
     }
 
     #[test]

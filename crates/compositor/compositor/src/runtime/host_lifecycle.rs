@@ -17,12 +17,17 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TilePreparation {
+    SetNeedsPrepareTiles,
+    DidPrepareTiles,
+}
+
 #[derive(Clone)]
 pub(crate) enum HostLifecycleEffect {
     NotifyReadyToActivate,
     NotifyReadyToDraw,
-    DidPrepareTiles,
-    SetNeedsPrepareTiles,
+    TilePreparation(TilePreparation),
     /// ProxyImpl::SetNeedsCommitOnImplThread (proxy_impl.cc:567-574). Its
     /// BeginMainFrameReason only feeds BeginMainFrameAndCommitState::reason,
     /// a metrics field that is not translated (layerize_commit proxy.rs).
@@ -99,7 +104,6 @@ impl HostLifecycleEffects {
 // themselves live in the Scheduler state machine, as in ProxyImpl.
 struct HostLifecycleState {
     inside_draw: bool,
-    needs_prepare_tiles: bool,
     redraw_sequence: u64,
     waiting_for_scroll_event: bool,
 }
@@ -115,7 +119,6 @@ impl HostLifecycle {
             effects,
             state: Mutex::new(HostLifecycleState {
                 inside_draw: false,
-                needs_prepare_tiles: false,
                 redraw_sequence: 0,
                 waiting_for_scroll_event: false,
             }),
@@ -131,26 +134,29 @@ impl HostLifecycle {
     }
 
     pub(crate) fn DidPrepareTiles(&self) {
-        self.state
-            .lock()
-            .expect("impl lifecycle state")
-            .needs_prepare_tiles = false;
-        self.effects.Push(HostLifecycleEffect::DidPrepareTiles);
+        self.effects.Push(HostLifecycleEffect::TilePreparation(
+            TilePreparation::DidPrepareTiles,
+        ));
     }
 
     pub(crate) fn SetNeedsPrepareTiles(&self) {
-        self.state
-            .lock()
-            .expect("impl lifecycle state")
-            .needs_prepare_tiles = true;
-        self.effects.Push(HostLifecycleEffect::SetNeedsPrepareTiles);
+        self.effects.Push(HostLifecycleEffect::TilePreparation(
+            TilePreparation::SetNeedsPrepareTiles,
+        ));
     }
 
-    pub(crate) fn needs_prepare_tiles(&self) -> bool {
-        self.state
-            .lock()
-            .expect("impl lifecycle state")
-            .needs_prepare_tiles
+    // ProxyImpl updates the scheduler synchronously. Take only those
+    // callbacks while the scheduler is borrowed for an action. Other host
+    // effects remain in FIFO order for the outer owner.
+    pub(crate) fn TakeTilePreparation(&self) -> Option<TilePreparation> {
+        let mut effects = self.effects.0.lock().expect("impl lifecycle effect queue");
+        let index = effects.iter().position(|effect| {
+            matches!(effect, HostLifecycleEffect::TilePreparation(_))
+        })?;
+        let Some(HostLifecycleEffect::TilePreparation(event)) = effects.remove(index) else {
+            unreachable!()
+        };
+        Some(event)
     }
 
     pub(crate) fn SetNeedsCommit(&self) {
@@ -278,5 +284,38 @@ impl Drop for HostDrawScope<'_> {
         let mut state = self.0.state.lock().expect("impl lifecycle state");
         assert!(state.inside_draw, "HostImpl draw scope state");
         state.inside_draw = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{HostLifecycle, HostLifecycleEffect, HostLifecycleEffects, TilePreparation};
+
+    #[test]
+    fn tile_preparation_callbacks_are_consumed_once_in_the_current_deadline() {
+        let effects = HostLifecycleEffects::default();
+        let lifecycle = HostLifecycle::new(effects.clone());
+        lifecycle.SetNeedsCommit();
+        lifecycle.SetNeedsPrepareTiles();
+        lifecycle.RenewTreePriority();
+        assert_eq!(
+            lifecycle.TakeTilePreparation(),
+            Some(TilePreparation::SetNeedsPrepareTiles)
+        );
+
+        lifecycle.DidPrepareTiles();
+        lifecycle.SetNeedsPrepareTiles();
+        assert_eq!(
+            lifecycle.TakeTilePreparation(),
+            Some(TilePreparation::DidPrepareTiles)
+        );
+        assert_eq!(
+            lifecycle.TakeTilePreparation(),
+            Some(TilePreparation::SetNeedsPrepareTiles)
+        );
+        assert_eq!(lifecycle.TakeTilePreparation(), None);
+        assert!(matches!(effects.Pop(), Some(HostLifecycleEffect::SetNeedsCommit)));
+        assert!(matches!(effects.Pop(), Some(HostLifecycleEffect::RenewTreePriority)));
+        assert!(effects.IsEmpty());
     }
 }

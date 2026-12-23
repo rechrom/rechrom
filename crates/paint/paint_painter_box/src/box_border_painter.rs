@@ -1105,9 +1105,8 @@ impl<'n, 'f, 'c, 'o> BoxBorderPainter<'n, 'f, 'c, 'o> {
             let miter1 = compute_miter(edge, adjacent1, &completed_edges);
             let miter2 = compute_miter(edge, adjacent2, &completed_edges);
             completed_edges[edge] = true;
-            if !IsVisible(self.node, &rects[edge]) {
-                continue;
-            }
+            // box_border_painter.cc:1615-1684. Record every side in the
+            // box decoration so a cached drawing survives a cull rect move.
             let line_style = style.BorderStyles()[edge];
             if matches!(
                 line_style,

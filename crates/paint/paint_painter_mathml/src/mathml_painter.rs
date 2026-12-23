@@ -34,18 +34,6 @@ use crate::paint_object::FragmentPaintOffset;
 use crate::paint_object::PaintObject;
 use crate::PaintRect;
 
-// Paint's retained local cull is applied before emitting backend-neutral ops.
-fn Intersects(a: &PaintRect, b: &PaintRect) -> bool {
-    a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
-}
-
-fn IsVisible(node: PaintObject<'_, '_>, rect: &PaintRect) -> bool {
-    let Some(cull_rect) = node.cull_rect() else {
-        return true;
-    };
-    Intersects(rect, &cull_rect)
-}
-
 #[inline]
 fn Px(value: LayoutUnit) -> f64 {
     value.ToDouble()
@@ -176,7 +164,7 @@ impl<'n, 'f, 'c, 'o> MathMLPainter<'n, 'f, 'c, 'o> {
             width: snapped_width,
             height: snapped_height,
         };
-        if rect.width <= 0.0 || rect.height <= 0.0 || !IsVisible(self.node, &rect) {
+        if rect.width <= 0.0 || rect.height <= 0.0 {
             return;
         }
         let color = self.ForegroundColor();
@@ -277,9 +265,8 @@ impl<'n, 'f, 'c, 'o> MathMLPainter<'n, 'f, 'c, 'o> {
                 glyph.offset.x += paint_offset.x + baseline_origin.x;
                 glyph.offset.y += paint_offset.y + baseline_origin.y;
             }
-            if IsVisible(self.node, &item.rect) {
-                self.context.borrow_mut().Append(item, self.node);
-            }
+            // Bars and glyphs share the drawing (mathml_painter.cc:167-179).
+            self.context.borrow_mut().Append(item, self.node);
         }
     }
 

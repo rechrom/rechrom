@@ -351,15 +351,6 @@ pub fn GenerateLayerTreeSettings(
     if config.initial_device_scale_factor >= 2.0 {
         settings.default_tile_size = Size::new(512, 512);
     }
-    // Chromium's default 3000/2000 px interest-area/skewport pair is
-    // tuned for its production GPU raster latency. Keep the identical
-    // priority-rect algorithm for this CPU embedding, but give it the
-    // larger source-supported runway so required tiles can finish before
-    // a high-velocity precision-wheel scroll reaches them. The 3:2 ratio
-    // is the invariant used by Blink's GetTilingInterestAreaSizes().
-    settings.tiling_interest_area_padding = 18000;
-    settings.skewport_extrapolation_limit_in_screen_pixels = 12000;
-    settings.max_preraster_distance_in_screen_pixels = 12000;
     // Source: third_party/blink/renderer/platform/widget/compositing/
     //         layer_tree_settings.cc:135-204,559-561. Desktop renderers
     // admit nice-to-have prepaint tiles and retain at least 512 MiB. The
