@@ -15,7 +15,7 @@
     "git-docs": "layout-diff",
     "github-repo": "interaction-diff",
     "gov-uk": "pass",
-    "guardian": "interaction-diff",
+    "guardian": "pixel-diff",
     "hacker-news": "pass",
     "lobsters": "layout-diff",
     "mdn-details": "layout-diff",
@@ -32,7 +32,7 @@
     "stackoverflow": "interaction-diff",
     "stripe": "interaction-diff",
     "todomvc": "pass",
-    "usa-gov": "pixel-diff",
+    "usa-gov": "layout-diff",
     "vimeo": "interaction-diff",
     "w3c": "layout-diff",
     "weather-gov": "pixel-diff",
@@ -284,55 +284,50 @@
       "crash": 0,
       "hang": 0,
       "panic": 0,
-      "total": 1,
-      "counts": {
-        "value": 1
-      },
-      "run": "r29@2026-12-19T11:57:14"
+      "total": 0,
+      "counts": {},
+      "run": "r57@2026-12-23T09:45:32"
     },
     "fx-editing": {
       "crash": 0,
       "hang": 0,
       "panic": 0,
-      "total": 2,
+      "total": 1,
       "counts": {
-        "value": 2
+        "event-seq": 1
       },
-      "run": "r40@2026-12-20T23:20:33"
+      "run": "r57@2026-12-23T09:54:43"
     },
     "fx-exotic_inputs": {
       "crash": 0,
       "hang": 0,
       "panic": 0,
-      "total": 11,
+      "total": 10,
       "counts": {
         "target": 2,
-        "hover": 8,
-        "value": 1
+        "hover": 8
       },
-      "run": "r29@2026-12-19T11:28:08"
+      "run": "r57@2026-12-23T09:52:22"
     },
     "fx-iframe": {
       "crash": 0,
       "hang": 0,
       "panic": 0,
-      "total": 2,
+      "total": 1,
       "counts": {
-        "value": 1,
         "visual": 1
       },
-      "run": "r27@2026-12-19T07:03:21"
+      "run": "r57@2026-12-23T09:59:23"
     },
     "fx-long_form": {
       "crash": 0,
       "hang": 0,
       "panic": 0,
-      "total": 7,
+      "total": 6,
       "counts": {
-        "hover": 6,
-        "value": 1
+        "hover": 6
       },
-      "run": "r29@2026-12-19T11:33:44"
+      "run": "r57@2026-12-23T09:51:14"
     },
     "fx-overlap": {
       "crash": 0,
@@ -364,23 +359,21 @@
       "crash": 0,
       "hang": 0,
       "panic": 0,
-      "total": 4,
+      "total": 1,
       "counts": {
-        "value": 3,
         "visual": 1
       },
-      "run": "r29@2026-12-19T11:59:41"
+      "run": "r57@2026-12-23T09:57:12"
     },
     "fx-sticky_scroll": {
       "crash": 0,
       "hang": 0,
       "panic": 0,
-      "total": 2,
+      "total": 1,
       "counts": {
-        "value": 1,
         "visual": 1
       },
-      "run": "r23@2026-12-18T18:28:13"
+      "run": "r57@2026-12-23T10:06:52"
     },
     "fx-transforms": {
       "crash": 0,
