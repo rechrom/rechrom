@@ -239,6 +239,16 @@ pub(super) fn FrameWindowDOMHost(
             frame,
             doc.document.clone(),
         )),
+        write_frame_name: Some({
+            let doc = Rc::downgrade(&doc);
+            Rc::new(move |name| {
+                let Some(doc) = doc.upgrade() else { return };
+                let Some(frame) = doc.Frame() else { return };
+                if frame.CurrentDocument().is_some_and(|current| Rc::ptr_eq(&current, &doc)) {
+                    frame.SetName(name);
+                }
+            })
+        }),
         // WindowProperties::AnonymousNamedGetter's FrameTree::ScopedChild:
         // the frame's child browsing contexts by name.
         read_named_child_frame: Some(local_frame_window::NamedChildFrameReader(

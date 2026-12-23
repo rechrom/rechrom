@@ -58,11 +58,9 @@ impl ConnectedResourceDiscovery {
         {
             let owner = self.document.borrow();
             let tree = owner.GetDocument();
-            let mut root = node;
-            while let Some(parent) = tree.Node(root).Parent() {
-                root = parent;
-            }
-            if tree.Node(root).Type() != DOMNodeType::kDocument {
+            // HTMLStyleElement::InsertedInto (html_style_element.cc:71-81)
+            // tests isConnected, including the ShadowRoot -> host edge.
+            if !tree.IsConnectedToDocument(node) {
                 return Ok(ConnectedResourceEffects::default());
             }
         }

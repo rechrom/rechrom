@@ -905,7 +905,7 @@ pub fn StructuredClone(runtime: &mut (dyn JavaScriptHostRuntime + '_), arguments
 /// conversion reads it: undefined / null options are `{}`, a missing
 /// member is empty, the member converts through its @@iterator. The
 /// failure is the conversion's TypeError or the thrown author exception.
-fn TransferList(
+pub fn TransferList(
     runtime: &mut (dyn JavaScriptHostRuntime + '_),
     options: Option<&HostValue>,
 ) -> Result<Vec<HostValue>, HostResult> {
@@ -925,7 +925,7 @@ fn TransferList(
         return Err(transfer);
     }
     let transfer = transfer.value;
-    if matches!(transfer, HostValue::Undefined(_)) {
+    if runtime.IsUndefined(&transfer) {
         return Ok(Vec::new());
     }
     let not_sequence = || {
@@ -963,7 +963,7 @@ fn TransferList(
 /// The DataCloneError DOMException a failed structuredClone throws
 /// (V8ScriptValueSerializer::ThrowDataCloneError), constructed through the
 /// realm's DOMException interface object.
-fn DataCloneError(runtime: &mut (dyn JavaScriptHostRuntime + '_), message: &str) -> HostResult {
+pub fn DataCloneError(runtime: &mut (dyn JavaScriptHostRuntime + '_), message: &str) -> HostResult {
     let global = runtime.GlobalObject();
     let constructor = runtime.GetProperty(&global, "DOMException");
     if constructor.thrown.is_none() && constructor.exception.is_none() {
@@ -1010,5 +1010,9 @@ pub fn AnswersInGlobalNamespace(call: &HostCall<'_>) -> bool {
         || WINDOW_GLOBAL_NAMES.contains(&call.member)
         || crate::chrome_object::IsChromeObjectMethod(call.member)
         || window_calls::WindowObjectReceiver(call).is_some()
-        || window_calls::WindowGlobalCall(call).is_some()
+        // getComputedStyle returns a CSSComputedStyleDeclaration for
+        // the element, allocated in the Document bindings, not a Window
+        // singleton (local_dom_window.cc:1926-1934).
+        || window_calls::WindowGlobalCall(call)
+            .is_some_and(|(_, member, _)| member != "getComputedStyle")
 }

@@ -634,6 +634,7 @@ pub fn IsWindowStoreMember(member: &str) -> bool {
             | "closed"
             | "length"
             | "opener"
+            | "name"
             // GlobalIndexedDB::indexedDB: the store's IDBFactory
             // (webapi_indexeddb).
             | "indexedDB"

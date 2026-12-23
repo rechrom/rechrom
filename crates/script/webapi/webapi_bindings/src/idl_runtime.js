@@ -240,7 +240,10 @@ function idlOperation(target, member, length, method, unforgeable) {
 // 3.7.6 / 3.7.7 "If thisValue is null or undefined, set O to the realm's
 // global object").
 function idlGlobalReceiver(receiver) {
-  if (receiver != null && receiver !== globalThis) throw new TypeError('Illegal invocation');
+  // A different realm observes this global through its WindowProxy.
+  // Recheck the native target on every call, including after navigation.
+  if (receiver != null && receiver !== globalThis && !hostHasInterface(receiver, 'Window'))
+    throw new TypeError('Illegal invocation');
 }
 // Web IDL 3.7.9 iterable declarations (Blink bind_gen make_iterable and
 // bindings/core/v8/iterable.h): entries / keys / values / forEach /

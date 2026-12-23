@@ -3,8 +3,8 @@ use support::test_thread;
 
 use browser::page::{Page, ScriptEnvironment};
 use javascript::quickjs_javascript_runtime::QuickJsJavaScriptRuntime;
-use std::{cell::RefCell, io, rc::Rc};
 use loader::network::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
+use std::{cell::RefCell, io, rc::Rc};
 
 struct Response(Option<URLResponse>);
 impl URLLoadOperation for Response {
@@ -99,6 +99,41 @@ fn replace_sync_and_shadow_adoption_use_the_native_sheet_path() {
                 "test:constructed-stylesheet",
             )
             .unwrap();
+        assert!(result.Succeeded(), "{:?}", result.exception);
+    });
+}
+
+#[test]
+fn inline_sheets_follow_their_owner_and_tree_scope() {
+    test_thread::run(|| {
+        let mut page = fixture();
+        let result = page.Evaluate(
+            r#"
+            const host = document.createElement('div');
+            document.body.appendChild(host);
+            const root = host.attachShadow({mode: 'open'});
+            const count = document.styleSheets.length;
+            const s = document.createElement('style');
+            root.appendChild(s);
+            const original = s.sheet;
+            if (!original || original !== root.styleSheets[0] || document.styleSheets.length !== count)
+                throw Error('wrong tree scope');
+            original.insertRule('p { color: red }', 0);
+            s.textContent = 'div { color: blue }';
+            if (s.sheet === original || original.ownerNode !== null || original.cssRules.length !== 1)
+                throw Error('old sheet was reused or lost its rules');
+            s.sheet.insertRule('p { color: green }', 0);
+            if (s.sheet.cssRules.length !== 2) throw Error('rule insertion');
+            s.remove();
+            if (s.sheet !== null || root.styleSheets.length !== 0) throw Error('sheet remains attached');
+            document.head.appendChild(s);
+            if (s.sheet.cssRules.length !== 1) throw Error('reinserted style kept CSSOM edits');
+            const first = document.createElement('style');
+            document.head.insertBefore(first, document.head.firstChild);
+            if (!first.sheet || first.sheet !== document.styleSheets[0]) throw Error('wrong tree order');
+            "#,
+            "test:inline-sheet-lifecycle",
+        ).unwrap();
         assert!(result.Succeeded(), "{:?}", result.exception);
     });
 }

@@ -411,7 +411,7 @@
     postMessage(message, transfer = undefined) {
       required('DedicatedWorkerGlobalScope', 'postMessage', 1, arguments);
       const split = splitTransfer(transfer);
-      withPlatformTransfer(split.platform, () =>
+      withPlatformTransfer(split, () =>
         throwDOMException(N.PostMessage(message, split.ids.length, ...split.ids, ...split.buffers)));
       neuterPorts(split.ports);
     }
@@ -423,9 +423,11 @@
   // The `sequence<object> transfer` argument or StructuredSerializeOptions.
   function transferItems(transfer) {
     if (transfer === undefined || transfer === null) return [];
-    return typeof transfer === 'object' && !(Symbol.iterator in transfer)
-      ? (transfer.transfer === undefined ? [] : Array.from(transfer.transfer))
-      : Array.from(transfer);
+    if (typeof transfer === 'object' && !(Symbol.iterator in transfer)) {
+      const items = transfer.transfer;
+      return items === undefined ? [] : Array.from(items);
+    }
+    return Array.from(transfer);
   }
   // The transferable platform objects a later bootstrap part implements
   // (the worker's ImageBitmap and OffscreenCanvas, `worker_canvas.js`):
@@ -435,31 +437,22 @@
   // list being serialized (their clone hooks write them as transferred) and
   // `finalize(list)` FinalizeTransfer once the value serialized.
   const platformTransferables = { extract: null, finalize: null, active: null };
-  function withPlatformTransfer(platform, serialize) {
+  // Serialization may run a getter that starts another transfer.
+  let transferringPorts = [];
+  function withPlatformTransfer({ platform, ports }, serialize) {
+    const previousPorts = transferringPorts;
+    transferringPorts = ports;
     const previous = platformTransferables.active;
     platformTransferables.active = platform;
     let result;
     try {
       result = serialize();
     } finally {
+      transferringPorts = previousPorts;
       platformTransferables.active = previous;
     }
     if (platform.length && platformTransferables.finalize) platformTransferables.finalize(platform);
     return result;
-  }
-  // structuredClone's transfer list: ArrayBuffers and the platform
-  // transferables.
-  function transferList(transfer) {
-    const buffers = [];
-    const platform = [];
-    transferItems(transfer).forEach((item, index) => {
-      if (item instanceof ArrayBuffer) {
-        buffers.push(item);
-      } else if (!(platformTransferables.extract && platformTransferables.extract(item, index, platform))) {
-        throw new DOMException(`Value at index ${index} does not have a transferable type.`, 'DataCloneError');
-      }
-    });
-    return { buffers, platform };
   }
   // SerializedScriptValue::ExtractTransferables (serialized_script_value.
   // cc): the transfer list splits into MessagePorts, ArrayBuffers and the
@@ -532,7 +525,7 @@
       if (split.ports.includes(this)) {
         throw new DOMException(`Port at index ${split.ports.indexOf(this)} contains the source port.`, 'DataCloneError');
       }
-      withPlatformTransfer(split.platform, () =>
+      withPlatformTransfer(split, () =>
         throwDOMException(N.PortPostMessage(state.id, message, split.ids.length, ...split.ids, ...split.buffers)));
       neuterPorts(split.ports);
     }
@@ -1687,10 +1680,12 @@
   }
   function structuredClone(value, options = undefined) {
     required('WorkerGlobalScope', 'structuredClone', 1, arguments);
-    const list = transferList(options);
-    return withPlatformTransfer(list.platform, () => {
-      const result = N.StructuredClone(value, ...list.buffers);
-      if (result.length > 1) throw new DOMException(result[2], result[1]);
+    const transfer = options == null ? undefined : options.transfer;
+    const list = splitTransfer(transfer === undefined ? [] : Array.from(transfer));
+    return withPlatformTransfer(list, () => {
+      const result = N.StructuredClone(value, list.ids.length, ...list.ids, ...list.buffers);
+      if (result.length > 1) throwDOMException(result);
+      neuterPorts(list.ports);
       return result[0];
     });
   }
@@ -1853,6 +1848,16 @@
       return file;
     };
     registerCloneHooks((object) => {
+      // V8ScriptValueSerializer::WriteDOMObject
+      // (v8_script_value_serializer.cc:702-715). The wire index is
+      // among the ports only, even with interleaved ArrayBuffers.
+      if (portState.has(object)) {
+        const index = transferringPorts.indexOf(object);
+        if (index < 0) throw new DOMException('A MessagePort could not be cloned because it was not transferred.', 'DataCloneError');
+        const writer = cloneWriter('M');
+        writer.uint32(index);
+        return writer.finish();
+      }
       const blob = blobState.get(object);
       if (blob) {
         if (blob.name !== undefined) {
@@ -1876,9 +1881,13 @@
         return writer.finish();
       }
       return undefined;
-    }, (tag, bytes) => {
+    }, (tag, bytes, ports) => {
       const reader = cloneReader(bytes);
       switch (String.fromCharCode(tag)) {
+        // V8ScriptValueDeserializer::ReadDOMObject
+        // (v8_script_value_deserializer.cc:732-740).
+        case 'M':
+          return ports && ports[reader.uint32()];
         case 'b': {
           reader.string();
           const type = reader.string();
@@ -1896,7 +1905,7 @@
         default:
           return undefined;
       }
-    }, 'bfx', Blob.prototype, DOMException.prototype);
+    }, 'bfxM', Blob.prototype, DOMException.prototype, MessagePort.prototype);
   }
 
   // The bootstrap parts (`worker_parts::SOURCES`, evaluated after this
@@ -1952,17 +1961,17 @@
   // the realm's error reporting).
   // The ports transferred with a message arrive as native port ids, each
   // entangled with a new MessagePort (MessagePort::EntanglePorts).
+  N.Register('createport', createPort);
   N.Register('message', (data, ...ports) => {
-    const event = new MessageEvent('message', { data, ports: ports.map(createPort) });
+    const event = new MessageEvent('message', { data, ports });
     st(event).trusted = true;
     dispatch(global, event);
   });
   // MessagePort::DispatchMessageEvent at a started port of this scope.
   N.Register('portmessage', (id, data, ...ports) => {
     const port = livePorts.get(id);
-    const entangled = ports.map(createPort);
     if (!port) return;
-    const event = new MessageEvent('message', { data, ports: entangled });
+    const event = new MessageEvent('message', { data, ports });
     st(event).trusted = true;
     dispatch(port, event);
   });

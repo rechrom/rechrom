@@ -644,8 +644,10 @@ fn CommitRuleMutation(
             ReplaceConstructed(document_owner, identity, mutated, doors)
         }
         StyleSheetRef::TreeScope { .. } => {
-            if let Some(emit) = doors.emit_style_sheet.as_deref_mut() {
-                emit(mutated);
+            if mutated.owner_node_id != 0 {
+                if let Some(emit) = doors.emit_style_sheet.as_deref_mut() {
+                    emit(mutated);
+                }
             }
             Ok(())
         }
@@ -998,18 +1000,21 @@ pub struct StyleSheetListBinding<'s, 'a> {
 impl StyleSheetListImpl for StyleSheetListBinding<'_, '_> {
     // style_sheet_list.cc:51-56 StyleSheetList::item: null past the end.
     fn item(&mut self, index: u32) -> IDLResult<Option<HostObjectRef>> {
-        let count = self.length()?;
-        Ok((index < count).then(|| {
+        let mut owner = self.services.document_owner.borrow_mut();
+        let document = owner.GetDocumentMut();
+        let positions = document.StyleSheetListPositions(self.scope);
+        Ok(positions.get(index as usize).map(|&position| {
+            document.DidWrapStyleSheet(position);
             self.services.wrappers.StyleSheet(StyleSheetRef::TreeScope {
-                scope: self.scope,
-                position: index as usize,
+                scope: document.Root(),
+                position,
             })
         }))
     }
     // style_sheet_list.cc:44-49 StyleSheetList::length.
     fn length(&self) -> IDLResult<u32> {
         let owner = self.services.document_owner.borrow();
-        Ok(owner.GetDocument().StyleSheetsForNode(self.scope).len() as u32)
+        Ok(owner.GetDocument().StyleSheetListPositions(self.scope).len() as u32)
     }
 }
 

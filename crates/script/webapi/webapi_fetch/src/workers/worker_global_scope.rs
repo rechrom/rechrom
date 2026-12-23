@@ -758,6 +758,25 @@ impl WorkerGlobalScopeState {
             })
             .collect())
     }
+    /// MessagePort::EntanglePorts (message_port.cc:313-335). The receiving
+    /// context creates one wrapper per channel before deserialization.
+    pub(super) fn WrapMessagePorts(
+        &self,
+        runtime: &mut dyn JavaScriptHostRuntime,
+        ids: impl IntoIterator<Item = u64>,
+    ) -> Result<Vec<HostValue>, HostResult> {
+        ids.into_iter().map(|id| {
+            let Some(create) = self.Callback("createport") else {
+                return Err(DOMFailure("DataCloneError", "MessagePort is unavailable.".into()));
+            };
+            let result = runtime.CallValue(
+                &HostValue::JavaScriptFunction(create),
+                &HostValue::default(),
+                &[HostValue::Number(id as f64)],
+            );
+            if Failed(&result) { Err(result) } else { Ok(result.value) }
+        }).collect()
+    }
     /// WorkerGlobalScope::Url.
     pub fn Url(&self) -> Url {
         self.url.borrow().clone()
@@ -1038,21 +1057,10 @@ fn TransferArguments(
 
 /// A serialization failure: a DataCloneError for the bootstrap to throw,
 /// or the author exception rethrown as is.
-fn SerializationFailure(
-    error: javascript::JavaScriptSerializationError,
-    clone_shape: bool,
-) -> HostResult {
+fn SerializationFailure(error: javascript::JavaScriptSerializationError) -> HostResult {
     match error {
         javascript::JavaScriptSerializationError::DataCloneError(message) => {
-            if clone_shape {
-                Value(HostValue::Array(vec![
-                    HostValue::default(),
-                    HostValue::String("DataCloneError".into()),
-                    HostValue::String(message),
-                ]))
-            } else {
-                DOMFailure("DataCloneError", message)
-            }
+            DOMFailure("DataCloneError", message)
         }
         javascript::JavaScriptSerializationError::Exception { value, exception } => HostResult {
             thrown: Some(value),
@@ -1151,7 +1159,7 @@ fn InvokeNative(
             let (port_ids, buffers) = TransferArguments(runtime, args.get(1..).unwrap_or(&[]));
             let serialized = match runtime.SerializeWithTransfer(&argument(0), &buffers) {
                 Ok(serialized) => serialized,
-                Err(error) => return SerializationFailure(error, false),
+                Err(error) => return SerializationFailure(error),
             };
             let ports = match state.DisentanglePorts(&port_ids) {
                 Ok(ports) => ports,
@@ -1190,7 +1198,7 @@ fn InvokeNative(
             }
             let serialized = match runtime.SerializeWithTransfer(&argument(1), &buffers) {
                 Ok(serialized) => serialized,
-                Err(error) => return SerializationFailure(error, false),
+                Err(error) => return SerializationFailure(error),
             };
             let ports = match state.DisentanglePorts(&port_ids) {
                 Ok(ports) => ports,
@@ -1337,7 +1345,7 @@ fn InvokeNative(
             }
             let serialized = match runtime.SerializeWithTransfer(&argument(1), &[]) {
                 Ok(serialized) => serialized,
-                Err(error) => return SerializationFailure(error, false),
+                Err(error) => return SerializationFailure(error),
             };
             if id.is_finite() {
                 if let Some(channel) = state.broadcast_channels.borrow().get(&(id as u64)) {
@@ -1504,14 +1512,23 @@ fn InvokeNative(
         // UniversalGlobalScope::structuredClone (universal_global_scope.cc:
         // 70-110): serialize with the transfer list, then deserialize.
         "__workerStructuredClone" => {
-            let serialized =
-                match runtime.SerializeWithTransfer(&argument(0), args.get(1..).unwrap_or(&[])) {
-                    Ok(serialized) => serialized,
-                    Err(error) => return SerializationFailure(error, true),
-                };
-            match runtime.Deserialize(&serialized) {
+            let (ids, buffers) = TransferArguments(runtime, args.get(1..).unwrap_or(&[]));
+            let serialized = match runtime.SerializeWithTransfer(&argument(0), &buffers) {
+                Ok(serialized) => serialized,
+                Err(error) => return SerializationFailure(error),
+            };
+            let channels = match state.DisentanglePorts(&ids) {
+                Ok(channels) => channels,
+                Err(error) => return error,
+            };
+            let ids = channels.into_iter().map(|end| state.EntanglePort(end));
+            let ports = match state.WrapMessagePorts(runtime, ids) {
+                Ok(ports) => ports,
+                Err(error) => return error,
+            };
+            match runtime.DeserializeWithMessagePorts(&serialized, &ports) {
                 Ok(value) => Value(HostValue::Array(vec![value])),
-                Err(error) => SerializationFailure(error, true),
+                Err(error) => SerializationFailure(error),
             }
         }
         // GlobalFetch::ScopedFetcher::Fetch (global_fetch.cc:65-170) over

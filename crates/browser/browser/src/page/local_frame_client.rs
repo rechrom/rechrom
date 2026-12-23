@@ -750,9 +750,8 @@ impl FrameTree {
             // FrameLoader::IsLoading says the navigation is in flight;
             // without it the child's response is never consumed and the
             // frame (and its parent's load event) never completes.
-            let active = loader.HasProvisionalNavigation()
-                || loader.IsLoading()
-                || loader.Query().HasCommittedDocument();
+            let navigating = loader.HasProvisionalNavigation() || loader.IsLoading();
+            let active = navigating || loader.Query().HasCommittedDocument();
             if active {
                 let result = loader.RunTaskTurn(milliseconds, |pipeline, limit| {
                     script_runner::DocumentPipeline::PumpModuleScripts(pipeline, limit)
@@ -778,6 +777,13 @@ impl FrameTree {
                         frame.Client().WebClient().borrow_mut().DidFail(&error.to_string());
                     }
                 }
+            }
+            // ImageLoader::UpdateFromElement (image_loader.cc:616-676)
+            // also runs after load. LoaderEngine::Advance no longer drives
+            // resources then. Give this Document the same bounded resource
+            // turn as the main frame, without polling twice on a commit.
+            if !navigating && frame.CurrentDocument().is_some_and(|doc| doc.HasPendingResources()) {
+                loader.Client().UpdateDocumentResources(1, false)?;
             }
             if let Some(window) = frame.DomWindow() {
                 window.RunTaskTurn(milliseconds);

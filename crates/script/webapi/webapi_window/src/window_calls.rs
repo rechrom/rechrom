@@ -56,6 +56,10 @@ fn IsWindowSupplementMember(member: &str) -> bool {
         "addEventListener"
             | "removeEventListener"
             | "__eventTargetCreate"
+            // GlobalFetch::ScopedFetcher::From (global_fetch.cc:54-76).
+            // The loader and pending fetches belong to the execution
+            // context, even after the initial empty Document is replaced.
+            | "__fetchStart"
             // A generated Window EventHandler attribute (window.idl
             // onsearch, ...): the Window's attribute event listener.
             | "__eventTargetHandlerGet"
@@ -87,11 +91,16 @@ pub fn IsWindowSupplementCall(
             matches!(GeneratedCall::Read(call), Some(GeneratedCall::Construct { interface, .. }) if matches!(interface, "EventTarget" | "AbortController" | "NavigateEvent" | "XMLHttpRequest" | "CloseWatcher" | "PopStateEvent" | "ErrorEvent" | "PromiseRejectionEvent" | "NavigationCurrentEntryChangeEvent" | "MessageChannel" | "MessageEvent" | "PerformanceMark" | "PerformanceObserver" | "Worker" | "FileReader" | "BroadcastChannel" | "WebSocket" | "EventSource" | "TaskController" | "TaskPriorityChangeEvent"))
         }
         "__idlStatic" => true,
-        "__domHasInterface" => call
-            .arguments
-            .first()
-            .and_then(webapi_bindings::native_reference::RetainedNamespace)
-            .is_some_and(|namespace| namespace.Is(window_namespace)),
+        // DOMWrapperWorld::DOMDataStore (dom_wrapper_world.cc) resolves
+        // the receiver in its own world. Before Localize we have the
+        // retained owner. Afterwards a bare id is local to the entered
+        // host call, even if the Window has installed a new Document.
+        "__domHasInterface" => match call.arguments.first() {
+            Some(HostValue::Object(_)) => window_namespace.IsEntered(),
+            Some(value) => webapi_bindings::native_reference::RetainedNamespace(value)
+                .is_some_and(|namespace| namespace.Is(window_namespace)),
+            None => false,
+        },
         member => IsWindowSupplementMember(member),
     }
 }

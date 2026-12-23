@@ -674,10 +674,9 @@ impl JavaScriptHostBindings for WindowJavaScriptBindings {
             && call.member == "structuredClone"
             && !call.arguments.is_empty()
         {
-            let arguments = call.arguments.to_vec();
-            return Some(Box::new(move |runtime| {
-                window_global::StructuredClone(runtime, &arguments)
-            }));
+            // The Window owns MessagePorts even when its initial Document
+            // has been replaced (universal_global_scope.cc:74-110).
+            return self.window_dom.borrow_mut().PrepareInvocation(call);
         }
         match self.scope.Prepare(call) {
             WindowPreparation::Continuation(continuation) => Some(continuation),

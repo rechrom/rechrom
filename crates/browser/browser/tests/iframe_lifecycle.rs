@@ -9,6 +9,9 @@ use support::test_thread;
 
 use browser::page::Page;
 use layout::values::FontFace;
+use loader::fetch::xhr_transport::{
+    XMLHttpRequestData, XMLHttpRequestOperation, XMLHttpRequestTransport, XMLHttpResponseData,
+};
 use loader::network::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
 use std::{cell::RefCell, io, rc::Rc};
 
@@ -24,19 +27,50 @@ impl URLLoader for FixtureLoader {
         Ok(Box::new(Operation(Some(URLResponse {
             final_url: request.url.clone(),
             status_code: 200,
-            mime_type: "text/html".into(),
-            body: self.0.clone(),
+            mime_type: if request.url.ends_with("/pixel.png") {
+                "image/png"
+            } else {
+                "text/html"
+            }
+            .into(),
+            body: if request.url.ends_with("/pixel.png") {
+                vec![
+                    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0,
+                    0, 1, 8, 4, 0, 0, 0, 181, 28, 12, 2, 0, 0, 0, 11, 73, 68, 65, 84, 120, 218, 99,
+                    100, 248, 15, 0, 1, 5, 1, 1, 39, 24, 227, 102, 0, 0, 0, 0, 73, 69, 78, 68, 174,
+                    66, 96, 130,
+                ]
+            } else if request.url.ends_with("/child") {
+                CHILD.as_bytes().to_vec()
+            } else {
+                self.0.clone()
+            },
             ..Default::default()
         }))))
     }
 }
+struct EchoResponse(Option<XMLHttpResponseData>);
+impl XMLHttpRequestOperation for EchoResponse {
+    fn Poll(&mut self) -> io::Result<Option<XMLHttpResponseData>> {
+        Ok(self.0.take())
+    }
+}
 struct XHR;
-impl loader::fetch::xhr_transport::XMLHttpRequestTransport for XHR {
+impl XMLHttpRequestTransport for XHR {
     fn Start(
         &mut self,
-        _: &loader::fetch::xhr_transport::XMLHttpRequestData,
-    ) -> io::Result<Box<dyn loader::fetch::xhr_transport::XMLHttpRequestOperation>> {
-        Err(io::Error::other("unexpected fixture XHR"))
+        request: &XMLHttpRequestData,
+    ) -> io::Result<Box<dyn XMLHttpRequestOperation>> {
+        if request.url != "https://page.test/echo" {
+            return Err(io::Error::other("unexpected fixture XHR"));
+        }
+        Ok(Box::new(EchoResponse(Some(XMLHttpResponseData {
+            final_url: request.url.clone(),
+            status: 200,
+            body: b"received".to_vec(),
+            mime_type: "text/plain".into(),
+            ..Default::default()
+        }))))
     }
 }
 
@@ -107,7 +141,9 @@ impl Turns {
 }
 
 fn check(page: &mut Page, expression: &str) {
-    let result = page.Evaluate(expression, "iframe-lifecycle-fixture").unwrap();
+    let result = page
+        .Evaluate(expression, "iframe-lifecycle-fixture")
+        .unwrap();
     assert!(result.Succeeded(), "{:?}", result.exception);
 }
 
@@ -194,6 +230,232 @@ fn child_frame_navigation_commits_a_new_document() {
           var doc=document.querySelector('iframe').contentDocument;
           if(!doc.getElementById('next'))throw Error('child navigation did not commit: '+doc.documentElement.outerHTML.slice(0,80));
           if(doc.getElementById('box'))throw Error('old child document still current');
+        "#,
+        );
+    });
+}
+
+// LocalDOMWindow::ClearForReuse (local_dom_window.cc:273-291). Force
+// initialization of the empty document's realm *before* the navigation.
+const DYNAMIC: &str = r#"<!doctype html><style>
+body { margin: 0 } iframe { border: 0; width: 300px; height: 200px }
+</style><body><script>
+var f = document.createElement('iframe'), source;
+f.name = 'original';
+document.body.appendChild(f);
+var initial = f.contentWindow;
+void initial.postMessage;
+onmessage = e => { if (e.data === 'ready') source = e.source; };
+</script>"#;
+
+const CHILD: &str = r#"<!doctype html><style>html,body { margin: 0; height: 100% }</style>
+<body><script>
+var before = window.name, clicked, styleResult, delivery, cloneResult;
+var responseText, lateImage, imageState;
+function loadAfterNavigation() {
+    fetch('/echo').then(r => r.text()).then(text => responseText = text, e => responseText = String(e));
+    lateImage = new Image();
+    lateImage.onload = () => { imageState = 'loaded'; };
+    lateImage.onerror = () => { imageState = 'error'; };
+    lateImage.src = '/pixel.png';
+}
+window.name = 'renamed';
+document.body.addEventListener('click', function(e) {
+    clicked = [e.type, e instanceof MouseEvent, this === document.body,
+               e.target === this, e.clientX, e.view === window].join(',');
+});
+parent.postMessage('ready', '*');
+const channel = new MessageChannel();
+channel.port1.addEventListener('message', () => {});
+const css = getComputedStyle(document.body);
+styleResult = [channel.port1 instanceof MessagePort, css instanceof CSSStyleDeclaration,
+               css.direction, css.getPropertyValue('direction')].join(',');
+const result = structuredClone({p:channel.port1, alias:channel.port1}, {transfer:[channel.port1]});
+cloneResult = result.p instanceof MessagePort && result.p === result.alias && result.p !== channel.port1;
+result.p.onmessage = e => { delivery = e.data; };
+channel.port2.postMessage(42);
+</script>"#;
+
+fn navigate_child(page: &mut Page, turns: &mut Turns, url: &str) {
+    check(page, &format!("source = null; f.src = '{url}';"));
+    for _ in 0..24 {
+        turns.Run(page);
+    }
+    check(
+        page,
+        r#"
+        if (!source || source !== f.contentWindow || source !== initial || source !== frames[0])
+            throw Error('WindowProxy identity or posted message source changed');
+        if (source.parent !== window || source.top !== window || source.self !== source)
+            throw Error('wrong WindowProxy observer');
+    "#,
+    );
+}
+
+#[test]
+fn window_and_document_wrappers_after_replacement_of_the_initial_empty_document() {
+    test_thread::run(|| {
+        let (mut page, mut turns) = loaded(DYNAMIC);
+        navigate_child(&mut page, &mut turns, "/child");
+        check(
+            &mut page,
+            r#"
+            if (initial.before !== 'original' || initial.name !== 'renamed' || window.renamed !== initial)
+                throw Error('frame name: ' + initial.before + '/' + initial.name);
+            if (initial.document !== f.contentDocument || initial.globalThis !== initial)
+                throw Error('wrong child global or document');
+            if (initial.styleResult !== 'true,true,ltr,ltr') throw Error('wrappers: ' + initial.styleResult);
+        "#,
+        );
+    });
+}
+
+#[test]
+fn input_listener_uses_the_navigated_iframes_event_and_receiver() {
+    use browser::page::PageHostInput;
+    use interaction::input_events::{InputEvent, MouseButton, MouseEvent, MouseEventType, Offset};
+    test_thread::run(|| {
+        let (mut page, mut turns) = loaded(DYNAMIC);
+        page.Apply(PageHostInput::InteractionTextSettings {
+            editing_behavior: interaction::embedder::editing::EditingBehaviorType::Unix,
+            ui_locale: c"en-US".to_owned(),
+            smart_insert_delete_enabled: false,
+        })
+        .unwrap();
+        page.Apply(PageHostInput::SystemCursorSize {
+            width_dip: 0.0,
+            height_dip: 0.0,
+        })
+        .unwrap();
+        page.Apply(PageHostInput::Active(true)).unwrap();
+        navigate_child(&mut page, &mut turns, "/child");
+        for (kind, buttons) in [(MouseEventType::kDown, 1), (MouseEventType::kUp, 0)] {
+            page.Dispatch(&InputEvent::Mouse(MouseEvent {
+                r#type: kind,
+                position: Offset { x: 72.0, y: 60.0 },
+                button: MouseButton::kPrimary,
+                buttons,
+                click_count: 1,
+                ..Default::default()
+            }))
+            .unwrap();
+        }
+        check(
+            &mut page,
+            r#"
+            if (initial.clicked !== 'click,true,true,true,72,true') throw Error('event: ' + initial.clicked);
+        "#,
+        );
+    });
+}
+
+#[test]
+fn saved_window_proxy_checks_the_new_origin_on_navigation() {
+    test_thread::run(|| {
+        let (mut page, mut turns) = loaded(DYNAMIC);
+        navigate_child(&mut page, &mut turns, "https://other.test/child");
+        check(
+            &mut page,
+            r#"
+            if (f.contentDocument !== null || window.renamed === initial) throw Error('cross-origin named access');
+            let error;
+            try { void initial.document; } catch (e) { error = e.name; }
+            if (error !== 'SecurityError') throw Error('saved proxy access: ' + error);
+        "#,
+        );
+        navigate_child(&mut page, &mut turns, "/child");
+        check(
+            &mut page,
+            "if (!initial.document || initial.document !== f.contentDocument) throw Error('return navigation')",
+        );
+    });
+}
+
+#[test]
+fn structured_clone_entangles_message_ports_in_the_receiving_window() {
+    test_thread::run(|| {
+        let (mut page, mut turns) = loaded(DYNAMIC);
+        navigate_child(&mut page, &mut turns, "/child");
+        check(
+            &mut page,
+            r#"
+            if (!initial.cloneResult || initial.delivery !== 42) throw Error('port clone: ' + initial.cloneResult + '/' + initial.delivery);
+            const c = new MessageChannel();
+            let error;
+            try { structuredClone(c.port1, {transfer:[c.port1, c.port1]}); } catch (e) { error = e.name; }
+            if (error !== 'DataCloneError') throw Error('duplicate: ' + error);
+            if (!(structuredClone(c.port1, {transfer:[c.port1]}) instanceof MessagePort))
+                throw Error('failed transfer detached the port');
+        "#,
+        );
+    });
+}
+
+// Same-origin access through the saved proxy must preserve the receiver
+// for IDL calls and use the caller's proxy when a document returns its view.
+#[test]
+fn same_origin_window_proxy_exposes_the_current_window_interface() {
+    test_thread::run(|| {
+        let (mut page, mut turns) = loaded(DYNAMIC);
+        navigate_child(&mut page, &mut turns, "/child");
+        check(
+            &mut page,
+            r#"
+            const results = [];
+            const probe = test => { try { results.push(test()); } catch (e) { results.push(String(e)); } };
+            probe(() => initial.document.defaultView === initial);
+            probe(() => initial instanceof initial.Window);
+            probe(() => initial.getComputedStyle(initial.document.body).direction);
+            probe(() => {
+                const fn = () => {};
+                initial.addEventListener('click', fn);
+                initial.removeEventListener('click', fn);
+                return true;
+            });
+            if (results.join('/') !== 'true/true/ltr/true') throw Error('view, prototype, style, events: ' + results.join('/'));
+            let rejected = false;
+            try {
+                initial.getComputedStyle.call(Object.create(initial.Window.prototype), initial.document.body);
+            } catch (error) { rejected = error.name === 'TypeError'; }
+            if (!rejected) throw Error('a prototype cannot forge a Window receiver');
+            "#,
+        );
+    });
+}
+
+#[test]
+fn saved_window_proxy_reports_closed_after_frame_removal() {
+    test_thread::run(|| {
+        let (mut page, mut turns) = loaded(DYNAMIC);
+        navigate_child(&mut page, &mut turns, "/child");
+        check(
+            &mut page,
+            "if (initial.closed) throw Error('premature close'); f.remove()",
+        );
+        for _ in 0..4 {
+            turns.Run(&mut page);
+        }
+        check(
+            &mut page,
+            "if (!initial.closed) throw Error('detached frame remains open')",
+        );
+    });
+}
+
+#[test]
+fn reused_window_keeps_its_fetch_loader_and_processes_late_images() {
+    test_thread::run(|| {
+        let (mut page, mut turns) = loaded(DYNAMIC);
+        navigate_child(&mut page, &mut turns, "/child");
+        check(&mut page, "initial.loadAfterNavigation()");
+        for _ in 0..32 {
+            turns.Run(&mut page);
+        }
+        check(
+            &mut page,
+            r#"
+            if (initial.responseText !== 'received' || initial.imageState !== 'loaded')
+                throw Error('fetch and image: ' + initial.responseText + '/' + initial.imageState);
         "#,
         );
     });
