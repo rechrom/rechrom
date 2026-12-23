@@ -107,6 +107,12 @@ pub struct ResourceMemoryDiagnostics {
     pub raw_loading: usize,
     pub keepalive_inflight_bytes: u32,
 }
+/// Loader-internal admission of an already decoded bitmap. The ID comes
+/// from the receiving document's allocator, just like BeginImageDecode.
+pub fn RegisterEmbeddedImage(fetcher: &ResourceFetcher) -> io::Result<ImageId> {
+    fetcher.AllocateImageId()
+}
+
 impl ResourceFetcher {
     pub fn MemoryDiagnostics(&self) -> ResourceMemoryDiagnostics {
         let loads = self.loads.borrow();

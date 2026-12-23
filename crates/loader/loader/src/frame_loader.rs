@@ -178,6 +178,9 @@ impl FrameLoaderQuery<'_> {
     pub fn CurrentURL(&self) -> &str {
         self.0.Query().CurrentURL()
     }
+    pub fn ImageDownloadResult(&self, id: &crate::ImageDownloadId) -> crate::ImageDownloadResult {
+        self.0.Query().ImageDownloadResult(id)
+    }
     pub fn Resources(&self) -> Rc<ResourceFetcher> {
         self.0.Query().Resources()
     }
@@ -310,6 +313,28 @@ impl FrameLoader {
         self.EndTaskTurn();
         self.ApplyDeferredStop();
         result
+    }
+
+    pub fn RegisterEmbeddedImage(&self) -> io::Result<u64> {
+        let mut effects = self.Apply(LoaderMutation::RegisterEmbeddedImage)?;
+        match effects.pop() {
+            Some(LoaderEffect::EmbeddedImageRegistered(id)) => Ok(id),
+            _ => unreachable!("RegisterEmbeddedImage returns one resource identity"),
+        }
+    }
+
+    /// Request a non-load-blocking image for a frame client. The loader
+    /// retains the operation and its current document's decode context.
+    pub fn DownloadImage(
+        &self,
+        request: URLRequest,
+        preferred_size: u32,
+    ) -> io::Result<crate::ImageDownloadId> {
+        let mut effects = self.Apply(LoaderMutation::DownloadImage { request, preferred_size })?;
+        match effects.pop() {
+            Some(LoaderEffect::ImageDownloadStarted(id)) => Ok(id),
+            _ => unreachable!("DownloadImage returns one client identity"),
+        }
     }
 
     /// A host task turn begins (`milliseconds` is its budget; 0 = one step).

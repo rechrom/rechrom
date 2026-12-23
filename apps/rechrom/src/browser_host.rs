@@ -134,7 +134,7 @@ struct Host {
     cookie_store: Arc<loader::network::cookies::CookieMonster>,
     native_drag_window: bool,
     tabstrip: String,
-    tab_icons: Vec<(u64, bool)>,
+    tab_icons: Vec<(u64, crate::chrome::TabIcon)>,
     reload_loading: Option<bool>,
     drag_regions: Vec<crate::chrome::DragRegion>,
     wheel_input: crate::input::InputState,
@@ -472,7 +472,7 @@ pub(crate) fn spawn(
     let tab_icons = tabs
         .ordered()
         .iter()
-        .map(|tab| (tab.id, tab.loading))
+        .map(|tab| (tab.id, crate::chrome::TabIcon::for_tab(tab)))
         .collect();
     let toolbar_document = crate::chrome::document(&tabs);
     let text_settings = crate::interaction_text_settings::current()?;
@@ -496,6 +496,7 @@ pub(crate) fn spawn(
         primary_clipboard: primary_clipboard.clone(),
         cookie_store: cookie_store.clone(),
         session_storage: None,
+        load_favicon: false,
         native_drag_window,
         threads: threads.clone(),
         // BrowserView owns the tab-strip/navigation backdrops in the root Viz
@@ -669,14 +670,14 @@ impl Host {
         let _trace = browser_tracing::span("browser", "Host.CreatePage");
         // The tab's SessionStorageNamespaceImpl (NavigationControllerImpl
         // owns it per WebContents): each Page the tab creates shares it.
-        let session_storage = self
+        let tab = self
             .tabs
             .ordered()
             .into_iter()
-            .find(|tab| tab.id == document.0)
-            .map(|tab| tab.session_storage.clone());
+            .find(|tab| tab.id == document.0);
         let page = page::spawn(page::Params {
-            session_storage,
+            session_storage: tab.map(|tab| tab.session_storage.clone()),
+            load_favicon: tab.is_some(),
             document,
             url,
             viewport: self.content_viewport(),
@@ -902,11 +903,29 @@ impl Host {
         let mut patches = Vec::new();
         let ordered = self.tabs.ordered();
         let html = crate::chrome::tab_strip(&self.tabs);
-        if html != self.tabstrip {
+        // A new bitmap can have exactly the same markup as its predecessor.
+        // Keep one resource slot per visible tab position, including after
+        // removal/reordering. Publish pixels before referencing the slot.
+        let mut icons_changed = false;
+        for (index, tab) in ordered.iter().enumerate() {
+            let icon = crate::chrome::TabIcon::for_tab(tab);
+            if self.tab_icons.get(index).is_some_and(|(_, old)| old.same(&icon)) {
+                continue;
+            }
+            icons_changed = true;
+            if let crate::chrome::TabIcon::Site(bitmap) = icon {
+                patches.push(Patch::Image {
+                    id: "tabs".into(),
+                    source: crate::chrome::TabIcon::source(index),
+                    bitmap,
+                });
+            }
+        }
+        if html != self.tabstrip || icons_changed {
             let same_tabs = ordered
                 .iter()
                 .map(|tab| tab.id)
-                .eq(self.tab_icons.iter().map(|&(id, _)| id));
+                .eq(self.tab_icons.iter().map(|(id, _)| *id));
             if !same_tabs {
                 // TabStripModelObserver creates/removes TabViews only when the
                 // model structure changes. Metadata changes update the
@@ -917,7 +936,7 @@ impl Host {
                     id: "tabs".into(),
                     value: html.clone(),
                 });
-                self.tab_icons = ordered.iter().map(|tab| (tab.id, tab.loading)).collect();
+                self.tab_icons = ordered.iter().map(|tab| (tab.id, crate::chrome::TabIcon::for_tab(tab))).collect();
             } else {
                 for (index, tab) in ordered.iter().enumerate() {
                     let active = tab.id == self.tabs.active.id;
@@ -948,13 +967,14 @@ impl Host {
                     // TabIcon::SetData / UpdateThrobber (tab_icon.cc:157-181,
                     // 666-705) keep the existing animation across title and
                     // active-tab changes. Replacing the SVG restarts its clock.
-                    let (_, loading) = &mut self.tab_icons[index];
-                    if *loading != tab.loading {
-                        *loading = tab.loading;
+                    let (_, old) = &mut self.tab_icons[index];
+                    let icon = crate::chrome::TabIcon::for_tab(tab);
+                    if !old.same(&icon) {
                         patches.push(Patch::Html {
                             id: format!("favicon-{}", tab.id),
-                            value: crate::chrome::tab_icon(tab.loading).into(),
+                            value: icon.html(index),
                         });
+                        *old = icon;
                     }
                 }
             }
@@ -2979,6 +2999,7 @@ impl Host {
                 };
                 if let Some(tab) = tab {
                     tab.loading = false;
+                    tab.favicon = None;
                     tab.title = "Page error".into();
                     self.refresh();
                     self.scene();
@@ -3112,6 +3133,19 @@ impl Host {
                 }
                 self.drag_regions = regions;
                 self.scene();
+            }
+            Event::Favicon(icon) if !toolbar && !popup => {
+                // The Page identity check above rejects retired generations.
+                let tab = if active {
+                    &mut self.tabs.active
+                } else {
+                    self.tabs.background.iter_mut().find(|t| t.id == document.0).unwrap()
+                };
+                if tab.favicon.is_some() || icon.is_some() {
+                    tab.favicon = icon;
+                    self.refresh();
+                    self.scene();
+                }
             }
             Event::Status {
                 url,

@@ -88,6 +88,7 @@ impl FrameRoute {
 }
 #[derive(Clone)]
 pub(crate) enum Event {
+    Favicon(Option<image_resource::ImmutableImageBitmap>),
     Status {
         url: String,
         title: String,
@@ -157,6 +158,11 @@ pub(crate) enum Event {
 }
 #[derive(Clone)]
 pub(crate) enum Patch {
+    Image {
+        id: String,
+        source: String,
+        bitmap: image_resource::ImmutableImageBitmap,
+    },
     Attribute {
         id: String,
         name: String,
@@ -708,6 +714,8 @@ pub(crate) struct Params {
     /// the WebContents), shared by every Page of the tab; None for Pages
     /// outside a tab.
     pub session_storage: Option<Arc<browser::page::SessionStorageNamespace>>,
+    /// ContentFaviconDriver is installed for tab WebContents only.
+    pub load_favicon: bool,
     pub native_drag_window: bool,
     pub threads: browser::page::PageThreads,
     pub transparent: bool,
@@ -2919,7 +2927,8 @@ fn apply_patch(
     patch: &Patch,
 ) -> io::Result<bool> {
     let id: &str = match patch {
-        Patch::Attribute { id, .. }
+        Patch::Image { id, .. }
+        | Patch::Attribute { id, .. }
         | Patch::Html { id, .. }
         | Patch::Text { id, .. }
         | Patch::Focus { id } => id,
@@ -2958,6 +2967,10 @@ fn apply_patch(
             name.clone(),
             value.clone().unwrap_or_default(),
         ),
+        Patch::Image { source, bitmap, .. } => {
+            page.SetEmbeddedImage(source, bitmap)?;
+            return Ok(true);
+        }
         Patch::Html { value, .. } => (DOMMutationType::kSetInnerHTML, String::new(), value.clone()),
         Patch::Text { value, .. } => (
             DOMMutationType::kSetTextContent,
@@ -3144,6 +3157,7 @@ fn run_document(
     let mut status: Option<(String, String, bool)> = None;
     // (Document identity, DOM tree version) of the last reported title.
     let mut status_title_key: Option<(u128, u64)> = None;
+    let mut favicon = params.load_favicon.then(crate::favicon::FaviconHandler::default);
     let mut caret_feedback = None;
     let mut text_input_feedback = None;
     let mut last_memory_report: Option<Instant> = None;
@@ -3780,6 +3794,9 @@ fn run_document(
                 );
                 status = Some((url, title, loading));
             }
+        }
+        if let Some(icon) = favicon.as_mut().and_then(|driver| driver.update(&page, viewport)) {
+            (params.events)(params.document, Event::Favicon(icon));
         }
         // Page's document executor can run many resource and BeginFrame tasks
         // between native input events. Enqueue caret feedback only when its

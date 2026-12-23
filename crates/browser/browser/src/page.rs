@@ -11,6 +11,8 @@ pub(crate) mod lifecycle;
 mod frame_document;
 mod frame_api;
 mod chrome_client;
+mod image_downloader;
+pub use image_downloader::{IconURL, ImageDownload};
 mod file_chooser;
 pub use file_chooser::SetFileInputFilesOutcome;
 mod color_chooser;

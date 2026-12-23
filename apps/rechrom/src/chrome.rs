@@ -98,12 +98,11 @@ pub fn document<P>(tabs: &crate::tabs::Tabs<P>) -> String {
     // layer's midpoint. Express that pivot in the two transform lists so
     // it tracks the icon bounds and the full turn is interpolated.
     // TabTitle uses the default 12 DIP system label (tab_title.cc:10-23,
-    // label.cc:73-84, chrome_typography_provider.cc:61-77). Tab::Layout
-    // gives it the full 35 DIP height including the one-DIP toolbar overlap
-    // (tab.cc:609-612, layout_constants.cc:102-108,119-120).
-    // RenderText::DetermineBaselineCenteringText (render_text.cc:2076-2095)
-    // centers the cap height. Center the cap-to-alphabetic box and clip
-    // only at the outer label bounds so accents and descenders still paint.
+    // label.cc:73-84, chrome_typography_provider.cc:61-77). RenderText
+    // centers the cap box with integer division (render_text.cc:2076-2095).
+    // The extra DIP of the 35 DIP tab overlaps the toolbar (layout_constants.cc:
+    // 102-108,119-120). Center in the 34 DIP content band shared with the
+    // icon and close button so flex does not round that half DIP down-screen.
     let mut html = String::from(
         r#"<!doctype html><html><head><style>
 *{box-sizing:border-box}html,body{margin:0;width:100%;height:86px;font:13px sans-serif;color:#1f1f1f;background:transparent;overflow:hidden}
@@ -114,13 +113,13 @@ svg{display:block;flex-shrink:0;width:20px;height:20px}#tabrow{user-select:none;
 #tabs{display:flex;flex:0 1 auto;min-width:0;height:34px;gap:6px;overflow:visible}
 .tab{position:relative;z-index:0;display:flex;align-items:center;flex:0 1 auto;width:232px;min-width:56px;height:34px;padding:0 8px;gap:8px;border-radius:10px;cursor:default}
 .hoverbackdrop{display:none;position:absolute;z-index:-1;left:0;right:0;top:0;height:28px;border-radius:10px;background:#cbd0d8}.tab.hovered .hoverbackdrop{display:block}.tab.active .hoverbackdrop{display:none}.tab.active,.tab.active.hovered{background:#fff;border-radius:10px 10px 0 0;z-index:2}
-.favicon{width:16px;height:16px;flex-shrink:0}.favicon svg{width:16px;height:16px}
+.favicon{width:16px;height:16px;flex-shrink:0}.favicon .site-icon{display:block;width:100%;height:100%;background-size:contain;background-position:center;background-repeat:no-repeat}.favicon svg{width:16px;height:16px}
 .throbber{animation:throbber-rotate 1568ms linear infinite;transform-origin:0 0}
 @keyframes throbber-rotate{
   from{transform:translate(50%,50%) rotate(0deg) translate(-50%,-50%)}
   to{transform:translate(50%,50%) rotate(360deg) translate(-50%,-50%)}
 }
-.title{flex:1;min-width:0;align-self:flex-start;height:35px;display:flex;align-items:center;overflow:hidden;white-space:nowrap;font:12px system-ui,sans-serif;pointer-events:none}
+.title{flex:1;min-width:0;height:100%;display:flex;align-items:center;overflow:hidden;white-space:nowrap;font:12px system-ui,sans-serif;pointer-events:none}
 .title span{text-box-trim:trim-both;text-box-edge:cap alphabetic}
 .close{height:28px;width:28px;min-width:28px;border-radius:14px;margin-left:-4px;margin-right:-4px}.close svg{height:16px;width:16px}.close.hovered{background:#c5c9d0}
 .separator{position:absolute;right:-1px;top:9px;width:2px;height:16px;background:#aeb4be;border-radius:1px}.active .separator,.beforeactive .separator,.tab.hovered .separator{display:none}
@@ -163,18 +162,48 @@ pub fn tab_strip<P>(tabs: &crate::tabs::Tabs<P>) -> String {
         let before_active = ordered.get(index + 1).is_some_and(|next| next.id == tabs.active.id);
         format!(r##"<div id="tab-{}" class="tab{}{}" title="{}"><span class="hoverbackdrop"></span><svg class="shoulder left" width="12" height="12" viewBox="0 0 12 12"><path fill="#fff" d="M0 12 A12 12 0 0 0 12 0 L12 12 Z"/></svg><svg class="shoulder right" width="12" height="12" viewBox="0 0 12 12"><path fill="#fff" d="M0 0 A12 12 0 0 0 12 12 L0 12 Z"/></svg><span id="favicon-{}" class="favicon">{}</span><span class="title"><span id="title-{}">{}</span></span><button id="close-{}" class="close" aria-label="Close tab">{}</button><span class="separator"></span></div>"##,
             tab.id, if active { " active" } else { "" }, if before_active { " beforeactive" } else { "" }, escape(&tab.location),
-            tab.id, tab_icon(tab.loading), tab.id, escape(&tab.title), tab.id, include_str!("chrome_icons/close.svg"))
+            tab.id, TabIcon::for_tab(tab).html(index), tab.id, escape(&tab.title), tab.id, include_str!("chrome_icons/close.svg"))
     }).collect()
 }
 
-pub fn tab_icon(loading: bool) -> &'static str {
-    if loading {
-        // ThrobberView::OnPaint (tab_icon.cc:74-89) and PaintArc
-        // (ui/gfx/paint_throbber.cc:30-63). Inset the centerline by half
-        // the stroke width and draw an open arc in the icon's coordinates.
-        r##"<svg class="throbber" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1A7 7 0 1 1 1 8" fill="none" stroke="#1a73e8" stroke-width="2" stroke-linecap="round"/></svg>"##
-    } else {
-        include_str!("chrome_icons/page.svg")
+// TabIcon::SetData / OnPaint (tab_icon.cc:157-181,268-303). Only
+// browser-owned slot URLs enter the toolbar markup, never page-supplied text.
+#[derive(Clone)]
+pub(crate) enum TabIcon {
+    Loading,
+    Default,
+    Site(image_resource::ImmutableImageBitmap),
+}
+
+impl TabIcon {
+    pub fn for_tab<P>(tab: &crate::tabs::Tab<P>) -> Self {
+        if tab.loading {
+            Self::Loading
+        } else {
+            tab.favicon.clone().map_or(Self::Default, Self::Site)
+        }
+    }
+    pub fn same(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Site(a), Self::Site(b)) => std::sync::Arc::ptr_eq(&a.rgba8, &b.rgba8),
+            (Self::Loading, Self::Loading) | (Self::Default, Self::Default) => true,
+            _ => false,
+        }
+    }
+    pub fn source(slot: usize) -> String {
+        format!("rechrom://tab-icons/{slot}")
+    }
+    pub fn html(&self, slot: usize) -> String {
+        match self {
+            Self::Site(_) => format!(r#"<span class="site-icon" style="background-image:url({})"></span>"#, Self::source(slot)),
+            Self::Default => include_str!("chrome_icons/page.svg").into(),
+            Self::Loading => {
+                // ThrobberView::OnPaint (tab_icon.cc:74-89) and PaintArc
+                // (ui/gfx/paint_throbber.cc:30-63). Inset the centerline by half
+                // the stroke width and draw an open arc in the icon's coordinates.
+                r##"<svg class="throbber" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1A7 7 0 1 1 1 8" fill="none" stroke="#1a73e8" stroke-width="2" stroke-linecap="round"/></svg>"##.into()
+            }
+        }
     }
 }
 

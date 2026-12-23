@@ -27,7 +27,7 @@ pub use execution::{
     Canvas2DRasterBackendFactory, FontRenderSettings, ImageBitmapRespectingOrientation, MapResourceForRead,
     MapVideoResourceForRead, Nv12ReadView, RasterEngine, RasterReadView,
     DocumentPaintRecord, RasterizeDocumentDragImage, RasterizeDocumentImageBitmap, ResizeAndOrientDragImage,
-    ResizeDragImageBitmap, ScaleCachedDragImage, ScaleDocumentDragImage,
+    ResizeDragImageBitmap, ResizeImageBitmap, ScaleCachedDragImage, ScaleDocumentDragImage,
 };
 pub use execution::{
     RasterizePaintOps, RasterizePaintOpsTransparent, RasterizePaintOpsWithScale,

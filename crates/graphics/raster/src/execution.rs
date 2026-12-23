@@ -4,6 +4,7 @@
 #![allow(non_snake_case)]
 mod backend;
 mod image_operations;
+pub use image_operations::ResizeImageBitmap;
 mod translated;
 #[cfg(any(target_vendor = "apple", windows))]
 pub use translated::SkiaFontBackendFactory;

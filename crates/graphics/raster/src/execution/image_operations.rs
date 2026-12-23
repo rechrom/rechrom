@@ -197,3 +197,47 @@ pub(super) fn Resize(
     }
     Ok(Some(output))
 }
+
+/// skia/ext/image_operations.cc:328-432. RESIZE_BEST convolves premultiplied
+/// channels. Only the ImmutableImageBitmap interface uses straight alpha.
+pub fn ResizeImageBitmap(
+    mut bitmap: image_resource::ImmutableImageBitmap,
+    width: u32,
+    height: u32,
+) -> io::Result<image_resource::ImmutableImageBitmap> {
+    use skia::include::private::SkMath::SkMulDiv255Round;
+    use skia::src::core::SkUnPreMultiply::SkUnPreMultiply;
+    use std::sync::Arc;
+    if (bitmap.width, bitmap.height) == (width, height) {
+        return Ok(bitmap);
+    }
+    let stride = (bitmap.width as usize)
+        .checked_mul(4)
+        .ok_or_else(|| io::Error::other("bitmap stride overflow"))?;
+    let has_alpha = bitmap.rgba8.chunks_exact(4).any(|p| p[3] != 255);
+    if has_alpha {
+        for pixel in Arc::make_mut(&mut bitmap.rgba8).chunks_exact_mut(4) {
+            let alpha = u32::from(pixel[3]);
+            for channel in &mut pixel[..3] {
+                *channel = SkMulDiv255Round(u32::from(*channel), alpha) as u8;
+            }
+        }
+    }
+    let mut pixels = Resize(
+        &bitmap.rgba8,
+        (bitmap.width, bitmap.height),
+        stride,
+        has_alpha,
+        (width, height),
+        ResizeMethod::Lanczos3,
+    )?.ok_or_else(|| io::Error::other("invalid bitmap size"))?;
+    if has_alpha {
+        for pixel in pixels.chunks_exact_mut(4) {
+            let scale = SkUnPreMultiply::GetScale(u32::from(pixel[3]));
+            for channel in &mut pixel[..3] {
+                *channel = SkUnPreMultiply::ApplyScale(scale, u32::from(*channel)) as u8;
+            }
+        }
+    }
+    Ok(image_resource::ImmutableImageBitmap { width, height, rgba8: Arc::new(pixels) })
+}

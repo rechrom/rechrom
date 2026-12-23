@@ -22,3 +22,19 @@ impl ImageBitmapRasterizer for RasterImageBitmapService {
         )
     }
 }
+
+impl RasterImageBitmapService {
+    // ImageDownloaderImpl::ResizeImage (image_downloader_impl.cc:70-86).
+    pub(crate) fn FitToSize(
+        bitmap: ImmutableImageBitmap,
+        size: u32,
+    ) -> io::Result<ImmutableImageBitmap> {
+        let edge = bitmap.width.max(bitmap.height);
+        if edge <= size {
+            return Ok(bitmap);
+        }
+        let scaled = |n: u32| (u64::from(n) * u64::from(size) / u64::from(edge)) as u32;
+        let (width, height) = (scaled(bitmap.width), scaled(bitmap.height));
+        raster::ResizeImageBitmap(bitmap, width, height)
+    }
+}

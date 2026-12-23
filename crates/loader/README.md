@@ -48,15 +48,15 @@ the `<link>`/`<img>`/preload resource clients are `document_resources`
 ## Data flow
 
 ```text
-            LoaderMutation (values)                         LoaderEffect (values)
- Page ─────────────────────────────────►┌──────────────────┐──────────────────────────────► Page
-   Navigate{request,budget}             │   LoaderEngine   │   Committed{DocumentEngine}  → swap current doc
-   Stop                                 │                  │   StyleSheetsChanged         → Style
-   RequestResource(ResourceRequest)     │  ApplyMutation() │   ImagesChanged              → Paint
-   ResponseStarted/Data/Finished/Failed │  only entry      │   FontsChanged               → font_engine
-   Pump{budget}                         │                  │   DOMContentLoaded/LoadFinished → events
-                                        └───┬─────┬────┬───┘   NeedsPump                  → event_loop
-                                            │     │    │       Failed(PageError)          → error boundary
+ FrameLoader                            ┌──────────────────┐     LoaderEffect
+   Apply(LoaderMutation) ──────────────►│   LoaderEngine   │───► CommitNavigation
+     Open, DocumentCommitted, Stop      │                  │     UpdateDocumentResources
+     BeginTaskTurn, DownloadImage       │                  │     ImageDownloadStarted
+   Update(ScriptHost, LoaderUpdate) ───►│                  │     LoadFinished, LoadFailed
+     Advance, ParseSuppliedDocument     │                  │
+   Query() ◄────────────────────────────│                  │
+     LoaderQuery                        └───┬─────┬────┬───┘
+                                            │     │    │
           ┌─────────────────────────────────┘     │    └──────────────────┐
           │ ① create at commit                    │ ② feed bytes          │ ③ run parser-blocking
           ▼                                       ▼                       ▼    script synchronously
@@ -72,16 +72,29 @@ the `<link>`/`<img>`/preload resource clients are `document_resources`
        │                                      └─────────────────────────┘
        │            (image events, delay count)        ▲
        │                                               │
-       │ script DOM change: ApplyDOMMutation           │ LoaderMutation::RequestResource
-       └──► DocumentEffects.resource ──► Page ─────────┘   (the only hop through Page:
-            ResetImage, LoadDeferredImage,                   Page forwards, decides nothing)
-            DiscoverConnectedSubtree, ...
+       │ script DOM change                             │
+       └──► DocumentEffects.resource ──► LocalFrame ───┘
+            ResetImage, LoadDeferredImage, DiscoverConnectedSubtree, ...
 ```
 
-`LoaderEngine` touches the document only through ① to ⑤. Requests caused by
-script DOM changes reach the Loader as `DocumentEffects.resource` values, and
-Page only forwards them: `DocumentEngine` must not call another engine
-(AGENTS.md §1.6).
+The frame routes document resource effects to its resource clients
+(`page/local_frame_window.rs`). They use the document's own request context.
+The DocumentEngine never calls the Loader directly (AGENTS.md §1.6).
+
+### Image downloads requested by the browser
+
+For a tab icon, `DocumentResourceFetcher` prepares the request with the
+originating frame's image policy. `FrameLoader` sends it through
+`Apply(LoaderMutation::DownloadImage)`. The `ImageDownloadStarted` effect
+returns an opaque client ID. The loader owns the request and decode job,
+including when the document has already fired its load event.
+
+Network and decode completions wake the usual task runner. The existing
+`BeginTaskTurn` mutation advances the work. Reading
+`Query().ImageDownloadResult(&id)` never advances it. A stop, failure or
+document detach retires the frame's clients. The receiving UI document
+registers its own bitmap identity through `Apply(RegisterEmbeddedImage)`
+and reuses that slot on replacement.
 
 Why the pieces sit where they do:
 

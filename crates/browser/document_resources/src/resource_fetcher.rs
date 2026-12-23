@@ -4,6 +4,9 @@
 mod font_face_resources;
 pub use font_face_resources::FontFaceSourceInput;
 mod raw_resource_fetcher;
+mod image_downloader;
+mod embedded_image;
+pub use image_downloader::IconURL;
 use loader::document_loader::{DecodeText, RequireResponse, ResolveUrl, ResourceLoadResult, ResourceLoader};
 use cssom::{CSSFontFaceRule, CSSStyleSheet};
 use loader::fetch::decode::DecodeEffect;
