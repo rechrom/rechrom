@@ -562,9 +562,8 @@ pub fn AdjustStyle(
         kPushButton => builder.SetLineHeight(&ComputedStyleInitialValues::InitialLineHeight()),
         kMenulist | kMenulistButton => builder.ResetLineHeight(),
         kInnerSpinButton => AdjustInnerSpinButtonStyle(builder, inner_spin_button_width_dip),
-        kSliderThumbHorizontal
-        | kSliderThumbVertical
-        | kSearchFieldCancelButton => return Err(()),
+        kSliderThumbHorizontal | kSliderThumbVertical => return Err(()),
+        kSearchFieldCancelButton => AdjustSearchFieldCancelButtonStyle(builder),
         _ => {}
     }
 
@@ -579,6 +578,24 @@ pub fn AdjustStyle(
         builder.SetInBaseAppearance(false);
     }
     Ok(())
+}
+
+// cpp: layout_theme_default.cc:44-47, LayoutThemeDefault::
+// AdjustSearchFieldCancelButtonStyle: the cancel button's size scales with the
+// font size from 9px at the 13px default control font, clamped to [5, 21].
+fn AdjustSearchFieldCancelButtonStyle(builder: &mut ComputedStyleBuilder) {
+    const K_DEFAULT_CONTROL_FONT_PIXEL_SIZE: f32 = 13.0;
+    const K_DEFAULT_CANCEL_BUTTON_SIZE: f32 = 9.0;
+    const K_MIN_CANCEL_BUTTON_SIZE: f32 = 5.0;
+    const K_MAX_CANCEL_BUTTON_SIZE: f32 = 21.0;
+    let font_scale = builder.FontSize() as f32 / K_DEFAULT_CONTROL_FONT_PIXEL_SIZE;
+    let cancel_button_size = (K_DEFAULT_CANCEL_BUTTON_SIZE * font_scale)
+        .max(K_MIN_CANCEL_BUTTON_SIZE)
+        .min(K_MAX_CANCEL_BUTTON_SIZE)
+        .round();
+    let size = foundation::Length::Fixed(cancel_button_size);
+    builder.SetWidth(&size);
+    builder.SetHeight(&size);
 }
 
 // cpp: layout_theme.cc:550-563 LayoutTheme::AdjustInnerSpinButtonStyle: the

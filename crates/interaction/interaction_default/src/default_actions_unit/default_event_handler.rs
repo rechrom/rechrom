@@ -56,7 +56,24 @@ impl SearchCancelHost<'_, '_> {
             ..Default::default()
         });
         if changed {
-            self.context.DispatchChangeEvent(self.host);
+            // HTMLInputElement::SetValueForUser sets the value with
+            // TextFieldEventBehavior::kDispatchChangeEvent, which
+            // TextFieldInputType::SetValue (text_field_input_type.cc) turns
+            // into an input event while the user is still editing the
+            // focused field (the change event follows when editing ends),
+            // and a change event otherwise.
+            let focused = self
+                .context
+                .interaction_state
+                .borrow()
+                .focused_element
+                .map(dom::Element::Id)
+                == Some(self.host);
+            if focused {
+                self.context.DispatchInputEvent(self.host);
+            } else {
+                self.context.DispatchChangeEvent(self.host);
+            }
         }
     }
     pub(crate) fn SetAutofillState(&self, state: WebAutofillState) {
