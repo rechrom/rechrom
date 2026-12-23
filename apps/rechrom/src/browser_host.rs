@@ -1798,6 +1798,18 @@ impl Host {
                 self.active = active;
                 if !active {
                     self.input_surfaces.ReleaseMouseCapture();
+                    if self.in_toolbar {
+                        // Button::OnMouseCaptureLost (button.cc:527-537).
+                        self.toolbar.input(
+                            InputEvent::Mouse(MouseEvent {
+                                r#type: MouseEventType::kLeave,
+                                position: Offset { x: -1., y: -1. },
+                                ..Default::default()
+                            }),
+                            Instant::now(),
+                            1,
+                        );
+                    }
                     self.dismiss_popup();
                     self.dismiss_validation_message();
                     self.scene();
@@ -2732,6 +2744,7 @@ impl Host {
                     let leave = InputEvent::Mouse(MouseEvent {
                         r#type: MouseEventType::kLeave,
                         position: Offset { x: -1.0, y: -1.0 },
+                        buttons: e.buttons,
                         ..Default::default()
                     });
                     if toolbar {

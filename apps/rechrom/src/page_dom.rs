@@ -49,7 +49,12 @@ pub(crate) fn chrome_hover_chain(page: &Page, target: Option<u64>) -> Vec<u64> {
     }
     chain
 }
-pub(crate) fn set_hover_class(page: &mut Page, id: u64, hovered: bool) -> io::Result<()> {
+pub(crate) fn set_control_highlight(
+    page: &mut Page,
+    id: u64,
+    hovered: bool,
+    pressed: bool,
+) -> io::Result<()> {
     let value = {
         let owner = page.Document();
         let doc = owner.GetDocument();
@@ -59,12 +64,15 @@ pub(crate) fn set_hover_class(page: &mut Page, id: u64, hovered: bool) -> io::Re
         let mut classes = doc.Node(i).FindAttribute("class").map_or(Vec::new(), |a| {
             a.value
                 .split_whitespace()
-                .filter(|class| *class != "hovered")
+                .filter(|class| !matches!(*class, "hovered" | "pressed"))
                 .map(str::to_owned)
                 .collect::<Vec<_>>()
         });
         if hovered {
             classes.push("hovered".into());
+        }
+        if pressed {
+            classes.push("pressed".into());
         }
         classes.join(" ")
     };

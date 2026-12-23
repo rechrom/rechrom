@@ -97,6 +97,13 @@ pub fn document<P>(tabs: &crate::tabs::Tabs<P>) -> String {
     // 640-708) pairs an InterpolatedRotation with a transform about the
     // layer's midpoint. Express that pivot in the two transform lists so
     // it tracks the icon bounds and the full turn is interpolated.
+    // TabTitle uses the default 12 DIP system label (tab_title.cc:10-23,
+    // label.cc:73-84, chrome_typography_provider.cc:61-77). Tab::Layout
+    // gives it the full 35 DIP height including the one-DIP toolbar overlap
+    // (tab.cc:609-612, layout_constants.cc:102-108,119-120).
+    // RenderText::DetermineBaselineCenteringText (render_text.cc:2076-2095)
+    // centers the cap height. Center the cap-to-alphabetic box and clip
+    // only at the outer label bounds so accents and descenders still paint.
     let mut html = String::from(
         r#"<!doctype html><html><head><style>
 *{box-sizing:border-box}html,body{margin:0;width:100%;height:86px;font:13px sans-serif;color:#1f1f1f;background:transparent;overflow:hidden}
@@ -113,7 +120,8 @@ svg{display:block;flex-shrink:0;width:20px;height:20px}#tabrow{user-select:none;
   from{transform:translate(50%,50%) rotate(0deg) translate(-50%,-50%)}
   to{transform:translate(50%,50%) rotate(360deg) translate(-50%,-50%)}
 }
-.title{flex:1;min-width:0;height:20px;line-height:20px;overflow:hidden;white-space:nowrap;font-size:12px}
+.title{flex:1;min-width:0;align-self:flex-start;height:35px;display:flex;align-items:center;overflow:hidden;white-space:nowrap;font:12px system-ui,sans-serif;pointer-events:none}
+.title span{text-box-trim:trim-both;text-box-edge:cap alphabetic}
 .close{height:28px;width:28px;min-width:28px;border-radius:14px;margin-left:-4px;margin-right:-4px}.close svg{height:16px;width:16px}.close.hovered{background:#c5c9d0}
 .separator{position:absolute;right:-1px;top:9px;width:2px;height:16px;background:#aeb4be;border-radius:1px}.active .separator,.beforeactive .separator,.tab.hovered .separator{display:none}
 .shoulder{display:none;position:absolute;bottom:0;width:12px;height:12px}.active .shoulder{display:block}.left{left:-12px}.right{right:-12px}
@@ -125,6 +133,7 @@ svg{display:block;flex-shrink:0;width:20px;height:20px}#tabrow{user-select:none;
 #site{height:28px;width:28px;min-width:28px;border-radius:14px;margin-left:2px;margin-right:4px}#site svg{height:16px;width:16px}
 input{flex:1;min-width:8px;width:100%;height:30px;padding:0 10px 0 0;border:0;background:transparent;color:#202124;font:14px sans-serif;outline:none}
 #menu{height:34px;width:34px;border-radius:17px}
+button.hovered.pressed:not([disabled]){background:#b8bec7}#tabsearch.hovered.pressed{background:#aab2bf}
 </style></head><body id="chrome"><div id="tabrow"><button id="tabsearch" aria-label="Search tabs" title="Search tabs">ICON:chevron</button><div id="tabs">__RECHROM_TABSTRIP__</div><button id="newtab" aria-label="New tab" title="New tab (⌘T)">ICON:add</button><div id="dragspace"></div></div><div id="navigation"><button id="back" class="navbutton" aria-label="Back" title="Back">ICON:back</button><button id="forward" class="navbutton" aria-label="Forward" title="Forward">ICON:forward</button><button id="reload" class="navbutton" aria-label="Reload" title="Reload (⌘R)">ICON:reload</button><div id="omnibox"><button id="site" aria-label="Page information" title="Page information">ICON:site</button><input id="address" type="text" aria-label="Address" value=""></div><button id="menu" aria-label="Browser menu" title="Browser menu">ICON:menu</button></div></body></html>"#,
     );
     html = html.replace("__RECHROM_TABSTRIP__", &tabstrip);
@@ -152,7 +161,7 @@ pub fn tab_strip<P>(tabs: &crate::tabs::Tabs<P>) -> String {
     ordered.iter().enumerate().map(|(index, tab)| {
         let active = tab.id == tabs.active.id;
         let before_active = ordered.get(index + 1).is_some_and(|next| next.id == tabs.active.id);
-        format!(r##"<div id="tab-{}" class="tab{}{}" title="{}"><span class="hoverbackdrop"></span><svg class="shoulder left" width="12" height="12" viewBox="0 0 12 12"><path fill="#fff" d="M0 12 A12 12 0 0 0 12 0 L12 12 Z"/></svg><svg class="shoulder right" width="12" height="12" viewBox="0 0 12 12"><path fill="#fff" d="M0 0 A12 12 0 0 0 12 12 L0 12 Z"/></svg><span id="favicon-{}" class="favicon">{}</span><span id="title-{}" class="title">{}</span><button id="close-{}" class="close" aria-label="Close tab">{}</button><span class="separator"></span></div>"##,
+        format!(r##"<div id="tab-{}" class="tab{}{}" title="{}"><span class="hoverbackdrop"></span><svg class="shoulder left" width="12" height="12" viewBox="0 0 12 12"><path fill="#fff" d="M0 12 A12 12 0 0 0 12 0 L12 12 Z"/></svg><svg class="shoulder right" width="12" height="12" viewBox="0 0 12 12"><path fill="#fff" d="M0 0 A12 12 0 0 0 12 12 L0 12 Z"/></svg><span id="favicon-{}" class="favicon">{}</span><span class="title"><span id="title-{}">{}</span></span><button id="close-{}" class="close" aria-label="Close tab">{}</button><span class="separator"></span></div>"##,
             tab.id, if active { " active" } else { "" }, if before_active { " beforeactive" } else { "" }, escape(&tab.location),
             tab.id, tab_icon(tab.loading), tab.id, escape(&tab.title), tab.id, include_str!("chrome_icons/close.svg"))
     }).collect()
@@ -337,7 +346,7 @@ mod tests {
         let html = super::document(&tabs);
         assert!(html.contains(r#"<div id="tabs"><div id="tab-1""#));
         assert!(html.contains(r#"id="tab-1" class="tab active""#));
-        assert!(html.contains(r#"id="title-1" class="title">New tab"#));
+        assert!(html.contains(r#"class="title"><span id="title-1">New tab"#));
         // BrowserView's root Viz frame owns both opaque backdrops and the
         // device-covered separator. ToolbarView must leave those pixels
         // transparent rather than duplicate them in its child Surface.

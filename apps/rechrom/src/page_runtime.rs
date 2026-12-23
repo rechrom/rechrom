@@ -3369,7 +3369,7 @@ fn run_document(
                             (params.events)(
                                 params.document,
                                 Event::DragRegions {
-                                    regions: drag_regions(&page, viewport),
+                                    regions: crate::chrome::controls::drag_regions(&page, viewport.scale),
                                     root_viewport: resize_root_viewport.take(),
                                 },
                             );
@@ -3909,48 +3909,6 @@ fn title(page: &Page) -> String {
     // The window chrome shows at most 100 characters of the Page's title.
     page.Title().chars().take(100).collect()
 }
-fn drag_regions(page: &Page, viewport: Viewport) -> Vec<crate::chrome::DragRegion> {
-    use layout::{values::Offset, result::PaintFragmentCursor};
-    let mut regions = vec![crate::chrome::DragRegion {
-        x: 92.0,
-        y: 0.0,
-        width: (f64::from(viewport.width) / viewport.scale - 92.0).max(0.0),
-        height: 6.0,
-    }];
-    fn bounds(root: PaintFragmentCursor<'_>, id: u64) -> Option<crate::chrome::DragRegion> {
-        let mut pending = vec![(root, Offset::default())];
-        let mut visited = std::collections::HashSet::new();
-        while let Some((fragment, parent_offset)) = pending.pop() {
-            let instance = fragment.FragmentInstanceId();
-            if instance != 0 && !visited.insert(instance) {
-                continue;
-            }
-            let offset = Offset {
-                x: parent_offset.x + fragment.offset.x,
-                y: parent_offset.y + fragment.offset.y,
-            };
-            if fragment.ViewNodeId() == id {
-                return Some(crate::chrome::DragRegion {
-                    x: offset.x,
-                    y: offset.y,
-                    width: fragment.ViewSize().width,
-                    height: fragment.ViewSize().height,
-                });
-            }
-            let children = fragment.Children().collect::<Vec<_>>();
-            pending.extend(children.into_iter().rev().map(|child| (child, offset)));
-        }
-        None
-    }
-    if let (Some(frame), Some(id)) = (page.CurrentFrame(), find_id(page, "dragspace")) {
-        let root = PaintFragmentCursor::FromHandle(&frame.fragments);
-        if let Some(r) = bounds(root, id) {
-            regions.push(r);
-        }
-    }
-    regions
-}
-
 #[cfg(test)]
 mod queue_tests {
     use super::*;
