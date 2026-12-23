@@ -319,8 +319,20 @@ pub(super) fn FrameWindowDOMHost(
             let Some(doc) = scroll.upgrade() else {
                 return;
             };
+            // Element::setScrollLeft / setScrollTop / ScrollLayoutBoxTo /
+            // ScrollLayoutBoxBy (element.cc:2750, 2807, 3000, 3032) scroll
+            // GetLayoutBoxForScrolling()'s area: a text field's inner
+            // editor (html_input_element.cc:2613-2617); no box, no scroll.
+            let target = {
+                let _document_lease = LeaseLayoutDocument(&doc.document);
+                let layout = doc.layout.borrow();
+                layout.Scroll().LayoutBoxForScrollingNode(element.Id())
+            };
+            let Some(target) = target else {
+                return;
+            };
             doc.SetProgrammaticScrollOffset(
-                element.Id(),
+                target,
                 offset,
                 ViewportScrollBehavior::Instant,
                 compositor_values::scroll_source_type::ScrollSourceType::kAbsoluteScroll,
@@ -432,6 +444,27 @@ pub(super) fn FrameWindowDOMHost(
                 let query = layout::result::LayoutMetric::try_from(name).ok()?;
                 let _document_lease = LeaseLayoutDocument(&doc.document);
                 let layout = doc.layout.borrow();
+                // Element::scrollLeft / scrollTop / setScrollLeft /
+                // setScrollTop / ScrollLayoutBoxTo / ScrollLayoutBoxBy
+                // (element.cc:2657, 2706, 2750, 2807, 3000, 3032) read the
+                // offset and range of GetLayoutBoxForScrolling()'s area: a
+                // text field's inner editor (html_input_element.cc:
+                // 2613-2617); no box reads 0. scrollWidth / scrollHeight /
+                // client* stay on GetLayoutBox() (element.cc:2842-2890).
+                let id = match query {
+                    layout::result::LayoutMetric::ScrollOffsetLeft
+                    | layout::result::LayoutMetric::ScrollOffsetTop
+                    | layout::result::LayoutMetric::MinimumScrollLeft
+                    | layout::result::LayoutMetric::MaximumScrollLeft
+                    | layout::result::LayoutMetric::MinimumScrollTop
+                    | layout::result::LayoutMetric::MaximumScrollTop => {
+                        match layout.Scroll().LayoutBoxForScrollingNode(id) {
+                            Some(id) => id,
+                            None => return Some(0.0),
+                        }
+                    }
+                    _ => id,
+                };
                 let output = layout.Query().Output()?;
                 output.Node(id).map_or(Some(0.0), |node| node.Metric(query))
             })

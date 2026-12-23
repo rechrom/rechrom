@@ -72,6 +72,17 @@ impl<E: Deref<Target = LayoutEngine>> ScrollQueries<E> {
         self.engine.engine.ScrollOffsetForNode(node_id)
     }
 
+    /// Element::GetLayoutBoxForScrolling (element.cc scrollLeft / scrollTop /
+    /// setScrollLeft / setScrollTop / scrollTo / scrollBy): the node whose
+    /// box `node_id`'s scroll APIs scroll, a text field's InnerEditorElement
+    /// (HTMLInputElement::GetLayoutBoxForScrolling, html_input_element.cc:
+    /// 2613-2617), else `node_id`; None for a text field whose editor has no
+    /// box. The caller holds the Document lease.
+    #[inline]
+    pub fn LayoutBoxForScrollingNode(&self, node_id: u64) -> Option<u64> {
+        self.engine.engine.LayoutBoxForScrollingNode(node_id)
+    }
+
     /// LocalFrameView::LayoutViewport()->VisibleContentRect(
     /// kExcludeScrollbars).size(), as (width, height) in physical pixels
     /// (TreeScope's PointInFrameContentIfVisible).

@@ -207,6 +207,16 @@ impl<'a> DefaultEventHandler<'a> {
     fn ClickTargetIsControlInsideSummary(&self, target: u64, summary: u64) -> bool {
         element::IsClickableControlWithOperations(&summary, Some(target), &ClickableControlNodes(self))
     }
+    /// TextControlInnerEditorElement's OwnerShadowHost: the text control
+    /// whose inner editor `id` is; None for any other node.
+    fn TextControlInnerEditorHost(&self, id: u64) -> Option<u64> {
+        ReadNode(&self.context.document, id, |document, _, index| {
+            document
+                .TextControlInnerEditorHost(index)
+                .map(|host| document.Node(host).Id())
+        })
+        .flatten()
+    }
     fn SearchCancelButtonHost(&self, id: u64) -> Option<u64> {
         ReadNode(&self.context.document, id, |document, _, index| {
             document
@@ -404,6 +414,18 @@ impl<'a> DefaultEventHandler<'a> {
                 SpinButtonElement::new(self.context.clone(), node).DefaultEventHandler(event);
             }
             HTMLElementClass::Other => {
+                // TextControlInnerEditorElement::DefaultEventHandler
+                // (text_control_inner_elements.cc:97-106): the text control's
+                // scroller is its UA-shadow inner editor, whose non-composed
+                // scroll / scrollend event stops at the shadow root
+                // (Document::EnqueueScrollEventForNode, document.cc:
+                // 6609-6628), so the same event is dispatched again at the
+                // shadow host for the page to hear; the handler continues.
+                if event.IsType("scroll") || event.IsType("scrollend") {
+                    if let Some(host) = self.TextControlInnerEditorHost(node) {
+                        let _ = self.context.DispatchEvent(host, event.Native().clone());
+                    }
+                }
                 // cpp: SearchFieldCancelButtonElement::DefaultEventHandler. The
                 // retained UA-shadow cancel button of <input type=search> clears
                 // its host on a primary click, dispatches the SetValueForUser

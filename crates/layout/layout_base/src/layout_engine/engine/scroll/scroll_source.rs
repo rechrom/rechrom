@@ -1015,24 +1015,60 @@ impl NativeScrollSource<'_> {
     }
 }
 
+/// HTMLInputElement::GetLayoutBoxForScrolling, html_input_element.cc:
+/// 2613-2617: `if (IsTextField() && InnerEditorElement()) return
+/// InnerEditorElement()->GetLayoutBox();`. Some(box) for a text field with
+/// an InnerEditorElement (the box is null when the editor has none, as
+/// Node::GetLayoutBox is); None when the override falls back to
+/// Element::GetLayoutBoxForScrolling. The native text-field owner retains
+/// its actual InnerEditorElement.
+fn TextFieldInnerEditorLayoutBox(object: &LayoutObject) -> Option<*mut LayoutBox> {
+    if !object.IsTextField() {
+        return None;
+    }
+    let host = object
+        .GetNode()
+        .expect("native text field retains its source TextControlElement");
+    let editor = host.TextControlInnerEditorElement()?;
+    // Node::GetLayoutBox (node.h).
+    Some(foundation::DynamicTo::<LayoutBox>(
+        crate::internal::layout_object::LayoutObjectFromNode(editor),
+    ))
+}
+
+impl LayoutEngine {
+    /// The node whose resident box Element::GetLayoutBoxForScrolling
+    /// resolves for `node_id`, as the node-keyed scroll doors name it
+    /// (ScrollOffsetForNode, SetScrollOffset, the scroll metrics): a text
+    /// field's InnerEditorElement (HTMLInputElement::GetLayoutBoxForScrolling,
+    /// html_input_element.cc:2613-2617), None when that editor has no box;
+    /// otherwise `node_id` itself (ContainerNode::GetLayoutBoxForScrolling,
+    /// container_node.cc:915-922; the document element's viewport scroller
+    /// stays named by the document element, GetScrollerObjectForNode). The
+    /// caller holds the Document lease (LayoutObject::GetNode).
+    pub fn LayoutBoxForScrollingNode(&self, node_id: u64) -> Option<u64> {
+        let Some(tree) = self.GetLayoutTree() else {
+            return Some(node_id);
+        };
+        let _scope = self.NativeScrollPassScope();
+        let Some(object) = tree.GetLayoutObjectForNode(node_id) else {
+            return Some(node_id);
+        };
+        match TextFieldInnerEditorLayoutBox(object) {
+            Some(editor) => unsafe { editor.as_ref() }?
+                .DOMNodeHandle()
+                .map(dom_node::Node::Id),
+            None => Some(node_id),
+        }
+    }
+}
+
 impl NativeScrollSource<'_> {
     fn BoxForScrolling(&mut self) -> Option<&mut LayoutBox> {
         let object = unsafe { &mut *self.object };
-        // HTMLInputElement::GetLayoutBoxForScrolling, cc:2613-2617. The
-        // native text-field owner retains its actual InnerEditorElement.
-        if object.IsTextField() {
-            let host = object
-                .GetNode()
-                .expect("native text field retains its source TextControlElement");
-            if let Some(editor) = host.TextControlInnerEditorElement() {
-                // Node::GetLayoutBox (node.h).
-                return unsafe {
-                    foundation::DynamicTo::<LayoutBox>(
-                        crate::internal::layout_object::LayoutObjectFromNode(editor),
-                    )
-                    .as_mut()
-                };
-            }
+        // HTMLInputElement::GetLayoutBoxForScrolling, cc:2613-2617.
+        if let Some(editor) = TextFieldInnerEditorLayoutBox(object) {
+            return unsafe { editor.as_mut() };
         }
         // The scrolling element's scroll APIs reach the frame's layout
         // viewport, the LayoutView's PaintLayerScrollableArea
