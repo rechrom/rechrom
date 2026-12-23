@@ -186,6 +186,78 @@ impl DocumentStyleEngine {
         self.EnsureComputedStyle(document, &media, sheets, node)
     }
 
+    /// cpp: CustomScrollbar::UpdateScrollbarPart -> GetScrollbarPseudoElementStyle
+    /// (custom_scrollbar.cc:137-165, 240-246): the uncached style of one
+    /// `part` of a custom scrollbar whose style source is the node
+    /// `source_node_id` (LayoutObject::GetUncachedPseudoElementStyle with
+    /// StyleRequest(PseudoForScrollbarPart(part), scrollbar, part,
+    /// &source_style)). `scrollbar` carries the live Scrollbar facts the
+    /// scrollbar pseudo-classes match; :window-inactive reads the page
+    /// activity `StyleMutation::PageFocusChanged` stored. Like
+    /// `UpdateForElement`, a synchronous request made after `Update`. None
+    /// when no rule styles the part or the node has no element style.
+    pub fn StyleForScrollbarPart(
+        &mut self,
+        document: &mut DOM,
+        source_node_id: u64,
+        part: foundation::scrollbar_part::ScrollbarPart,
+        scrollbar: foundation::scrollbar_part::ScrollbarPartStyleState,
+    ) -> Result<Option<Persistent<ComputedStyle>>, DocumentStyleError> {
+        use crate::scrollbar_style::{ScrollbarStylePart, ScrollbarStyleState};
+        let to_style_part = |part: foundation::scrollbar_part::ScrollbarPart| {
+            ScrollbarStylePart::try_from(part as u32).unwrap_or(ScrollbarStylePart::kNoPart)
+        };
+        let style_part = to_style_part(part);
+        let Some(pseudo_id) = style_part.PseudoId() else {
+            return Ok(None);
+        };
+        let Some(source) = document.GetDocument().FindNodeById(source_node_id) else {
+            return Ok(None);
+        };
+        let state = ScrollbarStyleState {
+            page_active: self.selectors.borrow().page_is_active,
+            enabled: scrollbar.enabled,
+            horizontal: scrollbar.horizontal,
+            hovered_part: to_style_part(scrollbar.hovered_part),
+            pressed_part: to_style_part(scrollbar.pressed_part),
+            native_theme_has_buttons: scrollbar.native_theme_has_buttons,
+            scroll_corner_visible: scrollbar.scroll_corner_visible,
+        };
+        let media = self.media_values.clone();
+        self.ResolveUncachedScrollbarStyle(
+            document.GetDocumentMut(),
+            &media,
+            source,
+            pseudo_id,
+            style_part,
+            Some(state),
+        )
+    }
+
+    /// cpp: PaintLayerScrollableArea::UpdateScrollCornerStyle
+    /// (paint_layer_scrollable_area.cc): the uncached ::-webkit-scrollbar-corner
+    /// style of the style source `source_node_id`, StyleRequest(
+    /// kPseudoIdScrollbarCorner, &source_style) without a scrollbar. Only
+    /// :window-inactive applies, from the stored page activity.
+    pub fn StyleForScrollCorner(
+        &mut self,
+        document: &mut DOM,
+        source_node_id: u64,
+    ) -> Result<Option<Persistent<ComputedStyle>>, DocumentStyleError> {
+        let Some(source) = document.GetDocument().FindNodeById(source_node_id) else {
+            return Ok(None);
+        };
+        let media = self.media_values.clone();
+        self.ResolveUncachedScrollbarStyle(
+            document.GetDocumentMut(),
+            &media,
+            source,
+            PseudoId::kPseudoIdScrollbarCorner,
+            crate::scrollbar_style::ScrollbarStylePart::kNoPart,
+            None,
+        )
+    }
+
     /// The read door: a borrowed view over this live owner.
     pub fn Query(&self) -> crate::queries::StyleQuery<'_> {
         StyleQuery { engine: self }

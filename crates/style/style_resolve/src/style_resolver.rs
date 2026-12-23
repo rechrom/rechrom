@@ -414,6 +414,9 @@ pub struct BaseStyleOutput<S = Rc<Persistent<ComputedStyle>>> {
 /// its matching counters.
 #[derive(Clone, Default)]
 pub struct BaseStyleMetrics {
+    /// StyleResolverState::HadNoMatchedProperties of a pseudo-element
+    /// request (style_resolver_state.h): no rule matched the pseudo.
+    pub had_no_matched_properties: bool,
     pub incremental_style_updates: usize,
     pub collector_calls: usize,
     pub candidates_considered: usize,
@@ -3031,6 +3034,12 @@ impl<'d> StyleResolver<'d> {
         drop(cascade);
         let _finish_trace =
             browser_tracing::span("style_resolve", "StyleResolver.ResolveElementFinish");
+        // cpp: style_resolver.cc:1408-1412 and StyleResolverState::TakeStyle
+        // (style_resolver_state.cc:179-196): a kForRenderer pseudo request
+        // that matched no properties yields no style; the builder is still
+        // returned, so the caller reads HadNoMatchedProperties from the
+        // metrics.
+        let had_no_matched_properties = state.had_no_matched_properties;
         let style: ComputedStyleBuilder = state.builder;
         {
             let metrics = resolver.base_style_metrics.borrow();
@@ -3061,7 +3070,8 @@ impl<'d> StyleResolver<'d> {
                 )]
             })?;
         let matched_signatures = std::mem::take(&mut *resolver.matched_signatures.borrow_mut());
-        let metrics = resolver.base_style_metrics.borrow().clone();
+        let mut metrics = resolver.base_style_metrics.borrow().clone();
+        metrics.had_no_matched_properties = had_no_matched_properties;
         let variable_dependencies_complete = resolver.variable_dependencies_complete.get();
         let referenced_custom_properties =
             std::mem::take(&mut *resolver.referenced_custom_properties.borrow_mut());
