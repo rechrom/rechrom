@@ -54,6 +54,9 @@ fn fixture_with_theme(
     let mut space = browser::CreatePageHostEnvironment(300, 200);
     let theme = space.environment.scrollbar_theme.as_mut().unwrap();
     theme.uses_overlay_scrollbars = overlay;
+    // The overlay fixture models macOS overlay scrollbars, whose painted
+    // thumbs the platform now injects (no longer the theme default).
+    theme.uses_macos_painted_scrollbars = overlay;
     theme.auto_thickness = auto;
     theme.thin_thickness = thin;
     space.environment.layout_zoom_factor = zoom as f64;
