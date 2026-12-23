@@ -570,10 +570,11 @@ fn removing_and_reconnecting_stylesheet_owner_updates_other_subtrees() {
             dom::persistent_document::DOMNamespace::kHTML,
             "style".into(),
         );
+        // StyleElement::RemovedFrom clears the sheet and reconnection
+        // processes the element's text again (style_element.cc:125-141), so
+        // the rule is the element's text, as in a parsed document.
+        owner.GetDocumentMut().AppendText(style, ".box{width:90px}");
         owner.GetDocumentMut().AppendChild(left, style);
-        let mut sheet = style::ParseCSS(".box{width:90px}");
-        sheet.owner_node_id = owner.GetDocument().Node(style).Id();
-        owner.GetDocumentMut().AppendStyleSheet(sheet);
         update(&mut owner);
         let c = element(owner.GetDocument(), "c");
         assert_eq!(

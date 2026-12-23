@@ -3372,8 +3372,9 @@ fn browser_main_frame_branches_are_cited() {
         // UpdateColorSchemeBackground (Document::IsInMainFrame).
         ("page/lifecycle.rs", 1),
         // StyleEngine::StyleEngine: the outermost Document creates the
-        // Page's CSSFontSelector (style_engine.cc:251-286).
-        ("page/local_frame.rs", 1),
+        // Page's CSSFontSelector (style_engine.cc:251-286); RenderFrameImpl::
+        // DidChangeName updates the unique name of a subframe only.
+        ("page/local_frame.rs", 2),
     ];
     let src = root().join("crates/browser/browser/src");
     let mut files = Vec::new();

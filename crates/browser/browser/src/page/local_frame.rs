@@ -718,6 +718,8 @@ impl LocalFrame {
             // RenderFrameImpl::DidChangeName (render_frame_impl.cc:3970-3976).
             // The main frame has no child history slot. Committed child
             // names are frozen by UpdateUniqueName.
+            // Blink: RenderFrameImpl::DidChangeName updates the unique name
+            // only for a subframe (render_frame_impl.cc:3970-3976).
             if !self.IsMainFrame() {
                 self.UpdateUniqueName();
             }

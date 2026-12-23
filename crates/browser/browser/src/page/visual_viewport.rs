@@ -40,21 +40,6 @@ impl VisualViewport {
     }
 }
 
-impl PageState {
-    /// WebFrameWidgetImpl::ApplyVisualPropertiesSizing (web_frame_widget_impl.cc:
-    /// 2105-2162) supplies the widget and visible viewport in Blink coordinates.
-    /// The host keeps the main frame's layout size in CSS pixels. Apply layout
-    /// zoom once, before rounding, just as for the widget's paint geometry.
-    pub(super) fn WidgetViewportSize(&self) -> gfx::Size {
-        let size = self.MainFrame().View().layout_size.get();
-        let zoom = self.FrameEnvironment().layout_zoom_factor;
-        gfx::Size::new(
-            (size.width * zoom).round() as i32,
-            (size.height * zoom).round() as i32,
-        )
-    }
-}
-
 // VisualViewport reads its main frame (VisualViewport::MainFrame, the
 // Page's main LocalFrame) for the layout viewport and LocalFrameView size.
 impl VisualViewport {
