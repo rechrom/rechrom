@@ -1676,12 +1676,19 @@ impl PaintEngine {
             }
         };
         if let Some(views) = frames {
-            for view in views {
+            // LocalFrameView::PaintTree (local_frame_view.cc:3157-3180).
+            // PaintLayer's painting container chain ends at each LayoutView.
+            // Visit children before their owners so nested frame changes reach
+            // the local root before PaintLayerPainter can reuse a subsequence.
+            for view in views.iter().rev() {
                 if self
                     .pre_paint
                     .LocalFramePrePaintCompleted(view.owner.paint.DisplayItemClientId())
                 {
                     view.lifecycle.AdvanceTo(PaintLifecyclePhase::InPaint);
+                    if view.layout.PaintCursor().paint.PaintLayerSelfOrDescendantNeedsRepaint() {
+                        view.owner.paint.SetPaintLayerDescendantNeedsRepaint();
+                    }
                 }
             }
         }

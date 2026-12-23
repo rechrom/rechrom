@@ -369,8 +369,6 @@ impl DOMWindowFrame for LocalFrame {
             .GetDocument()
             .FindNodeById(connected.root_node_id);
         if let Some(index) = node {
-            let queue = doc.clone();
-            let mut dispatch_image = move |id: u64, _: bool| queue.QueueImageEvent(id);
             // Attribute parsing belongs to this element: HTMLImageElement::
             // ParseAttribute only updates the image request for source /
             // request attributes; insertion and content replacement prepare
@@ -380,14 +378,9 @@ impl DOMWindowFrame for LocalFrame {
                     index,
                     connected.prepare_scripts,
                     connected.image_request,
-                    &mut dispatch_image,
                 )
             } else {
-                doc.connected_resources.PrepareSubtree(
-                    index,
-                    connected.prepare_scripts,
-                    &mut dispatch_image,
-                )
+                doc.connected_resources.PrepareSubtree(index, connected.prepare_scripts)
             };
             let resource_effects = result.unwrap_or_else(|error| std::panic::panic_any(error));
             if resource_effects.style_sheet_changed {

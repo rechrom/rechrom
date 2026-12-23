@@ -217,6 +217,171 @@ fn resizing_the_iframe_relays_out_the_child_frame() {
 }
 
 #[test]
+fn child_viewport_uses_css_pixels_across_scale_and_size_changes() {
+    test_thread::run(|| {
+        let (mut page, mut turns) = loaded(PAGE);
+        check(
+            &mut page,
+            r#"
+            const frame = document.querySelector('iframe');
+            function verifyViewport(w, h, scale) {
+                const win = frame.contentWindow, doc = frame.contentDocument;
+                const actual = [doc.documentElement.clientWidth, doc.documentElement.clientHeight,
+                    win.innerWidth, win.innerHeight, win.devicePixelRatio, doc.getElementById('box').offsetWidth];
+                if (actual.join() !== [w, h, w, h, scale, w / 2].join())
+                    throw Error('child viewport ' + actual);
+            }
+            verifyViewport(200, 100, 1);
+        "#,
+        );
+        for (scale, width, height) in [(2, 200, 100), (2, 160, 80), (1, 320, 160)] {
+            // The last resize preserves the physical dimensions of the child.
+            check(
+                &mut page,
+                &format!("frame.style.width='{width}px'; frame.style.height='{height}px';"),
+            );
+            page.ResizeViewport(400.0, 300.0, scale as f64).unwrap();
+            for _ in 0..4 {
+                turns.Run(&mut page);
+            }
+            check(
+                &mut page,
+                &format!("verifyViewport({width}, {height}, {scale})"),
+            );
+        }
+    });
+}
+
+#[test]
+fn child_geometry_read_during_navigation_keeps_media_queries_live() {
+    test_thread::run(|| {
+        let (mut page, mut turns) = fixture(
+            r#"<!doctype html><body><script>
+            if (parent !== window) {
+                const width = document.documentElement.clientWidth;
+                const query = matchMedia('(min-width: 200px)');
+                query.addEventListener('change', e => parent.postMessage('changed ' + e.matches, '*'));
+                parent.postMessage([width, innerWidth, query.matches].join(), '*');
+            }
+            </script>"#,
+        );
+        check(
+            &mut page,
+            r#"
+            const frame = document.createElement('iframe');
+            frame.style.width = '240px';
+            document.body.appendChild(frame);
+            void frame.contentWindow.postMessage;
+            const reports = [];
+            onmessage = e => reports.push(e.data);
+            frame.src = 'https://other.test/viewport';
+            "#,
+        );
+        for _ in 0..24 {
+            turns.Run(&mut page);
+        }
+        check(
+            &mut page,
+            r#"
+            if (reports.join() !== '240,240,true') throw Error('initial ' + reports);
+            frame.style.width = '160px';
+            "#,
+        );
+        for _ in 0..6 {
+            turns.Run(&mut page);
+        }
+        check(
+            &mut page,
+            "if (reports.join() !== '240,240,true,changed false') throw Error('resize ' + reports)",
+        );
+    });
+}
+
+#[test]
+fn late_clipped_image_repaints_inside_a_cached_fixed_layer() {
+    test_thread::run(|| {
+        let (mut page, mut turns) = loaded(
+            r#"<!doctype html>
+            <style>body{margin:0;background:#eee}#panel{position:fixed;left:40px;top:30px;
+            overflow:hidden;background:white}iframe{display:block;border:0;width:200px;height:150px}</style>
+            <div id=panel><iframe srcdoc="<!doctype html><body style='margin:0;background:white'>
+            <div style='position:relative;overflow:hidden;width:95px;height:95px'></div>"></iframe></div>"#,
+        );
+        page.ResizeViewport(400.0, 300.0, 2.0).unwrap();
+        for _ in 0..4 {
+            turns.Run(&mut page);
+        }
+        let sample = |page: &Page| {
+            let mut pixels = vec![0; 800 * 600];
+            page.PaintArtifactInto(
+                &page.CurrentPaintArtifact().unwrap(),
+                800,
+                600,
+                2.0,
+                &mut pixels,
+                renderer_skia::PixelFormat::Rgba8888,
+                800,
+            )
+            .unwrap();
+            // On opposite sides of the child's clip edge at x=135 CSS px.
+            [130, 140].map(|x| pixels[2 * (80 * 800 + x)].to_ne_bytes())
+        };
+        assert_eq!(sample(&page), [[255; 4]; 2]);
+        // Only mutate the child after the fixed ancestor has been recorded.
+        check(
+            &mut page,
+            r#"
+            const child = document.querySelector('iframe').contentDocument;
+            const tile = child.createElement('img');
+            tile.style.cssText = 'position:relative;left:-95px;top:-95px;width:380px;height:380px';
+            child.querySelector('div').appendChild(tile);
+            tile.src = 'https://page.test/pixel.png';
+        "#,
+        );
+        for _ in 0..16 {
+            turns.Run(&mut page);
+        }
+        check(
+            &mut page,
+            "if (!tile.complete || tile.naturalWidth !== 1) throw Error('missing image')",
+        );
+        assert_eq!(sample(&page), [[0, 0, 0, 255], [255; 4]]);
+    });
+}
+
+#[test]
+fn fragment_images_bind_preloaded_content_in_the_child_document() {
+    test_thread::run(|| {
+        let (mut page, mut turns) = loaded(
+            r#"<!doctype html><iframe srcdoc="<!doctype html><body><div></div><script>
+            const preload = new Image();
+            preload.src = 'https://page.test/pixel.png';
+            </script>"></iframe>"#,
+        );
+        check(
+            &mut page,
+            r#"
+            const child = document.querySelector('iframe').contentDocument;
+            const box = child.querySelector('div');
+            const img = '<img src="https://page.test/pixel.png">';
+            box.innerHTML = img + img;
+            const loads = [0, 0];
+            for (let i = 0; i < 2; ++i) {
+                const tile = child.images[i];
+                if (!tile.complete || tile.naturalWidth !== 1)
+                    throw Error('missing cached image ' + i);
+                tile.onload = () => ++loads[i];
+            }
+            "#,
+        );
+        for _ in 0..12 {
+            turns.Run(&mut page);
+        }
+        check(&mut page, "if (loads.join() !== '1,1') throw Error('loads ' + loads)");
+    });
+}
+
+#[test]
 fn child_frame_navigation_commits_a_new_document() {
     test_thread::run(|| {
         let (mut page, mut turns) = loaded(PAGE);
