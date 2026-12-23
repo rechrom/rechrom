@@ -274,6 +274,20 @@ pub enum LayoutMutation<'a> {
     /// the resource for layout: InvalidateCache only drops the resource's
     /// caches and invalidates its clients.
     SVGResourceInvalidation(&'a crate::internal::svg_resource_hooks::SVGResourceInvalidation),
+    /// CustomScrollbar::UpdateScrollbarParts (core/layout/custom_scrollbar.cc:
+    /// 173-215) and PaintLayerScrollableArea::UpdateScrollCornerStyle: the
+    /// uncached part styles Style resolved (StyleEngine::StyleForScrollbarPart /
+    /// StyleForScrollCorner) for one entry of
+    /// `LayoutQuery::PendingCustomScrollbarStyleRequests`, each `(part,
+    /// style)` as CustomScrollbar::UpdateScrollbarPart receives it from
+    /// GetScrollbarPseudoElementStyle (None: no rule styles the part). The
+    /// scrollbar creates or drops its LayoutCustomScrollbarParts, recomputes
+    /// its thickness and marks its box for layout when it changed
+    /// (custom_scrollbar.cc:180-204); otherwise it repositions the parts.
+    CustomScrollbarStyles {
+        request: crate::engine::scroll::custom_scrollbar_style::CustomScrollbarStyleRequest,
+        styles: &'a [(foundation::scrollbar_part::ScrollbarPart, Option<&'a StyleComputedStyle>)],
+    },
 }
 
 /// Scroll-family commands carried by [`LayoutMutation::Scroll`].
@@ -612,6 +626,10 @@ pub struct LayoutEngine {
     // full input path, which needs layout) rather than only image content
     // (LayoutImage::ImageChanged -> paint invalidation only).
     pub(crate) last_images_change_needs_layout_: bool,
+    // Whether the last accepted `CustomScrollbarStyles` changed a scrollbar's
+    // thickness (CustomScrollbar::UpdateScrollbarParts marked its box for
+    // layout) rather than only its part styles (paint invalidation only).
+    pub(crate) last_custom_scrollbar_style_needs_layout_: bool,
     // LayoutMutation::PaintStyle wrote animated paint-only styles into the
     // resident FragmentData since the last PrePaint input step; the next
     // `UpdateSettled(Paint)` certifies them (PrePaintInputUpdate::
@@ -698,6 +716,7 @@ impl LayoutEngine {
             autoscroll_controller_: None,
             frame_environment_: None,
             last_images_change_needs_layout_: false,
+            last_custom_scrollbar_style_needs_layout_: false,
             animated_paint_inputs_pending_: false,
             provisional_result_settled_: false,
         }

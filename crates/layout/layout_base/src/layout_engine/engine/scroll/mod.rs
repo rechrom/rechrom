@@ -4,6 +4,7 @@
 //! `layout::views::scroll`; commands arrive as `LayoutMutation::Scroll`.
 
 pub mod autoscroll_source;
+pub mod custom_scrollbar_style;
 pub mod page_scale_geometry;
 pub(crate) mod scroll_anchor_suppression;
 pub mod scroll_source;

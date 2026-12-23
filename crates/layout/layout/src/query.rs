@@ -200,6 +200,22 @@ impl<'a> LayoutQuery<'a> {
         self.engine.CompositorScrollArea(expected)
     }
 
+    /// The custom scrollbars and scroll corners whose `::-webkit-scrollbar*`
+    /// part styles must be resolved again (created, restyled, hovered or
+    /// pressed since their last resolution: the points where Blink's
+    /// CustomScrollbar calls UpdateScrollbarParts / UpdateScrollbarPart,
+    /// custom_scrollbar.cc:86-135, and PaintLayerScrollableArea::
+    /// UpdateScrollCornerStyle). The caller resolves each part through
+    /// `StyleEngine::StyleForScrollbarPart` and answers with
+    /// `LayoutMutation::CustomScrollbarStyles`.
+    #[inline]
+    pub fn PendingCustomScrollbarStyleRequests(
+        self,
+    ) -> Vec<layout_base::engine::scroll::custom_scrollbar_style::CustomScrollbarStyleRequest>
+    {
+        self.engine.PendingCustomScrollbarStyleRequests()
+    }
+
     /// The node owning a cc scrollbar element id.
     #[inline]
     pub fn CompositorScrollbarOwner(self, expected: CompositorElementId) -> Option<u64> {

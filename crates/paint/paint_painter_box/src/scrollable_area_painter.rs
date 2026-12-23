@@ -293,6 +293,82 @@ impl<'n, 'f, 'c, 'o> ScrollableAreaPainter<'n, 'f, 'c, 'o> {
             if !IsVisible(self.node, &visual_rect) {
                 return;
             }
+            // Source: scrollable_area_painter.cc:340-349. A custom scrollbar
+            // paints its LayoutCustomScrollbarParts as drawings
+            // (CustomScrollbar::Paint -> ScrollbarTheme::Paint:
+            // kScrollbarTrackAndButtons, then kScrollbarThumb, each a
+            // DrawingRecorder on the Scrollbar client) instead of a
+            // ScrollbarDisplayItem.
+            if let Some(parts) = axis.custom_parts.as_deref() {
+                let _scrollbar_effect = ScrollbarProperties(self.node, axis.horizontal)
+                    .map(|state| ScopedPaintChunkProperties::state(self.context, state));
+                let client = DisplayItemClientInfo {
+                    is_cacheable: axis.display_item_client_is_cacheable,
+                    invalidation_reason: axis.display_item_client_invalidation_reason,
+                    is_just_created: axis.display_item_client_is_just_created.get(),
+                };
+                for (thumb, r#type) in [
+                    (false, DisplayItemIdType::kScrollbarTrackAndButtons),
+                    (true, DisplayItemIdType::kScrollbarThumb),
+                ] {
+                    if !parts.iter().any(|part| part.thumb == thumb) {
+                        continue;
+                    }
+                    let id = DisplayItemId {
+                        client_id: axis.display_item_client_id,
+                        r#type,
+                        fragment: self.node.DisplayItemFragment(),
+                    };
+                    let _recorder = DrawingRecorder::with_client(
+                        self.context,
+                        self.node,
+                        id,
+                        client,
+                        visual_rect,
+                    );
+                    // CustomScrollbarTheme::PaintIntoRect (custom_scrollbar_theme.cc:
+                    // 207-227): the part's box decoration background in its
+                    // border box.
+                    for part in parts.iter().filter(|part| part.thumb == thumb) {
+                        let rect = AbsoluteRoundedRect(self.node, part.offset, part.size);
+                        let corner = |radius: [f64; 2]| PaintCornerRadius {
+                            x: radius[0],
+                            y: radius[1],
+                        };
+                        let rounded = part
+                            .radii
+                            .iter()
+                            .any(|radius| radius[0] > 0.0 && radius[1] > 0.0);
+                        self.context.borrow_mut().Append(
+                            DisplayItem {
+                                r#type: if rounded {
+                                    DisplayItemType::kDrawRoundedRect
+                                } else {
+                                    DisplayItemType::kDrawRect
+                                },
+                                phase: info.phase,
+                                node_id: fragment.ViewNodeId(),
+                                rect,
+                                color: part.background_color,
+                                corner_radius: part.radii[0][0],
+                                corner_radii: PaintCornerRadii {
+                                    top_left: corner(part.radii[0]),
+                                    top_right: corner(part.radii[1]),
+                                    bottom_right: corner(part.radii[2]),
+                                    bottom_left: corner(part.radii[3]),
+                                },
+                                antialias: rounded,
+                                ..Default::default()
+                            },
+                            self.node,
+                        );
+                    }
+                }
+                // TODO(custom-scrollbar): RecordScrollHitTestData(scrollbar,
+                // kScrollbarHitTest, ..., kMixed) for main-thread hit testing
+                // of custom scrollbars (scrollable_area_painter.cc:342-349).
+                return;
+            }
             // Consumed from the live Scrollbar when recorded; a detached
             // payload conservatively needs an update of every part.
             let display_update = fragment

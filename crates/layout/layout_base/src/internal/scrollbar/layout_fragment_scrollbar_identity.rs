@@ -724,6 +724,17 @@ impl Scrollbar {
         ))
     }
 
+    /// CustomScrollbar::GetPart(part)->StyleRef() (custom_scrollbar.h): the
+    /// style of the part's LayoutCustomScrollbarPart, None when the part has
+    /// no layout object (no style or display:none).
+    pub fn CustomPartStyle(
+        &self,
+        part: super::super::scrollbar_part::ScrollbarPart,
+    ) -> Option<&layout_style::style::computed_style::ComputedStyle> {
+        let custom = unsafe { self.custom.get().Get().as_ref() }?;
+        unsafe { custom.GetPart(part).as_ref() }.map(|part| part.StyleRef())
+    }
+
     pub fn GetScrollbarPartStyleForCursor(
         &self,
         part: u32,

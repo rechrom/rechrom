@@ -643,6 +643,31 @@ pub struct ScrollbarPaintAxis {
     /// (scrollbar_theme_aura.cc:308-339); empty without buttons.
     pub back_button: paint_input_types::layout_input_types::ScrollbarArrowButtonPaint,
     pub forward_button: paint_input_types::layout_input_types::ScrollbarArrowButtonPaint,
+    /// Scrollbar::IsCustomScrollbar: the LayoutCustomScrollbarParts
+    /// CustomScrollbar::Paint paints (scrollable_area_painter.cc:340-349)
+    /// instead of a ScrollbarDisplayItem, in ScrollbarTheme::Paint's order
+    /// (track and buttons first, the thumb last). None for a native
+    /// scrollbar.
+    pub custom_parts: Option<Arc<[CustomScrollbarPartPaint]>>,
+}
+
+/// One LayoutCustomScrollbarPart as CustomScrollbarTheme::PaintIntoRect
+/// paints it: its border-box rect (CustomScrollbar::PositionScrollbarParts,
+/// custom_scrollbar.cc:377-424) in the scrollbar's owner space (the space of
+/// `ScrollbarPaintAxis::track_offset`), its background color and its
+/// border radii resolved against that rect.
+#[derive(Clone, Default, PartialEq)]
+pub struct CustomScrollbarPartPaint {
+    /// ScrollbarPart::kThumbPart: recorded as the kScrollbarThumb drawing;
+    /// every other part joins kScrollbarTrackAndButtons.
+    pub thumb: bool,
+    pub offset: LayoutOffset,
+    pub size: LayoutSize,
+    /// style.VisitedDependentColor(GetCSSPropertyBackgroundColor()).
+    pub background_color: PaintColor,
+    /// The resolved and constrained corner radii (x, y), top-left,
+    /// top-right, bottom-right, bottom-left.
+    pub radii: [[f64; 2]; 4],
 }
 
 // cpp: layoutng_fragment_tree/fragment_tree.h:230-248

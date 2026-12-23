@@ -2484,6 +2484,28 @@ impl<'a> OverflowControlsPaintView<'a> {
     /// GetColorProvider(UsedColorSchemeScrollbars())
     /// (native_theme_fluent.cc:327-337; scrollbar_theme.cc PaintScrollCorner).
     pub fn ScrollCornerColor(&self) -> crate::internal::layout_input_types::Color {
+        // scrollable_area_painter.cc:423-427: a ::-webkit-scrollbar-corner
+        // part paints through CustomScrollbarTheme::PaintIntoRect (its
+        // background color here).
+        // TODO(custom-scrollbar): the corner part's border radius, borders
+        // and background images.
+        if let Some(style) = self.area.ScrollCornerPartStyle() {
+            return layout_style_paint::style_paint_values::ColorValue(
+                layout_style_paint::visited_dependent_color::VisitedDependentColorFast(
+                    style,
+                    layout_style_paint::visited_dependent_color::ColorLonghand::kBackgroundColor,
+                ),
+            );
+        }
+        // scrollable_area_painter.cc:435-445: the horizontal scrollbar's
+        // theme, else the vertical one's, paints the corner; a custom
+        // scrollbar's CustomScrollbarTheme::PaintScrollCorner fills it white
+        // (custom_scrollbar_theme.cc:138-152).
+        let theme_scrollbar = unsafe { self.area.HorizontalScrollbar().as_ref() }
+            .or_else(|| unsafe { self.area.VerticalScrollbar().as_ref() });
+        if theme_scrollbar.is_some_and(|scrollbar| scrollbar.IsCustomScrollbar()) {
+            return layout_style_paint::style_paint_values::ColorValue(foundation::Color::kWhite);
+        }
         self.area.ScrollbarColors().corner
     }
 
