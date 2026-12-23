@@ -3690,6 +3690,9 @@ impl PersistentDocument {
             self.attribute_lifecycle
                 .RecordInputInitialized(self.arena[element].id);
         }
+        // custom_element_definition.cc:189-200: enqueue the custom element
+        // upgrade reaction of a defined autonomous element at creation.
+        self.CustomElementCreated(element);
         element
     }
 
@@ -3966,6 +3969,15 @@ impl PersistentDocument {
         }
         if let Some(owner_document) = owner {
             self.AdoptNodeByHandle(clone, owner_document);
+        }
+        // Element::CloneWithoutChildren creates the copy through the cloning
+        // factory's Document::CreateElement with CreateElementFlags::
+        // ByCloneNode (element.cc:1263-1281): asynchronous custom elements,
+        // so a defined copy's upgrade reaction is enqueued now, in its node
+        // document (the factory), before its descendants are cloned
+        // (custom_element_definition.cc:189-200).
+        if kind == DOMNodeType::kElement {
+            self.CustomElementCreated(clone);
         }
         self.InitializeImageMapElement(clone);
         self.SyncPartNamesMap(clone, false);

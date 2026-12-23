@@ -51,6 +51,7 @@ impl DOMJavaScriptBindings {
                     | "data"
                     | "nodeValue"
                     | "innerHTML"
+                    | "outerHTML"
                     | "value"
                     | "id"
                     | "className"
@@ -79,6 +80,7 @@ impl DOMJavaScriptBindings {
                     | "before"
                     | "after"
                     | "replaceWith"
+                    | "insertAdjacentHTML"
                     | "normalize"
                     | "remove"
                     | "toggleAttribute"
@@ -159,10 +161,12 @@ impl DOMJavaScriptBindings {
                     .PushCustomElementReactionScope();
             }
             let mut outcome = result;
-            // Document::CreateElementForBinding with a definition and the
-            // synchronous custom elements flag unset: the new element's
-            // upgrade reaction (custom_element_definition.cc:200-208), which
-            // this [CEReactions] scope invokes before createElement returns.
+            // Document::CreateElementForBinding with a definition: the new
+            // element's upgrade reaction, which the DOM enqueues when it
+            // creates the element inside this scope (as it does for every
+            // element importNode, cloneNode or fragment parsing creates;
+            // custom_element_definition.cc:189-200), runs before
+            // createElement returns; its wrapper is the answer.
             let created = matches!(member_name.as_str(), "createElement" | "createElementNS")
                 .then(|| mutations.first().map(|mutation| mutation.child_node_id))
                 .flatten();
@@ -204,13 +208,6 @@ impl DOMJavaScriptBindings {
             }
             dom::attribute_lifecycle::DrainAttributeLifecycle(&document);
             if let Some(invoke) = reactions {
-                if let Some(created) = created {
-                    let mut owner = document.borrow_mut();
-                    let d = owner.GetDocumentMut();
-                    if let Some(index) = d.FindNodeById(created) {
-                        d.EnqueueCustomElementUpgradeSubtree(index);
-                    }
-                }
                 invoke(runtime);
                 // The upgraded element's wrapper is createElement's answer
                 // (its constructor's expandos and prototype live on it).

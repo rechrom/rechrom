@@ -451,6 +451,36 @@ impl PersistentDocument {
         }
     }
 
+    /// "Create an element" with the synchronous custom elements flag unset
+    /// (custom_element_definition.cc:189-200 CustomElementDefinition::
+    /// CreateElement step 5.2; custom_element.cc:121-141
+    /// CustomElement::CreateCustomElement): an autonomous HTML element whose
+    /// node document's registry has a definition is created "undefined" and
+    /// its upgrade reaction is enqueued at once, so the [CEReactions] scope
+    /// of the creating API (importNode, cloneNode, the innerHTML /
+    /// outerHTML setters, insertAdjacentHTML, createElement) runs the
+    /// constructor before that API returns, not at insertion. Clones reach
+    /// here through Element::CloneWithoutChildren -> Document::CreateElement
+    /// (CreateElementFlags::ByCloneNode, element.cc:1263-1281) and fragment
+    /// parsing through HTMLConstructionSite::CreateElement
+    /// (CreateElementFlags::ByFragmentParser).
+    ///
+    /// Every script-initiated creation runs inside a [CEReactions] scope; a
+    /// creation outside one is the document parser's, which Blink upgrades
+    /// synchronously and this DOM upgrades when the parser inserts the
+    /// element (CustomElementSubtreeInserted), so that path is unchanged.
+    /// An element whose node document has no registry (template contents,
+    /// DOMParser / createHTMLDocument documents) has no definition here; one
+    /// adopted into such a document before the scope ends is refused by
+    /// BeginCustomElementUpgrade's definition lookup, as
+    /// CustomElementDefinition::Upgrade re-checks the element's state.
+    pub(crate) fn CustomElementCreated(&mut self, element: usize) {
+        if !self.HasActiveCustomElementReactionScope() || !self.HasCustomElementDefinitions() {
+            return;
+        }
+        self.EnqueueCustomElementUpgrade(element);
+    }
+
     fn EnqueueCustomElementUpgrade(&mut self, element: usize) {
         if self.CustomElementState(element) != CustomElementState::Undefined {
             return;
