@@ -50,6 +50,9 @@ pub use webapi_fetch::xml_http_request::DocumentThreadWake;
 // The IndexedDB backend boundary the Page supplies
 // (`DOMBindingsHost::indexed_db`).
 pub use indexed_db;
+// The Web Storage areas the Page supplies (`DOMBindingsHost::local_storage`,
+// `DOMBindingsHost::session_storage`).
+pub use dom_storage;
 
 /// The realm's DOM bootstrap: the hand-written WebIDL script with the
 /// generated interface installation of the areas on generated bindings

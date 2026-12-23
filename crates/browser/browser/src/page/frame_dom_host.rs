@@ -59,6 +59,46 @@ fn ProcessIndexedDB() -> std::sync::Arc<dyn webapi::indexed_db::IDBFactoryBacken
         .clone()
 }
 
+/// The profile's local storage for the process (LocalStorageImpl,
+/// components/services/storage/dom_storage/local_storage_impl.cc, which the
+/// StoragePartition's DOMStorageContextWrapper owns; Blink's
+/// StorageController::GetInstance, storage_controller.cc:44-51, is the
+/// renderer's one handle to it). Every Page's Windows share its one area
+/// per storage key.
+static LOCAL_STORAGE: std::sync::OnceLock<std::sync::Arc<webapi::dom_storage::LocalStorageImpl>> =
+    std::sync::OnceLock::new();
+
+/// The embedding selects the profile's local storage before its first Page
+/// (StoragePartitionImpl::Initialize creating the DOMStorageContextWrapper
+/// over the partition path): `Some(directory)` keeps the areas in that
+/// directory (`<profile>/Local Storage`), None keeps them in memory (an
+/// off-the-record or ephemeral profile). A directory that cannot be opened
+/// falls back to memory. Returns false if local storage was already in use.
+pub fn InitializeLocalStorage(directory: Option<std::path::PathBuf>) -> bool {
+    let local_storage = match directory {
+        Some(directory) => match webapi::dom_storage::LocalStorageImpl::OnDisk(&directory) {
+            Ok(local_storage) => local_storage,
+            Err(error) => {
+                eprintln!(
+                    "rechrom-local-storage-error\topen\t{}\t{error}",
+                    directory.display()
+                );
+                webapi::dom_storage::LocalStorageImpl::new()
+            }
+        },
+        None => webapi::dom_storage::LocalStorageImpl::new(),
+    };
+    LOCAL_STORAGE.set(local_storage).is_ok()
+}
+
+/// The process's local storage; in memory unless the embedding chose a
+/// directory (tests and `RenderHtml` never write to disk).
+fn ProcessLocalStorage() -> std::sync::Arc<webapi::dom_storage::LocalStorageImpl> {
+    LOCAL_STORAGE
+        .get_or_init(webapi::dom_storage::LocalStorageImpl::new)
+        .clone()
+}
+
 /// The process's audio output (Blink's Platform::CreateAudioDevice: the
 /// renderer's one WebAudioDevice factory over the audio service). The
 /// embedding installs its device factory before the first Page (WASAPI on
@@ -172,6 +212,13 @@ pub(super) fn FrameWindowDOMHost(
         // Window.indexedDB's backend: every frame's Window of every Page
         // shares the process's one (ProcessIndexedDB).
         indexed_db: Some(ProcessIndexedDB()),
+        // Window.localStorage: every frame's Window of every Page shares the
+        // profile's areas (ProcessLocalStorage).
+        local_storage: Some(ProcessLocalStorage()),
+        // Window.sessionStorage: the Page's namespace (StorageNamespace::
+        // From(page), dom_window_storage.cc:134-136), shared by its frames
+        // and kept across their navigations.
+        session_storage: domain.upgrade().map(|tree| tree.session_storage.clone()),
         // Every Window's AudioContexts open the process's audio output.
         audio_output: Some(ProcessAudioOutput()),
         // Every Window's video elements decode with the process's platform

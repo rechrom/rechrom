@@ -23,6 +23,9 @@ interaction = { path = "../../../interaction/interaction" }
 navigation_history = { path = "../../../base/navigation_history" }
 # blink::UserAgentMetadata (NavigatorUA::userAgentData).
 weborigin = { path = "../../../base/weborigin" }
+# The shared Web Storage areas under Window.localStorage / sessionStorage
+# (components/services/storage/dom_storage).
+dom_storage = { path = "../dom_storage" }
 url = "2.5.8"
 getrandom = "0.4"
 

@@ -37,6 +37,9 @@ pub(super) use webapi_window::window_members::{PerformanceTimelineTaskRunner, Wi
 mod animation_port;
 // IndexedDB's wiring (`webapi_indexeddb`).
 mod indexeddb_port;
+// Web Storage's shared areas (`dom_storage`) under the Window area's
+// localStorage / sessionStorage.
+mod storage_port;
 
 type Invocation<'a, 'r> = EventInvocation<'a, 'r, WindowWrapperStore>;
 type ScriptState<'a, 'r> = ScriptStateInvocation<'a, 'r, WindowWrapperStore>;
@@ -74,6 +77,9 @@ pub(super) struct WindowWrapperStore {
     // `indexeddb_port`).
     indexeddb: webapi_indexeddb::WindowIndexedDBState,
     indexeddb_backend: RefCell<Option<Arc<dyn indexed_db::IDBFactoryBackend>>>,
+    // The Page's Web Storage owners (`storage_port`): the profile's
+    // LocalStorageImpl and the Page's session storage namespace.
+    storage_backends: storage_port::WindowStorageBackends,
 }
 
 /// The facade's facts of the generic store: `interaction`'s native objects,
@@ -158,6 +164,7 @@ impl WindowWrapperStore {
             animation: Default::default(),
             indexeddb: Default::default(),
             indexeddb_backend: Default::default(),
+            storage_backends: Default::default(),
         });
         webapi_fetch::abort_context::AbortContextState::Install(&owner);
         owner
@@ -548,6 +555,13 @@ impl WindowAreaStore for WindowWrapperStore {
         Rc::new(webapi_dom::script_wrappers::NativeGeometry(GeometryObject::Rect(Rc::new(
             DOMRectNative::new(x, y, width, height, false),
         ))))
+    }
+    // The Page's shared Web Storage area of the Window's storage key.
+    fn StorageCachedArea(
+        &self,
+        storage_type: webapi_window::storage::StorageType,
+    ) -> Arc<dom_storage::StorageAreaImpl> {
+        self.StorageCachedAreaFor(storage_type)
     }
 }
 /// The fetch area's script values, for the Window area.

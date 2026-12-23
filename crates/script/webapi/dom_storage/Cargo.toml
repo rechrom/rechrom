@@ -1,0 +1,15 @@
+[package]
+name = "dom_storage"
+version = "0.0.1"
+edition = "2021"
+
+# WebAPI dependency root (crates/script/webapi): the Web Storage areas
+# behind Window.localStorage / sessionStorage that outlive a Window
+# (Chromium components/services/storage/dom_storage: StorageAreaImpl,
+# LocalStorageImpl over the profile's `Local Storage` directory, and the
+# per-tab session storage namespace). It names only the `record_log` base
+# root; the `webapi_window` bindings and the embedding (`browser`, through
+# the `webapi` facade) name it.
+[dependencies]
+# The localStorage file's checksummed record log.
+record_log = { path = "../../../base/record_log" }

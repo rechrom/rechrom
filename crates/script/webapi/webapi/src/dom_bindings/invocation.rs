@@ -158,10 +158,7 @@ impl DOMJavaScriptBindings {
                     return Some(self.PrepareIndexedDBGetter());
                 }
                 if interface == "Window" && matches!(member.as_str(), "localStorage" | "sessionStorage") {
-                    let owner = self.window_store.clone();
-                    let local = member == "localStorage";
-                    let prototype = self.prototypes.get("Storage").cloned();
-                    return Some(Box::new(move |runtime| owner.StorageWrapper(local, prototype, runtime)));
+                    return Some(self.PrepareStorageGetter(member == "localStorage"));
                 }
             }
         }

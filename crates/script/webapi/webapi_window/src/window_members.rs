@@ -44,7 +44,7 @@ use crate::performance::{
     PerformanceTimeline, PerformanceTimelineReport, PerformanceTimingAttributes,
     PerformanceWrapperStore, ReportEventTimingRecord, ResourceTimingInfo, WindowPerformanceTiming,
 };
-use crate::storage::{DispatchStorage, StorageArea, WindowStorage};
+use crate::storage::{DispatchStorage, StorageArea, StorageType, WindowStorage};
 use crate::viewport::WindowViewport;
 use interaction::navigation::History;
 use interaction::script::{ScriptInvocation, ScriptNativeObject};
@@ -148,6 +148,12 @@ pub trait WindowAreaStore: NativeObjectStore<Native = dyn ScriptNativeObject> {
     /// DOMRectReadOnly::FromRectF (the DOM area's geometry object) for a
     /// timing entry's rect (LayoutShiftAttribution, PerformanceElementTiming).
     fn CreateDOMRectReadOnly(&self, x: f64, y: f64, width: f64, height: f64) -> Rc<dyn ScriptNativeObject>;
+    /// The shared area the Window's StorageArea of `storage_type` reads:
+    /// DOMWindowStorage::GetOrCreateLocalStorage's StorageController::
+    /// GetLocalStorageArea, GetOrCreateSessionStorage's StorageNamespace::
+    /// From(page)->GetCachedArea, for the Window's storage key
+    /// (dom_window_storage.cc:134-148, 182-185).
+    fn StorageCachedArea(&self, storage_type: StorageType) -> std::sync::Arc<dom_storage::StorageAreaImpl>;
 }
 
 impl<S: WindowAreaStore> PerformanceWrapperStore for S {
@@ -599,7 +605,8 @@ pub trait WindowMembers: WindowAreaStore + Sized {
     }
 
     /// DOMWindowStorage::localStorage / sessionStorage: the Window's one
-    /// area of each kind. Its wrapper is a platform object with Storage's
+    /// StorageArea of each kind, over the shared area of its storage key
+    /// (dom_window_storage.cc:76-91, 109-187). Its wrapper is a platform object with Storage's
     /// named-property interceptor, created on the first read; later reads
     /// return the same wrapper.
     fn StorageWrapper(
@@ -612,11 +619,14 @@ pub trait WindowMembers: WindowAreaStore + Sized {
             return HostResult::default();
         }
         let state = self.WindowState();
-        let area = if local {
-            state.storage.local.clone()
+        let storage_type = if local {
+            StorageType::LocalStorage
         } else {
-            state.storage.session.clone()
+            StorageType::SessionStorage
         };
+        let area = state
+            .storage
+            .GetOrCreate(storage_type, || self.StorageCachedArea(storage_type));
         let id = NativeObjectStore::EnsureObject(self, area);
         if state.storage_wrappers.borrow().contains(&id) {
             return HostResult {

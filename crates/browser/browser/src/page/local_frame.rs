@@ -38,6 +38,13 @@ pub(crate) struct FrameTree {
     /// The host's loader wake, given to every frame's FrameLoader (a frame
     /// created later takes it at FrameLoader::Init).
     pub(super) loading_wake: RefCell<Option<loader::network::URLWakeCallback>>,
+    /// The Page's session storage namespace (Blink StorageNamespace, the
+    /// Page supplement StorageNamespace::ProvideSessionStorageNamespaceTo
+    /// installs, storage_namespace.cc:60-71; content's
+    /// SessionStorageNamespaceImpl of the WebContents): every frame's
+    /// Window reads its sessionStorage area here, across the Page's
+    /// navigations. A new Page starts with an empty one.
+    pub(super) session_storage: Arc<webapi::dom_storage::SessionStorageNamespace>,
 }
 pub(super) use super::session_history::FrameSessionHistory;
 /// core/frame/local_frame.h. The main frame and every child frame are this
@@ -460,6 +467,7 @@ impl FrameTree {
                 weborigin::network_connection_type::WebEffectiveConnectionType::Unknown,
             ),
             loading_wake: Default::default(),
+            session_storage: webapi::dom_storage::SessionStorageNamespace::new(),
         })
     }
     pub fn Frame(&self, token: u64) -> Option<Rc<LocalFrame>> {

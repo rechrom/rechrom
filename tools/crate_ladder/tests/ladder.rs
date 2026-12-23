@@ -99,6 +99,10 @@ const ROOTS: &[(&str, Root)] = &[
     // (crates/script/webapi/indexed_db): the webapi_indexeddb bindings and
     // the embedding that provides the backend name it.
     ("indexed_db", Root::Value),
+    // Web Storage's shared areas (crates/script/webapi/dom_storage,
+    // components/services/storage/dom_storage): the webapi_window bindings
+    // and the embedding that owns the namespaces name it.
+    ("dom_storage", Root::Value),
     // components/webcrypto (crates/script/webapi/webcrypto): the Web Crypto
     // backend under SubtleCrypto; the bindings runtime names it.
     ("webcrypto", Root::Value),

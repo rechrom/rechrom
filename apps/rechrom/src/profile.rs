@@ -10,6 +10,9 @@
 //!   chrome::kCookieFilename, the `cookie_database_name` ProfileNetworkContext
 //!   Service gives the profile's NetworkContext), the persistent store under
 //!   its CookieMonster (NetworkContext::MakeSessionCleanupCookieStore);
+//! - localStorage: `<profile>/Local Storage` (the LocalStorageImpl of the
+//!   partition's DOMStorageContextWrapper; sessionStorage stays in memory,
+//!   one namespace per Page);
 //! - the script code cache: `<profile>/Code Cache/js` (the
 //!   GeneratedCodeCacheContext's JavaScript cache).
 //!
@@ -81,6 +84,14 @@ pub(crate) fn InitializeStorage(options: &crate::options::Options) {
         eprintln!("rechrom-profile\tindexeddb={}", directory.display());
     }
     browser::page::InitializeIndexedDB(indexed_db);
+    // localStorage: `<profile>/Local Storage` (content's kLocalStoragePath
+    // under the partition path, the directory LocalStorageImpl opens). In
+    // memory only for an ephemeral profile.
+    let local_storage = ProfileDirectory(options).map(|profile| profile.join("Local Storage"));
+    if let Some(directory) = &local_storage {
+        eprintln!("rechrom-profile\tlocal_storage={}", directory.display());
+    }
+    browser::page::InitializeLocalStorage(local_storage);
     // The script code cache: `<profile>/Code Cache` (content::
     // kCodeCacheDirectory under the partition path; its `js` directory
     // holds the GeneratedCodeCache for JavaScript). In memory only for an
