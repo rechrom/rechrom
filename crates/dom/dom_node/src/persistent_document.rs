@@ -1665,6 +1665,12 @@ pub struct PersistentDocument {
     // exposed until its Style/permissions lifecycle has a translated owner.
     document_design_mode: HashSet<u64>,
     template_contents: HashMap<u64, usize>,
+    // Document::template_document_ (document.h): a Document's lazily created
+    // inert template document, by the host Document's node id.
+    template_documents: HashMap<u64, usize>,
+    // Document::template_document_host_ (document.h): the host Document's
+    // node id, by the template document's node id (IsTemplateDocument).
+    template_document_hosts: HashMap<u64, u64>,
     // cpp: element.h:1129-1132; shadow_root.h:97-110.  Shadow roots are not
     // ordinary children of their hosts.  These two maps retain the two sides
     // of Blink's Element/ShadowRoot ownership without changing Parent().
@@ -1979,6 +1985,8 @@ impl PersistentDocument {
             navigation_lifecycle: Rc::new(Default::default()),
             document_design_mode: HashSet::new(),
             template_contents: HashMap::new(),
+            template_documents: HashMap::new(),
+            template_document_hosts: HashMap::new(),
             shadow_roots: HashMap::new(),
             shadow_roots_delegating_focus: HashSet::new(),
             shadow_hosts: HashMap::new(),
@@ -3498,8 +3506,12 @@ impl PersistentDocument {
         for child in children {
             self.AdoptNodeByHandle(child, owner);
         }
+        // HTMLTemplateElement::DidMoveToNewDocument (html_template_element.cc:
+        // 98-104): the content moves into the new Document's template
+        // document, never into the Document itself.
         if let Some(contents) = self.TemplateContents(node) {
-            self.AdoptNodeByHandle(contents, owner);
+            let template_document = self.EnsureTemplateDocumentHandle(owner);
+            self.AdoptNodeByHandle(contents, template_document);
         }
     }
 
@@ -3543,6 +3555,66 @@ impl PersistentDocument {
         );
         self.document_types.insert(self.arena[root].id, kind);
         root
+    }
+
+    /// Document::EnsureTemplateDocument (document.cc:9136-9160): the inert
+    /// Document that owns the contents of `document`'s template elements. It
+    /// is created empty on first use, without a browsing context or custom
+    /// element registry: an HTMLDocument for an HTML host, else the plain
+    /// Document class. A template document is its own template document.
+    pub fn EnsureTemplateDocument(&mut self, document: usize) -> usize {
+        assert_eq!(self.arena[document].node_type, DOMNodeType::kDocument);
+        let id = self.arena[document].id;
+        if self.template_document_hosts.contains_key(&id) {
+            return document;
+        }
+        if let Some(&template_document) = self.template_documents.get(&id) {
+            return template_document;
+        }
+        let template_document = self.Allocate(
+            DOMNodeType::kDocument,
+            DOMNamespace::kNone,
+            "#document".into(),
+            String::new(),
+            Vec::new(),
+        );
+        let template_id = self.arena[template_document].id;
+        if self.document_types.get(&id) == Some(&DOMDocumentType::kHTML) {
+            self.document_types
+                .insert(template_id, DOMDocumentType::kHTML);
+        }
+        self.template_documents.insert(id, template_document);
+        // document.cc:9157: template_document_->template_document_host_ = this.
+        self.template_document_hosts.insert(template_id, id);
+        template_document
+    }
+
+    /// EnsureTemplateDocument of the Document `owner` names. A Document of
+    /// another arena keeps its own template document there; its handle is
+    /// returned unchanged.
+    pub fn EnsureTemplateDocumentHandle(&mut self, owner: crate::Node) -> crate::Node {
+        if owner.arena_id != self.arena_id {
+            return owner;
+        }
+        let Some(document) = self.FindNodeById(owner.node_id) else {
+            return owner;
+        };
+        let template_document = self.EnsureTemplateDocument(document);
+        self.NodeHandle(template_document)
+    }
+
+    /// Document::IsTemplateDocument (document.h): the Document is some
+    /// Document's template document.
+    pub fn IsTemplateDocument(&self, document: usize) -> bool {
+        self.template_document_hosts
+            .contains_key(&self.arena[document].id)
+    }
+
+    /// Document::TemplateDocumentHost (document.h).
+    pub fn TemplateDocumentHost(&self, document: usize) -> Option<usize> {
+        self.template_document_hosts
+            .get(&self.arena[document].id)
+            .and_then(|&host| self.FindNodeById(host))
     }
 
     // cpp: dom/document.cc:70-80
@@ -3623,6 +3695,22 @@ impl PersistentDocument {
         tag: foundation::QualifiedName,
         attributes: Vec<DOMAttribute>,
     ) -> usize {
+        self.CreateElementWithQualifiedNameInDocument(None, namespace, tag, attributes)
+    }
+
+    /// Document::CreateElement of the Document `document` names (`None`: the
+    /// arena's Document): the element's node document is set before the
+    /// custom element creation steps run, so an element created for a
+    /// template document (HTMLConstructionSite::CreateElement's
+    /// OwnerDocumentForCurrentNode, html_construction_site.cc:1367-1389,
+    /// 1418-1422) finds no custom element definition.
+    pub fn CreateElementWithQualifiedNameInDocument(
+        &mut self,
+        document: Option<crate::Node>,
+        namespace: DOMNamespace,
+        tag: foundation::QualifiedName,
+        attributes: Vec<DOMAttribute>,
+    ) -> usize {
         let is_value = attributes
             .iter()
             .find(|a| a.namespace_uri.is_empty() && a.prefix.is_empty() && a.local_name == "is")
@@ -3689,6 +3777,11 @@ impl PersistentDocument {
         if self.arena[element].class.IsHTMLInputElement() {
             self.attribute_lifecycle
                 .RecordInputInitialized(self.arena[element].id);
+        }
+        if let Some(document) = document {
+            if self.arena[element].owner_document_handle != Some(document) {
+                self.AdoptNodeByHandle(element, document);
+            }
         }
         // custom_element_definition.cc:189-200: enqueue the custom element
         // upgrade reaction of a defined autonomous element at creation.
@@ -3983,12 +4076,17 @@ impl PersistentDocument {
         self.SyncPartNamesMap(clone, false);
         self.UpdateFocusgroup(clone);
         // An HTML template with content: HTMLTemplateElement::
-        // CloneNonAttributePropertiesFrom copies its content when deep.
+        // CloneNonAttributePropertiesFrom copies its content when deep
+        // (html_template_element.cc:85-96), through ContainerNode::
+        // CloneChildNodesFrom with the clone's content's Document (the
+        // clone's template document) as the factory (container_node.cc).
         if let Some(template_children) = template_children {
             let cloned_contents = self.EnsureTemplateContents(clone);
+            let contents_owner = self.arena[cloned_contents].owner_document_handle;
             if deep {
                 for child in template_children {
-                    let cloned_child = self.CloneChildFrom(source_document, child, owner);
+                    let cloned_child =
+                        self.CloneChildFrom(source_document, child, contents_owner);
                     self.AppendChild(cloned_contents, cloned_child);
                 }
             }
@@ -5514,7 +5612,10 @@ impl PersistentDocument {
             .unwrap_or(element)
     }
 
-    // cpp: dom/document.cc:137-151
+    // HTMLTemplateElement::content (html_template_element.cc:73-82): a
+    // TemplateContentDocumentFragment of GetDocument().EnsureTemplateDocument(),
+    // so the content and everything inserted into it are owned by the inert
+    // template document (no browsing context, no custom element registry).
     pub fn EnsureTemplateContents(&mut self, template_element: usize) -> usize {
         if !self.arena[template_element].IsElement("template", DOMNamespace::kHTML) {
             invalid_argument("template contents require an HTML template element");
@@ -5524,7 +5625,8 @@ impl PersistentDocument {
         }
         let fragment = self.CreateDocumentFragment();
         if let Some(owner) = self.arena[template_element].owner_document_handle {
-            self.AdoptNodeByHandle(fragment, owner);
+            let template_document = self.EnsureTemplateDocumentHandle(owner);
+            self.AdoptNodeByHandle(fragment, template_document);
         }
         self.template_contents
             .insert(self.arena[template_element].id, fragment);

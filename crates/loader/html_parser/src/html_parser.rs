@@ -3451,8 +3451,17 @@ pub fn ParseHTMLFragmentUTF16WithPolicyAndHost(
     scripting_flag: bool,
     host: &mut dyn HTMLParserHost,
 ) -> usize {
+    // fragment_parser.cc:73-78: the fragment belongs to the context's
+    // Document, or to its template document when the context is a template
+    // (template.innerHTML parses straight into inert nodes, so no custom
+    // element constructor runs for them).
     let fragment = document.CreateDocumentFragment();
     if let Some(owner) = document.Node(context).OwnerDocumentNode() {
+        let owner = if document.Node(context).IsElement("template", DOMNamespace::kHTML) {
+            document.EnsureTemplateDocumentHandle(owner)
+        } else {
+            owner
+        };
         document.AdoptNodeByHandle(fragment, owner);
     }
     {
