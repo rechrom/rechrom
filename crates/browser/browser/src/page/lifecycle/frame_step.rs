@@ -392,6 +392,9 @@ impl PageState {
                 }
                 dom::attribute_lifecycle::DrainAttributeLifecycle(&doc.document.Handle());
                 lifecycle.AdvanceTo(LifecycleState::InPerformLayout);
+                // Bounds the custom scrollbar relayouts below: a thickness
+                // change can add or remove the other axis's scrollbar once.
+                let mut custom_scrollbar_passes = 0;
                 loop {
                     let result = {
                         let mut heap_scope = foundation::LayoutHeapScope::new();
@@ -407,21 +410,32 @@ impl PageState {
                     {
                         pass_updated |= result.laid_out;
                     }
-                    if !result.font_pending {
-                        break;
-                    }
-                    // FontCache answers inside Blink's layout; here the
-                    // provisional pass recorded misses and Layout finishes
-                    // on the same resident result.
-                    let completion = self.CompleteSystemFontQueries(doc);
-                    if completion.changed {
-                        let owner = doc.document.borrow();
-                        let mut layout = doc.layout.borrow_mut();
-                        layout.Apply(owner.GetDocument(), LayoutMutation::FontFallbackChanged);
-                        if completion.bindings_changed {
-                            layout.Apply(owner.GetDocument(), LayoutMutation::FontCatalogChanged);
+                    if result.font_pending {
+                        // FontCache answers inside Blink's layout; here the
+                        // provisional pass recorded misses and Layout finishes
+                        // on the same resident result.
+                        let completion = self.CompleteSystemFontQueries(doc);
+                        if completion.changed {
+                            let owner = doc.document.borrow();
+                            let mut layout = doc.layout.borrow_mut();
+                            layout.Apply(owner.GetDocument(), LayoutMutation::FontFallbackChanged);
+                            if completion.bindings_changed {
+                                layout.Apply(owner.GetDocument(), LayoutMutation::FontCatalogChanged);
+                            }
                         }
+                        continue;
                     }
+                    // Scrollbars this layout created (or restyled) resolve
+                    // their ::-webkit-scrollbar parts; Blink does it inside
+                    // the same layout (PaintLayerScrollableArea::
+                    // SetHasVerticalScrollbar -> CreateScrollbar ->
+                    // CustomScrollbar::UpdateScrollbarParts), so a thickness
+                    // change lays the box out again before LayoutClean.
+                    if custom_scrollbar_passes < 4 && self.UpdateCustomScrollbarStyles(doc) {
+                        custom_scrollbar_passes += 1;
+                        continue;
+                    }
+                    break;
                 }
                 lifecycle.AdvanceTo(LifecycleState::AfterPerformLayout);
                 lifecycle.AdvanceTo(LifecycleState::LayoutClean);
@@ -509,6 +523,78 @@ impl PageState {
         }
     }
 
+    /// CustomScrollbar::UpdateScrollbarParts' style requests
+    /// (custom_scrollbar.cc:137-288) and PaintLayerScrollableArea::
+    /// UpdateScrollCornerStyle for `doc`: Blink's Layout asks Style for each
+    /// `::-webkit-scrollbar*` part synchronously when a custom scrollbar is
+    /// created, restyled, hovered or pressed; here Layout marks those
+    /// scrollbars pending, Style resolves each part with the scrollbar's live
+    /// facts (StyleEngine::StyleForScrollbarPart) and the styles return to the
+    /// same Scrollbar owner (LayoutMutation::CustomScrollbarStyles). Returns
+    /// whether a scrollbar thickness changed, so the frame needs layout again
+    /// (custom_scrollbar.cc:189-203).
+    fn UpdateCustomScrollbarStyles(&self, doc: &FrameDocument) -> bool {
+        let requests = {
+            let _document_lease = LeaseLayoutDocument(&doc.document);
+            doc.layout.borrow().Query().PendingCustomScrollbarStyleRequests()
+        };
+        if requests.is_empty() {
+            return false;
+        }
+        let mut trace = browser_tracing::span("lifecycle", "Page.UpdateCustomScrollbarStyles");
+        trace.set("requests", requests.len() as f64);
+        let mut needs_layout = false;
+        // The part styles are managed ComputedStyles, as every style the
+        // StyleEngine builds inside its Update heap scope.
+        let mut heap_scope = foundation::LayoutHeapScope::new();
+        for request in requests {
+            let resolved = {
+                let mut style_engine = doc.style.borrow_mut();
+                let mut document = doc.document.borrow_mut();
+                let node = request.style_source_node_id;
+                match request.scrollbar {
+                    // CustomScrollbar::UpdateScrollbarParts' parts, in order.
+                    Some(state) => layout::mutation::CUSTOM_SCROLLBAR_PARTS
+                        .iter()
+                        .map(|&part| {
+                            style_engine
+                                .StyleForScrollbarPart(&mut document, node, part, state)
+                                .map(|style| (part, style))
+                        })
+                        .collect::<Result<Vec<_>, _>>(),
+                    None => style_engine
+                        .StyleForScrollCorner(&mut document, node)
+                        .map(|style| vec![(foundation::scrollbar_part::ScrollbarPart::kNoPart, style)]),
+                }
+            };
+            // A request Style cannot answer keeps the scrollbar's current
+            // parts rather than dropping them as unstyled.
+            let Ok(resolved) = resolved else {
+                trace.set("unresolved", 1.0);
+                continue;
+            };
+            let styles = resolved
+                .iter()
+                .map(|(part, style)| (*part, style.as_ref().map(|style| unsafe { &*style.Get() })))
+                .collect::<Vec<_>>();
+            let invalidation = {
+                let owner = doc.document.borrow();
+                doc.layout.borrow_mut().Apply(
+                    owner.GetDocument(),
+                    LayoutMutation::CustomScrollbarStyles { request, styles: &styles },
+                )
+            };
+            needs_layout |= invalidation.layout;
+            // The part owners keep the styles (Member); `resolved` roots them
+            // until Layout took them.
+            drop(styles);
+            drop(resolved);
+        }
+        heap_scope.DeferCollection();
+        drop(heap_scope);
+        needs_layout
+    }
+
     /// LocalFrameView::EnqueueScrollEvents for the areas layout clamping and
     /// anchoring moved (UpdateScrollOffset with kClamping / kAnchoring).
     fn EnqueueFrameLayoutScrollEvents(&self, doc: &FrameDocument) {
@@ -566,6 +652,14 @@ impl PageState {
         let size_changed = self.UpdateFrameViewSize(frame, doc)?;
         self.UpdateFrameStyle(frame, doc);
         self.UpdateFrameScrollOffsets(frame, doc);
+        // A custom scrollbar hovered, pressed or enabled since the last
+        // layout (CustomScrollbar::SetHoveredPart / SetPressedPart /
+        // SetEnabled -> UpdateScrollbarPart, custom_scrollbar.cc:86-135)
+        // resolves its part styles now; a thickness change makes the
+        // resident result stale, a style change only repaints.
+        if self.UpdateCustomScrollbarStyles(doc) {
+            doc.document.borrow().GetDocument().Lifecycle().ScheduleLayout();
+        }
         let current = !size_changed
             && (self.FrameLayoutCurrent(doc, purpose)
                 || (purpose == LayoutUpdateKind::Paint && self.UpdateAnimatedPaintInputs(frame, doc)));
