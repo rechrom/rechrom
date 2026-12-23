@@ -84,6 +84,59 @@ fn ReadArguments(arguments: &[HostValue]) -> Option<PostMessageArguments> {
 }
 
 impl DOMJavaScriptBindings {
+    /// UniversalGlobalScope::structuredClone (universal_global_scope.cc:74-110).
+    /// Serialization and all transfer checks precede disentangling. Use
+    /// the same receiving Window store and task runner as a posted message.
+    pub(super) fn PrepareStructuredClone(&self, arguments: &[HostValue]) -> HostContinuation {
+        use interaction::script::ScriptInvocation;
+        use webapi_fetch::messaging::{MessagePort, SerializeMessageByMove};
+        use webapi_window::window_global;
+        let store = self.window_store.clone();
+        let arguments = arguments.to_vec();
+        Box::new(move |runtime| {
+            let transfer = match window_global::TransferList(runtime, arguments.get(1)) {
+                Ok(items) => items,
+                Err(error) => return error,
+            };
+            let serialized = {
+                let invocation = store.NavigationInvocation(runtime);
+                SerializeMessageByMove(&invocation, arguments[0].clone(), transfer, &|item| {
+                    store.NativeFromValue::<MessagePort>(item)
+                })
+            };
+            let moved = serialized.and_then(|(value, ports)| {
+                let channels = MessagePort::DisentanglePorts(&ports)?;
+                for port in ports {
+                    store.UpdateMessagePortActivity(&port);
+                }
+                Ok((value, channels))
+            });
+            let (value, channels) = match moved {
+                Ok(result) => result,
+                Err(webapi_bindings::idl::IDLException::DOMException { name, message })
+                    if name == "DataCloneError" =>
+                {
+                    return window_global::DataCloneError(runtime, &message);
+                }
+                Err(error) => return error.IntoHostResult(),
+            };
+            let (entangled, ports) = MessagePort::EntanglePorts(&*store, channels);
+            if let Some(runner) = store.MessagePortTaskRunner() {
+                for port in &entangled {
+                    port.BindTaskRunner(runner.clone());
+                }
+            }
+            let invocation = store.NavigationInvocation(runtime);
+            match invocation.DeserializeWithMessagePorts(&value, &ports) {
+                Ok(value) => Self::value(webapi_fetch::script_value::host(&value)),
+                Err(error) => HostResult {
+                    thrown: Some(webapi_fetch::script_value::host(&error)),
+                    ..Default::default()
+                },
+            }
+        })
+    }
+
     /// DOMWindow::postMessage(message, options) (dom_window.cc:441-459)
     /// and DoPostMessage (dom_window.cc:971-1126) on this Window, run after
     /// the host and document borrows are released (serialization may run

@@ -93,6 +93,9 @@ pub enum ViewportScrollBehavior {
 /// and write the Document state they need through it, typed, instead of
 /// calling the Document's bindings by member name.
 pub trait WindowDocument {
+    /// ExecutionContext::IsSecureContext, including the ancestor check
+    /// in SecurityContext::SetSecurityOrigin (security_context.cc:117-140).
+    fn IsSecureContext(&self) -> bool;
     /// LocalDOMWindow::scrollX / scrollY (local_dom_window.cc): the layout
     /// viewport's scroll offset on one axis, after the style/layout update.
     fn ViewportScrollOffset(&self, axis_x: bool) -> f64;

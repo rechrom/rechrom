@@ -202,6 +202,29 @@ fn phased_wheel_refreshes_cull_projection_during_scroll() {
 }
 
 #[test]
+fn cached_box_decoration_includes_the_edge_outside_the_initial_cull_rect() {
+    test_thread::run(|| {
+        // One DrawingDisplayItem spans both viewports. Its bottom edge is
+        // outside the initial expanded cull rect (cull_rect.cc:507-530).
+        let mut page = fixture(
+            "body{height:10000px}div{box-sizing:border-box;width:180px;height:8000px;\
+             background:lime;border:16px solid red;border-bottom-color:blue}",
+            "<div></div>",
+            true,
+        );
+        let top = pixels(&mut page);
+        assert_eq!(top[8 * 300 + 90].to_ne_bytes(), [255, 0, 0, 255]);
+        check(&mut page, "scrollTo(0,7900)");
+        for _ in 0..3 {
+            page.RunTask().unwrap();
+        }
+        let bottom = pixels(&mut page);
+        assert_eq!(bottom[70 * 300 + 90].to_ne_bytes(), [0, 255, 0, 255]);
+        assert_eq!(bottom[92 * 300 + 90].to_ne_bytes(), [0, 0, 255, 255]);
+    });
+}
+
+#[test]
 fn root_sticky_fixed_and_clipped_pixels_follow_scroll_and_return() {
     test_thread::run(|| {
         let mut page = fixture(
@@ -348,5 +371,88 @@ fn owner_memory_diagnostics_are_read_only_and_do_not_advance_the_frame() {
         );
         assert_eq!(first.dom.arena_nodes, second.dom.arena_nodes);
         assert_eq!(before, pixels(&mut page));
+    });
+}
+
+fn enable_begin_frames(page: &mut Page) {
+    use browser::page::PageHostInput;
+    use foundation::begin_frame::BeginFrameSource;
+    use std::sync::Arc;
+
+    struct Source;
+    impl BeginFrameSource for Source {
+        fn request_begin_frame(&self) {}
+    }
+    page.Apply(PageHostInput::BeginFrameSource(Some(Arc::new(Source))))
+        .unwrap();
+}
+
+#[test]
+fn element_scroll_requests_preserve_behavior_until_the_animation_frame() {
+    test_thread::run(|| {
+        let mut page = fixture(
+            "#box{height:100px;overflow:auto;scroll-behavior:smooth}",
+            "<div id=box><div style='height:1600px'></div></div>",
+            true,
+        );
+        pixels(&mut page);
+        enable_begin_frames(&mut page);
+        check(
+            &mut page,
+            r#"var box = document.getElementById('box');
+               box.scrollTo({top: 200, behavior: 'instant'});
+               if (box.scrollTop !== 200) throw Error('instant');
+               box.scrollBy({top: 500});
+               if (box.scrollTop !== 200) throw Error('CSS smooth');
+               box.scrollTo({top: 300, behavior: 'instant'});
+               box.style.scrollBehavior = 'auto';
+               box.scrollTo({top: 900, behavior: 'smooth'});
+               if (box.scrollTop !== 300) throw Error('explicit smooth');
+               box.scrollBy({top: 50, behavior: 'instant'});
+               if (box.scrollTop !== 350) throw Error('relative instant');"#,
+        );
+    });
+}
+
+#[test]
+fn smooth_scroll_to_the_current_offset_does_not_undo_a_wheel_delta() {
+    test_thread::run(|| {
+        use foundation::begin_frame::BeginFrameArgs;
+        use interaction::input_events::{InputEvent, Offset, WheelEvent, WheelPhase};
+        use std::time::{Duration, Instant};
+
+        let mut page = fixture("body{height:4000px}", "<div></div>", true);
+        pixels(&mut page);
+        enable_begin_frames(&mut page);
+        // ScrollableArea::InitiateScrollAnimation cancels the old curve when
+        // asked to scroll to the current position. It must leave no curve
+        // to write the old position back on the next BeginMainFrame.
+        check(
+            &mut page,
+            "scrollTo({top: 700, behavior: 'smooth'});
+             scrollTo({top: 0, behavior: 'smooth'})",
+        );
+        page.Dispatch(&InputEvent::Wheel(WheelEvent {
+            phase: WheelPhase::kBegan,
+            position: Offset { x: 50.0, y: 50.0 },
+            delta: Offset { x: 0.0, y: 90.0 },
+            ..Default::default()
+        }))
+        .unwrap();
+        check(&mut page, "if (scrollY !== 90) throw Error('wheel ' + scrollY)");
+        let start = Instant::now();
+        for (sequence_number, ms) in [(1, 0), (2, 1200)] {
+            let frame_time = start + Duration::from_millis(ms);
+            let interval = Duration::from_millis(16);
+            page.UpdateRendering(BeginFrameArgs {
+                source_id: 1,
+                sequence_number,
+                frame_time,
+                deadline: frame_time + interval,
+                interval,
+            })
+            .unwrap();
+        }
+        check(&mut page, "if (scrollY !== 90) throw Error('reverted to ' + scrollY)");
     });
 }

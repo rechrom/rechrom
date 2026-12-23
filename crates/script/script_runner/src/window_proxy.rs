@@ -28,6 +28,7 @@ use std::rc::{Rc, Weak};
 /// DOMWindow::parent, top, opener and AnonymousIndexedGetter(index).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RelatedWindow {
+    SelfWindow,
     Parent,
     Top,
     Opener,
@@ -175,7 +176,10 @@ fn Failed(result: &HostResult) -> bool {
 /// Window operation: postMessage, focus, blur, close) and `location-get`,
 /// `location-set`, `location-replace` (the proxy's Location).
 pub struct WindowProxyAccess {
-    pub target: Rc<dyn WindowProxyTarget>,
+    // The frame owns the proxy cache. A script can keep a proxy after
+    // WindowProxy::ClearForClose (window_proxy.cc:64-70), but the native
+    // function behind that proxy must not keep the frame alive.
+    target: Weak<dyn WindowProxyTarget>,
     pub observer: Weak<DocumentEngine>,
 }
 
@@ -186,11 +190,10 @@ impl WindowProxyAccess {
     /// for its own Document instead of `observer`'s (parent, top). None
     /// for every other member.
     fn CrossOriginAttribute(
-        &self,
+        target: &dyn WindowProxyTarget,
         host: &mut dyn JavaScriptHostRuntime,
         observer: &Rc<DocumentEngine>,
         key: &str,
-        same_origin: bool,
     ) -> Option<HostResult> {
         let relation = match key {
             // DOMWindow::closed (dom_window.cc:305-309): a frame with a
@@ -203,16 +206,16 @@ impl WindowProxyAccess {
             }
             "length" => {
                 return Some(HostResult {
-                    value: HostValue::Number(f64::from(self.target.ChildCount())),
+                    value: HostValue::Number(f64::from(target.ChildCount())),
                     ..Default::default()
                 })
             }
             "opener" => RelatedWindow::Opener,
-            "parent" if !same_origin => RelatedWindow::Parent,
-            "top" if !same_origin => RelatedWindow::Top,
+            "parent" => RelatedWindow::Parent,
+            "top" => RelatedWindow::Top,
             key => RelatedWindow::Child(ArrayIndex(key)?),
         };
-        Some(self.target.RelatedWindow(host, observer, relation))
+        Some(target.RelatedWindow(host, observer, relation))
     }
 
     /// Location::setHref / replace (location.cc:157-163, 253-260) on the
@@ -224,7 +227,7 @@ impl WindowProxyAccess {
     /// through its navigation door (the same LocalFrame::Navigate a
     /// same-origin `location.href` set takes).
     fn SetLocation(
-        &self,
+        target: &dyn WindowProxyTarget,
         host: &mut dyn JavaScriptHostRuntime,
         observer: &Rc<DocumentEngine>,
         realm: &JavaScriptRealm,
@@ -246,7 +249,7 @@ impl WindowProxyAccess {
         let Some(url) = completed.ParsedURL().cloned() else {
             return SyntaxError(host, &format!("'{}' is not a valid URL.", completed.AsStr()));
         };
-        if !self.target.CanBeNavigatedBy(observer, url.as_str()) {
+        if !target.CanBeNavigatedBy(observer, url.as_str()) {
             return SecurityError(
                 host,
                 &format!(
@@ -316,8 +319,12 @@ impl JavaScriptNativeFunction for WindowProxyAccess {
         let Some(key) = arguments.get(1).and_then(|value| ArgumentString(host, value)) else {
             return Undefined();
         };
-        let (document, realm) = match self.target.CurrentWindow() {
-            Ok(window) => window,
+        let target = self.target.upgrade();
+        let current = target.as_deref().ok_or("WindowProxy target detached").and_then(|target| {
+            target.CurrentWindow().map(|window| (target, window))
+        });
+        let (target, (document, realm)) = match current {
+            Ok(current) => current,
             // DOMWindow::closed (dom_window.cc:305-309): a WindowProxy whose
             // frame is gone reports closed.
             Err(_) if operation == "get" && key == "closed" => {
@@ -338,14 +345,30 @@ impl JavaScriptNativeFunction for WindowProxyAccess {
         let same_origin = CanAccess(&observer, &document);
         let value = arguments.get(2).cloned().unwrap_or_default();
         match operation.as_str() {
+            // LocalWindowProxy::SetupWindowPrototypeChain
+            // (local_window_proxy.cc:409-433). WindowProxy.[[GetPrototypeOf]]
+            // hides the new realm's prototype on cross-origin navigation.
+            "prototype" if same_origin => WithTargetGlobal(host, &realm, &mut |target, _| {
+                HostResult { value: target.GlobalPrototype(), ..Default::default() }
+            }),
+            "prototype" => HostResult { value: HostValue::Null(Default::default()), ..Default::default() },
             "get" => {
-                if let Some(result) = self.CrossOriginAttribute(host, &observer, &key, same_origin) {
+                if let Some(result) = Self::CrossOriginAttribute(target, host, &observer, &key) {
                     return result;
                 }
                 if same_origin {
-                    return WithTargetGlobal(host, &realm, &mut |target, global| {
-                        target.GetProperty(&global, &key)
+                    // The backing global must not escape through globalThis
+                    // or an alias of window. Return the observer's proxy.
+                    let mut is_global = false;
+                    let result = WithTargetGlobal(host, &realm, &mut |target, global| {
+                        let result = target.GetProperty(&global, &key);
+                        is_global = !Failed(&result) && target.IsSameObject(&result.value, &global);
+                        result
                     });
+                    if is_global {
+                        return target.RelatedWindow(host, &observer, RelatedWindow::SelfWindow);
+                    }
+                    return result;
                 }
                 match key.as_str() {
                     // [CrossOrigin=(Getter,Setter)] location (window.idl):
@@ -365,7 +388,7 @@ impl JavaScriptNativeFunction for WindowProxyAccess {
                 }
                 // [PutForwards=href, CrossOrigin=(Getter,Setter)] location.
                 if key == "location" {
-                    return self.SetLocation(host, &observer, &realm, &value, false);
+                    return Self::SetLocation(target, host, &observer, &realm, &value, false);
                 }
                 SecurityError(host, &CrossOriginAccessMessage(&observer))
             }
@@ -402,9 +425,9 @@ impl JavaScriptNativeFunction for WindowProxyAccess {
                 })
             }
             "location-set" if key == "href" => {
-                self.SetLocation(host, &observer, &realm, &value, false)
+                Self::SetLocation(target, host, &observer, &realm, &value, false)
             }
-            "location-replace" => self.SetLocation(host, &observer, &realm, &value, true),
+            "location-replace" => Self::SetLocation(target, host, &observer, &realm, &value, true),
             "location-get" | "location-set" => {
                 SecurityError(host, &CrossOriginAccessMessage(&observer))
             }
@@ -438,6 +461,7 @@ const WINDOW_PROXY_FACTORY: &str = "(read => {
   });
   let proxy;
   proxy = new Proxy({}, {
+    getPrototypeOf() { return read('prototype', ''); },
     get(_, key) {
       if (key === 'window' || key === 'self' || key === 'frames') return proxy;
       if (typeof key === 'symbol') return undefined;
@@ -464,7 +488,10 @@ pub fn CreateWindowProxy(
     target: Rc<dyn WindowProxyTarget>,
     observer: Weak<DocumentEngine>,
 ) -> HostResult {
-    let native = host.CreateNativeFunction(Rc::new(WindowProxyAccess { target, observer }));
+    let native = host.CreateNativeFunction(Rc::new(WindowProxyAccess {
+        target: Rc::downgrade(&target),
+        observer,
+    }));
     if !native.Succeeded() {
         return native;
     }

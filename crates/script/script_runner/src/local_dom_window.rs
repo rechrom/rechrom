@@ -1068,13 +1068,11 @@ pub(crate) fn CreateMainScriptController(
 /// insertion and attribute steps it requested on the Document's resource
 /// clients (render-blocking processing, ImageLoader updates and connected
 /// subtree discovery, as HTMLImageElement / Node::InsertedInto do).
-/// `queue_image_event` takes the image events discovery produces.
 pub fn ApplyWindowDOMMutation(
     document: &DocumentEngine,
     discovery: &document_resources::ConnectedResourceDiscovery,
     resources: &document_resources::DocumentResourceFetcher,
     mutation: &dom::dom_mutation::DOMMutation,
-    queue_image_event: &mut dyn FnMut(u64),
 ) -> Result<(), dom::error::DOMException> {
     use document::ResourceRequest;
     let effects = document.ApplyDOMMutation(mutation)?;
@@ -1101,9 +1099,7 @@ pub fn ApplyWindowDOMMutation(
                 let node = document.borrow().GetDocument().FindNodeById(request.root_node_id);
                 if let Some(node) = node {
                     discovery
-                        .PrepareSubtree(node, request.prepare_scripts, &mut |id, _| {
-                            queue_image_event(id)
-                        })
+                        .PrepareSubtree(node, request.prepare_scripts)
                         .unwrap_or_else(|error| std::panic::panic_any(error));
                 }
             }

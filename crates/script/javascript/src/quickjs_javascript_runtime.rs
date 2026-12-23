@@ -2830,7 +2830,14 @@ impl CloneHostHooks for RealmCloneHooks<'_> {
             return Err(unable());
         };
         let bytes = ctx.new_typed_array_copy("Uint8Array", body)?;
-        let value = ctx.call(read, Value::Undefined, &[Value::number(tag as f64), bytes])?;
+        // Bootstrap delegates need the same DeserializeOptions::message_ports
+        // as native delegates. These are the already entangled JS wrappers.
+        let ports = if self.message_ports.is_empty() {
+            Value::Undefined
+        } else {
+            to_js(ctx, &state, &HostValue::Array(self.message_ports.to_vec()))?
+        };
+        let value = ctx.call(read, Value::Undefined, &[Value::number(tag as f64), bytes, ports])?;
         if matches!(value, Value::Object(_)) {
             Ok(value)
         } else {
@@ -3335,10 +3342,24 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
             self.state.borrow().global.clone(),
         ))
     }
+    fn GlobalPrototype(&mut self) -> HostValue {
+        let global = self.state.borrow().global.clone();
+        match self.context.clone_prototype_chain(&global, 1).pop() {
+            Some(value) => HostValue::JavaScriptValue(JavaScriptValue::new_traced(value)),
+            None => HostValue::Null(Default::default()),
+        }
+    }
+    // CallbackInvokeHelper::CallInternal (callback_invoke_helper.cc:107-127)
+    // enters the relevant ScriptState. WithRealm supplies its Context, but
+    // a nested EnterHostObjectNamespace can select the replacement Document
+    // in that same Context. Resolve bare ids and root the graph in that
+    // scope for the whole conversion. Explicit wrapper owners still win in
+    // to_js_value. The realm global and checkpoint hooks stay on self.state.
     fn IsSameObject(&mut self, left: &HostValue, right: &HostValue) -> bool {
+        let state = &host_namespaces::Active(self.state);
         match (
-            to_js_value(self.context, self.state, left),
-            to_js_value(self.context, self.state, right),
+            to_js_value(self.context, state, left),
+            to_js_value(self.context, state, right),
         ) {
             (Ok(Value::Object(left)), Ok(Value::Object(right))) => left == right,
             _ => false,
@@ -3453,9 +3474,10 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
         }
     }
     fn GetProperty(&mut self, value: &HostValue, property: &str) -> HostResult {
+        let state = &host_namespaces::Active(self.state);
         let result: Result<Value, Value> = (|| {
-            let _roots = SynchronizeHostGraph(self.context, self.state)?;
-            let value = to_js_value(self.context, self.state, value)?;
+            let _roots = SynchronizeHostGraph(self.context, state)?;
+            let value = to_js_value(self.context, state, value)?;
             let key = PropKey::Str(self.context.intern(property));
             self.context.get_property(&value, &key)
         })();
@@ -3478,10 +3500,11 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
         property: &str,
         assigned: &HostValue,
     ) -> HostResult {
+        let state = &host_namespaces::Active(self.state);
         let result = (|| {
-            let _roots = SynchronizeHostGraph(self.context, self.state)?;
-            let value = to_js_value(self.context, self.state, value)?;
-            let assigned = to_js_value(self.context, self.state, assigned)?;
+            let _roots = SynchronizeHostGraph(self.context, state)?;
+            let value = to_js_value(self.context, state, value)?;
+            let assigned = to_js_value(self.context, state, assigned)?;
             let key = Value::Str(self.context.intern(property));
             let reflect_set = self.state.borrow().reflect_set.clone();
             self.context
@@ -3539,9 +3562,10 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
         name: &HostValue,
         message: &HostValue,
     ) -> HostResult {
+        let state = &host_namespaces::Active(self.state);
         let result: Result<Value, Value> = (|| {
-            let _roots = SynchronizeHostGraph(self.context, self.state)?;
-            let object = to_js_value(self.context, self.state, value)?;
+            let _roots = SynchronizeHostGraph(self.context, state)?;
+            let object = to_js_value(self.context, state, value)?;
             let object = object
                 .as_object()
                 .ok_or_else(|| {
@@ -3549,13 +3573,13 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
                         .type_error("exception wrapper must be an object")
                 })?
                 .clone();
-            let message = to_js_value(self.context, self.state, message)?;
+            let message = to_js_value(self.context, state, message)?;
             let error = self.context.make_error_value(message)?;
             let error_object = error
                 .as_object()
                 .expect("intrinsic Error returns an object")
                 .clone();
-            let name = to_js_value(self.context, self.state, name)?;
+            let name = to_js_value(self.context, state, name)?;
             self.context
                 .define_data_value(&error_object, "name", name, PropFlags::C_W)?;
             let key = PropKey::Str(self.context.intern("stack"));
@@ -3595,11 +3619,12 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
         self.context.IncumbentIdentity()
     }
     fn IsUndefined(&mut self, value: &HostValue) -> bool {
-        to_js_value(self.context, self.state, value).is_ok_and(|v| matches!(v, Value::Undefined))
+        to_js(self.context, self.state, value).is_ok_and(|v| matches!(v, Value::Undefined))
     }
     fn CreateNativeFunction(&mut self, callback: Rc<dyn JavaScriptNativeFunction>) -> HostResult {
+        let state = &host_namespaces::Active(self.state);
         let captures = callback.CapturedValues();
-        let _roots = match SynchronizeHostGraph(self.context, self.state) {
+        let _roots = match SynchronizeHostGraph(self.context, state) {
             Ok(roots) => roots,
             Err(value) => {
                 return HostResult {
@@ -3612,7 +3637,7 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
         };
         let data = match captures
             .iter()
-            .map(|v| to_js_value(self.context, self.state, v))
+            .map(|v| to_js_value(self.context, state, v))
             .collect::<JsResult<Vec<_>>>()
         {
             Ok(data) => data,
@@ -3645,13 +3670,14 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
         receiver: &HostValue,
         arguments: &[HostValue],
     ) -> HostResult {
+        let state = &host_namespaces::Active(self.state);
         let answer = (|| {
-            let _roots = SynchronizeHostGraph(self.context, self.state)?;
-            let function = to_js_value(self.context, self.state, function)?;
-            let receiver = to_js_value(self.context, self.state, receiver)?;
+            let _roots = SynchronizeHostGraph(self.context, state)?;
+            let function = to_js_value(self.context, state, function)?;
+            let receiver = to_js_value(self.context, state, receiver)?;
             let arguments = arguments
                 .iter()
-                .map(|v| to_js_value(self.context, self.state, v))
+                .map(|v| to_js_value(self.context, state, v))
                 .collect::<JsResult<Vec<_>>>()?;
             self.context.call(function, receiver, &arguments)
         })();
@@ -3690,7 +3716,7 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
         })
     }
     fn PromiseResolve(&mut self, value: &HostValue) -> HostResult {
-        let value = to_js_value(self.context, self.state, value)
+        let value = to_js(self.context, self.state, value)
             .and_then(|v| self.context.promise_resolve(&v));
         match value {
             Ok(value) => HostResult {
@@ -3709,16 +3735,17 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
         fulfilled: &JavaScriptFunction,
         rejected: &JavaScriptFunction,
     ) -> HostResult {
+        let state = &host_namespaces::Active(self.state);
         let answer = (|| {
-            let promise = to_js_value(self.context, self.state, promise)?;
+            let promise = to_js_value(self.context, state, promise)?;
             let fulfilled = to_js_value(
                 self.context,
-                self.state,
+                state,
                 &HostValue::JavaScriptFunction(fulfilled.clone()),
             )?;
             let rejected = to_js_value(
                 self.context,
-                self.state,
+                state,
                 &HostValue::JavaScriptFunction(rejected.clone()),
             )?;
             self.context
@@ -3733,7 +3760,7 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
         }
     }
     fn MarkPromiseHandled(&mut self, promise: &HostValue) -> HostResult {
-        let answer = to_js_value(self.context, self.state, promise)
+        let answer = to_js(self.context, self.state, promise)
             .and_then(|promise| self.context.mark_promise_handled(&promise));
         match answer {
             Ok(()) => HostResult::default(),
@@ -3745,7 +3772,7 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
     }
 
     fn ExceptionMessage(&mut self, value: &HostValue) -> JavaScriptExceptionMessage {
-        let value = to_js_value(self.context, self.state, value).expect("same VM exception");
+        let value = to_js(self.context, self.state, value).expect("same VM exception");
         let location = self
             .context
             .error_creation_location(&value)
@@ -3789,13 +3816,14 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
     }
 
     fn CreateHostFunction(&mut self, binding: &HostFunctionBinding) -> HostResult {
+        let state = &host_namespaces::Active(self.state);
         let created = (|| -> JsResult<JsObject> {
-            let _roots = SynchronizeHostGraph(self.context, self.state)?;
+            let _roots = SynchronizeHostGraph(self.context, state)?;
             let mut data = binding
                 .data
                 .iter()
                 .map(|value| {
-                    let value = to_js_value(self.context, self.state, value)?;
+                    let value = to_js_value(self.context, state, value)?;
                     self.context.validate_value(&value)?;
                     Ok(value)
                 })
@@ -3806,7 +3834,7 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
                     0,
                     to_js_value(
                         self.context,
-                        self.state,
+                        state,
                         &HostValue::Object(HostObjectRef {
                             id: binding.callback.receiver,
                         }),
@@ -3815,7 +3843,7 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
             }
             Ok(self.context.new_host_function(
                 Rc::new(HostFunction {
-                    state: self.state.clone(),
+                    state: state.clone(),
                     action: Action::Callback(
                         binding.callback.clone(),
                         capture_receiver,
@@ -3839,9 +3867,10 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
         }
     }
     fn CreateNamedPropertiesObject(&mut self, binding: &HostNamedPropertiesBinding) -> HostResult {
+        let state = &host_namespaces::Active(self.state);
         let created = (|| -> JsResult<JsObject> {
-            let _roots = SynchronizeHostGraph(self.context, self.state)?;
-            let holder = to_js_value(self.context, self.state, &binding.holder)?;
+            let _roots = SynchronizeHostGraph(self.context, state)?;
+            let holder = to_js_value(self.context, state, &binding.holder)?;
             // The realm's global object is the holder of its named
             // properties object (Web IDL 3.7.4; Blink's WindowProperties,
             // whose interceptor answers for the Window): its host calls go
@@ -3864,7 +3893,7 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
                     .context
                     .type_error("Named properties holder must be a platform object"));
             };
-            let prototype = match to_js_value(self.context, self.state, &binding.prototype)? {
+            let prototype = match to_js_value(self.context, state, &binding.prototype)? {
                 Value::Object(prototype) => Some(prototype),
                 Value::Null => None,
                 _ => {
@@ -3943,23 +3972,25 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
         arguments: &[HostValue],
         new_target: &HostValue,
     ) -> HostResult {
+        let state = &host_namespaces::Active(self.state);
         let result = (|| {
-            let _roots = SynchronizeHostGraph(self.context, self.state)?;
-            let constructor = to_js_value(self.context, self.state, constructor)?;
-            let new_target = to_js_value(self.context, self.state, new_target)?;
+            let _roots = SynchronizeHostGraph(self.context, state)?;
+            let constructor = to_js_value(self.context, state, constructor)?;
+            let new_target = to_js_value(self.context, state, new_target)?;
             let arguments = arguments
                 .iter()
-                .map(|value| to_js_value(self.context, self.state, value))
+                .map(|value| to_js_value(self.context, state, value))
                 .collect::<JsResult<Vec<_>>>()?;
             self.context.construct(&constructor, &new_target, &arguments)
         })();
         script_result(result)
     }
     fn GetPropertyWithKey(&mut self, value: &HostValue, key: &HostValue) -> HostResult {
+        let state = &host_namespaces::Active(self.state);
         let result = (|| {
-            let _roots = SynchronizeHostGraph(self.context, self.state)?;
-            let value = to_js_value(self.context, self.state, value)?;
-            let key = to_js_value(self.context, self.state, key)?;
+            let _roots = SynchronizeHostGraph(self.context, state)?;
+            let value = to_js_value(self.context, state, value)?;
+            let key = to_js_value(self.context, state, key)?;
             let key = self.context.to_property_key(&key)?;
             self.context.get_property(&value, &key)
         })();
@@ -3977,10 +4008,11 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
     // (bindings/core/v8/script_iterator.cc:182-240 Next: `value` is read
     // before `done`; the iterator is not closed on a conversion failure).
     fn IterateSequence(&mut self, value: &HostValue, method: &HostValue) -> HostResult {
+        let state = &host_namespaces::Active(self.state);
         let result = (|| {
-            let _roots = SynchronizeHostGraph(self.context, self.state)?;
-            let value = to_js_value(self.context, self.state, value)?;
-            let method = to_js_value(self.context, self.state, method)?;
+            let _roots = SynchronizeHostGraph(self.context, state)?;
+            let value = to_js_value(self.context, state, value)?;
+            let method = to_js_value(self.context, state, method)?;
             let iterator = self.context.call(method, value, &[])?;
             if !iterator.is_object() {
                 return Err(self.context.type_error("Iterator result is not an object"));
@@ -4002,7 +4034,16 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
                 if done.to_boolean() {
                     break;
                 }
-                items.push(HostValue::JavaScriptValue(JavaScriptValue::new_traced(item)));
+                // Keep a native item's identity and its JS root together
+                // while later iterator steps can reenter the host or GC.
+                // Like binding_arguments, do not turn ArrayBuffers into bytes.
+                let wrapper = item.as_object().and_then(|object| {
+                    host_namespaces::WrapperOrigin(state, object)
+                });
+                items.push(match wrapper {
+                    Some((origin, id)) => native_wrapper_argument(origin, id, &item),
+                    None => HostValue::JavaScriptValue(JavaScriptValue::new_traced(item)),
+                });
             }
             Ok(items)
         })();
@@ -4020,9 +4061,10 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
         }
     }
     fn OwnEnumerablePropertyNames(&mut self, value: &HostValue) -> HostResult {
+        let state = &host_namespaces::Active(self.state);
         let result: JsResult<Vec<HostValue>> = (|| {
-            let _roots = SynchronizeHostGraph(self.context, self.state)?;
-            let value = to_js_value(self.context, self.state, value)?;
+            let _roots = SynchronizeHostGraph(self.context, state)?;
+            let value = to_js_value(self.context, state, value)?;
             let keys = self.context.own_enumerable_keys(&value)?;
             let length_key = PropKey::Str(self.context.intern("length"));
             let length = self.context.get_property(&keys, &length_key)?;
@@ -4052,9 +4094,10 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
         }
     }
     fn CreateFrozenArray(&mut self, values: &[HostValue]) -> HostResult {
+        let state = &host_namespaces::Active(self.state);
         let result = (|| {
-            let _roots = SynchronizeHostGraph(self.context, self.state)?;
-            let array = to_js_value(self.context, self.state, &HostValue::Array(values.to_vec()))?;
+            let _roots = SynchronizeHostGraph(self.context, state)?;
+            let array = to_js_value(self.context, state, &HostValue::Array(values.to_vec()))?;
             let object = array.as_object().cloned().expect("array value");
             self.context.freeze(&object)?;
             Ok(array)
@@ -4062,10 +4105,11 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
         script_result(result)
     }
     fn SetPrototype(&mut self, value: &HostValue, prototype: &HostValue) -> HostResult {
+        let state = &host_namespaces::Active(self.state);
         let result = (|| {
-            let _roots = SynchronizeHostGraph(self.context, self.state)?;
-            let object = to_js_value(self.context, self.state, value)?;
-            let prototype = to_js_value(self.context, self.state, prototype)?;
+            let _roots = SynchronizeHostGraph(self.context, state)?;
+            let object = to_js_value(self.context, state, value)?;
+            let prototype = to_js_value(self.context, state, prototype)?;
             let Some(object) = object.as_object().cloned() else {
                 return Err(self.context.type_error("Object.setPrototypeOf called on non-object"));
             };
@@ -4126,10 +4170,11 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
         receiver: &HostValue,
         args: &[HostValue],
     ) -> JavaScriptResult {
-        call(self.context, self.state, callback, receiver, args)
+        call(self.context, &host_namespaces::Active(self.state), callback, receiver, args)
     }
     fn ToString(&mut self, value: &HostValue) -> HostResult {
-        let _host_roots = match SynchronizeHostGraph(self.context, self.state) {
+        let state = &host_namespaces::Active(self.state);
+        let _host_roots = match SynchronizeHostGraph(self.context, state) {
             Ok(roots) => roots,
             Err(error) => {
                 return HostResult {
@@ -4140,7 +4185,7 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
                 };
             }
         };
-        let converted = to_js_value(self.context, self.state, value)
+        let converted = to_js_value(self.context, state, value)
             .and_then(|value| self.context.to_js_string(&value));
         match converted {
             Ok(text) => HostResult {
@@ -4162,7 +4207,8 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
         }
     }
     fn ToInt32(&mut self, value: &HostValue) -> HostResult {
-        let _host_roots = match SynchronizeHostGraph(self.context, self.state) {
+        let state = &host_namespaces::Active(self.state);
+        let _host_roots = match SynchronizeHostGraph(self.context, state) {
             Ok(roots) => roots,
             Err(error) => {
                 return HostResult {
@@ -4173,7 +4219,7 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
                 };
             }
         };
-        match to_js_value(self.context, self.state, value)
+        match to_js_value(self.context, state, value)
             .and_then(|value| self.context.to_int32(&value))
         {
             Ok(value) => HostResult {
@@ -4189,7 +4235,8 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
         }
     }
     fn ToNumber(&mut self, value: &HostValue) -> HostResult {
-        let _host_roots = match SynchronizeHostGraph(self.context, self.state) {
+        let state = &host_namespaces::Active(self.state);
+        let _host_roots = match SynchronizeHostGraph(self.context, state) {
             Ok(roots) => roots,
             Err(error) => {
                 return HostResult {
@@ -4200,7 +4247,7 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
                 };
             }
         };
-        match to_js_value(self.context, self.state, value)
+        match to_js_value(self.context, state, value)
             .and_then(|value| self.context.to_number(&value))
         {
             Ok(value) => HostResult {
@@ -4219,30 +4266,30 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
         &mut self,
         value: &HostValue,
     ) -> Result<crate::SerializedScriptValue, crate::JavaScriptSerializationError> {
-        serialize_for_storage(self.context, self.state, value)
+        serialize_for_storage(self.context, &host_namespaces::Active(self.state), value)
     }
     fn SerializeWithTransfer(
         &mut self,
         value: &HostValue,
         buffers: &[HostValue],
     ) -> Result<crate::SerializedScriptValue, crate::JavaScriptSerializationError> {
-        serialize_with_transfer(self.context, self.state, value, buffers)
+        serialize_with_transfer(self.context, &host_namespaces::Active(self.state), value, buffers)
     }
     fn Deserialize(
         &mut self,
         value: &crate::SerializedScriptValue,
     ) -> Result<HostValue, crate::JavaScriptSerializationError> {
-        deserialize_storage(self.context, self.state, value, &[])
+        deserialize_storage(self.context, &host_namespaces::Active(self.state), value, &[])
     }
     fn DeserializeWithMessagePorts(
         &mut self,
         value: &crate::SerializedScriptValue,
         message_ports: &[HostValue],
     ) -> Result<HostValue, crate::JavaScriptSerializationError> {
-        deserialize_storage(self.context, self.state, value, message_ports)
+        deserialize_storage(self.context, &host_namespaces::Active(self.state), value, message_ports)
     }
     fn Clone(&mut self, value: &HostValue) -> HostResult {
-        clone_value(self.context, self.state, value)
+        clone_value(self.context, &host_namespaces::Active(self.state), value)
     }
     fn EnqueueMicrotask(&mut self, callback: &JavaScriptFunction) -> HostResult {
         enqueue(self.context, callback)

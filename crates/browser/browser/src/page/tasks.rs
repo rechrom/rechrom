@@ -146,13 +146,7 @@ impl Page {
                 .state
                 .MainFrame()
                 .CurrentDocument()
-                .and_then(|main| main.Resources())
-                .is_some_and(|resources| {
-                resources.HasPendingStyleSheets()
-                    || resources.HasPendingImages()
-                    || resources.HasPendingFonts()
-                    || resources.HasPendingRawResources()
-            });
+                .is_some_and(|main| main.HasPendingResources());
             if !was_loading && pending_resources {
                 // Resource completion is an ordinary Page task. Keep the
                 // same one-completion admission used while the document is

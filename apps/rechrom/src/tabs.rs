@@ -26,6 +26,7 @@ pub struct Tab<P> {
     /// Immutable host policy of the latest admitted renderer navigation.
     pub navigation_host: Option<browser::page::NavigationHostMetadata>,
     pub location: String,
+    pub omnibox: crate::chrome::omnibox::OmniboxState,
     pub title: String,
     pub loading: bool,
     pub history: Vec<Arc<HistoryItemSnapshot>>,
@@ -325,6 +326,7 @@ impl<P> Tab<P> {
             name: String::new(),
             navigation_host: None,
             location: "about:home".into(),
+            omnibox: Default::default(),
             title: "New tab".into(),
             loading: false,
             history: Vec::new(),
@@ -389,11 +391,14 @@ impl<P> Tabs<P> {
         if self.background.is_empty() {
             return false;
         }
+        // TabStripModel::GetNextExpandedActiveTab (tab_strip_model.cc:
+        // 3485-3517). In our flat strip, take the first tab to the right,
+        // then the last to the left. IDs follow strip order, with gaps.
         if let Some(index) = self
             .background
             .iter()
             .enumerate()
-            .min_by_key(|(_, tab)| (tab.id.abs_diff(id), tab.id))
+            .min_by_key(|(_, tab)| (tab.id < id, tab.id.abs_diff(id)))
             .map(|(i, _)| i)
         {
             self.active = self.background.remove(index);
@@ -414,6 +419,20 @@ impl<P> Tabs<P> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn closing_selects_the_right_neighbor_even_across_a_gap() {
+        let mut tabs = Tabs::<()>::new();
+        let second = tabs.add();
+        let third = tabs.add_background();
+        let fourth = tabs.add_background();
+        assert!(!tabs.close(third));
+        assert_eq!(tabs.active.id, second);
+        assert!(tabs.close(second));
+        assert_eq!(tabs.active.id, fourth);
+        assert!(tabs.close(fourth));
+        assert_eq!(tabs.active.id, 1);
+    }
+
     #[test]
     fn child_commits_keep_distinct_joint_entries_with_one_root_frame_item() {
         let frame = |url: &str| {

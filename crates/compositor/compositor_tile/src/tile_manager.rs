@@ -2197,12 +2197,15 @@ impl TaskImpl<RasterCompletion> for RasterTaskImpl {
         // Rust Arc makes source DCHECK(raster_source_.get()) structural.
         let mut buffer = self.raster_buffer_.lock().unwrap();
         debug_assert!(buffer.is_some());
-        let _raster_task = self.diagnostics_.ScopedRasterTask(
+        let mut raster_task = self.diagnostics_.ScopedRasterTask(
             self.tile_tracing_id_,
             self.tile_resolution_,
             self.source_frame_number_,
             self.layer_id_,
         );
+        raster_task.set("content_x", self.content_rect_.x() as f64);
+        raster_task.set("content_y", self.content_rect_.y() as f64);
+        raster_task.set("content_id", self.new_content_id_ as f64);
         let mut image_provider = self.image_provider_.lock().unwrap();
         let settings = RasterPlaybackSettingsView {
             values: &self.playback_settings_,

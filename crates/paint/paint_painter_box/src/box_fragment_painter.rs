@@ -639,9 +639,12 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
         FragmentPixelSnappedOffset(self.node, self.fragment_data, offset)
     }
 
-    /// IsVisible against this object's cull rect (FragmentSelfCullRect).
+    // box_fragment_painter.cc:2016-2021,2121-2132, drawing_recorder.cc:28-50.
+    // Cull before recording a drawing. Once open, it must describe the
+    // entire item, even when only part of it intersects today's cull rect.
     fn IsVisible(&self, rect: &PaintRect) -> bool {
-        IsVisibleInCullRect(FragmentSelfCullRect(self.node, self.fragment_data), rect)
+        self.context.borrow().InDrawingRecorder()
+            || IsVisibleInCullRect(FragmentSelfCullRect(self.node, self.fragment_data), rect)
     }
 
     // Source: box_painter.cc:18-35 and box_fragment_painter.cc:3032-3048.

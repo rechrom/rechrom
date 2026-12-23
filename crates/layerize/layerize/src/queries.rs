@@ -25,6 +25,17 @@ impl<'a> LayerizeQuery<'a> {
         self.engine.HasResidentPaintArtifact()
     }
 
+    /// PaintLayerScrollableArea::ShouldScrollOnMainThread
+    /// (paint_layer_scrollable_area.cc:2750-2774). Read the scroll node PAC
+    /// installed for this element, including non-composited repaint reasons.
+    pub fn ShouldScrollOnMainThread(&self, element: crate::commit::input_types::ElementId) -> bool {
+        use crate::cc::layers::layer::MainLayerHostRead;
+        !self.HasResidentPaintArtifact()
+            || self.engine.Main().property_trees().scroll_tree()
+                .FindNodeFromElementId(element)
+                .is_none_or(|node| !node.main_thread_repaint_reasons.empty())
+    }
+
     /// PaintChunksToCcLayer::Convert over a whole artifact
     /// (third_party/blink/renderer/platform/graphics/compositing/
     /// paint_chunks_to_cc_layer.cc:1240-1247), the document-thread drag-image and

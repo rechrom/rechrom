@@ -330,6 +330,24 @@ impl LayerizeEngine {
         }
     }
 
+    pub(crate) fn ApplySourceScrollAnimation(
+        &mut self,
+        mutation: scroll_animation::compositor_mutation::ScrollAnimationMutation,
+    ) {
+        let animations = self.MutatorHost();
+        let interrupted = animations.ApplySourceScrollAnimation(mutation);
+        let needs_commit = animations.TakeNeedsCommit();
+        // ScrollAnimatorCompositorCoordinator::RemoveAnimation: a replacement
+        // offset must not inherit an interrupted impl animation's delta.
+        if let (Some(element), Some(pac)) = (interrupted, self.pac.as_ref()) {
+            let mut context = LayerContext::new(self.main.GetMut(&self.endpoint), &**self.paint.CcServices());
+            pac.DropCompositorScrollDeltaNextCommit(element, &mut context);
+        }
+        if needs_commit {
+            self.SetNeedsCommitFromMutatorHost();
+        }
+    }
+
     /// Source: cc/trees/layer_tree_host.cc:1254-1266
     /// (LayerTreeHost::ApplyMutatorEvents -> AnimationHost::
     /// SetAnimationEvents), called by ProxyMain::BeginMainFrame

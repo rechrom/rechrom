@@ -406,6 +406,40 @@ impl Page {
         let document = self.state.MainFrame().CurrentDocument()?.document.Handle();
         self.Interaction().Query().TextInputState(&document)
     }
+    /// TextControlElement's selectionStart/End/Direction for a Page-backed
+    /// text field. Keep direction and UTF-16 offsets when a view is reused.
+    pub fn TextControlSelection(
+        &self,
+        id: u64,
+    ) -> Option<interaction::queries::TextControlSelectionSnapshot> {
+        let document = self.state.MainFrame().CurrentDocument()?.document.Handle();
+        self.Interaction()
+            .Query()
+            .TextControlSelectionSnapshot(&document, id)
+    }
+    /// Use the same TextControlElement::setSelectionRangeForBinding path as
+    /// script (text_control_element.cc:485-496), including FrameSelection.
+    pub fn SetTextControlSelection(
+        &mut self,
+        id: u64,
+        selection: interaction::queries::TextControlSelectionSnapshot,
+    ) -> io::Result<()> {
+        let Some(main) = self.state.MainFrame().CurrentDocument() else {
+            return Ok(());
+        };
+        let document = main.document.Handle();
+        if self.Interaction().SetTextControlSelectionRange(
+            &document,
+            id,
+            selection.start,
+            selection.end,
+            selection.backward,
+        ) {
+            self.UpdateFramesAppearance(true);
+            self.UpdateFrameIfNeeded()?;
+        }
+        Ok(())
+    }
     pub fn Cursor(&self) -> Cursor {
         self.state.interaction_engine.HitTesting().CurrentCursor()
     }

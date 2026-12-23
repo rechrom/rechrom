@@ -34,7 +34,9 @@ use interaction_scrolling::core::input::event_handler::EventHandlerMouseScrollSt
 use interaction_scrolling::core::input::scroll_manager::{
     ScrollAutoscrollController, ScrollKeyboardEventManager, ScrollNodeRef,
 };
-use interaction_scrolling::core::scroll::programmatic_scroll_animator::ProgrammaticScrollAnimatorRegistry;
+use interaction_scrolling::core::scroll::programmatic_scroll_animator::{
+    ProgrammaticScrollAnimatorRegistry, ScrollAnimationCompletion,
+};
 use interaction_scrolling::core::scroll::scroll_animator::UserScrollAnimatorRegistry;
 use std::rc::Weak;
 
@@ -231,6 +233,24 @@ impl ScrollingUnit {
         frame: InteractionFrameId,
     ) -> Option<Rc<UserScrollAnimatorRegistry>> {
         self.FrameScroll(frame).map(|owners| owners.Animators().clone())
+    }
+
+    /// LocalFrameView::UpdateCompositorScrollAnimations, after PaintClean.
+    pub fn UpdateCompositorScrollAnimations(&self) {
+        let frames: Vec<_> = self.frames.borrow().values().cloned().collect();
+        for frame in frames {
+            frame.animators.UpdateCompositorAnimations();
+        }
+    }
+
+    pub fn NotifyScrollAnimationFinished(&self, completion: ScrollAnimationCompletion) {
+        // The delegate may detach its frame during the completion callback.
+        let frames: Vec<_> = self.frames.borrow().values().cloned().collect();
+        for frame in frames {
+            if frame.animators.NotifyCompositorAnimation(completion) {
+                break;
+            }
+        }
     }
 
     /// LocalFrameView::UpdateAnimations for every attached frame:

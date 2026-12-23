@@ -52,17 +52,14 @@ impl ConnectedResourceDiscovery {
         node: usize,
         scripts: bool,
         image_request: bool,
-        dispatch_image: &mut dyn FnMut(u64, bool),
     ) -> io::Result<ConnectedResourceEffects> {
         self.ProcessRenderBlockingMutations();
         {
             let owner = self.document.borrow();
             let tree = owner.GetDocument();
-            let mut root = node;
-            while let Some(parent) = tree.Node(root).Parent() {
-                root = parent;
-            }
-            if tree.Node(root).Type() != DOMNodeType::kDocument {
+            // HTMLStyleElement::InsertedInto (html_style_element.cc:71-81)
+            // tests isConnected, including the ShadowRoot -> host edge.
+            if !tree.IsConnectedToDocument(node) {
                 return Ok(ConnectedResourceEffects::default());
             }
         }
@@ -70,34 +67,18 @@ impl ConnectedResourceDiscovery {
         let resources = self.resources.borrow().clone();
         let mut style_sheet_changed = false;
         if let Some(resources) = &resources {
-            if image_request {
+            // HTMLImageElement::ParseAttribute / SelectSourceURL
+            // (html_image_element.cc:339-342,1076-1081). Fragment parsing
+            // supplies initial attributes together at subtree connection.
+            // Even a cache hit must attach the content to this element's
+            // loader (image_loader.cc:662-669). The loader owns the event.
+            if image_request && self.document.borrow().GetDocument().Node(node).IsHTMLElement("img") {
                 resources.UpdateResponsiveImageSelection(node);
-            }
-            let image = {
-                let owner = self.document.borrow();
-                let tree = owner.GetDocument();
-                let current = tree.Node(node);
-                if image_request && current.IsHTMLElement("img") {
-                    tree.CurrentImageSource(node).map(|source| {
-                        (
-                            current.Id(),
-                            source.to_owned(),
-                            tree.ImageResourceFor(source).is_some(),
-                            !current
-                                .FindAttribute("loading")
-                                .is_some_and(|loading| loading.value.eq_ignore_ascii_case("lazy")),
-                        )
-                    })
-                } else {
-                    None
-                }
-            };
-            if let Some((id, source, cached, blocks_load)) = image {
-                if cached {
-                    dispatch_image(id, true);
-                } else {
-                    resources.QueueImageWithLoadBlocking(&source, None, blocks_load)?;
-                }
+                resources.UpdateHTMLImageLoader(
+                    node,
+                    dom::persistent_document::ImageLoaderUpdate::Normal,
+                    false,
+                )?;
             }
 
             let style = {
@@ -154,9 +135,8 @@ impl ConnectedResourceDiscovery {
         &self,
         node: usize,
         scripts: bool,
-        dispatch_image: &mut dyn FnMut(u64, bool),
     ) -> io::Result<ConnectedResourceEffects> {
-        let mut effects = self.PrepareNode(node, scripts, true, dispatch_image)?;
+        let mut effects = self.PrepareNode(node, scripts, true)?;
         if !effects.connected {
             return Ok(effects);
         }
@@ -168,7 +148,7 @@ impl ConnectedResourceDiscovery {
             .Children()
             .to_vec();
         for child in children {
-            let child_effects = self.PrepareSubtree(child, scripts, dispatch_image)?;
+            let child_effects = self.PrepareSubtree(child, scripts)?;
             effects.style_sheet_changed |= child_effects.style_sheet_changed;
         }
         Ok(effects)

@@ -448,19 +448,6 @@ fn ToPhysical(
     }
 }
 
-// cpp: paint/table_painters.cc:280-283
-fn Intersects(a: &PaintRect, b: &PaintRect) -> bool {
-    a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
-}
-
-// cpp: paint/table_painters.cc:285-290
-fn IsVisible(node: PaintObject<'_, '_>, rect: &PaintRect) -> bool {
-    let Some(cull_rect) = node.cull_rect() else {
-        return true;
-    };
-    Intersects(rect, &cull_rect)
-}
-
 // cpp: paint/table_painters.cc:292-309
 fn FindImage<'a>(node: PaintObject<'a, '_>, id: u64) -> Option<&'a PaintImage> {
     let resources = node.DocumentResources()?;
@@ -550,9 +537,7 @@ fn PaintColumnStyle(
     } else {
         &[]
     };
-    if (background_color.alpha <= 0.0 && background_images.is_empty())
-        || !IsVisible(table_node, cell_clip)
-    {
+    if background_color.alpha <= 0.0 && background_images.is_empty() {
         return;
     }
     let table_zoom = f64::from(table_node.Style().EffectiveZoom());
@@ -822,8 +807,8 @@ fn DrawEdge(
     rect: PaintRect,
 ) {
     let border_color = ColorValue(edge.BorderColor());
-    if rect.width <= 0.0 || rect.height <= 0.0 || border_color.alpha <= 0.0 || !IsVisible(node, &rect)
-    {
+    // All edges belong to one cached table drawing (table_painters.cc:529-534).
+    if rect.width <= 0.0 || rect.height <= 0.0 || border_color.alpha <= 0.0 {
         return;
     }
     let fragment = node

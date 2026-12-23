@@ -78,6 +78,12 @@ impl CurrentWindowDocument {
 }
 
 impl webapi_window::doors::WindowDocument for CurrentWindowDocument {
+    fn IsSecureContext(&self) -> bool {
+        let bindings = self.bindings.borrow();
+        let owner = bindings.document.borrow();
+        owner.GetDocument().SecurityContext().IsSecureContext()
+    }
+
     fn ViewportScrollOffset(&self, axis_x: bool) -> f64 {
         self.bindings.borrow_mut().ViewportScrollOffset(axis_x)
     }

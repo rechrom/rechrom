@@ -1116,6 +1116,9 @@ pub trait JavaScriptHostRuntime {
         run: &mut dyn FnMut(&mut dyn JavaScriptHostRuntime),
     ) -> Result<(), JavaScriptException>;
     fn GlobalObject(&mut self) -> HostValue;
+    /// The realm global's actual prototype, without consulting a
+    /// script-replaceable constructor or reading any named properties.
+    fn GlobalPrototype(&mut self) -> HostValue;
     /// Native wrapper identity check. This never invokes Proxy traps or author
     /// conversion hooks, including when the operands belong to sibling realms.
     fn IsSameObject(&mut self, left: &HostValue, right: &HostValue) -> bool;

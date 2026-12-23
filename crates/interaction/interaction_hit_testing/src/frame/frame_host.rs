@@ -261,6 +261,14 @@ pub trait FrameHost {
     /// frame repaints and schedules its own view. A node outside the frame's
     /// Document is ignored (its area died with it).
     fn SetScrollOffset(&self, frame: InteractionFrameId, mutation: ScrollOffsetMutation);
+
+    /// The local root widget's threaded scroll timeline, when the current
+    /// scroll node has no main-thread repaint reasons.
+    fn ScrollAnimationTimeline(&self, element: foundation::CompositorElementId) -> Option<i32>;
+    fn ApplyScrollAnimation(
+        &self,
+        mutation: scroll_animation::compositor_mutation::ScrollAnimationMutation,
+    );
     /// A native scroll result of `frame`'s Layout (ScrollRectToVisible,
     /// keyboard and autoscroll): its scroll events, programmatic scroll
     /// requests and the repaint, routed by the frame's scroll owner.

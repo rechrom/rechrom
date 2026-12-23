@@ -3766,6 +3766,15 @@ impl PaintProperties {
             .unwrap_or(true)
     }
 
+    /// LocalFrameView::PaintTree marks the embedded content owner's own
+    /// layer, including a forced, non-self-painting layer (local_frame_view.cc:
+    /// 3161-3170, layout_embedded_content.cc:168-174).
+    pub fn SetPaintLayerDescendantNeedsRepaint(&self) {
+        if let Some(layer) = unsafe { self.SourcePaintLayerPointer().as_mut() } {
+            layer.SetDescendantNeedsRepaint();
+        }
+    }
+
     pub fn PaintLayerIsFragmented(&self) -> bool {
         self.SourcePaintLayer()
             .map(|layer| {

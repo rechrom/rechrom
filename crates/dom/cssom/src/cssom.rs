@@ -32,6 +32,9 @@ pub enum CSSOMAdoptionError {
 pub struct CSSOM<Owner: Eq + Hash = ()> {
     style_sheets: Vec<CSSStyleSheet>,
     style_sheet_owners: HashSet<u64>,
+    // A CSSStyleSheet wrapper can outlive the association with its owner.
+    // Unobserved replacements can reuse their catalog slot.
+    wrapped_owners: HashSet<u64>,
     detached_style_sheets: HashMap<Owner, Vec<CSSStyleSheet>>,
     // cpp: tree_scope.h:182-190; css_style_sheet.h:200-203,321.
     // Constructed sheets belong to their constructor Document (this CSSOM
@@ -50,6 +53,7 @@ impl<Owner: Eq + Hash> Default for CSSOM<Owner> {
         Self {
             style_sheets: Vec::new(),
             style_sheet_owners: HashSet::new(),
+            wrapped_owners: HashSet::new(),
             detached_style_sheets: HashMap::new(),
             constructed_style_sheets: HashMap::new(),
             adopted_style_sheet_ids: HashMap::new(),
@@ -60,6 +64,23 @@ impl<Owner: Eq + Hash> Default for CSSOM<Owner> {
 }
 
 impl<Owner: Eq + Hash> CSSOM<Owner> {
+    pub fn DidWrapStyleSheet(&mut self, owner: u64) {
+        self.wrapped_owners.insert(owner);
+    }
+
+    /// StyleElement::ClearSheet (style_element.cc:170-187). Keep the
+    /// old sheet and its rules reachable by its existing wrapper, but
+    /// no longer use its slot for the owner's next sheet.
+    pub fn ClearWrappedOwnerNode(&mut self, owner: u64) {
+        if self.wrapped_owners.remove(&owner) {
+            if let Some(sheet) = self.style_sheets.iter_mut().find(|s| s.owner_node_id == owner) {
+                sheet.owner_node_id = 0;
+                self.style_sheet_owners.remove(&owner);
+                self.generation += 1;
+            }
+        }
+    }
+
     pub fn Generation(&self) -> u64 {
         self.generation
     }

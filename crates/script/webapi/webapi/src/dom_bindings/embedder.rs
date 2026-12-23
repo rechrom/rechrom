@@ -512,10 +512,14 @@ impl DOMJavaScriptBindings {
         let arguments = arguments.to_vec();
         Box::new(move |_| owner.SendBeacon(&arguments))
     }
-    /// Page changed a media value: the Window's MediaQueryMatcher
-    /// re-evaluates its lists and queues their change events.
-    pub fn MediaFeaturesChanged(&self, viewport: webapi_window::viewport::WindowViewport) {
-        self.window_store.MediaFeaturesChanged(viewport);
+    /// A geometry getter can synchronously resize a child during layout
+    /// with its DOM bindings borrowed. Notify the Window's matcher directly
+    /// and leave change event dispatch to the next animation frame.
+    pub(crate) fn MediaFeaturesChangeNotifier(
+        &self,
+    ) -> Rc<dyn Fn(webapi_window::viewport::WindowViewport)> {
+        let owner = self.window_store.clone();
+        Rc::new(move |viewport| owner.MediaFeaturesChanged(viewport))
     }
     pub fn HasPendingMediaQueryChanges(&self) -> bool {
         self.window_store.HasPendingMediaQueryChanges()

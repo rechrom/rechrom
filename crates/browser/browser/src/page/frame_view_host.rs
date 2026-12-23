@@ -115,14 +115,7 @@ fn PageView(frame: &LocalFrame) -> Option<PageViewState> {
         .is_ok_and(|client| client.AcceptsLoadDrops());
     // The outermost main frame's widget size (the Page's available size at
     // its layout zoom), as the non-located context menu reads it.
-    let widget_viewport_size = {
-        let size = page.MainFrame().View().layout_size.get();
-        let zoom = page.FrameEnvironment().layout_zoom_factor;
-        gfx::Size::new(
-            (size.width * zoom).round() as i32,
-            (size.height * zoom).round() as i32,
-        )
-    };
+    let widget_viewport_size = page.WidgetViewportSize();
     // ChromeClient::GetScreenInfo and the preferred color scheme the cursor
     // reads; the native cursor size is part of it.
     let cursor_screen_info = page.CursorScreenInfo();
@@ -536,6 +529,12 @@ impl FrameHost for FrameViewHost {
         let Ok((_, local, doc)) = self.Owners(frame) else {
             return;
         };
+        let mut trace = browser_tracing::span("input", "Page.SetScrollOffset");
+        trace.set("node", mutation.node_id as f64);
+        let programmatic = mutation.scroll_type
+            == layout_style::style::scroll_enums::mojom::blink::ScrollType::kProgrammatic;
+        trace.set("programmatic", programmatic as u8 as f64);
+        trace.set("requested_y", f64::from(mutation.offset.y()));
         let mutation = ::document::ScrollMutation {
             target_node_id: mutation.node_id,
             offset: layout::values::Offset {
@@ -575,6 +574,22 @@ impl FrameHost for FrameViewHost {
         if invalidation != LifecycleInvalidation::NONE {
             doc.document.borrow_mut().InvalidatePaint();
             local.ScheduleVisualUpdate();
+        }
+    }
+
+    fn ScrollAnimationTimeline(&self, element: foundation::CompositorElementId) -> Option<i32> {
+        let page = self.tree.upgrade()?.Page()?;
+        page.widget.ScrollAnimationTimeline(element)
+    }
+
+    fn ApplyScrollAnimation(
+        &self,
+        mutation: scroll_animation::compositor_mutation::ScrollAnimationMutation,
+    ) {
+        // The widget owns the animation even when its originating subframe
+        // is being detached and no longer has a layout view.
+        if let Some(page) = self.tree.upgrade().and_then(|tree| tree.Page()) {
+            page.widget.ApplyScrollAnimation(mutation);
         }
     }
 

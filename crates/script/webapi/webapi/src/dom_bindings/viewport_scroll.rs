@@ -20,7 +20,11 @@ fn ElementScrollDoor<'a>(
     write.map(move |write| {
         move |receiver: HostObjectId, offset: foundation::LayoutOffset| {
             if let Some(element) = webapi_dom::geometry::ElementFor(document, receiver) {
-                write(element, offset)
+                write(element, webapi_dom::doors::ElementScroll {
+                    offset,
+                    behavior: "instant",
+                    relative: false,
+                })
             }
         }
     })
@@ -121,7 +125,14 @@ impl DOMJavaScriptBindings {
         // This synchronous host call changes the native offset. Its existing
         // owner handles invalidation, coalesced scroll events and presentation.
         if let Some(element) = webapi_dom::geometry::ElementFor(&self.document, state.target_node_id) {
-            write(element, offset);
+            write(element, webapi_dom::doors::ElementScroll {
+                offset,
+                behavior: match behavior {
+                    ViewportScrollBehavior::Smooth => "smooth",
+                    ViewportScrollBehavior::Instant => "instant",
+                },
+                relative,
+            });
         }
         Ok(())
     }

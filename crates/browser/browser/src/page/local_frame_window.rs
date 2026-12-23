@@ -369,8 +369,6 @@ impl DOMWindowFrame for LocalFrame {
             .GetDocument()
             .FindNodeById(connected.root_node_id);
         if let Some(index) = node {
-            let queue = doc.clone();
-            let mut dispatch_image = move |id: u64, _: bool| queue.QueueImageEvent(id);
             // Attribute parsing belongs to this element: HTMLImageElement::
             // ParseAttribute only updates the image request for source /
             // request attributes; insertion and content replacement prepare
@@ -380,14 +378,9 @@ impl DOMWindowFrame for LocalFrame {
                     index,
                     connected.prepare_scripts,
                     connected.image_request,
-                    &mut dispatch_image,
                 )
             } else {
-                doc.connected_resources.PrepareSubtree(
-                    index,
-                    connected.prepare_scripts,
-                    &mut dispatch_image,
-                )
+                doc.connected_resources.PrepareSubtree(index, connected.prepare_scripts)
             };
             let resource_effects = result.unwrap_or_else(|error| std::panic::panic_any(error));
             if resource_effects.style_sheet_changed {
@@ -531,6 +524,7 @@ impl script_runner::window_proxy::WindowProxyTarget for LocalFrame {
             return null();
         };
         match relation {
+            RelatedWindow::SelfWindow => WindowValueFor(&frame, observer, host),
             // Frame::Tree().Parent()'s Window, or this Window for a frame
             // without a parent.
             RelatedWindow::Parent => {
@@ -582,15 +576,11 @@ impl script_runner::window_proxy::WindowProxyTarget for LocalFrame {
     }
 }
 
-/// The script value of `frame`'s Window for the Window whose Document is
-/// `observer`, as V8's global proxy answers it: same-origin access
-/// (BindingSecurity::ShouldAllowAccessTo, SecurityOrigin::CanAccess) reaches
-/// the Window's own global, tagged with its realm's namespace so it converts
-/// there (the same object that Window's script sees as `window`); any other
-/// access gets the frame's access-checked WindowProxy
-/// (WindowProxyManager::GetWindowProxy). The frame's Window is created in
-/// the caller's host runtime when it has none yet (LocalWindowProxy::
-/// Initialize).
+/// WindowProxyManager::GetWindowProxy (window_proxy_manager.cc:28-40)
+/// and LocalWindowProxy::Initialize (local_window_proxy.cc:224-266).
+/// Only the observing Window itself uses its realm global. Another frame
+/// can replace its global on any navigation, including from an initially
+/// same-origin about:blank. Recheck access on each proxy operation.
 fn WindowValueFor(
     frame: &Rc<LocalFrame>,
     observer: &Rc<DocumentEngine>,
@@ -605,14 +595,11 @@ fn WindowValueFor(
             };
         }
     };
-    if script_runner::window_proxy::CanAccess(observer, &window.document) {
-        let namespace = window.web_api.DOMBindings().borrow().HostObjectNamespace();
-        if let Some(namespace) = namespace {
-            return HostResult {
-                value: namespace.Wrap(HostValue::Object(HostObjectRef { id: 0 })),
-                ..Default::default()
-            };
-        }
+    if Rc::ptr_eq(observer, &window.document) {
+        return HostResult {
+            value: host.GlobalObject(),
+            ..Default::default()
+        };
     }
     // The proxy has stable Frame identity across Document commits.
     frame.WindowProxy().GetWindowProxy(
@@ -622,43 +609,35 @@ fn WindowValueFor(
     )
 }
 
-/// MessageEvent::source of a Window's posted message: the source frame's
-/// Window as the Window whose Document is `observer` sees it (ToV8 of the
-/// source DOMWindow). Same-origin access (SecurityOrigin::CanAccess) reaches
-/// the source Window's own global object; any other access gets the source
-/// frame's access-checked WindowProxy (WindowProxyManager::GetWindowProxy).
+/// MessageEvent::source uses the same proxy as contentWindow. Do not
+/// initialize a new Window when the source frame has been detached.
 fn PostMessageSourceValue(
     frame: &Rc<LocalFrame>,
     observer: &Rc<DocumentEngine>,
     host: &mut dyn JavaScriptHostRuntime,
 ) -> HostResult {
-    let Some(window) = frame.DomWindow() else {
+    if frame.DomWindow().is_none() {
         return HostResult {
             value: HostValue::Null(Default::default()),
             ..Default::default()
         };
-    };
-    if script_runner::window_proxy::CanAccess(observer, &window.document) {
-        if let Some(realm) = window.Realm() {
-            let mut global = None;
-            if host
-                .WithRealm(&realm, &mut |source| global = Some(source.GlobalObject()))
-                .is_ok()
-            {
-                if let Some(global) = global {
-                    return HostResult {
-                        value: global,
-                        ..Default::default()
-                    };
-                }
-            }
-        }
     }
-    frame.WindowProxy().GetWindowProxy(
-        host,
-        frame.clone() as Rc<dyn script_runner::window_proxy::WindowProxyTarget>,
-        Rc::downgrade(observer),
-    )
+    WindowValueFor(frame, observer, host)
+}
+
+fn IncumbentFrame(
+    domain: &FrameTree,
+    host: &mut dyn JavaScriptHostRuntime,
+) -> Option<Rc<LocalFrame>> {
+    let incumbent = host.IncumbentRealmIdentity();
+    domain.FramesInTreeOrder().into_iter().find(|frame| {
+        let Some(realm) = frame.DomWindow().and_then(|window| window.Realm()) else {
+            return false;
+        };
+        let mut identity = None;
+        host.WithRealm(&realm, &mut |inner| identity = Some(inner.RealmIdentity())).is_ok()
+            && identity == Some(incumbent)
+    })
 }
 
 /// DOMWindow::postMessage's IncumbentDOMWindow (dom_window.cc:441-459) for
@@ -676,15 +655,8 @@ pub(super) fn PostMessageSourceReader(
     let observer = Rc::downgrade(&document);
     Rc::new(move |host: &mut dyn JavaScriptHostRuntime| {
         let domain = domain.upgrade()?;
-        let incumbent = host.IncumbentRealmIdentity();
-        let (frame, window) = domain.FramesInTreeOrder().into_iter().find_map(|frame| {
-            let window = frame.DomWindow()?;
-            let realm = window.Realm()?;
-            let mut identity = None;
-            host.WithRealm(&realm, &mut |inner| identity = Some(inner.RealmIdentity()))
-                .ok()?;
-            (identity == Some(incumbent)).then_some((frame, window))
-        })?;
+        let frame = IncumbentFrame(&domain, host)?;
+        let window = frame.DomWindow()?;
         let origin = window
             .document
             .borrow()
@@ -732,6 +704,10 @@ pub(super) fn FrameReader(
         let Some(domain) = domain.upgrade() else {
             return match property {
                 FrameProperty::Parent | FrameProperty::Top => own(),
+                FrameProperty::Name => HostResult {
+                    value: HostValue::String(String::new()),
+                    ..Default::default()
+                },
                 // DOMWindow::closed without a frame, length 0 and no
                 // indexed child (dom_window.cc:305-315, 462-472).
                 FrameProperty::Closed => HostResult {
@@ -750,6 +726,38 @@ pub(super) fn FrameReader(
             };
         };
         match property {
+            // DOMWindow::Wrap (dom_window.cc:248-260). A same-origin
+            // caller holding the child Document sees its existing proxy.
+            FrameProperty::DefaultView => {
+                let Some(target) = domain.FrameOrMain(frame) else { return null() };
+                let current = target.DomWindow().is_some_and(|w| Rc::ptr_eq(&w.document, &document));
+                let active = {
+                    let owner = document.borrow();
+                    let doc = owner.GetDocument();
+                    doc.HasDOMWindow() && doc.Node(doc.Root()).Id() == id
+                };
+                if !current || !active {
+                    return null();
+                }
+                if host.IncumbentRealmIdentity() == host.RealmIdentity() {
+                    return own();
+                }
+                let Some(observer) = IncumbentFrame(&domain, host).and_then(|frame| frame.DomWindow()) else {
+                    return null();
+                };
+                return WindowValueFor(&target, &observer.document, host);
+            }
+            // LocalDOMWindow::name (local_dom_window.cc:1886-1892).
+            FrameProperty::Name => {
+                let name = domain.FrameOrMain(frame)
+                    .filter(|current| current.DomWindow().is_some_and(|w| Rc::ptr_eq(&w.document, &document)))
+                    .map(|current| current.name.borrow().clone())
+                    .unwrap_or_default();
+                return HostResult {
+                    value: HostValue::String16(name),
+                    ..Default::default()
+                };
+            }
             // DOMWindow::closed (dom_window.cc:305-309): window_is_closing_
             // || !GetFrame() || !GetFrame()->GetPage(). The frame tree
             // holds the frame while its Page lives, so a Window whose frame
@@ -777,7 +785,7 @@ pub(super) fn FrameReader(
             FrameProperty::Opener => return null(),
             // DOMWindow::AnonymousIndexedGetter (dom_window.cc:462-472):
             // Tree().ScopedChild(index)'s Window as this Window sees it
-            // (`WindowValueFor`: its own global when same-origin, else its
+            // (`WindowValueFor`: its own global for this Window, else its
             // WindowProxy); past the last child the global has no such
             // property.
             FrameProperty::Child(index) => {
@@ -899,6 +907,19 @@ pub(super) fn NamedChildFrameReader(
             .Children(frame)
             .into_iter()
             .find(|child| child.name.borrow().as_ref() == name.as_slice())?;
+        // WindowProperties::AnonymousNamedGetter (window_properties.cc:37-61).
+        // A cross-origin child cannot expose a new name to its parent.
+        if !child.DomWindow().is_some_and(|window| {
+            script_runner::window_proxy::CanAccess(&document, &window.document)
+        }) {
+            let owner = child.state.Owner()?;
+            let dom = document.borrow();
+            let doc = dom.GetDocument();
+            let element = doc.Node(doc.FindNodeById(owner.Id())?);
+            if !element.FindAttribute("name")?.value.encode_utf16().eq(name) {
+                return None;
+            }
+        }
         Some(WindowValueFor(&child, &document, host))
     })
 }

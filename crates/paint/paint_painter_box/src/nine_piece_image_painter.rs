@@ -99,18 +99,6 @@ fn FindImage<'a>(node: PaintObject<'a, '_>, id: u64) -> Option<&'a PaintImage> {
     Some(found)
 }
 
-// Paint's retained local cull is applied before emitting backend-neutral ops.
-fn Intersects(a: &PaintRect, b: &PaintRect) -> bool {
-    a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
-}
-
-fn IsVisible(node: PaintObject<'_, '_>, rect: &PaintRect) -> bool {
-    let Some(cull_rect) = node.cull_rect() else {
-        return true;
-    };
-    Intersects(rect, &cull_rect)
-}
-
 // cpp: paint/nine_piece_image_painter.cc:75-85
 fn ShouldTile(info: &NinePieceDrawInfo) -> bool {
     !info.is_corner_piece
@@ -536,7 +524,9 @@ impl NinePieceImagePainter {
         ];
         for piece in PIECES {
             let info = grid.GetDrawInfo(piece);
-            if !info.is_drawable || !IsVisible(node, &info.destination) {
+            // nine_piece_image_painter.cc:120-125. The drawing owns all
+            // drawable pieces, including those outside the current cull rect.
+            if !info.is_drawable {
                 continue;
             }
             if let Some(shader) = generated_shader.as_ref() {

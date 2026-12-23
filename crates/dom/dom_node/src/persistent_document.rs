@@ -7052,6 +7052,15 @@ impl PersistentDocument {
         self.StyleSheetConnectivityChanged(child);
         let mut detached = vec![child];
         while let Some(node) = detached.pop() {
+            // StyleElement::RemovedFrom (style_element.cc:125-141).
+            // Reconnection processes the text again, without CSSOM edits.
+            if opaque_range_insertion_point_connected && self.arena[node].IsStyleElement()
+                && !self.StatePreservingAtomicMoveInProgress()
+            {
+                let id = self.arena[node].id;
+                self.cssom.ClearWrappedOwnerNode(id);
+                self.style_state.parsed_style_elements.remove(&id);
+            }
             if opaque_range_insertion_point_connected
                 && foundation::RuntimeEnabledFeatures::OpaqueRangeEnabled()
             {
@@ -10901,9 +10910,12 @@ impl PersistentDocument {
             self.style_state
                 .parsed_style_elements
                 .insert(sheet.owner_node_id);
-            self.style_state
-                .dirty_style_elements
-                .remove(&sheet.owner_node_id);
+            // StyleElement::CreateSheet (style_element.cc:235-245)
+            // replaces the sheet after a text edit. CSSOM rule edits,
+            // in contrast, keep the existing sheet.
+            if self.style_state.dirty_style_elements.remove(&sheet.owner_node_id) {
+                self.cssom.ClearWrappedOwnerNode(sheet.owner_node_id);
+            }
         }
         let root_handle = crate::Node {
             arena_id: self.arena_id,
@@ -11001,6 +11013,52 @@ impl PersistentDocument {
         sheet.CanBeActivated(preferred)
     }
 
+    /// StyleSheetCollection::UpdateStyleSheetList (style_sheet_collection.cc:
+    /// 134-152). The list uses candidate tree order within one TreeScope.
+    /// Keep the catalog position as the stable wrapper key across reorders.
+    pub fn StyleSheetListPositions(&self, scope: usize) -> Vec<usize> {
+        let sheets = self.cssom.GetStyleSheets(None);
+        let mut positions = sheets.iter().enumerate().filter_map(|(position, sheet)| {
+            (sheet.owner_node_id != 0 && (!sheet.loading || sheet.disabled)
+                && self.StyleSheetTreeScope(sheet) == Some(scope)).then_some(position)
+        }).collect::<Vec<_>>();
+        positions.sort_by_cached_key(|&position| self.StyleSheetOrder(scope, &sheets[position]));
+        positions
+    }
+
+    pub fn DidWrapStyleSheet(&mut self, position: usize) {
+        let owner = self.cssom.GetStyleSheets(None)[position].owner_node_id;
+        self.cssom.DidWrapStyleSheet(owner);
+    }
+
+    fn StyleSheetOrder(&self, scope: usize, sheet: &CSSStyleSheet) -> Option<Vec<usize>> {
+        if sheet.owner_node_id == 0 {
+            // AppendStyleSheet explicitly attaches ownerless sheets to the
+            // Document. They occupy the injected-author prefix, preserving
+            // their append order; constructed sheets are appended below.
+            return None;
+        }
+        let mut node = self
+            .FindNodeById(sheet.owner_node_id)
+            .expect("an active stylesheet must have a retained owner");
+        let mut path = Vec::new();
+        while node != scope {
+            let parent = self.arena[node]
+                .parent
+                .expect("an active stylesheet owner must belong to its tree scope");
+            path.push(
+                self.arena[parent]
+                    .children
+                    .iter()
+                    .position(|&child| child == node)
+                    .expect("DOM parent/child links are inconsistent"),
+            );
+            node = parent;
+        }
+        path.reverse();
+        Some(path)
+    }
+
     pub fn ActiveStyleSheetsForTreeScope(
         &self,
         scope: usize,
@@ -11021,33 +11079,7 @@ impl PersistentDocument {
         // Derive each candidate's position from the DOM owner so subtree moves
         // and asynchronously completed link sheets use the same source order.
         // Ordinary Parent links deliberately do not cross a ShadowRoot's host.
-        sheets.sort_by_cached_key(|sheet| {
-            if sheet.owner_node_id == 0 {
-                // AppendStyleSheet explicitly attaches ownerless sheets to the
-                // Document. They occupy the injected-author prefix, preserving
-                // their append order; constructed sheets are appended below.
-                return None;
-            }
-            let mut node = self
-                .FindNodeById(sheet.owner_node_id)
-                .expect("an active stylesheet must have a retained owner");
-            let mut path = Vec::new();
-            while node != scope {
-                let parent = self.arena[node]
-                    .parent
-                    .expect("an active stylesheet owner must belong to its tree scope");
-                path.push(
-                    self.arena[parent]
-                        .children
-                        .iter()
-                        .position(|&child| child == node)
-                        .expect("DOM parent/child links are inconsistent"),
-                );
-                node = parent;
-            }
-            path.reverse();
-            Some(path)
-        });
+        sheets.sort_by_cached_key(|sheet| self.StyleSheetOrder(scope, sheet));
         sheets.into_iter().chain(
             adopted
                 .into_iter()

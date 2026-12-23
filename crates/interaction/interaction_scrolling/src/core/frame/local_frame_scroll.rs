@@ -139,6 +139,13 @@ pub fn SetProgrammaticScrollOffset(
     let Some((element, current_offset)) = resident.flatten() else {
         return;
     };
+    // ScrollableArea::InitiateScrollAnimation (scrollable_area.cc:526-531).
+    // A no-op cancels the previous animation. Scheduling a curve here could
+    // restore the old position after a compositor scroll has started.
+    if current_offset == offset {
+        animators.Cancel(element);
+        return;
+    }
     let request = ProgrammaticScrollRequest {
         node_id,
         element,
@@ -516,20 +523,60 @@ impl ProgrammaticScrollAnimatorSink for FrameProgrammaticScrollAnimatorSink {
         true
     }
 
-    // Source: ProgrammaticScrollAnimator::UpdateCompositorAnimations. This
-    // embedding samples programmatic scroll animations on the document
-    // sequence (as UserScrollAnimatorSink does for the user animator):
-    // no scroll-offset keyframe model reaches the main AnimationHost, so the
-    // animator takes its RunningOnMainThread branch.
-    fn AddCompositorAnimation(&self, _request: ProgrammaticCompositorAnimation) -> bool {
-        false
+    // ProgrammaticScrollAnimator::UpdateCompositorAnimations and
+    // ScrollAnimatorCompositorCoordinator::AddAnimation. Only cc samples
+    // an admitted curve. It picks the active scroll position at activation.
+    fn AddCompositorAnimation(&self, mut animation: ProgrammaticCompositorAnimation) -> bool {
+        use scroll_animation::compositor_mutation::ScrollAnimationMutation as M;
+        let request = animation.request;
+        let host = &self.doors.host;
+        let Some(timeline) = host.ScrollAnimationTimeline(request.element) else {
+            return false;
+        };
+        let origin = self.doors.LayoutMut(|engine| {
+            let mut source = engine.ScrollMut().NativeScrollSource(request.node_id)?;
+            if source.ScrollElementIdentity()? != request.element {
+                return None;
+            }
+            source.ScrollOffsetToPosition(gfx::Vector2dF::default())
+        });
+        let Some(Some(origin)) = origin else { return false };
+        animation.curve.ApplyAdjustment(scroll_animation::Vector2dF::new(origin.x(), origin.y()));
+        let token = animation.token;
+        let element = scroll_snap::ElementId::new(request.element.GetInternalValue());
+        host.ApplyScrollAnimation(M::Create { animation: token.animation });
+        host.ApplyScrollAnimation(M::Attach { animation: token.animation, timeline, element });
+        host.ApplyScrollAnimation(M::AddKeyframeModel {
+            animation: token.animation,
+            model: token.model,
+            group: token.group,
+            curve: animation.curve,
+            start: scroll_animation::TimeTicks::default(),
+        });
+        true
+    }
+
+    fn MainThreadTakeoverOffset(&self, request: ProgrammaticScrollRequest) -> Option<gfx::Vector2dF> {
+        if self.doors.host.ScrollAnimationTimeline(request.element).is_some() {
+            return None;
+        }
+        let offset = self.doors.Layout(|engine| engine.Scroll().ScrollOffset(request.node_id))??;
+        Some(gfx::Vector2dF::new(offset.x as f32, offset.y as f32))
     }
 
     fn RemoveCompositorAnimation(
         &self,
-        _element: foundation::CompositorElementId,
-        _token: ProgrammaticScrollAnimationToken,
+        element: foundation::CompositorElementId,
+        token: ProgrammaticScrollAnimationToken,
     ) {
+        use scroll_animation::compositor_mutation::ScrollAnimationMutation as M;
+        self.doors.host.ApplyScrollAnimation(M::RemoveKeyframeModel {
+            animation: token.animation,
+            model: token.model,
+            element: scroll_snap::ElementId::new(element.GetInternalValue()),
+            drop_scroll_delta_if_interrupted: true,
+        });
+        self.doors.host.ApplyScrollAnimation(M::Dispose { animation: token.animation });
     }
 
     // Source: ProgrammaticScrollAnimator::TickAnimation /

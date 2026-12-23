@@ -659,6 +659,54 @@ fn paint_fixed_control(page: &Page, width: u32, height: u32, x: usize, y: usize)
 }
 
 #[test]
+fn overlapping_fixed_layers_cover_the_visual_viewport_after_dpr_change() {
+    fn check_viewport(page: &Page, width: f64, height: f64) {
+        let artifact = page.CurrentPaintArtifact().unwrap();
+        let viewport = artifact.compositor_viewport.as_ref().unwrap();
+        let expected = paint::artifact::PaintRect { x: 0.0, y: 0.0, width, height };
+        paint::artifact::property_cell::with_access(|access| {
+            let inner = viewport.visual_scroll_translation.ScrollNode(access).unwrap();
+            assert_eq!(inner.ContainerRect(access), expected);
+            assert_eq!(inner.ContentsRect(access), expected);
+            assert_eq!(viewport.viewport_clip.PaintClipRect(access), Some(expected));
+        });
+    }
+
+    test_thread::run(|| {
+        let mut page = fixture(
+            "body{height:400px}
+             header{position:fixed;top:0;left:0;width:100%;height:40px;background:green;z-index:2}
+             aside{position:fixed;inset:0;width:100vw;height:100vh;background:blue;z-index:1}",
+            "<header></header><aside></aside>",
+            true,
+        );
+        check_viewport(&page, 300.0, 200.0);
+        page.ResizeViewport(300.0, 200.0, 2.0).unwrap();
+        check_viewport(&page, 600.0, 400.0);
+        check(
+            &mut page,
+            "if(visualViewport.width!==300||visualViewport.height!==200)throw Error('visualViewport must report CSS pixels')",
+        );
+        let mut pixels = vec![0; 600 * 400];
+        page.PaintInto(
+            600,
+            400,
+            2.0,
+            &mut pixels,
+            renderer_skia::PixelFormat::Rgba8888,
+            600,
+        )
+        .unwrap();
+        // Both layers share the visual viewport's scroll translation.
+        // Sample beyond the unscaled viewport on each axis.
+        assert_eq!(pixels[40 * 600 + 500].to_ne_bytes(), [0, 128, 0, 255]);
+        assert_eq!(pixels[340 * 600 + 100].to_ne_bytes(), [0, 0, 255, 255]);
+        page.ResizeViewport(420.0, 260.0, 1.5).unwrap();
+        check_viewport(&page, 630.0, 390.0);
+    });
+}
+
+#[test]
 fn fixed_control_keeps_root_overflow_clip_with_classic_and_overlay_scrollbars() {
     test_thread::run(|| {
         for overlay in [false, true] {

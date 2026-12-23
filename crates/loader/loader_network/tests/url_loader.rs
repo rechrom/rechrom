@@ -35,6 +35,18 @@ fn default_loader_preserves_scheme_bytes_and_response_metadata() {
     assert_eq!(response.text_encoding, "windows-1252");
     assert!(data.Poll().unwrap().is_none());
 
+    for (url, expected) in [
+        ("data:image/png;base64,iVBORw0KGgo=#icon", b"\x89PNG\r\n\x1a\n".as_slice()),
+        ("data:text/plain,a%23b#ignored", b"a#b".as_slice()),
+    ] {
+        let mut data = loader.Load(&URLRequest {
+            url: url.to_owned(),
+            ..URLRequest::default()
+        }).unwrap();
+        let response = wait(&mut *data).unwrap();
+        assert_eq!(response.body, expected);
+    }
+
     loader
         .RegisterMemoryURL(
             "memory:logo".to_owned(),

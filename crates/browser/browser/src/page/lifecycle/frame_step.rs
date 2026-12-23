@@ -204,18 +204,33 @@ impl PageState {
                 .and_then(|output| output.Node(owner.Id()))
                 .and_then(|node| node.EmbeddedChildFrameSize())
         })?;
-        let changed = doc.view.size.replace(size) != size;
+        // LayoutEmbeddedContent::UpdateGeometry (layout_embedded_content.cc:
+        // 433-481) supplies a pixel-snapped frame rect. The view keeps those
+        // physical pixels. Our Layout input and Window viewport take CSS
+        // pixels (LocalDOMWindow::innerHeight/innerWidth, local_dom_window.cc:
+        // 1764-1779). The zoom can change even when the snapped rect doesn't.
+        let environment = self.FrameEnvironment();
+        let zoom = environment.layout_zoom_factor;
+        let css_size = layout::values::Size {
+            width: f64::from(size.width()) / zoom,
+            height: f64::from(size.height()) / zoom,
+        };
+        let changed = doc.view.size.replace(size) != size || doc.view.layout_size.get() != css_size;
         if !changed && doc.layout.borrow().Query().Output().is_some() {
             return Some(false);
         }
-        let (width, height) = (size.width(), size.height());
+        let width = css_size.width.round() as i32;
+        let height = css_size.height.round() as i32;
         doc.SetLayoutSize(
-            layout::values::Size { width: width as f64, height: height as f64 },
+            css_size,
             Some(layout::values::ViewportGeometry {
                 size: layout::values::IntSize { width, height },
                 ..Default::default()
             }),
         );
+        if let Some(window) = doc.Window() {
+            window.ResizeViewport(f64::from(width), f64::from(height), environment.device_pixel_ratio);
+        }
         let media = doc.MediaFacts(self);
         let invalidation = doc.style.borrow_mut().Apply(
             &mut doc.document.borrow_mut(),

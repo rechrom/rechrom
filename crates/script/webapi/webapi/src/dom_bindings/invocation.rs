@@ -14,6 +14,32 @@ use webapi_bindings::wrapper_store::GeneratedCall;
 
 impl DOMJavaScriptBindings {
     pub(super) fn PrepareHostInvocation(&mut self, call: &HostCall<'_>) -> Option<HostContinuation> {
+        if call.receiver == 0 && call.operation == HostOperation::kCall
+            && call.binding.is_none() && call.member == "structuredClone"
+            && !call.arguments.is_empty()
+        {
+            return Some(self.PrepareStructuredClone(call.arguments));
+        }
+        // LocalWindowProxy::SetupWindowPrototypeChain (local_window_proxy.cc:
+        // 409-433). Only the proxy of this Window is a receiver for its
+        // global operations. Do not cache a positive check across commits.
+        if call.receiver == 0 && call.operation == HostOperation::kCall
+            && call.member == "__domHasInterface"
+        {
+            if let [proxy @ HostValue::JavaScriptValue(_), HostValue::String(interface)] = call.arguments {
+                if interface == "Window" {
+                    let convert = self.services.host.convert_window_view.clone()?;
+                    let proxy = proxy.clone();
+                    return Some(Box::new(move |runtime| {
+                        let global = runtime.GlobalObject();
+                        let same = convert(&proxy, runtime)
+                            .zip(convert(&global, runtime))
+                            .is_some_and(|(left, right)| Rc::ptr_eq(&left, &right));
+                        Self::value(HostValue::Boolean(same))
+                    }));
+                }
+            }
+        }
         // A Node member given a node of another Document (a same-origin
         // frame's): its cross-document algorithm, never this Document's
         // node with the same id (`cross_document`).
@@ -87,6 +113,18 @@ impl DOMJavaScriptBindings {
                 None => Self::unhandled(),
             }));
         }
+        // Document::defaultView must project the Window into the accessing
+        // realm, just like HTMLFrameOwnerElement::contentWindow.
+        if let Some(GeneratedCall::Getter {
+            interface: "Document",
+            member: "defaultView",
+            receiver: HostValue::Object(object),
+        }) = GeneratedCall::Read(call) {
+            if let Some(getter) = self.services.host.read_frame.clone() {
+                let id = object.id;
+                return Some(Box::new(move |runtime| getter(id, FrameProperty::DefaultView, runtime)));
+            }
+        }
         // DOMWindow::closed / length / openerForBindings (dom_window.cc:
         // 305-315, 347-362; window.idl host members of the generated Window):
         // facts of the Window's frame in the host's Frame tree, the opener
@@ -97,6 +135,7 @@ impl DOMJavaScriptBindings {
                 call.arguments
             {
                 let property = match (interface.as_str(), member.as_str()) {
+                    ("Window", "name") => Some(FrameProperty::Name),
                     ("Window", "closed") => Some(FrameProperty::Closed),
                     ("Window", "length") => Some(FrameProperty::Length),
                     ("Window", "opener") => Some(FrameProperty::Opener),
@@ -109,11 +148,34 @@ impl DOMJavaScriptBindings {
                         None => Self::value(match property {
                             FrameProperty::Closed => HostValue::Boolean(false),
                             FrameProperty::Length => HostValue::Number(0.0),
+                            FrameProperty::Name => HostValue::String(String::new()),
                             _ => HostValue::Null(JavaScriptNull),
                         }),
                     }));
                 }
             }
+        }
+        // window.idl:42 and LocalDOMWindow::setName (local_dom_window.cc:
+        // 1894-1900). DOMString conversion can execute script and detach
+        // the frame. Resolve the current frame only after it returns.
+        if let Some(GeneratedCall::Setter {
+            interface: "Window",
+            member: "name",
+            receiver: HostValue::Object(HostObjectRef { id: 0 }),
+            value,
+        }) = GeneratedCall::Read(call) {
+            let write = self.services.host.write_frame_name.clone();
+            let value = value.clone();
+            return Some(Box::new(move |runtime| {
+                let result = runtime.ToString(&value);
+                if !result.Succeeded() || result.thrown.is_some() {
+                    return result;
+                }
+                if let (Some(write), Some(units)) = (write, runtime.PrimitiveString(&result.value)) {
+                    write(units);
+                }
+                HostResult::default()
+            }));
         }
         // WindowProperties (`window_properties`): the realm's named
         // properties object and its named getter / query on the global.

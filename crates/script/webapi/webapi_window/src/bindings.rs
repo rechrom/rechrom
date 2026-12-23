@@ -296,6 +296,7 @@ performance_timing_attributes!(
 /// per call and lends the viewport scroll read door and, when a script is
 /// running, the runtime whose microtask queue queueMicrotask posts to.
 pub struct WindowGlobalBinding<'a, 'r> {
+    pub document: Option<&'a dyn crate::doors::WindowDocument>,
     pub viewport: &'a crate::viewport::WindowViewport,
     pub timers: &'a mut crate::timers::WindowTimers,
     pub animation: &'a mut crate::scripted_animation::ScriptedAnimationController,
@@ -393,6 +394,13 @@ impl WindowGlobalBinding<'_, '_> {
 }
 
 impl crate::idl::WindowImpl for WindowGlobalBinding<'_, '_> {
+    // UniversalGlobalScope::isSecureContextForBindings (universal_global_scope.cc:121-124)
+    // reads the execution context of the getter's ScriptState. The Window's
+    // document handle follows replacement of the initial empty document.
+    fn isSecureContextForBindings(&self) -> IDLResult<bool> {
+        Ok(self.document.is_some_and(|document| document.IsSecureContext()))
+    }
+
     fn innerWidth(&self) -> IDLResult<i32> {
         Ok(self.viewport.width as i32)
     }
@@ -634,6 +642,7 @@ pub fn IsWindowStoreMember(member: &str) -> bool {
             | "closed"
             | "length"
             | "opener"
+            | "name"
             // GlobalIndexedDB::indexedDB: the store's IDBFactory
             // (webapi_indexeddb).
             | "indexedDB"

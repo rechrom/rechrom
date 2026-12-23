@@ -2,6 +2,9 @@
 //! owns their root backdrops. The host owns navigation and tabs. Geometry
 //! follows Chromium's non-touch layout_constants / TabStyle; icon paths are
 //! translated from its vector_icons (see chrome_icons/LICENSE).
+pub(crate) mod controls;
+pub(crate) mod omnibox;
+
 pub const TABSTRIP_HEIGHT: f64 = 40.0;
 pub const HEIGHT: f64 = TABSTRIP_HEIGHT + 46.0;
 pub const TABSTRIP_BACKGROUND: [u8; 4] = [0xde, 0xe1, 0xe6, 0xff];
@@ -86,20 +89,39 @@ pub(crate) fn browser_root_frame(
 }
 
 pub fn document<P>(tabs: &crate::tabs::Tabs<P>) -> String {
-    let ordered = tabs.ordered();
-    let tabstrip_basis = ordered.len().saturating_mul(238).saturating_sub(6);
+    // Tab::CalculatePreferredSize / GetTabSizeInfo (tab.cc:869-873,953-958).
+    // Give each tab its own standard width in DIP. The flex layout can then
+    // shrink them together as space runs out, at any device scale.
     let tabstrip = tab_strip(tabs);
+    // TabIcon::UpdateThrobber (chrome/browser/ui/views/tabs/tab/tab_icon.cc:
+    // 640-708) pairs an InterpolatedRotation with a transform about the
+    // layer's midpoint. Express that pivot in the two transform lists so
+    // it tracks the icon bounds and the full turn is interpolated.
+    // TabTitle uses the default 12 DIP system label (tab_title.cc:10-23,
+    // label.cc:73-84, chrome_typography_provider.cc:61-77). Tab::Layout
+    // gives it the full 35 DIP height including the one-DIP toolbar overlap
+    // (tab.cc:609-612, layout_constants.cc:102-108,119-120).
+    // RenderText::DetermineBaselineCenteringText (render_text.cc:2076-2095)
+    // centers the cap height. Center the cap-to-alphabetic box and clip
+    // only at the outer label bounds so accents and descenders still paint.
     let mut html = String::from(
         r#"<!doctype html><html><head><style>
 *{box-sizing:border-box}html,body{margin:0;width:100%;height:86px;font:13px sans-serif;color:#1f1f1f;background:transparent;overflow:hidden}
 body.inactive{background:#e8eaed;color:#5f6368}button{display:flex;align-items:center;justify-content:center;padding:0;border:0;background:transparent;color:#444746;cursor:default;flex-shrink:0}
 button.hovered{background:#d3d7dc}button[disabled]{opacity:1}button[disabled].hovered{background:transparent}button[disabled] path{fill:#bfc1c3;stroke:#bfc1c3}
-svg{display:block;flex-shrink:0;width:20px;height:20px}#tabrow{display:flex;align-items:center;height:40px;padding:6px 12px 0 92px}
+svg{display:block;flex-shrink:0;width:20px;height:20px}#tabrow{user-select:none;display:flex;align-items:center;height:40px;padding:6px 12px 0 92px}
 #tabsearch{width:28px;height:28px;margin-right:12px;border-radius:8px;background:#cbd0d8}#tabsearch.hovered{background:#bfc5cf}#tabsearch svg{width:18px;height:18px}
 #tabs{display:flex;flex:0 1 auto;min-width:0;height:34px;gap:6px;overflow:visible}
-.tab{position:relative;z-index:0;display:flex;align-items:center;flex:1;min-width:56px;max-width:232px;height:34px;padding:0 8px;gap:8px;border-radius:10px;cursor:default}
+.tab{position:relative;z-index:0;display:flex;align-items:center;flex:0 1 auto;width:232px;min-width:56px;height:34px;padding:0 8px;gap:8px;border-radius:10px;cursor:default}
 .hoverbackdrop{display:none;position:absolute;z-index:-1;left:0;right:0;top:0;height:28px;border-radius:10px;background:#cbd0d8}.tab.hovered .hoverbackdrop{display:block}.tab.active .hoverbackdrop{display:none}.tab.active,.tab.active.hovered{background:#fff;border-radius:10px 10px 0 0;z-index:2}
-.favicon{width:16px;height:16px;flex-shrink:0}.favicon svg{width:16px;height:16px}.throbber{animation:throbber-rotate 1568ms linear infinite;transform-origin:center}.throbber circle{fill:none;stroke:#1a73e8;stroke-width:2;stroke-linecap:round;stroke-dasharray:28.27 9.42;transform:rotate(-90deg);transform-origin:8px 8px}@keyframes throbber-rotate{to{transform:rotate(360deg)}}.title{flex:1;min-width:0;height:20px;line-height:20px;overflow:hidden;white-space:nowrap;font-size:12px}
+.favicon{width:16px;height:16px;flex-shrink:0}.favicon svg{width:16px;height:16px}
+.throbber{animation:throbber-rotate 1568ms linear infinite;transform-origin:0 0}
+@keyframes throbber-rotate{
+  from{transform:translate(50%,50%) rotate(0deg) translate(-50%,-50%)}
+  to{transform:translate(50%,50%) rotate(360deg) translate(-50%,-50%)}
+}
+.title{flex:1;min-width:0;align-self:flex-start;height:35px;display:flex;align-items:center;overflow:hidden;white-space:nowrap;font:12px system-ui,sans-serif;pointer-events:none}
+.title span{text-box-trim:trim-both;text-box-edge:cap alphabetic}
 .close{height:28px;width:28px;min-width:28px;border-radius:14px;margin-left:-4px;margin-right:-4px}.close svg{height:16px;width:16px}.close.hovered{background:#c5c9d0}
 .separator{position:absolute;right:-1px;top:9px;width:2px;height:16px;background:#aeb4be;border-radius:1px}.active .separator,.beforeactive .separator,.tab.hovered .separator{display:none}
 .shoulder{display:none;position:absolute;bottom:0;width:12px;height:12px}.active .shoulder{display:block}.left{left:-12px}.right{right:-12px}
@@ -111,9 +133,9 @@ svg{display:block;flex-shrink:0;width:20px;height:20px}#tabrow{display:flex;alig
 #site{height:28px;width:28px;min-width:28px;border-radius:14px;margin-left:2px;margin-right:4px}#site svg{height:16px;width:16px}
 input{flex:1;min-width:8px;width:100%;height:30px;padding:0 10px 0 0;border:0;background:transparent;color:#202124;font:14px sans-serif;outline:none}
 #menu{height:34px;width:34px;border-radius:17px}
-</style></head><body id="chrome"><div id="tabrow"><button id="tabsearch" aria-label="Search tabs" title="Search tabs">ICON:chevron</button><div id="tabs" style="flex-basis:__RECHROM_TABSTRIP_BASIS__px">__RECHROM_TABSTRIP__</div><button id="newtab" aria-label="New tab" title="New tab (⌘T)">ICON:add</button><div id="dragspace"></div></div><div id="navigation"><button id="back" class="navbutton" aria-label="Back" title="Back">ICON:back</button><button id="forward" class="navbutton" aria-label="Forward" title="Forward">ICON:forward</button><button id="reload" class="navbutton" aria-label="Reload" title="Reload (⌘R)">ICON:reload</button><div id="omnibox"><button id="site" aria-label="Page information" title="Page information">ICON:site</button><input id="address" type="text" aria-label="Address" value="about:home"></div><button id="menu" aria-label="Browser menu" title="Browser menu">ICON:menu</button></div></body></html>"#,
+button.hovered.pressed:not([disabled]){background:#b8bec7}#tabsearch.hovered.pressed{background:#aab2bf}
+</style></head><body id="chrome"><div id="tabrow"><button id="tabsearch" aria-label="Search tabs" title="Search tabs">ICON:chevron</button><div id="tabs">__RECHROM_TABSTRIP__</div><button id="newtab" aria-label="New tab" title="New tab (⌘T)">ICON:add</button><div id="dragspace"></div></div><div id="navigation"><button id="back" class="navbutton" aria-label="Back" title="Back">ICON:back</button><button id="forward" class="navbutton" aria-label="Forward" title="Forward">ICON:forward</button><button id="reload" class="navbutton" aria-label="Reload" title="Reload (⌘R)">ICON:reload</button><div id="omnibox"><button id="site" aria-label="Page information" title="Page information">ICON:site</button><input id="address" type="text" aria-label="Address" value=""></div><button id="menu" aria-label="Browser menu" title="Browser menu">ICON:menu</button></div></body></html>"#,
     );
-    html = html.replace("__RECHROM_TABSTRIP_BASIS__", &tabstrip_basis.to_string());
     html = html.replace("__RECHROM_TABSTRIP__", &tabstrip);
     for (name, svg) in [
         ("back", include_str!("chrome_icons/back.svg")),
@@ -139,7 +161,7 @@ pub fn tab_strip<P>(tabs: &crate::tabs::Tabs<P>) -> String {
     ordered.iter().enumerate().map(|(index, tab)| {
         let active = tab.id == tabs.active.id;
         let before_active = ordered.get(index + 1).is_some_and(|next| next.id == tabs.active.id);
-        format!(r##"<div id="tab-{}" class="tab{}{}" title="{}"><span class="hoverbackdrop"></span><svg class="shoulder left" width="12" height="12" viewBox="0 0 12 12"><path fill="#fff" d="M0 12 A12 12 0 0 0 12 0 L12 12 Z"/></svg><svg class="shoulder right" width="12" height="12" viewBox="0 0 12 12"><path fill="#fff" d="M0 0 A12 12 0 0 0 12 12 L0 12 Z"/></svg><span id="favicon-{}" class="favicon">{}</span><span id="title-{}" class="title">{}</span><button id="close-{}" class="close" aria-label="Close tab">{}</button><span class="separator"></span></div>"##,
+        format!(r##"<div id="tab-{}" class="tab{}{}" title="{}"><span class="hoverbackdrop"></span><svg class="shoulder left" width="12" height="12" viewBox="0 0 12 12"><path fill="#fff" d="M0 12 A12 12 0 0 0 12 0 L12 12 Z"/></svg><svg class="shoulder right" width="12" height="12" viewBox="0 0 12 12"><path fill="#fff" d="M0 0 A12 12 0 0 0 12 12 L0 12 Z"/></svg><span id="favicon-{}" class="favicon">{}</span><span class="title"><span id="title-{}">{}</span></span><button id="close-{}" class="close" aria-label="Close tab">{}</button><span class="separator"></span></div>"##,
             tab.id, if active { " active" } else { "" }, if before_active { " beforeactive" } else { "" }, escape(&tab.location),
             tab.id, tab_icon(tab.loading), tab.id, escape(&tab.title), tab.id, include_str!("chrome_icons/close.svg"))
     }).collect()
@@ -147,7 +169,10 @@ pub fn tab_strip<P>(tabs: &crate::tabs::Tabs<P>) -> String {
 
 pub fn tab_icon(loading: bool) -> &'static str {
     if loading {
-        r#"<svg class="throbber" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6"/></svg>"#
+        // ThrobberView::OnPaint (tab_icon.cc:74-89) and PaintArc
+        // (ui/gfx/paint_throbber.cc:30-63). Inset the centerline by half
+        // the stroke width and draw an open arc in the icon's coordinates.
+        r##"<svg class="throbber" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1A7 7 0 1 1 1 8" fill="none" stroke="#1a73e8" stroke-width="2" stroke-linecap="round"/></svg>"##
     } else {
         include_str!("chrome_icons/page.svg")
     }
@@ -319,9 +344,9 @@ mod tests {
     fn initial_document_owns_the_first_tab_subtree() {
         let tabs = crate::tabs::Tabs::<()>::new();
         let html = super::document(&tabs);
-        assert!(html.contains(r#"id="tabs" style="flex-basis:232px""#));
+        assert!(html.contains(r#"<div id="tabs"><div id="tab-1""#));
         assert!(html.contains(r#"id="tab-1" class="tab active""#));
-        assert!(html.contains(r#"id="title-1" class="title">New tab"#));
+        assert!(html.contains(r#"class="title"><span id="title-1">New tab"#));
         // BrowserView's root Viz frame owns both opaque backdrops and the
         // device-covered separator. ToolbarView must leave those pixels
         // transparent rather than duplicate them in its child Surface.

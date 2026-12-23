@@ -107,6 +107,7 @@ fn LocationNavigator(
 /// Runtime execution is injected for each operation. The engine therefore has
 /// no thread, clock loop, Page reference or renderer dependency.
 pub struct WebApiEngine {
+    media_features_changed: Rc<dyn Fn(webapi_window::viewport::WindowViewport)>,
     dom: Rc<RefCell<DOMJavaScriptBindings>>,
     window: Rc<RefCell<WindowJavaScriptBindings>>,
     emit_effect: Rc<dyn Fn(WebApiEffect)>,
@@ -230,7 +231,9 @@ impl WebApiEngine {
         window
             .borrow_mut()
             .SetLocationNavigator(LocationNavigator(&dom, navigation_effects));
+        let media_features_changed = dom.borrow().MediaFeaturesChangeNotifier();
         Self {
+            media_features_changed,
             dom,
             window,
             emit_effect,
@@ -258,6 +261,7 @@ impl WebApiEngine {
         }
         Self::ConnectAbortTaskRunner(&dom, &previous.window);
         Self {
+            media_features_changed: previous.media_features_changed.clone(),
             dom,
             window: previous.window.clone(),
             emit_effect,
@@ -660,7 +664,7 @@ impl WebApiEngine {
     /// media values.
     fn MediaFeaturesChanged(&self) {
         let viewport = self.window.borrow().Viewport().clone();
-        self.dom.borrow().MediaFeaturesChanged(viewport);
+        (self.media_features_changed)(viewport);
     }
 
     /// Animation frame callbacks, or MediaQueryList change events

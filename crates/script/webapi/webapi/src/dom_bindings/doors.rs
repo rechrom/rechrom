@@ -52,9 +52,12 @@ pub type DOMWindowViewProjector = Rc<
 pub enum FrameProperty {
     ContentWindow,
     ContentDocument,
+    DefaultView,
     Parent,
     Top,
     FrameElement,
+    /// LocalDOMWindow::name (local_dom_window.cc:1886-1892).
+    Name,
     /// DOMWindow::closed: a Boolean.
     Closed,
     /// DOMWindow::length (Tree().ScopedChildCount()): a Number.
@@ -142,6 +145,7 @@ pub struct DOMBindingsHost {
     /// Live page/frame focus projected for this original Document identity.
     pub read_document_focus: Option<Rc<dyn Fn(dom::Node) -> Option<DocumentFocusState>>>,
     pub read_frame: Option<FramePropertyGetter>,
+    pub write_frame_name: Option<Rc<dyn Fn(Rc<[u16]>)>>,
     /// The Window's named child frames (`NamedChildFrameGetter`). None
     /// outside a Page: the Window has no child frames.
     pub read_named_child_frame: Option<NamedChildFrameGetter>,

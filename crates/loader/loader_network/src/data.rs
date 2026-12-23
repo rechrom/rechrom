@@ -102,8 +102,10 @@ fn ParseDataURL(url: &str, limit: usize) -> io::Result<ParsedDataURL> {
     let url = url
         .strip_prefix("data:")
         .ok_or_else(|| invalid("not a data URL"))?;
-    // The fragment is not part of the payload (GURL's path, data_url.cc:337).
-    let url = url.split_once('#').map_or(url, |(before, _)| before);
+    // DataURL::Parse (net/base/data_url.cc:323-338) reads GURL::
+    // GetContentPiece (url/gurl.cc:452-458). Exclude the fragment before
+    // percent decoding so a payload's %23 remains a data byte.
+    let url = url.split_once('#').map_or(url, |(content, _)| content);
     let comma = url
         .find(',')
         .ok_or_else(|| invalid("data URL has no payload separator"))?;

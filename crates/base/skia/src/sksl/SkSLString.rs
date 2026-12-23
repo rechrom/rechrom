@@ -2,19 +2,13 @@ use super::SkSLDefines::SKSL_INT;
 // Selected Apple libc++ classic-locale primitive adapter. SDK libc++ locale
 // 245-251 supplies a null C locale; 789-790 extracts through strtod_l; 1317-1332
 // emits floating values through snprintf_l with the stream's precision.
-// No C++ SkSL implementation is linked or called. Other platform primitives
-// remain explicitly pending, rather than taking a Rust formatter fallback.
+// No C++ SkSL implementation is linked or called.
 // Source: src/sksl/SkSLString.cpp:83-113
-// The native SkSL string API has no Darwin/ARM restriction. In particular the
-// real c_variadic formatter below must not be rejected by a file-wide guard.
-// The cfg below selects ONLY the actual Darwin locale primitives used by the
-// preexisting classic-stream adaptation. The corresponding non-Darwin classic
-// locale producer remains an explicit unresolved dependency for float streams;
-// no foreign symbol or alternate formatting algorithm is fabricated here.
+// Linux supplies strtod_l/strtof_l and thread-local uselocale for snprintf.
 // Windows supplies the same primitives from the MSVC CRT (_snprintf_l,
 // _strtod_l/_strtof_l with a classic "C" _locale_t); the num_get stage-2 atoms
 // and classic space mask keep libc++'s values so SkSL float text is identical.
-#[cfg(any(target_vendor = "apple", windows))]
+#[cfg(any(target_vendor = "apple", windows, target_os = "linux"))]
 mod classic {
     use core::ffi::{c_char, c_int, c_void};
     #[cfg(target_vendor = "apple")]
@@ -26,8 +20,6 @@ mod classic {
             format: *const c_char,
             ...
         ) -> c_int;
-        fn strtod_l(input: *const c_char, end: *mut *mut c_char, locale: *mut c_void) -> f64;
-        pub(super) fn strtoull(input: *const c_char, end: *mut *mut c_char, base: c_int) -> u64;
         fn __error() -> *mut c_int;
     }
     // Exact exported ABI spellings are present in the same SDK usr/lib/libc++.1.tbd
@@ -42,9 +34,13 @@ mod classic {
         #[link_name = "_ZNSt3__15ctypeIcE13classic_tableEv"]
         fn classic_ctype_table() -> *const u32;
     }
-    #[cfg(target_vendor = "apple")]
+    #[cfg(any(target_vendor = "apple", target_os = "linux"))]
     unsafe extern "C" {
+        fn strtod_l(input: *const c_char, end: *mut *mut c_char, locale: *mut c_void) -> f64;
         fn strtof_l(input: *const c_char, end: *mut *mut c_char, locale: *mut c_void) -> f32;
+    }
+    unsafe extern "C" {
+        pub(super) fn strtoull(input: *const c_char, end: *mut *mut c_char, base: c_int) -> u64;
     }
     #[cfg(target_vendor = "apple")]
     unsafe fn is_classic_space(c: u8) -> bool {
@@ -67,26 +63,35 @@ mod classic {
         ) -> c_int;
         fn _strtod_l(input: *const c_char, end: *mut *mut c_char, locale: *mut c_void) -> f64;
         fn _strtof_l(input: *const c_char, end: *mut *mut c_char, locale: *mut c_void) -> f32;
-        pub(super) fn strtoull(input: *const c_char, end: *mut *mut c_char, base: c_int) -> u64;
         fn _errno() -> *mut c_int;
         fn _create_locale(category: c_int, locale: *const c_char) -> *mut c_void;
     }
     // libc++ __num_get_base::__src.
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     static NUM_GET_ATOMS: [u8; 33] = *b"0123456789abcdefABCDEFxX+-pPiInN\0";
     // The classic ctype<char> space class: SP, HT, LF, VT, FF, CR.
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     unsafe fn is_classic_space(c: u8) -> bool {
         matches!(c, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r')
     }
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     fn c_locale() -> *mut c_void {
+        // The shared C locale is immutable and retained for the process lifetime.
         struct Locale(*mut c_void);
         unsafe impl Send for Locale {}
         unsafe impl Sync for Locale {}
         static LOCALE: std::sync::OnceLock<Locale> = std::sync::OnceLock::new();
         LOCALE
-            .get_or_init(|| Locale(unsafe { _create_locale(0 /* LC_ALL */, c"C".as_ptr()) }))
+            .get_or_init(|| {
+                #[cfg(windows)]
+                let locale = unsafe { _create_locale(0 /* LC_ALL */, c"C".as_ptr()) };
+                #[cfg(target_os = "linux")]
+                let locale = unsafe {
+                    libc::newlocale(libc::LC_NUMERIC_MASK, c"C".as_ptr(), core::ptr::null_mut())
+                };
+                assert!(!locale.is_null(), "cannot create C locale");
+                Locale(locale)
+            })
             .0
     }
     #[cfg(windows)]
@@ -224,6 +229,10 @@ mod classic {
         {
             _errno()
         }
+        #[cfg(target_os = "linux")]
+        {
+            libc::__errno_location()
+        }
     }
     pub(super) fn emit(value: f64, precision: i32) -> Vec<u8> {
         let mut buf = [0u8; 30];
@@ -248,6 +257,21 @@ mod classic {
                 precision,
                 value,
             )
+        };
+        #[cfg(target_os = "linux")]
+        let n = unsafe {
+            // Linux has no snprintf_l. Scope the locale to this thread and call.
+            let previous = libc::uselocale(c_locale());
+            assert!(!previous.is_null());
+            let len = libc::snprintf(
+                buf.as_mut_ptr().cast(),
+                buf.len(),
+                c"%.*g".as_ptr(),
+                precision,
+                value,
+            );
+            assert!(!libc::uselocale(previous).is_null());
+            len
         };
         // Exactly the SDK num_put narrow-buffer size. For precision7/9/17 every
         // binary32/64 %g spelling fits; a violated private primitive bound cannot return

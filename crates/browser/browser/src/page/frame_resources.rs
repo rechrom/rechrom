@@ -149,6 +149,18 @@ impl FrameDocument {
         }
     }
 
+    /// ResourceFetcher::RequestResource (resource_fetcher.cc:1354-1378)
+    /// can start work independently of a DocumentLoader, including after
+    /// load and for images not connected to the DOM.
+    pub(super) fn HasPendingResources(&self) -> bool {
+        self.Resources().is_some_and(|resources| {
+            resources.HasPendingStyleSheets()
+                || resources.HasPendingImages()
+                || resources.HasPendingFonts()
+                || resources.HasPendingRawResources()
+        })
+    }
+
     /// One resource pass of this Document: discover the sheets and images
     /// its mutations referenced, then deliver completions within
     /// `allowance` (render-blocking sheets drain past it when asked) and

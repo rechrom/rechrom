@@ -40,7 +40,7 @@ pub(super) fn build(
             }
             offers.push((mime, file.bytes.clone()));
             if direct_save.is_none() {
-                direct_save = Some((name.into_owned(), file.bytes));
+                direct_save = Some((name, file.bytes));
             }
         }
     }

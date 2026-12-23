@@ -24,6 +24,19 @@ impl Page {
             .ok_or_else(|| io::Error::other("widget hit test requires the local root"))
     }
 
+    /// TreeScope::HitTestPoint (tree_scope.cc:246-261). Resolve a widget's
+    /// target before dispatch can transfer focus and report a blur target.
+    pub fn HitTestNode(&mut self, point: Offset) -> io::Result<Option<u64>> {
+        let binding = self.LocalRootHitTestBinding()?;
+        let nodes = self
+            .state
+            .interaction_engine
+            .HitTesting()
+            .NodesAtPoint(&binding, point, false)
+            .map_err(|error| io::Error::other(format!("widget hit test: {error:?}")))?;
+        Ok(nodes.into_iter().next())
+    }
+
     /// WidgetInputHandlerManager's main-thread hit test for the compositor's
     /// scroll (FindScrollTargetOnMainThread → WebFrameWidgetImpl::
     /// GetScrollableContainerIdAt): Interaction hit-tests the local root into
@@ -62,6 +75,10 @@ impl Page {
         requests: Vec<FindScrollTargetRequest>,
     ) -> io::Result<()> {
         for FindScrollTargetRequest { request, position } in requests {
+            let mut trace = browser_tracing::span("input", "Page.FindScrollTargetOnMainThread");
+            trace.set("request", request as f64);
+            trace.set("x", f64::from(position.x()));
+            trace.set("y", f64::from(position.y()));
             if browser_tracing::profile_input() {
                 eprintln!("page-find-scroll-target request={request} position={position:?}");
             }
@@ -77,6 +94,8 @@ impl Page {
                 x: f64::from(position.x()) / widget_scale,
                 y: f64::from(position.y()) / widget_scale,
             })?;
+            trace.set("widget_scale", widget_scale);
+            trace.set("element", scroll_element_id.map_or(0, |id| id.GetInternalValue()) as f64);
             let reply = InputToImpl::ContinueWheelScroll {
                 request,
                 scroll_element_id,

@@ -157,6 +157,8 @@ pub(super) struct LayerTreeView {
     pushed_paint_artifact:
         RefCell<Option<(std::sync::Weak<paint::artifact::PaintArtifact>, u64, (u32, u32, u64))>>,
     // The layout zoom of the pushed artifact (InputRouter's widget scale).
+    // ScrollingCoordinator's animation timeline, shared by this local root.
+    scroll_animation_timeline: std::cell::OnceCell<i32>,
     input_scale: Cell<f64>,
 }
 
@@ -170,6 +172,7 @@ impl LayerTreeView {
             surface_parameters: Cell::new(None),
             page_scale: Cell::new((1.0, 1.0, 1.0)),
             pushed_paint_artifact: RefCell::new(None),
+            scroll_animation_timeline: Default::default(),
             input_scale: Cell::new(1.0),
         }
     }
@@ -744,13 +747,14 @@ impl WebFrameWidget {
         self.layer_tree.Shutdown();
     }
 
-    /// The InputRouter widget scale of the test presenter's active tree (1
-    /// when the impl half runs elsewhere: the embedding scales there).
+    /// Invert the same InputRouter scale that produced the widget point.
+    /// The external impl receives the artifact zoom via CompositorInputScale
+    /// (page_runtime.rs). Only the synchronous presenter keeps it here.
     pub(super) fn PresenterInputScale(&self) -> f64 {
         self.presenter
             .borrow()
             .as_ref()
-            .map_or(1.0, |presenter| presenter.InputScale())
+            .map_or_else(|| self.layer_tree.InputScale(), |presenter| presenter.InputScale())
     }
 
     fn PresenterNeedsBeginFrames(&self) -> bool {
@@ -1208,16 +1212,16 @@ impl LayerTreeHostClient for WidgetClient<'_> {
         }
     }
 
-    /// cc::AnimationDelegate::NotifyAnimationFinished of a source scroll
-    /// animation. The Page's programmatic scroll animations run on
-    /// Interaction's ProgrammaticScrollAnimators, never on cc.
+    /// cc::AnimationDelegate -> ScrollAnimatorCompositorCoordinator.
     fn NotifyScrollAnimationFinished(
         &mut self,
-        _completion: scroll_animation::compositor_mutation::ScrollAnimationCompletion,
+        completion: scroll_animation::compositor_mutation::ScrollAnimationCompletion,
     ) {
-        self.Fail(io::Error::other(
-            "compositor scroll animation requires an interaction animation owner",
-        ));
+        if let Some(page) = self.widget.Page() {
+            page.interaction_engine
+                .Scrolling()
+                .NotifyScrollAnimationFinished(completion);
+        }
     }
 
     // LayerTreeView::OnDeferMainFrameUpdatesChanged / OnDeferCommitsChanged:
@@ -1429,6 +1433,11 @@ impl WebFrameWidget {
                     .PublishCanvasChildRecords(records);
             }
         }
+        // LocalFrameView::RunPaintLifecyclePhase (local_frame_view.cc:2975-2987)
+        // updates scroll animations after PAC has installed this frame's nodes.
+        if let Some(page) = self.Page() {
+            page.interaction_engine.Scrolling().UpdateCompositorScrollAnimations();
+        }
         Ok(())
     }
 
@@ -1456,6 +1465,35 @@ impl WebFrameWidget {
             return Ok(());
         };
         self.PushPaintArtifactToCompositor(artifact, width, height, scale)
+    }
+
+    pub(super) fn ScrollAnimationTimeline(
+        &self,
+        element: foundation::CompositorElementId,
+    ) -> Option<i32> {
+        let tree = &self.layer_tree;
+        if tree.shut_down.get()
+            || !foundation::CompositorElementId::IsValidInternalValue(element.GetInternalValue())
+        {
+            return None;
+        }
+        let id = compositor_values::input_types::ElementId::new(element.GetInternalValue());
+        if tree.host.get()?.layerize.borrow().Query().ShouldScrollOnMainThread(id) {
+            return None;
+        }
+        Some(*tree.scroll_animation_timeline.get_or_init(
+            scroll_animation::animation_id_provider::AnimationIdProvider::NextTimelineId,
+        ))
+    }
+
+    pub(super) fn ApplyScrollAnimation(
+        &self,
+        mutation: scroll_animation::compositor_mutation::ScrollAnimationMutation,
+    ) {
+        if !self.layer_tree.shut_down.get() {
+            self.layer_tree.Host().layerize.borrow_mut()
+                .Apply(LayerizeMutation::ScrollAnimation(mutation));
+        }
     }
 
     /// A KeyframeModel change on the main AnimationHost (`LayerTreeView::
@@ -2003,4 +2041,17 @@ impl WebFrameWidget {
     pub(super) fn ClearNeedsBeginMainFrame(&self) {
         self.needs_begin_main_frame.set(false);
     }
+}
+
+#[test]
+fn external_scroll_hit_test_uses_the_input_router_scale() {
+    let executor = Arc::new(PageCompositorExecutor::new(Arc::new(executor::InlineExecutor)));
+    let widget = WebFrameWidget::new(executor.clone(), executor);
+    widget.external.set(true);
+    // No synchronous presenter exists when the embedder owns the impl thread.
+    // A widget point (1488, 800) must land inside the 1280x800 CSS viewport.
+    widget.layer_tree.input_scale.set(2.0);
+    assert_eq!(widget.PresenterInputScale(), 2.0);
+    widget.layer_tree.input_scale.set(1.0);
+    assert_eq!(widget.PresenterInputScale(), 1.0);
 }

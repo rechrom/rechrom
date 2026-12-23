@@ -56,6 +56,7 @@ pub fn run(options: Options) -> Result<(), Box<dyn std::error::Error>> {
         presented: 0,
         drag_regions: Vec::new(),
         drag_frame_sequence: 0,
+        caption_press: false,
         drag_geometry_valid: std::cell::Cell::new(false),
         last_requested_display: std::cell::Cell::new(None),
     };
@@ -94,6 +95,7 @@ struct App {
     presented: u64,
     drag_regions: Vec<crate::chrome::DragRegion>,
     drag_frame_sequence: u64,
+    caption_press: bool,
     drag_geometry_valid: std::cell::Cell<bool>,
     last_requested_display: std::cell::Cell<Option<u32>>,
 }
@@ -467,26 +469,25 @@ impl ApplicationHandler<UserEvent> for App {
             self.open_devtools();
             return;
         }
-        if matches!(
-            &event,
-            WindowEvent::MouseInput {
-                state: winit::event::ElementState::Pressed,
-                button: winit::event::MouseButton::Left,
-                ..
-            }
-        ) && self.input.pointer_inside()
+        // BridgedContentView::hitTest: (bridged_content_view.mm:287-329).
+        // A caption press belongs to the native frame. Window dragging can
+        // consume the release, so never start a toolbar press for that pair.
+        if let WindowEvent::MouseInput {
+            state,
+            button: winit::event::MouseButton::Left,
+            ..
+        } = &event
         {
-            let point = self.input.cursor_position();
-            if self.drag_geometry_valid.get()
-                && self
-                    .drag_regions
-                    .iter()
-                    .any(|region| region.contains(point.x, point.y))
-            {
-                for command in self.input.event(&event, window.scale_factor()) {
-                    self.send(command);
+            if state.is_pressed() {
+                let point = self.input.cursor_position();
+                self.caption_press = self.input.pointer_inside()
+                    && self.drag_geometry_valid.get()
+                    && self.drag_regions.iter().any(|r| r.contains(point.x, point.y))
+                    && window.drag_window().is_ok();
+                if self.caption_press {
+                    return;
                 }
-                let _ = window.drag_window();
+            } else if std::mem::take(&mut self.caption_press) {
                 return;
             }
         }

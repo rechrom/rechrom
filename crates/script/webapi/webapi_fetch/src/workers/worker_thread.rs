@@ -758,6 +758,7 @@ impl WorkerEventLoop<'_> {
         message: Arc<[u8]>,
         ports: Vec<u64>,
     ) -> Option<JavaScriptException> {
+        let state = self.state.clone();
         let message_callback = self.state.Callback(message_name);
         let error_callback = self.state.Callback(error_name);
         let serialized = javascript::SerializedScriptValue::FromStorageBytes(message);
@@ -767,13 +768,20 @@ impl WorkerEventLoop<'_> {
             .collect();
         self.WithHostRuntime(&mut |runtime| {
             let mut arguments = leading.clone();
-            let callback = match runtime.Deserialize(&serialized) {
-                Ok(data) => {
+            // MessageEvent.data and MessageEvent.ports share the same
+            // entangled wrappers (v8_script_value_deserializer.cc:732-740).
+            let received = state.WrapMessagePorts(runtime, ports.iter().copied());
+            let callback = match received.ok().and_then(|ports| {
+                runtime.DeserializeWithMessagePorts(&serialized, &ports)
+                    .map(|data| (data, ports))
+                    .ok()
+            }) {
+                Some((data, ports)) => {
                     arguments.push(data);
-                    arguments.extend(ports.iter().map(|&id| HostValue::Number(id as f64)));
+                    arguments.extend(ports);
                     message_callback.clone()
                 }
-                Err(_) => error_callback.clone(),
+                None => error_callback.clone(),
             };
             if let Some(callback) = callback {
                 let result = runtime.CallValue(

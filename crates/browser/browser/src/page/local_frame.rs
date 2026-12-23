@@ -521,10 +521,7 @@ impl FrameTree {
                         .FindAttribute("name")
                         .map_or_else(Vec::new, |a| a.value.encode_utf16().collect::<Vec<_>>()),
                 );
-                if *frame.name.borrow() != name {
-                    *frame.name.borrow_mut() = name;
-                    frame.UpdateUniqueName();
-                }
+                frame.SetName(name);
                 Ok(())
             }
             Effect::DidChangeFramePolicy {
@@ -713,6 +710,20 @@ impl FrameTree {
     }
 }
 impl LocalFrame {
+    /// FrameTree::SetName (frame_tree.cc:101-131), shared by the owner attribute and
+    /// LocalDOMWindow::setName (local_dom_window.cc:1894-1900).
+    pub(super) fn SetName(&self, name: Rc<[u16]>) {
+        if *self.name.borrow() != name {
+            *self.name.borrow_mut() = name;
+            // RenderFrameImpl::DidChangeName (render_frame_impl.cc:3970-3976).
+            // The main frame has no child history slot. Committed child
+            // names are frozen by UpdateUniqueName.
+            if !self.IsMainFrame() {
+                self.UpdateUniqueName();
+            }
+        }
+    }
+
     /// LocalFrame::LocalFrame: one constructor for the main frame and every
     /// child frame. The frame's FrameLoader and client are bound by
     /// `InitLoader` once the frame is shared.
@@ -1287,6 +1298,9 @@ impl ContentFrameSource for LocalFrame {
             .Lifecycle()
             .AdvanceTo(FrameLifecycleState::Detaching);
         self.DetachFocus();
+        // WindowProxyManager::ClearForClose (window_proxy_manager.cc:22-27).
+        // This is frame removal, never a Document commit.
+        self.WindowProxy().Clear();
         self.StopNavigation();
         for child in domain.Children(self.state.Identity()) {
             child.DetachForRemove();

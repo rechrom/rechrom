@@ -5,9 +5,8 @@
 // Rechrom: copied from Chromium third_party/blink/renderer/
 // core/frame/universal_global_scope.idl at
 // 6c1d401fcca5e1b0030563a90c2f2bba168e0c15. webidl_codegen binding:
-// queueMicrotask is bound natively; reportError and structuredClone stay
-// realm global host operations, isSecureContext is not bound and the Window
-// bootstrap supplies btoa / atob.
+// isSecureContext, queueMicrotask, btoa and atob are bound natively.
+// reportError and structuredClone stay realm global host operations.
 
 [
     Exposed=*

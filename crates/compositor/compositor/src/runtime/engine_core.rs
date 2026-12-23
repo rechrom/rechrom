@@ -6,6 +6,7 @@
 //! Since S1b-7 the main half (LayerizeEngine, ProxyMain) lives on the
 //! document thread; this core receives its commits only through ProxyImpl.
 use super::{
+    host_lifecycle::TilePreparation,
     host_services::{CpuHostServices, HostInit},
     layer_tree_frame_sink_endpoint::FrameSinkEndpoint,
     resources::RasterReturnedResource,
@@ -116,6 +117,23 @@ impl EngineCore {
                 services: &mut self.services,
             });
     }
+    // Source: cc/trees/proxy_impl.cc:562-565,670-673.
+    pub(crate) fn ApplyTilePreparation(&mut self, event: TilePreparation, scheduler: &mut Scheduler) {
+        match event {
+            TilePreparation::SetNeedsPrepareTiles => scheduler.SetNeedsPrepareTiles(self),
+            TilePreparation::DidPrepareTiles => scheduler.DidPrepareTiles(),
+        }
+    }
+
+    // A draw can request preparation in this deadline. Its completion must
+    // also reach the state machine before OnBeginImplFrameIdle clears
+    // did_prepare_tiles_, or it suppresses preparation in the next frame.
+    fn FlushTilePreparation(&mut self, scheduler: &mut Scheduler) {
+        while let Some(event) = self.lifecycle.TakeTilePreparation() {
+            self.ApplyTilePreparation(event, scheduler);
+        }
+    }
+
     pub(crate) fn PrepareTiles(&mut self) {
         let _trace = Span(CompositorPackage::Tile, "Compositor.Tile.Prepare");
         self.host
@@ -313,16 +331,7 @@ impl crate::cc::scheduler::scheduler::SchedulerClient for EngineCore {
             let _query = self.scheduler_queries.Enter(scheduler.IsReadyToActivate());
             self.Draw(false, scheduler)
         };
-        // Source: cc/trees/proxy_impl.cc SetNeedsPrepareTilesOnImplThread.
-        // UpdateDrawProperties can discover newly exposed tiles while the
-        // Scheduler is inside DRAW. Chromium records that request directly in
-        // Scheduler, so its current deadline runs PREPARE_TILES after DRAW.
-        // The Rust delegate also leaves the typed FIFO effect for the outer
-        // owner; mirror its live state here before this Scheduler callback
-        // returns, otherwise raster starts one complete BeginFrame late.
-        if self.lifecycle.needs_prepare_tiles() {
-            scheduler.SetNeedsPrepareTiles(self);
-        }
+        self.FlushTilePreparation(scheduler);
         result
     }
     fn ScheduledActionDrawForced(&mut self, scheduler: &mut Scheduler) -> DrawResult {
@@ -330,9 +339,7 @@ impl crate::cc::scheduler::scheduler::SchedulerClient for EngineCore {
             let _query = self.scheduler_queries.Enter(scheduler.IsReadyToActivate());
             self.Draw(true, scheduler)
         };
-        if self.lifecycle.needs_prepare_tiles() {
-            scheduler.SetNeedsPrepareTiles(self);
-        }
+        self.FlushTilePreparation(scheduler);
         result
     }
     fn ScheduledActionCommit(&mut self, scheduler: &mut Scheduler) {
@@ -341,9 +348,12 @@ impl crate::cc::scheduler::scheduler::SchedulerClient for EngineCore {
             self.ScheduledActionCommitOnImpl();
         }
     }
-    fn ScheduledActionPostCommit(&mut self, _scheduler: &mut Scheduler) {
-        let _query = self.scheduler_queries.Enter(_scheduler.IsReadyToActivate());
-        self.PostCommit();
+    fn ScheduledActionPostCommit(&mut self, scheduler: &mut Scheduler) {
+        {
+            let _query = self.scheduler_queries.Enter(scheduler.IsReadyToActivate());
+            self.PostCommit();
+        }
+        self.FlushTilePreparation(scheduler);
     }
     fn ScheduledActionActivateSyncTree(&mut self, _scheduler: &mut Scheduler) {
         let _query = self.scheduler_queries.Enter(_scheduler.IsReadyToActivate());
@@ -391,9 +401,12 @@ impl crate::cc::scheduler::scheduler::SchedulerClient for EngineCore {
             });
         }
     }
-    fn ScheduledActionPrepareTiles(&mut self, _scheduler: &mut Scheduler) {
-        let _query = self.scheduler_queries.Enter(_scheduler.IsReadyToActivate());
-        self.PrepareTiles();
+    fn ScheduledActionPrepareTiles(&mut self, scheduler: &mut Scheduler) {
+        {
+            let _query = self.scheduler_queries.Enter(scheduler.IsReadyToActivate());
+            self.PrepareTiles();
+        }
+        self.FlushTilePreparation(scheduler);
     }
     fn ScheduledActionInvalidateLayerTreeFrameSink(
         &mut self,
@@ -408,14 +421,17 @@ impl crate::cc::scheduler::scheduler::SchedulerClient for EngineCore {
             },
         );
     }
-    fn ScheduledActionPerformImplSideInvalidation(&mut self, _scheduler: &mut Scheduler) {
-        let _query = self.scheduler_queries.Enter(_scheduler.IsReadyToActivate());
-        self.host
-            .as_mut()
-            .unwrap()
-            .InvalidateContentOnImplSide(&mut ClientHostContext {
-                services: &mut self.services,
-            });
+    fn ScheduledActionPerformImplSideInvalidation(&mut self, scheduler: &mut Scheduler) {
+        {
+            let _query = self.scheduler_queries.Enter(scheduler.IsReadyToActivate());
+            self.host
+                .as_mut()
+                .unwrap()
+                .InvalidateContentOnImplSide(&mut ClientHostContext {
+                    services: &mut self.services,
+                });
+        }
+        self.FlushTilePreparation(scheduler);
     }
     fn DidFinishImplFrame(&mut self, args: &BeginFrameArgs, _scheduler: &mut Scheduler) {
         let _query = self.scheduler_queries.Enter(_scheduler.IsReadyToActivate());

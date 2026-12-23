@@ -35,7 +35,7 @@ use compositor_animation::{
     animation_timeline::AnimationTimelineContext,
     keyframe_effect::{BoundElementAnimations, KeyframeEffect},
     keyframe_model::{
-        CompositorAnimationCurve, KeyframeCurve, KeyframeModel, KeyframeModelTrace,
+        CompositorAnimationCurve, KeyframeModel, KeyframeModelTrace,
         LimitDirection,
     },
     scroll_offset_animation_curve::{
@@ -406,7 +406,11 @@ impl AnimationHostOwner {
                     TargetPropertyId::new(TargetProperty::SCROLL_OFFSET as i32),
                     self.trace.clone(),
                 );
-                model.base_mut().set_start_time(start);
+                // A new programmatic curve starts at its first impl tick
+                // (programmatic_scroll_animator.cc:157-170), not time zero.
+                if !start.is_null() {
+                    model.base_mut().set_start_time(start);
+                }
                 model.set_needs_synchronized_start_time(true);
                 native
                     .unwrap()
@@ -1554,17 +1558,15 @@ impl AnimationContext<Curve> for AnimationCall<'_> {
             target.SetMutatorsNeedRebuildPropertyTrees();
         }
     }
+    // ElementAnimations::AttachToCurve (element_animations.cc:387-406)
+    // binds only the target, which ScrollTickTarget supplies at sampling
+    // time. Leave the initial value unset until PushNewKeyframeModelsToImplThread
+    // can read the scroll tree in the protected commit (keyframe_effect.cc:655-671).
     fn ElementAttachToCurve(
         &mut self,
-        element: &Arc<dyn BoundElementAnimations>,
-        curve: &mut Curve,
+        _element: &Arc<dyn BoundElementAnimations>,
+        _curve: &mut Curve,
     ) {
-        if !curve.ScrollHasSetInitialValue() {
-            let value = self
-                .ElementScrollOffsetForAnimation(element)
-                .unwrap_or_default();
-            curve.ScrollSetInitialValue(value);
-        }
     }
     fn UpdateClientAnimationStateForElement(&mut self, _element: ElementId) {
         if let Some(target) = self.target.as_deref_mut() {

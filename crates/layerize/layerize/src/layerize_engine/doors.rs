@@ -84,6 +84,10 @@ impl LayerizeEngine {
                 self.ApplySourcePropertyAnimation(mutation);
                 LifecycleInvalidation::NONE
             }
+            LayerizeMutation::ScrollAnimation(mutation) => {
+                self.ApplySourceScrollAnimation(mutation);
+                LifecycleInvalidation::NONE
+            }
             // paint_artifact_compositor.cc:1458-1469,1479-1495.
             LayerizeMutation::CompositedAnimationProperties(update) => {
                 paint_if_rejected(self.ApplyCompositedAnimationProperties(update))

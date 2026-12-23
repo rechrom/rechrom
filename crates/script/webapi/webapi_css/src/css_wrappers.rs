@@ -159,14 +159,16 @@ impl CSSArea<'_> {
     /// one.
     pub fn OwnedStyleSheet(&self, element: u64) -> HostResult {
         let position = {
-            let owner = self.document.borrow();
-            let document = owner.GetDocument();
+            let mut owner = self.document.borrow_mut();
+            let document = owner.GetDocumentMut();
             let root = document.Root();
-            document
-                .StyleSheetsForNode(root)
-                .iter()
-                .position(|sheet| sheet.owner_node_id == element)
-                .map(|position| (root, position))
+            let position = document.StyleSheetsForNode(root).iter().position(|sheet| {
+                sheet.owner_node_id == element && document.StyleSheetTreeScope(sheet).is_some()
+            });
+            if let Some(position) = position {
+                document.DidWrapStyleSheet(position);
+            }
+            position.map(|position| (root, position))
         };
         let Some((scope, position)) = position else {
             return value(HostValue::Null(Default::default()));
