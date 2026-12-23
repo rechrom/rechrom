@@ -7,7 +7,8 @@
 // Usage:
 //   node tools/profile_page.mjs --url https://example.com
 //     [--exe target/iteration/rechrom.exe] [--wait 5] [--duration 10]
-//     [--click "button.load-more"] [--interval-us 1000]
+//     [--click "button.load-more"] [--type "text to type after the click"]
+//     [--interval-us 1000]
 //     [--threads "page-document*,page-compositor*"] [--include-idle]
 //     [--width 1280] [--height 800] [--out artifacts/profile] [--top 40]
 //
@@ -17,7 +18,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { RechromDriver, sleep } from "./browser_drivers.mjs";
+import { RechromDriver, sleep, pressKey } from "./browser_drivers.mjs";
 
 function parseArgs(argv) {
   const args = {
@@ -26,6 +27,7 @@ function parseArgs(argv) {
     wait: 5,
     duration: 10,
     click: null,
+    type: null,
     intervalUs: 1000,
     threads: "page-document*",
     includeIdle: false,
@@ -46,6 +48,7 @@ function parseArgs(argv) {
       case "--wait": args.wait = Number(value()); break;
       case "--duration": args.duration = Number(value()); break;
       case "--click": args.click = value(); break;
+      case "--type": args.type = value(); break;
       case "--interval-us": args.intervalUs = Number(value()); break;
       case "--threads": args.threads = value(); break;
       case "--include-idle": args.includeIdle = true; break;
@@ -103,7 +106,13 @@ async function main() {
       include_idle: args.includeIdle,
     });
     console.log(`sampling ${threads.join(", ")} every ${args.intervalUs} us for ${args.duration} s`);
-    await sleep(args.duration * 1000);
+    const started = Date.now();
+    if (args.type) {
+      // --type TEXT: type into the focused element (after --click) while
+      // sampling, one key event pair per character.
+      for (const ch of args.type) await pressKey(driver, ch === " " ? "Space" : ch);
+    }
+    await sleep(Math.max(0, args.duration * 1000 - (Date.now() - started)));
     const stopped = Date.now();
     const report = await driver.api("Profiler.stopSampling", {});
     console.log(`report in ${((Date.now() - stopped) / 1000).toFixed(1)} s (symbolize ${report.symbolize_ms?.toFixed(0)} ms)`);
