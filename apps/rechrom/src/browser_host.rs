@@ -2,6 +2,7 @@
 //! Surface placement; it never calls DOM, JS, lifecycle, paint or raster.
 use crate::{
     begin_frame_source,
+    chrome::controls::Action as ChromeAction,
     engine::{Command, Output, UserEvent, Viewport, TOOLBAR_HEIGHT},
     input_surface_routing::{InputSurfaceRouting, SurfaceRoute},
     page_presentation::{Document, Placement, Scene},
@@ -116,7 +117,6 @@ struct Host {
     popup_generation: u64,
     select_popup: Option<SelectPopup>,
     select_popup_generation: u64,
-    toolbar_focused: bool,
     in_toolbar: bool,
     input_surfaces: InputSurfaceRouting,
     active: bool,
@@ -526,7 +526,6 @@ pub(crate) fn spawn(
                 popup_generation: 0,
                 select_popup: None,
                 select_popup_generation: 0,
-                toolbar_focused: false,
                 in_toolbar: false,
                 input_surfaces: InputSurfaceRouting::default(),
                 active: true,
@@ -551,13 +550,17 @@ pub(crate) fn spawn(
                 navigation_preparations: BTreeMap::new(),
                 auxiliary_navigation_targets: BTreeMap::new(),
             };
+            // WebContentsImpl::DidStartNavigation (web_contents_impl.cc:7874-7888):
+            // only a browser-initiated startup blank page or our NTP gets
+            // initial address focus. Renderer-opened blank tabs stay in content.
+            let focus_address = matches!(address.as_str(), "about:home" | "about:blank");
             if let Err(error) = host.navigate(
                 loader::network::URLRequest {
                     url: address,
                     ..Default::default()
                 },
                 true,
-                false,
+                focus_address,
             ) {
                 (host.output.notify)(UserEvent::Message(error.to_string()));
             }
@@ -854,23 +857,38 @@ impl Host {
     }
     fn set_active_pages(&self) {
         self.toolbar
-            .send(page::Command::Active(self.active && self.toolbar_focused));
+            .send(page::Command::Active(self.active && self.tabs.active.omnibox.focused));
         if let Some(page) = &self.tabs.active.page {
-            page.send(page::Command::Active(self.active && !self.toolbar_focused));
+            page.send(page::Command::Active(
+                self.active && !self.tabs.active.omnibox.focused,
+            ));
         }
     }
     fn active_toolbar_patch(&self) -> Patch {
         Patch::Attribute {
             id: "omnibox".into(),
             name: "class".into(),
-            value: Some(if self.toolbar_focused { "focused" } else { "" }.into()),
+            value: Some(
+                if self.tabs.active.omnibox.focused {
+                    "focused"
+                } else {
+                    ""
+                }
+                .into(),
+            ),
         }
     }
+    fn address_patch(&self) -> Patch {
+        let tab = &self.tabs.active;
+        Patch::Omnibox(
+            tab.omnibox
+                .presentation((tab.id, tab.document_generation), &tab.location),
+        )
+    }
     fn address(&mut self) {
-        self.toolbar_revision = self.toolbar_revision.max(self.toolbar.patch(Patch::Value {
-            id: "address".into(),
-            value: self.tabs.active.location.clone(),
-        }));
+        self.toolbar_revision = self
+            .toolbar_revision
+            .max(self.toolbar.patch(self.address_patch()));
     }
     fn refresh(&mut self) {
         let patches = self.refresh_patches();
@@ -888,11 +906,6 @@ impl Host {
                 // existing view below; replacing the whole connected subtree
                 // on every title/loading update is neither Chromium's model
                 // nor safe for frame-scoped browser UI state.
-                patches.push(Patch::Attribute {
-                    id: "tabs".into(),
-                    name: "style".into(),
-                    value: Some(format!("flex-basis:{}px", ordered.len() * 238 - 6)),
-                });
                 patches.push(Patch::Html {
                     id: "tabs".into(),
                     value: html.clone(),
@@ -963,22 +976,11 @@ impl Host {
     /// mutation batch. The toolbar Page still runs its normal lifecycle, but
     /// the root scene no longer waits through several intermediate toolbar
     /// frames before it can expose an already-ready tab Surface.
-    fn sync_toolbar(&mut self, include_address: bool, focus_address: bool) {
+    fn sync_toolbar(&mut self) {
         self.set_active_pages();
         let mut patches = vec![self.active_toolbar_patch()];
-        if include_address {
-            patches.push(Patch::Value {
-                id: "address".into(),
-                value: self.tabs.active.location.clone(),
-            });
-        }
         patches.extend(self.refresh_patches());
-        if focus_address {
-            patches.push(Patch::Focus {
-                id: "address".into(),
-                select_all: true,
-            });
-        }
+        patches.push(self.address_patch());
         self.toolbar_revision = self.toolbar_revision.max(self.toolbar.patches(patches));
     }
     fn navigate(
@@ -1083,8 +1085,8 @@ impl Host {
         self.tabs.active.loading = true;
         self.dismiss_popup();
         self.dismiss_validation_message();
-        self.toolbar_focused = focus_address;
-        self.sync_toolbar(true, focus_address);
+        self.tabs.active.omnibox.reset(focus_address);
+        self.sync_toolbar();
         self.scene();
         (self.output.notify)(UserEvent::Location(location.clone()));
 
@@ -1108,7 +1110,9 @@ impl Host {
     }
     fn show(&mut self) {
         self.dismiss_popup();
-        self.toolbar_focused = false;
+        // BrowserView::OnActiveTabChanged (browser_view.cc:1975-2097)
+        // restores focus together with the tab's saved edit state.
+        self.tabs.active.omnibox.restore();
         if let Some(page) = &self.tabs.active.page {
             // Source: RenderWidgetHostImpl::WasShown() calls
             // SynchronizeVisualProperties() unconditionally. The renderer
@@ -1133,7 +1137,7 @@ impl Host {
             );
         }
         self.tabs.active.viewport = Some(self.viewport);
-        self.sync_toolbar(true, false);
+        self.sync_toolbar();
         self.scene();
         (self.output.notify)(UserEvent::Location(self.tabs.active.location.clone()));
     }
@@ -1396,6 +1400,7 @@ impl Host {
             },
         );
         tab.begin_navigation(generation, &request);
+        tab.omnibox.reset(false);
         request.url = match location.as_str() {
             "about:home" => crate::engine::data_url(crate::engine::HOME),
             "about:blank" => crate::engine::data_url("<!doctype html><html><body></body></html>"),
@@ -1453,7 +1458,7 @@ impl Host {
         }
         tab.loading = false;
         if self.tabs.active.id == tab_id {
-            self.sync_toolbar(true, false);
+            self.sync_toolbar();
             (self.output.notify)(UserEvent::Location(self.tabs.active.location.clone()));
         } else {
             self.refresh();
@@ -1465,13 +1470,22 @@ impl Host {
         self.dismiss_validation_message();
         self.input_surfaces.ReleaseMouseCapture();
         self.dismiss_popup();
-        self.toolbar_focused = true;
+        self.tabs.active.omnibox.focus_all();
         self.active_pages();
-        self.toolbar_revision = self.toolbar_revision.max(self.toolbar.patch(Patch::Focus {
-            id: "address".into(),
-            select_all: true,
-        }));
+        self.toolbar_revision = self
+            .toolbar_revision
+            .max(self.toolbar.patch(Patch::FocusAddress));
         self.scene();
+    }
+    fn focus_contents(&mut self) {
+        if self.tabs.active.omnibox.focused {
+            self.tabs.active.omnibox.focused = false;
+            self.active_pages();
+            self.toolbar_revision = self
+                .toolbar_revision
+                .max(self.toolbar.patch(Patch::BlurAddress));
+            self.scene();
+        }
     }
     fn dismiss_validation_message(&mut self) {
         if self.validation_overlay.take().is_some() {
@@ -1509,7 +1523,7 @@ impl Host {
                     .page
                     .as_ref()
                     .is_some_and(|page| page.document == document)
-                    || self.toolbar_focused
+                    || self.tabs.active.omnibox.focused
                     || !self.active
                 {
                     return Ok(());
@@ -1716,10 +1730,7 @@ impl Host {
                 }
                 Ok(())
             }
-            id if id.starts_with("activate-")
-                || id.starts_with("tab-")
-                || id.starts_with("title-") =>
-            {
+            id if id.starts_with("activate-") || id.starts_with("tab-") => {
                 if let Some(id) = id.split_once('-').and_then(|(_, id)| id.parse().ok()) {
                     self.activate(id);
                 }
@@ -2096,7 +2107,7 @@ impl Host {
             .page
             .as_ref()
             .is_some_and(|page| page.document == owner);
-        if !active || self.toolbar_focused || !self.active {
+        if !active || self.tabs.active.omnibox.focused || !self.active {
             // Only the shown, focused content Page owns a popup widget.
             self.send_popup_close(owner, request.document, request.select, PopupMenuClose::Cancel);
             return Ok(());
@@ -2140,7 +2151,6 @@ impl Host {
         if let Some(i) = highlighted {
             page.patch(Patch::Focus {
                 id: crate::chrome::select_popup_option_id(options[i].0),
-                select_all: false,
             });
         }
         self.select_popup = Some(SelectPopup {
@@ -2249,7 +2259,6 @@ impl Host {
             popup.highlighted = Some(i);
             popup.page.patch(Patch::Focus {
                 id: crate::chrome::select_popup_option_id(popup.options[i].0),
-                select_all: false,
             });
         }
     }
@@ -2392,11 +2401,8 @@ impl Host {
                     self.dismiss_popup();
                     scene_changed = true;
                 }
-                let toolbar_focused = route.document == self.toolbar.document;
-                if self.toolbar_focused != toolbar_focused {
-                    self.toolbar_focused = toolbar_focused;
-                    self.active_pages();
-                    scene_changed = true;
+                if route.document != self.toolbar.document {
+                    self.focus_contents();
                 }
                 if scene_changed {
                     self.scene();
@@ -2581,7 +2587,7 @@ impl Host {
                 .as_ref()
                 .map(|popup| popup.page.document)
                 .or_else(|| {
-                    if self.toolbar_focused {
+                    if self.tabs.active.omnibox.focused {
                         Some(self.toolbar.document)
                     } else {
                         self.tabs.active.page.as_ref().map(|page| page.document)
@@ -2647,7 +2653,6 @@ impl Host {
                         popup.selected = Some(i);
                         popup.page.patch(Patch::Focus {
                             id: popup.actions[i].clone(),
-                            select_all: false,
                         });
                         return Ok(());
                     }
@@ -2704,10 +2709,10 @@ impl Host {
                 } else {
                     e.position.y < TOOLBAR_HEIGHT
                 };
-                if e.r#type == MouseEventType::kDown && self.toolbar_focused != toolbar {
-                    self.toolbar_focused = toolbar;
-                    self.active_pages();
-                    self.scene();
+                // A toolbar hit alone doesn't transfer keyboard focus. The
+                // toolbar Page reports focus after resolving the actual control.
+                if e.r#type == MouseEventType::kDown && !toolbar {
+                    self.focus_contents();
                 }
                 if self.in_toolbar != toolbar {
                     let leave = InputEvent::Mouse(MouseEvent {
@@ -2729,7 +2734,7 @@ impl Host {
                 }
                 toolbar
             }
-            _ => self.toolbar_focused,
+            _ => self.tabs.active.omnibox.focused,
         };
         if toolbar {
             self.toolbar.input(input, queued_at, samples);
@@ -3026,8 +3031,10 @@ impl Host {
                         },
                     });
                 }
-                if active && location_changed {
+                if location_changed && tab.omnibox.location_changed() && active {
                     self.address();
+                }
+                if active && location_changed {
                     (self.output.notify)(UserEvent::Location(self.tabs.active.location.clone()));
                 }
                 self.refresh();
@@ -3117,8 +3124,10 @@ impl Host {
                 if !title.is_empty() && tab.location != "about:home" {
                     tab.title = title;
                 }
-                if active && changed {
+                if changed && tab.omnibox.location_changed() && active {
                     self.address();
+                }
+                if active && changed {
                     (self.output.notify)(UserEvent::Location(self.tabs.active.location.clone()));
                 }
                 self.refresh();
@@ -3254,29 +3263,53 @@ impl Host {
                     self.action(&action)?;
                 }
             }
-            Event::Input {
-                input,
-                target: _,
-                focused,
-                value,
-                prevented,
-            } if (toolbar || popup) && !prevented => {
-                let submit_address = matches!(
-                    &input,
-                    InputEvent::Key(e)
-                        if e.r#type == KeyEventType::kDown
-                            && e.key == "Enter"
-                            && focused.as_deref() == Some("address")
-                );
-                if toolbar && submit_address {
-                    self.navigate(
-                        loader::network::URLRequest {
-                            url: value,
-                            ..Default::default()
-                        },
-                        true,
-                        false,
-                    )?;
+            Event::Chrome(ChromeAction::TabPressed(id)) if toolbar => self.activate(id),
+            Event::Chrome(ChromeAction::TabCloseRequested(id)) if toolbar => self.close(id),
+            Event::Chrome(ChromeAction::Omnibox(owner, action)) if toolbar => {
+                use crate::chrome::omnibox::Action;
+                // This toolbar is shared by all WebContents. A queued edit
+                // belongs to the document displayed when it was dispatched.
+                let selected = owner.0 == self.tabs.active.id;
+                let tab = if selected {
+                    &mut self.tabs.active
+                } else if let Some(tab) = self.tabs.background.iter_mut().find(|t| t.id == owner.0)
+                {
+                    tab
+                } else {
+                    return Ok(());
+                };
+                if tab.document_generation != owner.1 {
+                    return Ok(());
+                }
+                match action {
+                    Action::Changed(text, selection) => {
+                        let acquired = !tab.omnibox.focused;
+                        tab.omnibox.changed(&tab.location, text, selection);
+                        if selected && acquired {
+                            self.dismiss_validation_message();
+                            self.active_pages();
+                            self.scene();
+                        }
+                    }
+                    Action::Revert => {
+                        tab.omnibox.reset(true);
+                        if selected {
+                            self.address();
+                            self.scene();
+                        }
+                    }
+                    Action::Accept(url) if selected => {
+                        self.navigate(
+                            loader::network::URLRequest {
+                                url,
+                                ..Default::default()
+                            },
+                            true,
+                            false,
+                        )?;
+                    }
+                    Action::Blur if selected => self.focus_contents(),
+                    _ => {}
                 }
             }
             Event::CursorChanged(cursor) => {
@@ -3314,7 +3347,9 @@ impl Host {
                 mut caret,
                 text_input,
             } => {
-                if (toolbar && self.toolbar_focused) || (active && !self.toolbar_focused) {
+                if (toolbar && self.tabs.active.omnibox.focused)
+                    || (active && !self.tabs.active.omnibox.focused)
+                {
                     if !toolbar {
                         if let Some(rect) = &mut caret {
                             rect.y += TOOLBAR_HEIGHT;

@@ -308,7 +308,8 @@ impl InteractionEngine {
             .editing
             .MarkupSerializer()
             .expect("InstallMarkupSerializer runs before the first frame attaches");
-        self.focus.AttachFrame(frame, &interaction, &attachment, serializer);
+        self.focus
+            .AttachFrame(frame, &interaction, document, &attachment, serializer);
         let mut attachments = self.attachments.borrow_mut();
         attachments.retain(|(id, _)| *id != frame);
         attachments.push((frame, attachment));

@@ -116,6 +116,7 @@ impl FocusUnit {
         &self,
         frame: InteractionFrameId,
         interaction: &crate::frame::Interaction<'static>,
+        document: &InteractionDocument,
         attachment: &FrameAttachment,
         serializer: Rc<dyn EditingMarkupSerializer>,
     ) -> bool {
@@ -145,7 +146,16 @@ impl FocusUnit {
         }
         let controller = page.Controller();
         if frame == attachment.host.Root() && controller.FocusedFrameIncludingRemote().is_none() {
-            controller.SetFocusedFrame(Some(focus_frame.clone()), false);
+            // FocusController::SetFocusedFrame (focus_controller.cc:1784-1855)
+            // dispatches Window focus synchronously if the widget was already
+            // focused before its first navigation committed. Use the new
+            // Document's dispatcher, as SetPageActive does for later changes.
+            let dispatcher = interaction.Dispatcher(document, None);
+            let scope = FocusDispatchScope {
+                focus_events: Some(&dispatcher),
+                ..Default::default()
+            };
+            controller.SetFocusedFrameWithScope(Some(focus_frame.clone()), false, &scope);
         }
         // The frame's FrameSelection keeps its focus across the Document
         // change (Blink's FrameSelection lives on the LocalFrame); the new

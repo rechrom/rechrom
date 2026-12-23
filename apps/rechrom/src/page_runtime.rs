@@ -4,7 +4,7 @@
 use crate::{
     begin_frame_source::BeginFrame,
     engine::{ResizeRequest, Viewport},
-    page_dom::{chrome_hover_chain, element_id, find_id, set_hover_class},
+    page_dom::{control_id, find_id},
     page_error::{error_kind, panic_error, ConsoleMessage, PageError},
     page_presentation::{
         ContentFrameProvenance, Document, FrameProvenance, PageFrame, ResizeProvenance,
@@ -110,13 +110,7 @@ pub(crate) enum Event {
     AuxiliaryNavigationTarget(browser::page::AuxiliaryNavigationTargetRequest),
     DropNavigate(browser::page::DropNavigationRequest),
     StartSystemDrag(crate::native_drag::Start),
-    Input {
-        input: InputEvent,
-        target: Option<String>,
-        focused: Option<String>,
-        value: String,
-        prevented: bool,
-    },
+    Chrome(crate::chrome::controls::Action),
     ValidationMessage(browser::page::ValidationMessageUpdate),
     ValidationMessageVisibility(browser::page::ValidationMessageVisibility),
     /// WebViewImpl::OpenPagePopup for an InternalPopupMenu: the host shows
@@ -176,13 +170,11 @@ pub(crate) enum Patch {
         id: String,
         value: String,
     },
-    Value {
-        id: String,
-        value: String,
-    },
+    Omnibox(crate::chrome::omnibox::Presentation),
+    FocusAddress,
+    BlurAddress,
     Focus {
         id: String,
-        select_all: bool,
     },
 }
 pub(crate) enum Command {
@@ -2921,17 +2913,30 @@ fn set_file_input_files(
         }
     }
 }
-fn apply_patch(page: &mut Page, patch: &Patch) -> io::Result<bool> {
-    let id = match patch {
+fn apply_patch(
+    page: &mut Page,
+    omnibox: &mut crate::chrome::omnibox::OmniboxView,
+    patch: &Patch,
+) -> io::Result<bool> {
+    let id: &str = match patch {
         Patch::Attribute { id, .. }
         | Patch::Html { id, .. }
         | Patch::Text { id, .. }
-        | Patch::Value { id, .. }
-        | Patch::Focus { id, .. } => id,
+        | Patch::Focus { id } => id,
+        Patch::Omnibox(_) | Patch::FocusAddress | Patch::BlurAddress => "address",
     };
     let Some(target) = find_id(page, id) else {
         return Ok(false);
     };
+    // The initial document can already contain #address before the first
+    // paint. Dispatch would suppress its focus event until that paint.
+    if matches!(
+        patch,
+        Patch::Omnibox(_) | Patch::FocusAddress | Patch::BlurAddress
+    ) && !page.HasPresentedFrame()
+    {
+        return Ok(false);
+    }
     if let Patch::Attribute { name, value, .. } = patch {
         let owner = page.Document();
         let doc = owner.GetDocument();
@@ -2959,12 +2964,19 @@ fn apply_patch(page: &mut Page, patch: &Patch) -> io::Result<bool> {
             String::new(),
             value.clone(),
         ),
-        Patch::Value { value, .. } => (
-            DOMMutationType::kSetControlValue,
-            String::new(),
-            value.clone(),
-        ),
-        Patch::Focus { select_all, .. } => {
+        Patch::Omnibox(state) => {
+            omnibox.show(page, target, state)?;
+            return Ok(true);
+        }
+        Patch::FocusAddress => {
+            omnibox.focus_all(page, target)?;
+            return Ok(true);
+        }
+        Patch::BlurAddress => {
+            omnibox.blur(page, target)?;
+            return Ok(true);
+        }
+        Patch::Focus { .. } => {
             if page.CurrentFrame().is_none() {
                 return Ok(false);
             }
@@ -2972,16 +2984,6 @@ fn apply_patch(page: &mut Page, patch: &Patch) -> io::Result<bool> {
                 target_node_id: target,
                 ..Default::default()
             }))?;
-            if *select_all {
-                page.Dispatch(&InputEvent::Key(KeyEvent {
-                    key: "a".into(),
-                    modifiers: EventModifiers {
-                        control: true,
-                        ..Default::default()
-                    },
-                    ..Default::default()
-                }))?;
-            }
             return Ok(true);
         }
     };
@@ -3145,7 +3147,7 @@ fn run_document(
     let mut caret_feedback = None;
     let mut text_input_feedback = None;
     let mut last_memory_report: Option<Instant> = None;
-    let mut hovered = Vec::new();
+    let mut controls = crate::chrome::controls::Controls::default();
     let mut press_discarded = false;
     let mut resize_event_pending = false;
     let mut pending_resize_provenance: Option<ResizeProvenance> = None;
@@ -3450,7 +3452,7 @@ fn run_document(
                     (params.events)(
                         params.document,
                         Event::ControlActivated {
-                            target: element_id(&page, target_node_id),
+                            target: control_id(&page, target_node_id),
                         },
                     );
                 }
@@ -3511,59 +3513,8 @@ fn run_document(
                     page.QueueFrameInput(input, queued_at, samples)?;
                 } else {
                     let started = Instant::now();
-                    let address = params.controls.then(|| find_id(&page, "address")).flatten();
-                    let was_address = params.controls && page.FocusedNodeId() == address;
-                    let result = page.Dispatch(&input)?;
-                    if params.controls {
-                        if matches!(&input,InputEvent::Mouse(e) if e.r#type==MouseEventType::kDown && e.button==MouseButton::kPrimary)
-                            && result.target_node_id == address
-                            && (!was_address
-                                || matches!(&input,InputEvent::Mouse(e) if e.click_count==2))
-                        {
-                            apply_patch(
-                                &mut page,
-                                &Patch::Focus {
-                                    id: "address".into(),
-                                    select_all: true,
-                                },
-                            )?;
-                        }
-                        if matches!(&input,InputEvent::Mouse(e) if matches!(e.r#type,MouseEventType::kMove|MouseEventType::kLeave))
-                        {
-                            let target = if matches!(&input,InputEvent::Mouse(e) if e.r#type==MouseEventType::kLeave)
-                            {
-                                None
-                            } else {
-                                result.target_node_id
-                            };
-                            let next = chrome_hover_chain(&page, target);
-                            if hovered != next {
-                                for id in std::mem::take(&mut hovered) {
-                                    set_hover_class(&mut page, id, false)?;
-                                }
-                                for &id in &next {
-                                    set_hover_class(&mut page, id, true)?;
-                                }
-                                hovered = next;
-                            }
-                        }
-                        let value = address
-                            .and_then(|id| {
-                                let owner = page.Document();
-                                let d = owner.GetDocument();
-                                d.FindNodeById(id).map(|i| d.ControlValue(i))
-                            })
-                            .unwrap_or_default();
-                        (params.events)(
-                            params.document,
-                            Event::Input {
-                                input: input.clone(),
-                                target: result.target_node_id.and_then(|id| element_id(&page, id)),
-                                focused: page.FocusedNodeId().and_then(|id| element_id(&page, id)),
-                                value,
-                                prevented: result.default_prevented,
-                            },
-                        );
+                    if let Some(action) = controls.dispatch(&mut page, &input)? {
+                        (params.events)(params.document, Event::Chrome(action));
                     }
                     browser_tracing::interval(
                         "input",
@@ -3725,7 +3676,7 @@ fn run_document(
         let count = patches.len();
         for _ in 0..count {
             let (revision, patch) = patches.pop_front().unwrap();
-            if apply_patch(&mut page, &patch)? {
+            if apply_patch(&mut page, &mut controls.omnibox, &patch)? {
                 completed_patch_revisions.insert(revision);
             } else {
                 patches.push_back((revision, patch));

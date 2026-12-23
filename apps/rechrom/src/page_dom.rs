@@ -76,16 +76,31 @@ pub(crate) fn set_hover_class(page: &mut Page, id: u64, hovered: bool) -> io::Re
         ..Default::default()
     })
 }
-pub(crate) fn element_id(page: &Page, target: u64) -> Option<String> {
+/// The nearest actionable ancestor owns a chrome hit. The title, icon,
+/// throbber and SVG paths are parts of a Tab, while its close button is
+/// a distinct control (chrome/browser/ui/views/tabs/tab.cc:694-741).
+pub(crate) fn control_id(page: &Page, target: u64) -> Option<String> {
     let owner = page.Document();
     let document = owner.GetDocument();
     let mut index = document.FindNodeById(target);
     while let Some(i) = index {
         let node = document.Node(i);
         if let Some(id) = node.FindAttribute("id") {
-            return Some(id.value.clone());
+            // LocationBarView forwards its surrounding padding to the
+            // omnibox (location_bar_view.cc:1630-1642). The site button
+            // takes precedence because it is encountered first.
+            if id.value == "omnibox" {
+                return Some("address".into());
+            }
+            if node.IsHTMLElement("button")
+                || node.IsHTMLElement("input")
+                || id.value.starts_with("tab-")
+            {
+                return Some(id.value.clone());
+            }
         }
-        index = node.Parent();
+        // Hit testing can return the input's internal editor or its text.
+        index = document.ParentOrShadowHostElement(i);
     }
     None
 }

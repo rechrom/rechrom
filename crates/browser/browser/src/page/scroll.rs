@@ -24,6 +24,19 @@ impl Page {
             .ok_or_else(|| io::Error::other("widget hit test requires the local root"))
     }
 
+    /// TreeScope::HitTestPoint (tree_scope.cc:246-261). Resolve a widget's
+    /// target before dispatch can transfer focus and report a blur target.
+    pub fn HitTestNode(&mut self, point: Offset) -> io::Result<Option<u64>> {
+        let binding = self.LocalRootHitTestBinding()?;
+        let nodes = self
+            .state
+            .interaction_engine
+            .HitTesting()
+            .NodesAtPoint(&binding, point, false)
+            .map_err(|error| io::Error::other(format!("widget hit test: {error:?}")))?;
+        Ok(nodes.into_iter().next())
+    }
+
     /// WidgetInputHandlerManager's main-thread hit test for the compositor's
     /// scroll (FindScrollTargetOnMainThread → WebFrameWidgetImpl::
     /// GetScrollableContainerIdAt): Interaction hit-tests the local root into
