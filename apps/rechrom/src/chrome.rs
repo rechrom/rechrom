@@ -93,6 +93,10 @@ pub fn document<P>(tabs: &crate::tabs::Tabs<P>) -> String {
     // Give each tab its own standard width in DIP. The flex layout can then
     // shrink them together as space runs out, at any device scale.
     let tabstrip = tab_strip(tabs);
+    // TabIcon::UpdateThrobber (chrome/browser/ui/views/tabs/tab/tab_icon.cc:
+    // 640-708) pairs an InterpolatedRotation with a transform about the
+    // layer's midpoint. Express that pivot in the two transform lists so
+    // it tracks the icon bounds and the full turn is interpolated.
     let mut html = String::from(
         r#"<!doctype html><html><head><style>
 *{box-sizing:border-box}html,body{margin:0;width:100%;height:86px;font:13px sans-serif;color:#1f1f1f;background:transparent;overflow:hidden}
@@ -103,7 +107,13 @@ svg{display:block;flex-shrink:0;width:20px;height:20px}#tabrow{user-select:none;
 #tabs{display:flex;flex:0 1 auto;min-width:0;height:34px;gap:6px;overflow:visible}
 .tab{position:relative;z-index:0;display:flex;align-items:center;flex:0 1 auto;width:232px;min-width:56px;height:34px;padding:0 8px;gap:8px;border-radius:10px;cursor:default}
 .hoverbackdrop{display:none;position:absolute;z-index:-1;left:0;right:0;top:0;height:28px;border-radius:10px;background:#cbd0d8}.tab.hovered .hoverbackdrop{display:block}.tab.active .hoverbackdrop{display:none}.tab.active,.tab.active.hovered{background:#fff;border-radius:10px 10px 0 0;z-index:2}
-.favicon{width:16px;height:16px;flex-shrink:0}.favicon svg{width:16px;height:16px}.throbber{animation:throbber-rotate 1568ms linear infinite;transform-origin:center}.throbber circle{fill:none;stroke:#1a73e8;stroke-width:2;stroke-linecap:round;stroke-dasharray:28.27 9.42;transform:rotate(-90deg);transform-origin:8px 8px}@keyframes throbber-rotate{to{transform:rotate(360deg)}}.title{flex:1;min-width:0;height:20px;line-height:20px;overflow:hidden;white-space:nowrap;font-size:12px}
+.favicon{width:16px;height:16px;flex-shrink:0}.favicon svg{width:16px;height:16px}
+.throbber{animation:throbber-rotate 1568ms linear infinite;transform-origin:0 0}
+@keyframes throbber-rotate{
+  from{transform:translate(50%,50%) rotate(0deg) translate(-50%,-50%)}
+  to{transform:translate(50%,50%) rotate(360deg) translate(-50%,-50%)}
+}
+.title{flex:1;min-width:0;height:20px;line-height:20px;overflow:hidden;white-space:nowrap;font-size:12px}
 .close{height:28px;width:28px;min-width:28px;border-radius:14px;margin-left:-4px;margin-right:-4px}.close svg{height:16px;width:16px}.close.hovered{background:#c5c9d0}
 .separator{position:absolute;right:-1px;top:9px;width:2px;height:16px;background:#aeb4be;border-radius:1px}.active .separator,.beforeactive .separator,.tab.hovered .separator{display:none}
 .shoulder{display:none;position:absolute;bottom:0;width:12px;height:12px}.active .shoulder{display:block}.left{left:-12px}.right{right:-12px}
@@ -150,7 +160,10 @@ pub fn tab_strip<P>(tabs: &crate::tabs::Tabs<P>) -> String {
 
 pub fn tab_icon(loading: bool) -> &'static str {
     if loading {
-        r#"<svg class="throbber" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6"/></svg>"#
+        // ThrobberView::OnPaint (tab_icon.cc:74-89) and PaintArc
+        // (ui/gfx/paint_throbber.cc:30-63). Inset the centerline by half
+        // the stroke width and draw an open arc in the icon's coordinates.
+        r##"<svg class="throbber" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1A7 7 0 1 1 1 8" fill="none" stroke="#1a73e8" stroke-width="2" stroke-linecap="round"/></svg>"##
     } else {
         include_str!("chrome_icons/page.svg")
     }

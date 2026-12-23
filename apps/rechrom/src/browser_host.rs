@@ -134,7 +134,7 @@ struct Host {
     cookie_store: Arc<loader::network::cookies::CookieMonster>,
     native_drag_window: bool,
     tabstrip: String,
-    tabstrip_ids: Vec<u64>,
+    tab_icons: Vec<(u64, bool)>,
     reload_loading: Option<bool>,
     drag_regions: Vec<crate::chrome::DragRegion>,
     wheel_input: crate::input::InputState,
@@ -469,7 +469,11 @@ pub(crate) fn spawn(
     // nodes instead of replacing an empty connected subtree asynchronously.
     let tabs = crate::tabs::Tabs::new();
     let tabstrip = crate::chrome::tab_strip(&tabs);
-    let tabstrip_ids = tabs.ordered().iter().map(|tab| tab.id).collect();
+    let tab_icons = tabs
+        .ordered()
+        .iter()
+        .map(|tab| (tab.id, tab.loading))
+        .collect();
     let toolbar_document = crate::chrome::document(&tabs);
     let text_settings = crate::interaction_text_settings::current()?;
     let font_backend_factory = browser::CreateBrowserFontBackendFactory();
@@ -541,7 +545,7 @@ pub(crate) fn spawn(
                 cookie_store,
                 native_drag_window,
                 tabstrip,
-                tabstrip_ids,
+                tab_icons,
                 reload_loading: None,
                 drag_regions: vec![],
                 wheel_input: crate::input::InputState::default(),
@@ -897,10 +901,13 @@ impl Host {
     fn refresh_patches(&mut self) -> Vec<Patch> {
         let mut patches = Vec::new();
         let ordered = self.tabs.ordered();
-        let ids = ordered.iter().map(|tab| tab.id).collect::<Vec<_>>();
         let html = crate::chrome::tab_strip(&self.tabs);
         if html != self.tabstrip {
-            if ids != self.tabstrip_ids {
+            let same_tabs = ordered
+                .iter()
+                .map(|tab| tab.id)
+                .eq(self.tab_icons.iter().map(|&(id, _)| id));
+            if !same_tabs {
                 // TabStripModelObserver creates/removes TabViews only when the
                 // model structure changes. Metadata changes update the
                 // existing view below; replacing the whole connected subtree
@@ -910,7 +917,7 @@ impl Host {
                     id: "tabs".into(),
                     value: html.clone(),
                 });
-                self.tabstrip_ids = ids;
+                self.tab_icons = ordered.iter().map(|tab| (tab.id, tab.loading)).collect();
             } else {
                 for (index, tab) in ordered.iter().enumerate() {
                     let active = tab.id == self.tabs.active.id;
@@ -933,15 +940,22 @@ impl Host {
                             name: "title".into(),
                             value: Some(tab.location.clone()),
                         },
-                        Patch::Html {
-                            id: format!("favicon-{}", tab.id),
-                            value: crate::chrome::tab_icon(tab.loading).into(),
-                        },
                         Patch::Text {
                             id: format!("title-{}", tab.id),
                             value: tab.title.clone(),
                         },
                     ]);
+                    // TabIcon::SetData / UpdateThrobber (tab_icon.cc:157-181,
+                    // 666-705) keep the existing animation across title and
+                    // active-tab changes. Replacing the SVG restarts its clock.
+                    let (_, loading) = &mut self.tab_icons[index];
+                    if *loading != tab.loading {
+                        *loading = tab.loading;
+                        patches.push(Patch::Html {
+                            id: format!("favicon-{}", tab.id),
+                            value: crate::chrome::tab_icon(tab.loading).into(),
+                        });
+                    }
                 }
             }
             self.tabstrip = html;
