@@ -526,8 +526,13 @@ const PAGE_LIB = String.raw`
     const r = e.getBoundingClientRect(), o = frameOffset(e);
     const L = r.left + o[0], T = r.top + o[1], W = r.width, H = r.height;
     const cs = cssOf(e);
-    const pl = (parseFloat(cs.paddingLeft) || 0) + e.clientLeft, pr = (parseFloat(cs.paddingRight) || 0) + e.clientLeft;
-    const pt = (parseFloat(cs.paddingTop) || 0) + e.clientTop;
+    // Border widths from the computed style, not clientLeft/clientTop:
+    // Chromium after the pinned revision reports a text field's client box
+    // without its inline padding (InputClientRectWithoutInlinePadding), which
+    // would count the padding twice in one browser and not the other.
+    const bl = parseFloat(cs.borderLeftWidth) || 0, br = parseFloat(cs.borderRightWidth) || 0, bt = parseFloat(cs.borderTopWidth) || 0;
+    const pl = (parseFloat(cs.paddingLeft) || 0) + bl, pr = (parseFloat(cs.paddingRight) || 0) + br;
+    const pt = (parseFloat(cs.paddingTop) || 0) + bt;
     const multi = e.localName === "textarea" || e.isContentEditable;
     let x = L + W / 2, y = T + H / 2;
     if (at === "tl") { x = Math.ceil(L + 1); y = Math.ceil(T + 1); }
