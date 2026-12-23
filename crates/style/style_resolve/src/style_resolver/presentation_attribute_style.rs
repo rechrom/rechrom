@@ -884,7 +884,78 @@ impl<'d> StyleResolver<'d> {
             crate::css_value_clamping_utils::CSSValueClampingUtils::ClampLength(pixels),
         ))
     }
+    // cpp: Element::PresentationAttributeStyle (element.cc) over
+    // ComputePresentationAttributeStyle (presentation_attribute_style.cc:
+    // 138-187). Blink keeps an element's presentation style in its
+    // ElementData until an attribute changes, and shares HTML styles through
+    // the PresentationAttributeCache keyed by tag name and attribute values.
+    // Rechrom's resolver has no ElementData slot, so the document's
+    // declaration cache keys the style by everything the build below reads
+    // (namespace, tag name, the element's attributes except `style`, the
+    // directionality hint and, for <svg>, IsOutermostSVG). An unchanged
+    // element therefore gets the same property-set owner on every recalc, as
+    // in Blink, and the MatchedPropertiesCache can match it again.
     pub(super) fn PresentationAttributeStyle(
+        &self,
+        element: usize,
+    ) -> Option<Rc<Rc<CSSPropertyValueSetRuleHandle>>> {
+        let node = self.document.Node(element);
+        let namespace = node.Namespace();
+        if namespace != DOMNamespace::kHTML && namespace != DOMNamespace::kSVG {
+            return self.CreatePresentationAttributeStyle(element);
+        }
+        let direction = self.document.DirectionalityPresentationalHint(element);
+        if namespace == DOMNamespace::kHTML
+            && direction.is_none()
+            && !node.AttributesWithoutUpdate().iter().any(|attribute| {
+                attribute.namespace_uri.is_empty()
+                    && Self::HTMLPresentationAttributeApplies(node.Name(), &attribute.local_name)
+            })
+        {
+            return None;
+        }
+        // SVGElement::CollectStyleForPresentationAttribute reads the
+        // synchronized attributes; HTML reads AttributesWithoutUpdate. Only
+        // the lazily synchronized `style` attribute differs, and it is not
+        // part of the key.
+        let attributes = if namespace == DOMNamespace::kSVG {
+            node.Attributes()
+        } else {
+            node.AttributesWithoutUpdate()
+        };
+        let outermost_svg = namespace == DOMNamespace::kSVG
+            && node.Name() == "svg"
+            && crate::svg_presentation_attributes::IsOutermostSVG(self.document, element);
+        let key = PresentationAttributeCacheKey {
+            namespace,
+            tag_name: node.Name(),
+            attributes,
+            direction,
+            outermost_svg,
+        };
+        let hash = key.Hash();
+        if let Some(entry) = self.declarations.presentation_attributes.borrow().Get(hash) {
+            if entry.Matches(&key) {
+                return entry.value.clone();
+            }
+            // cpp: presentation_attribute_style.cc:147-149: a colliding entry
+            // disables caching for this element.
+            return self.CreatePresentationAttributeStyle(element);
+        }
+        let clean_before = self.failures.borrow().is_empty();
+        let style = self.CreatePresentationAttributeStyle(element);
+        // A build that recorded an unsupported operation rejects the whole
+        // resolution; never replay its partial style from the cache.
+        if clean_before && self.failures.borrow().is_empty() {
+            self.declarations
+                .presentation_attributes
+                .borrow_mut()
+                .Insert(hash, key.ToEntry(style.clone()));
+        }
+        style
+    }
+
+    fn CreatePresentationAttributeStyle(
         &self,
         element: usize,
     ) -> Option<Rc<Rc<CSSPropertyValueSetRuleHandle>>> {
@@ -1151,6 +1222,13 @@ impl<'d> StyleResolver<'d> {
         if padding == 0 {
             return None;
         }
+        // cpp: HTMLTableElement::AdditionalCellStyle / CreateSharedCellStyle
+        // (html_table_element.cc) keep one shared cell style per table
+        // (shared_cell_style_), rebuilt only when cellpadding changes; it depends on the padding alone, so the document keeps one
+        // owner per padding value and every cell gets the same one.
+        if let Some(shared) = self.declarations.table_cell_padding.borrow().get(&padding) {
+            return Some(shared.clone());
+        }
         let properties = self.NewMutableCSSPropertyValueSet(
             CSSParserMode::kHTMLQuirksMode,
         );
@@ -1162,7 +1240,14 @@ impl<'d> StyleResolver<'d> {
         ] {
             self.AddPresentationAttributeProperty(&properties, property, &format!("{padding}px"));
         }
-        (!self.PropertyValueSetIsEmpty(&properties)).then_some(properties)
+        let properties = (!self.PropertyValueSetIsEmpty(&properties)).then_some(properties);
+        if let Some(shared) = &properties {
+            self.declarations
+                .table_cell_padding
+                .borrow_mut()
+                .insert(padding, shared.clone());
+        }
+        properties
     }
 
     // cpp: MathMLSpaceElement / MathMLPaddedElement::AddMathBaselineIfNeeded and siblings
@@ -1201,5 +1286,126 @@ impl<'d> StyleResolver<'d> {
             MinSize => state.builder.SetMathMinSizeOwned(length),
             MaxSize => state.builder.SetMathMaxSizeOwned(length),
         }
+    }
+}
+
+/// cpp: core/dom/presentation_attribute_style.cc:48-74,138-187
+/// (PresentationAttributeCacheKey / PresentationAttributeCache): the
+/// document's presentation-attribute styles keyed by what building one reads
+/// (see StyleResolver::PresentationAttributeStyle). One entry per hash, a
+/// colliding key is not cached, and the cache is cleared past
+/// kPresentationAttributeCacheMaximumSize entries, as in Blink.
+#[derive(Default)]
+pub(super) struct PresentationAttributeCache {
+    entries: std::collections::HashMap<u64, PresentationAttributeCacheEntry>,
+}
+
+pub(super) struct PresentationAttributeCacheEntry {
+    namespace: DOMNamespace,
+    tag_name: std::string::String,
+    // (namespace URI, local name, value) of every attribute but `style`, in
+    // attribute order (later presentation hints override earlier ones).
+    attributes: Vec<(std::string::String, std::string::String, std::string::String)>,
+    direction: Option<TextDirection>,
+    outermost_svg: bool,
+    pub(super) value: Option<Rc<Rc<CSSPropertyValueSetRuleHandle>>>,
+}
+
+struct PresentationAttributeCacheKey<'k> {
+    namespace: DOMNamespace,
+    tag_name: &'k str,
+    attributes: &'k [dom::persistent_document::DOMAttribute],
+    direction: Option<TextDirection>,
+    outermost_svg: bool,
+}
+
+fn IsStyleAttribute(attribute: &dom::persistent_document::DOMAttribute) -> bool {
+    attribute.namespace_uri.is_empty() && attribute.local_name == "style"
+}
+
+impl PresentationAttributeCacheKey<'_> {
+    fn KeyAttributes(&self) -> impl Iterator<Item = &dom::persistent_document::DOMAttribute> {
+        self.attributes.iter().filter(|attribute| !IsStyleAttribute(attribute))
+    }
+
+    // cpp: presentation_attribute_style.cc:93-101
+    // ComputePresentationAttributeCacheHash.
+    fn Hash(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        (self.namespace as u8).hash(&mut hasher);
+        self.tag_name.hash(&mut hasher);
+        for attribute in self.KeyAttributes() {
+            attribute.namespace_uri.hash(&mut hasher);
+            attribute.local_name.hash(&mut hasher);
+            attribute.value.hash(&mut hasher);
+        }
+        self.direction
+            .map(|direction| direction == TextDirection::kLtr)
+            .hash(&mut hasher);
+        self.outermost_svg.hash(&mut hasher);
+        hasher.finish()
+    }
+
+    fn ToEntry(
+        &self,
+        value: Option<Rc<Rc<CSSPropertyValueSetRuleHandle>>>,
+    ) -> PresentationAttributeCacheEntry {
+        PresentationAttributeCacheEntry {
+            namespace: self.namespace,
+            tag_name: self.tag_name.to_owned(),
+            attributes: self
+                .KeyAttributes()
+                .map(|attribute| {
+                    (
+                        attribute.namespace_uri.clone(),
+                        attribute.local_name.clone(),
+                        attribute.value.clone(),
+                    )
+                })
+                .collect(),
+            direction: self.direction,
+            outermost_svg: self.outermost_svg,
+            value,
+        }
+    }
+}
+
+impl PresentationAttributeCacheEntry {
+    // cpp: presentation_attribute_style.cc:54-59 operator!= on the key.
+    fn Matches(&self, key: &PresentationAttributeCacheKey<'_>) -> bool {
+        self.namespace == key.namespace
+            && self.tag_name == key.tag_name
+            && self.direction == key.direction
+            && self.outermost_svg == key.outermost_svg
+            && self
+                .attributes
+                .iter()
+                .map(|(namespace, name, value)| (namespace.as_str(), name.as_str(), value.as_str()))
+                .eq(key.KeyAttributes().map(|attribute| {
+                    (
+                        attribute.namespace_uri.as_str(),
+                        attribute.local_name.as_str(),
+                        attribute.value.as_str(),
+                    )
+                }))
+    }
+}
+
+impl PresentationAttributeCache {
+    // cpp: presentation_attribute_style.cc:173
+    // kPresentationAttributeCacheMaximumSize.
+    const kMaximumSize: usize = 4096;
+
+    fn Get(&self, hash: u64) -> Option<&PresentationAttributeCacheEntry> {
+        self.entries.get(&hash)
+    }
+
+    // cpp: presentation_attribute_style.cc:172-184.
+    fn Insert(&mut self, hash: u64, entry: PresentationAttributeCacheEntry) {
+        if self.entries.len() > Self::kMaximumSize {
+            self.entries.clear();
+        }
+        self.entries.insert(hash, entry);
     }
 }

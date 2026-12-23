@@ -188,6 +188,12 @@ pub struct StyleResolverDeclarationCache {
     left_to_right: OnceCell<Rc<Rc<CSSPropertyValueSetRuleHandle>>>,
     right_to_left: OnceCell<Rc<Rc<CSSPropertyValueSetRuleHandle>>>,
     forced_colors: OnceCell<Rc<Rc<CSSPropertyValueSetRuleHandle>>>,
+    // cpp: presentation_attribute_style.cc PresentationAttributeCache and
+    // ElementData::PresentationAttributeStyle (see
+    // StyleResolver::PresentationAttributeStyle).
+    presentation_attributes: RefCell<presentation_attribute_style::PresentationAttributeCache>,
+    // cpp: HTMLTableElement shared_cell_style_ (cellpadding), by padding.
+    table_cell_padding: RefCell<std::collections::HashMap<u32, Rc<Rc<CSSPropertyValueSetRuleHandle>>>>,
 }
 
 impl Default for StyleResolverDeclarationCache {
@@ -203,6 +209,8 @@ impl StyleResolverDeclarationCache {
             left_to_right: OnceCell::new(),
             right_to_left: OnceCell::new(),
             forced_colors: OnceCell::new(),
+            presentation_attributes: RefCell::default(),
+            table_cell_padding: RefCell::default(),
         }
     }
 

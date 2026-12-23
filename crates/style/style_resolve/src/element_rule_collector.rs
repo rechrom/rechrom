@@ -672,7 +672,10 @@ impl<'r> ContextWithStyleScopeFrame<'r> {
         let origin = collector.ContextUltimateOriginatingElementOrSelf();
         // StyleRecalcContext::style_scope_frame is not carried yet, so the
         // frame has no parent and GetParentFrameOrThis(origin) is the frame.
-        let frame = StyleScopeFrame::new(origin, None);
+        let frame = collector
+            .style_scope_frame_
+            .get_or_init(|| StyleScopeFrame::new(origin, None))
+            .clone();
         let layer_map = if request.vtt.is_some()
             || collector.matching_ua_rules_
             || collector.matching_rules_from_no_style_sheet_
@@ -786,6 +789,11 @@ pub struct ElementRuleCollector<'a, 'd> {
     candidates_considered_: usize,
     container_selector_cache_: ContainerSelectorCache,
     style_rule_list_: Option<StyleRuleList>,
+    // cpp: StyleRecalcContext::style_scope_frame (style_recalc_context.h):
+    // Blink creates one StyleScopeFrame for the element being styled and
+    // every MatchRequest of its resolution reads (and fills) the same
+    // frame. Created on the first request instead of once per request.
+    style_scope_frame_: std::cell::OnceCell<Rc<StyleScopeFrame>>,
     result_: &'a mut MatchResult,
 }
 impl<'a, 'd> ElementRuleCollector<'a, 'd> {
@@ -830,6 +838,7 @@ impl<'a, 'd> ElementRuleCollector<'a, 'd> {
             candidates_considered_: 0,
             container_selector_cache_: ContainerSelectorCache::default(),
             style_rule_list_: None,
+            style_scope_frame_: std::cell::OnceCell::new(),
             result_: result,
         }
     }
