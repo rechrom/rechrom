@@ -1009,10 +1009,21 @@ impl XMLHttpRequestImpl for XMLHttpRequestBinding<'_> {
             .as_ref()
             .map_or(0, |response| u16::try_from(response.status).unwrap_or(0)))
     }
-    /// statusText (xml_http_request.cc:1638-1646): the transport carries no
-    /// status text.
+    /// statusText (xml_http_request.cc:1638-1646): the response's
+    /// HttpStatusText once it arrived (empty when the transport reports
+    /// none).
     fn statusText(&self) -> IDLResult<DOMString> {
-        Ok(DOMString::Text(String::new()))
+        let request = self.Request()?;
+        let state = request.state.borrow();
+        if state.state == UNSENT || state.state == OPENED || state.error {
+            return Ok(DOMString::Text(String::new()));
+        }
+        Ok(DOMString::Text(
+            state
+                .response
+                .as_ref()
+                .map_or_else(String::new, |response| response.status_text.clone()),
+        ))
     }
     /// getResponseHeader (xml_http_request.cc:1509-1534).
     fn getResponseHeader(&mut self, name: DOMString) -> IDLResult<Option<DOMString>> {

@@ -27,6 +27,7 @@ impl XMLHttpRequestOperation for Operation {
                 expected_content_length: response.expected_content_length,
                 headers: response.headers,
                 status: response.status,
+                status_text: String::new(),
                 final_url: response.final_url,
                 url_list,
                 mime_type: response.mime_type,
