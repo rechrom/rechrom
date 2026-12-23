@@ -26,6 +26,7 @@
 //! Document members the Window answers from its Location and its typed
 //! `WindowDocument` handle (URL, documentURI, cookie, domain, location).
 
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -144,7 +145,10 @@ pub struct WindowGlobalScope {
     /// (NavigatorUA::userAgentData); blank until the Window's creator sets
     /// it (`WebApiMutation::SetUserAgentMetadata`).
     pub user_agent_metadata: Rc<weborigin::user_agent_metadata::UserAgentMetadata>,
-    pub viewport: WindowViewport,
+    /// The Window's media values, shared with its WebApiEngine so the frame
+    /// can resize the viewport while script holds these bindings (Blink's
+    /// innerWidth reads the LocalFrameView live).
+    pub viewport: Rc<RefCell<WindowViewport>>,
     pub performance_timing: Rc<WindowPerformanceTiming>,
     /// LocalDOMWindow::document() (local_dom_window.cc:1915-1917), typed.
     pub document: Option<Rc<dyn WindowDocument>>,
@@ -182,7 +186,7 @@ impl WindowGlobalScope {
             location_navigator: None,
             user_agent,
             user_agent_metadata: Rc::default(),
-            viewport: WindowViewport::default(),
+            viewport: Default::default(),
             performance_timing,
             document: None,
             document_id: 0,
@@ -220,13 +224,13 @@ impl WindowGlobalScope {
         WindowObjects {
             location: &self.location,
             user_agent: &self.user_agent,
-            screen_width: self.viewport.width,
-            screen_height: self.viewport.height,
+            screen_width: self.viewport.borrow().width,
+            screen_height: self.viewport.borrow().height,
             time_origin: self.performance_timing.TimeOrigin(),
             navigation_type: self.performance_timing.PerformanceNavigationType(),
             redirect_count: self.performance_timing.RedirectCount(),
             document: self.document.as_deref(),
-            max_touch_points: self.viewport.pointer_device.max_touch_points,
+            max_touch_points: self.viewport.borrow().pointer_device.max_touch_points,
             user_agent_metadata: &self.user_agent_metadata,
         }
     }
@@ -325,9 +329,10 @@ impl WindowGlobalScope {
                 None,
             );
         };
+        let viewport = self.viewport.borrow().clone();
         let mut binding = WindowGlobalBinding {
             document: self.document.as_deref(),
-            viewport: &self.viewport,
+            viewport: &viewport,
             timers: &mut self.timers,
             animation: &mut self.animation,
             next_id: &mut self.next_timer,

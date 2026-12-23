@@ -373,24 +373,29 @@ impl WindowJavaScriptBindings {
         self.xhr_completion = Some(completion);
     }
     /// The Window's media values (viewport and injected preferences).
-    pub fn Viewport(&self) -> &WindowViewport {
-        &self.scope.viewport
+    pub fn Viewport(&self) -> WindowViewport {
+        self.scope.viewport.borrow().clone()
+    }
+    /// The shared media values the WebApiEngine updates without borrowing
+    /// these bindings (a frame resize during this Window's script).
+    pub fn ViewportCell(&self) -> std::rc::Rc<std::cell::RefCell<WindowViewport>> {
+        self.scope.viewport.clone()
     }
     pub fn SetViewport(&mut self, width: f64, height: f64, scale: f64) {
-        self.scope.viewport.SetViewport(width, height, scale);
+        self.scope.viewport.borrow_mut().SetViewport(width, height, scale);
     }
     /// Inject a host preference; this binding never queries platform APIs.
     pub fn SetPreferredColorScheme(&mut self, preference: style::PreferredColorScheme) {
-        self.scope.viewport.preferred_color_scheme = preference;
+        self.scope.viewport.borrow_mut().preferred_color_scheme = preference;
     }
     pub fn SetPrefersReducedMotion(&mut self, preference: bool) {
-        self.scope.viewport.prefers_reduced_motion = preference;
+        self.scope.viewport.borrow_mut().prefers_reduced_motion = preference;
     }
     pub fn SetForcedColors(
         &mut self,
         forced_colors: style::media_queries::forced_colors::ForcedColors,
     ) {
-        self.scope.viewport.forced_colors = forced_colors;
+        self.scope.viewport.borrow_mut().forced_colors = forced_colors;
     }
     /// The frame's pointer-device Settings (WebViewImpl::
     /// ApplyWebPreferences from the host's WebPreferences).
@@ -398,7 +403,7 @@ impl WindowJavaScriptBindings {
         &mut self,
         settings: style::media_queries::web_preferences::PointerDeviceSettings,
     ) {
-        self.scope.viewport.pointer_device = settings;
+        self.scope.viewport.borrow_mut().pointer_device = settings;
     }
     /// The embedder's User-Agent Client Hints metadata
     /// (NavigatorUA::userAgentData, navigator_ua.cc:14-38).

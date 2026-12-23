@@ -108,6 +108,11 @@ fn LocationNavigator(
 /// no thread, clock loop, Page reference or renderer dependency.
 pub struct WebApiEngine {
     media_features_changed: Rc<dyn Fn(webapi_window::viewport::WindowViewport)>,
+    /// The Window's media values (WindowJavaScriptBindings' shared viewport),
+    /// updated here without borrowing the Window's bindings: a frame resize
+    /// can arrive while this Window's own script holds them (a forced layout
+    /// from script resizes the frame's view).
+    viewport: Rc<RefCell<webapi_window::viewport::WindowViewport>>,
     dom: Rc<RefCell<DOMJavaScriptBindings>>,
     window: Rc<RefCell<WindowJavaScriptBindings>>,
     emit_effect: Rc<dyn Fn(WebApiEffect)>,
@@ -232,8 +237,10 @@ impl WebApiEngine {
             .borrow_mut()
             .SetLocationNavigator(LocationNavigator(&dom, navigation_effects));
         let media_features_changed = dom.borrow().MediaFeaturesChangeNotifier();
+        let viewport = window.borrow().ViewportCell();
         Self {
             media_features_changed,
+            viewport,
             dom,
             window,
             emit_effect,
@@ -262,6 +269,7 @@ impl WebApiEngine {
         Self::ConnectAbortTaskRunner(&dom, &previous.window);
         Self {
             media_features_changed: previous.media_features_changed.clone(),
+            viewport: previous.viewport.clone(),
             dom,
             window: previous.window.clone(),
             emit_effect,
@@ -577,23 +585,23 @@ impl WebApiEngine {
                 height,
                 scale,
             } => {
-                self.window.borrow_mut().SetViewport(width, height, scale);
+                self.viewport.borrow_mut().SetViewport(width, height, scale);
                 self.MediaFeaturesChanged();
             }
             WebApiMutation::SetPreferredColorScheme(preference) => {
-                self.window.borrow_mut().SetPreferredColorScheme(preference);
+                self.viewport.borrow_mut().preferred_color_scheme = preference;
                 self.MediaFeaturesChanged();
             }
             WebApiMutation::SetPrefersReducedMotion(preference) => {
-                self.window.borrow_mut().SetPrefersReducedMotion(preference);
+                self.viewport.borrow_mut().prefers_reduced_motion = preference;
                 self.MediaFeaturesChanged();
             }
             WebApiMutation::SetForcedColors(forced_colors) => {
-                self.window.borrow_mut().SetForcedColors(forced_colors);
+                self.viewport.borrow_mut().forced_colors = forced_colors;
                 self.MediaFeaturesChanged();
             }
             WebApiMutation::SetPointerDeviceSettings(settings) => {
-                self.window.borrow_mut().SetPointerDeviceSettings(settings);
+                self.viewport.borrow_mut().pointer_device = settings;
                 self.MediaFeaturesChanged();
             }
             WebApiMutation::SetBeginFrameSource(source) => {
@@ -663,7 +671,7 @@ impl WebApiEngine {
     /// MediaQueryMatcher::MediaFeaturesChanged over the Window's current
     /// media values.
     fn MediaFeaturesChanged(&self) {
-        let viewport = self.window.borrow().Viewport().clone();
+        let viewport = self.viewport.borrow().clone();
         (self.media_features_changed)(viewport);
     }
 
