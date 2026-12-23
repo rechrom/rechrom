@@ -1858,6 +1858,19 @@ impl<'a> Interaction<'a> {
             document,
         );
     }
+    /// TextControlElement::select's focus (text_control_element.cc:346-354):
+    /// script focus that restores the cached selection without scrolling.
+    pub fn SelectFocusFromScript(&self, document: &InteractionDocument, node: u64) {
+        use crate::input_event::{FocusEvent, FocusEventType};
+        let _ = self.DispatchTargeted(
+            &InputEvent::Focus(FocusEvent {
+                r#type: FocusEventType::kSelectFocus,
+                target_node_id: node,
+                related_target_node_id: None,
+            }),
+            document,
+        );
+    }
     /// ElementFragmentAnchor::ApplyFocusIfNeeded
     /// (core/page/scrolling/element_fragment_anchor.cc:160-209 at 6c1d401f),
     /// which ElementFragmentAnchor::Installed runs before the anchor scrolls

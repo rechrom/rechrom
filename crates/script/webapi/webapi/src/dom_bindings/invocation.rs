@@ -819,7 +819,7 @@ impl DOMJavaScriptBindings {
                     },
                 );
                 store.WithFrameInteraction(runtime, None, |engine, document| {
-                    engine.FocusElementFromScript(document, id, true)
+                    engine.SelectFocusFromScript(document, id)
                 });
                 result
             }));

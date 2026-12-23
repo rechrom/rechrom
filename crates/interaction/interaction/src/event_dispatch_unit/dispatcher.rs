@@ -1138,10 +1138,26 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         };
         // ◆ FocusUnit: the Document's focus owner, with this turn's
         // dispatcher for the focus events.
-        if event.r#type == FocusEventType::kFocus {
-            self.focus_services.Focus(target, true, self);
-        } else {
-            self.focus_services.Blur(target, self);
+        match event.r#type {
+            FocusEventType::kFocus => self.focus_services.Focus(target, true, self),
+            FocusEventType::kSelectFocus => {
+                // TextControlElement::select: focus with kNone and restore the
+                // range just set (RestoreCachedSelection). The kRestore focus
+                // with preventScroll restores the same cached range without
+                // the reveal and scroll-into-view kNone skips.
+                use interaction_focus::core::dom::focus_params::FocusParams;
+                use interaction_focus::core::html::focus_options::FocusOptions;
+                let params = FocusParams {
+                    r#type: interaction_focus::public::mojom::input::focus_type::FocusType::kForward,
+                    options: std::rc::Rc::new(FocusOptions {
+                        prevent_scroll: true,
+                        focus_visible: None,
+                    }),
+                    ..FocusParams::default()
+                };
+                self.focus_services.FocusWithParams(target, &params, self);
+            }
+            FocusEventType::kBlur => self.focus_services.Blur(target, self),
         }
         DispatchEventResult {
             target_node_id: Some(target),

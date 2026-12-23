@@ -108,6 +108,11 @@ pub enum FocusEventType {
     #[default]
     kFocus,
     kBlur,
+    /// TextControlElement::select's focus (text_control_element.cc:346-354):
+    /// FocusParams(SelectionBehaviorOnFocus::kNone, kScript) then
+    /// RestoreCachedSelection, which neither reveals the selection nor
+    /// scrolls the control into view.
+    kSelectFocus,
 }
 #[derive(Clone, Debug, Default)]
 pub struct MouseEvent {
