@@ -712,6 +712,10 @@ pub(crate) struct Params {
     /// creates, so a navigation's new Page sees the cookies earlier Pages
     /// stored.
     pub cookie_store: Arc<loader::network::cookies::CookieMonster>,
+    /// The tab's session storage namespace (SessionStorageNamespaceImpl of
+    /// the WebContents), shared by every Page of the tab; None for Pages
+    /// outside a tab.
+    pub session_storage: Option<Arc<browser::page::SessionStorageNamespace>>,
     pub native_drag_window: bool,
     pub threads: browser::page::PageThreads,
     pub transparent: bool,
@@ -3033,6 +3037,10 @@ fn run_document(
         // wake the loading completions use (one Command::Wake per post).
         loading_wake_callback(wake.clone()),
     )?;
+    // The tab's session storage namespace, before the first Window exists.
+    if let Some(namespace) = params.session_storage.clone() {
+        page.Apply(browser::page::PageHostInput::SessionStorageNamespace(namespace))?;
+    }
     // Source ScreenInfos is present before the first document query, including
     // the empty macOS/Linux source size. Windows updates arrive as host tasks.
     page.Apply(browser::page::PageHostInput::SystemCursorSize {

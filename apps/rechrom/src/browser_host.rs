@@ -491,6 +491,7 @@ pub(crate) fn spawn(
         font_backend_factory: font_backend_factory.clone(),
         primary_clipboard: primary_clipboard.clone(),
         cookie_store: cookie_store.clone(),
+        session_storage: None,
         native_drag_window,
         threads: threads.clone(),
         // BrowserView owns the tab-strip/navigation backdrops in the root Viz
@@ -659,7 +660,16 @@ impl Host {
         transparent: bool,
     ) -> io::Result<Handle> {
         let _trace = browser_tracing::span("browser", "Host.CreatePage");
+        // The tab's SessionStorageNamespaceImpl (NavigationControllerImpl
+        // owns it per WebContents): each Page the tab creates shares it.
+        let session_storage = self
+            .tabs
+            .ordered()
+            .into_iter()
+            .find(|tab| tab.id == document.0)
+            .map(|tab| tab.session_storage.clone());
         let page = page::spawn(page::Params {
+            session_storage,
             document,
             url,
             viewport: self.content_viewport(),

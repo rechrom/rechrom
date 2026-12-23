@@ -55,6 +55,12 @@ pub enum PageHostInput {
     SystemCursorSize { width_dip: f32, height_dip: f32 },
     /// The BeginFrame source the embedding delivers frames from.
     BeginFrameSource(Option<Arc<dyn BeginFrameSource>>),
+    /// The tab's session storage namespace: content's NavigationController
+    /// owns one SessionStorageNamespaceImpl per WebContents and hands it to
+    /// every renderer Page the tab creates (the CreateView
+    /// session_storage_namespace_id), so sessionStorage outlives each
+    /// navigation's new Page.
+    SessionStorageNamespace(Arc<webapi::dom_storage::SessionStorageNamespace>),
     /// The browser acknowledged a session-history item and state.
     SessionHistoryState {
         acknowledged: Arc<navigation_history::HistoryItemSnapshot>,
@@ -97,6 +103,9 @@ impl Page {
                 self.state.settings.scroll_animator_enabled.set(enabled)
             }
             PageHostInput::TemporalInputLocale(locale) => self.SetTemporalInputLocale(locale),
+            PageHostInput::SessionStorageNamespace(namespace) => {
+                *self.state.FrameTree().session_storage.borrow_mut() = namespace
+            }
             PageHostInput::ContextMenuWidgetGeometry(geometry) => {
                 return self.SetContextMenuWidgetGeometry(geometry);
             }

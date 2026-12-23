@@ -44,7 +44,7 @@ pub(crate) struct FrameTree {
     /// SessionStorageNamespaceImpl of the WebContents): every frame's
     /// Window reads its sessionStorage area here, across the Page's
     /// navigations. A new Page starts with an empty one.
-    pub(super) session_storage: Arc<webapi::dom_storage::SessionStorageNamespace>,
+    pub(super) session_storage: RefCell<Arc<webapi::dom_storage::SessionStorageNamespace>>,
 }
 pub(super) use super::session_history::FrameSessionHistory;
 /// core/frame/local_frame.h. The main frame and every child frame are this
@@ -467,7 +467,7 @@ impl FrameTree {
                 weborigin::network_connection_type::WebEffectiveConnectionType::Unknown,
             ),
             loading_wake: Default::default(),
-            session_storage: webapi::dom_storage::SessionStorageNamespace::new(),
+            session_storage: RefCell::new(webapi::dom_storage::SessionStorageNamespace::new()),
         })
     }
     pub fn Frame(&self, token: u64) -> Option<Rc<LocalFrame>> {

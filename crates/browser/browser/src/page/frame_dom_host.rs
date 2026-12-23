@@ -218,7 +218,7 @@ pub(super) fn FrameWindowDOMHost(
         // Window.sessionStorage: the Page's namespace (StorageNamespace::
         // From(page), dom_window_storage.cc:134-136), shared by its frames
         // and kept across their navigations.
-        session_storage: domain.upgrade().map(|tree| tree.session_storage.clone()),
+        session_storage: domain.upgrade().map(|tree| tree.session_storage.borrow().clone()),
         // Every Window's AudioContexts open the process's audio output.
         audio_output: Some(ProcessAudioOutput()),
         // Every Window's video elements decode with the process's platform

@@ -41,6 +41,9 @@ pub struct Tab<P> {
     pub title_node_id: Option<u64>,
     pub metadata_nodes: usize,
     pub metadata_sequence: u64,
+    /// The tab's session storage (NavigationControllerImpl's
+    /// SessionStorageNamespaceImpl): every Page the tab creates shares it.
+    pub session_storage: Arc<browser::page::SessionStorageNamespace>,
 }
 impl<P> Tab<P> {
     /// Source: NavigationControllerImpl::GetCurrentEntryIndex/GetIndexForOffset.
@@ -333,6 +336,7 @@ impl<P> Tab<P> {
             title_node_id: None,
             metadata_nodes: 0,
             metadata_sequence: 0,
+            session_storage: browser::page::SessionStorageNamespace::new(),
         }
     }
 }
