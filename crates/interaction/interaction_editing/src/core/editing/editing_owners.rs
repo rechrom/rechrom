@@ -76,6 +76,10 @@ pub fn IsTextControl(document: &InteractionDocument, id: u64) -> bool {
     })
     .unwrap_or(false)
 }
+/// HTMLTextAreaElement (the text control that is not an input text field).
+pub fn IsTextAreaElement(document: &InteractionDocument, id: u64) -> bool {
+    ReadNode(document, id, |_, node, _| IsElement(node, "textarea")).unwrap_or(false)
+}
 impl PageEditingOwners {
     /// Leaf command used by the translated InputMethodController after it has
     /// dispatched beforeinput. This method performs only TypingCommand's

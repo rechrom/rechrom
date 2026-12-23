@@ -645,6 +645,25 @@ impl DocumentFocusClient for FrameFocusClient {
                 params.selection_behavior == SelectionBehaviorOnFocus::kReset,
             );
             self.selection.DidPublishTextControlSelection(old);
+            if !params.options.prevent_scroll {
+                // HTMLInputElement::UpdateSelectionOnFocus (html_input_element.cc:
+                // 371-381): a text field first scrolls its bounding box into
+                // view (ScrollRectToVisible, the crbug.com/443061 workaround);
+                // both it and HTMLTextAreaElement::UpdateSelectionOnFocus
+                // (html_text_area_element.cc:411-414) then reveal the
+                // selection.
+                if !editing_owners::IsTextAreaElement(&self.document, element)
+                    && self.layout.HasLayoutObject(element)
+                {
+                    self.lifecycle.ScrollBoundingBoxForFocusIntoView(element);
+                }
+                if self.lifecycle.HasFrame() {
+                    self.selection.RevealSelection(
+                        SelectionAlignment::CenterIfNeeded,
+                        RevealExtentOption::kDoNotRevealExtent,
+                    );
+                }
+            }
             return;
         }
         interaction_default::core::dom::element::UpdateSelectionOnFocus(
