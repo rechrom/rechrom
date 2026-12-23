@@ -75,6 +75,10 @@ impl XMLHttpRequestTransport for XHR {
 }
 
 fn fixture(html: &str) -> (Page, Turns) {
+    fixture_at("https://page.test/frame.html", html)
+}
+
+fn fixture_at(url: &str, html: &str) -> (Page, Turns) {
     let registry = browser::CreateLayoutRegistry();
     let mut space = browser::CreatePageHostEnvironment(400, 300);
     space.fonts = vec![FontFace {
@@ -104,8 +108,7 @@ fn fixture(html: &str) -> (Page, Turns) {
         }),
         None,
     );
-    page.Open("https://page.test/frame.html", 16384, 4096)
-        .unwrap();
+    page.Open(url, 16384, 4096).unwrap();
     let mut turns = Turns(0);
     for _ in 0..100 {
         turns.Run(&mut page);
@@ -306,6 +309,62 @@ fn window_and_document_wrappers_after_replacement_of_the_initial_empty_document(
                 throw Error('wrong child global or document');
             if (initial.styleResult !== 'true,true,ltr,ltr') throw Error('wrappers: ' + initial.styleResult);
         "#,
+        );
+    });
+}
+
+#[test]
+fn window_secure_context_follows_the_document_and_its_ancestors() {
+    test_thread::run(|| {
+        let (mut page, mut turns) = loaded(DYNAMIC);
+        check(
+            &mut page,
+            r#"
+            const descriptor = Object.getOwnPropertyDescriptor(window, 'isSecureContext');
+            if (!descriptor.enumerable || !descriptor.configurable || descriptor.set ||
+                isSecureContext !== true || initial.isSecureContext !== true)
+                throw Error('secure Window or inherited about:blank');
+            "#,
+        );
+        navigate_child(&mut page, &mut turns, "/child");
+        check(
+            &mut page,
+            r#"
+            if (initial.isSecureContext !== true || typeof initial.crypto.subtle !== 'object')
+                throw Error('secure child after initial document replacement');
+            "#,
+        );
+
+        // A trustworthy URL still has an insecure context under an HTTP
+        // ancestor (security_context.cc:117-140). Both loads use FixtureLoader.
+        let (mut page, mut turns) = fixture_at(
+            "http://page.test/",
+            r#"<!doctype html><body><script>
+            if (parent !== window) {
+                parent.postMessage([isSecureContext, typeof crypto.subtle].join(','), '*');
+            }
+            </script>"#,
+        );
+        check(
+            &mut page,
+            r#"
+            const child = document.createElement('iframe');
+            document.body.appendChild(child);
+            if (isSecureContext !== false || child.contentWindow.isSecureContext !== false)
+                throw Error('insecure Window or inherited about:blank');
+            Object.defineProperty(window, 'isSecureContext', {value:true});
+            if (crypto.subtle !== undefined) throw Error('shadowed secure context');
+            var childContext;
+            onmessage = e => childContext = e.data;
+            child.src = 'https://secure.test/probe';
+            "#,
+        );
+        for _ in 0..24 {
+            turns.Run(&mut page);
+        }
+        check(
+            &mut page,
+            "if (childContext !== 'false,undefined') throw Error('insecure ancestor: ' + childContext)",
         );
     });
 }

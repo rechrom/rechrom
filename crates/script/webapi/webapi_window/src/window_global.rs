@@ -326,6 +326,7 @@ impl WindowGlobalScope {
             );
         };
         let mut binding = WindowGlobalBinding {
+            document: self.document.as_deref(),
             viewport: &self.viewport,
             timers: &mut self.timers,
             animation: &mut self.animation,
