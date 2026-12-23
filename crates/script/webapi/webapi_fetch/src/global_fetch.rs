@@ -84,9 +84,9 @@ pub fn StartFetch(
 }
 
 /// Response::Create over the loader's response (a basic response with the
-/// final URL, status, header list and body; the transport reports no
-/// status text). The MIME type the transport resolved is the
-/// Content-Type when the header list has none.
+/// final URL, status, status text, header list and body). The MIME type
+/// the transport resolved is the Content-Type when the header list has
+/// none.
 pub fn NetworkResponse(response: XMLHttpResponseData) -> Rc<Response> {
     let mut headers = FetchHeaderList::default();
     for (name, value) in &response.headers {
@@ -105,7 +105,7 @@ pub fn NetworkResponse(response: XMLHttpResponseData) -> Rc<Response> {
     };
     Response::FromNetwork(
         u16::try_from(response.status).unwrap_or(0),
-        String::new(),
+        response.status_text,
         url_list,
         &headers,
         Arc::from(response.body),

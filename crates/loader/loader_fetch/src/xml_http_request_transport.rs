@@ -16,6 +16,9 @@ pub struct XMLHttpResponseData {
     pub expected_content_length: Option<u64>,
     pub headers: Vec<(String, String)>,
     pub status: i64,
+    /// The status line's reason phrase (ResourceResponse::HttpStatusText);
+    /// empty when the transport reports none.
+    pub status_text: String,
     pub final_url: String,
     /// The response's URL list: the request URL and each followed
     /// redirect's URL, the last being `final_url` (ResourceResponse /

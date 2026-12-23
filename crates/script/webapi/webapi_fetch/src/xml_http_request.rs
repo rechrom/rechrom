@@ -277,6 +277,20 @@ impl XMLHttpRequestLoader {
     pub fn HasPending(&self) -> bool {
         !self.native_jobs.is_empty()
     }
+    /// The frame's URLLoaderFactory bundle for `request`: a data: URL goes
+    /// to the bundle's data: URL loader (DataURLLoaderFactory, content/
+    /// browser/data_url_loader_factory.cc:55-112, which completes the load
+    /// from net::DataURL::BuildResponse), every other URL to the network
+    /// transport.
+    fn StartTransport(
+        &mut self,
+        request: &XMLHttpRequestData,
+    ) -> std::io::Result<Box<dyn XMLHttpRequestOperation>> {
+        if loader::fetch::xhr_transport::IsDataURL(&request.url) {
+            return loader::fetch::xhr_transport::StartDataURLXMLHttpRequest(request);
+        }
+        self.transport.Start(request)
+    }
 
     /// kRequestSynchronously for a native XMLHttpRequest: the response, or
     /// the transport's error (xml_http_request.cc:1097-1159). Blink selects
@@ -292,7 +306,7 @@ impl XMLHttpRequestLoader {
         &mut self,
         request: &XMLHttpRequestData,
     ) -> Result<XMLHttpResponseData, String> {
-        let mut operation = self.transport.Start(request).map_err(|e| e.to_string())?;
+        let mut operation = self.StartTransport(request).map_err(|e| e.to_string())?;
         let event = Arc::new(PostedNetworkTasks::default());
         let signal = event.clone();
         operation.SetWakeCallback(Arc::new(move || signal.Post(0)));
@@ -314,7 +328,7 @@ impl XMLHttpRequestLoader {
         &mut self,
         request: &XMLHttpRequestData,
     ) -> std::io::Result<Box<dyn loader::fetch::xhr_transport::XMLHttpRequestOperation>> {
-        self.transport.Start(request)
+        self.StartTransport(request)
     }
     /// Start the operation of `client`, poll it once and keep the job until
     /// the Window's networking task takes its completion. The operation's
@@ -331,7 +345,7 @@ impl XMLHttpRequestLoader {
             error: String::new(),
             keepalive_bytes: 0,
         };
-        match self.transport.Start(request) {
+        match self.StartTransport(request) {
             Ok(mut operation) => {
                 match operation.Poll() {
                     Ok(response) => job.response = response,

@@ -243,9 +243,6 @@ pub enum WorkerLoad {
     Pending(Box<dyn XMLHttpRequestOperation>),
 }
 
-/// The largest response body a worker fetch() of a data: URL decodes.
-const MAX_DATA_URL_BYTES: usize = 256 * 1024 * 1024;
-
 // DOMTimer (core/frame/dom_timer.cc): nested timers beyond this level are
 // clamped to the minimum interval, as the Window's DOMTimers are.
 const MAX_TIMER_NESTING_LEVEL: u32 = 6;
@@ -608,25 +605,22 @@ impl WorkerGlobalScopeState {
     /// The worker's fetch context's start of `request` (WorkerFetchContext
     /// over its URLLoaderFactory; data: and blob: URLs resolve here, as the
     /// network service's data URL loader and the BlobURLStore's loader do).
-    /// Only GET reads data: and blob: URLs.
+    /// Only GET reads blob: URLs; the data: URL loader serves every method
+    /// (net::DataURL::BuildResponse empties a HEAD body).
     pub fn StartLoad(&self, request: XMLHttpRequestData) -> WorkerLoad {
         let Ok(url) = Url::parse(&request.url) else {
             return WorkerLoad::Complete(Err(()));
         };
         let get = request.method.eq_ignore_ascii_case("GET");
         match url.scheme() {
-            "data" if get => WorkerLoad::Complete(
-                loader::network::DecodeStaticDataURL(url.as_str(), MAX_DATA_URL_BYTES)
-                    .map(|(bytes, mime_type)| XMLHttpResponseData {
-                        expected_content_length: Some(bytes.len() as u64),
-                        headers: Vec::new(),
-                        status: 200,
-                        final_url: url.as_str().to_owned(),
-                        url_list: Vec::new(),
-                        mime_type,
-                        body: bytes,
-                    })
-                    .map_err(|_| ()),
+            // DataURLLoaderFactory::CreateLoaderAndStart (content/browser/
+            // data_url_loader_factory.cc:55-112).
+            "data" => WorkerLoad::Complete(
+                loader::fetch::xhr_transport::DataURLXMLHttpResponse(&XMLHttpRequestData {
+                    url: url.as_str().to_owned(),
+                    ..request
+                })
+                .map_err(|_| ()),
             ),
             "blob" if get => WorkerLoad::Complete(
                 self.blob_urls
@@ -639,6 +633,7 @@ impl WorkerGlobalScopeState {
                             ("content-length".to_owned(), blob.bytes.len().to_string()),
                         ],
                         status: 200,
+                        status_text: "OK".to_owned(),
                         final_url: url.as_str().to_owned(),
                         url_list: Vec::new(),
                         mime_type: blob.content_type.clone(),
@@ -896,7 +891,7 @@ fn ResponseRecord(response: XMLHttpResponseData, requested_url: String) -> HostV
     };
     HostValue::Array(vec![
         HostValue::Number(response.status as f64),
-        HostValue::String(String::new()),
+        HostValue::String(response.status_text),
         HostValue::String(url),
         HostValue::Array(headers),
         HostValue::Bytes(Arc::from(response.body)),

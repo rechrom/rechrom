@@ -22,7 +22,7 @@ mod network_utils;
 mod sec_header_helpers;
 mod url_loader;
 
-pub use data::DecodeStaticDataURL;
+pub use data::{BuildDataURLResponse, DataURLResponse, DecodeStaticDataURL};
 pub use default_url_loader::{DefaultURLLoader, DefaultURLLoaderOptions};
 pub use crate::http_transport::{IsSameOrigin, ReferrerPolicy};
 pub use url_loader::{

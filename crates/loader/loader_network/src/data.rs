@@ -1,6 +1,6 @@
 //! data: URL payload decoding; no document or resource scheduling.
 #![allow(non_snake_case)]
-use crate::metadata::{invalid, LowerASCII, ParseContentType, PercentDecodeData, Trim};
+use crate::metadata::{invalid, LowerASCII, PercentDecodeData, Trim};
 use crate::{URLRequest, URLResponse};
 use std::io;
 
@@ -65,12 +65,45 @@ pub fn DecodeStaticDataURL(url: &str, limit: usize) -> io::Result<(Vec<u8>, Stri
     Ok((response.body, response.mime_type))
 }
 
+/// A parsed data: URL (net::DataURL::Parse, net/base/data_url.cc): the
+/// lower-case MIME type essence, the charset as written (empty when the URL
+/// names none and the default does not apply) and the decoded body.
+struct ParsedDataURL {
+    mime_type: String,
+    charset: String,
+    body: Vec<u8>,
+}
+
+/// The charset parameter of data: URL metadata (ParseCharsetParameter,
+/// net/base/data_url.cc:60-114): the first valid token value, unquoted,
+/// case kept.
+fn CharsetParameter(parameters: &str) -> String {
+    for parameter in parameters.split(';') {
+        let Some((name, value)) = parameter.split_once('=') else {
+            continue;
+        };
+        if !Trim(name).eq_ignore_ascii_case("charset") {
+            continue;
+        }
+        let mut value = value.trim();
+        if value.len() >= 2 && value.starts_with('"') && value.ends_with('"') {
+            value = &value[1..value.len() - 1];
+        }
+        if !value.is_empty() {
+            return value.to_owned();
+        }
+    }
+    String::new()
+}
+
 // cpp: resource_loader/default_resource_loader.cc:178-224
-pub(crate) fn DecodeDataURL(request: &URLRequest, limit: usize) -> io::Result<URLResponse> {
-    let url = request
-        .url
+// net/base/data_url.cc:240-266 (the text/plain and US-ASCII defaults).
+fn ParseDataURL(url: &str, limit: usize) -> io::Result<ParsedDataURL> {
+    let url = url
         .strip_prefix("data:")
         .ok_or_else(|| invalid("not a data URL"))?;
+    // The fragment is not part of the payload (GURL's path, data_url.cc:337).
+    let url = url.split_once('#').map_or(url, |(before, _)| before);
     let comma = url
         .find(',')
         .ok_or_else(|| invalid("data URL has no payload separator"))?;
@@ -95,26 +128,29 @@ pub(crate) fn DecodeDataURL(request: &URLRequest, limit: usize) -> io::Result<UR
         };
         token_begin = end + 1;
     }
-    let mut response = URLResponse {
-        final_url: request.url.clone(),
-        status_code: 200,
-        mime_type: "text/plain".to_owned(),
-        text_encoding: "us-ascii".to_owned(),
-        ..URLResponse::default()
+    let (main, parameters) = metadata.split_once(';').unwrap_or((metadata.as_str(), ""));
+    let main = LowerASCII(&Trim(main));
+    let (mime_type, charset) = if main.is_empty() {
+        // "data:," and "data:;charset=x,": text/plain, US-ASCII unless a
+        // parameter was given (data_url.cc:241-251).
+        let charset = CharsetParameter(parameters);
+        let charset = if charset.is_empty() && Trim(parameters).is_empty() {
+            "US-ASCII".to_owned()
+        } else {
+            charset
+        };
+        ("text/plain".to_owned(), charset)
+    } else if main.split_once('/').is_none_or(|(kind, subtype)| {
+        kind.is_empty() || subtype.is_empty() || subtype.contains('/')
+    }) {
+        // An invalid media type falls back to text/plain;charset=US-ASCII
+        // (data_url.cc:252-266).
+        ("text/plain".to_owned(), "US-ASCII".to_owned())
+    } else {
+        (main, CharsetParameter(parameters))
     };
-    if !metadata.is_empty() {
-        let mut content_type = metadata;
-        if content_type.starts_with(';') {
-            content_type.insert_str(0, "text/plain");
-        }
-        ParseContentType(
-            &content_type,
-            &mut response.mime_type,
-            &mut response.text_encoding,
-        );
-    }
     let encoded = PercentDecodeData(url[comma + 1..].as_bytes());
-    response.body = if base64 {
+    let body = if base64 {
         DecodeBase64Data(&encoded, limit)?
     } else {
         if encoded.len() > limit {
@@ -122,5 +158,63 @@ pub(crate) fn DecodeDataURL(request: &URLRequest, limit: usize) -> io::Result<UR
         }
         encoded
     };
-    Ok(response)
+    Ok(ParsedDataURL {
+        mime_type,
+        charset,
+        body,
+    })
 }
+
+pub(crate) fn DecodeDataURL(request: &URLRequest, limit: usize) -> io::Result<URLResponse> {
+    let parsed = ParseDataURL(&request.url, limit)?;
+    let text_encoding = if parsed.charset.is_empty() {
+        "us-ascii".to_owned()
+    } else {
+        LowerASCII(&parsed.charset)
+    };
+    Ok(URLResponse {
+        final_url: request.url.clone(),
+        status_code: 200,
+        mime_type: parsed.mime_type,
+        text_encoding,
+        body: parsed.body,
+        ..URLResponse::default()
+    })
+}
+
+/// The response the data: URL loader serves (content/browser/
+/// data_url_loader_factory.cc:55-112 over net::DataURL::BuildResponse,
+/// net/base/data_url.cc:471-515): "HTTP/1.1 200 OK" with the Content-Type
+/// `mime_type[;charset=charset]`, the decoded body (empty for HEAD), the
+/// MIME type essence and the charset.
+pub struct DataURLResponse {
+    pub mime_type: String,
+    pub charset: String,
+    /// The response header list (HttpResponseHeaders::TryToCreateForDataURL:
+    /// the Content-Type alone).
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+}
+
+/// net::DataURL::BuildResponse (net/base/data_url.cc:471-515): an invalid
+/// data: URL is ERR_INVALID_URL (a network error for the loader's client).
+pub fn BuildDataURLResponse(url: &str, method: &str, limit: usize) -> io::Result<DataURLResponse> {
+    let parsed = ParseDataURL(url, limit)?;
+    let mut content_type = parsed.mime_type.clone();
+    if !parsed.charset.is_empty() {
+        content_type.push_str(";charset=");
+        content_type.push_str(&parsed.charset);
+    }
+    let body = if method.eq_ignore_ascii_case("HEAD") {
+        Vec::new()
+    } else {
+        parsed.body
+    };
+    Ok(DataURLResponse {
+        mime_type: parsed.mime_type,
+        charset: parsed.charset,
+        headers: vec![("Content-Type".to_owned(), content_type)],
+        body,
+    })
+}
+
